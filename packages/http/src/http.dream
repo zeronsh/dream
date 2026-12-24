@@ -467,7 +467,14 @@ impl Reply {
         var sent = 0usize
         Net.exchange(self.socket, self.out.all()[..filled], mut sent, mut into) catch {
             e => {
-                if sent < filled { self.broken = true }
+                if sent < filled {
+                    if e is Cancelled {
+                        self.out.space().copy_within(sent..filled, 0)
+                        self.filled = filled - sent
+                    } else {
+                        self.broken = true
+                    }
+                }
                 fail e
             }
         }
@@ -891,6 +898,21 @@ impl Reply {
         fails IoError, HttpError
         ensures result <= into.len
     {
+        let limit = self.settings.body_time
+        let came = Io.within(limit, || self.take(mut into)?) catch {
+            Cancelled.Cancelled => fail IoError.Cancelled
+            e @ IoError => fail e
+            e @ HttpError => fail e
+        }
+        let Some(n) = came else { fail HttpError.TimedOut }
+        assert n <= into.len
+        n
+    }
+    fn take(mut self, mut into: [u8]) -> usize
+        needs Net, Io
+        fails IoError, HttpError
+        ensures result <= into.len
+    {
         if into.len == 0 { return 0 }
         if self.line != 0 { return self.read_on_stream(mut into)? }
         loop {
@@ -1008,7 +1030,7 @@ fn gather(mut reply: Reply, mut body: Block) -> usize
                 let whole = filled as u64 +| reply.body.left
                 body.grow(max(body.size, min(whole, max(doubled, BELIEVED) as u64) as usize))
             }
-            filled += reply.read(mut body.after(filled))?
+            filled += reply.take(mut body.after(filled))?
         }
     })?
     if done is None { fail HttpError.TimedOut }
@@ -1278,7 +1300,7 @@ fn exchange(
                 Some(0) => return
                 Some(n) => end += n
                 None => {
-                    if end == 0 { return }
+                    if end == 0 || reply.filled > 0 { return }
                     reply.begin(NOTHING, false)
                     reply.refuse(408, "the request took too long")?
                     reply.linger()?
@@ -1633,7 +1655,9 @@ impl Connection {
         var sent = try Net.write_all(self.socket, message)
         if !joined && sent is Ok(_) { sent = try Net.write_all(self.socket, call.body) }
         if sent is Err(IoError.Cancelled) { fail IoError.Cancelled }
-        self.receive_head(call.method == "HEAD")?
+        let response = self.receive_head(call.method == "HEAD")?
+        if sent is Err(_) { self.reusable = false }
+        response
     }
     fn start_on_stream(mut self, call: Call) -> Response
         needs Net, Io, Alloc
