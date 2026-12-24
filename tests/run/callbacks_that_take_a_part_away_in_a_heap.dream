@@ -1,0 +1,38 @@
+use std.alloc.Heap
+
+struct R { a: String, b: String, n: i64 }
+
+fn long(i: i64) -> String
+    needs Alloc
+{
+    "a rather long text that needs memory {i}"
+}
+
+fn rec(i: i64) -> R
+    needs Alloc
+{
+    R { a: long(i), b: long(i + 10), n: i }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let first = [rec(1), rec(2)].into_iter().map(|R { a, b, n }| move a).collect()
+    let after = [long(5), long(6)]
+    Out.println("{first:?} {after:?}")
+    let inner = [(long(1), rec(2)), (long(2), rec(3))].into_iter().map(|(s, r)| {
+        let R { b, .. } = move r
+        move b
+    }).collect()
+    let after = [long(5), long(6)]
+    Out.println("{inner:?} {after:?}")
+    let second = [(long(1), long(2)), (long(3), long(4))].into_iter().map(|(_, x)| move x).collect()
+    let one_way = [(1, long(4)), (2, long(5))].into_iter().map(|(n, x)| {
+        if n == 1 { move x } else { long(8) }
+    }).collect()
+    Out.println("{second:?} {one_way:?} {long(9)}")
+    var all: Vec<String> = []
+    [(1, long(1)), (2, long(2))].into_iter().each(|(i, s)| { if i == 2 { all.push(move s) } })
+    Out.println("{all:?} {long(9)}")
+}
