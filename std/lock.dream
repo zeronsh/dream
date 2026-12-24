@@ -693,9 +693,14 @@ impl<T: Owned> Lock<T> {
     {
         let d = self.door()
         var held = entered(d)
+        var answered = false
         hold(addr_of_mut(mut held))
+        defer {
+            let_go(addr_of_mut(mut held))
+            if !answered { leave_unchanged(d) }
+        }
         let answer = ready(self.room.peek().value)
-        let_go(addr_of_mut(mut held))
+        answered = true
         answer
     }
     @never_loses("T", "R")
