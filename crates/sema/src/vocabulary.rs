@@ -63,12 +63,13 @@ const TYPES: &[Word] = &[
     word(&["HashMap", "BTreeMap", "Dict", "dict", "map", "Record"], "write `Map<K, V>`", Some("Map")),
     word(&["HashSet", "BTreeSet", "set"], "write `Set<T>`", Some("Set")),
     word(&["BinaryHeap", "PriorityQueue"], "write `use std.collections.MinHeap` and `MinHeap<T>`", None),
-    word(&["VecDeque", "Deque", "Queue"], "use a `Vec` with an index of its first element", None),
+    word(&["VecDeque", "Deque", "Queue"], "write `use std.collections.Deque` and `Deque<T>`", None),
     word(&["List", "list", "Array", "ArrayList"], "write `Vec<T>` for a growable list, `[T]` for a view of one and `[T; N]` for a fixed size", None),
     word(&["any", "object", "Any", "unknown"], "a value of any type that has a trait is written `any Trait`; a function for all types takes a type parameter, `fn name<T>(x: T)`, and an `enum` lists a few kinds", None),
     word(&["error", "Error", "Exception"], "an error is a type of your own, for example `enum ReadError { Missing }`, listed after `fails`", None),
-    word(&["i128", "u128", "BigInt", "bigint", "int128"], "the widest integers are `i64` and `u64`: `a.checked_add(b)` and `a.checked_mul(b)` give `None` where the result does not fit, `a.mul_full(b)` gives both halves of a product", None),
-    word(&["Box", "Rc", "Arc"], "there are no boxes: values own what they contain, a `Vec` holds parts of a recursive type, and `any Trait` a value of any type that has the trait", None),
+    word(&["i128", "u128", "int128"], "the widest integers are `i64` and `u64`: `a.checked_add(b)` and `a.checked_mul(b)` give `None` where the result does not fit, `a.mul_full(b)` gives both halves of a product", None),
+    word(&["BigInt", "bigint", "BigUint", "BigInteger"], "write `use std.big.{Integer, Natural}`: both hold whole numbers of any size", None),
+    word(&["Rc", "Arc", "shared_ptr"], "a value has one owner: the others borrow it, or keep an index into the `Vec` or `std.refs.Slots` that holds it", None),
 ];
 
 const MEMBERS: &[Word] = &[
@@ -105,6 +106,10 @@ const MEMBERS: &[Word] = &[
     word(&["is_uppercase", "is_ascii_uppercase", "isupper"], "", Some("is_upper")),
     word(&["is_lowercase", "is_ascii_lowercase", "islower", "is_lower"], "", Some("is_ascii_lower")),
     word(&["is_lowercase", "is_ascii_lowercase", "islower"], "", Some("is_lower")),
+    word(&["chunks_mut", "chunks_exact_mut", "each_chunk"], "a part is changed through a name for it: `let part = mut xs[at..at + size]`, in a loop over the places where parts begin", None),
+    word(&["get", "nth", "charAt"], "", Some("at")),
+    word(&["mod_floor", "modulo", "floorMod"], "", Some("rem_floor")),
+    word(&["is_infinite", "is_inf", "isinf"], "`x.abs() == f64.INFINITY` asks for an infinite number; `x.is_finite()` is false for it and for NaN", None),
     word(&["to_digit"], "", Some("digit")),
     word(&["into_inner", "into_value"], "", Some("unbox")),
     word(&["substring", "substr", "slice", "subslice"], "a part is written `x[from..to]`", None),
@@ -211,6 +216,7 @@ pub fn member(of: &str, name: &str, on_type: bool) -> Option<(&'static str, Opti
         Some("to_upper" | "to_lower") => of != "char",
         Some("or" | "map") => of.starts_with("Option"),
         Some("iter") => of.starts_with("Map"),
+        Some("at") => of.starts_with("Vec") || of.starts_with('['),
         _ => true,
     };
     MEMBERS.iter().find(|w| w.names.contains(&name) && fits(w)).map(|w| (w.advice, w.instead))

@@ -95,7 +95,7 @@ error[E0518]: `n` cannot be shared by several threads
    |
 75 |     let sums = [1u64, 2].par_map(|x| x + n.value)
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = `Ref<Node>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+   = `Ref<Node>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0202]: missing field `cell` of `Ref`
   --> tests/fail/refs.dream:78:28

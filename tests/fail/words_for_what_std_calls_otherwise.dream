@@ -1,0 +1,24 @@
+enum Open { Round(usize), Square { at: usize }, Plain }
+
+struct Table {
+    names: Map<String, i64> = []
+    seen: Set<i64> = []
+}
+
+fn shared(a: Arc<i64>, b: BigInt, c: VecDeque<i64>) {}
+
+fn main()
+    needs Out, Alloc
+{
+    var open: Vec<Open> = [Round(1), Square { at: 2 }, Plain]
+    let Round(at) = open.pop() else { return }
+    let read: Result<Open, i64> = Ok(Plain)
+    if read is Plain { Out.println("{at}") }
+    if open.last() is Pain { return }
+    let xs: Vec<i64> = [1, 2]
+    let x = 1.5
+    let first = xs.get(0) else { 0 }
+    let second = xs[..].get(1) else { 0 }
+    let left = first.mod_floor(3)
+    Out.println("{second} {left} {x.is_infinite()} {Table {}.names.len}")
+}

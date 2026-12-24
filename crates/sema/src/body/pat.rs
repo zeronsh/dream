@@ -389,7 +389,16 @@ impl<'a> Fcx<'a> {
             if a.is_enum {
                 let mut c = Closest::new(last.sym.as_str());
                 a.variants.iter().for_each(|v| c.offer(v.name));
-                self.diags.push(did_you_mean(Diag::error("E0112", last.span, format!("`{}` has no variant `{}`", self.show(t), last.sym)), c.get()));
+                let missing = Diag::error("E0112", last.span, format!("`{}` has no variant `{}`", self.show(t), last.sym));
+                let holder = [(self.cx.lang.option, "Some"), (self.cx.lang.result, "Ok")].into_iter().find(|h| h.0 == d).map(|h| h.1);
+                let within = holder.filter(|_| {
+                    let inner = t.as_adt().and_then(|(_, args)| self.s.infer.shallow(args[0]).as_adt());
+                    inner.and_then(|(e, _)| self.cx.p.adts.get(&e)).is_some_and(|e| e.is_enum && e.variants.iter().any(|v| v.name == last.sym))
+                });
+                self.diags.push(match within {
+                    Some(holder) => missing.note(format!("the value is inside: write `{holder}(..)` around this pattern")),
+                    None => did_you_mean(missing, c.get()),
+                });
                 return None;
             }
         }

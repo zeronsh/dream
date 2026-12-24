@@ -1,0 +1,79 @@
+error[E0200]: expected `Map<String, i64>`, found `[_; 0]`
+ --> tests/fail/words_for_what_std_calls_otherwise.dream:4:31
+  |
+4 |     names: Map<String, i64> = []
+  |                               ^^
+  = an empty one is written `Map.new()`
+  = try: names: Map<String, i64> = Map.new()
+
+error[E0200]: expected `Set<i64>`, found `[_; 0]`
+ --> tests/fail/words_for_what_std_calls_otherwise.dream:5:22
+  |
+5 |     seen: Set<i64> = []
+  |                      ^^
+  = an empty one is written `Set.new()`
+  = try: seen: Set<i64> = Set.new()
+
+error[E0110]: there is no type `Arc` in scope
+ --> tests/fail/words_for_what_std_calls_otherwise.dream:8:14
+  |
+8 | fn shared(a: Arc<i64>, b: BigInt, c: VecDeque<i64>) {}
+  |              ^^^
+  = a value has one owner: the others borrow it, or keep an index into the `Vec` or `std.refs.Slots` that holds it
+
+error[E0110]: there is no type `BigInt` in scope
+ --> tests/fail/words_for_what_std_calls_otherwise.dream:8:27
+  |
+8 | fn shared(a: Arc<i64>, b: BigInt, c: VecDeque<i64>) {}
+  |                           ^^^^^^
+  = write `use std.big.{Integer, Natural}`: both hold whole numbers of any size
+
+error[E0110]: there is no type `VecDeque` in scope
+ --> tests/fail/words_for_what_std_calls_otherwise.dream:8:38
+  |
+8 | fn shared(a: Arc<i64>, b: BigInt, c: VecDeque<i64>) {}
+  |                                      ^^^^^^^^
+  = write `use std.collections.Deque` and `Deque<T>`
+
+error[E0112]: `Option<Open>` has no variant `Round`
+  --> tests/fail/words_for_what_std_calls_otherwise.dream:14:9
+   |
+14 |     let Round(at) = open.pop() else { return }
+   |         ^^^^^
+   = the value is inside: write `Some(..)` around this pattern
+
+error[E0112]: `Result<Open, i64>` has no variant `Plain`
+  --> tests/fail/words_for_what_std_calls_otherwise.dream:16:16
+   |
+16 |     if read is Plain { Out.println("{at}") }
+   |                ^^^^^
+   = the value is inside: write `Ok(..)` around this pattern
+
+error[E0112]: `Option<Open>` has no variant `Pain`
+  --> tests/fail/words_for_what_std_calls_otherwise.dream:17:23
+   |
+17 |     if open.last() is Pain { return }
+   |                       ^^^^
+
+error[E0112]: `Vec<i64>` has no field or method `get`
+  --> tests/fail/words_for_what_std_calls_otherwise.dream:20:20
+   |
+20 |     let first = xs.get(0) else { 0 }
+   |                    ^^^ write `at`
+   = try: let first = xs.at(0) else { 0 }
+
+error[E0112]: `[i64]` has no field or method `get`
+  --> tests/fail/words_for_what_std_calls_otherwise.dream:21:25
+   |
+21 |     let second = xs[..].get(1) else { 0 }
+   |                         ^^^ write `at`
+   = try: let second = xs[..].at(1) else { 0 }
+
+error[E0112]: `f64` has no field or method `is_infinite`
+  --> tests/fail/words_for_what_std_calls_otherwise.dream:23:37
+   |
+23 |     Out.println("{second} {left} {x.is_infinite()} {Table {}.names.len}")
+   |                                     ^^^^^^^^^^^
+   = `x.abs() == f64.INFINITY` asks for an infinite number; `x.is_finite()` is false for it and for NaN
+
+11 errors; `dream explain E0200` tells more

@@ -758,6 +758,10 @@ impl<'a> Fcx<'a> {
                     d = d.replace(span, format!("{}.new()", self.cx.name(o)));
                 }
             }
+            (TyKind::Adt(o, _), TyKind::Array(..)) if self.cx.sm.text(span) == "[]" && self.cx.inherent.contains_key(&(head_key(w).unwrap_or(0), Symbol::intern("new"))) => {
+                let new = format!("{}.new()", self.cx.name(o));
+                d = d.note(format!("an empty one is written `{new}`")).replace(span, new);
+            }
             (_, TyKind::Tuple([])) if self.cx.sm.text(span).trim_end_matches(['}', ' ', '\n']).ends_with(';') => d = d.note("the last value of a block has no `;` after it"),
             (_, TyKind::Tuple([])) => d = d.note("this expression gives no value"),
             _ => {}

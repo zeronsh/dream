@@ -20,7 +20,7 @@ error[E0518]: `line` cannot be shared by several threads
    |
 17 |     threads(|mut t| t.start(|| { line.read(|c| c.len()) }))
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = `Lock<Channel<u8>>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+   = `Lock<Channel<u8>>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
 
 error[E0502]: `t` points into memory that no longer exists
   --> tests/fail/locks_and_threads.dream:23:21

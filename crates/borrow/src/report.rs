@@ -786,7 +786,7 @@ impl<'a> Checker<'a> {
     pub fn report_confined(&mut self, t: Ty, holder: LocalId, certain: bool, span: Span) {
         let ty = self.p.ty_str(t);
         let what = if holder.is_none() { None } else { self.name(holder).map(|n| format!("`{n}`")) }.unwrap_or_else(|| format!("a value of type `{ty}`"));
-        let note = if certain { format!("`{ty}` may hold something that only its own thread can use, like a `Channel` or an owned callback") } else { format!("`{ty}` could be a type that only one thread can use: mark this function `@parallel` so that its callers are checked") };
+        let note = if certain { format!("`{ty}` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`") } else { format!("`{ty}` could be a type that only one thread can use: mark this function `@parallel` so that its callers are checked") };
         self.report(Diag::error("E0518", span, format!("{what} cannot be shared by several threads")).note(note));
     }
     pub fn report_shared_service(&mut self, service: Ty, provided: usize, callee: DefId, span: Span) {
