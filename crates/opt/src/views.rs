@@ -247,8 +247,8 @@ fn keeps_promises(f: &Function, pointers: &Pointers, copied: &Copied, calls: &[G
                 if k == c.as_param || !f.ty(*v).is_ptr() || !wants_all(&own) && !wants_all(p) {
                     return true;
                 }
-                let read_from = slot_of(f, *v).and_then(|s| chosen.get(&s)).map_or(*v, |c| c.from);
-                !meet(f, &source, &pointers.anywhere(f, read_from))
+                let read_from = slot_of(f, *v).and_then(|s| chosen.get(&s)).map(|c| c.from);
+                [Some(*v), read_from].into_iter().flatten().all(|v| !meet(f, &source, &pointers.anywhere(f, v)))
             })
     })
 }
