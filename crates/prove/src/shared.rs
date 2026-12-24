@@ -27,6 +27,7 @@ pub struct Ids {
     text: DefId,
     pub identical: DefId,
     pub system_memory: [DefId; 2],
+    asked_cpu: DefId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -127,6 +128,7 @@ impl<'p> Shared<'p> {
             permutation: id(sym::PERMUTATION),
             text: id(Symbol::intern("Fmt")),
             identical: id(Symbol::intern("identical")),
+            asked_cpu: id(Symbol::intern("asked_cpu")),
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
@@ -676,7 +678,7 @@ struct Reach<'a, 'p> {
 }
 impl Reach<'_, '_> {
     fn visit(&mut self, d: DefId) {
-        if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical].contains(&d) {
+        if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
             return;
         }
         if self.sh.ids.system_memory.contains(&d) {

@@ -14,6 +14,7 @@ pub const SHA256: u64 = if on_arm() { 1 << 6 } else { 1 << 61 }
 pub const AES_IN_VECTORS: u64 = 1 << 41 | 1 << 42
 const NEWER: u64 = 1 << 33 | 1 << 38 | 1 << 40 | 1 << 43 | 1 << 44 | 1 << 46
 
+@lang("asked_cpu")
 @cold
 @noinline
 fn asked() -> u64 {
