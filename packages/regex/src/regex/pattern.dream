@@ -33,6 +33,7 @@ const CHUNK: usize = 32
 const MOST_SKIPS: usize = 8
 const NO_CLASS: u16 = u16.MAX
 const WORTH_RUNS: usize = 512
+const LEADS_TRIED: usize = 16
 
 @derive(Clone)
 @sealed
@@ -1174,6 +1175,25 @@ impl Matcher {
                 After(at) => from = at
             }
         }
+        if !self.anchored &&
+            self.lead is Some(lead) &&
+            self.inner is Some(finder) &&
+            cache.tried <= cache.covered +| LEADS_TRIED
+        {
+            cache.reached_end = false
+            let (place, _) = finder.next(bytes, from)?
+            from = lead.start(bytes, from, place)
+            let end = self.run_forward(mut cache, bytes, from, Run {
+                searching: false,
+                earliest: false,
+                filter: false
+            })
+            if end is Some(e) {
+                cache.covered = cache.covered +| 1
+                return Some((from, e))
+            }
+            cache.tried = cache.tried +| 1
+        }
         let end = self.run_forward(mut cache, bytes, from, Run {
             searching: !self.anchored,
             earliest: false,
@@ -1694,13 +1714,13 @@ test "groups" {
 }
 
 test "a crowded cache starts again" {
-    let matcher = Matcher.new("[ab]+[cd]")?
+    let matcher = Matcher.new("[ab]+[cd](ef)*")?
     var cache = matcher.cache()
     expect matcher.find(mut cache, b"xabc", 0) == Some((1, 4))
     if cache.forward.states.len > 0 { cache.forward.index.fill(1) }
     if cache.backward.states.len > 0 { cache.backward.index.fill(1) }
     expect matcher.find(mut cache, b"aa", 0) is None
-    expect matcher.find(mut cache, b"abxbbacd", 0) == Some((3, 7))
+    expect matcher.find(mut cache, b"abxbbacef", 0) == Some((3, 9))
     expect cache.forward.seed != START || cache.backward.seed != START
 }
 

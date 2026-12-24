@@ -292,9 +292,15 @@ fn narrow<const N: usize>(bytes: [u8], test: Test, count: usize, mut out: [u64; 
         let high: Simd<u8, N> = Simd.load(test.high)
         let nibble: Simd<u8, N> = Simd.splat(15)
         let zero: Simd<u8, N> = Simd.splat(0)
-        each_block<N>(room, count, mut out, |v| {
-            (low.lookup(v & nibble) & high.lookup(v >> 4)).lanes_eq(zero).mask64()
-        }, test.flip)
+        each_block<N>(
+            room,
+            count,
+            mut out,
+            |v| {
+                (low.lookup(v & nibble) & high.lookup(v >> 4)).lanes_eq(zero).mask64()
+            },
+            test.flip
+        )
     }
 }
 
@@ -466,7 +472,10 @@ test "no match begins before the place that the filter names" {
         (r"\bka[a-z]* lo[a-z]*\b", [" ka", "lo ", "kalo", "ka", " lo", " ", "\n", "x", "é", "k"]),
         ("k.*x", ["k", "x", "\n", "a", "é", " ", "ka", "xx", "€", "kx"]),
         (r"(?i)kA\w+\blo\b", ["Ka", "ka", "lo", " ", "é", "Lo", "\n", "_", "-", "x"]),
-        (r"ka{2,30}b[^x]*(?:lo|x)+k", ["k", "aa", "b", "lo", "x", "aaaaaaaa", "é", " ", "kaab", "a"]),
+        (
+            r"ka{2,30}b[^x]*(?:lo|x)+k",
+            ["k", "aa", "b", "lo", "x", "aaaaaaaa", "é", " ", "kaab", "a"]
+        ),
         (r"(?m)^ka[a ]*lo$", ["ka", "lo", "\n", " ", "a", "\nka", "lo\n", "x", "\r\n", "k"]),
         (r"k\x00*\w?x", ["k", "\0", "x", "a", " ", "kx", "\0\0", "é", "\n", "_"])
     ] {

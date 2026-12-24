@@ -35,9 +35,11 @@ const MOST_WEIGHED: usize = 64
 const LONGEST: usize = 128
 const MOST_BEYOND: u32 = 1300
 const BUCKETS: usize = 8
-const QUIET: u32 = 4
-const WORTH_LEAPING: usize = 1024
 const PLACES: usize = 4
+const SPAN: usize = 8
+const BATCH: usize = 8
+const FIRST_BATCH: usize = 8
+const BESIDE: [f64; 4] = [1.0, 4.0, 1.5, 1.0]
 const KNOWN_BITS: usize = 65536
 const MOST_KNOWN: usize = 4096
 const MOST_CELLS: usize = 4096
@@ -635,8 +637,16 @@ struct Shape {
     first: u8 = 0
     or_second: u8 = 0
     second: u8 = 0
+    or_third: u8 = 0
+    third: u8 = 0
     first_at: usize = 0
     second_at: usize = 0
+    third_at: usize = 0
+}
+
+impl Shape {
+    @inline
+    fn reach(self) -> usize { max(self.first_at, max(self.second_at, self.third_at)) }
 }
 
 @derive(Clone)
@@ -646,14 +656,14 @@ pub struct Finder {
     texts: Vec<Vec<u8>>
     buckets: Vec<Vec<u32>>
     pair: Option<Shape>
-    window: usize
+    tested: [usize; PLACES]
     places: usize
     low: [[u8; 64]; 4]
     high: [[u8; 64]; 4]
     shared: [u64; 8]
     needed: [u64; 8]
     known: Vec<u64>
-    of_places: u32
+    of_places: u64
     shortest: usize
 }
 
@@ -685,6 +695,13 @@ impl Halves {
         halves
     }
 
+    fn allow(self, bucket: usize, mut low: [u8; 64], mut high: [u8; 64]) {
+        for k in 0..64usize {
+            if self.low >> (k & 15) as u32 & 1 == 1 { low[k] |= 1u8 << (bucket & 7) as u32 }
+            if self.high >> (k & 15) as u32 & 1 == 1 { high[k] |= 1u8 << (bucket & 7) as u32 }
+        }
+    }
+
     fn unite(mut self, other: Halves) {
         self.low |= other.low
         self.high |= other.high
@@ -703,7 +720,7 @@ impl Halves {
 }
 
 @inline
-fn mixed(four: u32) -> usize { (four *% 0x9E3779B1 >> 16) as usize }
+fn mixed(eight: u64) -> usize { (eight *% 0x9E37_79B9_7F4A_7C15 >> 48) as usize }
 
 fn folded_byte(set: ByteSet) -> Option<(u8, u8)> {
     if set.only() is Some(b) { return Some((0, b)) }
@@ -741,14 +758,14 @@ impl Finder {
             texts: move texts
             buckets: []
             pair: None
-            window: 0
+            tested: [0; PLACES]
             places: min(shortest, PLACES)
             low: [[0; 64]; 4]
             high: [[0; 64]; 4]
             shared: [0; 8]
-            needed: [0; 8]
+            needed: [1; 8]
             known: []
-            of_places: if shortest > 3 { u32.MAX } else { 0xFFFFFF }
+            of_places: 0
             shortest
         }
         if all.len == 1 { f.pair = pair_of(all[0]) }
@@ -756,13 +773,13 @@ impl Finder {
         f
     }
 
-    fn fill_masks(mut self)
+    fn choose_places(mut self)
         needs Alloc
     {
-        var lowest = 2.0e9
+        let shortest = self.shortest
         var shares: Vec<f64> = []
         for s in self.all {
-            for k in 0..self.shortest {
+            for k in 0..shortest {
                 shares.push(if k > 0 && s[k].is_same(s[k - 1]) {
                     shares[shares.len - 1]
                 } else {
@@ -770,18 +787,51 @@ impl Finder {
                 })
             }
         }
-        for at in 0..=self.shortest - self.places {
+        let share_at = |tested: [usize]| {
             var total = 0.0
-            for row in shares.chunks(self.shortest) {
+            for row in shares.chunks(shortest) {
                 var share = 1.0
-                for p in 0..self.places { share *= row[at + p] }
+                for k in tested { share *= row[k] }
                 total += share
             }
+            total
+        }
+        var (lowest, from) = (f64.INFINITY, 0usize)
+        for at in 0..=self.shortest - self.places {
+            let total = share_at([at, at + 1, at + 2, at + 3][..self.places])
             if total < lowest {
                 lowest = total
-                self.window = at
+                from = at
             }
         }
+        from = min(from, self.shortest -| SPAN)
+        let span = min(self.shortest - from, SPAN)
+        lowest = f64.INFINITY
+        for chosen in 1..1u32 << span as u32 {
+            if chosen.count_ones() as usize != self.places { continue }
+            var tested = [0usize; PLACES]
+            var (left, likelier) = (chosen, 1.0)
+            for k in 0..self.places {
+                tested[k] = from + left.trailing_zeros() as usize
+                left &= left -% 1
+                if k > 0 { likelier *= BESIDE[min(tested[k] -| tested[k - 1], 3)] }
+            }
+            let total = share_at(tested[..self.places]) * likelier
+            if total < lowest {
+                lowest = total
+                self.tested = tested
+            }
+        }
+        for k in self.places..PLACES { self.tested[k] = self.tested[0] }
+        for k in 0..self.places {
+            self.of_places |= 255u64 << (8 * (self.tested[k] -| self.tested[0])) as u32
+        }
+    }
+
+    fn fill_masks(mut self)
+        needs Alloc
+    {
+        self.choose_places()
         for _ in 0..BUCKETS { self.buckets.push([]) }
         let order = self.bucketed()
         for i in 0..order.len {
@@ -789,16 +839,13 @@ impl Finder {
             self.buckets[bucket].push(index as u32)
             self.gate(bucket, index)
             for p in 0..self.places {
-                let halves = Halves.of(self.all[index][self.window + p])
-                for k in 0..64usize {
-                    if halves.low >> (k & 15) as u32 & 1 == 1 {
-                        self.low[p][k] |= 1u8 << bucket as u32
-                    }
-                    if halves.high >> (k & 15) as u32 & 1 == 1 {
-                        self.high[p][k] |= 1u8 << bucket as u32
-                    }
-                }
+                Halves.of(self.all[index][self.tested[p]])
+                    .allow(bucket, mut self.low[p], mut self.high[p])
             }
+        }
+        for p in self.places..PLACES {
+            self.low[p] = [255; 64]
+            self.high[p] = [255; 64]
         }
         if self.all.len > BUCKETS && self.places >= 3 { self.know() }
     }
@@ -827,15 +874,9 @@ impl Finder {
         }
     }
     @inline
-    fn let_in(self, word: u64, hint: u8) -> u8 {
-        var (left, bits) = (hint, hint)
-        while bits != 0 {
-            let bucket = bits.trailing_zeros() as usize
-            let bit = bits & (0u8 -% bits)
-            bits ^= bit
-            if word & self.shared[bucket] != self.needed[bucket] { left ^= bit }
-        }
-        left
+    fn let_in(self, word: u64) -> u8 {
+        let shared: Simd<u64, 8> = Simd.load(self.shared)
+        (Simd.splat(word) & shared).lanes_eq(Simd.load(self.needed)).mask() as u8
     }
     fn bucketed(self) -> Vec<(usize, usize)>
         needs Alloc
@@ -850,7 +891,7 @@ impl Finder {
         for i in 0..n {
             var key = 0u32
             for p in 0..self.places {
-                let halves = Halves.of(self.all[i][self.window + p])
+                let halves = Halves.of(self.all[i][self.tested[p]])
                 key = key << 8 |
                     (halves.high.trailing_zeros() << 4 | halves.low.trailing_zeros()) & 255
             }
@@ -863,7 +904,7 @@ impl Finder {
         }
         var halves: Vec<Halves> = []
         for (_, i) in order {
-            for p in 0..self.places { halves.push(Halves.of(self.all[i][self.window + p])) }
+            for p in 0..self.places { halves.push(Halves.of(self.all[i][self.tested[p]])) }
         }
         var least: Vec<f64> = [f64.INFINITY; (n + 1) * (BUCKETS + 1)]
         var cut: Vec<usize> = [0; (n + 1) * (BUCKETS + 1)]
@@ -899,14 +940,15 @@ impl Finder {
     fn know(mut self)
         needs Alloc
     {
-        var all: Vec<u32> = []
+        var all: Vec<u64> = []
         for s in self.all {
-            var some: Vec<u32> = [0]
+            var some: Vec<u64> = [0]
             for p in 0..self.places {
-                var more: Vec<u32> = []
+                let shift = (8 * (self.tested[p] -| self.tested[0])) as u32
+                var more: Vec<u64> = []
                 for b in 0..256usize {
-                    if !s[self.window + p].has(b as u8) { continue }
-                    for four in some { more.push(four | (b as u32) << (p * 8) as u32) }
+                    if !s[self.tested[p]].has(b as u8) { continue }
+                    for four in some { more.push(four | (b as u64) << shift) }
                     if all.len + more.len > MOST_KNOWN { return }
                 }
                 some = move more
@@ -923,9 +965,9 @@ impl Finder {
     @inline
     fn may_be_at(self, bytes: [u8], at: usize) -> bool {
         if self.known.is_empty() { return true }
-        let place = at + self.window
-        if bytes.len < 4 || place > bytes.len - 4 { return true }
-        let bit = mixed(bytes.read<u32>(place) & self.of_places)
+        let place = at + self.tested[0]
+        if bytes.len < 8 || place > bytes.len - 8 { return true }
+        let bit = mixed(bytes.read<u64>(place) & self.of_places)
         self.known[bit >> 6] >> (bit & 63) as u32 & 1 == 1
     }
 
@@ -974,8 +1016,10 @@ impl Finder {
         if from > bytes.len || bytes.len - from < self.shortest { return None }
         match self.pair {
             Some(pair) => {
-                let reach = max(pair.first_at, pair.second_at)
-                let at = if bytes.len >= 32 + reach {
+                let reach = pair.reach()
+                let at = if bytes.len >= 64 + reach && has_newer_cpu_for(bytes.len) {
+                    self.next_pair_wide(pair, bytes, from)?
+                } else if bytes.len >= 32 + reach {
                     self.next_pair<32>(pair, bytes, from)?
                 } else if bytes.len >= 16 + reach {
                     self.next_pair<16>(pair, bytes, from)?
@@ -985,8 +1029,10 @@ impl Finder {
                 Some((at, 0))
             }
             None => {
-                let reach = self.window + self.places - 1
-                if bytes.len >= 32 + reach {
+                let reach = self.tested[self.places - 1]
+                if bytes.len >= 64 + reach && has_newer_cpu_for(bytes.len) {
+                    self.next_masked_wide(bytes, from)
+                } else if bytes.len >= 32 + reach {
                     self.next_masked<32>(bytes, from)
                 } else if bytes.len >= 16 + reach {
                     self.next_masked<16>(bytes, from)
@@ -999,44 +1045,57 @@ impl Finder {
 
     @inline
     fn next_pair<const N: usize>(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize>
-        requires N <= 32
+        requires N > 0 && N <= 64 && bytes.len >= N
     {
-        let p = slice_ptr(bytes)
-        let or_first: Simd<u8, N> = simd_splat(pair.or_first)
-        let first: Simd<u8, N> = simd_splat(pair.first)
-        let or_second: Simd<u8, N> = simd_splat(pair.or_second)
-        let second: Simd<u8, N> = simd_splat(pair.second)
-        let hits = |at: usize| {
-            let a = simd_eq(simd_or(simd_load<u8, N>(p.add(at + pair.first_at)), or_first), first)
-            let b =
-                simd_eq(simd_or(simd_load<u8, N>(p.add(at + pair.second_at)), or_second), second)
-            simd_and(a, b)
+        let Shape { first_at, second_at, third_at, .. } = pair
+        let reach = max(first_at, max(second_at, third_at))
+        let or_first: Simd<u8, N> = Simd.splat(pair.or_first)
+        let first: Simd<u8, N> = Simd.splat(pair.first)
+        let or_second: Simd<u8, N> = Simd.splat(pair.or_second)
+        let second: Simd<u8, N> = Simd.splat(pair.second)
+        let or_third: Simd<u8, N> = Simd.splat(pair.or_third)
+        let third: Simd<u8, N> = Simd.splat(pair.third)
+        let hits = |a: [u8], b: [u8], c: [u8], at: usize| {
+            (Simd.load(a[at..at + N]) | or_first).lanes_eq(first) &
+                (Simd.load(b[at..at + N]) | or_second).lanes_eq(second) &
+                (Simd.load(c[at..at + N]) | or_third).lanes_eq(third)
         }
-        let end = bytes.len - N - max(pair.first_at, pair.second_at)
-        var i = from
-        while i <= end {
-            while N == 32 && i + 96 <= end {
-                let (a, b, c, d) = (hits(i), hits(i + 32), hits(i + 64), hits(i + 96))
-                if simd_mask(simd_or(simd_or(a, b), simd_or(c, d))) != 0 { break }
-                i += 128
+        if reach > bytes.len - N { return None }
+        let end = bytes.len - N - reach
+        var (i, singly) = (from, from)
+        while i < end + N {
+            if i >= singly {
+                while i <= end && end - i > 3 * N {
+                    let a = bytes[i + first_at..][..4 * N]
+                    let b = bytes[i + second_at..][..4 * N]
+                    let c = bytes[i + third_at..][..4 * N]
+                    let low = hits(a, b, c, 0) | hits(a, b, c, N)
+                    let high = hits(a, b, c, 2 * N) | hits(a, b, c, 3 * N)
+                    if (low | high).mask64() != 0 { break }
+                    i += 4 * N
+                }
+                singly = i + 4 * N
             }
-            if i > end { break }
-            var mask = simd_mask(hits(i))
+            let start = min(i, end)
+            let (a, b) = (bytes[start + first_at..][..N], bytes[start + second_at..][..N])
+            var mask = hits(a, b, bytes[start + third_at..][..N], 0).mask64()
+            mask &= u64.MAX << (i - start) as u32
             while mask != 0 {
-                let at = i + ctz(mask) as usize
+                let at = start + ctz(mask) as usize
                 mask &= mask -% 1
                 if self.fits(bytes, 0, at) { return Some(at) }
             }
             i += N
         }
-        if i - end >= N { return None }
-        var mask = simd_mask(hits(end)) & (u32.MAX << (i - end) as u32)
-        while mask != 0 {
-            let at = end + ctz(mask) as usize
-            mask &= mask -% 1
-            if self.fits(bytes, 0, at) { return Some(at) }
-        }
         None
+    }
+
+    @newer_cpu
+    @noinline
+    fn next_pair_wide(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize>
+        requires bytes.len >= 64
+    {
+        self.next_pair<64>(pair, bytes, from)
     }
 
     fn next_pair_slowly(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize> {
@@ -1050,129 +1109,111 @@ impl Finder {
 
     @inline
     fn next_masked<const N: usize>(self, bytes: [u8], from: usize) -> Option<(usize, usize)>
-        requires N <= 32
+        requires N > 0 && N <= 64 && bytes.len >= N
     {
-        let p = slice_ptr(bytes)
-        let window = self.window
-        let places = self.places
-        let nibble: Simd<u8, N> = simd_splat(15u8)
-        let zero: Simd<u8, N> = simd_splat(0u8)
-        let low_a = simd_load<u8, N>(slice_ptr(self.low[0]))
-        let high_a = simd_load<u8, N>(slice_ptr(self.high[0]))
-        let low_b = simd_load<u8, N>(slice_ptr(self.low[1]))
-        let high_b = simd_load<u8, N>(slice_ptr(self.high[1]))
-        let low_c = simd_load<u8, N>(slice_ptr(self.low[2]))
-        let high_c = simd_load<u8, N>(slice_ptr(self.high[2]))
-        let low_d = simd_load<u8, N>(slice_ptr(self.low[3]))
-        let high_d = simd_load<u8, N>(slice_ptr(self.high[3]))
-        let classed = |at: usize, low: Simd<u8, N>, high: Simd<u8, N>| {
-            let v = simd_load<u8, N>(p.add(at))
-            simd_and(
-                simd_shuffle_bytes(low, simd_and(v, nibble)),
-                simd_shuffle_bytes(high, simd_shr(v, 4))
-            )
+        let window = self.tested[0]
+        let last = self.tested[self.places - 1] -| window
+        let at_b = min(self.tested[1] -| window, last)
+        let at_c = min(self.tested[2] -| window, last)
+        let at_d = min(self.tested[3] -| window, last)
+        let nibble: Simd<u8, N> = Simd.splat(15)
+        let zero: Simd<u8, N> = Simd.splat(0)
+        let low_a: Simd<u8, N> = Simd.load(self.low[0])
+        let high_a: Simd<u8, N> = Simd.load(self.high[0])
+        let low_b: Simd<u8, N> = Simd.load(self.low[1])
+        let high_b: Simd<u8, N> = Simd.load(self.high[1])
+        let low_c: Simd<u8, N> = Simd.load(self.low[2])
+        let high_c: Simd<u8, N> = Simd.load(self.high[2])
+        let low_d: Simd<u8, N> = Simd.load(self.low[3])
+        let high_d: Simd<u8, N> = Simd.load(self.high[3])
+        let buckets = |room: [u8]| {
+            let a: Simd<u8, N> = Simd.load(room[..N])
+            let b: Simd<u8, N> = Simd.load(room[at_b..at_b + N])
+            let c: Simd<u8, N> = Simd.load(room[at_c..at_c + N])
+            let d: Simd<u8, N> = Simd.load(room[at_d..at_d + N])
+            low_a.lookup(a & nibble) &
+                high_a.lookup(a >> 4) &
+                (low_b.lookup(b & nibble) & high_b.lookup(b >> 4)) &
+                (low_c.lookup(c & nibble) & high_c.lookup(c >> 4)) &
+                (low_d.lookup(d & nibble) & high_d.lookup(d >> 4))
         }
-        var found = [0u8; N]
-        let end = bytes.len - N - (window + places - 1)
-        var i = from
-        var skipped = 0u32
-        var quiet = 0u32
-        loop {
-            if N == 32 && quiet >= QUIET && end -| i >= WORTH_LEAPING {
-                i = self.leap(bytes, i)
-                quiet = 0
+        if window + last > bytes.len - N { return None }
+        let end = bytes.len - N - (window + last)
+        var masks = [0u64; BATCH]
+        var (i, batch) = (from, FIRST_BATCH)
+        while i <= end && end - i >= 64 {
+            let count = min(batch, (end - i) / 64)
+            let room = bytes[i + window..][..count * 64 + last]
+            var some = 0u64
+            for b in 0..count {
+                var mask = 0u64
+                for part in 0..64 / N {
+                    let found = buckets(room[b * 64 + part * N..][..N + last])
+                    mask |= (found.lanes_eq(zero).mask64() ^ every<N>()) << (part * N) as u32
+                }
+                masks[b] = mask
+                some |= ((mask != 0) as u64) << b as u32
             }
-            if i > end {
-                if i - end >= N { return None }
-                skipped = (i - end) as u32
-                i = end
-            }
-            var bits = classed(i + window, low_a, high_a)
-            if places > 1 { bits = simd_and(bits, classed(i + window + 1, low_b, high_b)) }
-            if places > 2 { bits = simd_and(bits, classed(i + window + 2, low_c, high_c)) }
-            if places > 3 { bits = simd_and(bits, classed(i + window + 3, low_d, high_d)) }
-            var mask = ~simd_mask(simd_eq(bits, zero)) & every<N>() & (u32.MAX << skipped)
-            quiet += 1
-            if mask != 0 {
-                quiet = 0
-                bits.store(mut found)
+            while some != 0 {
+                let b = ctz(some) as usize
+                some &= some -% 1
+                var mask = masks[b]
                 while mask != 0 {
-                    let k = ctz(mask) as usize
+                    let at = i + b * 64 + ctz(mask) as usize
                     mask &= mask -% 1
-                    if !self.may_be_at(bytes, i + k) { continue }
-                    var hint = found[k]
-                    if bytes.len - (i + k) >= 8 {
-                        hint = self.let_in(bytes.read<u64>(i + k), hint)
-                        if hint == 0 { continue }
-                    }
-                    if self.any_at(bytes, i + k, hint) is Some(index) {
-                        return Some((i + k, index))
-                    }
+                    if self.which_at(bytes, at) is Some(index) { return Some((at, index)) }
                 }
             }
-            if skipped > 0 { return None }
+            i += count * 64
+            batch = min(2 * batch, BATCH)
+        }
+        while i < end + N {
+            let start = min(i, end)
+            let found = buckets(bytes[start + window..][..N + last])
+            var mask = (found.lanes_eq(zero).mask64() ^ every<N>()) & u64.MAX << (i - start) as u32
+            while mask != 0 {
+                let at = start + ctz(mask) as usize
+                mask &= mask -% 1
+                if self.which_at(bytes, at) is Some(index) { return Some((at, index)) }
+            }
             i += N
         }
+        None
     }
 
     @inline
-    fn leap_by<const N: usize, const P: usize>(self, bytes: [u8], from: usize) -> usize
-        requires N <= 64 && P <= PLACES
-    {
-        let nibble: Simd<u8, N> = simd_splat(15u8)
-        let zero: Simd<u8, N> = simd_splat(0u8)
-        var low = [zero; P]
-        var high = [zero; P]
-        for k in 0..P {
-            low[k] = simd_load<u8, N>(slice_ptr(self.low[k]))
-            high[k] = simd_load<u8, N>(slice_ptr(self.high[k]))
+    fn which_at(self, bytes: [u8], at: usize) -> Option<usize> {
+        if !self.may_be_at(bytes, at) { return None }
+        let hint = if bytes.len - at >= 8 {
+            self.let_in(bytes.read<u64>(at))
+        } else {
+            self.hint_at(bytes, at)
         }
-        let buckets = |vectors: [Simd<u8, N>; P]| {
-            var bits: Simd<u8, N> = simd_splat(255u8)
-            for k in 0..P {
-                bits = bits &
-                    simd_shuffle_bytes(low[k], vectors[k] & nibble) &
-                    simd_shuffle_bytes(high[k], simd_shr(vectors[k], 4))
-            }
-            bits
-        }
-        var i = from
-        while bytes.len - i >= 2 * N + self.window + P {
-            let here = bytes[i + self.window..]
-            let any = buckets(vectors_at<N, P>(here)) | buckets(vectors_at<N, P>(here[N..]))
-            if any.lanes_eq(zero).mask64() != u64.MAX >> (64 - N) as u32 { break }
-            i += 2 * N
-        }
-        i
+        if hint == 0 { return None }
+        self.any_at(bytes, at, hint)
     }
+
     @newer_cpu
     @noinline
-    fn leap_wide(self, bytes: [u8], from: usize) -> usize {
-        match self.places {
-            4 => self.leap_by<64, 4>(bytes, from)
-            3 => self.leap_by<64, 3>(bytes, from)
-            2 => self.leap_by<64, 2>(bytes, from)
-            _ => from
-        }
+    fn next_masked_wide(self, bytes: [u8], from: usize) -> Option<(usize, usize)>
+        requires bytes.len >= 64
+    {
+        self.next_masked<64>(bytes, from)
     }
-    @noinline
-    fn leap(self, bytes: [u8], from: usize) -> usize {
-        if has_newer_cpu_for(bytes.len) { return self.leap_wide(bytes, from) }
-        match self.places {
-            4 => self.leap_by<32, 4>(bytes, from)
-            3 => self.leap_by<32, 3>(bytes, from)
-            2 => self.leap_by<32, 2>(bytes, from)
-            _ => from
+
+    @inline
+    fn hint_at(self, bytes: [u8], at: usize) -> u8 {
+        var hint = 255u8
+        for k in 0..self.places {
+            let b = bytes[at + self.tested[k]]
+            hint &= self.low[k][(b & 15) as usize] & self.high[k][(b >> 4) as usize]
         }
+        hint
     }
 
     fn next_masked_slowly(self, bytes: [u8], from: usize) -> Option<(usize, usize)> {
         for i in from..=bytes.len - self.shortest {
-            var hint = 255u8
-            for k in 0..self.places {
-                let b = bytes[i + self.window + k]
-                hint &= self.low[k][(b & 15) as usize] & self.high[k][(b >> 4) as usize]
-            }
+            let hint = self.hint_at(bytes, i)
             if hint != 0 && self.any_at(bytes, i, hint) is Some(index) { return Some((i, index)) }
         }
         None
@@ -1180,41 +1221,42 @@ impl Finder {
 }
 
 @inline
-fn vectors_at<const N: usize, const P: usize>(bytes: [u8]) -> [Simd<u8, N>; P]
-    requires bytes.len >= N + P
-{
-    let p = slice_ptr(bytes)
-    var all: [Simd<u8, N>; P] = [simd_splat(0u8); P]
-    for k in 0..P { all[k] = simd_load<u8, N>(p.add(k)) }
-    all
+fn every<const N: usize>() -> u64 {
+    if N >= 64 { u64.MAX } else { (1u64 << N as u32) - 1 }
 }
 
-@inline
-fn every<const N: usize>() -> u32 { if N == 32 { u32.MAX } else { (1u32 << N as u32) - 1 } }
-
 fn pair_of(sequence: [ByteSet]) -> Option<Shape> {
-    var best: Option<(f64, usize)> = None
-    var next: Option<(f64, usize)> = None
+    var rarest = [(f64.INFINITY, usize.MAX); 3]
     for i in 0..sequence.len {
         if folded_byte(sequence[i]) is None { continue }
-        let share = sequence[i].share()
-        if best is None || best is Some((s, _)) && share < s {
-            next = best
-            best = Some((share, i))
-        } else if next is None || next is Some((s, _)) && share < s {
-            next = Some((share, i))
+        var one = (sequence[i].share(), i)
+        for mut place in mut rarest {
+            if one.0 < place.0 {
+                let after = place
+                place = one
+                one = after
+            }
         }
     }
-    let (_, first_at) = best?
-    let (_, second_at) = if next is Some(n) {
-        n
-    } else {
-        if sequence.len > 1 { return None }
-        (0.0, first_at)
-    }
+    let first_at = rarest[0].1
+    if first_at >= sequence.len { return None }
+    let second_at = if rarest[1].1 < sequence.len { rarest[1].1 } else { first_at }
+    if second_at == first_at && sequence.len > 1 { return None }
+    let third_at = if rarest[2].1 < sequence.len { rarest[2].1 } else { second_at }
     let (or_first, first) = folded_byte(sequence[first_at])?
     let (or_second, second) = folded_byte(sequence[second_at])?
-    Some(Shape { or_first, first, or_second, second, first_at, second_at })
+    let (or_third, third) = folded_byte(sequence[third_at])?
+    Some(Shape {
+        or_first,
+        first,
+        or_second,
+        second,
+        or_third,
+        third,
+        first_at,
+        second_at,
+        third_at
+    })
 }
 
 fn literals(text: str, options: Options = Options {}) -> Literals
@@ -1604,6 +1646,25 @@ test "finders find what a slow search finds" {
             let from = Rand.below(len as u64 + 1) as usize
             if finder.next(bytes, from) != slowly(all, bytes, from) {
                 panic("{text} in {str.from_utf8(bytes):?} from {from}: {finder.next(bytes, from):?} for {slowly(all, bytes, from):?}")
+            }
+        }
+    }
+}
+
+test "finders look at every place before the end of a short and a long text" {
+    for text in ["ne", "needle", "needle|thread"] {
+        let found = Extractor { tree: parse([text], Options {})? }
+        let all = found.of(found.tree.root).exact else { panic("{text} is not exact") }
+        let finder = Finder.new(all)
+        let word = if text.split_once("|") is Some((first, _)) { first } else { text }
+        for len in [word.len, 63, 64, 100, 300, 421, 20000] {
+            var bytes: Vec<u8> = []
+            for _ in 0..len { bytes.push(b'-') }
+            for left in 0..=min(len, 600) { expect finder.next(bytes, len - left) == None }
+            let last = len - word.len
+            bytes[last..].copy_from(word.bytes)
+            for left in 0..=min(last, 600) {
+                expect finder.next(bytes, last - left) == Some((last, 0))
             }
         }
     }
