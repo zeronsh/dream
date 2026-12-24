@@ -1,6 +1,7 @@
 use std.intrinsics.{
-    align_of, for_size, int_to_ptr, is_copy, order_number, order_text, orders_by_number, orders_by_text, orders_numbers, prefetch, slice_ptr,
-    size_of, slice_from_raw, thread_ptr, unlikely
+    align_of, for_size, int_to_ptr, is_copy, order_number, order_text, orders_by_number,
+    orders_by_text, orders_numbers, prefetch, slice_ptr, size_of, slice_from_raw, thread_ptr,
+    unlikely
 }
 use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
@@ -1196,7 +1197,8 @@ fn head_at(text: [u8], from: usize) -> u64 {
     if left >= 8 { return text.read_be<u64>(from) }
     let gap = (8 - left) as u32 * 8
     if left >= 4 {
-        return (text.read_be<u32>(from) as u64) << 32 | (text.read_be<u32>(text.len - 4) as u64) << gap
+        return (text.read_be<u32>(from) as u64) << 32 |
+            (text.read_be<u32>(text.len - 4) as u64) << gap
     }
     let last = text.len - 1
     (text[from] as u64) << 56 |
@@ -1254,7 +1256,9 @@ impl<R: Beside> Packed<R> {
 @inline
 fn packed(bytes: [u8], aside: usize) -> Option<u64> {
     let (address, len) = (slice_ptr(bytes).address() as u64, bytes.len as u64)
-    if unlikely(address > PACKED_ADDRESS || len >= LONG) { return packed_aside(address, len, aside) }
+    if unlikely(address > PACKED_ADDRESS || len >= LONG) {
+        return packed_aside(address, len, aside)
+    }
     Some(address | len << PACKED_BITS)
 }
 
@@ -1270,7 +1274,9 @@ fn packed_aside(address: u64, len: u64, aside: usize) -> Option<u64> {
 @inline
 fn unpacked(at: u64) -> (usize, usize) {
     let (address, len) = ((at & PACKED_ADDRESS) as usize, at >> PACKED_BITS)
-    if unlikely(len == LONG) { return (nth<u64>(address, 0).load() as usize, nth<u64>(address, 1).load() as usize) }
+    if unlikely(len == LONG) {
+        return (nth<u64>(address, 0).load() as usize, nth<u64>(address, 1).load() as usize)
+    }
     (address, len as usize)
 }
 
@@ -1297,11 +1303,14 @@ fn sort_ended<R: Beside>(
     for i in 0..n
         invariant ended <= i
     {
-        if i + SOON < n { prefetch(int_to_ptr<u8>(p.add(i + SOON).peek().it.address() +% depth *% 8)) }
+        if i + SOON < n {
+            prefetch(int_to_ptr<u8>(p.add(i + SOON).peek().it.address() +% depth *% 8))
+        }
         var x = p.add(i).load()
         let len = unpacked(x.it.at).1
         if len <= depth *% 8 {
-            x.it.head = (len +% 8 -% depth *% 8) as u64 << PACKED_BITS | x.it.rest.number() & PACKED_ADDRESS
+            x.it.head =
+                (len +% 8 -% depth *% 8) as u64 << PACKED_BITS | x.it.rest.number() & PACKED_ADDRESS
             p.add(i).store(p.add(ended).load())
             p.add(ended).store(x)
             ended += 1
@@ -1396,7 +1405,8 @@ fn sort_in_place<T: Ord, R: Beside>(texts: ptr<Held<T>>, n: usize) -> bool
         if i + soon < n { prefetch(slice_ptr(texts.add(i + soon).peek().it.sort_text().bytes())) }
         let bytes = texts.add(i).peek().it.sort_text().bytes()
         let (first, second) = (nth<u64>(start, i *% words), nth<u64>(start, i *% words +% 1))
-        let is_known = first.load() == slice_ptr(bytes).address() as u64 && second.load() == bytes.len as u64
+        let is_known =
+            first.load() == slice_ptr(bytes).address() as u64 && second.load() == bytes.len as u64
         match packed(bytes, aside +% i *% ASIDE) {
             Some(at) if is_known => {
                 first.store(head_at(bytes, 0))
@@ -1429,7 +1439,9 @@ fn sort_beside<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     for i in 0..n
         invariant ready(all, i)
     {
-        if i + soon < n { prefetch(slice_ptr(order_text(p.add(i + soon).peek().it, order).bytes())) }
+        if i + soon < n {
+            prefetch(slice_ptr(order_text(p.add(i + soon).peek().it, order).bytes()))
+        }
         let bytes = order_text(p.add(i).peek().it, order).bytes()
         let at = packed(bytes, aside +% i *% ASIDE) else { return false }
         all.add(i).store(Held { it: Packed { head: head_at(bytes, 0), at, rest: i as u64 } })
@@ -1439,7 +1451,9 @@ fn sort_beside<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     for i in 0..n { nth<u32>(places, i).store(nth<Packed<u64>>(places, i).peek().rest as u32) }
     let sorted = (places +% n *% size_of<u32>() +% (line - 1)) & ~(line - 1)
     for i in 0..n {
-        if i + soon < n { prefetch(nth<Held<T>>(p.address(), nth<u32>(places, i + soon).load() as usize)) }
+        if i + soon < n {
+            prefetch(nth<Held<T>>(p.address(), nth<u32>(places, i + soon).load() as usize))
+        }
         let from = nth<u32>(places, i).load() as usize
         assume from < n
         nth<Held<T>>(sorted, i).store(p.add(from).load())
@@ -1498,7 +1512,11 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     if n <= TINY { return sort_tiny(p, n, less) }
     if for_size() { return sort_long_texts(p, n, less) }
     if runs_up_to(p, n, 1, less) <= 1 { return }
-    if n < u32.MAX as usize && (sort_in_place<T, ()>(p, n) || sort_in_place<T, Option<ptr<u8>>>(p, n)) { return }
+    if n < u32.MAX as usize &&
+        (sort_in_place<T, ()>(p, n) || sort_in_place<T, Option<ptr<u8>>>(p, n))
+    {
+        return
+    }
     sort_long_texts(p, n, less)
 }
 
