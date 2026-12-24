@@ -4,7 +4,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{ctz, str_from_bytes}
 use std.jsonindex.{
     AFTER_PLAIN, Cell, DEEPEST, Index, LINKS, LONGEST_QUICK, Level, Nesting, Shelf, plain_end,
-    print_some, quick_scalar
+    print_some, quick_scalar, read_as_tree
 }
 pub use std.jsonindex.{Fields, Items, Value}
 use std.map.Map
@@ -473,6 +473,13 @@ pub struct Reader {
     stack: Vec<Cell> = []
 }
 
+@only_with(read_as_tree)
+fn leave_stack(mut from: Reader)
+    needs Alloc
+{
+    take(mut from.stack).free()
+}
+
 impl Reader {
     fn finish(mut self)
         needs Alloc
@@ -489,8 +496,9 @@ impl Reader {
             }
         }
         if self.depth != 0 { fail self.mistake() }
-        take(mut self.stack).free()
+        leave_stack(mut self)
     }
+    @noinline
     fn fill(mut self)
         fails JsonError
     {
@@ -872,19 +880,26 @@ fn number_at(b: [u8], at: usize) -> Number
     n
 }
 
-@inline
-fn float_of(text: [u8], n: Number) -> f64
-    fails JsonError
-{
-    let x = if n.exact {
-        f64_from_decimal(n.digits, n.exponent, n.negative)
-    } else if n.start <= n.end &&
+@noinline
+fn float_of_many_digits(text: [u8], n: Number) -> f64 {
+    if n.start <= n.end &&
         n.end <= text.len &&
         parse_f64_prefix(text[..n.end], n.start) is Some((x, _))
     {
         x
     } else {
         f64.NAN
+    }
+}
+
+@inline
+fn float_of(text: [u8], n: Number) -> f64
+    fails JsonError
+{
+    let x = if n.exact {
+        f64_from_decimal(n.digits, n.exponent, n.negative)
+    } else {
+        float_of_many_digits(text, n)
     }
     if !x.is_finite() { fail BadNumber { at: n.start } }
     x
@@ -1225,7 +1240,7 @@ impl Reader {
         needs Alloc
         fails JsonError
     {
-        if self.index.next == 0 { self.index.for_tree = true }
+        if self.index.next == 0 { read_as_tree(mut self.index) }
         let (at, b) = self.next()?
         if b == b'"' { return Cell.text(self.string_at(at, b)?, false) }
         if b | 32 != b'\{' {

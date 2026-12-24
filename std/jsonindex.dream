@@ -165,7 +165,10 @@ fn turned(b: [u8]) -> Lanes
     requires b.len >= 64
 {
     let v: Simd<u8, 64> = Simd.load(b)
-    let (low, high): (Simd<u8, 64>, Simd<u8, 64>) = (Simd.load(TREE_BY_LOW), Simd.load(TREE_BY_HIGH))
+    let (low, high): (Simd<u8, 64>, Simd<u8, 64>) = (
+        Simd.load(TREE_BY_LOW),
+        Simd.load(TREE_BY_HIGH)
+    )
     var x = (simd_shuffle_bytes(low, v) & simd_shuffle_bytes(high, v >> 4)).view_as<u64, 8>()
     var t = (x ^ x >> 7) & Simd.splat(0x00aa_00aa_00aa_00aa)
     x ^= t ^ t << 7
@@ -258,7 +261,7 @@ pub struct Index {
     pub blocks: usize = 0
     pub ended: bool = false
     pub wrong: bool = false
-    pub for_tree: bool = false
+    for_tree: bool = false
     most: usize = BLOCKS
     one_value: bool = false
     end_of_value: usize = 0
@@ -388,12 +391,45 @@ fn some<const L: usize>(x: Simd<u64, L>) -> bool
 @inline
 fn last_lane<const L: usize>(x: u64) -> Simd<u64, L> { Simd.splat(x) }
 
+@only_with(end_of_value, end_of_open)
+@cold
+@noinline
+fn cut(mut index: Index, mut m: Masks, last: usize) {
+    let kept = u64.MAX >> (63 - last % 64) as u32
+    for k in last / 64..BLOCKS {
+        let kept = if k == last / 64 { kept } else { 0 }
+        keep_bits(mut m.control, k, kept)
+        keep_bits(mut m.open, k, kept)
+        keep_bits(mut m.close, k, kept)
+        keep_bits(mut m.comma, k, kept)
+        keep_bits(mut m.colon, k, kept)
+        keep_bits(mut m.digit, k, kept)
+        keep_bits(mut m.inside, k, kept)
+        keep_bits(mut m.begun, k, kept)
+        keep_bits(mut m.plain, k, kept)
+        keep_bits(mut m.expected, k, kept)
+        keep_bits(mut m.objects, k, kept)
+    }
+    index.blocks = last / 64 + 1
+    index.ended = true
+    index.inside = 0
+    index.expected = 0
+}
+
+pub fn read_as_tree(mut index: Index) { index.for_tree = true }
+
+@only_with(read_as_tree)
+fn fill_for_tree(mut index: Index, b: [u8]) {
+    if has_newer_cpu_for(b.len) { index.fill_tree_wide(b) } else { index.fill_by<32, 4, 1>(b) }
+}
+
 impl Index {
+    @inline
     pub fn fill(mut self, b: [u8]) {
-        if has_newer_cpu_for(b.len) {
-            if self.for_tree { self.fill_tree_wide(b) } else { self.fill_wide(b) }
-        } else if self.for_tree {
-            self.fill_by<32, 4, 1>(b)
+        if self.for_tree {
+            fill_for_tree(mut self, b)
+        } else if has_newer_cpu_for(b.len) {
+            self.fill_wide(b)
         } else {
             self.fill_by<32, 4, 0>(b)
         }
@@ -477,8 +513,7 @@ impl Index {
         var any: Simd<u64, 8> = Simd.splat(0)
         var at = 0usize
         while at <= BLOCKS - 8 && at <= b.len / 64 && b.len / 64 - at >= 8 {
-            let (slash, space, line, colon, comma, close, open, control) =
-                eight_rows(b[64 * at..])
+            let (slash, space, line, colon, comma, close, open, control) = eight_rows(b[64 * at..])
             any |= slash
             keep(mut self.slashes, at, slash)
             keep(mut m.blank, at, space | line)
@@ -726,7 +761,7 @@ impl Index {
                             m.objects.set(k, objects ^ now & 0u64 -% bit)
                             self.depth = 0
                             self.end_of_value = at + 1
-                            self.cut(mut m, place)
+                            cut(mut self, mut m, place)
                             return mixed == 0
                         }
                     }
@@ -740,30 +775,6 @@ impl Index {
         self.depth = depth
         self.floor = floor
         mixed == 0 && (!self.done || self.no_comma(m, outer))
-    }
-
-    @cold
-    @noinline
-    fn cut(mut self, mut m: Masks, last: usize) {
-        let kept = u64.MAX >> (63 - last % 64) as u32
-        for k in last / 64..BLOCKS {
-            let kept = if k == last / 64 { kept } else { 0 }
-            keep_bits(mut m.control, k, kept)
-            keep_bits(mut m.open, k, kept)
-            keep_bits(mut m.close, k, kept)
-            keep_bits(mut m.comma, k, kept)
-            keep_bits(mut m.colon, k, kept)
-            keep_bits(mut m.digit, k, kept)
-            keep_bits(mut m.inside, k, kept)
-            keep_bits(mut m.begun, k, kept)
-            keep_bits(mut m.plain, k, kept)
-            keep_bits(mut m.expected, k, kept)
-            keep_bits(mut m.objects, k, kept)
-        }
-        self.blocks = last / 64 + 1
-        self.ended = true
-        self.inside = 0
-        self.expected = 0
     }
 
     fn no_comma(self, m: Masks, from: usize) -> bool {
