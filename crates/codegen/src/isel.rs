@@ -55,6 +55,9 @@ pub trait Select<M: Machine> {
     fn mask_values(_: &Function) -> BitSet {
         BitSet::new(0)
     }
+    fn unclean_masks(_: &Function, _: &BitSet) -> BitSet {
+        BitSet::new(0)
+    }
     fn mask_params(&mut self, _: Block) {}
     fn mask_of(&mut self, _: Value) -> VReg {
         unreachable!("no mask registers")
@@ -90,6 +93,7 @@ pub struct Isel<'a, M: Machine> {
     vmap: Vec<VReg>,
     pub kmap: Vec<VReg>,
     pub masks: BitSet,
+    pub unclean: BitSet,
     pub wide: bool,
     pub chunk: u32,
     pub uses: Vec<u32>,
@@ -154,6 +158,7 @@ where
     let order = contiguous_order(&cfg, &loops, f.blocks.len());
     let nv = f.values.len();
     let ni = f.insts.len();
+    let masks = if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) };
     let mut s: Isel<M> = Isel {
         m,
         f,
@@ -162,7 +167,8 @@ where
         out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, high: wide, way, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
-        masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
+        unclean: if wide { Isel::<M>::unclean_masks(f, &masks) } else { BitSet::new(0) },
+        masks,
         wide,
         chunk: M::part_of(way),
         uses: vec![0; nv],

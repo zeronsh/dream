@@ -200,6 +200,9 @@ impl Machine for X64 {
     fn ways(_: &Module, f: &Function, cx: &Ctx) -> &'static [u8] {
         if f.has_wide_or_masked() && wide::has_masks(cx.cpu) { &[1] } else { &[0] }
     }
+    fn may_gain_by_masks(f: &Function, cpu: &Cpu) -> bool {
+        wide::has_masks(cpu) && !f.has_wide_or_masked() && wide::changes_lanes_of_masks(f)
+    }
     fn moves_whole_lines(cpu: &Cpu) -> bool {
         cpu.vector_bytes() == 64 && wide::has_masks(cpu)
     }

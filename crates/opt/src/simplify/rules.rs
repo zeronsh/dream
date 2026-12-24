@@ -693,11 +693,59 @@ impl Simplifier<'_> {
             return self.join_compares(a, b, false);
         }
         if ty.is_vector()
-            && let Some(r) = self.joined_shuffles(a, b, ty)
+            && let Some(r) = self.joined_shuffles(a, b, ty).or_else(|| self.tests_at_once(a, b))
         {
             return Some(r);
         }
         self.byte_permutation(a, b, ty).or_else(|| self.majority(Or, a, b)).or_else(|| self.common_and(Or, a, b))
+    }
+
+    fn tests_at_once(&mut self, a: Value, b: Value) -> Option<Value> {
+        let ((x, over_x), (y, over_y)) = (self.lanes_that_differ_from_zero(a)?, self.lanes_that_differ_from_zero(b)?);
+        if self.f.ty(x) != self.f.ty(y) {
+            return None;
+        }
+        let part = |s: &Self, v: Value| match s.def(v) {
+            Inst::Bin(BinOp::And, v, c) if s.vector_constant(c).is_some() => (v, Some(c)),
+            _ => (v, None),
+        };
+        let ((x, y), shared) = match (part(self, x), part(self, y)) {
+            ((x, Some(c)), (y, Some(d))) if c == d => ((x, y), Some(c)),
+            _ => ((x, y), None),
+        };
+        let within = |s: &mut Self, v: Value, over: Option<Value>| over.map_or(v, |m| s.bin(BinOp::And, v, m));
+        let (x, y) = (within(self, x, over_x), within(self, y, over_y));
+        let either = self.bin(BinOp::Or, x, y);
+        let tested = shared.map_or(either, |c| self.bin(BinOp::And, either, c));
+        let ty = self.f.ty(tested);
+        let zero = self.vconst(ty, vec![0; ty.bytes() as usize].into());
+        Some(self.cmp(Cc::Ne, tested, zero))
+    }
+    fn lanes_that_differ_from_zero(&self, v: Value) -> Option<(Value, Option<Value>)> {
+        let tested = |v: Value| match self.def(v) {
+            Inst::Cmp(Cc::Ne, x, z) if self.single(v) && self.f.ty(x) == self.f.ty(v) && self.whole_mask(z) == Some(false) => Some(x),
+            _ => None,
+        };
+        if let Some(x) = tested(v) {
+            return Some((x, None));
+        }
+        let Inst::Bin(BinOp::And, p, q) = self.def(v) else { return None };
+        if !self.single(v) {
+            return None;
+        }
+        let one = |p: Value, q: Value| self.lanes_are_whole(q, 4).then(|| tested(p)).flatten().map(|x| (x, Some(q)));
+        one(p, q).or_else(|| one(q, p))
+    }
+    fn lanes_are_whole(&self, v: Value, depth: u32) -> bool {
+        let whole = |v: Value| depth > 0 && self.lanes_are_whole(v, depth - 1);
+        match self.def(v) {
+            Inst::Cmp(..) | Inst::Fcmp(..) => true,
+            Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor, a, b) => whole(a) && whole(b),
+            Inst::Un(UnOp::Not, a) => whole(a),
+            Inst::Cast(CastOp::Sext, _, a) => self.f.ty(a).scalar() == Type::B1 || whole(a),
+            Inst::Shuffle(a, b, _) => whole(a) && whole(b),
+            _ => self.whole_mask(v).is_some(),
+        }
     }
 
     fn rotate(&mut self, x: Value, left: Value, right: Value, w: u32) -> Option<Value> {

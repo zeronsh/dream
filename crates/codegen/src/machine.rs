@@ -181,6 +181,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn ways(_: &Module, _: &Function, _: &Ctx) -> &'static [u8] {
         &[0]
     }
+    fn may_gain_by_masks(_: &Function, _: &Cpu) -> bool {
+        false
+    }
     fn withheld(_: u8) -> RegSet {
         Self::MASK_TEMP
     }

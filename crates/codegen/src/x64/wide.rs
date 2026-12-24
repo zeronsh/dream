@@ -144,6 +144,36 @@ pub fn mask_values(f: &Function) -> BitSet {
     }
 }
 
+pub fn unclean_masks(f: &Function, masks: &BitSet) -> BitSet {
+    let mut unclean = BitSet::new(f.values.len());
+    for n in f.insts.iter().filter(|n| matches!(n.op, Inst::Shuffle(..)) && masks.contains(n.first.0 as usize) && f.ty(n.first).lanes() < 8) {
+        unclean.insert(n.first.0 as usize);
+    }
+    let mut left = unclean.clone();
+    let mut cleaned = |v: Value| _ = left.remove(v.0 as usize);
+    for b in f.blocks.ids() {
+        for i in &f.blocks[b].insts {
+            match f.insts[*i].op {
+                Inst::Select(_, x, y) if f.ty(x).bytes() >= 16 && !masks.contains(f.insts[*i].first.0 as usize) => [x, y].into_iter().for_each(&mut cleaned),
+                Inst::Bin(BinOp::And, x, y) if masks.contains(f.insts[*i].first.0 as usize) && [x, y].iter().any(|v| !unclean.contains(v.0 as usize)) => {}
+                op => f.operands(&op, &mut cleaned),
+            }
+        }
+        f.term_operands(&f.blocks[b].term, &mut cleaned);
+    }
+    left
+}
+
+pub fn changes_lanes_of_masks(f: &Function) -> bool {
+    let chooses = |n: &InstNode| matches!(n.op, Inst::Select(k, a, _) if f.ty(k).is_vector() && f.ty(a).is_vector());
+    let resizes = |n: &InstNode| matches!(n.op, Inst::Cast(CastOp::Sext | CastOp::Trunc, _, a) if f.ty(a).is_vector() && f.ty(a).is_int());
+    if !f.insts.iter().any(chooses) || !f.insts.iter().any(resizes) {
+        return false;
+    }
+    let masks = mask_values(f);
+    f.insts.iter().any(|n| resizes(n) && matches!(n.op, Inst::Cast(_, _, a) if masks.contains(a.0 as usize) && f.ty(a).scalar() != Type::B1) && masks.contains(n.first.0 as usize))
+}
+
 fn masked_form(i: &MInst, sb: u32) -> Option<Vop> {
     if i.op == Op::VShift {
         let lane = match i.sub & 15 {
@@ -693,6 +723,9 @@ impl Isel<'_, X64> {
             Inst::Shuffle(a, b, m) => match taken(self.f, a, b, &self.f.consts[m]).unwrap() {
                 Taken::Lanes(v, at) => {
                     let k = self.mask(v);
+                    if at == 0 && self.unclean.contains(r.0 as usize) {
+                        return self.copy(d, k);
+                    }
                     self.take_lanes(d, k, self.ty(v).lanes(), at, lanes);
                 }
                 Taken::Halves(x, y) => {

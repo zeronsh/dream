@@ -1,0 +1,36 @@
+func @two_kinds(v0: i64x4, v1: i64x4, v2: i64x4, v3: i64x4) -> i64x4 export {
+b0:
+  v4 = vconst.i64x4 x00000080ffffffff00000080ffffffff00000080ffffffff00000080ffffffff
+  v5 = vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000
+  v6 = cmp.eq v2, v3
+  v7 = cmp.sgt v2, v3
+  v8 = and v0, v4
+  v9 = cmp.ne v8, v5
+  v10 = and v9, v6
+  v11 = and v1, v4
+  v12 = cmp.ne v11, v5
+  v13 = and v7, v12
+  v14 = or v10, v13
+  ret v14
+}
+
+func @one_mask_is_not_of_whole_lanes(v0: i64x4, v1: i64x4, v2: i64x4, v3: i64x4) -> i64x4 export {
+b0:
+  v5 = vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000
+  v7 = cmp.sgt v2, v3
+  v9 = cmp.ne v0, v5
+  v10 = and v9, v2
+  v12 = cmp.ne v1, v5
+  v13 = and v7, v12
+  v14 = or v10, v13
+  ret v14
+}
+
+func @without_masks(v0: i32x4, v1: i32x4) -> i32x4 export {
+b0:
+  v2 = vconst.i32x4 x00000000000000000000000000000000
+  v3 = cmp.ne v0, v2
+  v4 = cmp.ne v1, v2
+  v5 = or v3, v4
+  ret v5
+}

@@ -499,6 +499,9 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
                 cycles += rest / whole as f64;
             }
             let per = cycles / vf as f64;
+            if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
+                eprintln!("{vf} lanes in {bytes} bytes: {per:.3} cycles an element, one at a time {scalar_cycles:.2}");
+            }
             if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * 0.97 }) {
                 best = Some((per, vf, bytes));
             }

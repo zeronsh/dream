@@ -109,6 +109,8 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     }
 }
 
+const CLEARLY: f64 = 0.95;
+
 fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
@@ -120,7 +122,14 @@ where
     }
     let mut best: Option<(f32, MFunc<M>, flow::Flow, resolve::Allocation)> = None;
     let mut failure = String::new();
-    for &way in M::ways(m, f, cx) {
+    let masked = M::may_gain_by_masks(f, cx.cpu) && {
+        let [plain, masked] = [0, 1].map(|way| {
+            let s = select::<M>(m, f, &m.decls[id].given, cx, way);
+            timing::estimate(&s.f, &s.fl, cx.cpu).iter().map(|l| l.cycles * s.f.blocks[mir::MBlock(l.block)].freq as f64).sum::<f64>()
+        });
+        masked < plain * CLEARLY
+    };
+    for &way in if masked { &[1] } else { M::ways(m, f, cx) } {
         let s = select::<M>(m, f, &m.decls[id].given, cx, way);
         let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
         match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {

@@ -1,4 +1,4 @@
-use super::wide::mask_values;
+use super::wide::{mask_values, unclean_masks};
 use super::{MInst, Op, X64};
 use crate::isel::{Am, Isel, Jump, Select, Src, near};
 use crate::mir::*;
@@ -16,6 +16,9 @@ impl Select<X64> for Isel<'_, X64> {
     const SPLITS: bool = true;
     fn mask_values(f: &Function) -> BitSet {
         mask_values(f)
+    }
+    fn unclean_masks(f: &Function, masks: &BitSet) -> BitSet {
+        unclean_masks(f, masks)
     }
     fn mask_params(&mut self, b: Block) {
         self.convert_params(b)

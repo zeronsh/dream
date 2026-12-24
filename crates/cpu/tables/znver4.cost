@@ -138,14 +138,14 @@ FConvertWiden 3 1 fp23 / 4 2 fp12+fp23 / 6 2 3*fp12+3*fp23
 FConvertNarrow 3 1 fp23 / 6 2 fp12+fp23 / 7 2 3*fp12+3*fp23
 IntToFloat 8 2 2*fp23
 FloatToInt 8 2 fp23+fst0
-VCmpMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
-FCmpMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
+VCmpMask 3 1 fp12 / 4 1 fp12 / 5 1 2*fp12
+FCmpMask 3 1 fp12 / 4 1 fp12 / 5 1 2*fp12
 VTestMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
 MaskToV 1 1 fp0123 / 1 1 fp0123 / 1 1 2*fp0123
 VToMask 3 1 fp01 / 4 1 fp01 / 5 1 2*fp01
-KLogic 1 1 fp23
-KLogic64 1 1 2*fp23
-KShift 1 1 fp23
+KLogic 1 1 fp12
+KLogic64 1 1 2*fp12
+KShift 1 1 fp12
 KUnpack 1 1 2*fp23
 KToGpr 8 1 fst0
 GprToK 8 2 fp1
