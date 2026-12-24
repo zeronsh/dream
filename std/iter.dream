@@ -286,7 +286,7 @@ pub trait Iter<T> {
         let Some(first) = it.next() else { return true }
         var last = move first
         for x in move it {
-            if x < last { return false }
+            if x.cmp(last) is Less { return false }
             last = move x
         }
         true

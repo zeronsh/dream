@@ -2,7 +2,7 @@ use std.traits.{Eq, Ord}
 
 @lang("sorted")
 pub ghost fn sorted<T: Ord>(xs: [T]) -> bool {
-    forall i in 1..xs.len: xs[i - 1] <= xs[i]
+    forall i in 1..xs.len: !(xs[i - 1].cmp(xs[i]) is Greater)
 }
 
 @lang("permutation")

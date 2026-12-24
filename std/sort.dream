@@ -1518,6 +1518,11 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     sort_long_texts(p, n, less)
 }
 
+@inline
+fn is_before<T: Ord>(a: T, b: T) -> bool {
+    if orders_floats(|a: T, b: T| a.cmp(b)) { a.cmp(b) is Less } else { a < b }
+}
+
 impl<T> [T] {
     @never_loses("T")
     pub fn sort(mut self)
@@ -1572,7 +1577,7 @@ impl<T> [T] {
                 slice_ptr(self).cast<Held<T>>(),
                 self.len,
                 true,
-                |a, b| if orders_floats(key) { key(a).cmp(key(b)) is Less } else { key(a) < key(b) }
+                |a, b| is_before(key(a), key(b))
             )
         }
         assume permutation(old(self), self)
@@ -1619,7 +1624,7 @@ impl<T> [T] {
             let space = borrow_space(p, n, few<T>(), false)
             var finished = false
             defer { space.end(p, finished) }
-            select_with(p, n, index, space.at.add(space.kept), |a, b| a < b)
+            select_with(p, n, index, space.at.add(space.kept), |a, b| is_before(a, b))
             finished = true
         }
         assume permutation(old(self), self)
@@ -1648,7 +1653,7 @@ impl<T> [T] {
         for i in 1..self.len
             invariant sorted(self[..i])
         {
-            if self[i] < self[i - 1] { return false }
+            if self[i].cmp(self[i - 1]) is Less { return false }
         }
         true
     }
@@ -2297,6 +2302,29 @@ test "a long text beside many whose first eight bytes differ at their end" {
             expected.sort_by(|a, b| a.cmp(b).then(Equal))
             if by_key { all.sort_by(|a, b| a.cmp(b)) } else { all.sort() }
             expect all == expected
+        }
+    }
+}
+
+test "what is no number goes last whatever says the order" {
+    let odd = [f64.NAN, 2.0, -f64.NAN, -0.0, 0.0, 1.5, -f64.INFINITY, 1.0]
+    for n in [2usize, 7, 20, 33, 70, 300, 9000] {
+        var all: Vec<(f64, u32)> = []
+        for i in 0..n { all.push((odd[(i * 5 + i / 3) % 8], i as u32)) }
+        var expected = all.clone()
+        expected.sort_by(|a, b| a.0.cmp(b.0).then(a.1.cmp(b.1)))
+        var plain: Vec<f64> = all.iter().map(|p| p.0).collect()
+        expect !plain.is_sorted() && !plain.iter().is_sorted()
+        let k = n / 2
+        assert k < plain.len
+        plain.select(k)
+        expect plain[k].cmp(expected[k].0) is Equal
+        for i in 0..k { expect !(plain[i].cmp(plain[k]) is Greater) }
+        plain.sort()
+        expect plain.is_sorted() && plain.iter().is_sorted()
+        all.sort_by_key(|p| { let half = p.0 / 2.0; half })
+        for i in 0..n {
+            expect all[i].1 == expected[i].1 && plain[i].cmp(expected[i].0) is Equal
         }
     }
 }
