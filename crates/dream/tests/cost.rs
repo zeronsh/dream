@@ -22,7 +22,7 @@ const SIZES: [(&str, &str, u64); 11] = [
     ("bench/programs/word_count", "-O", 54_000),
     ("bench/large/database", "-O", 277_000),
     ("apps/dfd/main", "--small", 560_000),
-    ("apps/djq/main", "--small", 832_000),
+    ("apps/djq/main", "--small", 770_000),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
