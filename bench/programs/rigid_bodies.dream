@@ -1,0 +1,417 @@
+const PILES: usize = 10
+const BASE: usize = 14
+const COUNT: usize = 1 + PILES * (BASE * (BASE + 1) / 2 + 1)
+const MOST_CONTACTS: usize = 8192
+const TABLE: usize = 16384
+const ITERATIONS: usize = 10
+const GRAVITY: f32 = -10.0
+const FRICTION: f32 = 0.6
+
+struct Place {
+    x: f32
+    y: f32
+    c: f32 = 1.0
+    s: f32 = 0.0
+}
+
+struct Motion {
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    spin: f32 = 0.0
+    inv_mass: f32 = 0.0
+    inv_inertia: f32 = 0.0
+}
+
+struct Vec2 {
+    x: f32 = 0.0
+    y: f32 = 0.0
+}
+
+struct Bounds {
+    left: f32 = 0.0
+    right: f32 = 0.0
+    bottom: f32 = 0.0
+    top: f32 = 0.0
+}
+
+struct Key {
+    at: f32
+    id: u32
+}
+
+struct Corner {
+    at: Vec2 = Vec2 {}
+    code: u32 = 0
+}
+
+struct Touch {
+    ra: Vec2 = Vec2 {}
+    rb: Vec2 = Vec2 {}
+    push: f32 = 0.0
+    rub: f32 = 0.0
+    mass_push: f32 = 0.0
+    mass_rub: f32 = 0.0
+    bias: f32 = 0.0
+    feature: u32 = 0
+}
+
+struct Contact {
+    a: u32
+    b: u32
+    count: u32 = 0
+    normal: Vec2
+    touches: [Touch; 2] = [Touch {}; 2]
+}
+
+struct World {
+    places: Vec<Place>
+    motions: Vec<Motion>
+    halves: Vec<Vec2>
+    bounds: Vec<Bounds>
+    in_order: Vec<Bounds>
+    keys: Vec<Key>
+    table: Vec<u32>
+}
+
+fn vec2(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+
+impl Vec2 {
+    fn dot(self, b: Vec2) -> f32 { self.x * b.x + self.y * b.y }
+    fn times(self, k: f32) -> Vec2 { vec2(self.x * k, self.y * k) }
+}
+
+impl Sub for Vec2 {
+    fn sub(self, b: Vec2) -> Vec2 { vec2(self.x - b.x, self.y - b.y) }
+}
+
+impl Place {
+    fn to_world(self, v: Vec2) -> Vec2 {
+        vec2(self.x + (self.c * v.x - self.s * v.y), self.y + (self.s * v.x + self.c * v.y))
+    }
+}
+
+fn clip(edge: [Corner; 2], normal: Vec2, offset: f32, code: u32) -> [Corner; 2]? {
+    var out = [Corner {}; 3]
+    var n = 0usize
+    let (d0, d1) = (normal.dot(edge[0].at) - offset, normal.dot(edge[1].at) - offset)
+    if d0 <= 0.0 {
+        out[n] = edge[0]
+        n += 1
+    }
+    if d1 <= 0.0 {
+        out[n] = edge[1]
+        n += 1
+    }
+    if d0 * d1 < 0.0 {
+        let t = d0 / (d0 - d1)
+        let (p, q) = (edge[0].at, edge[1].at)
+        out[n] = Corner { at: vec2(p.x + t * (q.x - p.x), p.y + t * (q.y - p.y)), code }
+        n += 1
+    }
+    if n < 2 { None } else { Some([out[0], out[1]]) }
+}
+
+fn facing_edge(p: Place, half: Vec2, normal: Vec2) -> ([Corner; 2], u32) {
+    let nx = -(p.c * normal.x + p.s * normal.y)
+    let ny = -(p.c * normal.y - p.s * normal.x)
+    let (edge, first, second) = if nx.abs() > ny.abs() {
+        if nx > 0.0 {
+            (0u32, vec2(half.x, -half.y), vec2(half.x, half.y))
+        } else {
+            (1u32, vec2(-half.x, half.y), vec2(-half.x, -half.y))
+        }
+    } else if ny > 0.0 {
+        (2u32, vec2(half.x, half.y), vec2(-half.x, half.y))
+    } else {
+        (3u32, vec2(-half.x, -half.y), vec2(half.x, -half.y))
+    }
+    ([Corner { at: p.to_world(first), code: 0 }, Corner { at: p.to_world(second), code: 1 }], edge)
+}
+
+fn slot_of(a: u32, b: u32) -> usize { ((a << 16 | b) *% 0x9e3779b1 >> 18) as usize }
+
+fn take_impulses(mut contact: Contact, old: [Contact], table: [u32]) {
+    var slot = slot_of(contact.a, contact.b)
+    while table[slot] != 0 {
+        let before = old[table[slot] as usize - 1]
+        if before.a == contact.a && before.b == contact.b {
+            for mut touch in mut contact.touches[..contact.count as usize] {
+                for past in before.touches[..before.count as usize] {
+                    if past.feature == touch.feature {
+                        touch.push = past.push
+                        touch.rub = past.rub
+                    }
+                }
+            }
+            return
+        }
+        slot = (slot + 1) % TABLE
+    }
+}
+
+fn apply(mut a: Motion, mut b: Motion, t: Touch, impulse: Vec2) {
+    a.vx -= a.inv_mass * impulse.x
+    a.vy -= a.inv_mass * impulse.y
+    a.spin -= a.inv_inertia * (t.ra.x * impulse.y - t.ra.y * impulse.x)
+    b.vx += b.inv_mass * impulse.x
+    b.vy += b.inv_mass * impulse.y
+    b.spin += b.inv_inertia * (t.rb.x * impulse.y - t.rb.y * impulse.x)
+}
+
+fn approach(a: Motion, b: Motion, t: Touch) -> Vec2 {
+    vec2(
+        b.vx - b.spin * t.rb.y - (a.vx - a.spin * t.ra.y),
+        b.vy + b.spin * t.rb.x - (a.vy + a.spin * t.ra.x)
+    )
+}
+
+impl World {
+    fn collide(self, a: u32, b: u32, inv_dt: f32) -> Contact? {
+        let (pa, pb) = (self.places[a as usize], self.places[b as usize])
+        let (ha, hb) = (self.halves[a as usize], self.halves[b as usize])
+        let (dx, dy) = (pb.x - pa.x, pb.y - pa.y)
+        let da = vec2(pa.c * dx + pa.s * dy, pa.c * dy - pa.s * dx)
+        let db = vec2(pb.c * dx + pb.s * dy, pb.c * dy - pb.s * dx)
+        let rc = (pa.c * pb.c + pa.s * pb.s).abs()
+        let rs = (pa.c * pb.s - pa.s * pb.c).abs()
+        let face_a = vec2(
+            da.x.abs() - ha.x - (rc * hb.x + rs * hb.y),
+            da.y.abs() - ha.y - (rs * hb.x + rc * hb.y)
+        )
+        if face_a.x > 0.0 || face_a.y > 0.0 { return None }
+        let face_b = vec2(
+            db.x.abs() - hb.x - (rc * ha.x + rs * ha.y),
+            db.y.abs() - hb.y - (rs * ha.x + rc * ha.y)
+        )
+        if face_b.x > 0.0 || face_b.y > 0.0 { return None }
+        var (axis, gap) = (0u32, face_a.x)
+        if face_a.y > 0.95 * gap + 0.01 * ha.y { (axis, gap) = (1, face_a.y) }
+        if face_b.x > 0.95 * gap + 0.01 * hb.x { (axis, gap) = (2, face_b.x) }
+        if face_b.y > 0.95 * gap + 0.01 * hb.y { axis = 3 }
+        let (from_b, upright) = (axis >= 2, axis & 1 == 1)
+        let (own, other, own_half, other_half, d) = if from_b {
+            (pb, pa, hb, ha, db)
+        } else {
+            (pa, pb, ha, hb, da)
+        }
+        let (along, across) = (vec2(own.c, own.s), vec2(-own.s, own.c))
+        let (face, side, face_half, side_half, toward) = if upright {
+            (across, along, own_half.y, own_half.x, d.y)
+        } else {
+            (along, across, own_half.x, own_half.y, d.x)
+        }
+        let normal = if toward > 0.0 { face } else { face.times(-1.0) }
+        let front = if from_b { normal.times(-1.0) } else { normal }
+        let center = vec2(own.x, own.y)
+        let (front_at, side_at) = (center.dot(front) + face_half, center.dot(side))
+        let (edge, facing) = facing_edge(other, other_half, front)
+        let once = clip(edge, side.times(-1.0), side_half - side_at, 2)?
+        let twice = clip(once, side, side_half + side_at, 3)?
+        let (ma, mb) = (self.motions[a as usize], self.motions[b as usize])
+        let inv_mass = ma.inv_mass + mb.inv_mass
+        let tangent = vec2(normal.y, -normal.x)
+        var contact = Contact { a, b, normal }
+        for corner in twice {
+            let depth = front.dot(corner.at) - front_at
+            if depth > 0.0 { continue }
+            let at = corner.at - front.times(depth)
+            let (ra, rb) = (vec2(at.x - pa.x, at.y - pa.y), vec2(at.x - pb.x, at.y - pb.y))
+            let (an, bn) = (ra.x * normal.y - ra.y * normal.x, rb.x * normal.y - rb.y * normal.x)
+            let (at, bt) = (
+                ra.x * tangent.y - ra.y * tangent.x,
+                rb.x * tangent.y - rb.y * tangent.x
+            )
+            let excess = depth + 0.01
+            contact.touches[contact.count as usize] = Touch {
+                ra,
+                rb,
+                mass_push: 1.0 /
+                    (inv_mass + ma.inv_inertia * (an * an) + mb.inv_inertia * (bn * bn)),
+                mass_rub: 1.0 /
+                    (inv_mass + ma.inv_inertia * (at * at) + mb.inv_inertia * (bt * bt)),
+                bias: -0.2 * inv_dt * (if excess < 0.0 { excess } else { 0.0 }),
+                feature: axis << 8 | facing << 4 | corner.code,
+            }
+            contact.count += 1
+        }
+        if contact.count > 0 { Some(contact) } else { None }
+    }
+    fn remember(mut self, old: [Contact]) {
+        self.table.fill(0)
+        for (i, contact) in old.iter().enumerate() {
+            var slot = slot_of(contact.a, contact.b)
+            while self.table[slot] != 0 { slot = (slot + 1) % TABLE }
+            self.table[slot] = i as u32 + 1
+        }
+    }
+    fn sort_axis(mut self) {
+        let n = self.bounds.len
+        let (places, halves) = (self.places[..n], self.halves[..n])
+        for i in 0..n {
+            let (p, half) = (places[i], halves[i])
+            let (c, s) = (p.c.abs(), p.s.abs())
+            let (wide, high) = (c * half.x + s * half.y, s * half.x + c * half.y)
+            self.bounds[i] = Bounds {
+                left: p.x - wide,
+                right: p.x + wide,
+                bottom: p.y - high,
+                top: p.y + high
+            }
+        }
+        for mut key in mut self.keys { key.at = self.bounds[key.id as usize].left }
+        for i in 1..self.keys.len {
+            let key = self.keys[i]
+            var to = i
+            while to > 0 && self.keys[to - 1].at > key.at {
+                self.keys[to] = self.keys[to - 1]
+                to -= 1
+            }
+            self.keys[to] = key
+        }
+        for i in 0..n { self.in_order[i] = self.bounds[self.keys[i].id as usize] }
+    }
+    fn find_contacts(mut self, mut fresh: Vec<Contact>, old: [Contact], inv_dt: f32)
+        needs Alloc
+    {
+        self.remember(old)
+        fresh.clear()
+        let (in_order, keys) = (self.in_order[..], self.keys[..self.in_order.len])
+        for i in 0..in_order.len {
+            let (one, id) = (in_order[i], keys[i].id)
+            for k in i + 1..in_order.len {
+                let other = in_order[k]
+                if other.left > one.right { break }
+                if one.bottom > other.top || other.bottom > one.top { continue }
+                if self.collide(min(id, keys[k].id), max(id, keys[k].id), inv_dt) is Some(found) {
+                    var contact = found
+                    take_impulses(mut contact, old, self.table)
+                    fresh.push(contact)
+                }
+            }
+        }
+    }
+    fn warm_start(mut self, contacts: [Contact]) {
+        for c in contacts {
+            var (a, b) = (self.motions[c.a as usize], self.motions[c.b as usize])
+            for t in c.touches[..c.count as usize] {
+                let impulse = vec2(
+                    t.push * c.normal.x + t.rub * c.normal.y,
+                    t.push * c.normal.y - t.rub * c.normal.x
+                )
+                apply(mut a, mut b, t, impulse)
+            }
+            self.motions[c.a as usize] = a
+            self.motions[c.b as usize] = b
+        }
+    }
+    fn solve(mut self, mut contacts: [Contact]) {
+        for mut c in mut contacts {
+            var (a, b) = (self.motions[c.a as usize], self.motions[c.b as usize])
+            let (normal, tangent) = (c.normal, vec2(c.normal.y, -c.normal.x))
+            for mut t in mut c.touches[..c.count as usize] {
+                let push = t.push + t.mass_push * (t.bias - approach(a, b, t).dot(normal))
+                let push = if push > 0.0 { push } else { 0.0 }
+                apply(mut a, mut b, t, normal.times(push - t.push))
+                t.push = push
+                let most = FRICTION * push
+                let rub = t.rub - t.mass_rub * approach(a, b, t).dot(tangent)
+                let rub = if rub > most { most } else { rub }
+                let rub = if rub < -most { -most } else { rub }
+                apply(mut a, mut b, t, tangent.times(rub - t.rub))
+                t.rub = rub
+            }
+            self.motions[c.a as usize] = a
+            self.motions[c.b as usize] = b
+        }
+    }
+    fn fall(mut self, dt: f32) {
+        for mut m in mut self.motions { m.vy += if m.inv_mass > 0.0 { GRAVITY * dt } else { 0.0 } }
+    }
+    fn advance(mut self, dt: f32) {
+        let motions = self.motions[..self.places.len]
+        for i in 0..self.places.len {
+            let (p, m) = (self.places[i], motions[i])
+            let turn = m.spin * dt
+            let (c, s) = (p.c - turn * p.s, p.s + turn * p.c)
+            let unit = 1.0 / (c * c + s * s).sqrt()
+            self.places[i] = Place {
+                x: p.x + m.vx * dt,
+                y: p.y + m.vy * dt,
+                c: c * unit,
+                s: s * unit
+            }
+        }
+    }
+    fn put_box(mut self, x: f32, y: f32, half: f32, density: f32, vx: f32)
+        needs Alloc
+    {
+        let mass = density * 4.0 * half * half
+        self.places.push(Place { x, y })
+        self.halves.push(vec2(half, half))
+        self.motions.push(Motion {
+            vx,
+            inv_mass: 1.0 / mass,
+            inv_inertia: 3.0 / (mass * (half * half + half * half))
+        })
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Out, Err
+{
+    let frames = if args.at(1) is Some(a) { a.to_usize() else { 1 } } else { 100 }
+    var fresh: Vec<Contact> = Vec.with_capacity(MOST_CONTACTS)
+    var old: Vec<Contact> = Vec.with_capacity(MOST_CONTACTS)
+    var world = World {
+        places: [Place { x: 0.0, y: -1.0 }],
+        motions: [Motion {}],
+        halves: [vec2(200.0, 1.0)],
+        bounds: [Bounds {}; COUNT],
+        in_order: [Bounds {}; COUNT],
+        keys: Vec.with_capacity(COUNT),
+        table: [0; TABLE],
+    }
+    for pile in 0..PILES {
+        let middle = pile as f32 * 22.0 - 99.0
+        for row in 0..BASE {
+            for i in 0..BASE - row {
+                let x = middle + (i as f32 - (BASE - 1 - row) as f32 * 0.5) * 1.125
+                world.put_box(x, 0.5 + row as f32 * 1.05, 0.5, 1.0, 0.0)
+            }
+        }
+        world.put_box(middle - 9.0 + pile as f32, 20.0 + pile as f32 * 3.0, 1.0, 4.0, 6.0)
+    }
+    for i in 0..COUNT {
+        world.keys.push(Key { at: world.places[i].x - world.halves[i].x, id: i as u32 })
+    }
+    world.keys.sort_by(|p, q| p.at.total_cmp(q.at).then(p.id.cmp(q.id)))
+    let dt: f32 = 1.0 / 60.0
+    var (touching, total, worst) = (0usize, 0u64, 0u64)
+    for frame in 0..frames {
+        let start = Clock.now()
+        world.sort_axis()
+        world.find_contacts(mut fresh, old, 60.0)
+        world.fall(dt)
+        world.warm_start(fresh)
+        for _ in 0..ITERATIONS { world.solve(mut fresh) }
+        world.advance(dt)
+        touching += fresh.len
+        swap(mut fresh, mut old)
+        let spent = Clock.now().since(start).as_nanos() as u64
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    var (sum, highest) = (0u64, 0.0f32)
+    for i in 0..COUNT {
+        let (p, m) = (world.places[i], world.motions[i])
+        sum = (sum ^ ((p.x.to_bits() as u64) << 32 | p.y.to_bits() as u64)) *% 0x100000001b3
+        sum = (sum ^ ((p.c.to_bits() as u64) << 32 | m.spin.to_bits() as u64)) *% 0x100000001b3
+        highest = max(highest, p.y)
+    }
+    Out.println("{touching} contacts, highest {highest:.3}, places {sum:016x}")
+    if args.len > 2 {
+        Err.println("frames {frames} mean {total / (max(frames, 2) - 1) as u64} worst {worst}")
+    }
+}

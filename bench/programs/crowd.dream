@@ -1,0 +1,229 @@
+const COUNT: usize = 20000
+const SIDE: usize = 80
+const STRIDE: usize = SIDE + 2
+const CELLS: usize = STRIDE * STRIDE
+const LANES: usize = 8
+const WORLD: f32 = 320.0
+const EDGE: f32 = 319.9
+const SIGHT: f32 = 4.0
+const SPACE: f32 = 1.5
+const BODY: f32 = 0.8
+const AHEAD: f32 = 1.5
+
+struct Agents {
+    x: Vec<f32>
+    y: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    gx: Vec<f32>
+    gy: Vec<f32>
+    pace: Vec<f32>
+}
+
+struct Grid {
+    starts: Vec<u32>
+    cell_of: Vec<u32>
+}
+
+struct Random {
+    seed: u64 = 88172645463325252
+}
+
+impl Random {
+    fn draw(mut self) -> u64 {
+        self.seed = self.seed ^ self.seed << 13
+        self.seed = self.seed ^ self.seed >> 7
+        self.seed = self.seed ^ self.seed << 17
+        self.seed
+    }
+    fn between(mut self, low: f32, up: f32) -> f32 {
+        low + (up - low) * ((self.draw() >> 40) as f32 / 16777216.0)
+    }
+}
+
+impl Agents {
+    fn new() -> Agents
+        needs Alloc
+    {
+        Agents {
+            x: [0.0; COUNT + LANES],
+            y: [0.0; COUNT + LANES],
+            vx: [0.0; COUNT + LANES],
+            vy: [0.0; COUNT + LANES],
+            gx: [0.0; COUNT],
+            gy: [0.0; COUNT],
+            pace: [0.0; COUNT],
+        }
+    }
+}
+
+impl Grid {
+    fn fill(mut self, from: Agents, mut to: Agents) {
+        self.starts.fill(0)
+        let n = self.cell_of.len
+        let (x, y) = (from.x[..n], from.y[..n])
+        for i in 0..n {
+            self.cell_of[i] = ((y[i] * 0.25) as i32 + 1) as u32 * STRIDE as u32 +
+                ((x[i] * 0.25) as i32 + 1) as u32
+        }
+        for cell in self.cell_of { self.starts[cell as usize + 2] += 1 }
+        var sum = 0u32
+        for mut start in mut self.starts {
+            sum += start
+            start = sum
+        }
+        for (i, cell) in self.cell_of.iter().enumerate() {
+            let k = self.starts[cell as usize + 1] as usize
+            self.starts[cell as usize + 1] += 1
+            to.x[k] = from.x[i]
+            to.y[k] = from.y[i]
+            to.vx[k] = from.vx[i]
+            to.vy[k] = from.vy[i]
+            to.gx[k] = from.gx[i]
+            to.gy[k] = from.gy[i]
+            to.pace[k] = from.pace[i]
+        }
+    }
+}
+
+type Wide = Simd<f32, 8>
+
+fn load(xs: [f32], at: usize) -> Wide { Simd.load(xs[at..at + LANES]) }
+
+fn sum(v: Wide) -> f32 {
+    let half: Simd<f32, 4> = v.low() + v.high()
+    let pair: Simd<f32, 2> = half.low() + half.high()
+    pair.lane(0) + pair.lane(1)
+}
+
+fn steer(a: Agents, starts: [u32], i: usize, cell: usize) -> (f32, f32) {
+    let (px, py, vx, vy) = (a.x[i], a.y[i], a.vx[i], a.vy[i])
+    let zero: Wide = Simd.splat(0.0)
+    let (sight, space): (Wide, Wide) = (Simd.splat(SIGHT * SIGHT), Simd.splat(SPACE * SPACE))
+    let (touch, ahead, little): (Wide, Wide, Wide) = (
+        Simd.splat(BODY * BODY),
+        Simd.splat(AHEAD),
+        Simd.splat(0.01)
+    )
+    let (x, y, u, v): (Wide, Wide, Wide, Wide) = (
+        Simd.splat(px),
+        Simd.splat(py),
+        Simd.splat(vx),
+        Simd.splat(vy)
+    )
+    var (apart_x, apart_y, along_x, along_y) = (zero, zero, zero, zero)
+    var (seen, avoid_x, avoid_y) = (zero, zero, zero)
+    for row in [cell - STRIDE, cell, cell + STRIDE] {
+        var k = starts[row - 1] as usize
+        let end = starts[row + 2] as usize
+        while k < end {
+            let left: Simd<i32, 8> = Simd.splat((end - k) as i32)
+            let live: Wide = left.lanes_gt(Simd.steps()).view_as()
+            let (dx, dy) = (load(a.x, k) - x, load(a.y, k) - y)
+            let (du, dv) = (load(a.vx, k) - u, load(a.vy, k) - v)
+            let d2 = dx * dx + dy * dy
+            let near = live & (d2.lanes_lt(sight) & d2.lanes_gt(zero))
+            let close = near & d2.lanes_lt(space)
+            let repel = close & (space - d2) / (d2 + little)
+            apart_x += dx * repel
+            apart_y += dy * repel
+            along_x += near & du
+            along_y += near & dv
+            seen += near & Simd.splat(1.0)
+            let closing = zero - (dx * du + dy * dv)
+            let speed2 = du * du + dv * dv
+            let when = (closing / (speed2 + little)).min(ahead)
+            let (cx, cy) = (dx + du * when, dy + dv * when)
+            let c2 = cx * cx + cy * cy
+            let hits = near & (closing.lanes_gt(zero) & c2.lanes_lt(touch))
+            let urge = hits & ahead - when
+            avoid_x += cx * urge
+            avoid_y += cy * urge
+            k += LANES
+        }
+    }
+    let (gx, gy) = (a.gx[i] - px, a.gy[i] - py)
+    let want = a.pace[i] / (gx * gx + gy * gy + 0.01).sqrt()
+    let share = 0.8 / (sum(seen) + 1.0)
+    (
+        (gx * want - vx) * 2.0 + sum(along_x) * share - sum(apart_x) * 3.0 - sum(avoid_x) * 4.0,
+        (gy * want - vy) * 2.0 + sum(along_y) * share - sum(apart_y) * 3.0 - sum(avoid_y) * 4.0
+    )
+}
+
+fn steer_all(a: Agents, starts: [u32], mut ax: [f32], mut ay: [f32]) {
+    for row in 1..=SIDE {
+        for c in row * STRIDE + 1..=row * STRIDE + SIDE {
+            for i in starts[c] as usize..starts[c + 1] as usize {
+                (ax[i], ay[i]) = steer(a, starts, i, c)
+            }
+        }
+    }
+}
+
+fn within(v: f32, low: f32, up: f32) -> f32 {
+    let v = if v > low { v } else { low }
+    if v < up { v } else { up }
+}
+
+fn advance(mut a: Agents, ax: [f32], ay: [f32], dt: f32) {
+    let n = ax.len
+    let (px, py, pvx, pvy) = (mut a.x[..n], mut a.y[..n], mut a.vx[..n], mut a.vy[..n])
+    let (gx, gy, pace, ay) = (mut a.gx[..n], mut a.gy[..n], a.pace[..n], ay[..n])
+    for i in 0..n {
+        let (vx, vy) = (pvx[i] + ax[i] * dt, pvy[i] + ay[i] * dt)
+        let (speed, most) = ((vx * vx + vy * vy).sqrt(), pace[i] * 1.5)
+        let scale = if speed > most { most / speed } else { 1.0 }
+        let (vx, vy) = (vx * scale, vy * scale)
+        let (x, y) = (within(px[i] + vx * dt, 0.0, EDGE), within(py[i] + vy * dt, 0.0, EDGE))
+        pvx[i] = vx
+        pvy[i] = vy
+        px[i] = x
+        py[i] = y
+        let (dx, dy) = (gx[i] - x, gy[i] - y)
+        let there = dx * dx + dy * dy < 9.0
+        gx[i] = if there { WORLD - gx[i] } else { gx[i] }
+        gy[i] = if there { WORLD - gy[i] } else { gy[i] }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Out, Err
+{
+    let frames = if args.at(1) is Some(a) { a.to_usize() else { 1 } } else { 60 }
+    var random = Random {}
+    var (a, b) = (Agents.new(), Agents.new())
+    var ax: Vec<f32> = [0.0; COUNT]
+    var ay: Vec<f32> = [0.0; COUNT]
+    var grid = Grid { starts: [0; CELLS + 2], cell_of: [0; COUNT] }
+    for i in 0..COUNT {
+        a.x[i] = random.between(1.0, WORLD - 1.0)
+        a.y[i] = random.between(1.0, WORLD - 1.0)
+        a.gx[i] = random.between(5.0, WORLD - 5.0)
+        a.gy[i] = random.between(5.0, WORLD - 5.0)
+        a.pace[i] = random.between(2.0, 5.0)
+    }
+    var (total, worst) = (0u64, 0u64)
+    for frame in 0..frames {
+        let start = Clock.now()
+        grid.fill(a, mut b)
+        swap(mut a, mut b)
+        steer_all(a, grid.starts, mut ax, mut ay)
+        advance(mut a, ax, ay, 1.0 / 30.0)
+        let spent = Clock.now().since(start).as_nanos() as u64
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    var (sum, moving) = (0u64, 0.0f64)
+    for i in 0..COUNT {
+        sum = (sum ^ ((a.x[i].to_bits() as u64) << 32 | a.y[i].to_bits() as u64)) *% 0x100000001b3
+        sum = (sum ^ ((a.vx[i].to_bits() as u64) << 32 | a.vy[i].to_bits() as u64)) *% 0x100000001b3
+        moving += (a.vx[i] * a.vx[i] + a.vy[i] * a.vy[i]) as f64
+    }
+    Out.println("energy {moving / COUNT as f64:.3} places {sum:016x}")
+    if args.len > 2 {
+        Err.println("frames {frames} mean {total / (max(frames, 2) - 1) as u64} worst {worst}")
+    }
+}

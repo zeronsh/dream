@@ -1,0 +1,299 @@
+const COUNT: usize = 50000
+const COLUMNS: usize = 1280
+const ROWS: usize = 80
+const STRIDE: usize = COLUMNS + 2
+const CELLS: usize = STRIDE * (ROWS + 2)
+const MOST_PAIRS: usize = 200000
+const WIDTH: f32 = 12800.0
+const HEIGHT: f32 = 800.0
+const STEP: f32 = 1.0 / 60.0
+
+struct Bounds {
+    left: f32 = 0.0
+    right: f32 = 0.0
+    bottom: f32 = 0.0
+    top: f32 = 0.0
+}
+
+struct Key {
+    at: f32
+    id: u32
+}
+
+struct Pair {
+    a: u32
+    b: u32
+}
+
+struct Bodies {
+    x: Vec<f32>
+    y: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    wide: Vec<f32>
+    high: Vec<f32>
+    round: Vec<bool>
+    bounds: Vec<Bounds>
+}
+
+struct Grid {
+    starts: Vec<u32>
+    cell_of: Vec<u32>
+    ids: Vec<u32>
+    bounds: Vec<Bounds>
+}
+
+struct Axis {
+    keys: Vec<Key>
+    bounds: Vec<Bounds>
+}
+
+struct Random {
+    seed: u64 = 88172645463325252
+}
+
+impl Random {
+    fn draw(mut self) -> u64 {
+        self.seed = self.seed ^ self.seed << 13
+        self.seed = self.seed ^ self.seed >> 7
+        self.seed = self.seed ^ self.seed << 17
+        self.seed
+    }
+    fn between(mut self, low: f32, up: f32) -> f32 {
+        low + (up - low) * ((self.draw() >> 40) as f32 / 16777216.0)
+    }
+}
+
+fn move_axis(mut at: [f32], mut speed: [f32], half: [f32], end: f32, dt: f32) {
+    let (speed, half) = (mut speed[..at.len], half[..at.len])
+    for i in 0..at.len {
+        let next = at[i] + speed[i] * dt
+        let (low, up) = (half[i], end - half[i])
+        let (below, above) = (next < low, next > up)
+        at[i] = if below { low } else if above { up } else { next }
+        speed[i] = if below || above { -speed[i] } else { speed[i] }
+    }
+}
+
+impl Bodies {
+    fn enclose(mut self) {
+        let n = self.bounds.len
+        let (x, y, wide, high) = (self.x[..n], self.y[..n], self.wide[..n], self.high[..n])
+        for i in 0..n {
+            self.bounds[i] = Bounds {
+                left: x[i] - wide[i],
+                right: x[i] + wide[i],
+                bottom: y[i] - high[i],
+                top: y[i] + high[i],
+            }
+        }
+    }
+    fn circle_meets_box(self, circle: usize, other: usize) -> bool {
+        let dx = (self.x[circle] - self.x[other]).abs() - self.wide[other]
+        let dy = (self.y[circle] - self.y[other]).abs() - self.high[other]
+        let dx = if dx > 0.0 { dx } else { 0.0 }
+        let dy = if dy > 0.0 { dy } else { 0.0 }
+        dx * dx + dy * dy <= self.wide[circle] * self.wide[circle]
+    }
+    fn shapes_meet(self, a: usize, b: usize) -> bool {
+        match (self.round[a], self.round[b]) {
+            (true, true) => {
+                let (dx, dy, reach) = (
+                    self.x[a] - self.x[b],
+                    self.y[a] - self.y[b],
+                    self.wide[a] + self.wide[b]
+                )
+                dx * dx + dy * dy <= reach * reach
+            }
+            (true, false) => self.circle_meets_box(a, b)
+            (false, true) => self.circle_meets_box(b, a)
+            (false, false) => true
+        }
+    }
+    fn add_pair(self, mut pairs: Vec<Pair>, a: u32, b: u32)
+        needs Alloc
+    {
+        if self.shapes_meet(a as usize, b as usize) {
+            pairs.push(if a < b { Pair { a, b } } else { Pair { a: b, b: a } })
+        }
+    }
+}
+
+impl Grid {
+    fn fill(mut self, bodies: Bodies) {
+        self.starts.fill(0)
+        let n = self.cell_of.len
+        let (x, y) = (bodies.x[..n], bodies.y[..n])
+        for i in 0..n {
+            self.cell_of[i] =
+                ((y[i] * 0.1) as i32 + 1) as u32 * STRIDE as u32 + ((x[i] * 0.1) as i32 + 1) as u32
+        }
+        for cell in self.cell_of { self.starts[cell as usize + 2] += 1 }
+        var sum = 0u32
+        for mut start in mut self.starts {
+            sum += start
+            start = sum
+        }
+        for (i, cell) in self.cell_of.iter().enumerate() {
+            let to = self.starts[cell as usize + 1] as usize
+            self.starts[cell as usize + 1] += 1
+            self.ids[to] = i as u32
+            self.bounds[to] = bodies.bounds[i]
+        }
+    }
+    fn compare_range(
+        self,
+        bodies: Bodies,
+        mut pairs: Vec<Pair>,
+        a: Bounds,
+        id: u32,
+        from: usize,
+        to: usize
+    )
+        needs Alloc
+    {
+        let (bounds, ids) = (self.bounds[from..to], self.ids[from..to])
+        for (k, b) in bounds.iter().enumerate() {
+            if a.left <= b.right && b.left <= a.right && a.bottom <= b.top && b.bottom <= a.top {
+                bodies.add_pair(mut pairs, id, ids[k])
+            }
+        }
+    }
+    fn pairs(self, bodies: Bodies, mut pairs: Vec<Pair>)
+        needs Alloc
+    {
+        pairs.clear()
+        for row in 1..=ROWS {
+            for c in row * STRIDE + 1..=row * STRIDE + COLUMNS {
+                let (first, end, beside) = (
+                    self.starts[c] as usize,
+                    self.starts[c + 1] as usize,
+                    self.starts[c + 2] as usize
+                )
+                let (above, above_end) = (
+                    self.starts[c + STRIDE - 1] as usize,
+                    self.starts[c + STRIDE + 2] as usize
+                )
+                for k in first..end {
+                    let (a, id) = (self.bounds[k], self.ids[k])
+                    self.compare_range(bodies, mut pairs, a, id, k + 1, beside)
+                    self.compare_range(bodies, mut pairs, a, id, above, above_end)
+                }
+            }
+        }
+    }
+}
+
+impl Axis {
+    fn sort(mut self, bodies: Bodies) {
+        for mut key in mut self.keys { key.at = bodies.bounds[key.id as usize].left }
+        for i in 1..self.keys.len {
+            let key = self.keys[i]
+            var to = i
+            while to > 0 && self.keys[to - 1].at > key.at {
+                self.keys[to] = self.keys[to - 1]
+                to -= 1
+            }
+            self.keys[to] = key
+        }
+    }
+    fn pairs(mut self, bodies: Bodies, mut pairs: Vec<Pair>)
+        needs Alloc
+    {
+        pairs.clear()
+        let keys = self.keys[..self.bounds.len]
+        for i in 0..keys.len { self.bounds[i] = bodies.bounds[keys[i].id as usize] }
+        for i in 0..keys.len {
+            let a = self.bounds[i]
+            for k in i + 1..keys.len {
+                let b = self.bounds[k]
+                if b.left > a.right { break }
+                if a.bottom <= b.top && b.bottom <= a.top {
+                    bodies.add_pair(mut pairs, keys[i].id, keys[k].id)
+                }
+            }
+        }
+    }
+}
+
+fn digest(pairs: [Pair]) -> u64 {
+    var sum = 0u64
+    for p in pairs {
+        let h = ((p.a as u64) << 32 | p.b as u64) *% 0x9e3779b97f4a7c15
+        sum = sum +% (h ^ h >> 29) *% 0xbf58476d1ce4e5b9
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Out, Err, Proc
+{
+    let frames = if args.at(1) is Some(a) { a.to_usize() else { 1 } } else { 10 }
+    var random = Random {}
+    var b = Bodies {
+        x: [0.0; COUNT],
+        y: [0.0; COUNT],
+        vx: [0.0; COUNT],
+        vy: [0.0; COUNT],
+        wide: [0.0; COUNT],
+        high: [0.0; COUNT],
+        round: [false; COUNT],
+        bounds: [Bounds {}; COUNT],
+    }
+    for i in 0..COUNT {
+        b.round[i] = random.draw() >> 63 == 1
+        b.wide[i] = random.between(1.5, 4.9)
+        b.high[i] = random.between(1.5, 4.9)
+        if b.round[i] { b.high[i] = b.wide[i] }
+        b.x[i] = random.between(5.0, WIDTH - 5.0)
+        b.y[i] = random.between(5.0, HEIGHT - 5.0)
+        b.vx[i] = random.between(-60.0, 60.0)
+        b.vy[i] = random.between(-60.0, 60.0)
+    }
+    b.enclose()
+    var axis = Axis { keys: [], bounds: [Bounds {}; COUNT] }
+    for (i, bounds) in b.bounds.iter().enumerate() {
+        axis.keys.push(Key { at: bounds.left, id: i as u32 })
+    }
+    axis.keys.sort_by(|p, q| p.at.total_cmp(q.at).then(p.id.cmp(q.id)))
+    var grid = Grid {
+        starts: [0; CELLS + 2],
+        cell_of: [0; COUNT],
+        ids: [0; COUNT],
+        bounds: [Bounds {}; COUNT]
+    }
+    var of_grid: Vec<Pair> = Vec.with_capacity(MOST_PAIRS)
+    var of_sweep: Vec<Pair> = Vec.with_capacity(MOST_PAIRS)
+    var (found, sum, total, worst) = (0usize, 0u64, 0u64, 0u64)
+    for frame in 0..frames {
+        let start = Clock.now()
+        move_axis(mut b.x, mut b.vx, b.wide, WIDTH, STEP)
+        move_axis(mut b.y, mut b.vy, b.high, HEIGHT, STEP)
+        b.enclose()
+        grid.fill(b)
+        grid.pairs(b, mut of_grid)
+        axis.sort(b)
+        axis.pairs(b, mut of_sweep)
+        let (one, other) = (digest(of_grid), digest(of_sweep))
+        if of_grid.len != of_sweep.len || one != other {
+            Out.println("frame {frame}: the grid found {of_grid.len} pairs, the sweep {of_sweep.len}")
+            Proc.exit(1)
+        }
+        found += of_grid.len
+        sum = sum *% 31 +% one
+        let spent = Clock.now().since(start).as_nanos() as u64
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    var places = 0u64
+    for i in 0..COUNT {
+        places =
+            (places ^ ((b.x[i].to_bits() as u64) << 32 | b.y[i].to_bits() as u64)) *% 0x100000001b3
+    }
+    Out.println("{found} pairs {sum:016x} places {places:016x}")
+    if args.len > 2 {
+        Err.println("frames {frames} mean {total / (max(frames, 2) - 1) as u64} worst {worst}")
+    }
+}

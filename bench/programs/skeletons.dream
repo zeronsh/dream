@@ -1,0 +1,280 @@
+const SKELETONS: usize = 500
+const JOINTS: usize = 64
+const CLIPS: usize = 8
+const KEYS: usize = 32
+const VERTICES: usize = 400
+
+type Wide = Simd<f32, 8>
+type Column = Simd<f32, 4>
+
+struct Pose {
+    qx: [f32; JOINTS] = [0.0; JOINTS]
+    qy: [f32; JOINTS] = [0.0; JOINTS]
+    qz: [f32; JOINTS] = [0.0; JOINTS]
+    qw: [f32; JOINTS] = [1.0; JOINTS]
+    tx: [f32; JOINTS] = [0.0; JOINTS]
+    ty: [f32; JOINTS] = [0.0; JOINTS]
+    tz: [f32; JOINTS] = [0.0; JOINTS]
+}
+
+struct Matrix {
+    xy: Wide
+    zw: Wide
+}
+
+struct Vertex {
+    place: [f32; 3]
+    normal: [f32; 3]
+    weights: [f32; 4]
+    joints: [u32; 4]
+}
+
+struct Skinned {
+    place: [f32; 4] = [0.0; 4]
+    normal: [f32; 4] = [0.0; 4]
+}
+
+struct Actor {
+    clip: usize
+    at: f32
+    speed: f32
+    x: f32
+    z: f32
+}
+
+struct Random {
+    seed: u64 = 88172645463325252
+}
+
+impl Random {
+    fn draw(mut self) -> u64 {
+        self.seed = self.seed ^ self.seed << 13
+        self.seed = self.seed ^ self.seed >> 7
+        self.seed = self.seed ^ self.seed << 17
+        self.seed
+    }
+    fn between(mut self, low: f32, up: f32) -> f32 {
+        low + (up - low) * ((self.draw() >> 40) as f32 / 16777216.0)
+    }
+}
+
+fn sample(mut out: Pose, a: Pose, b: Pose, t: f32) {
+    for j in 0..JOINTS {
+        let dot = a.qx[j] * b.qx[j] + a.qy[j] * b.qy[j] + a.qz[j] * b.qz[j] + a.qw[j] * b.qw[j]
+        let (u, s) = (if dot < 0.0 { -t } else { t }, 1.0 - t)
+        let (x, y) = (a.qx[j] * s + b.qx[j] * u, a.qy[j] * s + b.qy[j] * u)
+        let (z, w) = (a.qz[j] * s + b.qz[j] * u, a.qw[j] * s + b.qw[j] * u)
+        let unit = 1.0 / (x * x + y * y + z * z + w * w).sqrt()
+        out.qx[j] = x * unit
+        out.qy[j] = y * unit
+        out.qz[j] = z * unit
+        out.qw[j] = w * unit
+        out.tx[j] = a.tx[j] + (b.tx[j] - a.tx[j]) * t
+        out.ty[j] = a.ty[j] + (b.ty[j] - a.ty[j]) * t
+        out.tz[j] = a.tz[j] + (b.tz[j] - a.tz[j]) * t
+    }
+}
+
+fn local_matrix(p: Pose, j: usize) -> Matrix {
+    let (x, y, z, w) = (p.qx[j], p.qy[j], p.qz[j], p.qw[j])
+    let (x2, y2, z2) = (x + x, y + y, z + z)
+    let (xx, yy, zz) = (x * x2, y * y2, z * z2)
+    let (xy, xz, yz) = (x * y2, x * z2, y * z2)
+    let (wx, wy, wz) = (w * x2, w * y2, w * z2)
+    Matrix {
+        xy: Simd.load([
+            1.0 - (yy + zz),
+            xy + wz,
+            xz - wy,
+            0.0,
+            xy - wz,
+            1.0 - (xx + zz),
+            yz + wx,
+            0.0
+        ]),
+        zw: Simd.load([xz + wy, yz - wx, 1.0 - (xx + yy), 0.0, p.tx[j], p.ty[j], p.tz[j], 1.0]),
+    }
+}
+
+const FIRST: Simd<u32, 8> = Simd.load([0, 0, 0, 0, 4, 4, 4, 4])
+
+fn both(v: Column) -> Wide { v.join(v) }
+
+fn two_columns(a: Matrix, b: Wide) -> Wide {
+    let (x, y) = (both(a.xy.low()), both(a.xy.high()))
+    let (z, w) = (both(a.zw.low()), both(a.zw.high()))
+    let sum = x * b.permute(FIRST)
+    let sum = y.mul_add(b.permute(FIRST + Simd.splat(1)), sum)
+    let sum = z.mul_add(b.permute(FIRST + Simd.splat(2)), sum)
+    w.mul_add(b.permute(FIRST + Simd.splat(3)), sum)
+}
+
+impl Mul for Matrix {
+    fn mul(self, b: Matrix) -> Matrix {
+        Matrix { xy: two_columns(self, b.xy), zw: two_columns(self, b.zw) }
+    }
+}
+
+fn animate(
+    mut actor: Actor,
+    clips: [Pose],
+    parents: [u32; JOINTS],
+    unbind: [Matrix; JOINTS],
+    mut skin: [Matrix; JOINTS],
+    dt: f32
+) {
+    let last = (KEYS - 1) as f32
+    actor.at += actor.speed * dt
+    if actor.at >= last { actor.at -= last }
+    let key = actor.at as usize
+    let t = actor.at - key as f32
+    let keys = clips[actor.clip * KEYS..(actor.clip + 1) * KEYS]
+    var pose = Pose {}
+    sample(mut pose, keys[key], keys[key + 1], t)
+    pose.tx[0] += actor.x
+    pose.tz[0] += actor.z
+    var world = [local_matrix(pose, 0); JOINTS]
+    for j in 1..JOINTS { world[j] = world[parents[j] as usize] * local_matrix(pose, j) }
+    for j in 0..JOINTS { skin[j] = world[j] * unbind[j] }
+}
+
+fn skin(mesh: [Vertex], mut out: [Skinned], joints: [Matrix; JOINTS]) {
+    let out = mut out[..mesh.len]
+    for (i, v) in mesh.iter().enumerate() {
+        let [a, b, c, d] = v.joints
+        let [wa, wb, wc, wd] = v.weights
+        let (a, b, c, d) = (
+            joints[a as usize],
+            joints[b as usize],
+            joints[c as usize],
+            joints[d as usize]
+        )
+        let (wa, wb, wc, wd): (Wide, Wide, Wide, Wide) = (
+            Simd.splat(wa),
+            Simd.splat(wb),
+            Simd.splat(wc),
+            Simd.splat(wd)
+        )
+        let xy = d.xy.mul_add(wd, c.xy.mul_add(wc, b.xy.mul_add(wb, a.xy * wa)))
+        let zw = d.zw.mul_add(wd, c.zw.mul_add(wc, b.zw.mul_add(wb, a.zw * wa)))
+        let (x, y, z, w): (Column, Column, Column, Column) = (
+            xy.low(),
+            xy.high(),
+            zw.low(),
+            zw.high()
+        )
+        let place = x.mul_add(Simd.splat(v.place[0]), w)
+        let place = y.mul_add(Simd.splat(v.place[1]), place)
+        let place = z.mul_add(Simd.splat(v.place[2]), place)
+        let normal = x * Simd.splat(v.normal[0])
+        let normal = y.mul_add(Simd.splat(v.normal[1]), normal)
+        let normal = z.mul_add(Simd.splat(v.normal[2]), normal)
+        out[i] = Skinned { place: place.to_array(), normal: normal.to_array() }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Out, Err
+{
+    let frames = if args.at(1) is Some(a) { a.to_usize() else { 1 } } else { 30 }
+    var random = Random {}
+    var parents = [0u32; JOINTS]
+    var bind_y = [1.0f32; JOINTS]
+    let none = Matrix { xy: Simd.splat(0.0), zw: Simd.splat(0.0) }
+    var unbind = [none; JOINTS]
+    for j in 0..JOINTS {
+        if j > 0 {
+            parents[j] = (j as u64 - 1 - random.draw() % min(j, 3) as u64) as u32
+            bind_y[j] = bind_y[parents[j] as usize] + 0.1
+        }
+        unbind[j] = Matrix {
+            xy: Simd.load([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+            zw: Simd.load([0.0, 0.0, 1.0, 0.0, 0.0, -bind_y[j], 0.0, 1.0]),
+        }
+    }
+    var clips: Vec<Pose> = [Pose {}; CLIPS * KEYS]
+    for mut p in mut clips {
+        for j in 0..JOINTS {
+            let (x, y, z) = (
+                random.between(-0.3, 0.3),
+                random.between(-0.3, 0.3),
+                random.between(-0.3, 0.3)
+            )
+            let w: f32 = if random.draw() >> 63 == 1 { 1.0 } else { -1.0 }
+            let unit = 1.0 / (x * x + y * y + z * z + w * w).sqrt()
+            p.qx[j] = x * unit
+            p.qy[j] = y * unit
+            p.qz[j] = z * unit
+            p.qw[j] = w * unit
+            p.tx[j] = random.between(-0.02, 0.02)
+            p.ty[j] = if j == 0 { 1.0 } else { 0.1 }
+            p.tz[j] = random.between(-0.02, 0.02)
+        }
+    }
+    var mesh: Vec<Vertex> = Vec.with_capacity(VERTICES)
+    for _ in 0..VERTICES {
+        let (x, y, z) = (
+            random.between(-1.0, 1.0),
+            random.between(-1.0, 1.0),
+            random.between(0.1, 1.0)
+        )
+        let unit = 1.0 / (x * x + y * y + z * z).sqrt()
+        let place = [random.between(-0.2, 0.2), random.between(0.0, 2.0), random.between(-0.2, 0.2)]
+        var v = Vertex {
+            place,
+            normal: [x * unit, y * unit, z * unit],
+            weights: [0.0; 4],
+            joints: [0; 4]
+        }
+        var left = 1.0f32
+        for k in 0..4usize {
+            v.joints[k] = (random.draw() % JOINTS as u64) as u32
+            v.weights[k] = if k == 3 { left } else { left * 0.5 }
+            left -= v.weights[k]
+        }
+        mesh.push(v)
+    }
+    var actors: Vec<Actor> = Vec.with_capacity(SKELETONS)
+    for _ in 0..SKELETONS {
+        let clip = (random.draw() % CLIPS as u64) as usize
+        let (at, speed) = (random.between(0.0, 30.0), random.between(20.0, 40.0))
+        actors.push(Actor {
+            clip,
+            at,
+            speed,
+            x: random.between(-50.0, 50.0),
+            z: random.between(-50.0, 50.0)
+        })
+    }
+    var skins: Vec<[Matrix; JOINTS]> = [[none; JOINTS]; SKELETONS]
+    var skinned: Vec<Skinned> = [Skinned {}; SKELETONS * VERTICES]
+    var (total, worst) = (0u64, 0u64)
+    for frame in 0..frames {
+        let start = Clock.now()
+        for s in 0..SKELETONS {
+            animate(mut actors[s], clips, parents, unbind, mut skins[s], 1.0 / 60.0)
+        }
+        for s in 0..SKELETONS {
+            skin(mesh, mut skinned[s * VERTICES..(s + 1) * VERTICES], skins[s])
+        }
+        let spent = Clock.now().since(start).as_nanos() as u64
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    var (sum, highest) = (0u64, 0.0f32)
+    for v in skinned {
+        sum = (sum ^ ((v.place[0].to_bits() as u64) << 32 | v.place[1].to_bits() as u64)) *%
+            0x100000001b3
+        sum = (sum ^ ((v.place[2].to_bits() as u64) << 32 | v.normal[0].to_bits() as u64)) *%
+            0x100000001b3
+        sum = (sum ^ ((v.normal[1].to_bits() as u64) << 32 | v.normal[2].to_bits() as u64)) *%
+            0x100000001b3
+        highest = max(highest, v.place[1])
+    }
+    Out.println("highest {highest:.4} vertices {sum:016x}")
+    if args.len > 2 {
+        Err.println("frames {frames} mean {total / (max(frames, 2) - 1) as u64} worst {worst}")
+    }
+}
