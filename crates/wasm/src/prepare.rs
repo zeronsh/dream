@@ -1,10 +1,10 @@
 use crate::lanes::expand_vectors;
-use dream_cpu::{Feature, Features};
+use dream_cpu::Feature;
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::entries::{block_that_jumps, enter_loops_at_one_place};
 use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
 use crate::pairs::join_products;
-use crate::select::LARGEST_FREE_OFFSET;
+use crate::module::Options;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -20,7 +20,7 @@ pub fn unknown_to_engines(f: &Function) -> Option<String> {
     })
 }
 
-pub fn prepare(f: &Function, features: Features) -> Function {
+pub fn prepare(f: &Function, options: &Options) -> Function {
     let mut f = Cow::Borrowed(f);
     let mut part = Type::MAX_BYTES / 2;
     while f.has_wider_or_masked(LARGEST_VECTOR) {
@@ -29,13 +29,13 @@ pub fn prepare(f: &Function, features: Features) -> Function {
     }
     let mut f = f.into_owned();
     f.compact();
-    expand_vectors(&mut f, features.has(Feature::RelaxedSimd));
+    expand_vectors(&mut f, options.features.has(Feature::RelaxedSimd));
     lower_switches(&mut f);
     settle_edges(&mut f);
     enter_loops_at_one_place(&mut f);
     fold_addresses(&mut f);
-    count_from_the_lowest(&mut f);
-    join_products(&mut f, features.has(Feature::RelaxedSimd));
+    count_from_the_lowest(&mut f, options.first_address() as i64);
+    join_products(&mut f, options.features.has(Feature::RelaxedSimd));
     remove_dead(&mut f);
     f.compact();
     f
@@ -244,7 +244,7 @@ fn offset_of(op: &mut Inst) -> Option<(Value, &mut i32)> {
     }
 }
 
-fn count_from_the_lowest(f: &mut Function) {
+fn count_from_the_lowest(f: &mut Function, largest_free_offset: i64) {
     #[derive(Clone, Copy)]
     struct Uses {
         low: i32,
@@ -253,7 +253,7 @@ fn count_from_the_lowest(f: &mut Function) {
         elsewhere: bool,
     }
     const NONE: Uses = Uses { low: i32::MAX, high: i32::MIN, negative: 0, elsewhere: false };
-    let fits = |u: &Uses| u.negative > 0 && (u.high as i64 - u.low as i64) <= LARGEST_FREE_OFFSET;
+    let fits = |u: &Uses| u.negative > 0 && (u.high as i64 - u.low as i64) <= largest_free_offset;
     let mut uses = vec![NONE; f.values.len()];
     let look = |uses: &mut Vec<Uses>, op: &mut Inst| {
         if let Some((p, o)) = offset_of(op) {

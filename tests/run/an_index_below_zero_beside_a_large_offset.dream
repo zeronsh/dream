@@ -1,0 +1,31 @@
+fn squares() -> [i64; 3000] {
+    var t = [0i64; 3000]
+    for i in 0..3000 { t[i] = i as i64 * 3 + 1 }
+    t
+}
+
+const TABLE: [i64; 3000] = squares()
+
+@noinline
+fn at(x: i32) -> i64 { TABLE[(x + 2500) as usize] }
+
+@noinline
+fn wide(x: i64) -> i64 { TABLE[(x + 2500) as usize] }
+
+@noinline
+fn total(from: i64, to: i64) -> i64 {
+    var s = 0
+    for x in from..to { s += TABLE[(x + 2500) as usize] ^ x }
+    s
+}
+
+fn main()
+    needs Out
+{
+    var s = 0
+    for x in -2500..-2400 { s += at(x) }
+    Out.println("{s}")
+    for x in -2500..-2400 { s += wide(x) }
+    Out.println("{s}")
+    Out.println("{total(-2500, 400)}")
+}

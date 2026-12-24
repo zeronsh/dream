@@ -72,6 +72,8 @@ impl Helper {
     }
 }
 
+const LEAST_NORMAL_SINGLE: i64 = 0x3ff - 126;
+
 struct Write<'a> {
     b: Builder<'a>,
 }
@@ -351,16 +353,18 @@ impl Write<'_> {
         let product = self.b.bin(BinOp::FMul, x, y);
         let sum = self.b.bin(BinOp::FAdd, product, z);
         let bits = self.b.cast(CastOp::Bitcast, Type::I64, sum);
-        let [plain, tie, inexact, adjust] = self.blocks();
+        let [plain, unsure, inexact, adjust] = self.blocks();
+        let exponent = self.by(BinOp::LShr, bits, 52);
+        let exponent = self.by(BinOp::And, exponent, 0x7ff);
         let low = self.by(BinOp::And, bits, 0x1fff_ffff);
-        let c = self.is(Cc::Ne, low, 0x1000_0000);
-        self.b.br(c, plain, &[], tie, &[]);
+        let is_tie = self.is(Cc::Eq, low, 0x1000_0000);
+        let is_subnormal = self.is(Cc::Ult, exponent, LEAST_NORMAL_SINGLE);
+        let c = self.or(is_tie, is_subnormal);
+        self.b.br(c, unsure, &[], plain, &[]);
         self.go(plain);
         let r = self.b.cast(CastOp::FpTrunc, Type::F32, sum);
         self.b.ret(&[r]);
-        self.go(tie);
-        let exponent = self.by(BinOp::LShr, bits, 52);
-        let exponent = self.by(BinOp::And, exponent, 0x7ff);
+        self.go(unsure);
         let c = self.is(Cc::Eq, exponent, 0x7ff);
         self.b.br(c, plain, &[], inexact, &[]);
         self.go(inexact);
@@ -383,7 +387,10 @@ impl Write<'_> {
         let below = self.b.ins(Inst::Fcmp(Fcc::Lt, error, zero));
         let c = self.b.cmp(Cc::Eq, negative, below);
         let (up, down) = (self.by(BinOp::Add, bits, 1), self.by(BinOp::Sub, bits, 1));
-        let bits = self.select(c, up, down);
+        let next = self.select(c, up, down);
+        let last = self.by(BinOp::And, bits, 1);
+        let is_odd = self.is(Cc::Ne, last, 0);
+        let bits = self.select(is_odd, bits, next);
         let r = self.b.cast(CastOp::Bitcast, Type::F64, bits);
         let r = self.b.cast(CastOp::FpTrunc, Type::F32, r);
         self.b.ret(&[r]);

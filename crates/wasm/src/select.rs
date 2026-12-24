@@ -8,7 +8,6 @@ use dream_cpu::Feature;
 use dream_ir::{BinOp, Block, Callee, Def, Function, Hint, Inst, InstId, Mem, Module, Sig, Slot, Term, TrapCode, Type, Value};
 
 const DEEPEST_TREE: u32 = 256;
-pub const LARGEST_FREE_OFFSET: i64 = 1 << 16;
 pub const STACK_ALIGN: u32 = 16;
 const LARGEST_FRAME_OF_AN_ENTRY: u32 = 1 << 12;
 
@@ -69,6 +68,7 @@ pub struct Select<'a> {
     pub f: &'a Function,
     pub trace: bool,
     pub small: bool,
+    pub largest_free_offset: i64,
     pub relaxed: bool,
     pub wide: bool,
     is_entry: bool,
@@ -101,6 +101,7 @@ pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Re
         f,
         trace: options.map.is_some(),
         small: options.small,
+        largest_free_offset: options.first_address() as i64,
         relaxed: options.features.has(Feature::RelaxedSimd),
         wide: options.features.has(Feature::WideArithmetic),
         is_entry,

@@ -1,7 +1,7 @@
 use crate::code::{Code, Num, Op, Var};
 use crate::helpers::Helper;
 use crate::op::*;
-use crate::select::{Held, LARGEST_FREE_OFFSET, Select};
+use crate::select::{Held, Select};
 use dream_ir::{BinOp, CastOp, GlobalId, Inst, Mem, RmwOp, Type, Value};
 
 const LARGEST_INLINE_COPY: i64 = 64;
@@ -83,7 +83,8 @@ impl Select<'_> {
                 let disp = disp as i64 + o as i64;
                 if let Some(Inst::SlotAddr(s, d)) = self.f.def_inst(base)
                     && index.is_some()
-                    && let at @ 0..=LARGEST_FREE_OFFSET = self.slot(s, d) + disp
+                    && let at = self.slot(s, d) + disp
+                    && self.is_free(at)
                 {
                     self.get(self.frame.unwrap());
                     self.index(index, scale);
@@ -112,8 +113,11 @@ impl Select<'_> {
         self.emit(p);
         self.offset(o as i64)
     }
+    fn is_free(&self, offset: i64) -> bool {
+        (0..=self.largest_free_offset).contains(&offset)
+    }
     fn offset(&mut self, at: i64) -> Spot {
-        if (0..=LARGEST_FREE_OFFSET).contains(&at) {
+        if self.is_free(at) {
             return Spot::Offset(at as u32);
         }
         self.plus(at);
@@ -246,7 +250,8 @@ impl Select<'_> {
     fn near(&mut self, h: Held) -> u32 {
         if let Held::Again(p) = h
             && let Some(Inst::SlotAddr(s, o)) = self.f.def_inst(p)
-            && let at @ 0..=LARGEST_FREE_OFFSET = self.slot(s, o)
+            && let at = self.slot(s, o)
+            && self.is_free(at)
         {
             self.get(self.frame.unwrap());
             return at as u32;
