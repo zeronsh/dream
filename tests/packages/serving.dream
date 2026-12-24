@@ -66,6 +66,12 @@ fn answer(request: Request, mut reply: Reply, seen: Atomic<u64>)
             }
             reply.text("{total}")?
         }
+        "/large" => {
+            reply.write(b"ab")?
+            reply.write(b"x".repeat(17_000_000))?
+            reply.flush()?
+            reply.write(b"end")?
+        }
         "/early" => {
             reply.write(b"early")?
             reply.flush()?
@@ -509,6 +515,17 @@ test "a body that is read as it comes" {
             .starts_with("HTTP/1.1 400 ")
         expect talk(at, "POST /early {H}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n")? ==
             "HTTP/1.1 200 OK/Transfer-Encoding: chunked//000005/early/"
+    })?
+}
+
+test "a chunk is never larger than its size can be written" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    let settings = Settings { buffer: 20_000_000 }
+    let large = ClientSettings { limits: Limits { body: 20_000_000 } }
+    with_server(settings, |at, seen| {
+        let got = fetch("http://127.0.0.1:{at.port}/large", settings: large)?
+        expect got.body.len == 17_000_005 && got.body.ends_with(b"xxend")
     })?
 }
 

@@ -255,6 +255,7 @@ const FRAMING_ROOM: usize = 96
 const BELIEVED: usize = 262144
 const CHUNK_HEAD: usize = 8
 const CHUNK_TAIL: usize = 7
+const LARGEST_CHUNK: usize = 0xffffff
 const NOTHING: Head = Head {}
 
 @sealed
@@ -336,7 +337,7 @@ impl Reply {
     fn new(move socket: Socket, settings: Settings) -> Reply {
         Reply {
             socket: move socket
-            out: Block.new(max(settings.buffer, 1024))
+            out: Block.new(min(max(settings.buffer, 1024), LARGEST_CHUNK))
             filled: 0
             mark: 0
             body_at: 0
