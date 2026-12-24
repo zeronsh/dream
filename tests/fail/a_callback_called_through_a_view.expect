@@ -8,13 +8,6 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
 ...
 8 |     f(mut w, "a")
   |     ^
-  = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+  = a kept callback uses the `Alloc` it was made with, unless its type says `needs Alloc` after its parameters: then it is the one of whoever calls it
 
-error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` around the current one
-  --> tests/fail/a_callback_called_through_a_view.dream:15:5
-   |
-15 |     f(mut w, t)
-   |     ^
-   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
-
-2 errors; `dream explain E0519` tells more
+1 error; `dream explain E0519` tells more

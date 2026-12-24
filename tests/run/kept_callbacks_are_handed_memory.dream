@@ -1,0 +1,65 @@
+struct Miss { at: usize }
+struct Maker<T> { run: move fn(usize) -> T needs Alloc fails Miss }
+
+fn many<T>(move one: Maker<T>) -> Maker<Vec<T>>
+    needs Alloc
+{
+    Maker { run: move |n: usize| {
+        var out: Vec<T> = []
+        for i in 0..n { out.push((one.run)(i)?) }
+        move out
+    } }
+}
+fn longer(move one: Maker<String>) -> Maker<String>
+    needs Alloc
+{
+    Maker { run: move |n: usize| {
+        var out = (one.run)(n)?
+        out.push_str(" and more")
+        move out
+    } }
+}
+fn named(name: str) -> Maker<String>
+    needs Alloc
+{
+    let kept: String = "{name}!"
+    Maker { run: move |n: usize| {
+        if n == 7 { fail Miss { at: n } }
+        "{kept} {n}"
+    } }
+}
+fn shown(m: Maker<Vec<String>>, n: usize)
+    needs Out, Alloc
+{
+    var all = (m.run)(n) catch { Miss { at } => { Out.println("missed {at}"); return } }
+    all.push("last")
+    all[0].push('?')
+    Out.println("{all:?}")
+}
+fn counted(f: move fn(i64) -> String, n: i64) -> usize { f(n).len }
+
+fn main()
+    needs Out, Alloc
+{
+    let m = many(longer(named("Ada")))
+    let plain: move fn(i64) -> String = move |n: i64| "number {n}"
+    shown(m, 2)
+    shown(m, 8)
+    {
+        provide Alloc = Arena {}
+        shown(m, 1)
+    }
+    {
+        provide Alloc = Heap {}
+        shown(m, 3)
+        let grown = (m.run)(2) catch { Miss { at } => { Out.println("{at}"); [] } }
+        Out.println("{grown.len}")
+    }
+    Out.println("{counted(plain, 12)}")
+}
+
+test "nothing stays behind" {
+    let m = many(named("x"))
+    let all = (m.run)(3) catch { Miss { at } => { expect at == 0; [] } }
+    expect all.len == 3
+}

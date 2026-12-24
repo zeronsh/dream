@@ -1063,7 +1063,7 @@ impl<'p> Flows<'p> {
         Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default() }
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
-        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t);
+        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().trait_hands_its_own(p, *t, 0) != 0;
         bounds.iter().any(|b| self.telling.get_or_init(|| p.traits.keys().copied().filter(tells).collect()).contains(&b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {

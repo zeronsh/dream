@@ -1,0 +1,137 @@
+error[E0519]: `push` may grow or free the memory of `s`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:67:5
+   |
+65 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+66 |     var s = m.make()
+67 |     s.push('b')
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `push` may grow or free the memory of `t`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:69:5
+   |
+65 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+...
+69 |     t.push('b')
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `t` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: this callback hands out memory of another `Alloc` than the one it is handed: it is from the `Alloc` around the current one
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:76:13
+   |
+76 |     move || own()
+   |             ^^^^^
+   = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
+
+error[E0519]: this callback hands out memory of another `Alloc` than the one it is handed: it is from the `Alloc` around the current one
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:82:20
+   |
+82 |     move |mut out| out.push(own())
+   |                    ^^^^^^^^^^^^^^^
+   = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
+
+error[E0519]: `grows` may grow or free the memory of `h`, but it is from another `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:95:19
+   |
+88 |     provide Alloc = Arena {}
+   |                     -------- the memory is from here
+...
+94 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+95 |     let _ = grows(h)
+   |                   ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `h` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `grows_one_of` may grow or free the memory of `list`, but it is from another `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:96:26
+   |
+88 |     provide Alloc = Arena {}
+   |                     -------- the memory is from here
+...
+94 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+95 |     let _ = grows(h)
+96 |     let _ = grows_one_of(list)
+   |                          ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `list` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `grows_a_view` may grow or free the memory of `list`, but it is from another `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:97:26
+   |
+88 |     provide Alloc = Arena {}
+   |                     -------- the memory is from here
+...
+94 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+...
+97 |     let _ = grows_a_view(list)
+   |                          ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `list` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `grows_what_comes` may grow or free the memory of `sink`, but it is from another `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:98:30
+   |
+88 |     provide Alloc = Arena {}
+   |                     -------- the memory is from here
+...
+94 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+...
+98 |     let _ = grows_what_comes(sink)
+   |                              ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `sink` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `sink` and `lets_it_grow` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:100:18
+    |
+ 94 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+...
+100 |     lets_it_grow(sink, mut mine)
+    |                  ^^^^
+    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0519]: `grows_an_error` may grow or free the memory of `failing`, but it is from another `Alloc`
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:101:28
+    |
+ 88 |     provide Alloc = Arena {}
+    |                     -------- the memory is from here
+...
+ 94 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+101 |     let _ = grows_an_error(failing)
+    |                            ^^^^^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `failing` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `grows_through` may grow or free the memory of `h`, but it is from another `Alloc`
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:102:27
+    |
+ 88 |     provide Alloc = Arena {}
+    |                     -------- the memory is from here
+...
+ 94 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+102 |     let _ = grows_through(h)
+    |                           ^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `h` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `grows_hidden` may grow or free the memory of `h`, but it is from another `Alloc`
+   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:103:26
+    |
+ 88 |     provide Alloc = Arena {}
+    |                     -------- the memory is from here
+...
+ 94 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+103 |     let _ = grows_hidden(h)
+    |                          ^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `h` inside of it, or go on with a copy (`.clone()`)
+
+12 errors; `dream explain E0519` tells more

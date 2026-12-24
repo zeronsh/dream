@@ -145,6 +145,9 @@ impl<'a> Checker<'a> {
             None => false,
         }
     }
+    fn fills(&mut self, t: Ty) -> bool {
+        !matches!(t.kind(), TyKind::Closure(..)) && self.props(t) & props::FILLS != 0
+    }
     fn changes_grown(&mut self, t: Ty) -> bool {
         let none = Generics::default();
         if let TyKind::Closure(_, i, _) = t.kind() {
@@ -259,10 +262,10 @@ impl<'a> Checker<'a> {
         let from = first - matches!(callee, Callee::Value(_)) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
-            if op.ty.is_address() || i < first && handed_over || i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op)) || !self.changes_grown(op.ty) {
+            if op.ty.is_address() || i < first && handed_over || i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op) && !self.fills(op.ty)) || !self.changes_grown(op.ty) && !self.fills(op.ty) {
                 continue;
             }
-            let from_caller = self.is_callback(op.ty);
+            let from_caller = self.is_callback(op.ty) || self.fills(op.ty);
             let (own, made_here) = if from_caller { self.kept_by_handler() } else { (None, false) };
             let (sets, tokens) = (&self.s.sets, &self.s.tokens);
             let known = sets.get(op.val.home);
@@ -335,7 +338,7 @@ impl<'a> Checker<'a> {
             return t.args.iter().any(|a| self.may_grow(*a, g));
         }
         let Some(tr) = self.p.traits.get(&t.def) else { return true };
-        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || self.s.props.trait_hands_its_own(self.p, t.def, depth) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
+        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || self.s.props.trait_hands_its_own(self.p, t.def, depth) != 0 || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
     }
 
     pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {
