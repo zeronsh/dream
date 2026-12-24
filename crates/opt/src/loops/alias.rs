@@ -220,6 +220,15 @@ impl<'a> Alias<'a> {
     pub fn exclusive(&self, f: &Function, r: Root) -> bool {
         matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS) && !f.sig.params[k as usize].has(Param::READONLY))
     }
+    pub fn unseen(&self, f: &Function, l: &Loc, mem: Mem, depth: u32) -> bool {
+        self.lent(f, mem.alias, depth)
+            || match l.root {
+                Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
+                Root::Slot(_) => !self.is_captured(l.root),
+                Root::Param(_) => self.exclusive(f, l.root) && !self.is_captured(l.root),
+                _ => false,
+            }
+    }
     pub fn owned(&self, f: &Function, l: &Loc, mem: Mem, depth: u32) -> bool {
         self.exclusive(f, l.root)
             || match l.root {

@@ -175,18 +175,20 @@ pub(super) fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Turns> {
         let low = list.iter().map(|x| x.0).min().unwrap();
         let mut values: Each<Value> = vec![None; members];
         let mut mem: Option<Mem> = None;
-        let mut owned = true;
+        let mut unseen = true;
         for (d, k) in list {
             let a = &x.accesses[k];
             values[((d - low) / bytes) as usize] = a.stored;
             mem = Some(mem.map_or(a.mem, |m| together(m, a.mem)));
-            owned &= alias.owned(f, &a.loc, a.mem, depth);
+            unseen &= alias.unseen(f, &a.loc, a.mem, depth);
         }
         if values.iter().flatten().count() < 2 {
             no!("a single member is written");
         }
         let base = x.accesses[head].base.plus(low);
-        let stored = values.iter().map(|v| v.is_some()).collect();
+        let stored: Vec<bool> = values.iter().map(|v| v.is_some()).collect();
+        let read = |d: i64| x.accesses.iter().any(|a| a.stored.is_none() && a.stride == stride && a.size == bytes && !a.mem.has(Mem::AHEAD) && a.base.sub(&base).and_then(|b| b.as_const()) == Some(d));
+        let owned = unseen || stored.iter().enumerate().all(|(k, s)| *s || read(k as i64 * bytes));
         let root = x.node(values, 0)?;
         let within = x.arrays.iter().position(|a| a.stride == stride && base.distance_from(&a.base, bits).is_some_and(|d| d.unsigned_abs() < FARTHEST as u64 && d % bytes == 0));
         groups.push(Group { base, stride, root, stored, mem: mem?, owned, within });
