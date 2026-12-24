@@ -364,7 +364,13 @@ impl Request {
             } else {
                 sys.write_to(fd, self.at, self.len, self.extra)
             }
-            WRITE_PARTS => sys.write_parts(fd, self.at, self.len, self.extra)
+            WRITE_PARTS => {
+                if self.then_sync {
+                    let done = sys.write_parts_synced(fd, self.at, self.len, self.extra)
+                    if done != sys.NOT_SUPPORTED { return done }
+                }
+                sys.write_parts(fd, self.at, self.len, self.extra)
+            }
             SYNC => return if self.flags == ONLY_DATA { sys.sync_data(fd) } else { sys.sync(fd) }
             OPEN => return sys.open(self.at, flags, flags, flags, self.len)
             RENAME => return sys.rename(self.at, self.extra)

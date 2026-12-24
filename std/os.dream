@@ -25,7 +25,7 @@ use std.space.{LONGEST_PATH, SystemPath}
 use std.room.Space as Blank
 use std.string.String
 use std.sys
-use std.task.{forget_fd, has_tasks, pause, wait_for, works_alone}
+use std.task.{forget_fd, has_tasks, pause, wait_for, wait_ready, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
@@ -240,7 +240,47 @@ pub fn retrying(attempt: fn() -> isize) -> usize
 fn run(request: Request) -> usize
     fails IoError
 {
-    check(attempt(request))?
+    let done = attempt(request)
+    if done < 0 { return run_when_ready(request, done)? }
+    done as usize
+}
+
+@cold
+@noinline
+fn run_when_ready(request: Request, failed: isize) -> usize
+    fails IoError
+{
+    var done = failed
+    while done == sys.again() && request.waits_for_others() {
+        if works_alone() {
+            sys.wait_until_ready(request.fd as usize, request.code == WRITE)
+        } else {
+            wait_ready(request.fd, request.code == WRITE)?
+        }
+        done = attempt(request)
+    }
+    check(done)?
+}
+
+@inline
+fn read_when_ready(fd: usize, at: usize, len: usize) -> usize
+    fails IoError
+{
+    let n = sys.read(fd, at, len)
+    if n < 0 { read_again(fd, at, len, n)? } else { n as usize }
+}
+
+@cold
+@noinline
+fn read_again(fd: usize, at: usize, len: usize, failed: isize) -> usize
+    fails IoError
+{
+    var n = failed
+    while n == sys.INTERRUPTED || n == sys.again() {
+        if n == sys.again() { sys.wait_until_ready(fd, false) }
+        n = sys.read(fd, at, len)
+    }
+    check(n)?
 }
 
 fn attempt_rarely(request: Request) -> isize {
@@ -456,6 +496,14 @@ fn zeroed_from_input(mut spare: [u8], most: usize) -> usize
     let part = min(most, spare.len)
     spare[..part].fill(0)
     In.read(mut spare[..part])?
+}
+
+@inline
+fn some(written: usize) -> usize
+    fails IoError
+{
+    if written == 0 { fail DeviceFailed }
+    written
 }
 
 fn named(path: [u8]) -> str
@@ -770,7 +818,7 @@ pub service Fs {
         fails IoError
     {
         var at = 0usize
-        while at < bytes.len { at += Fs.write(file, bytes[at..])? }
+        while at < bytes.len { at += some(Fs.write(file, bytes[at..])?)? }
     }
     @raw
     fn only_fills() -> bool { false }
@@ -1361,6 +1409,7 @@ fn write_parts(file: File, parts: [[u8]], position: Option<u64>)
         if done == sys.INTERRUPTED { continue }
         var n = min(check(done)?, bytes)
         if n == bytes && last { return }
+        some(n)?
         if at is Some(place) { at = Some(place + n as u64) }
         while n > 0 {
             let step = min(n, parts[first].len - offset)
@@ -1432,7 +1481,7 @@ fn pour_in_large_blocks(source: File, target: File) -> u64
         var done = 0usize
         while done < n {
             let (at, len) = (room + done, n - done)
-            done += run(Request { code: WRITE, fd: target.fd, at, len, extra })?
+            done += some(run(Request { code: WRITE, fd: target.fd, at, len, extra })?)?
         }
         copied += n as u64
     }
@@ -1612,15 +1661,20 @@ impl Fs for OsFs {
     fn try_lock(self, file: File, shared: bool) -> bool
         fails IoError
     {
-        let done = sys.lock_file(file.fd as usize, lock_of(shared) | sys.LOCK_AT_ONCE)
-        if done == sys.again() { return false }
-        check(done)?
-        true
+        let how = lock_of(shared) | sys.LOCK_AT_ONCE
+        loop {
+            let done = sys.lock_file(file.fd as usize, how)
+            if done == sys.again() { return false }
+            if done != sys.INTERRUPTED {
+                check(done)?
+                return true
+            }
+        }
     }
     fn unlock(self, file: File)
         fails IoError
     {
-        check(sys.lock_file(file.fd as usize, sys.LOCK_END))?
+        retrying(|| sys.lock_file(file.fd as usize, sys.LOCK_END))?
     }
     fn make_hole(self, file: File, from: u64, len: u64)
         fails IoError
@@ -2588,7 +2642,9 @@ pub service In {
     {
         loop {
             var line = String.new()
-            let more = In.read_line(mut line) else { false }
+            let more = In.read_line(mut line) catch {
+                e => panic("the input cannot be read as lines: {e}; `In.read_line` tells this as an error")
+            }
             if !more { break }
             yield line
         }
@@ -2612,7 +2668,7 @@ impl OsIn {
         if self.buffer == NO_BUFFER { self.buffer = map_memory(IN_BUFFER) }
         self.place = Place {}
         self.end = 0
-        self.end = retrying(|| sys.read(0, self.buffer, IN_BUFFER))?
+        self.end = read_when_ready(0, self.buffer, IN_BUFFER)?
         self.end > 0
     }
     fn held(self) -> [u8] {
@@ -2645,7 +2701,7 @@ impl In for OsIn {
         if self.place.at == self.end {
             if into.len >= IN_BUFFER {
                 let (at, len) = (slice_ptr(into).address(), into.len)
-                let n = retrying(|| sys.read(0, at, len))?
+                let n = read_when_ready(0, at, len)?
                 assert n <= into.len
                 return n
             }
@@ -3202,6 +3258,69 @@ test "a pipe has no size, whatever waits in it" {
     Fs.close(move into)
     expect Fs.read_all(from)? == "one"
     Fs.close(move from)
+}
+
+struct Refusing { left: usize }
+
+impl Fs for Refusing {
+    fn open(self, path: str, mode: Mode) -> File
+        fails IoError
+    {
+        File { fd: 0 }
+    }
+    fn close(self, move file: File) { let File { fd: _ } = move file }
+    fn read(self, file: File, mut into: [u8]) -> usize
+        fails IoError
+    {
+        0
+    }
+    fn write(mut self, file: File, bytes: [u8]) -> usize
+        fails IoError
+    {
+        let n = min(self.left, bytes.len)
+        self.left -= n
+        n
+    }
+    fn seek(self, file: File, position: u64)
+        fails IoError
+    {}
+    fn info(self, path: str) -> Info
+        fails IoError
+    {
+        fail NotFound
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        0
+    }
+    fn sync(self, file: File)
+        fails IoError
+    {}
+    fn remove(self, path: str)
+        fails IoError
+    {}
+    fn rename(self, from: str, to: str)
+        fails IoError
+    {}
+    fn create_dir(self, path: str)
+        fails IoError
+    {}
+    fn remove_dir(self, path: str)
+        fails IoError
+    {}
+    fn entries(self, path: str) -> Vec<DirEntry>
+        needs Alloc
+        fails IoError
+    {
+        []
+    }
+}
+
+test "a file that takes nothing more is a failure and no endless loop" {
+    provide Fs = Refusing { left: 5 }
+    expect try Fs.write_text("a", "12345") is Ok(_)
+    expect try Fs.write_text("a", "123456") is Err(DeviceFailed)
 }
 
 test "what a database needs of files" {

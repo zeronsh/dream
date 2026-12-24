@@ -36,7 +36,7 @@ const AT_ONCE_OR_NOT: usize = 8
 const SET_FLAGS: usize = 4
 const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
-const NOT_SUPPORTED: isize = -95
+pub const NOT_SUPPORTED: isize = -95
 const NOT_OFFERED: isize = -38
 
 const NO_SUCH_CALL: usize = 100_000
@@ -173,6 +173,7 @@ fn common_number(number: usize) -> usize {
         319 => 279
         326 => 285
         327 => 286
+        328 => 287
         332 => 291
         _ => if number >= FIRST_COMMON_NUMBER { number } else { NO_SUCH_CALL }
     }
@@ -1641,6 +1642,16 @@ pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> is
     }
 }
 
+pub fn write_parts_synced(fd: usize, parts: usize, count: usize, position: usize) -> isize {
+    const NO_SUCH_CALL: isize = -38
+    const DATA_IS_SYNCED: usize = 2
+    if on_windows() || on_bsd() || on_wasm() || on_android() || position == NO_FILE {
+        return NOT_SUPPORTED
+    }
+    let written = linux(328, fd, parts, count, position, 0, DATA_IS_SYNCED)
+    if written == NO_SUCH_CALL { NOT_SUPPORTED } else { written }
+}
+
 pub fn flags_for_folders() -> u32 {
     if on_bsd() { 0x110_0000 } else if on_arm() { 0o2040000 } else { 0o2200000 }
 }
@@ -2851,6 +2862,13 @@ pub fn is_ready(fd: usize, writing: bool) -> bool {
     if on_bsd() { return short(c_call("poll", at, 1, 0, 0, 0, 0)) != 0 }
     let at_once = [0u64; 2]
     linux(271, at, 1, slice_ptr(at_once).address(), 0, 8, 0) != 0
+}
+
+@cold
+@noinline
+pub fn wait_until_ready(fd: usize, writing: bool) {
+    let watched = [fd as u64 & 0xffff_ffff | (if writing { 4u64 } else { 1 }) << 32]
+    wait_for_files(slice_ptr(watched).address(), 1, FOREVER)
 }
 
 pub fn wait_for_files(watched: usize, count: usize, limit: u64) -> isize {

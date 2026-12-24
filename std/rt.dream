@@ -63,11 +63,33 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
     while left > 0 {
         let n = sys.write(fd as usize, at, left)
         if n == -4 { continue }
-        if n <= 0 { return false }
+        if n == sys.again() {
+            sys.wait_until_ready(fd as usize, true)
+            continue
+        }
+        if n <= 0 {
+            if fd == 1 { tell_lost_output(n) }
+            return false
+        }
         at +%= n as usize
         left -%= n as usize
     }
     true
+}
+
+@cold
+@noinline
+fn tell_lost_output(error: isize) {
+    const BROKEN_PIPE: isize = -32
+    const NO_SPACE: isize = -28
+    const NO_QUOTA: isize = -122
+    if error == BROKEN_PIPE { return }
+    let is_full = error == NO_SPACE || error == NO_QUOTA
+    write_err(if is_full {
+        "error: the output is cut off: no space left on device\n"
+    } else {
+        "error: the output is cut off: the device failed\n"
+    })
 }
 
 pub fn write_err(text: str) {
