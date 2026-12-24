@@ -569,7 +569,7 @@ impl<'p> Ops<'p> {
     pub fn lent_place(&mut self, fr: &Frame<'p>, e: ExprId) -> Option<(Place, Ty, bool)> {
         let b = fr.body;
         match b.exprs[e].kind {
-            ExprKind::Local(l) => (b.locals[l].mutable || matches!(b.locals[l].kind, LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow)).then(|| (Place { root: l, proj: vec![] }, fr.local_ty(l), true)),
+            ExprKind::Local(l) => b.locals[l].may_change().then(|| (Place { root: l, proj: vec![] }, fr.local_ty(l), true)),
             ExprKind::Field(a, i) => {
                 let (p, t, whole) = self.lent_place(fr, a)?;
                 if !whole {

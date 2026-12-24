@@ -82,6 +82,11 @@ pub struct Local {
     pub kind: LocalKind,
     pub span: Span,
 }
+impl Local {
+    pub fn may_change(&self) -> bool {
+        self.mutable || matches!(self.kind, LocalKind::MutBorrow | LocalKind::Param(Mode::Mut))
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalKind {
     Param(Mode),

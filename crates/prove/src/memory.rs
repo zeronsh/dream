@@ -5000,7 +5000,7 @@ impl<'p> Exec<'_, 'p> {
                 (TyKind::MutRef(_), _) => return true,
                 (TyKind::View(_), _) => return false,
                 (_, ExprKind::Field(x, _) | ExprKind::Index(x, _)) => place = *x,
-                (_, ExprKind::Local(l)) => return b.locals[*l].mutable,
+                (_, ExprKind::Local(l)) => return b.locals[*l].may_change(),
                 (_, ExprKind::Intrinsic { .. } | ExprKind::Call { .. }) => return false,
                 _ => return true,
             }

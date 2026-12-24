@@ -11,7 +11,7 @@ impl<'a> Fcx<'a> {
         match self.body.exprs[e].kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => true,
             ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) | ExprKind::Closure(_) | ExprKind::Error => true,
-            ExprKind::Local(l) => !self.body.locals[l].mutable && self.body.locals[l].kind != LocalKind::MutBorrow,
+            ExprKind::Local(l) => !self.body.locals[l].may_change(),
             ExprKind::Field(b, _) | ExprKind::Coerce(_, b) | ExprKind::Len(b) | ExprKind::Cast(b) => self.same_whenever(b),
             _ => false,
         }

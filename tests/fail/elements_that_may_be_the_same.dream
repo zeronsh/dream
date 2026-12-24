@@ -111,3 +111,19 @@ fn assumed(mut v: [i64], i: usize, j: usize) {
 }
 
 fn main() {}
+
+fn a_name_that_changes(mut v: [i64], mut n: usize, j: usize) {
+    match mut n {
+        k => if k < j {
+            k = j
+            swap_in(mut v[k], mut v[j])
+        }
+    }
+}
+
+fn an_index_that_changes(mut v: [i64], mut k: usize, j: usize) {
+    if k < j {
+        k = j
+        swap_in(mut v[k], mut v[j])
+    }
+}

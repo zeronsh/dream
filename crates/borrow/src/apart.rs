@@ -89,7 +89,7 @@ impl Checker<'_> {
         match self.b.exprs[e].kind {
             ExprKind::Int(n) if n.abs() <= LARGEST => Some((LocalId::NONE, n)),
             ExprKind::Cast(x) if self.keeps_every_number(self.b.exprs[x].ty, self.b.exprs[e].ty) => self.linear_term(x),
-            ExprKind::Local(l) if !self.b.locals[l].mutable => Some((l, 0)),
+            ExprKind::Local(l) if !self.b.locals[l].may_change() => Some((l, 0)),
             ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), Overflow::Trap, a, b) => {
                 let (x, i) = self.linear_term(a)?;
                 let (LocalId::NONE, j) = self.linear_term(b)? else { return None };

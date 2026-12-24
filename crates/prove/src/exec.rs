@@ -1716,7 +1716,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let mut changed = Changes::within(b, e);
                 self.adds_what_is_stirred(e, &mut changed);
                 let (base, mark) = (self.at, self.fr.log.len());
-                let live: Vec<LocalId> = (0..b.locals.len()).filter(|i| self.fr.env[*i].is_some() && b.locals.raw[*i].mutable).map(|i| LocalId(i as u32)).collect();
+                let live: Vec<LocalId> = (0..b.locals.len()).filter(|i| self.fr.env[*i].is_some() && b.locals.raw[*i].may_change()).map(|i| LocalId(i as u32)).collect();
                 let relies_on: Vec<LocalId> = if self.guarded { self.relied_on(e, &live) } else { vec![] };
                 let from = self.values_of(&live.iter().map(|l| (*l, Change::Whole)).collect::<Vec<_>>());
                 for l in live {
