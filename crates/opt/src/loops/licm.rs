@@ -295,7 +295,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             if mem.has(Mem::VOLATILE | Mem::NONTEMPORAL) || n.defined_in(l, ptr) {
                 continue;
             }
-            let addr = s.poly(ptr).plus(off as i64);
+            let addr = s.poly(ptr).plus(off as i64).wrapped(f.pointer().scalar_bits());
             if let Some(c) = cells.iter_mut().find(|c| c.addr == addr && c.ty == ty) {
                 c.mem.alias = f.shared_alias(c.mem.alias, mem.alias);
                 if !mem.has(Mem::APART) {

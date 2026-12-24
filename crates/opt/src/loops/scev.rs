@@ -662,7 +662,7 @@ impl<'a> Scev<'a> {
                     Inst::Store(v, p, _, m) => (f.ty(v), p, m),
                     _ => return None,
                 };
-                let (start, step) = self.poly(p).split_iter(l).filter(|_| !m.has(Mem::AHEAD))?;
+                let (start, step) = self.poly(p).wrapped(f.pointer().scalar_bits()).split_iter(l).filter(|_| !m.has(Mem::AHEAD))?;
                 let step = step.as_const().filter(|d| *d != 0 && n.invariant(l, &start))?.unsigned_abs();
                 let mut objects = start.terms().iter().filter(|t| t.a.is_ptr(f) || t.b.is_ptr(f));
                 let object = objects.next().filter(|t| t.k == 1 && t.b == Fac::ONE)?;
