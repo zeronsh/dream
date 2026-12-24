@@ -1,5 +1,5 @@
 use std.derive.{rebuild, variant_pattern}
-use std.intrinsics.{is_copy, size_of, type_name}
+use std.intrinsics.{addr_of, is_copy, loose_cast, size_of, slice_from_raw, slice_ptr, type_name}
 use std.macros.{Code, Field, Tokens, Type, Variant}
 use std.map.{Map, Set}
 use std.mem.Plain
@@ -8,6 +8,7 @@ use std.vec.vec_with_len
 
 const DEEPEST: usize = 1024
 const SPARE: usize = 65536
+const FEW: usize = 4
 
 pub enum PackError {
     TooShort { at: usize }
@@ -48,11 +49,46 @@ pub trait Pack {
     {
         unpack_each(count, mut from)?
     }
+    fn image() -> Image<Self> { Image { is_whole: false } }
+}
+
+@sealed
+pub struct Image<T> { is_whole: bool }
+
+@internal
+pub fn image_of<T>(are_whole: bool, sizes: usize) -> Image<T> {
+    Image { is_whole: are_whole && sizes == size_of<T>() && sizes <= PROBE.len }
+}
+
+@internal
+@inline
+pub fn has_image<T: Pack>() -> bool { T.image().is_whole }
+
+const PROBE: [u8; 256] = comptime all_bytes()
+
+comptime fn all_bytes() -> [u8; 256] {
+    var all = [0u8; 256]
+    for i in 0..256 { all[i] = i as u8 }
+    all
+}
+
+fn is_copied<T: Pack>() -> bool
+    needs Alloc
+{
+    if !has_image<T>() || size_of<T>() == 0 { return false }
+    let probe = PROBE[..size_of<T>()]
+    let value: T = (try from_bytes<T>(probe)) else { return false }
+    bytes_of(slice_from_raw<T>(addr_of(value), 1)) == probe
+}
+
+fn bytes_of<T>(values: [T]) -> [u8] {
+    slice_from_raw<u8>(loose_cast<T, u8>(slice_ptr(values)), values.len * size_of<T>())
 }
 
 fn pack_each<T: Pack>(values: [T], mut out: Packer)
     needs Alloc
 {
+    if values.len >= FEW && is_copied<T>() { return out.raw(bytes_of(values)) }
     for (i, x) in values.iter().enumerate() {
         let start = out.bytes.len
         x.pack(mut out)
@@ -64,6 +100,7 @@ fn unpack_each<T: Pack>(count: usize, mut from: Unpacker) -> Vec<T>
     needs Alloc
     fails PackError
 {
+    if count >= FEW && is_copied<T>() { return copied(count, mut from)? }
     let room = from.reserve(count, size_of<T>())
     var values: Vec<T> = Vec.with_capacity(room)
     for i in 0..count {
@@ -243,15 +280,15 @@ pub fn still_reads(new: str, old: str) -> bool {
     i == new.len && j == old.len
 }
 
-fn copied<T: Plain>(count: usize, mut from: Unpacker) -> Vec<T>
+fn copied<T>(count: usize, mut from: Unpacker) -> Vec<T>
     needs Alloc
     fails PackError
 {
     let size = size_of<T>()
     if count > from.left() / size { fail TooShort { at: from.bytes.len } }
     let bytes = from.raw(count * size)?
-    var values: Vec<T> = vec_with_len(count)
-    values.change_bytes(|mut to| to.copy_from(bytes))
+    let values: Vec<T> = vec_with_len(count)
+    loose_cast<T, u8>(values.ptr).copy_from(slice_ptr(bytes), bytes.len)
     values
 }
 
@@ -288,6 +325,7 @@ macro numbers(input: Tokens) -> Code {
                 {
                     copied(count, mut from)?
                 }
+                fn image() -> Image<$t> { image_of(true, size_of<$t>()) }
             }
         }
     }
@@ -331,6 +369,7 @@ macro stored_as(input: Tokens) -> Code {
                 {
                     if usize.BITS == 64 { copied(count, mut from)? } else { unpack_each(count, mut from)? }
                 }
+                fn image() -> Image<$(p[0].code())> { image_of(usize.BITS == 64, size_of<usize>()) }
             }
         }
     }
@@ -377,6 +416,7 @@ impl Pack for char {
 impl Pack for () {
     fn pack(self, mut out: Packer) {}
     fn unpack(mut from: Unpacker) {}
+    fn image() -> Image<()> { image_of(true, 0) }
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -579,6 +619,9 @@ impl<A: Pack, B: Pack> Pack for (A, B) {
         B.shape(mut out)
         out.write(")")
     }
+    fn image() -> Image<(A, B)> {
+        image_of(has_image<A>() && has_image<B>(), size_of<A>() + size_of<B>())
+    }
 }
 
 impl Pack for Duration {
@@ -592,6 +635,7 @@ impl Pack for Duration {
     {
         Duration { nanos: from.take<i64>(8)? }
     }
+    fn image() -> Image<Duration> { image_of(true, 8) }
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -707,6 +751,9 @@ pub comptime fn derive_pack(t: Type) -> Code {
                 $if t.fields.len == 0 { out.write("\{\}") }
                 $(shape_of_fields(t.fields))
                 out.leave()
+            }
+            fn image() -> Image<$t> {
+                image_of(true $for f in t.fields { && has_image<$(f.ty)>() }, 0usize $for f in t.fields { + size_of<$(f.ty)>() })
             }
         }
     }
@@ -847,6 +894,45 @@ test "a list of numbers keeps every bit" {
     for (n, x) in again.iter().enumerate() { expect x.to_bits() == n as u32 *% 0x9e3779b9 }
     expect sizes == [usize.MAX, 0, 7]
     expect try from_bytes<Vec<f64>>(bytes[..8]) is Err(TooShort { at: 8 })
+}
+
+@derive(Pack, Eq, Debug)
+struct Dot { x: f32, y: f32, at: (u16, i16), id: u32 }
+
+@derive(Pack, Eq, Debug)
+struct Mixed { a: u8, b: u32, c: u8, d: u16 }
+
+test "a list of structs without gaps is one copy, whatever their order in memory" {
+    let dots: Vec<Dot> = (0..9u32)
+        .iter()
+        .map(
+            |n| Dot {
+                x: n as f32,
+                y: -0.5,
+                at: (n as u16, -3),
+                id: n + 100
+            }
+        )
+        .collect()
+    let mixed: Vec<Mixed> = (0..9u32)
+        .iter()
+        .map(
+            |n| Mixed {
+                a: n as u8,
+                b: n << 24,
+                c: 7,
+                d: 0x0102
+            }
+        )
+        .collect()
+    expect has_image<Dot>() && has_image<Mixed>() && !has_image<Leaf>() && !has_image<Garden>()
+    let (first, second) = (to_bytes(dots), to_bytes(mixed))
+    for i in 0..9 {
+        expect first[1 + i * 16..17 + i * 16] == to_bytes(dots[i])
+        expect second[1 + i * 8..9 + i * 8] == to_bytes(mixed[i])
+    }
+    expect from_bytes<Vec<Dot>>(first)? == dots && from_bytes<Vec<Mixed>>(second)? == mixed
+    expect try from_bytes<Vec<Dot>>(first[..100]) is Err(TooShort { at: 100 })
 }
 
 test "a key that comes twice is an error" {
