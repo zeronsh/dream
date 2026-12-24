@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::cell::RefCell;
-use crate::abi::FnAbi;
+use crate::abi::{FnAbi, Word as Whole};
 use crate::cx::{Cx, Word};
 use crate::layout::*;
 use crate::scan::{Info, Until};
@@ -258,6 +258,7 @@ pub struct Fx<'a, 'c> {
     pub pieces: Vec<Piece>,
     pub abi: &'static FnAbi,
     pub outs: Vec<Bind>,
+    pub whole: Option<Addr>,
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
     pub ending: bool,
@@ -306,6 +307,7 @@ where
             pieces: vec![],
             abi,
             outs: vec![],
+            whole: None,
             jumps: vec![],
             jumping: false,
             ending: false,
@@ -503,6 +505,14 @@ where
             Base::Slot(s) => self.b.slot_addr(s, a.off),
             Base::Ptr(v) => self.b.addr(v, Value::NONE, 1, a.off),
             Base::Global(g) => self.b.ins(Inst::GlobalAddr(g, a.off)),
+        }
+    }
+    fn load_word(&mut self, a: Addr, w: &Whole) -> Value {
+        self.load(Addr { loose: true, ..a.add(w.off) }, w.ty)
+    }
+    pub fn store_words(&mut self, a: Addr, words: &[Whole], v: &[Value]) {
+        for (w, v) in words.iter().zip(v) {
+            self.store(Addr { loose: true, ..a.add(w.off) }, *v);
         }
     }
     pub fn load(&mut self, a: Addr, ty: Type) -> Value {
@@ -1085,6 +1095,10 @@ where
             self.end_machine();
         }
         let mut v = args.to_vec();
+        if let Some(a) = self.whole.filter(|_| !fail) {
+            let abi = self.abi;
+            v.extend(abi.ret_words.iter().map(|w| self.load_word(a, w)));
+        }
         for i in 0..self.outs.len() {
             let o = self.outs[i];
             v.extend(self.read(o.place, o.lay).iter());

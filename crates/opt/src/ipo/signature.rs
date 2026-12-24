@@ -284,7 +284,8 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
         }
     }
     for ((cells, whole), p) in found.iter_mut().zip(&whole).zip(&f.sig.params) {
-        if cells.is_none()
+        let crosses = |c: &Cell| c.ty.bytes() <= 8 && c.off as u32 / 8 != (c.off as u32 + c.ty.bytes() - 1) / 8;
+        if cells.as_ref().is_none_or(|cells| cells.iter().any(crosses))
             && let Some(written) = *whole
         {
             *cells = Some(words(p, written));

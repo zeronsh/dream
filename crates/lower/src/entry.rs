@@ -88,7 +88,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         fx.b.sites = Some(Default::default());
     }
     fx.b.span = cx.placed(cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span));
-    let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
+    fx.whole = (!abi.ret_words.is_empty()).then(|| fx.temp(abi.ret).kept());
+    let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize))).or(fx.whole);
     fx.push_scope(Scope::Body { join: None, dst, lay: abi.ret });
     match key.part {
         Part::Fn | Part::Handed if cx.dispatches(&key) => fx.dispatch(key),

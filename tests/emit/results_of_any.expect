@@ -1,0 +1,6 @@
+== release ir results_of_any.total
+has :sig
+lacks slot
+== release ir results_of_any.bytes
+has :sig
+lacks slot

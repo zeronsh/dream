@@ -32,6 +32,7 @@ struct Scalar {
     slot: Slot,
     lo: u32,
     ty: Type,
+    read: bool,
 }
 #[derive(Clone, Copy)]
 struct Transfer {
@@ -90,10 +91,11 @@ fn run(b: &mut Body) -> Change {
     if p.slots.iter().all(|s| !s.touched) {
         return Change::None;
     }
+    let halved = p.halve_loads_across_words();
     p.partition();
     let dead_writes = p.remove_write_only();
     if p.var_types.is_empty() {
-        return Change::insts(dead_writes);
+        return Change::insts(dead_writes || halved);
     }
     p.rewrite();
     Change::Insts
@@ -171,14 +173,14 @@ impl Promoter<'_> {
                     }
                     Inst::Load(ty, p, off, _) => {
                         if let Some((slot, lo)) = self.range(b, p, off as i64, ty.bytes(), true) {
-                            self.scalars.push(Scalar { slot, lo, ty });
+                            self.scalars.push(Scalar { slot, lo, ty, read: true });
                         }
                     }
                     Inst::Store(v, p, off, _) => {
                         self.escape(v);
                         let ty = self.f.ty(v);
                         if let Some((slot, lo)) = self.range(b, p, off as i64, ty.bytes(), false) {
-                            self.scalars.push(Scalar { slot, lo, ty });
+                            self.scalars.push(Scalar { slot, lo, ty, read: false });
                         }
                     }
                     Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
@@ -239,6 +241,64 @@ impl Promoter<'_> {
             used.into_iter().for_each(|v| self.escape(v));
             self.limits.learn_from_the_end(self.f, cfg, b);
         }
+    }
+
+    fn words_around(&self, a: &Scalar) -> Option<[Scalar; 2]> {
+        let (lo, hi) = (a.lo, a.lo + a.ty.bytes());
+        let info = &self.slots[a.slot.0 as usize];
+        if info.blocked || info.bulk || !info.kept.is_empty() || !a.ty.is_int() || a.ty.is_vector() || hi - lo > 8 {
+            return None;
+        }
+        let near = || self.scalars.iter().filter(|x| x.slot == a.slot && x.lo < hi && x.lo + x.ty.bytes() > lo);
+        let whole = |x: &&Scalar| x.ty.is_int() && !x.ty.is_vector() && matches!(x.ty.bytes(), 4 | 8);
+        let second = near().filter(whole).find(|x| x.lo > lo && x.lo + x.ty.bytes() >= hi)?;
+        let first = near().filter(whole).find(|x| x.lo <= lo && x.lo + x.ty.bytes() == second.lo)?;
+        let fits_a_word = first.lo / 8 == (second.lo + second.ty.bytes() - 1) / 8;
+        let stays = near().any(|x| !x.read && x.lo < second.lo && x.lo + x.ty.bytes() > second.lo);
+        (!fits_a_word && !stays).then_some([*first, *second])
+    }
+
+    fn halve_loads_across_words(&mut self) -> bool {
+        let cfg = self.cfg;
+        let mut halved = vec![];
+        for &b in &cfg.rpo {
+            for k in 0..self.f.blocks[b].insts.len() {
+                let i = self.f.blocks[b].insts[k];
+                let Inst::Load(ty, p, off, m) = self.f.insts[i].op else { continue };
+                let Origin::At(slot, o) = self.at(p) else { continue };
+                let read = Scalar { slot, lo: (o + off as i64) as u32, ty, read: true };
+                if let Some(words) = self.words_around(&read) {
+                    halved.push((b, i, p, off, m, read, words));
+                }
+            }
+        }
+        for (b, i, p, off, m, read, [first, second]) in halved.iter().copied() {
+            let mut e = Emitter::new(self.f);
+            e.span = e.f.spans[i];
+            let mut half = |w: Scalar, by: i32| {
+                let at = off + w.lo as i32 - read.lo as i32;
+                let v = e.emit(Inst::Load(w.ty, p, at, Mem { align_log2: m.align_log2.min(w.lo.trailing_zeros().min(3) as u8), flags: m.flags, alias: AliasId::NONE }));
+                let v = if w.ty.bytes() < 8 { e.emit(Inst::Cast(CastOp::Zext, Type::I64, v)) } else { v };
+                let n = e.constant(Type::I64, by.unsigned_abs() as u64 * 8);
+                e.emit(Inst::Bin(if by < 0 { BinOp::Shl } else { BinOp::LShr }, v, n))
+            };
+            let low = half(first, (read.lo - first.lo) as i32);
+            let high = half(second, read.lo as i32 - second.lo as i32);
+            let op = if read.ty.bytes() == 8 {
+                Inst::Bin(BinOp::Or, low, high)
+            } else {
+                let both = e.emit(Inst::Bin(BinOp::Or, low, high));
+                Inst::Cast(CastOp::Trunc, read.ty, both)
+            };
+            let made = std::mem::take(&mut e.out);
+            e.flush_leaves();
+            self.f.insts[i].op = op;
+            let at = self.f.blocks[b].insts.iter().position(|x| *x == i).unwrap();
+            self.f.blocks[b].insts.splice(at..at, made);
+        }
+        self.origin.resize(self.f.values.len(), Origin::Other);
+        self.scalars.retain(|a| !halved.iter().any(|h| (h.5.slot, h.5.lo, h.5.ty) == (a.slot, a.lo, a.ty)));
+        !halved.is_empty()
     }
 
     fn settle_kept(&mut self) {

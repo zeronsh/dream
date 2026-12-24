@@ -1,0 +1,43 @@
+struct Pair { at: u32, weight: f32, sure: bool }
+struct Three { w: [u8; 3] }
+
+trait Shape {
+    fn pair(self, k: u32) -> Pair
+    fn three(self, k: u8) -> Three
+}
+
+struct Of<const N: u32> { n: u32 }
+
+impl<const N: u32> Shape for Of<N> {
+    @noinline
+    fn pair(self, k: u32) -> Pair { Pair { at: self.n +% k *% N, weight: 1.5, sure: k > N } }
+    @noinline
+    fn three(self, k: u8) -> Three { Three { w: [k, N as u8, self.n as u8] } }
+}
+
+@noinline
+fn total(shapes: [Box<any Shape>], n: u32) -> u32 {
+    var sum = 0u32
+    for s in shapes {
+        let p = s.pair(n)
+        if p.sure { sum = sum +% p.at }
+    }
+    sum
+}
+
+@noinline
+fn bytes(s: any Shape, k: u8) -> u8 {
+    let t = s.three(k)
+    t.w[0] +% t.w[1] *% 3 +% t.w[2] *% 5
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var shapes: Vec<Box<any Shape>> = [Box.new(Of<1> { n: 3 }), Box.new(Of<2> { n: 4 }), Box.new(Of<3> { n: 5 }), Box.new(Of<4> { n: 6 })]
+    shapes.push(Box.new(Of<5> { n: 7 }))
+    shapes.push(Box.new(Of<6> { n: 8 }))
+    shapes.push(Box.new(Of<7> { n: 9 }))
+    Out.println("{total(shapes, 2)} {total(shapes, 9)} {total(shapes[1..5], 5)}")
+    for s in shapes { Out.println("{bytes(s, 9)}") }
+}

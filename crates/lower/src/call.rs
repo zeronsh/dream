@@ -899,7 +899,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.start_over_in_memory();
             return self.dead_place(l);
         }
-        let n = abi::ret_types(abi.ret).len();
+        let whole = (!abi.ret_words.is_empty()).then(|| dst.unwrap_or_else(|| self.temp(abi.ret)));
+        let n = abi::ret_types(abi.ret).len() + abi.ret_words.len();
         let results = match (&abi.sig.errs, abi.errs) {
             (Some(errs), Some(el)) => {
                 let (ok, err, payload) = self.b.invoke(target, &args, &abi.sig.rets, errs).unwrap();
@@ -921,13 +922,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             _ => self.b.call(target, &args, &abi.sig.rets),
         };
+        if let Some(a) = whole {
+            self.store_words(a, &abi.ret_words, &results[..n]);
+        }
         self.write_outs(&outs, &results[n..]);
         self.write_back(&backs);
         if abi.ret.dead {
             self.b.unreachable();
             return self.dead_place(l);
         }
-        match ret_at {
+        match ret_at.or(whole) {
             Some(a) => Place::Mem(a),
             None => Place::Val(Vals::of(&results[..n])),
         }

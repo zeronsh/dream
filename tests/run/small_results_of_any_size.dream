@@ -1,0 +1,155 @@
+@derive(Debug)
+struct One { f0: u8 }
+@derive(Debug)
+struct Three { f0: [u8; 3] }
+@derive(Debug)
+struct Seven { f0: [u8; 7] }
+@derive(Debug)
+struct Twelve { f0: u64, f1: u32 }
+@derive(Debug)
+struct Odd { f0: u16, f1: u8, f2: u32, f3: u8 }
+@derive(Debug)
+struct Fourteen { f0: [u16; 7] }
+@derive(Debug)
+struct Fifteen { f0: [u8; 15] }
+@derive(Debug)
+struct Floats { f0: f32, f1: f32, f2: f64 }
+@derive(Debug)
+struct Mixed { f0: f64, f1: u8, f2: bool }
+@derive(Debug)
+struct Whole { f0: u64, f1: u64 }
+@derive(Debug)
+struct Large { f0: u64, f1: u64, f2: u8 }
+@derive(Debug)
+struct Nothing {}
+@derive(Debug)
+enum Kind { Empty, Byte(u8), Word(u64), Two { a: u32, b: u16 } }
+enum Bad { Small(u32), Far }
+trait Gives {
+    fn one(self, k: u64) -> One
+    fn three(self, k: u64) -> Three
+    fn seven(self, k: u64) -> Seven
+    fn twelve(self, k: u64) -> Twelve
+    fn odd(self, k: u64) -> Odd
+    fn fourteen(self, k: u64) -> Fourteen
+    fn fifteen(self, k: u64) -> Fifteen
+    fn floats(self, k: u64) -> Floats
+    fn mixed(self, k: u64) -> Mixed
+    fn whole(self, k: u64) -> Whole
+    fn large(self, k: u64) -> Large
+    fn nothing(self, k: u64) -> Nothing
+    fn kind(self, k: u64) -> Kind
+    fn maybe(self, k: u64) -> Option<Odd>
+    fn part(self) -> [u8]
+    fn risky(self, k: u64) -> Twelve fails Bad
+    fn next(mut self) -> Mixed
+}
+struct Of<const N: u64> { n: u64, text: [u8; 4] }
+impl<const N: u64> Gives for Of<N> {
+    @noinline
+    fn one(self, k: u64) -> One { One { f0: ((self.n * 2 + k * N) % 251) as u8 } }
+    @noinline
+    fn three(self, k: u64) -> Three { Three { f0: [((self.n * 2 + k * N + 0) % 251) as u8, ((self.n * 2 + k * N + 1) % 251) as u8, ((self.n * 2 + k * N + 2) % 251) as u8] } }
+    @noinline
+    fn seven(self, k: u64) -> Seven { Seven { f0: [((self.n * 2 + k * N + 0) % 251) as u8, ((self.n * 2 + k * N + 1) % 251) as u8, ((self.n * 2 + k * N + 2) % 251) as u8, ((self.n * 2 + k * N + 3) % 251) as u8, ((self.n * 2 + k * N + 4) % 251) as u8, ((self.n * 2 + k * N + 5) % 251) as u8, ((self.n * 2 + k * N + 6) % 251) as u8] } }
+    @noinline
+    fn twelve(self, k: u64) -> Twelve { Twelve { f0: self.n * 2 + k * N, f1: ((self.n * 3 + k * N) % 251) as u32 } }
+    @noinline
+    fn odd(self, k: u64) -> Odd { Odd { f0: ((self.n * 2 + k * N) % 251) as u16, f1: ((self.n * 3 + k * N) % 251) as u8, f2: ((self.n * 4 + k * N) % 251) as u32, f3: ((self.n * 5 + k * N) % 251) as u8 } }
+    @noinline
+    fn fourteen(self, k: u64) -> Fourteen { Fourteen { f0: [((self.n * 2 + k * N + 0) % 251) as u16, ((self.n * 2 + k * N + 1) % 251) as u16, ((self.n * 2 + k * N + 2) % 251) as u16, ((self.n * 2 + k * N + 3) % 251) as u16, ((self.n * 2 + k * N + 4) % 251) as u16, ((self.n * 2 + k * N + 5) % 251) as u16, ((self.n * 2 + k * N + 6) % 251) as u16] } }
+    @noinline
+    fn fifteen(self, k: u64) -> Fifteen { Fifteen { f0: [((self.n * 2 + k * N + 0) % 251) as u8, ((self.n * 2 + k * N + 1) % 251) as u8, ((self.n * 2 + k * N + 2) % 251) as u8, ((self.n * 2 + k * N + 3) % 251) as u8, ((self.n * 2 + k * N + 4) % 251) as u8, ((self.n * 2 + k * N + 5) % 251) as u8, ((self.n * 2 + k * N + 6) % 251) as u8, ((self.n * 2 + k * N + 7) % 251) as u8, ((self.n * 2 + k * N + 8) % 251) as u8, ((self.n * 2 + k * N + 9) % 251) as u8, ((self.n * 2 + k * N + 10) % 251) as u8, ((self.n * 2 + k * N + 11) % 251) as u8, ((self.n * 2 + k * N + 12) % 251) as u8, ((self.n * 2 + k * N + 13) % 251) as u8, ((self.n * 2 + k * N + 14) % 251) as u8] } }
+    @noinline
+    fn floats(self, k: u64) -> Floats { Floats { f0: ((self.n * 2 + k * N) % 1000) as f32, f1: ((self.n * 3 + k * N) % 1000) as f32, f2: ((self.n * 4 + k * N) % 1000) as f64 } }
+    @noinline
+    fn mixed(self, k: u64) -> Mixed { Mixed { f0: ((self.n * 2 + k * N) % 1000) as f64, f1: ((self.n * 3 + k * N) % 251) as u8, f2: (self.n * 4 + k * N) % 2 == 1 } }
+    @noinline
+    fn whole(self, k: u64) -> Whole { Whole { f0: self.n * 2 + k * N, f1: self.n * 3 + k * N } }
+    @noinline
+    fn large(self, k: u64) -> Large { Large { f0: self.n * 2 + k * N, f1: self.n * 3 + k * N, f2: ((self.n * 4 + k * N) % 251) as u8 } }
+    @noinline
+    fn nothing(self, k: u64) -> Nothing { Nothing {} }
+    @noinline
+    fn kind(self, k: u64) -> Kind {
+        match (k + N) % 4 {
+            0 => Kind.Empty
+            1 => Kind.Byte(k as u8)
+            2 => Kind.Word(self.n * k)
+            _ => Kind.Two { a: k as u32, b: N as u16 }
+        }
+    }
+    @noinline
+    fn maybe(self, k: u64) -> Option<Odd> { if k % 2 == N % 2 { None } else { Some(self.odd(k)) } }
+    @noinline
+    fn part(self) -> [u8] { self.text[(N % 3) as usize..] }
+    @noinline
+    fn risky(self, k: u64) -> Twelve fails Bad {
+        if k == N { fail Bad.Small(k as u32) }
+        if k > N + 3 { fail Bad.Far }
+        self.twelve(k)
+    }
+    @noinline
+    fn next(mut self) -> Mixed {
+        self.n += N
+        self.mixed(self.n)
+    }
+}
+fn show(g: any Gives, k: u64) needs Out {
+    Out.println("{g.one(k):?}")
+    Out.println("{g.three(k):?}")
+    Out.println("{g.seven(k):?}")
+    Out.println("{g.twelve(k):?}")
+    Out.println("{g.odd(k):?}")
+    Out.println("{g.fourteen(k):?}")
+    Out.println("{g.fifteen(k):?}")
+    Out.println("{g.floats(k):?}")
+    Out.println("{g.mixed(k):?}")
+    Out.println("{g.whole(k):?}")
+    Out.println("{g.large(k):?}")
+    Out.println("{g.nothing(k):?}")
+    Out.println("{g.kind(k):?} {g.maybe(k):?} {g.part().len}")
+    match try g.risky(k) {
+        Ok(t) => { Out.println("{t:?}") }
+        Err(Bad.Small(n)) => { Out.println("small {n}") }
+        Err(Bad.Far) => { Out.println("far") }
+    }
+}
+fn turns(mut g: any Gives) -> f64 {
+    var sum = 0.0
+    for _ in 0..3 {
+        let m = g.next()
+        if m.f2 { sum += m.f0 } else { sum -= m.f1 as f64 }
+    }
+    sum
+}
+fn through(f: fn(u64) -> Fourteen, k: u64) -> u16 { f(k).f0[6] }
+@noinline
+fn fourteen(k: u64) -> Fourteen { Fourteen { f0: [k as u16; 7] } }
+@noinline
+fn other(k: u64) -> Fourteen { Fourteen { f0: [1, 2, 3, 4, 5, 6, k as u16 * 2] } }
+fn kept(f: fn(u64) -> Fifteen, k: u64) -> u8 { f(k).f0[14] }
+type Made = static fn(u64, u64) -> Twelve like once
+fn once(k: u64, n: u64) -> Twelve { Twelve { f0: k + n, f1: 9 } }
+fn again(k: u64, n: u64) -> Twelve {
+    if k == 0 { return once(k, n) }
+    MADE[(k % 2) as usize](k - 1, n * 3 + 1)
+}
+const MADE: [Made; 2] = [again, once]
+fn main() needs Out, Alloc {
+    var all: Vec<Box<any Gives>> = []
+    all.push(Box.new(Of<1> { n: 37, text: [1, 2, 3, 4] }))
+    all.push(Box.new(Of<2> { n: 74, text: [1, 2, 3, 4] }))
+    all.push(Box.new(Of<3> { n: 111, text: [1, 2, 3, 4] }))
+    all.push(Box.new(Of<4> { n: 148, text: [1, 2, 3, 4] }))
+    all.push(Box.new(Of<5> { n: 185, text: [1, 2, 3, 4] }))
+    for k in 0..all.len { show(all[k], k as u64 + 2) }
+    show(all[1], 7)
+    for mut g in mut all { Out.println("{turns(mut g)}") }
+    var k = 3u64
+    let shift = 5u8
+    let bytes = |n: u64| Fifteen { f0: [n as u8 + shift; 15] }
+    for f in [fourteen, other] { k += through(f, k) as u64 }
+    for n in 0..5 { Out.println("{MADE[(n % 2) as usize](n, 100):?}") }
+    Out.println("{k} {kept(bytes, k)}")
+}

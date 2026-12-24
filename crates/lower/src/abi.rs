@@ -1,11 +1,13 @@
 use crate::cx::{Cx, InstKey, Part};
-use crate::layout::{Lay, Layout};
+use crate::layout::{FieldLay, Kind, Lay, Layout};
 use dream_ir::{Conv, FuncAttrs, Inline, Param, Sig, Type};
 use dream_obj::Os;
 use dream_thir::*;
 
 pub const MAX_REGS: usize = 8;
 const MAX_IN_OUT: usize = 4;
+const MAX_WHOLE: u64 = 16;
+const MAX_WORDS: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pass {
@@ -34,6 +36,7 @@ pub struct FnAbi {
     pub params: Vec<ParamAbi>,
     pub ret: Lay,
     pub ret_ptr: Option<u32>,
+    pub ret_words: Vec<Word>,
     pub errs: Option<Lay>,
     pub err_ptr: Option<u32>,
     pub handlers: Vec<HandlerAbi>,
@@ -43,6 +46,35 @@ pub struct FnAbi {
 
 pub fn ret_types(l: &Layout) -> Vec<Type> {
     if l.ssa { l.comps.iter().map(|c| c.ty).collect() } else { vec![] }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Word {
+    pub off: u32,
+    pub ty: Type,
+}
+
+fn holds_pointers(l: Lay) -> bool {
+    let any = |fields: &[FieldLay]| fields.iter().any(|f| holds_pointers(f.lay));
+    match &l.kind {
+        Kind::Scalar => l.comps.iter().any(|c| c.ty.is_ptr()),
+        Kind::Struct(fields) => any(fields),
+        Kind::Enum { variants, .. } => variants.iter().any(|v| any(&v.fields)),
+        Kind::Array { elem, .. } => holds_pointers(elem),
+    }
+}
+fn words(l: Lay) -> Vec<Word> {
+    let mut words = vec![];
+    if l.ssa || l.lazy() || l.dead || l.size > MAX_WHOLE || l.size.count_ones() as usize > MAX_WORDS || holds_pointers(l) {
+        return words;
+    }
+    let mut off = 0;
+    while off < l.size as u32 {
+        let ty = Type::int_of_bytes(1 << (l.size as u32 - off).ilog2().min(3));
+        words.push(Word { off, ty });
+        off += ty.bytes();
+    }
+    words
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +95,10 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
     build_as(cx, s, attrs, Conv::Dream)
 }
 fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
+    let ret_words = words(cx.layout(s.ret));
+    build_with(cx, s, attrs, conv, ret_words)
+}
+fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Word>) -> FnAbi {
     let ret = cx.layout(s.ret);
     let gives_a_place = s.ret.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
     let fallible = !matches!(s.errs.kind(), TyKind::ErrorSet([]));
@@ -72,7 +108,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
         sig.params.push(Param { flags: Param::NOALIAS | Param::NONNULL, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(cx.pointer()) });
         sig.params.len() as u32 - 1
     };
-    let ret_ptr = (!ret.ssa).then(|| hidden(ret));
+    let ret_ptr = (!ret.ssa && ret_words.is_empty()).then(|| hidden(ret));
     let err_ptr = errs.filter(|e| !e.ssa).map(&mut hidden);
     let ctx = s.needs.iter().position(|(n, h)| matches!(n.kind(), TyKind::Service(d, _) if d == cx.lang.alloc) && !cx.layout(*h).zero()).or_else(|| s.needs.iter().position(|(_, h)| !cx.layout(*h).zero()));
     let mut handlers = vec![];
@@ -95,7 +131,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
     }
     let count = |l: Lay| if l.ssa { l.class_count() } else { (0, 0) };
     let (r, e) = (count(ret), errs.map_or((0, 0), count));
-    let mut used = (r.0.max(e.0), r.1.max(e.1));
+    let mut used = ((r.0 + ret_words.len()).max(e.0), r.1.max(e.1));
     let mut outs = vec![];
     let mut params = vec![];
     for &(mode, ty, role) in s.params {
@@ -147,6 +183,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
         params.push(ParamAbi { lay, mode, pass, at });
     }
     sig.rets = ret_types(ret);
+    sig.rets.extend(ret_words.iter().map(|w| w.ty));
     sig.rets.extend(&outs);
     sig.errs = errs.map(|e| {
         let mut v = ret_types(e);
@@ -155,7 +192,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
     });
     let by_address = params.first().is_none_or(|p| p.pass != Pass::InOut);
     let attrs = FuncAttrs { grows: if by_address { 0 } else { attrs.grows }, ..attrs };
-    FnAbi { params, ret, ret_ptr, errs, err_ptr, handlers, sig, attrs }
+    FnAbi { params, ret, ret_ptr, ret_words, errs, err_ptr, handlers, sig, attrs }
 }
 
 fn holds_used_up(cx: &Cx, t: Ty) -> bool {
@@ -360,7 +397,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         }
         Part::Next | Part::State => {
             let ty = Ty::new(TyKind::Opaque(k.def, k.args));
-            build(cx, Shape { params: &[(Mode::Mut, ty, Role::Plain)], ret: cx.next_result(k.def, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &[] }, FuncAttrs::default())
+            build_with(cx, Shape { params: &[(Mode::Mut, ty, Role::Plain)], ret: cx.next_result(k.def, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &[] }, FuncAttrs::default(), Conv::Dream, vec![])
         }
         Part::Entry | Part::TestEntry => {
             let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
