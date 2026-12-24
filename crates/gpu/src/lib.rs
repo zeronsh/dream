@@ -6,6 +6,8 @@ mod dxil;
 mod brief;
 mod early;
 mod few;
+mod halves;
+mod known;
 mod later;
 mod legal;
 mod meet;
@@ -167,22 +169,33 @@ pub fn simplified(m: &mut Module) {
     }
     m.bodies.iter_mut().flatten().for_each(ahead::ask_before_loops);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
-    m.bodies.iter_mut().flatten().for_each(later::store_after_checks);
+    m.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, false));
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
 
-pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal> {
+pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> {
     let mut troubles = vec![];
-    let mut module = legal::legal(m, id, puts_bytes, &mut troubles)?;
+    let mut own;
+    let m = if for_metal {
+        own = m.clone();
+        own.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, true));
+        &own
+    } else {
+        m
+    };
+    let mut module = legal::legal(m, id, for_metal, &mut troubles)?;
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     few::choose_among_few(f);
     checks::twins(f);
     checks::either(f);
     optimize_with(&mut module, &Opts::default(), AFTER);
-    let mut module = legal::legal(&module, FuncId(0), puts_bytes, &mut troubles)?;
+    let mut module = legal::legal(&module, FuncId(0), for_metal, &mut troubles)?;
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let mut f = module.bodies[FuncId(0)].take().unwrap();
+    if for_metal {
+        checks::near_loads_are_sure(&mut f);
+    }
     checks::together(&module, &mut f);
     f.blocks.iter_mut().for_each(|b| {
         if let Term::Br { then, els, .. } = b.term
@@ -200,7 +213,7 @@ pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal>
     module.bodies[FuncId(0)] = Some(f);
     if shares {
         optimize_with(&mut module, &Opts::default(), MENDED);
-        module = legal::legal(&module, FuncId(0), puts_bytes, &mut troubles)?;
+        module = legal::legal(&module, FuncId(0), for_metal, &mut troubles)?;
     }
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();

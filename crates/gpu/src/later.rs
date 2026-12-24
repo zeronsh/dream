@@ -14,7 +14,7 @@ fn root(f: &Function, mut p: Value) -> Option<Inst> {
     }
 }
 
-fn after_the_checks(f: &Function, insts: &[InstId]) -> Vec<InstId> {
+fn after_the_checks(f: &Function, insts: &[InstId], shared: bool) -> Vec<InstId> {
     let mut out: Vec<InstId> = Vec::with_capacity(insts.len());
     let mut held: Vec<(InstId, Inst)> = vec![];
     for &i in insts {
@@ -26,7 +26,7 @@ fn after_the_checks(f: &Function, insts: &[InstId]) -> Vec<InstId> {
                 continue;
             }
             Inst::Store(_, p, _, m) if !m.has(Mem::VOLATILE) => match root(f, p) {
-                Some(r @ Inst::Iconst(_, k)) if f.sig.params[k as usize].deref == 0 => held.push((i, r)),
+                Some(r @ Inst::Iconst(_, k)) if shared || f.sig.params[k as usize].deref == 0 => held.push((i, r)),
                 Some(_) => {}
                 None => held.clear(),
             },
@@ -47,8 +47,8 @@ fn after_the_checks(f: &Function, insts: &[InstId]) -> Vec<InstId> {
     out
 }
 
-pub fn store_after_checks(f: &mut Function) {
+pub fn store_after_checks(f: &mut Function, shared: bool) {
     for b in f.blocks.ids() {
-        f.blocks[b].insts = after_the_checks(f, &f.blocks[b].insts);
+        f.blocks[b].insts = after_the_checks(f, &f.blocks[b].insts, shared);
     }
 }

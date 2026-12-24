@@ -122,7 +122,7 @@ fn is_elsewhere(a: &At, b: &At) -> bool {
 }
 
 impl Wholes {
-    pub fn find(f: &Function, block: Block, place_of: &dyn Fn(Value) -> Option<At>, shape_of: &dyn Fn(Home) -> Option<Shape>, out: &mut Wholes) {
+    pub fn find(f: &Function, block: Block, place_of: &dyn Fn(Value) -> Option<At>, shape_of: &dyn Fn(Home) -> Option<Shape>, changes: &dyn Fn(&Inst) -> Option<Option<Home>>, out: &mut Wholes) {
         let mut open: Vec<Open> = vec![];
         let close = |o: Open, out: &mut Wholes| {
             if o.lanes.iter().any(|l| l.is_none()) {
@@ -137,6 +137,11 @@ impl Wholes {
             }
             out.all.push(Whole { at: o.at, lanes, shown_at });
         };
+        let without = |open: Vec<Open>, home: Option<Home>, out: &mut Wholes| {
+            let (gone, kept): (Vec<_>, Vec<_>) = open.into_iter().partition(|o| home.is_none_or(|h| h == o.at.home));
+            gone.into_iter().for_each(|o| close(o, out));
+            kept
+        };
         for &i in &f.blocks[block].insts {
             let op = f.insts[i].op;
             let (p, stores) = match op {
@@ -144,12 +149,15 @@ impl Wholes {
                 Inst::Store(_, p, ..) => (p, true),
                 Inst::AtomicLoad(_, p, _) | Inst::AtomicStore(_, p, _) | Inst::AtomicRmw(_, p, ..) | Inst::CmpXchg(p, ..) => {
                     let home = place_of(p).map(|a| a.home);
-                    let (gone, kept) = open.into_iter().partition(|o: &Open| home.is_none_or(|h| h == o.at.home));
-                    open = kept;
-                    gone.into_iter().for_each(|o| close(o, out));
+                    open = without(open, home, out);
                     continue;
                 }
-                _ => continue,
+                _ => {
+                    if let Some(home) = changes(&op) {
+                        open = without(open, home, out);
+                    }
+                    continue;
+                }
             };
             let Some(at) = place_of(p) else {
                 open.drain(..).for_each(|o| close(o, out));

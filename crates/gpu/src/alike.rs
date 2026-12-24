@@ -24,7 +24,7 @@ pub fn alike(s: &Shader) -> Alike {
             if let Inst::Load(_, p, ..) = f.insts[i].op
                 && !differs[p]
                 && let Some(h) = home(s, p).filter(|h| !s.is_shared(*h))
-                && own().any(|i| puts_to(s, *i) == Some(h))
+                && own().any(|i| changes(s, *i) == Some(h))
             {
                 out.read_anew.insert(i);
             }
@@ -68,6 +68,13 @@ fn differing(s: &Shader, cfg: &Cfg) -> IndexVec<Value, bool> {
 
 fn home(s: &Shader, p: Value) -> Option<Home> {
     s.at[p].as_ref().map(|at| at.home).filter(|h| matches!(h, Home::Buffer(_)))
+}
+
+fn changes(s: &Shader, i: InstId) -> Option<Home> {
+    match s.f.insts[i].op {
+        Inst::Store(_, p, ..) => home(s, p),
+        _ => puts_to(s, i),
+    }
 }
 
 fn puts_to(s: &Shader, i: InstId) -> Option<Home> {

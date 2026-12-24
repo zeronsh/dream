@@ -1,6 +1,6 @@
 mod common;
 use std::io::Write;
-use common::{Engine, can_run, run_on, singled, tamed, Way};
+use common::{Engine, can_run, has_floats, run_on, singled, tamed, Way};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
 use dream_ir::verify;
@@ -26,7 +26,8 @@ fn runs(c: &Case, way: Way) -> bool {
 }
 fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
     let c = fitted(which, c);
-    if !runs(&c, way) {
+    let rounds_floats = which == Engine::Chrome && std::env::var_os("DREAM_REAL_CARD").is_some();
+    if !runs(&c, way) || rounds_floats && has_floats(&c.module) {
         return Ok(());
     }
     let on = |way: Way| check_native(&c, &|m, f, mem| run_on(which, m, f, mem, way));

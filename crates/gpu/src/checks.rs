@@ -1,7 +1,7 @@
 use crate::places::{Places, Root};
 use dream_base::FxHashMap;
 use dream_ir::cfg::Cfg;
-use dream_ir::{BinOp, Block, Builder, Callee, Cc, Function, Hint, Inst, InstId, Module, Target, Term, Type, Value};
+use dream_ir::{BinOp, Block, Builder, Callee, CastOp, Cc, Def, Function, Hint, Inst, InstId, Mem, Module, Target, Term, Type, Value};
 
 #[derive(Clone, Copy)]
 struct Test {
@@ -276,6 +276,49 @@ fn chain(f: &Function, cfg: &Cfg, first: Block) -> (Vec<Item>, Vec<Block>) {
         b = next;
     }
     (items, blocks)
+}
+
+fn most_of(f: &Function, v: Value, depth: u32) -> Option<u64> {
+    let of = |x: Value| most_of(f, x, depth.checked_sub(1)?);
+    let known = |x: Value| f.as_iconst(x).map(|k| k as u64 & u64::MAX >> (64 - f.ty(x).scalar_bits()));
+    match f.def_inst(v)? {
+        Inst::Iconst(..) => known(v),
+        Inst::Cast(CastOp::Zext, _, x) => of(x),
+        Inst::Bin(BinOp::And, a, b) => known(b).or_else(|| known(a)),
+        Inst::Bin(BinOp::UMin, a, b) => [of(a), of(b)].into_iter().flatten().min(),
+        Inst::Bin(BinOp::URem, _, b) => known(b)?.checked_sub(1),
+        Inst::Bin(BinOp::Add, a, b) => of(a)?.checked_add(of(b)?).filter(|k| k >> f.ty(v).scalar_bits().min(63) == 0),
+        Inst::Select(_, a, b) => Some(of(a)?.max(of(b)?)),
+        _ => None,
+    }
+}
+
+fn is_sure(f: &Function, mut p: Value, bytes: u32) -> bool {
+    let mut end = bytes as u64;
+    loop {
+        match f.values[p].def {
+            Def::Param(Function::ENTRY, k) => return end <= f.sig.params[k as usize].deref as u64,
+            Def::Param(..) => return false,
+            Def::Inst(..) => {}
+        }
+        let Some(Inst::Addr { base, index, scale, disp }) = f.def_inst(p) else { return false };
+        let step = if index == Value::NONE { Some(0) } else { most_of(f, index, 6).and_then(|k| k.checked_mul(scale as u64)) };
+        let Some(all) = step.and_then(|k| k.checked_add(end)).and_then(|k| k.checked_add_signed(disp as i64)).filter(|k| disp >= 0 && *k < 1 << 31) else { return false };
+        (p, end) = (base, all);
+    }
+}
+
+pub fn near_loads_are_sure(f: &mut Function) {
+    for i in f.insts.ids().collect::<Vec<_>>() {
+        if let Inst::Load(ty, p, at, mut m) = f.insts[i].op
+            && !m.has(Mem::DEREF)
+            && at >= 0
+            && is_sure(f, p, at as u32 + ty.bytes())
+        {
+            m.flags |= Mem::DEREF;
+            f.insts[i].op = Inst::Load(ty, p, at, m);
+        }
+    }
 }
 
 pub fn together(m: &Module, f: &mut Function) {

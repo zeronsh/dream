@@ -314,3 +314,295 @@ b3:
         ));
     }
 }
+
+#[test]
+fn the_upper_half_of_a_number_is_divided_as_a_whole() {
+    let halves = [
+        "  v9 = iconst.i32 16\n  v10 = lshr v4, v9\n",
+        "  v9 = iconst.i32 16\n  v10 = ashr v4, v9\n",
+        "  v5 = zext.i64 v4\n  v6 = iconst.i64 77777\n  v7 = mul v5, v6\n  v8 = iconst.i64 32\n  v9 = lshr v7, v8\n  v10 = trunc.i32 v9\n",
+    ];
+    for half in halves {
+        for op in ["udiv", "urem", "sdiv", "srem"] {
+            for by in [3, 6, 7, 11, 100, 641, 65521, 65537, -7] {
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 export {{
+b0:
+  v41 = load.i32 v0 + 0 align 4
+  v42 = iconst.i32 7
+  v43 = and v41, v42
+  v44 = zext.i64 v43
+  v45 = addr v0 + v44 * 4 + 128
+  v1 = load.i32 v45 + 0 align 4
+  v2 = iconst.i32 -1640531527
+  v3 = iconst.i32 1
+  v40 = or v1, v3
+  v4 = mul v40, v2
+{half}  v11 = iconst.i32 {by}
+  v12 = {op} v10, v11
+  v13 = zext.i64 v12
+  ret v13
+}}
+"
+                ));
+            }
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{
+b0:
+  v41 = load.i32 v0 + 0 align 4
+  v42 = iconst.i32 7
+  v43 = and v41, v42
+  v44 = zext.i64 v43
+  v45 = addr v0 + v44 * 4 + 128
+  v1 = load.i32 v45 + 0 align 4
+  v2 = iconst.i32 -1640531527
+  v3 = iconst.i32 1
+  v40 = or v1, v3
+  v4 = mul v40, v2
+{half}  v11 = iconst.i32 3
+  v12 = iconst.i32 0
+  jump b1(v11, v12)
+b1(v13: i32, v14: i32):
+  v15 = {op} v10, v13
+  v16 = add v14, v15
+  v17 = add v13, v3
+  v18 = iconst.i32 7
+  v19 = cmp.ult v17, v18
+  br v19, b1(v17, v16), b2
+b2:
+  v20 = zext.i64 v16
+  ret v20
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_loop_reads_what_its_last_round_wrote() {
+    for (rounds, many) in [(2, 13), (3, 5), (16, 13)] {
+        agrees(&format!(
+            "func @main(v0: ptr) export {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 {rounds}
+  v4 = iconst.i64 {many}
+  v5 = iconst.i32 1
+  jump b1(v1)
+b1(v6: i64):
+  v7 = cmp.ult v6, v3
+  br v7, b2(v1), b4
+b2(v8: i64):
+  v9 = addr v0 + v8 * 4 + 128
+  v10 = load.i32 v9 + 0 align 4
+  v11 = add v10, v5
+  store v11, v9 + 0 align 4
+  v12 = add v8, v2
+  v13 = cmp.ult v12, v4
+  br v13, b2(v12), b3
+b3:
+  v14 = add v6, v2
+  jump b1(v14)
+b4:
+  ret
+}}
+"
+        ));
+    }
+}
+
+#[test]
+fn words_and_bytes_at_one_place_keep_their_order() {
+    agrees(
+        "func @main(v0: ptr) export {
+b0:
+  v1 = iconst.i32 1
+  store v1, v0 + 128 align 2
+  store v1, v0 + 130 align 2
+  store v1, v0 + 132 align 2
+  store v1, v0 + 134 align 2
+  store v1, v0 + 136 align 2
+  ret
+}
+",
+    );
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = load.i32 v0 + 144 align 4
+  store v1, v0 + 150 align 2
+  v3 = load.i32 v0 + 148 align 4
+  store v1, v0 + 154 align 2
+  v4 = load.i32 v0 + 152 align 4
+  v5 = xor v2, v3
+  v6 = iconst.i32 3
+  v7 = mul v4, v6
+  v8 = xor v5, v7
+  v9 = zext.i64 v8
+  ret v9
+}
+",
+    );
+}
+
+#[test]
+fn a_long_array_keeps_what_is_written_after_it_was_filled() {
+    for first in [0, 64] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 export {{
+  slot s0 160 align 16
+b0:
+  v1 = slotaddr s0
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 40
+  v5 = iconst.i32 7
+  jump b1(v2)
+b1(v6: i64):
+  v7 = addr v1 + v6 * 4 + 0
+  store v5, v7 + 0 align 4
+  v8 = add v6, v3
+  v9 = cmp.ult v8, v4
+  br v9, b1(v8), b2
+b2:
+  v10 = load.i32 v0 + 200 align 4
+  v11 = load.i32 v0 + 204 align 4
+  store v10, v1 + {first} align 4
+  store v11, v1 + {} align 4
+  v12 = load.i32 v0 + 208 align 4
+  v13 = zext.i64 v12
+  v14 = iconst.i64 1
+  v15 = and v13, v14
+  v16 = addr v1 + v15 * 4 + {first}
+  v17 = load.i64 v16 + 0 align 4
+  ret v17
+}}
+",
+            first + 4
+        ));
+    }
+}
+
+#[test]
+fn numbers_that_go_round_are_read_after_their_loop() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 200 align 8
+  v2 = load.i64 v0 + 208 align 8
+  v3 = load.i64 v0 + 216 align 8
+  v4 = iconst.i64 70
+  v5 = iconst.i64 0
+  v6 = iconst.i64 1
+  jump b1(v4, v1, v2, v3)
+b1(v7: i64, v8: i64, v9: i64, v10: i64):
+  v11 = cmp.ugt v7, v5
+  br v11, b2, b3
+b2:
+  v12 = sub v7, v6
+  jump b1(v12, v9, v10, v8)
+b3:
+  v13 = iconst.i64 3
+  v14 = mul v9, v13
+  v15 = xor v14, v8
+  ret v15
+}
+",
+    );
+}
+
+#[test]
+fn a_loop_with_many_ways_out_is_not_nested_in_itself() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = iconst.i32 0
+  v4 = iconst.i32 1
+  v5 = iconst.i32 60
+  v6 = iconst.i32 2147483647
+  jump b1(v3)
+b1(v7: i32):
+  v8 = cmp.ult v7, v1
+  br v8, b2, b5(v7)
+b2:
+  v9 = zext.i64 v7
+  v10 = addr v0 + v9 * 4 + 0
+  store v7, v10 + 8 align 4
+  v11 = cmp.ult v7, v2
+  br v11, b3, b5(v5)
+b3:
+  v12 = load.i32 v10 + 12 align 4
+  v13 = and v12, v6
+  v14 = cmp.ule v13, v6
+  check.assert v14
+  v15 = ck.uadd v7, v4
+  v16 = and v12, v4
+  v17 = cmp.ne v16, v4
+  v18 = cmp.eq v12, v6
+  check.assert v17
+  v19 = cmp.ult v15, v5
+  br v19, b1(v15), b5(v12)
+b5(v20: i32):
+  v21 = zext.i64 v20
+  ret v21
+}
+",
+    );
+}
+
+#[test]
+fn the_least_number_is_taken_away_as_it_is() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = iconst.i64 -9223372036854775808
+  v4 = iconst.i64 3
+  v5 = sub v1, v2
+  store v5, v0 + 16 align 8
+  v6 = add v5, v3
+  v7 = cmp.ult v6, v4
+  check.bounds v7
+  store v6, v0 + 24 align 8
+  ret v6
+}
+",
+    );
+}
+
+#[test]
+fn a_float_that_is_known_and_past_the_words_becomes_the_nearest_word() {
+    for most in ["0x4f000347", "0x4f800001", "0x7f7fffff"] {
+        for op in ["fptosi", "fptoui"] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 export {{
+b0:
+  v11 = load.i32 v0 + 0 align 4
+  v12 = iconst.i32 7
+  v13 = and v11, v12
+  v14 = zext.i64 v13
+  v15 = addr v0 + v14 * 4 + 64
+  v1 = load.i32 v15 + 0 align 4
+  v2 = iconst.i32 1065353215
+  v3 = and v1, v2
+  v4 = bitcast.f32 v3
+  v5 = fconst.f32 0x3f800000
+  v6 = fmin v4, v5
+  v7 = fconst.f32 {most}
+  v16 = fcmp.ogt v7, v6
+  v8 = select v16, v7, v6
+  v9 = {op}.i32 v8
+  v10 = zext.i64 v9
+  ret v10
+}}
+"
+            ));
+        }
+    }
+}

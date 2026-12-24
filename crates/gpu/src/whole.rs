@@ -1,14 +1,33 @@
 use dream_base::Span;
 use dream_ir::cfg::LoopId;
-use dream_ir::{BinOp, CastOp, Cc, Function, Inst, Term, Value};
+use dream_ir::{BinOp, CastOp, Cc, Def, Function, Inst, Term, Value};
 use dream_opt::loops::canon;
 use dream_opt::loops::edit::Emit;
 use dream_opt::loops::known::Known;
-use dream_opt::loops::scev::Nest;
+use dream_opt::loops::scev::{Nest, edge_args};
 use dream_opt::loops::small::in_two_versions;
 
 const MOST_TURNS: i64 = 64;
+const MOST_LOOKS: u32 = 4;
 const MOST_REPEATED: usize = 100;
+
+fn most_of(f: &Function, n: &Nest, v: Value, depth: u32) -> Option<i64> {
+    let all = |all: &[Value]| all.iter().map(|x| most_of(f, n, *x, depth.checked_sub(1)?)).try_fold(0, |most, x| Some(x?.max(most)));
+    match f.values[v].def {
+        Def::Param(Function::ENTRY, _) => None,
+        Def::Param(b, k) => {
+            let ways: Vec<Value> = n.cfg.preds[b].iter().filter_map(|p| edge_args(f, *p, b).get(k as usize).copied()).collect();
+            all(&ways)
+        }
+        _ => match f.def_inst(v)? {
+            Inst::Iconst(_, k) => (0..=MOST_TURNS).contains(&k).then_some(k),
+            Inst::Cast(CastOp::Zext, _, x) => all(&[x]),
+            Inst::Bin(BinOp::UMin, a, b) => [a, b].into_iter().filter_map(|x| f.as_iconst(x)).min(),
+            Inst::Select(_, a, b) => all(&[a, b]),
+            _ => None,
+        },
+    }
+}
 
 fn most_turns(f: &Function, n: &Nest, l: LoopId) -> Option<(Value, i64)> {
     let shape = n.shape[l].as_ref()?;
@@ -21,9 +40,7 @@ fn most_turns(f: &Function, n: &Nest, l: LoopId) -> Option<(Value, i64)> {
         let Term::Br { cond, .. } = f.blocks[*from].term else { return None };
         let Some(Inst::Cmp(_, x, y)) = f.def_inst(cond) else { return None };
         [x, y].into_iter().filter(|v| !n.defined_in(l, *v)).find_map(|v| {
-            let least = if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(v) { x } else { v };
-            let Some(Inst::Bin(BinOp::UMin, a, b)) = f.def_inst(least) else { return None };
-            let most = [a, b].into_iter().filter_map(|x| f.as_iconst(x)).min()?;
+            let most = most_of(f, n, v, MOST_LOOKS).filter(|_| f.as_iconst(v).is_none())?;
             (2..=MOST_TURNS).contains(&most).then_some((v, most))
         })
     })

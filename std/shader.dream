@@ -13,6 +13,7 @@ use std.sync.{Cells, atomics_at}
 use std.vec.Vec
 
 pub const MOST_PLACES: usize = 8
+@raw
 pub const PLACES_FROM: usize = 6
 
 pub struct At { index: u32, count: u32 }
@@ -172,8 +173,9 @@ impl<const N: usize> Lane<N> {
         requires each > 0
     {
         let len = values.len as u32
-        let first = if self.run > len / each { len } else { self.run *% each }
-        slice_from_raw(slice_ptr(values).add(first as usize), (len - first).min(each) as usize)
+        let first = self.run *% each
+        let some = if self.run > len / each { 0 } else { (len -% first).min(each) }
+        slice_from_raw(slice_ptr(values).add(if on_card() || some > 0 { first as usize } else { 0 }), some as usize)
     }
 }
 

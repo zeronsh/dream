@@ -208,6 +208,10 @@ pub fn has_doubles(m: &Module) -> bool {
     m.bodies.iter().flatten().any(|f| f.values.iter().any(|v| v.ty.scalar() == Type::F64))
 }
 
+pub fn has_floats(m: &Module) -> bool {
+    m.bodies.iter().flatten().any(|f| f.values.iter().any(|v| v.ty.scalar().is_float()))
+}
+
 pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     let mut m = m.clone();
     let pointer = m.pointer();
@@ -577,7 +581,7 @@ pub enum Engine {
 const CHROMES: usize = 3;
 
 thread_local! {
-    static CARD: RefCell<Option<Card>> = const { RefCell::new(None) };
+    static CARDS: [RefCell<Option<Card>>; 4] = const { [const { RefCell::new(None) }; 4] };
 }
 static PAGES: [Mutex<Option<Card>>; CHROMES] = [const { Mutex::new(None) }; CHROMES];
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -587,8 +591,8 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
         c.get_or_insert_with(|| Card::open(which));
     };
     match which {
-        Engine::Vulkan | Engine::Metal | Engine::Direct => CARD.with(|c| {
-            let mut c = c.borrow_mut();
+        Engine::Vulkan | Engine::Metal | Engine::Direct => CARDS.with(|c| {
+            let mut c = c[which as usize].borrow_mut();
             filled(&mut c);
             f(&mut c)
         }),

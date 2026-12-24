@@ -175,7 +175,11 @@ impl<'a> Shader<'a> {
         let mut wholes = Wholes::default();
         let place_of = |p: Value| self.at[p];
         let shape_of = |h: Home| self.shape(h).filter(|s| s.stride > 1 && h != Home::Given).cloned();
-        f.blocks.ids().for_each(|b| Wholes::find(f, b, &place_of, &shape_of, &mut wholes));
+        let changes = |op: &Inst| match op {
+            Inst::Call(_, args) if self.puts(op).is_some() => Some(self.at_start(f.vals[*args][0])),
+            _ => self.meets(op).then_some(None),
+        };
+        f.blocks.ids().for_each(|b| Wholes::find(f, b, &place_of, &shape_of, &changes, &mut wholes));
         (self.wholes, self.whole_of) = (wholes.all, wholes.of);
         Ok(())
     }

@@ -98,32 +98,22 @@ pub fn choose_among_few(f: &mut Function) {
             let words = e.f.slots[x.slot].size as i64 / WORD;
             let index = e.f.ty(by);
             let first = x.at / WORD;
-            let mut chosen = None;
-            for k in (first..words).rev() {
+            let mut all_held = vec![];
+            for k in first..words {
                 let here = e.ins(Inst::SlotAddr(x.slot, (k * WORD) as i32));
                 let ty = if let Inst::Load(ty, ..) = op { ty } else { kinds[&x.slot] };
                 let held = e.ins(Inst::Load(ty, here, 0, Mem::natural(ty)));
-                let is_this = |e: &mut Emit| {
-                    let k = e.ins(Inst::Iconst(index, k - first));
-                    e.ins(Inst::Cmp(Cc::Eq, by, k))
-                };
                 match op {
                     Inst::Store(v, ..) => {
-                        let c = is_this(&mut e);
+                        let k = e.ins(Inst::Iconst(index, k - first));
+                        let c = e.ins(Inst::Cmp(Cc::Eq, by, k));
                         let v = e.ins(Inst::Select(c, v, held));
                         _ = e.ins(Inst::Store(v, here, 0, Mem::natural(ty)));
                     }
-                    _ => {
-                        chosen = Some(match chosen {
-                            None => held,
-                            Some(rest) => {
-                                let c = is_this(&mut e);
-                                e.ins(Inst::Select(c, held, rest))
-                            }
-                        })
-                    }
+                    _ => all_held.push(held),
                 }
             }
+            let chosen = (!all_held.is_empty()).then(|| among(&mut e, by, index, 0, &all_held));
             all.extend(e.out);
             if let Some(v) = chosen {
                 now.insert(was, v);
@@ -143,4 +133,16 @@ pub fn choose_among_few(f: &mut Function) {
         }
         f.map_term_operands(b, to);
     }
+}
+
+fn among(e: &mut Emit, by: Value, index: Type, first: i64, all: &[Value]) -> Value {
+    let half = all.len() / 2;
+    if half == 0 {
+        return all[0];
+    }
+    let (few, rest) = all.split_at(half);
+    let (x, y) = (among(e, by, index, first, few), among(e, by, index, first + half as i64, rest));
+    let k = e.ins(Inst::Iconst(index, first + if half == 1 { 0 } else { half as i64 }));
+    let c = e.ins(Inst::Cmp(if half == 1 { Cc::Eq } else { Cc::Ult }, by, k));
+    e.ins(Inst::Select(c, x, y))
 }

@@ -1,4 +1,6 @@
 use crate::alike::{Alike, alike};
+use crate::known;
+use crate::halves::{self, Quotient};
 use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
 use crate::rounds::{Round, rounds};
@@ -26,19 +28,24 @@ struct Writer<'a> {
     names: Vec<u32>,
     needs_product: bool,
     needs_odd: bool,
-    turns: Vec<&'static str>,
+    needs_never: bool,
+    needs_quotients: bool,
+    takes_halves: bool,
+    puts_bytes: bool,
     hides_numbers: bool,
     depth: usize,
     rounds: FxHashMap<Block, Round>,
     counted: Vec<Value>,
     alike: Alike,
-    reads_anew: bool,
+    is_anew: bool,
+    past_the_words: Vec<Value>,
     read_by_all: FxHashSet<InstId>,
 }
 
 pub const NEAR: u32 = 16;
 const GREATEST: &str = "0x1.fffffep+127f";
 pub const SMOOTH: u32 = 17;
+const MOST_FORGOTTEN: u32 = 32;
 pub const MOST_GROUPS: u32 = 65535;
 
 pub fn repeats(op: &Inst) -> bool {
@@ -54,7 +61,7 @@ pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
             next += 1;
         }
     }
-    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: if to == Metal { alike(s) } else { Default::default() }, reads_anew: false, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
+    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, needs_never: false, needs_quotients: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: alike(s), is_anew: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
     w.body()?;
     let body = std::mem::take(&mut w.out);
     w.head(name);
@@ -100,10 +107,11 @@ impl Writer<'_> {
     }
     fn home(&self, h: Home) -> String {
         match h {
-            Home::Buffer(p) if self.reads_anew => format!("((device volatile {}*)b{p})", self.element_name(p)),
+            Home::Buffer(p) if self.is_anew && self.to == Metal => format!("((device volatile {}*)b{p})", self.element_name(p)),
             Home::Buffer(p) => format!("b{p}"),
             Home::Shared(p) => format!("w{p}"),
             Home::Given => "g".into(),
+            Home::Slot(s) if self.is_anew && self.to == Metal => format!("((thread volatile {}*)s{})", self.ty(self.s.shape(h).map_or(Type::I32, |x| x.parts[0].ty)), s.0),
             Home::Slot(s) => format!("s{}", s.0),
             Home::Global(g) => format!("t{}", g.0),
         }
@@ -146,10 +154,13 @@ impl Writer<'_> {
         let to = self.to;
         let part = |ty: Type, n: u8| vector(to, ty, n);
         let has = |i: Input| s.takes(i);
-        let is_told = !self.alike.told_apart.is_empty();
+        let is_told = self.needs_never || !self.alike.told_apart.is_empty();
         let pixel = is_told || (0..4).any(|k| has(Input::Pixel(k)));
         if to == Metal {
             o.push_str("#include <metal_stdlib>\nusing namespace metal;\n");
+            if self.needs_quotients {
+                o.push_str(halves::QUOTIENTS);
+            }
         }
         for (h, shape) in &s.homes {
             let ty = &shape.parts[0].ty;
@@ -292,7 +303,7 @@ impl Writer<'_> {
             (Wgsl, Stage::Kernel(n)) => {
                 o.push_str("override whole: bool = false;\n");
                 _ = writeln!(o, "@compute @workgroup_size({n})\nfn {name_of}({entry}) {{");
-                if has(Input::Index) {
+                if has(Input::Index) || is_told {
                     _ = writeln!(o, "  let index = id.x + id.y * {}u;", n * MOST_GROUPS);
                 }
             }
@@ -596,7 +607,10 @@ impl Writer<'_> {
                 }
                 let text = self.value(v, LOOSE)?;
                 let text = self.seen_as(text, s.f.ty(v), kind);
-                let place = self.place(p)?;
+                self.is_anew = matches!(at.home, Home::Slot(k) if s.slot_words(k) > MOST_FORGOTTEN);
+                let place = self.place(p);
+                self.is_anew = false;
+                let place = place?;
                 self.line(&if s.is_shared(at.home) { self.atomic_store(&place, &text) } else { format!("{place} = {text};") });
                 return Ok(());
             }
@@ -753,9 +767,9 @@ impl Writer<'_> {
         self.read_by_all.contains(&i) || of.get(&i).is_some_and(|(k, _)| self.read_by_all.iter().any(|j| of.get(j).is_some_and(|x| x.0 == *k)))
     }
     fn read(&mut self, i: InstId, place: impl FnOnce(&mut Self) -> Result<String, Refusal>) -> Result<String, Refusal> {
-        let was = std::mem::replace(&mut self.reads_anew, self.alike.read_anew.contains(&i));
+        let was = std::mem::replace(&mut self.is_anew, self.alike.read_anew.contains(&i));
         let place = place(self);
-        self.reads_anew = was;
+        self.is_anew = was;
         if !self.is_read_by_all(i) {
             return place;
         }
@@ -770,7 +784,11 @@ impl Writer<'_> {
             let k = self.index(at, 1, TIGHT)?;
             return Ok(format!("g[{k} >> 2u][{k} & 3u]"));
         }
-        let index = self.index(at, shape.stride, LOOSE)?;
+        let mut index = self.index(at, shape.stride, if self.is_anew { 4 } else { LOOSE })?;
+        if self.is_anew && self.to == Wgsl && matches!(at.home, Home::Buffer(_) | Home::Slot(_)) {
+            self.needs_never = true;
+            index.push_str(&format!(" + select(0u, 1u, {})", self.never()));
+        }
         let member = if shape.is_one() { String::new() } else { format!(".m{}", shape.parts[shape.reached(at).part].at) };
         Ok(format!("{}[{index}]{member}", self.home(at.home)))
     }
@@ -876,12 +894,46 @@ impl Writer<'_> {
         Ok((format!("{x} {sign} {y}"), 3))
     }
 
+    fn is_shared_load(&self, v: Value) -> bool {
+        match self.s.f.def_inst(v) {
+            Some(Inst::AtomicLoad(..)) => true,
+            Some(Inst::Load(_, p, ..)) => self.s.at[p].is_some_and(|at| self.s.is_shared(at.home)),
+            _ => false,
+        }
+    }
     fn divided(&mut self, op: BinOp, a: Value, b: Value) -> Result<(String, u8), Refusal> {
-        let sign = if matches!(op, BinOp::UDiv | BinOp::SDiv) { "/" } else { "%" };
+        let is_rest = matches!(op, BinOp::URem | BinOp::SRem);
+        let sign = if is_rest { "%" } else { "/" };
         let k = self.s.f.as_iconst(b).map(|k| k as i32);
         let signed = matches!(op, BinOp::SDiv | BinOp::SRem);
         if k == Some(0) || signed && k == Some(-1) && self.s.f.as_iconst(a).is_some() {
             return Ok(("0u".into(), TIGHT + 1));
+        }
+        let hides = self.takes_halves && halves::is_at_risk(self.s, a, b, signed);
+        if hides && let Some(k) = k.filter(|_| self.to == Metal) {
+            let x = self.value(a, LOOSE)?;
+            self.needs_quotients = true;
+            let (own, d) = if signed { ("signed_", k.unsigned_abs()) } else { ("", k as u32) };
+            let q = if signed { Quotient::signed(d) } else { Quotient::unsigned(d) };
+            let parts = format!("{x}, {}u, {}u, {}u, {}", q.before, q.by, q.after, q.adds);
+            return Ok(match (is_rest, signed && k < 0) {
+                (true, _) => (format!("{own}rest({parts}, {d}u)"), TIGHT + 1),
+                (false, true) => (format!("-{own}quotient({parts})"), 7),
+                (false, false) => (format!("{own}quotient({parts})"), TIGHT + 1),
+            });
+        }
+        if hides {
+            self.needs_never = true;
+            let never = self.never();
+            let x = self.value(a, 4)?;
+            let x = if self.to == Wgsl { format!("({x} + select(0u, 1u, {never}))") } else { format!("({x} + uint{never})") };
+            return Ok(if signed {
+                let y = self.as_signed(b)?;
+                let int = if self.to == Wgsl { "i32" } else { "int" };
+                self.unsigned(format!("{int}{x} {sign} {y}"))
+            } else {
+                (format!("{x} {sign} {}", self.value(b, TIGHT - 1)?), 6)
+            });
         }
         if signed {
             let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);
@@ -971,6 +1023,11 @@ impl Writer<'_> {
                 Mul | FMul => self.infix(6, "*", a, b)?,
                 FDiv => self.infix(6, "/", a, b)?,
                 UDiv | URem | SDiv | SRem => self.divided(op, a, b)?,
+                And if self.puts_bytes && (self.is_shared_load(a) || self.is_shared_load(b)) => {
+                    self.needs_never = true;
+                    let (x, y) = (self.value(a, 4)?, self.value(b, 4)?);
+                    (format!("({x} + uint{}) & ({y})", self.never()), 2)
+                }
                 And => self.infix(2, "&", a, b)?,
                 Or => self.infix(1, "|", a, b)?,
                 Xor => self.infix(1, "^", a, b)?,
@@ -1106,8 +1163,12 @@ impl Writer<'_> {
                         whole(format!("{}({x})", self.ty(to)))
                     }
                     CastOp::FpToSi | CastOp::FpToUi => {
-                        let x = self.value(a, TIGHT)?;
                         let signed = op == CastOp::FpToSi;
+                        let mut x = self.value(a, TIGHT)?;
+                        if self.past_the_words.contains(&a) {
+                            self.needs_never = true;
+                            x.push_str(&format!(" + float{}", self.never()));
+                        }
                         whole(match self.to {
                             Wgsl if signed => format!("select(select(u32(i32({x})), 2147483647u, {x} >= 2147483648.0f), 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)"),
                             Wgsl => format!("select(select(u32({x}), 4294967295u, {x} >= 4294967296.0f), 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)"),

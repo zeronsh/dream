@@ -132,18 +132,18 @@ fn asks_first(f: &mut Function, c: &Count) {
     for (p, args) in [(c.pre, c.first.args), (c.latch, c.again.args)] {
         f.blocks[p].term = Term::Jump(Target { block: top, args });
     }
-    for b in f.blocks.ids().collect::<Vec<_>>() {
-        for i in f.blocks[b].insts.clone() {
-            f.map_operands(i, at);
-        }
-        f.map_term_operands(b, at);
-    }
     let last = |v: Value| c.read_after.iter().find(|r| r.0 == v).map_or(v, |r| new[r.1]);
     for &b in c.after.iter().filter(|_| !c.read_after.is_empty()) {
         for i in f.blocks[b].insts.clone() {
             f.map_operands(i, last);
         }
         f.map_term_operands(b, last);
+    }
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        for i in f.blocks[b].insts.clone() {
+            f.map_operands(i, at);
+        }
+        f.map_term_operands(b, at);
     }
     let leaves: Vec<Value> = c.leaves.iter().map(|v| at(*v)).collect();
     let args = f.vals.extend(leaves);

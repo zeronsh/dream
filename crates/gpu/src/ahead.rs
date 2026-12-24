@@ -9,6 +9,7 @@ use dream_opt::loops::scev::{Nest, edge_args};
 use dream_opt::loops::small::in_two_versions;
 
 const MOST_WRITTEN_OUT: usize = 512;
+const MOST_WAYS_OUT: usize = 32;
 pub const LEVELS_WRITTEN_OUT: usize = 3;
 const MOST_COPIED: usize = 400;
 const MOST_ASKED: usize = 24;
@@ -360,7 +361,7 @@ impl Ahead<'_> {
                 let r = self.sums(o.wrapping(), x, y, own);
                 self.seen(r, own, signed)
             }
-            Inst::Bin(Add, x, y) if !signed && self.known(y).is_some_and(|k| k < 0) => {
+            Inst::Bin(Add, x, y) if !signed && self.known(y).is_some_and(|k| (i32::MIN as i64..0).contains(&k)) => {
                 let by = self.int(-self.known(y).unwrap());
                 let a = self.range(x, false)?;
                 self.sum_of(Sub, a, one(by), false)
@@ -871,7 +872,7 @@ pub fn write_out_what_asks(f: &mut Function) -> bool {
     }
     let is_turned = canon::run(f, &mut k);
     let asking = asking(f, &mut k);
-    unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT) | is_turned
+    unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT, MOST_WAYS_OUT) | is_turned
 }
 
 pub fn ask_before_loops(f: &mut Function) {

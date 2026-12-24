@@ -8,8 +8,7 @@ const HAS_GROUPS = process.platform !== "win32"
 const MOST_TO_START = 60000, MOST_TO_ANSWER = 120000
 const FLAGS = [
   "--headless=new", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-sandbox", "--no-first-run", "--remote-debugging-port=0", "--hide-scrollbars",
-  "--force-device-scale-factor=1", "--force-color-profile=srgb", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
-  "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader",
+  "--force-device-scale-factor=1", "--force-color-profile=srgb", "--enable-unsafe-webgpu", ...(process.env.DREAM_REAL_CARD ? ["--use-mock-keychain"] : ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-angle=swiftshader"]),
   "--autoplay-policy=no-user-gesture-required",
 ]
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" }
