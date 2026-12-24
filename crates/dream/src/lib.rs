@@ -10,7 +10,7 @@ mod cover;
 mod coverage;
 mod orders;
 mod damage;
-mod debugger;
+pub mod debugger;
 pub mod diagnostics;
 pub mod driver;
 pub mod explain;

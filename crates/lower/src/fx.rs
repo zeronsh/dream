@@ -148,7 +148,7 @@ pub struct Frame<'a> {
     pub given: Option<Var>,
     pub visit: u32,
     pub kept: u32,
-    pub homes: Option<FxHashMap<LocalId, Slot>>,
+    pub homes: Option<crate::homes::Kept>,
     pub alive: FxHashMap<LocalId, Var>,
     pub parts: Vec<Kept>,
     pub names: Vec<crate::names::Name>,

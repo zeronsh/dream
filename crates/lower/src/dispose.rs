@@ -123,7 +123,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_set = self.b.iconst(Type::B1, is_set as i64);
         self.b.new_var(Type::B1, is_set)
     }
-    fn fields_to(&self, mut e: ExprId) -> Vec<u32> {
+    pub fn fields_to(&self, mut e: ExprId) -> Vec<u32> {
         let mut path = vec![];
         while let ExprKind::Field(x, i) = self.kind(e) {
             path.insert(0, i);
@@ -152,6 +152,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.note_alive(l, true);
         }
         self.note_parts(place, true);
+        self.keep_written(place);
     }
     fn note_parts(&mut self, e: ExprId, is_alive: bool) {
         if self.frames[self.fr].parts.is_empty() {

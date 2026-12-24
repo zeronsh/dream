@@ -106,7 +106,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
             Pass::Pointer
         } else if mode != Mode::Mut || lay.zero() || lends {
             Pass::Value
-        } else if conv == Conv::Dream && !gives_a_place && lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
+        } else if conv == Conv::Dream && !cx.opts.homes && !gives_a_place && lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
             used = (used.0 + g, used.1 + f);
             outs.extend(lay.comps.iter().map(|c| c.ty));
             Pass::InOut

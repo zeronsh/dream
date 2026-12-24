@@ -504,3 +504,11 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         stop.go_on(NOT_HANDLED);
     }
 }
+
+pub fn told_beside(_: &Path, _: &Registers, _: &Memory) -> Option<String> {
+    None
+}
+
+pub fn handed_over(_: &str) -> Option<(Registers, Memory)> {
+    None
+}

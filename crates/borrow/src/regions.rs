@@ -56,6 +56,7 @@ pub struct Homes {
     foreign: BitSet,
     alive: BitSet,
     moved: BitSet,
+    left: BitSet,
     away: BitSet,
     parted: BitSet,
     parts: Vec<(LocalId, ExprId)>,
@@ -71,6 +72,9 @@ impl Homes {
     }
     pub fn may_be_away(&self, l: LocalId) -> bool {
         self.away.contains(l.0 as usize)
+    }
+    pub fn leaves(&self, l: LocalId) -> bool {
+        self.left.contains(l.0 as usize)
     }
     pub fn takes_away(&self, e: ExprId) -> bool {
         self.moved.contains(e.0 as usize)
@@ -130,6 +134,7 @@ impl Checker<'_> {
         let is_part = !pl.path.is_root() && pl.path.is_exact() && self.is_field_of(e, pl.root);
         let Some(homes) = self.homes.as_mut().filter(|_| is_whole || is_part) else { return };
         homes.moving = true;
+        homes.left.insert(pl.root as usize);
         if is_whole {
             homes.moved.insert(e.0 as usize);
         } else if homes.parted.insert(e.0 as usize) {

@@ -18,6 +18,7 @@ mod tracee;
 pub use trace::MOST_LINES;
 
 use crate::cli::{Command, Engine, Options};
+use crate::library::Library;
 use dream_obj::Target;
 use breaks::Breaks;
 use std::path::{Path, PathBuf};
@@ -30,9 +31,10 @@ use tracee::{Stepped, Watcher};
 
 const EXISTS: bool = cfg!(any(all(target_os = "linux", not(target_arch = "riscv64")), windows, all(target_os = "freebsd", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")));
 const CHECK_FAILED: &str = "rt.expect_failed";
+const CHANGED: &str = "the source has changed since the program was built, so its stack cannot be shown\n";
 
 pub fn watches(o: &Options) -> bool {
-    EXISTS && o.target == Target::host() && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
+    EXISTS && o.target.plain() == Target::host() && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
 }
 
 pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
@@ -61,6 +63,17 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
         None if observer.trace.is_some() => Err("the program could not be started under the control of `dream` (ptrace)".into()),
         None => crate::process::end_as(o, program),
     }
+}
+
+pub fn tell_crash(o: &Options) -> Result<ExitCode, String> {
+    let told = o.crash.as_ref().and_then(|c| {
+        let (registers, memory) = system::handed_over(&c.registers)?;
+        let tables = Tables::of(o, &symbols(&c.program)?)?;
+        report::stack(&tables, &registers, &memory)
+    });
+    let Some(told) = told else { return Ok(ExitCode::FAILURE) };
+    print!("{told}");
+    Ok(ExitCode::SUCCESS)
 }
 
 struct Observer<'a> {
@@ -125,8 +138,10 @@ impl Watcher for Observer<'_> {
 
     fn crashed(&mut self, pid: i32, _signal: i32) {
         let Some(memory) = Memory::of(pid) else { return };
-        let Some(tables) = self.tables() else { return };
-        self.reports.push((pid, report::stack(tables, &registers(pid), &memory)));
+        let r = registers(pid);
+        let beside = if self.tables.is_none() && Library::has_names_already() { system::told_beside(&self.program, &r, &memory) } else { None };
+        let Some(text) = beside.or_else(|| Some(report::stack(self.tables()?, &r, &memory).unwrap_or(CHANGED.into()))) else { return };
+        self.reports.push((pid, text));
     }
 
     fn trapped(&mut self, pid: i32) -> Option<Stepped> {

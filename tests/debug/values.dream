@@ -1,0 +1,60 @@
+trait Area { fn area(self) -> i64 }
+struct Square { side: i64 }
+impl Area for Square { fn area(self) -> i64 { 8 / (self.side - 1) } }
+
+struct Person { name: String, tags: Vec<u16> }
+
+fn eat(move p: Person) -> usize { p.tags.len }
+
+fn change(mut n: i64, mut t: (String, u8), mut p: Person) needs Alloc {
+    n += 5
+    t = ("new".to_string(), 9)
+    p.tags.push(n as u16)
+    n = n / (n - 6)
+}
+
+fn apply(f: fn() -> i64) -> i64 { f() }
+
+fn shadowed(x: i64) -> i64 {
+    let x = x * 2
+    100 / (x - 6)
+}
+
+fn main(args: [str]) needs Out, Alloc {
+    var late: i64
+    var p = Person { name: "Ada".to_string(), tags: [1, 2] }
+    var n = 1
+    let r = match args[1] {
+        "moved" => {
+            let count = eat(move p) as i64
+            count / (count - 2)
+        }
+        "again" => {
+            eat(move p)
+            p = Person { name: "Bob".to_string(), tags: [] }
+            n / p.tags.len as i64
+        }
+        "part" => {
+            let name = move p.name
+            n / (name.len as i64 - 3)
+        }
+        "change" => {
+            var t = ("old".to_string(), 1u8)
+            change(mut n, mut t, mut p)
+            n
+        }
+        "captured" => apply(|| { n += 2; n / (n - 3) })
+        "shadowed" => shadowed(3)
+        "shift" => n << (args.len as i64 * 40)
+        "behind" => {
+            var all: Vec<any Area> = [Square { side: 3 }]
+            all.push(Square { side: 1 })
+            var sum = 0
+            for x in all { sum += x.area() }
+            sum
+        }
+        _ => 0
+    }
+    late = r
+    Out.println("{late}")
+}

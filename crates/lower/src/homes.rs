@@ -1,10 +1,11 @@
 use crate::fx::{Addr, Base, Fx, Place, Visit};
 use crate::layout::Lay;
 use crate::ssa::Sites;
+use dream_base::FxHashMap;
 use dream_base::written::base_name;
 use dream_base::{Span, Symbol, sym};
 use dream_ir::Slot;
-use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, PatId, PatKind, StmtKind, Tys};
+use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Mode, PatId, PatKind, StmtKind, Tys};
 
 #[derive(Clone, Debug)]
 pub struct Home {
@@ -15,6 +16,7 @@ pub struct Home {
     pub slot: Slot,
     pub off: i32,
     pub through: Option<i32>,
+    pub alive: Option<Slot>,
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +28,20 @@ pub struct Inside {
     pub at: Span,
     pub callback: bool,
     pub mark: Mark,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Empty = 0,
+    There = 1,
+    Moved = 2,
+}
+
+#[derive(Clone, Default)]
+pub struct Kept {
+    pub slots: FxHashMap<LocalId, Slot>,
+    alive: FxHashMap<LocalId, Slot>,
+    empty: Vec<LocalId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +58,7 @@ pub struct Record {
     pub inside: Vec<Inside>,
     pub insts: Vec<u32>,
     pub terms: Vec<u32>,
+    pub wraps: bool,
     pub(crate) made: Sites,
 }
 
@@ -49,7 +66,61 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn keep_home(&mut self, l: LocalId, place: Place, lay: Lay) {
         let name = self.body().locals[l].name;
         if !base_name(name).is_empty() && !lay.lazy() && !lay.zero() {
+            self.keep_presence(l);
             self.keep(l, name, place, lay);
+        }
+    }
+
+    pub fn keeps_empty(&mut self, l: LocalId) {
+        if let Some(h) = self.frames[self.fr].homes.as_mut().filter(|h| !h.empty.contains(&l)) {
+            h.empty.push(l);
+        }
+    }
+
+    fn keep_presence(&mut self, l: LocalId) {
+        let is_empty = self.frames[self.fr].homes.as_ref().is_some_and(|h| h.empty.contains(&l));
+        let may_leave = |s: &Self| !dream_sema::resolve::is_copy(s.cx.p, s.body().locals[l].ty) && (s.homes_here().as_ref().as_ref().is_some_and(|h| h.leaves(l)) || s.body().closures.iter().any(|c| c.captures.iter().any(|c| c.local == l && c.mode == Mode::Move)));
+        if !is_empty && !may_leave(self) {
+            return;
+        }
+        if !self.frames[self.fr].homes.as_ref().unwrap().alive.contains_key(&l) {
+            let slot = self.b.slot(1, 1);
+            self.frames[self.fr].homes.as_mut().unwrap().alive.insert(l, slot);
+        }
+        self.keep_alive(l, if is_empty { Presence::Empty } else { Presence::There });
+    }
+
+    pub fn keep_alive(&mut self, l: LocalId, now: Presence) {
+        if let Some(slot) = self.frames[self.fr].homes.as_ref().and_then(|h| h.alive.get(&l).copied())
+            && !self.b.dead()
+        {
+            let now = self.b.iconst(dream_ir::Type::I8, now as i64);
+            self.store(Addr::slot(slot), now);
+        }
+    }
+
+    pub fn keep_written(&mut self, place: ExprId) {
+        if self.frames[self.fr].homes.as_ref().is_none_or(|h| h.alive.is_empty()) {
+            return;
+        }
+        let Some(l) = crate::scan::root_local(self.body(), place) else { return };
+        let path = self.fields_to(place);
+        let is_whole = match self.kind(place) {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(..) => self.homes_here().as_ref().as_ref().is_some_and(|h| h.leaves(l) && h.parts_of(l).all(|e| self.fields_to(e).starts_with(&path))),
+            _ => false,
+        };
+        if is_whole {
+            self.keep_alive(l, Presence::There);
+        }
+    }
+
+    pub fn keep_taken(&mut self, e: ExprId) {
+        if self.frames[self.fr].homes.as_ref().is_some_and(|h| !h.alive.is_empty())
+            && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e) || h.takes_a_part(e))
+            && let Some(l) = crate::scan::root_local(self.body(), e)
+        {
+            self.keep_alive(l, Presence::Moved);
         }
     }
 
@@ -84,12 +155,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Place::Mem(Addr { base: Base::Global(_), .. }) | Place::Known(_) => return,
         };
         if self.cx.opts.record {
-            self.found.push(Home { frame: self.frames[self.fr].kept, local: l, name, lay, slot, off, through });
+            let alive = self.frames[self.fr].homes.as_ref().and_then(|h| h.alive.get(&l).copied());
+            self.found.push(Home { frame: self.frames[self.fr].kept, local: l, name, lay, slot, off, through, alive });
         }
     }
 
+    pub fn home_of(&self, place: Place, lay: Lay) -> Option<Addr> {
+        let Place::Vars(v) = place else { return None };
+        let first = lay.comps.first()?.off as i32;
+        let (slot, off) = self.b.home(v)?;
+        let lies_whole = lay.comps.iter().enumerate().all(|(i, c)| self.b.home(v + i as u32) == Some((slot, off - first + c.off as i32)));
+        lies_whole.then(|| Addr { off: off - first, ..Addr::slot(slot) })
+    }
+
     fn home_slot(&mut self, l: LocalId, size: u64, align: u32) -> Slot {
-        let kept = self.frames[self.fr].homes.as_ref().and_then(|h| h.get(&l).copied());
+        let kept = self.frames[self.fr].homes.as_ref().and_then(|h| h.slots.get(&l).copied());
         if let Some(s) = kept
             && self.b.f.slots[s].size as u64 >= size
         {
@@ -97,7 +177,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let slot = self.b.slot(size, align);
         if let Some(h) = &mut self.frames[self.fr].homes {
-            h.insert(l, slot);
+            h.slots.insert(l, slot);
         }
         slot
     }

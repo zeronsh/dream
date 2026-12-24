@@ -2,8 +2,8 @@ use super::tables::{Frame, Place, Tables};
 use super::machine::Registers;
 use super::system::Memory;
 use dream_base::Span;
-use dream_fast::{Cause, Held};
-use dream_ir::{Cc, CkOp, Type};
+use dream_fast::{Cause, Held, Trap};
+use dream_ir::{Cc, CkOp, TrapCode};
 use dream_lower::Memory as _;
 use dream_thir::DefKind;
 
@@ -13,10 +13,10 @@ const LONGEST_CYCLE: usize = 4;
 const ROOM: usize = 160;
 const LONGEST_LINE: usize = 120;
 
-pub fn stack(t: &Tables, r: &Registers, memory: &Memory) -> String {
+pub fn stack(t: &Tables, r: &Registers, memory: &Memory) -> Option<String> {
     let frames = t.frames(r, memory);
     let mut out = String::new();
-    if let Some(values) = frames.first().and_then(|f| t.cause(f)).and_then(|(cause, ty)| values(cause, ty, r, memory)) {
+    if let Some(values) = frames.first().and_then(|f| t.cause(f)).and_then(|trap| values(trap, r, memory)) {
         out += &format!("  {values}\n");
     }
     let calls = |f: &[Frame]| f.iter().flat_map(|f| t.places(f).into_iter().map(|p| Level::Call(f.clone(), p))).collect::<Vec<_>>();
@@ -35,7 +35,7 @@ pub fn stack(t: &Tables, r: &Registers, memory: &Memory) -> String {
         all.extend(calls(&frames[i - n..i]));
     }
     if all.iter().any(|l| matches!(l, Level::Call(_, p) if !t.is_current(p.function, memory))) {
-        return out + "the source has changed since the program was built, so its stack cannot be shown\n";
+        return None;
     }
     let hidden = all.len().saturating_sub(FIRST_FRAMES + LAST_FRAMES);
     for (i, l) in all.iter().enumerate() {
@@ -50,7 +50,7 @@ pub fn stack(t: &Tables, r: &Registers, memory: &Memory) -> String {
             Level::Same(n) => format!(".. {n} more calls like these\n"),
         };
     }
-    out
+    Some(out)
 }
 
 enum Level {
@@ -118,7 +118,8 @@ pub fn level(t: &Tables, frame: &Frame, place: &Place, memory: &Memory) -> Strin
     out
 }
 
-fn values(cause: Cause, ty: Type, r: &Registers, memory: &Memory) -> Option<String> {
+fn values(trap: Trap, r: &Registers, memory: &Memory) -> Option<String> {
+    let ty = trap.ty;
     let bits = ty.scalar_bits();
     let of = |h: Held, signed: bool| -> Option<i128> {
         let raw = match h {
@@ -133,10 +134,12 @@ fn values(cause: Cause, ty: Type, r: &Registers, memory: &Memory) -> Option<Stri
         let unused = 64 - bits;
         Some(if signed { ((raw << unused) as i64 >> unused) as i128 } else { (raw << unused >> unused) as i128 })
     };
-    match cause {
+    match trap.cause {
         Cause::Compared(cc, [a, b]) => {
             let (a, b) = (of(a, false)?, of(b, false));
             match (cc, b) {
+                (Cc::Ult, Some(b)) if trap.code == TrapCode::Shift => (a >= b && a >> (bits - 1) == 0).then(|| format!("the shift is by {a}, the number has {b} bits")),
+                _ if trap.code != TrapCode::Bounds => None,
                 (Cc::Ult, Some(b)) if a >= b => Some(format!("the index is {a}, the length is {b}")),
                 (Cc::Ule, Some(b)) if a > b => Some(format!("the end is {a}, the limit is {b}")),
                 (Cc::Ult, None) => Some(format!("the index is {a}")),

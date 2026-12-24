@@ -85,6 +85,7 @@ fn run() -> ExitCode {
     }
     let result = match options.command {
         cli::Command::Ir => ir_command::run(&options),
+        _ if options.crash.is_some() => dream::debugger::tell_crash(&options),
         _ => driver::run(&options),
     };
     match result {

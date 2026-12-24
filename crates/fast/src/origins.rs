@@ -27,10 +27,18 @@ pub enum Cause {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Trap {
+    pub at: u32,
+    pub code: TrapCode,
+    pub cause: Cause,
+    pub ty: Type,
+}
+
 #[derive(Default)]
 pub struct Origins {
     pub places: Vec<(u32, Origin)>,
-    pub traps: Vec<(u32, Cause, Type)>,
+    pub traps: Vec<Trap>,
     next: Option<(Cause, Type)>,
     causes: Vec<(Cause, Type)>,
     raised: Vec<Option<Origin>>,
@@ -128,13 +136,13 @@ where
         if let Some(o) = &mut self.origins
             && let Some((cause, ty)) = o.causes.get(k)
         {
-            o.traps.push((at, *cause, *ty));
+            o.traps.push(Trap { at, code: self.traps[k].1, cause: *cause, ty: *ty });
         }
     }
     pub(crate) fn settle_origins(&mut self, skip: u32) {
         if let Some(o) = &mut self.origins {
             o.places.iter_mut().for_each(|p| p.0 = self.a.settled(p.0, skip));
-            o.traps.iter_mut().for_each(|t| t.0 = self.a.settled(t.0, skip));
+            o.traps.iter_mut().for_each(|t| t.at = self.a.settled(t.at, skip));
         }
     }
 }

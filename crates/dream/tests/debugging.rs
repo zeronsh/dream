@@ -45,7 +45,7 @@ fn reports_and_traces_are_as_written() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut wrong = String::new();
-    for name in ["across", "assumed", "generated", "kept", "leaks", "panics", "sampled", "session", "tests", "trace"] {
+    for name in ["across", "assumed", "generated", "kept", "leaks", "panics", "sampled", "session", "tests", "trace", "values"] {
         let program = format!("{name}.dream");
         std::fs::copy(cases().join(&program), dir.join(&program)).unwrap();
         let file = cases().join(format!("{name}.expect"));
@@ -136,6 +136,20 @@ fn endless_recursion_is_shortened() {
     std::fs::copy(cases().join("panics.dream"), dir.join("panics.dream")).unwrap();
     let text = ran(&dir, "run panics.dream deep");
     assert!(text.contains("panic: stack overflow\nin depth(") && text.contains(" more calls like these\nin depth(n = 1) at") && text.contains("in depth(n = 0) at") && text.lines().count() < 16, "{text}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_program_beside_c_and_one_on_all_cores_tell_where_they_stop() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("beside-c");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n    fn qsort(mut base: [i32], count: usize, size: usize, compare: foreign fn(ptr<i32>, ptr<i32>) -> i32)\n}\n\nforeign fn order(a: ptr<i32>, b: ptr<i32>) -> i32 {\n    let first = a.load()\n    100 / (first - 3) - b.load()\n}\n\nfn main(args: [str])\n    needs Foreign\n{\n    var list = [5, 3]\n    if args.len > 1 { qsort(mut list, 2, 4, order) }\n    list[0] = 1 / (abs(-2) - 2)\n}\n";
+    std::fs::write(dir.join("a.dream"), program).unwrap();
+    let said = ran(&dir, "run --accept-assume a.dream");
+    assert!(said.contains("\nin main(args = [\".dream/run/a\"]) at a.dream:20:15\n") && said.contains("\n  list = [5, 3]\n"), "{said}");
+    let said = ran(&dir, "run --accept-assume a.dream sorted");
+    assert!(said.contains("\nin order(a = 0x") && said.contains(" at a.dream:12:5\n") && said.contains("\n  first = 3\n"), "{said}");
 }
 
 #[test]

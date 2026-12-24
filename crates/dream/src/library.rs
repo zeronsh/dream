@@ -37,6 +37,10 @@ impl Library {
         Ok(Library::default())
     }
 
+    pub fn has_names_already() -> bool {
+        roots().iter().any(|r| r.address() != 0)
+    }
+
     fn ready() -> Option<Library> {
         let identity = identity()?;
         let found = image_paths().iter().find_map(|p| image::load(p, identity, &roots()).ok())?;

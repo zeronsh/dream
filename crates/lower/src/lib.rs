@@ -43,7 +43,7 @@ mod watch;
 pub use cx::{Opts, Returning};
 use cx::{Cx, InstKey, Part, StackNeeds};
 pub use watch::{COVER_TABLE, ORDER_TABLE};
-pub use homes::{Home, Inside, Mark, Record, scopes};
+pub use homes::{Home, Inside, Mark, Presence, Record, scopes};
 pub use kept::{Checked, Kept, Test};
 pub use points::{Event, Point, Points};
 pub use show::{Memory, Recorded};
@@ -159,7 +159,12 @@ pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a S
     let mut bodies = run_to_the_end(&mut cx, root);
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
-    let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. }))).collect();
+    let records = order.iter().map(|f| {
+        let mut record = made.remove(f).flatten()?;
+        record.wraps = !matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
+        Some(record)
+    });
+    let records = records.collect();
     Some(Recorded { cx, module, records })
 }
 

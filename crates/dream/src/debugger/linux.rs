@@ -5,9 +5,11 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write as _;
+use std::os::fd::AsFd as _;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -97,6 +99,27 @@ pub fn registers(pid: i32) -> Registers {
 pub fn set_registers(pid: i32, r: &Registers) {
     let place = [r as *const Registers as usize, size_of::<Registers>()];
     unsafe { ptrace(SET_REGISTERS, pid, GENERAL, place.as_ptr() as usize) };
+}
+
+pub fn told_beside(program: &Path, r: &Registers, memory: &Memory) -> Option<String> {
+    let words = unsafe { std::slice::from_raw_parts((&raw const *r).cast::<u64>(), size_of::<Registers>() / 8) };
+    let words: Vec<String> = words.iter().map(|w| format!("{w:x}")).collect();
+    let mut teller = Command::new(std::env::current_exe().ok()?);
+    teller.arg(crate::cli::TELLER).arg(program).arg(words.join(",")).args(std::env::args_os().skip(1));
+    let told = teller.stdin(memory.file.try_clone().ok()?).stderr(Stdio::null()).output().ok()?;
+    told.status.success().then(|| String::from_utf8(told.stdout).ok())?
+}
+
+pub fn handed_over(registers: &str) -> Option<(Registers, Memory)> {
+    let mut r = Registers::default();
+    let words = unsafe { std::slice::from_raw_parts_mut((&raw mut r).cast::<u64>(), size_of::<Registers>() / 8) };
+    let given: Vec<u64> = registers.split(',').map(|w| u64::from_str_radix(w, 16)).collect::<Result<_, _>>().ok()?;
+    if given.len() != words.len() {
+        return None;
+    }
+    words.copy_from_slice(&given);
+    let file = File::from(std::io::stdin().as_fd().try_clone_to_owned().ok()?);
+    Some((r, Memory { file }))
 }
 
 pub fn slide() -> u64 {

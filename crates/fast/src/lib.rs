@@ -10,7 +10,7 @@ mod regs;
 mod rv64;
 mod x64;
 
-pub use origins::{Cause, Held, Origin, Origins, compile_with_origins};
+pub use origins::{Cause, Held, Origin, Origins, Trap, compile_with_origins};
 pub use x64::memory::helpers;
 
 use analyze::*;

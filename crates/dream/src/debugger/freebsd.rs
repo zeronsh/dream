@@ -357,3 +357,11 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         resume(CONTINUE, pid, signal);
     }
 }
+
+pub fn told_beside(_: &Path, _: &Registers, _: &Memory) -> Option<String> {
+    None
+}
+
+pub fn handed_over(_: &str) -> Option<(Registers, Memory)> {
+    None
+}

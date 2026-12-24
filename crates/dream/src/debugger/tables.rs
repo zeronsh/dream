@@ -7,9 +7,9 @@ use crate::modules::Loader;
 use dream_base::par::par_map;
 use dream_base::written::base_name;
 use dream_base::{SourceMap, Span};
-use dream_fast::{Cause, Origin, Origins};
-use dream_ir::FuncId;
-use dream_lower::{Home, Inside, Mark, Memory as _, Record, Recorded, scopes};
+use dream_fast::{Origin, Origins, Trap};
+use dream_ir::{FuncId, Slot};
+use dream_lower::{Home, Inside, Mark, Presence, Memory as _, Record, Recorded, scopes};
 use dream_store::Store;
 use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Program};
 use dream_x64::obj::Code;
@@ -83,12 +83,14 @@ impl Tables {
         let files = project.files(o).ok()?;
         let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
         let library = if project.reads_std(o) { Library::default() } else { library };
+        let own = library.loaded.asts.len();
         let names = Box::leak(Box::new(library.names));
         let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded).with_packages(o.access());
         loader.load(&files, &[]).ok()?;
         let loaded = Box::leak(Box::new(loader.loaded));
         dream_expand::expand_with(&mut loaded.asts, &mut loaded.sources, names, Default::default());
         let sources = &loaded.sources;
+        let o = &crate::foreign::formed(o, &loaded.asts[own..], sources).ok()?;
         let first = library.checked.program().defs.len();
         let options = dream_sema::Options { tested_files: if o.command == Command::Test { files.len() } else { 0 }, ..Default::default() };
         let (checked, _) = dream_sema::check_by_owner(library.checked, &loaded.asts, sources, options);
@@ -196,7 +198,7 @@ impl Tables {
         let mut out = vec![];
         loop {
             let i = &record.inside[inside as usize];
-            if self.is_shown(i.def) && !at.is_none() && i.mark == Mark::Body {
+            if self.is_shown(i.def) && !at.is_none() && !(record.wraps && inside == 0) && i.mark == Mark::Body {
                 out.push(Place { function: f, inside, at });
             }
             if inside == 0 {
@@ -266,16 +268,26 @@ impl Tables {
         self.recorded.show(h, self.address(frame, place.function, h)?, memory, room)
     }
 
+    fn absence(&self, frame: &Frame, function: FuncId, h: &Home, memory: &Memory) -> Option<&'static str> {
+        let mut now = [Presence::There as u8];
+        memory.read(self.slot(frame, function, h.alive?)?, &mut now);
+        [(Presence::Empty, "<no value>"), (Presence::Moved, "<moved>")].into_iter().find(|p| p.0 as u8 == now[0]).map(|p| p.1)
+    }
+
     fn address(&self, frame: &Frame, function: FuncId, h: &Home) -> Option<u64> {
+        self.slot(frame, function, h.slot)
+    }
+
+    fn slot(&self, frame: &Frame, function: FuncId, slot: Slot) -> Option<u64> {
         let (code, _) = self.code[function.0 as usize].as_ref()?;
-        let offset = code.slots.get(h.slot.0 as usize).copied().flatten()?;
+        let offset = code.slots.get(slot.0 as usize).copied().flatten()?;
         Some(if offset >= 0 { frame.sp } else { frame.cfa - SLOTS_BELOW_CFA }.wrapping_add(offset as i64 as u64))
     }
 
-    pub fn cause(&self, frame: &Frame) -> Option<(Cause, dream_ir::Type)> {
+    pub fn cause(&self, frame: &Frame) -> Option<Trap> {
         let (f, offset) = self.find(frame.pc - 1)?;
         let (_, origins) = self.code[f.0 as usize].as_ref()?;
-        origins.traps.iter().find(|t| t.0 == offset).map(|t| (t.1, t.2))
+        origins.traps.iter().find(|t| t.at == offset).copied()
     }
 
     pub fn inside(&self, place: &Place) -> &Inside {
@@ -328,14 +340,19 @@ impl Tables {
                 continue;
             }
             let name = base_name(h.name);
-            if out.iter().any(|o| o.1.name == name && scopes[o.0 as usize].lo >= scopes[h.local.0 as usize].lo) {
-                continue;
-            }
-            let Some(address) = self.address(frame, place.function, h) else { continue };
-            let value = self.recorded.show(h, address, memory, room);
             let argument = match closure {
                 Some(c) => c.params.iter().any(|p| p.local == h.local),
                 None => body.params.contains(&h.local),
+            };
+            if !argument && out.iter().any(|o| o.1.name == name && scopes[o.0 as usize].lo >= scopes[h.local.0 as usize].lo) {
+                continue;
+            }
+            let value = match self.absence(frame, place.function, h, memory) {
+                Some(why) => Some(why.into()),
+                None => {
+                    let Some(address) = self.address(frame, place.function, h) else { continue };
+                    self.recorded.show(h, address, memory, room)
+                }
             };
             out.push((h.local.0, Variable { name, value: value.unwrap_or_else(|| "?".into()), argument, local: h.local, bound_at: self.bound_by_loop(body, h.local) }));
         }

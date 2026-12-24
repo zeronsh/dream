@@ -492,6 +492,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if !self.frames[self.fr].alive.is_empty() {
                     body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.note_alive(c.local, false));
                 }
+                body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
                 self.copy_for(id);
                 if l.is_owned_fn() {
                     return self.owned_closure(id, l.ty);
@@ -643,6 +644,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let p = match self.kind(e) {
             ExprKind::Local(l) => {
                 self.note_taken(l, e);
+                self.keep_taken(e);
                 let b = self.bind_of(l);
                 self.fit(b.place, b.lay, want)
             }
@@ -659,6 +661,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (p, fl) = if l.is_enum() { self.variant_field(p, l, 0, i) } else { self.field(p, l, i) };
                 let r = self.fit(p, fl, want);
                 self.note_part_taken(e);
+                self.keep_taken(e);
                 self.give_back_loose(e, loose, r, want, None)
             }
             ExprKind::Index(of, _) => {
@@ -1509,6 +1512,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             } else {
                 Place::Mem(self.temp(l).kept())
             };
+            self.keeps_empty(local);
             self.set_bind(local, p, l);
         }
     }

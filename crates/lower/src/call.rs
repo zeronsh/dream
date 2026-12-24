@@ -587,7 +587,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
             _ => dream_base::Span::NONE,
         };
-        let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(FxHashMap::default);
+        let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(crate::homes::Kept::default);
         let visit = self.visit(self.frames.len(), false);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
         let holds = self.cx.facts_hold(def, args);
@@ -650,7 +650,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && self.frames[frame].info.pinned.contains(p.0 as usize)
     }
     fn give_home(&mut self, o: &mut Operand) -> Writeback {
-        let (home, to) = (self.temp(o.lay).kept(), o.place);
+        let (home, to) = (self.home_of(o.place, o.lay).unwrap_or_else(|| self.temp(o.lay)).kept(), o.place);
         self.put(home, to, o.lay);
         o.place = Place::Mem(home);
         Writeback { from: home, to, lay: o.lay }
@@ -843,7 +843,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let a = match place {
                         Place::Mem(a) if !a.loose => a,
                         _ => {
-                            let t = self.temp(p.lay);
+                            let t = if p.mode == Mode::Mut { self.home_of(place, p.lay) } else { None }.unwrap_or_else(|| self.temp(p.lay));
                             self.put(t, place, p.lay);
                             if p.mode == Mode::Mut {
                                 self.write_later(t, place, p.lay);
@@ -987,7 +987,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let a = match p {
                 Place::Mem(a) => a,
                 _ => {
-                    let t = self.temp(b.lay);
+                    let t = if cap.mode == Mode::Mut { self.home_of(p, b.lay) } else { None }.unwrap_or_else(|| self.temp(b.lay));
                     self.put(t, p, b.lay);
                     if cap.mode == Mode::Mut && matches!(p, Place::Vars(_) | Place::Packed(..)) {
                         self.write_later(t, p, b.lay);

@@ -383,7 +383,8 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
     if let (Some(r), Some(map)) = (record, slots) {
         r.homes.retain_mut(|h| {
             h.slot = map[h.slot.0 as usize];
-            h.slot.is_some()
+            h.alive = h.alive.map(|a| map[a.0 as usize]);
+            h.slot.is_some() || h.alive.is_some()
         });
     }
     out

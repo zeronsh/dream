@@ -176,6 +176,7 @@ pub struct Options {
     pub trace: Vec<String>,
     pub limit: usize,
     pub says: Option<String>,
+    pub crash: Option<Crash>,
     pub chance: Vec<(&'static str, String)>,
     pub fuzz: bool,
     pub orders: bool,
@@ -231,6 +232,13 @@ pub enum Cache {
 
 pub const WORKER: &str = "lsp-worker";
 pub const MAKER: &str = "make-std";
+pub const TELLER: &str = "tell-crash";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crash {
+    pub program: PathBuf,
+    pub registers: String,
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -391,7 +399,8 @@ pub fn as_programs_write_it(path: &std::path::Path) -> String {
     if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() }
 }
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
-    let mut args = args.peekable();
+    let args: Vec<OsString> = args.collect();
+    let mut args = args.into_iter().peekable();
     let Some(first) = args.next() else { return Ok(Request::Print(usage())) };
     let first = first.to_string_lossy();
     match &*first {
@@ -403,6 +412,14 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }));
         }
         WORKER => return Ok(Request::Work),
+        TELLER => {
+            let (Some(program), Some(registers)) = (args.next(), args.next()) else { return Err("a crash has a program and registers".into()) };
+            let mut asked = parse(args)?;
+            if let Request::Run(o) = &mut asked {
+                o.crash = Some(Crash { program: program.into(), registers: registers.to_string_lossy().into_owned() });
+            }
+            return Ok(asked);
+        }
         MAKER => return Ok(Request::Make { bits: if args.next().is_some_and(|b| b == "32") { 32 } else { 64 } }),
         "version" | "--version" | "-V" => return Ok(Request::Print(format!("dream {}\n", env!("CARGO_PKG_VERSION")))),
         _ => {}
@@ -418,6 +435,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         limit: crate::debugger::MOST_LINES,
         says: None,
         chance: vec![],
+        crash: None,
         fuzz: false,
         orders: false,
         coverage: false,
