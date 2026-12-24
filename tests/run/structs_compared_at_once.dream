@@ -1,0 +1,50 @@
+@derive(Eq)
+struct Box { x: i16, y: i16, w: i16, h: i16 }
+@derive(Eq)
+struct Part { at: Box, color: u32, a: u8, b: u8, c: bool, d: u8, name: [u8; 20], last: u32 }
+@derive(Eq)
+struct Loose { a: u8, b: u32, c: u16, d: f32, e: f32 }
+@derive(Eq)
+enum Shape { Dot, Line(u32, u32), Round { at: Box, r: u32 } }
+
+@noinline
+fn same<T: Eq>(xs: [T], ys: [T], i: usize) -> bool { xs[i] == ys[i] }
+@noinline
+fn put<T: Eq + Copy>(mut xs: [T], i: usize, x: T) -> bool {
+    if xs[i] == x { return false }
+    xs[i] = x
+    true
+}
+fn part() -> Part { Part { at: Box { x: 1, y: 2, w: 3, h: 4 }, color: 9, a: 1, b: 2, c: true, d: 4, name: [5; 20], last: 6 } }
+
+fn main() needs Out {
+    let a = [part(); 2]
+    var found = 0
+    for k in 0..12 {
+        var b = a
+        match k {
+            0 => b[1].at.x = 0
+            1 => b[1].at.y = 0
+            2 => b[1].at.w = 0
+            3 => b[1].at.h = 0
+            4 => b[1].color = 0
+            5 => b[1].a = 0
+            6 => b[1].b = 0
+            7 => b[1].c = false
+            8 => b[1].d = 0
+            9 => b[1].name[0] = 0
+            10 => b[1].name[19] = 0
+            _ => b[1].last = 0
+        }
+        if same(a, b, 0) && !same(a, b, 1) && put(mut b, 1, a[1]) && !put(mut b, 1, a[1]) && same(a, b, 1) { found += 1 }
+    }
+    let l = [Loose { a: 1, b: 2, c: 3, d: 0.0, e: 1.5 }; 1]
+    var m = l
+    m[0].d = -0.0
+    let zeros = same(l, m, 0)
+    m[0].e = f32.NAN
+    let n = m
+    let round = [Shape.Round { at: Box { x: 1, y: 2, w: 3, h: 4 }, r: 5 }, Shape.Line(1, 2), Shape.Dot]
+    let other = [Shape.Round { at: Box { x: 1, y: 2, w: 3, h: 5 }, r: 5 }, Shape.Line(1, 2), Shape.Line(0, 0)]
+    Out.println("{found} {zeros} {same(m, n, 0)} {same(round, other, 0)} {same(round, other, 1)} {same(round, other, 2)} {same(round, round, 0)}")
+}

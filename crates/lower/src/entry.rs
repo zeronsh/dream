@@ -160,10 +160,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(frame);
         self.active.push(key.def);
         let body = self.body();
+        let compares_whole = self.cx.p.impls.get(&self.cx.p.defs[key.def].parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == self.cx.lang.eq));
         for (i, l) in body.params.iter().enumerate() {
             let pinned = self.frames[self.fr].info.pinned.contains(l.0 as usize);
             let place = self.incoming(i, pinned);
             let p = self.abi.params[i];
+            if compares_whole && let (Pass::Pointer, Place::Mem(at)) = (p.pass, &place) {
+                self.assume_whole(*at, p.lay);
+            }
             if self.frames[self.fr].info.loops > 0 && matches!(p.pass, Pass::Value) && matches!(p.lay.ty.kind(), TyKind::Slice(_) | TyKind::Str) {
                 let (ptr, n, el) = self.elements(place.clone(), p.lay);
                 self.assume_mapped(ptr, n, el);

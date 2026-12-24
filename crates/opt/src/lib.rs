@@ -14,6 +14,7 @@ pub mod edit;
 mod entries;
 pub mod facts;
 pub mod fan;
+pub mod fields;
 pub mod fold;
 pub mod guards;
 pub mod ipo;

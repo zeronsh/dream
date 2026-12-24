@@ -11,6 +11,7 @@ use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 const WORTH_BUILDING_IN_PLACE: u64 = 128;
+const MOST_COMPARED_WHOLE: u64 = 128;
 
 pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
     match op {
@@ -800,6 +801,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let n = self.b.wide(n);
         self.b.emit(dream_ir::Inst::Valid(ptr, n, el.size as u32));
+    }
+    pub fn assume_whole(&mut self, at: Addr, l: Lay) {
+        if !(3..=MOST_COMPARED_WHOLE).contains(&l.size) || self.b.dead() {
+            return;
+        }
+        let (p, one) = (self.pointer(at), self.b.size(1));
+        self.b.emit(dream_ir::Inst::Valid(p, one, l.size as u32));
     }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
         let (a, al) = self.field(p, l, 0);

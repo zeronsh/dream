@@ -24,6 +24,15 @@ impl Place {
     pub fn at(self) -> i64 {
         self.at
     }
+    pub fn base(self) -> Value {
+        self.base
+    }
+    pub fn index(self) -> Value {
+        self.index
+    }
+    pub fn address(self) -> Option<Inst> {
+        Some(Inst::Addr { base: self.base, index: self.index, scale: self.scale.max(1), disp: i32::try_from(self.at).ok()? })
+    }
     pub fn beyond(self, by: i64) -> Place {
         Place { at: self.at.wrapping_add(by), ..self }
     }

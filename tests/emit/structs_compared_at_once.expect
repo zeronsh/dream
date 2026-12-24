@@ -1,0 +1,4 @@
+== release ir structs_compared_at_once.are_same
+count 1 memeq
+lacks load
+lacks br
