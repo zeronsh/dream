@@ -1017,7 +1017,7 @@ fn take_request_head(mut s: Stream, limits: Limits) -> bool
                     s.head.host = f.value
                     s.head.host_end = f.value_end
                 }
-                _ => {}
+                _ => if !is_value(value) { return false }
             }
             continue
         }
