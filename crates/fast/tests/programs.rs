@@ -955,6 +955,43 @@ b14(v73: i64):
 }
 
 #[test]
+fn checked_words_whose_value_is_widened() {
+    const EDGES: [u64; 12] = [0, 1, 2, 127, 128, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_ffff, 0xffff_fffe, 0x1234_5678, 0xfff_f000];
+    let words = |k: usize| {
+        let (x, y) = (EDGES[k % 12], EDGES[k / 12]);
+        let above = [0, 0xffff_ffff, 0xdead_beef, 1][k % 4] << 32;
+        let mut mem = memory(k as u64);
+        mem[..8].copy_from_slice(&(x | above).to_le_bytes());
+        mem[8..16].copy_from_slice(&(y | above.rotate_left(1) & !0xffff_ffff).to_le_bytes());
+        mem
+    };
+    let first = ["v3 = load.i32 v0 + 0", "v3 = trunc.i32 v1"];
+    let mut second: Vec<String> = ["v4 = load.i32 v0 + 8", "v4 = trunc.i32 v2", "v20 = trunc.i8 v2; v4 = zext.i32 v20", "v20 = trunc.i8 v2; v4 = sext.i32 v20", "v20 = trunc.i32 v2; v21 = iconst.i32 3; v4 = shl v20, v21"].map(String::from).into();
+    second.extend([0i64, 1, -1, 4095, 4096, -4096, 0x1234_5678, i32::MAX as i64, i32::MIN as i64].map(|c| format!("v4 = iconst.i32 {c}")));
+    let uses = [
+        "v7 = zext.i64 v5; ret v7",
+        "v7 = zext.i64 v5; v8 = zext.i64 v6; store v8, v0 + 256; ret v7",
+        "br v6, b1, b2\nb1:\n  v7 = zext.i64 v5; store v7, v0 + 256; ret v7\nb2:\n  v8 = zext.i64 v5; ret v8",
+        "br v6, b1, b2\nb1:\n  v7 = iconst.i64 7; ret v7\nb2:\n  v8 = iconst.i64 8; ret v8",
+        "v7 = call @other(v1); v8 = zext.i64 v5; v9 = add v7, v8; ret v9",
+        "jump b1(v5, v1)\nb1(v7: i32, v8: i64):\n  v9 = zext.i64 v7; v10 = add v8, v9; v11 = iconst.i32 268435441; v12, v13 = ovf.usub v7, v11; store v10, v0 + 256; br v13, b2, b1(v12, v10) unlikely\nb2:\n  ret v10",
+        "br v6, b1(v5), b1(v3)\nb1(v7: i32):\n  v9 = zext.i64 v7; ret v9",
+    ];
+    for (at, op) in ["sadd", "uadd", "ssub", "usub", "smul", "umul"].iter().enumerate() {
+        for (a, y) in first.iter().flat_map(|x| second.iter().map(move |y| (x, y))).enumerate() {
+            for (k, end) in uses.iter().enumerate() {
+                let turn = at + a + k;
+                for (p, q) in [("v3", "v4"), ("v4", "v3")].into_iter().skip(turn % 2).step_by(2) {
+                    let text = format!("func @other(v0: i64) -> i64 {{\nb0:\n  v1 = iconst.i64 9; v2 = mul v0, v1; ret v2\n}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.i64 v0 + 0; v2 = load.i64 v0 + 8; {}; {}; v5, v6 = ovf.{op} {p}, {q}; {end}\n}}\n", y.0, y.1).replace("; ", "\n  ");
+                    let (m, main) = module(&text);
+                    agree_on(m, main, (turn..144).step_by(13).map(words)).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn parameters_whose_upper_bits_are_undefined() {
     let program = "func @reversed(v0: i16) -> i64 {
 b0:
