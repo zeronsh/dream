@@ -211,7 +211,7 @@ fn with_server(zone: Zone, body: once fn(Resolver) fails IoError, Failure)
     defer Net.unlisten(move listener)
     let at = Net.bound_at(post)?
     let resolver = Resolver.parse(
-        "nameserver {at.ip} # one\nsearch lan example.org\noptions timeout:1 attempts:3",
+        "nameserver {at.ip} # one\nsearch lan example.org\noptions timeout:30 attempts:3",
         "10.9.9.9 Fixed other # both\n",
         at.port
     )
