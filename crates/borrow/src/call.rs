@@ -209,8 +209,10 @@ impl<'a> Checker<'a> {
                     self.ran.push(self.span(a.value));
                 }
                 self.hold(v, a.value);
+                self.callback_runs(a.value);
             } else {
                 if wanted.is_some() {
+                    self.callback_runs(a.value);
                     self.check_given_callback(a.value, wanted == Some(FnKind::Many), overlap, entered);
                 }
                 if let Some(cb) = contract.callbacks.get(i).and_then(|c| c.as_ref()) {
@@ -287,6 +289,13 @@ impl<'a> Checker<'a> {
             }
         }
         self.callee = named(callee);
+        for i in first..self.pending.len() {
+            let op = self.pending[i];
+            if op.mode != Mode::Read {
+                self.runs_within(op.val, op.ty, op.expr);
+            }
+        }
+        self.check_given_to_handler(callee, first);
         if let Some(sig) = sig {
             let running = (0..self.pending.len() - first).filter(|i| *i < 63 && self.pending[first + i].running).fold(0, |a, i| a | 1u64 << i);
             if !self.check_starts(callee, running, self.span(e)) {
@@ -340,15 +349,10 @@ impl<'a> Checker<'a> {
             self.use_service(s.subst(targs), span);
         }
         if let Callee::Value(f) = callee {
-            for k in 0..self.runs.len() {
-                let Run { callbacks, entered, born, .. } = self.runs[k];
-                if !self.is_closure_made_since(f, born) {
-                    self.check_given_callback(f, true, callbacks, entered);
-                }
-            }
+            self.callback_runs(f);
         }
     }
-    fn is_closure_made_since(&self, f: ExprId, begun: u32) -> bool {
+    pub fn is_closure_made_since(&self, f: ExprId, begun: u32) -> bool {
         let ExprKind::Local(l) = self.b.exprs[f].kind else { return false };
         matches!(self.ty(f).kind(), TyKind::Closure(..)) && self.s.state.born[l.0 as usize] > begun
     }
@@ -372,7 +376,7 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn check_given_callback(&mut self, f: ExprId, repeated: bool, overlap: Callbacks, entered: Option<Entered>) {
+    pub fn check_given_callback(&mut self, f: ExprId, repeated: bool, overlap: Callbacks, entered: Option<Entered>) {
         match self.ty(f).kind() {
             TyKind::Closure(_, i, _) => {
                 if repeated && overlap != Callbacks::InTurn && self.stateful.contains(i as usize) {
@@ -380,7 +384,11 @@ impl<'a> Checker<'a> {
                 }
                 for k in 0..self.served.len() {
                     let (c, service) = self.served[k];
-                    if c.0 == i {
+                    if c.0 == i && service == Ty::ERROR {
+                        if let Some(running) = entered.filter(|r| r.at == 0) {
+                            return self.report_callback_reentry(f, running.service);
+                        }
+                    } else if c.0 == i {
                         self.check_shared_service(service, self.provided_at(service), overlap, entered, self.span(f));
                     }
                 }
@@ -1305,7 +1313,7 @@ impl<'a> Checker<'a> {
         let error = self.outside_closure(error, c);
         for k in 0..self.served.len() {
             let (user, service) = self.served[k];
-            if user != c {
+            if user != c || service == Ty::ERROR {
                 continue;
             }
             let is_alloc = matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&sym::ALLOC) == Some(&d));

@@ -1,0 +1,34 @@
+use std.time.millis
+
+service Source {
+    fn next() -> i64
+}
+struct Steps<I: Iter<i64>> {
+    of: I
+}
+impl<I: Iter<i64>> Source for Steps<I> {
+    fn next(mut self) -> i64 { self.of.next().unwrap() }
+}
+
+fn slowly() -> Iter<i64>
+    needs Io
+{
+    for i in 0..8 {
+        Io.sleep(millis(1)) else {}
+        yield i
+    }
+}
+
+fn two()
+    needs Source, Io, Out
+{
+    let (a, b) = Io.both(|| Source.next(), || Source.next())
+    Out.println("{a} {b}")
+}
+
+fn main()
+    needs Out, Io
+{
+    provide Source = Steps { of: slowly() }
+    two()
+}

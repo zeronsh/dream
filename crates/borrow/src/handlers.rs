@@ -13,6 +13,7 @@ struct Facts {
     changes: bool,
     changing: Vec<Changing>,
     entered: Vec<Symbol>,
+    acts: bool,
 }
 
 struct Changing {
@@ -77,6 +78,8 @@ impl Handlers {
         for i in all.map(|i| &p.impls[&i]) {
             let ImplOf::Service(s, _) = i.of else { continue };
             let facts = h.entry(s).or_default();
+            let holds_code = crate::acts::acts(p, &i.generics, i.ty);
+            facts.acts |= holds_code;
             let mut changes = false;
             let mut needed = vec![];
             let mut left_open = false;
@@ -96,7 +99,7 @@ impl Handlers {
             }
             facts.changes |= changes;
             if changes {
-                facts.changing.push(Changing { needed, left_open });
+                facts.changing.push(Changing { needed, left_open: left_open || holds_code });
             }
         }
         h
@@ -118,10 +121,10 @@ fn behind(h: &World, from: DefId) -> Vec<DefId> {
     work
 }
 fn reaches(h: &World, from: DefId, to: DefId) -> bool {
-    from != to && behind(h, from).contains(&to)
+    from != to && behind(h, from).iter().any(|d| *d == to || h.get(d).is_some_and(|f| f.acts))
 }
 fn may_pause(h: &World, p: &Program, used: DefId) -> bool {
-    behind(h, used).into_iter().any(|d| p.is_std(d) && matches!(p.defs[d].name, sym::IO | sym::FS))
+    behind(h, used).into_iter().any(|d| p.is_std(d) && matches!(p.defs[d].name, sym::IO | sym::FS) || h.get(&d).is_some_and(|f| f.acts))
 }
 fn may_pause_midway(h: &World, p: &Program, used: DefId) -> bool {
     behind(h, used).into_iter().filter_map(|d| h.get(&d)).flat_map(|f| &f.changing).any(|c| c.left_open || c.needed.iter().any(|n| may_pause(h, p, *n)))
@@ -150,7 +153,30 @@ impl Checker<'_> {
         (at > running.at || at == 0 && running.at == 0) && self.worlds_met().into_iter().any(|h| reaches(h, t, s))
     }
     pub fn use_service(&mut self, service: Ty, span: Span) {
-        let at = self.provided_at(service);
+        self.use_service_at(service, self.provided_at(service), span);
+    }
+    pub fn use_unknown(&mut self, e: ExprId) {
+        for k in (0..self.runs.len()).rev() {
+            let Run { closure, callbacks, entered, .. } = self.runs[k];
+            if !self.served.contains(&(closure, Ty::ERROR)) {
+                self.served.push((closure, Ty::ERROR));
+            }
+            if let Some(running) = entered.filter(|r| r.at == 0) {
+                return self.report_callback_reentry(e, running.service);
+            }
+            if callbacks == Callbacks::Overlapping
+                && let Some(service) = self.any_pausing_midway()
+            {
+                return self.report_paused_service(service, self.span(e));
+            }
+        }
+    }
+    fn any_pausing_midway(&self) -> Option<Ty> {
+        let mut all: Vec<DefId> = self.worlds_met().into_iter().flat_map(|h| h.keys().filter(|s| !self.p.is_std(**s) && may_pause_midway(h, self.p, **s))).copied().collect();
+        all.sort_unstable();
+        all.first().map(|s| Ty::new(TyKind::Service(*s, &[])))
+    }
+    pub fn use_service_at(&mut self, service: Ty, at: u32, span: Span) {
         for k in (0..self.runs.len()).rev() {
             if at > self.runs[k].provides {
                 break;

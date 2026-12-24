@@ -1061,6 +1061,7 @@ impl<'a> Checker<'a> {
                     }
                     self.consume_iterator(iter)
                 };
+                self.runs_within(v, self.ty(iter), iter);
                 held.val = v;
                 item.val = self.items_of(v, self.ty(iter), self.b.pats[pat].ty);
             }

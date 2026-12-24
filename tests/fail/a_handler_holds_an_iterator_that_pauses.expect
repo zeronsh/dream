@@ -1,0 +1,15 @@
+error[E0516]: `Source` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/a_handler_holds_an_iterator_that_pauses.dream:25:29
+   |
+25 |     let (a, b) = Io.both(|| Source.next(), || Source.next())
+   |                             ^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Source = ..` inside the closure, or use `Source` outside of it
+
+error[E0516]: `Source` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/a_handler_holds_an_iterator_that_pauses.dream:25:47
+   |
+25 |     let (a, b) = Io.both(|| Source.next(), || Source.next())
+   |                                               ^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Source = ..` inside the closure, or use `Source` outside of it
+
+2 errors; `dream explain E0516` tells more
