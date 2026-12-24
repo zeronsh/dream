@@ -1,0 +1,48 @@
+use std.os.MemFs
+
+fn removed_twice_open()
+    needs Out, Fs, Alloc
+    fails IoError
+{
+    let a = Fs.open("d/a", ReadWrite)?
+    defer Fs.close(move a)
+    {
+        let again = Fs.open("d/a", ReadWrite)?
+        defer Fs.close(move again)
+        Fs.remove("d/a")?
+        Out.println("{Fs.exists("d/a")} {Fs.list("d")?:?} {try Fs.remove("d/a"):?}")
+        Fs.write(a, b"XX")?
+        Out.println("{Fs.read_all(again)?} {Fs.size(a)?}")
+    }
+    Fs.write(a, b"YY")?
+    Out.println("{Fs.size(a)?} {Fs.read_text("d/b")?} {Fs.read_text("d/c")?}")
+}
+
+fn renamed_over()
+    needs Out, Fs, Alloc
+    fails IoError
+{
+    let c = Fs.open("d/c", ReadWrite)?
+    defer Fs.close(move c)
+    Fs.rename("d/b", "d/c")?
+    Fs.write(c, b"ZZ")?
+    Out.println("{Fs.read_text("d/c")?} {Fs.size(c)?} {Fs.list("d")?:?}")
+    Fs.remove("d/c")?
+    Fs.remove_dir("d")?
+    Out.println("{Fs.read_all(c)?} {Fs.exists("d")}")
+}
+
+fn main()
+    needs Out, Alloc
+    fails IoError
+{
+    provide Fs = MemFs {}
+    Fs.create_dir("d")?
+    Fs.write_text("d/a", "first")?
+    Fs.write_text("d/b", "second")?
+    Fs.write_text("d/c", "third")?
+    removed_twice_open()?
+    renamed_over()?
+    Fs.write_text("e", "last")?
+    Out.println("{Fs.read_text("e")?} {Fs.list(".")?:?}")
+}
