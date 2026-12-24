@@ -127,7 +127,11 @@ fn enter_thread(arg: usize) -> usize
 
 @raw
 @inline
-pub fn runs_beside_others() -> bool {
+pub fn runs_beside_others() -> bool { on_libc() || has_started_others() }
+
+@raw
+@inline
+pub fn has_started_others() -> bool {
     thread_ptr().add(BESIDE_WORD).load() != 0 || thread_ptr().add(POOL_WORD).load() == 1
 }
 
