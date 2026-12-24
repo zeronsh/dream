@@ -172,8 +172,7 @@ fn add_dedicated(
         within(first, 1)
     ensures aligned_to(result.address(), align) && within(result, 0)
 {
-    let bytes = dedicated_size_for(needed) + extra
-    let (at, _) = take_chunk(bytes, needed, false)
+    let (at, bytes) = take_chunk(dedicated_size_for(needed) + extra, needed, false)
     let chunk = write_header(at, first.load(), bytes, 1, added)
     first.store(chunk)
     int_to_ptr<u8>((chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1))
@@ -806,7 +805,9 @@ pub fn take_bytes(size: usize) -> usize
         mine(int_to_ptr<u8>(result), chunk_size_for(size))
 {
     if size > LARGEST { out_of_memory(size) }
-    let (chunk, _) = take_chunk(chunk_size_for(size), size, false)
+    let wanted = chunk_size_for(size)
+    let (chunk, bytes) = take_chunk(wanted, size, false)
+    if bytes > wanted { unmap_memory(chunk + wanted, bytes - wanted) }
     chunk
 }
 
@@ -1067,8 +1068,7 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, CHUNK_HEADER)
-        let bytes = chunk_size_for(needed)
-        let (chunk, _) = take_chunk(bytes, needed, false)
+        let (chunk, bytes) = take_chunk(chunk_size_for(needed), needed, false)
         self.link(chunk, bytes)
         int_to_ptr<u8>(chunk + max(align, CHUNK_HEADER))
     }
