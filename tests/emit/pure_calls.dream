@@ -28,6 +28,7 @@ fn normal(mut xs: [f64], by: [f64]) {
 fn keyed(mut xs: [u64], seed: u64) {
     for i in 0..xs.len { xs[i] = xs[i] ^ mixed(seed) }
 }
+@noinline
 fn main(args: [str])
     needs Out, Alloc
 {
