@@ -107,7 +107,7 @@ fn run(body: &mut Body) -> Change {
         }
         f.blocks[b].insts.retain(|i| !moved.iter().any(|m| m.0 == *i));
         for (i, to) in moved {
-            let at = first_test(f, to, f.insts[i].first);
+            let at = first_test(f, to, i);
             f.blocks[to].insts.insert(at, i);
             f.insts[i].results().for_each(|v| home[v.0 as usize] = to);
         }
@@ -116,14 +116,17 @@ fn run(body: &mut Body) -> Change {
     if changed | into_arms(f, &cfg, &loops) | into_one(f, &cfg, &loops) { Change::Insts } else { Change::None }
 }
 
-fn first_test(f: &Function, b: Block, v: Value) -> usize {
+fn first_test(f: &Function, b: Block, moved: InstId) -> usize {
+    let v = f.insts[moved].first;
     let uses = |i: &InstId| {
         let mut any = false;
         f.operands(&f.insts[*i].op, |x| any |= x == v);
         any
     };
     let is_test = |i: &InstId| matches!(f.insts[*i].op, Inst::Cmp(Cc::Eq | Cc::Ne, a, z) if a == v && f.as_iconst(z) == Some(0));
-    f.blocks[b].insts.iter().position(uses).filter(|k| is_test(&f.blocks[b].insts[*k])).unwrap_or(0)
+    let reads = matches!(f.insts[moved].op, Inst::Load(..));
+    let stays = |k: &usize| is_test(&f.blocks[b].insts[*k]) && !(reads && f.blocks[b].insts[..*k].iter().any(|i| f.insts[*i].op.has_effect()));
+    f.blocks[b].insts.iter().position(uses).filter(stays).unwrap_or(0)
 }
 
 const LONGEST_WAY: usize = 8;
