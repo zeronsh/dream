@@ -77,7 +77,7 @@ pub ghost fn it_was_given_up<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>, z: i64
     ensures is_kept(a, c)
 {}
 
-ghost fn it_is_under<F: Font>(d: Desk<F>, n: usize, m: usize, j: usize, r: usize)
+pub ghost fn it_is_under<F: Font>(d: Desk<F>, n: usize, m: usize, j: usize, r: usize)
     requires is_seat_of(d.page.kids.tree.store, m, j) &&
         d.page.kids.tree.store.batches.len <= BATCHES &&
         d.page.kids.tree.store.batches[m].count as usize <= FULL &&

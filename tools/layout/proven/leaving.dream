@@ -20,7 +20,7 @@ use sense.{
 use steps.{is_marked, is_tilted}
 use store.{BATCHES, Store, is_seat_of}
 use taken
-use tree.{Tree, is_detached, same_frame}
+use tree.{Tree, is_detached, is_open, same_frame}
 use worth.Font
 
 impl<F: Font> Desk<F> {
@@ -164,6 +164,13 @@ impl<F: Font> Desk<F> {
             self.page.kids.tree.level[n] == 0 &&
             n != 0 &&
             identical(self.page.kids.gap, no_gap())
+        ensures forall x in 0..self.page.kids.tree.store.batches.len: self.page.kids.tree.loose[x] ==
+            (old(self).page.kids.tree.loose[x] ||
+                is_open(
+                    self.page.kids.tree.open,
+                    old(self).page.kids.tree.store.batches[n],
+                    result
+                ) && x as i64 == told(old(self).page.kids.tree.store.batches[n], LINK, result))
         ensures is_detached(
             old(self).page.kids.tree.store,
             self.page.kids.tree.store,

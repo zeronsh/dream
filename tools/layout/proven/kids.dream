@@ -205,6 +205,10 @@ impl Kids {
             self.tree.level[n] == 0 &&
             self.count.s.list[n] >= 0 &&
             identical(self.gap, no_gap())
+        ensures forall x in 0..self.tree.store.batches.len: self.tree.loose[x] ==
+            (old(self).tree.loose[x] ||
+                is_open(self.tree.open, old(self).tree.store.batches[n], result) &&
+                    x as i64 == told(old(self).tree.store.batches[n], LINK, result))
         ensures is_detached(old(self).tree.store, self.tree.store, n, r, result) &&
             result as i64 == old(self).tree.store.batches[n].cell[ORDER][r] &&
             same_frame(old(self).tree, self.tree)

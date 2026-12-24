@@ -1,6 +1,7 @@
 use ledger.{Ledger, list_of}
 use sense.{IDS, Sense}
 use store.{BATCHES, Store}
+use tree.is_dropped
 
 pub struct Agenda {
     dirty: Vec<u32>
@@ -289,3 +290,43 @@ pub ghost fn so_it_is_noticed(store: Store, s: Sense, a: Ledger, g: Agenda, m: u
                     is_witness(store, s, g.dirty, g.spot[d], d)))
     ensures is_noticed(store, s, a, g, 0, IDS, m)
 {}
+
+pub ghost fn it_is_noticed_when_dropped(
+    a: Store,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    g: Agenda,
+    h: Agenda,
+    n: usize,
+    up: usize,
+    id: usize,
+    m: usize
+)
+    requires is_dropped(a, b, n) &&
+        a.batches.len <= BATCHES &&
+        id < IDS &&
+        n < BATCHES &&
+        s.list[n] == id as i64 &&
+        up < a.batches.len &&
+        up < BATCHES &&
+        is_pushed(g, h, up, id) &&
+        up != n &&
+        up != 0 &&
+        a.batches[up].count > 0 &&
+        s.list[up] == id as i64 &&
+        m < b.batches.len
+    requires (m != n implies y.owed[m] == x.owed[m]) &&
+        forall d in 0..0x4000_0000_0000_0000: d != id implies y.askew[d] == x.askew[d]
+    requires is_noticed(a, s, x, g, 0, IDS, m)
+    ensures is_noticed(b, s, y, h, 0, IDS, m)
+{
+    let d = list_of(s, m)
+    if m != 0 && m != n && b.batches[m].count > 0 && b.batches[m].row && y.askew[d] && d != id {
+        assert is_witness(a, s, g.dirty, g.spot[d], d)
+        let q = g.spot[d]
+        assert g.dirty[q] as usize != n
+        assert identical(b.batches[g.dirty[q] as usize], a.batches[g.dirty[q] as usize])
+    }
+}

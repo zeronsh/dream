@@ -2129,3 +2129,17 @@ pub ghost fn a_leaf_says(
         s.base[l] == 0 &&
         s.holder[s.list[l] as usize % 0x4000_0000_0000_0000] == name
 {}
+
+pub ghost fn a_lone_leaf_says(open: [bool], s: Sense, m: usize, shape: i64, link: i64, name: i64)
+    requires m < BATCHES &&
+        is_sensible(s) &&
+        s.list[m] >= 0 &&
+        leaf_rule(open, s, m, 1, 0, shape, link, name)
+    ensures s.size[m] == 1 &&
+        0 <= s.base[m] &&
+        s.base[m] < ADDED as i64 &&
+        s.list[m] < IDS as i64 &&
+        s.kid[s.list[m] as usize][s.base[m] as usize] == name
+{
+    it_makes_sense(s, m)
+}

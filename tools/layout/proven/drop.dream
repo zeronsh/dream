@@ -1,0 +1,212 @@
+use agenda.{is_noticed, it_is_noticed_as_before, it_is_noticed_when_dropped}
+use agenda
+use batch.{FULL, LINK, NAME, SHAPE}
+use closed
+use change.told
+use desk.Desk
+use fitting.{is_fitting, it_fits_the_same, it_still_fits}
+use ill.{fewer_are_ill, is_ill, they_are_still_ill}
+use ledger.{Ledger, link_of, list_of, name_at, under}
+use page.{Page, same_rest}
+use sense.{IDS, Sense, is_sensible, it_is_sensible, nth, turn_of}
+use shape.Shape
+use steps.is_forgotten
+use store.{BATCHES, Store, is_seat_of}
+use tree.{Tree, is_dropped, is_holding, is_open, is_right_seat, same_frame}
+use worth.Font
+use written.a_link_leads_down
+
+ghost fn it_fits_when_dropped(
+    shapes: [Shape],
+    t: Tree,
+    u: Tree,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    m: usize,
+    i: usize
+)
+    requires is_dropped(t.store, u.store, n) &&
+        t.loose[n] &&
+        u.open == t.open &&
+        y.pitch == x.pitch &&
+        t.store.batches.len <= BATCHES &&
+        m < u.store.batches.len &&
+        i < 64
+    requires is_seat_of(t.store, m, i) implies is_fitting(shapes, t.store, t.open, x, m, i)
+    ensures is_seat_of(u.store, m, i) implies is_fitting(shapes, u.store, t.open, y, m, i)
+{
+    if is_seat_of(u.store, m, i) {
+        assert m != n &&
+            identical(u.store.batches[m], t.store.batches[m]) &&
+            is_seat_of(t.store, m, i)
+        let l = link_of(t.store, t.open, m, i)
+        a_link_leads_down(t, m, i)
+        if l > 0 {
+            assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, i)
+            assert is_holding(t.store, t.level, t.depth, t.loose, m, i)
+            assert l != n && identical(u.store.batches[l], t.store.batches[l])
+        }
+        assert link_of(u.store, t.open, m, i) == l
+        it_still_fits(shapes, t.store, u.store, t.open, x, y, m, i, m, i, l)
+    }
+}
+
+impl<F: Font> Desk<F> {
+    pub fn release(mut self, x: usize)
+        needs Alloc
+        requires x < 16 * self.page.kids.tree.names.dir.len &&
+            self.page.kids.tree.names.used[x] &&
+            self.page.kids.tree.out[x]
+        ensures same_frame(old(self).page.kids.tree, self.page.kids.tree) &&
+            old(self).page.kids.tree.names.dir.len <= self.page.kids.tree.names.dir.len &&
+            identical(self.page.kids.tree.store, old(self).page.kids.tree.store) &&
+            self.page.kids.tree.loose == old(self).page.kids.tree.loose &&
+            self.page.kids.tree.out == old(self).page.kids.tree.out &&
+            !self.page.kids.tree.names.used[x] &&
+            identical(self.page.kids.count, old(self).page.kids.count) &&
+            identical(self.page.kids.gap, old(self).page.kids.gap) &&
+            identical(self.page.a, old(self).page.a)
+        ensures forall y in 0..0x8000_0000: y != x implies
+            self.page.kids.tree.names.used[y] == old(self).page.kids.tree.names.used[y]
+        ensures forall v in 0..0x8000_0000: self.sick[v] == (old(self).sick[v] && v != x)
+        ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
+            same_rest(old(self).page, self.page)
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = before.page.kids.count.s
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        self.page.release(x)
+        ghost self.sick[x] = false
+        ghost let y = self.page.a
+        ghost let now = self.page.kids.tree.store
+        ghost let g = self.agenda
+        assert is_ill(
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick
+        ) by they_are_still_ill(
+            before.page.a.stale,
+            before.page.kids.tree.names.used,
+            before.page.kids.tree.out,
+            before.sick,
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick,
+            x
+        )
+        assert forall m in 0..now.batches.len: is_noticed(
+            now,
+            s,
+            y,
+            g,
+            0,
+            IDS,
+            m
+        ) by it_is_noticed_as_before(t.store, now, s, s, before.page.a, y, g, m)
+        assert forall m in 0..now.batches.len, i in 0..64: is_seat_of(now, m, i) implies
+            is_fitting(self.page.shapes, now, t.open, y, m, i) by it_fits_the_same(
+                self.page.shapes,
+                now,
+                t.open,
+                before.page.a,
+                y,
+                m,
+                i
+            )
+    }
+
+    pub fn drop(mut self, n: usize, up: usize)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count == 1 &&
+            self.page.kids.tree.loose[n] &&
+            n != 0
+        requires 0 < up &&
+            up < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[up].count > 0 &&
+            up != n &&
+            up < BATCHES &&
+            n < BATCHES &&
+            self.page.kids.count.s.list[up] == self.page.kids.count.s.list[n]
+        ensures is_dropped(old(self).page.kids.tree.store, self.page.kids.tree.store, n) &&
+            identical(self.page.kids.tree.names, old(self).page.kids.tree.names) &&
+            same_frame(old(self).page.kids.tree, self.page.kids.tree) &&
+            identical(self.page.kids.count, old(self).page.kids.count) &&
+            identical(self.page.kids.gap, old(self).page.kids.gap)
+        ensures forall x in 0..0x8000_0000: self.page.kids.tree.out[x] ==
+            (old(self).page.kids.tree.out[x] ||
+                x as i64 == nth(old(self).page.kids.tree.store.batches[n], NAME, 0))
+        ensures forall m in 0..self.page.kids.tree.store.batches.len: self.page.kids.tree.loose[m] ==
+            (old(self).page.kids.tree.loose[m] ||
+                is_open(
+                    self.page.kids.tree.open,
+                    old(self).page.kids.tree.store.batches[n],
+                    turn_of(old(self).page.kids.tree.store.batches[n], 0)
+                ) && m as i64 == nth(old(self).page.kids.tree.store.batches[n], LINK, 0))
+        ensures self.sick == old(self).sick &&
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
+            same_rest(old(self).page, self.page)
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = before.page.kids.count.s
+        ghost let x = before.page.a
+        ghost let shapes = self.page.shapes
+        ghost let id = list_of(s, n)
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        assert s.list[n] >= 0 && s.list[n] < IDS as i64 && s.list[n] == id as i64
+        assert t.store.batches.len <= BATCHES && !t.store.batches[0].row
+        assert forall v in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, v, i) implies
+            is_fitting(shapes, t.store, t.open, x, v, i)
+        assert forall v in 0..t.store.batches.len: is_noticed(t.store, s, x, self.agenda, 0, IDS, v)
+        self.page.drop(n)
+        ghost let u = self.page.kids.tree
+        ghost let y = self.page.a
+        ghost let f = self.agenda
+        assert is_ill(
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick
+        ) by fewer_are_ill(
+            before.page.a.stale,
+            before.page.kids.tree.names.used,
+            before.page.kids.tree.out,
+            before.sick,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out
+        )
+        ghost self.agenda.id = id as i64
+        ghost let g = self.agenda
+        self.agenda.push(up)
+        assert forall v in 0..u.store.batches.len: is_noticed(
+            u.store,
+            s,
+            y,
+            self.agenda,
+            0,
+            IDS,
+            v
+        ) by it_is_noticed_when_dropped(t.store, u.store, s, x, y, f, self.agenda, n, up, id, v)
+        assert forall v in 0..u.store.batches.len, i in 0..64: is_seat_of(u.store, v, i) implies
+            is_fitting(shapes, u.store, t.open, y, v, i) by it_fits_when_dropped(
+                shapes,
+                t,
+                u,
+                x,
+                y,
+                n,
+                v,
+                i
+            )
+        assert identical(u.store.batches[0], t.store.batches[0])
+    }
+}

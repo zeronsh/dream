@@ -10,7 +10,7 @@ use sense.{
 use sizes.LARGE
 use steps.{is_marked, is_same_sense, nothing_changed, one_less_in}
 use store.{BATCHES, is_seat_of}
-use tree.{Tree, is_detached, same_frame, what_is_left}
+use tree.{Tree, is_detached, is_open, same_frame, what_is_left}
 use worth.Font
 
 impl<F: Font> Page<F> {
@@ -133,6 +133,10 @@ impl<F: Font> Page<F> {
             r < self.kids.tree.store.batches[n].count as usize &&
             self.kids.tree.level[n] == 0 &&
             identical(self.kids.gap, no_gap())
+        ensures forall x in 0..self.kids.tree.store.batches.len: self.kids.tree.loose[x] ==
+            (old(self).kids.tree.loose[x] ||
+                is_open(self.kids.tree.open, old(self).kids.tree.store.batches[n], result) &&
+                    x as i64 == told(old(self).kids.tree.store.batches[n], LINK, result))
         ensures is_detached(old(self).kids.tree.store, self.kids.tree.store, n, r, result) &&
             result as i64 == old(self).kids.tree.store.batches[n].cell[ORDER][r] &&
             same_frame(old(self).kids.tree, self.kids.tree)
