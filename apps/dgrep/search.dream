@@ -1,3 +1,4 @@
+use std.sync.Atomic
 use decode.{decode_pieces, form_of}
 use flags.{Binary, Coding}
 use json
@@ -10,9 +11,9 @@ use std.lock.Lock
 use std.os.{File, IoError, Mapped}
 use regex.pattern.{Cache, Matcher}
 use std.str.{count_byte, find_byte}
-use std.sync.Atomic
 use std.thread
 use std.time.{Instant, micros}
+use turns.Turns
 
 pub const FIRST_BLOCK: usize = 65536
 pub const WINDOW: usize = 1 << 17
@@ -54,22 +55,14 @@ struct Found {
     trouble: Option<IoError> = None
 }
 
-struct Slot {
-    found: Found = Found {}
-    is_full: bool = false
-    is_closed: bool = false
-}
-
 struct Ledger {
     text: [u8]
     size: usize
     binary: Binary
     binary_at: Option<u64>
     target: Vec<u8>
-    windows: usize
-    next: Atomic<usize>
     lines: Lock<Lines>
-    slots: Vec<Lock<Slot>>
+    windows: Turns<Found>
 }
 
 impl Ledger {
@@ -79,32 +72,6 @@ impl Ledger {
             l.before += lines
             l.before - lines
         })
-    }
-
-    fn take(self) -> Option<usize> {
-        let window = self.next.add(1)
-        if window < self.windows { Some(window) } else { None }
-    }
-
-    fn give(self, window: usize, worker: Worker)
-        needs Alloc
-    {
-        self.slots[window % self.slots.len].change_when(|s| !s.is_full || s.is_closed, |mut s| {
-            worker.report(mut s.found)
-            s.is_full = true
-        })
-    }
-
-    fn look_at(self, window: usize, waits: bool, body: once fn(Found) -> bool) -> Option<bool> {
-        self.slots[window % self.slots.len].change_when(|s| s.is_full || !waits, |mut s| {
-            if !replace(mut s.is_full, false) { return None }
-            Some(body(s.found))
-        })
-    }
-
-    fn close(self) {
-        self.next.store(self.windows)
-        for slot in self.slots { slot.change(|mut s| s.is_closed = true) }
     }
 }
 
@@ -126,8 +93,8 @@ fn window_of(text: [u8], window: usize, end: u8) -> (usize, usize) {
 }
 
 fn helpers_worth(spent: u64, ledger: Ledger, most: usize) -> usize {
-    let done = max(min(ledger.next.load(), ledger.windows), 1)
-    let by_time = spent * (ledger.windows - done) as u64 / done as u64 / WORTH_A_THREAD
+    let done = max(ledger.windows.taken(), 1)
+    let by_time = spent * (ledger.windows.len() -| done) as u64 / done as u64 / WORTH_A_THREAD
     let by_memory = MEMORY_SPEED * spent / (done * WINDOW) as u64
     min(min(by_time, by_memory), most as u64 - 1) as usize
 }
@@ -766,49 +733,56 @@ impl Worker {
     )
         needs shared Alloc, shared Fs, shared Out, shared Clock
     {
-        var slots: Vec<Lock<Slot>> = []
-        for _ in 0..most * SLOTS_EACH { slots.push(Lock.new(Slot {})) }
         let ledger = Ledger {
             text: mapped.bytes()
             size: mapped.len
             binary: self.binary
             binary_at: self.binary_at
             target: self.printer.target.clone()
-            windows: (size + WINDOW - 1) / WINDOW
-            next: Atomic.new(0)
             lines: Lock.new(Lines {})
-            slots: move slots
+            windows: Turns<Found>.new(
+                (size + WINDOW - 1) / WINDOW,
+                max(most, 1) * SLOTS_EACH,
+                || Found {}
+            )
         }
         let began = Clock.now()
         thread.threads(|mut t| {
             var worker = Worker {}
             var own = Found {}
             var (next, is_alone, is_mapped) = (0usize, most > 1, mapped.len == size)
-            while next < ledger.windows {
-                var own_window = ledger.take()
+            while next < ledger.windows.len() {
+                var own_window = ledger.windows.take()
                 let needed = match own_window {
                     Some(i) => {
                         worker.search_window(job, path, file, is_mapped, i, ledger)
                         if is_mapped { mapped.forget(i * WINDOW, WINDOW) }
-                        (i + 1) -| ledger.slots.len
+                        ledger.windows.must_be_seen(i)
                     }
-                    None => ledger.windows
+                    None => ledger.windows.len()
                 }
-                while next < ledger.windows {
+                while next < ledger.windows.len() {
                     let goes_on = if own_window == Some(next) {
                         own_window = None
+                        ledger.windows.pass(next)
                         worker.report(mut own)
                         Some(self.take_in(job, path, own))
                     } else {
-                        ledger.look_at(next, next < needed, |found| self.take_in(job, path, found))
+                        ledger.windows.look_at(
+                            next,
+                            next < needed,
+                            |found| self.take_in(job, path, found)
+                        )
                     }
                     match goes_on {
                         Some(true) => next += 1
-                        Some(false) => return ledger.close()
+                        Some(false) => return ledger.windows.close()
                         None => break
                     }
                 }
-                if own_window is Some(i) { ledger.give(i, worker) }
+                if own_window is Some(i) {
+                    ledger.windows.give(i, |mut found| worker.report(mut found))
+                }
                 if !is_alone { continue }
                 let spent = Clock.now().since(began).as_nanos() as u64
                 if spent < PROBE { continue }
@@ -818,9 +792,9 @@ impl Worker {
                 for _ in 0..helpers {
                     t.start(|| {
                         var worker = Worker {}
-                        while ledger.take() is Some(window) {
+                        while ledger.windows.take() is Some(window) {
                             worker.search_window(job, path, file, false, window, ledger)
-                            ledger.give(window, worker)
+                            ledger.windows.give(window, |mut found| worker.report(mut found))
                         }
                     })
                 }

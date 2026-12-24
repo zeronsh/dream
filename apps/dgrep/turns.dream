@@ -1,0 +1,97 @@
+use std.orders.every_order
+use std.option.Option
+use std.lock.Lock
+use std.sync.Atomic
+use std.thread.threads
+use std.vec.Vec
+
+struct Slot<T: Owned> {
+    held: T
+    turn: usize
+    is_full: bool = false
+    is_closed: bool = false
+}
+
+pub struct Turns<T: Owned> {
+    count: usize
+    next: Atomic<usize>
+    slots: Vec<Lock<Slot<T>>>
+    invariant slots.len > 0
+}
+
+impl<T: Owned> Turns<T> {
+    pub fn new(count: usize, most: usize, empty: fn() -> T) -> Turns<T>
+        needs Alloc
+        requires most > 0
+    {
+        var slots: Vec<Lock<Slot<T>>> = [Lock.new(Slot { held: empty(), turn: 0 })]
+        for turn in 1..most { slots.push(Lock.new(Slot { held: empty(), turn })) }
+        Turns { count, next: Atomic.new(0), slots: move slots }
+    }
+
+    pub fn len(self) -> usize { self.count }
+
+    pub fn taken(self) -> usize { min(self.next.load(), self.count) }
+
+    pub fn must_be_seen(self, own: usize) -> usize { (own + 1) -| self.slots.len }
+
+    pub fn take(self) -> Option<usize> {
+        let turn = self.next.add(1)
+        if turn < self.count { Some(turn) } else { None }
+    }
+
+    pub fn give(self, turn: usize, body: once fn(mut T)) {
+        self.slots[turn % self.slots.len].change_when(
+            |s| s.turn == turn && !s.is_full || s.is_closed,
+            |mut s| {
+                body(mut s.held)
+                s.is_full = true
+            }
+        )
+    }
+
+    pub fn pass(self, turn: usize) {
+        self.slots[turn % self.slots.len].change(|mut s| s.turn = turn + self.slots.len)
+    }
+
+    pub fn look_at(self, turn: usize, waits: bool, body: once fn(T) -> bool) -> Option<bool> {
+        self.slots[turn % self.slots.len].change_when(|s| s.is_full || !waits, |mut s| {
+            if !s.is_full { return None }
+            s.is_full = false
+            s.turn = turn + self.slots.len
+            Some(body(s.held))
+        })
+    }
+
+    pub fn close(self) {
+        self.next.store(self.count)
+        for slot in self.slots { slot.change(|mut s| s.is_closed = true) }
+    }
+}
+
+test "what is given too early waits for its turn" {
+    every_order(|| {
+        let turns = Turns<usize>.new(2, 1, || 9)
+        threads(|mut t| {
+            t.start(|| turns.give(1, |mut held| held = 1))
+            expect turns.look_at(0, false, |_| true) == None
+            turns.give(0, |mut held| held = 0)
+            for turn in 0..2usize {
+                expect turns.look_at(turn, true, |held| held == turn) == Some(true)
+            }
+        })
+    })
+}
+
+test "who ends early is not waited for" {
+    every_order(|| {
+        let turns = Turns<usize>.new(3, 1, || 9)
+        threads(|mut t| {
+            t.start(|| {
+                while turns.take() is Some(turn) { turns.give(turn, |mut held| held = turn) }
+            })
+            expect turns.look_at(0, true, |held| held == 0) == Some(true)
+            turns.close()
+        })
+    })
+}

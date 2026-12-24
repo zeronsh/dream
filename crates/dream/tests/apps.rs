@@ -442,13 +442,16 @@ fn dgrep_shares_a_large_file_among_threads() {
         for file in [&whole, &binary, &early, &long] {
             let ran = |threads: &str| Command::new(&dgrep).arg(threads).args(cases[i].split(' ')).arg(file).output().unwrap();
             let (mapped, read) = (ran("-j1"), ran("--no-mmap"));
-            let wanted = if file == &binary { &mapped } else { &read };
+            let wanted = if [&binary, &early].contains(&file) { &mapped } else { &read };
             for threads in ["-j1", "-j5"] {
                 let got = ran(threads);
                 assert!(got.status == wanted.status && got.stdout == wanted.stdout, "{threads} {} {}", cases[i], file.display());
             }
         }
     });
+    let run = |threads: &str| Command::new(&dgrep).args([threads, "-in", "needle"]).arg(&whole).output().unwrap().stdout;
+    let wanted = run("--no-mmap");
+    par_for(200, 1, |_| assert!(run("-j5") == wanted));
 }
 
 #[test]

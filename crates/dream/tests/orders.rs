@@ -315,3 +315,17 @@ fn a_queue_that_others_steal_from_needs_each_of_its_fences() {
         assert_eq!(passed, name == "whole", "{name}: {said}");
     }
 }
+
+#[test]
+fn what_threads_of_dgrep_give_is_seen_in_turn_in_all_orders() {
+    let turns = "apps/dgrep/turns.dream";
+    let (said, passed) = orders(turns, &["--orders"]);
+    assert!(passed, "{said}");
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(turns)).unwrap();
+    let mistaken = text.replace("s.turn == turn && !s.is_full", "!s.is_full");
+    assert_ne!(text, mistaken);
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mistaken_turns.dream");
+    std::fs::write(&file, mistaken).unwrap();
+    let (said, passed) = orders(file.to_str().unwrap(), &["--orders"]);
+    assert!(!passed && said.contains("FAILED what is given too early waits for its turn"), "{said}");
+}
