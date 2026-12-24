@@ -3,7 +3,7 @@ use crate::hash::hash_bytes;
 use crate::image::{Root, Saved, lasting_room};
 use crate::lock::Lock;
 use std::alloc::Layout;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -19,21 +19,62 @@ struct Entry {
 }
 const TEXTS_AT_ONCE: usize = 2 << 10;
 
-#[repr(align(64))]
-struct Shard(Lock<ShardInner>);
-impl Clone for Shard {
-    fn clone(&self) -> Shard {
-        let of = self.0.lock();
-        Shard(Lock::new(ShardInner { table: of.table.clone(), len: of.len, chunk: std::ptr::null_mut(), left: 0 }))
+const LINE: usize = 64;
+const FIRST_TABLE: usize = 128;
+
+#[derive(Clone, Copy)]
+struct Table(*mut AtomicU64);
+impl Table {
+    fn new(len: usize) -> Table {
+        debug_assert!(len.is_power_of_two());
+        let l = Layout::array::<AtomicU64>(len).unwrap().align_to(LINE).unwrap();
+        let p = unsafe { std::alloc::alloc_zeroed(l) }.cast::<AtomicU64>();
+        if p.is_null() {
+            std::alloc::handle_alloc_error(l);
+        }
+        Table(p.map_addr(|a| a | len.ilog2() as usize))
+    }
+    #[inline]
+    fn slots(self) -> &'static [AtomicU64] {
+        unsafe { std::slice::from_raw_parts(self.0.map_addr(|a| a & !(LINE - 1)), 1 << (self.0.addr() & (LINE - 1))) }
+    }
+    fn is_full(self, len: usize) -> bool {
+        (len + 1) * 2 > self.slots().len()
+    }
+    fn put(self, hash: u64, id: u32) {
+        let slots = self.slots();
+        let mut i = hash as usize & (slots.len() - 1);
+        while slots[i].load(Ordering::Relaxed) != 0 {
+            i = (i + 1) & (slots.len() - 1);
+        }
+        slots[i].store(tag(hash) << 32 | (id as u64 + 1), Ordering::Release);
     }
 }
-struct ShardInner {
-    table: Vec<u32>,
+#[inline]
+fn tag(hash: u64) -> u64 {
+    hash >> 26 & u32::MAX as u64
+}
+
+#[repr(align(64))]
+struct Shard {
+    table: AtomicPtr<AtomicU64>,
+    added: Lock<Added>,
+}
+struct Added {
     len: usize,
     chunk: *mut u8,
     left: usize,
 }
-unsafe impl Send for ShardInner {}
+unsafe impl Send for Added {}
+impl Shard {
+    fn new(table: Table, len: usize) -> Shard {
+        Shard { table: AtomicPtr::new(table.0), added: Lock::new(Added { len, chunk: std::ptr::null_mut(), left: 0 }) }
+    }
+    #[inline]
+    fn table(&self) -> Table {
+        Table(self.table.load(Ordering::Acquire))
+    }
+}
 
 struct Interner {
     shards: [Shard; SHARDS],
@@ -43,15 +84,17 @@ struct Interner {
 
 impl Clone for Interner {
     fn clone(&self) -> Interner {
-        Interner { shards: self.shards.clone(), chunks: self.chunks.each_ref().map(|c| AtomicPtr::new(c.load(Ordering::Acquire))), next: AtomicU32::new(self.next.load(Ordering::Acquire)) }
+        let shards = self.shards.each_ref().map(|shard| {
+            let added = shard.added.lock();
+            Shard::new(self.copy(shard.table(), shard.table().slots().len()), added.len)
+        });
+        Interner { shards, chunks: self.chunks.each_ref().map(|c| AtomicPtr::new(c.load(Ordering::Acquire))), next: AtomicU32::new(self.next.load(Ordering::Acquire)) }
     }
 }
 
 static INTERNER: Root<Interner> = Root::new(|| {
     let i = Interner {
-        shards: std::array::from_fn(|_| {
-            Shard(Lock::new(ShardInner { table: vec![0; 128], len: 0, chunk: std::ptr::null_mut(), left: 0 }))
-        }),
+        shards: std::array::from_fn(|_| Shard::new(Table::new(FIRST_TABLE), 0)),
         chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
         next: AtomicU32::new(0),
     };
@@ -96,54 +139,67 @@ impl Interner {
         }
         unsafe { p.add(o).write(e) }
     }
-    fn intern(&self, s: &str) -> Symbol {
-        let h = hash_bytes(s.as_bytes());
-        let mut g = self.shards[(h >> 58) as usize % SHARDS].0.lock();
-        let mut mask = g.table.len() - 1;
-        let mut i = h as usize & mask;
+    fn copy(&self, from: Table, len: usize) -> Table {
+        let to = Table::new(len);
+        for slot in from.slots().iter().map(|s| s.load(Ordering::Acquire)).filter(|s| *s != 0) {
+            let id = slot as u32 - 1;
+            to.put(self.entry(id).hash, id);
+        }
+        to
+    }
+    #[inline]
+    fn find(&self, table: Table, s: &str, hash: u64) -> Option<Symbol> {
+        let slots = table.slots();
+        let mut i = hash as usize & (slots.len() - 1);
         loop {
-            let t = g.table[i];
-            if t == 0 {
-                break;
+            let slot = unsafe { slots.get_unchecked(i) }.load(Ordering::Acquire);
+            if slot == 0 {
+                return None;
             }
-            let e = self.entry(t - 1);
-            if e.hash == h && e.s == s {
-                return Symbol(t - 1);
-            }
-            i = (i + 1) & mask;
-        }
-        if (g.len + 1) * 2 > g.table.len() {
-            let mut nt = vec![0u32; g.table.len() * 2];
-            mask = nt.len() - 1;
-            for &t in g.table.iter().filter(|t| **t != 0) {
-                let mut j = self.entry(t - 1).hash as usize & mask;
-                while nt[j] != 0 {
-                    j = (j + 1) & mask;
+            if slot >> 32 == tag(hash) {
+                let id = slot as u32 - 1;
+                let e = self.entry(id);
+                if e.hash == hash && e.s == s {
+                    return Some(Symbol(id));
                 }
-                nt[j] = t;
             }
-            g.table = nt;
-            i = h as usize & mask;
-            while g.table[i] != 0 {
-                i = (i + 1) & mask;
-            }
+            i = (i + 1) & (slots.len() - 1);
         }
-        if g.chunk.is_null() || g.left < s.len() {
+    }
+    #[inline]
+    fn intern(&self, s: &str) -> Symbol {
+        let hash = hash_bytes(s.as_bytes());
+        let shard = &self.shards[(hash >> 58) as usize % SHARDS];
+        self.find(shard.table(), s, hash).unwrap_or_else(|| self.add(shard, s, hash))
+    }
+    #[cold]
+    #[inline(never)]
+    fn add(&self, shard: &Shard, s: &str, hash: u64) -> Symbol {
+        let mut added = shard.added.lock();
+        let mut table = shard.table();
+        if let Some(earlier) = self.find(table, s, hash) {
+            return earlier;
+        }
+        if table.is_full(added.len) {
+            table = self.copy(table, table.slots().len() * 2);
+            shard.table.store(table.0, Ordering::Release);
+        }
+        if added.chunk.is_null() || added.left < s.len() {
             let n = s.len().max(TEXTS_AT_ONCE);
-            g.chunk = lasting_room(Layout::array::<u8>(n).unwrap());
-            g.left = n;
+            added.chunk = lasting_room(Layout::array::<u8>(n).unwrap());
+            added.left = n;
         }
         let stored: &'static str = unsafe {
-            std::ptr::copy_nonoverlapping(s.as_ptr(), g.chunk, s.len());
-            let r = std::str::from_utf8_unchecked(std::slice::from_raw_parts(g.chunk, s.len()));
-            g.chunk = g.chunk.add(s.len());
-            g.left -= s.len();
+            std::ptr::copy_nonoverlapping(s.as_ptr(), added.chunk, s.len());
+            let r = std::str::from_utf8_unchecked(std::slice::from_raw_parts(added.chunk, s.len()));
+            added.chunk = added.chunk.add(s.len());
+            added.left -= s.len();
             r
         };
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.put(id, Entry { s: stored, hash: h });
-        g.table[i] = id + 1;
-        g.len += 1;
+        self.put(id, Entry { s: stored, hash });
+        table.put(hash, id);
+        added.len += 1;
         Symbol(id)
     }
 }
@@ -226,5 +282,55 @@ mod tests {
             assert_eq!(v, &ids[0]);
         }
         assert_eq!(ids[0][19999].as_str(), "n19999");
+    }
+
+    #[test]
+    fn eight_threads_agree_about_names_while_tables_grow() {
+        const THREADS: usize = 8;
+        const NAMES: usize = 200_000;
+        const APART: usize = 25_000;
+        let name = |i: usize| format!("grows_{i:x}{}", &"_with_a_long_tail_of_words"[..i % 26]);
+        let start = std::sync::Barrier::new(THREADS);
+        let ids: Vec<Vec<u32>> = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..THREADS)
+                .map(|t| {
+                    let start = &start;
+                    s.spawn(move || {
+                        let mut ids = vec![u32::MAX; NAMES];
+                        start.wait();
+                        for k in 0..NAMES {
+                            let i = (k + t / 2 * APART) % NAMES;
+                            let id = Symbol::intern(&name(i));
+                            assert_eq!(id.as_str(), name(i));
+                            ids[i] = id.0;
+                            let before = (k / 2 + t / 2 * APART) % NAMES;
+                            assert_eq!(Symbol::intern(&name(before)).0, ids[before]);
+                        }
+                        ids
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(ids.iter().all(|other| *other == ids[0]));
+        let different: std::collections::HashSet<u32> = ids[0].iter().copied().collect();
+        assert_eq!(different.len(), NAMES);
+        let copy = INTERNER.get().clone();
+        for i in 0..NAMES {
+            let id = Symbol(ids[0][i]);
+            assert_eq!((id.as_str(), id.stable_hash()), (&*name(i), hash_bytes(name(i).as_bytes())));
+            assert!(copy.find(copy.shards[(id.stable_hash() >> 58) as usize].table(), &name(i), id.stable_hash()) == Some(id));
+        }
+    }
+
+    #[test]
+    fn names_with_one_tag_and_place_are_told_apart() {
+        let i = INTERNER.get();
+        let table = Table::new(FIRST_TABLE);
+        let hash = hash_bytes(b"Vec");
+        table.put(hash, sym::OPTION.0);
+        table.put(hash, sym::VEC.0);
+        assert!(i.find(table, "Vec", hash) == Some(sym::VEC));
+        assert!(i.find(table, "Vek", hash).is_none());
     }
 }
