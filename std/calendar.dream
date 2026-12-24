@@ -574,9 +574,14 @@ fn write_time(mut out: Vec<u8>, form: [u8], m: Moment, seconds: i64, zone: str, 
             b'y' => put_number(mut out, m.year.rem_floor(100), 2, b'0', s)
             b'Y' => put_number(mut out, m.year, 1, b'0', s)
             b'z' => {
-                out.push(if m.offset < 0 { b'-' } else { b'+' })
+                let sign = if m.offset < 0 { b'-' } else { b'+' }
                 let minutes = m.offset.magnitude() as i64 / 60
-                put_number(mut out, minutes / 60 * 100 + minutes % 60, 4, b'0', s)
+                let shown = minutes / 60 * 100 + minutes % 60
+                let width = if s.pad == b'-' { 0 } else if s.width > 0 { s.width } else { 5 }
+                let blanks = if s.pad == b'_' { width -| (width_of(shown as u64) + 1) } else { 0 }
+                for _ in 0..blanks { out.push(b' ') }
+                out.push(sign)
+                put_number(mut out, shown, max(width -| (blanks + 1), 1), b'0', Style {})
             }
             b'Z' => put_text(mut out, zone.bytes(), s)
             _ => out.extend(form[start..i])
@@ -847,6 +852,9 @@ test "zones" {
         expect berlin.time(t.moment(berlin)) == t || seconds == 1_698_541_200
     }
     expect Zone.rules("nonsense") is None && Zone.rules("") is None && Zone.rules("A1") is None
+    let india = Zone.rules("IST-5:30") else { return }
+    expect winter.format("[%z] [%_z] [%-z] [%7z] [%-7z] [%_7z] [%07z] [%2z] [%_2z]", india) ==
+        "[+0530] [ +530] [+530] [+000530] [+530] [   +530] [+000530] [+530] [+530]"
     let south = Zone.rules("<-03>3<-02>,M10.1.0/0,M2.3.0/0") else { return }
     expect winter.format("%z%Z", south) == "-0200-02" && summer.format("%z%Z", south) == "-0300-03"
     let file =
