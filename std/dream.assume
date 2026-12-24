@@ -2821,7 +2821,7 @@ std.lock.is_in_ring: ready(int_to_ptr(s), 1)
 std.map.Map<K, V>.alter: alone(p, 1)
 std.map.Map<K, V>.clone: inside(ptr_cast(m.slots), slots_size(self.mask, self.room))
 std.map.Map<K, V>.clone: ready(ptr_cast(self.slots), slots_size(self.mask, self.room))
-std.map.Map<K, V>.clone: ready(self.tags, side_for(self.mask))
+std.map.Map<K, V>.clone: ready(ptr_cast(self.tags), side_for(self.mask))
 std.map.Map<K, V>.each_mut: alone(p, 1)
 std.map.Map<K, V>.entry: ensures inside(result, 1) && ready(result, 1)
 std.map.Map<K, V>.exchange: alone(p, 1)
@@ -2831,7 +2831,7 @@ std.map.Map<K, V>.last: self.mask < MOST
 std.map.Map<K, V>.receive: apart(to, from, 1)
 std.map.Map<K, V>.release_block: inside(ptr_cast(self.slots), size)
 std.map.Map<K, V>.release_block: owned(ptr_cast(self.slots), size)
-std.map.Map<K, V>.shaped: Map keeps `mask < MOST && inside(slots, seats_for(mask, room)) && inside(tags, side_for(mask))` when built
+std.map.Map<K, V>.shaped: Map keeps `mask < MOST && inside(slots, seats_for(mask, room)) && inside(ptr_cast(tags), side_for(mask))` when built
 std.map.Map<K, V>.side: ensures inside(result, count) && ready(result, count)
 std.map.Map<K, V>.slot: ensures inside(result, 1)
 std.map.Map<K, V>.taken: aligned(ptr_to_int(self.side((last + last / GROUP + 18 &% ~1) + at / GROUP * 2, 2)))
