@@ -227,3 +227,37 @@ b4(v23: i64):
 ",
     );
 }
+
+#[test]
+fn the_greatest_and_the_least_floats_are_written_as_they_are() {
+    for bits in ["0x7f7fffff", "0xff7fffff", "0x7f7ffffe", "0x800000", "0x80800000", "0x4e6e6b28", "0x38d1b717"] {
+        agrees(&format!(
+            "global $all align 4 x{table}00000000
+
+func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = iconst.i32 1
+  v3 = and v1, v2
+  v4 = cmp.eq v3, v2
+  v5 = fconst.f32 {bits}
+  v6 = fconst.f32 0x3f800000
+  v7 = select v4, v5, v6
+  v8 = bitcast.i32 v7
+  v9 = zext.i64 v3
+  v10 = global $all+0
+  v11 = addr v10 + v9 * 4 + 0
+  v12 = load.f32 v11 + 0 align 4
+  v13 = bitcast.i32 v12
+  v14 = zext.i64 v8
+  v15 = zext.i64 v13
+  v16 = iconst.i64 32
+  v17 = shl v15, v16
+  v18 = or v17, v14
+  ret v18
+}}
+",
+            table = u32::from_str_radix(&bits[2..], 16).unwrap().to_le_bytes().map(|b| format!("{b:02x}")).concat()
+        ));
+    }
+}

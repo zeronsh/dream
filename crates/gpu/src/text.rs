@@ -27,6 +27,7 @@ struct Writer<'a> {
 }
 
 pub const NEAR: u32 = 16;
+const GREATEST: &str = "0x1.fffffep+127f";
 pub const SMOOTH: u32 = 17;
 
 pub fn repeats(op: &Inst) -> bool {
@@ -257,6 +258,9 @@ impl Writer<'_> {
     fn number(&mut self, bits: u32, constant: bool) -> String {
         let x = f32::from_bits(bits);
         let is_lost = self.to == Wgsl && bits == 1 << 31;
+        if self.to == Wgsl && x.abs() == f32::MAX {
+            return format!("{}{GREATEST}", if x < 0.0 { "-" } else { "" });
+        }
         if x.is_finite() && (constant || !self.hides_numbers && !is_lost) {
             let text = if x == 0.0 || (1e-4..1e9).contains(&x.abs()) { format!("{x:?}") } else { format!("{x:e}") };
             return match self.to {
