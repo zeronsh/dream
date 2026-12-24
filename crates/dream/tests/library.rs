@@ -118,6 +118,21 @@ fn the_first_programs_are_made_before_the_image_is_there() {
 }
 
 #[test]
+fn a_library_is_made_before_the_image_is_there() {
+    let at = Installed::new("library-first");
+    std::fs::write(at.new_image(), []).unwrap();
+    std::fs::write(at.dir.join("one.dream"), "@trusted\n\npub foreign fn one(x: i32) -> i32 { x + 1 }\n").unwrap();
+    for (name, mode) in [("one.a", "--debug"), ("one.a", "--release"), ("one.so", "--debug"), ("one.so", "--release")] {
+        let mut c = Command::new(at.dir.join("bin/dream"));
+        c.args(["build", mode, "--no-cache", "--target=x86_64-linux", "-o", name, "one.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir);
+        let built = c.output().unwrap();
+        assert!(built.status.success() && at.dir.join(name).is_file(), "{name} {mode}: {}", String::from_utf8_lossy(&built.stderr));
+        std::fs::remove_file(at.dir.join(name)).unwrap();
+    }
+    assert!(!at.image().exists());
+}
+
+#[test]
 fn compilers_that_start_at_once_make_one_image() {
     let at = Installed::new("at-once");
     let all: Vec<_> = (0..4).map(|_| at.within("", true).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();
