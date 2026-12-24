@@ -1,0 +1,4 @@
+== exit 101
+== stderr panic: out of memory: cannot allocate 
+== stdout
+1

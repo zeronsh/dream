@@ -210,6 +210,7 @@ fn grow_dedicated(found: Linked, new: usize) -> ptr<u8>
     let chunk = found.chunk
     let had = chunk.bytes()
     if new <= had - CHUNK_HEADER { return int_to_ptr<u8>(chunk.at + CHUNK_HEADER) }
+    if new > LARGEST { out_of_memory(new) }
     let bytes = dedicated_size_for(new + CHUNK_HEADER) + (had & SMALL_PAGE)
     let moved = remap_memory(chunk.at, had, bytes)
     addr_of(int_to_ptr<Header>(moved).place().bytes).store(bytes)
@@ -433,6 +434,7 @@ impl Arena {
         ensures aligned_to(result.address(), align) && within(result, 0)
         ensures carried(result, p, old)
     {
+        if new > LARGEST { out_of_memory(new) }
         if old >= DEDICATED && align <= CHUNK_HEADER && self.find_dedicated(p) is Some(found) {
             let bytes = dedicated_size_for(new + CHUNK_HEADER)
             if bytes <= found.chunk.bytes() || bytes > LARGEST_KEPT || !has_chunk(bytes) {
