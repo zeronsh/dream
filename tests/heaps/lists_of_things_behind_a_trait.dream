@@ -1,0 +1,95 @@
+trait Shape { fn area(self) -> usize }
+struct Named { name: String, side: usize }
+struct Dot { at: usize }
+impl Shape for Named { fn area(self) -> usize { self.side + self.name.len() } }
+impl Shape for Dot { fn area(self) -> usize { self.at } }
+struct Scene { all: Vec<any Shape>, one: any Shape }
+
+fn named(n: usize) -> Named
+    needs Alloc
+{
+    Named { name: "name {n} is a long one that takes memory".to_string(), side: n }
+}
+
+fn make(n: usize) -> any Shape
+    needs Alloc
+{
+    if n % 2 == 0 { named(n) } else { Dot { at: n } }
+}
+
+fn keep(move s: any Shape, move t: any Shape) -> usize
+    needs Alloc
+{
+    s.area() + t.area()
+}
+
+fn sum(all: [any Shape]) -> usize { var n = 0; for s in all { n += s.area() }; n }
+
+fn maybe(n: usize) -> Option<any Shape>
+    needs Alloc
+{
+    if n > 3 { None } else { Some(make(n)) }
+}
+
+fn both(n: usize) -> Option<usize>
+    needs Alloc
+{
+    Some(keep(make(2), maybe(n)?))
+}
+
+fn look(s: any Shape) -> usize { s.area() }
+
+test "a list" {
+    provide Alloc = Heap {}
+    var all: Vec<any Shape> = []
+    for i in 0..5 { all.push(make(i)) }
+    expect sum(all) > 0
+    let gone = all.pop()
+    expect gone is Some(_)
+    all[0] = named(9)
+    all.truncate(2)
+}
+
+test "a field" {
+    provide Alloc = Heap {}
+    var s = Scene { all: [make(1), make(2)], one: make(4) }
+    s.one = make(6)
+    expect s.one.area() > 0
+    let Scene { all, one } = move s
+    expect all.len == 2 && one.area() > 0
+}
+
+test "given away" {
+    provide Alloc = Heap {}
+    expect keep(make(2), make(3)) > 0
+    expect both(2) is Some(_)
+    expect both(9) is None
+    expect look(named(3)) > 0
+    expect sum([make(2), make(4)]) > 0
+    expect maybe(2) is Some(s) && s.area() > 1
+    let x = make(2)
+    if look(x) > 100000 { expect keep(move x, make(2)) > 0 }
+}
+
+test "taken in turn" {
+    provide Alloc = Heap {}
+    let all: Vec<any Shape> = [make(2), make(4), make(6)]
+    for s in move all { if s.area() > 45 { break } }
+    let more: Vec<any Shape> = [make(2), make(4), make(6)]
+    var n = 0
+    for s in more.into_iter() { n += s.area() }
+    expect n > 3
+    let b: Box<Named> = Box.new(named(3))
+    expect b.area() > 3
+}
+
+test "functions" {
+    provide Alloc = Heap {}
+    let s = named(4)
+    let f: move fn(usize) -> usize = move |x| x + s.area()
+    expect f(3) > 3
+    var fs: Vec<move fn(usize) -> usize> = [move f]
+    let t = named(5)
+    fs.push(move |x| x * t.area())
+    expect fs[1](2) > 2
+}
