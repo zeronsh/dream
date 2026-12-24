@@ -14,7 +14,7 @@ assert.deepEqual(calls, [3, "héllo", 16, [1.5, 2]])
 assert.equal(app.twice(77), 154)
 assert.equal(app.larger(2n ** 63n), 2n ** 63n + 1n)
 assert.deepEqual([app.is_odd(3, false), app.is_odd(2, false), app.is_odd(2, true)], [true, false, true])
-for (const text of ["", "x", "Zoë", "a".repeat(12), "a".repeat(13), "a".repeat(64), "a".repeat(65), "a".repeat(256), "a".repeat(257), "é" + "a".repeat(40), "a".repeat(200) + "é", "😀".repeat(50), "ß".repeat(9), "x".repeat(900000)]) {
+for (const text of ["", "x", "Zoë", "a".repeat(12), "a".repeat(13), "a".repeat(64), "a".repeat(65), "a".repeat(256), "a".repeat(257), "é" + "a".repeat(40), "a".repeat(200) + "é", "😀".repeat(50), "ß".repeat(9), "\ufeff", "\ufeffab", "\ufeff" + "x".repeat(20), "\ufeff" + "x".repeat(100), "a\ufeffb", "x".repeat(900000)]) {
   assert.equal(app.greet(text), "hello " + text)
 }
 assert.deepEqual(app.squares(new Float32Array([1, 2, 3])), new Float32Array([1, 4, 9]))
@@ -27,6 +27,8 @@ assert.equal(app.parsed("123456789012345"), 123456789012345n)
 assert.throws(() => app.parsed("1x"), e => e instanceof Failure && /NotANumber/.test(e.message))
 assert.equal(app.parsed("5"), 5n)
 assert.equal(app.first("abc"), "a")
+for (const text of ["\ufeff", "\ufeffab", "\ufeff" + "x".repeat(20), "\ufeff" + "x".repeat(100)]) assert.equal(app.same(text), text)
+assert.equal(app.same("a\ud800b"), "a\ufffdb")
 assert.deepEqual([app.tried(3), app.tried(9), app.tried(4)], ["6", "läuft nicht: 9", "8"])
 for (let i = 0; i < 200; i++) app.greet("y".repeat(i * 500))
 const before = app.memory.buffer.byteLength

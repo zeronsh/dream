@@ -1,4 +1,7 @@
 use std::rc::Rc;
+use std::sync::LazyLock;
+
+pub static NARROW: LazyLock<bool> = LazyLock::new(|| std::env::var_os("DREAMFUZZ_NARROW").is_some());
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum IntTy {
@@ -20,6 +23,7 @@ impl IntTy {
             IntTy::I8 | IntTy::U8 => 8,
             IntTy::I16 | IntTy::U16 => 16,
             IntTy::I32 | IntTy::U32 => 32,
+            IntTy::Usize | IntTy::Isize if *NARROW => 32,
             _ => 64,
         }
     }

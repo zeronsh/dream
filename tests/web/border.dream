@@ -43,6 +43,8 @@ pub foreign fn parsed(text: str) -> i64
 
 pub foreign fn first(text: str) -> str { text[..1] }
 
+pub foreign fn same(text: str) -> str { text }
+
 pub foreign fn tried(n: i32) -> String
     needs Alloc
 {

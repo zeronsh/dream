@@ -745,7 +745,7 @@ fn told_to_a_list(xs: [u64], n: usize) -> Vec<u64>
                 let told = |all: &[u64]| all.iter().fold(n, |h, x| h.wrapping_mul(31).wrapping_add(*x));
                 let tell = |all: &mut Vec<u64>, x: u64| {
                     if n > 0 {
-                        all[(x % n) as usize] ^= x;
+                        all[(IntTy::Usize.wrap(x as i128) as u64 % n) as usize] ^= x;
                     }
                 };
                 for x in ints(&v[0]) {

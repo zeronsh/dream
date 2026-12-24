@@ -1,4 +1,4 @@
-const decoder = new TextDecoder()
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 const MOST_WAIT = 2 ** 31 - 1
 
 export class Panic extends Error {
@@ -17,7 +17,7 @@ class Program {
   objects = [null]
   free = []
   said = ["", "", ""]
-  readers = [null, new TextDecoder(), new TextDecoder()]
+  readers = [null, new TextDecoder("utf-8", { ignoreBOM: true }), new TextDecoder("utf-8", { ignoreBOM: true })]
   timer = 0
   due = Infinity
   ended = null
