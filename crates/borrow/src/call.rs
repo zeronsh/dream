@@ -1555,6 +1555,11 @@ impl<'a> Checker<'a> {
                 return if failing { self.report_error_escape(t, e) } else { self.report_escape(t, self.result_span(e), "the closure's result") };
             }
         }
+        let c = &self.b.closures[self.runs.last().unwrap().closure];
+        let grown = if failing { c.fails.iter().any(|t| self.grows(*t, Mode::Read)) } else { self.grows(c.ret, Mode::Read) };
+        if grown {
+            self.check_made_with_handed(v.home, self.result_span(e));
+        }
     }
     pub fn check_param_store(&mut self, l: LocalId, v: Val, span: Span) {
         let v = self.mask_for_param(v, l);

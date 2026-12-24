@@ -1446,7 +1446,7 @@ impl<'a> Checker<'a> {
                 self.leave_scopes(scope, pending, (v, e), true, span);
                 self.free_text_left(text, span);
                 self.check_filled_params(span);
-                self.note_filled_params();
+                self.note_filled_params(span);
                 let d = self.s.state.capture(mark);
                 let r = self.runs.last_mut().unwrap();
                 r.returns = self.s.state.merge(r.returns.take(), Some(d), &mut self.s.sets);
@@ -1460,7 +1460,7 @@ impl<'a> Checker<'a> {
         self.fails = was;
         self.reach = false;
     }
-    fn note_filled_params(&mut self) {
+    fn note_filled_params(&mut self, span: Span) {
         let run = self.runs.last().unwrap();
         let (given, mut filled) = (run.given, run.filled);
         for q in self.b.closures[run.closure].params.iter().filter(|q| q.mode == Mode::Mut) {
@@ -1470,6 +1470,7 @@ impl<'a> Checker<'a> {
             filled = self.union(filled, brought);
         }
         self.runs.last_mut().unwrap().filled = filled;
+        self.check_made_with_handed(filled, span);
     }
     fn check_filled(&mut self, span: Span) {
         for o in self.flow.map_or(&[][..], |f| &f.from).iter().filter(|o| !o.is_given_back()) {

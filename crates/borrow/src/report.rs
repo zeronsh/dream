@@ -795,6 +795,11 @@ impl<'a> Checker<'a> {
             _ => "it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`",
         }
     }
+    pub fn report_made_with_own(&mut self, foreign: u32, span: Span) {
+        let origin = self.origin_of_memory(foreign);
+        let d = self.label_regions(Diag::error("E0519", span, format!("this callback hands out memory of another `Alloc` than the one it is handed: {origin}")), foreign);
+        self.report(d.note("its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too"));
+    }
     fn ends_with_its_call(&self, h: LocalId) -> bool {
         self.sig.is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && self.alloc_handlers.first() == Some(&h)
     }
