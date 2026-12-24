@@ -1,0 +1,17 @@
+error[E0504]: the result would point into `v[0]`, which ends here
+  --> tests/fail/owned_values_lent_by_arms.dream:21:5
+   |
+21 |     match v.len {
+   |     ^^^^^^^^^^^^^
+22 |         2 => v[0]
+   |              ---- borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0503]: `v[0]` points into memory that ends before it is used
+  --> tests/fail/owned_values_lent_by_arms.dream:36:20
+   |
+36 |         Some(v) => v[0]
+   |                    ^^^^ `v[0]` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+2 errors; `dream explain E0504` tells more

@@ -51,10 +51,22 @@ impl<'a> Checker<'a> {
         let n = self.b.locals[l].name;
         (n != sym::EMPTY).then(|| n.to_string())
     }
+    fn copied_text(&self, root: u32) -> Option<String> {
+        self.temps.iter().filter(|t| *t.1 == root).find_map(|(e, _)| {
+            let mut e = *e;
+            while let ExprKind::Coerce(_, x) = self.b.exprs[e].kind {
+                e = x;
+            }
+            match self.b.exprs[e].kind {
+                ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.text(tail),
+                _ => None,
+            }
+        })
+    }
     fn root_text(&self, root: u32) -> String {
         match self.kind_of(root) {
             Some(_) => self.name(LocalId(root)).unwrap_or_else(|| "this value".into()),
-            None => "this temporary value".into(),
+            None => self.copied_text(root).unwrap_or_else(|| "this temporary value".into()),
         }
     }
     pub fn path_text(&self, root: u32, path: Path) -> String {

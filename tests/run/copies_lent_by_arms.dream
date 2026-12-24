@@ -1,0 +1,96 @@
+trait Weighed {
+    fn weight(self) -> i64
+}
+
+struct Wide {
+    a: i64
+    b: [i64; 9]
+}
+
+impl Weighed for Wide {
+    fn weight(self) -> i64 { self.a * 1000 + self.b[8] }
+}
+
+impl Weighed for i64 {
+    fn weight(self) -> i64 { self }
+}
+
+fn of(x: any Weighed) -> i64 { x.weight() }
+fn both(a: any Weighed, b: any Weighed) -> i64 { a.weight() * 100000 + b.weight() }
+fn sum(xs: [i64]) -> i64 { xs.iter().sum() }
+fn same<B: Weighed + Copy>(b: B) -> B { b }
+
+fn numbers(n: i64) -> Option<Vec<i64>>
+    needs Alloc
+{
+    if n > 0 { Some([n, n + 1]) } else { None }
+}
+
+fn pairs(n: i64) -> Option<Vec<[i64; 2]>>
+    needs Alloc
+{
+    if n > 0 { Some([[n, n + 1]]) } else { None }
+}
+
+fn all_of<B: Weighed + Copy>(all: Vec<B>, c: i64) -> i64
+    needs Alloc
+{
+    var total = 0
+    for i in 0..all.len {
+        total += both(
+            {
+                if c > 2 { same(all[i]) } else { same(all[0]) }
+            },
+            {
+                let other: Option<Vec<B>> = if c > i as i64 {
+                    Some([all[all.len - 1 - i]])
+                } else {
+                    None
+                }
+                match move other {
+                    Some(v) => v[0]
+                    None => all[0]
+                }
+            }
+        )
+    }
+    total
+}
+
+struct Kept {
+    all: Vec<i64>
+}
+
+fn lent(k: Kept, c: i64) -> view any Weighed {
+    match c {
+        1 => k.all[0]
+        _ => k.all[1]
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in 0..3i64 {
+        let a = of(match numbers(n) {
+            Some(v) => v[1]
+            None => 7
+        })
+        let b = sum(match pairs(n) {
+            Some(v) => v[0]
+            None => [1, 2]
+        })
+        let c = sum(if n > 1 {
+            let v: Vec<[i64; 2]> = [[n, 5]]
+            v[0]
+        } else {
+            [7, n]
+        })
+        Out.println("{a} {b} {c}")
+    }
+    let one = Wide { a: 1, b: [2; 9] }
+    let more = Wide { a: 3, b: [4; 9] }
+    Out.println("{all_of([one, more], 3)} {all_of([5, 6], 1)} {all_of([one, more], 1)}")
+    let k = Kept { all: [8, 9] }
+    Out.println("{lent(k, 1).weight()} {lent(k, 2).weight()}")
+}

@@ -621,6 +621,9 @@ impl<'a> Checker<'a> {
         self.check_operand(&op);
         if op.poison != 0 { Val::NONE } else { v }
     }
+    fn owns_nothing(&mut self, t: Ty) -> bool {
+        self.is_copy(t) || self.props(t) & (props::O | props::LINEAR | props::ITERATOR | props::GENERIC | props::STORES_LINEAR) == 0
+    }
     fn take_outliving(&mut self, from: usize) -> Vec<u32> {
         let mut kept = vec![];
         for k in (from..self.locals.len()).rev() {
@@ -629,7 +632,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(e) = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0)
-                && self.props(self.ty(e)) & (props::O | props::LINEAR | props::ITERATOR | props::GENERIC | props::STORES_LINEAR) == 0
+                && self.owns_nothing(self.ty(e))
             {
                 kept.push(self.locals.remove(k));
             }

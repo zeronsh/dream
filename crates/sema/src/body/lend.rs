@@ -31,6 +31,60 @@ impl Fcx<'_> {
             let (t, span) = (self.body.exprs[v].ty, self.body.exprs[v].span);
             self.mismatch(span, t.erase_views(), t);
         }
+        for e in (0..self.body.exprs.len()).map(|e| ExprId(e as u32)) {
+            let x = self.body.exprs[e];
+            if matches!(x.kind, ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block { .. }) && matches!(x.ty.kind(), TyKind::View(_) | TyKind::Slice(_)) {
+                self.copy_what_ends(e, &mut vec![]);
+            }
+        }
+    }
+    fn copy_what_ends(&mut self, e: ExprId, ending: &mut Vec<LocalId>) {
+        let known = ending.len();
+        match self.body.exprs[e].kind {
+            ExprKind::If { then, els, .. } => {
+                self.copy_what_ends(then, ending);
+                if els.is_some() {
+                    self.copy_what_ends(els, ending);
+                }
+            }
+            ExprKind::Match { scrut, mode, arms } => {
+                let ends = mode != Mode::Read || !self.outlives(scrut, &[]);
+                for a in arms.range() {
+                    let arm = self.body.arms.raw[a];
+                    if ends {
+                        self.bound_in(arm.pat, ending);
+                    }
+                    self.copy_what_ends(arm.body, ending);
+                    ending.truncate(known);
+                }
+            }
+            ExprKind::Block { stmts, tail } if tail.is_some() => {
+                for s in &self.body.stmts[stmts] {
+                    if let StmtKind::Let { pat, .. } = s.kind {
+                        self.bound_in(pat, ending);
+                    }
+                }
+                self.copy_what_ends(tail, ending);
+            }
+            ExprKind::Coerce(Coercion::ToView, x) => self.copy_what_ends(x, ending),
+            ExprKind::Coerce(how @ (Coercion::Behind | Coercion::ArrayToSlice), x) if self.is_copy(self.body.exprs[x].ty) && self.ends_with(x, ending) => {
+                let from = self.body.exprs[x];
+                let copy = self.push(ExprKind::Block { stmts: dream_base::List::EMPTY, tail: x }, from.ty, from.span);
+                self.body.exprs[e].kind = ExprKind::Coerce(how, copy);
+            }
+            _ => {}
+        }
+        ending.truncate(known);
+    }
+    fn ends_with(&self, e: ExprId, ending: &[LocalId]) -> bool {
+        let x = self.body.exprs[e];
+        match x.kind {
+            ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) => self.ends_with(b, ending),
+            _ if matches!(x.ty.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str) => false,
+            ExprKind::Local(l) => ending.contains(&l),
+            ExprKind::Field(b, _) | ExprKind::Index(b, _) => self.ends_with(b, ending),
+            _ => false,
+        }
     }
     fn lend(&mut self, mut e: ExprId) {
         while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) = self.body.exprs[e].kind {

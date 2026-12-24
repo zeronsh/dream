@@ -1,0 +1,40 @@
+trait Weighed {
+    fn weight(self) -> usize
+}
+
+impl Weighed for String {
+    fn weight(self) -> usize { self.len }
+}
+
+fn of(x: any Weighed) -> usize { x.weight() }
+
+fn texts() -> Option<Vec<String>>
+    needs Alloc
+{
+    Some(["one".to_string()])
+}
+
+fn first() -> view any Weighed
+    needs Alloc
+{
+    let v = [1.5, 2.5]
+    match v.len {
+        2 => v[0]
+        _ => v[1]
+    }
+}
+
+impl Weighed for f64 {
+    fn weight(self) -> usize { 1 }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let kept = "two".to_string()
+    let n = of(match texts() {
+        Some(v) => v[0]
+        None => kept
+    })
+    Out.println("{n} {first().weight()}")
+}
