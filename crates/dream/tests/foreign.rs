@@ -55,7 +55,7 @@ const SAID_ON_FREEBSD: [(&str, &str); 2] = [
 fn programs_use_libraries_of_c() {
     let root = repository();
     let mut all: Vec<(String, PathBuf, String, PathBuf)> = vec![];
-    let places: &[&str] = if IS_MACOS { &["tests/foreign/macos", "tests/foreign"] } else { &["tests/foreign"] };
+    let places: &[&str] = if IS_MACOS { &["tests/foreign/macos", "tests/foreign", "tests/foreign/packages"] } else { &["tests/foreign", "tests/foreign/packages"] };
     for from in places.iter().map(|p| root.join(p)) {
         for e in std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")) {
             let name = e.file_stem().unwrap().to_str().unwrap().to_owned();
@@ -185,6 +185,21 @@ fn a_library_is_made_from_the_text_of_std() {
     for file in ["liba.a".to_owned(), format!("liba.{SHARED}")] {
         let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache", "a.dream", "-o", &file]).current_dir(&dir).env("DREAM_STD", repository().join("std")).output().unwrap();
         good(made, &file);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_symbol_that_one_system_asks_for_is_exported_there_only() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/one-system");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "@trusted\n\npub foreign fn heard_by_all() -> i32 { 1 }\n\n@symbol(\"heard_by_one\", \"android\")\npub foreign fn begins() -> i32 { 2 }\n").unwrap();
+    for (target, file, is_there) in [("--target=x86_64-android", "liba.so", true), ("--target=x86_64-linux", "liba.so", false)] {
+        good(dream(&dir, &["build", "-O", "--strip", "--accept-assume", target, "a.dream", "-o", file]), target);
+        let bytes = std::fs::read(dir.join(file)).unwrap();
+        let holds = |name: &str| bytes.windows(name.len()).any(|w| w == name.as_bytes());
+        assert_eq!((holds("heard_by_all"), holds("heard_by_one")), (true, is_there), "{target}");
     }
 }
 

@@ -3,9 +3,9 @@ use rules.{DASH, FIRE, Step, direction, radius}
 use stage.{FIELD_WIDE, Stage, px}
 use std.alloc.Arena
 use std.fmt.Fmt
-use std.sound.{Sound, Tone}
+use web.sound.{Sound, Tone}
 use std.task.Channel
-use std.web.{Align, Button, Canvas, Color, Event, Frame, Gamepad, Key, Pointer, Screen, Tool}
+use web.{Align, Button, Canvas, Color, Event, Frame, Gamepad, Key, Pointer, Screen, Tool}
 use wire.{IS_ALIVE, Look}
 
 const TICKS: f32 = 30.0

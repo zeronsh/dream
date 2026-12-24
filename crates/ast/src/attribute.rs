@@ -1,9 +1,9 @@
 use dream_base::{Symbol, sym};
 
-pub const FOR_STD: [Symbol; 13] = [sym::EXCLUSIVE, sym::RAW, sym::SHARED, sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES, sym::EMPTIES, sym::GIVES_BACK];
+pub const FOR_STD: [Symbol; 14] = [sym::LACKS, sym::EXCLUSIVE, sym::RAW, sym::SHARED, sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES, sym::EMPTIES, sym::GIVES_BACK];
 pub const FOR_ALL: [Symbol; 25] = [sym::WITHOUT_VECTORS, sym::FOLDED, sym::NEWER_CPU, sym::BITS, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::SECTION, sym::LENDS, sym::PACKED, sym::OPTIONAL, sym::SYMBOL, sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::CASE, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED, sym::ONLY_WITH];
 
-pub const FOR_TRUSTED: [Symbol; 8] = [sym::MOVES, sym::NEVER_LOSES, sym::ROOT, sym::EXCLUSIVE, sym::SEALED, sym::SHARED, sym::EMPTIES, sym::GIVES_BACK];
+pub const FOR_TRUSTED: [Symbol; 9] = [sym::LACKS, sym::MOVES, sym::NEVER_LOSES, sym::ROOT, sym::EXCLUSIVE, sym::SEALED, sym::SHARED, sym::EMPTIES, sym::GIVES_BACK];
 
 pub const FOREIGN: Symbol = sym::FOREIGN;
 pub const C_STRUCT: Symbol = sym::C_STRUCT;

@@ -1,0 +1,35 @@
+error[E0104]: `@lacks` stands beside `@root` and takes a system and why it has no such service, as in `@lacks("web", "a page has no windows")`
+  --> tests/fail/attributes_that_name_a_system.dream:16:1
+   |
+16 | @lacks("plan9", "nobody looks there")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the systems are linux, android, macos, ios, windows, freebsd, web, wasi, none
+
+error[E0104]: `@lacks` stands beside `@root` and takes a system and why it has no such service, as in `@lacks("web", "a page has no windows")`
+  --> tests/fail/attributes_that_name_a_system.dream:25:1
+   |
+25 | @lacks("web")
+   | ^^^^^^^^^^^^^
+   = the systems are linux, android, macos, ios, windows, freebsd, web, wasi, none
+
+error[E0104]: `@lacks` stands beside `@root` and takes a system and why it has no such service, as in `@lacks("web", "a page has no windows")`
+  --> tests/fail/attributes_that_name_a_system.dream:33:1
+   |
+33 | @lacks("web", "a page has no doors")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the systems are linux, android, macos, ios, windows, freebsd, web, wasi, none
+
+error[E0104]: `plan9` is no system that Dream makes programs for
+  --> tests/fail/attributes_that_name_a_system.dream:41:1
+   |
+41 | @symbol("ends", "plan9")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   = they are `linux`, `android`, `macos`, `ios`, `windows`, `freebsd`, `web`, `wasi`, `none`
+
+error[E0104]: `@symbol` takes the name that C knows, as in `@symbol("compress2")`, and for a function that C calls the only system that asks for it, as in `@symbol("DllMain", "windows")`
+  --> tests/fail/attributes_that_name_a_system.dream:44:1
+   |
+44 | @symbol("stays", "android", "linux")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+5 errors; `dream explain E0104` tells more

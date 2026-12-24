@@ -1,4 +1,4 @@
-use std.direct.{Buffer, Commands, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Texture, Work}
+use gpu.direct.{Buffer, Commands, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Texture, Work}
 
 fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
 

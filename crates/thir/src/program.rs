@@ -314,7 +314,7 @@ pub enum Moment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CFn {
     Imported,
-    Called { symbol: Symbol, by_address: u32, moment: Moment },
+    Called { symbol: Symbol, by_address: u32, moment: Moment, system: Option<Symbol> },
     Own { symbol: Symbol },
 }
 #[derive(Clone, Debug)]
@@ -341,6 +341,7 @@ pub struct Service {
     pub generics: Generics,
     pub methods: Vec<(Symbol, DefId)>,
     pub root_handler: Option<DefId>,
+    pub lacks: Vec<(Symbol, Symbol)>,
 }
 #[derive(Clone, Debug)]
 pub struct Impl {
@@ -534,6 +535,9 @@ impl Program {
             _ => None,
         }
     }
+    pub fn system_of_export(&self, d: DefId) -> Option<Symbol> {
+        self.fns.get(&d).and_then(|s| if let Some(CFn::Called { system, .. }) = s.c { system } else { None })
+    }
     pub fn is_called_by_the_system(&self, d: DefId) -> bool {
         self.fns.get(&d).is_some_and(|s| matches!(s.c, Some(CFn::Called { moment: Moment::Loaded | Moment::Unloaded, .. })))
     }
@@ -614,6 +618,10 @@ impl Program {
             def.parent == module && def.kind == DefKind::Const && matches!(self.consts.get(d).map(|t| t.kind()), Some(TyKind::Adt(t, _)) if self.is_named_in_std(t, "bare.Image"))
         };
         self.defs.ids().find(is_image)
+    }
+    pub fn why_missing(&self, s: DefId, known: &'static [(&'static str, &'static str)], system: &str) -> Option<&'static str> {
+        let said = || self.services.get(&s)?.lacks.iter().find(|l| l.0.as_str() == system).map(|l| l.1.as_str());
+        known.iter().find(|l| self.is_named_in_std(s, l.0)).map(|l| l.1).or_else(said)
     }
     pub fn is_named_in_std(&self, d: DefId, name: &str) -> bool {
         let path = self.path(d);

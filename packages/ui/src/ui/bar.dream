@@ -1,0 +1,255 @@
+@trusted
+@small
+
+use ui.Place
+use ui.fonts.writes_text
+use ui.linuxscreen.{ask, pop_up}
+use ui.shelf.{Shelf, Stain}
+
+pub const TALL: f64 = 34.0
+const EDGE: f64 = 10.0
+const ROUND: f64 = 10.0
+const CORNER: f64 = 18.0
+const BUTTON: f64 = 38.0
+const TEXT: f64 = 13.0
+const ARM: f64 = 4.5
+const DARKEST: f64 = 70.0
+
+@derive(Eq, Clone, Debug)
+pub struct Look {
+    width: f64
+    height: f64
+    scale: f64
+    title: String
+    is_focused: bool
+    is_dark: bool
+    is_tight: bool
+    is_resizable: bool
+    over: Zone? = None
+}
+
+@derive(Eq, Debug)
+pub enum Zone {
+    Title
+    Close
+    Grow
+    Shrink
+    Edge(u32)
+    Nowhere
+}
+
+pub struct Part {
+    x: f64
+    y: f64
+    width: f64
+    height: f64
+    wide: usize
+    tall: usize
+    from: usize
+}
+
+pub fn parts_of(look: Look) -> [Part; 4] {
+    let edge = if look.is_tight { 0.0 } else { EDGE }
+    let places = [
+        (-edge, -TALL - edge, look.width + 2.0 * edge, TALL + edge),
+        (-edge, 0.0, edge, look.height),
+        (look.width, 0.0, edge, look.height),
+        (-edge, look.height, look.width + 2.0 * edge, edge)
+    ]
+    var parts = [Part { x: 0.0, y: 0.0, width: 0.0, height: 0.0, wide: 0, tall: 0, from: 0 }; 4]
+    var from = 0usize
+    for i in 0..4usize {
+        let (x, y, width, height) = places[i]
+        let (wide, tall) = (
+            (width * look.scale).round() as usize,
+            (height * look.scale).round() as usize
+        )
+        parts[i] = Part { x, y, width, height, wide, tall, from }
+        from += wide * tall
+    }
+    parts
+}
+
+pub fn cells_in(parts: [Part; 4]) -> usize { parts[3].from + parts[3].wide * parts[3].tall }
+
+pub fn zone_at(look: Look, part: Part, at: Place) -> Zone {
+    let (x, y) = (part.x + at.x, part.y + TALL + at.y)
+    let height = look.height + TALL
+    if x >= 0.0 && x < look.width && y >= 0.0 && y < TALL {
+        let n = ((look.width - x) / BUTTON) as u32
+        if n == 0 { return Close }
+        if n == 1 && look.is_resizable { return Grow }
+        if n == if look.is_resizable { 2 } else { 1 } { return Shrink }
+        return Title
+    }
+    if look.is_tight || !look.is_resizable { return Nowhere }
+    let up = if y < 0.0 { 1u32 } else if y >= height { 2 } else { 0 }
+    let side = if x < 0.0 { 4u32 } else if x >= look.width { 8 } else { 0 }
+    let near_up = if y < CORNER { 1u32 } else if y >= height - CORNER { 2 } else { 0 }
+    let near_side = if x < CORNER { 4u32 } else if x >= look.width - CORNER { 8 } else { 0 }
+    Edge(if up != 0 { up | near_side } else { side | near_up })
+}
+
+fn far_from_line(x: f64, y: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0)
+    let (px, py) = (x - a.0 - t * dx, y - a.1 - t * dy)
+    (px * px + py * py).sqrt()
+}
+
+fn sign_at(zone: Zone, x: f64, y: f64) -> f64 {
+    match zone {
+        Close => min(
+            far_from_line(x, y, (-ARM, -ARM), (ARM, ARM)),
+            far_from_line(x, y, (-ARM, ARM), (ARM, -ARM))
+        )
+        Grow => (max(x.abs(), y.abs()) - ARM).abs()
+        _ => far_from_line(x, y, (-ARM, ARM), (ARM, ARM))
+    }
+}
+
+fn mixed(under: [f64; 4], over: f64, much: f64) -> [f64; 4] {
+    let m = much.clamp(0.0, 1.0)
+    let left = 1.0 - m
+    [
+        under[0] * left + over * m,
+        under[1] * left + over * m,
+        under[2] * left + over * m,
+        under[3] * left + 255.0 * m
+    ]
+}
+
+fn color_at(look: Look, x: f64, y: f64) -> [f64; 4] {
+    let half = 0.5 / look.scale
+    let height = look.height + TALL
+    var color = [0.0f64; 4]
+    if !look.is_tight {
+        let (dx, dy) = (max(max(-x, x - look.width), 0.0), max(max(-y, y - height), 0.0))
+        let near = (1.0 - (dx * dx + dy * dy).sqrt() / EDGE).clamp(0.0, 1.0)
+        color[3] = near * near * if look.is_focused { DARKEST } else { DARKEST * 0.6 }
+    }
+    let round = if look.is_tight { 0.0 } else { ROUND }
+    let (cx, cy) = (max(max(round - x, x - (look.width - round)), 0.0), max(round - y, 0.0))
+    let out = max(if cx > 0.0 && cy > 0.0 { (cx * cx + cy * cy).sqrt() - round } else { -1.0 }, -y)
+    if y >= TALL || x < 0.0 || x >= look.width { return color }
+    let base = match (look.is_dark, look.is_focused) {
+        (true, true) => 48.0
+        (true, false) => 40.0
+        (false, true) => 235.0
+        (false, false) => 246.0
+    }
+    color = mixed(color, base, 0.5 - out / (2.0 * half))
+    if y >= TALL - 1.0 { color = mixed(color, if look.is_dark { 24.0 } else { 208.0 }, 1.0) }
+    let ink = if look.is_dark { 238.0 } else { 40.0 }
+    let zone = zone_at(
+        look,
+        Part { x: 0.0, y: -TALL, width: 0.0, height: 0.0, wide: 0, tall: 0, from: 0 },
+        Place { x, y }
+    )
+    if zone is Title || zone is Nowhere || zone is Edge(_) { return color }
+    let n = match zone {
+        Close => 0.5
+        Grow => 1.5
+        _ => if look.is_resizable { 2.5 } else { 1.5 }
+    }
+    let (bx, by) = (x - (look.width - n * BUTTON), y - TALL / 2.0)
+    if look.over == Some(zone) {
+        color = mixed(color, ink, (13.0 - (bx * bx + by * by).sqrt()).clamp(0.0, 1.0) * 0.12)
+    }
+    mixed(
+        color,
+        ink,
+        (0.6 + half - sign_at(zone, bx, by)) * look.scale * if look.is_focused { 0.9 } else { 0.5 }
+    )
+}
+
+fn packed(c: [f64; 4]) -> u32 {
+    let one = |v: f64| (v + 0.5).clamp(0.0, 255.0) as u32
+    one(c[3]) << 24 | one(c[0]) << 16 | one(c[1]) << 8 | one(c[2])
+}
+
+pub fn paint(mut out: [u32], look: Look, parts: [Part; 4], mut shelf: Shelf)
+    needs Alloc
+{
+    let k = look.scale
+    for (i, p) in parts.iter().enumerate() {
+        for row in 0..p.tall {
+            let y = p.y + TALL + (row as f64 + 0.5) / k
+            let is_flat = i == 1 || i == 2
+            if is_flat && row > 0 {
+                out.copy_within(p.from, p.wide, p.from + row * p.wide)
+                continue
+            }
+            for col in 0..p.wide {
+                let x = p.x + (col as f64 + 0.5) / k
+                out[p.from + row * p.wide + col] = packed(color_at(look, x, y))
+            }
+        }
+    }
+    let top = parts[0]
+    write_title(mut out[top.from..top.from + top.wide * top.tall], look, top, mut shelf)
+}
+
+@only_with(writes_text, ask, pop_up)
+fn write_title(mut out: [u32], look: Look, top: Part, mut shelf: Shelf)
+    needs Alloc
+{
+    let k = look.scale
+    let cut = shelf.system(TEXT, 600, false)
+    let (glyphs, width) = shelf.line(cut, look.title)
+    let room = look.width - BUTTON * 6.0
+    let from = max((look.width - min(width, room)) / 2.0, 0.0) - top.x
+    let (rise, fall, _) = shelf.metrics(cut)
+    let base = ((-top.y - TALL + (TALL + rise - fall.abs()) / 2.0) * k).round() as isize
+    let ink = if look.is_dark { 238.0 } else { 40.0 }
+    let much = if look.is_focused { 0.95 } else { 0.55 }
+    let color = (ink as u32) * 0x1_0101
+    shelf.write(
+        mut out,
+        top.wide,
+        glyphs,
+        Stain { x: from * k, base, room: room * k, color, much },
+        k
+    )
+}
+
+fn sample() -> Look
+    needs Alloc
+{
+    Look {
+        width: 400.0,
+        height: 300.0,
+        scale: 1.0,
+        title: "x",
+        is_focused: true,
+        is_dark: false,
+        is_tight: false,
+        is_resizable: true
+    }
+}
+
+test "every place of a bar has its meaning" {
+    var look = sample()
+    let parts = parts_of(look)
+    let (top, left, right, bottom) = (parts[0], parts[1], parts[2], parts[3])
+    expect zone_at(look, top, Place { x: 60.0, y: 20.0 }) == Title
+    expect zone_at(look, top, Place { x: 400.0, y: 20.0 }) == Close
+    expect zone_at(look, top, Place { x: 360.0, y: 20.0 }) == Grow
+    expect zone_at(look, top, Place { x: 320.0, y: 20.0 }) == Shrink
+    expect zone_at(look, top, Place { x: 200.0, y: 4.0 }) == Edge(1)
+    expect zone_at(look, top, Place { x: 2.0, y: 2.0 }) == Edge(5)
+    expect zone_at(look, left, Place { x: 2.0, y: 150.0 }) == Edge(4)
+    expect zone_at(look, right, Place { x: 2.0, y: 295.0 }) == Edge(10)
+    expect zone_at(look, bottom, Place { x: 200.0, y: 2.0 }) == Edge(2)
+    look.is_resizable = false
+    expect zone_at(look, top, Place { x: 360.0, y: 20.0 }) == Shrink
+    expect zone_at(look, bottom, Place { x: 200.0, y: 2.0 }) == Nowhere
+}
+
+test "a tight bar has no margins" {
+    var look = sample()
+    look.is_tight = true
+    let parts = parts_of(look)
+    expect cells_in(parts) == 400 * 34
+    expect parts[1].wide == 0 && parts[3].tall == 0
+}

@@ -1,7 +1,7 @@
 use std.c.Foreign
 use std.shader
 use std.shader.At
-use std.vulkan.Gpu
+use gpu.vulkan.Gpu
 
 fn part(whole: u32, by: u32) -> u32 {
     if by == 9 { panic("nine is not a divisor of {whole}") }

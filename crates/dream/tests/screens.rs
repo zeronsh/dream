@@ -247,7 +247,7 @@ fn without_a_screen_there_is_an_error() {
 }
 
 fn words_of(std: &str, name: &str, len: usize) -> Vec<u32> {
-    let text = std.split_once(&format!("const {name}: [u32; {len}] = [")).and_then(|t| t.1.split_once(']')).unwrap_or_else(|| panic!("std.paint has no {name} of {len} words")).0;
+    let text = std.split_once(&format!("const {name}: [u32; {len}] = [")).and_then(|t| t.1.split_once(']')).unwrap_or_else(|| panic!("ui.paint has no {name} of {len} words")).0;
     text.split(',').map(|w| w.trim().replace('_', "")).filter(|w| !w.is_empty()).map(|w| w.strip_prefix("0x").map_or_else(|| w.parse(), |h| u32::from_str_radix(h, 16)).unwrap()).collect()
 }
 
@@ -275,10 +275,10 @@ fn std_draws_with_direct3d_and_compiles_no_shader() {
     }
     let Some(server) = x_server() else { return };
     for mode in 0..2 {
-        let program = built_for_windows("paint", "tests/foreign", mode);
+        let program = built_for_windows("paint", "tests/foreign/packages", mode);
         let said = good(under_wine(&program, &server.name).env("WINEDLLOVERRIDES", "d3dcompiler_47=d").output().unwrap(), "paint").replace("\r\n", "\n");
         if !is_skipped("paint", &said) {
-            assert_eq!(said, std::fs::read_to_string(repository().join("tests/foreign/paint.expect")).unwrap(), "{:?}", MODES[mode]);
+            assert_eq!(said, std::fs::read_to_string(repository().join("tests/foreign/packages/paint.expect")).unwrap(), "{:?}", MODES[mode]);
         }
     }
     let Some(compiler) = std::env::var_os("DREAM_D3D_COMPILER") else {
@@ -286,17 +286,17 @@ fn std_draws_with_direct3d_and_compiles_no_shader() {
     };
     let program = built_for_windows("compiled", "tests/shaders", 0);
     let said = good(under_wine(&program, &server.name).arg(compiler).args(["paint.hlsl", "corner", "vs_5_0", "paint", "ps_5_0"]).output().unwrap(), "compiled.dream");
-    let std = std::fs::read_to_string(repository().join("std/paint.dream")).unwrap();
+    let std = std::fs::read_to_string(repository().join("packages/ui/src/ui/paint.dream")).unwrap();
     for (line, name) in said.lines().zip(["DIRECT_CORNER", "DIRECT_PAINT"]) {
         let made: Vec<u32> = line.split_once(':').unwrap().1.split_whitespace().map(|w| u32::from_str_radix(w.trim_start_matches("0x"), 16).unwrap()).collect();
-        assert!(made == words_of(&std, name, made.len()), "{name} of std.paint is not what paint.hlsl becomes");
+        assert!(made == words_of(&std, name, made.len()), "{name} of ui.paint is not what paint.hlsl becomes");
     }
 }
 
 #[test]
-fn shaders_of_std_are_their_sources() {
+fn shaders_of_ui_are_their_sources() {
     let from = repository().join("tests/shaders");
-    let std = std::fs::read_to_string(repository().join("std/paint.dream")).unwrap();
+    let std = std::fs::read_to_string(repository().join("packages/ui/src/ui/paint.dream")).unwrap();
     let version = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
     let same = Command::new("glslangValidator").arg("--version").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("11:15.1.0"));
     if !same || !version("spirv-opt") {
@@ -308,7 +308,7 @@ fn shaders_of_std_are_their_sources() {
         good(Command::new("spirv-opt").args(["-O", "made", "-o", "small"]).current_dir(&dir).output().unwrap(), file);
         let made: Vec<u32> = std::fs::read(dir.join("small")).unwrap().chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
         let held = words_of(&std, name, made.len());
-        assert!(made == held, "{name} of std.paint is not what {file} becomes");
+        assert!(made == held, "{name} of ui.paint is not what {file} becomes");
     }
 }
 
@@ -322,5 +322,19 @@ fn a_program_holds_the_windows_of_its_own_system_only() {
         let bytes = std::fs::read(dir.join("program")).unwrap();
         let holds = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
         assert_eq!((holds("WAYLAND_DISPLAY"), holds("DreamWindow")), (!is_windows, is_windows), "{target} {:?}", MODES[i % 2]);
+    });
+}
+
+#[test]
+fn a_window_alone_brings_nothing_that_draws() {
+    const DRAWS: [&str; 14] = ["ui.typeface.", "ui.shelf.", "ui.fonts.", "ui.png.", "ui.cards.", "ui.graphics.", "ui.paint.", "ui.pixels.", "gpu.vulkan.", "gpu.vk.", "gpu.metal.", "gpu.direct.", "gpu.dx.", "gpu.web."];
+    let dir = folder("screen-alone", &repository().join("tests/sizes"));
+    par_map(3, 1, |i| {
+        let target = ["--target=x86_64-linux", "--target=x86_64-windows", "--target=aarch64-macos"][i];
+        let made = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", target, "alone.dream"]), target);
+        let named: Vec<&str> = made.lines().filter_map(|l| l.strip_prefix("func @")?.split('(').next()).collect();
+        assert!(named.iter().any(|n| n.starts_with("ui.window.")), "{target}");
+        let drawing: Vec<&&str> = named.iter().filter(|n| DRAWS.iter().any(|d| n.starts_with(d))).collect();
+        assert!(drawing.is_empty(), "{target}: {drawing:?}");
     });
 }

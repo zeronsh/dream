@@ -219,6 +219,9 @@ impl Whole {
         let mut accepted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| names.is_empty() || names.contains(&m.name)) {
             println!("{} from {}", m.title(), m.from);
+            if m.is_experimental {
+                println!("  it is experimental: what it offers can change with every version");
+            }
             if m.is_vouched_for {
                 println!("  it is part of the compiler and trusted like std: nothing has to be accepted");
             }

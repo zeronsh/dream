@@ -4,10 +4,11 @@ use layout.Layout
 use look.{ANY, FILL, Holds, Kids, Look as Frame, Part, Span, WIDEST, fixed}
 use made.are_right
 use std.c.Foreign
-use std.fonts.{Font, Fonts, Line}
-use std.graphics.Gpu
-use std.paint.{Color, Look, Painter}
-use std.screen.{Act, Area, Cursor, Edit, Event, Held, Node, Phase, Place, Role, Size, State}
+use ui.fonts.{Font, Fonts, Line}
+use ui.graphics.Gpu
+use ui.paint.{Color, Look, Painter}
+use ui.{Area, Place, Size}
+use ui.window.{Act, Cursor, Edit, Event, Held, Node, Phase, Role, State}
 
 pub struct Item {
     words: String

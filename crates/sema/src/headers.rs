@@ -17,7 +17,7 @@ pub enum Head {
     Adt(Adt),
     Trait(Trait),
     Service(Service),
-    Impl(Impl, bool),
+    Impl(Impl, Option<Vec<(Symbol, Symbol)>>),
     Const(Ty),
     Law(FnSig),
     Fn(FnSig, Option<OpaqueIter>),
@@ -92,13 +92,14 @@ impl Cx<'_> {
                 Head::Trait(t) => drop(self.p.traits.insert(d, t)),
                 Head::Service(s) => drop(self.p.services.insert(d, s)),
                 Head::Impl(i, root) => {
-                    if let (true, ImplOf::Service(s, _)) = (root, i.of) {
+                    if let (Some(lacks), ImplOf::Service(s, _)) = (root, i.of) {
                         let is_own = self.in_std(d) || self.sm.packages.package_of(self.module_name_of(d)).is_some() || self.package_of(s) == self.package_of(d);
                         if !is_own {
                             let e = Diag::error("E0104", self.p.defs[d].span, format!("a program cannot be the system behind `{}`, which is not its own service", self.name(s)));
                             found.push((d, e.note("without `@root` it is a handler like any other, and who wants it writes `provide`")));
                         } else if let Some(s) = self.p.services.get_mut(&s) {
                             s.root_handler = Some(d);
+                            s.lacks = lacks;
                         }
                     }
                     self.p.impls.insert(d, i);
@@ -239,7 +240,7 @@ impl Cx<'_> {
                         _ => diags.push(Diag::error("E0225", m.span, "only functions can appear in a service")),
                     }
                 }
-                Head::Service(Service { generics: g, methods, root_handler: None })
+                Head::Service(Service { generics: g, methods, root_handler: None, lacks: vec![] })
             }
             ItemKind::Impl { generics, of, ty, items } => self.impl_header(d, a, src, it, generics, of, ty, items, diags),
             ItemKind::Const { ty, value } => {
@@ -510,7 +511,12 @@ impl Cx<'_> {
                 ok = false;
             }
         }
-        let root = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::ROOT);
+        let text = |e: &ast::ExprId| if let ExprKind::Str(s) = a.exprs[*e].kind { Some(s) } else { None };
+        let lacks = a.attrs[it.attrs].iter().filter(|x| x.name.sym == sym::LACKS).filter_map(|x| match &a.expr_lists[x.args] {
+            [system, why] => Some((text(system)?, text(why)?)),
+            _ => None,
+        });
+        let root = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::ROOT).then(|| lacks.collect());
         let _ = d;
         if !ok {
             target = ImplOf::Inherent;
@@ -648,10 +654,9 @@ impl Cx<'_> {
         };
         let mut native = false;
         let given = || {
-            a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::SYMBOL).and_then(|x| match a.expr_lists[x.args] {
-                [e] => if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None },
-                _ => None,
-            })
+            let text = |e: &ast::ExprId| if let ExprKind::Str(s) = a.exprs[*e].kind { Some(s) } else { None };
+            let args = a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::SYMBOL).map(|x| &a.expr_lists[x.args]);
+            args.map_or((None, None), |x| (x.first().and_then(text), x.get(1).and_then(text)))
         };
         for at in &a.attrs[it.attrs] {
             match at.name.sym {
@@ -665,15 +670,16 @@ impl Cx<'_> {
                 sym::ONLY_WITH => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
                 sym::FOREIGN if at.applied => {
                     let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
-                    let symbol = given().unwrap_or(it.name.sym);
+                    let (symbol, system) = given();
+                    let symbol = symbol.unwrap_or(it.name.sym);
                     let symbol = if is_weak { Symbol::intern(&format!("{symbol}?")) } else { symbol };
                     let is_view = |p: &ast::Param| p.ty.is_some() && matches!(a.tys[p.ty].kind, ast::TyKind::View(_));
                     let by_address = a.params[f.params].iter().take(32).enumerate().map(|(i, p)| (is_view(p) as u32) << i).sum();
                     let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
                     let moment = if has(sym::AT_LOAD) { Moment::Loaded } else if has(sym::AT_UNLOAD) { Moment::Unloaded } else { Moment::Any };
-                    sig.c = Some(CFn::Called { symbol, by_address, moment });
+                    sig.c = Some(CFn::Called { symbol, by_address, moment, system });
                 }
-                sym::C_OWN if at.applied => sig.c = Some(CFn::Own { symbol: given().unwrap_or(it.name.sym) }),
+                sym::C_OWN if at.applied => sig.c = Some(CFn::Own { symbol: given().0.unwrap_or(it.name.sym) }),
                 sym::C_IMPORT if at.applied => {
                     sig.c = Some(CFn::Imported);
                     sig.place = match a.expr_lists[at.args] {

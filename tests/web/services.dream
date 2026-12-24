@@ -4,12 +4,12 @@ use std.c.Thrown
 use http.{Call, ClientSettings, HttpError, fetch}
 use std.os.IoError
 use http.page
-use std.peer.{Peer, PeerError}
-use std.sound.{Manner, Sound, SoundError, Tone}
-use std.store.Store
+use web.peer.{Peer, PeerError}
+use web.sound.{Manner, Sound, SoundError, Tone}
+use web.store.Store
 use std.task.Cancelled
 use std.time.{millis, seconds}
-use std.web.Screen
+use web.Screen
 use http.websocket.{SocketSettings, connect}
 
 foreign "./later.js" {

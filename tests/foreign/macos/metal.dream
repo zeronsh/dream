@@ -1,7 +1,9 @@
 use std.c.Foreign
-use std.metal.{Commands, Format, Gpu, Plan}
+use gpu.metal.{Commands, Format, Gpu, Plan}
 use std.objc.Problem
-use std.screen.{Screen, ScreenError, Size, Wish}
+use ui.Size
+use ui.surface.surface
+use ui.window.{Screen, ScreenError, Wish}
 
 const SOURCE: str = r"
 #include <metal_stdlib>
@@ -81,7 +83,7 @@ fn main()
 
     let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 }, is_hidden: true })?
     defer Screen.close(move window)
-    var layer = gpu.layer(window)
+    var layer = gpu.layer(surface(window))
     defer layer.close()
     var shown = 0
     for i in 0..6 {

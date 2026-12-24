@@ -5,87 +5,6 @@ outside std.android: android_set_abort_message
 outside std.android: call_addr
 outside std.android: std.c.Library.function
 outside std.android: syscall if on_arm() { 79 } else { 262 }
-outside std.androidscreen: AChoreographer_getInstance@android
-outside std.androidscreen: AChoreographer_postFrameCallback64@android
-outside std.androidscreen: AHardwareBuffer_allocate@android
-outside std.androidscreen: AHardwareBuffer_describe@android
-outside std.androidscreen: AHardwareBuffer_lock@android
-outside std.androidscreen: AHardwareBuffer_release@android
-outside std.androidscreen: AHardwareBuffer_unlock@android
-outside std.androidscreen: AInputEvent_getDeviceId@android
-outside std.androidscreen: AInputEvent_getSource@android
-outside std.androidscreen: AInputEvent_getType@android
-outside std.androidscreen: AInputQueue_attachLooper@android
-outside std.androidscreen: AInputQueue_detachLooper@android
-outside std.androidscreen: AInputQueue_finishEvent@android
-outside std.androidscreen: AInputQueue_getEvent@android
-outside std.androidscreen: AInputQueue_preDispatchEvent@android
-outside std.androidscreen: AKeyEvent_getAction@android
-outside std.androidscreen: AKeyEvent_getFlags@android
-outside std.androidscreen: AKeyEvent_getKeyCode@android
-outside std.androidscreen: AKeyEvent_getMetaState@android
-outside std.androidscreen: AKeyEvent_getRepeatCount@android
-outside std.androidscreen: AKeyEvent_getScanCode@android
-outside std.androidscreen: ALooper_addFd@android
-outside std.androidscreen: ALooper_forThread@android
-outside std.androidscreen: AMotionEvent_getAction@android
-outside std.androidscreen: AMotionEvent_getAxisValue@android
-outside std.androidscreen: AMotionEvent_getButtonState@android
-outside std.androidscreen: AMotionEvent_getMetaState@android
-outside std.androidscreen: AMotionEvent_getPointerCount@android
-outside std.androidscreen: AMotionEvent_getPointerId@android
-outside std.androidscreen: AMotionEvent_getX@android
-outside std.androidscreen: AMotionEvent_getY@android
-outside std.androidscreen: ANativeWindow_getHeight@android
-outside std.androidscreen: ANativeWindow_getWidth@android
-outside std.androidscreen: ANativeWindow_lock@android
-outside std.androidscreen: ANativeWindow_setBuffersGeometry@android
-outside std.androidscreen: ANativeWindow_unlockAndPost@android
-outside std.androidscreen: ASurfaceControl_createFromWindow@android
-outside std.androidscreen: ASurfaceControl_release@android
-outside std.androidscreen: ASurfaceTransactionStats_getPreviousReleaseFenceFd@android
-outside std.androidscreen: ASurfaceTransaction_apply@android
-outside std.androidscreen: ASurfaceTransaction_create@android
-outside std.androidscreen: ASurfaceTransaction_delete@android
-outside std.androidscreen: ASurfaceTransaction_reparent@android
-outside std.androidscreen: ASurfaceTransaction_setBuffer@android
-outside std.androidscreen: ASurfaceTransaction_setBufferTransparency@android
-outside std.androidscreen: ASurfaceTransaction_setOnComplete@android
-outside std.androidscreen: ASurfaceTransaction_setVisibility@android
-outside std.androidscreen: _exit
-outside std.androidscreen: call_addr
-outside std.androidscreen: chdir
-outside std.androidscreen: dup2
-outside std.androidscreen: eventfd
-outside std.androidscreen: fflush
-outside std.androidscreen: free
-outside std.androidscreen: getpid
-outside std.androidscreen: malloc
-outside std.androidscreen: open
-outside std.androidscreen: pipe2
-outside std.androidscreen: std.c.CStr.at
-outside std.androidscreen: std.jni.Own<T>.of
-outside std.androidscreen: std.jni.cast
-outside std.androidscreen: std.jni.enter
-outside std.androidscreen: std.jni.new_text
-outside std.androidscreen: std.jni.text_from
-outside std.androidscreen: usleep
-outside std.appkit: CACurrentMediaTime@QuartzCore.framework
-outside std.appkit: NSAccessibilityPostNotification@AppKit.framework
-outside std.appkit: class_addMethod@objc
-outside std.appkit: class_addProtocol@objc
-outside std.appkit: class_createInstance@objc
-outside std.appkit: objc_allocateClassPair@objc
-outside std.appkit: objc_autorelease@objc
-outside std.appkit: objc_getClass@objc
-outside std.appkit: objc_getProtocol@objc
-outside std.appkit: objc_msgSend@objc
-outside std.appkit: objc_registerClassPair@objc
-outside std.appkit: objc_release@objc
-outside std.appkit: object_getIndexedIvars@objc
-outside std.appkit: sel_getName@objc
-outside std.appkit: sel_registerName@objc
-outside std.appkit: std.runloop.begin
 outside std.attached: __cxa_thread_atexit_impl@c
 outside std.attached: _tlv_atexit@c
 outside std.attached: asm fill_on_arm 5af4b0ab
@@ -125,7 +44,6 @@ outside std.c: problem@dream
 outside std.c: std.c.foreign fn(..) -> R.at
 outside std.c: thrown@dream
 outside std.code: foreign_pointer
-outside std.com: std.c.foreign fn(..) -> R.at
 outside std.context: call_code
 outside std.context: switch_stack
 outside std.cores: call_addr
@@ -163,40 +81,6 @@ outside std.darwin: tcgetattr@c
 outside std.darwin: tcsetattr@c
 outside std.darwin: waitpid@c
 outside std.darwin: write@c
-outside std.direct: CloseHandle@kernel32
-outside std.direct: CreateEventW@kernel32
-outside std.direct: WaitForSingleObject@kernel32
-outside std.direct: std.c.Library.function
-outside std.direct: std.c.foreign fn(..) -> R.at
-outside std.fonts: CFArrayGetCount@CoreFoundation.framework
-outside std.fonts: CFArrayGetValueAtIndex@CoreFoundation.framework
-outside std.fonts: CFAttributedStringCreate@CoreFoundation.framework
-outside std.fonts: CFDictionaryCreate@CoreFoundation.framework
-outside std.fonts: CFDictionaryGetValue@CoreFoundation.framework
-outside std.fonts: CFEqual@CoreFoundation.framework
-outside std.fonts: CFRelease@CoreFoundation.framework
-outside std.fonts: CFRetain@CoreFoundation.framework
-outside std.fonts: CGBitmapContextCreate@CoreGraphics.framework
-outside std.fonts: CGColorSpaceCreateDeviceRGB@CoreGraphics.framework
-outside std.fonts: CGColorSpaceRelease@CoreGraphics.framework
-outside std.fonts: CGContextRelease@CoreGraphics.framework
-outside std.fonts: CGContextScaleCTM@CoreGraphics.framework
-outside std.fonts: CGContextSetGrayFillColor@CoreGraphics.framework
-outside std.fonts: CTFontDrawGlyphs@CoreText.framework
-outside std.fonts: CTFontGetAscent@CoreText.framework
-outside std.fonts: CTFontGetBoundingRectsForGlyphs@CoreText.framework
-outside std.fonts: CTFontGetDescent@CoreText.framework
-outside std.fonts: CTFontGetLeading@CoreText.framework
-outside std.fonts: CTFontGetSymbolicTraits@CoreText.framework
-outside std.fonts: CTLineCreateWithAttributedString@CoreText.framework
-outside std.fonts: CTLineGetGlyphRuns@CoreText.framework
-outside std.fonts: CTLineGetTypographicBounds@CoreText.framework
-outside std.fonts: CTRunGetAttributes@CoreText.framework
-outside std.fonts: CTRunGetGlyphCount@CoreText.framework
-outside std.fonts: CTRunGetGlyphs@CoreText.framework
-outside std.fonts: CTRunGetPositions@CoreText.framework
-outside std.fonts: CTRunGetStringIndices@CoreText.framework
-outside std.fonts: objc_msgSend@objc
 outside std.freebsd: __sysctl
 outside std.freebsd: clock_gettime
 outside std.freebsd: cpuset_getaffinity
@@ -207,31 +91,6 @@ outside std.freebsd: mmap
 outside std.freebsd: openat
 outside std.freebsd: setrlimit
 outside std.fuzz: call_code
-outside std.gpu: drop@dream
-outside std.gpu: gpu_begin@dream
-outside std.gpu: gpu_begin_computing@dream
-outside std.gpu: gpu_bind@dream
-outside std.gpu: gpu_bindings@dream
-outside std.gpu: gpu_buffer@dream
-outside std.gpu: gpu_computing@dream
-outside std.gpu: gpu_destroy@dream
-outside std.gpu: gpu_dispatch@dream
-outside std.gpu: gpu_draw@dream
-outside std.gpu: gpu_draw_indexed@dream
-outside std.gpu: gpu_drawing@dream
-outside std.gpu: gpu_end@dream
-outside std.gpu: gpu_indices@dream
-outside std.gpu: gpu_open@dream
-outside std.gpu: gpu_paint@dream
-outside std.gpu: gpu_pipeline@dream
-outside std.gpu: gpu_problem@dream
-outside std.gpu: gpu_read@dream
-outside std.gpu: gpu_run@dream
-outside std.gpu: gpu_sampler@dream
-outside std.gpu: gpu_take@dream
-outside std.gpu: gpu_texture@dream
-outside std.gpu: gpu_vertices@dream
-outside std.gpu: gpu_write@dream
 outside std.intrinsics: own_place ensures lasting(result, 1)
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
 outside std.jni: free
@@ -249,12 +108,6 @@ outside std.landing: asm landed_on_riscv aa7d3ba2
 outside std.landing: asm landed_on_windows 45c87ba3
 outside std.landing: asm landed_on_x64 4d3e8db7
 outside std.landing: std.c.Callback<T>.lend
-outside std.metal: MTLCreateSystemDefaultDevice@Metal.framework
-outside std.metal: calloc@c
-outside std.metal: free@c
-outside std.metal: malloc@c
-outside std.metal: objc_msgSend@objc
-outside std.metal: std.objc.Own<T>.of
 outside std.objc: _Block_release@c
 outside std.objc: class_addMethod@objc
 outside std.objc: class_addProtocol@objc
@@ -281,23 +134,6 @@ outside std.objc: object_getIndexedIvars@objc
 outside std.objc: sched_yield@c
 outside std.objc: sel_registerName@objc
 outside std.objc: std.c.foreign fn(..) -> R.at
-outside std.oledrop: ActivateActCtx@kernel32
-outside std.oledrop: CoTaskMemAlloc@ole32
-outside std.oledrop: CoTaskMemFree@ole32
-outside std.oledrop: CreateActCtxW@kernel32
-outside std.oledrop: DeactivateActCtx@kernel32
-outside std.oledrop: DoDragDrop@ole32
-outside std.oledrop: GetSystemDirectoryW@kernel32
-outside std.oledrop: GlobalAlloc@kernel32
-outside std.oledrop: GlobalFree@kernel32
-outside std.oledrop: GlobalLock@kernel32
-outside std.oledrop: GlobalSize@kernel32
-outside std.oledrop: GlobalUnlock@kernel32
-outside std.oledrop: RegisterDragDrop@ole32
-outside std.oledrop: ReleaseStgMedium@ole32
-outside std.oledrop: RevokeDragDrop@ole32
-outside std.oledrop: SHCreateStdEnumFmtEtc@shell32
-outside std.oledrop: std.c.foreign fn(..) -> R.at
 outside std.orders: call_addr
 outside std.orders: switch_stack
 outside std.os: call_addr
@@ -308,18 +144,6 @@ outside std.paging: mrs
 outside std.paging: msr
 outside std.paging: readcr
 outside std.paging: sys
-outside std.peer: peer_accept@dream
-outside std.peer: peer_answer@dream
-outside std.peer: peer_drop@dream
-outside std.peer: peer_next@dream
-outside std.peer: peer_offer@dream
-outside std.peer: peer_open@dream
-outside std.peer: peer_reach@dream
-outside std.peer: peer_send@dream
-outside std.peer: peer_state@dream
-outside std.peer: peer_take@dream
-outside std.peer: peer_text@dream
-outside std.peer: peer_wait@dream
 outside std.port: AcceptEx@mswsock
 outside std.port: CancelIoEx@kernel32
 outside std.port: WSAGetLastError@ws2_32
@@ -346,16 +170,6 @@ outside std.runloop: calloc@c
 outside std.runloop: pthread_main_np@c
 outside std.runloop: std.c.foreign fn(..) -> R.at
 outside std.sim: call_code
-outside std.sound: sound_clip@dream
-outside std.sound: sound_decode@dream
-outside std.sound: sound_play@dream
-outside std.sound: sound_stop@dream
-outside std.sound: sound_tone@dream
-outside std.sound: sound_volume@dream
-outside std.store: store_find@dream
-outside std.store: store_put@dream
-outside std.store: store_remove@dream
-outside std.store: store_take@dream
 outside std.sys: __errno
 outside std.sys: __errno_location
 outside std.sys: __error
@@ -570,9 +384,6 @@ outside std.task: switch_stack
 outside std.thread: call_addr
 outside std.thread: call_code
 outside std.vdso: call_system
-outside std.vk: std.c.foreign fn(..) -> R.at
-outside std.vulkan: ioctl@c
-outside std.vulkan: std.c.Library.function
 outside std.wasi: fd_allocate@wasi_snapshot_preview1
 outside std.wasi: fd_close@wasi_snapshot_preview1
 outside std.wasi: fd_datasync@wasi_snapshot_preview1
@@ -617,23 +428,6 @@ outside std.wasm: stack.set@wasm
 outside std.wasm: wake_at@dream
 outside std.wasm: wall@dream
 outside std.wasm: write@dream
-outside std.web: canvas_clear@dream
-outside std.web: canvas_disc@dream
-outside std.web: canvas_discs@dream
-outside std.web: canvas_line@dream
-outside std.web: canvas_open@dream
-outside std.web: canvas_rect@dream
-outside std.web: canvas_round@dream
-outside std.web: canvas_shape@dream
-outside std.web: canvas_text@dream
-outside std.web: canvas_text_width@dream
-outside std.web: screen_cursor@dream
-outside std.web: screen_events@dream
-outside std.web: screen_frame@dream
-outside std.web: screen_open@dream
-outside std.web: screen_pad@dream
-outside std.web: screen_size@dream
-outside std.web: screen_title@dream
 outside std.win32: AcceptEx@mswsock
 outside std.win32: AdjustWindowRectEx@user32
 outside std.win32: BeginPaint@user32
@@ -873,6 +667,7 @@ outside std.win32: WakeByAddressSingle@api-ms-win-core-synch-l1-2-0
 outside std.win32: WriteConsoleW@kernel32
 outside std.win32: WriteFile@kernel32
 outside std.win32: std.c.WStr.at
+outside std.win32: std.c.foreign fn(..) -> R.at
 outside std.windows: CancelIoEx@kernel32
 outside std.windows: CancelSynchronousIo@kernel32
 outside std.windows: CertCloseStore@crypt32
@@ -1037,87 +832,6 @@ outside std.windows: listen@ws2_32
 outside std.windows: setsockopt@ws2_32
 outside std.windows: shutdown@ws2_32
 outside std.windows: windows_call_at
-outside std.winscreen: AdjustWindowRectExForDpi@user32
-outside std.winscreen: AppendMenuW@user32
-outside std.winscreen: ClientToScreen@user32
-outside std.winscreen: CloseClipboard@user32
-outside std.winscreen: CoTaskMemFree@ole32
-outside std.winscreen: CreatePopupMenu@user32
-outside std.winscreen: CreateWindowExW@user32
-outside std.winscreen: DefWindowProcW@user32
-outside std.winscreen: DestroyMenu@user32
-outside std.winscreen: DestroyWindow@user32
-outside std.winscreen: DispatchMessageW@user32
-outside std.winscreen: DwmFlush@dwmapi
-outside std.winscreen: DwmGetCompositionTimingInfo@dwmapi
-outside std.winscreen: DwmSetWindowAttribute@dwmapi
-outside std.winscreen: EmptyClipboard@user32
-outside std.winscreen: EnumDisplaySettingsW@user32
-outside std.winscreen: GetClientRect@user32
-outside std.winscreen: GetClipboardData@user32
-outside std.winscreen: GetDC@user32
-outside std.winscreen: GetDoubleClickTime@user32
-outside std.winscreen: GetDpiForSystem@user32
-outside std.winscreen: GetDpiForWindow@user32
-outside std.winscreen: GetForegroundWindow@user32
-outside std.winscreen: GetKeyState@user32
-outside std.winscreen: GetMessageW@user32
-outside std.winscreen: GetModuleHandleW@kernel32
-outside std.winscreen: GetMonitorInfoW@user32
-outside std.winscreen: GetOpenFileNameW@comdlg32
-outside std.winscreen: GetPointerType@user32
-outside std.winscreen: GetSaveFileNameW@comdlg32
-outside std.winscreen: GetWindowLongPtrW@user32
-outside std.winscreen: GetWindowPlacement@user32
-outside std.winscreen: GetWindowRect@user32
-outside std.winscreen: GlobalAlloc@kernel32
-outside std.winscreen: GlobalFree@kernel32
-outside std.winscreen: GlobalLock@kernel32
-outside std.winscreen: GlobalSize@kernel32
-outside std.winscreen: GlobalUnlock@kernel32
-outside std.winscreen: ImmAssociateContextEx@imm32
-outside std.winscreen: ImmGetCompositionStringW@imm32
-outside std.winscreen: ImmGetContext@imm32
-outside std.winscreen: ImmReleaseContext@imm32
-outside std.winscreen: ImmSetCandidateWindow@imm32
-outside std.winscreen: ImmSetCompositionWindow@imm32
-outside std.winscreen: IsIconic@user32
-outside std.winscreen: IsWindowVisible@user32
-outside std.winscreen: LoadCursorW@user32
-outside std.winscreen: LoadIconW@user32
-outside std.winscreen: MapVirtualKeyW@user32
-outside std.winscreen: MessageBoxW@user32
-outside std.winscreen: MonitorFromWindow@user32
-outside std.winscreen: OleInitialize@ole32
-outside std.winscreen: OpenClipboard@user32
-outside std.winscreen: PeekMessageW@user32
-outside std.winscreen: PostMessageW@user32
-outside std.winscreen: RegGetValueW@advapi32
-outside std.winscreen: RegisterClassExW@user32
-outside std.winscreen: RegisterClipboardFormatW@user32
-outside std.winscreen: ReleaseCapture@user32
-outside std.winscreen: ReleaseDC@user32
-outside std.winscreen: SHBrowseForFolderW@shell32
-outside std.winscreen: SHGetPathFromIDListW@shell32
-outside std.winscreen: ScreenToClient@user32
-outside std.winscreen: SendMessageW@user32
-outside std.winscreen: SetCapture@user32
-outside std.winscreen: SetClipboardData@user32
-outside std.winscreen: SetCursor@user32
-outside std.winscreen: SetDIBitsToDevice@gdi32
-outside std.winscreen: SetForegroundWindow@user32
-outside std.winscreen: SetProcessDpiAwarenessContext@user32
-outside std.winscreen: SetWindowLongPtrW@user32
-outside std.winscreen: SetWindowPlacement@user32
-outside std.winscreen: SetWindowPos@user32
-outside std.winscreen: SetWindowTextW@user32
-outside std.winscreen: ShowWindow@user32
-outside std.winscreen: Sleep@kernel32
-outside std.winscreen: TrackMouseEvent@user32
-outside std.winscreen: TrackPopupMenuEx@user32
-outside std.winscreen: TranslateMessage@user32
-outside std.winscreen: ValidateRect@user32
-outside std.winscreen: call_addr
 std.alloc.Arena.alloc: ensures inside(result, size)
 std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && aligned_to(self.chunk.at, CHUNK_HEADER)
 std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && lasting(int_to_ptr(self.chunk.at), 2) && aligned_to(self.chunk.at, CHUNK_HEADER)
@@ -1289,318 +1003,6 @@ std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
 std.alloc.wake_rest: within(int_to_ptr(chunk), USED_MARK)
 std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
 std.android.leaves: ready(leave_cell(), 1)
-std.androidscreen.Answers.new: ready(jni_Answers_class(), 1)
-std.androidscreen.Builder.new: ready(place, 1)
-std.androidscreen.Builder.setAdapter: ready(place, 1)
-std.androidscreen.Builder.setMessage: ready(place, 1)
-std.androidscreen.Builder.setNegativeButton: ready(place, 1)
-std.androidscreen.Builder.setNeutralButton: ready(place, 1)
-std.androidscreen.Builder.setOnDismissListener: ready(place, 1)
-std.androidscreen.Builder.setPositiveButton: ready(place, 1)
-std.androidscreen.Builder.setTitle: ready(place, 1)
-std.androidscreen.Builder.show: ready(place, 1)
-std.androidscreen.CharSequence.toString: ready(place, 1)
-std.androidscreen.Choices.new: ready(jni_Choices_class(), 1)
-std.androidscreen.ClipData.getDescription: ready(place, 1)
-std.androidscreen.ClipData.getItemAt: ready(place, 1)
-std.androidscreen.ClipData.getItemCount: ready(place, 1)
-std.androidscreen.ClipData.newPlainText: ready(place, 1)
-std.androidscreen.ClipDescription.getLabel: ready(place, 1)
-std.androidscreen.ClipItem.coerceToText: ready(place, 1)
-std.androidscreen.ClipboardManager.getPrimaryClip: ready(place, 1)
-std.androidscreen.ClipboardManager.setPrimaryClip: ready(place, 1)
-std.androidscreen.Configuration.densityDpi: ready(place, 1)
-std.androidscreen.Configuration.uiMode: ready(place, 1)
-std.androidscreen.Dialog.dismiss: ready(place, 1)
-std.androidscreen.Display.getRefreshRate: ready(place, 1)
-std.androidscreen.DisplayCutout.getSafeInsetBottom: ready(place, 1)
-std.androidscreen.DisplayCutout.getSafeInsetLeft: ready(place, 1)
-std.androidscreen.DisplayCutout.getSafeInsetRight: ready(place, 1)
-std.androidscreen.DisplayCutout.getSafeInsetTop: ready(place, 1)
-std.androidscreen.Edges.new: ready(jni_Edges_class(), 1)
-std.androidscreen.EditorInfo.imeOptions: ready(place, 1)
-std.androidscreen.EditorInfo.inputType: ready(place, 1)
-std.androidscreen.EditorInfo.set_imeOptions: ready(place, 1)
-std.androidscreen.EditorInfo.set_inputType: ready(place, 1)
-std.androidscreen.InputMethodManager.hideSoftInputFromWindow: ready(place, 1)
-std.androidscreen.InputMethodManager.restartInput: ready(place, 1)
-std.androidscreen.InputMethodManager.showSoftInput: ready(place, 1)
-std.androidscreen.InsetsType.displayCutout: ready(place, 1)
-std.androidscreen.InsetsType.ime: ready(place, 1)
-std.androidscreen.InsetsType.statusBars: ready(place, 1)
-std.androidscreen.InsetsType.systemBars: ready(place, 1)
-std.androidscreen.JavaMenu.add: ready(place, 1)
-std.androidscreen.JavaMenu.setGroupDividerEnabled: ready(place, 1)
-std.androidscreen.JavaString.new: ready(place, 1)
-std.androidscreen.JavaWindow.getAttributes: ready(place, 1)
-std.androidscreen.JavaWindow.getDecorView: ready(place, 1)
-std.androidscreen.JavaWindow.getInsetsController: ready(place, 1)
-std.androidscreen.JavaWindow.setAttributes: ready(place, 1)
-std.androidscreen.JavaWindow.setDecorFitsSystemWindows: ready(place, 1)
-std.androidscreen.KeyCharacterMap.get: ready(place, 1)
-std.androidscreen.KeyCharacterMap.getDeadChar: ready(place, 1)
-std.androidscreen.KeyCharacterMap.load: ready(place, 1)
-std.androidscreen.LayoutParams.new: ready(place, 1)
-std.androidscreen.Line.new: ready(jni_Line_class(), 1)
-std.androidscreen.ListOfRows.add: ready(place, 1)
-std.androidscreen.ListOfRows.new: ready(place, 1)
-std.androidscreen.Main.addContentView: ready(place, 1)
-std.androidscreen.Main.finish: ready(place, 1)
-std.androidscreen.Main.getResources: ready(place, 1)
-std.androidscreen.Main.getSystemService: ready(place, 1)
-std.androidscreen.Main.getWindow: ready(place, 1)
-std.androidscreen.Main.getWindowManager: ready(place, 1)
-std.androidscreen.Main.setTheme: ready(place, 1)
-std.androidscreen.MenuItem.getItemId: ready(place, 1)
-std.androidscreen.MenuItem.setCheckable: ready(place, 1)
-std.androidscreen.MenuItem.setChecked: ready(place, 1)
-std.androidscreen.MenuItem.setEnabled: ready(place, 1)
-std.androidscreen.PopupMenu.getMenu: ready(place, 1)
-std.androidscreen.PopupMenu.new: ready(place, 1)
-std.androidscreen.PopupMenu.setOnMenuItemClickListener: ready(place, 1)
-std.androidscreen.PopupMenu.show: ready(place, 1)
-std.androidscreen.Resources.getConfiguration: ready(place, 1)
-std.androidscreen.Sides.bottom: ready(place, 1)
-std.androidscreen.Sides.left: ready(place, 1)
-std.androidscreen.Sides.right: ready(place, 1)
-std.androidscreen.Sides.top: ready(place, 1)
-std.androidscreen.Typist.new: ready(jni_Typist_class(), 1)
-std.androidscreen.View.getWindowToken: ready(place, 1)
-std.androidscreen.View.onApplyWindowInsets: ready(place, 1)
-std.androidscreen.View.requestFocus: ready(place, 1)
-std.androidscreen.View.setFocusable: ready(place, 1)
-std.androidscreen.View.setFocusableInTouchMode: ready(place, 1)
-std.androidscreen.View.setOnApplyWindowInsetsListener: ready(place, 1)
-std.androidscreen.View.setSystemUiVisibility: ready(place, 1)
-std.androidscreen.View.setX: ready(place, 1)
-std.androidscreen.View.setY: ready(place, 1)
-std.androidscreen.WindowInsets.getDisplayCutout: ready(place, 1)
-std.androidscreen.WindowInsets.getInsets: ready(place, 1)
-std.androidscreen.WindowInsets.getStableInsetBottom: ready(place, 1)
-std.androidscreen.WindowInsets.getSystemWindowInsetBottom: ready(place, 1)
-std.androidscreen.WindowInsets.getSystemWindowInsetLeft: ready(place, 1)
-std.androidscreen.WindowInsets.getSystemWindowInsetRight: ready(place, 1)
-std.androidscreen.WindowInsets.getSystemWindowInsetTop: ready(place, 1)
-std.androidscreen.WindowInsets.isVisible: ready(place, 1)
-std.androidscreen.WindowInsetsController.hide: ready(place, 1)
-std.androidscreen.WindowInsetsController.setSystemBarsAppearance: ready(place, 1)
-std.androidscreen.WindowInsetsController.setSystemBarsBehavior: ready(place, 1)
-std.androidscreen.WindowInsetsController.show: ready(place, 1)
-std.androidscreen.WindowLook.layoutInDisplayCutoutMode: ready(place, 1)
-std.androidscreen.WindowLook.set_layoutInDisplayCutoutMode: ready(place, 1)
-std.androidscreen.WindowManager.getDefaultDisplay: ready(place, 1)
-std.androidscreen.activity: aligned(with(|a| a.activity))
-std.androidscreen.activity_object: aligned(ptr_peek(activity()).object)
-std.androidscreen.activity_object: ready(activity(), 1)
-std.androidscreen.activity_object: ready(int_to_ptr(ptr_peek(activity()).object), 1)
-std.androidscreen.begins: inside(ptr_peek(activity).callbacks, 1)
-std.androidscreen.begins: ready(activity, 1)
-std.androidscreen.begins: ready(activity, 1)
-std.androidscreen.begins: ready(app_cell(), 1) && inside(app_cell(), 1)
-std.androidscreen.has_app: ready(app_cell(), 1)
-std.androidscreen.jni_Typist_2_called: aligned(ptr_to_int(this))
-std.androidscreen.jni_Typist_2_called: ready(ptr_cast(this), 1)
-std.androidscreen.keep_log: ready(addr_of(ptr_load(place()).12), 1) && inside(addr_of(ptr_load(place()).12), 1)
-std.androidscreen.leave: ready(is_logged, 1)
-std.androidscreen.mark: Vec keeps `inside(ptr, cap) && len <= cap` when returned
-std.androidscreen.mark: Vec keeps `owned(ptr, cap)` when returned
-std.androidscreen.mark: Vec keeps `ready(ptr, len)` when returned
-std.androidscreen.new_desk: ready(app_cell(), 1)
-std.androidscreen.next: lasting(waiting, 1)
-std.androidscreen.offer: aligned(typist)
-std.androidscreen.offer: ready(int_to_ptr(typist), 1)
-std.androidscreen.on_shown: aligned(told)
-std.androidscreen.on_shown: ready(int_to_ptr(told), 1)
-std.androidscreen.paint: aligned(place[0])
-std.androidscreen.paint: inside(ptr_add(row, x), 1)
-std.androidscreen.paint: within(int_to_ptr(place[0]), y * about.stride as usize)
-std.androidscreen.paint: within(row, x)
-std.androidscreen.place: aligned(atomic_load(app_cell()))
-std.androidscreen.place: ready(app_cell(), 1)
-std.androidscreen.prepare_entry: ready(activity, 1)
-std.androidscreen.prepare_entry: ready(activity, 1)
-std.androidscreen.prepare_entry: ready(each, 1)
-std.androidscreen.prepare_entry: ready(each, 1)
-std.androidscreen.prepare_entry: ready(environ(), 1)
-std.androidscreen.prepare_entry: within(each, 1)
-std.androidscreen.prepare_window: aligned(before)
-std.androidscreen.show: aligned(told)
-std.androidscreen.show: inside(int_to_ptr(told), 1)
-std.androidscreen.show_keyboard: aligned(typist)
-std.androidscreen.show_keyboard: ready(int_to_ptr(typist), 1)
-std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
-std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
-std.androidscreen.stop_asking: aligned(at)
-std.androidscreen.with: alone(place(), 1)
-std.androidscreen.with: lasting(turn, 1) || guards(turn, |v| v != 0 || parts(turn, 1, 1))
-std.androidscreen.with: ready(place(), 1)
-std.appkit.act: ready(p, 1)
-std.appkit.answered: alone(p, 1)
-std.appkit.answered: ptr_peek(p).asker != 0 && lasting(fiber_at(ptr_peek(p).asker), 1)
-std.appkit.answered: ready(p, 1)
-std.appkit.ask: alone(p, 1)
-std.appkit.ask: ready(ptr_peek(p).view, 1)
-std.appkit.ask_frame: alone(p, 1)
-std.appkit.ask_frame: alone(p, 1)
-std.appkit.ask_frame: ready(link, 1)
-std.appkit.ask_frame: ready(p, 1)
-std.appkit.ask_frame: ready(p, 1)
-std.appkit.ask_frame: ready(ptr_peek(p).view, 1)
-std.appkit.below: aligned(ptr_to_int(list.give_up()))
-std.appkit.below: aligned(ptr_to_int(t.element))
-std.appkit.below: ready(p, 1)
-std.appkit.bytes_of: ready(at, data.length())
-std.appkit.caret_on_screen: ready(pane_of(me), 1)
-std.appkit.children: lasting(p, 1)
-std.appkit.close: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.appkit.close: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.appkit.close: Vec keeps `owned(ptr, cap)` when left
-std.appkit.close: Vec keeps `ready(ptr, len)` when left
-std.appkit.close: aligned(ptr_peek(p).desk)
-std.appkit.close: aligned(ptr_to_int(link))
-std.appkit.close: aligned(ptr_to_int(ptr_peek(p).view))
-std.appkit.close: aligned(ptr_to_int(window))
-std.appkit.close: alone(p, 1)
-std.appkit.close: alone(p, 1)
-std.appkit.close: ready(link, 1)
-std.appkit.close: ready(window, 1)
-std.appkit.close: ready(window, 1)
-std.appkit.close: ready(window, 1)
-std.appkit.cursor_update: ready(pane_of(me), 1)
-std.appkit.describe: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.appkit.describe: Vec keeps `owned(ptr, cap)` when passed
-std.appkit.describe: Vec keeps `ready(ptr, len)` when passed
-std.appkit.describe: aligned(ptr_to_int(element))
-std.appkit.describe: aligned(ptr_to_int(ptr_peek(p).view))
-std.appkit.describe: aligned(ptr_to_int(t.element))
-std.appkit.describe: aligned(ptr_to_int(t.element))
-std.appkit.describe: aligned(ptr_to_int(t.element))
-std.appkit.describe: alone(p, 1)
-std.appkit.describe: inside(spot_of(ptr_cast(t.element)), 1)
-std.appkit.described: aligned(ptr_to_int(text))
-std.appkit.described: ready(ptr_cast(text), 1)
-std.appkit.described: ready(text_in(text, inner), 1)
-std.appkit.drag: aligned(ptr_to_int(addr_of(item.get())))
-std.appkit.drag: ready(ptr_peek(p).view, 1)
-std.appkit.drag_over: ready(p, 1)
-std.appkit.element_of: aligned(ptr_to_int(t.element))
-std.appkit.element_of: ready(p, 1)
-std.appkit.every: ready(p, 1)
-std.appkit.every: ready(window, 1)
-std.appkit.focused_node: aligned(ptr_to_int(ptr_peek(p).view))
-std.appkit.focused_node: aligned(ptr_to_int(t.element))
-std.appkit.focused_node: lasting(p, 1)
-std.appkit.forget_nodes: lasting(pane_at(at), 1)
-std.appkit.frame_now: alone(p, 1)
-std.appkit.frame_now: ready(p, 1)
-std.appkit.give_screen_a_program: aligned(ptr_to_int(ptr_peek(pane_at(ptr_peek(d).first)).view))
-std.appkit.give_screen_a_program: alone(d, 1)
-std.appkit.give_screen_a_program: ready(pane_at(ptr_peek(d).first), 1)
-std.appkit.has_marked: ready(pane_of(me), 1)
-std.appkit.hear_letters: aligned(ptr_to_int(addr_of(event)))
-std.appkit.hear_letters: ready(p, 1)
-std.appkit.hit_test: aligned(ptr_to_int(ptr_peek(p).view))
-std.appkit.hit_test: aligned(ptr_to_int(t.element))
-std.appkit.hit_test: lasting(p, 1)
-std.appkit.insert_text: ready(p, 1)
-std.appkit.is_dark: aligned(ptr_to_int(addr_of(dark.get())))
-std.appkit.is_dark: aligned(ptr_to_int(addr_of(light.get())))
-std.appkit.is_read: alone(p, 1)
-std.appkit.items_of: aligned(ptr_to_int(addr_of(first.get())))
-std.appkit.items_of: aligned(ptr_to_int(addr_of(item.get())))
-std.appkit.key_down: ready(p, 1)
-std.appkit.key_up: ready(p, 1)
-std.appkit.leave_desk: aligned(ptr_to_int(ptr_peek(pane_at(first)).view))
-std.appkit.leave_desk: alone(at, 1)
-std.appkit.leave_desk: alone(d, 1)
-std.appkit.leave_desk: ready(at, 1)
-std.appkit.leave_desk: ready(d, 1)
-std.appkit.leave_desk: ready(pane_at(first), 1)
-std.appkit.lent: aligned(ptr_to_int(of(text).give_up()))
-std.appkit.look_again: ready(p, 1)
-std.appkit.looks_changed: ready(pane_of(me), 1)
-std.appkit.marked_range: ready(pane_of(me), 1)
-std.appkit.menu_of: ready(t, 1)
-std.appkit.new_node: aligned(ptr_to_int(node))
-std.appkit.new_node: inside(spot_of(ptr_cast(node)), 1)
-std.appkit.no_attributes: aligned(ptr_to_int(list.give_up()))
-std.appkit.node_children: ready(p, 1)
-std.appkit.node_frame: ready(p, 1)
-std.appkit.node_frame: ready(ptr_peek(p).view, 1)
-std.appkit.node_is_enabled: ready(p, 1)
-std.appkit.node_is_focused: ready(p, 1)
-std.appkit.node_label: ready(p, 1)
-std.appkit.node_parent: aligned(ptr_to_int(ptr_peek(p).view))
-std.appkit.node_parent: ready(p, 1)
-std.appkit.node_role: ready(p, 1)
-std.appkit.node_value: aligned(ptr_to_int(number.give_up()))
-std.appkit.node_value: ready(p, 1)
-std.appkit.node_window: aligned(ptr_to_int(window))
-std.appkit.node_window: ready(p, 1)
-std.appkit.open: aligned(desk)
-std.appkit.open: aligned(ptr_to_int(view))
-std.appkit.open: aligned(ptr_to_int(view))
-std.appkit.open: alone(d, 1)
-std.appkit.open: alone(p, 1)
-std.appkit.open: alone(p, 1)
-std.appkit.open: inside(p, 1)
-std.appkit.open: lasting(d, 1)
-std.appkit.open: ready(d, 1)
-std.appkit.open: ready(p, 1)
-std.appkit.open: ready(view, 1)
-std.appkit.open: ready(window, 1)
-std.appkit.pane_at: aligned(at)
-std.appkit.pane_of: aligned(ptr_to_int(addr_of(me)))
-std.appkit.pick_files: alone(p, 1)
-std.appkit.pick_files: ready(ptr_peek(p).view, 1)
-std.appkit.pick_place: alone(p, 1)
-std.appkit.pick_place: ready(ptr_peek(p).view, 1)
-std.appkit.pop_up: alone(p, 1)
-std.appkit.pop_up: ready(v, 1)
-std.appkit.pops_up: aligned(ptr_to_int(menu))
-std.appkit.pops_up: alone(pane_of(me), 1)
-std.appkit.pops_up: ready(menu, 1)
-std.appkit.pops_up: ready(p, 1)
-std.appkit.pops_up: ready(pane_of(me), 1)
-std.appkit.pops_up: ready(pane_of(me), 1)
-std.appkit.set_composed: alone(p, 1)
-std.appkit.set_composed: ready(p, 1)
-std.appkit.set_cursor: alone(p, 1)
-std.appkit.set_cursor: ready(p, 1)
-std.appkit.set_full: ready(pane_at(at), 1)
-std.appkit.set_size: ready(pane_at(at), 1)
-std.appkit.set_size: ready(ptr_peek(pane_at(at)).view, 1)
-std.appkit.should_quit: aligned(ptr_peek(pane_of(me)).desk)
-std.appkit.should_quit: ready(int_to_ptr(ptr_peek(pane_of(me)).desk), 1)
-std.appkit.should_quit: ready(p, 1)
-std.appkit.should_quit: ready(pane_of(me), 1)
-std.appkit.show_menus: aligned(desk)
-std.appkit.show_menus: alone(int_to_ptr(desk), 1)
-std.appkit.show_menus: ready(int_to_ptr(desk), 1)
-std.appkit.state: ready(pane_at(at), 1)
-std.appkit.state: ready(ptr_peek(pane_at(at)).view, 1)
-std.appkit.surface: ready(pane_at(at), 1)
-std.appkit.take_drops: alone(p, 1)
-std.appkit.take_drops: ready(p, 1)
-std.appkit.take_drops: ready(ptr_peek(p).view, 1)
-std.appkit.take_text: alone(p, 1)
-std.appkit.take_text: alone(p, 1)
-std.appkit.take_text: ready(ptr_peek(p).view, 1)
-std.appkit.tell: alone(waiting_of(p), 1)
-std.appkit.tell: ready(p, 1)
-std.appkit.texts: aligned(ptr_to_int(addr_of(text.get())))
-std.appkit.tick: alone(p, 1)
-std.appkit.tick: ready(p, 1)
-std.appkit.told_at: aligned(ptr_to_int(view))
-std.appkit.told_at: ready(p, 1)
-std.appkit.told_at: ready(spot_of(node), 1)
-std.appkit.unmark: ready(p, 1)
-std.appkit.wait_for_answer: alone(p, 1)
-std.appkit.wait_for_answer: ready(p, 1)
-std.appkit.window_of: ready(pane_at(at), 1)
-std.appkit.window_of: ready(window, 1)
 std.attached.attach: aligned(known)
 std.attached.attach: inside(ptr_add(block, FIRST_FREE_WORD + 2 + i), 1)
 std.attached.attach: lent(ptr_add(block, FIRST_FREE_WORD + 3 + count), 1)
@@ -1830,11 +1232,6 @@ std.collections.MinHeap<T>.sift_down: ready(ptr_add(p, parent), 1)
 std.collections.MinHeap<T>.sift_down: within(p, i)
 std.collections.MinHeap<T>.sift_down: within(p, i)
 std.collections.MinHeap<T>.sift_down: within(p, parent)
-std.com.method: aligned(object)
-std.com.method: aligned(ptr_load(int_to_ptr(object)))
-std.com.method: ready(int_to_ptr(object), 1)
-std.com.method: ready(ptr_add(table, index), 1)
-std.com.method: within(table, index)
 std.context.Room.begin: aligned(texts - HEAD)
 std.context.Room.begin: aligned_to(texts - HEAD, 16) && inside(int_to_ptr(texts - HEAD - 192), 24)
 std.context.Room.begin: inside(int_to_ptr(texts - HEAD), 1)
@@ -2045,28 +1442,6 @@ std.dice.state_at: aligned(at)
 std.dice.taken_at: ready(state_at(at), 1)
 std.dice.turn_to_next: aligned(ptr_peek(s).next)
 std.dice.turn_to_next: ready(int_to_ptr(ptr_peek(s).next), 1)
-std.direct.Commands.put: aligned(chunk.at + from)
-std.direct.Commands.put: apart(int_to_ptr(chunk.at + from), slice_ptr(items), items.len)
-std.direct.Commands.put: inside(int_to_ptr(chunk.at + from), items.len)
-std.direct.Gpu.buffer: aligned(chunk.at)
-std.direct.Gpu.buffer: apart(int_to_ptr(chunk.at), slice_ptr(items), items.len)
-std.direct.Gpu.buffer: inside(int_to_ptr(chunk.at), items.len)
-std.direct.Gpu.read: aligned(buffer.chunk.at)
-std.direct.Gpu.read: ready(int_to_ptr(buffer.chunk.at), buffer.len)
-std.direct.Gpu.read_texture: ready(int_to_ptr(chunk.at + pitch * y), row)
-std.direct.Gpu.write: aligned(buffer.chunk.at)
-std.direct.Gpu.write: apart(int_to_ptr(buffer.chunk.at), slice_ptr(items), items.len)
-std.direct.Gpu.write: inside(int_to_ptr(buffer.chunk.at), items.len)
-std.direct.bytes_of: ready(int_to_ptr(blob_get_buffer_pointer(blob)), blob_get_buffer_size(blob))
-std.direct.change: aligned(core)
-std.direct.change: alone(int_to_ptr(core), 1)
-std.direct.change: ready(int_to_ptr(core), 1)
-std.direct.look: aligned(core)
-std.direct.look: ready(int_to_ptr(core), 1)
-std.direct.put_uploads: apart(ptr_add(into, pitch * y), slice_ptr(look(c).staged[u.from + row * y..]), row)
-std.direct.put_uploads: inside(ptr_add(into, pitch * y), row)
-std.direct.put_uploads: ready(slice_ptr(look(c).staged[u.from + row * y..]), row)
-std.direct.put_uploads: within(into, pitch * y)
 std.fakedisk.FakeDisk.change: alone(self.state, 1)
 std.fakedisk.FakeDisk.give_back: owned(ptr_cast(self.state), size_of())
 std.fakedisk.FakeFiles.change: alone(self.disk.state, 1)
@@ -2161,7 +1536,6 @@ std.fmt.put_hex_digits: within(to, at)
 std.fmt.write_hex: within(to, count)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
-std.fonts.Faces.line: ready(kCTFontAttributeName(), 1)
 std.freebsd.described: aligned(into)
 std.freebsd.described: inside(int_to_ptr(into), 1)
 std.freebsd.end_names_with_zero: inside(here, 1)
@@ -2603,20 +1977,6 @@ std.leaks.word: aligned(at)
 std.leaks.word: ready(int_to_ptr(at), 1)
 std.leaks.write: inside(block(book, i), 1)
 std.line.waiter_at: aligned(at)
-std.linuxscreen.hub: Hub keeps `lasting(int_to_ptr(address), 1)` when built
-std.linuxscreen.nudge: pumper != 0 && lasting(fiber_at(pumper), 1)
-std.linuxscreen.place_of: aligned(d.address)
-std.linuxscreen.pump: waiter != 0 && lasting(fiber_at(waiter), 1)
-std.linuxscreen.pump: waits != 0 && lasting(fiber_at(waits), 1)
-std.linuxscreen.set: alone(place_of(d), 1)
-std.linuxscreen.set_waiter: alone(int_to_ptr(waiting_in(d, number)), 1)
-std.linuxscreen.set_waiter: ready(int_to_ptr(waiting_in(d, number)), 1)
-std.linuxscreen.sheet: aligned(at)
-std.linuxscreen.sheet: ready(int_to_ptr(at), 1)
-std.linuxscreen.waiting: aligned(at)
-std.linuxscreen.waiting: ready(int_to_ptr(at), 1)
-std.linuxscreen.waiting_in: ensures aligned(result) && lasting(int_to_ptr(result), 1)
-std.linuxscreen.with_link: alone(place_of_link(d), 1)
 std.lock.Cradle: several threads may use it at once
 std.lock.Gate: several threads may use it at once
 std.lock.Lock: several threads may use it at once
@@ -2672,31 +2032,6 @@ std.mem.Loose<T>.get: ready(loose_cast(addr_of(self)), 1)
 std.mem.Loose<T>.of: ready(loose_cast(addr_of(value)), 1)
 std.mem.Loose<T>.set: inside(loose_cast(addr_of(self)), 1)
 std.memory.Keeps<T>.at: aligned(address)
-std.metal.Commands.put: apart(ptr_add(room.contents(), at), slice_ptr(items), items.len)
-std.metal.Commands.put: inside(ptr_add(room.contents(), at), items.len)
-std.metal.Commands.put: within(room.contents(), at)
-std.metal.Gpu.buffer: aligned(ptr_to_int(own.get().contents()))
-std.metal.Gpu.buffer: apart(ptr_cast(own.get().contents()), slice_ptr(items), items.len)
-std.metal.Gpu.buffer: inside(ptr_cast(own.get().contents()), items.len)
-std.metal.Gpu.close: aligned(ring)
-std.metal.Gpu.layer: aligned(ptr_to_int(surface(window)))
-std.metal.Gpu.layer: ready(ptr_cast(surface(window)), 1)
-std.metal.Gpu.open: inside(ring, 1)
-std.metal.Gpu.read: aligned(ptr_to_int(buffer.own.get().contents()))
-std.metal.Gpu.read: ready(ptr_cast(buffer.own.get().contents()), buffer.len)
-std.metal.Gpu.write: aligned(ptr_to_int(buffer.own.get().contents()))
-std.metal.Gpu.write: apart(ptr_cast(buffer.own.get().contents()), slice_ptr(items), items.len)
-std.metal.Gpu.write: inside(ptr_cast(buffer.own.get().contents()), items.len)
-std.metal.change: aligned(ring)
-std.metal.change: alone(int_to_ptr(ring), 1)
-std.metal.change: ready(int_to_ptr(ring), 1)
-std.metal.drop_object: aligned(at)
-std.metal.look: aligned(ring)
-std.metal.look: ready(int_to_ptr(ring), 1)
-std.metal.made_at: ready(at, 1)
-std.metal.object: aligned(at)
-std.metal.object: ready(int_to_ptr(at), 1)
-std.metal.remember: inside(at, 1)
 std.net.look_up_on_windows: aligned(address)
 std.net.look_up_on_windows: apart(ptr_cast(addr_of(words)), int_to_ptr(address), size)
 std.net.look_up_on_windows: ready(at, 1)
@@ -2732,31 +2067,6 @@ std.objc.seen_as: aligned(ptr_to_int(addr_of(object)))
 std.objc.seen_as: ready(ptr_cast(addr_of(object)), 1)
 std.objc.state_at: aligned(at)
 std.objc.target_of: ready(at, 1)
-std.oledrop.ask: aligned(texts)
-std.oledrop.ask: ready(int_to_ptr(texts), answers as usize + 2)
-std.oledrop.ask_data: lent(into, 1)
-std.oledrop.ask_data: ready(addr_of(ptr_load(own).1), 1) && inside(addr_of(ptr_load(own).1), 1)
-std.oledrop.ask_source: lent(into, 1)
-std.oledrop.ask_target: lent(into, 1)
-std.oledrop.drag: aligned(CoTaskMemAlloc(size_of()))
-std.oledrop.drag: aligned(clip)
-std.oledrop.drag: inside(place, 1)
-std.oledrop.drag: ready(int_to_ptr(clip), 1)
-std.oledrop.get: apart(int_to_ptr(GlobalLock(copy)), int_to_ptr(GlobalLock(from)), bytes)
-std.oledrop.get: inside(int_to_ptr(GlobalLock(copy)), bytes)
-std.oledrop.get: ready(int_to_ptr(GlobalLock(from)), bytes)
-std.oledrop.has_format: lent(own, 1) && lent(wanted, 1)
-std.oledrop.is_known: aligned(ptr_to_int(id))
-std.oledrop.is_known: ready(ptr_add(words, 1), 1)
-std.oledrop.is_known: ready(ptr_add(words, 2), 1)
-std.oledrop.is_known: ready(ptr_add(words, 3), 1)
-std.oledrop.is_known: ready(words, 1)
-std.oledrop.list: aligned(ptr_to_int(addr_of(ptr_load(own).3)))
-std.oledrop.list: inside(into, 1)
-std.oledrop.list: ready(own, 1)
-std.oledrop.plain: inside(addr_of(ptr_load(into).1), 1)
-std.oledrop.watch: aligned(CoTaskMemAlloc(size_of()))
-std.oledrop.watch: inside(place, 1)
 std.orders.Said.number: inside(int_to_ptr(self.at + self.len), 1)
 std.orders.Said.text: apart(int_to_ptr(self.at + self.len), slice_ptr(text.bytes()), n)
 std.orders.Said.text: inside(int_to_ptr(self.at + self.len), n)
@@ -3253,14 +2563,6 @@ std.paging.split: aligned(table)
 std.paging.split: inside(ptr_add(int_to_ptr(table), i), 1)
 std.paging.split: ready(place, 1)
 std.paging.split: within(int_to_ptr(table), i)
-std.pixels.Pixels.draw: aligned(ptr_to_int(bytes.start()))
-std.pixels.Pixels.draw: aligned(self.plain)
-std.pixels.Pixels.draw: alone(place, count)
-std.pixels.Pixels.draw: alone(start, count)
-std.pixels.Pixels.draw: ready(place, count)
-std.pixels.Pixels.draw: ready(start, count)
-std.pixels.Pixels.draw: within(ptr_cast(bytes.start()), sheet * count)
-std.pixels.Pixels.drop_all: mine(int_to_ptr(self.plain), self.width as usize * self.height as usize * 4)
 std.port.length_of_message: aligned(at)
 std.port.length_of_message: aligned(message[2])
 std.port.length_of_message: ready(int_to_ptr(at), 1)
@@ -3439,54 +2741,6 @@ std.sample.block_at_work: aligned(ptr_load(ptr_add(thread_ptr(), TEST_WORD)))
 std.sample.block_at_work: ensures lasting(result, WORDS)
 std.sample.new_trial: Trial keeps `lasting(block, WORDS)` when built
 std.sample.new_trial: aligned(shared)
-std.screen.FakeScreen.count: ready(s, 1)
-std.screen.FakeScreen.send: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.screen.FakeScreen.send: Vec keeps `owned(ptr, cap)` when left
-std.screen.FakeScreen.send: Vec keeps `ready(ptr, len)` when left
-std.screen.FakeScreen.send: alone(sheet, 1)
-std.screen.FakeScreen.sheet: ensures lasting(result, 1)
-std.screen.FakeScreen.tick: alone(sheet, 1)
-std.screen.FakeScreen.type_text: Vec keeps `inside(ptr, cap) && len <= cap` when built
-std.screen.FakeScreen.type_text: Vec keeps `owned(ptr, cap)` when built
-std.screen.FakeScreen.type_text: Vec keeps `ready(ptr, len)` when built
-std.screen.FakeScreen.will_answer: alone(self.room, 1)
-std.screen.FakeScreen.will_pick: alone(self.room, 1)
-std.screen.FakeScreenHandler.ask: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.screen.FakeScreenHandler.ask: Vec keeps `owned(ptr, cap)` when passed
-std.screen.FakeScreenHandler.ask: alone(self.screen.room, 1)
-std.screen.FakeScreenHandler.ask_frame: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.close: aligned(end_of(window))
-std.screen.FakeScreenHandler.close: alone(int_to_ptr(end_of(window)), 1)
-std.screen.FakeScreenHandler.close: ready(int_to_ptr(end_of(window)), 1)
-std.screen.FakeScreenHandler.copy: alone(self.screen.room, 1)
-std.screen.FakeScreenHandler.describe: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.open: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.screen.FakeScreenHandler.open: Vec keeps `owned(ptr, cap)` when passed
-std.screen.FakeScreenHandler.open: alone(self.screen.room, 1)
-std.screen.FakeScreenHandler.set_cursor: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.set_full: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.set_size: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.set_title: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.set_unsaved: alone(sheet_of(window), 1)
-std.screen.FakeScreenHandler.take_text: alone(sheet_of(window), 1)
-std.screen.SystemScreen.ask: lasting(pane_at(pane_of(window)), 1)
-std.screen.SystemScreen.close: lasting(pane_at(pane), 1)
-std.screen.SystemScreen.describe: lasting(pane_at(pane_of(window)), 1)
-std.screen.SystemScreen.drag: lasting(pane_at(pane_of(window)), 1)
-std.screen.SystemScreen.next: lasting(int_to_ptr(waiting), 1)
-std.screen.SystemScreen.pick_files: lasting(pane_at(pane_of(window)), 1)
-std.screen.SystemScreen.pick_place: lasting(pane_at(pane_of(window)), 1)
-std.screen.SystemScreen.pop_up: lasting(pane_at(pane_of(window)), 1)
-std.screen.SystemScreen.take_text: lasting(pane_at(pane_of(window)), 1)
-std.screen.Waiting.add: self.waiter != 0 && lasting(fiber_at(self.waiter), 1)
-std.screen.sheet_of: aligned(pane_of(window))
-std.screen.sheet_of: ensures lasting(result, 1)
-std.screen.take: alone(from, 1)
-std.screen.take: alone(from, 1)
-std.screen.take: ready(from, 1)
-std.screen.take: ready(from, 1)
-std.screen.wait_for: alone(at, 1)
-std.screen.wait_for: ready(at, 1)
 std.seal.read_block: ready(ptr_add(p, at), N)
 std.seal.read_block: within(p, at)
 std.shader.Shader.words: aligned(ptr_to_int(slice_ptr(self.code)))
@@ -4156,37 +3410,6 @@ std.vec.Vec<T>.swap_remove: ready(ptr_add(self.ptr, self.len), 1)
 std.vec.vec_with_len: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when returned
-std.vulkan.Commands.show: apart(int_to_ptr(shared.at + bytes * face), int_to_ptr(seen), bytes)
-std.vulkan.Commands.show: inside(int_to_ptr(shared.at + bytes * face), bytes)
-std.vulkan.Commands.show: ready(int_to_ptr(seen), bytes)
-std.vulkan.Gpu.buffer: aligned(chunk.at)
-std.vulkan.Gpu.buffer: apart(int_to_ptr(chunk.at), slice_ptr(items), items.len)
-std.vulkan.Gpu.buffer: inside(int_to_ptr(chunk.at), items.len)
-std.vulkan.Gpu.open: aligned(c)
-std.vulkan.Gpu.read: aligned(buffer.chunk.at)
-std.vulkan.Gpu.read: ready(int_to_ptr(buffer.chunk.at), buffer.len)
-std.vulkan.Gpu.read_texture: ready(int_to_ptr(chunk.at), bytes)
-std.vulkan.Gpu.write: aligned(buffer.chunk.at)
-std.vulkan.Gpu.write: apart(int_to_ptr(buffer.chunk.at), slice_ptr(items), items.len)
-std.vulkan.Gpu.write: inside(int_to_ptr(buffer.chunk.at), items.len)
-std.vulkan.change: aligned(core)
-std.vulkan.change: alone(int_to_ptr(core), 1)
-std.vulkan.change: ready(int_to_ptr(core), 1)
-std.vulkan.look: aligned(core)
-std.vulkan.look: ready(int_to_ptr(core), 1)
-std.vulkan.make_chunk: aligned(ptr_to_int(addr_of(at)))
-std.vulkan.put_bytes: apart(at, slice_ptr(items), items.len)
-std.vulkan.put_bytes: inside(at, items.len)
-std.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
-std.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
-std.vulkan.put_uploads: apart(at, slice_ptr(look(c).staged), bytes)
-std.vulkan.put_uploads: inside(at, bytes)
-std.vulkan.put_uploads: ready(slice_ptr(look(c).staged), bytes)
-std.vulkan.room_of: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.vulkan.room_of: Vec keeps `owned(ptr, cap)` when passed
-std.vulkan.room_of: Vec keeps `ready(ptr, len)` when passed
 std.wasi.byte: ready(int_to_ptr(at), 1)
 std.wasi.call: aligned(b) && lent(int_to_ptr(b), 18)
 std.wasi.call: aligned(c) && lent(int_to_ptr(c), 18)
@@ -4340,6 +3563,11 @@ std.watch.place_of: ready(place, 1) && inside(place, 1)
 std.watch.place_of: ready(ptr_add(place, 1), 1) && inside(ptr_add(place, 1), 1)
 std.watch.place_of: within(table, (first + n) % PLACES * 2)
 std.win32.MAKEINTRESOURCEW: aligned(id as usize)
+std.win32.com_method: aligned(object)
+std.win32.com_method: aligned(ptr_load(int_to_ptr(object)))
+std.win32.com_method: ready(int_to_ptr(object), 1)
+std.win32.com_method: ready(ptr_add(table, index), 1)
+std.win32.com_method: within(table, index)
 std.windows.Place.find: within(units, start)
 std.windows.alarm: ready(timer, 1)
 std.windows.answer_signals_as_usual: inside(h, 1)
@@ -4892,71 +4120,3 @@ std.windows.write_to_console: within(out, n)
 std.windows.write_to_console: within(out, n)
 std.windows.write_to_console: within(out, n)
 std.windows.write_units: within(units, at)
-std.winscreen.ask: lasting(int_to_ptr(at), 1)
-std.winscreen.ask: ready(own, 1)
-std.winscreen.ask_there: aligned(at)
-std.winscreen.begin: lasting(desk_at(at), 1)
-std.winscreen.begin: ready(begun, 1)
-std.winscreen.change_at: alone(s, 1)
-std.winscreen.change_at: ready(s, 1)
-std.winscreen.desk: ready(d, 1)
-std.winscreen.desk_at: aligned(at)
-std.winscreen.drag: ready(sheet(s).desk, 1)
-std.winscreen.drag_there: aligned(at)
-std.winscreen.drag_there: aligned(g.clip)
-std.winscreen.drag_there: alone(int_to_ptr(g.clip), 1)
-std.winscreen.drag_there: ready(int_to_ptr(g.clip), 1)
-std.winscreen.hear: aligned(first)
-std.winscreen.hear: aligned(second as usize)
-std.winscreen.hear: ready(int_to_ptr(second as usize), 1)
-std.winscreen.hear: ready(order, 1)
-std.winscreen.hear: ready(order, 1)
-std.winscreen.hear_dead: Vec keeps `inside(ptr, cap) && len <= cap` when built
-std.winscreen.hear_dead: Vec keeps `owned(ptr, cap)` when built
-std.winscreen.hear_dead: Vec keeps `ready(ptr, len)` when built
-std.winscreen.hear_text: Vec keeps `inside(ptr, cap) && len <= cap` when built
-std.winscreen.hear_text: Vec keeps `owned(ptr, cap)` when built
-std.winscreen.hear_text: Vec keeps `ready(ptr, len)` when built
-std.winscreen.hear_window: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.winscreen.hear_window: Vec keeps `owned(ptr, cap)` when passed
-std.winscreen.hear_window: aligned(second as usize)
-std.winscreen.hear_window: aligned(second as usize)
-std.winscreen.hear_window: alone(limits, 1)
-std.winscreen.hear_window: ready(int_to_ptr(second as usize), 1)
-std.winscreen.hear_window: ready(limits, 1)
-std.winscreen.locked: alone(d, 1)
-std.winscreen.locked: ready(d, 1)
-std.winscreen.memory_with: apart(int_to_ptr(GlobalLock(memory)), slice_ptr(bytes), bytes.len)
-std.winscreen.memory_with: inside(int_to_ptr(GlobalLock(memory)), bytes.len)
-std.winscreen.new_drag: lasting(int_to_ptr(at), 1)
-std.winscreen.next: lasting(int_to_ptr(ptr_to_int(waiting)), 1)
-std.winscreen.open: lasting(int_to_ptr(at), 1)
-std.winscreen.open: ready(own, 1)
-std.winscreen.open_there: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.winscreen.open_there: Vec keeps `owned(ptr, cap)` when passed
-std.winscreen.open_there: aligned(at)
-std.winscreen.open_there: aligned(ptr_peek(o).wish)
-std.winscreen.open_there: ready(int_to_ptr(ptr_peek(o).wish), 1)
-std.winscreen.pace_thread: inside(addr_of(desk(d).flushed_at), 1)
-std.winscreen.pick: lasting(int_to_ptr(at), 1)
-std.winscreen.pick: ready(own, 1)
-std.winscreen.pick_there: aligned(at)
-std.winscreen.png_of: ready(sheet(sheet_at(at)).desk, 1)
-std.winscreen.pop_up: lasting(int_to_ptr(at), 1)
-std.winscreen.pop_up_there: aligned(at)
-std.winscreen.pop_up_there: aligned(p.choices)
-std.winscreen.pop_up_there: ready(int_to_ptr(p.choices), p.count)
-std.winscreen.put_memory: ready(int_to_ptr(place), GlobalSize(memory))
-std.winscreen.set: alone(s, 1)
-std.winscreen.set: ready(s, 1)
-std.winscreen.sheet: ready(s, 1)
-std.winscreen.sheet_at: aligned(at)
-std.winscreen.turn_of: ensures lasting(result, 1)
-std.winscreen.window_thread: alone(d, 1)
-std.wire.SharedBytes.bytes: ready(self.start(), self.len)
-std.wire.SharedBytes.change: alone(self.start(), self.len)
-std.wire.SharedBytes.change: ready(self.start(), self.len)
-std.wire.SharedBytes.close: mine(int_to_ptr(at), len)
-std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
-std.wire.Wire.fill: Vec keeps `owned(ptr, cap)` when left
-std.wire.Wire.fill: ready(into, n as usize)

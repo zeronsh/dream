@@ -114,7 +114,7 @@ impl Debug for Object {
 @inline
 pub fn known(place: ptr<ptr<Selector>>) -> ptr<Selector> { place.load() }
 
-@internal
+@raw
 @inline
 pub fn code_at<A, R>(code: Function<A, R>) -> usize { code.address() }
 
@@ -720,7 +720,7 @@ pub fn cast<T, U>(object: view T) -> view U
     seen_as(object)
 }
 
-@internal
+@raw
 @inline
 pub fn seen_as<T, U>(object: view T) -> view U { addr_of(object).cast<U>().peek() }
 

@@ -275,7 +275,7 @@ memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@sh
         (".store(value)", "follows from `len < room` and the invariant"),
     ]),
     topic!("assembly", "what only C and assembly have: instructions, own symbols, code that is made", "\
-Look first: `std.bits` and the methods of numbers count, rotate and swap; `Simd` has the vector instructions that all machines share, `std.sync` the atomic ones and fences, `std.cpu` prefetch, pause and what the machine can do.
+Look first: the methods of numbers count, rotate and swap bits; `Simd` has the vector instructions that all machines share, `std.sync` the atomic ones and fences, `std.cpu` prefetch, pause and what the machine can do.
 For the rest a module marked `@trusted` has `asm x64 fn`, `asm arm64 fn` and `asm riscv64 fn`: one function for a few instructions, assembled into its caller, no call and no fixed registers unless you name them. The compiler assembles by itself, in Intel's order on x64 and
 the maker's own on arm64 and riscv64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
 `a.d`, `a.w`, `a.b` are the lower 32, 16 and 8 bits on x64 and `v.x`, `v.y` parts of a vector, `a.w`, `v.4s`, `v.d[1]` those on arm64. `in rax` fixes a register, `changes rcx, a` lists what is lost. `const` parameters stand for numbers. Labels belong to the text, code cannot jump out of it.
@@ -328,12 +328,14 @@ examples/marbles is an app with touch, Metal and sound.", [
         ("on_ios()", "false here"),
     ]),
     topic!("windows", "windows, keyboard, clipboard, drawing", "\
-`std.screen` is one service for windows of the system. A window is linear and belongs to the thread that opened it; a task waits in `Screen.next` while other tasks go on with files, timers and the network.
+Windows are the package `ui`, which comes with the compiler: `dream add ui`. A program holds only what it uses of it: `ui.window` alone brings no fonts and nothing that draws. Where a desktop of Linux leaves the bar above a window to the program, its title stands there only if the program uses `Fonts`, `Screen.ask` or a menu.
+`ui.window` has one service for windows of the system, `Screen`. A window is linear and belongs to the thread that opened it; a task waits in `Screen.next` while other tasks go on with files, timers and the network.
 Nothing runs and nothing is drawn while nothing changes: a `Frame` comes only after `Screen.ask_frame`, when the screen takes it; asking again in each one makes a film. `Down` and `Up` are keys, `Text`, `Composing` and `Edit` are what the layout,
 dead keys and input methods make of them; they come after `Screen.take_text(window, Some(caret))`. `Closing` is a wish: go on, `Screen.ask` first, or leave the loop. `Screen.describe` tells a screen reader what there is; it answers with `Act`.
 `Screen.copy`, `paste`, `set_menus`, `pick_files`, `take_drops` and `drag` are what they are called. `FakeScreen` stands in for all of it in tests.
-`std.graphics` draws on every system: `gpu.begin().draw_picture(..)` gives a pass, and commands, passes and pictures are linear, so a pass that is not ended does not compile. `std.fonts` lays out text in the fonts of the system,
-`std.paint` puts boxes, shadows and text into one pass. Under `std.graphics` lie `std.metal`, `std.vulkan` and `std.direct` (Direct3D 12), with compute and the shaders of each; `std.pixels` draws without a GPU.
+`ui.graphics` draws on every system: `gpu.begin().draw_picture(..)` gives a pass, and commands, passes and pictures are linear, so a pass that is not ended does not compile. `ui.fonts` lays out text in the fonts of the system,
+`ui.paint` puts boxes, shadows and text into one pass. A game that wants the card and a window only adds the package `gpu`: `gpu.vulkan`, `gpu.metal` and `gpu.direct` (Direct3D 12) with compute and the shaders of each, `gpu.web` for WebGPU;
+`gpu.layer(surface(window))`, with `ui.surface.surface`, joins them. `ui.pixels` draws without a GPU.
 On Linux and Windows menus are their shortcuts only and screen readers hear nothing yet. examples/spineless/planner.dream uses all of it.", [
         ("provide Screen = fake.handler()", "without this line it is a real window"),
         ("Closing => return count", "`defer` closes the window"),
@@ -344,7 +346,8 @@ On Linux and Windows menus are their shortcuts only and screen readers hear noth
         text: "\
 A package is a folder with `dream.toml` (`[package]` with `name` and `version`) and `src/NAME.dream`; `dream new --package NAME` writes one. A program lists what it uses in a
 `dream.toml` of its own, below `[dependencies]`; `dream add` does it and never needs an account or a registry:
-  dream add html                       a package that comes with the compiler: `html`, `sql`
+  dream add html                       a package that comes with the compiler: actor, device, gpu, html, http, regex, sql, systemlog,
+                                       terminal, tls, ui (experimental), walk, watch, web
   dream add ../numbers                 a folder, edited together with the program
   dream add https://host/json          a git repository, held at one commit; `dream update` takes the newest version of the same line
 Then `use json` or `use json.{parse, Value}`. Other modules of a package (`src/json/raw.dream`) are private unless `public = [\"json\", \"json.raw\"]` stands below `[package]`.

@@ -236,7 +236,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
             I::MainAddr => {
                 let Some(main) = self.cx.p.main else {
-                    self.cx.error("E0904", dream_base::Span::NONE, "the app has no `main` function".to_string());
+                    if !self.cx.opts.without_program {
+                        self.cx.error("E0904", dream_base::Span::NONE, "the app has no `main` function".to_string());
+                    }
+                    self.b.trap(TrapCode::Unreachable);
                     return self.dead_place(l);
                 };
                 return self.address_of(I::FnAddr, InstKey { def: main, part: Part::Entry, args: &[] });

@@ -544,6 +544,7 @@ pub fn publish()
 pub fn syscall(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
     requires agreed()
 
+@raw
 @intrinsic("c_call")
 pub fn c_call(name: str, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize
     requires agreed()
@@ -605,6 +606,7 @@ pub fn foreign_closure<F>(f: F, user: i32) -> ptr<u8>
 @intrinsic("on_libc")
 pub fn on_libc() -> bool
 
+@raw
 @intrinsic("windows_call")
 pub fn windows_call<const N: usize>(name: str, words: [usize; N]) -> isize
     requires agreed()
@@ -653,6 +655,7 @@ pub fn on_arm() -> bool
 @intrinsic("on_riscv")
 pub fn on_riscv() -> bool
 
+@raw
 @intrinsic("on_wasm")
 pub fn on_wasm() -> bool
 
@@ -720,9 +723,11 @@ pub fn switch_task(save: ptr<usize>, to: usize, arg: usize, block: ptr<usize>) -
 @raw
 pub fn fn_addr<F>(f: F) -> usize
 
+@raw
 @intrinsic("main_addr")
 pub fn main_addr() -> usize
 
+@raw
 @intrinsic("call_addr")
 pub fn call_addr(address: usize, arg: usize) -> usize
     requires agreed()

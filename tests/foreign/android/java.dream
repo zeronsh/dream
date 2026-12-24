@@ -3,7 +3,7 @@
 use std.c.Foreign
 use std.intrinsics.{addr_of_mut, int_to_ptr}
 use std.jni.{Java, Object, Own, Problem, cast, jni, keep}
-use std.screen.{Screen, ScreenError, Wish}
+use ui.window.{Screen, ScreenError, Wish}
 use std.time.millis
 
 @ordered

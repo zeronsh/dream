@@ -1,4 +1,4 @@
-use std.metal.{Buffer, Commands, Kernel, Layer, Pass, Picture, Pipeline, Shaders, Texture, Work}
+use gpu.metal.{Buffer, Commands, Kernel, Layer, Pass, Picture, Pipeline, Shaders, Texture, Work}
 
 fn longer(mut buffer: Buffer<u8>) { buffer.len = 1 << 30 }
 

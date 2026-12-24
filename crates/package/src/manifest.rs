@@ -26,10 +26,11 @@ pub struct Manifest {
     pub name: Option<String>,
     pub version: Option<Version>,
     pub public: Vec<String>,
+    pub is_experimental: bool,
     pub dependencies: Vec<Dependency>,
 }
 
-const OF_PACKAGE: &[&str] = &["name", "version", "public"];
+const OF_PACKAGE: &[&str] = &["name", "version", "public", "experimental"];
 const OF_DEPENDENCY: &[&str] = &["path", "git", "commit", "folder"];
 
 fn unknown(what: &str, line: usize, known: &[&str], place: &str) -> Mistake {
@@ -182,6 +183,10 @@ impl Manifest {
                         }
                     }
                 }
+                "experimental" => {
+                    let Value::Flag(is_so) = e.value else { return Err(Mistake::at(e.line, "`experimental` is `true` or `false`")) };
+                    self.is_experimental = is_so;
+                }
                 other => return Err(unknown(other, e.line, OF_PACKAGE, "`[package]`")),
             }
         }
@@ -277,6 +282,7 @@ mod tests {
             ("[package]\nversion = \"1.2\"", 2, "three numbers"),
             ("[package]\nname = \"web\"\npublic = [\"routes\"]", 3, "`web.routes`"),
             ("[package]\npublic = [\"web\"]", 2, "needs a `name`"),
+            ("[package]\nname = \"web\"\nexperimental = \"yes\"", 3, "`true` or `false`"),
             ("[package]\nname = \"web\"\n[dependencies]\nweb = { path = \".\" }", 4, "itself"),
             ("[dependencys]", 1, "did you mean `dependencies`"),
             ("[dependencies]\njson = \"^1.0\"", 2, "exact version"),

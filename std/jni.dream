@@ -94,7 +94,7 @@ pub fn enter(env: usize)
     thread_ptr().add(JAVA_WORD).store(env)
 }
 
-@internal
+@raw
 pub fn begin(machine: usize)
     needs Foreign
 {
@@ -107,7 +107,7 @@ pub fn begin(machine: usize)
     atomic_store(machine_cell(), machine)
 }
 
-@internal
+@raw
 @inline
 pub fn code_at<A, R>(code: Function<A, R>) -> usize { code.address() }
 
@@ -116,6 +116,7 @@ pub fn start_of<A, R>(code: Function<A, R>) -> Function<(), ()> {
     Function.at(int_to_ptr<u8>(code.address()))
 }
 
+@symbol("JNI_OnLoad", "android")
 pub foreign fn JNI_OnLoad(machine: usize, unused: usize) -> i32
     needs Foreign
 {

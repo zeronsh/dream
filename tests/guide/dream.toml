@@ -1,2 +1,3 @@
 [dependencies]
+ui = "0.1.0"
 actor = "0.1.0"

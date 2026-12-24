@@ -1,6 +1,7 @@
 use std.c.Foreign
-use std.pixels.Pixels
-use std.screen.{Area, Choice, Clip, Event, Place, Screen, ScreenError, State, Window, Wish}
+use ui.pixels.Pixels
+use ui.{Area, Place}
+use ui.window.{Choice, Clip, Event, Screen, ScreenError, State, Window, Wish}
 
 const FIRST: f64 = 80.0
 const HIGH: f64 = 40.0

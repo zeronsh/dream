@@ -364,7 +364,7 @@ pub fn meld(a: usize, b: usize) -> usize
     }
 }
 
-@internal
+@raw
 pub fn now_nanos() -> u64 {
     sys.nanos(Steady)
 }
@@ -1431,7 +1431,7 @@ pub fn wait_for_host(begin: fn(ticket: u32)) -> i32
     answer_to(ticket, false) else { fail Cancelled.Cancelled }
 }
 
-@internal
+@raw
 pub fn wait_for_page(begin: fn(ticket: u32)) -> i32
     needs Io
 {
@@ -1671,7 +1671,7 @@ pub fn is_cancelled() -> bool {
     fiber_at(this_task()).peek().cut != NOT_CUT
 }
 
-@internal
+@raw
 pub fn this_run() -> usize
     ensures result != 0 && lasting(fiber_at(result), 1)
 {
@@ -1859,7 +1859,7 @@ fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
     false
 }
 
-@internal
+@raw
 pub fn wait_for_any(watched: usize, count: usize, limit: u64) -> usize
     fails IoError
 {
@@ -2251,7 +2251,7 @@ fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize
     0
 }
 
-@internal
+@raw
 pub fn forget_fd(fd: i32) {
     if moves() { return cores.forget(fd) }
     var l = loop_or_none()
@@ -3472,7 +3472,7 @@ pub fn hold_still() -> usize {
     before
 }
 
-@internal
+@raw
 pub fn move_again(before: usize) { thread_ptr().add(STILL_WORD).store(before) }
 
 @internal
@@ -3707,10 +3707,10 @@ fn guest_here() -> usize { of_loop_here(0, |l| l.guest) }
 
 fn has_own_stack(at: usize) -> bool { fiber_at(at).peek().memory != 0 }
 
-@internal
+@raw
 pub fn has_guest() -> bool { guest_here() != 0 }
 
-@internal
+@raw
 pub fn invite(code: usize, given: usize) {
     if has_guest() { return }
     let me = current()
@@ -3755,10 +3755,10 @@ pub fn invite(code: usize, given: usize) {
     thread_ptr().add(STACK_WORD).store(at)
 }
 
-@internal
+@raw
 pub fn given_to_guest() -> usize { outcome_here() }
 
-@internal
+@raw
 pub fn give_turns(events_came: bool) -> Rest {
     let me = current()
     if me == 0 || guest_here() != me { return Rest { wait: FOREVER, events: -1 } }

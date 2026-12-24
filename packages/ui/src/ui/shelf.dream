@@ -1,0 +1,484 @@
+@trusted
+@small
+
+use std.intrinsics.{on_android, on_windows}
+use std.os.{File, FileKind, Mapped, OsEnv, OsFs}
+use ui.png.read_png
+use ui.typeface.{Face, Ink, Step, bounds}
+
+const PLAIN: [str; 14] = [
+    "adwaitasans", "inter", "cantarell", "ubuntusans", "ubuntu", "segoeui", "notosans", "roboto",
+    "opensans", "dejavusans", "liberationsans", "lato", "freesans", "arial"
+]
+
+const EVEN: [str; 12] = [
+    "adwaitamono", "jetbrainsmono", "ubuntusansmono", "ubuntumono", "cascadiamono", "consola",
+    "notosansmono", "firacode", "dejavusansmono", "liberationmono", "freemono", "cour"
+]
+
+const HELPERS: [str; 18] = [
+    "notosanssymbols",
+    "notosanssymbols2",
+    "segoeuisymbol",
+    "seguisym",
+    "notosanscjk",
+    "notosansjp",
+    "notosanssc",
+    "sourcehansans",
+    "droidsansfallbackfull",
+    "droidsansfallback",
+    "wqymicrohei",
+    "msyh",
+    "yugothm",
+    "malgun",
+    "notocoloremoji",
+    "seguiemj",
+    "dejavusans",
+    "unifont"
+]
+
+const NOTHING: u32 = 0xffff_ffff
+
+struct Entry {
+    path: String
+    name: String
+}
+
+struct Loaded {
+    map: Mapped
+    index: usize
+    face: Face
+}
+
+struct Cut {
+    face: u32
+    size: f64
+    smear: f64
+}
+
+pub struct Shelf {
+    entries: Vec<Entry> = []
+    is_read: bool = false
+    loaded: Vec<Loaded> = []
+    known: Map<(u32, u32), u32> = Map.new()
+    cuts: Vec<Cut> = []
+    helpers: Map<u32, u32> = Map.new()
+}
+
+pub struct Shape {
+    left: i32 = 0
+    top: i32 = 0
+    width: usize = 0
+    height: usize = 0
+    bytes: Vec<u8> = []
+}
+
+pub struct Stain {
+    x: f64
+    base: isize
+    room: f64 = 1.0e9
+    color: u32 = 0
+    much: f64 = 1.0
+}
+
+pub fn over(under: u32, color: u32, much: f64) -> u32 {
+    var out = 0u32
+    let left = 255.0 - (color >> 24) as f64 * much
+    for n in 0..4u32 {
+        let (a, b) = ((under >> n * 8 & 255) as f64, (color >> n * 8 & 255) as f64)
+        out |= (a * left / 255.0 + b * much + 0.5).clamp(0.0, 255.0) as u32 << n * 8
+    }
+    out
+}
+
+pub struct Placed {
+    cut: u32
+    id: u16
+    x: f64
+    at: usize
+}
+
+fn plain_name(file: str) -> String
+    needs Alloc
+{
+    let stem = if file.rfind(".") is Some(i) { file[..i] } else { file }
+    var out = String.new()
+    for b in stem.bytes() { if b.is_alnum() { out.push(b.to_lower() as char) } }
+    out
+}
+
+fn is_font(name: str) -> bool {
+    let end = name.bytes()[name.len - min(name.len, 4)..]
+    end.eq_ignore_case(b".ttf") || end.eq_ignore_case(b".otf") || end.eq_ignore_case(b".ttc")
+}
+
+fn is_passed_over(c: char) -> bool {
+    let n = c as u32
+    n >= 0x200b && n <= 0x200f ||
+        n >= 0xfe00 && n <= 0xfe0f ||
+        n >= 0xe0000 && n <= 0xe01ef ||
+        n == 0x2060 ||
+        n == 0xfeff ||
+        n == 0xad ||
+        n >= 0x202a && n <= 0x202e
+}
+
+impl Shelf {
+    fn read_names(mut self)
+        needs Alloc
+    {
+        if self.is_read { return }
+        self.is_read = true
+        provide Env = OsEnv {}
+        if on_windows() {
+            let root = Env.get("SystemRoot").or("C:\\Windows")
+            self.read_folder("{root}\\Fonts", 0)
+            if Env.get("LOCALAPPDATA") is Some(own) {
+                self.read_folder("{own}\\Microsoft\\Windows\\Fonts", 0)
+            }
+            return
+        }
+        if on_android() { return self.read_folder("/system/fonts", 0) }
+        if Env.get("HOME") is Some(home) {
+            self.read_folder("{home}/.local/share/fonts", 0)
+            self.read_folder("{home}/.fonts", 0)
+        }
+        for f in [
+            "/usr/local/share/fonts",
+            "/usr/share/fonts",
+            "/run/current-system/sw/share/X11/fonts"
+        ] {
+            self.read_folder(f, 0)
+        }
+    }
+
+    @cold
+    fn read_folder(mut self, path: str, deep: u32)
+        needs Alloc
+    {
+        if deep > 6 { return }
+        provide Fs = OsFs {}
+        let Ok(all) = try Fs.entries(path) else { return }
+        let between = if on_windows() { "\\" } else { "/" }
+        for e in all {
+            let inner = "{path}{between}{e.name}"
+            if is_font(e.name) {
+                let name = plain_name(e.name)
+                self.entries.push(Entry { path: inner.to_string(), move name })
+            } else if e.kind == Directory || e.kind == Link {
+                self.read_folder(inner, deep + 1)
+            }
+        }
+    }
+
+    fn load(mut self, entry: u32, index: u32 = 0) -> u32?
+        needs Alloc
+    {
+        if self.known.get((entry, index)) is Some(k) {
+            return if k == NOTHING { None } else { Some(k) }
+        }
+        self.known.insert((entry, index), NOTHING)
+        provide Fs = OsFs {}
+        let Ok(file) = try Fs.open(self.entries[entry as usize].path) else { return None }
+        defer Fs.close(move file)
+        let Ok(map) = try Mapped.open(file) else { return None }
+        let face = Face.read(map.bytes(), index as usize) else {
+            map.close()
+            return None
+        }
+        let k = self.loaded.len as u32
+        self.loaded.push(Loaded { map: move map, index: index as usize, face: move face })
+        self.known.insert((entry, index), k)
+        Some(k)
+    }
+
+    fn entry_of(self, family: str, endings: [str]) -> u32? {
+        for end in endings {
+            for (i, e) in self.entries.iter().enumerate() {
+                if e.name.len == family.len + end.len &&
+                    e.name.starts_with(family) &&
+                    e.name.ends_with(end)
+                {
+                    return Some(i as u32)
+                }
+            }
+        }
+        None
+    }
+
+    fn choose(mut self, family: str, weight: u32) -> (u32, bool)?
+        needs Alloc
+    {
+        self.read_names()
+        let bold: [str; 6] = ["bold", "b", "bd", "semibold", "demibold", "sb"]
+        let strong: [str; 7] = ["semibold", "demibold", "sb", "bold", "b", "bd", "medium"]
+        let medium: [str; 3] = ["medium", "m", "sb"]
+        let regular: [str; 7] = ["regular", "", "r", "book", "variablefont", "variable", "vf"]
+        let heavier = if weight == 3 {
+            bold[..]
+        } else if weight == 2 {
+            strong[..]
+        } else {
+            medium[..]
+        }
+        if weight > 0 && self.entry_of(family, heavier) is Some(e) && self.load(e) is Some(f) {
+            return Some((f, false))
+        }
+        let e = self.entry_of(family, regular)?
+        Some((self.load(e)?, weight > 1))
+    }
+
+    fn cut(mut self, face: u32, size: f64, smear: f64) -> u32
+        needs Alloc
+    {
+        for (i, c) in self.cuts.iter().enumerate() {
+            if c.face == face && c.size == size && c.smear == smear { return i as u32 }
+        }
+        self.cuts.push(Cut { face, size, smear })
+        self.cuts.len as u32 - 1
+    }
+
+    pub fn system(mut self, size: f64, weight: u32, is_even: bool) -> u32
+        needs Alloc
+    {
+        for family in if is_even { EVEN[..] } else { PLAIN[..] } {
+            if self.choose(family, weight) is Some((face, smears)) {
+                return self.cut(face, size, if smears { size / 28.0 } else { 0.0 })
+            }
+        }
+        for i in 0..self.entries.len {
+            if self.load(i as u32) is Some(face) { return self.cut(face, size, 0.0) }
+        }
+        self.cut(NOTHING, size, 0.0)
+    }
+
+    pub fn named(mut self, name: str, size: f64) -> u32?
+        needs Alloc
+    {
+        let wanted = plain_name("{name}.")
+        let (face, _) = self.choose(wanted, 0)?
+        Some(self.cut(face, size, 0.0))
+    }
+
+    pub fn has_colors(self, cut: u32) -> bool {
+        let face = self.cuts[cut as usize].face
+        face != NOTHING && self.loaded[face as usize].face.has_colors()
+    }
+
+    pub fn metrics(self, cut: u32) -> (f64, f64, f64) {
+        let c = self.cuts[cut as usize]
+        if c.face == NOTHING { return (c.size, c.size / 4.0, 0.0) }
+        let f = self.loaded[c.face as usize].face
+        let k = c.size / f.units as f64
+        (f.ascent as f64 * k, f.descent as f64 * k, f.gap as f64 * k)
+    }
+
+    fn glyph_in(self, face: u32, c: char) -> u16 {
+        if face == NOTHING { return 0 }
+        let l = self.loaded[face as usize]
+        l.face.glyph_of(l.map.bytes(), c)
+    }
+
+    fn helper(mut self, c: char) -> u32
+        needs Alloc
+    {
+        let code = c as u32
+        if self.helpers.get(code) is Some(f) { return f }
+        self.read_names()
+        var found = NOTHING
+        for name in HELPERS {
+            for i in 0..self.entries.len {
+                if !self.entries[i].name.starts_with(name) { continue }
+                if self.load(i as u32) is Some(f) && self.glyph_in(f, c) != 0 {
+                    found = f
+                    break
+                }
+            }
+            if found != NOTHING { break }
+        }
+        if found == NOTHING {
+            for i in 0..self.entries.len {
+                if self.load(i as u32) is Some(f) && self.glyph_in(f, c) != 0 {
+                    found = f
+                    break
+                }
+            }
+        }
+        self.helpers.insert(code, found)
+        found
+    }
+
+    pub fn line(mut self, cut: u32, text: str) -> (Vec<Placed>, f64)
+        needs Alloc
+    {
+        var out: Vec<Placed> = []
+        let (own, size, smear) = (
+            self.cuts[cut as usize].face,
+            self.cuts[cut as usize].size,
+            self.cuts[cut as usize].smear
+        )
+        var x = 0.0
+        var at = 0usize
+        var (before, before_face) = (0u16, NOTHING)
+        for c in text.chars() {
+            let from = at
+            at += c.utf8_len()
+            if is_passed_over(c) { continue }
+            let c = if (c as u32) < 32 { ' ' } else { c }
+            var (face, id, of) = (own, self.glyph_in(own, c), cut)
+            if id == 0 {
+                let other = self.helper(c)
+                if other != NOTHING {
+                    face = other
+                    id = self.glyph_in(other, c)
+                    of = self.cut(other, size, smear)
+                }
+            }
+            if face == NOTHING { continue }
+            let l = self.loaded[face as usize]
+            let k = size / l.face.units as f64
+            if before_face == face && before != 0 {
+                x += l.face.kerning(l.map.bytes(), before, id) as f64 * k
+            }
+            out.push(Placed { cut: of, id, x, at: from })
+            x += l.face.advance(l.map.bytes(), id) as f64 * k + smear
+            before = id
+            before_face = face
+        }
+        (move out, x)
+    }
+
+    @cold
+    pub fn write(self, mut out: [u32], wide: usize, glyphs: [Placed], how: Stain, scale: f64)
+        needs Alloc
+    {
+        let tall = if wide == 0 { 0 } else { out.len / wide }
+        for g in glyphs {
+            if g.x * scale > how.room { break }
+            let x = how.x + g.x * scale
+            let shape = self.draw(g.cut, g.id, scale, x - x.floor())
+            let is_colored = shape.bytes.len == shape.width * shape.height * 4
+            if !is_colored && shape.bytes.len != shape.width * shape.height { continue }
+            for row in 0..shape.height {
+                for col in 0..shape.width {
+                    let px = x.floor() as isize + shape.left as isize + col as isize
+                    let py = how.base - shape.top as isize + row as isize
+                    if px < 0 || py < 0 || px as usize >= wide || py as usize >= tall { continue }
+                    let i = row * shape.width + col
+                    let at = py as usize * wide + px as usize
+                    out[at] = if is_colored {
+                        over(out[at], shape.bytes[..].read<u32>(i * 4), how.much)
+                    } else {
+                        let cover = shape.bytes[i] as u32
+                        if cover == 0 { continue }
+                        var shade = cover << 24
+                        for n in 0..3u32 {
+                            shade |= ((how.color >> n * 8 & 255) * cover + 127) / 255 << n * 8
+                        }
+                        over(out[at], shade, how.much)
+                    }
+                }
+            }
+        }
+    }
+
+    @cold
+    pub fn draw(self, cut: u32, id: u16, scale: f64, shift: f64) -> Shape
+        needs Alloc
+    {
+        let c = self.cuts[cut as usize]
+        if c.face == NOTHING { return Shape {} }
+        let l = self.loaded[c.face as usize]
+        let b = l.map.bytes()
+        let k = (c.size * scale / l.face.units as f64) as f32
+        let smear = (c.smear * scale) as f32
+        if !l.face.has_colors() {
+            let Some((ink, left, top)) =
+                ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
+            return Shape { left, top, width: ink.width, height: ink.height, bytes: ink.coverage() }
+        }
+        if l.face.picture(b, id) is Some(p) && p.size > 0.0 {
+            let Some(image) = read_png(b[p.from..max(p.to, p.from)]) else { return Shape {} }
+            let k = (c.size * scale) as f32 / p.size
+            let (left, top) = ((p.left * k + shift as f32).floor(), (p.top * k).ceil())
+            let (dx, dy) = (p.left * k + shift as f32 - left, top - p.top * k)
+            let width = (image.width as f32 * k + dx).ceil() as usize
+            let height = (image.height as f32 * k + dy).ceil() as usize
+            if width > 4096 || height > 4096 { return Shape {} }
+            return Shape {
+                left: left as i32,
+                top: top as i32,
+                width,
+                height,
+                bytes: image.scaled(k, dx, dy, width, height)
+            }
+        }
+        let layers = l.face.layers(b, id)
+        if layers.len == 0 {
+            let Some((ink, left, top)) =
+                ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
+            var bytes: Vec<u8> = []
+            for a in ink.coverage() { bytes.extend([a / 2, a / 2, a / 2, a]) }
+            return Shape { left, top, width: ink.width, height: ink.height, bytes: move bytes }
+        }
+        var all: Vec<(Vec<Step>, u32)> = []
+        var area: (f32, f32, f32, f32)? = None
+        for layer in layers {
+            let steps = l.face.outline(b, layer.id)
+            if bounds(steps) is Some(n) {
+                area = match area {
+                    Some(a) => Some((min(a.0, n.0), min(a.1, n.1), max(a.2, n.2), max(a.3, n.3)))
+                    None => Some(n)
+                }
+            }
+            all.push((move steps, layer.color.or(0xff80_8080)))
+        }
+        let Some(a) = area else { return Shape {} }
+        let (left, top, width, height) = frame_of(a, k, shift as f32, 0.0) else { return Shape {} }
+        var bytes: Vec<u8> = [0; width * height * 4]
+        for (steps, color) in all {
+            var ink = Ink.new(width, height)
+            ink.fill(steps, k, shift as f32 - left as f32, top as f32)
+            for (i, cover) in ink.coverage().iter().enumerate() {
+                let alpha = cover as u32 * (color >> 24) / 255
+                if alpha == 0 { continue }
+                for n in 0..4usize {
+                    let over = if n == 3 { 255 } else { color >> (n as u32 * 8) & 255 }
+                    let under = bytes[i * 4 + n] as u32
+                    bytes[i * 4 + n] =
+                        min((over * alpha + under * (255 - alpha) + 127) / 255, 255) as u8
+                }
+            }
+        }
+        Shape { left, top, width, height, bytes: move bytes }
+    }
+
+    pub fn close(move self) {
+        var own = move self
+        while own.loaded.pop() is Some(l) { l.map.close() }
+    }
+}
+
+fn frame_of(a: (f32, f32, f32, f32), k: f32, shift: f32, smear: f32) -> (i32, i32, usize, usize)? {
+    let left = (a.0 * k + shift).floor() - 1.0
+    let right = (a.2 * k + shift + smear).ceil() + 1.0
+    let low = (a.1 * k).floor() - 1.0
+    let top = (a.3 * k).ceil() + 1.0
+    let (width, height) = (right - left, top - low)
+    if !(width > 0.0 && height > 0.0 && width < 4096.0 && height < 4096.0) { return None }
+    Some((left as i32, top as i32, width as usize, height as usize))
+}
+
+fn ink_of(steps: [Step], k: f32, shift: f32, smear: f32) -> (Ink, i32, i32)?
+    needs Alloc
+{
+    let (left, top, width, height) = frame_of(bounds(steps)?, k, shift, smear)?
+    var ink = Ink.new(width, height)
+    ink.fill(steps, k, shift - left as f32, top as f32)
+    if smear > 0.0 {
+        var more = Ink.new(width, height)
+        more.fill(steps, k, shift - left as f32 + smear, top as f32)
+        ink.join(more)
+    }
+    Some((move ink, left, top))
+}

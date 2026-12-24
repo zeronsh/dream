@@ -1,4 +1,5 @@
-use std.screen.{FakeScreen, Node, Place, Screen, ScreenError, Size, Window, Wish}
+use ui.{Place, Size}
+use ui.window.{FakeScreen, Node, Screen, ScreenError, Window, Wish}
 
 fn show(window: Window, count: u32)
     needs Screen, Alloc

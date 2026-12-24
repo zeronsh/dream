@@ -3,9 +3,8 @@
 use std.c.Foreign
 use std.intrinsics.addr_of
 use std.objc.{NSString, Object, Own, objc, pool}
-use std.screen.{
-    Area, Board, Choice, Clip, Held, Menu, Node, Press, Screen, ScreenError, Size, Window, Wish
-}
+use ui.{Area, Size}
+use ui.window.{Board, Choice, Clip, Held, Menu, Node, Press, Screen, ScreenError, Window, Wish}
 use std.time.millis
 
 foreign "c" {

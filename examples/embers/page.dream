@@ -1,14 +1,14 @@
 use paint.{paint_on_canvas, play_with_gpu}
 use play.{Game, News, run}
 use std.alloc.Heap
-use std.gpu.Gpu
+use gpu.web.Gpu
 use http.HttpError
 use std.os.IoError
 use http.page
-use std.sound.Sound
+use web.sound.Sound
 use std.task.{Cancelled, Channel}
 use std.time.seconds
-use std.web.{Canvas, Screen}
+use web.{Canvas, Screen}
 use http.websocket.{SocketSettings, connect}
 use wire.Look
 

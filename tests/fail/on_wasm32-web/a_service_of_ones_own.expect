@@ -1,0 +1,8 @@
+error[E0261]: `main` cannot need `Counter`: a page counts for itself
+  --> tests/fail/on_wasm32-web/a_service_of_ones_own.dream:13:4
+   |
+13 | fn main() needs Counter, Out { Out.println("{Counter.count()}") }
+   |    ^^^^
+   = `provide` a handler for `Counter` inside `main`, or build for another target
+
+1 error; `dream explain E0261` tells more

@@ -1,0 +1,47 @@
+@trusted
+
+service Counter { fn count() -> usize }
+struct Counting { n: usize = 0 }
+
+@root
+@lacks("web", "a page counts for itself")
+impl Counter for Counting {
+    fn count(mut self) -> usize { 1 }
+}
+
+service Watch { fn look() -> usize }
+struct Watching { n: usize = 0 }
+
+@root
+@lacks("plan9", "nobody looks there")
+impl Watch for Watching {
+    fn look(mut self) -> usize { 1 }
+}
+
+service Bell { fn ring() -> usize }
+struct Ringing { n: usize = 0 }
+
+@root
+@lacks("web")
+impl Bell for Ringing {
+    fn ring(mut self) -> usize { 1 }
+}
+
+service Door { fn open() -> usize }
+struct Opening { n: usize = 0 }
+
+@lacks("web", "a page has no doors")
+impl Door for Opening {
+    fn open(mut self) -> usize { 1 }
+}
+
+@symbol("begins", "android")
+pub foreign fn begins() -> i32 { 1 }
+
+@symbol("ends", "plan9")
+pub foreign fn ends() -> i32 { 1 }
+
+@symbol("stays", "android", "linux")
+pub foreign fn stays() -> i32 { 1 }
+
+fn main() needs Counter, Watch, Out { Out.println("{Counter.count() + Watch.look()}") }

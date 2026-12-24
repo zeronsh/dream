@@ -1,0 +1,13 @@
+@trusted
+
+service Counter { fn count() -> usize }
+struct Counting { n: usize = 0 }
+
+@root
+@lacks("web", "a page counts for itself")
+@lacks("wasi", "nobody counts there")
+impl Counter for Counting {
+    fn count(mut self) -> usize { 1 }
+}
+
+fn main() needs Counter, Out { Out.println("{Counter.count()}") }

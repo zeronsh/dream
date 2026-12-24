@@ -1,7 +1,7 @@
 use std.c.Foreign
 use std.shader
 use std.shader.At
-use std.vulkan.Gpu
+use gpu.vulkan.Gpu
 
 const NAMES: [str; 30] = [
     "exp", "exp2", "sin", "cos", "tan", "atan", "sinh", "cosh", "tanh", "asinh", "ln", "log2",

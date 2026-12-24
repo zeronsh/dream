@@ -1,9 +1,8 @@
 use play.{Game, run}
 use stage.{FIELD_WIDE, LIGHTS, Light, Sprite, Stage}
-use std.gpu
-use std.gpu.{Buffer, DrawPipeline, Drawing, Gpu, GpuError, Slot, Vertex, Wgsl, render}
-use std.sound.Sound
-use std.web.{Canvas, Color, Disc, Frame, Screen}
+use gpu.web.{Buffer, DrawPipeline, Drawing, Gpu, GpuError, Slot, Target, Vertex, Wgsl, render}
+use web.sound.Sound
+use web.{Canvas, Color, Disc, Frame, Screen}
 
 const CORNERS: usize = 48
 const MOST_SPRITES: usize = 6000
@@ -228,7 +227,7 @@ pub fn play_with_gpu(game: Game)
         })
         if stage.lights.len > 0 { lights.write(stage.lights) }
         if count > 0 { sprites.write(stage.sprites[..count]) }
-        render(gpu.Target {}, |mut pass| {
+        render(Target {}, |mut pass| {
             pass.use(floor)
             pass.bind(of_floor)
             pass.draw(0..3)

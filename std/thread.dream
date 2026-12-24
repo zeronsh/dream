@@ -127,7 +127,7 @@ pub fn first_block() -> ptr<usize>
     if first == 0 { thread_ptr() } else { int_to_ptr<usize>(first) }
 }
 
-@internal
+@raw
 pub fn start_thread(code: usize, arg: usize) -> bool {
     if on_wasm() { refuse_thread() }
     let room = room_within_limits()
@@ -136,14 +136,14 @@ pub fn start_thread(code: usize, arg: usize) -> bool {
     true
 }
 
-@internal
+@raw
 pub fn start_beside(code: usize, arg: usize) -> bool {
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() + 1)
     start_thread(code, arg)
 }
 
-@internal
+@raw
 pub fn mark_as_beside() { thread_ptr().add(BESIDE_WORD).store(1) }
 
 @internal

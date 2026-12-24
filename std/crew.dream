@@ -113,6 +113,9 @@ pub struct Slip {
 impl Slip {
     @raw
     @inline
+    pub fn new(owner: usize) -> Slip { Slip { owner } }
+    @raw
+    @inline
     pub fn of(owner: usize) -> Slip { Slip { owner } }
 }
 

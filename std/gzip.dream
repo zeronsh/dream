@@ -896,7 +896,7 @@ pub fn gunzip_into(data: [u8], mut into: Vec<u8>)
     done?
 }
 
-@internal
+@raw
 pub fn unzlib(data: [u8]) -> Vec<u8>
     needs Alloc
     fails GzipError

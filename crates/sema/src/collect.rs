@@ -4,7 +4,7 @@ use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_base::packages::Reach;
 use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
-use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
+use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, SYSTEMS, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
 
@@ -336,8 +336,25 @@ impl<'a> Collector<'a> {
             if name == sym::ALIGN && of_c(sym::C_OWN) && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Int { value, .. } if value.is_power_of_two() && value <= 4096)) {
                 self.complain(d, Diag::error("E0104", at.span, "`@align` takes one power of two up to 4096, as in `@align(64)`"));
             }
-            if name == sym::SYMBOL && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Str(_))) {
-                self.complain(d, Diag::error("E0104", at.span, "`@symbol` takes the name that C knows, as in `@symbol(\"compress2\")`"));
+            if name == sym::LACKS {
+                let text = |e: &ast::ExprId| if let ExprKind::Str(s) = a.exprs[*e].kind { Some(s) } else { None };
+                let is_right = matches!(a.expr_lists[at.args], [system, why] if text(&system).is_some_and(|s| SYSTEMS.contains(&s.as_str())) && text(&why).is_some());
+                if !is_right || !a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::ROOT) {
+                    self.complain(d, Diag::error("E0104", at.span, "`@lacks` stands beside `@root` and takes a system and why it has no such service, as in `@lacks(\"web\", \"a page has no windows\")`").note(format!("the systems are {}", SYSTEMS.join(", "))));
+                }
+            }
+            if name == sym::SYMBOL {
+                let text = |e: &ast::ExprId| if let ExprKind::Str(s) = a.exprs[*e].kind { Some(s) } else { None };
+                match a.expr_lists[at.args].iter().map(text).collect::<Vec<_>>()[..] {
+                    [Some(_)] => {}
+                    [Some(_), Some(system)] if of_c(sym::FOREIGN) => {
+                        if !SYSTEMS.contains(&system.as_str()) {
+                            let known = SYSTEMS.map(|s| format!("`{s}`")).join(", ");
+                            self.complain(d, Diag::error("E0104", at.span, format!("`{system}` is no system that Dream makes programs for")).note(format!("they are {known}")));
+                        }
+                    }
+                    _ => self.complain(d, Diag::error("E0104", at.span, "`@symbol` takes the name that C knows, as in `@symbol(\"compress2\")`, and for a function that C calls the only system that asks for it, as in `@symbol(\"DllMain\", \"windows\")`")),
+                }
             }
             if at.name.sym == sym::LANG
                 && let [arg] = a.expr_lists[at.args]

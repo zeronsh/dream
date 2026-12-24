@@ -4,6 +4,18 @@ wasi packages/actor/src/actor/mail.dream: tasks that move between cores
 wasi packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
 wasi packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
 wasi packages/tls/src/tls.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/bar.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/bus.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/cards.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/clips.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/cursors.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/desktop.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/pane.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/typing.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/window.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/wire.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/x11.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/ui/src/ui/xkbmap.dream: it asks the system for something WebAssembly has no way to do
 wasi packages/walk/src/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 wasi packages/watch/src/watch.dream: it asks the system for something WebAssembly has no way to do
 wasi std/cells.dream: a program for WebAssembly has one thread: use tasks
@@ -48,6 +60,18 @@ web packages/actor/src/actor/mail.dream: tasks that move between cores
 web packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
 web packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
 web packages/tls/src/tls.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/bar.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/bus.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/cards.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/clips.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/cursors.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/desktop.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/pane.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/typing.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/window.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/wire.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/x11.dream: it asks the system for something WebAssembly has no way to do
+web packages/ui/src/ui/xkbmap.dream: it asks the system for something WebAssembly has no way to do
 web packages/walk/src/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 web packages/watch/src/watch.dream: it asks the system for something WebAssembly has no way to do
 web std/cards.dream: it asks the system for something WebAssembly has no way to do

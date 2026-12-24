@@ -166,6 +166,7 @@ pub struct State {
     pub literals: FxHashMap<DefId, Literal>,
     pub for_wasm: bool,
     pub lacks: &'static [(&'static str, &'static str)],
+    pub system: &'static str,
 }
 impl Default for State {
     fn default() -> State {
@@ -195,6 +196,7 @@ impl Default for State {
             literals: Default::default(),
             for_wasm: false,
             lacks: &[],
+            system: "",
         }
     }
 }

@@ -41,6 +41,7 @@ pub struct Options {
     pub hashes: bool,
     pub for_wasm: bool,
     pub lacks: &'static [(&'static str, &'static str)],
+    pub system: &'static str,
 }
 
 pub fn check(asts: &[Sheet], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
@@ -119,6 +120,7 @@ pub fn check_noting(known: Known, asts: &[Sheet], sm: &SourceMap, opts: Options,
     let mut known = known;
     known.0.for_wasm = opts.for_wasm;
     known.0.lacks = opts.lacks;
+    known.0.system = opts.system;
     let (mut cx, headers) = headers(asts, sm, uses, known.0);
     let mut bodies = vec![];
     check_bodies(&mut cx, asts, opts, &mut bodies);
@@ -314,7 +316,7 @@ fn judge_main(cx: &mut Cx, main: DefId, owned: &mut Vec<collect::Owned>) {
     }
     for n in &sig.needs {
         let TyKind::Service(s, _) = n.kind() else { continue };
-        if let Some((_, why)) = cx.lacks.iter().find(|l| cx.p.is_named_in_std(s, l.0)) {
+        if let Some(why) = cx.p.why_missing(s, cx.lacks, cx.system) {
             let name = cx.p.defs[s].name;
             diags.push(Diag::error("E0261", span, format!("`main` cannot need `{name}`: {why}")).note(format!("`provide` a handler for `{name}` inside `main`, or build for another target")));
         } else if cx.p.services[&s].root_handler.is_none() {

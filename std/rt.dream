@@ -98,7 +98,7 @@ fn write_pending(base: usize) {
     }
 }
 
-@internal
+@raw
 pub fn write_pending_output() {
     write_pending(thread_ptr().add(PENDING_WORD).load())
 }
@@ -372,7 +372,7 @@ pub fn text_of_system(at: usize) -> str {
     if simd_mask(all) == 0 { str_from_bytes(bytes) } else { whole_text(bytes) }
 }
 
-@internal
+@raw
 @lang("rt.args")
 @cold
 @noinline

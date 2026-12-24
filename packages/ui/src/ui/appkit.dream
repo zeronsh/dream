@@ -1,0 +1,2153 @@
+@trusted
+
+@small
+
+use std.memory.lasting
+use std.c.{CStr, Foreign}
+use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of, slice_from_raw}
+use std.objc.{NSString, Object, Own, Selector, code_at, objc, seen_as}
+use std.alloc.in_heap
+use std.rt.panic
+use std.runloop
+use ui.{Area, Place, Size}
+use ui.window.{Act, Board, Button, Choice, Clip, Cursor, Edit, Event, Frame, Held, Key, Menu, Node, Phase, Pick, Press, Role, ScreenError, State, Waiting, Wish}
+use std.sys
+use std.task.{call_back, is_cancelled, rest, this_run}
+use std.time.{Duration, Instant}
+
+foreign struct Rect { x: f64, y: f64, width: f64, height: f64 }
+foreign struct Point { x: f64, y: f64 }
+foreign struct Extent { width: f64, height: f64 }
+foreign struct Range { at: usize, len: usize }
+
+foreign "AppKit.framework" {
+    fn NSAccessibilityPostNotification(element: ptr<Object>, name: view NSString)
+}
+
+foreign "QuartzCore.framework"
+    needs ()
+{
+    fn CACurrentMediaTime() -> f64
+}
+
+foreign "objc" {
+    type Class
+    fn objc_getClass(name: CStr) -> ptr<Class>?
+    fn objc_getProtocol(name: CStr) -> ptr<u8>?
+    fn objc_allocateClassPair(base: ptr<Class>, name: CStr, extra: usize) -> ptr<Class>?
+    fn objc_registerClassPair(class: ptr<Class>)
+    fn class_addMethod(class: ptr<Class>, name: ptr<Selector>, code: ptr<u8>, types: CStr) -> bool
+    fn class_addProtocol(class: ptr<Class>, protocol: ptr<u8>) -> bool
+    fn class_createInstance(class: ptr<Class>, extra: usize) -> ptr<View>?
+    fn object_getIndexedIvars(object: ptr<Object>) -> ptr<Spot>
+    fn sel_registerName(name: CStr) -> ptr<Selector>
+    fn sel_getName(name: ptr<Selector>) -> CStr
+    @symbol("objc_msgSend")
+    fn init_with_frame(view: ptr<View>, name: ptr<Selector>, frame: Rect) -> ptr<View>?
+    @symbol("objc_msgSend")
+    fn init_node(node: ptr<View>, name: ptr<Selector>) -> ptr<View>?
+}
+
+objc! {
+    from "AppKit.framework"
+
+    class NSObject {}
+    class NSArray {
+        fn count(self) -> usize
+        fn objectAtIndex(self, at: usize) -> view NSObject
+    }
+    class NSMutableArray: NSArray {
+        fn new() -> Own<NSMutableArray>
+        @selector("addObject:")
+        fn add(self, object: ptr<Object>)
+    }
+    class NSData {
+        fn dataWithBytes(bytes: [u8], length: usize) -> Own<NSData>
+        fn bytes(self) -> ptr<u8>?
+        fn length(self) -> usize
+    }
+    class NSURL {
+        fn fileURLWithPath(path: view NSString) -> Own<NSURL>
+        fn URLWithString(text: view NSString) -> Own<NSURL>?
+        fn path(self) -> Own<NSString>?
+        fn absoluteString(self) -> Own<NSString>
+    }
+    class NSApplication {
+        fn sharedApplication() -> view NSApplication
+        fn setActivationPolicy(self, policy: isize) -> bool
+        fn setDelegate(self, delegate: ptr<Object>?)
+        fn run(self)
+        fn activate(self)
+        fn keyWindow(self) -> view NSWindow?
+        fn setMainMenu(self, menu: view NSMenu)
+        fn currentEvent(self) -> view NSEvent?
+        fn replyToApplicationShouldTerminate(self, yes: bool)
+        fn effectiveAppearance(self) -> view NSAppearance
+    }
+    class NSAppearance {
+        fn bestMatchFromAppearancesWithNames(self, names: view NSArray) -> view NSString?
+    }
+    class NSWindow {
+        @selector("initWithContentRect:styleMask:backing:defer:")
+        fn init_with(content: Rect, style: usize, backing: usize, late: bool) -> Own<NSWindow>?
+        fn setReleasedWhenClosed(self, yes: bool)
+        fn setTitle(self, title: view NSString)
+        fn setContentView(self, content: view View)
+        fn setContentMinSize(self, size: Extent)
+        fn setContentSize(self, size: Extent)
+        fn setTitlebarAppearsTransparent(self, yes: bool)
+        fn setTitleVisibility(self, how: isize)
+        fn setDelegate(self, delegate: view View?)
+        fn setCollectionBehavior(self, how: usize)
+        fn setDocumentEdited(self, yes: bool)
+        fn setAcceptsMouseMovedEvents(self, yes: bool)
+        fn setTabbingMode(self, how: isize)
+        fn setFrameTopLeftPoint(self, at: Point)
+        fn makeFirstResponder(self, view: view View) -> bool
+        fn makeKeyAndOrderFront(self, sender: ptr<Object>?)
+        fn orderOut(self, sender: ptr<Object>?)
+        fn center(self)
+        fn close(self)
+        fn toggleFullScreen(self, sender: ptr<Object>?)
+        fn backingScaleFactor(self) -> f64
+        fn styleMask(self) -> usize
+        fn isKeyWindow(self) -> bool
+        fn occlusionState(self) -> usize
+        fn invalidateCursorRectsForView(self, view: view View)
+        fn convertRectToScreen(self, area: Rect) -> Rect
+        fn screen(self) -> view NSScreen?
+        fn sendEvent(self, event: view NSEvent)
+        fn windowNumber(self) -> isize
+    }
+    class NSScreen {
+        fn mainScreen() -> view NSScreen?
+        fn frame(self) -> Rect
+        fn maximumFramesPerSecond(self) -> isize
+    }
+    class NSView {
+        fn bounds(self) -> Rect
+        fn setWantsLayer(self, yes: bool)
+        fn window(self) -> view NSWindow?
+        fn convertPoint(self, at: Point, fromView: ptr<Object>?) -> Point
+        fn convertRect(self, area: Rect, toView: ptr<Object>?) -> Rect
+        fn interpretKeyEvents(self, events: view NSArray)
+        fn addTrackingArea(self, area: view NSTrackingArea)
+        fn registerForDraggedTypes(self, types: view NSArray)
+        fn effectiveAppearance(self) -> view NSAppearance
+        fn inputContext(self) -> view NSTextInputContext?
+        @selector("displayLinkWithTarget:selector:")
+        fn display_link(self, target: view View, run: ptr<Selector>) -> Own<CADisplayLink>
+        @selector("performSelector:withObject:afterDelay:")
+        fn later(self, run: ptr<Selector>, with: ptr<Object>?, after: f64)
+        @selector("beginDraggingSessionWithItems:event:source:")
+        fn begin_drag(self, items: view NSArray, event: view NSEvent, from: view View) -> ptr<Object>?
+    }
+    class View: NSView {}
+    class NSTextInputContext {
+        fn discardMarkedText(self)
+        fn invalidateCharacterCoordinates(self)
+    }
+    class NSTrackingArea {
+        @selector("initWithRect:options:owner:userInfo:")
+        fn init_with(area: Rect, options: usize, owner: view View, info: ptr<Object>?) -> Own<NSTrackingArea>?
+    }
+    class NSRunLoop {
+        fn mainRunLoop() -> view NSRunLoop
+    }
+    class NSEvent {
+        fn locationInWindow(self) -> Point
+        fn modifierFlags(self) -> usize
+        fn keyCode(self) -> u16
+        fn isARepeat(self) -> bool
+        fn characters(self) -> Own<NSString>?
+        fn charactersIgnoringModifiers(self) -> Own<NSString>?
+        fn clickCount(self) -> isize
+        fn buttonNumber(self) -> isize
+        fn scrollingDeltaX(self) -> f64
+        fn scrollingDeltaY(self) -> f64
+        fn hasPreciseScrollingDeltas(self) -> bool
+        fn phase(self) -> usize
+        fn momentumPhase(self) -> usize
+        fn magnification(self) -> f64
+        fn rotation(self) -> f32
+    }
+    class NSCursor {
+        fn arrowCursor() -> view NSCursor
+        fn IBeamCursor() -> view NSCursor
+        fn pointingHandCursor() -> view NSCursor
+        fn crosshairCursor() -> view NSCursor
+        fn openHandCursor() -> view NSCursor
+        fn closedHandCursor() -> view NSCursor
+        fn resizeLeftRightCursor() -> view NSCursor
+        fn resizeUpDownCursor() -> view NSCursor
+        fn operationNotAllowedCursor() -> view NSCursor
+        fn set(self)
+        fn setHiddenUntilMouseMoves(yes: bool)
+    }
+    class NSPasteboard {
+        fn generalPasteboard() -> view NSPasteboard
+        fn pasteboardWithName(name: view NSString) -> view NSPasteboard
+        fn clearContents(self) -> isize
+        fn writeObjects(self, objects: view NSArray) -> bool
+        fn stringForType(self, kind: view NSString) -> Own<NSString>?
+        fn dataForType(self, kind: view NSString) -> Own<NSData>?
+        fn pasteboardItems(self) -> Own<NSArray>?
+    }
+    class NSPasteboardItem {
+        fn new() -> Own<NSPasteboardItem>
+        fn setString(self, text: view NSString, forType: view NSString) -> bool
+        fn setData(self, data: view NSData, forType: view NSString) -> bool
+        fn stringForType(self, kind: view NSString) -> Own<NSString>?
+    }
+    class NSBitmapImageRep {
+        fn imageRepWithData(data: view NSData) -> Own<NSBitmapImageRep>?
+        fn representationUsingType(self, kind: usize, properties: view NSDictionary) -> Own<NSData>?
+    }
+    class NSNumber {
+        fn numberWithInteger(n: isize) -> Own<NSNumber>
+    }
+    class NSDictionary {
+        fn dictionary() -> Own<NSDictionary>
+    }
+    class NSImage {
+        fn imageNamed(name: view NSString) -> Own<NSImage>?
+    }
+    class NSDraggingItem {
+        fn initWithPasteboardWriter(writer: view NSPasteboardItem) -> Own<NSDraggingItem>?
+        fn setDraggingFrame(self, frame: Rect, contents: view NSImage?)
+    }
+    class NSMenu {
+        fn initWithTitle(title: view NSString) -> Own<NSMenu>?
+        fn addItem(self, item: view NSMenuItem)
+        fn setAutoenablesItems(self, yes: bool)
+        fn popUpMenuPositioningItem(self, item: ptr<Object>?, atLocation: Point, inView: view View) -> bool
+    }
+    class NSMenuItem {
+        fn separatorItem() -> Own<NSMenuItem>
+        fn initWithTitle(title: view NSString, action: ptr<Selector>?, keyEquivalent: view NSString) -> Own<NSMenuItem>?
+        fn setKeyEquivalentModifierMask(self, held: usize)
+        fn setTarget(self, target: view View?)
+        fn setTag(self, tag: isize)
+        fn tag(self) -> isize
+        fn setEnabled(self, yes: bool)
+        fn setState(self, state: isize)
+        fn setSubmenu(self, menu: view NSMenu)
+    }
+    class NSAlert {
+        fn new() -> Own<NSAlert>
+        fn setMessageText(self, text: view NSString)
+        fn setInformativeText(self, text: view NSString)
+        fn addButtonWithTitle(self, title: view NSString) -> ptr<Object>
+        fn beginSheetModalForWindow(self, window: view NSWindow, completionHandler: later fn(isize))
+    }
+    class NSSavePanel {
+        fn savePanel() -> Own<NSSavePanel>
+        fn setNameFieldStringValue(self, name: view NSString)
+        fn setTitle(self, title: view NSString)
+        fn setAllowedFileTypes(self, types: view NSArray)
+        fn beginSheetModalForWindow(self, window: view NSWindow, completionHandler: later fn(isize))
+        fn URL(self) -> Own<NSURL>?
+    }
+    class NSOpenPanel: NSSavePanel {
+        fn openPanel() -> Own<NSOpenPanel>
+        fn setCanChooseDirectories(self, yes: bool)
+        fn setCanChooseFiles(self, yes: bool)
+        fn setAllowsMultipleSelection(self, yes: bool)
+        fn URLs(self) -> Own<NSArray>
+    }
+    protocol Dragging {
+        fn draggingLocation(self) -> Point
+        fn draggingPasteboard(self) -> view NSPasteboard
+    }
+    from "QuartzCore.framework"
+    class CADisplayLink {
+        fn setPaused(self, yes: bool)
+        fn isPaused(self) -> bool
+        fn targetTimestamp(self) -> f64
+        fn timestamp(self) -> f64
+        fn duration(self) -> f64
+        @selector("addToRunLoop:forMode:")
+        fn add_to(self, loop_: view NSRunLoop, mode: view NSString)
+        fn invalidate(self)
+    }
+}
+
+const REGULAR: isize = 0
+const COMMON_MODES: str = "kCFRunLoopCommonModes"
+const NOWHERE: usize = isize.MAX as usize
+const PLAIN_TEXT: str = "public.utf8-plain-text"
+const PNG: str = "public.png"
+const FILE_PLACE: str = "public.file-url"
+const COPIES: usize = 1
+
+struct Told {
+    id: u32
+    parent: u32
+    role: Role
+    name: String
+    value: String
+    area: Area
+    is_on: bool
+    is_enabled: bool
+    is_focused: bool
+    element: ptr<View>
+}
+
+@internal
+pub struct Pane {
+    desk: usize
+    next: usize = 0
+    waiting: Waiting = Waiting {}
+    heap: Heap = Heap {}
+    window: ptr<NSWindow>?
+    view: ptr<View>
+    link: ptr<CADisplayLink>? = None
+    is_hidden: bool
+    is_open: bool = true
+    wants_frame: bool = false
+    is_due: bool = false
+    last_frame: f64 = 0.0
+    marked: String
+    takes_text: bool = false
+    takes_drops: bool = false
+    caret: Area = Area {}
+    cursor: Cursor = Arrow
+    told: Vec<Told> = []
+    asked_to_read: bool = false
+    menu: ptr<NSMenu>? = None
+    menu_at: Point
+    answer: isize = -1
+    asker: usize = 0
+}
+
+@internal
+pub struct Desk {
+    first: usize = 0
+    is_shown: bool = false
+    has_menus: bool = false
+}
+
+foreign fn application_runs()
+    needs Foreign
+{
+    NSApplication.sharedApplication().run()
+}
+
+fn pane_at(at: usize) -> ptr<Pane> { int_to_ptr<Pane>(at) }
+
+@inline
+fn pane_of(me: view View) -> ptr<Pane>
+    needs Foreign
+{
+    pane_in(addr_of(me).cast<Object>())
+}
+
+@inline
+fn pane_in(view: ptr<Object>) -> ptr<Pane>
+    needs Foreign
+{
+    int_to_ptr<Pane>(object_getIndexedIvars(view).address() + 15 & ~15)
+}
+
+fn heap_of(p: ptr<Pane>) -> usize { addr_of(p.place().heap).address() }
+
+fn waiting_of(p: ptr<Pane>) -> ptr<Waiting> {
+    int_to_ptr<Waiting>(addr_of(p.place().waiting).address())
+}
+
+fn tell(p: ptr<Pane>, move event: Event) {
+    if !p.peek().is_open { return }
+    provide Alloc = in_heap(heap_of(p))
+    waiting_of(p).change(|mut w| w.add(event.clone()))
+}
+
+fn class_named(name: CStr) -> ptr<Class>
+    needs Foreign
+{
+    objc_getClass(name) else { panic("the system has no such class") }
+}
+
+fn view_class() -> ptr<Class>
+    needs Foreign
+{
+    let mark = fn_addr(view_class)
+    if objc_getClass("DreamView{mark}") is Some(known) { return known }
+    let Some(c) = objc_allocateClassPair(class_named("NSView"), "DreamView{mark}", 0) else {
+        panic("no memory for a class")
+    }
+    answer_to(c, r"B@:", [
+        ("isFlipped", code_at(yes)),
+        ("acceptsFirstResponder", code_at(yes)),
+        ("isOpaque", code_at(yes)),
+        ("wantsUpdateLayer", code_at(yes))
+    ])
+    answer_to(c, r"B@:@", [
+        ("acceptsFirstMouse:", code_at(yes_to_one)),
+        ("windowShouldClose:", code_at(should_close))
+    ])
+    answer_to(c, r"Q@:@", [("applicationShouldTerminate:", code_at(should_quit))])
+    answer_to(c, r"v@:", [("viewDidChangeEffectiveAppearance", code_at(looks_changed))])
+    let (down, up, moved, changed) = (
+        code_at(mouse_down),
+        code_at(mouse_up),
+        code_at(mouse_moved),
+        code_at(window_changed)
+    )
+    answer_to(c, r"v@:@", [
+        ("keyDown:", code_at(key_down)),
+        ("keyUp:", code_at(key_up)),
+        ("flagsChanged:", code_at(flags_changed)),
+        ("mouseDown:", down),
+        ("rightMouseDown:", down),
+        ("otherMouseDown:", down),
+        ("mouseUp:", up),
+        ("rightMouseUp:", up),
+        ("otherMouseUp:", up),
+        ("mouseMoved:", moved),
+        ("mouseDragged:", moved),
+        ("rightMouseDragged:", moved),
+        ("otherMouseDragged:", moved),
+        ("mouseExited:", code_at(mouse_left)),
+        ("scrollWheel:", code_at(scrolled)),
+        ("magnifyWithEvent:", code_at(pinched)),
+        ("rotateWithEvent:", code_at(turned)),
+        ("tick:", code_at(tick)),
+        ("windowDidResize:", changed),
+        ("windowDidBecomeKey:", changed),
+        ("windowDidResignKey:", changed),
+        ("windowDidEnterFullScreen:", changed),
+        ("windowDidExitFullScreen:", changed),
+        ("windowDidChangeOcclusionState:", changed),
+        ("windowDidChangeBackingProperties:", changed)
+    ])
+    keep_to(c, "NSWindowDelegate")
+    keep_to(c, "NSApplicationDelegate")
+    hear_text(c)
+    hear_menus(c)
+    hear_cursor(c)
+    hear_drops(c)
+    hear_drags(c)
+    hear_readers(c)
+    objc_registerClassPair(c)
+    c
+}
+
+fn answer_to(c: ptr<Class>, types: str, methods: [(str, usize)])
+    needs Foreign
+{
+    for (name, code) in methods {
+        class_addMethod(c, sel_registerName("{name}"), int_to_ptr<u8>(code), "{types}")
+    }
+}
+
+fn keep_to(c: ptr<Class>, name: str)
+    needs Foreign
+{
+    if objc_getProtocol("{name}") is Some(p) { class_addProtocol(c, p) }
+}
+
+@only_with(take_text)
+fn hear_text(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"v@:@{_NSRange=QQ}", [("insertText:replacementRange:", code_at(insert_text))])
+    answer_to(c, r"v@::", [("doCommandBySelector:", code_at(do_command))])
+    answer_to(c, r"v@:@{_NSRange=QQ}{_NSRange=QQ}", [(
+        "setMarkedText:selectedRange:replacementRange:",
+        code_at(set_marked)
+    )])
+    answer_to(c, r"v@:", [("unmarkText", code_at(unmark))])
+    answer_to(c, r"B@:", [("hasMarkedText", code_at(has_marked))])
+    answer_to(c, r"{_NSRange=QQ}@:", [
+        ("markedRange", code_at(marked_range)),
+        ("selectedRange", code_at(selected_range))
+    ])
+    answer_to(c, r"@@:", [("validAttributesForMarkedText", code_at(no_attributes))])
+    answer_to(c, r"@@:{_NSRange=QQ}^{_NSRange=QQ}", [(
+        "attributedSubstringForProposedRange:actualRange:",
+        code_at(no_text_there)
+    )])
+    answer_to(c, r"Q@:{CGPoint=dd}", [("characterIndexForPoint:", code_at(no_index))])
+    answer_to(c, r"{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}", [(
+        "firstRectForCharacterRange:actualRange:",
+        code_at(caret_on_screen)
+    )])
+    keep_to(c, "NSTextInputClient")
+}
+
+@only_with(pop_up, set_menus)
+fn hear_menus(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"v@:@", [("popUp:", code_at(pops_up)), ("chosen:", code_at(chosen))])
+}
+
+@only_with(set_cursor)
+fn hear_cursor(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"v@:@", [("cursorUpdate:", code_at(cursor_update))])
+}
+
+@only_with(take_drops)
+fn hear_drops(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"Q@:@", [
+        ("draggingEntered:", code_at(drag_over)),
+        ("draggingUpdated:", code_at(drag_over))
+    ])
+    answer_to(c, r"v@:@", [("draggingExited:", code_at(drag_left))])
+    answer_to(c, r"B@:@", [("performDragOperation:", code_at(dropped))])
+}
+
+@only_with(drag)
+fn hear_drags(c: ptr<Class>)
+    needs Foreign
+{
+    keep_to(c, "NSDraggingSource")
+}
+
+@only_with(describe)
+fn hear_readers(c: ptr<Class>)
+    needs Foreign
+{
+    answer_to(c, r"B@:", [("isAccessibilityElement", code_at(no))])
+    answer_to(c, r"@@:", [
+        ("accessibilityChildren", code_at(children)),
+        ("accessibilityFocusedUIElement", code_at(focused_node))
+    ])
+    answer_to(c, r"@@:{CGPoint=dd}", [("accessibilityHitTest:", code_at(hit_test))])
+}
+
+foreign fn yes(me: view View, name: ptr<Selector>) -> bool { true }
+foreign fn no(me: view View, name: ptr<Selector>) -> bool { false }
+foreign fn yes_to_one(me: view View, name: ptr<Selector>, event: ptr<Object>?) -> bool { true }
+
+const SHIFT: usize = 1 << 17
+const CONTROL: usize = 1 << 18
+const OPTION: usize = 1 << 19
+const COMMAND: usize = 1 << 20
+
+fn held_in(flags: usize) -> Held {
+    Held {
+        shift: flags & SHIFT != 0,
+        control: flags & CONTROL != 0,
+        option: flags & OPTION != 0,
+        command: flags & COMMAND != 0
+    }
+}
+
+fn place_of(me: view View, event: view NSEvent) -> Place
+    needs Foreign
+{
+    let p = me.convertPoint(event.locationInWindow(), None)
+    Place { x: p.x, y: p.y }
+}
+
+fn key_of(code: u16) -> Key? {
+    Some(match code {
+        36 | 76 => Enter
+        48 => Tab
+        53 => Escape
+        51 => Backspace
+        117 => Delete
+        114 => Insert
+        123 => Left
+        124 => Right
+        126 => Up
+        125 => Down
+        115 => Home
+        119 => End
+        116 => PageUp
+        121 => PageDown
+        110 => Menu
+        122 => F(1)
+        120 => F(2)
+        99 => F(3)
+        118 => F(4)
+        96 => F(5)
+        97 => F(6)
+        98 => F(7)
+        100 => F(8)
+        101 => F(9)
+        109 => F(10)
+        103 => F(11)
+        111 => F(12)
+        56 | 60 => Shift
+        59 | 62 => Control
+        58 | 61 => Option
+        54 | 55 => Command
+        57 => CapsLock
+        _ => return None
+    })
+}
+
+fn press_of(event: view NSEvent) -> Press
+    needs Foreign, Alloc
+{
+    let code = event.keyCode()
+    let held = held_in(event.modifierFlags())
+    let repeats = event.isARepeat()
+    if key_of(code) is Some(key) { return Press { key, held, code, repeats } }
+    let Some(own) = event.charactersIgnoringModifiers() else {
+        return Press { key: Unknown, held, code, repeats }
+    }
+    defer own.release()
+    let text = own.text()
+    let key = match text.chars().next() {
+        Some(c) => if held.shift { Key.Char(c.to_ascii_lower()) } else { Key.Char(c) }
+        None => Key.Unknown
+    }
+    Press { key, held, code, repeats }
+}
+
+foreign fn key_down(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign, Alloc
+{
+    let p = pane_of(me)
+    let press = press_of(event)
+    if !p.peek().takes_text {
+        tell(p, Down(press))
+        return
+    }
+    hear_letters(me, event, press)
+}
+
+@only_with(take_text)
+fn hear_letters(me: view View, event: view NSEvent, press: Press)
+    needs Foreign
+{
+    let p = pane_of(me)
+    let was_composing = p.peek().marked.len > 0
+    if press.held.command || !was_composing { tell(p, Down(press)) }
+    if press.held.command {
+        if shortcut(press) is Some(what) { tell(p, Edit { what, selects: false }) }
+        return
+    }
+    let list = NSMutableArray.new()
+    defer list.release()
+    list.add(addr_of(event).cast<Object>())
+    me.interpretKeyEvents(list.get().as_base())
+}
+
+@internal
+pub fn shortcut(press: Press) -> Edit? {
+    let Char(c) = press.key else { return None }
+    Some(match c {
+        'a' => SelectAll
+        'c' => Copy
+        'x' => Cut
+        'v' => Paste
+        'z' => if press.held.shift { Edit.Redo } else { Edit.Undo }
+        _ => return None
+    })
+}
+
+foreign fn key_up(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign, Alloc
+{
+    let p = pane_of(me)
+    if p.peek().marked.len == 0 { tell(p, Up(press_of(event))) }
+}
+
+foreign fn flags_changed(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    let code = event.keyCode()
+    let Some(key) = key_of(code) else { return }
+    let flags = event.modifierFlags()
+    let is_down = match key {
+        Shift => flags & SHIFT != 0
+        Control => flags & CONTROL != 0
+        Option => flags & OPTION != 0
+        Command => flags & COMMAND != 0
+        CapsLock => flags & 1 << 16 != 0
+        _ => return
+    }
+    let press = Press { key, held: held_in(flags), code }
+    tell(pane_of(me), if is_down { Down(press) } else { Up(press) })
+}
+
+fn button_of(event: view NSEvent) -> Button
+    needs Foreign
+{
+    match event.buttonNumber() {
+        0 => Main
+        1 => Second
+        2 => Middle
+        n => Other(n as u8)
+    }
+}
+
+foreign fn mouse_down(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    tell(pane_of(me), Pushed {
+        at: place_of(me, event),
+        button: button_of(event),
+        clicks: event.clickCount() as u32,
+        held: held_in(event.modifierFlags())
+    })
+}
+
+foreign fn mouse_up(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    let held = held_in(event.modifierFlags())
+    tell(pane_of(me), Released { at: place_of(me, event), button: button_of(event), held })
+}
+
+foreign fn mouse_moved(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    tell(pane_of(me), Moved { at: place_of(me, event), held: held_in(event.modifierFlags()) })
+}
+
+foreign fn mouse_left(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    tell(pane_of(me), PointerLeft)
+}
+
+fn phase_of(phase: usize, momentum: usize) -> Phase {
+    if momentum & 7 != 0 { return Coasts }
+    if phase & 1 != 0 { return Starts }
+    if phase & 24 != 0 || momentum & 8 != 0 { return Ends }
+    if phase & 6 != 0 { Goes } else { Only }
+}
+
+foreign fn scrolled(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    tell(pane_of(me), Scrolled {
+        at: place_of(me, event),
+        x: event.scrollingDeltaX(),
+        y: event.scrollingDeltaY(),
+        is_smooth: event.hasPreciseScrollingDeltas(),
+        phase: phase_of(event.phase(), event.momentumPhase()),
+        held: held_in(event.modifierFlags())
+    })
+}
+
+foreign fn pinched(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    let phase = phase_of(event.phase(), 0)
+    tell(pane_of(me), Pinched { at: place_of(me, event), by: event.magnification(), phase })
+}
+
+foreign fn turned(me: view View, name: ptr<Selector>, event: view NSEvent)
+    needs Foreign
+{
+    let phase = phase_of(event.phase(), 0)
+    tell(pane_of(me), Turned { at: place_of(me, event), by: event.rotation() as f64, phase })
+}
+
+fn said(text: ptr<Object>) -> String
+    needs Foreign, Alloc
+{
+    let wide = described(text)
+    wide.text()
+}
+
+foreign "objc" {
+    @symbol("objc_msgSend")
+    fn responds(object: ptr<Object>, name: ptr<Selector>, asked: ptr<Selector>) -> bool
+    @symbol("objc_msgSend")
+    fn text_in(object: ptr<Object>, name: ptr<Selector>) -> ptr<NSString>
+}
+
+fn described(text: ptr<Object>) -> view NSString
+    needs Foreign
+{
+    let inner = sel_registerName("string")
+    if responds(text, sel_registerName("respondsToSelector:"), inner) {
+        text_in(text, inner).peek()
+    } else {
+        text.cast<NSString>().peek()
+    }
+}
+
+fn set_composed(p: ptr<Pane>, text: str) {
+    provide Alloc = in_heap(heap_of(p))
+    p.change(|mut p| {
+        p.marked.clear()
+        p.marked.push_str(text)
+    })
+}
+
+foreign fn insert_text(me: view View, name: ptr<Selector>, text: ptr<Object>, over: Range)
+    needs Foreign, Alloc
+{
+    let p = pane_of(me)
+    let was_composing = p.peek().marked.len > 0
+    set_composed(p, "")
+    if was_composing { tell(p, Composing { text: String.new(), from: 0, to: 0 }) }
+    let words = said(text)
+    if words.len > 0 { tell(p, Text(move words)) }
+}
+
+fn bytes_before(text: str, units: usize) -> usize {
+    var (at, seen) = (0usize, 0usize)
+    for c in text.chars() {
+        if seen >= units { break }
+        seen += if c as u32 > 0xffff { 2 } else { 1 }
+        at += c.utf8_len()
+    }
+    at
+}
+
+foreign fn set_marked(
+    me: view View,
+    name: ptr<Selector>,
+    text: ptr<Object>,
+    selected: Range,
+    over: Range
+)
+    needs Foreign, Alloc
+{
+    let p = pane_of(me)
+    let words = said(text)
+    set_composed(p, words)
+    let from = bytes_before(words, selected.at)
+    let to = bytes_before(words, selected.at +| selected.len)
+    tell(p, Composing { text: move words, from, to })
+}
+
+foreign fn unmark(me: view View, name: ptr<Selector>)
+    needs Foreign, Alloc
+{
+    let p = pane_of(me)
+    if p.peek().marked.len == 0 { return }
+    let words = p.peek().marked.to_string()
+    set_composed(p, "")
+    tell(p, Composing { text: String.new(), from: 0, to: 0 })
+    tell(p, Text(move words))
+}
+
+foreign fn has_marked(me: view View, name: ptr<Selector>) -> bool
+    needs Foreign
+{
+    pane_of(me).peek().marked.len > 0
+}
+
+foreign fn marked_range(me: view View, name: ptr<Selector>) -> Range
+    needs Foreign
+{
+    let marked = pane_of(me).peek().marked.as_str()
+    if marked.len == 0 { return Range { at: NOWHERE, len: 0 } }
+    Range { at: 0, len: marked.chars().map(|c| if c as u32 > 0xffff { 2usize } else { 1 }).sum() }
+}
+
+foreign fn selected_range(me: view View, name: ptr<Selector>) -> Range { Range { at: 0, len: 0 } }
+
+foreign fn no_attributes(me: view View, name: ptr<Selector>) -> ptr<Object>
+    needs Foreign
+{
+    let list = NSMutableArray.new()
+    objc_autorelease(list.give_up().cast<Object>())
+}
+
+foreign "objc" {
+    fn objc_autorelease(object: ptr<Object>) -> ptr<Object>
+}
+
+foreign fn no_text_there(
+    me: view View,
+    name: ptr<Selector>,
+    asked: Range,
+    actual: ptr<Range>?
+) -> ptr<Object>? { None }
+
+foreign fn no_index(me: view View, name: ptr<Selector>, at: Point) -> usize { NOWHERE }
+
+fn rect_of(a: Area) -> Rect {
+    Rect { x: a.at.x, y: a.at.y, width: a.size.width, height: a.size.height }
+}
+
+fn on_screen(me: view View, area: Area) -> Rect
+    needs Foreign
+{
+    let inside = me.convertRect(rect_of(area), None)
+    match me.window() {
+        Some(window) => window.convertRectToScreen(inside)
+        None => inside
+    }
+}
+
+foreign fn caret_on_screen(
+    me: view View,
+    name: ptr<Selector>,
+    asked: Range,
+    actual: ptr<Range>?
+) -> Rect
+    needs Foreign
+{
+    on_screen(me, pane_of(me).peek().caret)
+}
+
+foreign fn do_command(me: view View, name: ptr<Selector>, command: ptr<Selector>)
+    needs Foreign, Alloc
+{
+    let Some(word) = sel_getName(command).text() else { return }
+    let selects = word.ends_with("AndModifySelection:")
+    let base = word.strip_suffix("AndModifySelection:") else {
+        word.strip_suffix(":") else { word }
+    }
+    let what: Edit = match base {
+        "moveLeft" | "moveBackward" => Left
+        "moveRight" | "moveForward" => Right
+        "moveUp" => Up
+        "moveDown" => Down
+        "moveWordLeft" | "moveWordBackward" => WordLeft
+        "moveWordRight" | "moveWordForward" => WordRight
+        "moveToBeginningOfLine" | "moveToLeftEndOfLine" | "moveToBeginningOfParagraph" => LineStart
+        "moveToEndOfLine" | "moveToRightEndOfLine" | "moveToEndOfParagraph" => LineEnd
+        "moveToBeginningOfDocument" | "scrollToBeginningOfDocument" => TextStart
+        "moveToEndOfDocument" | "scrollToEndOfDocument" => TextEnd
+        "pageUp" | "scrollPageUp" => PageUp
+        "pageDown" | "scrollPageDown" => PageDown
+        "insertNewline" | "insertLineBreak" | "insertNewlineIgnoringFieldEditor" => NewLine
+        "insertTab" | "insertTabIgnoringFieldEditor" => Tab
+        "insertBacktab" => BackTab
+        "cancelOperation" | "cancel" => Cancel
+        "deleteBackward" | "deleteBackwardByDecomposingPreviousCharacter" => DeleteBack
+        "deleteForward" => DeleteForward
+        "deleteWordBackward" => DeleteWordBack
+        "deleteWordForward" => DeleteWordForward
+        "deleteToBeginningOfLine" => DeleteToLineStart
+        "deleteToEndOfLine" | "deleteToEndOfParagraph" => DeleteToLineEnd
+        "selectAll" => SelectAll
+        _ => return
+    }
+    tell(pane_of(me), Edit { what, selects })
+}
+
+foreign fn should_close(me: view View, name: ptr<Selector>, window: ptr<Object>?) -> bool
+    needs Foreign
+{
+    tell(pane_of(me), Closing)
+    false
+}
+
+foreign fn should_quit(me: view View, name: ptr<Selector>, app: ptr<Object>?) -> usize
+    needs Foreign
+{
+    var at = int_to_ptr<Desk>(pane_of(me).peek().desk).peek().first
+    while at != 0 {
+        let p = pane_at(at)
+        at = p.peek().next
+        tell(p, Closing)
+    }
+    0
+}
+
+fn is_dark(looks: view NSAppearance) -> bool
+    needs Foreign
+{
+    let list = NSMutableArray.new()
+    defer list.release()
+    let light = NSString.of("NSAppearanceNameAqua")
+    defer light.release()
+    let dark = NSString.of("NSAppearanceNameDarkAqua")
+    defer dark.release()
+    list.add(addr_of(light.get()).cast<Object>())
+    list.add(addr_of(dark.get()).cast<Object>())
+    match looks.bestMatchFromAppearancesWithNames(list.get().as_base()) {
+        Some(best) => best.isEqualToString(dark.get())
+        None => false
+    }
+}
+
+fn state_now(me: view View) -> State
+    needs Foreign
+{
+    let bounds = me.bounds()
+    let Some(window) = me.window() else { return State {} }
+    State {
+        size: Size { width: bounds.width, height: bounds.height },
+        scale: window.backingScaleFactor(),
+        is_dark: is_dark(me.effectiveAppearance()),
+        is_focused: window.isKeyWindow(),
+        is_visible: window.occlusionState() & 2 != 0,
+        is_full: window.styleMask() & 1 << 14 != 0
+    }
+}
+
+fn look_again(me: view View)
+    needs Foreign
+{
+    let p = pane_of(me)
+    let now = state_now(me)
+    let before = p.peek().waiting.state
+    if now == before { return }
+    tell(p, Changed(now))
+    if now.size != before.size || now.scale != before.scale { frame_now(p) }
+}
+
+foreign fn window_changed(me: view View, name: ptr<Selector>, note: ptr<Object>?)
+    needs Foreign
+{
+    look_again(me)
+}
+
+foreign fn looks_changed(me: view View, name: ptr<Selector>)
+    needs Foreign
+{
+    if pane_of(me).peek().is_open { look_again(me) }
+}
+
+fn instant_at(seconds: f64) -> Instant {
+    let ahead = ((seconds - CACurrentMediaTime()) * 1e9) as i64
+    Instant { nanos: sys.nanos(Steady) }.after(Duration { nanos: ahead })
+}
+
+fn every(p: ptr<Pane>) -> f64
+    needs Foreign
+{
+    let Some(window) = p.peek().window else { return 1.0 / 60.0 }
+    let Some(screen) = window.peek().screen() else { return 1.0 / 60.0 }
+    1.0 / max(screen.maximumFramesPerSecond(), 1) as f64
+}
+
+fn frame_now(p: ptr<Pane>)
+    needs Foreign
+{
+    let each = every(p)
+    p.change(|mut p| {
+        p.wants_frame = false
+        p.last_frame = CACurrentMediaTime()
+    })
+    tell(
+        p,
+        Frame(Frame {
+            shown_at: instant_at(p.peek().last_frame + each),
+            every: Duration.from_secs_f64(each)
+        })
+    )
+}
+
+foreign fn tick(me: view View, name: ptr<Selector>, link: view CADisplayLink?)
+    needs Foreign
+{
+    let p = pane_of(me)
+    p.change(|mut p| p.is_due = false)
+    if !p.peek().is_open { return }
+    if !p.peek().wants_frame {
+        if link is Some(link) { link.setPaused(true) }
+        return
+    }
+    let Some(link) = link else { return frame_now(p) }
+    let (at, each) = (link.targetTimestamp(), link.targetTimestamp() - link.timestamp())
+    p.change(|mut p| {
+        p.wants_frame = false
+        p.last_frame = CACurrentMediaTime()
+    })
+    tell(p, Frame(Frame { shown_at: instant_at(at), every: Duration.from_secs_f64(each) }))
+}
+
+foreign fn cursor_update(me: view View, name: ptr<Selector>, event: ptr<Object>?)
+    needs Foreign
+{
+    show_cursor(pane_of(me).peek().cursor)
+}
+
+fn show_cursor(cursor: Cursor)
+    needs Foreign
+{
+    let shape = match cursor {
+        Arrow => NSCursor.arrowCursor()
+        Text => NSCursor.IBeamCursor()
+        Hand => NSCursor.pointingHandCursor()
+        Cross => NSCursor.crosshairCursor()
+        Grab => NSCursor.openHandCursor()
+        Grabbing => NSCursor.closedHandCursor()
+        LeftRight => NSCursor.resizeLeftRightCursor()
+        UpDown => NSCursor.resizeUpDownCursor()
+        Forbidden => NSCursor.operationNotAllowedCursor()
+        Hidden => {
+            NSCursor.setHiddenUntilMouseMoves(true)
+            return
+        }
+    }
+    shape.set()
+}
+
+fn texts(list: [str]) -> Own<NSMutableArray>
+    needs Foreign
+{
+    let out = NSMutableArray.new()
+    for t in list {
+        let text = NSString.of(t)
+        out.add(addr_of(text.get()).cast<Object>())
+        text.release()
+    }
+    out
+}
+
+fn give_screen_a_program(p: ptr<Pane>, d: ptr<Desk>)
+    needs Foreign
+    requires lasting(d, 1)
+{
+    let app = NSApplication.sharedApplication()
+    if d.peek().is_shown { return }
+    d.change(|mut d| d.is_shown = true)
+    app.setActivationPolicy(REGULAR)
+    app.setDelegate(Some(pane_at(d.peek().first).peek().view.cast<Object>()))
+}
+
+@internal
+pub fn open(desk: usize, wish: Wish) -> usize
+    needs Foreign, Io
+    fails ScreenError
+{
+    let d = int_to_ptr<Desk>(desk)
+    NSApplication.sharedApplication()
+    runloop.begin(application_runs)
+    let area = Rect { x: 0.0, y: 0.0, width: wish.size.width, height: wish.size.height }
+    let Some(made) = class_createInstance(view_class(), size_of<Pane>() + 16) else { fail Refused }
+    let Some(view) = init_with_frame(made, sel_registerName("initWithFrame:"), area) else {
+        fail Refused
+    }
+    let style = match wish.border {
+        Usual => 7usize | if wish.is_resizable { 8 } else { 0 }
+        ContentToTheTop => 7usize | 1 << 15 | if wish.is_resizable { 8 } else { 0 }
+        None => if wish.is_resizable { 8 } else { 0 }
+    }
+    let Some(own) = NSWindow.init_with(area, style, 2, true) else {
+        objc_release(view.cast<Object>())
+        fail Refused
+    }
+    let p = pane_in(view.cast<Object>())
+    p.store(Pane {
+        window: None,
+        view,
+        desk,
+        is_hidden: wish.is_hidden,
+        marked: String.new(),
+        menu_at: Point { x: 0.0, y: 0.0 }
+    })
+    let window = own.give_up()
+    p.change(|mut p| {
+        p.window = Some(window)
+        p.next = d.peek().first
+    })
+    d.change(|mut d| d.first = p.address())
+    let w = window.peek()
+    let v = view.peek()
+    w.setReleasedWhenClosed(false)
+    v.setWantsLayer(true)
+    w.setContentView(v)
+    w.setContentMinSize(Extent { width: wish.least.width, height: wish.least.height })
+    set_title(p.address(), wish.title)
+    w.setTabbingMode(2)
+    w.setAcceptsMouseMovedEvents(true)
+    if wish.is_resizable { w.setCollectionBehavior(1 << 7) }
+    if wish.border == ContentToTheTop {
+        w.setTitlebarAppearsTransparent(true)
+        w.setTitleVisibility(1)
+    }
+    if NSTrackingArea.init_with(area, 1 | 2 | 4 | 0x20 | 0x200, v, None) is Some(tracked) {
+        v.addTrackingArea(tracked.get())
+        tracked.release()
+    }
+    w.setDelegate(Some(v))
+    w.makeFirstResponder(v)
+    if wish.at is Some(at) && NSScreen.mainScreen() is Some(screen) {
+        w.setFrameTopLeftPoint(Point { x: at.x, y: screen.frame().height - at.y })
+    } else {
+        w.center()
+    }
+    if !wish.is_hidden {
+        give_screen_a_program(p, d)
+        if !d.peek().has_menus { show_menus(desk, own_menus()) }
+        w.makeKeyAndOrderFront(None)
+        NSApplication.sharedApplication().activate()
+    }
+    p.change(|mut p| p.waiting.state = state_now(v))
+    p.address()
+}
+
+foreign "objc" {
+    fn objc_release(object: ptr<Object>)
+}
+
+fn leave_desk(p: ptr<Pane>, d: ptr<Desk>)
+    needs Foreign
+    requires lasting(p, 1)
+{
+    if d.peek().first == p.address() {
+        d.change(|mut d| d.first = p.peek().next)
+    } else {
+        var at = pane_at(d.peek().first)
+        while at.peek().next != p.address() { at = pane_at(at.peek().next) }
+        at.change(|mut a| a.next = p.peek().next)
+    }
+    if d.peek().is_shown {
+        let first = d.peek().first
+        let heir = if first == 0 {
+            None
+        } else {
+            Some(pane_at(first).peek().view.cast<Object>())
+        }
+        NSApplication.sharedApplication().setDelegate(heir)
+    }
+}
+
+@internal
+pub fn close(at: usize)
+    needs Foreign
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    if p.peek().asker != 0 {
+        panic("a window is closed while a question in it waits for an answer")
+    }
+    p.change(|mut p| p.is_open = false)
+    leave_desk(p, int_to_ptr<Desk>(p.peek().desk))
+    if p.peek().link is Some(link) {
+        link.peek().invalidate()
+        objc_release(link.cast<Object>())
+    }
+    forget_nodes(at)
+    if p.peek().window is Some(window) {
+        window.peek().setDelegate(None)
+        window.peek().orderOut(None)
+        window.peek().close()
+        objc_release(window.cast<Object>())
+    }
+    p.change(|mut p| p.heap.release())
+    objc_release(p.peek().view.cast<Object>())
+}
+
+@only_with(describe)
+fn forget_nodes(at: usize)
+    needs Foreign
+{
+    describe(at, [])
+}
+
+@internal
+pub fn waiting_at(at: usize) -> (usize, usize) {
+    let p = pane_at(at)
+    (waiting_of(p).address(), heap_of(p))
+}
+
+@internal
+pub fn state(at: usize) -> State
+    needs Foreign
+{
+    state_now(pane_at(at).peek().view.peek())
+}
+
+@internal
+pub fn ask_frame(at: usize)
+    needs Foreign
+{
+    let p = pane_at(at)
+    if !p.peek().is_open || p.peek().wants_frame || p.peek().waiting.frame is Some(_) { return }
+    p.change(|mut p| p.wants_frame = true)
+    let v = p.peek().view.peek()
+    if p.peek().is_hidden {
+        if p.peek().is_due { return }
+        let left = p.peek().last_frame + every(p) - CACurrentMediaTime()
+        if left <= 0.0 { return frame_now(p) }
+        p.change(|mut p| p.is_due = true)
+        v.later(sel_registerName("tick:"), None, left)
+        return
+    }
+    if p.peek().link is None {
+        let link = v.display_link(v, sel_registerName("tick:"))
+        let modes = NSString.of(COMMON_MODES)
+        defer modes.release()
+        link.add_to(NSRunLoop.mainRunLoop(), modes.get())
+        let kept = link.give_up()
+        p.change(|mut p| p.link = Some(kept))
+    }
+    if p.peek().link is Some(link) {
+        let link = link.peek()
+        if !link.isPaused() && p.peek().last_frame > 0.0 { return }
+        link.setPaused(false)
+        if CACurrentMediaTime() - p.peek().last_frame > every(p) { frame_now(p) }
+    }
+}
+
+@internal
+pub fn ask_again(surface: usize)
+    needs Foreign
+{
+    ask_frame(pane_in(int_to_ptr<Object>(surface)).address())
+}
+
+fn window_of(at: usize) -> view NSWindow {
+    let Some(window) = pane_at(at).peek().window else { panic("the window is closed") }
+    window.peek()
+}
+
+@internal
+pub fn set_title(at: usize, title: str)
+    needs Foreign
+{
+    let text = NSString.of(title)
+    defer text.release()
+    window_of(at).setTitle(text.get())
+}
+
+@internal
+pub fn set_size(at: usize, size: Size)
+    needs Foreign
+{
+    window_of(at).setContentSize(Extent { width: size.width, height: size.height })
+    look_again(pane_at(at).peek().view.peek())
+}
+
+@internal
+pub fn set_full(at: usize, full: bool)
+    needs Foreign
+{
+    if pane_at(at).peek().is_hidden || state(at).is_full == full { return }
+    window_of(at).toggleFullScreen(None)
+}
+
+@internal
+pub fn set_unsaved(at: usize, unsaved: bool)
+    needs Foreign
+{
+    window_of(at).setDocumentEdited(unsaved)
+}
+
+@internal
+pub fn set_cursor(at: usize, cursor: Cursor)
+    needs Foreign
+{
+    let p = pane_at(at)
+    if p.peek().cursor == cursor { return }
+    p.change(|mut p| p.cursor = cursor)
+    if !p.peek().is_hidden { show_cursor(cursor) }
+}
+
+@internal
+pub fn take_text(at: usize, caret: Area?)
+    needs Foreign
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    let context = p.peek().view.peek().inputContext()
+    let Some(area) = caret else {
+        p.change(|mut p| p.takes_text = false)
+        if p.peek().marked.len > 0 {
+            set_composed(p, "")
+            if context is Some(c) { c.discardMarkedText() }
+        }
+        return
+    }
+    p.change(|mut p| p.takes_text = true)
+    if p.peek().caret == area { return }
+    p.change(|mut p| p.caret = area)
+    if context is Some(c) { c.invalidateCharacterCoordinates() }
+}
+
+const NAMES_OF_KEYS: [(Key, char)] = [
+    (Enter, '\r'),
+    (Tab, '\t'),
+    (Escape, '\u{1b}'),
+    (Backspace, '\u{8}'),
+    (Delete, '\u{7f}'),
+    (Up, '\u{f700}'),
+    (Down, '\u{f701}'),
+    (Left, '\u{f702}'),
+    (Right, '\u{f703}'),
+    (Home, '\u{f729}'),
+    (End, '\u{f72b}'),
+    (PageUp, '\u{f72c}'),
+    (PageDown, '\u{f72d}')
+]
+
+fn letter_of(key: Key) -> char? {
+    match key {
+        Char(c) => return Some(c)
+        F(n) => return char.from_u32(0xf703 + n as u32)
+        _ => {}
+    }
+    for (known, letter) in NAMES_OF_KEYS { if known == key { return Some(letter) } }
+    None
+}
+
+fn flags_of(held: Held) -> usize {
+    (if held.shift { SHIFT } else { 0 }) |
+        (if held.control { CONTROL } else { 0 }) |
+        (if held.option { OPTION } else { 0 }) |
+        (if held.command { COMMAND } else { 0 })
+}
+
+fn entry(title: str, action: str, letter: str) -> Own<NSMenuItem>
+    needs Foreign
+{
+    let text = NSString.of(title)
+    defer text.release()
+    let key = NSString.of(letter)
+    defer key.release()
+    let run = if action == "" { None } else { Some(sel_registerName("{action}")) }
+    NSMenuItem.initWithTitle(text.get(), run, key.get()) else { panic("no memory for a menu") }
+}
+
+fn menu_named(title: str) -> Own<NSMenu>
+    needs Foreign
+{
+    let text = NSString.of(title)
+    defer text.release()
+    let menu = NSMenu.initWithTitle(text.get()) else { panic("no memory for a menu") }
+    menu.setAutoenablesItems(false)
+    menu
+}
+
+fn menu_of(title: str, choices: [Choice], target: ptr<View>?) -> Own<NSMenu>
+    needs Foreign
+{
+    let menu = menu_named(title)
+    for c in choices {
+        if c.title == "" {
+            let line = NSMenuItem.separatorItem()
+            menu.addItem(line.get())
+            line.release()
+            continue
+        }
+        let letter = if c.shortcut is Some(s) { letter_of(s.key) } else { None }
+        let item = match letter {
+            Some(l) => entry(c.title, "chosen:", "{l}")
+            None => entry(c.title, "chosen:", "")
+        }
+        if c.shortcut is Some(s) { item.setKeyEquivalentModifierMask(flags_of(s.held)) }
+        item.setTag(c.id as isize)
+        item.setEnabled(c.is_enabled)
+        if c.is_on { item.setState(1) }
+        if target is Some(t) { item.setTarget(Some(t.peek())) }
+        menu.addItem(item.get())
+        item.release()
+    }
+    menu
+}
+
+fn hang(menu: view NSMenu, title: str, move below: Own<NSMenu>)
+    needs Foreign
+{
+    let item = entry(title, "", "")
+    item.setSubmenu(below.get())
+    menu.addItem(item.get())
+    item.release()
+    below.release()
+}
+
+fn own_menus() -> Own<NSMenu>
+    needs Foreign
+{
+    let bar = menu_named("")
+    let own = menu_named("")
+    for (title, action, letter) in [("Hide", "hide:", "h"), ("Quit", "terminate:", "q")] {
+        let item = entry(title, action, letter)
+        own.addItem(item.get())
+        item.release()
+    }
+    hang(bar.get(), "", move own)
+    bar
+}
+
+fn show_menus(desk: usize, move bar: Own<NSMenu>)
+    needs Foreign
+{
+    NSApplication.sharedApplication().setMainMenu(bar.get())
+    bar.release()
+    int_to_ptr<Desk>(desk).change(|mut d| d.has_menus = true)
+}
+
+@internal
+pub fn set_menus(desk: usize, menus: [Menu])
+    needs Foreign
+{
+    let bar = own_menus()
+    for m in menus { hang(bar.get(), m.title, menu_of(m.title, m.choices, None)) }
+    show_menus(desk, move bar)
+}
+
+foreign fn chosen(me: view View, name: ptr<Selector>, item: view NSMenuItem)
+    needs Foreign
+{
+    tell(pane_of(me), Chosen(item.tag() as u32))
+}
+
+@internal
+pub fn pop_up(at: usize, place: Place, choices: [Choice])
+    needs Foreign
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    if p.peek().is_hidden || p.peek().menu is Some(_) { return }
+    let v = p.peek().view
+    let menu = menu_of("", choices, Some(v)).give_up()
+    p.change(|mut p| {
+        p.menu = Some(menu)
+        p.menu_at = Point { x: place.x, y: place.y }
+    })
+    v.peek().later(sel_registerName("popUp:"), None, 0.0)
+}
+
+foreign fn pops_up(me: view View, name: ptr<Selector>, unused: ptr<Object>?)
+    needs Foreign
+{
+    let p = pane_of(me)
+    let Some(menu) = p.peek().menu else { return }
+    menu.peek().popUpMenuPositioningItem(None, p.peek().menu_at, me)
+    if pane_of(me).peek().is_open { pane_of(me).change(|mut p| p.menu = None) }
+    objc_release(menu.cast<Object>())
+}
+
+fn board_of(board: Board) -> view NSPasteboard
+    needs Foreign
+{
+    match board {
+        Shared => NSPasteboard.generalPasteboard()
+        Selected => named_board("dream.selected")
+        Named(name) => named_board(name)
+    }
+}
+
+fn named_board(name: str) -> view NSPasteboard
+    needs Foreign
+{
+    let text = NSString.of(name)
+    defer text.release()
+    addr_of(NSPasteboard.pasteboardWithName(text.get())).peek()
+}
+
+fn put_text(item: view NSPasteboardItem, text: str, kind: str)
+    needs Foreign
+{
+    let words = NSString.of(text)
+    defer words.release()
+    let of = NSString.of(kind)
+    defer of.release()
+    item.setString(words.get(), of.get())
+}
+
+fn items_of(clip: Clip) -> Own<NSMutableArray>
+    needs Foreign, Alloc
+{
+    let list = NSMutableArray.new()
+    let first = NSPasteboardItem.new()
+    if clip.text is Some(text) { put_text(first.get(), text, PLAIN_TEXT) }
+    if clip.png is Some(bytes) {
+        let data = NSData.dataWithBytes(bytes, bytes.len)
+        defer data.release()
+        let of = NSString.of(PNG)
+        defer of.release()
+        first.setData(data.get(), of.get())
+    }
+    if clip.text is Some(_) || clip.png is Some(_) {
+        list.add(addr_of(first.get()).cast<Object>())
+    }
+    first.release()
+    for file in clip.files {
+        let path = NSString.of(file)
+        defer path.release()
+        let url = NSURL.fileURLWithPath(path.get())
+        defer url.release()
+        let word = url.absoluteString()
+        defer word.release()
+        let item = NSPasteboardItem.new()
+        put_text(item.get(), word.text(), FILE_PLACE)
+        list.add(addr_of(item.get()).cast<Object>())
+        item.release()
+    }
+    list
+}
+
+@internal
+pub fn copy(clip: Clip, to: Board)
+    needs Foreign
+{
+    provide Alloc = Arena {}
+    let list = items_of(clip)
+    defer list.release()
+    let board = board_of(to)
+    board.clearContents()
+    board.writeObjects(list.get().as_base())
+}
+
+fn clip_on(board: view NSPasteboard) -> Clip
+    needs Foreign, Alloc
+{
+    var clip = Clip {}
+    let plain = NSString.of(PLAIN_TEXT)
+    defer plain.release()
+    if board.stringForType(plain.get()) is Some(text) {
+        clip.text = Some(text.text())
+        text.release()
+    }
+    clip.png = picture_on(board)
+    let place = NSString.of(FILE_PLACE)
+    defer place.release()
+    let Some(items) = board.pasteboardItems() else { return clip }
+    defer items.release()
+    for i in 0..items.count() {
+        let item = seen_as<NSObject, NSPasteboardItem>(items.objectAtIndex(i))
+        let Some(word) = item.stringForType(place.get()) else { continue }
+        defer word.release()
+        if NSURL.URLWithString(word.get()) is Some(url) {
+            if path_of(url.get()) is Some(path) { clip.files.push(path.to_string()) }
+            url.release()
+        }
+    }
+    clip
+}
+
+fn path_of(url: view NSURL) -> String?
+    needs Foreign, Alloc
+{
+    let path = url.path()?
+    let text = path.text()
+    path.release()
+    Some(move text)
+}
+
+fn bytes_of(data: view NSData) -> Vec<u8>
+    needs Foreign, Alloc
+{
+    match data.bytes() {
+        Some(at) => slice_from_raw(at, data.length()).to_vec()
+        None => []
+    }
+}
+
+fn picture_on(board: view NSPasteboard) -> Vec<u8>?
+    needs Foreign, Alloc
+{
+    let png = NSString.of(PNG)
+    defer png.release()
+    if board.dataForType(png.get()) is Some(data) {
+        defer data.release()
+        return Some(bytes_of(data.get()))
+    }
+    let tiff = NSString.of("public.tiff")
+    defer tiff.release()
+    let given = board.dataForType(tiff.get())?
+    defer given.release()
+    let image = NSBitmapImageRep.imageRepWithData(given.get())?
+    defer image.release()
+    let none = NSDictionary.dictionary()
+    defer none.release()
+    let data = image.representationUsingType(4, none.get())?
+    defer data.release()
+    Some(bytes_of(data.get()))
+}
+
+@internal
+pub fn paste(from: Board) -> Clip
+    needs Foreign, Alloc
+{
+    clip_on(board_of(from))
+}
+
+@internal
+pub fn take_drops(at: usize, takes: bool)
+    needs Foreign
+{
+    let p = pane_at(at)
+    p.change(|mut p| p.takes_drops = takes)
+    let list = texts(if takes { [PLAIN_TEXT, PNG, "public.tiff", FILE_PLACE] } else { [] })
+    defer list.release()
+    p.peek().view.peek().registerForDraggedTypes(list.get().as_base())
+}
+
+fn dragged_to(me: view View, info: view Dragging) -> Place
+    needs Foreign
+{
+    let at = me.convertPoint(info.draggingLocation(), None)
+    Place { x: at.x, y: at.y }
+}
+
+foreign fn drag_over(me: view View, name: ptr<Selector>, info: view Dragging) -> usize
+    needs Foreign
+{
+    let p = pane_of(me)
+    if !p.peek().takes_drops { return 0 }
+    tell(p, DragOver { at: dragged_to(me, info) })
+    COPIES
+}
+
+foreign fn drag_left(me: view View, name: ptr<Selector>, info: ptr<Object>?)
+    needs Foreign
+{
+    tell(pane_of(me), DragLeft)
+}
+
+foreign fn dropped(me: view View, name: ptr<Selector>, info: view Dragging) -> bool
+    needs Foreign
+{
+    provide Alloc = Heap {}
+    tell(pane_of(me), Dropped {
+        at: dragged_to(me, info),
+        clip: clip_on(info.draggingPasteboard())
+    })
+    true
+}
+
+foreign fn copies(
+    me: view View,
+    name: ptr<Selector>,
+    session: ptr<Object>,
+    context: isize
+) -> usize { COPIES }
+
+@internal
+pub fn drag(at: usize, clip: Clip)
+    needs Foreign
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    if p.peek().is_hidden { return }
+    let Some(event) = NSApplication.sharedApplication().currentEvent() else { return }
+    provide Alloc = Arena {}
+    let v = p.peek().view.peek()
+    let items = items_of(clip)
+    defer items.release()
+    let list = NSMutableArray.new()
+    defer list.release()
+    let name = NSString.of("NSMultipleDocuments")
+    defer name.release()
+    let Some(picture) = NSImage.imageNamed(name.get()) else {
+        panic("the system has no picture for files")
+    }
+    defer picture.release()
+    let from = v.convertPoint(event.locationInWindow(), None)
+    for i in 0..items.count() {
+        let writer = seen_as<NSObject, NSPasteboardItem>(items.objectAtIndex(i))
+        let Some(item) = NSDraggingItem.initWithPasteboardWriter(writer) else { continue }
+        let area = Rect { x: from.x - 16.0, y: from.y - 16.0, width: 32.0, height: 32.0 }
+        item.setDraggingFrame(area, Some(picture.get()))
+        list.add(addr_of(item.get()).cast<Object>())
+        item.release()
+    }
+    v.begin_drag(list.get().as_base(), event, v)
+}
+
+foreign fn answered(me: view View, answer: isize)
+    needs Foreign
+{
+    let p = pane_of(me)
+    p.change(|mut p| p.answer = answer)
+    if p.peek().asker != 0 { call_back(p.peek().asker) }
+}
+
+fn wait_for_answer(at: usize) -> isize
+    fails Cancelled
+{
+    let p = pane_at(at)
+    p.change(|mut p| p.asker = this_run())
+    defer p.change(|mut p| p.asker = 0)
+    while p.peek().answer == -1 {
+        if is_cancelled() { fail Cancelled }
+        rest()
+    }
+    p.peek().answer
+}
+
+@internal
+pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
+    needs Foreign
+    fails Cancelled
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    if p.peek().is_hidden { return 0 }
+    let alert = NSAlert.new()
+    defer alert.release()
+    let head = NSString.of(question)
+    defer head.release()
+    let body = NSString.of(about)
+    defer body.release()
+    alert.setMessageText(head.get())
+    alert.setInformativeText(body.get())
+    for a in answers {
+        let word = NSString.of(a)
+        defer word.release()
+        alert.addButtonWithTitle(word.get())
+    }
+    p.change(|mut p| p.answer = -1)
+    alert.beginSheetModalForWindow(window_of(at), p.peek().view.peek(), answered)
+    max(wait_for_answer(at)? - 1000, 0) as usize
+}
+
+@internal
+pub fn pick_files(at: usize, pick: Pick) -> Vec<String>
+    needs Foreign, Alloc
+    fails Cancelled
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    if p.peek().is_hidden { return [] }
+    let panel = NSOpenPanel.openPanel()
+    defer panel.release()
+    panel.setCanChooseDirectories(pick.folders)
+    panel.setCanChooseFiles(!pick.folders)
+    panel.setAllowsMultipleSelection(pick.several)
+    let title = NSString.of(pick.title)
+    defer title.release()
+    panel.setTitle(title.get())
+    if pick.endings.len > 0 {
+        let list = texts(pick.endings)
+        defer list.release()
+        panel.setAllowedFileTypes(list.get().as_base())
+    }
+    p.change(|mut p| p.answer = -1)
+    panel.beginSheetModalForWindow(window_of(at), p.peek().view.peek(), answered)
+    var out: Vec<String> = []
+    if wait_for_answer(at)? != 1 { return out }
+    let urls = panel.URLs()
+    defer urls.release()
+    for i in 0..urls.count() {
+        if path_of(seen_as<NSObject, NSURL>(urls.objectAtIndex(i))) is Some(path) {
+            out.push(path.to_string())
+        }
+    }
+    out
+}
+
+@internal
+pub fn pick_place(at: usize, name: str) -> String?
+    needs Foreign, Alloc
+    fails Cancelled
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    if p.peek().is_hidden { return None }
+    let panel = NSSavePanel.savePanel()
+    defer panel.release()
+    let word = NSString.of(name)
+    defer word.release()
+    panel.setNameFieldStringValue(word.get())
+    p.change(|mut p| p.answer = -1)
+    panel.beginSheetModalForWindow(window_of(at), p.peek().view.peek(), answered)
+    if wait_for_answer(at)? != 1 { return None }
+    let url = panel.URL()?
+    defer url.release()
+    path_of(url.get())
+}
+
+@internal
+pub fn surface(at: usize) -> ptr<u8> {
+    pane_at(at).peek().view.cast<u8>()
+}
+
+@ordered
+struct Spot {
+    view: ptr<View>?
+    id: usize
+}
+
+fn spot_of(node: ptr<Object>) -> ptr<Spot>
+    needs Foreign
+{
+    object_getIndexedIvars(node)
+}
+
+fn node_class() -> ptr<Class>
+    needs Foreign
+{
+    let mark = fn_addr(node_class)
+    if objc_getClass("DreamNode{mark}") is Some(known) { return known }
+    let base = class_named("NSAccessibilityElement")
+    let Some(c) = objc_allocateClassPair(base, "DreamNode{mark}", 0) else {
+        panic("no memory for a class")
+    }
+    answer_to(c, r"B@:", [
+        ("isAccessibilityElement", code_at(node_is_one)),
+        ("isAccessibilityEnabled", code_at(node_is_enabled)),
+        ("isAccessibilityFocused", code_at(node_is_focused)),
+        ("accessibilityPerformPress", code_at(node_press))
+    ])
+    answer_to(c, r"v@:B", [("setAccessibilityFocused:", code_at(node_focus))])
+    answer_to(c, r"@@:", [
+        ("accessibilityRole", code_at(node_role)),
+        ("accessibilityLabel", code_at(node_label)),
+        ("accessibilityValue", code_at(node_value)),
+        ("accessibilityParent", code_at(node_parent)),
+        ("accessibilityWindow", code_at(node_window)),
+        ("accessibilityTopLevelUIElement", code_at(node_window)),
+        ("accessibilityChildren", code_at(node_children))
+    ])
+    answer_to(c, r"v@:@", [("setAccessibilityValue:", code_at(node_set_value))])
+    answer_to(c, r"{CGRect={CGPoint=dd}{CGSize=dd}}@:", [(
+        "accessibilityFrame",
+        code_at(node_frame)
+    )])
+    objc_registerClassPair(c)
+    c
+}
+
+fn told_at(node: ptr<Object>) -> (ptr<Pane>, usize)?
+    needs Foreign
+{
+    let spot = spot_of(node).load()
+    let view = spot.view?
+    let p = pane_in(view.cast<Object>())
+    for (i, t) in p.peek().told.iter().enumerate() {
+        if t.id as usize == spot.id { return Some((p, i)) }
+    }
+    None
+}
+
+foreign fn node_is_one(node: ptr<Object>, name: ptr<Selector>) -> bool { true }
+
+foreign fn node_is_enabled(node: ptr<Object>, name: ptr<Selector>) -> bool
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return false }
+    p.peek().told[i].is_enabled
+}
+
+foreign fn node_is_focused(node: ptr<Object>, name: ptr<Selector>) -> bool
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return false }
+    p.peek().told[i].is_focused
+}
+
+fn act(node: ptr<Object>, move what: Act)
+    needs Foreign
+{
+    if told_at(node) is Some((p, i)) { tell(p, Act { node: p.peek().told[i].id, what: move what }) }
+}
+
+foreign fn node_focus(node: ptr<Object>, name: ptr<Selector>, on: bool)
+    needs Foreign
+{
+    if on { act(node, Focus) }
+}
+
+foreign fn node_press(node: ptr<Object>, name: ptr<Selector>) -> bool
+    needs Foreign
+{
+    act(node, Press)
+    true
+}
+
+foreign fn node_set_value(node: ptr<Object>, name: ptr<Selector>, value: ptr<Object>?)
+    needs Foreign, Alloc
+{
+    if value is Some(v) { act(node, SetText(said(v))) }
+}
+
+fn lent(text: str) -> ptr<Object>
+    needs Foreign
+{
+    objc_autorelease(NSString.of(text).give_up().cast<Object>())
+}
+
+foreign fn node_role(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return None }
+    Some(lent(match p.peek().told[i].role {
+        Group => "AXGroup"
+        Label => "AXStaticText"
+        Button => "AXButton"
+        TextField => "AXTextField"
+        CheckBox => "AXCheckBox"
+        Link => "AXLink"
+        Image => "AXImage"
+        List => "AXList"
+        Heading => "AXHeading"
+    }))
+}
+
+foreign fn node_label(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return None }
+    if p.peek().told[i].role == Label { return None }
+    Some(lent(p.peek().told[i].name))
+}
+
+foreign fn node_value(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return None }
+    let t = p.peek().told[i]
+    match t.role {
+        CheckBox => {
+            let number = NSNumber.numberWithInteger(if t.is_on { 1 } else { 0 })
+            Some(objc_autorelease(number.give_up().cast<Object>()))
+        }
+        Label => Some(lent(t.name))
+        _ => if t.value.len == 0 { None } else { Some(lent(t.value)) }
+    }
+}
+
+foreign fn node_frame(node: ptr<Object>, name: ptr<Selector>) -> Rect
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else {
+        return Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    }
+    on_screen(p.peek().view.peek(), p.peek().told[i].area)
+}
+
+fn element_of(p: ptr<Pane>, id: u32) -> ptr<Object>? {
+    for t in p.peek().told { if t.id == id { return Some(t.element.cast<Object>()) } }
+    None
+}
+
+foreign fn node_parent(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return None }
+    match element_of(p, p.peek().told[i].parent) {
+        Some(parent) => Some(parent)
+        None => Some(p.peek().view.cast<Object>())
+    }
+}
+
+foreign fn node_window(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return None }
+    let Some(window) = p.peek().window else { return None }
+    Some(window.cast<Object>())
+}
+
+fn below(p: ptr<Pane>, parent: u32) -> ptr<Object>
+    needs Foreign
+{
+    let list = NSMutableArray.new()
+    for t in p.peek().told {
+        let is_top = parent == 0 && (t.parent == 0 || element_of(p, t.parent) is None)
+        if is_top || parent != 0 && t.parent == parent { list.add(t.element.cast<Object>()) }
+    }
+    objc_autorelease(list.give_up().cast<Object>())
+}
+
+foreign fn node_children(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let Some((p, i)) = told_at(node) else { return None }
+    Some(below(p, p.peek().told[i].id))
+}
+
+fn is_read(p: ptr<Pane>)
+    requires lasting(p, 1)
+{
+    if p.peek().asked_to_read { return }
+    p.change(|mut p| p.asked_to_read = true)
+    tell(p, Read)
+}
+
+foreign fn children(me: view View, name: ptr<Selector>) -> ptr<Object>
+    needs Foreign
+{
+    let p = pane_of(me)
+    is_read(p)
+    below(p, 0)
+}
+
+foreign fn hit_test(me: view View, name: ptr<Selector>, at: Point) -> ptr<Object>?
+    needs Foreign
+{
+    let p = pane_of(me)
+    is_read(p)
+    for i in 0..p.peek().told.len {
+        let t = p.peek().told[p.peek().told.len - 1 - i]
+        let r = on_screen(me, t.area)
+        let inside = at.x >= r.x && at.y >= r.y && at.x < r.x + r.width && at.y < r.y + r.height
+        if inside { return Some(t.element.cast<Object>()) }
+    }
+    Some(p.peek().view.cast<Object>())
+}
+
+foreign fn focused_node(me: view View, name: ptr<Selector>) -> ptr<Object>?
+    needs Foreign
+{
+    let p = pane_of(me)
+    is_read(p)
+    for t in p.peek().told { if t.is_focused { return Some(t.element.cast<Object>()) } }
+    Some(p.peek().view.cast<Object>())
+}
+
+fn note(element: ptr<Object>, what: str)
+    needs Foreign
+{
+    let text = NSString.of(what)
+    defer text.release()
+    NSAccessibilityPostNotification(element, text.get())
+}
+
+fn new_node(view: ptr<View>, id: u32) -> ptr<View>
+    needs Foreign
+{
+    let Some(made) = class_createInstance(node_class(), size_of<Spot>()) else {
+        panic("no memory for an object")
+    }
+    let Some(node) = init_node(made, sel_registerName("init")) else {
+        panic("`init` gave no object")
+    }
+    spot_of(node.cast<Object>()).store(Spot { view: Some(view), id: id as usize })
+    node
+}
+
+@internal
+pub fn describe(at: usize, nodes: [Node])
+    needs Foreign
+    requires lasting(pane_at(at), 1)
+{
+    let p = pane_at(at)
+    var is_new_tree = nodes.len != p.peek().told.len
+    provide Alloc = in_heap(heap_of(p))
+    var next: Vec<Told> = []
+    var changed: Vec<ptr<Object>> = []
+    var focused: ptr<Object>? = None
+    for n in nodes {
+        var known: usize? = None
+        for (i, t) in p.peek().told.iter().enumerate() { if t.id == n.id { known = Some(i) } }
+        let element = match known {
+            Some(i) => {
+                let t = p.peek().told[i]
+                if t.role != n.role || t.parent != n.parent || t.area != n.area {
+                    is_new_tree = true
+                }
+                if t.value.as_str() != n.value || t.name.as_str() != n.name || t.is_on != n.is_on {
+                    changed.push(t.element.cast<Object>())
+                }
+                if n.is_focused && !t.is_focused { focused = Some(t.element.cast<Object>()) }
+                t.element
+            }
+            None => {
+                is_new_tree = true
+                let element = new_node(p.peek().view, n.id)
+                if n.is_focused { focused = Some(element.cast<Object>()) }
+                element
+            }
+        }
+        next.push(Told {
+            id: n.id,
+            parent: n.parent,
+            role: n.role,
+            name: n.name.to_string(),
+            value: n.value.to_string(),
+            area: n.area,
+            is_on: n.is_on,
+            is_enabled: n.is_enabled,
+            is_focused: n.is_focused,
+            element
+        })
+    }
+    for t in p.peek().told {
+        if nodes.iter().any(|n| n.id == t.id) { continue }
+        spot_of(t.element.cast<Object>()).store(Spot { view: None, id: 0 })
+        objc_release(t.element.cast<Object>())
+    }
+    p.change(|mut p| p.told = move next)
+    if !p.peek().is_open { return }
+    if is_new_tree { note(p.peek().view.cast<Object>(), "AXLayoutChanged") }
+    for c in changed { note(c, "AXValueChanged") }
+    if focused is Some(f) { note(f, "AXFocusedUIElementChanged") }
+}

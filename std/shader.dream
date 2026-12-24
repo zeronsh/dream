@@ -165,44 +165,49 @@ pub struct Place {
     bytes: usize = 0
 }
 
+impl Place {
+    @raw
+    pub fn on_card(first: usize, bytes: usize) -> Place { Place { holder: Card, first, bytes } }
+}
+
 @internal
 pub fn bytes_at<G>(given: ptr<G>) -> [u8] { slice_from_raw(given.cast<u8>(), size_of<G>()) }
 
-@internal
+@raw
 pub fn word_at(address: usize) -> u32 { int_to_ptr<u32>(address).load() }
 
-@internal
+@raw
 pub fn put_word(address: usize, word: u32) { int_to_ptr<u32>(address).store(word) }
 
-@internal
+@raw
 pub fn trouble_of(troubles: str, number: u32) -> never {
     let line = troubles.lines().nth(number as usize - 1) else { "a panic" }
     panic("{line}, on the graphics card")
 }
 
 impl Shader {
-    @internal
+    @raw
     pub fn words(self) -> [u32] {
         slice_from_raw(slice_ptr(self.code).cast<u32>(), self.code.len / 4)
     }
-    @internal
+    @raw
     pub fn key(self) -> usize { slice_ptr(self.code).address() }
 }
 
 pub trait Held<T> {
-    @internal
+    @raw
     fn read_on_card(self) -> Place
-    @internal
+    @raw
     fn count_on_card(self) -> usize
 }
 
 pub trait Kept<T>: Held<T> {
-    @internal
+    @raw
     fn changed_on_card(mut self) -> Place
 }
 
 pub trait Shown {
-    @internal
+    @raw
     fn picture_on_card(self) -> Place
 }
 

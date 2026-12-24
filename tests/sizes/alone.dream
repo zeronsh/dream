@@ -1,0 +1,15 @@
+use ui.window.{Screen, ScreenError, Wish}
+
+fn main()
+    needs Screen, Alloc
+    fails ScreenError, Cancelled
+{
+    let window = Screen.open(Wish { title: "Only a window" })?
+    defer Screen.close(move window)
+    loop {
+        match Screen.next(window)? {
+            Closing => return,
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,124 @@
+@trusted
+
+use ui.androidscreen
+use std.c.Foreign
+use std.intrinsics.{int_to_ptr, mut_slice_from_raw, on_android, on_windows}
+use ui.linuxscreen
+use std.rt.{map_memory, unmap_memory}
+use ui.window.{Screen, Window, pane_of}
+use std.sync.Confined
+use ui.winscreen
+use gpu.SharedBytes
+
+const SHEETS: usize = 3
+
+@sealed
+pub linear struct Pixels {
+    pane: usize
+    bytes: SharedBytes? = None
+    plain: usize = 0
+    buffers: [u32; SHEETS] = [0; SHEETS]
+    width: u32 = 0
+    height: u32 = 0
+    last: usize = 0
+    thread: Confined = Confined {}
+}
+
+impl Pixels {
+    pub fn new(window: Window) -> Pixels { Pixels { pane: pane_of(window) } }
+
+    pub fn draw(mut self, window: Window, paint: once fn(mut [u32], u32, u32))
+        needs Foreign, Screen
+    {
+        let state = Screen.state(window)
+        let width = max((state.size.width * state.scale).round() as u32, 1)
+        let height = max((state.size.height * state.scale).round() as u32, 1)
+        if width != self.width || height != self.height { self.make(width, height) }
+        let count = width as usize * height as usize
+        if on_windows() || on_android() {
+            let place = int_to_ptr<u32>(self.plain)
+            var all = mut_slice_from_raw(place, count)
+            paint(mut all, width, height)
+            if on_windows() { return winscreen.show(self.pane, place, width, height) }
+            self.last = self.free_sheet()
+            return androidscreen.paint(self.buffers[self.last], all)
+        }
+        let sheet = self.free_sheet()
+        let Some(bytes) = self.bytes else { return }
+        let start = bytes.start().cast<u32>().add(sheet * count)
+        paint(mut mut_slice_from_raw(start, count), width, height)
+        self.last = sheet
+        linuxscreen.show(self.pane, self.buffers[sheet], width, height)
+    }
+
+    fn free_sheet(self) -> usize {
+        for step in 1..SHEETS {
+            let i = (self.last + step) % SHEETS
+            let is_busy = if on_android() {
+                androidscreen.is_busy(self.buffers[i])
+            } else {
+                linuxscreen.is_busy(self.pane, self.buffers[i])
+            }
+            if !is_busy { return i }
+        }
+        (self.last + 1) % SHEETS
+    }
+
+    fn make(mut self, width: u32, height: u32)
+        needs Foreign
+    {
+        self.drop_all()
+        let one = width as usize * height as usize * 4
+        if on_windows() || on_android() {
+            self.plain = map_memory(one)
+            if on_android() {
+                for i in 0..SHEETS {
+                    self.buffers[i] = androidscreen.new_sheet(width, height, true)
+                }
+            }
+            self.width = width
+            self.height = height
+            return
+        }
+        let bytes = SharedBytes.new(one * SHEETS) else { return }
+        for i in 0..SHEETS {
+            self.buffers[i] = linuxscreen.plain_buffer(
+                self.pane,
+                bytes.file(),
+                one * SHEETS,
+                one * i,
+                width,
+                height,
+                width * 4
+            )
+        }
+        if replace(mut self.bytes, Some(move bytes)) is Some(old) { old.close() }
+        self.width = width
+        self.height = height
+    }
+
+    fn drop_all(mut self)
+        needs Foreign
+    {
+        if self.plain != 0 {
+            if on_android() { for b in self.buffers { androidscreen.drop_sheet(b) } }
+            unmap_memory(self.plain, self.width as usize * self.height as usize * 4)
+            self.plain = 0
+        }
+        let bytes = replace(mut self.bytes, None) else { return }
+        for b in self.buffers { linuxscreen.drop_buffer(self.pane, b) }
+        bytes.close()
+    }
+
+    pub fn release(move self)
+        needs Foreign
+    {
+        var own = move self
+        own.drop_all()
+        let Pixels { bytes, .. } = move own
+        match move bytes {
+            Some(b) => b.close()
+            None => {}
+        }
+    }
+}

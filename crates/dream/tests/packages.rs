@@ -508,7 +508,10 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
     let (listed, text) = (p.read("app/dream.toml"), p.read("app/src/main.dream"));
     p.succeeds("app", &["fix"]);
     assert_eq!((listed, text), (p.read("app/dream.toml"), p.read("app/src/main.dream")));
-    assert!(p.succeeds("app", &["add", "sql"]).contains("sql"));
+    let told = p.succeeds("app", &["add", "sql"]);
+    assert!(told.contains("sql") && !told.contains("experimental"), "{told}");
+    assert!(p.succeeds("app", &["add", "ui"]).contains("it is experimental"));
+    p.succeeds("app", &["remove", "ui"]);
     p.fails("app", &["add", "sqll"], &["sqll"]);
 }
 

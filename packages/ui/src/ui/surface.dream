@@ -1,0 +1,64 @@
+@trusted
+
+use gpu.{Files, Sheets, Surface}
+use std.c.{Foreign, Outside}
+use std.intrinsics.{on_android, on_macos, on_windows}
+use ui.androidscreen
+use ui.appkit
+use ui.linuxscreen
+use ui.window.{Screen, Window}
+use ui.winscreen
+
+fn again_on_macos(at: usize) {
+    provide Foreign = Outside {}
+    appkit.ask_again(at)
+}
+
+fn again_on_windows(at: usize) {
+    provide Foreign = Outside {}
+    winscreen.ask_again(at)
+}
+
+fn new_sheet(width: u32, height: u32) -> u32 {
+    provide Foreign = Outside {}
+    androidscreen.new_sheet(width, height, false)
+}
+
+fn show_sheet(sheet: u32, fence: i32) {
+    provide Foreign = Outside {}
+    androidscreen.show(sheet, fence)
+}
+
+fn drop_sheet(sheet: u32) {
+    provide Foreign = Outside {}
+    androidscreen.drop_sheet(sheet)
+}
+
+pub fn surface(window: Window) -> Surface
+    needs Screen
+{
+    let at = Screen.surface(window).address()
+    if on_macos() {
+        Surface.of(at, again_on_macos)
+    } else if on_windows() {
+        Surface.of(at, again_on_windows)
+    } else if on_android() {
+        Surface.of(at, androidscreen.ask_frame, sheets: Some(Sheets {
+            make: new_sheet,
+            buffer: androidscreen.buffer_of,
+            is_busy: androidscreen.is_busy,
+            take_fence: androidscreen.take_fence,
+            show: show_sheet,
+            drop: drop_sheet
+        }))
+    } else {
+        Surface.of(at, linuxscreen.ask_frame, files: Some(Files {
+            has_layout: linuxscreen.has_layout,
+            of_card: linuxscreen.gpu_buffer,
+            of_memory: linuxscreen.plain_buffer,
+            is_busy: linuxscreen.is_busy,
+            show: linuxscreen.show,
+            drop: linuxscreen.drop_buffer
+        }))
+    }
+}

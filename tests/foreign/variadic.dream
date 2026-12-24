@@ -41,4 +41,6 @@ fn main()
     )
     fflush(None)
     Out.println("{n} {CStr.at(slice_ptr(room)).text().unwrap()}")
+    snprintf(mut room, 40, "%s%c%s", "gr", 0xffi32, "n")
+    Out.println("{CStr.at(slice_ptr(room))} {CStr.at(slice_ptr(room)).text() is None}")
 }

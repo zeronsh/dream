@@ -1,0 +1,31 @@
+@trusted
+
+@derive(Eq, Debug)
+pub struct Size {
+    width: f64 = 0.0
+    height: f64 = 0.0
+}
+
+@derive(Eq, Debug)
+pub struct Place {
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+
+@derive(Eq, Debug)
+pub struct Area {
+    at: Place = Place {}
+    size: Size = Size {}
+}
+
+impl Area {
+    pub fn of(x: f64, y: f64, width: f64, height: f64) -> Area {
+        Area { at: Place { x, y }, size: Size { width, height } }
+    }
+    pub fn has(self, p: Place) -> bool {
+        p.x >= self.at.x &&
+            p.y >= self.at.y &&
+            p.x < self.at.x + self.size.width &&
+            p.y < self.at.y + self.size.height
+    }
+}

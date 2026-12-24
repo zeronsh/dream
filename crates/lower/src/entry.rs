@@ -466,7 +466,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let p = self.cx.p;
         p.sig(test).needs.iter().find_map(|n| {
             let TyKind::Service(s, _) = n.kind() else { return None };
-            let (_, why) = lacks.iter().find(|l| p.is_named_in_std(s, l.0))?;
+            let why = p.why_missing(s, lacks, self.cx.opts.target.os.name())?;
             Some(format!("it needs `{}`: {why}", p.defs[s].name))
         })
     }

@@ -1,5 +1,5 @@
 use std.task.TaskIo
-use std.web.{Canvas, Color, Disc, DrawInto, Drawn, Event, FakeScreen, Frame, Pointer, Screen}
+use web.{Canvas, Color, Disc, DrawInto, Drawn, Event, FakeScreen, Frame, Pointer, Screen}
 
 const BUBBLES: usize = 420
 const TRAIL: usize = 48

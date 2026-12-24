@@ -1,6 +1,7 @@
 use std.c.Foreign
-use std.graphics.Gpu
-use std.screen.{Screen, ScreenError, Size, Wish}
+use ui.graphics.Gpu
+use ui.Size
+use ui.window.{Screen, ScreenError, Wish}
 
 fn main()
     needs Out, Foreign, Screen, Alloc

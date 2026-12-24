@@ -1,9 +1,10 @@
 @trusted
 
 use std.c.{CStr, Foreign, Function}
-use std.graphics.Gpu
+use ui.graphics.Gpu
 use std.objc.{Object, Selector}
-use std.screen.{Screen, ScreenError, Size, Wish}
+use ui.Size
+use ui.window.{Screen, ScreenError, Wish}
 
 foreign "objc" {
     fn objc_getClass(name: CStr) -> usize

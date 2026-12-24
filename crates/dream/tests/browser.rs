@@ -59,7 +59,7 @@ fn a_program_reaches_what_a_page_offers() {
 
 #[test]
 fn the_gpu_counts_paints_and_names_mistakes() {
-    says("gpu", "painted");
+    says("card", "painted");
 }
 
 #[test]

@@ -29,6 +29,8 @@ pub mod wide;
 pub mod word;
 pub mod written;
 
+pub const SYSTEMS: [&str; 9] = ["linux", "android", "macos", "ios", "windows", "freebsd", "web", "wasi", "none"];
+
 pub use diag::{Diag, Severity};
 pub use hash::{FxHashMap, FxHashSet, Hash128, StableHasher};
 pub use index::{BitSet, IndexVec, List, Pool};

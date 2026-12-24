@@ -1,0 +1,10 @@
+[package]
+name = "web"
+version = "0.1.0"
+public = ["web", "web.sound", "web.store", "web.peer"]
+
+[from_std]
+web = "web"
+sound = "web.sound"
+store = "web.store"
+peer = "web.peer"

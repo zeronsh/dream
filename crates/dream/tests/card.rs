@@ -18,7 +18,7 @@ fn functions_run_on_a_card() {
         let file = format!("{name}.dream");
         if cfg!(target_os = "macos") {
             let text = std::fs::read_to_string(dir.join(&file)).unwrap();
-            std::fs::write(dir.join(&file), text.replace("std.vulkan", "std.metal")).unwrap();
+            std::fs::write(dir.join(&file), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
         }
         let mode: &[&str] = if optimized { &["-O"] } else { &[] };
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &[&file, "-o", "program"]].concat()), &file);

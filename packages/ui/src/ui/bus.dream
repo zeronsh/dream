@@ -1,0 +1,475 @@
+@trusted
+@small
+
+use ui.wire.Wire
+
+const MOST: usize = 0x800_0000
+
+pub struct Words { bytes: Vec<u8> = [] }
+
+fn pad(mut bytes: Vec<u8>, to: usize)
+    needs Alloc
+{
+    while bytes.len % to != 0 { bytes.push(0) }
+}
+
+impl Words {
+    pub fn align(mut self, to: usize)
+        needs Alloc
+    {
+        pad(mut self.bytes, to)
+    }
+    pub fn u(mut self, value: u32)
+        needs Alloc
+    {
+        self.align(4)
+        self.bytes.extend([value].as_bytes())
+    }
+    pub fn i(mut self, value: i32)
+        needs Alloc
+    {
+        self.u(value as u32)
+    }
+    pub fn s(mut self, text: str)
+        needs Alloc
+    {
+        self.u(text.len as u32)
+        self.bytes.extend(text.bytes())
+        self.bytes.push(0)
+    }
+    pub fn g(mut self, kind: str)
+        needs Alloc
+    {
+        self.bytes.push(kind.len as u8)
+        self.bytes.extend(kind.bytes())
+        self.bytes.push(0)
+    }
+    pub fn array(mut self, each: usize, fill: once fn(mut Words))
+        needs Alloc
+    {
+        self.u(0)
+        let at = self.bytes.len
+        self.align(each)
+        let from = self.bytes.len
+        fill(mut self)
+        let len = (self.bytes.len - from) as u32
+        self.bytes[at - 4..at].copy_from([len].as_bytes())
+    }
+    pub fn option(mut self, name: str, kind: str)
+        needs Alloc
+    {
+        self.align(8)
+        self.s(name)
+        self.g(kind)
+    }
+}
+
+pub struct Reader {
+    bytes: [u8]
+    at: usize = 0
+}
+
+impl Reader {
+    pub fn is_over(self) -> bool { self.at >= self.bytes.len }
+    pub fn align(mut self, to: usize) { self.at = (self.at + to - 1) / to * to }
+    pub fn part(mut self, len: usize) -> [u8] {
+        let from = min(self.at, self.bytes.len)
+        let to = min(from +| len, self.bytes.len)
+        self.at = to
+        self.bytes[from..to]
+    }
+    pub fn y(mut self) -> u8 {
+        let b = self.part(1)
+        if b.len == 1 { b[0] } else { 0 }
+    }
+    pub fn u(mut self) -> u32 {
+        self.align(4)
+        let b = self.part(4)
+        if b.len == 4 { b.read<u32>(0) } else { 0 }
+    }
+    pub fn s(mut self) -> str {
+        let len = self.u() as usize
+        let text = str.from_utf8_prefix(self.part(len))
+        self.part(1)
+        text
+    }
+    pub fn g(mut self) -> str {
+        let len = self.y() as usize
+        let text = str.from_utf8_prefix(self.part(len))
+        self.part(1)
+        text
+    }
+    pub fn list(mut self, each: usize) -> usize {
+        let len = self.u() as usize
+        self.align(each)
+        min(self.at +| len, self.bytes.len)
+    }
+    pub fn skip(mut self, kind: str) { skip_all(mut self, kind.bytes(), 0) }
+}
+
+fn size_of_kind(c: u8) -> usize {
+    match c {
+        b'y' | b'g' | b'v' => 1
+        b'n' | b'q' => 2
+        b'x' | b't' | b'd' | b'(' | b'{' => 8
+        _ => 4
+    }
+}
+
+fn end_of(kind: [u8], from: usize) -> usize {
+    var at = from
+    while at < kind.len && kind[at] == b'a' { at += 1 }
+    var depth = 0usize
+    while at < kind.len {
+        if kind[at] == b'(' || kind[at] == b'{' { depth += 1 }
+        if kind[at] == b')' || kind[at] == b'}' { depth -|= 1 }
+        at += 1
+        if depth == 0 { break }
+    }
+    at
+}
+
+fn skip_all(mut r: Reader, kind: [u8], depth: u32) {
+    if depth > 32 {
+        r.at = r.bytes.len
+        return
+    }
+    var at = 0usize
+    while at < kind.len {
+        let end = end_of(kind, at)
+        match kind[at] {
+            b's' | b'o' => r.s()
+            b'g' => r.g()
+            b'v' => {
+                let inner = r.g()
+                skip_all(mut r, inner.bytes(), depth + 1)
+            }
+            b'a' => {
+                let each = if at + 1 < kind.len { size_of_kind(kind[at + 1]) } else { 1 }
+                r.at = r.list(each)
+            }
+            b'(' | b'{' => {
+                r.align(8)
+                if end >= at + 2 { skip_all(mut r, kind[at + 1..end - 1], depth + 1) }
+            }
+            c => {
+                r.align(size_of_kind(c))
+                r.part(size_of_kind(c))
+            }
+        }
+        at = end
+    }
+}
+
+@derive(Clone)
+pub struct Heard {
+    kind: u8 = 0
+    answers: u32 = 0
+    serial: u32 = 0
+    path: String = String.new()
+    member: String = String.new()
+    sender: String = String.new()
+    signature: String = String.new()
+    body: Vec<u8> = []
+}
+
+impl Heard {
+    pub fn is_answer(self) -> bool { self.kind == 2 || self.kind == 3 }
+    pub fn is_good(self) -> bool { self.kind != 3 }
+    pub fn read(self) -> Reader { Reader { bytes: self.body } }
+}
+
+pub struct Bus {
+    wire: Wire
+    is_let_in: bool = false
+    last: u32 = 0
+}
+
+fn unescaped(text: str) -> String
+    needs Alloc
+{
+    let b = text.bytes()
+    var out: Vec<u8> = []
+    var at = 0usize
+    while at < b.len {
+        if b[at] == b'%' &&
+            at + 3 <= b.len &&
+            str.from_utf8_prefix(b[at + 1..at + 3]).to_int<u8>(16) is Some(n)
+        {
+            out.push(n)
+            at += 3
+        } else {
+            out.push(b[at])
+            at += 1
+        }
+    }
+    str.from_utf8_prefix(out).to_string()
+}
+
+pub fn paths_in(addresses: str) -> Vec<String>
+    needs Alloc
+{
+    var paths: Vec<String> = []
+    for one in addresses.split(";") {
+        let rest = one.strip_prefix("unix:") else { continue }
+        for part in rest.split(",") {
+            if part.strip_prefix("path=") is Some(p) { paths.push(unescaped(p)) }
+            if part.strip_prefix("abstract=") is Some(p) { paths.push("@{unescaped(p)}") }
+        }
+    }
+    paths
+}
+
+impl Bus {
+    pub fn open(addresses: str) -> Bus?
+        needs Alloc
+    {
+        for path in paths_in(addresses) {
+            let Some(wire) = Wire.open(path) else { continue }
+            return Some(Bus.on(move wire))
+        }
+        None
+    }
+
+    pub fn on(move wire: Wire) -> Bus
+        needs Alloc
+    {
+        var bus = Bus { move wire }
+        bus.wire.out.push(0)
+        bus.wire.out.extend(b"AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n")
+        bus.ask_bus("Hello", "")
+        bus
+    }
+
+    pub fn is_gone(self) -> bool { self.wire.is_cut }
+    pub fn file(self) -> i32 { self.wire.fd }
+    pub fn flush(mut self) { self.wire.flush() }
+    pub fn close(mut self) { self.wire.close() }
+
+    fn ask_bus(mut self, member: str, rule: str) -> u32
+        needs Alloc
+    {
+        var words = Words {}
+        if rule != "" { words.s(rule) }
+        self.call(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            member,
+            if rule != "" { "s" } else { "" },
+            words
+        )
+    }
+
+    pub fn hear_about(mut self, rule: str)
+        needs Alloc
+    {
+        self.ask_bus("AddMatch", rule)
+    }
+
+    pub fn call(
+        mut self,
+        to: str,
+        path: str,
+        interface: str,
+        member: str,
+        kinds: str,
+        words: Words
+    ) -> u32
+        needs Alloc
+    {
+        self.send(1, 0, [(1, path), (2, interface), (3, member), (6, to), (8, kinds)], words)
+    }
+
+    fn send(mut self, kind: u8, answers: u32, fields: [(u8, str)], words: Words) -> u32
+        needs Alloc
+    {
+        self.last += 1
+        var head = Words {}
+        head.bytes.extend([b'l', kind, 0, 1])
+        head.u(words.bytes.len as u32)
+        head.u(self.last)
+        head.array(8, |mut w| {
+            for (code, text) in fields {
+                if text == "" { continue }
+                w.align(8)
+                w.bytes.push(code)
+                w.g(match code {
+                    1 => "o"
+                    8 => "g"
+                    _ => "s"
+                })
+                if code == 8 { w.g(text) } else { w.s(text) }
+            }
+            if answers != 0 {
+                w.align(8)
+                w.bytes.push(5)
+                w.g("u")
+                w.u(answers)
+            }
+        })
+        head.align(8)
+        self.wire.out.extend(head.bytes)
+        self.wire.out.extend(words.bytes)
+        self.last
+    }
+
+    fn let_in(mut self) {
+        while !self.is_let_in {
+            let (len, is_yes, is_no) = {
+                let unread = self.wire.unread()
+                let Some(end) = unread.find(b'\n') else { return }
+                let line = unread[..end]
+                (
+                    end + 1,
+                    line.starts_with(b"OK"),
+                    line.starts_with(b"REJECTED") || line.starts_with(b"ERROR")
+                )
+            }
+            self.wire.take(len)
+            self.is_let_in = is_yes
+            if is_no {
+                self.wire.is_cut = true
+                return
+            }
+        }
+    }
+
+    pub fn listen(mut self) -> Vec<Heard>
+        needs Alloc
+    {
+        var heard: Vec<Heard> = []
+        while self.wire.fill() {}
+        self.let_in()
+        while self.is_let_in {
+            let unread = self.wire.unread()
+            if unread.len < 16 { break }
+            let (body, fields) = (unread.read<u32>(4) as usize, unread.read<u32>(12) as usize)
+            if unread[0] != b'l' || unread[3] != 1 || body > MOST || fields > MOST {
+                self.wire.is_cut = true
+                break
+            }
+            let from = (16 + fields + 7) / 8 * 8
+            if unread.len < from + body { break }
+            heard.push(message_in(unread[..from + body], 16 + fields, from))
+            self.wire.take(from + body)
+        }
+        heard
+    }
+}
+
+fn message_in(bytes: [u8], end: usize, from: usize) -> Heard
+    needs Alloc
+{
+    var heard = Heard { kind: bytes[1], serial: bytes.read<u32>(8), body: bytes[from..].to_vec() }
+    var r = Reader { bytes: bytes[..end], at: 16 }
+    while !r.is_over() {
+        r.align(8)
+        let code = r.y()
+        let kind = r.g()
+        match code {
+            1 => heard.path = r.s().to_string()
+            3 => heard.member = r.s().to_string()
+            5 => heard.answers = r.u()
+            7 => heard.sender = r.s().to_string()
+            8 => heard.signature = r.g().to_string()
+            _ => r.skip(kind)
+        }
+    }
+    heard
+}
+
+@internal
+pub struct FakeBus {
+    bus: Bus
+    has_met: bool = false
+}
+
+impl FakeBus {
+    pub fn on(move wire: Wire) -> FakeBus { FakeBus { bus: Bus { move wire } } }
+
+    pub fn close(mut self) { self.bus.close() }
+
+    pub fn hears(mut self) -> Vec<Heard>
+        needs Alloc
+    {
+        if !self.has_met {
+            while self.bus.wire.fill() {}
+            let hello = b"\0AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n"
+            assert (self.bus.wire.unread().starts_with(hello))
+            self.bus.wire.take(hello.len)
+            self.bus.wire.out.extend(b"DATA\r\nOK 0123\r\n")
+            self.bus.is_let_in = true
+            self.has_met = true
+        }
+        self.bus.listen()
+    }
+
+    pub fn answer(mut self, to: u32, kinds: str, words: Words)
+        needs Alloc
+    {
+        self.bus.send(2, to, [(8, kinds)], words)
+        self.bus.flush()
+    }
+
+    pub fn refuse(mut self, to: u32)
+        needs Alloc
+    {
+        self.bus.send(3, to, [(4, "org.freedesktop.DBus.Error.Failed")], Words {})
+        self.bus.flush()
+    }
+
+    pub fn signal(mut self, path: str, interface: str, member: str, kinds: str, words: Words)
+        needs Alloc
+    {
+        self.bus.send(4, 0, [(1, path), (2, interface), (3, member), (8, kinds)], words)
+        self.bus.flush()
+    }
+}
+
+test "addresses of a bus" {
+    expect paths_in("unix:path=/run/a%20b,guid=1;tcp:host=x;unix:abstract=/tmp/c") ==
+        ["/run/a b", "@/tmp/c"]
+    expect paths_in("unix:path=/run/100%") == ["/run/100%"]
+}
+
+test "values of every kind are passed over" {
+    var w = Words {}
+    w.array(8, |mut w| {
+        w.option("a", "s")
+        w.s("text")
+        w.option("b", r"a{sv}")
+        w.array(8, |mut w| {
+            w.option("c", "(ub)")
+            w.align(8)
+            w.u(1)
+            w.u(0)
+        })
+        w.option("d", "y")
+        w.bytes.push(7)
+    })
+    w.u(42)
+    var r = Reader { bytes: w.bytes }
+    r.skip(r"a{sv}")
+    expect r.u() == 42 && r.is_over()
+    var one = Reader { bytes: w.bytes }
+    let end = one.list(8)
+    var names: Vec<String> = []
+    while one.at < end {
+        one.align(8)
+        names.push(one.s().to_string())
+        one.skip("v")
+    }
+    expect names == ["a", "b", "d"] && one.u() == 42
+}
+
+test "broken values end at their end" {
+    for kind in ["s", "v", "as", r"a{sv}", "(((((", "aaaaaaaa", "x"] {
+        for bytes in [[255u8; 3], [1; 3], [0; 3]] {
+            var r = Reader { bytes }
+            r.skip(kind)
+            r.s()
+            expect r.at <= 16
+        }
+    }
+}

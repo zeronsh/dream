@@ -1,8 +1,9 @@
 use std.c.Foreign
-use std.fonts.Fonts
-use std.graphics.{Gpu, Problem}
-use std.paint.{Color, Painter}
-use std.screen.{Place, Screen, ScreenError, Wish}
+use ui.fonts.Fonts
+use ui.graphics.{Gpu, Problem}
+use ui.paint.{Color, Painter}
+use ui.Place
+use ui.window.{Screen, ScreenError, Wish}
 
 fn main()
     needs Screen, Foreign, Alloc

@@ -1,67 +1,67 @@
-error[E0103]: only std can change the fields of a `Buffer`
+error[E0103]: only the package `gpu` can change the fields of a `Buffer`
  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:3:37
   |
 3 | fn longer(mut buffer: Buffer<u8>) { buffer.len = 1 << 30 }
   |                                     ^^^^^^^^^^
   = use one of its methods
 
-error[E0103]: only std can change the fields of a `Texture`
+error[E0103]: only the package `gpu` can change the fields of a `Texture`
  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:5:34
   |
 5 | fn wider(mut texture: Texture) { texture.width = 1 << 14 }
   |                                  ^^^^^^^^^^^^^
   = use one of its methods
 
-error[E0103]: only std can change the fields of a `Commands`
+error[E0103]: only the package `gpu` can change the fields of a `Commands`
  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:7:40
   |
 7 | fn elsewhere(mut commands: Commands) { commands.slot = 7 }
   |                                        ^^^^^^^^^^^^^
   = use one of its methods
 
-error[E0103]: only std can change the fields of a `Pass`
+error[E0103]: only the package `gpu` can change the fields of a `Pass`
  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:9:29
   |
 9 | fn beyond(mut pass: Pass) { pass.width = 1 << 14 }
   |                             ^^^^^^^^^^
   = use one of its methods
 
-error[E0103]: only std can change the fields of a `Layer`
+error[E0103]: only the package `gpu` can change the fields of a `Layer`
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:11:31
    |
 11 | fn larger(mut layer: Layer) { layer.width = 0 }
    |                               ^^^^^^^^^^^
    = use one of its methods
 
-error[E0103]: only std can take a `Shaders` apart
+error[E0103]: only the package `gpu` can take a `Shaders` apart
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:20:9
    |
 20 |     let Shaders { .. } = move shaders
    |         ^^^^^^^^^^^^^^
    = use one of its methods
 
-error[E0103]: only std can take a `Pipeline` apart
+error[E0103]: only the package `gpu` can take a `Pipeline` apart
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:21:9
    |
 21 |     let Pipeline { .. } = move pipeline
    |         ^^^^^^^^^^^^^^^
    = use one of its methods
 
-error[E0103]: only std can take a `Kernel` apart
+error[E0103]: only the package `gpu` can take a `Kernel` apart
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:22:9
    |
 22 |     let Kernel { .. } = move kernel
    |         ^^^^^^^^^^^^^
    = use one of its methods
 
-error[E0103]: only std can take a `Work` apart
+error[E0103]: only the package `gpu` can take a `Work` apart
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:23:9
    |
 23 |     let Work { .. } = move work
    |         ^^^^^^^^^^^
    = use one of its methods
 
-error[E0103]: only std can take a `Picture` apart
+error[E0103]: only the package `gpu` can take a `Picture` apart
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:24:9
    |
 24 |     let Picture { .. } = move picture

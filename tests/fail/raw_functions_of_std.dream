@@ -1,9 +1,7 @@
 use std.fmt.fmt_end_in
 use std.alloc.give_bytes
-use std.objc.cast
+use std.task.move_again
 use std.sys
-
-struct Three { a: u64, b: u64, c: u64 }
 
 fn main()
     needs Out, Alloc
@@ -12,6 +10,6 @@ fn main()
     sys.unmap(4096, 4096)
     var bytes: Vec<u8> = [1]
     fmt_end_in(mut bytes, 0)
-    let text = cast<Three, String>(Three { a: 1, b: 2, c: 3 })
-    Out.println("{text} {bytes:?}")
+    move_again()
+    Out.println("{bytes:?}")
 }

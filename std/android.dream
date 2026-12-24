@@ -20,7 +20,7 @@ foreign "jni"
     let leave_cell: usize
 }
 
-@internal
+@raw
 pub fn leave_by(code: usize) { atomic_store(leave_cell(), code) }
 
 @internal
@@ -29,7 +29,7 @@ pub fn leaves(code: usize) {
     if leave != 0 { call_addr(leave, code) }
 }
 
-@internal
+@raw
 @inline
 pub fn level() -> usize {
     c_call("android_get_device_api_level", 0, 0, 0, 0, 0, 0) as i32 as usize

@@ -1,8 +1,7 @@
 use std.c.Foreign
-use std.pixels.Pixels
-use std.screen.{
-    Area, Choice, Clip, Held, Menu, Press, Screen, ScreenError, Size, SystemScreen, Wish
-}
+use ui.pixels.Pixels
+use ui.{Area, Size}
+use ui.window.{Choice, Clip, Held, Menu, Press, Screen, ScreenError, SystemScreen, Wish}
 
 const BLUE: u32 = 0xff30_5080
 

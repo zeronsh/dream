@@ -1,8 +1,8 @@
 use guest.Guest
 use rules.{ACROSS, Body, CELL, SHOT_LIFE, Shot, UNIT, radius, reach}
-use std.gpu.{Vertex, Wgsl}
-use std.sound.{Sound, Tone}
-use std.web.{Align, Canvas, Color, Frame}
+use gpu.web.{Vertex, Wgsl}
+use web.sound.{Sound, Tone}
+use web.{Align, Canvas, Color, Frame}
 use view.{Known, View}
 use wire.{COLUMNS, IS_ALIVE, IS_RUSHING, IS_SHELTERED, Lit, SEEN}
 

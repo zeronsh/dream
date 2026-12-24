@@ -1,4 +1,4 @@
-error[E0261]: `main` cannot need `Screen`: std has windows of macOS, Linux and Windows, an app for iOS calls UIKit through `std.objc`
+error[E0261]: `main` cannot need `Screen`: an app for iOS calls UIKit through the package objc
  --> tests/fail/on_aarch64-ios/windows.dream:3:4
   |
 3 | fn main()

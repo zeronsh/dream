@@ -10,13 +10,14 @@ use std::process::{Command, Output};
 const TARGETS: [(&str, &str); 2] = [("--target=x86_64-android", "x86_64"), ("--target=aarch64-android", "arm64-v8a")];
 const PAGE: usize = 16384;
 const ANDROID: &str = "xmlns:android=\"http://schemas.android.com/apk/res/android\"";
-const HELLO: &str = "use std.screen.{Screen, ScreenError}\n\nfn main()\n    needs Screen, Out\n    fails ScreenError\n{\n    let window = Screen.open()?\n    Out.println(\"hello\")\n    Screen.close(move window)\n}\n";
+const HELLO: &str = "use ui.window.{Screen, ScreenError}\n\nfn main()\n    needs Screen, Out\n    fails ScreenError\n{\n    let window = Screen.open()?\n    Out.println(\"hello\")\n    Screen.close(move window)\n}\n";
 
 fn place(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("apk").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.dream"), HELLO).unwrap();
+    std::fs::write(dir.join("dream.toml"), "[dependencies]\nui = \"0.1.0\"\n").unwrap();
     dir
 }
 

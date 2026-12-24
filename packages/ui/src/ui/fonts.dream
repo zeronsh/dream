@@ -1,0 +1,403 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.{addr_of, int_to_ptr, on_macos, slice_ptr}
+use std.objc.{NSString, Object, Own, objc}
+use std.rt.panic
+use ui.shelf.Shelf
+
+foreign struct Point { x: f64, y: f64 }
+foreign struct Rect { x: f64, y: f64, width: f64, height: f64 }
+foreign struct Range { at: isize, len: isize }
+
+foreign "CoreFoundation.framework" {
+    fn CFRetain(object: ptr<u8>) -> ptr<u8>
+    fn CFRelease(object: ptr<u8>)
+    fn CFEqual(a: ptr<u8>, b: ptr<u8>) -> bool
+    fn CFArrayGetCount(list: ptr<u8>) -> isize
+    fn CFArrayGetValueAtIndex(list: ptr<u8>, at: isize) -> ptr<u8>
+    fn CFDictionaryGetValue(of: ptr<u8>, key: ptr<u8>) -> ptr<u8>?
+    fn CFDictionaryCreate(
+        allocator: ptr<u8>?,
+        keys: view ptr<u8>,
+        values: view ptr<u8>,
+        count: isize,
+        how_keys: ptr<u8>,
+        how_values: ptr<u8>
+    ) -> ptr<u8>
+    fn CFAttributedStringCreate(allocator: ptr<u8>?, text: view NSString, looks: ptr<u8>) -> ptr<u8>
+    let kCFTypeDictionaryKeyCallBacks: u8
+    let kCFTypeDictionaryValueCallBacks: u8
+}
+
+foreign "CoreText.framework" {
+    let kCTFontAttributeName: ptr<u8>
+    fn CTLineCreateWithAttributedString(text: ptr<u8>) -> ptr<u8>
+    fn CTLineGetGlyphRuns(line: ptr<u8>) -> ptr<u8>
+    fn CTLineGetTypographicBounds(
+        line: ptr<u8>,
+        out ascent: f64,
+        out descent: f64,
+        out leading: f64
+    ) -> f64
+    fn CTRunGetGlyphCount(run: ptr<u8>) -> isize
+    fn CTRunGetGlyphs(run: ptr<u8>, range: Range, into: ptr<u16>)
+    fn CTRunGetPositions(run: ptr<u8>, range: Range, into: ptr<Point>)
+    fn CTRunGetStringIndices(run: ptr<u8>, range: Range, into: ptr<isize>)
+    fn CTRunGetAttributes(run: ptr<u8>) -> ptr<u8>
+    fn CTFontGetSymbolicTraits(font: ptr<u8>) -> u32
+    fn CTFontGetAscent(font: ptr<u8>) -> f64
+    fn CTFontGetDescent(font: ptr<u8>) -> f64
+    fn CTFontGetLeading(font: ptr<u8>) -> f64
+    fn CTFontGetBoundingRectsForGlyphs(
+        font: ptr<u8>,
+        way: u32,
+        glyphs: view u16,
+        mut each: Rect,
+        count: isize
+    ) -> Rect
+    fn CTFontDrawGlyphs(
+        font: ptr<u8>,
+        glyphs: view u16,
+        at: view Point,
+        count: usize,
+        into: ptr<u8>
+    )
+}
+
+foreign "CoreGraphics.framework" {
+    fn CGColorSpaceCreateDeviceRGB() -> ptr<u8>
+    fn CGColorSpaceRelease(space: ptr<u8>)
+    fn CGBitmapContextCreate(
+        bytes: ptr<u8>,
+        width: usize,
+        height: usize,
+        bits: usize,
+        row: usize,
+        space: ptr<u8>?,
+        how: u32
+    ) -> ptr<u8>?
+    fn CGContextRelease(context: ptr<u8>)
+    fn CGContextScaleCTM(context: ptr<u8>, x: f64, y: f64)
+    fn CGContextSetGrayFillColor(context: ptr<u8>, gray: f64, alpha: f64)
+}
+
+objc! {
+    from "AppKit.framework"
+
+    class NSFont {
+        fn systemFontOfSize(size: f64, weight: f64) -> Own<NSFont>
+        fn monospacedSystemFontOfSize(size: f64, weight: f64) -> Own<NSFont>
+        fn fontWithName(name: view NSString, size: f64) -> Own<NSFont>?
+    }
+}
+
+const HAS_COLORS: u32 = 1 << 13
+const ONLY_COVERAGE: u32 = 7
+const COLORS: u32 = 2 | 8192
+
+@derive(Eq, Debug)
+pub enum Weight {
+    Regular
+    Medium
+    Strong
+    Bold
+}
+
+impl Weight {
+    fn step(self) -> u32 {
+        match self {
+            Regular => 0
+            Medium => 1
+            Strong => 2
+            Bold => 3
+        }
+    }
+    fn number(self) -> f64 {
+        match self {
+            Regular => 0.0
+            Medium => 0.23
+            Strong => 0.3
+            Bold => 0.4
+        }
+    }
+}
+
+@derive(Eq, Hash, Debug)
+pub struct Font {
+    number: u32
+}
+
+pub struct Metrics {
+    ascent: f64
+    descent: f64
+    leading: f64
+}
+
+pub struct Glyph {
+    font: Font
+    id: u16
+    x: f32
+    y: f32
+    at: usize
+}
+
+pub struct Line {
+    glyphs: Vec<Glyph>
+    width: f64
+    ascent: f64
+    descent: f64
+    len: usize
+}
+
+pub struct Drawn {
+    left: i32
+    top: i32
+    width: usize
+    height: usize
+    has_colors: bool
+    bytes: Vec<u8>
+}
+
+struct Face {
+    at: usize
+    has_colors: bool
+}
+
+struct Faces { all: Vec<Face> }
+
+impl Faces {
+    fn keep(mut self, font: ptr<u8>) -> Font
+        needs Foreign, Alloc
+    {
+        for (i, f) in self.all.iter().enumerate() {
+            if f.at == font.address() || CFEqual(int_to_ptr<u8>(f.at), font) {
+                return Font { number: i as u32 }
+            }
+        }
+        CFRetain(font)
+        self.all.push(Face {
+            at: font.address(),
+            has_colors: CTFontGetSymbolicTraits(font) & HAS_COLORS != 0
+        })
+        Font { number: self.all.len as u32 - 1 }
+    }
+    fn at(self, font: Font) -> ptr<u8> { int_to_ptr<u8>(self.all[font.number as usize].at) }
+    fn line(mut self, font: Font, text: str) -> Line
+        needs Foreign, Alloc
+    {
+        let words = NSString.of(text)
+        defer words.release()
+        let key = kCTFontAttributeName().load()
+        let looks = CFDictionaryCreate(
+            None,
+            key,
+            self.at(font),
+            1,
+            kCFTypeDictionaryKeyCallBacks(),
+            kCFTypeDictionaryValueCallBacks()
+        )
+        defer CFRelease(looks)
+        let dressed = CFAttributedStringCreate(None, words.get(), looks)
+        defer CFRelease(dressed)
+        let line = CTLineCreateWithAttributedString(dressed)
+        defer CFRelease(line)
+        let (width, ascent, descent, leading) = CTLineGetTypographicBounds(line)
+        let places = byte_places(text)
+        var glyphs: Vec<Glyph> = []
+        let runs = CTLineGetGlyphRuns(line)
+        for r in 0..CFArrayGetCount(runs) {
+            let run = CFArrayGetValueAtIndex(runs, r)
+            let used = CFDictionaryGetValue(CTRunGetAttributes(run), key)
+            let of = match used {
+                Some(f) => self.keep(f)
+                None => font
+            }
+            let count = CTRunGetGlyphCount(run) as usize
+            var ids: Vec<u16> = [0; count]
+            var spots: Vec<Point> = [Point { x: 0.0, y: 0.0 }; count]
+            var from: Vec<isize> = [0; count]
+            let whole = Range { at: 0, len: 0 }
+            CTRunGetGlyphs(run, whole, slice_ptr(ids))
+            CTRunGetPositions(run, whole, slice_ptr(spots))
+            CTRunGetStringIndices(run, whole, slice_ptr(from))
+            for i in 0..count {
+                let unit = from[i] as usize
+                glyphs.push(Glyph {
+                    font: of,
+                    id: ids[i],
+                    x: spots[i].x as f32,
+                    y: spots[i].y as f32,
+                    at: if places.len == 0 { unit } else { places[unit] }
+                })
+            }
+        }
+        Line { glyphs: move glyphs, width, ascent, descent, len: text.len }
+    }
+}
+
+pub fn writes_text() {}
+
+@sealed
+pub linear struct Fonts {
+    faces: Faces
+    shelf: Shelf
+}
+
+impl Fonts {
+    pub fn new() -> Fonts {
+        writes_text()
+        Fonts { faces: Faces { all: [] }, shelf: Shelf {} }
+    }
+    pub fn system(mut self, size: f64, weight: Weight = Regular) -> Font
+        needs Foreign, Alloc
+    {
+        if !on_macos() { return Font { number: self.shelf.system(size, weight.step(), false) } }
+        let made = NSFont.systemFontOfSize(size, weight.number())
+        defer made.release()
+        self.faces.keep(addr_of(made.get()).cast<u8>())
+    }
+    pub fn fixed(mut self, size: f64, weight: Weight = Regular) -> Font
+        needs Foreign, Alloc
+    {
+        if !on_macos() { return Font { number: self.shelf.system(size, weight.step(), true) } }
+        let made = NSFont.monospacedSystemFontOfSize(size, weight.number())
+        defer made.release()
+        self.faces.keep(addr_of(made.get()).cast<u8>())
+    }
+    pub fn named(mut self, name: str, size: f64) -> Font?
+        needs Foreign, Alloc
+    {
+        if !on_macos() { return Some(Font { number: self.shelf.named(name, size)? }) }
+        let text = NSString.of(name)
+        defer text.release()
+        let made = NSFont.fontWithName(text.get(), size)?
+        defer made.release()
+        Some(self.faces.keep(addr_of(made.get()).cast<u8>()))
+    }
+    pub fn has_colors(self, font: Font) -> bool {
+        if !on_macos() { return self.shelf.has_colors(font.number) }
+        self.faces.all[font.number as usize].has_colors
+    }
+    pub fn metrics(self, font: Font) -> Metrics
+        needs Foreign
+    {
+        if !on_macos() {
+            let (ascent, descent, leading) = self.shelf.metrics(font.number)
+            return Metrics { ascent, descent, leading }
+        }
+        let f = self.faces.at(font)
+        Metrics {
+            ascent: CTFontGetAscent(f),
+            descent: CTFontGetDescent(f),
+            leading: CTFontGetLeading(f)
+        }
+    }
+    pub fn line(mut self, font: Font, text: str) -> Line
+        needs Foreign, Alloc
+    {
+        if !on_macos() {
+            let (placed, width) = self.shelf.line(font.number, text)
+            let (ascent, descent, _) = self.shelf.metrics(font.number)
+            let glyphs = placed
+                .iter()
+                .map(
+                    |p| Glyph {
+                        font: Font { number: p.cut },
+                        id: p.id,
+                        x: p.x as f32,
+                        y: 0.0,
+                        at: p.at
+                    }
+                )
+                .collect()
+            return Line { move glyphs, width, ascent, descent, len: text.len }
+        }
+        self.faces.line(font, text)
+    }
+    pub fn draw(self, font: Font, id: u16, scale: f64, shift: f64 = 0.0) -> Drawn
+        needs Foreign, Alloc
+    {
+        if !on_macos() {
+            let drawn = self.shelf.draw(font.number, id, scale, shift)
+            return Drawn {
+                left: drawn.left,
+                top: drawn.top,
+                width: drawn.width,
+                height: drawn.height,
+                has_colors: self.has_colors(font),
+                bytes: move drawn.bytes
+            }
+        }
+        let f = self.faces.at(font)
+        let has_colors = self.has_colors(font)
+        var area = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+        CTFontGetBoundingRectsForGlyphs(f, 0, id, mut area, 1)
+        if area.width <= 0.0 || area.height <= 0.0 {
+            return Drawn { left: 0, top: 0, width: 0, height: 0, has_colors, bytes: [] }
+        }
+        let left = (area.x * scale + shift).floor() - 1.0
+        let low = (area.y * scale).floor() - 1.0
+        let right = ((area.x + area.width) * scale + shift).ceil() + 1.0
+        let high = ((area.y + area.height) * scale).ceil() + 1.0
+        let (width, height) = ((right - left) as usize, (high - low) as usize)
+        let each = if has_colors { 4 } else { 1 }
+        var bytes: Vec<u8> = [0; width * height * each]
+        let space = CGColorSpaceCreateDeviceRGB()
+        defer CGColorSpaceRelease(space)
+        let made = CGBitmapContextCreate(
+            slice_ptr(bytes),
+            width,
+            height,
+            8,
+            width * each,
+            if has_colors { Some(space) } else { None },
+            if has_colors { COLORS } else { ONLY_COVERAGE }
+        )
+        let Some(context) = made else { panic("no memory to draw a letter") }
+        defer CGContextRelease(context)
+        CGContextSetGrayFillColor(context, 0.0, 1.0)
+        CGContextScaleCTM(context, scale, scale)
+        let at = Point { x: (shift - left) / scale, y: 0.0 - low / scale }
+        CTFontDrawGlyphs(f, id, at, 1, context)
+        Drawn { left: left as i32, top: high as i32, width, height, has_colors, bytes: move bytes }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Fonts { faces, shelf } = move self
+        if !on_macos() { return shelf.close() }
+        for f in faces.all { CFRelease(int_to_ptr<u8>(f.at)) }
+    }
+}
+
+fn byte_places(text: str) -> Vec<usize>
+    needs Alloc
+{
+    var places: Vec<usize> = []
+    if text.char_count() == text.len { return places }
+    var at = 0usize
+    for c in text.chars() {
+        places.push(at)
+        if c as u32 > 0xffff { places.push(at) }
+        at += c.utf8_len()
+    }
+    places.push(at)
+    places
+}
+
+impl Line {
+    pub fn x_of(self, at: usize) -> f64 {
+        var x = self.width
+        for g in self.glyphs { if g.at >= at { x = min(x, g.x as f64) } }
+        if at >= self.len { self.width } else { x }
+    }
+    pub fn nearest(self, x: f64) -> usize {
+        var (best, off) = (self.len, (self.width - x).abs())
+        for g in self.glyphs {
+            let away = (g.x as f64 - x).abs()
+            if away < off { (best, off) = (g.at, away) }
+        }
+        best
+    }
+}

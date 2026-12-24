@@ -1,0 +1,172 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, mut_slice_from_raw, on_android, slice_from_raw, slice_ptr}
+use std.rt.panic
+use std.sys
+
+pub struct Files {
+    pub has_layout: static fn(usize, u32, u64) -> bool
+    pub of_card: static fn(usize, [(i32, u32, u32)], u32, u32, u32, u64) -> u32
+    pub of_memory: static fn(usize, i32, usize, usize, u32, u32, u32) -> u32
+    pub is_busy: static fn(usize, u32) -> bool
+    pub show: static fn(usize, u32, u32, u32)
+    pub drop: static fn(usize, u32)
+}
+
+pub struct Sheets {
+    pub make: static fn(u32, u32) -> u32
+    pub buffer: static fn(u32) -> usize
+    pub is_busy: static fn(u32) -> bool
+    pub take_fence: static fn(u32) -> i32
+    pub show: static fn(u32, i32)
+    pub drop: static fn(u32)
+}
+
+@sealed
+pub struct Surface {
+    at: usize
+    ask_again: static fn(usize)
+    files: Files?
+    sheets: Sheets?
+}
+
+impl Copy for Surface {}
+
+impl Surface {
+    @raw
+    pub fn of(
+        at: usize,
+        ask_again: static fn(usize),
+        files: Files? = None,
+        sheets: Sheets? = None
+    ) -> Surface {
+        Surface { at, ask_again, files, sheets }
+    }
+    @raw
+    pub fn address(self) -> usize { self.at }
+    @raw
+    pub fn again(self) {
+        (self.ask_again)(self.at)
+    }
+    fn by_files(self) -> Files { self.files else { nowhere() } }
+    fn by_sheets(self) -> Sheets { self.sheets else { nowhere() } }
+    @raw
+    pub fn has_layout(self, format: u32, layout: u64) -> bool {
+        (self.by_files().has_layout)(self.at, format, layout)
+    }
+    @raw
+    pub fn buffer_of_card(
+        self,
+        planes: [(i32, u32, u32)],
+        width: u32,
+        height: u32,
+        format: u32,
+        layout: u64
+    ) -> u32 {
+        (self.by_files().of_card)(self.at, planes, width, height, format, layout)
+    }
+    @raw
+    pub fn buffer_of_memory(
+        self,
+        file: i32,
+        bytes: usize,
+        from: usize,
+        width: u32,
+        height: u32,
+        row: u32
+    ) -> u32 {
+        (self.by_files().of_memory)(self.at, file, bytes, from, width, height, row)
+    }
+    @raw
+    pub fn show_buffer(self, buffer: u32, width: u32, height: u32) {
+        (self.by_files().show)(self.at, buffer, width, height)
+    }
+    @raw
+    pub fn new_sheet(self, width: u32, height: u32) -> u32 {
+        (self.by_sheets().make)(width, height)
+    }
+    @raw
+    pub fn hardware_buffer(self, sheet: u32) -> usize { (self.by_sheets().buffer)(sheet) }
+    @raw
+    pub fn take_fence(self, sheet: u32) -> i32 { (self.by_sheets().take_fence)(sheet) }
+    @raw
+    pub fn show_sheet(self, sheet: u32, fence: i32) {
+        (self.by_sheets().show)(sheet, fence)
+    }
+    @raw
+    pub fn is_busy(self, buffer: u32) -> bool {
+        if on_android() {
+            (self.by_sheets().is_busy)(buffer)
+        } else {
+            (self.by_files().is_busy)(self.at, buffer)
+        }
+    }
+    @raw
+    pub fn drop(self, buffer: u32) {
+        if on_android() {
+            (self.by_sheets().drop)(buffer)
+        } else if buffer != 0 {
+            (self.by_files().drop)(self.at, buffer)
+        }
+    }
+}
+
+@noinline
+fn nowhere() -> never { panic("this surface takes no pictures of this kind") }
+
+@raw
+pub fn close_file(file: i32) { if file >= 0 { sys.close(file as usize) } }
+
+@raw
+pub fn copy_of_file(file: i32) -> i32 { sys.duplicate_above(file as usize, 3) as i32 }
+
+@sealed
+pub linear struct SharedBytes {
+    fd: i32
+    at: usize
+    len: usize
+}
+
+impl SharedBytes {
+    pub fn new(len: usize) -> SharedBytes? {
+        let page = sys.page_bytes()
+        let whole = (max(len, 1) + page - 1) / page * page
+        let fd = sys.memory_file(slice_ptr("dream-shared\0".bytes()).address())
+        if fd < 0 { return None }
+        if sys.cut(fd as usize, whole) < 0 {
+            sys.close(fd as usize)
+            return None
+        }
+        let at = sys.map_writable_file(fd as usize, whole)
+        if sys.failed(at) {
+            sys.close(fd as usize)
+            return None
+        }
+        Some(SharedBytes { fd: fd as i32, at: at as usize, len: whole })
+    }
+    pub fn of_file(file: i32, len: usize) -> SharedBytes? {
+        let at = sys.map_file(file as usize, len)
+        if sys.failed(at) { return None }
+        Some(SharedBytes { fd: file, at: at as usize, len })
+    }
+    pub fn file(self) -> i32 { self.fd }
+    pub fn len(self) -> usize { self.len }
+    pub fn bytes(self) -> [u8] { slice_from_raw(self.start(), self.len) }
+    pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R {
+        f(mut mut_slice_from_raw(self.start(), self.len))
+    }
+    @raw
+    pub fn start(self) -> ptr<u8> { int_to_ptr<u8>(self.at) }
+    @raw
+    pub fn give_up(move self) -> (i32, usize, usize) {
+        let SharedBytes { fd, at, len } = move self
+        (fd, at, len)
+    }
+    @raw
+    pub fn again(fd: i32, at: usize, len: usize) -> SharedBytes { SharedBytes { fd, at, len } }
+    pub fn close(move self) {
+        let SharedBytes { fd, at, len } = move self
+        sys.unmap(at, len)
+        sys.close(fd as usize)
+    }
+}

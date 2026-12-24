@@ -1,4 +1,4 @@
-error[E0261]: `main` cannot need `Screen`: a page has a canvas, `std.web.Screen` draws on it
+error[E0261]: `main` cannot need `Screen`: a page has a canvas, `web.Screen` of the package web draws on it
  --> tests/fail/on_wasm32-web/windows.dream:3:4
   |
 3 | fn main()

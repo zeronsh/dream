@@ -18,6 +18,19 @@ pub enum Os {
     FreeBsd,
 }
 impl Os {
+    pub fn name(self) -> &'static str {
+        match self {
+            Os::Linux => "linux",
+            Os::Android => "android",
+            Os::MacOs => "macos",
+            Os::Ios | Os::IosSimulator => "ios",
+            Os::Windows => "windows",
+            Os::FreeBsd => "freebsd",
+            Os::Web => "web",
+            Os::Wasi => "wasi",
+            Os::None => "none",
+        }
+    }
     pub fn is_bsd(self) -> bool {
         self.is_apple() || self == Os::FreeBsd
     }
@@ -71,7 +84,6 @@ const WITHOUT_SYSTEM: &[(&str, &str)] = &[
     ("Users", "without a system there are no users"),
     ("Foreign", "without a system there are no libraries of C, `asm fn` holds instructions of the processor"),
     ("Changes", "without a system nobody tells about changed files"),
-    ("screen.Screen", "without a system there are no windows"),
 ];
 
 impl Target {
@@ -130,10 +142,8 @@ impl Target {
                 SIGNALS,
                 USERS,
                 CHANGES,
-                ("screen.Screen", "a page has a canvas, `std.web.Screen` draws on it"),
             ],
-            Os::Wasi => &[("Net", "WASI preview 1 opens no connections"), PROC, SIGNALS, USERS, CHANGES, ("screen.Screen", "WASI has no windows")],
-            Os::Ios => &[("screen.Screen", "std has windows of macOS, Linux and Windows, an app for iOS calls UIKit through `std.objc`")],
+            Os::Wasi => &[("Net", "WASI preview 1 opens no connections"), PROC, SIGNALS, USERS, CHANGES],
             Os::None => WITHOUT_SYSTEM,
             _ => &[],
         }

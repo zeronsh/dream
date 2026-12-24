@@ -1,10 +1,9 @@
-use std.gpu.{Buffer, FakeGpu, Gpu, GpuError}
-use std.gpu.{compute, render}
-use std.gpu
+use gpu.web.{Buffer, FakeGpu, Gpu, GpuError, Target}
+use gpu.web.{compute, render}
 use std.shader
 use std.shader.At
 use std.task.TaskIo
-use std.web.{Color, Event, FakeScreen, Pointer, Screen}
+use web.{Color, Event, FakeScreen, Pointer, Screen}
 
 const STARS: usize = 300_000
 const FEWEST: usize = 64
@@ -181,7 +180,7 @@ fn play()
         settings.time = frame.time as f32
         settings.ratio = frame.ratio
         compute(|mut pass| pass.run(Moved.with(count, mut stars, settings)))
-        render(gpu.Target { clear: Color.hex(0x04050b) }, |mut pass| {
+        render(Target { clear: Color.hex(0x04050b) }, |mut pass| {
             pass.paint(Drawn.with(stars, settings), Glowing.with(), 4, count, Strip, Add)
         })
     }

@@ -1,7 +1,7 @@
 use std.c.Foreign
 use std.shader
 use std.shader.{At, Atomics, Picture, Pixel, Placed}
-use std.vulkan.Gpu
+use gpu.vulkan.Gpu
 
 @ordered
 @derive(Eq, Debug)

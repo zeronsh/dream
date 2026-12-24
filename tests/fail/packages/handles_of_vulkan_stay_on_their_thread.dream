@@ -1,0 +1,21 @@
+use std.c.Foreign
+use gpu.vulkan.{Buffer, Gpu, Kernel}
+
+fn asks_on_threads(gpu: Gpu, kernel: Kernel, data: Buffer<f32>)
+    needs Alloc, Foreign
+{
+    [1, 2].par_each(|_| { gpu.wait() })
+    [1, 2].par_each(|_| { data.len() })
+}
+
+fn read_while_it_may_be_written(gpu: Gpu, kernel: Kernel, move data: Buffer<f32>)
+    needs Alloc, Foreign
+{
+    let work = gpu.begin().compute()
+    data.close()
+    var into = [0f32; 4]
+    gpu.read(data, mut into)
+    work.end().send()
+}
+
+fn main() {}

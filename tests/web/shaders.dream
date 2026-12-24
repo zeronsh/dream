@@ -1,5 +1,5 @@
-use std.gpu.{Buffer, Gpu, GpuError, Texture}
-use std.gpu.compute
+use gpu.web.{Buffer, Gpu, GpuError, Texture}
+use gpu.web.compute
 use std.shader
 use std.shader.{At, Atomics, Picture}
 

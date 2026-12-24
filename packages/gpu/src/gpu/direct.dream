@@ -1,0 +1,1741 @@
+@trusted
+@small
+
+use std.alloc.Heap
+use std.c.{CStr, Foreign, Function, Library}
+use std.win32.com_release
+use gpu.dx
+use std.intrinsics.{
+    addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr, windows_call
+}
+use std.mem.Plain
+use std.memory.agreed
+use std.alloc.in_heap
+use std.rt.{map_memory, panic}
+use gpu.Surface
+use std.sync.Confined
+use std.utf16.from_wide
+
+const IN_FLIGHT: usize = 3
+const FACES: u32 = 3
+const FIRST_ROOM: usize = 1 << 18
+const FOR_ITEMS: usize = 64
+const FOR_PICTURES: usize = 512
+const ROW: usize = 256
+const PLACES: usize = 8
+const DRAWN_PLACES: usize = 4
+const FIRST_VIEWS: u32 = 256
+const TABLE: u32 = 8
+const COUNT: u32 = 9
+const WRITTEN: u32 = 10
+const FOR_TARGETS: i32 = 4
+const FOR_WORK: i32 = 8
+const GIVEN: i32 = 0xc0
+const COPIED_TO: i32 = 0x400
+const COPIED_FROM: i32 = 0x800
+const UPLOADED: i32 = 0xac3
+const EVERY_PART: u32 = 0xffff_ffff
+const AT_ONCE: u32 = 0
+const LATENCY_OBJECT: u32 = 0x40
+const REMOVED: i32 = -2005270523
+const RESET: i32 = -2005270521
+
+foreign struct QueueWish { kind: i32 = 0, rank: i32 = 0, flags: i32 = 0, nodes: u32 = 0 }
+
+foreign struct ViewsWish { kind: i32, count: u32, flags: i32 = 0, nodes: u32 = 0 }
+
+foreign struct Memory {
+    kind: i32,
+    page: i32 = 0,
+    pool: i32 = 0,
+    made_on: u32 = 0,
+    seen_on: u32 = 0
+}
+
+foreign struct Shape {
+    kind: i32
+    alignment: u64 = 0
+    width: u64
+    height: u32 = 1
+    depth: u16 = 1
+    levels: u16 = 1
+    format: i32 = 0
+    samples: u32 = 1
+    quality: u32 = 0
+    order: i32 = 0
+    flags: i32 = 0
+}
+
+foreign struct Barrier {
+    kind: i32 = 0
+    flags: i32 = 0
+    resource: usize = 0
+    part: u32 = EVERY_PART
+    before: i32 = 0
+    after: i32 = 0
+}
+
+foreign struct Spot {
+    resource: usize
+    kind: i32 = 0
+    from: u64 = 0
+    format: i32 = 0
+    width: u32 = 0
+    height: u32 = 0
+    depth: u32 = 0
+    pitch: u32 = 0
+}
+
+foreign struct Cut {
+    left: u32 = 0,
+    top: u32 = 0,
+    front: u32 = 0,
+    right: u32,
+    bottom: u32,
+    back: u32 = 1
+}
+
+foreign struct Range { kind: i32, count: u32, first: u32, space: u32 = 0, at: u32 = 0 }
+
+foreign struct Parameter {
+    kind: i32,
+    gap: u32 = 0,
+    a: u32 = 0,
+    b: u32 = 0,
+    c: u64 = 0,
+    seen: i32 = 0
+}
+
+foreign struct Reader {
+    filter: i32
+    across: i32 = 3
+    down: i32 = 3
+    deep: i32 = 3
+    bias: f32 = 0.0
+    steps: u32 = 0
+    compares: i32 = 1
+    border: i32 = 0
+    least: f32 = 0.0
+    most: f32 = 0.0
+    place: u32
+    space: u32 = 0
+    seen: i32 = 0
+}
+
+foreign struct Signature {
+    count: u32,
+    parameters: usize,
+    reader_count: u32,
+    readers: usize,
+    flags: i32 = 0
+}
+
+foreign struct Code { at: usize = 0, bytes: usize = 0 }
+
+foreign struct Blend {
+    is_on: i32 = 0
+    has_logic: i32 = 0
+    source: i32 = 2
+    target: i32 = 1
+    op: i32 = 1
+    source_alpha: i32 = 2
+    target_alpha: i32 = 1
+    op_alpha: i32 = 1
+    logic: i32 = 4
+    writes: u32 = 15
+}
+
+foreign struct Raster {
+    fill: i32 = 3
+    cull: i32 = 1
+    is_counter_clockwise: i32 = 0
+    bias: i32 = 0
+    most_bias: f32 = 0.0
+    slope: f32 = 0.0
+    clips: i32 = 1
+    has_samples: i32 = 0
+    is_smooth: i32 = 0
+    forced: u32 = 0
+    is_conservative: i32 = 0
+}
+
+foreign struct Depth { more: [u32; 13] = [0; 13] }
+
+foreign struct Drawing {
+    root: usize
+    vertex: Code
+    pixel: Code
+    unused: [usize; 6] = [0; 6]
+    outputs: [usize; 4] = [0; 4]
+    covers: i32 = 0
+    is_split: i32 = 0
+    blends: [Blend; 8]
+    mask: u32 = 0xffff_ffff
+    raster: Raster = Raster {}
+    depth: Depth = Depth {}
+    inputs: usize = 0
+    input_count: u32 = 0
+    gap: u32 = 0
+    cuts: i32 = 0
+    form: i32 = 3
+    target_count: u32 = 1
+    targets: [i32; 8]
+    depth_format: i32 = 0
+    samples: u32 = 1
+    quality: u32 = 0
+    nodes: u32 = 0
+    known: Code = Code {}
+    flags: i32 = 0
+}
+
+foreign struct Working {
+    root: usize,
+    code: Code,
+    nodes: u32 = 0,
+    known: Code = Code {},
+    flags: i32 = 0
+}
+
+foreign struct Port {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    width: f32,
+    height: f32,
+    near: f32 = 0.0,
+    far: f32 = 1.0
+}
+
+foreign struct Edges { left: i32, top: i32, right: i32, bottom: i32 }
+
+foreign struct Chain {
+    width: u32
+    height: u32
+    format: i32
+    is_stereo: i32 = 0
+    samples: u32 = 1
+    quality: u32 = 0
+    usage: u32 = 0x20
+    count: u32 = FACES
+    scaling: i32 = 1
+    effect: i32 = 4
+    alpha: i32 = 3
+    flags: u32 = LATENCY_OBJECT
+}
+
+foreign struct ReadView {
+    format: i32 = 87
+    kind: i32 = 4
+    mapping: u32 = 0x1688
+    gap: u32 = 0
+    first: u32 = 0
+    levels: u32 = 1
+    plane: u32 = 0
+    least: f32 = 0.0
+    more: [u32; 2] = [0; 2]
+}
+
+foreign struct WriteView { format: i32 = 87, kind: i32 = 4, more: [u64; 4] = [0; 4] }
+
+foreign struct Card { name: [u16; 128] = [0; 128], more: [u64; 7] = [0; 7] }
+
+pub struct Problem {
+    part: Part
+    code: i32
+    says: String
+}
+
+@derive(Eq, Debug)
+pub enum Part {
+    Shaders
+    Pipeline
+    Kernel
+}
+
+impl Display for Problem {
+    fn fmt(self, mut out: Fmt) {
+        out.write("{self.part:?}: error {self.code as u32:x} of Direct3D")
+        if self.says.len != 0 { out.write(": {self.says}") }
+    }
+}
+
+@derive(Eq, Debug)
+pub enum Format {
+    Color
+    Coverage
+}
+
+impl Format {
+    fn number(self) -> i32 {
+        match self {
+            Color => 87
+            Coverage => 61
+        }
+    }
+    fn bytes(self) -> usize {
+        match self {
+            Color => 4
+            Coverage => 1
+        }
+    }
+}
+
+struct Chunk {
+    resource: usize = 0
+    at: usize = 0
+    place: u64 = 0
+    bytes: usize = 0
+}
+
+struct Turned { resource: usize, now: i32, rest: i32 }
+
+struct Slot {
+    allocator: usize = 0
+    list: usize = 0
+    uploads: usize = 0
+    chunks: Vec<Chunk> = []
+    used: usize = 0
+    views: usize = 0
+    view_room: u32 = 0
+    view_count: u32 = 0
+    turned: Vec<Turned> = []
+    serial: u64 = 0
+    sent: u64 = 0
+    is_open: bool = false
+}
+
+struct Dying { thing: usize, after: u64 }
+
+struct Upload {
+    resource: usize
+    format: Format
+    x: u32
+    y: u32
+    width: u32
+    height: u32
+    from: usize
+}
+
+struct Front {
+    chain: usize = 0
+    ready: usize = 0
+    faces: [usize; FACES as usize] = [0; FACES as usize]
+    width: usize = 0
+    height: usize = 0
+    surface: Surface
+    is_out: bool = false
+}
+
+struct Core {
+    heap: Heap = Heap {}
+    factory: usize = 0
+    adapter: usize = 0
+    device: usize = 0
+    queue: usize = 0
+    fence: usize = 0
+    event: usize = 0
+    targets: usize = 0
+    nothing: usize = 0
+    view_step: usize = 0
+    root: usize = 0
+    work_root: usize = 0
+    compiler: usize = 0
+    slots: [Slot; IN_FLIGHT] = [Slot {}, Slot {}, Slot {}]
+    at: usize = 0
+    serial: u64 = 0
+    sent: u64 = 0
+    dying: Vec<Dying> = []
+    uploads: Vec<Upload> = []
+    staged: Vec<u8> = []
+    fronts: Vec<Front> = []
+}
+
+@sealed
+pub linear struct Gpu { core: usize, thread: Confined = Confined {} }
+
+@sealed
+pub linear struct Pipeline { at: usize, core: usize, thread: Confined = Confined {} }
+
+@sealed
+pub linear struct Kernel { at: usize, core: usize, group: u32, thread: Confined = Confined {} }
+
+@sealed
+pub linear struct Buffer<T> {
+    chunk: Chunk
+    core: usize
+    len: usize
+    of: [T; 0]
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub linear struct Texture {
+    resource: usize
+    core: usize
+    format: Format
+    width: usize
+    height: usize
+    is_written: bool
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub linear struct Commands {
+    gpu: view Gpu
+    slot: usize
+    drawn: usize = 0
+}
+
+struct Given {
+    images: [usize; PLACES] = [0; PLACES]
+    buffers: [usize; PLACES] = [0; PLACES]
+    is_changed: bool = true
+}
+
+@sealed
+pub linear struct Pass {
+    commands: Commands
+    given: Given
+    into: usize
+    width: u32
+    height: u32
+}
+
+@sealed
+pub linear struct Work {
+    commands: Commands
+    given: Given
+}
+
+@sealed
+pub linear struct Layer { core: usize, number: usize, thread: Confined = Confined {} }
+
+@sealed
+pub linear struct Picture { core: usize, front: usize, face: usize, thread: Confined = Confined {} }
+
+pub struct Plan {
+    vertex: str = "corner"
+    fragment: str = "paint"
+    format: Format = Color
+    blends: bool = true
+}
+
+fn look(core: usize) -> view Core { int_to_ptr<Core>(core).peek() }
+fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R { int_to_ptr<Core>(core).change(act) }
+fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
+
+fn id_of(id: [u32; 4]) -> usize { slice_ptr(id).address() }
+
+fn must(code: i32, what: str) {
+    if code < 0 { panic("{what}: error {code as u32:x} of Direct3D") }
+}
+
+fn checked(code: i32, part: Part)
+    fails Problem
+{
+    if code < 0 { fail Problem { part, code, says: String.new() } }
+}
+
+fn finds<A, R>(library: Library, name: CStr) -> Function<A, R>? { library.function(name) }
+
+fn open_at(core: usize) -> bool
+    needs Foreign
+{
+    provide Alloc = in_heap(heap_of(core))
+    let Ok(direct) = try Library.open("d3d12.dll") else { return false }
+    let Ok(graphics) = try Library.open("dxgi.dll") else { return false }
+    let Some(make_factory) = finds<(u32, usize, usize), i32>(graphics, "CreateDXGIFactory2") else {
+        return false
+    }
+    let Some(make_device) =
+        finds<(usize, i32, usize, usize), i32>(direct, "D3D12CreateDevice") else { return false }
+    let Some(write) =
+        finds<(usize, i32, usize, usize), i32>(direct, "D3D12SerializeRootSignature") else {
+            return false
+        }
+    let c = core
+    var factory = 0usize
+    let id = dx.FACTORY2
+    if make_factory.call((0u32, id_of(id), addr_of_mut(mut factory).address())) < 0 { return false }
+    change(c, |mut c| c.factory = factory)
+    var number = 0u32
+    loop {
+        var adapter = 0usize
+        if dx.factory_enum_adapters1(factory, number, addr_of_mut(mut adapter).address()) < 0 {
+            return false
+        }
+        var device = 0usize
+        let id = dx.DEVICE
+        if make_device.call((adapter, 0xb000, id_of(id), addr_of_mut(mut device).address())) >= 0 {
+            change(c, |mut c| {
+                c.adapter = adapter
+                c.device = device
+            })
+            break
+        }
+        com_release(adapter)
+        number += 1
+    }
+    let device = look(c).device
+    let wish = QueueWish {}
+    var queue = 0usize
+    let id = dx.COMMAND_QUEUE
+    must(
+        dx.device_create_command_queue(
+            device,
+            addr_of(wish).address(),
+            id_of(id),
+            addr_of_mut(mut queue).address()
+        ),
+        "a queue"
+    )
+    var fence = 0usize
+    let id = dx.FENCE
+    must(
+        dx.device_create_fence(device, 0, 0, id_of(id), addr_of_mut(mut fence).address()),
+        "a fence"
+    )
+    let targets = new_views(device, ViewsWish { kind: 2, count: 1 })
+    let nothing = new_views(device, ViewsWish { kind: 0, count: PLACES as u32 * 2 })
+    let step = dx.device_get_descriptor_handle_increment_size(device, 0) as usize
+    let first = first_place(nothing)
+    let read = ReadView {}
+    let written = WriteView {}
+    for i in 0..PLACES {
+        dx.device_create_shader_resource_view(device, 0, addr_of(read).address(), first + i * step)
+        dx.device_create_unordered_access_view(
+            device,
+            0,
+            0,
+            addr_of(written).address(),
+            first + (PLACES + i) * step
+        )
+    }
+    let root = make_root(device, write, false)
+    make_work_root(c, write)
+    let event = windows_call("CreateEventW@kernel32", [0, 0, 0, 0]) as usize
+    change(c, |mut c| {
+        c.queue = queue
+        c.fence = fence
+        c.targets = targets
+        c.nothing = nothing
+        c.view_step = step
+        c.root = root
+        c.event = event
+    })
+    true
+}
+
+@only_with(make_kernel)
+fn make_work_root(c: usize, write: Function<(usize, i32, usize, usize), i32>)
+    needs Foreign
+{
+    let root = make_root(look(c).device, write, true)
+    change(c, |mut c| c.work_root = root)
+}
+
+fn new_views(device: usize, wish: ViewsWish) -> usize
+    needs Foreign
+{
+    var made = 0usize
+    let id = dx.DESCRIPTOR_HEAP
+    must(
+        dx.device_create_descriptor_heap(
+            device,
+            addr_of(wish).address(),
+            id_of(id),
+            addr_of_mut(mut made).address()
+        ),
+        "a list of views"
+    )
+    made
+}
+
+fn first_place(views: usize) -> usize
+    needs Foreign
+{
+    var at = 0usize
+    dx.descriptor_heap_get_cpu_descriptor_handle_for_heap_start(
+        views,
+        addr_of_mut(mut at).address()
+    )
+    at
+}
+
+fn make_root(
+    device: usize,
+    write: Function<(usize, i32, usize, usize), i32>,
+    is_work: bool
+) -> usize
+    needs Foreign
+{
+    let range = Range { kind: if is_work { 1 } else { 0 }, count: PLACES as u32, first: 8 }
+    var all = [Parameter { kind: 0 }; 18]
+    var count = 0
+    for i in 0..PLACES {
+        all[count] = Parameter { kind: 3, a: i as u32 }
+        count += 1
+    }
+    all[count] = Parameter { kind: 0, a: 1, c: addr_of(range).address() as u64 }
+    count += 1
+    if is_work {
+        all[count] = Parameter { kind: 1, c: 4 }
+        count += 1
+        for i in 0..PLACES {
+            all[count] = Parameter { kind: 4, a: i as u32 }
+            count += 1
+        }
+    }
+    let readers = [Reader { filter: 0, place: 0 }, Reader { filter: 0x14, place: 1 }]
+    let plan = Signature {
+        count: count as u32,
+        parameters: slice_ptr(all).address(),
+        reader_count: 2,
+        readers: slice_ptr(readers).address()
+    }
+    var bytes = 0usize
+    must(
+        write.call((addr_of(plan).address(), 1, addr_of_mut(mut bytes).address(), 0)),
+        "the places of shaders"
+    )
+    var root = 0usize
+    let id = dx.ROOT_SIGNATURE
+    must(
+        dx.device_create_root_signature(
+            device,
+            0,
+            dx.blob_get_buffer_pointer(bytes),
+            dx.blob_get_buffer_size(bytes),
+            id_of(id),
+            addr_of_mut(mut root).address()
+        ),
+        "the places of shaders"
+    )
+    com_release(bytes)
+    root
+}
+
+fn make_slot(c: usize, i: usize)
+    needs Foreign
+{
+    let device = look(c).device
+    var allocator = 0usize
+    let id = dx.COMMAND_ALLOCATOR
+    must(
+        dx.device_create_command_allocator(
+            device,
+            0,
+            id_of(id),
+            addr_of_mut(mut allocator).address()
+        ),
+        "memory of commands"
+    )
+    let list = new_list(device, allocator)
+    change(c, |mut c| {
+        c.slots[i].allocator = allocator
+        c.slots[i].list = list
+    })
+}
+
+fn new_list(device: usize, allocator: usize) -> usize
+    needs Foreign
+{
+    var list = 0usize
+    let id = dx.GRAPHICS_COMMAND_LIST
+    must(
+        dx.device_create_command_list(
+            device,
+            0,
+            0,
+            allocator,
+            0,
+            id_of(id),
+            addr_of_mut(mut list).address()
+        ),
+        "a list of commands"
+    )
+    must(dx.graphics_command_list_close(list), "a list of commands")
+    list
+}
+
+fn new_resource(device: usize, memory: Memory, shape: Shape, state: i32) -> usize?
+    needs Foreign
+{
+    var made = 0usize
+    let id = dx.RESOURCE
+    let code = dx.device_create_committed_resource(
+        device,
+        addr_of(memory).address(),
+        0,
+        addr_of(shape).address(),
+        state,
+        0,
+        id_of(id),
+        addr_of_mut(mut made).address()
+    )
+    if code < 0 { None } else { Some(made) }
+}
+
+fn make_chunk(c: usize, bytes: usize, memory: Memory, state: i32, flags: i32) -> Chunk
+    needs Foreign
+{
+    let shape = Shape { kind: 1, width: bytes as u64, order: 1, flags }
+    let Some(resource) = new_resource(look(c).device, memory, shape, state) else {
+        panic("no memory on the GPU for {bytes} bytes")
+    }
+    var at = 0usize
+    must(dx.resource_map(resource, 0, 0, addr_of_mut(mut at).address()), "mapped memory")
+    Chunk { resource, at, place: dx.resource_get_gpu_virtual_address(resource), bytes }
+}
+
+fn drop_later(core: usize, thing: usize) {
+    provide Alloc = in_heap(heap_of(core))
+    change(core, |mut c| c.dying.push(Dying { thing, after: c.serial }))
+}
+
+fn bury(c: usize)
+    needs Foreign
+{
+    if look(c).dying.len == 0 { return }
+    let done = dx.fence_get_completed_value(look(c).fence)
+    var oldest = 0xffff_ffff_ffff_ffffu64
+    for s in look(c).slots { if s.is_open || s.sent > done { oldest = min(oldest, s.serial) } }
+    var kept = 0
+    for i in 0..look(c).dying.len {
+        let d = look(c).dying[i]
+        if d.after < oldest {
+            com_release(d.thing)
+        } else {
+            change(c, |mut c| c.dying[kept] = d)
+            kept += 1
+        }
+    }
+    change(c, |mut c| c.dying.truncate(kept))
+}
+
+fn await_number(c: usize, number: u64)
+    needs Foreign
+{
+    let fence = look(c).fence
+    if dx.fence_get_completed_value(fence) >= number { return }
+    let event = look(c).event
+    must(dx.fence_set_event_on_completion(fence, number, event), "waiting for the GPU")
+    windows_call("WaitForSingleObject@kernel32", [event, 0xffff_ffff])
+    if dx.fence_get_completed_value(fence) == 0xffff_ffff_ffff_ffff { lost(c, REMOVED) }
+}
+
+fn lost(c: usize, code: i32) -> never
+    needs Foreign
+{
+    let why = dx.device_get_device_removed_reason(look(c).device)
+    panic("the GPU is gone: error {code as u32:x}, reason {why as u32:x} of Direct3D")
+}
+
+fn room_of(core: usize, slot: usize, bytes: usize, aligned: usize) -> (Chunk, usize)
+    needs Foreign
+{
+    let c = core
+    let from = look(c).slots[slot].used + aligned - 1 & ~(aligned - 1)
+    let count = look(c).slots[slot].chunks.len
+    if count == 0 || from + bytes > look(c).slots[slot].chunks[count - 1].bytes {
+        let last = if count == 0 {
+            FIRST_ROOM / 2
+        } else {
+            look(c).slots[slot].chunks[count - 1].bytes
+        }
+        let chunk =
+            make_chunk(c, max(last * 2, bytes.next_power_of_two()), Memory { kind: 2 }, UPLOADED, 0)
+        provide Alloc = in_heap(heap_of(core))
+        change(c, |mut c| {
+            c.slots[slot].chunks.push(chunk)
+            c.slots[slot].used = bytes
+        })
+        return (chunk, 0)
+    }
+    change(c, |mut c| c.slots[slot].used = from + bytes)
+    (look(c).slots[slot].chunks[count - 1], from)
+}
+
+fn turn(core: usize, slot: usize, resource: usize, to: i32, rest: i32)
+    needs Foreign
+{
+    let c = core
+    let list = look(c).slots[slot].list
+    var before = rest
+    if look(c).slots[slot].turned.iter().position(|t| t.resource == resource) is Some(i) {
+        before = look(c).slots[slot].turned[i].now
+        change(c, |mut c| c.slots[slot].turned[i].now = to)
+    } else {
+        provide Alloc = in_heap(heap_of(core))
+        change(c, |mut c| c.slots[slot].turned.push(Turned { resource, now: to, rest }))
+    }
+    if before != to {
+        change_state(list, resource, before, to)
+    } else if to == FOR_WORK {
+        let barrier = Barrier { kind: 2, resource, part: 0 }
+        dx.graphics_command_list_resource_barrier(list, 1, addr_of(barrier).address())
+    }
+}
+
+fn change_state(list: usize, resource: usize, before: i32, after: i32)
+    needs Foreign
+{
+    let barrier = Barrier { resource, before, after }
+    dx.graphics_command_list_resource_barrier(list, 1, addr_of(barrier).address())
+}
+
+fn turn_back(core: usize, slot: usize)
+    needs Foreign
+{
+    let c = core
+    let list = look(c).slots[slot].list
+    for i in 0..look(c).slots[slot].turned.len {
+        let t = look(c).slots[slot].turned[i]
+        if t.now != t.rest { change_state(list, t.resource, t.now, t.rest) }
+    }
+    change(c, |mut c| c.slots[slot].turned.clear())
+}
+
+fn pitch_of(width: usize, format: Format) -> usize { width * format.bytes() + ROW - 1 & ~(ROW - 1) }
+
+fn put_uploads(core: usize, slot: usize) -> bool
+    needs Foreign
+{
+    let c = core
+    if look(c).uploads.len == 0 { return false }
+    if look(c).slots[slot].uploads == 0 {
+        let list = new_list(look(c).device, look(c).slots[slot].allocator)
+        change(c, |mut c| c.slots[slot].uploads = list)
+    }
+    let list = look(c).slots[slot].uploads
+    must(
+        dx.graphics_command_list_reset(list, look(c).slots[slot].allocator, 0),
+        "a list of commands"
+    )
+    var now = 0usize
+    for i in 0..look(c).uploads.len {
+        let u = look(c).uploads[i]
+        if u.resource != now {
+            if now != 0 { change_state(list, now, COPIED_TO, GIVEN) }
+            now = u.resource
+            change_state(list, now, GIVEN, COPIED_TO)
+        }
+        let pitch = pitch_of(u.width as usize, u.format)
+        let row = u.width as usize * u.format.bytes()
+        let (chunk, from) = room_of(core, slot, pitch * u.height as usize, FOR_PICTURES)
+        let into = int_to_ptr<u8>(chunk.at + from)
+        for y in 0..u.height as usize {
+            into.add(pitch * y).copy_from(slice_ptr(look(c).staged[u.from + row * y..]), row)
+        }
+        let target = Spot { resource: u.resource }
+        let source = Spot {
+            resource: chunk.resource,
+            kind: 1,
+            from: from as u64,
+            format: u.format.number(),
+            width: u.width,
+            height: u.height,
+            depth: 1,
+            pitch: pitch as u32
+        }
+        dx.graphics_command_list_copy_texture_region(
+            list,
+            addr_of(target).address(),
+            u.x,
+            u.y,
+            0,
+            addr_of(source).address(),
+            0
+        )
+    }
+    change_state(list, now, COPIED_TO, GIVEN)
+    must(dx.graphics_command_list_close(list), "a list of commands")
+    change(c, |mut c| {
+        c.uploads.clear()
+        c.staged.clear()
+    })
+    true
+}
+
+fn send_slot(core: usize, slot: usize)
+    needs Foreign
+{
+    let c = core
+    must(dx.graphics_command_list_close(look(c).slots[slot].list), "a list of commands")
+    let has_uploads = put_uploads(core, slot)
+    let lists = [look(c).slots[slot].uploads, look(c).slots[slot].list]
+    let used = if has_uploads { lists[..] } else { lists[1..] }
+    dx.command_queue_execute_command_lists(
+        look(c).queue,
+        used.len as u32,
+        slice_ptr(used).address()
+    )
+}
+
+fn end_slot(core: usize, slot: usize)
+    needs Foreign
+{
+    let c = core
+    let number = look(c).sent + 1
+    let code = dx.command_queue_signal(look(c).queue, look(c).fence, number)
+    if code < 0 { lost(c, code) }
+    change(c, |mut c| {
+        c.sent = number
+        c.slots[slot].sent = number
+        c.slots[slot].is_open = false
+    })
+}
+
+impl Gpu {
+    pub fn open() -> Gpu?
+        needs Foreign
+    {
+        let at = map_memory(size_of<Core>())
+        int_to_ptr<Core>(at).store(Core {})
+        if !open_at(at) {
+            let c = at
+            com_release(look(c).factory)
+            change(c, |mut c| c.heap.release())
+            return None
+        }
+        Some(Gpu { core: at })
+    }
+    pub fn name(self) -> String
+        needs Foreign, Alloc
+    {
+        var card = Card {}
+        dx.adapter_get_desc1(look(self.core).adapter, addr_of_mut(mut card).address())
+        let end = card.name[..].find(0) else { 128 }
+        from_wide(card.name[..end])
+    }
+    pub fn wait(self)
+        needs Foreign
+    {
+        let c = self.core
+        await_number(c, look(c).sent)
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        self.wait()
+        let Gpu { core, .. } = move self
+        let c = core
+        for f in look(c).fronts {
+            if f.chain != 0 { panic("the GPU is closed before the layer of a window") }
+        }
+        for s in look(c).slots {
+            if s.is_open { panic("the GPU is closed before its commands were sent") }
+        }
+        for d in look(c).dying { com_release(d.thing) }
+        for s in look(c).slots {
+            for chunk in s.chunks { com_release(chunk.resource) }
+            for thing in [s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
+        }
+        let k = look(c)
+        for thing in [
+            k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter,
+            k.factory
+        ] {
+            com_release(thing)
+        }
+        windows_call("CloseHandle@kernel32", [k.event])
+        change(c, |mut c| c.heap.release())
+    }
+    fn compile(self, source: str, name: str, kind: CStr) -> usize
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let Some(at) = compiler_of(self.core) else {
+            fail Problem {
+                part: Shaders,
+                code: 0,
+                says: "d3dcompiler_47.dll is missing".to_string()
+            }
+        }
+        let run: Function<(usize, usize, usize, usize, usize, usize, usize, u32, u32, usize, usize), i32> =
+            Function.at(int_to_ptr<u8>(at))
+        var (bytes, says) = (0usize, 0usize)
+        let ended = "{name}\0"
+        let code = run.call((
+            slice_ptr(source.bytes()).address(),
+            source.len,
+            0,
+            0,
+            0,
+            slice_ptr(ended.bytes()).address(),
+            kind.address(),
+            0x8800u32,
+            0u32,
+            addr_of_mut(mut bytes).address(),
+            addr_of_mut(mut says).address()
+        ))
+        defer com_release(says)
+        if code < 0 {
+            let text = if says == 0 { "" } else { str.from_utf8_prefix(bytes_of(says)) }
+            fail Problem { part: Shaders, code, says: text.trim_end().to_string() }
+        }
+        bytes
+    }
+    pub fn pipeline(self, shaders: str, plan: Plan = Plan {}) -> Pipeline
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let vertex = self.compile(shaders, plan.vertex, "vs_5_0")?
+        defer com_release(vertex)
+        let pixel = self.compile(shaders, plan.fragment, "ps_5_0")?
+        defer com_release(pixel)
+        self.pipeline_from(code_of(vertex), code_of(pixel), plan)?
+    }
+    pub fn pipeline_of(self, vertex: [u32], fragment: [u32], plan: Plan = Plan {}) -> Pipeline
+        needs Foreign, Alloc
+        fails Problem
+    {
+        self.pipeline_from(code_in(vertex), code_in(fragment), plan)?
+    }
+    fn pipeline_from(self, vertex: Code, pixel: Code, plan: Plan) -> Pipeline
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let c = self.core
+        var targets = [0i32; 8]
+        targets[0] = plan.format.number()
+        var blends = [Blend {}; 8]
+        if plan.blends {
+            blends[0].is_on = 1
+            blends[0].target = 6
+            blends[0].target_alpha = 6
+        }
+        let wish = Drawing {
+            root: look(c).root,
+            vertex,
+            pixel,
+            blends,
+            targets
+        }
+        var at = 0usize
+        let id = dx.PIPELINE_STATE
+        checked(
+            dx.device_create_graphics_pipeline_state(
+                look(c).device,
+                addr_of(wish).address(),
+                id_of(id),
+                addr_of_mut(mut at).address()
+            ),
+            Pipeline
+        )?
+        Pipeline { at, core: self.core }
+    }
+    pub fn kernel(self, shaders: str, name: str = "main") -> Kernel
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let code = self.compile(shaders, name, "cs_5_0")?
+        defer com_release(code)
+        make_kernel(self.core, code_of(code), group_in(bytes_of(code)))?
+    }
+    pub fn kernel_of(self, code: [u32]) -> Kernel
+        needs Foreign, Alloc
+        fails Problem
+    {
+        make_kernel(self.core, code_in(code), group_in(code.as_bytes()))?
+    }
+    pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
+        needs Foreign
+    {
+        let c = self.core
+        let bytes = max(items.len * size_of<T>(), 4)
+        let chunk = make_chunk(c, bytes, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
+        int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
+        Buffer { chunk, core: self.core, len: items.len, of: [] }
+    }
+    pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
+        needs Foreign
+    {
+        self.wait()
+        into.copy_from(slice_from_raw(int_to_ptr<T>(buffer.chunk.at), buffer.len))
+    }
+    pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T])
+        needs Foreign
+    {
+        if items.len > buffer.len { panic("{items.len} items do not fit into {buffer.len} places") }
+        self.wait()
+        int_to_ptr<T>(buffer.chunk.at).copy_from(slice_ptr(items), items.len)
+    }
+    pub fn texture(self, width: usize, height: usize, format: Format = Color) -> Texture
+        needs Foreign
+    {
+        if width == 0 || height == 0 || width > 16384 || height > 16384 {
+            panic("a texture of {width} x {height} does not exist")
+        }
+        let device = look(self.core).device
+        let shape = Shape {
+            kind: 3,
+            width: width as u64,
+            height: height as u32,
+            format: format.number(),
+            flags: 1
+        }
+        var made: usize? = None
+        if format == Color {
+            made = new_resource(device, Memory { kind: 1 }, Shape { flags: 5, ..shape }, GIVEN)
+        }
+        let is_written = made is Some(_)
+        let resource = made.or_try(new_resource(device, Memory { kind: 1 }, shape, GIVEN)) else {
+            panic("no memory on the GPU for a texture of {width} x {height}")
+        }
+        Texture { resource, core: self.core, format, width, height, is_written }
+    }
+    pub fn read_texture(self, texture: Texture) -> Vec<u8>
+        needs Foreign, Alloc
+    {
+        let c = self.core
+        let commands = self.begin()
+        let list = commands.list()
+        let row = texture.width * texture.format.bytes()
+        let pitch = pitch_of(texture.width, texture.format)
+        let chunk = make_chunk(c, pitch * texture.height, Memory { kind: 3 }, COPIED_TO, 0)
+        change_state(list, texture.resource, GIVEN, COPIED_FROM)
+        let target = Spot {
+            resource: chunk.resource,
+            kind: 1,
+            format: texture.format.number(),
+            width: texture.width as u32,
+            height: texture.height as u32,
+            depth: 1,
+            pitch: pitch as u32
+        }
+        let source = Spot { resource: texture.resource }
+        dx.graphics_command_list_copy_texture_region(
+            list,
+            addr_of(target).address(),
+            0,
+            0,
+            0,
+            addr_of(source).address(),
+            0
+        )
+        change_state(list, texture.resource, COPIED_FROM, GIVEN)
+        commands.send()
+        self.wait()
+        var out: Vec<u8> = Vec.with_capacity(row * texture.height)
+        for y in 0..texture.height {
+            out.extend(slice_from_raw(int_to_ptr<u8>(chunk.at + pitch * y), row))
+        }
+        com_release(chunk.resource)
+        out
+    }
+    pub fn layer(self, surface: Surface) -> Layer
+        needs Foreign
+    {
+        let c = self.core
+        provide Alloc = in_heap(heap_of(self.core))
+        change(c, |mut c| c.fronts.push(Front { surface }))
+        Layer { core: self.core, number: look(c).fronts.len - 1 }
+    }
+    pub fn begin(self) -> Commands
+        needs Foreign
+    {
+        let c = self.core
+        change(c, |mut c| c.at = (c.at + 1) % IN_FLIGHT)
+        let at = look(c).at
+        if look(c).slots[at].is_open {
+            panic("more than {IN_FLIGHT} lists of commands were begun and not sent")
+        }
+        if look(c).slots[at].list == 0 { make_slot(c, at) }
+        await_number(c, look(c).slots[at].sent)
+        bury(c)
+        while look(c).slots[at].chunks.len > 1 {
+            let old = change(c, |mut c| c.slots[at].chunks.remove(0))
+            com_release(old.resource)
+        }
+        must(dx.command_allocator_reset(look(c).slots[at].allocator), "memory of commands")
+        must(
+            dx.graphics_command_list_reset(look(c).slots[at].list, look(c).slots[at].allocator, 0),
+            "a list of commands"
+        )
+        change(c, |mut c| {
+            c.serial += 1
+            c.slots[at].serial = c.serial
+            c.slots[at].is_open = true
+            c.slots[at].used = 0
+            c.slots[at].view_count = 0
+        })
+        if look(c).slots[at].views == 0 { grow_views(c, at) } else { use_views(c, at) }
+        Commands { gpu: self, slot: at }
+    }
+}
+
+fn make_kernel(c: usize, code: Code, group: u32) -> Kernel
+    needs Foreign, Alloc
+    fails Problem
+{
+    let wish = Working { root: look(c).work_root, code }
+    var at = 0usize
+    let id = dx.PIPELINE_STATE
+    checked(
+        dx.device_create_compute_pipeline_state(
+            look(c).device,
+            addr_of(wish).address(),
+            id_of(id),
+            addr_of_mut(mut at).address()
+        ),
+        Kernel
+    )?
+    Kernel { at, core: c, group }
+}
+
+fn compiler_of(core: usize) -> usize?
+    needs Foreign
+{
+    let c = core
+    if look(c).compiler == 0 {
+        provide Alloc = in_heap(heap_of(core))
+        let Ok(library) = try Library.open("d3dcompiler_47.dll") else { return None }
+        let Some(code) = library.find("D3DCompile") else { return None }
+        change(c, |mut c| c.compiler = code.address())
+    }
+    Some(look(c).compiler)
+}
+
+fn bytes_of(blob: usize) -> [u8]
+    needs Foreign
+{
+    slice_from_raw(int_to_ptr<u8>(dx.blob_get_buffer_pointer(blob)), dx.blob_get_buffer_size(blob))
+}
+
+fn code_in(words: [u32]) -> Code {
+    Code { at: slice_ptr(words).address(), bytes: words.len * 4 }
+}
+
+fn code_of(blob: usize) -> Code
+    needs Foreign
+{
+    Code { at: dx.blob_get_buffer_pointer(blob), bytes: dx.blob_get_buffer_size(blob) }
+}
+
+fn word_at(bytes: [u8], at: usize) -> u32 {
+    if at + 4 > bytes.len { return 0 }
+    bytes[at] as u32 |
+        bytes[at + 1] as u32 << 8 |
+        bytes[at + 2] as u32 << 16 |
+        bytes[at + 3] as u32 << 24
+}
+
+fn group_in(bytes: [u8]) -> u32 {
+    for part in 0..word_at(bytes, 28) as usize {
+        let start = word_at(bytes, 32 + part * 4) as usize
+        let name = word_at(bytes, start)
+        if name != 0x5845_4853 && name != 0x5244_4853 { continue }
+        var at = start + 16
+        let end = start + 8 + word_at(bytes, start + 4) as usize
+        while at < end {
+            let word = word_at(bytes, at)
+            if word & 0x7ff == 0x9b { return max(word_at(bytes, at + 4), 1) }
+            let words = if word & 0x7ff == 53 { word_at(bytes, at + 4) } else { word >> 24 & 0x7f }
+            at += max(words as usize, 1) * 4
+        }
+    }
+    1
+}
+
+fn use_views(c: usize, slot: usize)
+    needs Foreign
+{
+    let views = look(c).slots[slot].views
+    dx.graphics_command_list_set_descriptor_heaps(
+        look(c).slots[slot].list,
+        1,
+        addr_of(views).address()
+    )
+}
+
+fn grow_views(c: usize, slot: usize)
+    needs Foreign
+{
+    let count = max(look(c).slots[slot].view_room * 2, FIRST_VIEWS)
+    let made = new_views(look(c).device, ViewsWish { kind: 0, count, flags: 1 })
+    let old = look(c).slots[slot].views
+    change(c, |mut c| {
+        c.slots[slot].views = made
+        c.slots[slot].view_room = count
+        c.slots[slot].view_count = 0
+    })
+    if old != 0 { drop_later(c, old) }
+    use_views(c, slot)
+}
+
+fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
+    needs Foreign
+{
+    if !given.is_changed { return }
+    given.is_changed = false
+    let c = core
+    if look(c).slots[slot].view_count + PLACES as u32 > look(c).slots[slot].view_room {
+        grow_views(c, slot)
+    }
+    let (device, step, list) = (look(c).device, look(c).view_step, look(c).slots[slot].list)
+    let from = look(c).slots[slot].view_count
+    change(c, |mut c| c.slots[slot].view_count = from + PLACES as u32)
+    let views = look(c).slots[slot].views
+    let first = first_place(views) + from as usize * step
+    let read = ReadView {}
+    let written = WriteView {}
+    for i in 0..PLACES {
+        let image = given.images[i]
+        if is_work {
+            let plan = if image == 0 { addr_of(written).address() } else { 0 }
+            dx.device_create_unordered_access_view(device, image, 0, plan, first + i * step)
+        } else {
+            let plan = if image == 0 { addr_of(read).address() } else { 0 }
+            dx.device_create_shader_resource_view(device, image, plan, first + i * step)
+        }
+    }
+    var table = 0u64
+    dx.descriptor_heap_get_gpu_descriptor_handle_for_heap_start(
+        views,
+        addr_of_mut(mut table).address()
+    )
+    table += from as u64 * step as u64
+    if is_work {
+        dx.graphics_command_list_set_compute_root_descriptor_table(list, TABLE, table)
+    } else {
+        dx.graphics_command_list_set_graphics_root_descriptor_table(list, TABLE, table)
+    }
+}
+
+impl Pipeline {
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Pipeline { at, core, .. } = move self
+        drop_later(core, at)
+    }
+}
+
+impl Kernel {
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Kernel { at, core, .. } = move self
+        drop_later(core, at)
+    }
+}
+
+impl<T> Buffer<T> {
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Buffer { chunk, core, .. } = move self
+        drop_later(core, chunk.resource)
+    }
+}
+
+impl Texture {
+    pub fn write(self, x: usize, y: usize, width: usize, height: usize, bytes: [u8])
+        needs Foreign
+    {
+        if width == 0 || height == 0 { return }
+        if x > self.width || y > self.height || width > self.width - x || height > self.height - y {
+            panic("{width} x {height} at {x}, {y} is outside of the texture")
+        }
+        let whole = width * self.format.bytes() * height
+        if bytes.len < whole { panic("{bytes.len} bytes are too few for {width} x {height}") }
+        provide Alloc = in_heap(heap_of(self.core))
+        let (resource, format) = (self.resource, self.format)
+        change(self.core, |mut c| {
+            c.uploads.push(Upload {
+                resource,
+                format,
+                x: x as u32,
+                y: y as u32,
+                width: width as u32,
+                height: height as u32,
+                from: c.staged.len
+            })
+            c.staged.extend(bytes[..whole])
+        })
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Texture { resource, core, .. } = move self
+        change(core, |mut c| c.uploads.retain(|u| u.resource != resource))
+        drop_later(core, resource)
+    }
+}
+
+fn drop_faces(core: usize, number: usize)
+    needs Foreign
+{
+    let c = core
+    await_number(c, look(c).sent)
+    for f in look(c).fronts[number].faces { com_release(f) }
+    change(c, |mut c| c.fronts[number].faces = [0; FACES as usize])
+}
+
+fn size_chain(core: usize, number: usize, width: usize, height: usize) -> bool
+    needs Foreign
+{
+    let c = core
+    if look(c).fronts[number].chain == 0 {
+        let wish = Chain {
+            width: width as u32,
+            height: height as u32,
+            format: Format.Color.number()
+        }
+        let (factory, queue, window) = (
+            look(c).factory,
+            look(c).queue,
+            look(c).fronts[number].surface.address()
+        )
+        var first = 0usize
+        let code = dx.factory_create_swap_chain_for_hwnd(
+            factory,
+            queue,
+            window,
+            addr_of(wish).address(),
+            0,
+            0,
+            addr_of_mut(mut first).address()
+        )
+        if code < 0 { return false }
+        var chain = 0usize
+        let id = dx.SWAP_CHAIN3
+        must(
+            dx.query_interface(first, id_of(id), addr_of_mut(mut chain).address()),
+            "the pictures of a window"
+        )
+        com_release(first)
+        dx.factory_make_window_association(factory, window, 3)
+        dx.swap_chain_set_maximum_frame_latency(chain, 2)
+        let ready = dx.swap_chain_get_frame_latency_waitable_object(chain)
+        change(c, |mut c| {
+            c.fronts[number].chain = chain
+            c.fronts[number].ready = ready
+        })
+    } else {
+        drop_faces(core, number)
+        let code = dx.swap_chain_resize_buffers(
+            look(c).fronts[number].chain,
+            0,
+            width as u32,
+            height as u32,
+            0,
+            LATENCY_OBJECT
+        )
+        if code == REMOVED || code == RESET { lost(c, code) }
+        must(code, "the pictures of a window")
+    }
+    for i in 0..FACES {
+        var face = 0usize
+        let id = dx.RESOURCE
+        must(
+            dx.swap_chain_get_buffer(
+                look(c).fronts[number].chain,
+                i,
+                id_of(id),
+                addr_of_mut(mut face).address()
+            ),
+            "the pictures of a window"
+        )
+        change(c, |mut c| c.fronts[number].faces[i as usize] = face)
+    }
+    change(c, |mut c| {
+        c.fronts[number].width = width
+        c.fronts[number].height = height
+    })
+    true
+}
+
+impl Layer {
+    pub fn next(self, width: usize, height: usize, scale: f64) -> Picture?
+        needs Foreign
+    {
+        if width == 0 || height == 0 { return None }
+        let c = self.core
+        if look(c).fronts[self.number].is_out { return None }
+        if (look(c).fronts[self.number].width != width ||
+                look(c).fronts[self.number].height != height) &&
+            !size_chain(self.core, self.number, width, height)
+        {
+            return None
+        }
+        if windows_call("WaitForSingleObject@kernel32", [
+            look(c).fronts[self.number].ready,
+            AT_ONCE as usize
+        ]) as i32 != 0 {
+            look(c).fronts[self.number].surface.again()
+            return None
+        }
+        change(c, |mut c| c.fronts[self.number].is_out = true)
+        let face =
+            dx.swap_chain_get_current_back_buffer_index(look(c).fronts[self.number].chain) as usize
+        Some(Picture { core: self.core, front: self.number, face })
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Layer { core, number, .. } = move self
+        let c = core
+        drop_faces(core, number)
+        let f = look(c).fronts[number]
+        let (chain, ready) = (f.chain, f.ready)
+        change(c, |mut c| c.fronts[number].chain = 0)
+        if chain == 0 { return }
+        windows_call("CloseHandle@kernel32", [ready])
+        com_release(chain)
+    }
+}
+
+fn chain_of(core: usize, front: usize) -> usize {
+    let chain = look(core).fronts[front].chain
+    if chain == 0 { panic("the layer of this picture is closed") }
+    chain
+}
+
+impl Commands {
+    fn list(self) -> usize { look(self.gpu.core).slots[self.slot].list }
+    fn put<T: Plain>(mut self, items: [T]) -> u64
+        needs Foreign
+    {
+        let (chunk, from) = room_of(self.gpu.core, self.slot, items.len * size_of<T>(), FOR_ITEMS)
+        int_to_ptr<T>(chunk.at + from).copy_from(slice_ptr(items), items.len)
+        chunk.place + from as u64
+    }
+    fn draw_into(
+        move self,
+        into: usize,
+        rest: i32,
+        width: usize,
+        height: usize,
+        clear: [f64; 4]?
+    ) -> Pass
+        needs Foreign
+    {
+        let c = self.gpu.core
+        let list = self.list()
+        turn(self.gpu.core, self.slot, into, FOR_TARGETS, rest)
+        let target = first_place(look(c).targets)
+        dx.device_create_render_target_view(look(c).device, into, 0, target)
+        dx.graphics_command_list_om_set_render_targets(list, 1, addr_of(target).address(), 0, 0)
+        if clear is Some(k) {
+            let color = [k[0] as f32, k[1] as f32, k[2] as f32, k[3] as f32]
+            dx.graphics_command_list_clear_render_target_view(
+                list,
+                target,
+                slice_ptr(color).address(),
+                0,
+                0
+            )
+        }
+        let (width, height) = (width as u32, height as u32)
+        let port = Port { width: width as f32, height: height as f32 }
+        dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
+        set_edges(list, 0, 0, width, height)
+        dx.graphics_command_list_set_graphics_root_signature(list, look(c).root)
+        Pass { commands: move self, given: Given {}, into, width, height }
+    }
+    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
+        needs Foreign
+    {
+        (move self).draw_into(into.resource, GIVEN, into.width, into.height, clear)
+    }
+    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
+        needs Foreign
+    {
+        chain_of(into.core, into.front)
+        let f = look(into.core).fronts[into.front]
+        let (face, width, height) = (f.faces[into.face], f.width, f.height)
+        let keeps = clear is None && self.drawn == face
+        var own = move self
+        own.drawn = face
+        (move own).draw_into(
+            face,
+            0,
+            width,
+            height,
+            if keeps { None } else { Some(clear.or([0.0; 4])) }
+        )
+    }
+    pub fn compute(move self) -> Work
+        needs Foreign
+    {
+        let list = self.list()
+        dx.graphics_command_list_set_compute_root_signature(list, look(self.gpu.core).work_root)
+        Work { commands: move self, given: Given {} }
+    }
+    pub fn send(move self)
+        needs Foreign
+    {
+        let Commands { gpu, slot, .. } = move self
+        send_slot(gpu.core, slot)
+        end_slot(gpu.core, slot)
+    }
+    pub fn show(move self, move picture: Picture)
+        needs Foreign
+    {
+        let Picture { core, front, .. } = move picture
+        let Commands { gpu, slot, .. } = move self
+        let chain = chain_of(core, front)
+        send_slot(gpu.core, slot)
+        let code = dx.swap_chain_present(chain, 1, 0)
+        if code == REMOVED || code == RESET { lost(core, code) }
+        must(code, "showing a picture")
+        end_slot(gpu.core, slot)
+        change(core, |mut c| c.fronts[front].is_out = false)
+    }
+}
+
+fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
+    needs Foreign
+{
+    let edges = Edges {
+        left: x as i32,
+        top: y as i32,
+        right: (x + width) as i32,
+        bottom: (y + height) as i32
+    }
+    dx.graphics_command_list_rs_set_scissor_rects(list, 1, addr_of(edges).address())
+}
+
+fn check_place(at: usize, count: usize) {
+    if at >= count { panic("a shader has the places 0 to {count - 1}, not {at}") }
+}
+
+impl Pass {
+    pub fn use_pipeline(self, pipeline: Pipeline)
+        needs Foreign
+    {
+        dx.graphics_command_list_set_pipeline_state(self.commands.list(), pipeline.at)
+    }
+    pub fn give<T: Plain>(mut self, at: usize, items: [T])
+        needs Foreign
+    {
+        check_place(at, PLACES)
+        if items.len * size_of<T>() == 0 { return }
+        let place = self.commands.put(items)
+        dx.graphics_command_list_set_graphics_root_shader_resource_view(
+            self.commands.list(),
+            at as u32,
+            place
+        )
+    }
+    pub fn give_buffer<T>(self, at: usize, buffer: Buffer<T>)
+        needs Foreign
+    {
+        check_place(at, PLACES)
+        turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
+        dx.graphics_command_list_set_graphics_root_shader_resource_view(
+            self.commands.list(),
+            at as u32,
+            buffer.chunk.place
+        )
+    }
+    pub fn give_texture(mut self, at: usize, texture: Texture) {
+        check_place(at, PLACES)
+        if texture.resource == self.into {
+            panic("a texture is given to the shaders that draw into it")
+        }
+        self.given.images[at] = texture.resource
+        self.given.is_changed = true
+    }
+    pub fn only_in(self, x: usize, y: usize, width: usize, height: usize)
+        needs Foreign
+    {
+        let x = min(x, self.width as usize) as u32
+        let y = min(y, self.height as usize) as u32
+        let width = min(width, (self.width - x) as usize) as u32
+        let height = min(height, (self.height - y) as usize) as u32
+        set_edges(self.commands.list(), x, y, width, height)
+    }
+    fn paint(mut self, shape: i32, vertices: usize, copies: usize)
+        needs Foreign
+    {
+        if vertices == 0 || copies == 0 { return }
+        bind(self.commands.gpu.core, self.commands.slot, mut self.given, false)
+        let list = self.commands.list()
+        dx.graphics_command_list_ia_set_primitive_topology(list, shape)
+        dx.graphics_command_list_draw_instanced(list, vertices as u32, copies as u32, 0, 0)
+    }
+    pub fn triangles(mut self, vertices: usize, copies: usize = 1)
+        needs Foreign
+    {
+        self.paint(4, vertices, copies)
+    }
+    pub fn strip(mut self, vertices: usize, copies: usize = 1)
+        needs Foreign
+    {
+        self.paint(5, vertices, copies)
+    }
+    pub fn end(move self) -> Commands
+        needs Foreign
+    {
+        let Pass { commands, .. } = move self
+        turn_back(commands.gpu.core, commands.slot)
+        commands
+    }
+}
+
+impl Work {
+    pub fn give<T: Plain>(mut self, at: usize, items: [T])
+        needs Foreign
+    {
+        check_place(at, PLACES)
+        if items.len * size_of<T>() == 0 { return }
+        let place = self.commands.put(items)
+        dx.graphics_command_list_set_compute_root_shader_resource_view(
+            self.commands.list(),
+            at as u32,
+            place
+        )
+    }
+    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+        needs Foreign
+    {
+        check_place(at, PLACES)
+        self.given.buffers[at] = buffer.chunk.resource
+        dx.graphics_command_list_set_compute_root_unordered_access_view(
+            self.commands.list(),
+            WRITTEN + at as u32,
+            buffer.chunk.place
+        )
+    }
+    pub fn give_texture(mut self, at: usize, texture: Texture) {
+        check_place(at, DRAWN_PLACES)
+        if !texture.is_written { panic("kernels of this GPU cannot write into this texture") }
+        self.given.images[at] = texture.resource
+        self.given.is_changed = true
+    }
+    pub fn run(mut self, kernel: Kernel, count: usize)
+        needs Foreign
+    {
+        if count == 0 { return }
+        let (core, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
+        for i in 0..PLACES {
+            if self.given.buffers[i] != 0 { turn(core, slot, self.given.buffers[i], FOR_WORK, 0) }
+            if self.given.images[i] != 0 { turn(core, slot, self.given.images[i], FOR_WORK, GIVEN) }
+        }
+        dx.graphics_command_list_set_pipeline_state(list, kernel.at)
+        bind(core, slot, mut self.given, true)
+        let told = [count as u32, 0, 0, 0]
+        dx.graphics_command_list_set_compute_root_bit_constants(
+            list,
+            COUNT,
+            4,
+            slice_ptr(told).address(),
+            0
+        )
+        dx.graphics_command_list_dispatch(
+            list,
+            (count as u32 + kernel.group - 1) / kernel.group,
+            1,
+            1
+        )
+    }
+    pub fn end(move self) -> Commands
+        needs Foreign
+    {
+        let Work { commands, .. } = move self
+        turn_back(commands.gpu.core, commands.slot)
+        commands
+    }
+}

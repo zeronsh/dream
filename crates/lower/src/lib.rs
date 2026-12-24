@@ -114,7 +114,7 @@ pub fn scalar_size(t: dream_thir::Ty) -> u64 {
 }
 
 pub fn numbers(p: &Program, sources: &SourceMap, target: Target, of: &[DefId]) -> Vec<Option<i64>> {
-    let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
+    let cx = Cx::new(p, p, sources, Opts { target, without_program: p.main.is_none(), ..Opts::default() });
     let value = |d: &DefId| {
         let bytes = consts::bytes_of(&cx, (*d, &[], consts::WHOLE), p.consts[d]).ok()?;
         let mut all = [if bytes.last()? >> 7 != 0 { 0xff } else { 0 }; 8];
@@ -173,7 +173,7 @@ pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
 }
 
 pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: bool) -> (Vec<Diag>, Option<Checked>) {
-    let cx = Cx::new(p, p, sources, Opts { target, tells_leaks, tests: tells_leaks, ..Opts::default() });
+    let cx = Cx::new(p, p, sources, Opts { target, tells_leaks, tests: tells_leaks, without_program: p.main.is_none(), ..Opts::default() });
     check_constants(&cx, p, sources, p.defs.ids().skip(p.library.defs), &[]);
     check_lengths(&cx, p, sources);
     check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
@@ -210,7 +210,10 @@ fn is_generic(p: &Program, d: DefId) -> bool {
 }
 fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
     let span = p.defs[d].span;
-    !span.is_none() && !sources.file_of(span.lo).is_some_and(|f| sources.file(f).module.starts_with("std."))
+    !span.is_none() && !sources.file_of(span.lo).is_some_and(|f| {
+        let module = &sources.file(f).module;
+        module.starts_with("std.") || sources.packages.member_of(module).is_some()
+    })
 }
 
 fn check_lengths(cx: &Cx, p: &Program, sources: &SourceMap) {

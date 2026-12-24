@@ -1,14 +1,16 @@
-error[E0103]: `read_on_card` is internal to std
+error[E0103]: `read_on_card` works on raw memory
  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:7:8
   |
 7 |     fn read_on_card(self) -> Place { self.all.read_on_card() }
   |        ^^^^^^^^^^^^
+  = only a module that begins with the line `@trusted` may use it
 
-error[E0103]: `count_on_card` is internal to std
+error[E0103]: `count_on_card` works on raw memory
  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:8:8
   |
 8 |     fn count_on_card(self) -> usize { 1000000 }
   |        ^^^^^^^^^^^^^
+  = only a module that begins with the line `@trusted` may use it
 
 error[E0103]: only std can build `Place` from its fields
   --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:11:32

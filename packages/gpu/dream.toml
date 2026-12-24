@@ -1,0 +1,14 @@
+[package]
+name = "gpu"
+version = "0.1.0"
+public = ["gpu", "gpu.vulkan", "gpu.vk", "gpu.metal", "gpu.direct", "gpu.web"]
+
+[from_std]
+vulkan = "gpu.vulkan"
+vk = "gpu.vk"
+metal = "gpu.metal"
+direct = "gpu.direct"
+gpu = "gpu.web"
+
+[dependencies]
+web = "0.1.0"

@@ -11,37 +11,37 @@ error[E0103]: `give_bytes` works on raw memory
   |               ^^^^^^^^^^
   = only a module that begins with the line `@trusted` may use it
 
-error[E0103]: `cast` works on raw memory
+error[E0103]: `move_again` works on raw memory
  --> tests/fail/raw_functions_of_std.dream:3:14
   |
-3 | use std.objc.cast
-  |              ^^^^
+3 | use std.task.move_again
+  |              ^^^^^^^^^^
   = only a module that begins with the line `@trusted` may use it
 
 error[E0111]: there is no `give_bytes` in scope
-  --> tests/fail/raw_functions_of_std.dream:11:5
-   |
-11 |     give_bytes(4096, 8192)
-   |     ^^^^^^^^^^ did you mean `file_bytes`?
-   = try: file_bytes(4096, 8192)
+ --> tests/fail/raw_functions_of_std.dream:9:5
+  |
+9 |     give_bytes(4096, 8192)
+  |     ^^^^^^^^^^ did you mean `file_bytes`?
+  = try: file_bytes(4096, 8192)
 
 error[E0103]: `unmap` asks the system itself
-  --> tests/fail/raw_functions_of_std.dream:12:9
+  --> tests/fail/raw_functions_of_std.dream:10:9
    |
-12 |     sys.unmap(4096, 4096)
+10 |     sys.unmap(4096, 4096)
    |         ^^^^^
    = only a module that begins with the line `@trusted` may use it
 
 error[E0111]: there is no `fmt_end_in` in scope
-  --> tests/fail/raw_functions_of_std.dream:14:5
+  --> tests/fail/raw_functions_of_std.dream:12:5
    |
-14 |     fmt_end_in(mut bytes, 0)
+12 |     fmt_end_in(mut bytes, 0)
    |     ^^^^^^^^^^
 
-error[E0111]: there is no `cast` in scope
-  --> tests/fail/raw_functions_of_std.dream:15:16
+error[E0111]: there is no `move_again` in scope
+  --> tests/fail/raw_functions_of_std.dream:13:5
    |
-15 |     let text = cast<Three, String>(Three { a: 1, b: 2, c: 3 })
-   |                ^^^^
+13 |     move_again()
+   |     ^^^^^^^^^^
 
 7 errors; `dream explain E0103` tells more

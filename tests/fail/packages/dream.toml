@@ -1,4 +1,6 @@
 [dependencies]
+ui = "0.1.0"
+gpu = "0.1.0"
 html = "0.1.0"
 http = "0.1.0"
 sql = "0.1.0"

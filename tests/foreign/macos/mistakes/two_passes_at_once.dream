@@ -1,5 +1,5 @@
 use std.c.Foreign
-use std.metal.{Gpu, Texture}
+use gpu.metal.{Gpu, Texture}
 
 fn paint(gpu: Gpu, one: Texture, two: Texture)
     needs Foreign

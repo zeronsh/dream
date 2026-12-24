@@ -104,16 +104,7 @@ impl CStr {
     pub fn to_string(self) -> String
         needs Alloc
     {
-        var out = String.new()
-        var left = self.as_bytes()
-        loop {
-            let good = str.from_utf8_prefix(left)
-            out.push_str(good)
-            left = left[good.len..]
-            if left.len == 0 { return out }
-            out.push('\u{fffd}')
-            left = left[1..]
-        }
+        "{self}"
     }
     @raw
     @lang("c.text")
@@ -129,6 +120,20 @@ impl CStr {
     @inline
     pub fn literal(text: str) -> CStr {
         CStr { place: slice_ptr(str_bytes(text)).address(), bytes: [] }
+    }
+}
+
+impl Display for CStr {
+    fn fmt(self, mut out: Fmt) {
+        var left = self.as_bytes()
+        loop {
+            let good = str.from_utf8_prefix(left)
+            out.write(good)
+            left = left[good.len..]
+            if left.len == 0 { return }
+            out.char(char.REPLACEMENT)
+            left = left[1..]
+        }
     }
 }
 

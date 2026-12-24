@@ -1,6 +1,8 @@
 use std.c.Foreign
-use std.vulkan.{Gpu, Problem}
-use std.screen.{Screen, ScreenError, Size, Wish}
+use gpu.vulkan.{Gpu, Problem}
+use ui.Size
+use ui.surface.surface
+use ui.window.{Screen, ScreenError, Wish}
 
 const CORNER: [u32; 352] = [
     0x7230203, 0x10600, 0x8000b, 0x29, 0x0, 0x20011, 0x1, 0x6000b, 0x1, 0x4c534c47, 0x6474732e,
@@ -137,7 +139,7 @@ fn main()
 
     let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 }, is_hidden: true })?
     defer Screen.close(move window)
-    let layer = gpu.layer(window)
+    let layer = gpu.layer(surface(window))
     defer layer.close()
     var shown = 0
     for i in 0..6 {

@@ -48,16 +48,8 @@ pub fn formed(o: &Options, asts: &[Sheet], sources: &SourceMap) -> Result<Option
     if moves_tasks && !o.target.can_move_tasks() {
         return Err(format!("tasks cannot move between the cores of {} yet: leave `std.cores` out and use `TaskIo`", o.target));
     }
-    Ok(Options { exports_of_std: exports_of_std(o, form, asts, sources), ..with_form(o, form, moves_tasks) })
-}
-
-fn exports_of_std(o: &Options, form: Form, asts: &[Sheet], sources: &SourceMap) -> &'static [&'static str] {
-    let speaks_java = || asts.iter().any(|a| names(a, &a.root, sources, &["std", "jni"]));
-    match form {
-        Form::Library if apk::is_app(o) => &["ANativeActivity_onCreate"],
-        Form::Library if o.target.os == Os::Android && speaks_java() => &["JNI_OnLoad"],
-        _ => &[],
-    }
+    let speaks_java = !apk::is_app(o) && asts.iter().any(|a| names(a, &a.root, sources, &["std", "jni"]));
+    Ok(Options { exports_of_std: speaks_java, ..with_form(o, form, moves_tasks) })
 }
 
 pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {

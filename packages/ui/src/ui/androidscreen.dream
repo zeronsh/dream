@@ -1,0 +1,1880 @@
+@trusted
+
+use std.alloc.{Arena, Heap, in_heap}
+use std.android
+use std.c.{CStr, Foreign, Outside}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_load, atomic_store, c_call, call_addr, fn_addr, int_to_ptr,
+    main_addr, on_android, size_of, slice_ptr, thread_ptr
+}
+use std.jni.{Java, Object, Own, begin, cast, code_at, enter, jni, keep}
+use ui.pane.{Pane, Shortcut, shortcuts_in, way_out_of}
+use std.rt.{map_memory, panic, write_pending_output}
+use ui.{Area, Place, Size}
+use ui.window.{Board, Button, Choice, Clip, Edit, Event, Held, Key, Margins, Menu, Phase, Pick, Press, ScreenError, State, Waiting, Wish, take}
+use std.sync.{end_turn, take_turn}
+use std.sys
+use std.task.{forget_fd, is_cancelled, now_nanos, wait_ready, wait_ready_within}
+use std.thread.start_thread
+use std.time.Duration
+use ui.typing.edit_of
+use gpu.close_file
+
+const PATIENCE: u64 = 5_000_000_000
+const LONGEST_END: u64 = 2_000_000_000
+const ENTRY_STACK_WORD: usize = 10
+const CALLED: i32 = -2
+const RINGS: usize = 1
+const PLAIN_DENSITY: f64 = 160.0
+const NOTCH: f64 = 40.0
+const DRAWN_BY_GPU: u64 = 0x100 | 0x200 | 0x800
+const DRAWN_BY_HAND: u64 = 0x30 | 0x100 | 0x800
+const COLORS: u32 = 1
+const OPAQUE: i32 = 1
+const NIGHT: i32 = 0x30
+const AT_NIGHT: i32 = 0x20
+const IS_TOUCH: i32 = 0x1002
+const IS_MOUSE: i32 = 0x2002
+const POINTS_AT: i32 = 2
+const IS_KEY: i32 = 1
+const IS_MOTION: i32 = 2
+const LINE: usize = 1000
+const IN_TWO_BYTES: i32 = 4
+
+foreign "jni"
+    needs ()
+{
+    @symbol("app")
+    let app_cell: usize
+}
+
+foreign "android"
+    needs ()
+{
+    struct Described {
+        width: u32 = 0
+        height: u32 = 0
+        layers: u32 = 1
+        format: u32 = COLORS
+        usage: u64 = 0
+        stride: u32 = 0
+        reserved: u32 = 0
+        more: u64 = 0
+    }
+
+    fn ALooper_forThread() -> usize
+    fn ALooper_addFd(
+        looper: usize,
+        file: i32,
+        ident: i32,
+        what: i32,
+        code: usize,
+        data: usize
+    ) -> i32
+    fn AChoreographer_getInstance() -> usize
+    fn AChoreographer_postFrameCallback64(from: usize, code: usize, data: usize)
+    fn ANativeWindow_getWidth(window: usize) -> i32
+    fn ANativeWindow_getHeight(window: usize) -> i32
+    fn ANativeWindow_setBuffersGeometry(window: usize, width: i32, height: i32, format: i32) -> i32
+    fn ANativeWindow_lock(window: usize, into: ptr<usize>, part: usize) -> i32
+    fn ANativeWindow_unlockAndPost(window: usize) -> i32
+    fn AInputQueue_attachLooper(queue: usize, looper: usize, ident: i32, code: usize, data: usize)
+    fn AInputQueue_detachLooper(queue: usize)
+    fn AInputQueue_getEvent(queue: usize, into: ptr<usize>) -> i32
+    fn AInputQueue_preDispatchEvent(queue: usize, event: usize) -> i32
+    fn AInputQueue_finishEvent(queue: usize, event: usize, is_used: i32)
+    fn AInputEvent_getType(event: usize) -> i32
+    fn AInputEvent_getSource(event: usize) -> i32
+    fn AInputEvent_getDeviceId(event: usize) -> i32
+    fn AKeyEvent_getAction(event: usize) -> i32
+    fn AKeyEvent_getFlags(event: usize) -> i32
+    fn AKeyEvent_getKeyCode(event: usize) -> i32
+    fn AKeyEvent_getScanCode(event: usize) -> i32
+    fn AKeyEvent_getMetaState(event: usize) -> i32
+    fn AKeyEvent_getRepeatCount(event: usize) -> i32
+    fn AMotionEvent_getAction(event: usize) -> i32
+    fn AMotionEvent_getMetaState(event: usize) -> i32
+    fn AMotionEvent_getButtonState(event: usize) -> i32
+    fn AMotionEvent_getPointerCount(event: usize) -> usize
+    fn AMotionEvent_getPointerId(event: usize, pointer: usize) -> i32
+    fn AMotionEvent_getX(event: usize, pointer: usize) -> f32
+    fn AMotionEvent_getY(event: usize, pointer: usize) -> f32
+    fn AMotionEvent_getAxisValue(event: usize, axis: i32, pointer: usize) -> f32
+    fn AHardwareBuffer_allocate(what: ptr<Described>, into: ptr<usize>) -> i32
+    fn AHardwareBuffer_release(buffer: usize)
+    fn AHardwareBuffer_describe(buffer: usize, into: ptr<Described>)
+    fn AHardwareBuffer_lock(
+        buffer: usize,
+        usage: u64,
+        fence: i32,
+        part: usize,
+        into: ptr<usize>
+    ) -> i32
+    fn AHardwareBuffer_unlock(buffer: usize, fence: ptr<i32>) -> i32
+    fn ASurfaceControl_createFromWindow(window: usize, name: CStr) -> usize
+    fn ASurfaceControl_release(control: usize)
+    fn ASurfaceTransaction_create() -> usize
+    fn ASurfaceTransaction_apply(change: usize)
+    fn ASurfaceTransaction_delete(change: usize)
+    fn ASurfaceTransaction_reparent(change: usize, control: usize, to: usize)
+    fn ASurfaceTransaction_setBuffer(change: usize, control: usize, buffer: usize, fence: i32)
+    fn ASurfaceTransaction_setVisibility(change: usize, control: usize, is_visible: i32)
+    fn ASurfaceTransaction_setBufferTransparency(change: usize, control: usize, how: i32)
+    fn ASurfaceTransaction_setOnComplete(change: usize, data: usize, code: usize)
+    fn ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats: usize, control: usize) -> i32
+}
+
+foreign struct Activity {
+    callbacks: ptr<Callbacks>
+    machine: usize
+    environment: usize
+    object: usize
+    inside: usize
+    outside: usize
+    level: i32
+    instance: usize
+    assets: usize
+    packed: usize
+}
+
+foreign struct Callbacks {
+    on_start: usize
+    on_resume: usize
+    on_save: usize
+    on_pause: usize
+    on_stop: usize
+    on_destroy: usize
+    on_focus: usize
+    on_window: usize
+    on_window_resized: usize
+    on_window_redraw: usize
+    on_window_gone: usize
+    on_queue: usize
+    on_queue_gone: usize
+    on_content: usize
+    on_configuration: usize
+    on_low_memory: usize
+}
+
+struct Sheet {
+    number: u32
+    buffer: usize
+    width: u32
+    height: u32
+    is_busy: bool = false
+    fence: i32 = -1
+}
+
+struct Shown {
+    before: u32
+    control: usize
+}
+
+struct Finger {
+    id: i32
+    at: Place
+}
+
+@derive(Clone)
+struct Row {
+    id: u32
+    title: String
+    is_enabled: bool
+    is_on: bool
+}
+
+@derive(Clone)
+struct Question {
+    question: String
+    about: String
+    answers: Vec<String>
+}
+
+@derive(Clone)
+enum Order {
+    Frame
+    Leave
+    Keyboard(bool)
+    Full(bool)
+    Ask(Question)
+    StopAsking
+    Offer { at: Place, rows: Vec<Row> }
+}
+
+struct App {
+    turn: u32 = 0
+    heap: Heap = Heap {}
+    pane: Pane = Pane {}
+    activity: usize = 0
+    looper: usize = 0
+    clock: usize = 0
+    queue: usize = 0
+    window: usize = 0
+    control: usize = 0
+    bell: i32 = -1
+    call: i32 = -1
+    log: i32 = -1
+    is_logged: u32 = 0
+    is_open: bool = false
+    is_over: bool = false
+    is_asked: bool = false
+    fingers: Vec<Finger> = []
+    scrolls: bool = false
+    buttons: i32 = 0
+    strokes: Vec<i32> = []
+    accent: i32 = 0
+    typist: usize = 0
+    composing: String = String.new()
+    has_keyboard: bool = false
+    wants_full: bool = false
+    may_show_keyboard: bool = false
+    dialog: usize = 0
+    asks: usize = 0
+    answers: usize = 0
+    answer: usize? = None
+    kept: Clip = Clip {}
+    copies: u32 = 0
+    every: Duration = Duration { nanos: 16_666_667 }
+    orders: Vec<Order> = []
+    sheets: Vec<Sheet> = []
+    made: u32 = 0
+    shown: u32 = 0
+    entry: [usize; 512] = [0; 512]
+}
+
+fn place() -> ptr<App> { int_to_ptr<App>(atomic_load(app_cell())) }
+
+fn has_app() -> bool { atomic_load(app_cell()) != 0 }
+
+fn heap() -> usize { addr_of(place().place().heap).address() }
+
+fn with<R>(act: once fn(mut App) -> R) -> R {
+    let turn = addr_of(place().place().turn)
+    take_turn(turn)
+    defer end_turn(turn)
+    place().change(act)
+}
+
+fn files() -> (i32, i32) { with(|mut a| (a.bell, a.call)) }
+
+fn ring(file: i32) {
+    let one = [RINGS as u64]
+    sys.write(file as usize, slice_ptr(one).address(), 8)
+}
+
+fn hush(file: i32) {
+    var count = [0u64]
+    sys.read(file as usize, addr_of_mut(mut count).address(), 8)
+}
+
+fn new_bell() -> i32 { c_call("eventfd", 0, 0x80800, 0, 0, 0, 0) as i32 }
+
+fn tell(event: Event) {
+    provide Alloc = in_heap(heap())
+    with(|mut a| if a.is_open { a.pane.tell(event.clone()) })
+    ring(files().0)
+}
+
+fn order(move wish: Order) {
+    provide Alloc = in_heap(heap())
+    with(|mut a| a.orders.push(move wish))
+    ring(files().1)
+}
+
+fn activity_object() -> view Main { int_to_ptr<Main>(activity().peek().object).peek() }
+
+fn activity() -> ptr<Activity> { int_to_ptr<Activity>(with(|mut a| a.activity)) }
+
+@symbol("ANativeActivity_onCreate", "android")
+pub foreign fn begins(activity: ptr<Activity>, saved: usize, len: usize)
+    needs Foreign
+{
+    begin(activity.peek().machine)
+    enter(activity.peek().environment)
+    let is_first = !has_app()
+    if is_first {
+        let at = map_memory(size_of<App>())
+        int_to_ptr<App>(at).store(App {})
+        atomic_store(app_cell(), at)
+        android.leave_by(fn_addr(leave))
+        with(|mut a| {
+            a.bell = new_bell()
+            a.call = new_bell()
+            a.looper = ALooper_forThread()
+            a.clock = AChoreographer_getInstance()
+        })
+        let (looper, call) = with(|mut a| (a.looper, a.call))
+        ALooper_addFd(looper, call, CALLED, 1, code_at(is_called), 0)
+        redirect_output()
+        prepare_entry(activity)
+    }
+    with(|mut a| {
+        a.activity = activity.address()
+        a.is_over = false
+    })
+    activity.peek().callbacks.store(Callbacks {
+        on_start: code_at(on_nothing),
+        on_resume: code_at(on_nothing),
+        on_save: 0,
+        on_pause: code_at(on_nothing),
+        on_stop: code_at(on_nothing),
+        on_destroy: code_at(on_destroy),
+        on_focus: code_at(on_focus),
+        on_window: code_at(on_window),
+        on_window_resized: code_at(on_resized),
+        on_window_redraw: code_at(on_resized),
+        on_window_gone: code_at(on_window_gone),
+        on_queue: code_at(on_queue),
+        on_queue_gone: code_at(on_queue_gone),
+        on_content: 0,
+        on_configuration: code_at(on_configuration),
+        on_low_memory: code_at(on_nothing)
+    })
+    prepare_window()
+    look_around()
+    if is_first && !start_thread(fn_addr(run), 0) { panic("there is no room for a thread") }
+}
+
+fn run(unused: usize) {
+    let entry = addr_of(place().place().entry).address()
+    thread_ptr().add(ENTRY_STACK_WORD).store(entry)
+    call_addr(main_addr(), 0)
+}
+
+fn leave(code: usize) {
+    let over = with(|mut a| {
+        a.is_open = false
+        a.is_over
+    })
+    if !over {
+        order(Leave)
+        let end = now_nanos() + LONGEST_END
+        while !with(|mut a| a.is_over) && now_nanos() < end {
+            c_call("usleep", 5000, 0, 0, 0, 0, 0)
+        }
+    }
+    let log = with(|mut a| replace(mut a.log, -1))
+    if log >= 0 {
+        c_call("dup2", log as usize, 1, 0, 0, 0, 0)
+        c_call("dup2", log as usize, 2, 0, 0, 0, 0)
+        let is_logged = addr_of(place().place().is_logged)
+        let end = now_nanos() + LONGEST_END
+        while atomic_load(is_logged) == 0 && now_nanos() < end {
+            c_call("usleep", 1000, 0, 0, 0, 0, 0)
+        }
+    }
+    c_call("fflush", 0, 0, 0, 0, 0, 0)
+    c_call("_exit", code, 0, 0, 0, 0, 0)
+}
+
+fn redirect_output() {
+    var ends = [0i32; 2]
+    if c_call("pipe2", addr_of_mut(mut ends).address(), 0x80000, 0, 0, 0, 0) as i32 != 0 { return }
+    let nowhere = "/dev/null\0"
+    let away = c_call("open", slice_ptr(nowhere.bytes()).address(), 1, 0, 0, 0, 0) as i32
+    with(|mut a| a.log = away)
+    c_call("dup2", ends[1] as usize, 1, 0, 0, 0, 0)
+    c_call("dup2", ends[1] as usize, 2, 0, 0, 0, 0)
+    close_file(ends[1])
+    start_thread(fn_addr(keep_log), ends[0] as usize)
+}
+
+fn keep_log(from: usize) {
+    var line = [0u8; LINE]
+    var held = 0usize
+    loop {
+        let into = addr_of_mut(mut line).address() + held
+        let n = sys.read(from, into, LINE - held)
+        if n == sys.INTERRUPTED { continue }
+        if n <= 0 { break }
+        held += n as usize
+        var start = 0usize
+        for i in 0..held {
+            if line[i] == b'\n' {
+                android.write_log(6, "dream", line[start..i])
+                start = i + 1
+            }
+        }
+        if start == 0 && held == LINE {
+            android.write_log(6, "dream", line[..held])
+            start = held
+        }
+        let rest = held - start
+        for i in 0..rest { line[i] = line[start + i] }
+        held = rest
+    }
+    if held > 0 { android.write_log(6, "dream", line[..held]) }
+    atomic_store(addr_of(place().place().is_logged), 1)
+}
+
+fn kept_text(parts: [str]) -> usize {
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        var whole = parts.join("")
+        whole.push('\0')
+        let at = Alloc.alloc(whole.len, 1)
+        at.copy_from(slice_ptr(whole.bytes()), whole.len)
+        at.address()
+    })
+}
+
+fn prepare_entry(activity: ptr<Activity>) {
+    provide Foreign = Outside {}
+    provide Alloc = Heap {}
+    let inside = CStr.at(int_to_ptr<u8>(activity.peek().inside)).to_string()
+    let around = if inside.rfind("/") is Some(i) { inside[..i] } else { inside }
+    c_call("chdir", activity.peek().inside, 0, 0, 0, 0, 0)
+    let whole = around.rfind("/") else { 0 }
+    let name = if whole > 0 { around[whole + 1..] } else { "app" }
+    var words: Vec<usize> = [1, kept_text([name]), 0]
+    words.push(kept_text(["HOME=", inside]))
+    words.push(kept_text(["TMPDIR=", around, "/cache"]))
+    var each = environ().load()
+    while each.load() != 0 && words.len < 500 {
+        let text = CStr.at(int_to_ptr<u8>(each.load())).to_string()
+        if !text.starts_with("HOME=") && !text.starts_with("TMPDIR=") { words.push(each.load()) }
+        each = each.add(1)
+    }
+    words.push(0)
+    with(|mut a| for (i, w) in words.iter().enumerate() { a.entry[i] = w })
+}
+
+foreign "c"
+    needs ()
+{
+    let environ: ptr<usize>
+}
+
+foreign fn on_nothing(activity: usize) {}
+
+foreign fn on_destroy(activity: usize)
+    needs Foreign
+{
+    let is_own = with(|mut a| {
+        if a.activity != activity { return false }
+        a.is_over = true
+        true
+    })
+    if is_own { tell(Closing) }
+}
+
+foreign fn on_focus(activity: usize, has: i32) {
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        let state = State { is_focused: has != 0, ..a.pane.state() }
+        a.pane.change(state)
+    })
+    ring(files().0)
+}
+
+fn look_around()
+    needs Foreign
+{
+    let resources = activity_object().getResources()
+    let about = resources.get().getConfiguration()
+    let density = about.get().densityDpi()
+    let is_dark = about.get().uiMode() & NIGHT == AT_NIGHT
+    about.release()
+    resources.release()
+    let every = 1.0e9 / frames_per_second() as f64
+    let is_known = density > 0 && density < 0xfffe
+    let scale = if is_known { density as f64 / PLAIN_DENSITY } else { 1.0 }
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        var state = State { scale, is_dark, ..a.pane.state() }
+        a.every = Duration { nanos: every as i64 }
+        a.pane.every = a.every
+        if a.window != 0 {
+            state.size = Size {
+                width: ANativeWindow_getWidth(a.window) as f64 / scale,
+                height: ANativeWindow_getHeight(a.window) as f64 / scale
+            }
+        }
+        state.is_visible = a.window != 0
+        a.pane.is_ready = false
+        a.pane.change(state)
+    })
+}
+
+foreign fn on_configuration(activity: usize)
+    needs Foreign
+{
+    look_around()
+    fill_screen(with(|mut a| a.wants_full))
+    wants_frame()
+}
+
+fn fill(window: usize)
+    needs Foreign
+{
+    var place = [0usize; 24]
+    let (width, height) = (ANativeWindow_getWidth(window), ANativeWindow_getHeight(window))
+    if width <= 0 || height <= 0 { return }
+    ANativeWindow_setBuffersGeometry(window, width, height, IN_TWO_BYTES)
+    if ANativeWindow_lock(window, addr_of_mut(mut place).cast<usize>(), 0) == 0 {
+        ANativeWindow_unlockAndPost(window)
+    }
+    ANativeWindow_setBuffersGeometry(window, 0, 0, 0)
+}
+
+foreign fn on_window(activity: usize, window: usize)
+    needs Foreign
+{
+    fill(window)
+    let control = ASurfaceControl_createFromWindow(window, "dream")
+    with(|mut a| {
+        a.window = window
+        a.control = control
+        a.shown = 0
+    })
+    look_around()
+    fill_screen(with(|mut a| a.wants_full))
+    wants_frame()
+}
+
+foreign fn on_resized(activity: usize, window: usize)
+    needs Foreign
+{
+    fill(window)
+    look_around()
+    wants_frame()
+}
+
+foreign fn on_window_gone(activity: usize, window: usize)
+    needs Foreign
+{
+    with(|mut a| {
+        a.window = 0
+        let control = replace(mut a.control, 0)
+        if control != 0 {
+            let change = ASurfaceTransaction_create()
+            ASurfaceTransaction_reparent(change, control, 0)
+            ASurfaceTransaction_apply(change)
+            ASurfaceTransaction_delete(change)
+            ASurfaceControl_release(control)
+        }
+        a.shown = 0
+        for mut s in mut a.sheets { s.is_busy = false }
+    })
+    look_around()
+    ring(files().0)
+}
+
+fn wants_frame()
+    needs Foreign
+{
+    let clock = with(|mut a| {
+        if a.window == 0 || replace(mut a.is_asked, true) { return 0 }
+        a.clock
+    })
+    ring(files().0)
+    if clock != 0 { AChoreographer_postFrameCallback64(clock, code_at(on_frame), 0) }
+}
+
+foreign fn on_frame(nanos: i64, unused: usize) {
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        a.is_asked = false
+        if a.window == 0 || !a.is_open { return }
+        a.pane.is_ready = true
+        a.pane.give_frame()
+    })
+    ring(files().0)
+}
+
+foreign fn is_called(file: i32, what: i32, unused: usize) -> i32
+    needs Foreign
+{
+    hush(file)
+    provide Alloc = Arena {}
+    let orders = with(|mut a| {
+        let all = a.orders.clone()
+        a.orders.clear()
+        all
+    })
+    for o in orders {
+        match o {
+            Frame => wants_frame()
+            Leave => {
+                let at = with(|mut a| if a.is_over { 0 } else { a.activity })
+                if at != 0 {
+                    stop_asking()
+                    activity_object().finish()
+                }
+                with(|mut a| a.is_over = true)
+            }
+            Keyboard(is_wanted) => show_keyboard(is_wanted)
+            Full(is_full) => fill_screen(is_full)
+            Ask(q) => show_question(q)
+            StopAsking => stop_asking()
+            Offer { at, rows } => offer(at, rows)
+        }
+    }
+    1
+}
+
+foreign fn on_queue(activity: usize, queue: usize)
+    needs Foreign
+{
+    let looper = with(|mut a| {
+        a.queue = queue
+        a.looper
+    })
+    AInputQueue_attachLooper(queue, looper, CALLED, code_at(on_input), queue)
+}
+
+foreign fn on_queue_gone(activity: usize, queue: usize)
+    needs Foreign
+{
+    AInputQueue_detachLooper(queue)
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        a.queue = 0
+        a.lose_fingers()
+    })
+    ring(files().0)
+}
+
+foreign fn on_input(file: i32, what: i32, queue: usize) -> i32
+    needs Foreign
+{
+    var event = [0usize]
+    while AInputQueue_getEvent(queue, addr_of_mut(mut event).cast<usize>()) >= 0 {
+        let e = event[0]
+        if AInputQueue_preDispatchEvent(queue, e) != 0 { continue }
+        let is_used = match AInputEvent_getType(e) {
+            IS_KEY => hear_key(e)
+            IS_MOTION => hear_motion(e)
+            _ => false
+        }
+        AInputQueue_finishEvent(queue, e, is_used as i32)
+    }
+    ring(files().0)
+    1
+}
+
+fn held_of(meta: i32) -> Held {
+    Held {
+        shift: meta & 1 != 0,
+        control: meta & 0x1000 != 0,
+        option: meta & 2 != 0,
+        command: meta & 0x1_0000 != 0
+    }
+}
+
+fn hear_motion(event: usize) -> bool
+    needs Foreign
+{
+    let action = AMotionEvent_getAction(event)
+    let held = held_of(AMotionEvent_getMetaState(event))
+    let is_mouse = AInputEvent_getSource(event) & IS_MOUSE == IS_MOUSE
+    let count = AMotionEvent_getPointerCount(event)
+    let buttons = AMotionEvent_getButtonState(event)
+    let (across, along) = (
+        AMotionEvent_getAxisValue(event, 10, 0) as f64,
+        AMotionEvent_getAxisValue(event, 9, 0) as f64
+    )
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        let scale = a.pane.state().scale
+        let spot = |i: usize| {
+            Place {
+                x: AMotionEvent_getX(event, i) as f64 / scale,
+                y: AMotionEvent_getY(event, i) as f64 / scale
+            }
+        }
+        if is_mouse { return a.hear_mouse(action & 0xff, spot(0), buttons, (across, along), held) }
+        let which = (action >> 8 & 0xff) as usize
+        match action & 0xff {
+            0 | 5 => a.finger_comes(AMotionEvent_getPointerId(event, which), spot(which), held)
+            1 | 6 => a.finger_goes(AMotionEvent_getPointerId(event, which), spot(which), held)
+            2 => {
+                let before = a.middle()
+                for i in 0..count {
+                    a.finger_moves(AMotionEvent_getPointerId(event, i), spot(i), held)
+                }
+                a.scroll_from(before, held)
+            }
+            3 => a.lose_fingers()
+            _ => return false
+        }
+        true
+    })
+}
+
+impl App {
+    fn hear_mouse(
+        mut self,
+        action: i32,
+        at: Place,
+        buttons: i32,
+        turned: (f64, f64),
+        held: Held
+    ) -> bool
+        needs Alloc
+    {
+        let buttons = if action == 0 && buttons == 0 { 1 } else { buttons }
+        match action {
+            0 | 1 | 11 | 12 => {
+                let before = replace(mut self.buttons, buttons)
+                for (bit, button) in [(1i32, Button.Main), (2, Second), (4, Middle)] {
+                    if buttons & bit != 0 && before & bit == 0 {
+                        let clicks = self.pane.count_click(button, at, now_nanos())
+                        self.pane.tell(Pushed { at, button, clicks, held })
+                    } else if buttons & bit == 0 && before & bit != 0 {
+                        self.pane.tell(Released { at, button, held })
+                    }
+                }
+            }
+            2 | 7 | 9 => self.pane.tell(Moved { at, held })
+            10 => self.pane.tell(PointerLeft)
+            8 => self.pane.tell(Scrolled {
+                at,
+                x: turned.0 * NOTCH,
+                y: turned.1 * NOTCH,
+                is_smooth: false,
+                phase: Only,
+                held
+            })
+            _ => return false
+        }
+        true
+    }
+
+    fn finger_comes(mut self, id: i32, at: Place, held: Held)
+        needs Alloc
+    {
+        self.fingers.push(Finger { id, at })
+        self.may_show_keyboard = true
+        if self.pane.takes_touch {
+            return self.pane.tell(Touched { finger: id as u32, at, phase: Starts })
+        }
+        if self.fingers.len == 1 {
+            self.scrolls = false
+            self.pane.tell(Moved { at, held })
+            let clicks = self.pane.count_click(Main, at, now_nanos())
+            self.pane.tell(Pushed { at, button: Main, clicks, held })
+        } else if self.fingers.len == 2 {
+            self.pane.tell(Released { at: Place { x: -1.0, y: -1.0 }, button: Main, held })
+            self.scrolls = true
+            self.scroll((0.0, 0.0), Starts, held)
+        }
+    }
+
+    fn finger_moves(mut self, id: i32, at: Place, held: Held)
+        needs Alloc
+    {
+        for mut f in mut self.fingers {
+            if f.id != id || f.at == at { continue }
+            f.at = at
+            if self.pane.takes_touch {
+                self.pane.tell(Touched { finger: id as u32, at, phase: Goes })
+            } else if !self.scrolls {
+                self.pane.tell(Moved { at, held })
+            }
+        }
+    }
+
+    fn finger_goes(mut self, id: i32, at: Place, held: Held)
+        needs Alloc
+    {
+        let count = self.fingers.len
+        self.fingers.retain(|f| f.id != id)
+        if self.fingers.len == count { return }
+        if self.pane.takes_touch {
+            return self.pane.tell(Touched { finger: id as u32, at, phase: Ends })
+        }
+        if self.scrolls {
+            if self.fingers.len == 1 { self.scroll((0.0, 0.0), Ends, held) }
+        } else if self.fingers.len == 0 {
+            self.pane.tell(Released { at, button: Main, held })
+        }
+    }
+
+    fn lose_fingers(mut self)
+        needs Alloc
+    {
+        if self.fingers.len == 0 { return }
+        self.fingers.clear()
+        if self.pane.takes_touch {
+            self.pane.tell(TouchLost)
+        } else if self.scrolls {
+            self.scroll((0.0, 0.0), Ends, Held {})
+        } else {
+            let at = Place { x: -1.0, y: -1.0 }
+            self.pane.tell(Released { at, button: Main, held: Held {} })
+        }
+    }
+
+    fn middle(self) -> Place {
+        var at = Place {}
+        let share = 1.0 / max(self.fingers.len, 1) as f64
+        for f in self.fingers {
+            at.x += f.at.x * share
+            at.y += f.at.y * share
+        }
+        at
+    }
+
+    fn scroll_from(mut self, before: Place, held: Held)
+        needs Alloc
+    {
+        if !self.scrolls || self.fingers.len < 2 { return }
+        let now = self.middle()
+        if now != before { self.scroll((now.x - before.x, now.y - before.y), Goes, held) }
+    }
+
+    fn scroll(mut self, by: (f64, f64), phase: Phase, held: Held)
+        needs Alloc
+    {
+        let at = self.middle()
+        self.pane.tell(Scrolled { at, x: by.0, y: by.1, is_smooth: true, phase, held })
+    }
+}
+
+jni! {
+    from "java/lang"
+    interface CharSequence { fn toString(self) -> String }
+    @name("java/lang/String") class JavaString { fn new(text: str) }
+    from "android/content"
+    class Context {}
+    interface DialogInterface {}
+    @name("android/content/DialogInterface$OnClickListener") interface OnClick {}
+    @name("android/content/DialogInterface$OnDismissListener") interface OnDismiss {}
+    class ClipboardManager {
+        fn getPrimaryClip(self) -> Own<ClipData>?
+        fn setPrimaryClip(self, clip: view ClipData)
+    }
+    class ClipData {
+        fn newPlainText(label: str as CharSequence, text: str as CharSequence) -> Own<ClipData>
+        fn getDescription(self) -> Own<ClipDescription>
+        fn getItemCount(self) -> i32
+        fn getItemAt(self, at: i32) -> Own<ClipItem>
+    }
+    class ClipDescription { fn getLabel(self) -> Own<CharSequence>? }
+    @name("android/content/ClipData$Item") class ClipItem {
+        fn coerceToText(self, context: view Context) -> Own<CharSequence>?
+    }
+    from "android/content/res"
+    class Resources { fn getConfiguration(self) -> Own<Configuration> }
+    class Configuration {
+        let densityDpi: i32
+        let uiMode: i32
+    }
+    from "android/app"
+    @name("android/app/NativeActivity") class Main {
+        fn setTheme(self, theme: i32)
+        fn finish(self)
+        fn getWindow(self) -> Own<JavaWindow>
+        fn getWindowManager(self) -> Own<WindowManager>
+        fn getResources(self) -> Own<Resources>
+        fn getSystemService(self, name: str) -> Own<Object>?
+        fn addContentView(self, one: view View, size: view LayoutParams)
+    }
+    @name("android/app/AlertDialog") class Dialog { fn dismiss(self) }
+    @name("android/app/AlertDialog$Builder") class Builder {
+        fn new(context: view Context)
+        fn setTitle(self, text: str as CharSequence) -> Own<Builder>
+        fn setMessage(self, text: str as CharSequence) -> Own<Builder>
+        fn setPositiveButton(self, text: str as CharSequence, hears: view OnClick) -> Own<Builder>
+        fn setNegativeButton(self, text: str as CharSequence, hears: view OnClick) -> Own<Builder>
+        fn setNeutralButton(self, text: str as CharSequence, hears: view OnClick) -> Own<Builder>
+        fn setAdapter(self, rows: view ListAdapter, hears: view OnClick) -> Own<Builder>
+        fn setOnDismissListener(self, hears: view OnDismiss) -> Own<Builder>
+        fn show(self) -> Own<Dialog>
+    }
+    from "android/widget"
+    interface ListAdapter {}
+    @name("android/widget/ArrayAdapter") class ListOfRows {
+        fn new(context: view Context, row: i32)
+        fn add(self, row: view Object)
+    }
+    class PopupMenu {
+        fn new(context: view Context, at: view View)
+        fn getMenu(self) -> Own<JavaMenu>
+        fn setOnMenuItemClickListener(self, hears: view OnMenuItemClick)
+        fn show(self)
+    }
+    @name("android/widget/PopupMenu$OnMenuItemClickListener") interface OnMenuItemClick {}
+    from "android/view"
+    class KeyCharacterMap {
+        fn load(device: i32) -> Own<KeyCharacterMap>
+        fn get(self, code: i32, meta: i32) -> i32
+        fn getDeadChar(accent: i32, letter: i32) -> i32
+    }
+    class View {
+        fn setFocusable(self, yes: bool)
+        fn setFocusableInTouchMode(self, yes: bool)
+        fn requestFocus(self) -> bool
+        fn setX(self, x: f32)
+        fn setY(self, y: f32)
+        fn getWindowToken(self) -> Own<IBinder>?
+        fn setSystemUiVisibility(self, flags: i32)
+        fn setOnApplyWindowInsetsListener(self, hears: view OnApplyWindowInsets)
+        fn onApplyWindowInsets(self, insets: view WindowInsets) -> Own<WindowInsets>
+    }
+    @name("android/view/View$OnApplyWindowInsetsListener") interface OnApplyWindowInsets {}
+    @name("android/view/ViewGroup$LayoutParams") class LayoutParams { fn new(width: i32, height: i32) }
+    @name("android/os/IBinder") interface IBinder {}
+    interface MenuItem {
+        fn getItemId(self) -> i32
+        fn setEnabled(self, yes: bool) -> Own<MenuItem>
+        fn setCheckable(self, yes: bool) -> Own<MenuItem>
+        fn setChecked(self, yes: bool) -> Own<MenuItem>
+    }
+    @name("android/view/Menu") interface JavaMenu {
+        fn add(self, group: i32, id: i32, order: i32, title: str as CharSequence) -> Own<MenuItem>
+        fn setGroupDividerEnabled(self, yes: bool)
+    }
+    interface WindowManager { fn getDefaultDisplay(self) -> Own<Display> }
+    @name("android/view/Display") class Display { fn getRefreshRate(self) -> f32 }
+    @name("android/view/WindowManager$LayoutParams") class WindowLook {
+        var layoutInDisplayCutoutMode: i32
+    }
+    @name("android/view/Window") class JavaWindow {
+        fn getDecorView(self) -> Own<View>
+        fn getAttributes(self) -> Own<WindowLook>
+        fn setAttributes(self, how: view WindowLook)
+        fn setDecorFitsSystemWindows(self, fits: bool)
+        fn getInsetsController(self) -> Own<WindowInsetsController>?
+    }
+    interface WindowInsetsController {
+        fn setSystemBarsBehavior(self, how: i32)
+        fn setSystemBarsAppearance(self, how: i32, of: i32)
+        fn hide(self, which: i32)
+        fn show(self, which: i32)
+    }
+    class WindowInsets {
+        fn getInsets(self, which: i32) -> Own<Sides>
+        fn isVisible(self, which: i32) -> bool
+        fn getSystemWindowInsetLeft(self) -> i32
+        fn getSystemWindowInsetTop(self) -> i32
+        fn getSystemWindowInsetRight(self) -> i32
+        fn getSystemWindowInsetBottom(self) -> i32
+        fn getStableInsetBottom(self) -> i32
+        fn getDisplayCutout(self) -> Own<DisplayCutout>?
+    }
+    @name("android/view/WindowInsets$Type") class InsetsType {
+        fn systemBars() -> i32
+        fn statusBars() -> i32
+        fn displayCutout() -> i32
+        fn ime() -> i32
+    }
+    class DisplayCutout {
+        fn getSafeInsetLeft(self) -> i32
+        fn getSafeInsetTop(self) -> i32
+        fn getSafeInsetRight(self) -> i32
+        fn getSafeInsetBottom(self) -> i32
+    }
+    @name("android/graphics/Insets") class Sides {
+        let left: i32
+        let top: i32
+        let right: i32
+        let bottom: i32
+    }
+    from "android/view/inputmethod"
+    interface InputConnection {}
+    class BaseInputConnection {}
+    class EditorInfo {
+        var inputType: i32
+        var imeOptions: i32
+    }
+    class InputMethodManager {
+        fn showSoftInput(self, on: view View, flags: i32) -> bool
+        fn hideSoftInputFromWindow(self, token: view IBinder, flags: i32) -> bool
+        fn restartInput(self, on: view View)
+    }
+    class Answers with Answering, OnClick, OnDismiss {
+        fn onClick(self, dialog: view DialogInterface, which: i32)
+        fn onDismiss(self, dialog: view DialogInterface)
+    }
+    class Choices with Choosing, OnMenuItemClick { fn onMenuItemClick(self, item: view MenuItem) -> bool }
+    class Edges with Watching, OnApplyWindowInsets {
+        fn onApplyWindowInsets(self, on: view View, insets: view WindowInsets) -> Own<WindowInsets>
+    }
+    class Typist: View with Typing {
+        fn new(context: view Context)
+        fn onCheckIsTextEditor(self) -> bool
+        fn onCreateInputConnection(self, this, about: view EditorInfo) -> Own<InputConnection>?
+    }
+    class Line: BaseInputConnection with Writing {
+        fn new(target: view View, is_whole: bool)
+        fn commitText(self, text: str as CharSequence, spot: i32) -> bool
+        fn setComposingText(self, text: str as CharSequence, spot: i32) -> bool
+        fn finishComposingText(self) -> bool
+        fn deleteSurroundingText(self, before: i32, after: i32) -> bool
+        fn deleteSurroundingTextInCodePoints(self, before: i32, after: i32) -> bool
+        fn performEditorAction(self, action: i32) -> bool
+    }
+}
+
+fn key_of(code: i32) -> Key? {
+    Some(match code {
+        19 => Up
+        20 => Down
+        21 => Left
+        22 => Right
+        23 | 66 | 160 => Enter
+        57 | 58 => Option
+        59 | 60 => Shift
+        61 => Tab
+        67 => Backspace
+        82 => Menu
+        92 => PageUp
+        93 => PageDown
+        111 => Escape
+        112 => Delete
+        113 | 114 => Control
+        115 => CapsLock
+        117 | 118 => Command
+        122 => Home
+        123 => End
+        124 => Insert
+        131..=142 => F((code - 130) as u8)
+        _ => return None
+    })
+}
+
+fn hear_key(event: usize) -> bool
+    needs Foreign
+{
+    hear_stroke(Stroke {
+        code: AKeyEvent_getKeyCode(event),
+        action: AKeyEvent_getAction(event),
+        meta: AKeyEvent_getMetaState(event),
+        scan: AKeyEvent_getScanCode(event),
+        repeats: AKeyEvent_getRepeatCount(event) > 0,
+        is_cancelled: AKeyEvent_getFlags(event) & 0x20 != 0,
+        device: AInputEvent_getDeviceId(event)
+    })
+}
+
+struct Stroke {
+    code: i32
+    action: i32
+    meta: i32
+    scan: i32
+    repeats: bool
+    is_cancelled: bool
+    device: i32
+}
+
+const BACK: i32 = 4
+const IS_ACCENT: u32 = 0x8000_0000
+
+fn hear_stroke(s: Stroke) -> bool
+    needs Foreign
+{
+    if s.code == BACK {
+        if s.action == 1 && !s.is_cancelled { tell(Closing) }
+        return true
+    }
+    let held = held_of(s.meta)
+    var (plain, typed) = (0u32, 0u32)
+    let named = key_of(s.code)
+    if named is None {
+        let map = KeyCharacterMap.load(s.device)
+        plain = map.get().get(s.code, 0) as u32
+        typed = map.get().get(s.code, s.meta) as u32
+        map.release()
+    }
+    let key = match named {
+        Some(k) => k
+        None => match char.from_u32(plain & ~IS_ACCENT) {
+            Some(c) => if plain == 0 { return false } else { Key.Char(c) }
+            None => return false
+        }
+    }
+    let press = Press { key, held, code: s.scan as u16, repeats: s.repeats }
+    if s.action > 1 { return true }
+    let was_down = {
+        provide Alloc = in_heap(heap())
+        with(|mut a| {
+            let count = a.strokes.len
+            a.strokes.retain(|code| code != s.code)
+            let was_down = a.strokes.len < count
+            if s.action == 0 { a.strokes.push(s.code) }
+            was_down
+        })
+    }
+    if s.action == 1 {
+        if was_down { tell(Up(press)) }
+        return true
+    }
+    tell(Down(press))
+    if !with(|mut a| a.pane.takes_text) { return true }
+    if edit_of(key, held) is Some((what, selects)) {
+        tell(Edit { what, selects })
+        return true
+    }
+    if held.control || held.command || typed == 0 { return true }
+    if typed & IS_ACCENT != 0 {
+        with(|mut a| a.accent = (typed & ~IS_ACCENT) as i32)
+        return true
+    }
+    let accent = with(|mut a| replace(mut a.accent, 0))
+    if accent != 0 {
+        let both = KeyCharacterMap.getDeadChar(accent, typed as i32) as u32
+        if both != 0 {
+            typed = both
+        } else {
+            type_letter(accent as u32)
+        }
+    }
+    type_letter(typed)
+    true
+}
+
+fn type_letter(letter: u32) {
+    provide Alloc = in_heap(heap())
+    let c = char.from_u32(letter) else { return }
+    if c < ' ' { return }
+    with(|mut a| if a.is_open { a.pane.tell(Text("{c}")) })
+}
+
+@internal
+pub fn new_desk() -> usize { if on_android() { atomic_load(app_cell()) } else { 0 } }
+
+@internal
+pub fn open(at: usize, wish: Wish) -> usize
+    needs Io
+    fails ScreenError
+{
+    if at == 0 { fail NoScreen }
+    Io.start()
+    provide Alloc = in_heap(heap())
+    let is_new = with(|mut a| {
+        if a.is_open { return false }
+        a.is_open = true
+        let state = a.pane.state()
+        a.pane = Pane.new(wish)
+        a.pane.every = a.every
+        a.pane.waiting.state = state
+        true
+    })
+    if !is_new { fail Refused }
+    let end = now_nanos() + PATIENCE
+    loop {
+        let bell = files().0
+        hush(bell)
+        if with(|mut a| a.window != 0) || now_nanos() >= end { break }
+        let _ = try wait_ready_within(bell, false, end -| now_nanos())
+        if is_cancelled() { break }
+    }
+    order(Frame)
+    at
+}
+
+@internal
+pub fn close(at: usize) {
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        a.is_open = false
+        a.pane.waiting = Waiting { state: a.pane.state() }
+    })
+}
+
+@internal
+pub fn next(at: usize) -> Event
+    needs Alloc
+    fails Cancelled
+{
+    let bell = files().0
+    loop {
+        if is_cancelled() { fail Cancelled }
+        hush(bell)
+        let waiting = addr_of(place().place().pane.waiting)
+        if with(|mut a| take(waiting, addr_of(a.heap).address())) is Some(event) {
+            return event.clone()
+        }
+        write_pending_output()
+        let _ = try wait_ready(bell, false)
+    }
+}
+
+@internal
+pub fn state(at: usize) -> State { with(|mut a| a.pane.state()) }
+
+@internal
+pub fn ask_frame(at: usize) { order(Frame) }
+
+@internal
+pub fn set_full(at: usize, full: bool) { order(Full(full)) }
+
+@internal
+pub fn take_text(at: usize, caret: Area?) {
+    let wants = caret is Some(_)
+    let changes = with(|mut a| {
+        if caret is Some(c) { a.pane.caret = c }
+        let had = replace(mut a.pane.takes_text, wants)
+        let comes_back = wants && !a.has_keyboard && replace(mut a.may_show_keyboard, false)
+        had != wants || comes_back
+    })
+    if changes { order(Keyboard(wants)) }
+}
+
+@internal
+pub fn set_menus(at: usize, menus: [Menu]) {
+    if at == 0 { return }
+    provide Alloc = in_heap(heap())
+    with(|mut a| a.pane.shortcuts = shortcuts_in(menus))
+}
+
+@internal
+pub fn surface(at: usize) -> ptr<u8> { int_to_ptr<u8>(at) }
+
+@internal
+pub fn new_sheet(width: u32, height: u32, by_hand: bool) -> u32
+    needs Foreign
+{
+    let usage = if by_hand { DRAWN_BY_HAND } else { DRAWN_BY_GPU }
+    let wanted = Described { width, height, usage }
+    var made = [0usize]
+    if AHardwareBuffer_allocate(addr_of(wanted), addr_of_mut(mut made).cast<usize>()) != 0 {
+        return 0
+    }
+    let buffer = made[0]
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        a.made += 1
+        a.sheets.push(Sheet { number: a.made, buffer, width, height })
+        a.made
+    })
+}
+
+fn index_of(a: App, number: u32) -> usize? {
+    a.sheets.iter().position(|s| s.number == number)
+}
+
+@internal
+pub fn buffer_of(number: u32) -> usize {
+    with(|mut a| if index_of(a, number) is Some(i) { a.sheets[i].buffer } else { 0 })
+}
+
+@internal
+pub fn is_busy(number: u32) -> bool {
+    with(|mut a| index_of(a, number) is Some(i) && a.sheets[i].is_busy)
+}
+
+@internal
+pub fn take_fence(number: u32) -> i32 {
+    with(|mut a| {
+        let Some(i) = index_of(a, number) else { return -1 }
+        replace(mut a.sheets[i].fence, -1)
+    })
+}
+
+@internal
+pub fn drop_sheet(number: u32)
+    needs Foreign
+{
+    let gone = with(|mut a| {
+        let i = index_of(a, number)?
+        Some(a.sheets.remove(i))
+    }) else {
+        return
+    }
+    close_file(gone.fence)
+    AHardwareBuffer_release(gone.buffer)
+}
+
+@internal
+pub fn show(number: u32, fence: i32)
+    needs Foreign
+{
+    let is_shown = with(|mut a| {
+        if a.control == 0 { return false }
+        let Some(i) = index_of(a, number) else { return false }
+        a.sheets[i].is_busy = true
+        let before = replace(mut a.shown, number)
+        let control = a.control
+        let told = c_call("malloc", size_of<Shown>(), 0, 0, 0, 0, 0) as usize
+        int_to_ptr<Shown>(told).store(Shown { before, control })
+        let change = ASurfaceTransaction_create()
+        ASurfaceTransaction_setBuffer(change, control, a.sheets[i].buffer, fence)
+        ASurfaceTransaction_setBufferTransparency(change, control, OPAQUE)
+        ASurfaceTransaction_setVisibility(change, control, 1)
+        ASurfaceTransaction_setOnComplete(change, told, code_at(on_shown))
+        ASurfaceTransaction_apply(change)
+        ASurfaceTransaction_delete(change)
+        true
+    })
+    if !is_shown { close_file(fence) }
+}
+
+foreign fn on_shown(told: usize, stats: usize)
+    needs Foreign
+{
+    let Shown { before, control } = int_to_ptr<Shown>(told).load()
+    c_call("free", told, 0, 0, 0, 0, 0)
+    var fence = -1i32
+    let is_kept = with(|mut a| {
+        if a.control == control {
+            fence = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, control)
+        }
+        let Some(i) = index_of(a, before) else { return false }
+        a.sheets[i].is_busy = false
+        if a.sheets[i].fence >= 0 { return false }
+        a.sheets[i].fence = fence
+        true
+    })
+    if !is_kept { close_file(fence) }
+    ring(files().0)
+}
+
+@internal
+pub fn paint(number: u32, colors: [u32])
+    needs Foreign
+{
+    let fence = take_fence(number)
+    let buffer = buffer_of(number)
+    var about = Described {}
+    AHardwareBuffer_describe(buffer, addr_of_mut(mut about))
+    var place = [0usize]
+    if AHardwareBuffer_lock(buffer, 0x30, fence, 0, addr_of_mut(mut place).cast<usize>()) != 0 {
+        return
+    }
+    let width = about.width as usize
+    for y in 0..about.height as usize {
+        let row = int_to_ptr<u32>(place[0]).add(y * about.stride as usize)
+        let from = colors[y * width..][..width]
+        for x in 0..width {
+            let c = from[x]
+            row.add(x).store(c & 0xff00_ff00 | c >> 16 & 0xff | c << 16 & 0xff_0000)
+        }
+    }
+    var ends = [-1i32]
+    AHardwareBuffer_unlock(buffer, addr_of_mut(mut ends).cast<i32>())
+    show(number, ends[0])
+}
+
+@internal
+pub fn pop_up(at: usize, spot: Place, choices: [Choice]) {
+    if choices.len == 0 { return }
+    provide Alloc = in_heap(heap())
+    let rows: Vec<Row> = choices
+        .iter()
+        .map(|c| {
+            Row { id: c.id, title: c.title.to_string(), is_enabled: c.is_enabled, is_on: c.is_on }
+        })
+        .collect()
+    order(Offer { at: spot, move rows })
+}
+
+const CLIPBOARD: str = "clipboard"
+
+fn mark(copies: u32) -> String
+    needs Alloc
+{
+    "dream {c_call("getpid", 0, 0, 0, 0, 0, 0) as i32} {copies}"
+}
+
+fn board() -> Own<ClipboardManager>?
+    needs Foreign
+{
+    if with(|mut a| a.activity) == 0 { return None }
+    let found = activity_object().getSystemService(CLIPBOARD)?
+    let seen = cast<Object, ClipboardManager>(found.get())
+    let own = keep(seen)
+    found.release()
+    Some(move own)
+}
+
+@internal
+pub fn copy(at: usize, clip: Clip, to: Board)
+    needs Foreign
+{
+    if at == 0 { return }
+    let copies = {
+        provide Alloc = in_heap(heap())
+        with(|mut a| {
+            a.kept = clip.clone()
+            a.copies += 1
+            a.copies
+        })
+    }
+    if !(to is Shared) { return }
+    provide Alloc = Heap {}
+    let Some(board) = board() else { return }
+    let text = match clip.text {
+        Some(t) => t.to_string()
+        None => clip.files.join("\n")
+    }
+    let data = ClipData.newPlainText(mark(copies), text)
+    board.get().setPrimaryClip(data.get())
+    data.release()
+    board.release()
+}
+
+@internal
+pub fn paste(at: usize, from: Board) -> Clip
+    needs Alloc, Foreign
+{
+    if at == 0 { return Clip {} }
+    let copies = with(|mut a| a.copies)
+    if !(from is Shared) { return kept_clip() }
+    let Some(board) = board() else { return Clip {} }
+    let data = {
+        let found = board.get().getPrimaryClip()
+        board.release()
+        move found
+    } else {
+        return Clip {}
+    }
+    defer data.release()
+    let about = data.get().getDescription()
+    let label = match about.get().getLabel() {
+        Some(l) => {
+            let words = l.get().toString()
+            l.release()
+            words
+        }
+        None => String.new()
+    }
+    about.release()
+    if label == mark(copies) { return kept_clip() }
+    if data.get().getItemCount() == 0 { return Clip {} }
+    let item = data.get().getItemAt(0)
+    defer item.release()
+    let Some(words) = item.get().coerceToText(cast<Main, Context>(activity_object())) else {
+        return Clip {}
+    }
+    let text = words.get().toString()
+    words.release()
+    Clip { text: Some(move text) }
+}
+
+fn kept_clip() -> Clip
+    needs Alloc
+{
+    with(|mut a| a.kept.clone())
+}
+
+@internal
+pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
+    fails Cancelled
+{
+    let Some(way_out) = with(|mut a| {
+        if a.asks != a.answers { return None }
+        a.asks += 1
+        a.answer = None
+        a.pane.is_blocked = true
+        Some(way_out_of(answers))
+    }) else {
+        panic("this window asks something already")
+    }
+    {
+        provide Alloc = in_heap(heap())
+        order(Ask(Question {
+            question: question.to_string(),
+            about: about.to_string(),
+            answers: answers.iter().map(|a| a.to_string()).collect()
+        }))
+    }
+    defer with(|mut a| {
+        a.answers = a.asks
+        a.pane.is_blocked = false
+    })
+    let bell = files().0
+    loop {
+        if is_cancelled() {
+            order(StopAsking)
+            fail Cancelled
+        }
+        hush(bell)
+        if with(|mut a| a.answer) is Some(answer) { return min(answer, way_out) }
+        write_pending_output()
+        let _ = try wait_ready(bell, false)
+    }
+}
+
+fn answer_with(answer: usize) {
+    with(|mut a| if a.answer is None { a.answer = Some(answer) })
+    ring(files().0)
+}
+
+@derive(Clone)
+struct Answering { way_out: i32 }
+
+impl Answering {
+    fn onClick(self, dialog: view DialogInterface, which: i32) {
+        answer_with(match which {
+            -1 => 0
+            -2 => self.way_out as usize
+            -3 => 1
+            _ => max(which, 0) as usize
+        })
+    }
+    fn onDismiss(self, dialog: view DialogInterface) { answer_with(self.way_out as usize) }
+}
+
+fn show_question(q: Question)
+    needs Foreign
+{
+    stop_asking()
+    let way_out = {
+        provide Alloc = Heap {}
+        var words: Vec<str> = []
+        for a in q.answers { words.push(a) }
+        way_out_of(words)
+    }
+    let hears = Answers.new(Answering { way_out: way_out as i32 })
+    let clicks = cast<Answers, OnClick>(hears.get())
+    let builder = Builder.new(cast<Main, Context>(activity_object()))
+    let b = builder.get()
+    if q.answers.len <= 3 {
+        b.setTitle(q.question).release()
+        if q.about.len > 0 { b.setMessage(q.about).release() }
+        var is_first = true
+        for (i, title) in q.answers.iter().enumerate() {
+            if i == way_out && q.answers.len > 1 {
+                b.setNegativeButton(title, clicks).release()
+            } else if i == 0 {
+                b.setPositiveButton(title, clicks).release()
+            } else {
+                b.setNeutralButton(title, clicks).release()
+            }
+        }
+    } else {
+        provide Alloc = Heap {}
+        let title = if q.about.len > 0 { "{q.question}\n{q.about}" } else { q.question.to_string() }
+        b.setTitle(title).release()
+        let rows = ListOfRows.new(cast<Main, Context>(activity_object()), SIMPLE_ROW)
+        for title in q.answers {
+            let row = JavaString.new(title)
+            rows.get().add(cast<JavaString, Object>(row.get()))
+            row.release()
+        }
+        b.setAdapter(cast<ListOfRows, ListAdapter>(rows.get()), clicks).release()
+        rows.release()
+    }
+    b.setOnDismissListener(cast<Answers, OnDismiss>(hears.get())).release()
+    let dialog = b.show()
+    builder.release()
+    hears.release()
+    with(|mut a| a.dialog = dialog.give_up().address())
+}
+
+fn stop_asking()
+    needs Foreign
+{
+    let at = with(|mut a| replace(mut a.dialog, 0))
+    if at == 0 { return }
+    let dialog: Own<Dialog> = Own.of(int_to_ptr<Dialog>(at))
+    dialog.get().dismiss()
+    dialog.release()
+}
+
+@derive(Clone)
+struct Choosing {}
+
+impl Choosing {
+    fn onMenuItemClick(self, item: view MenuItem) -> bool
+        needs Foreign
+    {
+        tell(Chosen(item.getItemId() as u32))
+        true
+    }
+}
+
+fn offer(at: Place, rows: [Row])
+    needs Foreign
+{
+    let (scale, typist) = with(|mut a| (a.pane.state().scale, a.typist))
+    if typist == 0 { return }
+    let anchor = int_to_ptr<View>(typist).peek()
+    anchor.setX((at.x * scale) as f32)
+    anchor.setY((at.y * scale) as f32)
+    let popup = PopupMenu.new(cast<Main, Context>(activity_object()), anchor)
+    let menu = popup.get().getMenu()
+    var group = 0i32
+    for (i, r) in rows.iter().enumerate() {
+        if r.title == "" {
+            group += 1
+            continue
+        }
+        let item = menu.get().add(group, r.id as i32, i as i32, r.title)
+        item.get().setEnabled(r.is_enabled).release()
+        if r.is_on {
+            item.get().setCheckable(true).release()
+            item.get().setChecked(true).release()
+        }
+        item.release()
+    }
+    if group > 0 && android.level() >= 28 { menu.get().setGroupDividerEnabled(true) }
+    menu.release()
+    let hears = Choices.new(Choosing {})
+    popup.get().setOnMenuItemClickListener(cast<Choices, OnMenuItemClick>(hears.get()))
+    hears.release()
+    popup.get().show()
+    popup.release()
+}
+
+const AS_WIDE_AS_NEEDED: i32 = 1
+const SIMPLE_ROW: i32 = 0x0109_0003
+const LETS_CONTENT_UNDER_BARS: i32 = 0x600
+const WITHOUT_BARS: i32 = 0x1006
+const STAYS_WITHOUT_BARS: i32 = 2
+const DARK_ON_BARS: i32 = 0x18
+const DARK_ON_BARS_BEFORE: i32 = 0x2010
+const DARK_THEME: i32 = 0x0103_0129
+const LIGHT_THEME: i32 = 0x0103_012c
+const BESIDE_NOTCH: i32 = 1
+const ALWAYS_BESIDE_NOTCH: i32 = 3
+const OF_TEXT: i32 = 0x2_0001
+const WITHOUT_OWN_PAGE: i32 = 0x1200_0000
+
+fn window() -> Own<JavaWindow>
+    needs Foreign
+{
+    activity_object().getWindow()
+}
+
+fn frames_per_second() -> f32
+    needs Foreign
+{
+    let manager = activity_object().getWindowManager()
+    let display = manager.get().getDefaultDisplay()
+    manager.release()
+    let rate = display.get().getRefreshRate()
+    display.release()
+    if rate >= 1.0 { rate } else { 60.0 }
+}
+
+fn prepare_window()
+    needs Foreign
+{
+    let main = activity_object()
+    let context = cast<Main, Context>(main)
+    let typist = Typist.new(Typing {}, context)
+    let view = cast<Typist, View>(typist.get())
+    view.setFocusable(true)
+    view.setFocusableInTouchMode(true)
+    let size = LayoutParams.new(AS_WIDE_AS_NEEDED, AS_WIDE_AS_NEEDED)
+    main.addContentView(view, size.get())
+    size.release()
+    view.requestFocus()
+    let before = with(|mut a| replace(mut a.typist, typist.give_up().address()))
+    if before != 0 { Own.of(int_to_ptr<View>(before)).release() }
+
+    let window = window()
+    let how = window.get().getAttributes()
+    how.get().set_layoutInDisplayCutoutMode(
+        if android.level() >= 30 { ALWAYS_BESIDE_NOTCH } else { BESIDE_NOTCH }
+    )
+    window.get().setAttributes(how.get())
+    how.release()
+    let decor = window.get().getDecorView()
+    if android.level() >= 30 {
+        window.get().setDecorFitsSystemWindows(false)
+    } else {
+        decor.get().setSystemUiVisibility(LETS_CONTENT_UNDER_BARS)
+    }
+    let edges = Edges.new(Watching {})
+    decor.get().setOnApplyWindowInsetsListener(cast<Edges, OnApplyWindowInsets>(edges.get()))
+    edges.release()
+    decor.release()
+    window.release()
+}
+
+fn fill_screen(is_full: bool)
+    needs Foreign
+{
+    let window = window()
+    let is_dark = with(|mut a| {
+        a.wants_full = is_full
+        a.pane.state().is_dark
+    })
+    activity_object().setTheme(if is_dark { DARK_THEME } else { LIGHT_THEME })
+    if android.level() >= 30 {
+        if window.get().getInsetsController() is Some(controller) {
+            let bars = InsetsType.systemBars()
+            controller
+                .get()
+                .setSystemBarsAppearance(if is_dark { 0 } else { DARK_ON_BARS }, DARK_ON_BARS)
+            if is_full {
+                controller.get().setSystemBarsBehavior(STAYS_WITHOUT_BARS)
+                controller.get().hide(bars)
+            } else {
+                controller.get().show(bars)
+            }
+            controller.release()
+        }
+    } else {
+        let decor = window.get().getDecorView()
+        let more =
+            if is_full { WITHOUT_BARS } else { 0 } | if is_dark { 0 } else { DARK_ON_BARS_BEFORE }
+        decor.get().setSystemUiVisibility(LETS_CONTENT_UNDER_BARS | more)
+        decor.release()
+    }
+    window.release()
+}
+
+fn show_keyboard(is_wanted: bool)
+    needs Foreign
+{
+    let typist = with(|mut a| a.typist)
+    let Some(found) = activity_object().getSystemService("input_method") else { return }
+    let manager = cast<Object, InputMethodManager>(found.get())
+    let view = int_to_ptr<View>(typist).peek()
+    if is_wanted {
+        view.requestFocus()
+        manager.restartInput(view)
+        manager.showSoftInput(view, 0)
+    } else {
+        if view.getWindowToken() is Some(token) {
+            manager.hideSoftInputFromWindow(token.get(), 0)
+            token.release()
+        }
+        manager.restartInput(view)
+    }
+    found.release()
+}
+
+@derive(Clone)
+struct Watching {}
+
+impl Watching {
+    fn onApplyWindowInsets(self, view: view View, insets: view WindowInsets) -> Own<WindowInsets>
+        needs Foreign
+    {
+        measure(insets)
+        view.onApplyWindowInsets(insets)
+    }
+}
+
+fn measure(insets: view WindowInsets)
+    needs Foreign
+{
+    var sides = [0i32; 4]
+    var (is_full, has_keyboard) = (false, false)
+    if android.level() >= 30 {
+        let (bars, notch, keyboard) = (
+            InsetsType.systemBars(),
+            InsetsType.displayCutout(),
+            InsetsType.ime()
+        )
+        let around = insets.getInsets(bars | notch | keyboard)
+        let e = around.get()
+        sides = [e.left(), e.top(), e.right(), e.bottom()]
+        around.release()
+        is_full = !insets.isVisible(InsetsType.statusBars())
+        has_keyboard = insets.isVisible(keyboard)
+    } else {
+        sides = [
+            insets.getSystemWindowInsetLeft(),
+            insets.getSystemWindowInsetTop(),
+            insets.getSystemWindowInsetRight(),
+            insets.getSystemWindowInsetBottom()
+        ]
+        if insets.getDisplayCutout() is Some(notch) {
+            let n = notch.get()
+            let own = [
+                n.getSafeInsetLeft(),
+                n.getSafeInsetTop(),
+                n.getSafeInsetRight(),
+                n.getSafeInsetBottom()
+            ]
+            for i in 0..4 { sides[i] = max(sides[i], own[i]) }
+            notch.release()
+        }
+        is_full = insets.getSystemWindowInsetTop() == 0
+        has_keyboard = insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom()
+    }
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        a.has_keyboard = has_keyboard
+        let scale = a.pane.state().scale
+        let covered = Margins {
+            left: sides[0] as f64 / scale,
+            top: sides[1] as f64 / scale,
+            right: sides[2] as f64 / scale,
+            bottom: sides[3] as f64 / scale
+        }
+        let state = State { covered, is_full, ..a.pane.state() }
+        a.pane.change(state)
+    })
+    ring(files().0)
+}
+
+@derive(Clone)
+struct Typing {}
+
+impl Typing {
+    fn onCheckIsTextEditor(self) -> bool { with(|mut a| a.pane.takes_text) }
+    fn onCreateInputConnection(
+        self,
+        this: view Typist,
+        about: view EditorInfo
+    ) -> Own<InputConnection>?
+        needs Foreign
+    {
+        if !with(|mut a| a.pane.takes_text) { return None }
+        about.set_inputType(OF_TEXT)
+        about.set_imeOptions(WITHOUT_OWN_PAGE)
+        let line = Line.new(Writing {}, cast<Typist, View>(this), false)
+        let seen = cast<Line, InputConnection>(line.get())
+        let own = keep(seen)
+        line.release()
+        Some(move own)
+    }
+}
+
+@derive(Clone)
+struct Writing {}
+
+fn compose(text: str) {
+    provide Alloc = in_heap(heap())
+    with(|mut a| {
+        if text == "" && a.composing == "" { return }
+        a.composing = text.to_string()
+        a.pane.tell(Composing { text: text.to_string(), from: text.len, to: text.len })
+    })
+}
+
+fn write_text(text: str) {
+    compose("")
+    provide Alloc = in_heap(heap())
+    with(
+        |mut a| for (i, line) in text.split("\n").enumerate() {
+            if i > 0 {
+                a.pane.tell(Down(Press { key: Enter }))
+                a.pane.tell(Edit { what: NewLine, selects: false })
+                a.pane.tell(Up(Press { key: Enter }))
+            }
+            if line != "" { a.pane.tell(Text(line.to_string())) }
+        }
+    )
+    ring(files().0)
+}
+
+impl Writing {
+    fn commitText(self, text: String, spot: i32) -> bool {
+        write_text(text)
+        true
+    }
+    fn setComposingText(self, text: String, spot: i32) -> bool {
+        compose(text)
+        ring(files().0)
+        true
+    }
+    fn finishComposingText(self) -> bool
+        needs Alloc
+    {
+        let text = with(|mut a| a.composing.to_string())
+        if text != "" { write_text(text) }
+        true
+    }
+    fn deleteSurroundingText(self, before: i32, after: i32) -> bool {
+        for _ in 0..min(max(before, 0), 4096) { tell(Edit { what: DeleteBack, selects: false }) }
+        for _ in 0..min(max(after, 0), 4096) { tell(Edit { what: DeleteForward, selects: false }) }
+        true
+    }
+    fn deleteSurroundingTextInCodePoints(self, before: i32, after: i32) -> bool {
+        self.deleteSurroundingText(before, after)
+    }
+    fn performEditorAction(self, action: i32) -> bool {
+        write_text("\n")
+        true
+    }
+}

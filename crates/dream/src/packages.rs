@@ -72,7 +72,7 @@ fn member(c: Chosen, global: String) -> Member {
         Content::Folder(f) => Package::new(&f, std::iter::empty()),
         Content::Kept(k) => Package::of_kept(k),
     };
-    Member { name: c.name, global, version: c.version.to_string(), from: c.source.to_string(), files, sources, uses: c.uses.into_iter().map(|(n, i)| (n, i as u32)).collect(), public: c.manifest.public, accepted: c.accepted.into_iter().collect(), is_vouched_for: matches!(c.source, Source::Official(_)) }
+    Member { name: c.name, global, version: c.version.to_string(), from: c.source.to_string(), files, sources, uses: c.uses.into_iter().map(|(n, i)| (n, i as u32)).collect(), is_experimental: c.manifest.is_experimental, public: c.manifest.public, accepted: c.accepted.into_iter().collect(), is_vouched_for: matches!(c.source, Source::Official(_)) }
 }
 
 pub fn open(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Result<Packages, String> {

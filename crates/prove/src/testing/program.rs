@@ -79,7 +79,7 @@ fn load_packages() -> (Program, SourceMap, Vec<Diag>, Vec<String>) {
             let text = std::fs::read_to_string(&file).unwrap();
             sm.add(file, module, text);
         }
-        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), sources: "src", uses: uses.clone(), public: all, accepted: vec![], is_vouched_for: true });
+        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), sources: "src", uses: uses.clone(), public: all, accepted: vec![], is_vouched_for: true, is_experimental: false });
     }
     sm.packages = std::sync::Arc::new(Packages::new(Default::default(), String::new(), members, uses, vec![]));
     let (p, sm, diags) = checked(sm, true);

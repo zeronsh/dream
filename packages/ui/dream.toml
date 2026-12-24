@@ -1,0 +1,18 @@
+[package]
+name = "ui"
+version = "0.1.0"
+experimental = true
+public = ["ui", "ui.window", "ui.surface", "ui.pixels", "ui.typing", "ui.fonts", "ui.typeface", "ui.png", "ui.graphics", "ui.paint"]
+
+[from_std]
+screen = "ui.window"
+pixels = "ui.pixels"
+typing = "ui.typing"
+fonts = "ui.fonts"
+typeface = "ui.typeface"
+png = "ui.png"
+graphics = "ui.graphics"
+paint = "ui.paint"
+
+[dependencies]
+gpu = "0.1.0"

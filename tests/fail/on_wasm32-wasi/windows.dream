@@ -1,4 +1,4 @@
-use std.screen.Screen
+use ui.window.Screen
 
 fn main()
     needs Screen, Alloc

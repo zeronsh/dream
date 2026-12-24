@@ -33,6 +33,7 @@ pub struct Member {
     pub public: Vec<String>,
     pub accepted: Vec<String>,
     pub is_vouched_for: bool,
+    pub is_experimental: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -164,7 +165,7 @@ mod tests {
 
     fn member(name: &str, global: &str, uses: &[(&str, u32)], public: &[&str]) -> Member {
         let uses = uses.iter().map(|u| (u.0.to_owned(), u.1)).collect();
-        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false }
+        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false, is_experimental: false }
     }
 
     #[test]
