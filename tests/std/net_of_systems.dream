@@ -416,3 +416,27 @@ test "a file that goes into a socket leaves the relay out of that socket waiting
     )?
     expect passed == 200_008 && got.len == 200_008 && got[200_000..] == b"moremore"
 }
+
+test "a write that waits for a peer that has finished ends at its deadline" {
+    for by_epoll in [false, true] {
+        if by_epoll && on_windows() { return }
+        provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
+        provide Net = OsNet {}
+        let listener = Net.listen(Address { ip: Ip.LOCAL, port: 0 })?
+        defer Net.unlisten(move listener)
+        let near = Net.connect(Net.listens_at(listener)?)?
+        defer Net.close(move near)
+        let far = Net.accept(listener)?
+        defer Net.close(move far)
+        let much = [1u8].repeat(8_000_000)
+        for _ in 0..3 {
+            let ended = Io.within(millis(20), || {
+                Io.both(|| Net.write_all(near, much)?, || {
+                    Io.sleep(millis(2))?
+                    Net.finish(far)?
+                })?
+            })?
+            expect ended is None
+        }
+    }
+}

@@ -57,6 +57,8 @@ const POOL_WORD: usize = 14
 const HELD_WORD: usize = 28
 const DESK_BYTES: usize = 65536
 const BELL: usize = 2
+const STOP: usize = 2
+const NOT_FOUND: isize = -2
 const WORKER_WORD: usize = 236
 const CORES: usize = 1
 const CALLED: usize = 1
@@ -101,6 +103,8 @@ pub struct Fiber {
     synced: i32
     stopping: bool
     resting: bool
+    is_unanswered: bool = false
+    is_missed: bool = false
     class: u32
     finished: u32
     waiter: usize
@@ -683,6 +687,14 @@ impl Loop {
             }
             let at = asker_of(done.owner)
             let f = fiber_at(at)
+            any = true
+            if done.owner & STOP != 0 {
+                addr_of(f.place().is_unanswered).store(false)
+                addr_of(f.place().is_missed).store(done.result as isize == NOT_FOUND)
+                self.watching -= 1
+                self.wake(at)
+                continue
+            }
             if done.owner == at {
                 addr_of(f.place().result).store(done.result)
             } else {
@@ -692,9 +704,18 @@ impl Loop {
             addr_of(f.place().phase).store(COMPLETE)
             self.watching -= 1
             self.wake(at)
-            any = true
         }
         any
+    }
+    fn ask_to_stop(mut self, at: usize, operation: usize)
+        requires at != 0 && lasting(fiber_at(at), 1)
+    {
+        let f = fiber_at(at)
+        addr_of(f.place().stopping).store(true)
+        addr_of(f.place().is_missed).store(false)
+        addr_of(f.place().is_unanswered).store(true)
+        self.watching += 1
+        self.ring.cancel(operation, at | STOP)
     }
     fn take_events(mut self, limit: u64) -> bool {
         var events = [0u8; sys.EVENTS_BYTES]
@@ -931,6 +952,7 @@ impl Fiber {
         let synced = self.synced as isize
         self.phase = 0
         self.stopping = false
+        self.is_missed = false
         self.synced = 0
         (self.result as isize, synced, self.cut == NOT_CUT)
     }
@@ -1226,7 +1248,7 @@ pub fn wait_for(request: Request) -> isize {
     var written = 0isize
     loop {
         addr_of(f.place().asked).store(given.address())
-        while f.peek().phase != COMPLETE {
+        while f.peek().phase != COMPLETE || f.peek().is_unanswered {
             go_to_desk(f, active_loop())
             restore_scratch(me)
         }
@@ -1313,8 +1335,13 @@ impl Loop {
         let f = fiber_at(me)
         let errand = errand_at(f.peek().asked)
         let cut = f.peek().cut != NOT_CUT
+        if f.peek().phase == COMPLETE { return }
         if f.peek().phase == UNDER_WAY {
-            if cut && !f.peek().stopping { self.stop(me, errand) }
+            if f.peek().is_missed && !has_an_end(errand.peek().request) {
+                self.ask_to_stop(me, me)
+            } else if cut && !f.peek().stopping {
+                self.stop(me, errand)
+            }
             return
         }
         let request = errand.peek().request
@@ -1381,7 +1408,7 @@ impl Loop {
         addr_of(fiber_at(me).place().stopping).store(true)
         let request = errand.peek().request
         if self.driver is Completion && request.fits_ring() {
-            self.ring.cancel(me)
+            self.ask_to_stop(me, me)
         } else if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
             self.complete(me, sys.cancelled())
         } else if self.inbox != 0 && take_back(self.inbox, errand.address()) {
@@ -1568,7 +1595,7 @@ fn enter_task(at: usize) -> usize
 fn asker_of(owner: usize) -> usize
     ensures result != 0 && lasting(fiber_at(result), 1)
 {
-    owner & ~1
+    owner & ~3
 }
 
 @inline
@@ -2166,16 +2193,18 @@ fn complete(l: ptr<Loop>, request: Request, after: Option<Request> = None) -> (i
             }
             s.watching += 1
         })
-        var asked = false
-        while f.peek().phase == UNDER_WAY {
-            if is_cancelled() && !asked {
-                asked = true
-                work_on(l, |mut s| s.ring.cancel(me | (after is Some(_)) as usize))
+        while f.peek().phase == UNDER_WAY || f.peek().is_unanswered {
+            let asks = !f.peek().stopping || f.peek().is_missed
+            if asks && f.peek().phase == UNDER_WAY && is_cancelled() {
+                work_on(l, |mut s| s.ask_to_stop(me, me | (after is Some(_)) as usize))
             }
             suspend()
         }
         addr_of(f.place().phase).store(0)
+        addr_of(f.place().stopping).store(false)
+        addr_of(f.place().is_missed).store(false)
         let result = f.peek().result as isize
+        if result == sys.INTERRUPTED && is_cancelled() { return (sys.cancelled(), sys.again()) }
         if after is Some(_) && f.peek().result == WHOLE {
             let later = f.peek().synced as isize
             addr_of(f.place().synced).store(0)
