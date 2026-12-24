@@ -1,0 +1,20 @@
+use std.time.seconds
+
+struct Part { at: usize }
+
+impl Part {
+    fn start(self) -> usize { self.at }
+}
+
+fn main()
+    needs Out
+{
+    var xs = [1, 2, 3, 4, 5]
+    let part = Part { at: 1 }
+    xs.copy_within(part.start(), 2, 0)
+    xs.copy_within(part.start, 2, 0)
+    xs.copy_within(part.at, 2, 0)
+    xs.copy_within(1, 2)
+    Out.println("{seconds(3).scale(2)}")
+    Out.println("{xs:?}")
+}

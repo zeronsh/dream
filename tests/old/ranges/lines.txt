@@ -1,0 +1,10 @@
+copy_within(self.from..self.to, 0)
+copy_within(self.to - SIZE..self.to, 1)
+copy_within(self.from..self.from + (self.to - 5), to: 0)
+copy_within(a..a + n, b)
+copy_within(0..n, 4)
+copy_within(a..b, 1)
+copy_within(a + 1..a + 1 + n * 2, 0)
+copy_within(from: a << 1..(a << 1) + (n << 0), to: b)
+{day * 2} {(day * (some + 1)) / 4} {hours(24) - day / some} {(day * 2).as_secs()}
+{millis(100) * 3}

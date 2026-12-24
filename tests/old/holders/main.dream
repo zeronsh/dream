@@ -1,0 +1,31 @@
+use std.mail.{Answer, Letter, Mailbox}
+
+struct Question {
+    number: usize
+    answer: Answer<String>
+}
+
+impl Letter for Question {
+    fn undelivered(move self) {
+        let Question { answer, .. } = move self
+        answer.decline()
+    }
+}
+
+struct Office { doors: [Mailbox<Question>; 2] }
+
+fn tell(office: Office, move answer: Answer<String>)
+    needs Alloc
+{
+    if answer.give("done".to_string()) { office.doors[0].close() }
+}
+
+fn deal_with(office: Office, move question: Question, mut held: Option<Answer<String>>)
+    needs Alloc
+{
+    let Question { answer, .. } = move question
+    let before = replace(mut held, Some(move answer))
+    if move before is Some(waiting) { tell(office, move waiting) }
+}
+
+fn main() {}

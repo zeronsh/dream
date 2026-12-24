@@ -323,9 +323,12 @@ impl<'a> Fcx<'a> {
         let mut slots: Vec<u32> = vec![];
         if !simple {
             slots = vec![u32::MAX; sig.params.len()];
+            let told = self.diags.len();
             if !self.assign_slots(t.def, sig, given, skip, &mut slots, span, name_span) {
                 self.give_ids(ids);
+                let first = self.body.exprs.len();
                 self.check_args_loosely(args);
+                self.repair_older_call(told, t.def, given, name_span, first);
                 let ret = sig.ret.subst(&inst);
                 return self.push(ExprKind::Error, if ret.has(flags::PARAM | flags::INFER | flags::ASSOC) { Ty::ERROR } else { ret }, span);
             }

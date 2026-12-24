@@ -1,0 +1,3 @@
+work.dispatch(kernel, 4)
+let layer = gpu.layer(surface(window))
+let second = gpu.layer(surface(window))

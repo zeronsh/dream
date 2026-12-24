@@ -11,6 +11,7 @@ mod jump;
 mod lend;
 mod method;
 mod offer;
+mod older;
 mod order;
 mod pat;
 mod path;
@@ -378,7 +379,7 @@ impl<'a> Fcx<'a> {
         }
         self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
         let end = |t: ast::TyId, name: Span| if t.is_some() { self.ast.tys[t].span } else { name };
-        let filled = self.ast.params[d.params].iter().zip(0..).filter(|(p, _)| p.mode == ast::Mode::Mut);
+        let filled = self.ast.params[d.params].iter().zip(0..).filter(|(p, _)| p.mode != ast::Mode::Move);
         self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from) }).collect();
         if d.ret.is_some() {
             self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });
@@ -728,6 +729,7 @@ impl<'a> Fcx<'a> {
             (TyKind::Char, TyKind::Str) if self.one_char(span) => {
                 d = d.note("single quotes are for one character").replace(span, self.requoted(span, "'"));
             }
+            (TyKind::Adt(want, _), TyKind::Adt(got, _)) if self.cx.name(want).as_str() == "Surface" => d = self.surface_of_a_window(d, span, want, got),
             (_, TyKind::View(x)) if self.s.infer.shallow(x) == w => d = d.note("this is only a view of a value owned elsewhere: `.clone()` it to get one of your own"),
             (TyKind::Adt(o, _), TyKind::Tuple([])) if o == lang.map || o == lang.vec || o == lang.string => {
                 d = d.note(format!("an empty one is written `{}.new()`", self.cx.name(o)));

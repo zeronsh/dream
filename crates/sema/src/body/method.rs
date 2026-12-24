@@ -557,7 +557,10 @@ impl<'a> Fcx<'a> {
         if name.sym == sym::LEN && args.is_empty() && targs.is_empty() && self.has_len(t) {
             return self.member(r, name, want, span);
         }
-        self.no_member(self.shallow_ty(r), name, false, Some(args.len()));
+        let t = self.shallow_ty(r);
+        if !self.is_older_member(e, recv, t, name, &self.ast.args[args]) {
+            self.no_member(t, name, false, Some(args.len()));
+        }
         self.check_args_loosely(args);
         self.error(span)
     }

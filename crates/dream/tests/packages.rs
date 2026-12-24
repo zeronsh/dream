@@ -592,6 +592,25 @@ fn programs_of_an_older_dream_are_repaired_and_only_their_imports_change() {
 }
 
 #[test]
+fn calls_of_an_older_std_are_written_as_today() {
+    let p = Place::new("calls");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/old");
+    let target = "x86_64-linux";
+    for name in ["ranges", "holders", "cards"] {
+        let now = p.folder.join(name);
+        copy(&tests.join(name), &now);
+        p.succeeds(name, &["fix", "--target", target, "main.dream"]);
+        let read = |file: &str| std::fs::read_to_string(now.join(file)).unwrap();
+        for line in read("lines.txt").lines() {
+            assert!(read("main.dream").contains(line), "{name}: {line}\n{}", read("main.dream"));
+        }
+        p.succeeds(name, &["check", "--target", target, "main.dream"]);
+    }
+    let o = p.dream("ranges", &["run", "main.dream"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "[6, 3, 6, 3, 6, 1, 6, 6, 3, 9]\n[6, 1, 1, 1, 6, 1, 6, 6, 3, 9]\n172800s 86400s 57600s 172800\n300ms\n");
+}
+
+#[test]
 fn programs_mean_the_same_when_their_code_is_in_a_package() {
     let p = Place::new("moved");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");

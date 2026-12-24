@@ -1,0 +1,42 @@
+error[E0203]: `copy_within` takes 2 arguments (from, to), found 3
+  --> tests/fail/calls_of_an_older_std.dream:14:37
+   |
+14 |     xs.copy_within(part.start(), 2, 0)
+   |                                     ^
+   = `copy_within(mut self, from: Range<usize>, to: usize) where T: Copy requires from.start <= from.end && from.end <= self.len requires to <= self.len && from.end - from.start <= self.len - to`
+   = `copy_within` takes a range of elements now: `copy_within(from..from + count, to)`
+   = `part.start()` would run twice: give its value a name first
+
+error[E0203]: `copy_within` takes 2 arguments (from, to), found 3
+  --> tests/fail/calls_of_an_older_std.dream:15:35
+   |
+15 |     xs.copy_within(part.start, 2, 0)
+   |                                   ^
+   = `copy_within(mut self, from: Range<usize>, to: usize) where T: Copy requires from.start <= from.end && from.end <= self.len requires to <= self.len && from.end - from.start <= self.len - to`
+   = `copy_within` takes a range of elements now: `copy_within(from..from + count, to)`
+   = `part.start` would run twice: give its value a name first
+
+error[E0203]: `copy_within` takes 2 arguments (from, to), found 3
+  --> tests/fail/calls_of_an_older_std.dream:16:32
+   |
+16 |     xs.copy_within(part.at, 2, 0)
+   |                                ^
+   = `copy_within(mut self, from: Range<usize>, to: usize) where T: Copy requires from.start <= from.end && from.end <= self.len requires to <= self.len && from.end - from.start <= self.len - to`
+   = `copy_within` takes a range of elements now: `copy_within(from..from + count, to)`
+   = try: xs.copy_within(part.at..part.at + 2, 0)
+
+error[E0200]: expected `Range<usize>`, found an integer
+  --> tests/fail/calls_of_an_older_std.dream:17:20
+   |
+17 |     xs.copy_within(1, 2)
+   |                    ^
+
+error[E0112]: `Duration` has no field or method `scale`
+  --> tests/fail/calls_of_an_older_std.dream:18:30
+   |
+18 |     Out.println("{seconds(3).scale(2)}")
+   |                              ^^^^^
+   = a time is counted with `*`, as numbers are
+   = try: Out.println("{seconds(3) * 2}")
+
+5 errors; `dream explain E0203` tells more

@@ -1008,6 +1008,9 @@ impl<'a> Checker<'a> {
             return;
         }
         for o in self.sig.map_or(&[][..], |s| &s.from) {
+            if !o.is_given_back() && self.b.locals[self.b.params[o.into as usize]].kind != LocalKind::Param(Mode::Mut) {
+                continue;
+            }
             let used = Origin::of(&self.stored, o.into).unwrap_or(0) & o.from;
             let wide = o.from & !used & !(if o.is_given_back() { 0 } else { 1 << o.into });
             let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|_| wide != 0) else { continue };

@@ -1,0 +1,25 @@
+use std.c.Foreign
+use std.screen.{Screen, ScreenError, Size, Wish}
+use std.vulkan.{Gpu, Kernel, Problem}
+
+fn twice(gpu: Gpu, kernel: Kernel)
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    work.run(kernel, 4)
+    work.end().send()
+}
+
+fn main()
+    needs Alloc, Foreign, Screen
+    fails Problem, ScreenError
+{
+    let gpu = Gpu.open() else { return }
+    defer gpu.close()
+    let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 } })?
+    defer Screen.close(move window)
+    let layer = gpu.layer(window)
+    defer layer.close()
+    let second = gpu.layer(window)
+    defer second.close()
+}

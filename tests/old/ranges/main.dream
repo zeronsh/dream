@@ -1,0 +1,42 @@
+use std.time.{hours, millis}
+
+struct Window {
+    bytes: Vec<i64>
+    from: usize
+    to: usize
+}
+
+const SIZE: usize = 2
+
+fn first(xs: [i64]) -> usize { xs.len / 4 }
+
+impl Window {
+    fn start(self) -> usize { self.from }
+    fn close(mut self) {
+        self.bytes.copy_within(self.from, self.to - self.from, 0)
+        self.bytes.copy_within(self.to - SIZE, SIZE, 1)
+        self.bytes[1..].copy_within(self.from, count: self.to - 5, to: 0)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var xs: Vec<i64> = (0..10i64).collect()
+    let (a, b, n) = (3usize, 7usize, 2usize)
+    xs.copy_within(a, n, b)
+    xs.copy_within(0, n, 4)
+    xs.copy_within(a, b - a, 1)
+    xs.copy_within(a + 1, n * 2, 0)
+    xs.copy_within(from: a << 1, count: n << 0, to: b)
+    xs.copy_within(n as usize, if a > b { 1 } else { 3 }, 0)
+    Out.println("{xs:?}")
+    var w = Window { bytes: move xs, from: 2, to: 6 }
+    w.close()
+    Out.println("{w.bytes:?}")
+    let day = hours(24)
+    let some = 3i64
+    Out.println("{day.scale(2)} {day.scale(some + 1).split(4)} {hours(24) - day.split(some)} {day.scale(2).as_secs()}")
+    Out.println("{millis(100)
+        .scale(3)}")
+}
