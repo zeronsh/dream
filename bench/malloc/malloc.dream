@@ -16,7 +16,11 @@ const LOOKS: usize = 8
 const KEPT: usize = 33554432
 const PLACES: usize = 8
 const FIRST_SPAN: usize = 64
-const OPEN: usize = 520
+const STRAY_CLASSES: usize = 76
+const STRAY_BYTES: usize = 32768
+const FEWEST_STRAYS: usize = 16
+const MOST_STRAYS: usize = 256
+const GROUPS: usize = 16
 
 struct Block { next: usize }
 
@@ -43,6 +47,7 @@ struct Segment {
     previous: usize
     rest: [usize; 3]
     spans: [Span; UNITS]
+    kinds: [u8; UNITS]
 }
 
 struct Row { first: usize, last: usize }
@@ -54,7 +59,10 @@ struct Heap {
     segments: usize
     empty: usize
     next: usize
+    strays: [Span; STRAY_CLASSES]
 }
+
+struct Group { span: usize, first: usize, last: usize }
 
 @thread
 foreign let mine: usize = 0
@@ -137,11 +145,11 @@ fn take_out(row: ptr<Row>, s: ptr<Span>) {
 }
 
 fn row(h: ptr<Heap>, class: usize) -> ptr<Row> {
-    int_to_ptr(h.address() +% OPEN +% class *% 16)
+    int_to_ptr(addr_of(h.place().open).address() +% class *% 16)
 }
 
 fn full_row(h: ptr<Heap>, class: usize) -> ptr<Row> {
-    int_to_ptr(h.address() +% OPEN +% (CLASSES + class) *% 16)
+    int_to_ptr(addr_of(h.place().full).address() +% class *% 16)
 }
 
 @inline
@@ -255,7 +263,10 @@ fn new_span(h: ptr<Heap>, class: usize) -> usize {
         next: 0,
         previous: 0
     })
-    for i in 1..units { addr_of(g.place().spans[(found + i) % UNITS].back).store((i * 64) as u32) }
+    for i in 0..units {
+        addr_of(g.place().spans[(found + i) % UNITS].back).store((i * 64) as u32)
+        addr_of(g.place().kinds[(found + i) % UNITS]).store(class as u8)
+    }
     s
 }
 
@@ -304,6 +315,16 @@ fn rest_heaps(first: usize) {
 
 foreign fn leave(h: ptr<Heap>) {
     mine().store(0)
+    for class in 0..STRAY_CLASSES {
+        let s = strays(h, class)
+        for first in [s.peek().free, s.peek().given_back, s.peek().previous] {
+            if first != 0 { give_back(first) }
+        }
+        s.place().free = 0
+        s.place().given_back = 0
+        s.place().previous = 0
+        s.place().low = 0
+    }
     h.place().next = 0
     rest_heaps(h.address())
 }
@@ -319,6 +340,10 @@ fn take(class: usize) -> usize {
     if heap == 0 { heap = new_heap() }
     if heap == 0 { return no_memory() }
     let h = int_to_ptr<Heap>(heap)
+    if class < STRAY_CLASSES {
+        let stray = take_stray(h, class)
+        if stray != 0 { return stray }
+    }
     let (open, full) = (row(h, class), full_row(h, class))
     var looked = 0
     loop {
@@ -404,18 +429,87 @@ fn kept_of(bytes: usize) -> usize {
     0
 }
 
-@noinline
-fn free_elsewhere(g: ptr<Segment>, p: usize) {
-    if g.peek().bytes != 0 { return keep(g.address()) }
-    let given = addr_of(span_of(g, p).place().given_back)
-    let b = int_to_ptr<usize>(p)
+@inline
+fn strays(h: ptr<Heap>, class: usize) -> ptr<Span> {
+    int_to_ptr(addr_of(h.place().strays).address() +% class *% 64)
+}
+
+fn give_chain(s: usize, first: usize, last: usize) {
+    let given = addr_of(span(s).place().given_back)
     var old = atomic_peek(given)
     loop {
-        b.store(old)
-        let (seen, done) = atomic_cas(given, old, p)
+        block(last).place().next = old
+        let (seen, done) = atomic_cas(given, old, first)
         if done { return }
         old = seen
     }
+}
+
+@noinline
+fn give_back(first: usize) {
+    var groups = [Group { span: 0, first: 0, last: 0 }; GROUPS]
+    var b = first
+    while b != 0 {
+        let after = block(b).peek().next
+        let s = segment_of(b).address() +% FIRST_SPAN +% (b & (SEGMENT - 1)) / UNIT *% 64
+        let i = s / 64 % GROUPS
+        let group = groups[i]
+        if group.span == s {
+            block(b).place().next = group.first
+            groups[i].first = b
+        } else {
+            if group.span != 0 { give_chain(group.span, group.first, group.last) }
+            groups[i] = Group { span: s, first: b, last: b }
+        }
+        b = after
+    }
+    for group in groups { if group.span != 0 { give_chain(group.span, group.first, group.last) } }
+}
+
+@noinline
+fn free_elsewhere(g: ptr<Segment>, p: usize) {
+    if g.peek().bytes != 0 { return keep(g.address()) }
+    let h = mine().load()
+    let class = addr_of(g.place().kinds[(p & (SEGMENT - 1)) / UNIT]).load() as usize
+    if h == 0 || class >= STRAY_CLASSES { return give_chain(span_of(g, p).address(), p, p) }
+    let s = strays(int_to_ptr(h), class)
+    block(p).place().next = s.peek().given_back
+    s.place().given_back = p
+    let count = s.peek().low +% 1
+    s.place().low = count
+    if count == 1 {
+        let most = STRAY_BYTES / max(size_of_class(class), 1)
+        s.place().room = min(max(most, FEWEST_STRAYS), MOST_STRAYS) as u32
+    }
+    if count < s.peek().room { return }
+    let old = s.peek().previous
+    s.place().previous = p
+    s.place().given_back = 0
+    s.place().low = 0
+    if old != 0 { give_back(old) }
+}
+
+fn take_stray(h: ptr<Heap>, class: usize) -> usize {
+    let s = strays(h, class)
+    if s.peek().free == 0 {
+        if s.peek().previous != 0 {
+            s.place().free = s.peek().previous
+            s.place().previous = 0
+        } else if s.peek().low as usize >= FEWEST_STRAYS {
+            s.place().free = s.peek().given_back
+            s.place().given_back = 0
+            s.place().low = 0
+        } else {
+            return 0
+        }
+    }
+    if class < 64 {
+        h.place().small[class + 1] = s.address()
+        if class == 0 { h.place().small[0] = s.address() }
+    }
+    let b = s.peek().free
+    s.place().free = block(b).peek().next
+    b
 }
 
 @noinline
