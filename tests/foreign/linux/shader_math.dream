@@ -54,6 +54,19 @@ fn of_two(at: At, mut out: [f32], from: [f32]) {
     out[2] = x.hypot(y)
 }
 
+@shader.kernel(1)
+fn kind_of(at: At, mut here: u32, from: [f32]) {
+    let x = from[at.index as usize]
+    var kind = 0u32
+    if x.is_nan() { kind += 1 }
+    if x != x { kind += 2 }
+    let grown = x * 1.0e30 * 1.0e30
+    if grown > 3.0e38 { kind += 4 }
+    if grown < -3.0e38 { kind += 8 }
+    if x * 0.5 + 1.0 > 1.0 { kind += 16 }
+    here = kind
+}
+
 fn is_close(a: f32, b: f32) -> bool {
     if a == b || a.is_nan() && b.is_nan() { return true }
     if b.abs() < 1e-30 { return a.abs() < 1e-30 }
@@ -110,5 +123,17 @@ fn main()
                 Out.println("{NAMES[27 + k]} of {edges[i % 9]} and {edges[i / 9]}: {a} instead of {b}")
             }
         }
+    }
+    var kinds = [0u32; 9]
+    var there = gpu.buffer(kinds)
+    defer there.close()
+    var last = gpu.begin().compute()
+    last.run(KindOf.with(9, mut there, edges))
+    last.end().send()
+    gpu.read(there, mut kinds)
+    for i in 0..9 {
+        var kind = 0u32
+        kind_of(At { index: i as u32, count: 9 }, mut kind, edges)
+        if kind != kinds[i] { Out.println("{edges[i]} is {kinds[i]} instead of {kind}") }
     }
 }

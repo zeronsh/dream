@@ -1,11 +1,11 @@
 @trusted
 @small
 
-use std.c.Foreign
+use std.c.{CStr, Foreign}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr}
 use std.mem.Plain
 use std.memory.agreed
-use std.objc.{NSString, Object, Own, Problem, keep, objc, seen_as}
+use std.objc.{NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
 use std.rt.panic
 use gpu.Surface
 use std.shader.{
@@ -18,6 +18,12 @@ foreign struct Region { x: usize, y: usize, z: usize, width: usize, height: usiz
 foreign struct Counts { width: usize, height: usize, depth: usize }
 foreign struct Scissor { x: usize, y: usize, width: usize, height: usize }
 
+const RELAXED: isize = 1
+
+foreign "objc" {
+    fn sel_registerName(name: CStr) -> ptr<Selector>
+}
+
 foreign "Metal.framework" {
     fn MTLCreateSystemDefaultDevice() -> ptr<MTLDevice>?
 }
@@ -27,7 +33,7 @@ objc! {
 
     protocol MTLDevice {
         fn name(self) -> Own<NSString>
-        fn newLibraryWithSource(self, source: view NSString, options: ptr<u8>?) -> Own<MTLLibrary>
+        fn newLibraryWithSource(self, source: view NSString, options: view MTLCompileOptions) -> Own<MTLLibrary>
             fails Problem
         fn newRenderPipelineStateWithDescriptor(self, plan: view MTLRenderPipelineDescriptor) -> Own<MTLRenderPipelineState>
             fails Problem
@@ -90,6 +96,11 @@ objc! {
         fn setTexture(self, texture: view MTLTexture, atIndex: usize)
         fn dispatchThreads(self, threads: Counts, threadsPerThreadgroup: Counts)
         fn endEncoding(self)
+    }
+    class MTLCompileOptions {
+        fn new() -> Own<MTLCompileOptions>
+        fn respondsToSelector(self, asked: ptr<Selector>) -> bool
+        fn setMathMode(self, mode: isize)
     }
     class MTLTextureDescriptor {
         fn new() -> Own<MTLTextureDescriptor>
@@ -403,7 +414,9 @@ impl Gpu {
     {
         let text = NSString.of(source)
         defer text.release()
-        Shaders { library: self.device.newLibraryWithSource(text.get(), None)? }
+        let options = MTLCompileOptions.new()
+        defer options.release()
+        Shaders { library: self.device.newLibraryWithSource(text.get(), options.get())? }
     }
     pub fn pipeline(self, shaders: Shaders, plan: Plan) -> Pipeline
         needs Foreign, Alloc
@@ -784,12 +797,22 @@ fn remember(ring: usize, move made: Made) {
     change(ring, |mut r| r.made = Some(at))
 }
 
+fn keeping_numbers() -> Own<MTLCompileOptions>
+    needs Foreign
+{
+    let options = MTLCompileOptions.new()
+    if options.get().respondsToSelector(sel_registerName("setMathMode:")) { options.get().setMathMode(RELAXED) }
+    options
+}
+
 fn function_of(gpu: Gpu, shader: Shader) -> Own<MTLFunction>
     needs Foreign, Alloc
 {
     let text = NSString.of(str.from_utf8_prefix(shader.code))
     defer text.release()
-    let library = gpu.device.newLibraryWithSource(text.get(), None) catch {
+    let options = keeping_numbers()
+    defer options.release()
+    let library = gpu.device.newLibraryWithSource(text.get(), options.get()) catch {
         why => panic("this graphics card refuses a function made for it: {why}")
     }
     defer library.release()
