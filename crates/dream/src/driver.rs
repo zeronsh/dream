@@ -271,7 +271,7 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
         None => Project::locate(o).map(|p| (p.home().to_owned(), p.is_of_all())).unwrap_or_default(),
     };
     let result = compile_timed(o, merged, &mut timings);
-    if o.command == Command::Fix {
+    if o.command == Command::Fix && refresh_asked().1.is_none() {
         fix::apply(&home)?;
     }
     diagnostics::release();
