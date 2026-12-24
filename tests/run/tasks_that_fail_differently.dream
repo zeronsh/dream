@@ -1,0 +1,102 @@
+@derive(Debug)
+enum Broken { Pipe(u32), Tap }
+
+@derive(Debug)
+struct Tired { hours: u32 }
+
+struct Runner<E> { failed: Vec<E> = [], runs: u32 = 0 }
+
+impl<E> Runner<E> {
+    fn run(mut self, body: once fn() fails E)
+        needs Alloc
+    {
+        self.runs += 1
+        body() catch e { self.failed.push(move e) }
+    }
+    fn end(mut self)
+        fails E
+    {
+        if self.failed.pop() is Some(e) { fail move e }
+    }
+}
+
+fn pipe(n: u32)
+    fails Broken
+{
+    if n > 1 { fail Pipe(n) }
+}
+
+fn work(n: u32)
+    fails Tired, Broken
+{
+    if n > 8 { fail Tired { hours: n } }
+    if n == 8 { fail Tap }
+}
+
+fn all_kinds(n: u32) -> u32
+    needs Alloc
+{
+    var r = Runner {}
+    r.run || {}
+    r.run || { pipe(n)? }
+    r.run || {}
+    r.run || { work(n)? }
+    r.run || { if n == 5 { fail Tap } }
+    r.end() catch {
+        Pipe(x) => return 100 + x
+        Tap => return 200
+        Tired { hours } => return 300 + hours
+    }
+    r.runs
+}
+
+fn seen_early(n: u32) -> u32
+    needs Alloc
+{
+    var r = Runner {}
+    r.run || { pipe(n)? }
+    match r.failed.last() {
+        Some(Pipe(x)) => x
+        Some(Tap) => 1
+        None => 0
+    }
+}
+
+fn none_at_all() -> u32
+    needs Alloc
+{
+    var r = Runner {}
+    r.run || {}
+    r.end()
+    r.failed.len as u32 + r.runs
+}
+
+fn tasks(n: u32) -> str
+    needs Alloc, Io
+{
+    let door: Channel<u32> = Channel.new(1)
+    var sum = 0
+    Io.scope |mut all| {
+        all.spawn || {
+            for i in 0..4u32 { door.send(i) else { break } }
+            door.close()
+        }
+        all.spawn || { while door.receive()? is Some(x) { sum += x } }
+        all.spawn || { if n < 8 { pipe(n)? } }
+        all.spawn || {}
+        all.spawn || { work(n)? }
+    } catch {
+        Pipe(_) => return "pipe"
+        Tap => return "tap"
+        Tired { .. } => return "tired"
+        Cancelled => return "cancelled"
+    }
+    if sum == 6 { "all" } else { "some" }
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    for n in [0, 1, 5, 8, 9] { Out.print("{all_kinds(n)} {seen_early(n)} {tasks(n)}; ") }
+    Out.println("{none_at_all()}")
+}

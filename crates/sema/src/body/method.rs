@@ -128,7 +128,7 @@ impl<'a> Fcx<'a> {
         let mut t = self.shallow_ty(recv);
         if matches!(t.kind(), TyKind::Infer(_)) {
             self.settle();
-            t = self.shallow_ty(recv);
+            t = self.s.infer.raises_no_more(self.body.exprs[recv].ty);
             if let Some(k) = self.s.infer.kind(t)
                 && k != Kind::Any
             {
@@ -266,7 +266,7 @@ impl<'a> Fcx<'a> {
         let mut t = self.shallow_ty(b);
         if matches!(t.kind(), TyKind::Infer(_)) {
             self.settle();
-            t = self.shallow_ty(b);
+            t = self.s.infer.raises_no_more(self.body.exprs[b].ty);
         }
         let viewed = matches!(t.kind(), TyKind::View(_));
         t = self.see_through(t);

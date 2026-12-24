@@ -1,0 +1,20 @@
+struct A {}
+struct B {}
+
+struct Runner<E> { failed: E? = None }
+
+impl<E> Runner<E> {
+    fn run(mut self, body: once fn() fails E) { body() catch e { self.failed = Some(move e) } }
+    fn end(mut self)
+        fails E
+    {}
+}
+
+fn main()
+    fails A
+{
+    var r = Runner {}
+    r.run || { fail A }
+    r.end()?
+    r.run || { fail B }
+}

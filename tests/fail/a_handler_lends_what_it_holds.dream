@@ -1,0 +1,16 @@
+service Names {
+    fn text(n: u32) -> str from self
+}
+
+struct Table { all: Vec<String> = [] }
+
+impl Names for Table {
+    fn text(self, n: u32) -> str from self { self.all[n as usize] }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Names = Table { all: ["a".to_string()] }
+    Out.println(Names.text(0))
+}

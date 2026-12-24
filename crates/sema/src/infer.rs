@@ -1,6 +1,6 @@
 use crate::resolve::LARGEST;
 use dream_base::Span;
-use dream_thir::{Bound, Program, Ty, TyKind, flags};
+use dream_thir::{Bound, Program, Ty, TyKind, Tys, flags};
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,8 +15,13 @@ struct Var {
     kind: Kind,
     rank: u8,
     span: Span,
+    raises: Ty,
 }
 const OPEN: Ty = Ty(u32::MAX);
+
+fn errors(set: Ty) -> Tys {
+    if let TyKind::ErrorSet(ts) = set.kind() { ts } else { &[] }
+}
 
 #[derive(Default)]
 pub struct Infer<'a> {
@@ -57,7 +62,7 @@ impl<'a> Infer<'a> {
     }
     pub fn fresh(&mut self, kind: Kind, span: Span) -> Ty {
         let i = self.vars.len();
-        self.vars.push(Var { value: OPEN, kind, rank: 0, span });
+        self.vars.push(Var { value: OPEN, kind, rank: 0, span, raises: OPEN });
         if i == self.tys.len() {
             self.tys.push(Ty::new(TyKind::Infer(i as u32)));
         }
@@ -209,14 +214,19 @@ impl<'a> Infer<'a> {
             };
             let (child, root, held, kept, to) = if v.rank > w.rank { (j, i, w, v, self.tys[i as usize]) } else { (i, j, v, w, t) };
             let rank = kept.rank + (v.rank == w.rank) as u8;
-            if kind != kept.kind || rank != kept.rank {
-                self.set(root, Var { kind, rank, ..kept });
+            let raises = match (held.raises, kept.raises) {
+                (OPEN, x) | (x, OPEN) => x,
+                (x, y) => Ty::error_set(&[errors(x), errors(y)].concat()),
+            };
+            if kind != kept.kind || rank != kept.rank || raises != kept.raises {
+                self.set(root, Var { kind, rank, raises, ..kept });
             }
             self.set(child, Var { value: to, ..held });
             return true;
         }
+        let holds_all = v.raises == OPEN || t == Ty::ERROR || t.has(flags::INFER) || errors(v.raises).iter().all(|x| *x == t || errors(t).contains(x));
         let ok = match v.kind {
-            Kind::Any => !self.occurs(i, t),
+            Kind::Any => holds_all && !self.occurs(i, t),
             Kind::Int => t.is_numeric() || t == Ty::ERROR,
             Kind::Float => t.is_float() || t == Ty::ERROR,
         };
@@ -224,6 +234,31 @@ impl<'a> Infer<'a> {
             self.set(i, Var { value: t, ..v });
         }
         ok
+    }
+    fn behind(&self, t: Ty) -> Ty {
+        match self.shallow(t).kind() {
+            TyKind::View(x) | TyKind::MutRef(x) => self.behind(x),
+            _ => self.shallow(t),
+        }
+    }
+    pub fn raises(&self, t: Ty) -> Option<Tys> {
+        match self.shallow(t).kind() {
+            TyKind::Infer(i) => Some(self.vars[i as usize].raises).filter(|r| *r != OPEN).map(errors),
+            _ => None,
+        }
+    }
+    pub fn raise(&mut self, t: Ty, more: &[Ty]) {
+        let known = self.raises(t).unwrap_or(&[]);
+        if let TyKind::Infer(i) = self.shallow(t).kind() {
+            self.set(i, Var { raises: Ty::error_set(&[known, more].concat()), ..self.vars[i as usize] });
+        }
+    }
+    pub fn raises_no_more(&mut self, t: Ty) -> Ty {
+        let set = self.behind(t);
+        if let Some(all) = self.raises(set) {
+            self.unify(set, if let [one] = all { *one } else { Ty::error_set(all) });
+        }
+        self.shallow(t)
     }
     pub fn unify(&mut self, a: Ty, b: Ty) -> bool {
         let (a, b) = (self.shallow(a), self.shallow(b));
@@ -316,7 +351,7 @@ impl<'a> Infer<'a> {
                 match v.kind {
                     Kind::Int => self.vars[i].value = Ty::I64,
                     Kind::Float => self.vars[i].value = Ty::F64,
-                    Kind::Any => {}
+                    Kind::Any => drop(self.raises_no_more(self.tys[i])),
                 }
             }
         }

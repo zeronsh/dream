@@ -280,6 +280,7 @@ impl<'a> Fcx<'a> {
         };
         let v = self.expr(e, hint);
         self.settle();
+        self.s.infer.raises_no_more(self.body.exprs[v].ty);
         let t = self.zonk(self.body.exprs[v].ty);
         if t.has(flags::ERROR) {
             return self.push(ExprKind::Error, Ty::NEVER, span);

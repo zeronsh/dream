@@ -1,0 +1,16 @@
+tests/fail/effects/what_compiling_gives_changes_nothing.dream:15:13: error E0701: cannot prove this `ensures`
+    ensures result == 4
+  line 16: of the value returned here
+  missing: `result == 4`
+  counterexample, as far as is known here: result = 0
+tests/fail/effects/what_compiling_gives_changes_nothing.dream:21:19: error E0305: `three` only runs at compile time
+    requires x == three()
+  write `comptime` before the expression
+tests/fail/effects/what_compiling_gives_changes_nothing.dream:26:5: error E0704: cannot prove this law
+    (comptime three()) == 4
+  missing: `three() == 4`
+  counterexample, as far as is known here: three() = 0
+tests/fail/effects/what_compiling_gives_changes_nothing.dream:33:12: error E0305: a call that changes something shared cannot stand in a contract, an `assert`, a `law` or a `ghost fn`
+    assert counted(a) == 3
+  they only state what holds: nothing may change when they are left out of the program; bind the result with `let` before
+4 errors; `dream explain E0701` tells more

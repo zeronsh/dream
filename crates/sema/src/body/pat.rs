@@ -58,7 +58,8 @@ impl<'a> Fcx<'a> {
     }
     fn pattern_part(&mut self, p: ast::PatId, ty: Ty, by: By) -> PatId {
         let ast::Pat { kind, span } = self.ast.pats[p];
-        let t = self.s.infer.shallow(ty);
+        let looks_inside = !matches!(kind, P::Wild | P::Bind { sub: ast::PatId::NONE, .. });
+        let t = if looks_inside { self.s.infer.raises_no_more(ty) } else { self.s.infer.shallow(ty) };
         let inner = self.see_through(t);
         let viewed = matches!(t.kind(), TyKind::View(_));
         let within = match by {

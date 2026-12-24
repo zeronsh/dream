@@ -1,0 +1,5 @@
+tests/fail/effects/an_error_after_the_list_was_read.dream:19:5: error E0303: this call can fail with `B`, which is not handled
+    r.run || { fail B }
+  add `?` to pass the error on, or handle it with `catch { .. }` or `else { .. }`
+  fix: r.run || { fail B }?
+1 error, 1 warning; `dream fix` repairs 1; `dream explain E0303` tells more

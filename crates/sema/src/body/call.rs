@@ -776,6 +776,7 @@ impl<'a> Fcx<'a> {
             let mut all = hidden;
             for f in &sig.fails {
                 let f = f.subst(&inst);
+                self.s.infer.raises_no_more(f);
                 let f = self.errors_in(f);
                 match f.kind() {
                     TyKind::Infer(_) => drop(self.s.infer.unify(f, self.no_fails)),
@@ -1078,14 +1079,8 @@ impl<'a> Fcx<'a> {
             extra.extend(each.iter().copied().filter(|t| !listed.contains(t)));
         }
         match open {
-            Some(v) => {
-                let set = Ty::error_set(&extra);
-                let one = if let TyKind::ErrorSet([t]) = set.kind() { *t } else { set };
-                self.s.infer.unify(v, one);
-            }
-            None => {
-                hidden.extend_from_slice(&extra);
-            }
+            Some(v) => self.s.infer.raise(v, &extra),
+            None => hidden.extend_from_slice(&extra),
         }
     }
 
@@ -1333,7 +1328,13 @@ impl<'a> Fcx<'a> {
     }
     fn enter_closure(&mut self, id: ClosureId, ft: &FnTy, ret: Ty) {
         debug_assert_eq!(self.frames.last().unwrap().closure, id);
-        let fails: Vec<Ty> = ft.fails.iter().map(|f| self.errors_in(*f)).filter(|f| !f.has(flags::INFER)).collect();
+        let mut fails: Vec<Ty> = vec![];
+        for f in ft.fails {
+            match self.s.infer.raises(*f) {
+                Some(known) => fails.extend_from_slice(known),
+                None => fails.extend(Some(self.errors_in(*f)).filter(|f| !f.has(flags::INFER))),
+            }
+        }
         let f = self.frames.last_mut().unwrap();
         f.ret = ret;
         f.fails = intern_tys(&fails);
