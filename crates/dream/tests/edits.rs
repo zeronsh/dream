@@ -1889,7 +1889,8 @@ fn what_is_fixed_does_not_depend_on_the_last_state() {
             save(&kept, &sources);
             save(&clean, &sources);
             let (reused, whole) = (fixed(&kept, &sources, "--cache=store"), fixed(&clean, &sources, "--no-cache"));
-            assert!(reused.0 == whole.0 && reused.1 == whole.1, "case {seed}, step {step}\nincremental: {}\nclean: {}", reused.0.describe(), whole.0.describe());
+            let told = |f: &(Built, Sources)| format!("{}{}{}", f.0.describe(), String::from_utf8_lossy(f.0.program.as_ref().unwrap()), f.1.iter().map(|(name, text)| format!("== {name}\n{text}")).collect::<String>());
+            assert!(reused.0 == whole.0 && reused.1 == whole.1, "case {seed}, step {step}\nincremental: {}\nclean: {}", told(&reused), told(&whole));
             changed.fetch_add((whole.1 != sources) as usize, Ordering::Relaxed);
         }
         remove(&root.join(seed.to_string()));
