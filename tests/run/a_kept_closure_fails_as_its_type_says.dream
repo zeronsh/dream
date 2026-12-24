@@ -1,0 +1,38 @@
+struct Bad { n: i64 }
+struct Worse { text: str, n: i64 }
+
+struct Holder {
+    run: move fn(i64) -> i64 fails Bad, Worse
+    tag: i64
+}
+
+fn risky(n: i64) -> i64
+    fails Worse
+{
+    if n > 2 { fail Worse { text: "worse", n } }
+    n
+}
+
+fn show(f: move fn(i64) -> i64 fails Bad, Worse, at: i64)
+    needs Out
+{
+    let n = f(at) catch {
+        Bad { n } => { Out.print("bad "); n }
+        Worse { text, n } => { Out.print("{text} "); n }
+    }
+    Out.println("{n}")
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let m = args.len as i64 + 2
+    let g = move |k: i64| risky(k)? + m
+    let h = move |k: i64| k + m
+    let list: Vec<move fn(i64) -> i64 fails Bad, Worse> = [g, h]
+    for f in list { show(f, 1); show(f, 5) }
+    let i = move |k: i64| risky(k)? + m
+    let j = move |k: i64| k + m * 2
+    let both = [Holder { run: i, tag: 1 }, Holder { run: j, tag: 2 }]
+    for b in both { Out.print("{b.tag} "); show(b.run, 9) }
+}
