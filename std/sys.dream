@@ -2969,7 +2969,7 @@ const RAISED: usize = 1 << usize.BITS / 2
 fn raise_files(files: ptr<usize>, count: usize) -> isize {
     for i in 0..count {
         let from = files.add(i).load()
-        if from >= 3 + count { continue }
+        if from == 3 + i || from >= 3 + count { continue }
         let kept = duplicate_above(from, 3 + count)
         if kept < 0 { return kept }
         files.add(i).store(kept as usize | RAISED)
@@ -2978,10 +2978,9 @@ fn raise_files(files: ptr<usize>, count: usize) -> isize {
 }
 
 fn set_up_files(files: ptr<usize>, count: usize) -> isize {
-    let raised = raise_files(files, count)
-    if raised < 0 { return raised }
     for i in 0..count {
-        let result = put_at(files.add(i).load() & ~RAISED, 3 + i)
+        let from = files.add(i).load() & ~RAISED
+        let result = if from == 3 + i { stays_open(from) } else { put_at(from, 3 + i) }
         if result < 0 { return result }
     }
     0
@@ -3089,16 +3088,17 @@ fn prepare_child(launch: ptr<Launch>) -> isize
     let plan = launch.peek()
     let joined = join_group(plan.group)
     if joined < 0 { return joined }
+    let files = int_to_ptr<usize>(plan.files)
+    let raised = raise_files(files, plan.count)
+    if raised < 0 { return raised }
     let connected = set_up_streams(plan.streams)
     if connected < 0 { return connected }
     if plan.screen != 0 {
         let taken = take_screen()
         if taken < 0 { return taken }
     }
-    if plan.count > 0 {
-        let given = set_up_files(int_to_ptr<usize>(plan.files), plan.count)
-        if given < 0 { return given }
-    }
+    let given = set_up_files(files, plan.count)
+    if given < 0 { return given }
     close_in_program_from(3 + plan.count)
     if plan.folder != 0 {
         addr_of_mut(mut launch.place().step).store(Entering)
