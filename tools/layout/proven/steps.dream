@@ -583,3 +583,43 @@ pub ghost fn a_new_mark_is_a_step(
 {
     nothing_changed(a, s, s, id as i64)
 }
+
+pub ghost fn so_the_store_is_same(a: Store, b: Store, n: usize)
+    requires a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        forall v in 0..a.batches.len: v != n && a.batches[v].count > 0 implies
+            identical(b.batches[v], a.batches[v])
+    ensures is_same_store(a, b, n)
+{}
+
+pub ghost fn so_the_sense_is_same(a: Store, s: Sense, t: Sense, id: i64)
+    requires t.kid == s.kid &&
+        a.batches.len <= BATCHES &&
+        forall v in 0..a.batches.len: a.batches[v].count > 0 implies
+            t.list[v] == s.list[v] && (s.list[v] != id implies t.size[v] == s.size[v])
+    ensures is_same_sense(a, s, t, id)
+{}
+
+pub ghost fn so_the_ledger_is_same(
+    a: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: i64,
+    z: i64,
+    u: i64
+)
+    requires a.batches.len <= BATCHES &&
+        y.held == x.held &&
+        y.level == x.level &&
+        y.line == x.line &&
+        y.home == x.home &&
+        identical(y.note, x.note) &&
+        (forall v in 0..a.batches.len: v != n && a.batches[v].count > 0 implies
+            y.owed[v] == x.owed[v] && y.pitch[v] == x.pitch[v]) &&
+        (forall d in 0..0x4000_0000_0000_0000: d as i64 != id implies y.askew[d] == x.askew[d]) &&
+        forall v in 0..0x8000_0000: (v as i64) < z || v as i64 >= u implies
+            y.stale[v] == x.stale[v] && identical(y.work[v], x.work[v])
+    ensures is_same_ledger(a, s, x, y, n, id, z, u)
+{}

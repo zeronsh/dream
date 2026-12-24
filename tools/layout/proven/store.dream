@@ -225,7 +225,7 @@ ghost fn alike(a: i64, b: i64, c: i64, d: i64)
     ensures a * b == c * d
 {}
 
-ghost fn a_near_one(b: Batch, e: Entry, count: usize)
+pub ghost fn a_near_one(b: Batch, e: Entry, count: usize)
     requires is_even_run(b) && b.count as usize == count && says(b, e) && b.long as i64 == e.long
     ensures is_new_run(b, e, count)
 {
@@ -315,19 +315,19 @@ pub ghost fn is_longer(b: Batch, now: Batch, more: usize) -> bool {
         now.link == b.link
 }
 
-ghost fn no_size(b: Batch)
+pub ghost fn no_size(b: Batch)
     requires b.plan[7] == 0
     ensures size(b) == 0
 {
     assert total(b.plan) == 0
 }
 
-ghost fn it_is_not_too_much(v: i64, n: i64)
+pub ghost fn it_is_not_too_much(v: i64, n: i64)
     requires 0 <= v && v <= MOST as i64 && 0 <= n && n <= MANY as i64
     ensures 0 <= v * n && v * n <= MOST as i64 * MANY as i64
 {}
 
-ghost fn a_plain_batch(b: Batch, cells: [u8])
+pub ghost fn a_plain_batch(b: Batch, cells: [u8])
     requires is_batch(b, cells) && is_summed(b) && b.count > 0 && b.plan[7] == 0
     ensures (forall c in 0..8: b.plan[c] == 0) && b.sum == b.long as i64 * b.count as i64
 {

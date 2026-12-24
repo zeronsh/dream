@@ -894,7 +894,7 @@ ghost fn the_names_are_kept(
     }
 }
 
-ghost fn one_more_level(
+pub ghost fn one_more_level(
     a: [i64; 0x01ff_0000],
     b: [i64; 0x01ff_0000],
     c: [i64; 0x01ff_0000],
@@ -994,7 +994,7 @@ ghost fn its_seat_is_in(x: i64, n: usize, k: i64)
     assert x / 64 == n as i64
 }
 
-ghost fn it_is_in_there(v: i64, n: usize, x: usize, first: usize, count: usize)
+pub ghost fn it_is_in_there(v: i64, n: usize, x: usize, first: usize, count: usize)
     requires n < BATCHES &&
         x < 0x8000_0000 &&
         (first <= x && x < first + count implies v == 64 * n as i64 + x as i64 % 16)
@@ -1021,7 +1021,7 @@ pub ghost fn many_seats(b: Batch, e: Entry, count: usize, i: usize)
     }
 }
 
-ghost fn one_of_many(
+pub ghost fn one_of_many(
     s: Store,
     names: Names,
     out: [bool; 0x8000_0000],
@@ -1047,9 +1047,11 @@ ghost fn one_of_many(
         forall x in 0..0x8000_0000: e.name as usize <= x && x < e.name as usize + count implies
             names.used[x] &&
                 !out[x] &&
-                names.seat[x] ==
-                    64 * n as i64 +
-                        if count <= FULL { x as i64 - e.name as i64 } else { x as i64 % 16 }
+                (if count <= FULL {
+                    names.seat[x] == 64 * n as i64 + x as i64 - e.name as i64
+                } else {
+                    names.seat[x] / 64 == n as i64
+                })
     requires (e.shape as usize) < open.len && (!open[e.shape as usize] || e.link == NONE)
     ensures is_seat_of(s, n, i) implies
         is_right_name(s.batches[n], names, out, n, i) &&
@@ -1065,16 +1067,6 @@ ghost fn one_of_many(
                     count,
                     i
                 )
-    if count > FULL {
-        assert forall x in 0..0x8000_0000: e.name as usize <= x &&
-            x < e.name as usize + count implies names.seat[x] / 64 == n as i64 by it_is_in_there(
-                names.seat[x],
-                n,
-                x,
-                e.name as usize,
-                count
-            )
-    }
 }
 
 pub ghost fn is_begun(a: Store, b: Store, n: usize, l: usize) -> bool {
@@ -1089,7 +1081,7 @@ pub ghost fn is_begun(a: Store, b: Store, n: usize, l: usize) -> bool {
             l < a.batches.len && a.batches[l].count > 0 && only_owner(a.batches[l], b.batches[l]))
 }
 
-ghost fn the_names_go_on(
+pub ghost fn the_names_go_on(
     a: Store,
     b: Store,
     names: Names,
@@ -1119,7 +1111,7 @@ ghost fn the_names_go_on(
     }
 }
 
-ghost fn the_seats_go_on(
+pub ghost fn the_seats_go_on(
     a: Store,
     b: Store,
     open: [bool],
@@ -1159,7 +1151,7 @@ ghost fn the_seats_go_on(
     }
 }
 
-ghost fn it_is_held_as_before(
+pub ghost fn it_is_held_as_before(
     a: Store,
     b: Store,
     open: [bool],
@@ -2479,6 +2471,9 @@ impl Tree {
                         x >= self.store.batches[result].name as usize + count))
         ensures forall m in 0..old(self).store.batches.len: m != result implies
             self.loose[m] == old(self).loose[m]
+        ensures forall x in 0..0x8000_0000: self.names.used[x] && !old(self).names.used[x] implies
+            self.store.batches[result].name as usize <= x &&
+                x < self.store.batches[result].name as usize + count
         ensures forall x in 0..0x8000_0000: self.store.batches[result].name as usize <= x &&
             x < self.store.batches[result].name as usize + count implies
             !old(self).names.used[x] && self.names.used[x]
@@ -2540,6 +2535,17 @@ impl Tree {
         assert forall x in first..first + count: self.names.used[x] &&
             !self.out[x] &&
             self.names.seat[x] == goal(first, (64 * n) as u32, count > FULL, x)
+        if count > FULL {
+            assert forall x in 0..0x8000_0000: e.name as usize <= x &&
+                x < e.name as usize + count implies
+                self.names.seat[x] / 64 == n as i64 by it_is_in_there(
+                    self.names.seat[x],
+                    n,
+                    x,
+                    e.name as usize,
+                    count
+                )
+        }
         assert forall i in 0..64: is_seat_of(self.store, n, i) implies
             is_right_name(self.store.batches[n], self.names, self.out, n, i) &&
                 is_right_seat(

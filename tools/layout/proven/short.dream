@@ -1,0 +1,74 @@
+use batch.{Batch, FULL, MOST, roomy, size}
+use insert.Entry
+use pool
+use respace.is_home
+use run.{MANY, a_run_is_a_batch, is_even_run, is_run, spread}
+use store.{
+    Store, a_near_one, a_plain_batch, is_new_run, it_is_not_too_much, no_size, only_batch,
+    same_marks
+}
+use tally.is_summed
+
+pub fn first_of(b: Batch) -> Entry
+    ensures result.shape == b.shape &&
+        result.name == b.name &&
+        result.link == b.link &&
+        result.long == b.long as i64 &&
+        result.deep == b.peak &&
+        result.low == b.low &&
+        result.high == b.high
+{
+    Entry {
+        shape: b.shape,
+        name: b.name,
+        link: b.link,
+        long: b.long as i64,
+        deep: b.peak,
+        low: b.low,
+        high: b.high
+    }
+}
+
+impl Store {
+    pub fn shorten(mut self, n: usize, count: usize)
+        requires n < self.batches.len &&
+            self.batches[n].count as usize > FULL &&
+            self.batches[n].count as usize <= MANY &&
+            self.batches[n].plan[7] == 0 &&
+            1 <= count &&
+            count < self.batches[n].count as usize &&
+            self.batches[n].name < 0x7fff_ff00
+        ensures only_batch(old(self), self, n) &&
+            same_marks(old(self).batches[n], self.batches[n]) &&
+            is_new_run(self.batches[n], first_of(old(self).batches[n]), count)
+    {
+        ghost let before = self
+        assert (forall c in 0..8: self.batches[n].plan[c] == 0) &&
+            self.batches[n].sum ==
+                self.batches[n].long as i64 * self.batches[n].count as i64 by a_plain_batch(
+                    self.batches[n],
+                    self.pool
+                )
+        self.batches[n].count = count as u32
+        self.batches[n].room = roomy(min(count, FULL)) as u8
+        assert 0 <= self.batches[n].long as i64 * count as i64 &&
+            self.batches[n].long as i64 * count as i64 <=
+                MOST as i64 * MANY as i64 by it_is_not_too_much(
+                    self.batches[n].long as i64,
+                    count as i64
+                )
+        self.batches[n].sum = self.batches[n].long as i64 * count as i64
+        assert is_run(self.batches[n])
+        spread(mut self.batches[n])
+        assert size(self.batches[n]) == 0 by no_size(self.batches[n])
+        assert size(before.batches[n]) == 0 by no_size(before.batches[n])
+        assert self.batches[n].at == before.batches[n].at
+        assert is_home(self.batches[n], self.pool, self.spare) &&
+            is_summed(self.batches[n]) by a_run_is_a_batch(self.batches[n], self.pool)
+        assert is_new_run(self.batches[n], first_of(before.batches[n]), count) by a_near_one(
+            self.batches[n],
+            first_of(before.batches[n]),
+            count
+        )
+    }
+}

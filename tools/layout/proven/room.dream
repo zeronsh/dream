@@ -103,14 +103,14 @@ pub ghost fn it_is_under<F: Font>(d: Desk<F>, n: usize, m: usize, j: usize, r: u
 }
 
 impl<F: Font> Desk<F> {
-    fn give_up(mut self)
+    pub fn give_up(mut self)
         requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
         ensures is_kept(old(self), self) && self.lost
     {
         self.lost = true
     }
 
-    fn sprout_well(mut self, m: usize, r: usize, n: usize)
+    pub fn sprout_well(mut self, m: usize, r: usize, n: usize)
         needs Alloc
         requires is_whole(self.page.kids.tree) &&
             identical(self.page.kids.gap, no_gap()) &&

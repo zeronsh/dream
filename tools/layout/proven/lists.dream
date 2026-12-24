@@ -633,6 +633,10 @@ impl Kids {
                         x >= self.tree.store.batches[result].name as usize + count))
         ensures forall x in 0..old(self).tree.store.batches.len: x != result implies
             self.tree.loose[x] == old(self).tree.loose[x]
+        ensures forall x in 0..0x8000_0000: self.tree.names.used[x] &&
+            !old(self).tree.names.used[x] implies
+            self.tree.store.batches[result].name as usize <= x &&
+                x < self.tree.store.batches[result].name as usize + count
         ensures forall x in 0..0x8000_0000: self.tree.store.batches[result].name as usize <= x &&
             x < self.tree.store.batches[result].name as usize + count implies
             !old(self).tree.names.used[x] && self.tree.names.used[x]

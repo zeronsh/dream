@@ -93,7 +93,10 @@ impl<F: Font> Desk<F> {
         for _ in 0..64 {
             if n >= self.page.kids.tree.store.batches.len || n == 0 { return None }
             let c = self.page.kids.tree.store.batches[n].count as usize
-            if c == 0 || c > FULL { return None }
+            if c == 0 { return None }
+            if c > FULL {
+                return Some(self.page.kids.tree.store.batches[n].name as usize +% (c - 1))
+            }
             let j = self.page.kids.tree.store.slot(n, c - 1)
             if self.page.kids.tree.store.shape(n, j) != 0 {
                 return Some(self.page.kids.tree.store.name(n, j) as usize)
@@ -101,5 +104,16 @@ impl<F: Font> Desk<F> {
             n = self.page.kids.tree.store.link(n, j) as usize
         }
         None
+    }
+
+    pub fn end_of(self, parent: usize) -> Option<usize>
+        requires identical(self.page.kids.gap, no_gap())
+    {
+        let p = if self.find(parent) is Some(p) { p } else { return None }
+        assert is_at(self, p, parent)
+        let s = self.page.kids.tree.store.shape(p.m, p.j) as usize
+        let link = self.page.kids.tree.store.link(p.m, p.j) as usize
+        assert s < self.page.shapes.len by its_level_tells(self.page.kids.tree, p.m, p.j)
+        if self.page.shapes[s].open == NO_PART || link == 0 { None } else { self.last_of(link) }
     }
 }

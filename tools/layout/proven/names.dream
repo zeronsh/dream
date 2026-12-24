@@ -204,7 +204,8 @@ impl Names {
         requires b < self.dir.len && (seat as usize) < SEATS && many <= 16
         requires forall f in 0..self.free.len: (self.free[f] as usize) < 16 * b ||
             (self.free[f] as usize) >= 16 * b + many
-        requires self.single as usize + self.left as usize <= 16 * b ||
+        requires self.left == 0 ||
+            self.single as usize + self.left as usize <= 16 * b ||
             16 * b + many <= self.single as usize
         ensures self.dir.len == old(self).dir.len &&
             self.free == old(self).free &&
@@ -264,7 +265,8 @@ impl Names {
         requires forall m in first..first + n: self.used[m] || whole && !self.used[m]
         requires forall f in 0..self.free.len: (self.free[f] as usize) < first ||
             (self.free[f] as usize) >= first + n
-        requires self.single as usize + self.left as usize <= first ||
+        requires self.left == 0 ||
+            self.single as usize + self.left as usize <= first ||
             first + n <= self.single as usize
         ensures self.dir.len == old(self).dir.len
         ensures result implies
@@ -303,6 +305,11 @@ impl Names {
                 )
                 assert forall m in 0..16 * self.dir.len: (m < first || m >= first + n) &&
                     before.used[m] implies m < 16 * b || m >= 16 * b + 16
+                assert forall m in 16 * b..16 * b + 16: self.seat[m] ==
+                    (if run { seat } else { seat + (i - first) as u32 }) as i64 +
+                        (m - 16 * b) as i64
+                assert forall m in first..first + n: 16 * b <= m && m < 16 * b + 16 implies
+                    self.seat[m] == goal(first, seat, run, m) && self.used[m]
                 i = 16 * b + 16
                 assert i % 16 == 0
             } else {

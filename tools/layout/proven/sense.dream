@@ -2163,3 +2163,61 @@ pub ghost fn it_holds_with_more(
             nth(store.batches[m], SHAPE, r) < open.len as i64)
     ensures holds(store, now, s, g, m, r)
 {}
+
+pub ghost fn is_piece(s: Sense, m: usize, k: i64, first: i64) -> bool
+    requires m < BATCHES
+{
+    0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.size[m] == k &&
+        s.base[m] + k <= ADDED as i64 &&
+        forall i in 0..0x0800_0000_0000_0000: s.base[m] <= i as i64 &&
+            i as i64 < s.base[m] + k implies
+            s.kid[s.list[m] as usize % 0x4000_0000_0000_0000][i] == first + i as i64 - s.base[m]
+}
+
+pub ghost fn a_piece_of_leaves(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    k: i64,
+    first: i64,
+    q: i64,
+    shape: i64,
+    link: i64
+)
+    requires m < BATCHES &&
+        is_piece(s, m, k, first) &&
+        0 <= q &&
+        q < 64 &&
+        q < k &&
+        shape != 0 &&
+        (0 < shape && shape < open.len as i64 && open[shape as usize] implies link == 0)
+    ensures leaf_rule(open, s, m, k, q, shape, link, first + q)
+{
+    assert (s.base[m] as usize + q as usize) % 0x0800_0000_0000_0000 == (s.base[m] + q) as usize
+}
+
+pub ghost fn a_piece_of_a_run(b: Batch, s: Sense, m: usize)
+    requires m < BATCHES && is_piece(s, m, b.count as i64, b.name as i64)
+    ensures is_placed_run(b, s, m)
+{}
+
+pub ghost fn a_run_is_cut(b: Batch, s: Sense, t: Sense, n: usize, m: usize, from: i64, k: i64)
+    requires n < BATCHES &&
+        m < BATCHES &&
+        0 <= s.list[n] &&
+        is_sensible(s) &&
+        is_placed_run(b, s, n) &&
+        t.kid == s.kid &&
+        t.list[m] == s.list[n] &&
+        t.base[m] == s.base[n] + from &&
+        t.size[m] == k &&
+        0 <= from &&
+        0 <= k &&
+        from + k <= b.count as i64
+    ensures is_piece(t, m, k, b.name as i64 + from)
+{
+    it_makes_sense(s, n)
+}

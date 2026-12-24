@@ -43,7 +43,16 @@ ghost fn only_the_new_one(t: Tree, u: Tree, w: usize, k: usize, e: Entry, q: usi
     }
 }
 
-ghost fn none_is_loose(t: Tree, u: Tree, m: usize, r: usize, e: Entry, j: usize, w: usize, q: usize)
+pub ghost fn none_is_loose(
+    t: Tree,
+    u: Tree,
+    m: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    w: usize,
+    q: usize
+)
     requires is_attached(t.store, u.store, m, r, e, j, true) &&
         q < u.store.batches.len &&
         w == e.link as usize &&

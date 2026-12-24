@@ -23,7 +23,7 @@ use store.{BATCHES, Store, first_cell, is_new_run, is_seat_of}
 use tree.{GROUP, NONE, Tree, is_begun, is_open, is_right_name, named, same_names}
 use worth.{Font, Seen, Spot, head, seen, spot}
 
-ghost fn a_seat_of_a_run(b: Batch, e: Entry, count: usize, i: usize)
+pub ghost fn a_seat_of_a_run(b: Batch, e: Entry, count: usize, i: usize)
     requires is_new_run(b, e, count) &&
         is_seat(b, i) &&
         1 <= count &&
@@ -237,6 +237,10 @@ impl<F: Font> Page<F> {
                         x >= self.kids.tree.store.batches[result].name as usize + count))
         ensures forall x in 0..old(self).kids.tree.store.batches.len: x != result implies
             self.kids.tree.loose[x] == old(self).kids.tree.loose[x]
+        ensures forall x in 0..0x8000_0000: self.kids.tree.names.used[x] &&
+            !old(self).kids.tree.names.used[x] implies
+            self.kids.tree.store.batches[result].name as usize <= x &&
+                x < self.kids.tree.store.batches[result].name as usize + count
         ensures forall x in 0..0x8000_0000: self.kids.tree.store.batches[result].name as usize <=
             x && x < self.kids.tree.store.batches[result].name as usize + count implies
             !old(self).kids.tree.names.used[x]

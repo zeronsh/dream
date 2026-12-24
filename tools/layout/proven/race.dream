@@ -1,0 +1,485 @@
+use ink.{Ink, an_ink}
+use layout.Layout
+use made.are_right
+use read.Rect
+use look.{ANY, FILL, Holds, Kids, Look, Part, Place, Span, WIDEST, fixed}
+use paint.Paint
+use eye.Frames
+use std.time.Instant
+
+const LAST: usize = 0
+const FIRST: usize = 1
+const NONE: u32 = 0
+const FAR: i64 = 1 << 50
+
+fn must(x: Option<usize>) -> usize { if x is Some(v) { v } else { panic("refused") } }
+
+fn sh(mut l: Layout<Ink>, parts: [Part]) -> u32
+    needs Alloc
+{
+    if l.shape(parts) is Some(v) { v } else { panic("no shape") }
+}
+
+fn add_all(mut l: Layout<Ink>, up: usize, s: u32, n: usize) -> Vec<usize>
+    needs Alloc
+{
+    var out: Vec<usize> = []
+    let first = must(l.push_many(up, s, n))
+    for i in 0..n { out.push(first + i) }
+    out
+}
+
+fn wide_enough(v: i32) -> i32
+    ensures 0 <= result && result <= 1000000
+{
+    max(0, min(v, 1000000))
+}
+
+fn a_look(width: Span, height: Span, kids: Kids, edge0: i32) -> Look
+    requires width.most as i64 <= WIDEST && height.most as i64 <= WIDEST
+{
+    let edge = wide_enough(edge0)
+
+    Look {
+        width: width,
+        height: height,
+        margin: 0,
+        padding: edge,
+        gap: edge,
+        kids: kids,
+        along: Start,
+        across: Start
+    }
+}
+
+pub fn ns(from: Instant, turns: usize) -> f64
+    needs Clock
+{
+    Clock.now().since(from).nanos as f64 / turns as f64
+}
+
+pub struct World {
+    layout: Layout<Ink>,
+    leaves: Vec<usize>,
+    part: usize,
+    looks: [u32; 8],
+    boxes: usize,
+    mid: usize,
+    spare: u32
+}
+
+fn list(l: Look) -> [Part; 1] { [Part { look: l, up: 0, end: 1, holds: List }] }
+fn one(l: Look) -> [Part; 1] { [Part { look: l, up: 0, end: 1, holds: Nothing }] }
+
+fn first_of(l: Layout<Ink>, i: u32) -> Look { l.looks[i as usize] }
+
+fn start(what: str) -> Layout<Ink>
+    needs Alloc
+{
+    let root: Vec<Part> = [Part {
+        look: a_look(fixed(1000), ANY, Column, 0),
+        up: 0,
+        end: 1,
+        holds: List
+    }]
+    if !are_right(root) { panic("no root") }
+    Layout.new(an_ink(ink(what)), move root, 1000, 800)
+}
+
+pub fn build(what: str, n: usize, keep: bool) -> World
+    needs Alloc
+{
+    var it = start(what)
+    var looks = [0u32; 8]
+    var leaves: Vec<usize> = Vec.new()
+    var part = 0
+    var boxes = 1usize
+    var mid = 0usize
+    if what == "wide" {
+        for i in 0..8 {
+            looks[i] = it.look(a_look(FILL, fixed(wide_enough(10 + i as i32)), Row, 0))
+        }
+        let row = sh(mut it, one(first_of(it, looks[0])))
+        let all = add_all(mut it, 0, row, n)
+        if keep { for x in all { leaves.push(x) } }
+        boxes += n
+    } else if what == "deep" || what == "nest" {
+        for i in 0..8 {
+            looks[i] = it.look(a_look(FILL, fixed(wide_enough(10 + i as i32)), Row, 0))
+        }
+        let leaf = first_of(it, looks[0])
+        boxes += n + 1
+        if what == "nest" {
+            var parts: Vec<Part> = []
+            for i in 0..n {
+                parts.push(Part {
+                    look: a_look(FILL, ANY, Column, 0),
+                    up: max(i, 1) as u32 - 1,
+                    end: n as u32 + 1,
+                    holds: Nothing
+                })
+            }
+            parts.push(Part { look: leaf, up: n as u32 - 1, end: n as u32 + 1, holds: Nothing })
+            leaves.push(must(it.push(0, sh(mut it, parts), NONE)))
+            part = n
+        } else {
+            let box = sh(mut it, list(a_look(FILL, ANY, Column, 0)))
+            let inner = sh(mut it, one(leaf))
+            var at = 0usize
+            for _ in 0..n { at = must(it.push(at, box, NONE)) }
+            mid = at
+            leaves.push(must(it.push(at, inner, NONE)))
+        }
+    } else if what == "page" {
+        for i in 0..8 {
+            looks[i] =
+                it.look(a_look(fixed(wide_enough(16 + i as i32)), fixed(wide_enough(16)), Row, 0))
+        }
+        let section = sh(mut it, list(a_look(FILL, ANY, Column, 8)))
+        let row = sh(mut it, [
+            Part { look: a_look(FILL, ANY, Row, 4), up: 0, end: 4, holds: Nothing },
+            Part { look: first_of(it, looks[0]), up: 0, end: 2, holds: Nothing },
+            Part {
+                look: a_look(FILL, fixed(wide_enough(20)), Row, 0),
+                up: 0,
+                end: 3,
+                holds: Nothing
+            },
+            Part {
+                look: a_look(fixed(wide_enough(40)), fixed(wide_enough(20)), Row, 0),
+                up: 0,
+                end: 4,
+                holds: Nothing
+            }
+        ])
+        part = 1
+        for _ in 0..n / 81 {
+            let s = must(it.push(0, section, NONE))
+            let all = add_all(mut it, s, row, 20)
+            if keep { for x in all { leaves.push(x) } }
+            boxes += 81
+            mid = s
+        }
+    } else if what == "mixed" {
+        for i in 0..8 {
+            looks[i] = it.look(a_look(
+                fixed(wide_enough(16 + i as i32)),
+                fixed(wide_enough(16 + i as i32)),
+                Row,
+                0
+            ))
+        }
+        var section: Vec<u32> = []
+        var row: Vec<u32> = []
+        var leaf: Vec<u32> = []
+        for i in 0..16 { section.push(sh(mut it, list(a_look(FILL, ANY, Column, 1 + i as i32)))) }
+        for i in 0..64 { row.push(sh(mut it, list(a_look(FILL, ANY, Row, 1 + i as i32 % 9)))) }
+        for i in 0..512 {
+            leaf.push(sh(
+                mut it,
+                one(a_look(
+                    if i % 7 == 0 { FILL } else { fixed(wide_enough(8 + i as i32 % 61)) },
+                    fixed(wide_enough(8 + i as i32 % 37)),
+                    Row,
+                    0
+                ))
+            ))
+        }
+        var state = 7u64
+        while boxes < n {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            let s = must(it.push(0, section[(state >> 40) as usize % 16], NONE))
+            mid = s
+            boxes += 1
+            for _ in 0..12 + (state >> 50) as usize % 16 {
+                state = state *% 6364136223846793005 +% 1442695040888963407
+                let r = must(it.push(s, row[(state >> 40) as usize % 64], NONE))
+                boxes += 1
+                for _ in 0..2 + (state >> 50) as usize % 4 {
+                    state = state *% 6364136223846793005 +% 1442695040888963407
+                    let one = must(it.push(r, leaf[(state >> 40) as usize % 512], NONE))
+                    if keep { leaves.push(one) }
+                    boxes += 1
+                }
+            }
+        }
+    } else {
+        for i in 0..8 {
+            looks[i] = it.look(a_look(
+                fixed(wide_enough(40)),
+                fixed(wide_enough(40 + 40 * i as i32)),
+                Row,
+                0
+            ))
+        }
+        let post = a_look(FILL, ANY, Row, 8)
+        let avatar = first_of(it, looks[0])
+        let body = a_look(FILL, ANY, Column, 4)
+        let text = a_look(FILL, ANY, Row, 0)
+        let plain = sh(mut it, [
+            Part { look: post, up: 0, end: 5, holds: Nothing },
+            Part { look: avatar, up: 0, end: 2, holds: Nothing },
+            Part { look: body, up: 0, end: 5, holds: Nothing },
+            Part {
+                look: a_look(FILL, fixed(wide_enough(18)), Row, 0),
+                up: 2,
+                end: 4,
+                holds: Nothing
+            },
+            Part { look: text, up: 2, end: 5, holds: Words }
+        ])
+        let picture = sh(mut it, [
+            Part { look: post, up: 0, end: 6, holds: Nothing },
+            Part { look: avatar, up: 0, end: 2, holds: Nothing },
+            Part { look: body, up: 0, end: 6, holds: Nothing },
+            Part {
+                look: a_look(FILL, fixed(wide_enough(18)), Row, 0),
+                up: 2,
+                end: 4,
+                holds: Nothing
+            },
+            Part { look: text, up: 2, end: 5, holds: Words },
+            Part {
+                look: a_look(FILL, fixed(wide_enough(200)), Row, 0),
+                up: 2,
+                end: 6,
+                holds: Nothing
+            }
+        ])
+        part = 1
+        var i = 0u32
+        while boxes < n {
+            let tenth = i % 10 == 3
+            leaves.push(must(it.push(0, if tenth { picture } else { plain }, 1 + i % 1000)))
+            boxes += if tenth { 6 } else { 5 }
+            i += 1
+        }
+    }
+    World {
+        spare: sh(mut it, one(first_of(it, looks[0]))),
+        layout: move it,
+        leaves: move leaves,
+        part: part,
+        looks: looks,
+        boxes: boxes,
+        mid: mid
+    }
+}
+
+fn ink(what: str) -> Vec<Vec<i32>>
+    needs Alloc
+{
+    var out: Vec<Vec<i32>> = []
+    if what != "feed" { return out }
+    var state = 99u64
+    for i in 0..1001usize {
+        var one: Vec<i32> = []
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        for _ in 0..3 + (state >> 40) as usize % (if i % 5 == 0 { 120 } else { 30 }) {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            one.push(14 + (state >> 40) as i32 % 60)
+        }
+        out.push(move one)
+    }
+    out
+}
+
+struct Screen { sum: i64, boxes: usize, runs: usize, out: Vec<[i32; 4]> }
+
+impl Paint for Screen {
+    fn run(
+        mut self,
+        name: usize,
+        count: usize,
+        r: Rect,
+        dx: i64,
+        dy: i64,
+        shape: usize,
+        frames: Frames,
+        parts: usize
+    )
+        needs Alloc
+    {
+        self.runs += 1
+        var at = self.boxes
+        self.boxes += count * parts
+        for i in 0..count {
+            let (x, y) = (r.x + dx * i as i64, r.y + dy * i as i64)
+            self.out[at] = [x as i32, y as i32, r.w as i32, r.h as i32]
+            at += 1
+            for p in 1..parts {
+                self.out[at] = [
+                    (x + frames.x[p]) as i32,
+                    (y + frames.y[p]) as i32,
+                    frames.w[p] as i32,
+                    frames.h[p] as i32
+                ]
+                at += 1
+            }
+        }
+    }
+}
+
+fn hear(mut w: World) -> usize {
+    return 0
+}
+
+fn bytes_of(l: Layout<Ink>) -> (usize, usize, usize) {
+    let t = l.desk.page.kids.tree
+    (t.store.batches.len * 64, t.store.pool.len, t.names.dir.len * 4 + t.names.cells.len * 4)
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Clock
+{
+    let what = args.at(1) else { "wide" }
+    let n = (args.at(2) else { "1000" }).to_usize() else { 1000 }
+    var first = 1.0e18
+    for _ in 0..(if n < 100000 { 20 } else { 3 }) {
+        let t = Clock.now()
+        let w = build(what, n, false)
+        first = min(first, ns(t, 1))
+    }
+    var w = build(what, n, true)
+    let boxes = w.boxes
+    let (a, b, c) = bytes_of(w.layout)
+    let bytes = (a + b + c) as f64 / boxes as f64
+    var turns = 100000usize
+    if what == "deep" { turns = 1 + 20000000 / (n * 5) }
+    let leaves = w.leaves.len
+    let hop = 7919usize % leaves
+    var at = 0usize
+    var (count, pass) = (0usize, 0usize)
+    var (one, nothing, resize, percent, place, again, hit, screen, all) = (
+        1.0e18,
+        1.0e18,
+        1.0e18,
+        1.0e18,
+        1.0e18,
+        1.0e18,
+        1.0e18,
+        1.0e18,
+        1.0e18
+    )
+    var eye = Screen { sum: 0, boxes: 0, runs: 0, out: [[0; 4]; boxes + 64] }
+    var seen = 0i64
+    var (runs, shown, runs_all) = (0usize, 0usize, 0usize)
+    let only = args.at(3) else { "" }
+    if only != "" { turns *= 20 }
+    for k in 0..9usize {
+        if only == "" || only == "one" {
+            let t = Clock.now()
+            for _ in 0..turns {
+                at += hop
+                if at >= leaves { at -= leaves }
+                count += 1
+                if count == leaves {
+                    count = 0
+                    pass = if pass == 4 { 0 } else { pass + 1 }
+                }
+                w.layout.style(w.leaves[at], w.part, w.looks[1 + (pass + (at & 1))])
+                seen +%= hear(mut w) as i64
+            }
+            one = min(one, ns(t, turns))
+        }
+        let few_widths = max(2usize, min(turns, if what == "feed" { 2000000 / n } else { turns }))
+        if only == "" || only == "resize" {
+            let t = Clock.now()
+            for i in 0..few_widths {
+                w.layout.resize(if i & 1 == 0 { 900 } else { 1000 }, 800);
+                seen +%= hear(mut w) as i64
+            }
+            resize = min(resize, ns(t, few_widths))
+        }
+        if only == "" || only == "nothing" {
+            let t = Clock.now()
+            for _ in 0..turns { w.layout.resize(1000, 800) }
+            nothing = min(nothing, ns(t, turns))
+        }
+        let part = max(1, leaves / 100)
+        let few = max(3usize, 1000000 / n)
+        if only == "" || only == "percent" {
+            let t = Clock.now()
+            for r in 0..few {
+                for i in 0..part {
+                    w.layout.style(
+                        w.leaves[i * 7919 % leaves],
+                        w.part,
+                        w.looks[1 + (k * few + r) % 5]
+                    )
+                };
+                seen +%= hear(mut w) as i64
+            }
+            percent = min(percent, ns(t, few))
+        }
+        if only == "" || only == "place" {
+            let t = Clock.now()
+            for _ in 0..turns {
+                at += hop
+                if at >= leaves { at -= leaves }
+                seen = seen +%
+                    if w.layout.place(w.leaves[at]) is Some(r) { r.y } else { panic("no place") }
+            }
+            place = min(place, ns(t, turns))
+        }
+        let bottom = w.layout.desk.page.kids.tree.store.batches[0].sum
+        if only == "" || only == "hit" {
+            let t = Clock.now()
+            for i in 0..turns {
+                if w.layout.hit(
+                    i as i64 *% 12345 & 1023,
+                    i as i64 *% 104729 & 1023
+                ) is Some((a, b)) {
+                    seen = seen +% a as i64
+                }
+            }
+            hit = min(hit, ns(t, turns))
+        }
+        let looks = max(3usize, min(2000, if what == "deep" { 200 } else { 2000 }))
+        if only == "" || only == "screen" {
+            let t = Clock.now()
+            for i in 0..looks {
+                eye.boxes = 0
+                eye.runs = 0
+                let from = (i as i64 *% 104729) % max(1, bottom - 800)
+                w.layout.paint(from, from + 800, mut eye)
+            }
+            screen = min(screen, ns(t, looks))
+        }
+        runs = eye.runs
+        shown = eye.boxes
+        let full = max(1usize, 300000 / n) * (if only == "all" { 40 } else { 1 })
+        if only == "" || only == "all" {
+            let t = Clock.now()
+            for i in 0..full {
+                eye.boxes = 0
+                eye.runs = 0
+                w.layout.paint(-FAR, FAR, mut eye)
+            }
+            all = min(all, ns(t, full))
+        }
+        runs_all = eye.runs
+        if (only == "" || only == "all") && eye.boxes != boxes {
+            Out.println("boxes {eye.boxes} {boxes}")
+        }
+        if eye.boxes > 0 { seen +%= eye.out[eye.boxes - 1][1] as i64 }
+        if only == "" || only == "again" {
+            let t = Clock.now()
+            for i in 0..turns {
+                at += hop
+                if at >= leaves { at -= leaves }
+                let new = must(if w.part == 0 && what != "deep" && what != "mixed" {
+                    w.layout.insert(w.leaves[at], true, w.spare, NONE)
+                } else {
+                    w.layout.push(w.mid, w.spare, NONE)
+                })
+                seen +%= hear(mut w) as i64
+                w.layout.remove(new)
+                seen +%= hear(mut w) as i64
+            }
+            again = min(again, ns(t, turns))
+        }
+    }
+    let (a, b, c) = bytes_of(w.layout)
+    Out.println("{what} {n}: first {first / 1000.0:.1} us, one {one:.1}, add+remove {again:.1}, 1% {percent / 1000.0:.2} us, width {resize:.1}, screen {screen:.0} ({shown} boxes, {runs} runs), all {all / 1000.0:.1} us ({runs_all} runs), place {place:.1}, hit {hit:.1}, nothing {nothing:.2}, bytes {bytes:.2} then {(a + b + c) as f64 / boxes as f64:.2} = {a as f64 / boxes as f64:.2} {b as f64 / boxes as f64:.2} {c as f64 / boxes as f64:.2}, shapes {w.layout.desk.page.shapes.len}, {seen & 1}")
+}
