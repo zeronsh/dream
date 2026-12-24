@@ -89,17 +89,17 @@ impl Compiler {
 
     fn is_table(self, owner: u32, name: Name) -> bool {
         if name.local {
-            self.local_tables[owner as usize][name.id as usize]
+            self.local_tables[owner][name.id]
         } else {
-            self.global_tables[name.id as usize]
+            self.global_tables[name.id]
         }
     }
     fn mark_table(mut self, owner: u32, name: Name) -> bool {
         if self.is_table(owner, name) { return false }
         if name.local {
-            self.local_tables[owner as usize][name.id as usize] = true
+            self.local_tables[owner][name.id] = true
         } else {
-            self.global_tables[name.id as usize] = true
+            self.global_tables[name.id] = true
         }
         true
     }
@@ -130,12 +130,10 @@ impl Compiler {
                     }
                 }
                 Call { function, given } => {
-                    let parameters = self.tree.functions[function as usize].parameters.len
+                    let parameters = self.tree.functions[function].parameters.len
                     if given.count as usize > parameters { fail self.wrong(TooManyArguments) }
                     for at in 0..given.count {
-                        if self.tree.exprs[self.tree.items(
-                            given
-                        )[at as usize] as usize] is Variable(name) {
+                        if self.tree.exprs[self.tree.items(given)[at] as usize] is Variable(name) {
                             links.push(Link { owner, name, function, parameter: at })
                         }
                     }
@@ -234,7 +232,7 @@ impl Compiler {
         let own = if self.owner == MAIN {
             0
         } else {
-            self.tree.functions[self.owner as usize].parameters.len
+            self.tree.functions[self.owner].parameters.len
         }
         (a & ~LOCAL) as usize >= own
     }
@@ -243,7 +241,7 @@ impl Compiler {
         if name.local { name.id as u16 | LOCAL } else { name.id as u16 }
     }
     fn special_of(self, name: Name) -> Special {
-        if name.local { Plain } else { special_name(self.tree.globals[name.id as usize]) }
+        if name.local { Plain } else { special_name(self.tree.globals[name.id]) }
     }
     fn table(self, name: Name) -> u16
         fails SyntaxError
@@ -289,7 +287,7 @@ impl Compiler {
     }
 
     fn touches(self, e: u32) -> bool {
-        match self.tree.exprs[e as usize] {
+        match self.tree.exprs[e] {
             Number(_) | Text(_) | Pattern(_) | Variable(_) => false
             Assign { .. } | Change { .. } | Step { .. } | Call { .. } | Getline { .. } => true
             Field(a) | Not(a) | Minus(a) | Plus(a) | Group(a) => self.touches(a)
@@ -352,11 +350,11 @@ impl Compiler {
 
     fn strip(self, e: u32) -> u32 {
         var at = e
-        while self.tree.exprs[at as usize] is Group(inner) { at = inner }
+        while self.tree.exprs[at] is Group(inner) { at = inner }
         at
     }
     fn is_plain(self, e: u32) -> Option<u16> {
-        if self.tree.exprs[e as usize] is Variable(name) && self.special_of(name) == Plain {
+        if self.tree.exprs[e] is Variable(name) && self.special_of(name) == Plain {
             return Some(self.address(name))
         }
         None
@@ -380,7 +378,7 @@ impl Compiler {
         if from != to || self.is_temp(to) { self.emit(Set { to, from }) }
     }
     fn is_clean(self, e: u32) -> bool {
-        match self.tree.exprs[e as usize] {
+        match self.tree.exprs[e] {
             Binary { .. } | Join { .. } | Compare { .. } | Matches { .. } | Minus(_) | Plus(_) |
                 Not(_) | Contains { .. } => true
             Group(a) => self.is_clean(a)
@@ -416,7 +414,7 @@ impl Compiler {
         fails SyntaxError
     {
         let inner = self.strip(e)
-        if self.tree.exprs[inner as usize] is Pattern(text) {
+        if self.tree.exprs[inner] is Pattern(text) {
             return self.constant(Constant.Pattern(text))?
         }
         self.value(e)?
@@ -438,7 +436,7 @@ impl Compiler {
         needs Alloc
         fails SyntaxError
     {
-        match self.tree.exprs[e as usize] {
+        match self.tree.exprs[e] {
             Variable(name) => {
                 if self.is_table(self.owner, name) { fail self.wrong(TableAsScalar) }
                 let at = self.address(name)
@@ -506,8 +504,8 @@ impl Compiler {
         needs Alloc
         fails SyntaxError
     {
-        self.line = self.tree.expr_lines[e as usize]
-        match self.tree.exprs[e as usize] {
+        self.line = self.tree.expr_lines[e]
+        match self.tree.exprs[e] {
             Number(x) => self.number(x)?
             Text(text) => self.constant(Constant.Text(text))?
             Pattern(_) => {
@@ -523,7 +521,7 @@ impl Compiler {
                 self.load(place)?
             }
             Field(index) => {
-                if self.tree.exprs[index as usize] is Number(x) && x >= 0.0 && x < 60000.0 {
+                if self.tree.exprs[index] is Number(x) && x >= 0.0 && x < 60000.0 {
                     if x < 1.0 { return self.whole()? }
                     let to = self.temp()?
                     self.emit(Op.Field { to, index: x as u16 })
@@ -629,7 +627,7 @@ impl Compiler {
                 to
             }
             Minus(a) => {
-                if self.tree.exprs[a as usize] is Number(x) { return self.number(-x)? }
+                if self.tree.exprs[a] is Number(x) { return self.number(-x)? }
                 let x = self.value(a)?
                 let to = self.target(into)?
                 self.emit(Negate { to, a: x })
@@ -680,7 +678,7 @@ impl Compiler {
     fn leaves(self, e: u32, mut into: Vec<u32>)
         needs Alloc
     {
-        if self.tree.exprs[e as usize] is Join { a, b } {
+        if self.tree.exprs[e] is Join { a, b } {
             self.leaves(a, mut into)
             self.leaves(b, mut into)
         } else {
@@ -693,7 +691,7 @@ impl Compiler {
     {
         if self.is_plain(target) is Some(at) {
             self.place(target)?
-            if self.tree.exprs[value as usize] is Join { .. } {
+            if self.tree.exprs[value] is Join { .. } {
                 var leaves: Vec<u32> = []
                 self.leaves(value, mut leaves)
                 if self.is_plain(leaves[0]) == Some(at) && !self.any_touches(leaves[1..]) {
@@ -707,8 +705,7 @@ impl Compiler {
             return at
         }
         let from = self.value(value)?
-        let from =
-            self.guard(from, self.touches(target) || self.tree.exprs[target as usize] is Field(_))?
+        let from = self.guard(from, self.touches(target) || self.tree.exprs[target] is Field(_))?
         let place = self.place(target)?
         self.save(place, from)
         from
@@ -747,7 +744,7 @@ impl Compiler {
                 self.next = before
             }
         }
-        for i in items.len..self.tree.functions[function as usize].parameters.len {
+        for i in items.len..self.tree.functions[function].parameters.len {
             let slot = first + i as u16 | LOCAL
             self.emit(Clear { to: slot })
             self.most = max(self.most, first + i as u16 + 1)
@@ -757,7 +754,7 @@ impl Compiler {
         to
     }
     fn table_argument(self, e: u32) -> Option<u16> {
-        if self.tree.exprs[e as usize] is Variable(name) && self.is_table(self.owner, name) {
+        if self.tree.exprs[e] is Variable(name) && self.is_table(self.owner, name) {
             return Some(self.address(name))
         }
         None
@@ -898,7 +895,7 @@ impl Compiler {
                 let with = self.guard(with, n == 3 && self.touches(items[2]))?
                 let a = if n == 3 {
                     let kept = self.strip(items[2])
-                    match self.tree.exprs[kept as usize] {
+                    match self.tree.exprs[kept] {
                         Variable(_) | Field(_) | Element { .. } => {
                             let p = self.place(kept)?
                             place = Some(p)
@@ -987,8 +984,8 @@ impl Compiler {
         fails SyntaxError
     {
         let mark = self.next
-        self.line = self.tree.expr_lines[e as usize]
-        match self.tree.exprs[e as usize] {
+        self.line = self.tree.expr_lines[e]
+        match self.tree.exprs[e] {
             Group(a) => {
                 self.branch_to(a, when, mut jumps)?
                 return
@@ -998,7 +995,7 @@ impl Compiler {
                 return
             }
             Both { a, b } | Either { a, b } => {
-                let stops = self.tree.exprs[e as usize] is Either { .. }
+                let stops = self.tree.exprs[e] is Either { .. }
                 if when == stops {
                     self.branch_to(a, when, mut jumps)?
                     self.next = mark
@@ -1076,9 +1073,9 @@ impl Compiler {
         needs Alloc
         fails SyntaxError
     {
-        self.line = self.tree.expr_lines[e as usize]
+        self.line = self.tree.expr_lines[e]
         let one = self.number(1.0)?
-        match self.tree.exprs[e as usize] {
+        match self.tree.exprs[e] {
             Group(a) => self.evaluate(a)?
             Step { target, up, .. } => {
                 let place = self.place(target)?
@@ -1090,7 +1087,7 @@ impl Compiler {
                 self.compute(self.step_before(e), None)?
             }
             Change { target, value, how } if how == Arith.Add &&
-                self.tree.exprs[target as usize] is Element { .. } => {
+                self.tree.exprs[target] is Element { .. } => {
                     let b = self.value(value)?
                     let b = self.guard(b, self.touches(target))?
                     if self.place(target)? is Place.Element { table, key } {
@@ -1101,8 +1098,8 @@ impl Compiler {
         }
     }
     fn step_before(mut self, e: u32) -> u32 {
-        if self.tree.exprs[e as usize] is Step { target, up, .. } {
-            self.tree.exprs[e as usize] = Expr.Step { target, up, after: false }
+        if self.tree.exprs[e] is Step { target, up, .. } {
+            self.tree.exprs[e] = Expr.Step { target, up, after: false }
         }
         e
     }
@@ -1138,7 +1135,7 @@ impl Compiler {
         fails SyntaxError
     {
         let mark = self.next
-        match self.tree.statements[s as usize] {
+        match self.tree.statements[s] {
             Nothing => {}
             Block(list) => for inner in self.tree.items(list).to_vec() { self.statement(inner)? }
             Evaluate(e) => self.evaluate(e)?
@@ -1308,7 +1305,7 @@ impl Compiler {
             self.most = count
             self.walks = 0
             for p in 0..count {
-                if self.local_tables[i][p as usize] { self.emit(NeedTable { a: p | LOCAL }) }
+                if self.local_tables[i][p] { self.emit(NeedTable { a: p | LOCAL }) }
             }
             self.statement(self.tree.functions[i].body)?
             self.emit(Op.Return { a: NONE })

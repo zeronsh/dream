@@ -225,7 +225,7 @@ impl Program {
 
     @inline
     pub fn step(self, state: u32, byte: u8) -> Option<u32> {
-        match self.steps[state as usize] {
+        match self.steps[state] {
             Range { low, high, next } => if low <= byte && byte <= high { Some(next) } else { None }
             Table { first, count } => {
                 for arc in self.arcs_of(first, count) {
@@ -245,13 +245,13 @@ impl Builder {
         needs Alloc
         fails PatternError
     {
-        match self.tree.parts[index as usize] {
+        match self.tree.parts[index] {
             Empty => next
             Never => self.program.add(Never)?
             Byte(b) => self.program.add(Range { low: b, high: b, next })?
             Char(c) => self.char(c, next)?
             Bytes(set) => {
-                let arcs: Vec<Arc> = self.tree.sets[set as usize]
+                let arcs: Vec<Arc> = self.tree.sets[set]
                     .iter()
                     .map(|(a, b)| Arc { low: a as u8, high: b as u8, next })
                     .collect()
@@ -271,7 +271,7 @@ impl Builder {
                 var to = next
                 for i in 0..count {
                     let at = if self.program.backward { first + i } else { first + count - 1 - i }
-                    let item = self.tree.children[at as usize]
+                    let item = self.tree.children[at]
                     to = self.part(item, to)?
                 }
                 to
@@ -310,7 +310,7 @@ impl Builder {
         for i in 0..count {
             let item = self.tree.children[(first + i) as usize]
             var word: Vec<u32> = []
-            match self.tree.parts[item as usize] {
+            match self.tree.parts[item] {
                 Empty => {}
                 Sequence(from, len) => word.extend(self.tree.items(from, len))
                 _ => word.push(item)
@@ -323,11 +323,11 @@ impl Builder {
     }
 
     fn span_of(self, unit: u32) -> Option<u32> {
-        match self.tree.parts[unit as usize] {
+        match self.tree.parts[unit] {
             Byte(b) => if b < 128 { Some(b as u32) } else { None }
             Char(c) => Some(c)
-            Chars(set) => if self.tree.sets[set as usize].len > 0 {
-                Some(self.tree.sets[set as usize][0].0)
+            Chars(set) => if self.tree.sets[set].len > 0 {
+                Some(self.tree.sets[set][0].0)
             } else {
                 None
             }
@@ -336,8 +336,8 @@ impl Builder {
     }
 
     fn is_same_unit(self, a: u32, b: u32) -> bool {
-        match (self.tree.parts[a as usize], self.tree.parts[b as usize]) {
-            (Chars(x), Chars(y)) => self.tree.sets[x as usize] == self.tree.sets[y as usize]
+        match (self.tree.parts[a], self.tree.parts[b]) {
+            (Chars(x), Chars(y)) => self.tree.sets[x] == self.tree.sets[y]
             (Chars(_), _) | (_, Chars(_)) => false
             _ => self.span_of(a) == self.span_of(b)
         }
@@ -348,8 +348,8 @@ impl Builder {
     {
         var spans: Vec<(u32, u32)> = []
         for g in groups {
-            match self.tree.parts[g.unit as usize] {
-                Chars(set) => spans.extend(self.tree.sets[set as usize])
+            match self.tree.parts[g.unit] {
+                Chars(set) => spans.extend(self.tree.sets[set])
                 _ => {
                     if self.span_of(g.unit) is Some(c) { spans.push((c, c)) }
                 }
@@ -392,21 +392,21 @@ impl Builder {
         var known: Map<u32, u32> = Map.new()
         var shares = depth < DEEPEST
         for row in rows {
-            let unit = words[row as usize][depth]
+            let unit = words[row][depth]
             let key = self.span_of(unit).or(0)
             if known.get(key) is Some(g) {
-                if !self.is_same_unit(groups[g as usize].unit, unit) {
+                if !self.is_same_unit(groups[g].unit, unit) {
                     shares = false
                     break
                 }
-                groups[g as usize].rows.push(row)
+                groups[g].rows.push(row)
             } else {
                 known.insert(key, groups.len as u32)
                 groups.push(Bunch { unit, rows: [row] })
             }
         }
         if !shares || !self.are_apart(groups) {
-            for row in rows { ways.push(self.rest(words[row as usize], depth, next)?) }
+            for row in rows { ways.push(self.rest(words[row], depth, next)?) }
             return
         }
         for g in groups {
@@ -434,7 +434,7 @@ impl Builder {
     {
         var arcs: Vec<Arc> = []
         for way in ways {
-            match self.program.steps[way as usize] {
+            match self.program.steps[way] {
                 Range { low, high, next } => arcs.push(Arc { low, high, next })
                 Table { first, count } => arcs.extend(self.program.arcs_of(first, count))
                 _ => return self.program.fork(ways)?
@@ -459,7 +459,7 @@ impl Builder {
             let ways: [u32; 2] = if lazy { [next, body] } else { [body, next] }
             let first = self.program.forks.len as u32
             self.program.forks.extend(ways)
-            self.program.steps[hub as usize] = Fork { first, count: 2 }
+            self.program.steps[hub] = Fork { first, count: 2 }
             to = if least > 0 {
                 body
             } else if self.can_be_empty(inner) {
@@ -480,7 +480,7 @@ impl Builder {
     }
 
     fn can_be_empty(self, index: u32) -> bool {
-        match self.tree.parts[index as usize] {
+        match self.tree.parts[index] {
             Empty | Look(_, _) | Around { .. } | Back { .. } | Keep => true
             Never | Byte(_) | Char(_) | Bytes(_) | Chars(_) => false
             Sequence(first, count) =>
@@ -509,7 +509,7 @@ impl Builder {
         needs Alloc
         fails PatternError
     {
-        let ranges = self.tree.sets[set as usize]
+        let ranges = self.tree.sets[set]
         var arcs: Vec<Arc> = []
         for (a, b) in ranges {
             if a < 128 { arcs.push(Arc { low: a as u8, high: min(b, 127) as u8, next }) }
@@ -553,14 +553,14 @@ impl Builder {
         var i = 4usize
         while i > from {
             i -= 1
-            if open[i].live {
-                open[i].live = false
-                let (low, high) = (open[i].low, open[i].high)
-                open[i].arcs.push(Arc { low, high, next: to })
+            let part = mut open[i]
+            if part.live {
+                part.live = false
+                part.arcs.push(Arc { low: part.low, high: part.high, next: to })
             }
-            if i > from && open[i].arcs.len > 0 {
-                to = self.shared(open[i].arcs)?
-                open[i].arcs.clear()
+            if i > from && part.arcs.len > 0 {
+                to = self.shared(part.arcs)?
+                part.arcs.clear()
             }
         }
     }
@@ -581,7 +581,7 @@ impl Builder {
     }
 
     fn is_same(self, state: u32, arcs: [Arc]) -> bool {
-        match self.program.steps[state as usize] {
+        match self.program.steps[state] {
             Range { low, high, next } => arcs.len == 1 && arcs[0] == Arc { low, high, next }
             Table { first, count } => self.program.arcs_of(first, count) == arcs
             _ => false
@@ -850,10 +850,10 @@ impl Walker {
                     self.pending[waiting] = Pending {
                         target: slot
                         restores: true
-                        value: self.held[slot as usize]
+                        value: self.held[slot]
                     }
                     waiting += 1
-                    self.held[slot as usize] = at
+                    self.held[slot] = at
                     next = Some(to)
                 }
             }
@@ -937,7 +937,7 @@ impl Walker {
         var (state, at) = (program.start, start)
         loop {
             var next: Option<u32> = None
-            match program.steps[state as usize] {
+            match program.steps[state] {
                 Accept => if at == end { return Some(true) }
                 Never => {}
                 Range { .. } | Table { .. } => if at < end {
@@ -967,13 +967,13 @@ impl Walker {
                 }
                 Mark { slot, next: to } => {
                     if waiting == self.ways.len { return None }
-                    let before = self.held[slot as usize]
+                    let before = self.held[slot]
                     self.ways[waiting] = Way {
                         target: slot | BACK
                         at: if before == UNSET { u32.MAX } else { (before - start) as u32 }
                     }
                     waiting += 1
-                    self.held[slot as usize] = at
+                    self.held[slot] = at
                     next = Some(to)
                 }
             }

@@ -56,9 +56,9 @@ pub fn style(text: str) -> str
         let code = next else { return "" }
         match code {
             0 => made = Style {}
-            1..=5 => made.on[code as usize] = true
+            1..=5 => made.on[code] = true
             6 => made.on[5] = true
-            7..=9 => made.on[code as usize] = true
+            7..=9 => made.on[code] = true
             30..=38 | 90..=97 => made.ink = color_of(code, mut codes, 30) else { return "" }
             40..=48 | 100..=107 => made.paper = color_of(code, mut codes, 40) else { return "" }
             39 => made.ink = String.new()

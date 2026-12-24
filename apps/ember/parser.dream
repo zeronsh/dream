@@ -178,7 +178,7 @@ impl Parser {
             let _ = self.hoisted.pop()
         }
         mine.reverse()
-        self.tree.scopes[id as usize].functions = self.tree.keep(mine)
+        self.tree.scopes[id].functions = self.tree.keep(mine)
         self.scope = outer
     }
     fn refer(mut self, name: u32, at: u32, writes: bool) -> u32
@@ -192,13 +192,13 @@ impl Parser {
         needs Alloc
         fails SyntaxError
     {
-        let scope = if role == Var { self.tree.functions[self.function as usize].scope } else { self.scope }
+        let scope = if role == Var { self.tree.functions[self.function].scope } else { self.scope }
         if self.tree.find(scope, name) is Some(v) {
             let old = self.tree.variable(v).role
             let new_lexical = role == Let || role == Const || role == Class
             let old_lexical = old == Let || old == Const || old == Class
             if new_lexical || old_lexical { self.wrong("a name is declared twice")? }
-            if role == Function || role == Parameter { self.tree.variables[v as usize].changed = true }
+            if role == Function || role == Parameter { self.tree.variables[v].changed = true }
             return v
         }
         self.tree.declare(scope, name, role, at)
@@ -297,7 +297,7 @@ impl Parser {
                 let name = self.identifier()?
                 let _ = self.declare(name, Function, 0)?
                 let f = self.function_rest(name, Plain, at)?
-                if self.tree.node(f) is Closure(id) { self.tree.functions[id as usize].hoisted = true }
+                if self.tree.node(f) is Closure(id) { self.tree.functions[id].hoisted = true }
                 let target = self.refer(name, at, false)
                 self.held.push(f)
                 self.held.push(target)
@@ -418,9 +418,9 @@ impl Parser {
     }
     fn starts_after(mut self, first: usize, target: u32, at: u32) {
         if self.tree.node(target) is Name(r) {
-            let name = self.tree.references[r as usize].name
-            if self.tree.find(self.scope, name) is Some(v) { self.tree.variables[v as usize].at = at }
-            self.tree.references[r as usize].at = at
+            let name = self.tree.references[r].name
+            if self.tree.find(self.scope, name) is Some(v) { self.tree.variables[v].at = at }
+            self.tree.references[r].at = at
         }
         let _ = first
     }
@@ -435,7 +435,7 @@ impl Parser {
     }
     fn name_value(mut self, target: u32, value: u32) {
         let name = match self.tree.node(target) {
-            Name(r) => self.tree.references[r as usize].name
+            Name(r) => self.tree.references[r].name
             _ => return
         }
         self.name_as(name, value)
@@ -446,7 +446,7 @@ impl Parser {
             Class { name: own, make, .. } if own == EMPTY => make
             _ => return
         }
-        if self.tree.functions[id as usize].shown == EMPTY { self.tree.functions[id as usize].shown = name }
+        if self.tree.functions[id].shown == EMPTY { self.tree.functions[id].shown = name }
     }
     fn target(mut self, role: Role?) -> u32
         needs Alloc
@@ -541,7 +541,7 @@ impl Parser {
         fails SyntaxError
     {
         match self.tree.node(e) {
-            Name(r) => self.tree.references[r as usize].writes = true
+            Name(r) => self.tree.references[r].writes = true
             Field { maybe: false, .. } | Index { maybe: false, .. } | SuperField { .. } => {}
             _ => self.wrong("this cannot be assigned to")?
         }
@@ -554,7 +554,7 @@ impl Parser {
         self.expect_kind(LParen)?
         let outer = self.scope
         let scope = self.open_scope()
-        self.tree.scopes[scope as usize].loops = true
+        self.tree.scopes[scope].loops = true
         let t = self.now()
         let next = self.after(1)
         let kind: Declares? = if t.kind != Name {
@@ -651,7 +651,7 @@ impl Parser {
         self.expect_kind(LBrace)?
         let outer = self.scope
         let scope = self.open_scope()
-        self.tree.scopes[scope as usize].cases = true
+        self.tree.scopes[scope].cases = true
         let from = self.held.len
         while !self.eat(RBrace) {
             let here = self.now().at
@@ -965,7 +965,7 @@ impl Parser {
                         let scope = self.open_scope()
                         let own = self.declare(name, Const, 0)?
                         let f = self.function_rest(name, Plain, at)?
-                        self.tree.variables[own as usize].at = self.now().at
+                        self.tree.variables[own].at = self.now().at
                         let target = self.refer(name, at, false)
                         self.close_scope(scope, outer)
                         let bind = self.add(Bind { target, value: f }, at)
@@ -1115,10 +1115,10 @@ impl Parser {
         let (id, outer, parent) = begun
         self.close_scope(self.scope, outer)
         self.function = parent
-        let at = self.tree.functions[id as usize].at
-        self.tree.functions[id as usize].params = params
-        self.tree.functions[id as usize].body = body
-        self.tree.functions[id as usize].end = self.tokens[self.i - 1].end
+        let at = self.tree.functions[id].at
+        self.tree.functions[id].params = params
+        self.tree.functions[id].body = body
+        self.tree.functions[id].end = self.tokens[self.i - 1].end
         self.add(Closure(id), at)
     }
     fn parameters(mut self) -> List
@@ -1231,10 +1231,10 @@ impl Parser {
         if make == NONE {
             make = self.standard_constructor(name, parent != NONE, at)
         }
-        self.tree.functions[make as usize].is_class = true
+        self.tree.functions[make].is_class = true
         if self.tree.find(scope, name) is Some(v) && name != EMPTY {
             own = self.refer(name, self.now().at, false)
-            self.tree.variables[v as usize].at = self.now().at
+            self.tree.variables[v].at = self.now().at
         }
         self.close_scope(scope, outer)
         let c = self.add(Class { name, parent, make, members, fields: initial, own }, at)

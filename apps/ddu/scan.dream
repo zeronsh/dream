@@ -732,15 +732,17 @@ fn count_folders_once(mut tree: Tree)
     for i in 0..tree.folders.len {
         let f = tree.folders[i]
         if f.name.len == 0 { continue }
-        let above_gone = f.parent != NOWHERE && tree.folders[f.parent].gone
+        let above = f.parent
+        let above_gone = above != NOWHERE && tree.folders[above].gone
         if !f.gone && !above_gone { continue }
-        tree.folders[i].gone = true
-        tree.folders[i].disk = 0
-        tree.folders[i].apparent = 0
-        tree.folders[i].items = 0
+        let f = mut tree.folders[i]
+        f.gone = true
+        f.disk = 0
+        f.apparent = 0
+        f.items = 0
         tree.folder_count -= min(1, tree.folder_count)
-        if f.parent != NOWHERE && !above_gone {
-            tree.folders[f.parent].items -= min(1, tree.folders[f.parent].items)
+        if above != NOWHERE && !above_gone {
+            tree.folders[above].items -= min(1, tree.folders[above].items)
         }
     }
 }
@@ -811,7 +813,7 @@ pub fn gather(workers: [Worker], root: str, wish: Wish, known: Known) -> Tree
     for _ in 0..most { tree.folders.push(Folder {}) }
     for w in workers {
         for m in w.made {
-            tree.folders[m.id as usize] = Folder {
+            tree.folders[m.id] = Folder {
                 parent: if m.parent == NO_PARENT { NOWHERE } else { m.parent as usize },
                 order: m.order,
                 depth: m.depth as usize,

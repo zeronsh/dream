@@ -114,7 +114,7 @@ fn make_code() -> Code {
         for symbol in 0..256usize {
             if LENGTHS[symbol] as usize != size { continue }
             made.codes[symbol] = next
-            made.symbols[place as usize] = symbol as u8
+            made.symbols[place] = symbol as u8
             if size <= 10 {
                 let from = (next << (10 - size as u32)) as usize
                 for i in 0..1usize << (10 - size) {
@@ -131,7 +131,7 @@ fn make_code() -> Code {
 
 pub fn shortened_len(text: [u8]) -> usize {
     var bits = 0usize
-    for b in text { bits += LENGTHS[b as usize] as usize }
+    for b in text { bits += LENGTHS[b] as usize }
     (bits + 7) / 8
 }
 
@@ -141,8 +141,8 @@ fn shorten(text: [u8], mut into: Vec<u8>)
     var held = 0u64
     var have = 0u32
     for b in text {
-        let size = LENGTHS[b as usize] as u32
-        held = held << size | CODE.codes[b as usize] as u64
+        let size = LENGTHS[b] as u32
+        held = held << size | CODE.codes[b] as u64
         have += size
         while have >= 8 {
             have -= 8
@@ -170,9 +170,9 @@ fn lengthen(bytes: [u8], mut into: Vec<u8>) -> bool
         if size == 0 {
             size = 11
             while size < 31 {
-                let place = (held >> (64 - size)) as u32 -% CODE.first[size as usize]
-                if place < CODE.count[size as usize] {
-                    symbol = CODE.symbols[(CODE.start[size as usize] + place) as usize]
+                let place = (held >> (64 - size)) as u32 -% CODE.first[size]
+                if place < CODE.count[size] {
+                    symbol = CODE.symbols[(CODE.start[size] + place) as usize]
                     break
                 }
                 size += 1

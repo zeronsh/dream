@@ -167,23 +167,23 @@ impl Compiler {
     fn finish(mut self) {
         for i in 0..self.code.ins.len {
             let handler = self.code.handlers[i]
-            if handler != NONE { self.code.handlers[i] = self.labels[handler as usize] }
+            if handler != NONE { self.code.handlers[i] = self.labels[handler] }
             let x = self.code.ins[i]
             self.code.ins[i] = match x {
-                Jump(to) => Jump(self.labels[to as usize])
-                Fork(to) => Fork(self.labels[to as usize])
-                Falsy { a, to } => Falsy { a, to: self.labels[to as usize] }
-                Truthy { a, to } => Truthy { a, to: self.labels[to as usize] }
-                Try { mark, handler } => Try { mark, handler: self.labels[handler as usize] }
-                Unless { op, a, b, to } => Unless { op, a, b, to: self.labels[to as usize] }
+                Jump(to) => Jump(self.labels[to])
+                Fork(to) => Fork(self.labels[to])
+                Falsy { a, to } => Falsy { a, to: self.labels[to] }
+                Truthy { a, to } => Truthy { a, to: self.labels[to] }
+                Try { mark, handler } => Try { mark, handler: self.labels[handler] }
+                Unless { op, a, b, to } => Unless { op, a, b, to: self.labels[to] }
                 TakeNext { to, of, at, done } => TakeNext {
                     to,
                     of,
                     at,
-                    done: self.labels[done as usize]
+                    done: self.labels[done]
                 }
-                NextItem { to, done } => NextItem { to, done: self.labels[done as usize] }
-                IfSet { slot, to } => IfSet { slot, to: self.labels[to as usize] }
+                NextItem { to, done } => NextItem { to, done: self.labels[done] }
+                IfSet { slot, to } => IfSet { slot, to: self.labels[to] }
                 _ => x
             }
         }
@@ -192,7 +192,7 @@ impl Compiler {
     fn unit_code(mut self, mut h: Heap, index: u32)
         needs Alloc
     {
-        let job = self.jobs[index as usize]
+        let job = self.jobs[index]
         while self.code.units.len < self.jobs.len { self.code.units.push(Unit {}) }
         self.unit = index
         self.slots = PARAMS
@@ -217,8 +217,8 @@ impl Compiler {
                 self.emit(Return { v: r.v, path: r.p })
             }
             Func(f) => {
-                let func = self.program.tree.funcs[f as usize]
-                let ids = self.program.funcs[f as usize].params
+                let func = self.program.tree.funcs[f]
+                let ids = self.program.funcs[f].params
                 var env = job.env
                 self.slots = PARAMS + 3 * func.count
                 for i in 0..func.count {
@@ -242,7 +242,7 @@ impl Compiler {
             size: self.slots,
             consts: move consts
         }
-        self.code.units[index as usize] = move unit
+        self.code.units[index] = move unit
     }
 
     pub fn slot(mut self) -> u32 {
@@ -259,7 +259,7 @@ impl Compiler {
         self.labels.push(NONE)
         self.labels.len as u32 - 1
     }
-    pub fn place(mut self, label: u32) { self.labels[label as usize] = self.code.ins.len as u32 }
+    pub fn place(mut self, label: u32) { self.labels[label] = self.code.ins.len as u32 }
     pub fn emit(mut self, i: Ins)
         needs Alloc
     {
@@ -314,7 +314,7 @@ impl Compiler {
     pub fn find(self, env: u32, key: u32) -> (Bound, u32)? {
         var at = env
         while at != NONE {
-            let e = self.envs[at as usize]
+            let e = self.envs[at]
             if e.key == key { return Some((e.bound, at)) }
             at = e.next
         }
@@ -324,7 +324,7 @@ impl Compiler {
         var n = 0u32
         var at = self.unit
         while at != unit {
-            at = self.jobs[at as usize].parent
+            at = self.jobs[at].parent
             n += 1
         }
         n
@@ -588,7 +588,7 @@ impl Compiler {
             Label { body, .. } => {
                 let slot = self.slot()
                 self.emit(Label(slot))
-                let id = if self.program.links[node as usize] is Var(id) { id } else { 0 }
+                let id = if self.program.links[node] is Var(id) { id } else { 0 }
                 let inner = self.bind(env, id, Slot { unit: self.unit, slot })
                 self.gen(mut h, body, at, inner)
             }
@@ -617,7 +617,7 @@ impl Compiler {
     fn variable(mut self, node: u32, env: u32) -> u32
         needs Alloc
     {
-        if self.program.links[node as usize] is Var(id) {
+        if self.program.links[node] is Var(id) {
             if self.find(env, id) is Some((Slot { unit, slot }, _)) {
                 return self.local(unit, slot)
             }
@@ -855,9 +855,9 @@ impl Compiler {
     fn ids_of(self, pattern: u32, mut ids: Vec<u32>)
         needs Alloc
     {
-        match self.program.tree.patterns[pattern as usize] {
+        match self.program.tree.patterns[pattern] {
             Bind(_) => {
-                let id = self.program.pattern_ids[pattern as usize]
+                let id = self.program.pattern_ids[pattern]
                 if !ids.contains(id) { ids.push(id) }
             }
             Items { first, count } => {
@@ -865,9 +865,9 @@ impl Compiler {
             }
             Fields { first, count } => {
                 for i in first..first + count {
-                    let id = self.program.field_ids[i as usize]
+                    let id = self.program.field_ids[i]
                     if id != NONE && !ids.contains(id) { ids.push(id) }
-                    let inner = self.program.tree.fields[i as usize].pattern
+                    let inner = self.program.tree.fields[i].pattern
                     if inner != NONE { self.ids_of(inner, mut ids) }
                 }
             }
@@ -912,7 +912,7 @@ impl Compiler {
     fn find_until(self, env: u32, key: u32, stop: u32) -> u32? {
         var at = env
         while at != stop && at != NONE {
-            let e = self.envs[at as usize]
+            let e = self.envs[at]
             if e.key == key && e.bound is Slot { slot, .. } { return Some(slot) }
             at = e.next
         }
@@ -936,9 +936,9 @@ impl Compiler {
     {
         var seen = x
         var inner = env
-        match self.program.tree.patterns[pattern as usize] {
+        match self.program.tree.patterns[pattern] {
             Bind(_) => {
-                inner = self.bind(env, self.program.pattern_ids[pattern as usize], Slot {
+                inner = self.bind(env, self.program.pattern_ids[pattern], Slot {
                     unit: self.unit,
                     slot: x.v
                 })
@@ -954,11 +954,11 @@ impl Compiler {
             }
             Fields { first, count } => {
                 for i in first..first + count {
-                    let f = self.program.tree.fields[i as usize]
+                    let f = self.program.tree.fields[i]
                     let key = self.value(mut h, f.key, v, inner)
                     seen = self.picked(x.v, seen, key)
                     if f.bind != NONE {
-                        inner = self.bind(inner, self.program.field_ids[i as usize], Slot {
+                        inner = self.bind(inner, self.program.field_ids[i], Slot {
                             unit: self.unit,
                             slot: seen.v
                         })
@@ -1100,7 +1100,7 @@ impl Compiler {
                 }
             }
             Call { .. } => {
-                if self.program.links[node as usize] is Param(id) &&
+                if self.program.links[node] is Param(id) &&
                     self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _))
                 {
                     self.cond(mut h, inner, v, other, no)
@@ -1113,8 +1113,7 @@ impl Compiler {
     }
 
     fn is_not(self, node: u32) -> bool {
-        self.program.tree.node(node) is Call { .. } &&
-            self.program.links[node as usize] is Native(Not)
+        self.program.tree.node(node) is Call { .. } && self.program.links[node] is Native(Not)
     }
 
     fn cond_value(mut self, mut h: Heap, node: u32, v: u32, env: u32, no: u32)
@@ -1378,7 +1377,7 @@ impl Compiler {
             Pipe { a, b } => self.strides(mut h, a, v, env, is_first, mut out) &&
                 self.strides(mut h, b, v, env, false, mut out)
             Call { .. } => {
-                if self.program.links[node as usize] is Param(id) &&
+                if self.program.links[node] is Param(id) &&
                     self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _))
                 {
                     return self.strides(mut h, inner, v, other, is_first, mut out)
@@ -1395,7 +1394,7 @@ impl Compiler {
             Negate(a) => self.is_computed(a)
             Pipe { b, .. } => self.is_computed(b)
             As { body, .. } | Def { body, .. } => self.is_computed(body)
-            Call { .. } => match self.program.links[node as usize] {
+            Call { .. } => match self.program.links[node] {
                 Native(f) => !(f is ToNumber | Item | Length)
                 Special(s) => s is InputLine
                 _ => false
@@ -1407,7 +1406,7 @@ impl Compiler {
     fn call(mut self, mut h: Heap, node: u32, first: u32, count: u32, at: Cur, env: u32) -> Cur
         needs Alloc
     {
-        match self.program.links[node as usize] {
+        match self.program.links[node] {
             Func(f) => self.call_func(mut h, f, first, at, env)
             Param(id) => {
                 let (bound, _) = self.find(env, id) else { return self.nothing(at) }
@@ -1433,7 +1432,7 @@ impl Compiler {
                 let groups = self.fusion.groups_at(at.v)
                 if f is Length && groups != NONE {
                     let to = self.slot()
-                    self.emit(Groups { to, table: self.fusion.streams[groups as usize].table })
+                    self.emit(Groups { to, table: self.fusion.streams[groups].table })
                     return self.made(at, to)
                 }
                 let step: Step? = match f {
@@ -1721,7 +1720,7 @@ impl Compiler {
         match self.program.tree.node(node) {
             Each { of, quiet } => quiet && self.program.tree.node(of) is Identity
             Call { .. } => {
-                self.program.links[node as usize] is Param(id) &&
+                self.program.links[node] is Param(id) &&
                     self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _)) &&
                     self.is_each_quiet(inner, other)
             }
@@ -1732,9 +1731,9 @@ impl Compiler {
     fn call_func(mut self, mut h: Heap, f: u32, first: u32, at: Cur, env: u32) -> Cur
         needs Alloc
     {
-        let known = self.program.funcs[f as usize]
+        let known = self.program.funcs[f]
         if known.special is Some(s) && self.looped(mut h, s, first, at, env) is Some(r) { return r }
-        let func = self.program.tree.funcs[f as usize]
+        let func = self.program.tree.funcs[f]
         var home = ROOT
         var inner = NONE
         if self.find(env, FUNC | f) is Some((Def { unit }, at)) {
@@ -1759,10 +1758,10 @@ impl Compiler {
                 env,
                 unit: self.unit
             })
-            if values[i as usize] != NOWHERE {
+            if values[i] != NOWHERE {
                 inner = self.bind(inner, known.params + 2 * i + 1, Slot {
                     unit: self.unit,
-                    slot: values[i as usize]
+                    slot: values[i]
                 })
             }
         }
@@ -1784,10 +1783,10 @@ impl Compiler {
     ) -> Cur
         needs Alloc
     {
-        let params = self.program.funcs[f as usize].params
+        let params = self.program.funcs[f].params
         var args: Vec<Arg> = []
         for i in 0..values.len as u32 {
-            let slot = values[i as usize]
+            let slot = values[i]
             if slot != NOWHERE && !self.program.plain_params.contains(params + 2 * i) {
                 args.push(Nothing)
             } else {
@@ -1819,7 +1818,7 @@ impl Compiler {
         needs Alloc
     {
         if self.program.tree.node(node) is Call { count: 0, .. } &&
-            self.program.links[node as usize] is Param(id)
+            self.program.links[node] is Param(id)
         {
             match self.find(env, id) {
                 Some((Thunk { node: inner, env: other, unit }, _)) =>

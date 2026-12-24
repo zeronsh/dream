@@ -30,7 +30,7 @@ fn roots() -> [i16; 128] {
         let power = (i as u8).reverse_bits() >> 1
         var x = 65536 % Q
         for _ in 0..power { x = x * 17 % Q }
-        all[i as usize] = if x > Q / 2 { (x - Q) as i16 } else { x as i16 }
+        all[i] = if x > Q / 2 { (x - Q) as i16 } else { x as i16 }
     }
     all
 }

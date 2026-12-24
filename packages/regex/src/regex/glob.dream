@@ -334,7 +334,7 @@ impl Glob {
                         }
                     }
                     Set(i) => {
-                        if at < text.len && holds(self.sets[i as usize], text[at]) {
+                        if at < text.len && holds(self.sets[i], text[at]) {
                             at += 1
                             op += 1
                             continue
@@ -439,7 +439,7 @@ impl Glob {
                     One => if on(at) && byte != b'/' { self.enter(plan, mut next, at + 1) }
                     Any => if on(at) { self.enter(plan, mut next, at + 1) }
                     Set(k) => {
-                        if on(at) && holds(self.sets[k as usize], byte) {
+                        if on(at) && holds(self.sets[k], byte) {
                             self.enter(plan, mut next, at + 1)
                         }
                     }
@@ -514,7 +514,7 @@ impl Table {
     @inline
     fn find(self, text: [u8], ignore_case: bool) -> Option<u32> {
         self.index.find(Key { text, ignore_case }, |n| {
-            same(self.entries[n as usize].of(self.text), text, ignore_case)
+            same(self.entries[n].of(self.text), text, ignore_case)
         })
     }
     fn add(mut self, text: [u8], rule: usize, only_folders: bool, ignore_case: bool)
@@ -522,8 +522,8 @@ impl Table {
     {
         let rule = rule as u32 + 1
         if self.find(text, ignore_case) is Some(n) {
-            self.entries[n as usize].for_folders = rule
-            if !only_folders { self.entries[n as usize].for_files = rule }
+            self.entries[n].for_folders = rule
+            if !only_folders { self.entries[n].for_files = rule }
             return
         }
         let from = self.text.len as u32
@@ -535,7 +535,7 @@ impl Table {
             for_folders: rule
         })
         self.index.insert(self.entries.len as u32 - 1, |n, mut h| {
-            Key { text: self.entries[n as usize].of(self.text), ignore_case }.hash(mut h)
+            Key { text: self.entries[n].of(self.text), ignore_case }.hash(mut h)
         })
     }
 }
@@ -576,7 +576,7 @@ impl GlobSet {
 
     fn look_up(self, table: Table, key: [u8], folder: bool, best: usize) -> usize {
         let n = table.find(key, self.ignore_case) else { return best }
-        let e = table.entries[n as usize]
+        let e = table.entries[n]
         max(best, if folder { e.for_folders } else { e.for_files } as usize)
     }
 
@@ -596,7 +596,7 @@ impl GlobSet {
             i -= 1
             let General { rule, plan } = self.general[i]
             if (rule as usize) < best { break }
-            let r: view Rule = self.rules[rule as usize]
+            let r: view Rule = self.rules[rule]
             if r.only_folders && !folder { continue }
             if r.glob.plan_matches(plan as usize, if r.by_name { name } else { path }) {
                 return Some(rule as usize)

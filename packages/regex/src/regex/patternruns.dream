@@ -69,7 +69,7 @@ impl Written {
     fn add(mut self, part: u32)
         needs Alloc
     {
-        match self.tree.parts[part as usize] {
+        match self.tree.parts[part] {
             Empty | Keep | Around { .. } => {}
             Never => self.items.push(Item.One(ByteSet {}))
             Byte(b) => self.items.push(Item.One(ByteSet.of(b)))
@@ -84,7 +84,7 @@ impl Written {
             }
             Look(look, unicode) => self.items.push(Item.Look(look, unicode))
             Sequence(first, count) => {
-                for i in first..first + count { self.add(self.tree.children[i as usize]) }
+                for i in first..first + count { self.add(self.tree.children[i]) }
             }
             Group(inner, _) | Atomic(inner) => self.add(inner)
             Repeat { inner, least, most, .. } => {
@@ -104,7 +104,7 @@ impl Written {
     fn members(self, part: u32) -> (ByteSet, bool) {
         var set = ByteSet {}
         var is_wide = false
-        match self.tree.parts[part as usize] {
+        match self.tree.parts[part] {
             Empty | Keep | Never | Look(_, _) | Around { .. } => {}
             Byte(b) => set.add(b)
             Char(c) => {
@@ -113,10 +113,10 @@ impl Written {
                 is_wide = n > 1
             }
             Bytes(s) => {
-                for (a, b) in self.tree.sets[s as usize] { for c in a..=b { set.add(c as u8) } }
+                for (a, b) in self.tree.sets[s] { for c in a..=b { set.add(c as u8) } }
             }
             Chars(s) => {
-                for (a, b) in self.tree.sets[s as usize] {
+                for (a, b) in self.tree.sets[s] {
                     if a < 128 { for c in a..=min(b, 127) { set.add(c as u8) } }
                     is_wide |= b >= 128
                 }
@@ -124,7 +124,7 @@ impl Written {
             }
             Sequence(first, count) | Choice(first, count) => {
                 for i in first..first + count {
-                    let (more, wide) = self.members(self.tree.children[i as usize])
+                    let (more, wide) = self.members(self.tree.children[i])
                     set.unite(more)
                     is_wide |= wide
                 }
@@ -234,27 +234,23 @@ pub fn runs_of(tree: Tree, line_end: u8) -> Option<Runs>
                     drafts.push(Draft {})
                 }
                 let last = drafts.len - 1
-                if drafts[last].sets.len == LONGEST_RUN {
-                    drafts[last].gap = Some(set)
+                let draft = mut drafts[last]
+                if draft.sets.len == LONGEST_RUN {
+                    draft.gap = Some(set)
                     continue
                 }
-                if drafts[last].sets.len == 0 && look is Some((l, unicode)) {
-                    drafts[last].before = Some(written.beside(l, unicode, set, true))
+                if draft.sets.len == 0 && look is Some((l, unicode)) {
+                    draft.before = Some(written.beside(l, unicode, set, true))
                 }
-                drafts[last].sets.push(set)
+                draft.sets.push(set)
                 look = None
             }
             Any(set) => {
-                if drafts[last].sets.len == 0 { return None }
-                finish(written, mut drafts[last], look)
+                let draft = mut drafts[last]
+                if draft.sets.len == 0 { return None }
+                finish(written, mut draft, look)
                 look = None
-                if drafts[last].gap is Some(gap) {
-                    var both = gap
-                    both.unite(set)
-                    drafts[last].gap = Some(both)
-                } else {
-                    drafts[last].gap = Some(set)
-                }
+                if draft.gap is Some(mut gap) { gap.unite(set) } else { draft.gap = Some(set) }
             }
             Look(l, unicode) => look = Some((l, unicode))
         }

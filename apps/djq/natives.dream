@@ -515,9 +515,7 @@ impl Distinct {
                     if d.firsts.len * 2 > d.table.len { d.grow() }
                     break
                 }
-                if d.hashes[id as usize] == hash &&
-                    h.bytes(items[d.firsts[id as usize] as usize]) == t
-                {
+                if d.hashes[id] == hash && h.bytes(items[d.firsts[id] as usize]) == t {
                     d.ids.push(id)
                     break
                 }
@@ -550,17 +548,17 @@ impl Distinct {
         }
         order.sort_unstable_by(|a, b| {
             if a.order != b.order { return a.order.cmp(b.order) }
-            h.bytes(items[self.firsts[a.at as usize] as usize])
-                .cmp(h.bytes(items[self.firsts[b.at as usize] as usize]))
+            h.bytes(items[self.firsts[a.at] as usize])
+                .cmp(h.bytes(items[self.firsts[b.at] as usize]))
         })
         var places: Vec<u32> = []
         defer places.free()
         places.resize(self.firsts.len, 0)
-        for id in self.ids { places[id as usize] += 1 }
+        for id in self.ids { places[id] += 1 }
         var from = 0u32
         for r in order {
-            let n = places[r.at as usize]
-            places[r.at as usize] = from
+            let n = places[r.at]
+            places[r.at] = from
             from += n
         }
         var sorted: Vec<u32> = []
@@ -608,7 +606,7 @@ pub fn sorted(mut h: Heap, v: u64, keys: u64, message: str) -> Vec<u32>
     } else {
         order.sort_by(|a, b| {
             if a.order != b.order { return a.order.cmp(b.order) }
-            h.compare(items[a.at as usize], items[b.at as usize], 0) else { is_deep = true; Equal }
+            h.compare(items[a.at], items[b.at], 0) else { is_deep = true; Equal }
         })
     }
     if is_deep { fail wrong(mut h, message) }

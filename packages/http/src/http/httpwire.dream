@@ -30,8 +30,8 @@ const CLASS: [u8; 256] = comptime classes()
 fn classes() -> [u8; 256] {
     var table = [0u8; 256]
     for c in 0x21..0x7fusize { if c != 0x23 { table[c] |= TARGET } }
-    for b in "!#$%&'*+-.^_`|~".bytes() { table[b as usize] |= TOKEN }
-    for b in "-._~!$&'()*+,;=:[]%".bytes() { table[b as usize] |= HOST }
+    for b in "!#$%&'*+-.^_`|~".bytes() { table[b] |= TOKEN }
+    for b in "-._~!$&'()*+,;=:[]%".bytes() { table[b] |= HOST }
     for c in 0..256usize {
         let b = c as u8
         if b >= b'0' && b <= b'9' || b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' {
@@ -543,7 +543,7 @@ impl Body {
                     self.count_extra()?
                     if b == b'\r' {
                         self.place = LastEnd
-                    } else if CLASS[b as usize] & TOKEN != 0 {
+                    } else if CLASS[b] & TOKEN != 0 {
                         self.place = TrailerName
                     } else {
                         fail bad_chunk()
@@ -553,7 +553,7 @@ impl Body {
                     self.count_extra()?
                     if b == b':' {
                         self.place = TrailerValue
-                    } else if CLASS[b as usize] & TOKEN == 0 {
+                    } else if CLASS[b] & TOKEN == 0 {
                         fail bad_chunk()
                     }
                 }

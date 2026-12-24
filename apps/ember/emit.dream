@@ -111,7 +111,7 @@ pub fn emit(mut en: Engine, move tree: Tree, move names: Names, e: Epoch) -> u32
     m.with_fields = [false; count]
     for _ in 0..count { m.captures.push([]) }
     m.written = [false; m.names.len() as usize]
-    for r in m.tree.references { if r.variable == NONE && r.writes { m.written[r.name as usize] = true } }
+    for r in m.tree.references { if r.variable == NONE && r.writes { m.written[r.name] = true } }
     m.name_literals()
     for (i, n) in m.tree.nodes.iter().enumerate() {
         match n {
@@ -152,10 +152,10 @@ pub fn emit(mut en: Engine, move tree: Tree, move names: Names, e: Epoch) -> u32
     for id in 0..count as u32 {
         let start = en.captures.len() as u32
         let owner = m.tree.function(id).parent
-        for v in m.captures[id as usize] {
+        for v in m.captures[id] {
             let own = m.tree.variable(v).function == owner
             let place = if own {
-                match m.homes[v as usize] {
+                match m.homes[v] {
                     Register(r) | Box(r) => r
                     _ => 0
                 }
@@ -166,7 +166,7 @@ pub fn emit(mut en: Engine, move tree: Tree, move names: Names, e: Epoch) -> u32
         }
         var c = en.codes.get((m.code_base + id) as usize)
         c.captures = start
-        c.captured = m.captures[id as usize].len as u8
+        c.captured = m.captures[id].len as u8
         en.codes.set((m.code_base + id) as usize, c)
     }
     m.code_base
@@ -257,23 +257,23 @@ impl Emitter {
             for b in self.tree.list(all) {
                 let Bind { target, value } = self.tree.node(b) else { continue }
                 let Name(r) = self.tree.node(target) else { continue }
-                let v = self.tree.references[r as usize].variable
+                let v = self.tree.references[r].variable
                 if v == NONE || value == NONE { continue }
                 let x = self.tree.variable(v)
                 if x.writes != 0 { continue }
-                if calm.contains(i as u32) { settled[v as usize] = true }
+                if calm.contains(i as u32) { settled[v] = true }
                 if self.tree.node(value) is Number(_) | Text(_) | True | False {
-                    literals[v as usize] = value
-                    targets[target as usize] = true
+                    literals[v] = value
+                    targets[target] = true
                 }
             }
         }
         for i in 0..self.tree.nodes.len {
             let Name(r) = self.tree.nodes[i] else { continue }
-            let ref = self.tree.references[r as usize]
+            let ref = self.tree.references[r]
             let v = ref.variable
-            if v == NONE || ref.before || ref.loose && !settled[v as usize] || targets[i] || literals[v as usize] == NONE { continue }
-            self.tree.nodes[i] = self.tree.node(literals[v as usize])
+            if v == NONE || ref.before || ref.loose && !settled[v] || targets[i] || literals[v] == NONE { continue }
+            self.tree.nodes[i] = self.tree.node(literals[v])
         }
     }
     fn list(self, l: List) -> Vec<u32>
@@ -329,7 +329,7 @@ impl Emitter {
         self.labels.push(NONE)
         self.labels.len as u32 - 1
     }
-    fn mark(mut self, label: u32) { self.labels[label as usize] = self.raws.len as u32 }
+    fn mark(mut self, label: u32) { self.labels[label] = self.raws.len as u32 }
     fn jump(mut self, op: usize, a: u8, label: u32)
         needs Alloc
     {
@@ -369,7 +369,7 @@ impl Emitter {
         x.early && x.is_lexical() || self.is_late_this(v)
     }
     fn index_of_capture(self, f: u32, v: u32) -> u8? {
-        for (i, x) in self.captures[f as usize].iter().enumerate() { if x == v { return Some(i as u8) } }
+        for (i, x) in self.captures[f].iter().enumerate() { if x == v { return Some(i as u8) } }
         None
     }
     fn capture(mut self, f: u32, v: u32) -> u8
@@ -379,9 +379,9 @@ impl Emitter {
         if self.index_of_capture(f, v) is Some(i) { return i }
         let parent = self.tree.function(f).parent
         if parent != self.tree.variable(v).function { let _ = self.capture(parent, v)? }
-        if self.captures[f as usize].len >= 240 { self.wrong("a function captures too many variables")? }
-        self.captures[f as usize].push(v)
-        self.captures[f as usize].len as u8 - 1
+        if self.captures[f].len >= 240 { self.wrong("a function captures too many variables")? }
+        self.captures[f].push(v)
+        self.captures[f].len as u8 - 1
     }
 
     fn function(mut self, mut en: Engine, id: u32, e: Epoch)
@@ -415,7 +415,7 @@ impl Emitter {
         }
         for (i, p) in params.iter().enumerate() {
             let inside = if self.node(p) is Standard { target, .. } { target } else { p }
-            if self.node(inside) is Name(r) { self.homes[self.tree.references[r as usize].variable as usize] = Register(i as u8 + 1) }
+            if self.node(inside) is Name(r) { self.homes[self.tree.references[r].variable as usize] = Register(i as u8 + 1) }
         }
         let fixed = params.iter().filter(|p| !(self.node(p) is Rest(_))).count()
         if id == 0 { self.globals(mut en, f.scope) }
@@ -445,15 +445,15 @@ impl Emitter {
                 _ => p
             }
             if self.node(inside) is Name(r) {
-                let v = self.tree.references[r as usize].variable
-                if self.is_boxed(v) && self.homes[v as usize] == Register(i as u8 + 1) {
+                let v = self.tree.references[r].variable
+                if self.is_boxed(v) && self.homes[v] == Register(i as u8 + 1) {
                     self.op(NEW_BOX, i as u8 + 1, i as u8 + 1, 1)
-                    self.homes[v as usize] = Box(i as u8 + 1)
+                    self.homes[v] = Box(i as u8 + 1)
                 }
             }
         }
         self.functions_of(mut en, f.scope, e)?
-        if self.with_fields[id as usize] && f.form == Constructor { self.initialize(0)? }
+        if self.with_fields[id] && f.form == Constructor { self.initialize(0)? }
         for s in self.list(f.body) { self.statement(mut en, s, e)? }
         self.finish_return()?
         var c = en.codes.get((self.code_base + id) as usize)
@@ -463,7 +463,7 @@ impl Emitter {
         self.done(mut en, id, e)
     }
     fn is_at(self, target: u32, r: u8) -> bool {
-        if self.node(target) is Name(x) { self.homes[self.tree.references[x as usize].variable as usize] == Register(r) } else { false }
+        if self.node(target) is Name(x) { self.homes[self.tree.references[x].variable as usize] == Register(r) } else { false }
     }
     fn finish_return(mut self)
         needs Alloc
@@ -502,7 +502,7 @@ impl Emitter {
     {
         let scope = self.tree.function(self.f).scope
         let v = self.tree.find(scope, THIS) else { self.wrong("a constructor does not call super")? }
-        match self.homes[v as usize] {
+        match self.homes[v] {
             Register(r) => r
             Box(r) => {
                 let t = self.temp()?
@@ -545,7 +545,7 @@ impl Emitter {
         }
         var ops: Vec<u8> = Vec.with_capacity(self.raws.len)
         for x in self.raws { ops.push(x.op) }
-        let captured = self.captures[self.f as usize].len
+        let captured = self.captures[self.f].len
         if ops.is_empty || captured > 249 || !check(ops, steps, values.len, captured) { panic("steps that do not fit together") }
         let at = en.heap.add_steps(steps, ops, values, captured)
         for i in 0..self.raws.len {
@@ -558,7 +558,7 @@ impl Emitter {
             plain.push(Plain { op: x.op as usize, a: x.a, b: x.b, c: x.c, d: x.d, to: if self.forms[i] == LABEL { self.labels[x.k as usize] as usize } else { 0 } })
         }
         var caught: Vec<Caught> = []
-        for g in self.guards { caught.push(Caught { from: self.labels[g.from as usize] as usize, to: self.labels[g.to as usize] as usize, target: self.labels[g.label as usize] as usize }) }
+        for g in self.guards { caught.push(Caught { from: self.labels[g.from] as usize, to: self.labels[g.to] as usize, target: self.labels[g.label] as usize }) }
         for d in dying(plain, caught) { let _ = en.fates.push(d as u8) }
         while en.ops.len() < en.heap.steps() { en.note(0, 0, 0) }
         while en.fates.len() < en.heap.steps() { let _ = en.fates.push(0) }
@@ -576,7 +576,7 @@ impl Emitter {
         c.guards = en.guards.len() as u32
         c.guarded = self.guards.len as u32
         for g in self.guards {
-            let _ = en.guards.push(Guard { from: first + self.labels[g.from as usize], to: first + self.labels[g.to as usize], target: first + self.labels[g.label as usize], register: g.register })
+            let _ = en.guards.push(Guard { from: first + self.labels[g.from], to: first + self.labels[g.to], target: first + self.labels[g.label], register: g.register })
         }
         en.codes.set((self.code_base + id) as usize, c)
         fusing.settle_all(mut en, first as usize, self.raws.len)
@@ -595,7 +595,7 @@ impl Emitter {
             let x = self.tree.variable(v)
             if self.is_global(v) {
                 let root = en.global(en.keys.get((self.base + x.name) as usize))
-                self.homes[v as usize] = Global(root)
+                self.homes[v] = Global(root)
                 if x.is_lexical() { en.heap.set_root(root, Value.hole()) } else { en.heap.set_root(root, Value.undefined()) }
             }
             v = x.next
@@ -610,13 +610,13 @@ impl Emitter {
         let form = self.tree.function(self.f).form
         while v != NONE {
             let x = self.tree.variable(v)
-            if x.role == Arguments && self.homes[v as usize] == Nowhere {
+            if x.role == Arguments && self.homes[v] == Nowhere {
                 let params = self.list(self.tree.function(self.f).params)
                 if params.iter().any(|p| self.node(p) is Rest(_)) { self.wrong("'arguments' beside a rest parameter is not supported")? }
                 let r = self.temp()?
                 self.op(ARGUMENTS, r, 0, 0)
                 if self.is_boxed(v) { self.op(NEW_BOX, r, r, 1) }
-                self.homes[v as usize] = if self.is_boxed(v) { Box(r) } else { Register(r) }
+                self.homes[v] = if self.is_boxed(v) { Box(r) } else { Register(r) }
             }
             v = x.next
         }
@@ -625,34 +625,34 @@ impl Emitter {
             let x = self.tree.variable(v)
             let id = v
             v = x.next
-            if self.homes[id as usize] != Nowhere && (whole || x.scope == 0) { continue }
+            if self.homes[id] != Nowhere && (whole || x.scope == 0) { continue }
             match x.role {
                 This => {
-                    if form != Derived { self.homes[id as usize] = Register(0); continue }
+                    if form != Derived { self.homes[id] = Register(0); continue }
                     let r = self.temp()?
                     if self.is_boxed(id) {
                         self.op(NEW_BOX, r, 0, 0)
-                        self.homes[id as usize] = Box(r)
+                        self.homes[id] = Box(r)
                     } else {
                         self.load(r, Hole)
-                        self.homes[id as usize] = Register(r)
+                        self.homes[id] = Register(r)
                     }
                     continue
                 }
                 Target => {
                     if form != Derived { self.wrong("new.target is only supported in constructors of derived classes")? }
-                    self.homes[id as usize] = Register(0)
+                    self.homes[id] = Register(0)
                     continue
                 }
                 Home => {
-                    self.homes[id as usize] = Register(0)
+                    self.homes[id] = Register(0)
                     continue
                 }
                 _ => {}
             }
             let r = self.temp()?
             let boxed = self.is_boxed(id)
-            self.homes[id as usize] = if boxed { Box(r) } else { Register(r) }
+            self.homes[id] = if boxed { Box(r) } else { Register(r) }
             if x.is_lexical() {
                 if boxed { self.op(NEW_BOX, r, 0, 0) } else if x.early { self.load(r, Hole) }
             } else {
@@ -666,20 +666,20 @@ impl Emitter {
         fails CompileError
     {
         for from in self.list(self.tree.scope(scope).functions) {
-            let (f, target) = (self.tree.kids[from as usize], self.tree.kids[from as usize + 1])
+            let (f, target) = (self.tree.kids[from], self.tree.kids[from as usize + 1])
             let mark = self.top
             let r = self.any(mut en, f, e)?
             self.bind(mut en, target, r, e)?
             self.top = mark
         }
     }
-    fn variable_of(self, r: u32) -> u32 { self.tree.references[r as usize].variable }
+    fn variable_of(self, r: u32) -> u32 { self.tree.references[r].variable }
 
     fn read(mut self, mut en: Engine, r: u32, want: u8?, e: Epoch) -> u8
         needs Alloc
         fails CompileError
     {
-        let ref = self.tree.references[r as usize]
+        let ref = self.tree.references[r]
         let v = ref.variable
         if v == NONE {
             let to = if want is Some(w) { w } else { self.temp()? }
@@ -694,7 +694,7 @@ impl Emitter {
                 self.load(to, Real(f64.INFINITY))
             } else {
                 let root = en.global(en.keys.get((self.base + ref.name) as usize))
-                self.global_read(to, root, !self.written[ref.name as usize], ref.name)
+                self.global_read(to, root, !self.written[ref.name], ref.name)
             }
             return to
         }
@@ -705,10 +705,10 @@ impl Emitter {
             self.named(if self.is_boxed(v) { GET_CAPTURED_BOX } else { GET_CAPTURE }, to, i, 0, x.name)
             return to
         }
-        match self.homes[v as usize] {
+        match self.homes[v] {
             Global(root) => {
                 let to = if want is Some(w) { w } else { self.temp()? }
-                let steady = !x.changed && x.role != Var || self.steady[v as usize] && self.f != 0
+                let steady = !x.changed && x.role != Var || self.steady[v] && self.f != 0
                 self.global_read(to, root, steady, x.name)
                 to
             }
@@ -738,7 +738,7 @@ impl Emitter {
         needs Alloc
         fails CompileError
     {
-        let ref = self.tree.references[r as usize]
+        let ref = self.tree.references[r]
         let v = ref.variable
         if v == NONE {
             let root = en.global(en.keys.get((self.base + ref.name) as usize))
@@ -751,9 +751,9 @@ impl Emitter {
             let i = self.capture(self.f, v)?
             return self.named(SET_CAPTURED_BOX, value, i, check, x.name)
         }
-        match self.homes[v as usize] {
+        match self.homes[v] {
             Global(root) => {
-                if self.f == 0 && self.loops == 0 && first && x.writes <= if x.role == Var { 1 } else { 0 } { self.steady[v as usize] = true }
+                if self.f == 0 && self.loops == 0 && first && x.writes <= if x.role == Var { 1 } else { 0 } { self.steady[v] = true }
                 self.raw(Raw { op: if first { START_GLOBAL } else { SET_GLOBAL } as u8, a: value, c: check, k: root as i32, name: self.base + x.name }, 0)
             }
             Register(at) => {
@@ -785,7 +785,7 @@ impl Emitter {
         }
         self.expression(mut en, n, None, e)?
     }
-    fn is_this(self, n: u32) -> bool { if self.node(n) is Name(r) { self.tree.references[r as usize].name == THIS } else { false } }
+    fn is_this(self, n: u32) -> bool { if self.node(n) is Name(r) { self.tree.references[r].name == THIS } else { false } }
     fn is_place(self, n: u32) -> bool {
         match self.node(n) {
             Name(_) => self.local(n) is Some(_)
@@ -1117,7 +1117,7 @@ impl Emitter {
         let (c, p, proto) = (first, first + 1, first + 2)
         if parent != NONE { self.into(mut en, parent, p, e)? }
         self.waiting.push(make)
-        self.with_fields[make as usize] = fields != NONE
+        self.with_fields[make] = fields != NONE
         self.raw(Raw { op: CLOSURE as u8, a: c, k: (self.code_base + make) as i32 }, 0)
         self.raw(Raw { op: CLASS as u8, a: c, b: p, c: if parent != NONE { 1 } else { 0 }, d: proto }, 0)
         let mark = self.top
@@ -1173,7 +1173,7 @@ impl Emitter {
             }
             TypeOf => {
                 if self.node(of) is Name(r) && self.variable_of(r) == NONE {
-                    let name = self.tree.references[r as usize].name
+                    let name = self.tree.references[r].name
                     let word = self.names.text(name)
                     if word != b"undefined" && word != b"NaN" && word != b"Infinity" {
                         let root = en.global(en.keys.get((self.base + name) as usize))
@@ -1198,7 +1198,7 @@ impl Emitter {
         let Name(r) = self.node(n) else { return None }
         let v = self.variable_of(r)
         if v == NONE || self.tree.variable(v).function != self.f || self.is_checked(v) || self.tree.variable(v).role == Const { return None }
-        if self.homes[v as usize] is Register(at) { Some(at) } else { None }
+        if self.homes[v] is Register(at) { Some(at) } else { None }
     }
     fn update(mut self, mut en: Engine, by: i32, before: bool, of: u32, to: u8, used: bool, e: Epoch)
         needs Alloc
@@ -1278,7 +1278,7 @@ impl Emitter {
         }
         let p = self.place_of(mut en, target, value, e)?
         if self.node(target) is Name(r) && self.variable_of(r) != NONE && self.is_late_this(self.variable_of(r)) { return self.any(mut en, value, e)? }
-        if self.node(target) is Name(r) && self.tree.function(self.f).form == Fields && self.tree.references[r as usize].name == THIS {
+        if self.node(target) is Name(r) && self.tree.function(self.f).form == Fields && self.tree.references[r].name == THIS {
             let Object(l) = self.node(value) else { return 0 }
             let mark = self.top
             let this = self.any(mut en, target, e)?
@@ -1360,7 +1360,7 @@ impl Emitter {
             Null => Value.null().simple()
             True => Value.truth(true).simple()
             False => Value.truth(false).simple()
-            Name(r) => if self.variable_of(r) == NONE && self.names.text(self.tree.references[r as usize].name) == b"undefined" { Value.undefined().simple() } else { 0 }
+            Name(r) => if self.variable_of(r) == NONE && self.names.text(self.tree.references[r].name) == b"undefined" { Value.undefined().simple() } else { 0 }
             _ => 0
         }
     }
@@ -1531,7 +1531,7 @@ impl Emitter {
             _ => {
                 self.into(mut en, callee, a, e)?
                 with = 0
-                if self.node(callee) is Name(r) { name = self.base + self.tree.references[r as usize].name }
+                if self.node(callee) is Name(r) { name = self.base + self.tree.references[r].name }
             }
         }
         if maybe { self.leave_chain(a) }
@@ -1576,7 +1576,7 @@ impl Emitter {
         }
         self.supers += 1
         if self.node(this) is Name(r) { self.write(mut en, r, out, true)? }
-        if self.with_fields[self.f as usize] { self.initialize(out)? }
+        if self.with_fields[self.f] { self.initialize(out)? }
         self.op(MOVE, to, out, 0)
     }
 
@@ -1830,7 +1830,7 @@ impl Emitter {
         }
         if self.node(target) is Name(r) && self.is_direct(value) {
             let v = self.variable_of(r)
-            if self.homes[v as usize] is Register(at) {
+            if self.homes[v] is Register(at) {
                 self.into(mut en, value, at, e)?
                 self.top = mark
                 return
@@ -1857,7 +1857,7 @@ impl Emitter {
     {
         var v = self.tree.scope(scope).variables
         while v != NONE {
-            if self.homes[v as usize] is Box(at) {
+            if self.homes[v] is Box(at) {
                 let t = self.temp()?
                 self.op(GET_BOX, t, at, 0)
                 self.op(NEW_BOX, at, t, 1)

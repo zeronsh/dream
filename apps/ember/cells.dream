@@ -1432,7 +1432,7 @@ impl Heap {
     pub fn typed(mut self, shape: u32, items: u8, buffer: Buffer, offset: usize, len: usize, _e: Epoch) -> Typed? from _e
         requires items <= 8
     {
-        let size = SIZES[items as usize] as usize
+        let size = SIZES[items] as usize
         if offset % size != 0 || offset > buffer.len() || len > (buffer.len() - offset) / size { return None }
         if !self.fits(shape, 5) { panic("a shape for larger objects") }
         let c = Cell { at: self.cell(48, shape, TYPED, 0, 5), alive: [] }
@@ -1615,8 +1615,8 @@ impl Heap {
             } else {
                 self.live += x.live as usize * size
                 if x.live as usize * size < BLOCK / 4 * 3 {
-                    x.link = self.avail[x.class as usize]
-                    self.avail[x.class as usize] = b as u32
+                    x.link = self.avail[x.class]
+                    self.avail[x.class] = b as u32
                 }
             }
             self.blocks.set(b, x)

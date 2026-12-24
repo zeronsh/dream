@@ -318,7 +318,7 @@ impl Fields {
 }
 
 @inline
-pub fn is_quoted(page: [u8], s: Span) -> bool { s.from < s.to && page[s.from as usize] == b'"' }
+pub fn is_quoted(page: [u8], s: Span) -> bool { s.from < s.to && page[s.from] == b'"' }
 
 pub fn inside_quotes(page: [u8], s: Span) -> Option<Span> {
     let (from, to) = (s.from as usize + 1, s.to as usize)

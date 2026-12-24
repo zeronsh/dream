@@ -150,13 +150,13 @@ impl Tree {
         first
     }
     pub fn line_of(self, place: Place) -> usize {
-        let text = self.sources[place.file as usize].text.bytes()
+        let text = self.sources[place.file].text.bytes()
         text[..min(place.start as usize, text.len)].count(b'\n') + 1
     }
     pub fn located(self, message: str, place: Place) -> String
         needs Alloc
     {
-        let source = self.sources[place.file as usize]
+        let source = self.sources[place.file]
         let text = source.text.bytes()
         let start = min(place.start as usize, text.len)
         var from = start
@@ -173,8 +173,8 @@ impl Tree {
         let text = self.located(message, place)
         self.errors.push(move text)
     }
-    pub fn word(self, id: u32) -> str { self.words[id as usize] }
-    pub fn node(self, id: u32) -> Node { self.nodes[id as usize] }
+    pub fn word(self, id: u32) -> str { self.words[id] }
+    pub fn node(self, id: u32) -> Node { self.nodes[id] }
     pub fn part(self, first: u32, i: u32) -> u32 { self.lists[(first + i) as usize] }
 }
 
@@ -951,7 +951,7 @@ impl Parser {
         if is_text(v) { return }
         let place = Place {
             file: self.file,
-            start: tree.places[key as usize].start,
+            start: tree.places[key].start,
             end: self.tokens[self.at - 1].end
         }
         tree.complain("Cannot use {kind_name(v)} ({shortened(h, v)}) as object key", place)

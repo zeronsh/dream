@@ -199,7 +199,7 @@ impl Maker {
         fails PatternError
     {
         let back = self.back
-        match self.tree.parts[index as usize] {
+        match self.tree.parts[index] {
             Empty => next
             Never => self.add(Never)?
             Byte(byte) => self.add(Byte { byte, back, next })?
@@ -219,7 +219,7 @@ impl Maker {
                 var to = next
                 for i in 0..count {
                     let at = if back { first + i } else { first + count - 1 - i }
-                    let item = self.tree.children[at as usize]
+                    let item = self.tree.children[at]
                     to = self.part(item, to)?
                 }
                 to
@@ -278,10 +278,10 @@ impl Maker {
                 let check = self.add(Moved { slot, again: hub, out: next })?
                 let body = self.part(inner, check)?
                 let enter = self.add(Mark { slot, next: body })?
-                self.acts[hub as usize] = split(enter, next, lazy)
+                self.acts[hub] = split(enter, next, lazy)
             } else {
                 let body = self.part(inner, hub)?
-                self.acts[hub as usize] = split(body, next, lazy)
+                self.acts[hub] = split(body, next, lazy)
             }
             to = hub
         } else {
@@ -292,7 +292,7 @@ impl Maker {
         }
         for _ in 0..least { to = self.part(inner, to)? }
         if lazy || self.back || most < 2 { return to }
-        let (set, wide) = match self.tree.parts[inner as usize] {
+        let (set, wide) = match self.tree.parts[inner] {
             Bytes(set) => (set, false)
             Chars(set) => (set, true)
             Byte(byte) => {
@@ -323,10 +323,10 @@ impl Maker {
     fn begins(self, act: u32, bit: u8, mut table: [u8], mut left: u32) -> bool {
         if left == 0 { return false }
         left -= 1
-        match self.acts[act as usize] {
+        match self.acts[act] {
             Never => true
             Byte { byte, back: false, .. } => {
-                table[byte as usize] |= bit
+                table[byte] |= bit
                 true
             }
             Char { back: false, .. } => {
@@ -334,16 +334,16 @@ impl Maker {
                 true
             }
             Bytes { set, back: false, .. } => {
-                mark(self.tree.sets[set as usize], false, bit, mut table)
+                mark(self.tree.sets[set], false, bit, mut table)
                 true
             }
             Chars { set, back: false, .. } => {
-                mark(self.tree.sets[set as usize], true, bit, mut table)
+                mark(self.tree.sets[set], true, bit, mut table)
                 true
             }
             Run(which) => {
-                let run = self.runs[which as usize]
-                mark(self.tree.sets[run.set as usize], run.wide, bit, mut table)
+                let run = self.runs[which]
+                mark(self.tree.sets[run.set], run.wide, bit, mut table)
                 run.least > 0 || self.begins(run.next, bit, mut table, mut left)
             }
             Split { first, second, .. } => self.begins(first, bit, mut table, mut left) &&
@@ -357,7 +357,7 @@ impl Maker {
     }
 
     fn can_be_empty(self, index: u32) -> bool {
-        match self.tree.parts[index as usize] {
+        match self.tree.parts[index] {
             Empty | Look(_, _) | Around { .. } | Back { .. } | Keep => true
             Never | Byte(_) | Char(_) | Bytes(_) | Chars(_) => false
             Sequence(first, count) =>
@@ -381,8 +381,8 @@ fn split(body: u32, next: u32, lazy: bool) -> Act {
 fn mark(set: [(u32, u32)], wide: bool, bit: u8, mut table: [u8]) {
     let edge: u32 = if wide { 127 } else { 255 }
     for (low, high) in set {
-        if low <= edge { for b in low..=min(high, edge) { table[b as usize] |= bit } }
-        if high > edge { for b in edge + 1..256 { table[b as usize] |= bit } }
+        if low <= edge { for b in low..=min(high, edge) { table[b] |= bit } }
+        if high > edge { for b in edge + 1..256 { table[b] |= bit } }
     }
 }
 
@@ -432,7 +432,7 @@ impl Exact {
     @inline
     fn is_in(self, set: u32, byte: u8) -> bool {
         let kind = self.members[min(set as usize, self.members.len / 256 - 1) * 256 + byte as usize]
-        kind == 1 || kind == 2 && has(self.sets[set as usize], byte as u32)
+        kind == 1 || kind == 2 && has(self.sets[set], byte as u32)
     }
 
     fn stretch(self, run: Run, text: [u8], from: usize, known: Known) -> Option<(usize, usize)> {
@@ -453,14 +453,14 @@ impl Exact {
             }
             let byte = text[at]
             if byte < 128 || !run.wide {
-                let kind = members[byte as usize]
-                if kind == 0 || kind == 2 && !has(self.sets[run.set as usize], byte as u32) {
+                let kind = members[byte]
+                if kind == 0 || kind == 2 && !has(self.sets[run.set], byte as u32) {
                     break
                 }
                 at += 1
             } else {
                 let Some((c, n)) = decode(text, at) else { break }
-                if !has(self.sets[run.set as usize], c) { break }
+                if !has(self.sets[run.set], c) { break }
                 at += n
             }
             count += 1
@@ -540,7 +540,7 @@ impl Trail {
             if self.steps > MOST_STEPS && !self.noted { self.gave_up = true }
             if self.gave_up { return None }
             var next = NOBODY
-            match exact.acts[act as usize] {
+            match exact.acts[act] {
                 Accept => {
                     self.keep_restores(floor)
                     return Some(at)
@@ -579,7 +579,7 @@ impl Trail {
                     }
                 } else {
                     let found = if back { decode_before(text, at) } else { decode(text, at) }
-                    if found is Some((c, n)) && has(exact.sets[set as usize], c) {
+                    if found is Some((c, n)) && has(exact.sets[set], c) {
                         at = if back { at - min(n, at) } else { at + n }
                         next = to
                     }
@@ -603,7 +603,7 @@ impl Trail {
                     }
                 }
                 Run(which) => {
-                    let run = exact.runs[which as usize]
+                    let run = exact.runs[which]
                     if self.noted {
                         next = run.plain
                     } else if exact.stretch(run, text, at, self.known) is Some((low, end)) {
@@ -633,7 +633,7 @@ impl Trail {
                     next = to
                 }
                 Moved { slot, again, out } => {
-                    next = if self.slots[slot as usize] == at { out } else { again }
+                    next = if self.slots[slot] == at { out } else { again }
                 }
                 Keep { next: to } => {
                     self.set_slot(0, at)
@@ -682,13 +682,13 @@ impl Trail {
                 if self.points.len <= floor { return None }
                 let Some(point) = self.points.pop() else { return None }
                 match point.does {
-                    Restores => self.slots[point.act as usize] = point.at
+                    Restores => self.slots[point.act] = point.at
                     Fails => {
                         let bit = self.bit(exact, point.act, point.at)
                         self.failed[bit >> 6] |= 1u64 << (bit & 63) as u32
                     }
                     Gives => {
-                        if exact.acts[point.act as usize] is Run(which) {
+                        if exact.acts[point.act] is Run(which) {
                             if self.give(
                                 exact,
                                 text,
@@ -696,7 +696,7 @@ impl Trail {
                                 point.low,
                                 point.at
                             ) is Some(place) {
-                                act = exact.runs[which as usize].next
+                                act = exact.runs[which].next
                                 at = place
                                 break
                             }
@@ -718,8 +718,8 @@ impl Trail {
     }
 
     fn give(mut self, exact: Exact, text: [u8], act: u32, low: usize, end: usize) -> Option<usize> {
-        let Run(which) = exact.acts[act as usize] else { return None }
-        let run = exact.runs[which as usize]
+        let Run(which) = exact.acts[act] else { return None }
+        let run = exact.runs[which]
         var at = end
         while exact.way(run.after, text, at) & 1 == 0 {
             if at <= low { return None }
@@ -730,9 +730,9 @@ impl Trail {
     }
 
     fn set_slot(mut self, slot: u32, at: usize) {
-        let before = self.slots[slot as usize]
+        let before = self.slots[slot]
         self.push(slot, Restores, before)
-        self.slots[slot as usize] = at
+        self.slots[slot] = at
     }
 
     fn keep_restores(mut self, floor: usize) {
@@ -749,7 +749,7 @@ impl Trail {
     fn undo(mut self, floor: usize) {
         while self.points.len > floor {
             let Some(point) = self.points.pop() else { return }
-            if point.does is Restores { self.slots[point.act as usize] = point.at }
+            if point.does is Restores { self.slots[point.act] = point.at }
         }
     }
 }

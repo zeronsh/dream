@@ -890,7 +890,7 @@ impl Alphabet {
 
 comptime fn mark_edges(mut edges: Vec<bool>, ranges: [(u32, u32)]) {
     for (a, b) in ranges {
-        edges[a as usize] = true
+        edges[a] = true
         edges[b as usize + 1] = true
     }
 }

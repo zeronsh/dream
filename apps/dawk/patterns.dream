@@ -85,16 +85,16 @@ impl Patterns {
             self.passing.remove(i)
             self.oldest = 0
         }
-        self.all[which as usize].holders += 1
-        if self.all[which as usize].uses < OFTEN { self.give_room(which as usize, OFTEN)? }
+        self.all[which].holders += 1
+        if self.all[which].uses < OFTEN { self.give_room(which as usize, OFTEN)? }
         which
     }
     pub fn let_go(mut self, which: u32)
         needs Alloc
         fails PatternProblem
     {
-        self.all[which as usize].holders -= 1
-        if self.all[which as usize].holders > 0 { return }
+        self.all[which].holders -= 1
+        if self.all[which].holders > 0 { return }
         self.give_room(which as usize, 1)?
         self.passing.push(which)
     }
@@ -138,7 +138,7 @@ impl Patterns {
         if self.known is None { self.known = Some(Map.new()) }
         if self.known is Some(known) &&
             known.get(key) is Some(which) &&
-            self.all[which as usize].text.as_slice() == text
+            self.all[which].text.as_slice() == text
         {
             return which
         }
@@ -156,7 +156,7 @@ impl Patterns {
         if self.passing.len >= KEPT {
             which = self.passing[self.oldest % self.passing.len]
             self.oldest += 1
-            let old = replace(mut self.all[which as usize], move made)
+            let old = replace(mut self.all[which], move made)
             let old_key = hash_of(old.text)
             match mut self.known {
                 Some(mut known) => { known.remove(old_key) }
@@ -173,8 +173,8 @@ impl Patterns {
         }
         which
     }
-    pub fn source(self, which: u32) -> [u8] { self.all[which as usize].text }
-    pub fn reached_end(self, which: u32) -> bool { self.all[which as usize].cache.reached_end() }
+    pub fn source(self, which: u32) -> [u8] { self.all[which].text }
+    pub fn reached_end(self, which: u32) -> bool { self.all[which].cache.reached_end() }
     pub fn groups(mut self, which: u32, text: [u8], from: usize) -> [usize]
         needs Alloc
         fails PatternProblem

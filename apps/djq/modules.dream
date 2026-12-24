@@ -265,7 +265,7 @@ impl Loader {
         out = put(mut h, out, "deps", deps)
         var defs = h.new_array(parsed.funcs.len)
         for f in parsed.funcs {
-            let func = program.tree.funcs[f as usize]
+            let func = program.tree.funcs[f]
             let text: String = "{program.tree.word(func.name)}/{func.count}"
             let v = h.new_text(text.bytes())
             defs = h.push(defs, v)

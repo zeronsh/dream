@@ -204,7 +204,7 @@ impl Lexer {
         if b.is_digit() || b == b'.' && self.peek(1).is_digit() { return self.number()? }
         if b == b'"' || b == b'\'' { return self.quoted(b, mut names)? }
         if b == b'`' { return self.template(mut names, true)? }
-        if b == b'\}' && self.open.last() is Some(o) && self.tokens[o as usize].kind == Template {
+        if b == b'\}' && self.open.last() is Some(o) && self.tokens[o].kind == Template {
             let _ = self.open.pop()
             return self.template(mut names, false)?
         }
@@ -235,13 +235,13 @@ impl Lexer {
             LParen | LBracket | LBrace => self.open.push(here)
             RParen | RBracket | RBrace => {
                 let Some(o) = self.open.pop() else { self.wrong("a bracket that was not opened")? }
-                let wanted: Kind = match self.tokens[o as usize].kind {
+                let wanted: Kind = match self.tokens[o].kind {
                     LParen => RParen
                     LBracket => RBracket
                     _ => RBrace
                 }
                 if wanted != kind { self.wrong("another bracket is open")? }
-                self.tokens[o as usize].id = here
+                self.tokens[o].id = here
             }
             _ => {}
         }

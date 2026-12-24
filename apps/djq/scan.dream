@@ -200,8 +200,8 @@ impl Scanner {
             return self.built(b, at, m, FULL, mut h)?
         }
         let inside = if self.depth > SHALLOW { FULL } else { OPAQUE }
-        if self.members[m as usize].rough > 0 {
-            self.members[m as usize].rough -= 1
+        if self.members[m].rough > 0 {
+            self.members[m].rough -= 1
             return self.built(b, at, m, inside, mut h)?
         }
         let (tight, neat) = (self.is_tight, self.is_neat)
@@ -213,12 +213,12 @@ impl Scanner {
         self.is_tight = tight
         self.is_neat = neat
         if !is_good {
-            let penalty = self.members[m as usize].penalty
-            self.members[m as usize].rough = penalty
-            self.members[m as usize].penalty = min(penalty * 2 + 1, MOST_PENALTY)
+            let penalty = self.members[m].penalty
+            self.members[m].rough = penalty
+            self.members[m].penalty = min(penalty * 2 + 1, MOST_PENALTY)
             return self.built(b, at, m, inside, mut h)?
         }
-        self.members[m as usize].penalty >>= 1
+        self.members[m].penalty >>= 1
         h.refers = true
         (h.span(TAG_RAW, at + h.shift, end - at), end)
     }
@@ -242,18 +242,18 @@ impl Scanner {
     fn opener(mut self, m: u32, want: u32) -> u32
         needs Alloc
     {
-        let first = self.members[m as usize].inner
-        if first != NONE && self.members[first as usize].want == want { return first }
+        let first = self.members[m].inner
+        if first != NONE && self.members[first].want == want { return first }
         self.new_opener(m, want)
     }
     @noinline
     fn new_opener(mut self, m: u32, want: u32) -> u32
         needs Alloc
     {
-        var at = self.members[m as usize].inner
+        var at = self.members[m].inner
         while at != NONE {
-            if self.members[at as usize].want == want { return at }
-            at = self.members[at as usize].sibling
+            if self.members[at].want == want { return at }
+            at = self.members[at].sibling
         }
         let made = self.members.len as u32
         self.members.push(Member {
@@ -261,9 +261,9 @@ impl Scanner {
             len: 0,
             key: 0,
             want,
-            sibling: self.members[m as usize].inner
+            sibling: self.members[m].inner
         })
-        self.members[m as usize].inner = made
+        self.members[m].inner = made
         made
     }
 
@@ -271,8 +271,8 @@ impl Scanner {
     fn is_at(self, b: [u8], at: usize, m: u32) -> bool {
         if m as usize >= self.members.len || b.len < WIDE || at > b.len - WIDE { return false }
         let here: Simd<u8, 32> = Simd.load(b[at..at + WIDE])
-        let wanted: Simd<u8, 32> = Simd.load(self.members[m as usize].head[..])
-        here.lanes_eq(wanted).mask() | self.members[m as usize].mask == 0xffff_ffff
+        let wanted: Simd<u8, 32> = Simd.load(self.members[m].head[..])
+        here.lanes_eq(wanted).mask() | self.members[m].mask == 0xffff_ffff
     }
 
     fn run(mut self, b: [u8], from: usize, opener: u32, mut h: Heap) -> Run
@@ -281,11 +281,11 @@ impl Scanner {
     {
         var (at, m) = (from, opener)
         while b.len >= 2 * WIDE && at < b.len - 2 * WIDE && m as usize < self.members.len {
-            let next = self.members[m as usize].next
+            let next = self.members[m].next
             if !self.is_at(b, at, next) { break }
-            at += self.members[next as usize].len as usize
+            at += self.members[next].len as usize
             m = next
-            if self.members[m as usize].want != OMIT { return Run { member: m, at, is_met: true } }
+            if self.members[m].want != OMIT { return Run { member: m, at, is_met: true } }
             let end = end_of_leaf(b, at)
             at = if end != 0 { end } else { self.skip(b, at, m, NOTHING, mut h)? }
         }
@@ -303,11 +303,9 @@ impl Scanner {
             if at >= limit { return 0 }
             let c = b[at]
             if c == b'\{' {
-                let inner = self.members[m as usize].inner
+                let inner = self.members[m].inner
                 if deep >= above.len || inner as usize >= self.members.len { return 0 }
-                if self.members[inner as usize].want != want ||
-                    self.members[inner as usize].is_wild
-                {
+                if self.members[inner].want != want || self.members[inner].is_wild {
                     return self.stumbled(first)
                 }
                 above[deep] = m
@@ -355,7 +353,7 @@ impl Scanner {
                     deep -= 1
                     continue
                 }
-                var next = self.members[m as usize].next
+                var next = self.members[m].next
                 if !self.is_at(b, at, next) {
                     if b[at] == b'\}' {
                         at += 1
@@ -365,7 +363,7 @@ impl Scanner {
                     }
                     next = self.known_at(b, at, m)
                     if next == NONE {
-                        let is_empty = self.members[m as usize].len == 0 && b[at + 1] == b'\}'
+                        let is_empty = self.members[m].len == 0 && b[at + 1] == b'\}'
                         if !is_empty && b[at] > 32 { return self.stumbled(first) }
                         if !is_empty { is_tight = false }
                         at = if is_empty { at + 1 } else { past_blanks(b, at)? }
@@ -376,10 +374,10 @@ impl Scanner {
                         continue
                     }
                 }
-                at += self.members[next as usize].len as usize
+                at += self.members[next].len as usize
                 m = next
-                if !self.members[m as usize].is_plain { is_tight = false }
-                if !self.members[m as usize].is_neat { self.is_neat = false }
+                if !self.members[m].is_plain { is_tight = false }
+                if !self.members[m].is_neat { self.is_neat = false }
                 break
             }
         }
@@ -387,22 +385,22 @@ impl Scanner {
 
     @noinline
     fn stumbled(mut self, m: u32) -> usize {
-        let falls = min(self.members[m as usize].falls * 2 + 1, MOST_PENALTY)
-        self.members[m as usize].falls = falls
-        self.members[m as usize].walks = falls
+        let falls = min(self.members[m].falls * 2 + 1, MOST_PENALTY)
+        self.members[m].falls = falls
+        self.members[m].walks = falls
         0
     }
 
     @noinline
     fn known_at(mut self, b: [u8], at: usize, m: u32) -> u32 {
-        var last = self.members[m as usize].next
+        var last = self.members[m].next
         var tries = 0u32
         while last != NONE && tries < TRIED {
-            let known = self.members[last as usize].sibling
+            let known = self.members[last].sibling
             if self.is_at(b, at, known) {
-                self.members[last as usize].sibling = self.members[known as usize].sibling
-                self.members[known as usize].sibling = self.members[m as usize].next
-                self.members[m as usize].next = known
+                self.members[last].sibling = self.members[known].sibling
+                self.members[known].sibling = self.members[m].next
+                self.members[m].next = known
                 return known
             }
             last = known
@@ -417,9 +415,9 @@ impl Scanner {
         fails Miss
     {
         if at < b.len && b[at] == b'\}' { return Met { member: NONE, at: at + 1 } }
-        let next = self.members[m as usize].next
+        let next = self.members[m].next
         if self.is_at(b, at, next) {
-            return Met { member: next, at: at + self.members[next as usize].len as usize }
+            return Met { member: next, at: at + self.members[next].len as usize }
         }
         self.meet_other(b, at, m, want, is_first, mut h)?
     }
@@ -439,7 +437,7 @@ impl Scanner {
     {
         let near = self.known_at(b, from, m)
         if near != NONE {
-            return Met { member: near, at: from + self.members[near as usize].len as usize }
+            return Met { member: near, at: from + self.members[near].len as usize }
         }
         var at = past_blanks(b, from)?
         if !is_first && b[at] == b'\}' {
@@ -473,8 +471,8 @@ impl Scanner {
         if !is_tight { self.is_tight = false }
         let made = self.learn(b[from..at], m, want, mark, mut h)
         if made != NONE {
-            self.members[made as usize].is_neat = is_neat
-            self.members[made as usize].is_plain = is_tight
+            self.members[made].is_neat = is_neat
+            self.members[made].is_plain = is_tight
             h.text.truncate(mark)
             return Met { member: made, at }
         }
@@ -486,20 +484,20 @@ impl Scanner {
 
     fn known_after(self, m: u32, segment: [u8]) -> u32 {
         if segment.len > WIDE { return NONE }
-        var at = self.members[m as usize].next
+        var at = self.members[m].next
         while at != NONE {
-            if self.members[at as usize].len as usize == segment.len &&
-                self.members[at as usize].head[..segment.len] == segment
+            if self.members[at].len as usize == segment.len &&
+                self.members[at].head[..segment.len] == segment
             {
                 return at
             }
-            at = self.members[at as usize].sibling
+            at = self.members[at].sibling
         }
         NONE
     }
 
     fn wanted(self, want: u32, key: u64, h: Heap) -> u32 {
-        let d = self.demands[want as usize]
+        let d = self.demands[want]
         for f in d.fields {
             if h.same_text(f.0, key) { return f.1 }
         }
@@ -507,7 +505,7 @@ impl Scanner {
     }
 
     fn wanted_text(self, want: u32, key: [u8], h: Heap) -> u32 {
-        let d = self.demands[want as usize]
+        let d = self.demands[want]
         for f in d.fields {
             if h.bytes(f.0) == key { return f.1 }
         }
@@ -542,14 +540,14 @@ impl Scanner {
         }
         var at = m
         loop {
-            if self.members[at as usize].key == key { return NONE }
-            let before = self.members[at as usize].before
+            if self.members[at].key == key { return NONE }
+            let before = self.members[at].before
             if before == NONE { break }
             at = before
         }
-        self.members[at as usize].learned += 1
-        if self.members[at as usize].learned > MOST_LEARNED {
-            self.members[at as usize].is_wild = true
+        self.members[at].learned += 1
+        if self.members[at].learned > MOST_LEARNED {
+            self.members[at].is_wild = true
         }
         let made = self.members.len as u32
         let mask = if segment.len == WIDE { 0u32 } else { 0xffff_ffffu32 << segment.len as u32 }
@@ -558,11 +556,11 @@ impl Scanner {
             len: segment.len as u32,
             key,
             want: self.wanted(want, key, h),
-            sibling: self.members[m as usize].next,
+            sibling: self.members[m].next,
             before: m
         })
-        self.members[m as usize].next = made
-        self.members[made as usize].head[..segment.len].copy_from(segment)
+        self.members[m].next = made
+        self.members[made].head[..segment.len].copy_from(segment)
         made
     }
 
@@ -580,7 +578,7 @@ impl Scanner {
             loop {
                 let e = self.table[at]
                 if e == NONE { break }
-                let y = self.named[e as usize]
+                let y = self.named[e]
                 if x.hash == y.hash && b[x.from..x.from + x.len] == b[y.from..y.from + y.len] {
                     return true
                 }
@@ -741,7 +739,7 @@ impl Scanner {
     {
         self.depth += 1
         if self.depth > DEEPEST { fail Odd }
-        if self.members[opener as usize].is_wild {
+        if self.members[opener].is_wild {
             return self.wild_object(b, from, opener, want, mut h)?
         }
         let start = self.pending.len
@@ -765,15 +763,15 @@ impl Scanner {
             } else {
                 m = met.member
                 inner = m
-                key = self.members[m as usize].key
-                wanted = self.members[m as usize].want
+                key = self.members[m].key
+                wanted = self.members[m].want
             }
             if wanted == OMIT {
                 at = self.skip(b, at, inner, NOTHING, mut h)?
             } else {
                 self.pending.push(key)
                 let may_be = wanted == OPAQUE || b[at] == b'"'
-                let is_tried = may_be && self.members[inner as usize].rough == 0
+                let is_tried = may_be && self.members[inner].rough == 0
                 let end = if is_tried { end_of_leaf(b, at) } else { 0 }
                 let first = if end != 0 { b[at] } else { b't' }
                 if first == b'"' && (wanted == FULL || self.texts_only) {
@@ -802,7 +800,7 @@ impl Scanner {
         } else {
             self.united(b, start, mut h)
         }
-        if !is_known { self.members[opener as usize].is_wild = true }
+        if !is_known { self.members[opener].is_wild = true }
         self.pending.truncate(start)
         (made, at)
     }
@@ -813,7 +811,7 @@ impl Scanner {
     {
         self.depth += 1
         if self.depth > DEEPEST { fail Odd }
-        let each = self.demands[want as usize].each
+        let each = self.demands[want].each
         let start = self.pending.len
         var at = past_blanks(b, from + 1)?
         if b[at] == b']' {
@@ -977,15 +975,15 @@ impl Scanner {
         needs Alloc
         fails Miss
     {
-        if self.members[m as usize].is_large && want == NOTHING && self.in_vain < MOST_IN_VAIN {
+        if self.members[m].is_large && want == NOTHING && self.in_vain < MOST_IN_VAIN {
             if self.far(end_of_value(b, at), at)? is Some(end) {
-                self.members[m as usize].is_large = end - at > LARGE
+                self.members[m].is_large = end - at > LARGE
                 return end
             }
         }
         var end = 0usize
-        if self.members[m as usize].walks > 0 {
-            self.members[m as usize].walks -= 1
+        if self.members[m].walks > 0 {
+            self.members[m].walks -= 1
         } else {
             end = self.glide(b, at, m, want)?
         }
@@ -996,7 +994,7 @@ impl Scanner {
                 self.skip_object(b, at, self.opener(m, want), want, mut h)?
             }
         }
-        if end - at > LARGE { self.members[m as usize].is_large = true }
+        if end - at > LARGE { self.members[m].is_large = true }
         end
     }
 
@@ -1027,7 +1025,7 @@ impl Scanner {
     {
         self.depth += 1
         if self.depth > DEEPEST { fail Odd }
-        if self.members[opener as usize].is_wild {
+        if self.members[opener].is_wild {
             return self.skip_wild_object(b, from, opener, want, mut h)?
         }
         var at = from
@@ -1037,12 +1035,12 @@ impl Scanner {
             at = met.at
             if met.member == NONE { break }
             var inner = opener
-            if met.member == ANONYMOUS { self.members[opener as usize].is_wild = true }
+            if met.member == ANONYMOUS { self.members[opener].is_wild = true }
             if met.member != ANONYMOUS {
                 m = met.member
                 inner = m
-                self.is_tight = self.is_tight && self.members[m as usize].is_plain
-                self.is_neat = self.is_neat && self.members[m as usize].is_neat
+                self.is_tight = self.is_tight && self.members[m].is_plain
+                self.is_neat = self.is_neat && self.members[m].is_neat
             }
             at = self.skip(b, at, inner, want, mut h)?
             if at >= b.len { fail Short }

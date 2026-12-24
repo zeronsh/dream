@@ -208,8 +208,8 @@ impl Tree {
         self.places.push(at)
         self.nodes.len as u32 - 1
     }
-    pub fn node(self, id: u32) -> Node { self.nodes[id as usize] }
-    pub fn at(self, id: u32) -> u32 { self.places[id as usize] }
+    pub fn node(self, id: u32) -> Node { self.nodes[id] }
+    pub fn at(self, id: u32) -> u32 { self.places[id] }
     pub fn list(self, l: List) -> [u32] { self.kids[l.from as usize..(l.from + l.len) as usize] }
     pub fn keep(mut self, items: [u32]) -> List
         needs Alloc
@@ -218,14 +218,14 @@ impl Tree {
         self.kids.extend(items)
         List { from, len: items.len as u32 }
     }
-    pub fn function(self, id: u32) -> Function { self.functions[id as usize] }
-    pub fn scope(self, id: u32) -> Scope { self.scopes[id as usize] }
-    pub fn variable(self, id: u32) -> Variable { self.variables[id as usize] }
+    pub fn function(self, id: u32) -> Function { self.functions[id] }
+    pub fn scope(self, id: u32) -> Scope { self.scopes[id] }
+    pub fn variable(self, id: u32) -> Variable { self.variables[id] }
     pub fn find(self, scope: u32, name: u32) -> u32? {
-        var v = self.scopes[scope as usize].variables
+        var v = self.scopes[scope].variables
         while v != NONE {
-            if self.variables[v as usize].name == name { return Some(v) }
-            v = self.variables[v as usize].next
+            if self.variables[v].name == name { return Some(v) }
+            v = self.variables[v].next
         }
         None
     }
@@ -233,11 +233,11 @@ impl Tree {
         needs Alloc
     {
         let id = self.variables.len as u32
-        let function = self.scopes[scope as usize].function
+        let function = self.scopes[scope].function
         self.variables.push(Variable { name, scope, function, role, at, next: NONE })
-        let last = self.scopes[scope as usize].last
-        if last == NONE { self.scopes[scope as usize].variables = id } else { self.variables[last as usize].next = id }
-        self.scopes[scope as usize].last = id
+        let last = self.scopes[scope].last
+        if last == NONE { self.scopes[scope].variables = id } else { self.variables[last].next = id }
+        self.scopes[scope].last = id
         id
     }
     fn own(mut self, scope: u32, name: u32, role: Role, at: u32) -> u32
@@ -251,13 +251,13 @@ impl Tree {
     {
         for i in 0..self.references.len {
             let r = self.references[i]
-            let from = self.scopes[r.scope as usize].function
+            let from = self.scopes[r.scope].function
             var scope = r.scope
             var found = NONE
             while scope != NONE {
                 if self.find(scope, r.name) is Some(v) { found = v; break }
-                let s = self.scopes[scope as usize]
-                let f = self.functions[s.function as usize]
+                let s = self.scopes[scope]
+                let f = self.functions[s.function]
                 if f.scope == scope && f.form != Arrow {
                     let special: Role? = if r.name == this { Some(This) } else if r.name == home { Some(Home) } else if r.name == target { Some(Target) } else if r.name == arguments && f.form != Script { Some(Arguments) } else { None }
                     if special is Some(role) {
@@ -269,25 +269,25 @@ impl Tree {
             }
             if found == NONE { continue }
             self.references[i].variable = found
-            let v = found as usize
-            let owner = self.variables[v].function
+            let v = mut self.variables[found]
+            let owner = v.function
             if r.writes {
-                self.variables[v].changed = true
-                self.variables[v].writes +|= 1
+                v.changed = true
+                v.writes +|= 1
             }
             if owner == from {
-                if r.at < self.variables[v].at {
-                    self.variables[v].early = true
+                if r.at < v.at {
+                    v.early = true
                     self.references[i].before = true
                 }
                 continue
             }
-            self.variables[v].captured = true
+            v.captured = true
             var child = from
-            while self.functions[child as usize].parent != owner { child = self.functions[child as usize].parent }
-            let f = self.functions[child as usize]
-            if f.hoisted || f.at < self.variables[v].at || self.scopes[self.variables[v].scope as usize].cases {
-                self.variables[v].early = true
+            while self.functions[child].parent != owner { child = self.functions[child].parent }
+            let f = self.functions[child]
+            if f.hoisted || f.at < v.at || self.scopes[v.scope].cases {
+                v.early = true
                 if f.hoisted { self.references[i].loose = true } else { self.references[i].before = true }
             }
         }

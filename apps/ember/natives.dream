@@ -263,7 +263,7 @@ const BUILTINS: [Builtin; LISTED] = [
 pub const FIRST_MAKER: usize = 210
 
 pub fn is_size(which: u32) -> bool { which == SIZE }
-fn is_adder(which: u32) -> bool { (which as usize) < BUILTINS.len && (BUILTINS[which as usize].on == 6 && BUILTINS[which as usize].name == "set" || BUILTINS[which as usize].on == 7 && BUILTINS[which as usize].name == "add") }
+fn is_adder(which: u32) -> bool { (which as usize) < BUILTINS.len && (BUILTINS[which].on == 6 && BUILTINS[which].name == "set" || BUILTINS[which].on == 7 && BUILTINS[which].name == "add") }
 
 const QUICK: [(u8, str); 14] = [(3, "charCodeAt"), (2, "push"), (MATH, "floor"), (MATH, "abs"), (MATH, "sqrt"), (MATH, "imul"), (MATH, "min"), (MATH, "max"), (6, "get"), (6, "has"), (7, "has"), (MATH, "ceil"), (MATH, "trunc"), (OF + 3, "fromCharCode")]
 
@@ -317,7 +317,7 @@ pub fn install(mut en: Engine, e: Epoch) {
     }
     for (i, m) in MAKERS.iter().enumerate() {
         let f = en.heap.native(en.shape_for(FUNCTION_PROTOTYPE), (FIRST_MAKER + i) as u32, e)
-        let p = en.heap.rooted(en.prototypes[m.prototype as usize], e)
+        let p = en.heap.rooted(en.prototypes[m.prototype], e)
         f.set_prototype(p, mut en.heap)
         name_it(mut en, f.object(), m.name, 1, e)
         let c = en.known.constructor
@@ -2165,7 +2165,7 @@ fn make_buffer(mut en: Engine, a: Args, mut e: Epoch)
 
 fn new_typed(mut en: Engine, items: u8, n: usize, e: Epoch) -> Typed from e {
     let kind = min(items, 8)
-    let bytes = en.heap.bytes(n * SIZES[kind as usize] as usize, 0, e)
+    let bytes = en.heap.bytes(n * SIZES[kind] as usize, 0, e)
     let buffer = en.heap.buffer(en.shape_for(BUFFER_PROTOTYPE), bytes, e)
     en.heap.typed(en.shape_for(TYPED_PROTOTYPE + kind as usize), kind, buffer, 0, n, e) else { panic("a buffer that is too small") }
 }
@@ -2257,7 +2257,7 @@ fn typed_part<const SHARED: bool>(mut en: Engine, a: Args, mut e: Epoch)
     if SHARED {
         let Some(b) = t.buffer().buffer() else { return }
         let kind = min(t.items(), 8)
-        let size = SIZES[kind as usize] as usize
+        let size = SIZES[kind] as usize
         if en.heap.typed(en.shape_for(TYPED_PROTOTYPE + kind as usize), kind, b, t.offset() + from * size, count, e) is Some(x) { a.give(x.value()) }
         return
     }

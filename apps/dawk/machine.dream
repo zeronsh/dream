@@ -262,8 +262,8 @@ impl Machine {
             let cell = match c {
                 Nothing => Cell.Empty
                 Number(x) => Cell.Number(x)
-                Text(i) => Cell.Text(m.texts.make(program.texts[i as usize]))
-                Pattern(i) => Cell.Pattern(m.patterns.keep(program.texts[i as usize])?)
+                Text(i) => Cell.Text(m.texts.make(program.texts[i]))
+                Pattern(i) => Cell.Pattern(m.patterns.keep(program.texts[i])?)
             }
             m.cells.push(cell)
         }
@@ -304,10 +304,10 @@ impl Machine {
         for (key, value) in entries {
             let cell = Cell.Input(self.texts.make(value.bytes()))
             let place = match whole_key(key.bytes()) {
-                Some(k) => self.tables[id as usize].place_whole(self.texts, k)
-                None => self.tables[id as usize].place_word(mut self.texts, key.bytes())
+                Some(k) => self.tables[id].place_whole(self.texts, k)
+                None => self.tables[id].place_word(mut self.texts, key.bytes())
             }
-            self.tables[id as usize].put(place, cell)
+            self.tables[id].put(place, cell)
         }
     }
     pub fn set_arguments(mut self, given: [str])
@@ -1613,7 +1613,7 @@ impl Machine {
     {
         let c = self.cells[i]
         if c is OwnTable(id) {
-            self.tables[id as usize].clear(mut self.texts)
+            self.tables[id].clear(mut self.texts)
             self.spare_table(id)
         } else {
             self.texts.drop_cell(c)
@@ -2087,7 +2087,7 @@ impl Machine {
     {
         let c = self.cells[a]
         let n = match c {
-            Table(id) | OwnTable(id) => self.tables[id as usize].len()
+            Table(id) | OwnTable(id) => self.tables[id].len()
             Number(_) | Digits(_) => {
                 self.first.clear()
                 show_into(mut self.first, self.texts, [], self.number_style, c)
@@ -2129,7 +2129,7 @@ impl Machine {
         needs Alloc
         fails Trouble
     {
-        let size = program.functions[function as usize].size as usize
+        let size = program.functions[function].size as usize
         if new + size + 8 > self.cells.len {
             if self.cells.len > DEEPEST * 16 { fail TooDeep }
             self.cells.resize((new + size) * 2, Empty)
@@ -2292,7 +2292,7 @@ impl Machine {
                     let new = base + first as usize
                     self.enter(program, function, pc, base, new, at(to, base))?
                     base = new
-                    pc = program.functions[function as usize].entry as usize
+                    pc = program.functions[function].entry as usize
                 }
                 Return { a } => {
                     self.leave(a, base)?

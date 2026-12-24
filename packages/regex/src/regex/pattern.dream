@@ -126,7 +126,7 @@ fn put<T: Copy>(mut into: Vec<T>, value: T) {
 }
 
 fn lengths(tree: Tree, part: u32) -> (usize, usize) {
-    match tree.parts[part as usize] {
+    match tree.parts[part] {
         Empty | Look(_, _) | Around { .. } | Keep => (0, 0)
         Back { .. } => (0, usize.MAX)
         Atomic(inner) => lengths(tree, inner)
@@ -138,7 +138,7 @@ fn lengths(tree: Tree, part: u32) -> (usize, usize) {
             (n, n)
         }
         Chars(set) => {
-            let ranges = tree.sets[set as usize].as_slice()
+            let ranges = tree.sets[set].as_slice()
             if ranges.len == 0 { return (0, usize.MAX) }
             (utf8_width(ranges[0].0), utf8_width(ranges[ranges.len - 1].1))
         }
@@ -189,7 +189,7 @@ fn alphabet_of(program: Program) -> Alphabet
 {
     var edges = [false; 257]
     let mark = |low: u8, high: u8, mut edges: [bool; 257]| {
-        edges[low as usize] = true
+        edges[low] = true
         edges[high as usize + 1] = true
     }
     for step in program.steps {
@@ -440,8 +440,8 @@ fn begins_with(program: Program, wanted: Look) -> bool
     var seen: Vec<bool> = [false; program.steps.len]
     var pending: Vec<u32> = [program.start]
     while pending.pop() is Some(s) {
-        if replace(mut seen[s as usize], true) { continue }
-        match program.steps[s as usize] {
+        if replace(mut seen[s], true) { continue }
+        match program.steps[s] {
             Accept | Range { .. } | Table { .. } => return false
             Never => {}
             Fork { first, count } => pending.extend(program.ways(first, count))
@@ -459,8 +459,8 @@ fn first_bytes(program: Program) -> Option<Finder>
     var seen: Vec<bool> = [false; program.steps.len]
     var pending: Vec<u32> = [program.start]
     while pending.pop() is Some(s) {
-        if replace(mut seen[s as usize], true) { continue }
-        match program.steps[s as usize] {
+        if replace(mut seen[s], true) { continue }
+        match program.steps[s] {
             Accept => return None
             Never => {}
             Range { low, high, .. } => {
@@ -603,8 +603,8 @@ impl Automaton {
 
     fn enter(mut self, program: Program, root: u32) {
         if !program.looks { return self.explore(program, root, (0, 0), false) }
-        if self.seen[root as usize] == self.round { return }
-        self.seen[root as usize] = self.round
+        if self.seen[root] == self.round { return }
+        self.seen[root] = self.round
         self.next[self.next_len] = root
         self.next_len += 1
     }
@@ -615,10 +615,10 @@ impl Automaton {
         while waiting > 0 {
             waiting -= 1
             let state = self.pending[waiting]
-            if self.seen[state as usize] == self.round { continue }
-            self.seen[state as usize] = self.round
+            if self.seen[state] == self.round { continue }
+            self.seen[state] = self.round
             var kept = false
-            match program.steps[state as usize] {
+            match program.steps[state] {
                 Accept | Range { .. } | Table { .. } => kept = true
                 Never => {}
                 Fork { first, count } => {

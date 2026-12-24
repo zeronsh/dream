@@ -106,7 +106,7 @@ impl Host {
         self.is_plain = self.is_quick && !self.settings.lines
         self.scanner.texts_only = self.settings.raw
         if self.settings.slurp && self.scanner.root > FULL {
-            self.scanner.root = self.scanner.demands[self.scanner.root as usize].each
+            self.scanner.root = self.scanner.demands[self.scanner.root].each
         }
         if self.scanner.root == OMIT { self.scanner.root = NOTHING }
         self.scanner.prepare(mut h)

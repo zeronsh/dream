@@ -151,7 +151,7 @@ impl Program {
                 home: self.job
             })
         }
-        let f = self.tree.funcs[func as usize]
+        let f = self.tree.funcs[func]
         var name = f.name
         if !prefix.is_empty {
             let full: String = "{prefix}::{self.tree.word(name)}"
@@ -164,9 +164,9 @@ impl Program {
             link: Func(func),
             prev: scope
         })
-        if self.funcs[func as usize].scope == NONE {
-            self.funcs[func as usize].scope = top
-            self.funcs[func as usize].home = self.job
+        if self.funcs[func].scope == NONE {
+            self.funcs[func].scope = top
+            self.funcs[func].home = self.job
             self.order.push((true, func))
         }
         top
@@ -186,7 +186,7 @@ impl Program {
         for s in SPECIALS { names.push("{s.0}/{s.1}") }
         var at = self.library
         while at != NONE {
-            let e = self.entries[at as usize]
+            let e = self.entries[at]
             names.push("{self.tree.word(e.name)}/{e.arity}")
             at = e.prev
         }
@@ -206,10 +206,10 @@ impl Program {
     {
         for f in funcs {
             self.library = self.declare(self.library, f, "")
-            let word = self.tree.word(self.tree.funcs[f as usize].name)
+            let word = self.tree.word(self.tree.funcs[f].name)
             for s in LOOPS {
-                if s.0 == word && s.1 == self.tree.funcs[f as usize].count {
-                    self.funcs[f as usize].special = Some(s.2)
+                if s.0 == word && s.1 == self.tree.funcs[f].count {
+                    self.funcs[f].special = Some(s.2)
                 }
             }
         }
@@ -225,7 +225,7 @@ impl Program {
     fn find(self, scope: u32, name: u32, arity: u32, is_value: bool) -> Link {
         var at = scope
         while at != NONE {
-            let e = self.entries[at as usize]
+            let e = self.entries[at]
             if e.name == name && e.is_value == is_value && e.arity == arity { return e.link }
             at = e.prev
         }
@@ -235,8 +235,8 @@ impl Program {
     fn undefined(mut self, name: str, node: u32)
         needs Alloc
     {
-        let text = self.tree.located("{name} is not defined", self.tree.places[node as usize])
-        self.jobs[self.job as usize].errors.push(move text)
+        let text = self.tree.located("{name} is not defined", self.tree.places[node])
+        self.jobs[self.job].errors.push(move text)
     }
 
     fn begin(mut self, parent: u32, func: u32) -> u32
@@ -252,8 +252,8 @@ impl Program {
     fn report(mut self, job: u32)
         needs Alloc
     {
-        if !self.jobs[job as usize].errors.is_empty {
-            for e in self.jobs[job as usize].errors { self.tree.errors.push(e.clone()) }
+        if !self.jobs[job].errors.is_empty {
+            for e in self.jobs[job].errors { self.tree.errors.push(e.clone()) }
             return
         }
         var inner: Vec<u32> = []
@@ -297,7 +297,7 @@ impl Program {
         needs Alloc
     {
         if self.links.len < self.tree.nodes.len { self.links.resize(self.tree.nodes.len, Free) }
-        self.links[node as usize] = link
+        self.links[node] = link
         if link is Param(id) { self.plain_params.insert(id) }
     }
 
@@ -414,12 +414,11 @@ impl Program {
                 self.resolve(mut h, body, inner, inside)
             }
             Loc => {
-                let place = self.tree.places[node as usize]
+                let place = self.tree.places[node]
                 let line = self.tree.line_of(place) as f64
-                let name = h.new_text(self.tree.sources[place.file as usize].name.bytes())
+                let name = h.new_text(self.tree.sources[place.file].name.bytes())
                 let (file, at) = (h.new_text(b"file"), h.new_text(b"line"))
-                self.tree.nodes[node as usize] =
-                    Const(h.object_of([file, name, at, line.to_bits()]))
+                self.tree.nodes[node] = Const(h.object_of([file, name, at, line.to_bits()]))
             }
             Var(name) => self.variable(node, name, scope)
             Call { name, first, count } => {
@@ -442,14 +441,14 @@ impl Program {
         let found = self.find(scope, name, 0, true)
         if found is Free {
             if self.globals.get(name) is Some(v) {
-                self.tree.nodes[node as usize] = Const(v)
+                self.tree.nodes[node] = Const(v)
                 return
             }
             let word: String = "${self.tree.word(name)}"
             self.undefined(word, node)
         }
         if found is Fixed(v) {
-            self.tree.nodes[node as usize] = Const(v)
+            self.tree.nodes[node] = Const(v)
             return
         }
         self.link(node, found)
@@ -467,7 +466,7 @@ impl Program {
             }
             if native_of(word, count) is Some(f) { found = Native(f) }
             if found is Native(Builtins) {
-                self.tree.nodes[node as usize] = Const(self.builtins(mut h))
+                self.tree.nodes[node] = Const(self.builtins(mut h))
                 return
             }
         }
@@ -485,12 +484,12 @@ impl Program {
     fn define(mut self, mut h: Heap, func: u32)
         needs Alloc
     {
-        if self.funcs[func as usize].is_done { return }
-        self.funcs[func as usize].is_done = true
-        let f = self.tree.funcs[func as usize]
-        var scope = self.funcs[func as usize].scope
+        if self.funcs[func].is_done { return }
+        self.funcs[func].is_done = true
+        let f = self.tree.funcs[func]
+        var scope = self.funcs[func].scope
         let ids = self.ids
-        self.funcs[func as usize].params = ids
+        self.funcs[func].params = ids
         self.ids += 2 * f.count
         for i in 0..f.count {
             let p = self.tree.params[(f.first + i) as usize]
@@ -511,7 +510,7 @@ impl Program {
                 })
             }
         }
-        let outer = self.begin(self.funcs[func as usize].home, func)
+        let outer = self.begin(self.funcs[func].home, func)
         self.resolve(mut h, f.body, scope, func)
         self.job = outer
     }
@@ -554,8 +553,8 @@ impl Program {
         if self.field_ids.len < self.tree.fields.len {
             self.field_ids.resize(self.tree.fields.len, NONE)
         }
-        match self.tree.patterns[pattern as usize] {
-            Bind(name) => self.pattern_ids[pattern as usize] = self.id_in(mut names, mut seen, name)
+        match self.tree.patterns[pattern] {
+            Bind(name) => self.pattern_ids[pattern] = self.id_in(mut names, mut seen, name)
             Items { first, count } => {
                 for i in 0..count {
                     self.names_of(self.tree.part(first, count - 1 - i), mut names, mut seen)
@@ -563,9 +562,9 @@ impl Program {
             }
             Fields { first, count } => {
                 for i in first..first + count {
-                    let f = self.tree.fields[i as usize]
+                    let f = self.tree.fields[i]
                     if f.bind != NONE {
-                        self.field_ids[i as usize] = self.id_in(mut names, mut seen, f.bind)
+                        self.field_ids[i] = self.id_in(mut names, mut seen, f.bind)
                     }
                     if f.pattern != NONE { self.names_of(f.pattern, mut names, mut seen) }
                 }
@@ -576,7 +575,7 @@ impl Program {
     fn resolve_keys(mut self, mut h: Heap, pattern: u32, scope: u32, inside: u32)
         needs Alloc
     {
-        match self.tree.patterns[pattern as usize] {
+        match self.tree.patterns[pattern] {
             Bind(_) => {}
             Items { first, count } => {
                 for i in 0..count {
@@ -585,7 +584,7 @@ impl Program {
             }
             Fields { first, count } => {
                 for i in first..first + count {
-                    let f = self.tree.fields[i as usize]
+                    let f = self.tree.fields[i]
                     self.resolve(mut h, f.key, scope, inside)
                     if f.pattern != NONE { self.resolve_keys(mut h, f.pattern, scope, inside) }
                 }
@@ -610,8 +609,8 @@ impl Program {
                         open.clear()
                         break
                     }
-                    if !seen[to as usize] {
-                        seen[to as usize] = true
+                    if !seen[to] {
+                        seen[to] = true
                         open.push(to)
                     }
                 }

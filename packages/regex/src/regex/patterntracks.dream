@@ -112,7 +112,7 @@ impl Tracks {
     }
 
     fn row(mut self, state: u32, kind: u8) -> Option<u32> {
-        let first = self.index[state as usize]
+        let first = self.index[state]
         var known = first
         while known != 0 {
             let row = self.rows[known as usize - 1]
@@ -124,7 +124,7 @@ impl Tracks {
             return None
         }
         put(mut self.rows, Row { state, kind, other: first })
-        self.index[state as usize] = self.rows.len as u32
+        self.index[state] = self.rows.len as u32
         for _ in 0..width { put(mut self.table, Entry { next: 0, note: UNKNOWN }) }
         Some((self.rows.len as u32 - 1) << self.shift)
     }
@@ -169,10 +169,10 @@ impl Tracks {
             let branch = self.branches[waiting]
             let state = branch.target
             var path = branch.path as usize
-            if self.seen[state as usize] == self.round { continue }
-            self.seen[state as usize] = self.round
+            if self.seen[state] == self.round { continue }
+            self.seen[state] = self.round
             var next: Option<u32> = None
-            match program.steps[state as usize] {
+            match program.steps[state] {
                 Accept => if accepts {
                     let note = self.listed(path)?
                     put(mut self.ends, Entry { next: 0, note })
@@ -230,20 +230,20 @@ impl Tracks {
     @inline
     fn mark(mut self, note: u32, at: usize, start: usize, mut waiting: usize) -> bool {
         if note == 0 { return true }
-        let count = self.lists[note as usize] as usize
+        let count = self.lists[note] as usize
         let kept = waiting > 0
         if kept && waiting + count > self.ways.len { return false }
         for i in 0..count {
             let slot = self.lists[note as usize + 1 + i]
             if kept {
-                let before = self.held[slot as usize]
+                let before = self.held[slot]
                 self.ways[waiting] = Way {
                     target: slot | BACK
                     at: if before == UNSET { u32.MAX } else { (before - start) as u32 }
                 }
                 waiting += 1
             }
-            self.held[slot as usize] = at
+            self.held[slot] = at
         }
         true
     }
@@ -309,7 +309,7 @@ impl Tracks {
                         if entry.note > PLACE || waiting > 0 { break }
                         let note = entry.note as usize
                         for slot in self.lists[note + 1..note + 1 + self.lists[note] as usize] {
-                            self.held[slot as usize] = at
+                            self.held[slot] = at
                         }
                     }
                     row = entry.next

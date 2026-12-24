@@ -286,7 +286,7 @@ struct Extractor {
 
 impl Extractor {
     fn span(self, index: u32) -> Lead {
-        match self.tree.parts[index as usize] {
+        match self.tree.parts[index] {
             Empty | Look(_, _) | Around { .. } | Never => Lead {}
             Back { .. } | Keep => Lead.anything()
             Byte(b) => Lead { most: 1, set: ByteSet.of(b) }
@@ -298,14 +298,14 @@ impl Extractor {
             }
             Bytes(set) => {
                 var lead = Lead { most: 1 }
-                for (a, b) in self.tree.sets[set as usize] {
+                for (a, b) in self.tree.sets[set] {
                     for c in a..=b { lead.set.add(c as u8) }
                 }
                 lead
             }
             Chars(set) => {
                 var lead = Lead { most: 1 }
-                for (a, b) in self.tree.sets[set as usize] {
+                for (a, b) in self.tree.sets[set] {
                     if a < 128 {
                         for c in a..=min(b, 127) { lead.set.add(c as u8) }
                     }
@@ -333,14 +333,14 @@ impl Extractor {
     fn of(self, index: u32) -> Found
         needs Alloc
     {
-        match self.tree.parts[index as usize] {
+        match self.tree.parts[index] {
             Empty | Look(_, _) => exactly(nothing())
             Never => unknown(Lead {})
             Byte(b) => exactly([[ByteSet.of(b)]])
             Char(c) => exactly([encoded(c)])
             Bytes(set) => {
                 var all = ByteSet {}
-                for (a, b) in self.tree.sets[set as usize] {
+                for (a, b) in self.tree.sets[set] {
                     for c in a..=b { all.add(c as u8) }
                 }
                 if all.count() > 128 {
@@ -350,7 +350,7 @@ impl Extractor {
                 }
             }
             Chars(set) => {
-                match of_chars(self.tree.sets[set as usize]) {
+                match of_chars(self.tree.sets[set]) {
                     Some(all) => exactly(all.clone())
                     None => unknown(self.span(index))
                 }
@@ -1306,27 +1306,27 @@ pub struct Stretch {
 }
 
 pub fn stretch_of(tree: Tree) -> Option<Stretch> {
-    var root = tree.parts[tree.root as usize]
-    while root is Group(inner, _) { root = tree.parts[inner as usize] }
+    var root = tree.parts[tree.root]
+    while root is Group(inner, _) { root = tree.parts[inner] }
     var one = root
     var once = true
     if root is Repeat { inner, least, most, lazy } {
         if least != 1 || most != FOREVER || lazy { return None }
-        one = tree.parts[inner as usize]
+        one = tree.parts[inner]
         once = false
     }
-    while one is Group(part, _) { one = tree.parts[part as usize] }
+    while one is Group(part, _) { one = tree.parts[part] }
     var members = ByteSet {}
     match one {
         Byte(b) => members.add(b)
         Bytes(set) => {
-            for (a, b) in tree.sets[set as usize] {
+            for (a, b) in tree.sets[set] {
                 for c in a..=min(b, 255) { members.add(c as u8) }
             }
         }
         Char(c) if c < 128 => members.add(c as u8)
         Chars(set) => {
-            for (a, b) in tree.sets[set as usize] {
+            for (a, b) in tree.sets[set] {
                 if b >= 128 { return None }
                 for c in a..=b { members.add(c as u8) }
             }
@@ -1465,7 +1465,7 @@ pub struct Row {
 }
 
 fn longest_repeat(tree: Tree, part: u32) -> Option<(u32, u32)> {
-    match tree.parts[part as usize] {
+    match tree.parts[part] {
         Group(inner, _) => longest_repeat(tree, inner)
         Sequence(first, count) => {
             var best: Option<(u32, u32)> = None
@@ -1479,8 +1479,8 @@ fn longest_repeat(tree: Tree, part: u32) -> Option<(u32, u32)> {
             best
         }
         Repeat { inner, least, .. } => {
-            var one = tree.parts[inner as usize]
-            while one is Group(within, _) { one = tree.parts[within as usize] }
+            var one = tree.parts[inner]
+            while one is Group(within, _) { one = tree.parts[within] }
             match one {
                 Bytes(set) | Chars(set) => Some((set, least))
                 _ => None
@@ -1495,7 +1495,7 @@ pub fn row_of(tree: Tree, line_end: u8) -> Option<Row> {
     if least < 4 { return None }
     var members = ByteSet {}
     var beyond = false
-    for (a, b) in tree.sets[set as usize] {
+    for (a, b) in tree.sets[set] {
         if a < 128 { for c in a..=min(b, 127) { members.add(c as u8) } }
         if b >= 128 { beyond = true }
     }

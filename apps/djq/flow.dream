@@ -136,7 +136,7 @@ fn marked(mut code: Code, i: Ins, wanted: fn(u32) -> bool) -> Ins {
 }
 
 fn next_of(code: Code, at: u32) -> (u32, u32) {
-    match code.ins[at as usize] {
+    match code.ins[at] {
         Jump(to) => (to, NONE)
         Backtrack | Raise(_) | Leave(_) | Return { .. } => (NONE, NONE)
         Falsy { to, .. } | Truthy { to, .. } | Unless { to, .. } | IfSet { to, .. } => (at + 1, to)
@@ -158,7 +158,7 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
     var resumed: Vec<usize> = []
     for at in entry..end {
         let row = (at - entry) as usize
-        match code.ins[at as usize] {
+        match code.ins[at] {
             Fork(to) => resumed.push((to - entry) as usize)
             Try { handler, .. } => resumed.push((handler - entry) as usize)
             Next { .. } | InputNext(_) | RangeNext { .. } | DescendNext { .. } | NextGroup { .. } =>
@@ -166,8 +166,8 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
             Enter { .. } | EnterParam { .. } => resumed.push(row + 1)
             _ => {}
         }
-        if code.handlers[at as usize] != NONE {
-            resumed.push((code.handlers[at as usize] - entry) as usize)
+        if code.handlers[at] != NONE {
+            resumed.push((code.handlers[at] - entry) as usize)
         }
     }
     var is_changed = true
@@ -183,7 +183,7 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
             let (a, b) = next_of(code, at)
             if a != NONE && a < end { lives.merge(spare, (a - entry) as usize) }
             if b != NONE && b < end { lives.merge(spare, (b - entry) as usize) }
-            let i = code.ins[at as usize]
+            let i = code.ins[at]
             let (x, y) = written(i)
             if x != NONE { lives.clear(spare, x & ~TAKE) }
             if y != NONE { lives.clear(spare, y & ~TAKE) }
@@ -199,7 +199,7 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
         let (a, b) = next_of(code, at)
         if a != NONE && a < end { lives.merge(spare, (a - entry) as usize) }
         if b != NONE && b < end { lives.merge(spare, (b - entry) as usize) }
-        let i = code.ins[at as usize]
+        let i = code.ins[at]
         let (x, y) = written(i)
         if x != NONE { lives.clear(spare, x & ~TAKE) }
         if y != NONE { lives.clear(spare, y & ~TAKE) }
@@ -211,19 +211,19 @@ fn mark_takes(mut code: Code, unit: usize, captured: Set<u32>)
             times == 1 && !lives.has(spare, x) && !consts.contains(x) && !captured.contains(x)
         }
         let made = marked(mut code, i, wanted)
-        code.ins[at as usize] = made
+        code.ins[at] = made
     }
 }
 
 fn is_tail(code: Code, at: u32) -> bool {
-    let Enter { to, path, hops, first, count, .. } = code.ins[at as usize] else { return false }
-    if code.handlers[at as usize] != NONE || hops == 0 { return false }
+    let Enter { to, path, hops, first, count, .. } = code.ins[at] else { return false }
+    if code.handlers[at] != NONE || hops == 0 { return false }
     for k in 0..count {
         if code.args[(first + 2 * k) as usize] is Closure { hops, .. } && hops == 0 { return false }
     }
     var (v, p, i) = (to, path, at + 1)
     for _ in 0..64 {
-        match code.ins[i as usize] {
+        match code.ins[i] {
             Jump(next) => i = next
             Move { to, from } => {
                 if from & ~TAKE == v { v = to } else if from == p { p = to } else { return false }
@@ -246,19 +246,9 @@ pub fn improve(mut code: Code)
     for unit in 0..code.units.len { mark_takes(mut code, unit, captured) }
     for at in 0..code.ins.len as u32 {
         if is_tail(code, at) &&
-            code.ins[at as usize] is Enter {
-                to,
-                path,
-                unit,
-                hops,
-                input,
-                input_path,
-                first,
-                count,
-                ..
-            }
+            code.ins[at] is Enter { to, path, unit, hops, input, input_path, first, count, .. }
         {
-            code.ins[at as usize] = Enter {
+            code.ins[at] = Enter {
                 is_tail: true,
                 to,
                 path,

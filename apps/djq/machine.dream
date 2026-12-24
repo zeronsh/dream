@@ -198,7 +198,7 @@ impl Machine {
     fn frame(mut self, unit: u32, base: usize)
         needs Alloc
     {
-        let size = self.code.units[unit as usize].size as usize
+        let size = self.code.units[unit].size as usize
         if self.stack.len < base + size {
             self.stack.resize(max(base + size, self.stack.len * 2), 0)
         }
@@ -290,7 +290,7 @@ impl Machine {
     {
         self.scratch.clear()
         for i in first..first + n {
-            let x = self.code.operands[i as usize]
+            let x = self.code.operands[i]
             let v = self.get(x)
             if x & LITERAL != 0 || format == NONE && is_text(v) {
                 self.scratch.extend(h.bytes(v))
@@ -454,7 +454,7 @@ impl Machine {
                 Field { to, of, key, hint } => {
                     let v = self.get(of)
                     if is_object(v) {
-                        let near = self.code.hints[hint as usize] as usize
+                        let near = self.code.hints[hint] as usize
                         if h.is_near(v, key, near) {
                             self.set(to, h.value(v, near))
                             pc += 1
@@ -462,7 +462,7 @@ impl Machine {
                         }
                         let found = h.find_near(v, key, near)
                         if found is Some(i) {
-                            self.code.hints[hint as usize] = i as u32
+                            self.code.hints[hint] = i as u32
                             self.set(to, h.value(v, i))
                         } else {
                             self.set(to, NULL)
@@ -771,7 +771,7 @@ impl Machine {
                     let v = self.give(of)
                     var at = shared(v)
                     for k in first..first + count {
-                        let key = self.get(self.code.operands[k as usize])
+                        let key = self.get(self.code.operands[k])
                         at = index(mut h, at, key)?
                         keys.push(shared(key))
                     }
@@ -806,7 +806,7 @@ impl Machine {
                     let v = self.give(input)
                     let p = if input_path == NOWHERE { 0 } else { self.get(input_path) }
                     self.enter(pc, unit, env, v, p, args, is_tail)
-                    pc = self.code.units[unit as usize].entry as usize
+                    pc = self.code.units[unit].entry as usize
                     continue
                 }
                 EnterParam { hops, index, input, input_path, .. } => {
@@ -817,10 +817,10 @@ impl Machine {
                     var p = 0u64
                     if input_path != NOWHERE {
                         p = self.get(input_path)
-                        unit = self.code.units[unit as usize].path_unit
+                        unit = self.code.units[unit].path_unit
                     }
                     self.enter(pc, unit, env, v, p, [], false)
-                    pc = self.code.units[unit as usize].entry as usize
+                    pc = self.code.units[unit].entry as usize
                     continue
                 }
                 Return { v, path } => {
@@ -881,7 +881,7 @@ impl Machine {
                     var states: Vec<u64> = Vec.with_capacity(count as usize)
                     defer states.free()
                     for k in first..first + count {
-                        states.push(shared(self.get(self.code.operands[k as usize])))
+                        states.push(shared(self.get(self.code.operands[k])))
                     }
                     self.set(table, new_groups(mut h, states))
                 }

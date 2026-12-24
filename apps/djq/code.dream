@@ -128,14 +128,14 @@ impl Code {
                 Host { a, b, .. } => all.extend([a, b])
             Push { list, x } => all.extend([list, x])
             Record { first, count, .. } | Shape { first, count, .. } => {
-                for k in first..first + 2 * count { all.push(self.operands[k as usize]) }
+                for k in first..first + 2 * count { all.push(self.operands[k]) }
             }
             Text { first, count, .. } => {
-                for k in first..first + count { all.push(self.operands[k as usize]) }
+                for k in first..first + count { all.push(self.operands[k]) }
             }
             Call3 { a, b, c, .. } => all.extend([a, b, c])
             CallMore { first, .. } => {
-                for k in first..first + 4 { all.push(self.operands[k as usize]) }
+                for k in first..first + 4 { all.push(self.operands[k]) }
             }
             Range { from, until, .. } => all.extend([from, until])
             RangeNext { until, .. } => all.push(until)
@@ -148,7 +148,7 @@ impl Code {
             DropPaths { of, paths } => all.extend([of, paths])
             Delete { of, first, count, .. } => {
                 all.push(of)
-                for k in first..first + count { all.push(self.operands[k as usize]) }
+                for k in first..first + count { all.push(self.operands[k]) }
             }
             Enter { input, first, count, .. } => {
                 all.push(input)
@@ -186,7 +186,7 @@ impl Code {
     fn listed(self, first: u32, count: u32, mut all: Vec<u32>)
         needs Alloc
     {
-        for k in first..first + count { all.push(self.operands[k as usize]) }
+        for k in first..first + count { all.push(self.operands[k]) }
     }
 }
 

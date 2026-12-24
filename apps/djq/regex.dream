@@ -316,7 +316,7 @@ impl Parser {
             } else {
                 return node
             }
-            match self.nodes[node as usize] {
+            match self.nodes[node] {
                 At(_) => fail wrong("target of repeat operator is invalid")
                 Look { .. } => fail wrong("target of repeat operator is invalid")
                 _ => {}
@@ -512,7 +512,7 @@ impl Parser {
         let inner = self.alternatives(depth + 1)?
         self.close()?
         let node = self.add(Group { n, inner })
-        self.group_nodes[n as usize] = node
+        self.group_nodes[n] = node
         node
     }
 
@@ -866,7 +866,7 @@ impl Parser {
         for node in self.nodes {
             match node {
                 Back { first, .. } => {
-                    if self.kids[first as usize] > self.groups || self.kids[first as usize] == 0 {
+                    if self.kids[first] > self.groups || self.kids[first] == 0 {
                         fail wrong("invalid backref number/name")
                     }
                 }
@@ -887,7 +887,7 @@ impl Parser {
         needs Alloc
         fails Wrong
     {
-        let word = self.words[name as usize]
+        let word = self.words[name]
         if !self.names.iter().any(|n| n.0 == word) {
             fail Wrong { message: "undefined name <{word}> reference" }
         }
@@ -897,7 +897,7 @@ impl Parser {
         needs Alloc
         fails Wrong
     {
-        match self.nodes[node as usize] {
+        match self.nodes[node] {
             Look { behind, .. } => {
                 if !behind { fail wrong("invalid pattern in look-behind") }
             }
@@ -909,14 +909,14 @@ impl Parser {
             Repeat { inner, .. } => self.check_behind(inner, negative, false)?
             Seq { first, count } => {
                 for i in first..first + count {
-                    self.check_behind(self.kids[i as usize], negative, false)?
+                    self.check_behind(self.kids[i], negative, false)?
                 }
             }
             Alt { first, count } => {
-                let wide = self.width(self.kids[first as usize])
+                let wide = self.width(self.kids[first])
                 for i in first..first + count {
-                    self.check_behind(self.kids[i as usize], negative, false)?
-                    if self.width(self.kids[i as usize]) != wide {
+                    self.check_behind(self.kids[i], negative, false)?
+                    if self.width(self.kids[i]) != wide {
                         fail wrong("invalid pattern in look-behind")
                     }
                 }
@@ -926,11 +926,11 @@ impl Parser {
     }
 
     fn width(self, node: u32) -> u32 {
-        match self.nodes[node as usize] {
+        match self.nodes[node] {
             Char { .. } | Set(_) => 1
             Seq { first, count } => {
                 var n = 0u32
-                for i in first..first + count { n += self.width(self.kids[i as usize]) }
+                for i in first..first + count { n += self.width(self.kids[i]) }
                 n
             }
             Group { inner, .. } | Atomic(inner) => self.width(inner)
@@ -939,7 +939,7 @@ impl Parser {
             } else {
                 1_000_000
             }
-            Alt { first, .. } => self.width(self.kids[first as usize])
+            Alt { first, .. } => self.width(self.kids[first])
             _ => 0
         }
     }
@@ -951,12 +951,12 @@ fn widen(ranges: [Range], folds: Folds, mut out: Vec<Range>)
     var seen: Vec<u32> = []
     for e in folds.entries {
         if e.count != 1 { continue }
-        let to = folds.codes[e.first as usize]
+        let to = folds.codes[e.first]
         if has(ranges, e.code) || has(ranges, to) { seen.push(to) }
     }
     for e in folds.entries {
         if e.count != 1 { continue }
-        let to = folds.codes[e.first as usize]
+        let to = folds.codes[e.first]
         if seen.contains(to) {
             out.push(Range { from: e.code, to: e.code })
             out.push(Range { from: to, to })
@@ -965,13 +965,13 @@ fn widen(ranges: [Range], folds: Folds, mut out: Vec<Range>)
 }
 
 fn is_anchored(p: Parser, node: u32) -> bool {
-    match p.nodes[node as usize] {
+    match p.nodes[node] {
         At(Begin) => true
-        Seq { first, count } => count > 0 && is_anchored(p, p.kids[first as usize])
+        Seq { first, count } => count > 0 && is_anchored(p, p.kids[first])
         Group { inner, .. } | Atomic(inner) => is_anchored(p, inner)
         Alt { first, count } => {
             for i in first..first + count {
-                if !is_anchored(p, p.kids[i as usize]) { return false }
+                if !is_anchored(p, p.kids[i]) { return false }
             }
             true
         }
@@ -1042,12 +1042,12 @@ impl Regex {
     fn emit(mut self, p: Parser, node: u32, mut starts: Vec<u32>)
         needs Alloc
     {
-        match p.nodes[node as usize] {
+        match p.nodes[node] {
             Empty => {}
             Char { code, fold } => self.char(p, code, fold)
             Set(i) => self.steps.push(One(i))
             Seq { first, count } => {
-                for i in first..first + count { self.emit(p, p.kids[i as usize], mut starts) }
+                for i in first..first + count { self.emit(p, p.kids[i], mut starts) }
             }
             Alt { first, count } => {
                 var ends: Vec<usize> = []
@@ -1063,7 +1063,7 @@ impl Regex {
                 for e in ends { self.steps[e] = Jump(self.steps.len as u32) }
             }
             Group { n, inner } => {
-                starts[n as usize] = self.steps.len as u32
+                starts[n] = self.steps.len as u32
                 self.steps.push(Save(2 * n))
                 self.emit(p, inner, mut starts)
                 self.steps.push(Save(2 * n + 1))
@@ -1091,13 +1091,13 @@ impl Regex {
             At(a) => self.steps.push(At(a))
             Back { first, count, fold } => {
                 let from = self.backs.len as u32
-                for i in first..first + count { self.backs.push(p.kids[i as usize]) }
+                for i in first..first + count { self.backs.push(p.kids[i]) }
                 self.steps.push(Back { first: from, count, fold })
             }
             Named { name, fold } => {
                 let from = self.backs.len as u32
                 for i in 0..p.names.len {
-                    if p.names[p.names.len - 1 - i].0 == p.words[name as usize] {
+                    if p.names[p.names.len - 1 - i].0 == p.words[name] {
                         self.backs.push(p.names[p.names.len - 1 - i].1)
                     }
                 }
@@ -1106,7 +1106,7 @@ impl Regex {
             Call(n) => self.steps.push(Call(n))
             CallNamed(name) => {
                 for (word, n) in p.names {
-                    if word == p.words[name as usize] {
+                    if word == p.words[name] {
                         self.steps.push(Call(n))
                         return
                     }
@@ -1260,10 +1260,10 @@ impl Regex {
     }
 
     fn single(self, p: Parser, node: u32) -> u32? {
-        match p.nodes[node as usize] {
+        match p.nodes[node] {
             Set(i) => Some(i)
             Seq { first, count } => if count == 1 {
-                self.single(p, p.kids[first as usize])
+                self.single(p, p.kids[first])
             } else {
                 None
             }
@@ -1276,7 +1276,7 @@ impl Regex {
     {
         for i in 0..self.steps.len {
             if self.steps[i] is Call(n) {
-                self.steps[i] = Call(if n == 0 { 0 } else { starts[n as usize] })
+                self.steps[i] = Call(if n == 0 { 0 } else { starts[n] })
             }
         }
     }
@@ -1284,7 +1284,7 @@ impl Regex {
     fn first_bytes(mut self, p: Parser, node: u32) -> bool
         needs Alloc
     {
-        match p.nodes[node as usize] {
+        match p.nodes[node] {
             Char { code, fold } => {
                 if fold {
                     self.firsts.fill(true)
@@ -1297,23 +1297,23 @@ impl Regex {
             }
             Set(i) => {
                 for c in 0..128usize {
-                    if p.sets[i as usize].low[c >> 6] >> (c & 63) as u32 & 1 != 0 {
+                    if p.sets[i].low[c >> 6] >> (c & 63) as u32 & 1 != 0 {
                         self.firsts[c] = true
                     }
                 }
-                if !p.sets[i as usize].high.is_empty { self.firsts[128..].fill(true) }
+                if !p.sets[i].high.is_empty { self.firsts[128..].fill(true) }
                 false
             }
             Seq { first, count } => {
                 for i in first..first + count {
-                    if !self.first_bytes(p, p.kids[i as usize]) { return false }
+                    if !self.first_bytes(p, p.kids[i]) { return false }
                 }
                 true
             }
             Alt { first, count } => {
                 var empty = false
                 for i in first..first + count {
-                    if self.first_bytes(p, p.kids[i as usize]) { empty = true }
+                    if self.first_bytes(p, p.kids[i]) { empty = true }
                 }
                 empty
             }
@@ -1333,13 +1333,13 @@ impl Regex {
     fn leading(mut self, p: Parser, root: u32)
         needs Alloc
     {
-        match p.nodes[root as usize] {
+        match p.nodes[root] {
             Char { code, fold } => {
                 if !fold { push_utf8(mut self.literal, code) }
             }
             Seq { first, count } => {
                 for i in first..first + count {
-                    let node = p.nodes[p.kids[i as usize] as usize]
+                    let node = p.nodes[p.kids[i] as usize]
                     if node is Char { code, fold: false } {
                         push_utf8(mut self.literal, code)
                     } else {
@@ -1457,8 +1457,8 @@ impl Matcher {
     fn put(mut self, reg: u32, x: usize)
         needs Alloc
     {
-        self.trail.push(Reg { reg, old: self.regs[reg as usize] })
-        self.regs[reg as usize] = x
+        self.trail.push(Reg { reg, old: self.regs[reg] })
+        self.regs[reg] = x
     }
 
     fn resume(mut self, r: Regex, t: [u8], base: usize, first: usize) -> bool
@@ -1481,7 +1481,7 @@ impl Matcher {
                 }
                 Reg { reg, old } => {
                     self.trail.pop()
-                    self.regs[reg as usize] = old
+                    self.regs[reg] = old
                 }
                 Calls(calls) => {
                     self.trail.pop()
@@ -1502,7 +1502,7 @@ impl Matcher {
                     self.trail.pop()
                     if at >= t.len { continue }
                     let c = read(t, at)
-                    if !r.sets[set as usize].has(c.code) { continue }
+                    if !r.sets[set].has(c.code) { continue }
                     if left > 1 {
                         self.trail.push(More {
                             pc,
@@ -1564,7 +1564,7 @@ impl Matcher {
                 One(set) => {
                     if at < t.len {
                         let c = read(t, at)
-                        if r.sets[set as usize].has(c.code) {
+                        if r.sets[set].has(c.code) {
                             at += c.size
                         } else {
                             is_good = false
@@ -1587,7 +1587,7 @@ impl Matcher {
                 Back { first, count, fold } => {
                     is_good = false
                     for i in first..first + count {
-                        let g = r.backs[i as usize] as usize
+                        let g = r.backs[i] as usize
                         let (x, y) = (self.regs[2 * g], self.regs[2 * g + 1])
                         if x == UNSET || y == UNSET { continue }
                         if fold {
@@ -1631,7 +1631,7 @@ impl Matcher {
                 }
                 Return => {
                     if self.calls != NONE {
-                        let f = self.frames[self.calls as usize]
+                        let f = self.frames[self.calls]
                         self.trail.push(Calls(self.calls))
                         for (k, i) in (2 * r.groups as usize + 2..self.regs.len).enumerate() {
                             self.put(i as u32, self.saved[f.first + k])
@@ -1732,7 +1732,7 @@ impl Matcher {
                     }
                 }
                 Run { set, low, high, mode } => {
-                    let s = r.sets[set as usize]
+                    let s = r.sets[set]
                     var n = 0u32
                     var least = at
                     while n < low && at < t.len {
@@ -1773,7 +1773,7 @@ impl Matcher {
                 }
                 Zero(reg) => self.put(reg, 0)
                 Again { reg, low, high, lazy, body } => {
-                    let n = self.regs[reg as usize] + 1
+                    let n = self.regs[reg] + 1
                     self.put(reg, n)
                     if n < low as usize {
                         pc = body as usize
@@ -1794,7 +1794,7 @@ impl Matcher {
                 }
                 Here(reg) => self.put(reg, at)
                 Moved { reg, exit } => {
-                    if self.regs[reg as usize] == at {
+                    if self.regs[reg] == at {
                         pc = exit as usize
                         continue
                     }
@@ -1814,7 +1814,7 @@ impl Matcher {
     fn settle(mut self, mark: usize, forget: bool) {
         if forget {
             while self.trail.len > mark {
-                if self.trail.pop() is Some(Reg { reg, old }) { self.regs[reg as usize] = old }
+                if self.trail.pop() is Some(Reg { reg, old }) { self.regs[reg] = old }
             }
             return
         }

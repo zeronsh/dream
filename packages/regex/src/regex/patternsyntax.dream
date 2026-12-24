@@ -351,7 +351,7 @@ impl Tree {
     }
 
     fn adds_nothing(self, part: u32) -> bool {
-        match self.parts[part as usize] {
+        match self.parts[part] {
             Empty | Keep => true
             Around { negated, .. } => negated
             _ => false
@@ -362,7 +362,7 @@ impl Tree {
         needs Alloc
     {
         let within = Place { ..place, front: false, rear: false }
-        match self.parts[part as usize] {
+        match self.parts[part] {
             Sequence(first, count) => {
                 let parts = self.items(first, count)
                 var items: Vec<u32> = []
@@ -420,7 +420,7 @@ impl Tree {
                         rear: false,
                         depth: place.depth + 1
                     }
-                    self.loosen(self.groups[group as usize], copy, any, mut into)
+                    self.loosen(self.groups[group], copy, any, mut into)
                 }
             }
             part => into.add(part)
@@ -1101,7 +1101,7 @@ impl Reader {
         let inner = self.inside(mut inside, from)?
         if index is Some(i) {
             while self.tree.groups.len <= i as usize { self.tree.groups.push(0) }
-            self.tree.groups[i as usize] = inner
+            self.tree.groups[i] = inner
             return Some(self.tree.add(Group(inner, i)))
         }
         Some(inner)
@@ -1393,13 +1393,15 @@ fn combined(operator: u32, move left: Vec<(u32, u32)>, right: [(u32, u32)]) -> V
 fn shape(tree: Tree, part: u32) -> String
     needs Alloc
 {
-    match tree.parts[part as usize] {
+    match tree.parts[part] {
         Empty => "e"
         Never => "!"
         Byte(b) => "b{b:x}"
         Char(c) => "{as_char(c)}"
-        Bytes(s) => "B{tree.sets[s as usize].iter().map(|(a, b)| "{a:x}-{b:x}".to_string()).collect().join(",")}"
-        Chars(s) => "[{tree.sets[s as usize].iter().map(|(a, b)| "{a:x}-{b:x}".to_string()).collect().join(",")}]"
+        Bytes(s) =>
+            "B{tree.sets[s].iter().map(|(a, b)| "{a:x}-{b:x}".to_string()).collect().join(",")}"
+        Chars(s) =>
+            "[{tree.sets[s].iter().map(|(a, b)| "{a:x}-{b:x}".to_string()).collect().join(",")}]"
         Look(look, _) => "<{look:?}>"
         Sequence(first, count) => {
             let parts: Vec<String> =

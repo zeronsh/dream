@@ -115,21 +115,21 @@ impl Fusion {
     pub fn list_at(self, at: Cur) -> u32 {
         if at.p != NOWHERE { return NONE }
         let s = self.stream_at(at.v)
-        if s != NONE && self.streams[s as usize].members == NONE { s } else { NONE }
+        if s != NONE && self.streams[s].members == NONE { s } else { NONE }
     }
 
     pub fn groups_at(self, slot: u32) -> u32 {
         let s = self.stream_at(slot)
-        if s != NONE && self.streams[s as usize].members != NONE { s } else { NONE }
+        if s != NONE && self.streams[s].members != NONE { s } else { NONE }
     }
 
     pub fn read(mut self, slot: u32) {
         let s = self.stream_at(slot)
         if s == NONE { return }
-        if self.streams[s as usize].is_given {
+        if self.streams[s].is_given {
             self.is_broken = true
         } else {
-            self.streams[s as usize].is_whole = true
+            self.streams[s].is_whole = true
         }
     }
 
@@ -171,7 +171,7 @@ impl Compiler {
         needs Alloc
     {
         if self.fusion.tails.get(node) is Some(made) { return made }
-        let place = self.program.tree.places[node as usize]
+        let place = self.program.tree.places[node]
         let of = self.program.tree.add(Identity, place)
         let whole = self.program.tree.node(node)
         let rest: Node = match whole {
@@ -203,7 +203,7 @@ impl Compiler {
                 return
             }
             if self.program.tree.node(node) is Call { first, count, .. } {
-                match self.program.links[node as usize] {
+                match self.program.links[node] {
                     Param(id) => {
                         if self.find(env, id) is Some((Thunk { node: inner, env: other, .. }, _)) {
                             return self.split(inner, other, mut out)
@@ -211,7 +211,7 @@ impl Compiler {
                     }
                     Func(f) => {
                         if self.inlined(f, first, count, env) is Some(inner) {
-                            let body = self.program.tree.funcs[f as usize].body
+                            let body = self.program.tree.funcs[f].body
                             return self.split(body, inner, mut out)
                         }
                     }
@@ -225,11 +225,11 @@ impl Compiler {
     fn inlined(mut self, f: u32, first: u32, count: u32, env: u32) -> u32?
         needs Alloc
     {
-        let known = self.program.funcs[f as usize]
+        let known = self.program.funcs[f]
         if known.special is Some(_) || known.is_recursive || self.code.ins.len > MOST_CODE {
             return None
         }
-        let func = self.program.tree.funcs[f as usize]
+        let func = self.program.tree.funcs[f]
         for i in 0..count {
             if self.program.tree.params[(func.first + i) as usize].is_value { return None }
         }
@@ -264,20 +264,20 @@ impl Compiler {
         needs Alloc
     {
         var x = at
-        let n = self.fusion.chains[chain as usize].len as u32
+        let n = self.fusion.chains[chain].len as u32
         for i in from..n {
             if i + 1 < n && self.through(mut h, chain, i, x) is Some(r) { return r }
-            let s = self.fusion.chains[chain as usize][i as usize]
+            let s = self.fusion.chains[chain][i]
             x = self.gen(mut h, s.node, x, s.env)
         }
         x
     }
 
-    fn stage(self, chain: u32, i: u32) -> Stage { self.fusion.chains[chain as usize][i as usize] }
+    fn stage(self, chain: u32, i: u32) -> Stage { self.fusion.chains[chain][i] }
 
     fn grouped(self, node: u32) -> u32? {
         if self.program.tree.node(node) is Call { first, .. } &&
-            self.program.links[node as usize] is Special(GroupBy)
+            self.program.links[node] is Special(GroupBy)
         {
             return Some(self.program.tree.part(first, 0))
         }
@@ -301,7 +301,7 @@ impl Compiler {
         }
         let d = self.fusion.streams[s].log[self.fusion.streams[s].met - 1]
         if d == NONE { return None }
-        let fold = self.fusion.streams[s].folds[d as usize]
+        let fold = self.fusion.streams[s].folds[d]
         if node_of(fold.step) != node {
             self.fusion.is_broken = true
             return None
@@ -337,20 +337,20 @@ impl Compiler {
             if list == NONE { return None }
             return self.over_any(mut h, chain, i, list, env, x)
         }
-        if self.fusion.streams[s as usize].is_given {
+        if self.fusion.streams[s].is_given {
             let fold = self.decision(s, if list != NONE { list } else { by })?
             return Some(self.rest_given(mut h, fold, chain, i))
         }
         let before = self.fusion.streams.len
-        let born = self.fusion.streams[s as usize].born
+        let born = self.fusion.streams[s].born
         let is_sure = self.is_reached(s)
-        let step: Step? = if !self.may_try() || self.fusion.streams[s as usize].is_whole {
+        let step: Step? = if !self.may_try() || self.fusion.streams[s].is_whole {
             None
         } else if list != NONE {
             if self.loops(mut h, s, Items { node: list, env }) {
                 let inner = self.new_stream(born)
                 self.ask_rest(mut h, chain, i, inner, is_sure)
-                if self.fusion.streams[inner as usize].is_whole {
+                if self.fusion.streams[inner].is_whole {
                     None
                 } else {
                     Some(Through { node: list, env, inner })
@@ -361,10 +361,10 @@ impl Compiler {
         } else if self.has_tame_key(mut h, s, by, env) {
             let inner = self.new_stream(born)
             let members = self.new_stream(born)
-            self.fusion.streams[inner as usize].members = members
+            self.fusion.streams[inner].members = members
             self.ask_rest(mut h, chain, i, inner, is_sure)
-            if self.fusion.streams[inner as usize].is_whole {
-                self.fusion.streams[members as usize].is_whole = true
+            if self.fusion.streams[inner].is_whole {
+                self.fusion.streams[members].is_whole = true
             }
             self.close_whole(members)
             Some(Groups { node: by, env, inner })
@@ -376,17 +376,17 @@ impl Compiler {
             return Some(cur(self.slot(), NOWHERE))
         }
         self.fusion.streams.truncate(before)
-        self.fusion.streams[s as usize].log.push(NONE)
+        self.fusion.streams[s].log.push(NONE)
         None
     }
 
     fn close_whole(mut self, s: u32)
         needs Alloc
     {
-        if !self.fusion.streams[s as usize].is_whole { return }
-        let slot = self.fusion.streams[s as usize].slot
-        self.fusion.streams[s as usize].folds.clear()
-        self.fusion.streams[s as usize].folds.push(Fold {
+        if !self.fusion.streams[s].is_whole { return }
+        let slot = self.fusion.streams[s].slot
+        self.fusion.streams[s].folds.clear()
+        self.fusion.streams[s].folds.push(Fold {
             step: Whole,
             state: slot,
             failed: NOWHERE,
@@ -401,8 +401,8 @@ impl Compiler {
         let over = self.fusion.over
         self.fusion.over = Loop {}
         self.fusion.is_dry += 1
-        self.fusion.streams[inner as usize].start = if is_sure { saved.ins } else { usize.MAX }
-        let slot = self.fusion.streams[inner as usize].slot
+        self.fusion.streams[inner].start = if is_sure { saved.ins } else { usize.MAX }
+        let slot = self.fusion.streams[inner].slot
         self.chain(mut h, chain, i + 1, cur(slot, NOWHERE))
         self.fusion.is_dry -= 1
         self.fusion.over = over
@@ -416,9 +416,7 @@ impl Compiler {
         let before = self.fusion.streams.len
         let inner = self.new_stream(self.slots)
         self.ask_rest(mut h, chain, i, inner, true)
-        if self.fusion.streams[inner as usize].is_whole ||
-            self.fusion.streams[inner as usize].folds.is_empty
-        {
+        if self.fusion.streams[inner].is_whole || self.fusion.streams[inner].folds.is_empty {
             self.fusion.streams.truncate(before)
             return None
         }
@@ -437,8 +435,8 @@ impl Compiler {
     fn ended(mut self, mut h: Heap, inner: u32, chain: u32, i: u32) -> Cur
         needs Alloc
     {
-        self.fusion.streams[inner as usize].is_given = true
-        self.chain(mut h, chain, i + 1, cur(self.fusion.streams[inner as usize].slot, NOWHERE))
+        self.fusion.streams[inner].is_given = true
+        self.chain(mut h, chain, i + 1, cur(self.fusion.streams[inner].slot, NOWHERE))
     }
 
     fn raise_if(mut self, failed: u32)
@@ -455,14 +453,14 @@ impl Compiler {
         match fold.step {
             Through { inner, .. } => self.ended(mut h, inner, chain, i)
             Groups { inner, .. } => {
-                let members = self.fusion.streams[inner as usize].members
+                let members = self.fusion.streams[inner].members
                 self.emit(Order(fold.state))
-                self.fusion.streams[inner as usize].table = fold.state
-                self.fusion.streams[members as usize].is_given = true
-                if self.fusion.streams[inner as usize].is_whole {
-                    let list = self.fusion.streams[inner as usize].slot
-                    let slot = self.fusion.streams[members as usize].slot
-                    self.fusion.streams[inner as usize].is_given = true
+                self.fusion.streams[inner].table = fold.state
+                self.fusion.streams[members].is_given = true
+                if self.fusion.streams[inner].is_whole {
+                    let list = self.fusion.streams[inner].slot
+                    let slot = self.fusion.streams[members].slot
+                    self.fusion.streams[inner].is_given = true
                     self.list_rows(list, fold.state, members, slot)
                 }
                 self.ended(mut h, inner, chain, i)
@@ -512,23 +510,23 @@ impl Compiler {
     pub fn each_group(mut self, s: u32) -> Cur
         needs Alloc
     {
-        let members = self.fusion.streams[s as usize].members
+        let members = self.fusion.streams[s].members
         let slots = self.slots_of(members)
-        self.next_group(self.fusion.streams[s as usize].table, slots)
+        self.next_group(self.fusion.streams[s].table, slots)
         let is_sure = self.is_reached(s)
-        self.fusion.streams[members as usize].start = if is_sure {
+        self.fusion.streams[members].start = if is_sure {
             self.code.ins.len
         } else {
             usize.MAX
         }
-        cur(self.fusion.streams[members as usize].slot, NOWHERE)
+        cur(self.fusion.streams[members].slot, NOWHERE)
     }
 
     fn slots_of(self, s: u32) -> Vec<u32>
         needs Alloc
     {
         var all: Vec<u32> = []
-        for f in self.fusion.streams[s as usize].folds {
+        for f in self.fusion.streams[s].folds {
             if f.failed != NOWHERE { all.push(f.failed) }
             match f.step {
                 Through { inner, .. } => all.extend(self.slots_of(inner))
@@ -542,7 +540,7 @@ impl Compiler {
     }
 
     fn is_reached(self, s: u32) -> bool {
-        let start = self.fusion.streams[s as usize].start
+        let start = self.fusion.streams[s].start
         if start > self.code.ins.len { return false }
         self.code.ins[start..].iter().all(|i| {
             !(i is Falsy { .. } | Truthy { .. } | Unless { .. } | IfSet { .. } | Backtrack |
@@ -555,7 +553,7 @@ impl Compiler {
             match self.code.ins[i] {
                 Enter { .. } | EnterParam { .. } => return false
                 Jump(to) => {
-                    if self.labels[to as usize] != NONE && self.labels[to as usize] as usize <= i {
+                    if self.labels[to] != NONE && self.labels[to] as usize <= i {
                         return false
                     }
                 }
@@ -568,7 +566,7 @@ impl Compiler {
     fn is_early(self, i: Ins, env: u32, s: u32, until: u32) -> bool
         needs Alloc
     {
-        let Stream { slot, born, .. } = self.fusion.streams[s as usize]
+        let Stream { slot, born, .. } = self.fusion.streams[s]
         if i is Enter { .. } | EnterParam { .. } && self.sees(env, born, until) { return false }
         self.code.reads(i).iter().all(|v| {
             v == slot || v < born || v >= until || self.consts.values().any(|c| c == v)
@@ -587,7 +585,7 @@ impl Compiler {
     fn sees(self, env: u32, born: u32, until: u32) -> bool {
         var at = env
         while at != NONE {
-            let Env { bound, next, .. } = self.envs[at as usize]
+            let Env { bound, next, .. } = self.envs[at]
             match bound {
                 Slot { unit, slot } => {
                     if unit == self.unit && slot >= born && slot < until { return true }
@@ -648,7 +646,7 @@ impl Compiler {
         needs Alloc
     {
         let over = self.fusion.over
-        let slot = self.fusion.streams[s as usize].slot
+        let slot = self.fusion.streams[s].slot
         self.fusion.over = Loop { slot, x, start: self.code.ins.len }
         let r = self.body(mut h, step, cur(slot, NOWHERE))
         if !self.fusion.over.is_met { self.fusion.is_broken = self.fusion.is_dry == 0 }
@@ -701,7 +699,7 @@ impl Compiler {
     {
         let s = self.fusion.list_at(at)
         if s == NONE { return None }
-        if self.fusion.streams[s as usize].is_given {
+        if self.fusion.streams[s].is_given {
             return Some(self.result(self.decision(s, node_of(step))?))
         }
         let is_good = match step {
@@ -711,7 +709,7 @@ impl Compiler {
             _ => self.may_try() && self.loops(mut h, s, step)
         }
         if !is_good {
-            self.fusion.streams[s as usize].log.push(NONE)
+            self.fusion.streams[s].log.push(NONE)
             return None
         }
         let fold = self.noted(s, step, !(step is Count | First | Last))
@@ -751,8 +749,8 @@ impl Compiler {
     {
         self.fusion.in_steps += 1
         defer self.fusion.in_steps -= 1
-        for k in 0..self.fusion.streams[s as usize].folds.len {
-            let f = self.fusion.streams[s as usize].folds[k]
+        for k in 0..self.fusion.streams[s].folds.len {
+            let f = self.fusion.streams[s].folds[k]
             if f.failed != NOWHERE { self.start(f.failed, ABSENT) }
             match f.step {
                 Count | Listed => self.start(f.state, 0)
@@ -764,7 +762,7 @@ impl Compiler {
                     self.start(f.state, NULL)
                     if self.program.tree.node(node) is Reduce { init, .. } {
                         let g = self.guarded(f.failed)
-                        let slot = self.fusion.streams[s as usize].slot
+                        let slot = self.fusion.streams[s].slot
                         let r = self.gen(mut h, init, cur(slot, NOWHERE), env)
                         self.emit(Move { to: f.state, from: r.v })
                         self.close(g)
@@ -777,7 +775,7 @@ impl Compiler {
                 }
                 Through { inner, .. } => self.begin(mut h, inner)
                 Groups { inner, .. } => {
-                    let members = self.fusion.streams[inner as usize].members
+                    let members = self.fusion.streams[inner].members
                     self.begin(mut h, members)
                     let slots = self.slots_of(members)
                     let first = self.placed(slots)
@@ -859,8 +857,8 @@ impl Compiler {
         needs Alloc
     {
         self.fusion.in_steps += 1
-        for k in 0..self.fusion.streams[s as usize].folds.len {
-            self.step(mut h, s, self.fusion.streams[s as usize].folds[k], x)
+        for k in 0..self.fusion.streams[s].folds.len {
+            self.step(mut h, s, self.fusion.streams[s].folds[k], x)
         }
         self.fusion.in_steps -= 1
     }
@@ -921,7 +919,7 @@ impl Compiler {
                 self.steps(mut h, inner, r.v)
             }
             Groups { node, env, inner } => {
-                let members = self.fusion.streams[inner as usize].members
+                let members = self.fusion.streams[inner].members
                 let key = self.key(mut h, node, env, x)
                 let slots = self.slots_of(members)
                 let first = self.placed(slots)
@@ -943,12 +941,12 @@ impl Compiler {
     fn ask_prints(mut self, mut h: Heap, chain: u32, from: u32, s: u32) -> bool
         needs Alloc
     {
-        if from as usize == self.fusion.chains[chain as usize].len {
+        if from as usize == self.fusion.chains[chain].len {
             self.noted(s, Listed, false)
             return true
         }
         if !self.may_try() { return false }
-        self.fusion.streams[s as usize].start = self.code.ins.len
+        self.fusion.streams[s].start = self.code.ins.len
         let print: Step = Print { chain, from }
         if self.loops(mut h, s, print) {
             self.noted(s, print, true)
@@ -960,7 +958,7 @@ impl Compiler {
         }
         let List(list) = self.program.tree.node(node) else { return false }
         if !self.loops(mut h, s, Items { node: list, env }) { return false }
-        let inner = self.new_stream(self.fusion.streams[s as usize].born)
+        let inner = self.new_stream(self.fusion.streams[s].born)
         if !self.ask_prints(mut h, chain, from + 1, inner) { return false }
         self.noted(s, Through { node: list, env, inner }, true)
         true
@@ -969,7 +967,7 @@ impl Compiler {
     fn end_prints(mut self, s: u32)
         needs Alloc
     {
-        let f = self.fusion.streams[s as usize].folds[0]
+        let f = self.fusion.streams[s].folds[0]
         if f.step is Through { inner, .. } {
             self.emit(Unsay(f.failed))
             self.raise_if(f.failed)

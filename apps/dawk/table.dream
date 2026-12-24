@@ -105,18 +105,15 @@ impl Entry {
 impl Table {
     @inline
     fn find_whole(self, k: i64) -> Option<usize> {
-        let at = self.index.find(k, |n| self.entries[n as usize].is_whole(k))?
+        let at = self.index.find(k, |n| self.entries[n].is_whole(k))?
         Some(at as usize)
     }
     @inline
     fn find_word(self, texts: Texts, word: [u8]) -> Option<usize> {
         let at = if short_key(word) is Some(k) {
-            self.index.find(as_short(k), |n| self.entries[n as usize].is_short(k))?
+            self.index.find(as_short(k), |n| self.entries[n].is_short(k))?
         } else {
-            self.index.find(
-                Bytes { text: word },
-                |n| self.entries[n as usize].is_word(texts, word)
-            )?
+            self.index.find(Bytes { text: word }, |n| self.entries[n].is_word(texts, word))?
         }
         Some(at as usize)
     }
@@ -173,11 +170,11 @@ impl Table {
     {
         loop {
             let next = self.dense.len as i64 + 1
-            let at = self.index.remove(next, |n| self.entries[n as usize].is_whole(next)) else {
+            let at = self.index.remove(next, |n| self.entries[n].is_whole(next)) else {
                 return
             }
-            self.dense.push(self.entries[at as usize].value)
-            self.entries[at as usize].state = Gone
+            self.dense.push(self.entries[at].value)
+            self.entries[at].state = Gone
             self.gone += 1
         }
     }
@@ -205,7 +202,7 @@ impl Table {
         if self.gone * 2 > max(self.entries.len, 8) { self.close_ranks(texts) }
         let at = self.entries.len
         self.entries.push(e)
-        self.index.insert(at as u32, |n, mut h| self.entries[n as usize].hash_again(texts, mut h))
+        self.index.insert(at as u32, |n, mut h| self.entries[n].hash_again(texts, mut h))
         at
     }
     fn close_ranks(mut self, texts: Texts)
@@ -215,10 +212,7 @@ impl Table {
         self.gone = 0
         self.index.clear()
         for at in 0..self.entries.len {
-            self.index.insert(
-                at as u32,
-                |n, mut h| self.entries[n as usize].hash_again(texts, mut h)
-            )
+            self.index.insert(at as u32, |n, mut h| self.entries[n].hash_again(texts, mut h))
         }
     }
     @inline
@@ -243,17 +237,14 @@ impl Table {
             while self.dense.last() is Some(Absent) { self.dense.pop() }
             return
         }
-        let at = self.index.remove(k, |n| self.entries[n as usize].is_whole(k)) else { return }
+        let at = self.index.remove(k, |n| self.entries[n].is_whole(k)) else { return }
         self.forget(mut texts, at as usize)
     }
     pub fn remove_word(mut self, mut texts: Texts, word: [u8]) {
         let at = if short_key(word) is Some(k) {
-            self.index.remove(as_short(k), |n| self.entries[n as usize].is_short(k))
+            self.index.remove(as_short(k), |n| self.entries[n].is_short(k))
         } else {
-            self.index.remove(
-                Bytes { text: word },
-                |n| self.entries[n as usize].is_word(texts, word)
-            )
+            self.index.remove(Bytes { text: word }, |n| self.entries[n].is_word(texts, word))
         } else { return }
         self.forget(mut texts, at as usize)
     }

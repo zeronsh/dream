@@ -211,5 +211,5 @@ test "properties and folds" {
     let folds = read_folds()
     let e = folds.of(0xdf) else { panic("no fold") }
     expect e.count == 2
-    expect folds.codes[e.first as usize] == 's' as u32
+    expect folds.codes[e.first] == 's' as u32
 }

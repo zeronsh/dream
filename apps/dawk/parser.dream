@@ -586,7 +586,7 @@ impl Parser {
             let Name { from, to } = self.token else { fail self.wrong(Unexpected) }
             let table = self.name(from, to)
             self.advance()?
-            let keys = match self.tree.exprs[a as usize] {
+            let keys = match self.tree.exprs[a] {
                 Many(keys) => keys
                 _ => self.tree.list_of([a])
             }
@@ -657,7 +657,7 @@ impl Parser {
                 continue
             }
             if !self.starts_operand() { return a }
-            if self.tree.exprs[a as usize] is Many(_) { return a }
+            if self.tree.exprs[a] is Many(_) { return a }
             let b = self.sum(false)?
             a = self.expr(Join { a, b })
         }
@@ -732,7 +732,7 @@ impl Parser {
         self.expr(Binary { a, b, how: Arith.Pow })
     }
     fn is_target(self, e: u32) -> bool {
-        match self.tree.exprs[e as usize] {
+        match self.tree.exprs[e] {
             Variable(_) | Field(_) | Element { .. } => true
             _ => false
         }

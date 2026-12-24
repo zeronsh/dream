@@ -279,43 +279,46 @@ impl Line {
         needs Alloc
     {
         let at = self.free_place()
-        self.on[at].id = id
-        self.on[at].there_ended = false
-        self.on[at].here_ended = false
-        self.on[at].cut = false
-        self.on[at].running = false
-        self.on[at].waits = false
-        if on_cores() { self.on[at].missed = false }
-        self.on[at].too_large = false
-        self.on[at].head_only = false
-        self.on[at].refused = 0
-        self.on[at].window = self.first_window
-        self.on[at].given = STREAM_WINDOW
-        self.on[at].credit = 0
-        self.on[at].received = 0
-        self.on[at].began = self.now
-        self.on[at].task = 0
-        self.on[at].body.clear()
-        self.on[at].body_at = 0
+        let stream = mut self.on[at]
+        stream.id = id
+        stream.there_ended = false
+        stream.here_ended = false
+        stream.cut = false
+        stream.running = false
+        stream.waits = false
+        if on_cores() { stream.missed = false }
+        stream.too_large = false
+        stream.head_only = false
+        stream.refused = 0
+        stream.window = self.first_window
+        stream.given = STREAM_WINDOW
+        stream.credit = 0
+        stream.received = 0
+        stream.began = self.now
+        stream.task = 0
+        stream.body.clear()
+        stream.body_at = 0
         self.open += 1
         at
     }
     pub fn release(mut self, at: usize)
         needs Alloc
     {
-        if self.on[at].id == 0 { return }
-        let left = self.on[at].body.len - self.on[at].body_at
+        let stream = mut self.on[at]
+        if stream.id == 0 { return }
+        let left = stream.body.len - stream.body_at
         if self.has_failed {
-            self.on[at].cut = true
-        } else if !self.on[at].cut && !(self.on[at].here_ended && self.on[at].there_ended) {
-            let code = if self.on[at].here_ended { FINE } else { INTERNAL }
+            stream.cut = true
+        } else if !stream.cut && !(stream.here_ended && stream.there_ended) {
+            let code = if stream.here_ended { FINE } else { INTERNAL }
             self.reset(at, code)
-        } else if !self.on[at].cut {
+        } else if !stream.cut {
             self.resets = self.resets -| 1
         }
-        if self.on[at].body.capacity() > 65536 { self.on[at].body = [] }
-        self.on[at].id = 0
-        self.on[at].task = 0
+        let stream = mut self.on[at]
+        if stream.body.capacity() > 65536 { stream.body = [] }
+        stream.id = 0
+        stream.task = 0
         self.held -= left
         self.open -= 1
         if !self.gathers { self.give_back(left) }
@@ -332,22 +335,23 @@ impl Line {
     fn give_back_to(mut self, at: usize, count: usize)
         needs Alloc
     {
-        self.on[at].credit += count as i64
-        if self.on[at].there_ended || self.on[at].cut || self.on[at].credit < STREAM_WINDOW / 4 {
-            return
-        }
-        let credit = self.on[at].credit
-        self.on[at].given += credit
-        self.on[at].credit = 0
-        self.put_word(WINDOW, self.on[at].id, credit as u32)
+        let stream = mut self.on[at]
+        stream.credit += count as i64
+        if stream.there_ended || stream.cut || stream.credit < STREAM_WINDOW / 4 { return }
+        let (id, credit) = (stream.id, stream.credit)
+        stream.given += credit
+        stream.credit = 0
+        self.put_word(WINDOW, id, credit as u32)
     }
     pub fn reset(mut self, at: usize, code: u32)
         needs Alloc
     {
-        if self.on[at].cut { return }
-        self.on[at].cut = true
-        self.remember(self.on[at].id)
-        self.put_word(RESET, self.on[at].id, code)
+        let stream = mut self.on[at]
+        if stream.cut { return }
+        stream.cut = true
+        let id = stream.id
+        self.remember(id)
+        self.put_word(RESET, id, code)
     }
     fn remember(mut self, id: u32) {
         self.own_resets[self.next_reset % REMEMBERED] = id
@@ -445,38 +449,40 @@ impl Line {
             self.give_back(body.len)
             return self.refuse(id, STREAM_ENDED)?
         }
-        if self.on[at].cut {
+        let stream = mut self.on[at]
+        if stream.cut {
             self.give_back(body.len)
             return Nothing
         }
-        if self.on[at].there_ended {
+        if stream.there_ended {
             self.give_back(body.len)
             return self.refuse(id, STREAM_ENDED)?
         }
-        self.on[at].given -= body.len as i64
-        if self.on[at].given < 0 {
+        stream.given -= body.len as i64
+        if stream.given < 0 {
             self.give_back(body.len)
             return self.refuse(id, WRONG_FLOW)?
         }
         let ends = flags & LAST != 0
         if part.len == 0 && !ends { self.count_idle()? } else { self.idle = 0 }
-        self.on[at].received += part.len as u64
-        let is_wrong = match self.on[at].head.length {
-            Some(n) => self.on[at].received > n || ends && self.on[at].received != n
+        let stream = mut self.on[at]
+        stream.received += part.len as u64
+        let is_wrong = match stream.head.length {
+            Some(n) => stream.received > n || ends && stream.received != n
             None => false
         }
         if is_wrong {
             self.give_back(body.len)
             return self.refuse(id, WRONG_PROTOCOL)?
         }
-        if self.on[at].received > self.limits.body && !self.on[at].too_large {
-            self.on[at].too_large = true
+        if stream.received > self.limits.body && !stream.too_large {
+            stream.too_large = true
             if self.gathers {
                 self.give_back(body.len)
                 return self.make_ready(at)
             }
         }
-        if self.on[at].too_large {
+        if stream.too_large {
             self.give_back(body.len)
             if ends { self.on[at].there_ended = true }
             return Moved(at)
@@ -485,11 +491,11 @@ impl Line {
             self.give_back(body.len)
             return self.refuse(id, TOO_MUCH)?
         }
-        if self.on[at].body_at == self.on[at].body.len {
-            self.on[at].body.clear()
-            self.on[at].body_at = 0
+        if stream.body_at == stream.body.len {
+            stream.body.clear()
+            stream.body_at = 0
         }
-        self.on[at].body.extend(part)
+        stream.body.extend(part)
         self.held += part.len
         self.give_back(if self.gathers { body.len } else { body.len - part.len })
         if self.gathers {
@@ -582,28 +588,26 @@ impl Line {
                 return self.refuse(id, REFUSED)?
             }
             let at = self.begin(id)
-            self.on[at].fields.clear()
-            read_block(block, mut self.hears, mut self.on[at].fields, self.limits)?
-            if is_circular || !take_request_head(mut self.on[at], self.limits) {
+            let stream = mut self.on[at]
+            stream.fields.clear()
+            read_block(block, mut self.hears, mut stream.fields, self.limits)?
+            if is_circular || !take_request_head(mut stream, self.limits) {
                 return self.refuse(id, WRONG_PROTOCOL)?
             }
             self.idle = 0
-            self.on[at].there_ended = ends
-            if ends && self.on[at].head.length is Some(n) && n != 0 {
+            stream.there_ended = ends
+            if ends && stream.head.length is Some(n) && n != 0 {
                 return self.refuse(id, WRONG_PROTOCOL)?
             }
-            if self.on[at].head.length is Some(n) &&
-                n > self.limits.body &&
-                self.on[at].refused == 0
-            {
-                self.on[at].too_large = true
+            if stream.head.length is Some(n) && n > self.limits.body && stream.refused == 0 {
+                stream.too_large = true
             }
-            if ends || !self.gathers || self.on[at].refused != 0 || self.on[at].too_large {
-                self.on[at].running = true
+            if ends || !self.gathers || stream.refused != 0 || stream.too_large {
+                stream.running = true
                 return Ready(at)
             }
             self.awaiting += 1
-            if self.on[at].head.waits { self.interim(at) }
+            if stream.head.waits { self.interim(at) }
             return Nothing
         }
         let Some(at) = known else {
@@ -635,16 +639,17 @@ impl Line {
         needs Alloc
         fails Fault
     {
-        self.on[at].fields.clear()
-        read_block(block, mut self.hears, mut self.on[at].fields, self.limits)?
-        if !take_answer_head(mut self.on[at]) || self.on[at].head.status < 200 && ends {
-            return self.refuse(self.on[at].id, WRONG_PROTOCOL)?
+        let stream = mut self.on[at]
+        stream.fields.clear()
+        read_block(block, mut self.hears, mut stream.fields, self.limits)?
+        if !take_answer_head(mut stream) || stream.head.status < 200 && ends {
+            return self.refuse(stream.id, WRONG_PROTOCOL)?
         }
-        let is_short = ends && !self.on[at].head_only && self.on[at].head.status != 304
-        if is_short && self.on[at].head.length is Some(n) && n != 0 {
-            return self.refuse(self.on[at].id, WRONG_PROTOCOL)?
+        let is_short = ends && !stream.head_only && stream.head.status != 304
+        if is_short && stream.head.length is Some(n) && n != 0 {
+            return self.refuse(stream.id, WRONG_PROTOCOL)?
         }
-        if ends { self.on[at].there_ended = true }
+        if ends { stream.there_ended = true }
         Moved(at)
     }
     fn skip_block(mut self, block: [u8])
@@ -923,23 +928,24 @@ impl Line {
         needs Alloc
         ensures result <= bytes.len
     {
-        if self.on[at].cut || self.on[at].here_ended { return bytes.len }
+        let stream = mut self.on[at]
+        if stream.cut || stream.here_ended { return bytes.len }
         var sent = 0usize
         while sent < bytes.len {
-            let open = min(self.window, self.on[at].window)
-            if open <= 0 || !self.has_room() { return sent }
+            let open = min(self.window, stream.window)
+            if open <= 0 || self.out.len >= MOST_WAITING { return sent }
             let n = min(min(bytes.len - sent, self.frame_most), open as usize)
             let is_last = ends && sent + n == bytes.len
-            put_head(mut self.out, n, DATA, if is_last { LAST } else { 0 }, self.on[at].id)
+            put_head(mut self.out, n, DATA, if is_last { LAST } else { 0 }, stream.id)
             self.out.extend(bytes[sent..sent + n])
             self.window -= n as i64
-            self.on[at].window -= n as i64
+            stream.window -= n as i64
             sent += n
-            if is_last { self.on[at].here_ended = true }
+            if is_last { stream.here_ended = true }
         }
-        if ends && !self.on[at].here_ended {
-            put_head(mut self.out, 0, DATA, LAST, self.on[at].id)
-            self.on[at].here_ended = true
+        if ends && !stream.here_ended {
+            put_head(mut self.out, 0, DATA, LAST, stream.id)
+            stream.here_ended = true
         }
         sent
     }

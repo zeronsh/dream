@@ -34,7 +34,7 @@ impl Demands {
     }
 
     fn listed(self, d: u32, key: u64) -> u32? {
-        for f in self.all[d as usize].fields {
+        for f in self.all[d].fields {
             if f.0 == key { return Some(f.1) }
         }
         None
@@ -42,11 +42,11 @@ impl Demands {
 
     fn at_key(self, d: u32, key: u64) -> u32 {
         if d == OMIT || d <= FULL { return d }
-        self.listed(d, key) else { self.all[d as usize].rest }
+        self.listed(d, key) else { self.all[d].rest }
     }
 
     fn each(self, d: u32) -> u32 {
-        if d == OMIT || d <= FULL { d } else { self.all[d as usize].each }
+        if d == OMIT || d <= FULL { d } else { self.all[d].each }
     }
 
     fn join(mut self, a: u32, b: u32, depth: u32) -> u32
@@ -64,7 +64,7 @@ impl Demands {
         var keys: Vec<u64> = []
         for d in [a, b] {
             if d > FULL {
-                for f in self.all[d as usize].fields {
+                for f in self.all[d].fields {
                     if !keys.contains(f.0) { keys.push(f.0) }
                 }
             }
@@ -80,7 +80,7 @@ impl Demands {
 
     fn sides(self, d: u32) -> (u32, u32) {
         if d <= FULL { return (d, d) }
-        (self.all[d as usize].rest, self.all[d as usize].each)
+        (self.all[d].rest, self.all[d].each)
     }
 
     fn get(self, x: u32) -> u32 { self.of[(x & ~TAKE) as usize] }
@@ -315,5 +315,5 @@ pub fn find_demands(mut d: Demands, mut code: Code, h: Heap, format: Format, inp
         let more = if is_known { asked(d.of[(to & ~TAKE) as usize]) } else { FULL }
         d.inner = d.join(d.inner, more, 0)
     }
-    d.root = asked(d.of[input as usize])
+    d.root = asked(d.of[input])
 }
