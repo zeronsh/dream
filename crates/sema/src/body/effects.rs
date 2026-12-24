@@ -43,7 +43,7 @@ impl<'a> Fcx<'a> {
                 d.note("contracts and ghost functions cannot use services")
             } else if owner.kind == DefKind::Fn {
                 let d = d.label(owner.span, format!("add `needs {name}` to this function, or `provide {name} = ..` before the call"));
-                let outermost = self.cx.p.main == Some(self.owner);
+                let outermost = self.cx.p.is_main(self.owner);
                 let unknown_to_the_system = matches!(want.kind(), TyKind::Service(s, _) if self.cx.p.services[&s].root_handler.is_none() && s != self.cx.lang.alloc);
                 if outermost && unknown_to_the_system { d } else { self.with_clause(d, TokenKind::KwNeeds, &name) }
             } else {

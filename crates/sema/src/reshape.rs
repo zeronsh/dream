@@ -412,6 +412,7 @@ fn forget(s: &mut State, gone: &[DefId]) {
     if s.p.main.is_some_and(|m| dead.contains(&m)) {
         s.p.main = None;
     }
+    s.p.mains.retain(|m| !dead.contains(m));
 }
 
 struct Plan<'p> {
@@ -453,8 +454,8 @@ impl<'a> Collector<'a> {
         for (ast, (m, proof)) in files.into_iter().zip(homes) {
             let scope = self.scope_of(m, proof);
             if self.cx.asts[ast].trusted.is_some() && !proof {
-                let is_vouched_for = self.cx.is_vouched_for(m);
-                self.cx.known.p.trust(m, true, is_vouched_for);
+                let gives_back = self.cx.package_gives_back(m);
+                self.cx.known.p.trust(m, true, gives_back);
             }
             self.cx.known.p.defs[m].small |= self.cx.asts[ast].small.is_some() && !proof;
             if proof {
@@ -663,7 +664,7 @@ impl Known {
         let nodes = self.0.mentions.nodes.iter().zip(&spread.fates).filter(|(_, f)| **f != Fate::Kept);
         let plan = Plan { shape, first_file, fates: nodes.map(|(n, f)| ((n.ast as usize, n.item), *f)).collect() };
         let mut again = spread.again;
-        let had_main = self.0.p.main;
+        let had_mains = (self.0.p.main, self.0.p.mains.clone());
         again.extend(noted.bodies.iter().map(|b| b.0).chain(left_out.iter().copied()));
         for u in shape.iter().flatten().flatten() {
             again.extend([u].into_iter().chain(&u.members).filter_map(|u| if let Was::Rewritten(d) = u.was { Some(d) } else { None }));
@@ -685,11 +686,12 @@ impl Known {
         let mut collector = Collector::new(asts, sm, uses, std::mem::take(&mut self.0));
         collector.cx.numbers = Numbers::new(false);
         let (mut cx, mut headers) = collector.again(&plan, first)?;
+        cx.place_members();
         cx.build_headers(&mut headers, true);
         if is_known_twice(&headers) {
             return None;
         }
-        crate::find_main_again(&mut cx, asts, first_file, had_main, &mut headers);
+        crate::find_main_again(&mut cx, asts, first_file, had_mains, &mut headers);
 
         let fresh: Vec<DefId> = cx.new_defs().collect();
         around.extend(surroundings(&cx.p, &fresh));

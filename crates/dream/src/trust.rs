@@ -25,9 +25,9 @@ fn row(out: &mut String, name: &str, width: usize, numbers: [&dyn std::fmt::Disp
 pub fn run(o: &Options) -> Result<ExitCode, String> {
     let is_about_std = o.inputs.is_empty() && !["src/main.dream", "main.dream", DESCRIPTION].iter().any(|p| Path::new(p).is_file());
     let whole = if is_about_std { None } else { Some(Whole::of(o)?) };
-    let of_packages = whole.as_ref().filter(|w| !w.members().is_empty() && (o.accept || o.words.iter().any(|n| w.members().iter().any(|m| m.name == *n))));
+    let of_packages = whole.as_ref().filter(|w| w.uses_packages() && (o.accept || o.words.iter().any(|n| w.members().iter().any(|m| !m.is_ours && m.name == *n))));
     if let Some(whole) = of_packages {
-        if let Some(odd) = o.words.iter().find(|n| !whole.members().iter().any(|m| m.name == **n)) {
+        if let Some(odd) = o.words.iter().find(|n| !whole.members().iter().any(|m| !m.is_ours && m.name == **n)) {
             return Err(format!("this program uses no package `{odd}`"));
         }
         whole.show(&o.words, o.accept)?;
@@ -47,19 +47,21 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     all.assumed.extend(dream_prove::assumed_by_word(p, (0..p.defs.len() as u32).map(dream_thir::DefId).filter(|d| p.is_std(*d) != own)));
     let mut modules: BTreeMap<String, Module> = BTreeMap::new();
     for (name, [stated, proven]) in &all.by_module {
-        let m = modules.entry(name.clone()).or_default();
+        let packages = &index.sources.packages;
+        let of_program = packages.member_of(name).filter(|m| packages.merged && m.program.is_some()).map_or(String::new(), |m| format!(" of {}", m.from));
+        let m = modules.entry(packages.plain(name).into_owned() + &of_program).or_default();
         (m.stated, m.proven) = (*stated, *proven);
     }
     for a in &all.assumed {
-        let m = modules.entry(p.path(p.module_of(a.owner))).or_default();
+        let m = modules.entry(index.path_and_program(p.module_of(a.owner))).or_default();
         match a.outside {
             Some(what) => *m.outside.entry(what.as_str()).or_default() += 1,
             None => m.open.push(a),
         }
     }
-    if modules.is_empty() && (o.words.is_empty() || whole.as_ref().is_none_or(|w| w.members().is_empty())) {
+    if modules.is_empty() && (o.words.is_empty() || whole.as_ref().is_none_or(|w| !w.uses_packages())) {
         println!("nothing in this program is `@trusted`: all of it is checked");
-        if let Some(whole) = whole.filter(|w| !w.members().is_empty()) {
+        if let Some(whole) = whole.filter(|w| w.uses_packages()) {
             println!();
             whole.show(&[], false)?;
         }
@@ -76,7 +78,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         let mut by_function: Vec<(String, Vec<String>)> = vec![];
         let mut at: FxHashMap<String, usize> = FxHashMap::default();
         for a in &m.open {
-            let owner = p.path(a.owner);
+            let owner = index.path_and_program(a.owner);
             let i = *at.entry(owner.clone()).or_insert_with(|| {
                 by_function.push((owner, vec![]));
                 by_function.len() - 1
@@ -103,7 +105,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         row(&mut out, "all", width, [&sum(&|m| m.stated), &sum(&|m| m.proven), &sum(&|m| m.open.len()), &outside.len()]);
     }
     print!("{out}");
-    if let Some(whole) = whole.filter(|w| o.words.is_empty() && !w.members().is_empty()) {
+    if let Some(whole) = whole.filter(|w| o.words.is_empty() && w.uses_packages()) {
         println!();
         whole.show(&[], false)?;
     }

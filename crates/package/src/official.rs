@@ -1,6 +1,6 @@
 use crate::Version;
 use dream_base::sha256::Digest;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub struct Official {
@@ -8,6 +8,7 @@ pub struct Official {
     pub version: &'static str,
     pub moved: &'static [(&'static str, &'static str)],
     pub brings: &'static [(&'static str, &'static str)],
+    pub uses: &'static [&'static str],
     pub digest: Digest,
     pub files: &'static [(&'static str, &'static [u8])],
 }
@@ -18,6 +19,12 @@ impl Official {
     }
     pub fn stand_in(&self) -> Option<PathBuf> {
         std::env::var_os("DREAM_PACKAGES").map(|d| Path::new(&d).join(self.name)).filter(|d| d.is_dir())
+    }
+    pub fn used(&self) -> BTreeSet<String> {
+        match self.stand_in() {
+            Some(_) => crate::workspace::used_in(&self.content()),
+            None => self.uses.iter().map(|u| u.to_string()).collect(),
+        }
     }
     pub fn content(&self) -> BTreeMap<String, Vec<u8>> {
         if let Some(folder) = self.stand_in() {

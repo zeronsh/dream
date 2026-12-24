@@ -3,12 +3,14 @@ use crate::cli::Options;
 use crate::manage::Whole;
 use crate::packages::{self, Access};
 use dream_ast::ItemKind;
+use dream_base::par::par_map;
 use dream_base::{FxHashMap, SourceMap, Span};
 use dream_index::Index;
 use dream_package::fetch::Fetcher;
 use dream_package::git::Address;
+use dream_package::workspace::root_around;
 use dream_package::version::{Step, Version};
-use dream_package::{Content, DESCRIPTION, Manifest, Source};
+use dream_package::{Content, DESCRIPTION, Manifest, Source, Workspace};
 use dream_thir::{DefId, DefKind, FnFlavor, Generics, ImplOf, Mode, Origin, Program, TraitRef, Ty, TyKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -392,19 +394,20 @@ fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-fn earlier(fetcher: &Fetcher, folder: &Path, name: &str, version: Option<&str>) -> Result<(String, PathBuf), String> {
+fn earlier(fetcher: &Fetcher, folder: &Path, name: &str, version: Option<&str>) -> Result<Option<(String, PathBuf)>, String> {
     let address = Address::parse(&format!("file://{}", git(folder, &["rev-parse", "--show-toplevel"])?))?;
     let within = git(folder, &["rev-parse", "--show-prefix"])?;
     let (shown, commit) = match version {
         Some(v) => (v.to_owned(), fetcher.named(&address, v)?),
         None => {
             let newest = fetcher.newest(name, &address, None)?;
-            (newest.tag.ok_or("no tag of this repository is a version, such as v1.0.0: name a commit or a folder to compare with")?, newest.commit)
+            let Some(tag) = newest.tag else { return Ok(None) };
+            (tag, newest.commit)
         }
     };
     match fetcher.content(name, &Source::Git { address, commit, folder: String::new() }, Path::new(""), None)? {
-        Content::Kept(k) => Ok((shown, k.path(within.trim_end_matches('/')))),
-        Content::Folder(f) => Ok((shown, f.join(within))),
+        Content::Kept(k) => Ok(Some((shown, k.path(within.trim_end_matches('/'))))),
+        Content::Folder(f) => Ok(Some((shown, f.join(within)))),
     }
 }
 
@@ -413,6 +416,26 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         print!("{}", read(o, Path::new(&folder))?.write());
         return Ok(ExitCode::SUCCESS);
     }
+    if let Some((members, old)) = members_asked(o)? {
+        let compared = par_map(members.len(), 1, |i| compared(old.as_deref(), &members[i].1.to_string_lossy()));
+        let mut code = ExitCode::SUCCESS;
+        for ((name, _), found) in members.iter().zip(compared) {
+            match found {
+                Ok(Some((text, true))) => print!("{text}"),
+                Ok(Some((text, false))) => {
+                    print!("{text}");
+                    code = ExitCode::from(crate::EXIT_FAILURE);
+                }
+                Ok(None) => println!("{name}: no tag is a version of it yet, such as {name}-v1.0.0 or v1.0.0"),
+                Err(e) if members.len() == 1 => return Err(e),
+                Err(e) => {
+                    println!("{name}: {e}");
+                    code = ExitCode::from(crate::EXIT_FAILURE);
+                }
+            }
+        }
+        return Ok(code);
+    }
     let given: Vec<&str> = o.words.iter().map(|w| &**w).collect();
     let (old, new) = match given[..] {
         [] => (None, "."),
@@ -420,14 +443,48 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         [old, new] => (Some(old), new),
         _ => return Err("`dream compare` takes an old and a new version: folders, or commits and tags of git".into()),
     };
+    let (text, is_kept) = compared(old, new)?.ok_or("no tag of this repository is a version, such as v1.0.0: name a commit or a folder to compare with")?;
+    print!("{text}");
+    Ok(if is_kept { ExitCode::SUCCESS } else { ExitCode::from(crate::EXIT_FAILURE) })
+}
+
+type Members = Vec<(String, PathBuf)>;
+
+fn members_asked(o: &Options) -> Result<Option<(Members, Option<String>)>, String> {
+    if name_in(Path::new("")).is_ok() {
+        return Ok(None);
+    }
+    let Some((root, manifest, within)) = root_around(Path::new(""))? else { return Ok(None) };
+    let space = Workspace::at(root, manifest, false)?;
+    let whole = |p: &Path| dream_base::system::whole(packages::root_of(p)).ok();
+    let named = |word: &str| space.packages().find(|p| p.name == word || Path::new(word).is_dir() && whole(&space.place(p)) == whole(Path::new(word)));
+    let (mut found, mut old) = (vec![], None);
+    for word in &o.words {
+        match named(word) {
+            Some(p) => found.push(p),
+            None if old.is_none() => old = Some(word.clone()),
+            None => return Err(format!("the workspace has no package `{word}`")),
+        }
+    }
+    if found.is_empty() {
+        found = space.packages().filter(|p| p.is_within(&within)).collect();
+    }
+    if found.is_empty() {
+        return Err(format!("there is no package here: one has a {DESCRIPTION} with a `[package]`"));
+    }
+    Ok(Some((found.into_iter().map(|p| (p.name.clone(), space.place(p))).collect(), old)))
+}
+
+fn compared(old: Option<&str>, new: &str) -> Result<Option<(String, bool)>, String> {
     let here = if Path::new(new).is_dir() { PathBuf::from(new) } else { PathBuf::from(".") };
     let name = name_in(&here)?;
     let fetcher = packages::fetcher(Access::Build);
     let place = |version: Option<&str>| match version {
-        Some(folder) if Path::new(folder).is_dir() => Ok((folder.to_owned(), PathBuf::from(folder))),
+        Some(folder) if Path::new(folder).is_dir() => Ok(Some((folder.to_owned(), PathBuf::from(folder)))),
         _ => earlier(&fetcher, &here, &name, version),
     };
-    let (from, to) = (place(old)?, place(Some(new))?);
+    let (Some(from), Some(to)) = (place(old)?, place(Some(new))?) else { return Ok(None) };
+    let mut out = String::new();
     let before = name_in(&from.1)?;
     if before != name {
         return Err(format!("{} is the package `{before}`, not `{name}`", from.0));
@@ -439,17 +496,17 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let step = found.first().map_or(Step::Patch, |c| c.0);
     let next = a.version.after(step);
     for (s, line) in &found {
-        println!("  {}  {line}", if *s == Step::Major { "breaks" } else { "new   " });
+        out += &format!("  {}  {line}\n", if *s == Step::Major { "breaks" } else { "new   " });
     }
     let why = match step {
         Step::Major => "programs that use it can break",
         Step::Minor => "it offers more, and what uses it goes on",
         Step::Patch => "its interface is the same",
     };
-    println!("{name} {} ({}): {why}, so the next version is {next}", a.version, from.0);
+    out += &format!("{name} {} ({}): {why}, so the next version is {next}\n", a.version, from.0);
     if b.version == a.version && found.is_empty() || b.version >= next {
-        return Ok(ExitCode::SUCCESS);
+        return Ok(Some((out, true)));
     }
-    println!("{} says {}: write `version = \"{next}\"`", Path::new(&to.0).join(DESCRIPTION).display(), b.version);
-    Ok(ExitCode::from(crate::EXIT_FAILURE))
+    out += &format!("{} says {}: write `version = \"{next}\"`\n", Path::new(&to.0).join(DESCRIPTION).display(), b.version);
+    Ok(Some((out, false)))
 }

@@ -2,6 +2,7 @@ use crate::body::Body;
 use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId};
+use dream_base::packages::Worlds;
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index, sym};
 use dream_base::lock::Lock;
 
@@ -434,9 +435,12 @@ pub struct Program {
     pub opaque: DefMap<OpaqueIter>,
     pub tests: Vec<DefId>,
     pub main: Option<DefId>,
+    pub mains: Vec<DefId>,
+    pub worlds: std::sync::Arc<Worlds>,
+    pub homes: FxHashMap<DefId, u32>,
     pub lang: Lang,
     pub trusting: FxHashSet<DefId>,
-    pub vouched_for: FxHashSet<DefId>,
+    pub giving_back: FxHashSet<DefId>,
     pub unlawful: FxHashSet<DefId>,
     pub std_is_built_in: bool,
     pub left_out: FxHashSet<DefId>,
@@ -614,6 +618,24 @@ impl Program {
     pub fn is_empty_variant(&self, e: &crate::Expr) -> bool {
         matches!(e.kind, crate::ExprKind::Adt { fields, base, .. } if fields.is_empty() && base.is_none()) && e.ty.as_adt().is_some_and(|(d, _)| self.adts[&d].is_enum && !self.adts[&d].linear)
     }
+    pub fn is_main(&self, d: DefId) -> bool {
+        self.main == Some(d) || self.mains.contains(&d)
+    }
+    pub fn home_of(&self, mut d: DefId) -> Option<u32> {
+        if self.homes.is_empty() || d.is_none() {
+            return None;
+        }
+        while d.is_some() {
+            if let Some(home) = self.homes.get(&d) {
+                return Some(*home);
+            }
+            d = self.defs[d].parent;
+        }
+        None
+    }
+    pub fn meet(&self, a: DefId, b: DefId) -> bool {
+        self.homes.is_empty() || self.worlds.meet(self.home_of(a), self.home_of(b))
+    }
     pub fn module_of(&self, mut d: DefId) -> DefId {
         while self.defs[d].kind != DefKind::Module && self.defs[d].parent.is_some() {
             d = self.defs[d].parent;
@@ -624,10 +646,10 @@ impl Program {
         self.defs[self.module_of(d)].trusted
     }
     pub fn frees_by_hand(&self, d: DefId) -> bool {
-        self.is_trusted(d) && !self.vouched_for.contains(&self.module_of(d))
+        self.is_trusted(d) && !self.giving_back.contains(&self.module_of(d))
     }
-    pub fn image(&self) -> Option<DefId> {
-        let module = self.defs[self.main?].parent;
+    pub fn image(&self, main: DefId) -> Option<DefId> {
+        let module = self.defs[main].parent;
         let is_image = |d: &DefId| {
             let def = &self.defs[*d];
             def.parent == module && def.kind == DefKind::Const && matches!(self.consts.get(d).map(|t| t.kind()), Some(TyKind::Adt(t, _)) if self.is_named_in_std(t, "bare.Image"))
@@ -747,11 +769,11 @@ impl Program {
         self.changeable.note(d);
         self.contract(d)
     }
-    pub fn trust(&mut self, module: DefId, is_trusted: bool, is_vouched_for: bool) {
-        if is_vouched_for {
-            self.vouched_for.insert(module);
+    pub fn trust(&mut self, module: DefId, is_trusted: bool, gives_back: bool) {
+        if gives_back {
+            self.giving_back.insert(module);
         } else {
-            self.vouched_for.remove(&module);
+            self.giving_back.remove(&module);
         }
         self.defs[module].trusted = is_trusted;
         if is_trusted && !self.is_std(module) {

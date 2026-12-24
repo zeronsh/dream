@@ -11,6 +11,7 @@ pub struct Position {
 
 pub struct LineIndex<'a> {
     sources: &'a SourceMap,
+    numbers: Vec<u32>,
     lines: Vec<OnceLock<Lines>>,
 }
 
@@ -54,7 +55,7 @@ impl Lines {
 
 impl<'a> LineIndex<'a> {
     pub fn new(sources: &'a SourceMap) -> Self {
-        LineIndex { sources, lines: sources.files.iter().map(|_| OnceLock::new()).collect() }
+        LineIndex { sources, numbers: sources.numbers(), lines: sources.files.iter().map(|_| OnceLock::new()).collect() }
     }
     pub fn cursor(&self) -> Cursor<'_, 'a> {
         Cursor { index: self, file: 0, line: 0, start: 1, end: 0, last: 0 }
@@ -90,7 +91,7 @@ impl Cursor<'_, '_> {
             }
             let lines = self.index.lines(file as usize);
             let line = lines.number_at(offset);
-            self.file = file;
+            self.file = self.index.numbers[file as usize];
             self.line = line as u32;
             self.start = source.base + lines.starts[line - 1];
             self.end = source.base + lines.starts.get(line).copied().unwrap_or(source.text.len() as u32 + 1);

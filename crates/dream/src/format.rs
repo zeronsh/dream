@@ -25,6 +25,26 @@ fn sources_under(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+fn sources_of(input: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let space = if input.is_dir() { dream_package::workspace::root_around(input)? } else { None };
+    let Some((_, manifest, within)) = space else { return sources_under(input, out) };
+    let listed = manifest.workspace.and_then(|w| w.members).unwrap_or_default();
+    let below = |path: &str, folder: &str| folder.is_empty() || path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    if listed.is_empty() || !within.is_empty() && listed.iter().any(|m| below(&within, &m.1)) || listed.iter().any(|m| m.1.is_empty()) {
+        return sources_under(input, out);
+    }
+    for (_, member) in listed.iter().filter(|m| below(&m.1, &within)) {
+        sources_under(&input.join(member[within.len()..].trim_start_matches('/')), out)?;
+    }
+    let own = input.join("src");
+    if own.is_dir() {
+        sources_under(&own, out)?;
+    }
+    let entries = std::fs::read_dir(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+    out.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "dream")));
+    Ok(())
+}
+
 pub fn run(o: &Options) -> Result<ExitCode, String> {
     let mut paths = vec![];
     let here = [PathBuf::from(".")];
@@ -42,7 +62,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         sources.add("<stdin>", "", text);
     } else {
         for input in if o.inputs.is_empty() { &here[..] } else { &o.inputs } {
-            sources_under(input, &mut paths)?;
+            sources_of(input, &mut paths)?;
         }
         paths.sort();
         paths.dedup();

@@ -13,6 +13,7 @@ pub struct Locked {
     pub source: Source,
     pub content: Option<Digest>,
     pub accepted: BTreeSet<String>,
+    pub uses: Vec<(String, Source)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -56,11 +57,19 @@ impl Lock {
                     accepted.insert(t.clone());
                 }
             }
+            let mut uses = vec![];
+            if let Some(Entry { value, line, .. }) = s.entries.iter().find(|e| e.key == "uses") {
+                let Value::Table(all) = value else { return Err(Mistake::at(*line, "`uses` names packages and where they are")) };
+                for e in all {
+                    let d = Dependency::parse(&Entry { line: *line, ..e.clone() })?;
+                    uses.push((d.name, d.source));
+                }
+            }
             if matches!(source, Source::Official(_)) {
                 accepted.clear();
             }
             let list = if s.name == "package" { &mut lock.packages } else { &mut lock.replaced };
-            list.push(Locked { name, version, source, content, accepted });
+            list.push(Locked { name, version, source, content, accepted, uses });
         }
         Ok(lock)
     }
@@ -74,6 +83,9 @@ impl Lock {
             out += &format!("[[{kind}]]\nname = \"{}\"\nversion = \"{}\"\nfrom = {}\n", p.name, p.version, p.source.render());
             if let Some(c) = &p.content {
                 out += &format!("content = \"{}\"\n", hex(c));
+            }
+            if !p.uses.is_empty() {
+                out += &format!("uses = {{ {} }}\n", p.uses.iter().map(|(name, from)| format!("{name} = {}", from.render())).collect::<Vec<_>>().join(", "));
             }
             if !p.accepted.is_empty() {
                 let lines: String = p.accepted.iter().map(|a| format!("    {},\n", quoted(a))).collect();
@@ -108,9 +120,9 @@ mod tests {
     #[test]
     fn what_is_written_is_read_again() {
         let git = |commit: &str| Source::Git { address: Address::parse("https://a.b/json").unwrap(), commit: Commit::parse(&commit.repeat(40)).unwrap(), folder: "x/y".into() };
-        let entry = |name: &str, source: Source, content| Locked { name: name.into(), version: Version::new(1, 2, 3), source, content, accepted: ["assume json.raw.f: \"x\" \\ y".to_owned(), "trusted json.raw".into()].into() };
+        let entry = |name: &str, source: Source, content| Locked { name: name.into(), version: Version::new(1, 2, 3), source, content, accepted: ["assume json.raw.f: \"x\" \\ y".to_owned(), "trusted json.raw".into()].into(), uses: vec![] };
         let lock = Lock {
-            packages: vec![entry("json", git("a"), Some([7; 32])), Locked { accepted: BTreeSet::new(), ..entry("web", Source::Path("../web".into()), None) }, Locked { accepted: BTreeSet::new(), ..entry("actor", Source::Official(Version::new(1, 2, 3)), None) }],
+            packages: vec![Locked { uses: vec![("html".into(), git("a")), ("tls".into(), Source::Official(Version::new(0, 1, 0)))], ..entry("json", git("a"), Some([7; 32])) }, Locked { accepted: BTreeSet::new(), ..entry("web", Source::Path("../web".into()), None) }, Locked { accepted: BTreeSet::new(), ..entry("actor", Source::Official(Version::new(1, 2, 3)), None) }],
             replaced: vec![entry("json", git("b"), Some([8; 32]))],
         };
         assert_eq!(Lock::parse(&lock.render()).unwrap(), lock);

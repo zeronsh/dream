@@ -39,7 +39,7 @@ static HELD: Mutex<Vec<Option<Held>>> = Mutex::new(vec![]);
 
 pub fn hold(mut diags: Vec<Diag>, sources: &SourceMap) -> bool {
     if !sources.packages.is_alone() {
-        diags.retain(|d| d.is_error() || sources.packages.number_of(sources.module_at(d.span.lo)).is_none());
+        diags.retain(|d| d.is_error() || sources.packages.owns(sources.module_at(d.span.lo)));
     }
     let failed = diags.iter().any(Diag::is_error);
     if !diags.is_empty() {
@@ -48,9 +48,13 @@ pub fn hold(mut diags: Vec<Diag>, sources: &SourceMap) -> bool {
             all.push(None);
         }
         let last = all.last_mut().expect("there is one now");
-        last.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags.into_iter().map(|d| d.explained(sources)));
+        last.get_or_insert_with(|| Held { diags: vec![], sources: sources.clone() }).diags.extend(diags.into_iter().map(|d| plain(d.explained(sources), sources)));
     }
     failed
+}
+
+pub fn plain(d: Diag, sources: &SourceMap) -> Diag {
+    if sources.packages.has_programs() { d.reworded(|t| sources.packages.plain(t).into_owned()) } else { d }
 }
 
 fn held() -> std::sync::MutexGuard<'static, Vec<Option<Held>>> {
@@ -222,6 +226,12 @@ pub fn show_again(shown: &Shown) {
 
 fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+pub fn count_anew() {
+    let s = &mut *state();
+    (s.hidden, s.fixable, s.errors, s.warnings) = (0, 0, 0, 0);
+    s.shown.clear();
 }
 
 pub fn summarize() {

@@ -146,6 +146,7 @@ const SET_API: u64 = 0xc018_aa3f;
 const REGISTER: u64 = 0xc020_aa00;
 const COPY: u64 = 0xc028_aa03;
 const DO_NOT_FORK: i32 = 10;
+const DO_FORK: i32 = 11;
 
 pub(crate) struct Faults(File);
 
@@ -162,6 +163,9 @@ impl Faults {
             let works = ioctl(file.as_raw_fd(), SET_API, api.as_mut_ptr()) == 0 && handle(SIGBUS) && regions.iter().all(register);
             works.then_some(Faults(file))
         }
+    }
+    pub fn hand_down(regions: &[(usize, usize)]) -> bool {
+        regions.iter().all(|r| unsafe { madvise(r.0 as *mut u8, r.1, DO_FORK) == 0 })
     }
     pub fn fill(&self, at: *mut u8, bytes: &[u8]) -> bool {
         let mut done = 0;

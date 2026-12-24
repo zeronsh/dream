@@ -1,3 +1,4 @@
+use crate::programs::Programs;
 use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
 use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, Style};
@@ -7,7 +8,9 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, state, trust, web};
+use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, space, state, tested, trust, web};
+use crate::packages::Access;
+use crate::space::Merged;
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
@@ -31,6 +34,42 @@ pub struct Project {
     name: String,
     pub std: Option<PathBuf>,
     is_package: bool,
+    place: Option<PathBuf>,
+    merged: Option<Merged>,
+}
+
+fn home_of(modules_root: &Path) -> Result<(PathBuf, Option<String>), String> {
+    let folder = package_of(modules_root);
+    Ok(match dream_package::workspace::root_around(folder)? {
+        Some((root, _, within)) => (root, Some(within)),
+        None => (folder.to_owned(), None),
+    })
+}
+
+pub fn cache_of(o: &Options, directory: &Path) -> Option<PathBuf> {
+    match &o.cache {
+        Cache::Project => Some(directory.join(".dream")),
+        Cache::At(d) => Some(d.clone()),
+        Cache::Off => None,
+    }
+}
+
+pub fn folder_of(o: &Options, root: &Path) -> PathBuf {
+    cache_of(o, root).unwrap_or_else(|| root.join(".dream"))
+}
+
+fn below(folder: &Path) -> String {
+    let is_part = |f: &Path| is_package(f) || ["src/main.dream", "main.dream"].iter().any(|m| f.join(m).is_file());
+    let listed = |f: &Path| dream_base::package::listed(packages::root_of(f)).unwrap_or_default().into_iter().filter_map(|n| n.strip_suffix('/').filter(|n| !dream_package::manifest::is_skipped(n)).map(str::to_owned)).collect::<Vec<_>>();
+    let holds = |top: &String| {
+        let top = folder.join(top);
+        is_part(&top) || listed(&top).iter().any(|n| is_part(&top.join(n)))
+    };
+    let found: Vec<String> = listed(folder).into_iter().filter(holds).map(|n| format!("\"{n}\"")).collect();
+    if found.is_empty() {
+        return String::new();
+    }
+    format!("; to work on all packages and programs below it at once, make it a workspace: a `{}` with\n\n  [workspace]\n  members = [{}]\n", folder.join(dream_package::DESCRIPTION).display(), found.join(", "))
 }
 
 fn is_std(directory: &Path) -> bool {
@@ -59,7 +98,7 @@ impl Project {
             _ => return Err(format!("`dream {}` takes one root file", o.command.name())),
         };
         if !file.is_file() {
-            return Err(format!("{} does not exist", file.display()));
+            return Err(format!("{} does not exist{}", file.display(), folder.map_or(String::new(), below)));
         }
         let modules_root = file.parent().unwrap_or(Path::new("")).to_owned();
         let project = Project::around(&modules_root, &file)?;
@@ -78,7 +117,7 @@ impl Project {
         let within = |p: &Path| p.components().all(|c| c != Component::ParentDir);
         let found = Some(&self.file).filter(|f| within(f)).and_then(|f| around(f)).or_else(|| around(&dream_base::system::whole(&self.file).ok()?));
         match found {
-            Some((modules_root, module)) => Project { directory: package_of(&modules_root).to_owned(), modules_root, module, ..self },
+            Some((modules_root, module)) => Project { directory: home_of(&modules_root).map_or_else(|_| package_of(&modules_root).to_owned(), |h| h.0), modules_root, module, ..self },
             None => self,
         }
     }
@@ -86,12 +125,44 @@ impl Project {
         let (file, modules_root) = (crate::modules::proven_by(file).unwrap_or_else(|| file.to_owned()), modules_root.to_owned());
         let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let std = Some(modules_root.clone()).filter(|d| is_std(d)).or_else(|| std::env::var_os("DREAM_STD").map(PathBuf::from));
-        let directory = package_of(&modules_root).to_owned();
-        let named = dream_base::system::whole(&Path::new(".").join(&directory)).ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
+        let (directory, within) = home_of(&modules_root)?;
+        let named = dream_base::system::whole(&Path::new(".").join(package_of(&modules_root))).ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
         let name = if module == "main" { named.unwrap_or_else(|| module.clone()) } else { module.clone() };
-        Ok(Project { file, module, modules_root, directory, name, std, is_package: false })
+        let place = within.map(|w| if module == "main" { PathBuf::from(w) } else { Path::new(&w).join(format!("{module}.dream")) });
+        Ok(Project { file, module, modules_root, directory, name, std, is_package: false, place, merged: None })
+    }
+    pub fn of_all(merged: Merged) -> Project {
+        let root = merged.space.root.clone();
+        Project { file: root.join(dream_package::DESCRIPTION), module: String::new(), modules_root: root.clone(), directory: root, name: merged.name(), std: None, is_package: false, place: None, merged: Some(merged) }
+    }
+    pub fn home(&self) -> &Path {
+        &self.directory
+    }
+    pub fn merged(&self) -> Option<&Merged> {
+        self.merged.as_ref()
+    }
+    pub fn ledgers(&self) -> Vec<PathBuf> {
+        match &self.merged {
+            Some(m) => m.ledgers().into_keys().map(|f| f.join("dream.assume")).collect(),
+            None => vec![self.modules_root.join("dream.assume")],
+        }
+    }
+    pub fn loader(&self, loaded: Loaded, access: Access, texts: &Texts) -> Result<Loader, String> {
+        let loader = Loader::new(&self.modules_root, self.std.clone(), loaded).with_packages(access);
+        Ok(match &self.merged {
+            Some(m) => loader.within(packages::merged(m, access, texts)?),
+            None => loader,
+        })
+    }
+    pub fn part(&self) -> Option<String> {
+        let within = dream_package::workspace::root_around(package_of(&self.modules_root)).ok()??.2;
+        let file = self.file.strip_prefix(package_of(&self.modules_root)).ok()?;
+        Some(Path::new(&within).join(file).to_str()?.to_owned())
     }
     pub fn files(&self, o: &Options) -> Result<Vec<(PathBuf, String)>, String> {
+        if let Some(m) = &self.merged {
+            return Ok(m.files());
+        }
         if self.is_package {
             let own = (self.file.clone(), self.module.clone());
             let below = modules_below(&self.modules_root).filter(|(m, _)| m.strip_prefix(&self.module[..]).is_some_and(|rest| rest.starts_with('.')));
@@ -111,12 +182,10 @@ impl Project {
         o.check_all || o.check_proofs || self.std.is_some() || std::env::var_os("DREAM_STD").is_some()
     }
     pub fn cache_directory(&self, o: &Options) -> Option<PathBuf> {
-        match &o.cache {
-            Cache::Project if self.std.is_some() => None,
-            Cache::Project => Some(self.directory.join(".dream")),
-            Cache::At(d) => Some(d.clone()),
-            Cache::Off => None,
-        }
+        if self.std.is_some() && o.cache == Cache::Project { None } else { cache_of(o, &self.directory) }
+    }
+    pub fn is_of_all(&self) -> bool {
+        self.merged.is_some() || self.place.is_some()
     }
     pub fn output(&self, o: &Options) -> PathBuf {
         let suffix = match o.target {
@@ -127,7 +196,7 @@ impl Project {
         };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => bundle::program_in(o, out.clone()),
-            (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else if o.coverage { "coverage" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
+            (None, Some(cache)) if o.command != Command::Build || self.merged.is_some() => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else if o.coverage { "coverage" } else { o.command.name() }).join(self.place.as_deref().unwrap_or(Path::new(""))).join(&self.name).with_added_extension(suffix),
             (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
             (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),
         }
@@ -149,8 +218,11 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         Command::Compare => compare::run(o),
         Command::Highlight => highlight::run(o),
         Command::Lsp => lsp::run(),
-        _ if o.inputs.len() > 1 && o.inputs.iter().all(|f| is_package(f)) => each_package(o),
-        _ => compile(o),
+        _ => match space::plan(o)? {
+            Some(steps) => space::run(o, steps),
+            None if o.inputs.len() > 1 && o.inputs.iter().all(|f| is_package(f)) => each_package(o),
+            None => compile(o, None),
+        },
     }
 }
 
@@ -187,15 +259,19 @@ fn clean(o: &Options) -> Result<ExitCode, String> {
     }
 }
 
-fn compile(o: &Options) -> Result<ExitCode, String> {
+pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> {
     if o.command == Command::Run && !o.no_run && web::is_for(o) {
         generate::check_target(o)?;
         return web::run(o);
     }
     let mut timings = Timings::start(o.time);
-    let result = compile_timed(o, &mut timings);
+    let (home, is_of_all) = match &merged {
+        Some(m) => (m.space.root.clone(), true),
+        None => Project::locate(o).map(|p| (p.home().to_owned(), p.is_of_all())).unwrap_or_default(),
+    };
+    let result = compile_timed(o, merged, &mut timings);
     if o.command == Command::Fix {
-        fix::apply(&Project::locate(o).map(|p| package_of(&p.modules_root).to_owned()).unwrap_or_default())?;
+        fix::apply(&home)?;
     }
     diagnostics::release();
     if o.time {
@@ -212,21 +288,25 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
         }
         (Built::Program(program), Command::Run | Command::Test) if !o.no_run => {
             if o.command == Command::Test {
-                tell_tests(o);
+                tell_tests(o, &home);
+            }
+            if is_of_all {
+                return tested::run(o, &home, &program.path);
             }
             debugger::run(o, &program.path)
         }
         (Built::Counted(status), _) => Ok(status),
+        (Built::Apart, _) => space::again(),
         (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
     }
 }
 
-fn tell_tests(o: &Options) {
+fn tell_tests(o: &Options, home: &Path) {
     if o.diagnostics == Some(Style::Json) {
         unsafe { std::env::set_var("DREAM_JSON", "1") };
     }
-    let found = o.corpus.clone().or_else(|| Some(Project::locate(o).ok()?.cache_directory(o)?.join("fuzz")));
+    let found = o.corpus.clone().or_else(|| Some(cache_of(o, home)?.join("fuzz")));
     if let Some(directory) = found {
         unsafe { std::env::set_var("DREAM_CORPUS", as_programs_write_it(&directory)) };
     }
@@ -245,27 +325,45 @@ pub enum Built {
     Library(Vec<Stamp>),
     Printed,
     Counted(ExitCode),
+    Programs(Vec<Stamp>),
+    Apart,
     Nothing,
 }
 
-fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
+fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings) -> Result<Built, String> {
+    let builds_programs = merged.is_some() && asked.command == Command::Build;
+    let as_check;
+    let o = if builds_programs {
+        as_check = Options { command: Command::Check, output: None, ..asked.clone() };
+        &as_check
+    } else {
+        asked
+    };
     if !matches!(o.command, Command::Check | Command::Expand | Command::Fix) {
         generate::check_target(o)?;
     }
-    let mut project = Project::locate(o)?;
+    let mut project = match merged {
+        Some(m) => Project::of_all(m),
+        None => Project::locate(o)?,
+    };
     if o.of_packages {
         project.name += "-packages";
     }
     let output = project.output(o);
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let began = now();
-    let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.coverage && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output) } else { None };
+    let asks_for = |key: Hash128| project.merged().map_or(key, |m| m.with_parts(key));
+    let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.coverage && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output).map(asks_for) } else { None };
+    let programs_key = build_key.filter(|_| builds_programs).and_then(|_| fingerprint::build_key(asked, &project.file, asked.output.as_deref().unwrap_or(Path::new("")))).map(asks_for);
+    let keys: Vec<Hash128> = build_key.into_iter().chain(programs_key).collect();
+    let programs = project.merged().filter(|_| builds_programs).map(|merged| Programs { o: asked, merged });
     let (always, refresh) = refresh_asked();
-    if let (Some(store), Some(key), None) = (&store, build_key, &refresh)
+    if let (Some(store), Some(key), None) = (&store, if builds_programs { programs_key } else { build_key }, &refresh)
         && let Some(shown) = fingerprint::current(store, key)
         && (o.command != Command::Fix || shown.text.is_empty())
     {
         diagnostics::show_again(&shown);
+        programs.iter().for_each(|p| p.tell(0));
         return Ok(match (o.command, shown.failed) {
             (_, true) => Built::Nothing,
             (Command::Check | Command::Fix, _) => Built::Printed,
@@ -280,7 +378,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     let lacks_std = library.loaded.asts.is_empty() && !project.reads_std(o);
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
-    let ledger = project.modules_root.join("dream.assume");
+    let ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
         Some(next) => {
@@ -290,7 +388,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
             }
             (PathBuf::from(process::NOWHERE), None)
         }
-        None => (output, Some(Recorded { path: &ledger, is_kept: !o.of_packages })),
+        None => (output, Some(Recorded { project: &project, is_kept: !o.of_packages })),
     };
     let whole = unsafe {
         let asked = std::env::var_os(WHOLE_BUILD).is_some();
@@ -305,7 +403,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
             Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
             Loading::State(state) => {
                 std::mem::forget(library);
-                let read = Stamp::of(&ledger);
+                let read = stamps_of(&ledgers);
                 let mut stamps = vec![];
                 let job = rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: ledger_kept, store: store.as_ref(), output: &output };
                 let Some(built) = rebuild::rebuild(&job, &mut *state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
@@ -313,7 +411,11 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
                 stamps.extend(foreign::stamps(o, &state.loaded.asts[state.first_file..]));
                 let succeeded = !matches!(built, Built::Nothing);
                 let is_far = state.is_far(began, succeeded);
-                let built = finish(o, built, store.take().unwrap(), build_key, stamps, &ledger, read, began)?;
+                let built = match (built, &programs) {
+                    (Built::Printed, Some(programs)) => programs.build(state.checked.program_mut(), &state.loaded, state.first_file, timings)?,
+                    (built, _) => built,
+                };
+                let built = finish(o, built, store.take().unwrap(), &keys, stamps, &ledgers, read, began)?;
                 if (is_far || always) && let Some(next) = place.reserve_next() {
                     process::start_beside(REFRESH, if succeeded { SUCCESS } else { "" }, next);
                 }
@@ -324,9 +426,10 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     image::begin();
     let given = o;
     let names = ManuallyDrop::new(library.names);
-    let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded).with_packages(o.access());
+    let mut loader = project.loader(library.loaded, o.access(), &texts)?;
     loader.whole_packages = o.of_packages;
     let main = loader.loaded.asts.len();
+    loader.loaded.stamps.extend(files.iter().filter(|f| f.0 != project.file).map(|f| Stamp::of(&f.0)));
     timings.phase("parse", || loader.load(&files, &[]))?;
     let mut loaded = ManuallyDrop::new(loader.loaded);
     timings.measured(|| loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
@@ -350,6 +453,12 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         print_expansions(o, &expanded.expansions, &asts[main], sources);
     }
     found.expanded = std::mem::take(&mut expanded.diags);
+    if project.merged().is_some() {
+        found.parsed.extend(space::know_imports(&mut loaded, main));
+    }
+    if project.merged().is_some_and(|m| m.note_tests_apart(o, &loaded, main)) {
+        return Ok(Built::Apart);
+    }
     let Loaded { asts, sources, .. } = &*loaded;
     let mut judge = Judge { asts: &asts[main..], sources, real: None, first: library.checked.program().defs.len(), damage: Damage::default() };
     judge.text(&found);
@@ -358,11 +467,17 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     }
     let o = &foreign::formed(o, &asts[main..], sources)?;
     let place = place.filter(|_| o.target.form != Form::Library);
-    let read = Stamp::of(&ledger);
+    let read = stamps_of(&ledgers);
     let mut results = None;
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
-    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some(), shows_at_once: true, lacks_std };
-    let built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
+    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std };
+    let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
+    if matches!(built, Ok(Built::Apart)) {
+        return built;
+    }
+    if let (Ok(Built::Printed), Some(programs), Some(results), None) = (&built, &programs, &mut results, &refresh) {
+        built = programs.build(results.checked.program_mut(), &loaded, main, timings);
+    }
     let Some(store) = store else { return built };
     if refresh.as_ref().is_some_and(|wanted| wanted == SUCCESS && matches!(built, Err(_) | Ok(Built::Nothing))) {
         return built;
@@ -370,7 +485,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let (built, store) = if refresh.is_some() { (built, None) } else { (built, Some(store)) };
     let stamps = loaded.stamps.iter().cloned().chain(loaded.sources.packages.stamps()).chain(foreign::stamps(o, &loaded.asts[main..])).collect();
     let built = match store {
-        Some(store) => finish(o, built?, store, build_key, stamps, &ledger, read, began)?,
+        Some(store) => finish(o, built?, store, &keys, stamps, &ledgers, read, began)?,
         None => built?,
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
@@ -401,8 +516,12 @@ pub const REFRESH: &str = "DREAM_REFRESH";
 pub const SUCCESS: &str = "success";
 const ALWAYS: &str = "always";
 
+fn stamps_of(files: &[PathBuf]) -> Vec<Stamp> {
+    files.iter().map(|f| Stamp::of(f)).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
-fn finish(o: &Options, built: Built, store: Store, key: Option<Hash128>, mut stamps: Vec<Stamp>, ledger: &Path, ledger_read: Stamp, began: Duration) -> Result<Built, String> {
+fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps: Vec<Stamp>, ledgers: &[PathBuf], ledgers_read: Vec<Stamp>, began: Duration) -> Result<Built, String> {
     if o.command != Command::Fix {
         diagnostics::release();
     }
@@ -410,14 +529,17 @@ fn finish(o: &Options, built: Built, store: Store, key: Option<Hash128>, mut sta
         Built::Program(program) => Some((vec![program.clone()], false)),
         Built::Library(files) => Some((files.clone(), false)),
         Built::Printed => Some((vec![], false)),
+        Built::Programs(files) => Some((files.clone(), false)),
         Built::Nothing => Some((vec![], true)),
-        Built::Counted(_) => None,
+        Built::Counted(_) | Built::Apart => None,
     };
     let is_whole = o.command != Command::Fix || !diagnostics::is_holding();
-    if let (Some((mut written, failed)), Some(key)) = (result, key.filter(|_| is_whole && !diagnostics::found_internal_error())) {
-        let kept = Stamp::of(ledger);
-        if kept == ledger_read { &mut stamps } else { &mut written }.push(kept);
-        fingerprint::record(&store, key, began, &diagnostics::shown(failed), &stamps, &written);
+    if let Some((mut written, failed)) = result.filter(|_| is_whole && !keys.is_empty() && !diagnostics::found_internal_error()) {
+        for (kept, read) in stamps_of(ledgers).into_iter().zip(ledgers_read) {
+            if kept == read { &mut stamps } else { &mut written }.push(kept);
+        }
+        let records = if matches!(built, Built::Programs(_)) { keys } else { &keys[..1] };
+        records.iter().for_each(|key| fingerprint::record(&store, *key, began, &diagnostics::shown(failed), &stamps, &written));
     }
     let committed = store.commit().map_err(|e| format!("cannot write the definition store: {e}"));
     if matches!(built, Built::Program(_) | Built::Library(_)) {
@@ -453,36 +575,59 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
 
 #[derive(Clone, Copy)]
 pub struct Recorded<'a> {
-    pub path: &'a Path,
+    pub project: &'a Project,
     pub is_kept: bool,
 }
 
-pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Sheet], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
-    let Some(Recorded { path, is_kept }) = ledger else { return Ok(vec![]) };
-    let of_std = path.parent().is_some_and(is_std);
+pub fn asks_what_it_trusts(o: &Options, sources: &SourceMap, program: &dream_thir::Program, d: DefId) -> bool {
+    let packages = &sources.packages;
+    packages.is_alone() || o.no_assume.is_some() || packages.member_of(&program.path(d)).is_none_or(|m| if m.is_ours { m.is_chosen } else { !m.is_vouched_for })
+}
+
+pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Sheet], &SourceMap), (assumptions, trusted): (&[dream_thir::Assumption], &[dream_thir::Assumption]), o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
+    let Some(Recorded { project, is_kept }) = ledger else { return Ok(vec![]) };
+    let of_std = is_std(&project.modules_root);
     if of_std && !(o.check_proofs && o.engine == Engine::Optimizing) {
         return Ok(vec![]);
     }
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
     let packages = &sources.packages;
-    let is_asked = |d: DefId| packages.is_alone() || o.no_assume.is_some() || packages.member_of(&program.path(d)).is_none_or(|m| !m.is_vouched_for);
-    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { dream_prove::conditions_of_trusted_in(program, is_asked).assumed };
+    let member = |d: DefId| packages.member_of(&program.path(d));
+    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { trusted.to_vec() };
     let all = [assumptions, &raw].concat();
-    let is_own = |a: &&dream_thir::Assumption| packages.is_alone() || packages.number_of(&program.path(a.owner)).is_none();
-    let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
     let is_whole = if of_std { o.inputs.iter().any(|i| i.is_dir()) } else { o.target.plain() == Target::host() };
-    let mut diags = ledger.update(program, &own, o.accept_assume, is_whole, |module| {
-        let is_a_file = !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file();
-        is_a_file.then(|| sources.files.iter().any(|f| f.module == module))
-    });
-    let new = ledger.render();
-    if is_kept && diags.is_empty() && new != text {
-        if new.is_empty() {
-            std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(format!("cannot write {}: {e}", path.display())) })?;
-        } else {
-            crate::format::write_whole(path, &new)?;
+    let groups = match project.merged() {
+        Some(m) => m.ledgers(),
+        None => [(project.modules_root.clone(), vec![])].into(),
+    };
+    let mut diags = vec![];
+    for (folder, globals) in groups {
+        let is_own = |a: &&dream_thir::Assumption| match (packages.is_alone(), member(a.owner)) {
+            (true, _) => true,
+            (_, None) => globals.is_empty(),
+            (_, Some(m)) => globals.contains(&m.global),
+        };
+        let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
+        let path = folder.join("dream.assume");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if own.is_empty() && text.is_empty() {
+            continue;
         }
+        let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
+        let is_known = |f: &dream_base::SourceFile| globals.is_empty() || packages.member_of(&f.module).is_some_and(|m| globals.contains(&m.global));
+        let shown = |site: &str| packages.plain(site).into_owned();
+        let found = ledger.update(program, &own, o.accept_assume, is_whole, &shown, |module| {
+            let is_a_file = !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file();
+            is_a_file.then(|| sources.files.iter().any(|f| packages.plain(&f.module) == module && is_known(f)))
+        });
+        let new = ledger.render();
+        if is_kept && found.is_empty() && new != text {
+            if new.is_empty() {
+                std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(format!("cannot write {}: {e}", path.display())) })?;
+            } else {
+                crate::format::write_whole(&path, &new)?;
+            }
+        }
+        diags.extend(found);
     }
     if let Some(modules) = o.no_assume.as_ref().filter(|_| !of_std) {
         diags = dream_prove::ledger::refused(program, &all, modules);
@@ -542,6 +687,7 @@ pub struct Whole<'a> {
     pub keep: bool,
     pub shows_at_once: bool,
     pub lacks_std: bool,
+    pub project: Option<&'a Project>,
 }
 
 impl Whole<'_> {
@@ -557,6 +703,13 @@ impl Whole<'_> {
         if self.lacks_std && found.headers.iter().chain(&found.checked).any(|(_, d)| d.is_error()) {
             return Err(process::start_over(WAITS_FOR_STD));
         }
+        if let Some(project) = self.project {
+            if project.merged().is_some_and(|m| m.note_apart(o, &found.headers)) {
+                std::mem::forget(checked);
+                return Ok(Built::Apart);
+            }
+            space::look_again(o, project, &checked, loaded, loaded.asts.len() - judge.asts.len());
+        }
         let mut checked = ManuallyDrop::new(checked);
         let program = checked.program_mut();
         program.std_is_built_in = loaded.std_is_built_in;
@@ -571,6 +724,7 @@ impl Whole<'_> {
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         let (mut borrows, mut proofs) = (dream_borrow::Kept::default(), dream_prove::Kept::default());
         let moves = std::cell::Cell::new(vec![]);
+        let mut trusted = vec![];
         let timings = std::cell::RefCell::new(timings);
         let judged = judge.bodies(
             program,
@@ -590,15 +744,15 @@ impl Whole<'_> {
                 }
                 let mut t = timings.borrow_mut();
                 let cache = store.map(Proofs);
-                let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), cache.as_ref().map(|c| c as _)));
+                let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|c| c as _)));
                 t.work(proven.stats.checks as usize, "checks");
-                (found.proven, found.assumptions, proofs) = (proven.diags, proven.assumptions, proven.kept);
+                (found.proven, found.assumptions, proofs, trusted) = (proven.diags, proven.assumptions, proven.kept, proven.trusted);
                 Some(())
             },
         );
         let Judged { failed, left_out } = judged.expect("everything was done");
         let timings = timings.into_inner();
-        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o, &mut found.rights, None)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
+        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), (&found.assumptions, &trusted), o, &mut found.rights, None)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
         if keep {
             *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
         }
@@ -670,7 +824,7 @@ impl Whole<'_> {
             if o.no_run {
                 return Ok((Built::Printed, Lowered::Nothing));
             }
-            tell_tests(o);
+            tell_tests(o, &Project::locate(o)?.directory);
             return Ok((Built::Counted(coverage.run(output, &o.program_args, sources, o.diagnostics == Some(Style::Json))?), Lowered::Nothing));
         }
         if o.count_checks {
@@ -679,6 +833,9 @@ impl Whole<'_> {
             return Ok((Built::Counted(counters.run(output, &o.program_args, sources)?), Lowered::Nothing));
         }
         let (made, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
+        if let (Some(lowered), true) = (&lowered, o.command == Command::Test && self.project.is_some_and(Project::is_of_all)) {
+            timings.phase("tests", || tested::note(o, program, &lowered.tests(program), &module, &code, &made))?;
+        }
         let lowered = match lowered {
             _ if apk::is_app(o) => return Ok((Built::Library(vec![made]), Lowered::Nothing)),
             _ if o.target.form == Form::Library => {

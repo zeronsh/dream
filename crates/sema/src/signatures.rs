@@ -13,7 +13,7 @@ pub(crate) fn may_change(p: &Program, d: DefId) -> bool {
         DefKind::Impl => p.impls[&def.parent].of == ImplOf::Inherent,
         _ => false,
     };
-    own && def.kind == DefKind::Fn && !def.name.is_known() && p.main != Some(d) && !p.lang.items.values().chain(p.gives_back.values()).any(|x| *x == d)
+    own && def.kind == DefKind::Fn && !def.name.is_known() && !p.is_main(d) && !p.lang.items.values().chain(p.gives_back.values()).any(|x| *x == d)
 }
 
 pub(crate) fn renewed(cx: &Cx, r: &Rewritten) -> Option<FnSig> {

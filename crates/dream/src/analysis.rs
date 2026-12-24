@@ -2,7 +2,8 @@ use dream_base::Text;
 use crate::damage::{Damage, Stage};
 use crate::driver::Project;
 use crate::library::Library;
-use crate::modules::{Loaded, Loader, package_of};
+use crate::modules::{Loaded, package_of};
+use crate::space;
 use dream_ast::Sheet;
 use dream_base::source::is_made;
 use dream_base::{Diag, FileId, FxHashMap, SourceFile, SourceMap, Span};
@@ -55,7 +56,7 @@ impl<'a> Seen<'a> {
 
 const MAIN: &str = "main.dream";
 
-fn is_program(text: &str) -> bool {
+pub fn is_program(text: &str) -> bool {
     text.lines().any(|l| l.strip_prefix("pub ").unwrap_or(l).starts_with("fn main("))
 }
 
@@ -79,6 +80,12 @@ pub struct Origin {
     pub files: Vec<(PathBuf, String)>,
 }
 impl Origin {
+    pub fn within(program: Option<&Path>, files: &[PathBuf], texts: &Texts) -> Result<Origin, String> {
+        let Some(merged) = program.and_then(space::at_root) else { return Origin::of(files, texts) };
+        let project = Project::of_all(merged);
+        let files = project.merged().map(|m| m.files()).unwrap_or_default();
+        Ok(Origin { root: project.home().join(dream_package::DESCRIPTION), project, files })
+    }
     pub fn of(files: &[PathBuf], texts: &Texts) -> Result<Origin, String> {
         let mut files: Vec<PathBuf> = files.iter().map(|f| crate::modules::proven_by(f).unwrap_or_else(|| f.clone())).collect();
         files.dedup();
@@ -106,14 +113,14 @@ fn root_files(files: &[PathBuf], main: Option<PathBuf>, project: &Project) -> Ve
 
 impl Analysis {
     pub fn of(files: &[PathBuf], texts: Texts, look: Look) -> Result<Analysis, String> {
-        Analysis::after(ManuallyDrop::new(Library::std()?), files, texts, look)
+        Analysis::after(ManuallyDrop::new(Library::std()?), Origin::of(files, &texts)?, texts, look)
     }
-    pub fn after(std: ManuallyDrop<Library>, files: &[PathBuf], texts: Texts, look: Look) -> Result<Analysis, String> {
-        let Origin { project, files, .. } = Origin::of(files, &texts)?;
+    pub fn after(std: ManuallyDrop<Library>, origin: Origin, texts: Texts, look: Look) -> Result<Analysis, String> {
+        let Origin { project, files, .. } = origin;
         let in_std = project.std.is_some();
         let library = if in_std { Library::default() } else { ManuallyDrop::into_inner(std) };
         let names = ManuallyDrop::new(library.names);
-        let mut loader = Loader::new(&project.modules_root, project.std, library.loaded).with_packages(Access::Look).with_texts(texts);
+        let mut loader = project.loader(library.loaded, Access::Look, &texts)?.with_texts(texts);
         let main = loader.loaded.asts.len();
         loader.load(&files, &[])?;
         let mut loaded = ManuallyDrop::new(loader.loaded);
@@ -129,6 +136,8 @@ impl Analysis {
         judge(Stage::Parsed, parsed.clone(), &parsed, &loaded, &mut damage);
         let Loaded { asts, sources, .. } = &mut *loaded;
         let expanded = dream_expand::expand_with(asts, sources, &names, Default::default()).diags;
+        let circle = if project.merged().is_some() { space::know_imports(&mut loaded, main) } else { None };
+        judge(Stage::Parsed, circle.iter().cloned().collect(), circle.as_slice(), &loaded, &mut damage);
         judge(Stage::Expanded, expanded.iter().filter(|d| !damage.caused(d, &loaded.sources)).cloned().collect(), &expanded, &loaded, &mut damage);
 
         let uses = match look {

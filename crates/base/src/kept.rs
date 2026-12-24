@@ -314,6 +314,15 @@ pub fn expect_other_items() {
     }
 }
 
+pub fn load_the_rest() {
+    if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() }.filter(|l| l.faults.is_some()) {
+        loaded.fill_near(&vec![0xff; loaded.layout.count().div_ceil(8)]);
+        if !Faults::hand_down(&loaded.layout.regions()) {
+            loaded.restart.now();
+        }
+    }
+}
+
 pub fn start_over_if_loaded() {
     if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() } {
         loaded.restart.now();

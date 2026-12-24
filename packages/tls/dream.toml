@@ -2,6 +2,7 @@
 name = "tls"
 version = "0.1.0"
 public = ["tls", "tls.certificates", "tls.kem", "tls.nist", "tls.rsa"]
+gives_back = true
 
 [from_std]
 tls = "tls"

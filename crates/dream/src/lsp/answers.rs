@@ -119,7 +119,7 @@ impl<'a> Answers<'a> {
             at = defs[at].parent;
         }
         if at.is_some() {
-            around.push(format!("`{}`", self.p.path(at)));
+            around.push(format!("`{}`", self.ix.path(at)));
         }
         around.join(" in ")
     }
@@ -142,7 +142,7 @@ impl<'a> Answers<'a> {
     pub fn code_of(&self, d: DefId) -> String {
         let def = &self.p.defs[d];
         match def.kind {
-            DefKind::Module => format!("module {}", self.p.path(d)),
+            DefKind::Module => format!("module {}", self.ix.path(d)),
             DefKind::Struct | DefKind::Enum if !self.ix.is_user(d) => self.ix.declaration(d),
             kind => {
                 let whole = matches!(kind, DefKind::Struct | DefKind::Enum | DefKind::Const | DefKind::Alias);

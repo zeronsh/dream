@@ -58,7 +58,7 @@ pub fn line_header(sources: &SourceMap, program_size: usize) -> Vec<u8> {
     let mut rest = vec![1, 1, 1, LINE_BASE as u8, LINE_RANGE as u8, OPCODE_BASE];
     rest.extend([0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]);
     rest.push(0);
-    for f in &sources.files {
+    for f in sources.in_order() {
         rest.extend(f.path.as_os_str().as_encoded_bytes());
         rest.extend([0, 0, 0, 0]);
     }
@@ -428,7 +428,7 @@ pub fn compile_unit(sources: &SourceMap, text_address: u64, text_size: u64) -> (
     unit.extend(0u32.to_le_bytes());
     unit.extend([8, 1]);
     unit.extend(b"dream\0");
-    unit.extend(sources.files.iter().find(|f| !f.module.starts_with("std.")).or(sources.files.first()).map_or(&b"program"[..], |f| f.path.as_os_str().as_encoded_bytes()));
+    unit.extend(sources.in_order().find(|f| !f.module.starts_with("std.")).or(sources.files.first()).map_or(&b"program"[..], |f| f.path.as_os_str().as_encoded_bytes()));
     unit.extend(b"\0.\0");
     unit.extend(text_address.to_le_bytes());
     unit.extend(text_size.to_le_bytes());

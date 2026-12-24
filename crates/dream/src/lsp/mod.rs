@@ -8,7 +8,8 @@ mod wire;
 pub mod worker;
 
 use dream_base::Text;
-use crate::analysis::program_around;
+use crate::analysis::{is_program, program_around};
+use crate::space;
 use crate::cli::WORKER;
 use dream_base::json::Json;
 use dream_base::{FxHashMap, FxHashSet};
@@ -20,6 +21,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use text::{Position, Units};
 
+const MAIN: &str = "main.dream";
 const PAUSE_WHILE_TYPING: Duration = Duration::from_millis(40);
 const WAIT_FOR_PROOFS: Duration = Duration::from_millis(250);
 const LONGEST_WAIT_FOR_TOKENS: Duration = Duration::from_millis(1500);
@@ -37,6 +39,7 @@ struct Document {
     version: Json,
     text: Text,
     revision: u64,
+    home: Option<PathBuf>,
     program: PathBuf,
     tokens: Option<(u64, String)>,
 }
@@ -87,13 +90,19 @@ const QUESTIONS: [(&str, &str, Kind); 7] = [
 ];
 
 struct Job {
-    child: Child,
+    child: Option<Child>,
     task: Task,
+    lasts: bool,
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let Some(mut child) = self.child.take() else { return };
+        if self.lasts {
+            std::thread::spawn(move || child.wait());
+            return;
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -127,6 +136,7 @@ struct Server<W> {
     waiting: Vec<Waiting>,
     published: FxHashMap<PathBuf, String>,
     tested: FxHashMap<PathBuf, Vec<Json>>,
+    strangers: FxHashSet<PathBuf>,
     count: u64,
 }
 
@@ -158,6 +168,7 @@ pub fn run() -> Result<ExitCode, String> {
         waiting: vec![],
         published: Default::default(),
         tested: Default::default(),
+        strangers: Default::default(),
         count: 0,
     };
     match server.serve(inbox) {
@@ -270,6 +281,7 @@ impl<W: Write> Server<W> {
             let fields = [
                 ("task", (*task).into()),
                 ("units", self.units_name().into()),
+                ("program", (*d.program.to_string_lossy()).into()),
                 ("documents", Json::List(documents)),
                 ("others", Json::List(others)),
                 ("position", params.get("position").clone()),
@@ -372,21 +384,23 @@ impl<W: Write> Server<W> {
                 let d = params.get("textDocument");
                 let text: Text = d.get("text").text().unwrap_or("").into();
                 self.count += 1;
-                let program = program_of(&path, &text);
+                let home = space::home_of_document(&path);
+                let program = self.program_of(&path, &text, home.as_deref());
                 let uri = d.get("uri").text().unwrap_or("").to_owned();
-                let document = Document { uri, path: path.clone(), version: d.get("version").clone(), text, revision: self.count, program, tokens: None };
+                let document = Document { uri, path: path.clone(), version: d.get("version").clone(), text, revision: self.count, home, program, tokens: None };
                 self.documents.insert(path.clone(), document);
                 self.changed(&path, Duration::ZERO)
             }
             ("textDocument/didChange", Some(path)) => {
                 let units = self.units;
-                let Some(d) = self.documents.get_mut(&path) else { return Ok(()) };
+                let Some(d) = self.documents.get(&path) else { return Ok(()) };
                 let mut text = d.text.to_string();
                 for change in params.get("contentChanges").list() {
                     text = text::changed(&text, change, units).unwrap_or(text);
                 }
-                let program = program_of(&path, &text);
+                let program = self.program_of(&path, &text, d.home.as_deref());
                 self.count += 1;
+                let Some(d) = self.documents.get_mut(&path) else { return Ok(()) };
                 (d.text, d.version, d.revision) = (text.into(), params.at("textDocument.version").clone(), self.count);
                 let before = std::mem::replace(&mut d.program, program.clone());
                 if before != program {
@@ -403,6 +417,8 @@ impl<W: Write> Server<W> {
             }
             ("workspace/didChangeWatchedFiles", _) if !self.concerned(params.get("changes").list()) => Ok(()),
             ("textDocument/didSave", Some(_)) | ("workspace/didChangeWatchedFiles", _) => {
+                self.strangers.clear();
+                self.group_again()?;
                 let programs: Vec<PathBuf> = self.programs.keys().cloned().collect();
                 programs.iter().for_each(|p| self.schedule(p, PAUSE_WHILE_TYPING));
                 Ok(())
@@ -436,6 +452,38 @@ impl<W: Write> Server<W> {
             }
         }
         Ok(())
+    }
+    fn program_of(&self, path: &Path, text: &str, home: Option<&Path>) -> PathBuf {
+        let is_a_part = !self.strangers.contains(path) && (path.ends_with(MAIN) || !is_program(text) || path.parent().is_some_and(|d| !d.join(MAIN).is_file()));
+        match home.filter(|_| is_a_part) {
+            Some(home) => home.to_owned(),
+            None => program_around(path, || text).unwrap_or_else(|| path.to_owned()),
+        }
+    }
+    fn group_again(&mut self) -> io::Result<()> {
+        for path in self.documents.keys().cloned().collect::<Vec<_>>() {
+            let home = space::home_of_document(&path);
+            let Some(program) = self.documents.get(&path).map(|d| self.program_of(&path, &d.text, home.as_deref())) else { continue };
+            let Some(d) = self.documents.get_mut(&path) else { continue };
+            d.home = home;
+            let before = std::mem::replace(&mut d.program, program.clone());
+            if before != program {
+                self.left(&before)?;
+                self.changed(&path, Duration::ZERO)?;
+            }
+        }
+        Ok(())
+    }
+    fn note_strangers(&mut self, program: &Path) -> io::Result<()> {
+        let Some(p) = self.programs.get(program).filter(|_| program.ends_with(dream_package::DESCRIPTION)) else { return Ok(()) };
+        let strangers: Vec<PathBuf> = self.documents.values().filter(|d| d.home.as_deref() == Some(program) && !p.files.contains(&d.path)).map(|d| d.path.clone()).collect();
+        let known: Vec<PathBuf> = self.strangers.iter().filter(|s| p.files.contains(*s)).cloned().collect();
+        if known.is_empty() && strangers.iter().all(|s| self.strangers.contains(s)) {
+            return Ok(());
+        }
+        known.iter().for_each(|k| _ = self.strangers.remove(k));
+        self.strangers.extend(strangers);
+        self.group_again()
     }
     fn schedule(&mut self, program: &Path, pause: Duration) {
         let Some(p) = self.programs.get_mut(program) else { return };
@@ -497,7 +545,7 @@ impl<W: Write> Server<W> {
         {
             (p.job, p.due) = (Some(job), None);
         }
-        self.jobs.insert(job, Job { child, task });
+        self.jobs.insert(job, Job { child: Some(child), task, lasts: false });
         Ok(())
     }
     fn start_what_is_due(&mut self) -> io::Result<()> {
@@ -507,7 +555,7 @@ impl<W: Write> Server<W> {
             let (mine, others): (Vec<&Document>, Vec<&Document>) = self.documents.values().partition(|d| d.program == program);
             let revisions = self.documents.values().map(|d| (d.path.clone(), d.revision)).collect();
             let list = |ds: Vec<&Document>| Json::List(ds.into_iter().map(shown).collect());
-            let input = Json::object([("task", "analyze".into()), ("units", self.units_name().into()), ("documents", list(mine)), ("others", list(others))]);
+            let input = Json::object([("task", "analyze".into()), ("units", self.units_name().into()), ("program", (*program.to_string_lossy()).into()), ("documents", list(mine)), ("others", list(others))]);
             self.start(Task::Analyze { program, revisions, tokens_of: None }, input)?;
         }
         let early: Vec<PathBuf> = self.programs.iter().filter(|p| p.1.early.as_ref().is_some_and(|e| e.at <= now)).map(|p| p.0.clone()).collect();
@@ -555,6 +603,13 @@ impl<W: Write> Server<W> {
                 let (program, revisions) = (program.clone(), revisions.clone());
                 let Some(p) = self.programs.get_mut(&program) else { return Ok(()) };
                 p.early = None;
+                if found.get("lasts") == &Json::Bool(true) {
+                    j.lasts = true;
+                    return Ok(());
+                }
+                if found.get("apart") == &Json::Bool(true) {
+                    return self.group_again();
+                }
                 if found.get("done") == &Json::Bool(true) {
                     return self.reported(&program, revisions, &found);
                 }
@@ -599,7 +654,8 @@ impl<W: Write> Server<W> {
         p.read = found.get("read").list().iter().filter_map(|f| Some(f.text()?.into())).collect();
         let touched = p.files.union(&files).cloned().collect();
         (p.found, p.files, p.revisions) = (new, files, revisions);
-        self.publish(touched)
+        self.publish(touched)?;
+        self.note_strangers(program)
     }
     fn publish(&mut self, paths: FxHashSet<PathBuf>) -> io::Result<()> {
         for path in paths {
@@ -671,7 +727,7 @@ impl<W: Write> Server<W> {
 
     fn ended(&mut self, job: u64, problems: &str) -> io::Result<()> {
         let Some(mut j) = self.jobs.remove(&job) else { return Ok(()) };
-        let worked = j.child.wait().is_ok_and(|s| s.success());
+        let worked = j.child.take().and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success());
         if !worked && !matches!(j.task, Task::Tests { .. }) {
             let reason = if problems.is_empty() { "the compiler stopped working on this document" } else { problems };
             self.log(reason)?;
@@ -728,6 +784,4 @@ fn shown(d: &Document) -> Json {
     Json::object([("path", (*d.path.to_string_lossy()).into()), ("text", (*d.text).into())])
 }
 
-fn program_of(path: &Path, text: &str) -> PathBuf {
-    program_around(path, || text).unwrap_or_else(|| path.to_owned())
-}
+

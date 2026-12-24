@@ -36,6 +36,8 @@ use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
 use exec::{Exec, model_of};
 use std::collections::BTreeMap;
+use shared::{Several, Summary};
+use std::sync::Arc;
 use memory::Asked;
 use ops::{Frame, Ops};
 pub use on_demand::OnDemand;
@@ -420,13 +422,20 @@ pub fn conditions_of_trusted_in(p: &Program, asked: impl Fn(DefId) -> bool) -> C
     if !p.trusts() {
         return Conditions::default();
     }
-    let own = |d: DefId| p.is_trusted(d) && !p.is_std(d) && asked(d);
-    let mut all = conditions(p, own);
-    believe_marked(p, own, &mut all);
+    let mut all = conditions(p, |d| is_own_promise(p, d) && asked(d));
+    all.assumed.extend(believed(p, &asked));
+    all
+}
+fn is_own_promise(p: &Program, d: DefId) -> bool {
+    p.is_trusted(d) && !p.is_std(d)
+}
+fn believed(p: &Program, asked: &dyn Fn(DefId) -> bool) -> Vec<Assumption> {
+    let mut all = Conditions::default();
+    believe_marked(p, |d| is_own_promise(p, d) && asked(d), &mut all);
     let mut called: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
     called.sort();
     all.assumed.extend(called.into_iter().filter(|d| asked(*d)).map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
-    all
+    all.assumed
 }
 pub fn assumed_by_word(p: &Program, of: impl IntoIterator<Item = DefId>) -> Vec<Assumption> {
     let mut all = vec![];
@@ -464,18 +473,30 @@ fn believe_marked(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions
         all.assumed.extend(said.map(|m| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern(m.1), raw: true, outside: None }));
     }
 }
+fn may_ask(p: &Program, d: DefId) -> bool {
+    p.fns.get(&d).is_none_or(|s| s.flavor == FnFlavor::Normal) && matches!(p.defs[d].kind, DefKind::Fn) && p.contract(d).is_some_and(|b| b.value.0.is_some())
+}
+fn conditions_each(several: &Several, work: &[DefId]) -> Vec<(DefId, Conditions, Reads)> {
+    par_map(work.len(), 1, |i| {
+        let (d, p) = (work[i], several.wide.p);
+        let sh = several.of(d);
+        let (out, reads) = separately(|| {
+            let mut out = Conditions::default();
+            p.changeable.note(d);
+            if let Some(b) = p.body(d).filter(|b| sh.touches_memory(d, b)) {
+                Prover::new(sh, Options { optimize: true, ..Options::default() }).conditions(d, b, &mut out);
+            }
+            out
+        });
+        (d, out, reads)
+    })
+}
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
-    let sh = Shared::new(p);
-    let work: Vec<DefId> = p.with_bodies().filter(|d| of(*d) && p.contract(*d).is_some_and(|b| b.value.0.is_some())).collect();
-    let normal = |d: &DefId| p.fns.get(d).is_none_or(|s| s.flavor == FnFlavor::Normal) && matches!(p.defs[*d].kind, DefKind::Fn);
-    let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(*d, p.body(*d).unwrap())).collect();
-    let parts = par_map(work.len(), 1, |i| {
-        let mut prover = Prover::new(&sh, Options { optimize: true, ..Options::default() });
-        let mut out = Conditions::default();
-        prover.conditions(work[i], p.body(work[i]).unwrap(), &mut out);
-        out
-    });
-    parts.into_iter().fold(Conditions::default(), |mut all, x| {
+    let wide = Shared::new(p);
+    let several = Several::around(&wide);
+    let work: Vec<DefId> = p.with_bodies().filter(|d| of(*d) && may_ask(p, *d)).collect();
+    let parts = conditions_each(&several, &work).into_iter().map(|x| x.1);
+    parts.fold(Conditions::default(), |mut all, x| {
         for k in 0..3 {
             all.stated[k] += x.stated[k];
             all.proven[k] += x.proven[k];
@@ -567,20 +588,26 @@ fn large_first(sizes: &[usize]) -> Vec<Vec<usize>> {
     groups
 }
 
-pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
-    let owed = par_map(defs.len(), 256, |i| if sh.is_std(defs[i]) { options.optimize && (!options.std_when_asked || sh.p.laws.contains_key(&defs[i])) } else { options.optimize || sh.owes_proof(defs[i]) });
+pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
+    let p = several.wide.p;
+    let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else { options.optimize || several.of(defs[i]).owes_proof(defs[i]) });
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
-    let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(sh, &work, options.optimize as u64)).0);
-    let groups = large_first(&work.iter().map(|d| expected_work(sh.p, *d)).collect::<Vec<_>>());
+    let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(several, &work, options.optimize as u64)).0);
+    let sizes: Vec<usize> = work.iter().map(|d| expected_work(p, *d)).collect();
+    let mut of_world: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    work.iter().enumerate().for_each(|(i, d)| of_world.entry(several.number_of(*d)).or_default().push(i));
+    let grouped = |(w, all): (u32, Vec<usize>)| large_first(&all.iter().map(|i| sizes[*i]).collect::<Vec<_>>()).into_iter().map(move |g| (w, g.into_iter().map(|i| all[i]).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let mut groups: Vec<(u32, Vec<usize>)> = of_world.into_iter().flat_map(grouped).collect();
+    groups.sort_by_key(|g| std::cmp::Reverse(g.1.iter().map(|i| sizes[*i]).sum::<usize>()));
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
-        if keys::rests_on_what_is_left_out(sh, d) {
-            return (Proof { facts: vec![0; sh.p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
+        if keys::rests_on_what_is_left_out(several.of(d), d) {
+            return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
         }
         let Some(cache) = cache else { return (prover.prove(d), None) };
         let key = &keys[i];
-        if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, sh.p.body(d)?.exprs.len())) {
+        if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, p.body(d)?.exprs.len())) {
             return (proof, Some(key.node));
         }
         let proof = prover.prove(d);
@@ -590,17 +617,19 @@ pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cach
         (proof, None)
     };
     let results = par_map(groups.len(), 1, |g| {
-        let mut prover = Prover::new(sh, options);
+        let mut prover = Prover::new(several.numbered(groups[g].0), options);
         let one = |&i: &usize| {
             let ((proof, closure), reads) = separately(|| known(&mut prover, i));
             (i, (work[i], proof, closure.map_or(Evidence::Read(reads), Evidence::Closure)))
         };
-        groups[g].iter().map(one).collect::<Vec<_>>()
+        groups[g].1.iter().map(one).collect::<Vec<_>>()
     });
     let mut results: Vec<_> = results.into_iter().flatten().collect();
     results.sort_unstable_by_key(|r| r.0);
     (results.into_iter().map(|r| r.1).collect(), closures)
 }
+
+pub type Asks<'a> = &'a dyn Fn(&Program, DefId) -> bool;
 
 pub enum Evidence {
     Read(Reads),
@@ -613,11 +642,12 @@ pub struct Kept {
     known: Vec<(keys::Node, DefId)>,
     closures: keys::Closures,
     orders: Vec<(DefId, bool, Reads)>,
-    summaries: Vec<(DefId, FnInfo, Reads)>,
+    trusted: Vec<(DefId, Vec<Assumption>, Reads)>,
+    summaries: Vec<Summary>,
     deeds: Vec<(DefId, Hash128)>,
     dependents: Vec<(Read, Dependent)>,
     settled: keys::Settled,
-    rare: (bool, bool),
+    shape: Vec<(Vec<u64>, bool, bool)>,
     defs: usize,
 }
 
@@ -626,9 +656,9 @@ fn orders<'s>(sh: &'s Shared, options: Options) -> impl Iterator<Item = DefId> +
     sh.p.impls.iter_from(if options.first >= sh.p.library.defs { sh.p.library.impls } else { 0 }).filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
 }
 
-fn lawful_orders<'p>(sh: &'p Shared<'p>, all: &[DefId]) -> Vec<(DefId, bool, Reads)> {
+fn lawful_orders<'p>(several: &'p Several<'p>, all: &[DefId]) -> Vec<(DefId, bool, Reads)> {
     par_map(all.len(), 1, |i| {
-        let (lawful, reads) = separately(|| law::lawful(sh, all[i]));
+        let (lawful, reads) = separately(|| law::lawful(several.of(all[i]), all[i]));
         (all[i], lawful, reads)
     })
 }
@@ -646,28 +676,31 @@ enum Dependent {
     Proof(DefId),
     Order(u32),
     Summary(u32),
+    Trusted(DefId),
 }
 
 pub struct Redone {
     pub proofs: Vec<(DefId, Proof)>,
     pub stats: Stats,
     pub unlawful: Option<FxHashSet<DefId>>,
+    pub trusted: Vec<Assumption>,
 }
 
 impl Kept {
     pub fn settle(&mut self, p: &Program) {
         self.defs = p.defs.len();
-        self.rare = Shared::new(p).rare();
+        self.shape = Several::around(&Shared::new(p)).shape();
         self.settled = keys::Settled::new(p, std::mem::take(&mut self.closures));
         self.known.sort_unstable();
         let mut all: Vec<(Read, Dependent)> = vec![];
         let mut add = |reads: &[Read], d: Dependent| all.extend(reads.iter().map(|r| (*r, d)));
         std::mem::take(&mut self.proofs).iter().for_each(|(d, reads)| add(reads, Dependent::Proof(*d)));
         self.orders.iter().enumerate().for_each(|(i, o)| add(&o.2, Dependent::Order(i as u32)));
-        self.summaries.iter().enumerate().for_each(|(i, s)| add(&s.2, Dependent::Summary(i as u32)));
+        self.trusted.iter_mut().for_each(|t| add(&std::mem::take(&mut t.2), Dependent::Trusted(t.0)));
+        self.summaries.iter().enumerate().for_each(|(i, s)| add(&s.reads, Dependent::Summary(i as u32)));
         all.sort_unstable();
         self.dependents = all;
-        let seen = self.summaries.iter().flat_map(|s| &s.2).filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None });
+        let seen = self.summaries.iter().flat_map(|s| &s.reads).filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None });
         let mut seen: Vec<DefId> = seen.collect();
         seen.sort_unstable();
         seen.dedup();
@@ -678,7 +711,7 @@ impl Kept {
         self.dependents[first..].iter().take_while(move |d| d.0 == r).map(|d| d.1)
     }
 
-    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], reshaped: Option<&[DefId]>, options: Options, cache: Option<&dyn ProofCache>) -> Option<Redone> {
+    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], reshaped: Option<&[DefId]>, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>) -> Option<Redone> {
         let is_reshaped = reshaped.is_some();
         let around: Vec<Read> = reshaped.into_iter().flatten().map(|d| Read::around(*d)).collect();
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().copied()).collect();
@@ -687,28 +720,36 @@ impl Kept {
         let mut touched: FxHashSet<u32> = FxHashSet::default();
         for d in changed {
             let is_same = does_the_same(*d);
-            touched.extend(summaries_on(Read::body(*d)).filter(|i| !is_same || self.summaries[*i as usize].0 == *d));
+            touched.extend(summaries_on(Read::body(*d)).filter(|i| !is_same || self.summaries[*i as usize].def == *d));
         }
         touched.extend(around.iter().flat_map(|r| summaries_on(*r)));
-        let (sh, summaries) = loop {
-            let sh = Shared::after(p, shared::Before { summaries: &self.summaries, touched: touched.clone(), settled: (!is_reshaped).then_some(&self.settled) });
-            let differs = |i: &u32| sh.info(self.summaries[*i as usize].0) != self.summaries[*i as usize].1;
-            let new: Vec<Read> = touched.iter().filter(|i| differs(i)).map(|i| Read::summary(self.summaries[*i as usize].0)).collect();
-            let known = touched.len();
+        let (wide, summaries) = loop {
+            let known = Arc::new(touched.clone());
+            let wide = Shared::after(p, shared::Before { summaries: &self.summaries, touched: known.clone(), settled: (!is_reshaped).then_some(&self.settled) });
+            let new = {
+                let several = Several::around(&wide);
+                if is_reshaped && self.shape != several.shape() {
+                    return None;
+                }
+                let is_noted = |w: u32, d: DefId| self.summaries.binary_search_by_key(&(w, d), |s| (s.world, s.def)).is_ok();
+                let differs = |s: &Summary| several.numbered(s.world).info(s.def) != s.info || s.world == shared::WIDE && (1..).zip(&several.narrow).any(|(w, sh)| !is_noted(w, s.def) && sh.info(s.def) != s.info);
+                let new: FxHashSet<Read> = known.iter().map(|i| &self.summaries[*i as usize]).filter(|s| differs(s)).map(|s| Read::summary(s.def)).collect();
+                new
+            };
             touched.extend(new.iter().flat_map(|r| summaries_on(*r)));
-            if touched.len() == known {
-                break (sh, new);
+            if touched.len() == known.len() {
+                break (wide, new);
             }
         };
-        if is_reshaped && self.rare != sh.rare() {
-            return None;
-        }
+        let several = Several::around(&wide);
         reads.extend(summaries);
         let mut again: Vec<DefId> = changed.to_vec();
         let mut orders: FxHashSet<u32> = FxHashSet::default();
+        let mut trusted: Vec<DefId> = changed.to_vec();
         for d in reads.iter().flat_map(|r| self.on(*r)) {
             match d {
                 Dependent::Proof(d) => again.push(d),
+                Dependent::Trusted(d) => trusted.push(d),
                 Dependent::Order(i) => _ = orders.insert(i),
                 Dependent::Summary(_) => {}
             }
@@ -720,26 +761,34 @@ impl Kept {
         again.retain(|d| p.body(*d).is_some());
         again.sort_unstable();
         again.dedup();
-        if orders.iter().map(|i| &self.orders[*i as usize]).any(|o| p.impls.contains_key(&o.0) && law::lawful(&sh, o.0) != o.1) {
+        if orders.iter().map(|i| &self.orders[*i as usize]).any(|o| p.impls.contains_key(&o.0) && law::lawful(several.of(o.0), o.0) != o.1) {
             return None;
         }
-        let unlawful = if is_reshaped { Some(self.unlawful_now(&sh, options)?) } else { None };
-        let proofs: Vec<(DefId, Proof)> = prove_each(&sh, &again, options, cache).0.into_iter().map(|(d, proof, _)| (d, proof)).collect();
+        let unlawful = if is_reshaped { Some(self.unlawful_now(&several, options)?) } else { None };
+        let proofs: Vec<(DefId, Proof)> = prove_each(&several, &again, options, cache).0.into_iter().map(|(d, proof, _)| (d, proof)).collect();
         let mut stats = Stats::default();
         proofs.iter().for_each(|(_, proof)| stats.add(&proof.stats));
-        Some(Redone { proofs, stats, unlawful })
+        trusted.sort_unstable();
+        trusted.dedup();
+        let still_asks = |d: DefId| is_own_promise(p, d) && p.body(d).is_some() && may_ask(p, d) && asked(p, d);
+        let mut all: Vec<(DefId, Vec<Assumption>)> = self.trusted.iter().filter(|t| trusted.binary_search(&t.0).is_err() && still_asks(t.0)).map(|t| (t.0, t.1.clone())).collect();
+        trusted.retain(|d| still_asks(*d));
+        all.extend(conditions_each(&several, &trusted).into_iter().map(|(d, c, _)| (d, c.assumed)));
+        all.sort_by_key(|t| t.0);
+        let trusted = all.into_iter().flat_map(|t| t.1).chain(if p.trusts() { believed(p, &|d| asked(p, d)) } else { vec![] }).collect();
+        Some(Redone { proofs, stats, unlawful, trusted })
     }
 
-    fn unlawful_now(&self, sh: &Shared, options: Options) -> Option<FxHashSet<DefId>> {
+    fn unlawful_now(&self, several: &Several, options: Options) -> Option<FxHashSet<DefId>> {
         let known: FxHashMap<DefId, bool> = self.orders.iter().map(|o| (o.0, o.1)).collect();
         let mut unlawful = FxHashSet::default();
-        let (old, new): (Vec<DefId>, Vec<DefId>) = orders(sh, options).partition(|d| known.contains_key(d));
-        let new = lawful_orders(sh, &new).into_iter().map(|(d, lawful, _)| (d, lawful));
+        let (old, new): (Vec<DefId>, Vec<DefId>) = orders(several.wide, options).partition(|d| known.contains_key(d));
+        let new = lawful_orders(several, &new).into_iter().map(|(d, lawful, _)| (d, lawful));
         for (d, _) in old.into_iter().map(|d| (d, known[&d])).chain(new).filter(|(_, lawful)| !lawful) {
-            note_types(sh.p.impls[&d].ty, &mut unlawful);
+            note_types(several.wide.p.impls[&d].ty, &mut unlawful);
         }
-        let stays = |d: &&DefId| (d.0 as usize) < self.defs && sh.p.adts.contains_key(*d);
-        let same = sh.p.unlawful.symmetric_difference(&unlawful).find(stays).is_none();
+        let stays = |d: &&DefId| (d.0 as usize) < self.defs && several.wide.p.adts.contains_key(*d);
+        let same = several.wide.p.unlawful.symmetric_difference(&unlawful).find(stays).is_none();
         same.then_some(unlawful)
     }
 }
@@ -748,27 +797,32 @@ pub struct Proved {
     pub diags: Vec<(DefId, Diag)>,
     pub assumptions: Vec<Assumption>,
     pub stats: Stats,
+    pub trusted: Vec<Assumption>,
     pub kept: Kept,
 }
 
 pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> (Vec<Diag>, Vec<Assumption>, Stats) {
-    let Proved { diags, assumptions, stats, .. } = prove_and_keep(p, options, cache);
+    let Proved { diags, assumptions, stats, .. } = prove_and_keep(p, options, &|_, _| false, cache);
     (diags.into_iter().map(|d| d.1).collect(), assumptions, stats)
 }
 
-pub fn prove_and_keep(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> Proved {
+pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>) -> Proved {
     let work: Vec<DefId> = p.with_bodies().filter(|d| d.0 as usize >= options.first).collect();
-    let sh = Shared::new(p);
-    let (results, closures) = prove_each(&sh, &work, options, cache);
+    let wide = Shared::new(p);
+    let several = Several::around(&wide);
+    let (results, closures) = prove_each(&several, &work, options, cache);
     let mut unlawful = FxHashSet::default();
     let mut found = vec![];
-    for (d, lawful, reads) in lawful_orders(&sh, &orders(&sh, options).collect::<Vec<_>>()) {
+    for (d, lawful, reads) in lawful_orders(&several, &orders(&wide, options).collect::<Vec<_>>()) {
         found.push((d, lawful, reads));
         if !lawful {
             note_types(p.impls[&d].ty, &mut unlawful);
         }
     }
-    let mut kept = Kept { orders: found, summaries: sh.summaries(), closures, ..Kept::default() };
+    let asking: Vec<DefId> = if p.trusts() { p.with_bodies().filter(|d| is_own_promise(p, *d) && may_ask(p, *d) && asked(p, *d)).collect() } else { vec![] };
+    let trusted: Vec<_> = conditions_each(&several, &asking).into_iter().map(|(d, c, reads)| (d, c.assumed, reads)).collect();
+    let assumed = trusted.iter().flat_map(|t| &t.1).copied().chain(if p.trusts() { believed(p, &|d| asked(p, d)) } else { vec![] }).collect();
+    let mut kept = Kept { trusted, orders: found, summaries: several.summaries(), closures, ..Kept::default() };
     p.unlawful = unlawful;
     let (mut diags, mut assumptions, mut stats) = (vec![], vec![], Stats::default());
     for (d, r, evidence) in results {
@@ -786,5 +840,5 @@ pub fn prove_and_keep(p: &mut Program, options: Options, cache: Option<&dyn Proo
             *slot = l;
         }
     }
-    Proved { diags, assumptions, stats, kept }
+    Proved { diags, assumptions, stats, trusted: assumed, kept }
 }

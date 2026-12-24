@@ -1,9 +1,0 @@
-[[package]]
-name = "regex"
-version = "0.1.0"
-from = "0.1.0"
-
-[[package]]
-name = "walk"
-version = "0.1.0"
-from = "0.1.0"

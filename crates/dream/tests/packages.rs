@@ -555,9 +555,10 @@ fn every_package_in_the_repository_holds_its_own_tests() {
     let mut names: Vec<_> = std::fs::read_dir(&all).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
     assert!(!names.is_empty());
+    let p = Place::new("all-official");
+    p.write("dream.toml", "[workspace]\n");
+    names.iter().for_each(|name| copy(&all.join(name), &p.folder.join(name)));
     for name in names {
-        let p = Place::new(&format!("official-{name}"));
-        copy(&all.join(&name), &p.folder.join(&name));
         for more in [&["test"][..], &["test", "--release"], &["check", "--release", "--check-proofs"]] {
             p.succeeds(&name, more);
         }

@@ -51,6 +51,9 @@ impl Cx<'_> {
         self.knows_impls = false;
         self.pass(found, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
         let packages = self.sm.packages.clone();
+        if packages.merged {
+            found.extend(self.p.impls.iter_from(self.old.impls).filter(|(d, i)| i.ty != Ty::ERROR && self.reaches_outside(**d, i)).map(|(d, _)| (*d, Diag::error(crate::APART, self.p.defs[*d].span, self.module_name_of(*d)))));
+        }
         if !packages.is_alone() || !packages.name.is_empty() {
             found.extend(self.p.impls.iter_from(self.old.impls).filter(|(_, i)| i.ty != Ty::ERROR).filter_map(|(d, i)| Some((*d, self.outside_of_its_package(*d, i)?))));
         }
@@ -864,6 +867,12 @@ impl Cx<'_> {
         for (a, d) in found {
             self.p.gives_back.insert(a, d);
         }
+    }
+    fn reaches_outside(&self, d: DefId, i: &Impl) -> bool {
+        let packages = &self.sm.packages;
+        let Some(home) = packages.number_of(self.module_name_of(d)).filter(|n| packages.members[*n].program.is_some()) else { return false };
+        let is_own = |d: DefId| packages.number_of(self.module_name_of(d)) == Some(home);
+        !crate::is_of_its_own(&self.p, d, i, is_own)
     }
     fn outside_of_its_package(&self, d: DefId, i: &Impl) -> Option<Diag> {
         let home = self.package_of(d);

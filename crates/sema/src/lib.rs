@@ -62,8 +62,8 @@ impl Known {
     pub fn files(&self) -> usize {
         self.0.item_defs.len()
     }
-    pub fn looked_into(&self) -> (&[(u32, dream_ast::ItemId)], bool) {
-        (&self.0.looked_into.0, self.0.looked_into.1)
+    pub fn looked_into(&self) -> (&[(u32, dream_ast::ItemId)], &[u32]) {
+        (&self.0.looked_into.0, &self.0.looked_into.1)
     }
     pub fn prepare_for_more(&mut self, asts: &[Sheet], sm: &SourceMap) {
         let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut self.0) };
@@ -94,6 +94,17 @@ impl Known {
         s.handler_methods.reserve(s.handler_methods.len() / 8);
         s.own_variants.reserve(s.own_variants.len() / 8);
         s.trait_methods.reserve(s.trait_methods.len() / 8);
+    }
+}
+
+pub const APART: &str = "APART";
+
+fn is_of_its_own(p: &Program, d: DefId, i: &dream_thir::Impl, is_own: impl Fn(DefId) -> bool) -> bool {
+    let has_own = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) | TyKind::Service(d, _) if is_own(d)));
+    match i.of {
+        ImplOf::Inherent => has_own(i.ty),
+        ImplOf::Service(s, _) if p.services[&s].root_handler == Some(d) => is_own(s),
+        ImplOf::Trait(dream_thir::TraitRef { def, args, .. }) | ImplOf::Service(def, args) => is_own(def) || has_own(i.ty) || args.iter().any(|t| has_own(*t)),
     }
 }
 
@@ -149,6 +160,11 @@ pub struct Rewritten {
 }
 
 impl Known {
+    pub fn reaches_outside(&self, sm: &SourceMap) -> bool {
+        let p = &self.0.p;
+        let is_own = |d: DefId| !p.is_std(d) && sm.packages.number_of(&p.path(p.module_of(d))).is_none();
+        p.impls.iter_from(self.0.old.impls).any(|(d, i)| i.ty != Ty::ERROR && is_own(*d) && !is_of_its_own(p, *d, i, is_own))
+    }
     pub fn def_of(&self, ast: usize, item: dream_ast::ItemId) -> Option<DefId> {
         self.0.item_defs.get(ast)?.get(&item).copied()
     }
@@ -233,6 +249,7 @@ impl Known {
 
 fn headers<'a>(asts: &'a [Sheet], sm: &'a SourceMap, uses: Option<&'a uses::Uses>, known: State) -> (Cx<'a>, Vec<collect::Owned>) {
     let (mut cx, mut diags) = collect::Collector::new(asts, sm, uses, known).run();
+    cx.place_members();
     cx.build_headers(&mut diags, false);
     find_main(&mut cx, asts, &mut diags);
     (cx, diags)
@@ -262,26 +279,51 @@ fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
 
 fn find_main(cx: &mut Cx, asts: &[Sheet], diags: &mut Vec<collect::Owned>) {
     let module = |a: &Ast| if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() };
+    let is_main = |file: usize, i: &dream_ast::ItemId| matches!(asts[file].items[*i].kind, dream_ast::ItemKind::Fn(_)) && asts[file].items[*i].name.sym == sym::MAIN;
+    let main_in = |cx: &Cx, file: usize| asts[file].root.iter().find(|i| is_main(file, i)).and_then(|i| cx.item_defs[file].get(i)).copied();
+    if cx.sm.packages.merged {
+        let roots: Vec<usize> = (cx.old.asts..asts.len()).filter(|i| cx.sm.packages.is_root_of_program(&module(&asts[*i]))).collect();
+        for d in roots.into_iter().filter_map(|i| main_in(cx, i)).collect::<Vec<_>>() {
+            cx.p.mains.push(d);
+            judge_main(cx, d, diags);
+        }
+        return;
+    }
     let user = asts[cx.old.asts..].iter().position(|a| {
         let m = module(a);
         m != "std" && !m.starts_with("std.")
     });
     let Some(user) = user.map(|i| cx.old.asts + i) else { return };
-    let found = asts[user].root.iter().find(|i| matches!(asts[user].items[**i].kind, dream_ast::ItemKind::Fn(_)) && asts[user].items[**i].name.sym == sym::MAIN);
-    let Some(d) = found.and_then(|i| cx.item_defs[user].get(i)).copied() else { return };
+    let Some(d) = main_in(cx, user) else { return };
+    cx.p.main = Some(d);
     judge_main(cx, d, diags);
 }
 
-fn find_main_again(cx: &mut Cx, asts: &[Sheet], first_file: usize, before: Option<DefId>, diags: &mut Vec<collect::Owned>) {
-    let Some(a) = asts.get(first_file) else { return };
+fn main_again(cx: &Cx, a: &Ast) -> Option<DefId> {
     let module = cx.modules[&dream_base::Symbol::intern(&if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() })];
     let named = cx.scopes[cx.module_scope[&module]].names.get(&sym::MAIN).map(|n| n.val).filter(|d| d.is_some());
     let is_function = |d: &DefId| cx.p.defs[*d].kind == DefKind::Fn && cx.p.defs[*d].parent == module;
     let is_in_root = |d: &DefId| cx.ast(*d).file == a.file;
     let another = || cx.p.defs.iter_enumerated().filter(|(_, x)| x.name == sym::MAIN).map(|(d, _)| d).filter(|d| is_function(d) && is_in_root(d)).min_by_key(|d| cx.p.defs[*d].span.lo);
-    let Some(d) = named.filter(is_function).and_then(|d| if is_in_root(&d) { Some(d) } else { another() }) else { return };
+    named.filter(is_function).and_then(|d| if is_in_root(&d) { Some(d) } else { another() })
+}
+
+fn find_main_again(cx: &mut Cx, asts: &[Sheet], first_file: usize, before: (Option<DefId>, Vec<DefId>), diags: &mut Vec<collect::Owned>) {
+    if cx.sm.packages.merged {
+        let is_root = |a: &&Sheet| a.file.0.is_some() && cx.sm.files.get(a.file.0.0 as usize).is_some_and(|f| cx.sm.packages.is_root_of_program(&f.module));
+        let mut seen = dream_base::FxHashSet::default();
+        let mut roots: Vec<&Sheet> = asts[first_file..].iter().filter(is_root).filter(|a| seen.insert(a.file.0)).collect();
+        roots.sort_by_key(|a| a.file.0);
+        cx.p.mains = roots.into_iter().filter_map(|a| main_again(cx, a)).collect();
+        for d in cx.p.mains.clone().into_iter().filter(|d| !before.1.contains(d)) {
+            judge_main(cx, d, diags);
+        }
+        return;
+    }
+    let Some(a) = asts.get(first_file) else { return };
+    let Some(d) = main_again(cx, a) else { return };
     cx.p.main = Some(d);
-    if before != Some(d) {
+    if before.0 != Some(d) {
         judge_main(cx, d, diags);
     }
 }
@@ -324,7 +366,6 @@ fn judge_main(cx: &mut Cx, main: DefId, owned: &mut Vec<collect::Owned>) {
             diags.push(Diag::error("E0261", span, format!("`main` cannot need `{}`: the system does not provide it", cx.p.ty_str(*n))).note("`provide` a handler for it inside `main`"));
         }
     }
-    cx.p.main = Some(main);
     owned.extend(diags.drain(..).map(|d| (main, d)));
 }
 
@@ -410,10 +451,10 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         work.extend(tests.map(|i| defs[i]).filter(|d| seen.insert(d.0 as usize)));
     }
     if !opts.check_all {
-        let mut wanted = cx.p.main.map_or(vec![], |m| cx.p.fns[&m].needs.to_vec());
+        let mut wanted = cx.p.main.iter().chain(&cx.p.mains).flat_map(|m| cx.p.fns[m].needs.to_vec()).collect::<Vec<_>>();
         wanted.extend(cx.p.lang.get("Alloc").map(|a| Ty::new(TyKind::Service(a, &[]))));
         start_handlers(cx, wanted, &mut seen, &mut work);
-        if cx.p.main.is_some_and(|m| !cx.p.fns[&m].shared.is_empty()) {
+        if cx.p.main.iter().chain(&cx.p.mains).any(|m| !cx.p.fns[m].shared.is_empty()) {
             work.extend(shared_memory(cx).filter(|f| seen.insert(f.0 as usize)));
         }
         let heap = cx.p.lang.get("Heap");

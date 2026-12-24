@@ -82,8 +82,8 @@ impl<'a> Collector<'a> {
             let ast = &self.cx.asts[i];
             let scope = self.scope_of(m, proof);
             if ast.trusted.is_some() && !proof {
-                let is_vouched_for = self.cx.is_vouched_for(m);
-                self.cx.known.p.trust(m, true, is_vouched_for);
+                let gives_back = self.cx.package_gives_back(m);
+                self.cx.known.p.trust(m, true, gives_back);
             }
             self.cx.known.p.defs[m].small |= ast.small.is_some() && !proof;
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
@@ -555,10 +555,14 @@ impl<'a> Collector<'a> {
             cx.offer(Place::Import, cx.root_modules(home));
         }
         let is_made = u.tree.alias.sym.as_str().contains('#');
-        let reach = if is_made { Reach::Module(first.sym.as_str()) } else { cx.reach(home, first.sym) };
+        let reach = if is_made { Reach::Module(first.sym.as_str().into()) } else { cx.reach(home, first.sym) };
         let known = match reach {
-            Reach::Module(global) => cx.modules.get(&Symbol::intern(global)),
+            Reach::Module(global) => cx.modules.get(&Symbol::intern(&global)),
             Reach::Unlisted(m) => return Err(Some(Diag::error("E0101", first.span, format!("this program does not list the package `{}`", m.name)).note(format!("it is only in the program since another package uses it: `dream add {}` lists it too", m.name)))),
+            Reach::Outside if cx.sm.packages.name == first.sym.as_str() => {
+                let by = cx.sm.packages.member_of(cx.module_name_of(home)).map_or("", |m| &m.name);
+                return Err(Some(Diag::error("E0725", first.span, format!("`{by}` uses `{0}`, and `{0}` depends on `{by}`: packages cannot depend on each other in a circle", first.sym)).note("put what they share into a package of its own")));
+            }
             Reach::Outside => None,
         };
         let mut ask = |scope: ScopeId, name: Symbol| asked.as_mut().map(|a| a.push((scope, name))).is_some();

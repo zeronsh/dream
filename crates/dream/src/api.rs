@@ -4,7 +4,7 @@ use dream_ast::{Ast, ItemKind, UseTree};
 use dream_base::{FxHashMap, FxHashSet, similar::Closest};
 use dream_index::Index;
 use dream_thir::{DefId, DefKind, ImplOf};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 const MOST_FOUND: usize = 25;
@@ -112,7 +112,7 @@ impl<'a> Api<'a> {
         d
     }
     fn module_name(&self, d: DefId) -> String {
-        self.ix.program.path(self.module_of(d))
+        self.ix.path_and_program(self.module_of(d))
     }
     fn is_shown(&self, d: DefId) -> bool {
         let def = &self.ix.program.defs[d];
@@ -213,7 +213,7 @@ impl<'a> Api<'a> {
 
     fn describe_module(&self, module: DefId) -> String {
         let p = self.ix.program;
-        let mut out = format!("module {}\n", p.path(module));
+        let mut out = format!("module {}\n", self.ix.path_and_program(module));
         let inside: Vec<DefId> = p.defs.iter_enumerated().filter(|(d, def)| (def.parent == module || self.lent_by.get(d) == Some(&module)) && self.ix.item(*d).is_some() && !matches!(def.kind, DefKind::Module | DefKind::Import | DefKind::Impl | DefKind::Test)).map(|(d, _)| d).filter(|d| self.is_shown(*d)).collect();
         for d in inside {
             match p.defs[d].kind {
@@ -237,8 +237,13 @@ impl<'a> Api<'a> {
     fn overview(&self) -> String {
         let p = self.ix.program;
         let mut modules: BTreeMap<(bool, String), Vec<String>> = BTreeMap::new();
+        let mut programs: BTreeSet<String> = BTreeSet::new();
         for (d, def) in p.defs.iter_enumerated() {
-            if self.ix.item(d).is_none() || p.defs[def.parent].kind != DefKind::Module || matches!(def.kind, DefKind::Import | DefKind::Impl | DefKind::Test | DefKind::Module) || !self.is_shown(d) || def.raw || def.name.as_str().starts_with("derive_") {
+            if let Some(program) = self.ix.program_of(d) {
+                programs.insert(program.to_owned());
+                continue;
+            }
+            if self.ix.item(d).is_none() || self.ix.sources.packages.merged && self.ix.is_user(d) && !def.is_pub || p.defs[def.parent].kind != DefKind::Module || matches!(def.kind, DefKind::Import | DefKind::Impl | DefKind::Test | DefKind::Module) || !self.is_shown(d) || def.raw || def.name.as_str().starts_with("derive_") {
                 continue;
             }
             let name = if self.ix.is_user(d) || self.in_scope.contains(def.name.as_str()) { def.name.to_string() } else { format!("{}*", def.name) };
@@ -247,6 +252,9 @@ impl<'a> Api<'a> {
         let mut out = String::from("Names with * need `use MODULE.NAME`, the others are always in scope.\n");
         for ((_, module), names) in modules {
             out += &format!("{module}: {}\n", names.join(" "));
+        }
+        if !programs.is_empty() {
+            out += &format!("programs: {}\n", programs.into_iter().collect::<Vec<_>>().join(" "));
         }
         out += &format!("built in: {}\n", PRIMITIVES.join(" "));
         out += "`dream api ptr std.memory` shows what only modules marked `@trusted` may use\n";

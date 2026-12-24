@@ -3,7 +3,7 @@ use crate::{DESCRIPTION, Manifest};
 use dream_base::content::{Kept, LISTING, Listing, hex};
 use dream_base::package::Stamp;
 use dream_base::sha256::Digest;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,6 +26,25 @@ impl Content {
                 }
             },
         }
+    }
+    pub fn used(&self, stamps: &mut Vec<Stamp>) -> Result<BTreeSet<String>, String> {
+        let mut used = BTreeSet::new();
+        match self {
+            Content::Folder(f) => {
+                for (_, file) in dream_base::package::modules_below(f) {
+                    stamps.push(Stamp::of(&file));
+                    let text = std::fs::read_to_string(&file).unwrap_or_default();
+                    used.extend(crate::workspace::used_names(&text).map(str::to_owned));
+                }
+            }
+            Content::Kept(k) => {
+                for path in k.listing.0.keys().filter(|p| p.ends_with(".dream")) {
+                    let text = k.read(path)?.unwrap_or_default();
+                    used.extend(crate::workspace::used_names(&String::from_utf8_lossy(&text)).map(str::to_owned));
+                }
+            }
+        }
+        Ok(used)
     }
     pub fn stamp(&self) -> Stamp {
         match self {

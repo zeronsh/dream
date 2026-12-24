@@ -100,8 +100,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Ended { closure, gets_code } => fx.ended(key, closure, gets_code),
         Part::Held { id, given } => fx.held(key, id, given as usize),
         Part::ItemCode => fx.item_code(key),
-        Part::Entry => fx.program_entry(false),
-        Part::TestEntry => fx.program_entry(true),
+        Part::Entry => fx.program_entry(Some(key.def)),
+        Part::TestEntry => fx.program_entry(None),
         Part::TestTable => fx.test_table(),
         Part::TestsPlace => fx.tests_place(),
         Part::Attaches(for_this_call, _) => fx.attaches(for_this_call),
@@ -388,13 +388,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let frame = self.new_frame(def, &[], NO_ENV, 0, 0);
         self.go(frame);
     }
-    fn program_entry(&mut self, tests: bool) {
+    fn program_entry(&mut self, main: Option<DefId>) {
         let lang = self.cx.lang;
         let never = self.lay(Ty::NEVER);
-        if tests {
-            return self.tests_entry(never);
-        }
-        let main = self.cx.p.main.unwrap();
+        let Some(main) = main else { return self.tests_entry(never) };
         self.bare_frame(main);
         if self.cx.opts.target.is_bare() {
             self.begin_without_system(main);
@@ -425,7 +422,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn begin_without_system(&mut self, main: DefId) {
-        let Some(image) = self.cx.p.image() else {
+        let Some(image) = self.cx.p.image(main) else {
             let msg = "a program without a system says how its image looks: `const IMAGE: Image = Image { .. }` stands beside `main`";
             self.cx.diags.lock().unwrap().push(dream_base::Diag::error("E0910", self.cx.p.defs[main].span, msg).note("`Image` comes from `std.bare`; its field `panic` is the function that ends the program when it fails"));
             return;
@@ -445,13 +442,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let word = self.cx.word() as usize;
         let mut g = dream_ir::Global { data: vec![0; 2 * word * tests.len()], align_log2: word.trailing_zeros() as u8, ..Default::default() };
         for (i, t) in tests.iter().enumerate() {
-            let name = self.cx.p.defs[*t].name;
-            if name.as_str().is_empty() {
+            let name = self.cx.name_of_test(*t);
+            if name.is_empty() {
                 g.data[2 * word * i] = 1;
             } else {
-                g.relocs.push(((2 * word * i) as u32, Sym::Global(self.cx.bytes_global(name.as_str().as_bytes())), 0));
+                g.relocs.push(((2 * word * i) as u32, Sym::Global(self.cx.bytes_global(name.as_bytes())), 0));
             }
-            g.data[(2 * i + 1) * word..][..word].copy_from_slice(&(name.as_str().len() as u64).to_le_bytes()[..word]);
+            g.data[(2 * i + 1) * word..][..word].copy_from_slice(&(name.len() as u64).to_le_bytes()[..word]);
         }
         let ptr = if tests.is_empty() { self.dangling(sl) } else { self.pointer(Addr::global(self.cx.global(g))) };
         let n = self.b.size(tests.len() as i64);

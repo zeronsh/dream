@@ -27,10 +27,21 @@ pub struct Manifest {
     pub version: Option<Version>,
     pub public: Vec<String>,
     pub is_experimental: bool,
+    pub gives_back: bool,
     pub dependencies: Vec<Dependency>,
+    pub workspace: Option<Folders>,
+    pub target: Option<String>,
 }
 
-const OF_PACKAGE: &[&str] = &["name", "version", "public", "experimental"];
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Folders {
+    pub members: Option<Vec<(usize, String)>>,
+}
+
+const OF_PACKAGE: &[&str] = &["name", "version", "public", "experimental", "gives_back"];
+const OF_WORKSPACE: &[&str] = &["members"];
+const OF_PROGRAM: &[&str] = &["target"];
+const SECTIONS: &[&str] = &["package", "dependencies", "workspace", "program", "from_std"];
 const OF_DEPENDENCY: &[&str] = &["path", "git", "commit", "folder"];
 
 fn unknown(what: &str, line: usize, known: &[&str], place: &str) -> Mistake {
@@ -58,6 +69,34 @@ pub fn plain_folder(path: &str) -> Option<String> {
     }
     let is_plain = |p: &&str| !p.starts_with('-') && !p.contains(['\\', ':', '\0', '\n']) && !p.eq_ignore_ascii_case(".git");
     parts.iter().all(|p| is_plain(p)).then(|| parts.join("/"))
+}
+
+impl Folders {
+    fn parse(entries: &[Entry]) -> Result<Folders, Mistake> {
+        let mut out = Folders::default();
+        for e in entries {
+            if e.key != "members" {
+                return Err(unknown(&e.key, e.line, OF_WORKSPACE, "`[workspace]`"));
+            }
+            let Value::List(all) = &e.value else { return Err(Mistake::at(e.line, "`members` lists folders: `members = [\"packages\", \"apps\"]`")) };
+            let mut members = vec![];
+            for (line, v) in all {
+                let Value::Text(t) = v else { return Err(Mistake::at(*line, "`members` lists folders, as in `\"packages\"`")) };
+                let folder = plain_folder(t.strip_suffix("/*").unwrap_or(t)).filter(|f| !f.contains('*'));
+                members.push((*line, folder.ok_or_else(|| Mistake::at(*line, format!("`{t}` is no folder below this one: name a package or program, or a folder that holds some")))?));
+            }
+            out.members = Some(members);
+        }
+        Ok(out)
+    }
+    pub fn holds(&self, folder: &str) -> bool {
+        let is_within = |m: &str| m.is_empty() || folder == m || folder.strip_prefix(m).is_some_and(|rest| rest.starts_with('/'));
+        folder.is_empty() || !folder.split('/').any(is_skipped) && self.members.as_ref().is_none_or(|all| all.iter().any(|m| is_within(&m.1)))
+    }
+}
+
+pub fn is_skipped(folder: &str) -> bool {
+    folder.starts_with('.') || matches!(folder, "target" | "node_modules")
 }
 
 impl Dependency {
@@ -145,6 +184,15 @@ impl Manifest {
                 }
                 ("package", false) => m.describe(&section.entries)?,
                 ("dependencies", false) => m.dependencies = section.entries.iter().map(Dependency::parse).collect::<Result<_, _>>()?,
+                ("workspace", false) => m.workspace = Some(Folders::parse(&section.entries)?),
+                ("program", false) => {
+                    for e in &section.entries {
+                        match &e.key[..] {
+                            "target" => m.target = Some(text(e)?.to_owned()),
+                            other => return Err(unknown(other, e.line, OF_PROGRAM, "`[program]`")),
+                        }
+                    }
+                }
                 ("from_std", false) => {
                     for e in &section.entries {
                         let to = text(e)?;
@@ -153,7 +201,7 @@ impl Manifest {
                         }
                     }
                 }
-                (other, _) => return Err(unknown(other, section.line, &["package", "dependencies", "from_std"], DESCRIPTION)),
+                (other, _) => return Err(unknown(other, section.line, SECTIONS, DESCRIPTION)),
             }
         }
         for (i, d) in m.dependencies.iter().enumerate() {
@@ -186,6 +234,10 @@ impl Manifest {
                 "experimental" => {
                     let Value::Flag(is_so) = e.value else { return Err(Mistake::at(e.line, "`experimental` is `true` or `false`")) };
                     self.is_experimental = is_so;
+                }
+                "gives_back" => {
+                    let Value::Flag(flag) = e.value else { return Err(Mistake::at(e.line, "`gives_back = true` says that no trusted module of the package frees by hand what the compiler gives back when its last owner ends")) };
+                    self.gives_back = flag;
                 }
                 other => return Err(unknown(other, e.line, OF_PACKAGE, "`[package]`")),
             }
@@ -268,8 +320,21 @@ mod tests {
             assert_eq!(with_dependency(&without_dependency(&text, &d.name).unwrap().unwrap(), d).unwrap(), text);
             assert_eq!(with_dependency(&text, d).unwrap(), text);
         }
-        assert_eq!(Manifest::parse("[package]\nname = \"web\"\n").unwrap().public, ["web"]);
+        let plain = Manifest::parse("[package]\nname = \"web\"\n").unwrap();
+        assert!(plain.public == ["web"] && !plain.gives_back);
+        assert!(Manifest::parse("[package]\nname = \"web\"\ngives_back = true\n").unwrap().gives_back);
         assert_eq!(with_dependency("", &m.dependencies[0]).unwrap(), "[dependencies]\nactor = \"1.0.0\"\n");
+    }
+
+    #[test]
+    fn a_workspace_holds_folders() {
+        let of = |text: &str| Manifest::parse(text).unwrap().workspace.unwrap();
+        let some = of("[workspace]\nmembers = [\"packages/*\", \"apps\", \"tools/x\"]\n");
+        assert!(["", "packages/a", "apps", "apps/a/b", "tools/x"].iter().all(|f| some.holds(f)));
+        assert!(["tools", "tools/y", "application", "apps/.git", "apps/target/x"].iter().all(|f| !some.holds(f)));
+        let all = of("[workspace]\n");
+        assert!(all.holds("a/b") && !all.holds("a/.dream") && !all.holds("node_modules/x"));
+        assert_eq!(Manifest::parse("[program]\ntarget = \"wasm32-web\"").unwrap().target.as_deref(), Some("wasm32-web"));
     }
 
     #[test]
@@ -285,6 +350,13 @@ mod tests {
             ("[package]\nname = \"web\"\nexperimental = \"yes\"", 3, "`true` or `false`"),
             ("[package]\nname = \"web\"\n[dependencies]\nweb = { path = \".\" }", 4, "itself"),
             ("[dependencys]", 1, "did you mean `dependencies`"),
+            ("[package]\nname = \"web\"\ngives_back = \"yes\"", 3, "`gives_back = true`"),
+            ("[workspaces]", 1, "did you mean `workspace`"),
+            ("[workspace]\nmember = [\"a\"]", 2, "did you mean `members`"),
+            ("[workspace]\nmembers = \"a\"", 2, "lists folders"),
+            ("[workspace]\nmembers = [\"../a\"]", 2, "no folder below"),
+            ("[workspace]\nmembers = [\"a/*/b\"]", 2, "no folder below"),
+            ("[program]\ntargets = \"wasm32-web\"", 2, "did you mean `target`"),
             ("[dependencies]\njson = \"^1.0\"", 2, "exact version"),
             ("[dependencies]\njson = { version = \"1\" }", 2, "exact commit"),
             ("[dependencies]\njson = { git = \"https://a.b/c\" }", 2, "`dream update json`"),

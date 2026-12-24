@@ -4,7 +4,7 @@ use crate::Opened;
 use crate::compact::{Compact, Reader, Writer};
 use crate::image::lasting;
 use crate::package::Package;
-use crate::packages::Packages;
+use crate::packages::{Packages, Worlds};
 use crate::symbol::Symbol;
 use crate::generated::QUOTED;
 use crate::token::Token;
@@ -167,8 +167,24 @@ pub struct SourceMap {
     pub files: Vec<SourceFile>,
     pub moves: Vec<Move>,
     pub packages: Arc<Packages>,
+    pub worlds: Arc<Worlds>,
     pub made: Arc<Vec<Fragment>>,
     pub is_released: bool,
+    pub order: Vec<u32>,
+}
+impl SourceMap {
+    pub fn in_order(&self) -> impl Iterator<Item = &SourceFile> {
+        let of_all = if self.order.is_empty() { &self.files[..] } else { &[] };
+        of_all.iter().chain(self.order.iter().map(|f| &self.files[*f as usize]))
+    }
+    pub fn numbered(&self, number: u32) -> &SourceFile {
+        &self.files[self.order.get(number as usize).copied().unwrap_or(number) as usize]
+    }
+    pub fn numbers(&self) -> Vec<u32> {
+        let mut numbers: Vec<u32> = (0..self.files.len() as u32).collect();
+        (0..).zip(&self.order).for_each(|(n, f)| numbers[*f as usize] = n);
+        numbers
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -227,7 +243,7 @@ impl SourceMap {
         match file.path.file_name() {
             Some(name) if self.is_released && !is_below => match file.module.as_str() {
                 "" => name.to_string_lossy().into_owned(),
-                module => module.replace('.', "/") + ".dream",
+                module => self.packages.plain(module).replace('.', "/") + ".dream",
             },
             _ => path,
         }
@@ -253,7 +269,7 @@ impl SourceMap {
         self.files = crate::alloc::with_room(self.files.iter().cloned());
     }
     pub fn copied(&self) -> SourceMap {
-        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), made: Arc::new(Closed::all(&self.made)), is_released: self.is_released }
+        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), is_released: self.is_released, order: self.order.clone() }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]

@@ -424,7 +424,9 @@ impl Cx<'_> {
             return x.1;
         }
         if !matches!(of.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) {
-            let mut found: Vec<Ty> = self.p.impls.iter().filter(|(_, i)| i.ty == of).flat_map(|(_, i)| &i.assoc).filter(|x| x.0 == name.sym).map(|x| x.1).collect();
+            let asker = self.sm.file_of(name.span.lo).and_then(|f| self.sm.packages.number_of(&self.sm.file(f).module)).map(|n| n as u32);
+            let is_met = |d: DefId| self.p.homes.is_empty() || self.p.worlds.meet(asker, self.p.home_of(d));
+            let mut found: Vec<Ty> = self.p.impls.iter().filter(|(d, i)| i.ty == of && is_met(**d)).flat_map(|(_, i)| &i.assoc).filter(|x| x.0 == name.sym).map(|x| x.1).collect();
             found.dedup();
             match found[..] {
                 [] => {}

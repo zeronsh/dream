@@ -118,7 +118,7 @@ impl Checker<'_> {
             (Some(TyKind::Adt(a, _)), TyKind::Adt(b, _)) => a == b,
             _ => true,
         };
-        impls.into_iter().flatten().filter_map(|d| self.p.impls.get(d)).filter(|i| fits(i.ty)).any(|i| {
+        impls.into_iter().flatten().filter(|d| self.p.meet(self.def, **d)).filter_map(|d| self.p.impls.get(d)).filter(|i| fits(i.ty)).any(|i| {
             i.methods.get(&name).is_some_and(|m| {
                 let Some(sig) = self.p.fns.get(m) else { return false };
                 let g = &sig.generics;

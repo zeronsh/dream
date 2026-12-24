@@ -1,2 +1,2 @@
-[dependencies]
-device = "0.1.0"
+[program]
+target = "x86_64-none"

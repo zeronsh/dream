@@ -497,8 +497,10 @@ const TEST_PASSED: u8 = 2
 const TEST_FAILED: u8 = 3
 const TEST_LEFT_OUT: u8 = 4
 const TEST_REFUSED: u8 = 5
+const TEST_UNCHANGED: u8 = 6
 const MOST_TEST_WORKERS: usize = 64
 const POINTS_FILE: usize = 200
+const RESULTS_FILE: i32 = 201
 const MOST_TEST_OUTPUT: usize = 16384
 @internal
 pub const NAME_WORD: usize = 223
@@ -533,6 +535,10 @@ fn is_chosen(name: str, wanted: [str]) -> bool {
     if wanted.len < 2 { return true }
     for w in wanted[1..] { if name.contains(w) { return true } }
     false
+}
+
+fn is_unchanged(i: usize) -> bool {
+    if setting("DREAM_UNCHANGED=") is Some(all) { i < all.len && all.bytes()[i] == b'1' } else { false }
 }
 
 struct Tests {
@@ -573,8 +579,9 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         let i = if only != 0 { only - 1 } else { atomic_add(all.next, 1) }
         if i >= all.names.len { return }
         let status = all.status.add(i)
-        if !is_chosen(all.names[i], all.wanted) {
-            status.store(TEST_LEFT_OUT)
+        let is_wanted = is_chosen(all.names[i], all.wanted)
+        if !is_wanted || is_unchanged(i) {
+            status.store(if is_wanted { TEST_UNCHANGED } else { TEST_LEFT_OUT })
             continue
         }
         let place = all.logs.add(i * 3)
@@ -758,16 +765,21 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     }
     var failed = 0usize
     var passed = 0usize
+    var unchanged = 0usize
+    let is_noted = is_set("DREAM_TESTED=")
     let json = wants_json()
     for i in 0..names.len {
         let state = all.status.add(i).load()
+        if is_noted { write_bytes(RESULTS_FILE, [state]) }
         if state == TEST_PASSED { passed += 1 }
+        if state == TEST_UNCHANGED { unchanged += 1 }
         if json && state != TEST_LEFT_OUT {
             write_all(1, "\{")
             write_json("test", names[i])
-            write_all(1, ",\"passed\":{state == TEST_PASSED}")
+            write_all(1, ",\"passed\":{state == TEST_PASSED || state == TEST_UNCHANGED}")
+            if state == TEST_UNCHANGED { write_all(1, ",\"unchanged\":true") }
         }
-        if state != TEST_LEFT_OUT && state != TEST_PASSED {
+        if state != TEST_LEFT_OUT && state != TEST_PASSED && state != TEST_UNCHANGED {
             failed += 1
             if !json { write_err("FAILED {names[i]}\n") }
             let place = all.logs.add(i * 3)
@@ -775,12 +787,16 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         }
         if json && state != TEST_LEFT_OUT { write_all(1, "\}\n") }
     }
-    if passed + failed == 0 && names.len > 0 {
+    if passed + failed + unchanged == 0 && names.len > 0 {
         write_err("no test has this in its name; there are:\n")
         for name in names { write_err("  {name}\n") }
         exit(1)
     }
-    if !json { write_err("{passed} passed, {failed} failed\n") }
+    if !json {
+        write_err("{passed} passed, {failed} failed")
+        if unchanged > 0 { write_err(", {unchanged} unchanged") }
+        write_err("\n")
+    }
     exit(if failed == 0 { 0 } else { 1 })
 }
 

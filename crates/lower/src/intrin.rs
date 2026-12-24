@@ -235,7 +235,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
             I::MainAddr => {
-                let Some(main) = self.cx.p.main else {
+                let Some(main) = self.cx.p.main.or(self.cx.p.mains.first().copied()) else {
                     if !self.cx.opts.without_program {
                         self.cx.error("E0904", dream_base::Span::NONE, "the app has no `main` function".to_string());
                     }

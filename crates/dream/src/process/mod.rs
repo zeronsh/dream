@@ -28,7 +28,7 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
         return crate::engine::command(program, args);
     }
     let mut command = Command::new(with_directory(program));
-    command.args(args);
+    command.args(args).env_remove(crate::space::STEP);
     if let Ok(compiler) = std::env::current_exe() {
         command.env(COMPILER, compiler);
     }

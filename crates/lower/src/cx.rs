@@ -538,6 +538,13 @@ impl<'a> Cx<'a> {
         note(Read::tests());
         self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some_and(|b| self.is_wanted(b))).collect()
     }
+    pub fn name_of_test(&self, test: DefId) -> String {
+        let (name, packages) = (self.p.defs[test].name, &self.sources.packages);
+        match packages.member_of(&self.p.path(self.p.module_of(test))).filter(|_| packages.merged) {
+            Some(m) => format!("{}: {name}", if m.program.is_some() { &m.from } else { &m.name }),
+            None => name.as_str().to_owned(),
+        }
+    }
     fn is_wanted(&self, b: &Body) -> bool {
         let wanted: &[&str] = match self.opts {
             Opts { covered: true, .. } => &["std.fuzz.run", "std.sim.each_seed"],
@@ -1087,7 +1094,7 @@ impl<'a> Cx<'a> {
         self.p.of_c().filter_map(move |(d, _)| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
     }
     pub fn comes_with_the_compiler(&self, d: DefId) -> bool {
-        self.p.is_std(d) || self.sources.packages.member_of(&self.p.path(self.p.module_of(d))).is_some_and(|m| m.is_vouched_for)
+        self.p.is_std(d) || self.sources.packages.member_of(&self.p.path(self.p.module_of(d))).is_some_and(|m| self.sources.packages.is_of_compiler(m))
     }
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };

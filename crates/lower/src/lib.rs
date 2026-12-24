@@ -44,7 +44,7 @@ pub use cx::{Opts, Returning};
 use cx::{Cx, InstKey, Part, StackNeeds};
 pub use watch::{COVER_TABLE, ORDER_TABLE};
 pub use homes::{Home, Inside, Mark, Record, scopes};
-pub use kept::{Checked, Kept};
+pub use kept::{Checked, Kept, Test};
 pub use points::{Event, Point, Points};
 pub use show::{Memory, Recorded};
 use kept::Numbering;
@@ -191,11 +191,13 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
     let of: Vec<DefId> = of.collect();
     let is_called = |d: &DefId| p.fns.get(d).is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && p.body(*d).is_some() && !is_generic(p, *d) && is_users(p, sources, *d);
     let of_c: Vec<DefId> = of.iter().copied().filter(is_called).collect();
-    if let Some(main) = p.main {
-        cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
-    } else {
+    for main in p.main.iter().chain(&p.mains) {
+        cx.inst(InstKey { def: *main, part: Part::Entry, args: &[] });
+    }
+    if p.main.is_none() {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
-        for d in of.into_iter().filter(|d| p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+        let is_of_program = |d: DefId| sources.packages.has_programs() && sources.packages.member_of(&p.path(d)).is_some_and(|m| m.program.is_some());
+        for d in of.into_iter().filter(|d| !is_of_program(*d) && p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
             cx.inst(cx.whole(d, &[]));
         }
     }

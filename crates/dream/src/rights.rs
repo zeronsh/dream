@@ -273,7 +273,10 @@ pub fn unaccepted(p: &Program, sources: &SourceMap, asts: &[Sheet], raw: &[Assum
         return vec![];
     }
     let mut diags = vec![];
-    for (m, rights) in sources.packages.members.iter().zip(found(p, sources, asts, raw, known, changed)).filter(|m| !m.0.is_vouched_for) {
+    if sources.packages.members.iter().all(|m| m.is_vouched_for || m.is_ours) {
+        return diags;
+    }
+    for (m, rights) in sources.packages.members.iter().zip(found(p, sources, asts, raw, known, changed)).filter(|m| !m.0.is_vouched_for && !m.0.is_ours) {
         let new: Vec<(&String, &Span)> = rights.iter().filter(|(line, _)| (runs_tests || !line.starts_with(OF_TESTS)) && !m.accepted.iter().any(|a| a == *line)).collect();
         let Some((_, at)) = new.first() else { continue };
         let things = if new.len() == 1 { "a right".to_owned() } else { format!("{} rights", new.len()) };

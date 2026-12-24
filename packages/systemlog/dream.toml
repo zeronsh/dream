@@ -2,6 +2,7 @@
 name = "systemlog"
 version = "0.1.0"
 public = ["systemlog"]
+gives_back = true
 
 [from_std]
 systemlog = "systemlog"

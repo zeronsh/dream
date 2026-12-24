@@ -2,6 +2,7 @@ use crate::fetch::Fetcher;
 use crate::git::Address;
 use crate::manifest::plain_folder;
 use crate::version::Line;
+use crate::workspace::{Descriptions, Workspace, root_around};
 use crate::{Content, DESCRIPTION, Lock, Locked, Manifest, Source, Version, name};
 use dream_base::package::Stamp;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -22,6 +23,7 @@ pub struct Chosen {
     pub content: Content,
     pub manifest: Manifest,
     pub uses: Vec<(String, usize)>,
+    pub of_workspace: Vec<String>,
     pub accepted: BTreeSet<String>,
 }
 
@@ -38,6 +40,9 @@ struct Node {
     manifest: Manifest,
     asks: Vec<(String, Source)>,
     asked: Vec<Ask>,
+    of_workspace: Vec<String>,
+    derived: Vec<(String, Source)>,
+    stamps: Vec<Stamp>,
 }
 
 type Key = (String, Source);
@@ -83,9 +88,49 @@ pub struct Resolver<'a> {
     pub manifest: &'a Manifest,
     pub lock: &'a Lock,
     pub fetcher: &'a Fetcher,
+    pub ours: &'a BTreeSet<String>,
 }
 
 impl Resolver<'_> {
+    fn derived(&self, name: &str, source: &Source, content: &Content, manifest: &Manifest, stamps: &mut Vec<Stamp>) -> Result<Vec<(String, Source)>, String> {
+        let is_open = |n: &String| n != name && !manifest.dependencies.iter().any(|d| d.name == *n);
+        Ok(match source {
+            Source::Official(_) => {
+                let of_compiler = |n: String| self.fetcher.official.iter().find(|o| o.name == n).map(|o| (n, Source::Official(o.version())));
+                self.fetcher.official(name)?.used().into_iter().filter(is_open).filter_map(of_compiler).collect()
+            }
+            Source::Git { address, commit, folder } => {
+                if let Some(held) = self.lock.held(name, source).filter(|l| l.content.is_some()) {
+                    return Ok(held.uses.clone());
+                }
+                let repository = self.fetcher.repository(address)?;
+                if !repository.has(commit) {
+                    return Ok(vec![]);
+                }
+                let read = |(path, bytes): (String, Vec<u8>)| Some((path.strip_suffix(DESCRIPTION)?.trim_end_matches('/').to_owned(), Manifest::parse(std::str::from_utf8(&bytes).ok()?).ok()?));
+                let all = Descriptions(repository.descriptions(commit)?.into_iter().filter_map(read).collect());
+                if all.0.values().all(|m| m.workspace.is_none()) {
+                    return Ok(vec![]);
+                }
+                let used = content.used(stamps)?.into_iter().filter(is_open).collect();
+                all.uses(folder, &used).into_iter().map(|(n, s)| Ok((n.clone(), seen_from(Some(source), &n, &s)?))).collect::<Result<_, String>>()?
+            }
+            Source::Path(path) => {
+                let place = content.folder();
+                let Some((root, description, within)) = root_around(&place)? else { return Ok(vec![]) };
+                let is_ours = root == self.root || root.as_os_str().is_empty() && self.root == Path::new(".");
+                let space = if is_ours { None } else { Some(Workspace::at(root, description.clone(), false)?) };
+                let mut all: BTreeMap<String, Manifest> = BTreeMap::from([(String::new(), description), (within.clone(), manifest.clone())]);
+                if let Some(s) = &space {
+                    stamps.extend(s.stamps.iter().cloned());
+                    all.extend(s.packages().map(|p| (p.folder.clone(), p.manifest.clone())));
+                }
+                let used = content.used(stamps)?.into_iter().filter(is_open).filter(|n| !self.ours.contains(n)).collect();
+                Descriptions(all).uses(&within, &used).into_iter().map(|(n, s)| Ok((n.clone(), seen_from(Some(&Source::Path(path.clone())), &n, &s)?))).collect::<Result<_, String>>()?
+            }
+        })
+    }
+
     fn asks(&self, asker: Option<&Source>, by: &str, manifest: &Manifest) -> Result<Vec<(String, Source)>, String> {
         manifest.dependencies.iter().map(|d| Ok((d.name.clone(), seen_from(asker, &d.name, &d.source).map_err(|m| format!("{by}: {m}"))?))).collect()
     }
@@ -102,12 +147,17 @@ impl Resolver<'_> {
             None => return Err(because(format!("{DESCRIPTION} of {source} has no `[package]` with a `name`, so it is a program and no package"))),
         }
         let version = manifest.version.ok_or_else(|| because(format!("{DESCRIPTION} of `{name}` has no `version`: write `version = \"0.1.0\"` below `[package]`")))?;
-        let asks = self.asks(Some(source), &format!("{name} {version}"), &manifest)?;
-        Ok(Node { version, content, manifest, asks, asked: vec![] })
+        let mut asks = self.asks(Some(source), &format!("{name} {version}"), &manifest)?;
+        let mut stamps = vec![content.stamp()];
+        let derived = self.derived(name, source, &content, &manifest, &mut stamps).map_err(because)?;
+        asks.extend(derived.iter().cloned());
+        let of_workspace: Vec<String> = asks.iter().map(|a| a.0.clone()).filter(|n| self.ours.contains(n)).collect();
+        asks.retain(|a| !self.ours.contains(&a.0));
+        Ok(Node { version, content, manifest, asks, asked: vec![], of_workspace, derived, stamps })
     }
 
     pub fn run(&self) -> Result<(Graph, Lock), String> {
-        let own = self.asks(None, PROGRAM, self.manifest)?;
+        let own: Vec<(String, Source)> = self.asks(None, PROGRAM, self.manifest)?.into_iter().filter(|a| !self.ours.contains(&a.0)).collect();
         let mut nodes: BTreeMap<Key, Node> = BTreeMap::new();
         let mut open: VecDeque<(String, Source, Ask)> = own.iter().map(|(n, s)| (n.clone(), s.clone(), Ask { by: PROGRAM.into(), source: s.clone() })).collect();
         while let Some((name, source, ask)) = open.pop_front() {
@@ -197,23 +247,24 @@ impl Resolver<'_> {
         let mut stamps = vec![];
         let mut lock = Lock::default();
         let mut packages = vec![];
+        let written = |source: &Source, derived: Vec<(String, Source)>| if matches!(source, Source::Git { .. }) { derived } else { vec![] };
         for ((key, uses), is_plain) in order.into_iter().zip(edges).zip(is_plain) {
             let n = nodes.remove(&key).unwrap();
-            stamps.push(n.content.stamp());
+            stamps.extend(n.stamps);
             let accepted = self.lock.accepted(&key.0, n.version, &key.1);
-            lock.packages.push(Locked { name: key.0.clone(), version: n.version, source: key.1.clone(), content: n.content.digest().filter(|_| matches!(key.1, Source::Git { .. })), accepted: accepted.clone() });
+            lock.packages.push(Locked { name: key.0.clone(), version: n.version, source: key.1.clone(), content: n.content.digest().filter(|_| matches!(key.1, Source::Git { .. })), accepted: accepted.clone(), uses: written(&key.1, n.derived) });
             let global = if is_plain { key.0.clone() } else { n.version.line().in_name(&key.0) };
-            packages.push(Chosen { name: key.0, global, version: n.version, source: key.1, content: n.content, manifest: n.manifest, uses, accepted });
+            packages.push(Chosen { name: key.0, global, version: n.version, source: key.1, content: n.content, manifest: n.manifest, uses, of_workspace: n.of_workspace, accepted });
         }
         for (key, n) in nodes {
-            stamps.push(n.content.stamp());
-            lock.replaced.push(Locked { name: key.0, version: n.version, content: n.content.digest().filter(|_| matches!(key.1, Source::Git { .. })), source: key.1, accepted: BTreeSet::new() });
+            stamps.extend(n.stamps);
+            lock.replaced.push(Locked { name: key.0, version: n.version, content: n.content.digest().filter(|_| matches!(key.1, Source::Git { .. })), uses: written(&key.1, n.derived), source: key.1, accepted: BTreeSet::new() });
         }
         Ok((Graph { packages, uses: own_uses, stamps }, lock))
     }
 }
 
-fn circle(edges: &[Vec<(String, usize)>]) -> Option<Vec<usize>> {
+pub fn circle(edges: &[Vec<(String, usize)>]) -> Option<Vec<usize>> {
     let mut done = vec![false; edges.len()];
     for start in 0..edges.len() {
         let mut path: Vec<(usize, usize)> = vec![(start, 0)];

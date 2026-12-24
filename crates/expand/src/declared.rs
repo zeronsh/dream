@@ -450,7 +450,7 @@ impl Evaluator<'_> {
         Some(match n {
             "name" => Value::str(i.name()),
             "kind" => unit(AdtId::ITEM_KIND, p.sort.name()),
-            "module" => Value::str(self.world.module(i.module).name.clone()),
+            "module" => Value::str(self.world.named(i.module)),
             "is_pub" => Value::Bool(p.is_pub),
             "is_linear" => Value::Bool(p.linear),
             "is_method" => Value::Bool(p.params.first().is_some_and(|p| p.name.sym() == sym::SELF_VALUE)),
@@ -711,7 +711,8 @@ impl Evaluator<'_> {
         if !self.world.is_settled {
             return Err(Ctl::Later);
         }
-        self.world.miss();
+        self.world.miss(self.here);
+        self.world.miss(m);
         let ast = &self.world.asts[m.0 as usize];
         let mut out = vec![];
         for &item in &ast.root {
@@ -743,7 +744,7 @@ impl Evaluator<'_> {
     }
     pub fn module_value(&mut self, name: Option<&str>) -> Option<Value> {
         let Some(name) = name else { return Some(Value::Module(self.here)) };
-        self.world.miss();
+        self.world.miss(self.here);
         let path: Vec<Symbol> = name.split('.').map(Symbol::intern).collect();
         self.world.seen_from(self.here, &path).map(Value::Module)
     }

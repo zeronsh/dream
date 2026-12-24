@@ -65,6 +65,7 @@ fn official(packages: &Path) -> String {
     println!("cargo::rerun-if-changed={}", packages.display());
     let mut folders: Vec<PathBuf> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("dream.toml").is_file()).collect();
     folders.sort();
+    let names: Vec<String> = folders.iter().map(|f| f.file_name().unwrap().to_str().unwrap().to_owned()).collect();
     let mut table = String::from("pub static OFFICIAL: &[Official] = &[\n");
     for folder in folders {
         let description = std::fs::read_to_string(folder.join("dream.toml")).unwrap();
@@ -76,8 +77,15 @@ fn official(packages: &Path) -> String {
         public.iter().for_each(|m| brought(&folder, m, &mut brings));
         let mut files = vec![];
         all_below(&folder, &mut files);
+        let mut uses: Vec<String> = vec![];
+        for text in files.iter().filter(|f| f.extension().is_some_and(|e| e == "dream")).map(|f| std::fs::read_to_string(f).unwrap()) {
+            uses.extend(names.iter().filter(|n| text.lines().filter_map(|l| l.strip_prefix("pub ").unwrap_or(l).strip_prefix("use ")).any(|l| l.strip_prefix(&n[..]).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')))).cloned());
+        }
+        uses.sort();
+        uses.dedup();
+        uses.retain(|n| *n != of("name"));
         let files: BTreeMap<String, PathBuf> = files.into_iter().map(|f| (f.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/"), f)).collect();
-        writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, digest: {:?}, files: &[", of("name"), of("version"), digest(&files)).unwrap();
+        writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, uses: &{uses:?}, digest: {:?}, files: &[", of("name"), of("version"), digest(&files)).unwrap();
         for (relative, file) in files {
             writeln!(table, "({relative:?}, include_bytes!({file:?})),").unwrap();
         }

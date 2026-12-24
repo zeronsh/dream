@@ -49,7 +49,7 @@ impl Plan {
         if let Some(r) = before.result_local.0.some() {
             w.enter(r, &mut after);
         }
-        if p.main != Some(def) && p.promised(def, &[]).is_none() && counts[0] == 2 {
+        if !p.is_main(def) && p.promised(def, &[]).is_none() && counts[0] == 2 {
             asked.push((Place::Requires, scope.clone(), 1));
         }
         if sig.generator.is_none() {

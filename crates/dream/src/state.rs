@@ -96,7 +96,7 @@ pub struct Edited {
 #[derive(Default)]
 pub struct Macros {
     pub looked_into: Vec<(u32, ItemId)>,
-    pub missed: bool,
+    pub missed: Vec<u32>,
     pub called: FxHashSet<Symbol>,
     pub read: FxHashSet<Symbol>,
 }
@@ -104,10 +104,14 @@ pub struct Macros {
 impl Macros {
     fn settle(&mut self, asts: &[Sheet], first_file: usize) {
         self.looked_into.retain(|l| l.0 as usize >= first_file);
+        self.missed.sort_unstable();
+        self.missed.dedup();
         self.called = asts[first_file..].iter().flat_map(|a| dream_expand::called(a)).collect();
         for (file, item) in &self.looked_into {
             let a = &asts[*file as usize];
-            self.missed |= !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. });
+            if !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. }) {
+                self.missed.push(*file);
+            }
             self.read.extend(a.tokens[a.items[*item].tokens.range()].iter().filter(|t| t.kind == TokenKind::Ident).map(|t| t.sym()));
         }
     }
@@ -163,7 +167,7 @@ impl State {
         let Made { loaded, names, first_file, expanded, results, began, roots, given, read } = made;
         let Results { checked, found, left_out, borrows, proofs, lowered } = results;
         let (more, missed) = checked.looked_into();
-        let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
+        let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed.iter().chain(missed).copied().filter(|f| *f as usize >= first_file).collect(), read: expanded.looked_up, ..Macros::default() };
         loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
@@ -209,7 +213,7 @@ impl State {
 
 const UNPACKED_AT_ONCE: &str = "DREAM_UNPACKED_AT_ONCE";
 const PREFIX: &str = "state-";
-const OTHER_STATES: usize = 3;
+const OTHER_STATES: usize = 15;
 const MOST_BYTES: u64 = 512 << 20;
 const NEXT: &str = "next";
 const WORTH_WAITING_FOR: u32 = 4;
@@ -239,6 +243,14 @@ pub enum Loading {
 pub struct Place {
     path: PathBuf,
     belongs: Belongs,
+}
+
+pub struct First(PathBuf, File);
+impl Drop for First {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = self.1.unlock();
+    }
 }
 
 impl Place {
@@ -315,6 +327,11 @@ impl Place {
 
     fn next(&self) -> PathBuf {
         self.path.with_extension(NEXT)
+    }
+
+    pub fn reserve_first(&self) -> Option<First> {
+        std::fs::create_dir_all(self.path.parent()?).ok()?;
+        Some(First(self.next(), self.reserve_next().filter(|_| !self.is_taken())?))
     }
 
     pub fn reserve_next(&self) -> Option<File> {

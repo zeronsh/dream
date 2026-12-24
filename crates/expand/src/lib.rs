@@ -62,7 +62,7 @@ pub struct Expanded {
     pub expansions: Vec<Expansion>,
     pub count: usize,
     pub looked_into: Vec<(u32, ItemId)>,
-    pub missed: bool,
+    pub missed: Vec<u32>,
     pub looked_up: FxHashSet<Symbol>,
 }
 
@@ -113,7 +113,7 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             work.iter_mut().for_each(|s| s.prepare(&world));
             asleep.extend(work.extract_if(.., |s| s.sites.is_empty()));
             let results = on_workers(&world, work, depth, &o);
-            out.missed |= world.missed.load(Ordering::Relaxed);
+            out.missed.extend(world.missed());
             out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
             results
         };
@@ -127,7 +127,7 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             asts[state.file as usize] = ast.into();
             out.looked_up.extend(&state.names.looked_up);
             made_macros |= more;
-            out.missed |= is_special;
+            out.missed.extend(Some(state.file).filter(|_| is_special));
             may_be_made |= lost_items;
             if !made.is_empty() {
                 Arc::make_mut(&mut sm.made).extend(made);

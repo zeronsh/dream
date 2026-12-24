@@ -5,13 +5,42 @@ use crate::packages::{self, Access};
 use crate::rights::{self, Rights};
 use dream_base::packages::Member;
 use dream_package::git::Address;
+use dream_package::workspace::{root_above, root_around};
 use dream_package::manifest::{plain_folder, with_dependency, without_dependency};
 use dream_package::{Content, DESCRIPTION, Dependency, Lock, Manifest, Source, name};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const HERE: &str = "";
+struct Home {
+    folder: PathBuf,
+    within: Option<String>,
+}
+impl Home {
+    fn of_here() -> Result<Home, String> {
+        Ok(match root_around(Path::new(""))? {
+            Some((folder, _, within)) => Home { folder, within: Some(within) },
+            None => Home { folder: PathBuf::new(), within: None },
+        })
+    }
+    fn file(&self) -> PathBuf {
+        self.folder.join(DESCRIPTION)
+    }
+    fn shown(&self) -> String {
+        self.file().display().to_string()
+    }
+    fn path_from_it(&self, what: &str) -> String {
+        let Some(within) = self.within.as_ref().filter(|_| !Path::new(what).is_absolute()) else { return what.to_owned() };
+        let mut parts: Vec<&str> = vec![];
+        for part in within.split('/').chain(what.split('/')).filter(|p| !p.is_empty() && *p != ".") {
+            match parts.last() {
+                Some(last) if part == ".." && *last != ".." => _ = parts.pop(),
+                _ => parts.push(part),
+            }
+        }
+        if parts.is_empty() { ".".into() } else { parts.join("/") }
+    }
+}
 const PROGRAM: &str = "fn greeting(name: str) -> String needs Alloc { \"Hello, {name}!\" }\n\nfn main() needs Out, Alloc {\n    Out.println(greeting(\"world\"))\n}\n\ntest \"a greeting has the name\" {\n    assert greeting(\"you\") == \"Hello, you!\"\n}\n";
 
 fn write_new(file: &Path, text: &str) -> Result<(), String> {
@@ -26,20 +55,30 @@ pub fn new(o: &Options) -> Result<ExitCode, String> {
     if std::fs::read_dir(folder).is_ok_and(|mut f| f.next().is_some()) || folder.is_file() {
         return Err(format!("{} exists already and is not empty", folder.display()));
     }
-    let ignored = folder.join(".gitignore");
+    let name = folder.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if o.of_packages {
+        name::check(name)?;
+    }
+    std::fs::create_dir_all(folder).map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
+    let above = root_above(folder)?.map(|(root, m, within)| (m.workspace.is_some_and(|w| w.holds(&within)), root.join(DESCRIPTION), within));
+    if above.as_ref().is_none_or(|a| !a.0) {
+        write_new(&folder.join(".gitignore"), "/.dream/\n")?;
+    }
+    let place = match &above {
+        Some((true, root, _)) if o.of_packages => format!("all packages and programs of {} use it with `use {name}`", root.display()),
+        Some((true, root, _)) => format!("it belongs to {}", root.display()),
+        Some((false, root, within)) => format!("add \"{within}\" to `members` in {} to make it part of that workspace", root.display()),
+        None => format!("a program next to it uses it after `dream add ../{name}`"),
+    };
     if !o.of_packages {
         write_new(&folder.join("src/main.dream"), PROGRAM)?;
-        write_new(&ignored, "/.dream/\n")?;
-        println!("{} is a program: `cd {}` and `dream run`, `dream test`", folder.display(), folder.display());
+        println!("{} is a program: `cd {}` and `dream run`, `dream test`{}", folder.display(), folder.display(), if above.is_some() { format!("; {place}") } else { String::new() });
         return Ok(ExitCode::SUCCESS);
     }
-    let name = folder.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    name::check(name)?;
     let module = format!("pub fn double(n: i64) -> i64\n    requires n < 1 << 62 && n > -(1 << 62)\n    ensures result == 2 * n\n{{\n    n + n\n}}\n\ntest \"double\" {{\n    assert double(21) == 42\n}}\n");
     write_new(&folder.join(DESCRIPTION), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"))?;
     write_new(&folder.join("src").join(format!("{name}.dream")), &module)?;
-    write_new(&ignored, "/.dream/\n")?;
-    println!("{} is a package: `dream test {}`; a program next to it uses it after `dream add ../{name}`", folder.display(), folder.display());
+    println!("{} is a package: `dream test {}`; {place}", folder.display(), folder.display());
     Ok(ExitCode::SUCCESS)
 }
 
@@ -68,11 +107,11 @@ pub fn list_official(folder: &Path, names: &[&str]) -> Result<Vec<String>, Strin
     Ok(told)
 }
 
-fn put(before: &str, after: &str) -> Result<Vec<(String, String)>, String> {
-    let write = |text: &str| if text.is_empty() { std::fs::remove_file(DESCRIPTION).map_err(|e| format!("cannot delete {DESCRIPTION}: {e}")) } else { write_whole(Path::new(DESCRIPTION), text) };
-    let old = Lock::read(Path::new(HERE))?;
+fn put(home: &Home, before: &str, after: &str) -> Result<Vec<(String, String)>, String> {
+    let write = |text: &str| if text.is_empty() { std::fs::remove_file(home.file()).map_err(|e| format!("cannot delete {}: {e}", home.shown())) } else { write_whole(&home.file(), text) };
+    let old = Lock::read(&home.folder)?;
     write(after)?;
-    let resolved = Manifest::parse(after).map_err(|m| m.to_string()).and_then(|m| packages::resolve(Path::new(HERE), &m, Access::Build));
+    let resolved = Manifest::parse(after).map_err(|m| m.to_string()).and_then(|m| packages::resolve(&home.folder, &m, Access::Build));
     match resolved {
         Ok((_, new)) => {
             let version = |l: &Lock, name: &str| l.packages.iter().filter(|p| p.name == name).map(|p| p.version.to_string()).collect::<Vec<_>>().join(" and ");
@@ -98,13 +137,21 @@ fn some(version: String) -> String {
 pub fn add(o: &Options) -> Result<ExitCode, String> {
     let [what] = &o.words[..] else { return Err("`dream add` takes one package: its name if it comes with the compiler, its folder (`../json`) or its address (`https://..`)".into()) };
     let fetcher = packages::fetcher(o.access());
+    let home = Home::of_here()?;
     let is_plain = name::check(what).is_ok();
     let folder = plain_folder(o.folder.as_deref().unwrap_or("")).ok_or("`--folder` is a folder inside of the repository")?;
     let (name, source) = if is_plain && !Path::new(what).join(DESCRIPTION).is_file() {
         (what.clone(), Source::Official(fetcher.official(what)?.version()))
     } else if Path::new(what).is_dir() {
-        let source = Source::Path(what.trim_end_matches('/').to_owned());
-        (name_of(&Content::Folder(PathBuf::from(what)), what)?, source)
+        let name = name_of(&Content::Folder(PathBuf::from(what)), what)?;
+        if let Some((folder, manifest, within)) = root_above(Path::new(what))?.filter(|r| home.within.is_some() && dream_base::system::whole(&packages::root_of(&r.0)).ok() == dream_base::system::whole(&packages::root_of(&home.folder)).ok()) {
+            if manifest.workspace.is_some_and(|w| w.holds(&within)) {
+                println!("`{name}` belongs to the workspace in {}: `use {name}` is enough", folder.join(DESCRIPTION).display());
+                return Ok(ExitCode::SUCCESS);
+            }
+            return Err(format!("`{name}` lies in the folder of the workspace and does not belong to it: add \"{within}\" to `members` in {}, then `use {name}` is enough", folder.join(DESCRIPTION).display()));
+        }
+        (name, Source::Path(home.path_from_it(what.trim_end_matches('/'))))
     } else {
         let address = Address::parse(what)?;
         let commit = match &o.commit {
@@ -116,13 +163,13 @@ pub fn add(o: &Options) -> Result<ExitCode, String> {
         };
         let shown = Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or(address.last_name()).to_owned();
         let source = Source::Git { address, commit, folder };
-        (name_of(&fetcher.content(&shown, &source, Path::new(HERE), None)?, what)?, source)
+        (name_of(&fetcher.content(&shown, &source, &home.folder, None)?, what)?, source)
     };
-    let (text, manifest) = description(Path::new(HERE))?;
+    let (text, manifest) = description(&home.folder)?;
     let new = with_dependency(&text, &Dependency { name: name.clone(), source: source.clone(), line: 0 }).map_err(|m| m.to_string())?;
-    let changed = put(&text, &new)?;
-    println!("{DESCRIPTION} lists `{name}`, from {source}{}", if manifest.dependencies.iter().any(|d| d.name == name) { ", in place of what was there" } else { "" });
-    tell(o, &changed)
+    let changed = put(&home, &text, &new)?;
+    println!("{} lists `{name}`, from {source}{}", home.shown(), if manifest.dependencies.iter().any(|d| d.name == name) { ", in place of what was there" } else { "" });
+    tell(o, &home, &changed)
 }
 
 fn name_of(content: &Content, place: &str) -> Result<String, String> {
@@ -131,27 +178,29 @@ fn name_of(content: &Content, place: &str) -> Result<String, String> {
 }
 
 pub fn remove(o: &Options) -> Result<ExitCode, String> {
-    let (text, _) = description(Path::new(HERE))?;
+    let home = Home::of_here()?;
+    let (text, _) = description(&home.folder)?;
     let mut new = text.clone();
     for name in &o.words {
-        new = without_dependency(&new, name).map_err(|m| m.to_string())?.ok_or_else(|| format!("{DESCRIPTION} does not list `{name}`"))?;
+        new = without_dependency(&new, name).map_err(|m| m.to_string())?.ok_or_else(|| format!("{} does not list `{name}`", home.shown()))?;
     }
-    put(&text, &new)?;
-    println!("{DESCRIPTION} no longer lists {}", o.words.join(", "));
+    put(&home, &text, &new)?;
+    println!("{} no longer lists {}", home.shown(), o.words.join(", "));
     Ok(ExitCode::SUCCESS)
 }
 
 pub fn update(o: &Options) -> Result<ExitCode, String> {
-    let (text, manifest) = description(Path::new(HERE))?;
+    let home = Home::of_here()?;
+    let (text, manifest) = description(&home.folder)?;
     if let Some(odd) = o.words.iter().find(|w| !manifest.dependencies.iter().any(|d| d.name == **w)) {
         let near = name::near(odd, manifest.dependencies.iter().map(|d| &d.name[..])).map_or(String::new(), |n| format!("; did you mean `{n}`?"));
-        return Err(format!("{DESCRIPTION} does not list `{odd}`{near}"));
+        return Err(format!("{} does not list `{odd}`{near}", home.shown()));
     }
     if o.commit.is_some() && o.words.len() != 1 {
         return Err("`--commit` is for one package: `dream update json --commit=v2.0.0`".into());
     }
     let fetcher = packages::fetcher(o.access());
-    let lock = Lock::read(Path::new(HERE))?;
+    let lock = Lock::read(&home.folder)?;
     let mut new = text.clone();
     for d in manifest.dependencies.iter().filter(|d| o.words.is_empty() || o.words.contains(&d.name)) {
         let source = match &d.source {
@@ -175,17 +224,18 @@ pub fn update(o: &Options) -> Result<ExitCode, String> {
         };
         new = with_dependency(&new, &Dependency { source, ..d.clone() }).map_err(|m| m.to_string())?;
     }
-    let changed = put(&text, &new)?;
+    let changed = put(&home, &text, &new)?;
     if changed.is_empty() {
         println!("nothing is newer");
         return Ok(ExitCode::SUCCESS);
     }
-    tell(o, &changed)
+    tell(o, &home, &changed)
 }
 
-fn tell(o: &Options, changed: &[(String, String)]) -> Result<ExitCode, String> {
+fn tell(o: &Options, home: &Home, changed: &[(String, String)]) -> Result<ExitCode, String> {
     changed.iter().for_each(|(name, versions)| println!("  {name}: {versions}"));
-    let whole = Whole::of(o)?;
+    let of_all = Options { inputs: home.within.iter().map(|_| packages::root_of(&home.folder).to_owned()).collect(), ..o.clone() };
+    let whole = Whole::of(if home.within.is_some() { &of_all } else { o })?;
     let names: Vec<String> = changed.iter().map(|c| c.0.clone()).collect();
     let is_open = whole.show(&names, o.accept)?;
     if is_open {
@@ -205,6 +255,9 @@ impl Whole {
         let rights = checked.rights();
         Ok(Whole { checked, rights })
     }
+    pub fn uses_packages(&self) -> bool {
+        self.members().iter().any(|m| !m.is_ours)
+    }
     pub fn members(&self) -> &[Member] {
         &self.checked.sources().packages.members
     }
@@ -217,7 +270,7 @@ impl Whole {
         }
         let mut is_open = false;
         let mut accepted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-        for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| names.is_empty() || names.contains(&m.name)) {
+        for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| !m.is_ours && (names.is_empty() || names.contains(&m.name))) {
             println!("{} from {}", m.title(), m.from);
             if m.is_experimental {
                 println!("  it is experimental: what it offers can change with every version");

@@ -1,17 +1,17 @@
 use dream_base::Text;
 use crate::analysis::Texts;
 use crate::backend;
-use crate::cli::Options;
+use crate::cli::{Command, Options};
 use crate::damage::Damage;
 use crate::foreign::{self, Linked};
-use crate::driver::{Built, Project, Proofs, Recorded, Whole, keep_ledger, lower_options, prove_options, verify};
+use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts, keep_ledger, lower_options, prove_options, verify};
 use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports, package_of};
 use crate::packages::{self, Access};
 use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
-use crate::generate;
+use crate::{generate, tested};
 use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
@@ -50,8 +50,13 @@ struct Changed {
     others_changed: bool,
 }
 
-fn is_listed_alike(root: &Path, before: &Packages) -> bool {
-    packages::open(package_of(root), root, Package::default(), Access::Look).is_ok_and(|now| now.lists_the_same(before))
+fn is_listed_alike(job: &Job, before: &Packages) -> bool {
+    let root = &job.project.modules_root;
+    let now = match job.project.merged() {
+        Some(m) => packages::merged(m, Access::Look, job.texts),
+        None => packages::open(package_of(root), root, Package::default(), Access::Look),
+    };
+    now.is_ok_and(|now| now.lists_the_same(before))
 }
 
 fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
@@ -62,7 +67,7 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) || packages.stamps.iter().any(|s| !s.is_current() || is_given(s)) {
         return None;
     }
-    if packages.stamps.iter().any(|s| state.may_have_changed(s)) && !is_listed_alike(&job.project.modules_root, packages) {
+    if packages.stamps.iter().any(|s| state.may_have_changed(s)) && !is_listed_alike(job, packages) {
         return None;
     }
     let all = &state.loaded.stamps;
@@ -185,7 +190,12 @@ fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
         }
         all.extend(asts[i].root.iter().map(|item| (i, *item)).filter(|at| !stays.contains(at)));
     }
-    !state.macros.missed && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
+    let (packages, worlds) = (&state.loaded.sources.packages, &state.loaded.sources.worlds);
+    let home = |a: usize| state.loaded.sources.files.get(asts[a].file.0.0 as usize).and_then(|f| worlds.of_std.get(&f.module).copied().or_else(|| packages.number_of(&f.module).map(|n| n as u32)));
+    let mut missed: Vec<Option<u32>> = state.macros.missed.iter().map(|f| home(*f as usize)).collect();
+    missed.dedup();
+    let is_missed = |a: usize| !missed.is_empty() && missed.iter().any(|f| worlds.sees(*f, home(a)));
+    !all.iter().any(|(a, _)| is_missed(*a)) && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
 }
 
 fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape) -> Option<()> {
@@ -212,7 +222,7 @@ fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Sh
     let mut fresh: Vec<(Span, usize, ItemId)> = shape.iter().flatten().flatten().filter(|u| u.ast >= old && u.was == Was::New).map(|u| (extent(&asts[u.ast], u.item), u.ast, u.item)).collect();
     fresh.sort_by_key(|f| f.0.lo);
     let expanded = dream_expand::expand_pieces(asts, sources, names, &roots, &pieces)?;
-    if expanded.diags.iter().any(Diag::is_error) || expanded.missed {
+    if expanded.diags.iter().any(Diag::is_error) || !expanded.missed.is_empty() {
         return None;
     }
     let mut made: FxHashMap<(usize, ItemId), Vec<ItemId>> = FxHashMap::default();
@@ -297,6 +307,17 @@ fn still_moves_tasks(state: &State, shape: &Shape, vanished: &[usize]) -> bool {
         Some(units) => units.iter().any(|u| foreign::names_cores(&asts[u.ast], u.item, sources)),
         None => asts.get(state.first_file + i).is_some_and(|a| a.root.iter().any(|item| foreign::names_cores(a, *item, sources))),
     })
+}
+
+fn imports_alike(state: &State, shape: &Shape) -> bool {
+    let Loaded { asts, sources, .. } = &*state.loaded;
+    let first = state.first_file;
+    let imports = |i: usize| match &shape[i] {
+        Some(units) => units.iter().flat_map(|u| imports(&asts[u.ast], &[u.item])).collect(),
+        None => imports(&asts[first + i], &asts[first + i].root),
+    };
+    let files: Vec<_> = (0..shape.len()).filter_map(|i| Some((&sources.files.get(asts.get(first + i)?.file.0.0 as usize)?.module[..], imports(i)))).collect();
+    crate::space::worlds(sources, &files).0 == *sources.worlds
 }
 
 struct Listed {
@@ -588,12 +609,20 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
     let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, shape, .. })) = front(job, state, stamps, &texts, timings, &mut Asking::default()) else { return Ok(None) };
+    if job.project.merged().is_some() && is_reshaped && !imports_alike(state, &shape) {
+        return Ok(None);
+    }
     if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form || form == Form::Hosted && !speaks_c(state, &texts, &shape, first_piece) {
         return Ok(None);
     }
     if still_moves_tasks(state, &shape, &texts.vanished) != moves_tasks {
         return Ok(None);
     }
+    let is_apart = |m: &crate::space::Merged| state.found.headers.iter().any(|h| h.1.code == dream_sema::APART) || m.is_apart_for_tests(o, &state.loaded, state.first_file);
+    if job.project.merged().is_some_and(is_apart) {
+        return Ok(None);
+    }
+    crate::space::look_again(o, job.project, &state.checked, &state.loaded, state.first_file);
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, left_out: left_out_before, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
@@ -611,6 +640,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     };
     let mut borrowed = std::mem::take(&mut found.borrowed);
     let mut stale: FxHashSet<DefId> = FxHashSet::default();
+    let mut trusted = vec![];
     let looked_at = with(unfinished);
     let judged = judge.bodies(
         program,
@@ -630,8 +660,9 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
+            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), store.map(Proofs).as_ref().map(|p| p as _)))?;
             t.work(redone.stats.checks as usize, "checks");
+            trusted = redone.trusted;
             if let Some(unlawful) = redone.unlawful {
                 program.unlawful = unlawful;
             }
@@ -666,7 +697,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let timings = timings.into_inner();
     let looked_at = [&changed[..], left_out_before].concat();
     let only_bodies = !is_reshaped && headers.is_empty() && !failed;
-    let unassumed = keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o, &mut found.rights, only_bodies.then_some(&looked_at))?;
+    let unassumed = if failed { vec![] } else { keep_ledger(ledger, program, (&loaded.asts, sources), (&found.assumptions, &trusted), o, &mut found.rights, only_bodies.then_some(&looked_at))? };
     if failed {
         found.rights = None;
     }
@@ -674,7 +705,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(Some(Built::Nothing));
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
-    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, lacks_std: false };
+    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, lacks_std: false };
     if program.main != had_main {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }
@@ -698,12 +729,13 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         (a, b) => a.is_some() != b.is_some(),
     };
     let mut last = None;
-    for at in lowered.lines() {
+    let kept = lowered;
+    for at in kept.lines() {
         if last.replace(at) != Some(at) && place_differs(at) {
             reads.push(Read::line(at));
         }
     }
-    let Some(lowered) = timings.phase("lower", || lowered.redo(program, &dream_prove::OnDemand::new(program), sources, lower_options(o, program), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || kept.redo(program, &dream_prove::OnDemand::new(program), sources, lower_options(o, program), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     for (f, body) in &functions {
@@ -733,6 +765,9 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let made = generate::link(o, &made, pieces, output, timings)?;
     if std::fs::metadata(output).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize)) {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
+    }
+    if o.command == Command::Test && job.project.is_of_all() {
+        timings.phase("tests", || tested::note(o, checked.program(), &lowered.tests, module, code, &made))?;
     }
     Ok(Some(Built::Program(made)))
 }

@@ -27,7 +27,25 @@ pub struct Kept {
     watched: bool,
 }
 
+pub struct Test {
+    pub def: DefId,
+    pub functions: Vec<FuncId>,
+}
+fn tests(p: &Program, t: &Tables, now: impl Fn(FuncId) -> FuncId) -> Vec<Test> {
+    let mut all: Vec<Test> = p.tests.iter().filter(|t| p.body(**t).is_some()).map(|t| Test { def: *t, functions: vec![] }).collect();
+    let at: FxHashMap<DefId, usize> = all.iter().enumerate().map(|(i, t)| (t.def, i)).collect();
+    for shard in &t.insts {
+        for (k, f) in shard.lock().unwrap().iter().filter(|x| x.0.part == Part::Fn) {
+            if let Some(i) = at.get(&k.def) {
+                all[*i].functions.push(now(*f));
+            }
+        }
+    }
+    all
+}
+
 pub struct Again {
+    pub tests: Vec<Test>,
     pub functions: Vec<(FuncId, Function)>,
     pub order: Option<(Vec<FuncId>, Vec<GlobalId>)>,
     pub renamed: bool,
@@ -195,6 +213,10 @@ impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
         let Cx { shared, t, opts, lang, omits, .. } = cx;
         Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched }
+    }
+
+    pub fn tests(&self, p: &Program) -> Vec<Test> {
+        tests(p, &self.t, |f| if self.func.is_empty() { f } else { self.func[f.0 as usize] })
     }
 
     pub fn settle(&mut self, module: &Module) {
@@ -434,12 +456,13 @@ impl Kept {
             done.push((f, body));
         }
         done.sort_by_key(|d| d.0);
+        let tests = if opts.tests { tests(p, &cx.t, |f| f) } else { vec![] };
         let mut globals = std::mem::take(&mut cx.t.globals.get_mut().unwrap().list);
         for (f, g) in cx.t.stack_needs.get_mut().unwrap().iter() {
             globals[g.0 as usize].name = crate::need_name(&module.decls[f].name);
         }
         module.globals.raw = globals;
-        Some(Again { functions: done, order, renamed })
+        Some(Again { tests, functions: done, order, renamed })
     }
 
 }

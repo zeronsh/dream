@@ -350,7 +350,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: Def
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.main == Some(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);

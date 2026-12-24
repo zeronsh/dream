@@ -837,7 +837,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return None;
         }
         let is_body = e == b.value.0;
-        if is_body && self.cx.p.main == Some(def) {
+        if is_body && self.cx.p.is_main(def) {
             return None;
         }
         if self.frames[self.fr].info.jumps > 0 && jumps_in(b, e) {

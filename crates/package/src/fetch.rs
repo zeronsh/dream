@@ -41,7 +41,7 @@ impl Fetcher {
         self.official.iter().find(|o| o.name == wanted).ok_or_else(|| {
             let guess = name::near(wanted, self.official.iter().map(|o| o.name)).map_or(String::new(), |n| format!("; did you mean `{n}`?"));
             let all: Vec<String> = self.official.iter().map(|o| format!("`{}`", o.name)).collect();
-            format!("no package `{wanted}` comes with the compiler{guess} There are {}; others need `path` or `git`", if all.is_empty() { "none".into() } else { all.join(", ") })
+            format!("no package `{wanted}` comes with the compiler{guess}; there are {}; others need `path` or `git`", if all.is_empty() { "none".into() } else { all.join(", ") })
         })
     }
 

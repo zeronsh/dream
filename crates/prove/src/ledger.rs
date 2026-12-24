@@ -26,13 +26,13 @@ impl Ledger {
             out
         })
     }
-    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_whole: bool, was_read: impl Fn(&str) -> Option<bool>) -> Vec<Diag> {
+    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_whole: bool, shown: &dyn Fn(&str) -> String, was_read: impl Fn(&str) -> Option<bool>) -> Vec<Diag> {
         let mut found: BTreeMap<String, Vec<Assumption>> = BTreeMap::new();
         for a in assumptions.iter().filter(|a| p.path(a.owner).starts_with("std.") == self.of_std) {
             match a.outside.filter(|_| self.of_std) {
-                None => found.entry(p.path(a.owner)).or_default().push(*a),
+                None => found.entry(shown(&p.path(a.owner))).or_default().push(*a),
                 Some(what) => {
-                    let all = found.entry(format!("{OUTSIDE}{}", p.path(p.module_of(a.owner)))).or_default();
+                    let all = found.entry(format!("{OUTSIDE}{}", shown(&p.path(p.module_of(a.owner))))).or_default();
                     if all.iter().all(|b| b.what != what) {
                         all.push(Assumption { what, ..*a });
                     }
@@ -40,7 +40,7 @@ impl Ledger {
             }
         }
         if is_whole && self.sites.keys().any(|site| !found.contains_key(site)) {
-            let known: FxHashSet<String> = p.defs.ids().filter(|d| !p.has_body(*d)).map(|d| p.path(d)).collect();
+            let known: FxHashSet<String> = p.defs.ids().filter(|d| !p.has_body(*d)).map(|d| shown(&p.path(d))).collect();
             let is_of_another_program = |site: &str| site.rmatch_indices('.').find_map(|(i, _)| was_read(&site[..i])) == Some(false);
             self.sites.retain(|site, _| found.contains_key(site) || known.contains(site) || is_of_another_program(site));
         }

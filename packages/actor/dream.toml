@@ -2,6 +2,7 @@
 name = "actor"
 version = "0.1.0"
 public = ["actor", "actor.journal", "actor.logbook", "actor.mail"]
+gives_back = true
 
 [from_std]
 actor = "actor"

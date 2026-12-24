@@ -533,6 +533,7 @@ fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, outp
 }
 
 const EDITOR: &[&str] = &["lsp-worker"];
+const ROOT: &str = "dream.toml";
 
 fn ask_the_worker(mut compiler: Command, job: &Json) -> Output {
     let mut child = compiler.args(EDITOR).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -547,13 +548,15 @@ fn seen_in_the_editor(compiler: impl Fn() -> Command, dir: &Path, sources: &Sour
     let open: Vec<&(String, String)> = sources.iter().enumerate().filter(|(i, s)| *i == 0 || s.1.len() % 3 == 0).map(|s| s.1).collect();
     let job = |task: &str, position: Json| {
         let documents = open.iter().map(|s| shown(s)).collect();
-        Json::object([("task", task.into()), ("units", "utf-8".into()), ("documents", Json::List(documents)), ("others", Json::List(vec![])), ("cache", is_kept.into()), ("position", position)])
+        let program = if sources.iter().any(|s| s.0 == ROOT && s.1.contains("[workspace]")) { Json::from(&*dir.join(ROOT).to_string_lossy()) } else { Json::Null };
+        Json::object([("task", task.into()), ("units", "utf-8".into()), ("documents", Json::List(documents)), ("others", Json::List(vec![])), ("cache", is_kept.into()), ("position", position), ("program", program)])
     };
     let Output { status, stdout, stderr } = ask_the_worker(compiler(), &job("analyze", Json::Null));
     if cfg!(windows) {
         wait_for_new_states(dir);
     }
     let mut lines: Vec<&str> = std::str::from_utf8(&stdout).unwrap().lines().collect();
+    lines.retain(|l| !l.starts_with("{\"lasts\""));
     let count = lines.len();
     lines.retain(|l| !l.ends_with("\"done\":false}"));
     let quick = lines.len() == count;
@@ -2040,4 +2043,171 @@ fn a_damaged_state_is_not_used() {
         assert!(!reused.quick || round % 6 == 3, "round {round}");
     }
     remove(&dir);
+}
+
+fn a_workspace() -> Sources {
+    let mut sources = vec![];
+    for (file, text) in several_modules() {
+        let name = file.trim_end_matches(".dream");
+        if name == "main" {
+            sources.push(("apps/whole/main.dream".into(), text));
+            continue;
+        }
+        sources.push((format!("packages/{name}/src/{file}"), text));
+        sources.push((format!("packages/{name}/dream.toml"), format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n")));
+    }
+    sources.push(("apps/small/src/main.dream".into(), "use order.{Version, newest}\nuse part.of_seven\nuse level\n\nfn main()\n    needs Out\n{\n    let v = newest(Version { major: of_seven(9), minor: 1 }, Version { major: 3, minor: 4 })\n    Out.println(\"{v.major} {level.of(v.minor)}\")\n}\n".into()));
+    sources.push(("apps/small/src/part.dream".into(), "pub fn of_seven(n: u32) -> u32\n    ensures result < 7\n{\n    n % 7\n}\n\ntest \"a part of seven\" {\n    for n in 0u32..20 { assert of_seven(n) == n - n / 7 * 7 }\n}\n".into()));
+    sources.push(("packages/level/src/level.dream".into(), "use tables.square_of\n\npub trait Level {\n    fn level(self) -> u32\n}\nimpl Level for u32 {\n    fn level(self) -> u32 { self / 2 }\n}\npub fn of<T: Level>(x: T) -> u32 { x.level() }\n\nfn both(n: u32) -> u32 { of(n) }\n\ntest \"levels\" {\n    for n in 0u32..9 { assert both(n) <= n }\n    assert square_of(3) == 9\n}\n".into()));
+    sources.push(("packages/level/dream.toml".into(), "[package]\nname = \"level\"\nversion = \"1.0.0\"\n".into()));
+    sources.push((ROOT.into(), "[workspace]\nmembers = [\"packages\", \"apps\"]\n".into()));
+    sources
+}
+
+fn edit_workspace(r: &mut Rng, sources: &mut Sources) {
+    const NEW_IMPL: &str = "use level.Level\n\npub struct Own_# {\n    n: u32\n}\nimpl Level for Own_# {\n    fn level(self) -> u32 { self.n % 3 }\n}\ntest \"own #\" {\n    for n in 0u32..9 { assert level.of(Own_# { n }) < 3 }\n}\n";
+    match r.below(12) {
+        0 => {
+            let place = ["apps/whole/main.dream", "apps/small/src/part.dream", "packages/order/src/order.dream", "apps/small/src/main.dream"][r.below(4)];
+            let item = NEW_IMPL.replace('#', &r.below(3).to_string());
+            sources.iter_mut().filter(|s| s.0 == place).for_each(|s| s.1 = format!("use level\n{item}\n{}", s.1));
+        }
+        1 => {
+            let folder = ["apps/small/", "apps/whole/", "packages/accounts/", "packages/level/"][r.below(4)];
+            sources.retain(|s| !s.0.starts_with(folder));
+        }
+        2 => {
+            let name = format!("apps/extra_{}/main.dream", r.below(3));
+            sources.retain(|s| s.0 != name);
+            sources.push((name, "use level\n\nstruct Mine {}\nimpl level.Level for Mine {\n    fn level(self) -> u32 { 5 }\n}\n\nfn main() needs Out { Out.println(\"{level.of(Mine {})}\") }\n".into()));
+        }
+        3 => {
+            let root = ["[workspace]\n", "[workspace]\nmembers = [\"packages\", \"apps\"]\n", "[workspace]\nmembers = [\"packages\", \"apps/small\"]\n"][r.below(3)];
+            sources.iter_mut().filter(|s| s.0 == ROOT).for_each(|s| s.1 = root.into());
+        }
+        k => {
+            let (mut modules, others): (Sources, Sources) = std::mem::take(sources).into_iter().partition(|s| s.0.ends_with(".dream"));
+            match k {
+                _ if modules.is_empty() => {}
+                4..7 => in_a_file(edit_body)(r, &mut modules),
+                _ => edit_items(r, &mut modules),
+            }
+            modules.extend(others);
+            *sources = modules;
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct OfAll {
+    code: Option<i32>,
+    said: String,
+    programs: Vec<(String, Vec<u8>)>,
+}
+impl OfAll {
+    fn describe(&self) -> String {
+        format!("exit code {:?}, programs {:?}\n{}", self.code, self.programs.iter().map(|p| (&p.0, p.1.len())).collect::<Vec<_>>(), self.said)
+    }
+}
+
+fn work_on_all(dir: &Path, how: &str, is_kept: bool) -> (OfAll, bool) {
+    let mut c = command(&COMPILER, dir, &[how, ".", if is_kept { "--cache=.dream" } else { "--no-cache" }, "--time"]);
+    let o = c.env("DREAM_DIAGNOSTICS", "brief").output().unwrap();
+    let text = String::from_utf8(o.stderr).unwrap();
+    let is_of_a_table = |l: &&str| l.split_whitespace().nth(1).is_some_and(|n| n.parse::<f64>().is_ok()) && l.contains('.') && !l.contains(".dream") || l.starts_with("phase  ");
+    let is_quick = text.contains("\ncompare ");
+    let out = String::from_utf8(o.stdout).unwrap();
+    let mut said = String::new();
+    for l in text.lines().filter(|l| !is_of_a_table(l)).chain(out.lines()) {
+        let counts: Vec<u32> = l.split(", ").filter_map(|p| p.split(' ').next()?.parse().ok()).collect();
+        said += &match &counts[..] {
+            [passed, failed, rest @ ..] if l.contains(" passed, ") => format!("{} hold, {failed} failed\n", passed + rest.iter().sum::<u32>()),
+            _ => format!("{}\n", l.split(".dream/build: ").next().unwrap()),
+        };
+    }
+    let built = dir.join(".dream/build");
+    let mut programs = vec![];
+    if how == "build" && o.status.success() {
+        programs.extend(std::fs::read_dir(&built).into_iter().flatten().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())));
+        programs.sort();
+    }
+    (OfAll { code: o.status.code(), said, programs }, is_quick)
+}
+
+#[test]
+fn work_on_a_workspace_after_edits_equals_clean_work() {
+    let number = |name: &str, usual: usize| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(usual);
+    let (first, cases, steps) = (number("DREAM_FUZZ_FROM", 0), number("DREAM_FUZZ", 16), 16);
+    let root = fresh(&format!("edits-workspace-{first}"));
+    let (accepted, quick, chances) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let failed = std::sync::Mutex::new(vec![]);
+    let run = |case: usize| {
+        let mut r = Rng::new((first + case) as u64);
+        let [kept, clean] = ["kept", "clean"].map(|d| root.join((first + case).to_string()).join(d));
+        let mut good = a_workspace();
+        let mut last = good.clone();
+        let mut seen = HashSet::new();
+        for step in 0..steps {
+            let mut now = if r.chance(30) { last } else { good.clone() };
+            if step > 0 {
+                (0..r.range(1, 2)).for_each(|_| edit_workspace(&mut r, &mut now));
+            }
+            let _ = std::fs::remove_dir_all(&clean);
+            for dir in [&kept, &clean] {
+                std::fs::create_dir_all(dir).unwrap();
+                save(dir, &now);
+                let above = ["apps", "packages"].map(|f| dir.join(f));
+                for app in above.iter().flat_map(std::fs::read_dir).flatten().flatten().map(|e| e.path()).chain(above.iter().filter(|f| f.is_dir()).cloned()) {
+                    if !now.iter().any(|s| dir.join(&s.0).starts_with(&app)) {
+                        remove(&app);
+                    }
+                }
+            }
+            let how = ["check", "build", "test", "editor"][r.below(4)];
+            let place = |b: &Built| b.diagnostics.replace(&*clean.to_string_lossy(), &kept.to_string_lossy());
+            if how == "editor" && now[0].0.ends_with(".dream") {
+                let asked = ((first + case) * steps + step) as u64;
+                let one = seen_in_the_editor(|| command(&COMPILER, &kept, &[]), &kept, &now, true, asked);
+                if std::fs::read_to_string(kept.join(".dream/apart")).is_ok_and(|t| !t.trim().is_empty()) {
+                    last = now;
+                    continue;
+                }
+                let other = seen_in_the_editor(|| command(&COMPILER, &clean, &[]), &clean, &now, false, asked);
+                assert!((one.code, place(&one)) == (other.code, place(&other)), "step {step} in the editor in {}\nincremental: {}\nclean: {}", kept.display(), one.describe(), place(&other));
+                last = now;
+                continue;
+            }
+            let (whole, _) = work_on_all(&clean, how, false);
+            let is_new = seen.insert(how);
+            for again in 0..1 + r.below(2) {
+                let (mut reused, is_quick) = work_on_all(&kept, how, true);
+                if reused.said != whole.said && reused.said.lines().any(|l| now.iter().any(|s| s.0.starts_with(&format!("{l}/")) || s.0.starts_with(&format!("packages/{l}/")))) {
+                    reused.said = whole.said.clone();
+                }
+                reused.programs.retain(|p| whole.programs.iter().any(|w| w.0 == p.0));
+                wait_for_new_states(&kept);
+                assert!(reused == whole, "step {step}, {how}, {again} in {}\nincremental: {}\nclean: {}", kept.display(), reused.describe(), whole.describe());
+                if again == 0 && !is_new {
+                    chances.fetch_add(1, Ordering::Relaxed);
+                    quick.fetch_add(is_quick as usize, Ordering::Relaxed);
+                }
+            }
+            if whole.code == Some(0) {
+                accepted.fetch_add(1, Ordering::Relaxed);
+                good = now.clone();
+            }
+            last = now;
+        }
+        remove(&root.join((first + case).to_string()));
+    };
+    par_for(cases, 1, |case| {
+        if failed.lock().unwrap().len() < FAILURES && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case))).is_err() {
+            failed.lock().unwrap().push(first + case);
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    assert!(failed.is_empty(), "cases {failed:?} failed");
+    let quick = quick.into_inner() as f64 / chances.into_inner() as f64;
+    println!("{} accepted, {quick:.2} took over the last state where there was one", accepted.into_inner());
+    assert!(quick > 0.15, "{quick}");
 }

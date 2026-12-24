@@ -120,16 +120,35 @@ impl<'a> Index<'a> {
         let Some(last) = parts.last() else { return vec![] };
         let name = Symbol::intern(last);
         let mut out: Vec<DefId> = self.program.defs.iter_enumerated().filter(|(d, def)| def.name == name && self.items().contains_key(d) && self.lies_in(*d, &parts[..parts.len() - 1])).map(|(d, _)| d).collect();
-        if let Some(module) = self.module(path) {
-            out.push(module);
-        }
+        out.extend(self.modules(path));
         out.sort_by_key(|d| (!self.is_user(*d), !self.is_public(*d), *d));
         out
     }
 
+    pub fn path(&self, d: DefId) -> String {
+        self.sources.packages.plain(&self.program.path(d)).into_owned()
+    }
+
     pub fn module(&self, path: &str) -> Option<DefId> {
-        let same = |d: DefId| self.program.path(d) == path || self.program.path(d).strip_prefix("std.") == Some(path);
-        self.program.defs.iter_enumerated().find(|(d, def)| def.kind == DefKind::Module && same(*d)).map(|(d, _)| d)
+        self.modules(path).next()
+    }
+
+    pub fn program_of(&self, d: DefId) -> Option<&str> {
+        let packages = &self.sources.packages;
+        packages.member_of(&self.program.path(self.program.module_of(d))).filter(|m| packages.merged && m.program.is_some()).map(|m| &m.from[..])
+    }
+
+    pub fn path_and_program(&self, d: DefId) -> String {
+        let of_program = self.program_of(d).map_or(String::new(), |p| format!(" of {p}"));
+        self.path(d) + &of_program
+    }
+
+    fn modules(&self, path: &str) -> impl Iterator<Item = DefId> {
+        let same = move |d: DefId| {
+            let own = self.path(d);
+            own == path || own.strip_prefix("std.") == Some(path)
+        };
+        self.program.defs.iter_enumerated().filter(move |(d, def)| def.kind == DefKind::Module && same(*d)).map(|(d, _)| d)
     }
 
     fn lies_in(&self, d: DefId, outer: &[&str]) -> bool {
@@ -141,7 +160,7 @@ impl<'a> Index<'a> {
             }
             let here = match p.impls.get(&at) {
                 Some(i) => self.head(i.ty),
-                None => p.defs[at].name.to_string(),
+                None => self.sources.packages.plain(p.defs[at].name.as_str()).into_owned(),
             };
             if here != *name {
                 return false;

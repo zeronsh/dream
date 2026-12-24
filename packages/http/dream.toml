@@ -2,6 +2,7 @@
 name = "http"
 version = "0.1.0"
 public = ["http", "http.hpack", "http.httpwire", "http.page", "http.websocket"]
+gives_back = true
 
 [from_std]
 http = "http"

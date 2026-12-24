@@ -2,10 +2,8 @@
 name = "walk"
 version = "0.1.0"
 public = ["walk", "walk.ignore"]
+gives_back = true
 
 [from_std]
 walk = "walk"
 ignore = "walk.ignore"
-
-[dependencies]
-regex = "0.1.0"

@@ -13,4 +13,7 @@ impl Faults {
     pub fn fill(&self, _: *mut u8, _: &[u8]) -> bool {
         false
     }
+    pub fn hand_down(_: &[(usize, usize)]) -> bool {
+        true
+    }
 }

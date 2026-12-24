@@ -30,6 +30,11 @@ pub struct Diag {
 }
 
 impl Diag {
+    pub fn reworded(mut self, new: impl Fn(&str) -> String) -> Diag {
+        let texts = std::iter::once(&mut self.msg).chain(self.labels.iter_mut().map(|l| &mut l.1)).chain(&mut self.notes).chain(self.fix.iter_mut().map(|f| &mut f.1));
+        texts.for_each(|t| *t = new(t));
+        self
+    }
     pub fn error(code: &'static str, span: Span, msg: impl Into<String>) -> Diag {
         Diag { severity: Severity::Error, code, msg: msg.into(), span, labels: vec![], notes: vec![], fix: vec![], generated: None }
     }

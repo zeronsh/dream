@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const SCHEMES: &[&str] = &["https://", "ssh://", "file://"];
+const LARGEST_DESCRIPTION: usize = 1 << 20;
 const MOST_FILES: usize = 20_000;
 const MOST_BYTES: usize = 256 << 20;
 const FROM_OUTSIDE: &[&str] = &["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF", "GIT_PREFIX", "GIT_TEMPLATE_DIR"];
@@ -174,6 +175,24 @@ impl Repository {
         let out = run(self.git(["ls-remote", "--quiet", "--end-of-options"]).arg(self.address.as_str())).map_err(|e| format!("{} cannot be asked: {e}", self.address))?;
         let text = String::from_utf8_lossy(&out);
         Ok(text.lines().filter_map(|l| l.split_once('\t')).filter_map(|(c, name)| Some((name.to_owned(), Commit::parse(c)?))).collect())
+    }
+
+    pub fn descriptions(&self, commit: &Commit) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        let listed = run(&mut self.git(["ls-tree", "-r", "-z", "-l", "--full-tree", "--end-of-options", commit.as_str()]))?;
+        let mut wanted = vec![];
+        for entry in listed.split(|b| *b == 0).filter_map(|e| std::str::from_utf8(e).ok()) {
+            let Some((head, path)) = entry.split_once('\t') else { continue };
+            let head: Vec<&str> = head.split_whitespace().collect();
+            let [mode, _, id, size] = head[..] else { continue };
+            if !matches!(mode, "100644" | "100755" | "100664") || path.rsplit('/').next() != Some(crate::DESCRIPTION) || check_path(path).is_err() {
+                continue;
+            }
+            if let Some(size) = size.parse().ok().filter(|s| *s <= LARGEST_DESCRIPTION) {
+                wanted.push((path.to_owned(), id.to_owned(), size));
+            }
+        }
+        wanted.truncate(MOST_FILES);
+        self.contents(wanted)
     }
 
     pub fn files(&self, commit: &Commit, folder: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {

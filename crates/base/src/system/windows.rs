@@ -352,6 +352,9 @@ impl Faults {
         unsafe { to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
         !is_watched || protect(at as usize, bytes.len(), READ_WRITE)
     }
+    pub fn hand_down(_: &[(usize, usize)]) -> bool {
+        true
+    }
 }
 
 impl Facts {

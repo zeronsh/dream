@@ -68,12 +68,12 @@ pub fn source_map(sources: &SourceMap, marks: &[Mark], code_start: u32) -> Strin
     let comma = |k: usize, out: &mut String| (k > 0).then(|| out.push(','));
     for (k, f) in used.iter().enumerate() {
         comma(k, &mut out);
-        quoted(&sources.path_in_program(&sources.files[*f]), &mut out);
+        quoted(&sources.path_in_program(sources.numbered(*f as u32)), &mut out);
     }
     out.push_str("],\"sourcesContent\":[");
     for (k, f) in used.iter().enumerate() {
         comma(k, &mut out);
-        quoted(&sources.files[*f].text, &mut out);
+        quoted(&sources.numbered(*f as u32).text, &mut out);
     }
     out.push_str("],\"names\":[],\"mappings\":\"");
     out.push_str(&mappings);

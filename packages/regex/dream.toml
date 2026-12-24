@@ -2,6 +2,7 @@
 name = "regex"
 version = "0.1.0"
 public = ["regex", "regex.glob", "regex.pattern"]
+gives_back = true
 
 [from_std]
 regex = "regex"

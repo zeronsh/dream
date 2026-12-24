@@ -99,6 +99,19 @@ pub fn wait_and_measure(child: Child) -> std::result::Result<Used, String> {
     Ok(Used { user: time(usage.user), system: time(usage.system), peak_kilobytes: usage.peak / PEAK_IN_A_KILOBYTE })
 }
 
+pub fn wait_for_any() -> Option<(i32, i32)> {
+    let mut status = 0;
+    loop {
+        let child = unsafe { waitpid(-1, &mut status, 0) };
+        if child > 0 {
+            return Some((child, status));
+        }
+        if Error::last_os_error().kind() != ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
 pub fn go_on_apart(file: File, process_goes_on: bool, run: impl FnOnce(File)) {
     let child = dream_base::par::fork();
     if child > 0 && process_goes_on {

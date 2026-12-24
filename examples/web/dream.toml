@@ -1,3 +1,2 @@
-[dependencies]
-gpu = "0.1.0"
-web = "0.1.0"
+[program]
+target = "wasm32-web"

@@ -246,8 +246,8 @@ fn hidden(text: &str, word: std::ops::Range<usize>, path: &Path) -> bool {
     pieces.iter().find(|p| p.range.start < word.end && word.start < p.range.end).is_some_and(|p| matches!(p.class, Class::Comment | Class::String | Class::Char | Class::Number | Class::Escape))
 }
 
-pub fn complete(files: &[PathBuf], texts: Texts, at: usize, snippets: bool, keeps: bool, asked: &str) -> Result<Json, String> {
-    let ready = live::ready(files, &texts, keeps, asked)?;
+pub fn complete(program: Option<&Path>, files: &[PathBuf], texts: Texts, at: usize, snippets: bool, keeps: bool, asked: &str) -> Result<Json, String> {
+    let ready = live::ready(program, files, &texts, keeps, asked)?;
     let path = files[0].as_path();
     let text = texts.get(path).cloned().ok_or("no text")?;
     let word = word_around(&text, at);

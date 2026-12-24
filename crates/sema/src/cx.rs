@@ -159,7 +159,7 @@ pub struct State {
     pub old: Extent,
     pub knows_impls: bool,
     pub mentions: crate::mentions::Mentions,
-    pub looked_into: (Vec<(u32, ItemId)>, bool),
+    pub looked_into: (Vec<(u32, ItemId)>, Vec<u32>),
     pub proof_scopes: FxHashMap<DefId, ScopeId>,
     pub held: Option<FxHashMap<DefId, Vec<bool>>>,
     pub declared: FxHashMap<DefId, Declared>,
@@ -255,6 +255,16 @@ impl<'a> Cx<'a> {
         }
         d
     }
+    pub fn place_members(&mut self) {
+        let (worlds, packages) = (&self.sm.worlds, &self.sm.packages);
+        let number = |(name, d): (&Symbol, &DefId)| match worlds.of_std.get(name.as_str()) {
+            Some(n) => Some((*d, *n)),
+            None if self.known.p.defs[*d].parent.is_none() => Some((*d, packages.number_of(name.as_str())? as u32)),
+            None => None,
+        };
+        let homes = if worlds.is_one() { Default::default() } else { self.known.modules.iter().filter_map(number).collect() };
+        (self.known.p.homes, self.known.p.worlds) = (homes, worlds.clone());
+    }
     pub fn package_of(&self, mut d: DefId) -> DefId {
         while self.p.defs[d].parent.is_some() {
             d = self.p.defs[d].parent;
@@ -262,7 +272,7 @@ impl<'a> Cx<'a> {
         d
     }
     pub fn add_test(&mut self, d: DefId) {
-        if self.sm.packages.tested || self.sm.packages.number_of(self.module_name_of(d)).is_none() {
+        if self.sm.packages.tested || self.sm.packages.owns(self.module_name_of(d)) {
             self.p.tests.push(d);
         }
     }
@@ -270,13 +280,17 @@ impl<'a> Cx<'a> {
         self.name(self.package_of(d)).as_str()
     }
     pub fn reach<'s>(&'s self, home: DefId, first: Symbol) -> Reach<'s> {
-        if self.sm.packages.is_alone() { Reach::Module(first.as_str()) } else { self.sm.packages.reach(self.module_name_of(home), first.as_str()) }
+        if self.sm.packages.is_alone() { Reach::Module(first.as_str().into()) } else { self.sm.packages.reach(self.module_name_of(home), first.as_str()) }
     }
     pub fn first_names(&self, home: DefId) -> Vec<Symbol> {
         let packages = &self.sm.packages;
         let member = packages.member_of(self.module_name_of(home));
         let listed = member.map_or(&packages.uses, |m| &m.uses).iter().map(|u| Symbol::intern(&u.0));
         let own: Vec<Symbol> = match member {
+            Some(m) if m.program.is_some() => {
+                let own = |s: &Symbol| s.as_str().strip_suffix(&m.global[..]).filter(|n| !n.contains('.')).map(Symbol::intern);
+                self.modules.keys().filter_map(own).chain([sym::STD]).collect()
+            }
             Some(m) => vec![Symbol::intern(&m.name), sym::STD],
             None => self.modules.keys().copied().filter(|m| !m.as_str().contains('.') && packages.number_of(m.as_str()).is_none()).collect(),
         };
@@ -285,7 +299,7 @@ impl<'a> Cx<'a> {
     pub fn about_packages(&self, d: Diag, home: DefId, first: Symbol) -> Diag {
         let packages = &self.sm.packages;
         match packages.member_of(self.module_name_of(home)) {
-            Some(m) if self.modules.contains_key(&first) => d.note(format!("the package `{}` sees only itself, std and the packages below `[dependencies]` in its `dream.toml`", m.name)),
+            Some(m) if m.program.is_none() && !m.is_ours && self.modules.contains_key(&first) => d.note(format!("the package `{}` sees only itself, std and the packages below `[dependencies]` in its `dream.toml`", m.name)),
             _ if packages.official.iter().any(|o| o.name == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
             _ => d,
         }
@@ -318,10 +332,10 @@ impl<'a> Cx<'a> {
     }
     pub fn comes_with_the_compiler(&self, d: DefId) -> bool {
         let (packages, module) = (&self.sm.packages, self.module_name_of(d));
-        self.in_std(d) || packages.member_of(module).map_or_else(|| packages.package_of(module).is_some_and(|name| packages.official.iter().any(|o| o.name == name)), |m| m.is_vouched_for)
+        self.in_std(d) || packages.member_of(module).map_or_else(|| packages.package_of(module).is_some_and(|name| packages.official.iter().any(|o| o.name == name)), |m| packages.is_of_compiler(m))
     }
-    pub fn is_vouched_for(&self, module: DefId) -> bool {
-        self.sm.packages.member_of(self.module_name_of(module)).is_some_and(|m| m.is_vouched_for)
+    pub fn package_gives_back(&self, module: DefId) -> bool {
+        self.sm.packages.gives_back(self.module_name_of(module))
     }
     fn is_of_one_package(&self, d: DefId, from: DefId) -> bool {
         self.package_of(d) == self.package_of(from) && self.in_package(d)
@@ -408,12 +422,14 @@ impl<'a> Cx<'a> {
     pub fn elsewhere(&self, scope: ScopeId, name: Symbol, ns: u8) -> Vec<String> {
         let home = self.scopes[scope].module;
         let mut paths: Vec<String> = vec![];
+        let shown = |m: DefId| self.sm.packages.called_from(self.module_name_of(home), &self.p.path(m));
+        let can_be_named = |m: &str| m.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c == '_' || c.is_alphanumeric()));
         for (&m, &s) in &self.module_scope {
             let Some(n) = self.scopes[s].names.get(&name) else { continue };
             let n = n.only_exported();
             let d = if ns & TY != 0 && n.ty.is_some() { n.ty } else if ns & VAL != 0 { n.val } else { DefId::NONE };
-            if d.is_some() && m != home && self.sm.packages.sees(self.module_name_of(home), &self.p.path(m)) && self.module_of(d) == m && (!self.p.defs[d].internal || self.p.defs[d].raw && self.p.defs[home].trusted) {
-                paths.push(format!("{}.{name}", self.p.path(m)));
+            if d.is_some() && m != home && can_be_named(&shown(m)) && self.sm.packages.sees(self.module_name_of(home), &self.p.path(m)) && self.module_of(d) == m && (!self.p.defs[d].internal || self.p.defs[d].raw && self.p.defs[home].trusted) {
+                paths.push(format!("{}.{name}", shown(m)));
             }
         }
         paths.sort();

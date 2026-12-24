@@ -79,7 +79,7 @@ fn load_packages() -> (Program, SourceMap, Vec<Diag>, Vec<String>) {
             let text = std::fs::read_to_string(&file).unwrap();
             sm.add(file, module, text);
         }
-        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), sources: "src", uses: uses.clone(), public: all, accepted: vec![], is_vouched_for: true, is_experimental: false });
+        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), is_ours: false, is_chosen: false, program: None, sources: "src", uses: uses.clone(), public: all, accepted: vec![], is_vouched_for: true, is_experimental: false, gives_back: true });
     }
     sm.packages = std::sync::Arc::new(Packages::new(Default::default(), String::new(), members, uses, vec![]));
     let (p, sm, diags) = checked(sm, true);
@@ -130,7 +130,8 @@ pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assu
 
 fn prove_only_the_program(p: &mut Program, options: Options) -> (Vec<Diag>, Vec<Assumption>) {
     let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && !p.is_std(b.0)).map(|b| b.0).collect();
-    let results = crate::prove_each(&Shared::new(p), &work, options, None).0;
+    let wide = Shared::new(p);
+    let results = crate::prove_each(&crate::shared::Several::around(&wide), &work, options, None).0;
     let (mut diags, mut assumptions) = (vec![], vec![]);
     for (d, proof, _) in results {
         diags.extend(proof.diags);
@@ -264,7 +265,7 @@ fn std_is_proven_up_to_its_ledger() {
     let mut ledger = Ledger { of_std: true, ..Ledger::parse(&std::fs::read_to_string(path).unwrap_or_default()) };
     let before = ledger.render();
     let accept = std::env::var_os("ACCEPT_ASSUME").is_some();
-    diags.extend(ledger.update(&p, &assumptions, accept, true, |_| None));
+    diags.extend(ledger.update(&p, &assumptions, accept, true, &|s| s.to_owned(), |_| None));
     assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
     if accept {
         std::fs::write(path, ledger.render()).unwrap();
@@ -441,7 +442,7 @@ fn key_speed() {
         let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && (optimize || !sh.is_std(b.0))).map(|b| b.0).collect();
         let exprs: usize = work.iter().map(|d| p.body(*d).unwrap().exprs.len()).sum();
         let start = std::time::Instant::now();
-        crate::keys::keys(&sh, &work, 0);
+        crate::keys::keys(&crate::shared::Several::around(&sh), &work, 0);
         let keys = start.elapsed();
         drop(sh);
         let start = std::time::Instant::now();

@@ -159,7 +159,15 @@ fn damaged_files_get_the_same_verdict_and_trees() {
 
 fn programs(dirs: &[&str]) -> Vec<String> {
     let is_program = |f: &String| dirs.iter().any(|d| f.starts_with(d)) && std::fs::read_to_string(repository().join(f)).unwrap().lines().any(|l| l.starts_with("fn main(") || l.starts_with("pub fn main("));
-    dream_files().into_iter().filter(is_program).collect()
+    let packages: Vec<String> = std::fs::read_dir(repository().join("packages")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let files = dream_files();
+    let takes_a_package = |f: &String| {
+        let text = std::fs::read_to_string(repository().join(f)).unwrap();
+        text.lines().filter_map(|l| l.strip_prefix("use ")).any(|m| packages.iter().any(|p| m.strip_prefix(&p[..]).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ' ']))))
+    };
+    let folder = |f: &String| f.rsplit_once('/').unwrap().0.to_owned();
+    let with_packages: std::collections::HashSet<String> = files.iter().filter(|f| f.starts_with("examples/") && takes_a_package(f)).map(folder).collect();
+    files.iter().filter(|f| is_program(f) && !with_packages.contains(&folder(f))).cloned().collect()
 }
 
 fn unresolved(root: &Path, file: &str) -> Vec<String> {

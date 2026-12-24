@@ -261,6 +261,7 @@ fn mistakes_in_what_std_does_without_locks_are_found() {
     let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orders-std");
     let _ = std::fs::remove_dir_all(&copy);
     ["std", "packages"].iter().for_each(|d| copy_folder(&root.join(d), &copy.join(d)));
+    std::fs::write(copy.join("dream.toml"), "[workspace]\nmembers = [\"packages\"]\n").unwrap();
     let mut missed = String::new();
     for (file, right, wrong, wanted) in MISTAKES {
         let name = format!("{file}.dream");

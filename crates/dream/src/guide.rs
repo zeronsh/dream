@@ -374,7 +374,10 @@ Then `use json` or `use json.{parse, Value}`. Other modules of a package (`src/j
 A package sees std, itself and what it lists, never the program. `dream.lock` holds the hash of every file and belongs into the repository.
 What a package does that its signatures do not show, or that reaches the system, is accepted once: `dream trust` lists it, `dream trust --accept json` writes it into `dream.lock`. A
 version that wants more does not build until that is accepted too (E0723): read what it names before you accept it.
-`dream test --packages` runs the tests of all packages. `dream compare` in the folder of a package says which changes since its last version tag break its users, and the number that follows.",
+Many packages and programs in one repository are a workspace: `[workspace]` with `members = [\"packages\", \"apps\"]` in the `dream.toml` at the root (without `members` all folders below).
+There every member writes `use json` for a package beside it and lists nothing; what comes from outside is listed once, below `[dependencies]` at the root, with one `dream.lock`. At the root
+`dream check .`, `test .`, `build .`, `fmt .`, `compare` are about all members, `dream test json apps/shop` about some, `dream run shop` runs one. Only what an edit reaches is done again.
+`dream test --packages` runs the tests of all fetched packages. `dream compare` in the folder of a package says which changes since its last version tag break its users, and the number that follows.",
         program: include_str!("../../../tests/run/packages/a_list_of_names.dream"),
         notes: &[("use html.{html, Html}", "after `dream add html`: `{name}` is written so that it stays text"), ("Out.println(page", "")],
         session: "",

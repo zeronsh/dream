@@ -1,11 +1,12 @@
 use crate::calls_any;
 use crate::keys::Settled;
 use crate::visit::children;
-use dream_base::{FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
-use dream_thir::reads::{Read, Reads, note, replay, separately};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
+use dream_thir::reads::{Read, Reads, What, note, replay, separately};
 use dream_thir::*;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
+#[derive(Clone)]
 pub struct Ids {
     pub vec: DefId,
     pub ghost: DefId,
@@ -61,20 +62,21 @@ impl Effect {
 pub struct Shared<'p> {
     before: Option<Before<'p>>,
     pub p: &'p Program,
+    within: Option<Within<'p>>,
     pub ids: Ids,
-    infos: Slots<(FnInfo, Reads)>,
-    demands: Slots<bool>,
-    own: Slots<(Own, Reads)>,
-    pub conditions: OnceLock<FxHashMap<(Intrinsic, i128), DefId>>,
-    shared: Mutex<FxHashMap<Ty, bool>>,
+    infos: Slots<Info>,
+    demands: Arc<Slots<bool>>,
+    own: Arc<Slots<(Own, Reads)>>,
+    pub conditions: Arc<OnceLock<FxHashMap<(Intrinsic, i128), DefId>>>,
+    shared: Arc<Mutex<FxHashMap<Ty, bool>>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
-    any_ghost: OnceLock<bool>,
+    pub any_ghost: bool,
     pub lending: Mutex<FxHashMap<DefId, bool>>,
     pub handing_out: Mutex<FxHashMap<DefId, bool>>,
     pub staying: Mutex<FxHashMap<DefId, bool>>,
-    pub std_modules: OnceLock<Vec<DefId>>,
+    pub std_modules: Arc<OnceLock<Vec<DefId>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -90,21 +92,114 @@ pub struct Source<'p> {
 const INLINE_LIMIT: usize = 160;
 const HEAVY: usize = 40;
 
+struct Info {
+    known: FnInfo,
+    reads: Reads,
+    is_split: bool,
+}
+
+pub struct Summary {
+    pub world: u32,
+    pub def: DefId,
+    pub info: FnInfo,
+    pub reads: Reads,
+}
+
+pub const WIDE: u32 = 0;
+
+#[derive(Clone)]
 pub struct Before<'p> {
-    pub summaries: &'p [(DefId, FnInfo, Reads)],
-    pub touched: FxHashSet<u32>,
+    pub summaries: &'p [Summary],
+    pub touched: Arc<FxHashSet<u32>>,
     pub settled: Option<&'p Settled>,
 }
-impl Before<'_> {
-    fn info(&self, d: DefId) -> Option<FnInfo> {
-        let i = self.summaries.binary_search_by_key(&d, |s| s.0).ok()?;
-        (!self.touched.contains(&(i as u32))).then(|| self.summaries[i].1)
+impl<'p> Before<'p> {
+    fn info(&self, world: u32, d: DefId) -> Option<&'p Summary> {
+        let i = self.summaries.binary_search_by_key(&(world, d), |s| (s.world, s.def)).ok()?;
+        (!self.touched.contains(&(i as u32))).then(|| &self.summaries[i])
+    }
+}
+
+struct Within<'p> {
+    wide: &'p Shared<'p>,
+    number: u32,
+    met: BitSet,
+    split: FxHashSet<Read>,
+}
+
+pub struct Several<'p> {
+    pub wide: &'p Shared<'p>,
+    pub narrow: Vec<Shared<'p>>,
+    of_home: Vec<u32>,
+}
+impl<'p> Several<'p> {
+    pub fn around(wide: &'p Shared<'p>) -> Several<'p> {
+        let p = wide.p;
+        if p.homes.is_empty() {
+            return Several { wide, narrow: vec![], of_home: vec![] };
+        }
+        let members = p.worlds.members();
+        let mut giving = BitSet::new(members);
+        let [invariants, ghosts] = wide.rare_ones().map(|all| all.iter().map(|d| p.home_of(*d)).collect::<FxHashSet<_>>());
+        invariants.iter().chain(&ghosts).flatten().for_each(|m| _ = giving.insert(*m as usize));
+        let homes: Vec<(DefId, u32)> = p.impls.iter().filter(|i| i.1.of != ImplOf::Inherent).filter_map(|(d, _)| Some((*d, p.home_of(*d)?))).collect();
+        homes.iter().for_each(|i| _ = giving.insert(i.1 as usize));
+        let homes: FxHashMap<DefId, u32> = homes.into_iter().collect();
+        let of_traits: Vec<(DefId, BitSet)> = p.impls_of_trait.iter().map(|(t, all)| {
+            let mut from = BitSet::new(members);
+            all.iter().filter_map(|i| homes.get(i)).for_each(|m| _ = from.insert(*m as usize));
+            (*t, from)
+        }).collect();
+        p.worlds.of_std.values().for_each(|m| _ = giving.remove(*m as usize));
+        let mut found: FxHashMap<Vec<u64>, u32> = FxHashMap::default();
+        found.insert(giving.words.clone(), WIDE);
+        let mut narrow = vec![];
+        let of_home = (0..members).map(|m| {
+            if p.worlds.is_of_std(m as u32) {
+                return WIDE;
+            }
+            let mut met = p.worlds.met_by(m).clone();
+            met.words.iter_mut().zip(&giving.words).for_each(|(a, b)| *a &= b);
+            let next = found.len() as u32;
+            *found.entry(met.words.clone()).or_insert_with(|| {
+                p.worlds.of_std.values().for_each(|m| _ = met.insert(*m as usize));
+                let has = |rare: &FxHashSet<Option<u32>>| rare.iter().any(|m| m.is_none_or(|m| met.contains(m as usize)));
+                let rare = (has(&invariants), has(&ghosts));
+                let split = of_traits.iter().filter(|(_, from)| from.iter().any(|m| !met.contains(m))).map(|(t, _)| Read::around(*t)).collect();
+                narrow.push(Shared::within(wide, Within { wide, number: next, met, split }, rare));
+                next
+            })
+        }).collect();
+        Several { wide, narrow, of_home }
+    }
+    pub fn number_of(&self, d: DefId) -> u32 {
+        if self.narrow.is_empty() { WIDE } else { self.wide.p.home_of(d).map_or(WIDE, |m| self.of_home[m as usize]) }
+    }
+    pub fn numbered(&self, world: u32) -> &Shared<'p> {
+        if world == WIDE { self.wide } else { &self.narrow[world as usize - 1] }
+    }
+    pub fn of(&self, d: DefId) -> &Shared<'p> {
+        self.numbered(self.number_of(d))
+    }
+    pub fn all(&self) -> impl Iterator<Item = &Shared<'p>> {
+        std::iter::once(self.wide).chain(&self.narrow)
+    }
+    pub fn shape(&self) -> Vec<(Vec<u64>, bool, bool)> {
+        self.all().map(|sh| (sh.within.as_ref().map_or_else(Vec::new, |w| w.met.words.to_vec()), sh.any_invariant, sh.any_ghost)).collect()
+    }
+    pub fn summaries(&self) -> Vec<Summary> {
+        let of = |(world, sh): (u32, &Shared<'p>)| sh.infos.iter().filter(|(_, i)| !i.reads.is_empty()).map(|(d, i)| Summary { world, def: DefId(d as u32), info: i.known, reads: i.reads.clone() }).collect::<Vec<_>>();
+        (0..).zip(self.all()).flat_map(of).collect()
     }
 }
 
 impl<'p> Shared<'p> {
     pub fn after(p: &'p Program, before: Before<'p>) -> Shared<'p> {
         Shared { before: Some(before), ..Shared::new(p) }
+    }
+    fn within(wide: &'p Shared<'p>, within: Within<'p>, (any_invariant, any_ghost): (bool, bool)) -> Shared<'p> {
+        let empty = Shared::empty(wide.p, wide.ids.clone());
+        Shared { within: Some(within), any_invariant, any_ghost, demands: wide.demands.clone(), own: wide.own.clone(), shared: wide.shared.clone(), conditions: wide.conditions.clone(), std_modules: wide.std_modules.clone(), before: wide.before.clone(), ..empty }
     }
     pub fn new(p: &'p Program) -> Shared<'p> {
         let id = |s: Symbol| p.lang.items.get(&s).copied().unwrap_or(DefId::NONE);
@@ -132,15 +227,18 @@ impl<'p> Shared<'p> {
             asked_cpu: id(Symbol::intern("asked_cpu")),
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
-        let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
-        Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), own: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
+        let mut new = Shared::empty(p, ids);
+        [new.any_invariant, new.any_ghost] = new.rare_ones().map(|all| !all.is_empty());
+        new
     }
-    pub fn any_ghost(&self) -> bool {
-        let ghost = self.ids.ghost;
-        *self.any_ghost.get_or_init(|| self.p.adts.iter().any(|a| a.1.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost && ghost.is_some())))))
+    fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
+        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: Arc::default(), before: None }
     }
-    pub fn rare(&self) -> (bool, bool) {
-        (self.any_invariant, self.any_ghost())
+    fn rare_ones(&self) -> [Vec<DefId>; 2] {
+        let (p, ghost) = (self.p, self.ids.ghost);
+        let has_invariant = |a: &Adt| a.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty()));
+        let has_ghost = |a: &Adt| ghost.is_some() && a.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost)));
+        [p.adts.iter().filter(|a| has_invariant(a.1)).map(|a| *a.0).collect(), p.adts.iter().filter(|a| has_ghost(a.1)).map(|a| *a.0).collect()]
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -151,17 +249,38 @@ impl<'p> Shared<'p> {
 
     pub fn info(&self, d: DefId) -> FnInfo {
         self.p.changeable.note_summary(d);
-        if let Some(i) = self.infos.get(d.0 as usize) {
-            return i.0;
-        }
-        if let Some(i) = self.before.as_ref().and_then(|b| b.info(d)) {
-            return i;
-        }
-        let known = separately(|| self.compute(d));
-        self.infos.get_or_init(d.0 as usize, || known).0
+        self.known(d).0
     }
-    pub fn summaries(self) -> Vec<(DefId, FnInfo, Reads)> {
-        self.infos.iter().filter(|(_, known)| !known.1.is_empty()).map(|(i, known)| (DefId(i as u32), known.0, known.1.clone())).collect()
+    fn known(&self, d: DefId) -> (FnInfo, &[Read]) {
+        if let Some(i) = self.infos.get(d.0 as usize) {
+            return (i.known, &i.reads);
+        }
+        let number = self.within.as_ref().map_or(WIDE, |w| w.number);
+        if let Some(i) = self.before.as_ref().and_then(|b| b.info(number, d)) {
+            return (i.info, &i.reads);
+        }
+        let as_in_wide = self.within.as_ref().and_then(|w| {
+            let (known, reads) = w.wide.known(d);
+            (!reads.iter().any(|r| w.split.contains(r))).then_some(known)
+        });
+        let new = match as_in_wide {
+            Some(known) => Info { known, reads: Reads::default(), is_split: false },
+            None => {
+                let (known, reads) = separately(|| self.compute(d));
+                Info { known, reads, is_split: self.within.is_some() }
+            }
+        };
+        let i = self.infos.get_or_init(d.0 as usize, || new);
+        (i.known, &i.reads)
+    }
+    pub fn as_wide_as_possible(&'p self, d: DefId) -> &'p Shared<'p> {
+        let Some(w) = &self.within else { return self };
+        self.known(d);
+        let is_split = self.infos.get(d.0 as usize).is_none_or(|i| i.is_split);
+        if is_split { self } else { w.wide }
+    }
+    pub fn meets(&self, i: DefId) -> bool {
+        self.within.as_ref().is_none_or(|w| self.p.home_of(i).is_none_or(|m| w.met.contains(m as usize)))
     }
     fn compute(&self, d: DefId) -> FnInfo {
         let Some(sig) = self.p.fns.get(&d) else { return FnInfo::default() };
@@ -188,7 +307,11 @@ impl<'p> Shared<'p> {
     }
     fn cost(&self, b: &Body) -> usize {
         let called = |e: &Expr| match e.kind {
-            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.info(def).cost as usize,
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => {
+                let known = self.known(def);
+                known.1.iter().filter(|r| matches!(r.what(), What::Around(_))).for_each(|r| note(*r));
+                self.info(def).cost as usize
+            }
             _ => 0,
         };
         b.exprs.len() + b.exprs.iter().map(called).sum::<usize>()
@@ -357,7 +480,7 @@ impl<'p> Shared<'p> {
         note(Read::around(trait_));
         let name = self.p.defs[method].name;
         let any = !matches!(args[0].kind(), TyKind::Param(..) | TyKind::Assoc { .. }) || !dream_sema::resolve::is_operator(self.p, trait_);
-        let runs = |i: &&DefId| any || dream_sema::resolve::asks_more(self.p, **i).is_none();
+        let runs = |i: &&DefId| self.meets(**i) && (any || dream_sema::resolve::asks_more(self.p, **i).is_none());
         let mut all: Vec<DefId> = self.p.impls_of_trait.get(&trait_).into_iter().flatten().filter(runs).filter_map(|i| self.p.impls[i].methods.get(&name).copied()).collect();
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
         all

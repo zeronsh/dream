@@ -65,6 +65,7 @@ impl Library {
     fn settled(&self) -> Library {
         let mut checked = self.checked.clone();
         checked.reserve();
+        checked.program_mut().worlds = Default::default();
         dream_base::symbol::settle();
         dream_thir::ty::settle();
         let loaded = Loaded { std_is_built_in: self.loaded.std_is_built_in, sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };

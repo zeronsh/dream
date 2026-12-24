@@ -12,6 +12,7 @@ macro_rules! commands {
         pub enum Command { $($variant),* }
         impl Command {
             const ALL: &[Command] = &[$(Command::$variant),*];
+            pub fn is_about_the_tool(self) -> bool { matches!(self, Command::Lsp | Command::Clean | Command::Fmt | Command::Highlight | Command::New | Command::Reduce | Command::Ir | Command::Guide | Command::Explain) }
             pub fn name(self) -> &'static str { match self { $(Command::$variant => $name),* } }
             fn help(self) -> &'static str { match self { $(Command::$variant => $help),* } }
             fn usage(self) -> &'static str { match self { $(Command::$variant => $usage),* } }
@@ -20,16 +21,21 @@ macro_rules! commands {
     };
 }
 commands! {
-    Build "build" "compile a program" "[FILE | DIRECTORY]"
+    Build "build" "compile a program" "[FILE | DIRECTORY | NAME]..."
 "Writes an executable named after the program into the current directory, or to the place given with `-o`.
-Without `--release` it compiles fast; with it, the program runs fast.",
+Without `--release` it compiles fast; with it, the program runs fast.
+In a workspace (`dream guide packages`) it builds all programs below the directory into `.dream/build`, from one
+compilation; packages and programs can also be given by their names.",
     Run "run" "compile and run a program" "[FILE | DIRECTORY] [ARGS]"
 "Everything after the file is passed to the program, apart from a `--trace` that follows it directly. The exit status is that of the program.\nA panic of a debug build shows the values involved, the calls that led there and their variables.\nWith `--target=wasm32-web` it serves the program as a page on this machine and builds it again whenever a file changes.",
-    Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY] [NAME..]"
-"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.\nA test fails too when a `Heap` it made ends with memory that was never given back; the lines that made it are named.\nA test with parameters is tried with made up values; `--fuzz` looks longer for some that fail, `--orders` goes through all orders of threads and tasks,\n`--coverage` shows what no test reaches. `dream guide testing` tells more.",
-    Check "check" "report errors without generating code" "[FILE | DIRECTORY]"
-"The fastest way to see whether a program is valid. With `--leaks` it also names what a `Heap` keeps until it ends.",
-    Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY]"
+    Test "test" "compile and run the `test` blocks" "[FILE | DIRECTORY]... [--again] [NAME..]"
+"Runs every `test \"name\" { .. }` of the root file, or those with NAME in their name, and exits with 1 if one of them fails.\nOnly failures are shown, with the values that were compared and those of the variables used.\nA test with `sim.each_seed` names the seed that failed; `--seed` runs only that one again, `--seeds` tries more.\nA test fails too when a `Heap` it made ends with memory that was never given back; the lines that made it are named.\nA test with parameters is tried with made up values; `--fuzz` looks longer for some that fail, `--orders` goes through all orders of threads and tasks,\n`--coverage` shows what no test reaches. `dream guide testing` tells more.
+In a workspace it runs the tests of all packages and programs below the directory, or of those that are named, apart
+from tests that passed before and that no edit has reached since; `--again` runs those too.",
+    Check "check" "report errors without generating code" "[FILE | DIRECTORY | NAME]..."
+"The fastest way to see whether a program is valid. In a workspace it checks everything below the directory at once.
+With `--leaks` it also names what a `Heap` keeps until it ends.",
+    Fix "fix" "apply the suggested fixes to the source files" "[FILE | DIRECTORY | NAME]..."
 "Repeats checking and applying fixes until none is left, then reports the errors that remain.",
     Reduce "reduce" "shrink a program while it still fails the same way" "FILE [--says TEXT] [-o FILE] [-- COMMAND..]"
 "Removes and simplifies parts of FILE as long as COMMAND (default: `dream run FILE`) fails with the same panic, error code
@@ -48,6 +54,7 @@ With `--search` it finds what matches the words best. Example: `dream api --sear
 "Writes the package into `dream.toml`, fetches it and shows what it may do. NAME is a package that comes with the compiler,
 FOLDER one on this machine, ADDRESS a git repository: `dream add https://example.com/json`. It takes the newest version,
 or the one that `--commit` names (a tag, a branch or a commit). `--folder` is for a package inside of a repository.
+In a workspace the root's `dream.toml` and `dream.lock` are written, and all members can use the package.
 A package that has trusted modules, calls C, assumes something or needs services of the system is built only after you
 accepted that: with `--accept`, or later with `dream trust --accept NAME`. `dream.lock` holds the exact content.",
     Remove "remove" "no longer use a package" "NAME.."
@@ -55,9 +62,10 @@ accepted that: with `--accept`, or later with `dream trust --accept NAME`. `drea
     Update "update" "take newer versions of packages" "[NAME..] [--commit=TAG] [--accept]"
 "Without NAME it is about all packages. It takes the newest version that does not break programs: 1.4.0 after 1.2.0, but
 not 2.0.0, which `--commit=v2.0.0` takes. What a new version may do beyond the old one is shown and has to be accepted.",
-    Compare "compare" "say what a new version of a package breaks, and its number" "[OLD [NEW]]"
+    Compare "compare" "say what a new version of a package breaks, and its number" "[OLD [NEW]] | [PACKAGE..] [OLD]"
 "OLD and NEW are folders, or tags and commits of the repository around the package. Without NEW it is the folder here,
-without OLD the newest tag that is a version. It compares what other code can use: names, types, contracts, services,
+without OLD the newest tag that is a version (`v1.2.0`, or `NAME-v1.2.0` for one of many packages in a repository).
+At the root of a workspace it is about all packages, or about those that are named. It compares what other code can use: names, types, contracts, services,
 errors, traits. The exit code is 1 while the number in `dream.toml` promises more than the changes keep.",
     Trust "trust" "count what trusted code states about memory and what of it is proven" "[MODULE.. | PACKAGE..] [--accept] [FILE]"
 "Code in `@trusted` modules works with addresses. What it needs of them is stated and most of it is proven.
@@ -177,6 +185,7 @@ pub struct Options {
     pub engine: Engine,
     pub cpu: CpuName,
     pub target: Target,
+    pub target_given: bool,
     pub output: Option<PathBuf>,
     pub library_path: Vec<PathBuf>,
     pub rpath: Vec<String>,
@@ -198,6 +207,7 @@ pub struct Options {
     pub locked: bool,
     pub accept: bool,
     pub of_packages: bool,
+    pub again: bool,
     pub commit: Option<String>,
     pub folder: Option<String>,
     pub check_only: bool,
@@ -416,6 +426,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         engine: if command == Command::Bench { Engine::Optimizing } else { Engine::Fast },
         cpu: CpuName::BASELINE,
         target: Target::host(),
+        target_given: false,
         output: None,
         library_path: vec![],
         rpath: vec![],
@@ -437,6 +448,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         locked: false,
         accept: false,
         of_packages: false,
+        again: false,
         commit: None,
         folder: None,
         check_only: false,
@@ -474,7 +486,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.words.push(text);
                 continue;
             }
-            if matches!(command, Command::Test | Command::Check) && o.inputs.iter().chain([&(&arg).into()]).all(|f| crate::driver::is_package(f)) {
+            if matches!(command, Command::Test | Command::Check) && o.inputs.iter().chain([&(&arg).into()]).all(|f| crate::driver::is_package(f) || f.is_dir() && dream_package::workspace::root_around(f).is_ok_and(|r| r.is_some())) {
                 o.inputs.push(arg.into());
                 continue;
             }
@@ -547,7 +559,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "-o" | "--output" => o.output = Some(value()?.into()),
             "--library-path" => o.library_path.push(value()?.into()),
             "--rpath" => o.rpath.push(value()?.to_string_lossy().into_owned()),
-            "--target" => o.target = target_named(&value()?.to_string_lossy())?,
+            "--target" => (o.target, o.target_given) = (target_named(&value()?.to_string_lossy())?, true),
             "--cpu" => cpu = Some(value()?.to_string_lossy().into_owned()),
             "-j" | "--jobs" => {
                 let v = value()?.to_string_lossy().into_owned();
@@ -605,6 +617,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--accept" if matches!(command, Command::Trust | Command::Add | Command::Update) => o.accept = true,
             "--package" if command == Command::New => o.of_packages = true,
             "--packages" if command == Command::Test => o.of_packages = true,
+            "--again" if command == Command::Test => o.again = true,
             "--commit" if matches!(command, Command::Add | Command::Update) => o.commit = Some(value()?.to_string_lossy().into_owned()),
             "--folder" if command == Command::Add => o.folder = Some(value()?.to_string_lossy().into_owned()),
             "--accept-assume" => o.accept_assume = true,

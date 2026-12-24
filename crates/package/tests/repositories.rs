@@ -56,7 +56,7 @@ impl Place {
     }
     fn resolve(&self, dependencies: &str, lock: &Lock, may_ask: bool) -> Result<(Graph, Lock), String> {
         let manifest = Manifest::parse(&format!("[dependencies]\n{dependencies}")).unwrap();
-        Resolver { root: &self.folder.join("program"), manifest: &manifest, lock, fetcher: &self.fetcher(may_ask) }.run()
+        Resolver { root: &self.folder.join("program"), manifest: &manifest, lock, fetcher: &self.fetcher(may_ask), ours: &Default::default() }.run()
     }
 }
 

@@ -115,6 +115,9 @@ pub struct Used {
     pub system: Duration,
     pub peak_kilobytes: i64,
 }
+pub fn wait_for_any() -> Option<(i32, i32)> {
+    None
+}
 pub fn wait_and_measure(mut child: Child) -> std::result::Result<Used, String> {
     let status = child.wait().map_err(|e| format!("cannot wait for the program: {e}"))?;
     if !status.success() {

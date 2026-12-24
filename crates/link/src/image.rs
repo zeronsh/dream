@@ -155,9 +155,9 @@ fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &
 fn file_names(sources: &SourceMap, used: &BitSet) -> Vec<u8> {
     const LONGEST: usize = 4096;
     let mut out = vec![];
-    for i in 0..used.iter().last().map_or(0, |l| l + 1) {
+    for (i, f) in sources.in_order().enumerate().take(used.iter().last().map_or(0, |l| l + 1)) {
         if used.contains(i) {
-            let path = sources.path_in_program(&sources.files[i]);
+            let path = sources.path_in_program(f);
             out.extend(&path.as_bytes()[..path.floor_char_boundary(LONGEST)]);
         }
         out.push(0);

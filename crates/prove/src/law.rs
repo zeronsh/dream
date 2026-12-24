@@ -85,6 +85,7 @@ pub fn lawful<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
     if sh.is_std(im) {
         return true;
     }
+    let sh = sh.p.impls[&im].methods.values().next().map_or(sh, |f| sh.as_wide_as_possible(*f));
     once(&sh.lawful, im, || {
         let i = &sh.p.impls[&im];
         let ImplOf::Trait(of) = i.of else { return false };
@@ -168,6 +169,7 @@ enum Measure {
 }
 
 pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
+    let sh = sh.as_wide_as_possible(def);
     once(&sh.terminates, def, || {
         let family = sh.family(def);
         let asked = ASKING.with_borrow_mut(|a| {

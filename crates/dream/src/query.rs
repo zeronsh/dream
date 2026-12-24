@@ -1,5 +1,6 @@
 use crate::cli::{Options, Style};
 use crate::frontend::Checked;
+use crate::{packages, space};
 use dream_base::{Span, render::json_string};
 use dream_index::{Cause, Index, Step, Thing};
 use dream_thir::{DefId, DefKind};
@@ -91,7 +92,7 @@ fn describe(ix: &Index, d: DefId) -> Answer {
         lists.push(("uses", used(ix.uses_of(d))));
     }
     let title = match kind {
-        DefKind::Module => format!("module {}", p.path(d)),
+        DefKind::Module => format!("module {}", ix.path_and_program(d)),
         DefKind::Struct | DefKind::Enum => ix.declaration(d),
         _ => match name(ix, d) {
             n if n.contains('.') => format!("{}  [{}]", ix.header(d), n.rsplit_once('.').unwrap().0),
@@ -214,12 +215,18 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let asked = o.words.iter().find_map(|w| split_position(w));
     let checked = match asked.filter(|(file, ..)| o.inputs.is_empty() && Path::new(file).is_file()) {
         Some((file, ..)) => {
-            let within = |root: PathBuf| Checked::program(&Options { inputs: vec![root], ..o.clone() });
-            let around = root_around(Path::new(&file)).unwrap_or_else(|| PathBuf::from(&file));
-            let checked = within(around)?;
+            let within = |root: PathBuf| Checked::program(&space::with_target_of_place(Options { inputs: vec![root], ..o.clone() })?);
             let full = dream_base::system::whole(Path::new(&file)).ok();
-            let part = checked.index().sources.files.iter().any(|f| dream_base::system::whole(&f.path).ok() == full);
-            if part { checked } else { within(PathBuf::from(&file))? }
+            let holds_it = |c: &Checked| c.index().sources.files.iter().any(|f| dream_base::system::whole(&f.path).ok() == full);
+            let space = dream_package::workspace::root_around(Path::new(&file).parent().unwrap_or(Path::new("")))?;
+            let of_space = space.map(|s| within(packages::root_of(&s.0).to_owned())).transpose()?;
+            match of_space.filter(holds_it) {
+                Some(checked) => checked,
+                None => {
+                    let checked = within(root_around(Path::new(&file)).unwrap_or_else(|| PathBuf::from(&file)))?;
+                    if holds_it(&checked) { checked } else { within(PathBuf::from(&file))? }
+                }
+            }
         }
         None => Checked::program_or_std(o)?,
     };

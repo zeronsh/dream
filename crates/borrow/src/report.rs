@@ -737,7 +737,7 @@ impl<'a> Checker<'a> {
         } else {
             format!("`{}` needs {} `{name}` that several threads may use, and this one serves one thread", self.p.defs[callee].name, if is_alloc { "an" } else { "a" })
         });
-        let is_main = self.p.main == Some(self.def);
+        let is_main = self.p.is_main(self.def);
         let asked = self.b.needs_at.iter().find(|n| n.0 == service).map(|n| n.1).filter(|_| provided == 0 && (is_alloc || !is_main));
         let d = match asked {
             Some(at) => {

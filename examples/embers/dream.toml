@@ -1,5 +1,0 @@
-[dependencies]
-gpu = "0.1.0"
-web = "0.1.0"
-http = "0.1.0"
-tls = "0.1.0"

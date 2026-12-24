@@ -44,7 +44,7 @@ impl FileState {
     pub fn from(m: &Facts) -> Option<FileState> {
         m.is_file.then_some(FileState::File { modified: m.modified, changed: m.changed, size: m.size, inode: m.inode })
     }
-    fn of_names(names: &[String]) -> FileState {
+    pub fn of_names(names: &[String]) -> FileState {
         let mut h = StableHasher::default();
         h.u64(names.len() as u64);
         names.iter().for_each(|n| _ = h.str(n));
@@ -59,7 +59,7 @@ impl FileState {
     }
 }
 
-fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
+pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
     let mut names = vec![];
     for e in std::fs::read_dir(folder)? {
         let e = e?;

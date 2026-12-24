@@ -86,12 +86,12 @@ impl Index<'_> {
         match self.item(d) {
             Some((ast, item)) if let Some(made) = self.made_for_c(d, ast, item) => made,
             Some((ast, item)) if !self.head_of(ast, item).is_empty() => self.head_of(ast, item),
-            _ => self.program.path(d),
+            _ => self.path(d),
         }
     }
 
     pub fn declaration(&self, d: DefId) -> String {
-        let Some((ast, item)) = self.item(d) else { return self.program.path(d) };
+        let Some((ast, item)) = self.item(d) else { return self.path(d) };
         match ast.items[item].kind {
             ItemKind::Struct { fields, invariants, tuple: false, .. } if !ast.attrs[ast.items[item].attrs].iter().any(|a| a.applied && a.name.sym == C_NUMBER) => {
                 let open = self.brace(ast, item).unwrap_or(ast.items[item].tokens.end as usize);

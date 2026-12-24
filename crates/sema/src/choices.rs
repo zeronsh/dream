@@ -102,7 +102,7 @@ impl Cx<'_> {
     }
     pub fn root_modules(&self, home: DefId) -> Vec<Choice> {
         let known = |n: Symbol| match self.reach(home, n) {
-            Reach::Module(global) => self.modules.get(&Symbol::intern(global)),
+            Reach::Module(global) => self.modules.get(&Symbol::intern(&global)),
             _ => None,
         };
         self.first_names(home).into_iter().filter_map(|n| Some(Choice::of(n, Meaning::Def(*known(n)?), HERE))).collect()

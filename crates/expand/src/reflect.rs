@@ -356,7 +356,7 @@ impl Evaluator<'_> {
                 if self.subject != t.item && !matches!(n, "name" | "args" | "span" | "text") {
                     match t.item {
                         Some(r) => self.world.look_into(r),
-                        None => self.world.miss(),
+                        None => self.world.miss(self.here),
                     }
                 }
                 match n {
@@ -366,7 +366,7 @@ impl Evaluator<'_> {
                     "is_enum" => Value::Bool(is_enum),
                     "is_tuple" => Value::Bool(is_tuple),
                     "is_linear" => Value::Bool(linear),
-                    "module" => Value::str(self.world.module(t.item.map_or(t.module, |r| ModId(r.file))).name.clone()),
+                    "module" => Value::str(self.world.named(t.item.map_or(t.module, |r| ModId(r.file)))),
                     "args" => Value::list(t.args.clone()),
                     "span" => Value::Span(t.span),
                     "text" => Value::str(self.type_text(t)),
@@ -414,7 +414,7 @@ impl Evaluator<'_> {
                 self.param_field(&p, n)?
             }
             Value::Module(m) => match n {
-                "name" => Value::str(self.world.module(*m).name.clone()),
+                "name" => Value::str(self.world.named(*m)),
                 _ => return None,
             },
             Value::Attr(f) => match n {

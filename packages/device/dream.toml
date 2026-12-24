@@ -2,6 +2,7 @@
 name = "device"
 version = "0.1.0"
 public = ["device"]
+gives_back = true
 
 [from_std]
 device = "device"

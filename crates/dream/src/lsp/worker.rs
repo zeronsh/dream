@@ -112,6 +112,12 @@ impl Reports for Answer<'_> {
         let read: Vec<Json> = sources.packages.stamps().iter().map(|s| (*s.path.to_string_lossy()).into()).collect();
         send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("read", read.into()), ("done", done.into())]).to_string());
     }
+    fn lasts(&self) {
+        send(&Json::object([("lasts", true.into())]).to_string());
+    }
+    fn apart(&self) {
+        send(&Json::object([("apart", true.into())]).to_string());
+    }
     fn colored(&self, file: &SourceFile, pieces: &[Piece]) {
         send(&Json::object([("tokens", (*file.path.to_string_lossy()).into())]).to_string());
         send(&tokens(&file.text, self.units, pieces));
@@ -122,21 +128,22 @@ struct Question<'a> {
     task: &'a str,
     job: &'a Json,
     asked: &'a str,
+    program: Option<&'a Path>,
     files: &'a [PathBuf],
     units: Units,
 }
 
 fn answer(q: Question, texts: Texts) -> Result<Json, String> {
-    let Question { task, job, asked, files, units } = q;
+    let Question { task, job, asked, program, files, units } = q;
     let path = files[0].as_path();
     let keeps = job.get("cache") != &Json::Bool(false);
     let text = texts.get(path).cloned().unwrap_or_default();
     let at = position_of(job.get("position")).map_or(0, |p| Lines::new(&text, units).offset(p));
     if task == "completion" {
-        return complete(files, texts, at, job.get("snippets") == &Json::Bool(true), keeps, asked);
+        return complete(program, files, texts, at, job.get("snippets") == &Json::Bool(true), keeps, asked);
     }
     let wanted = if task == "references" { Wanted::Names } else { Wanted::NamesIn(path) };
-    let seen = live::ready(files, &texts, keeps, asked)?.look(&texts, wanted)?;
+    let seen = live::ready(program, files, &texts, keeps, asked)?.look(&texts, wanted)?;
     let at = seen.file(path).ok_or("the file is not part of the program")?.base + at as u32;
     let answers = Answers::new(&seen);
     Ok(match task {
@@ -170,9 +177,10 @@ pub fn run() -> ExitCode {
     let files: Vec<PathBuf> = documents.iter().map(|d| d.0.clone()).collect();
     let others = job.get("others").list().iter().filter_map(|d| Some((d.get("path").text()?.into(), d.get("text").text()?.into())));
     let texts: Texts = documents.into_iter().chain(others).collect();
+    let program = job.get("program").text().map(Path::new);
     let failed = match job.get("task").text() {
-        Some("analyze") => live::check(&files, &texts, job.get("cache") != &Json::Bool(false), &input, &Answer { units, main: &files[0] }).err(),
-        Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(Question { task, job: &job, asked: &input, files: &files, units }, texts).map(|a| send(&a.to_string())).err(),
+        Some("analyze") => live::check(program, &files, &texts, job.get("cache") != &Json::Bool(false), &input, &Answer { units, main: &files[0] }).err(),
+        Some(task @ ("hover" | "definition" | "references" | "highlight" | "completion")) => answer(Question { task, job: &job, asked: &input, program, files: &files, units }, texts).map(|a| send(&a.to_string())).err(),
         Some("outline") => {
             send(&outline(&path, text, units).to_string());
             None

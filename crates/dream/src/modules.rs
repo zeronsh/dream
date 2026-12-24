@@ -77,6 +77,7 @@ pub struct Loader {
     requested: FxHashSet<String>,
     texts: Texts,
     access: Option<Access>,
+    opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
 }
 
@@ -134,10 +135,13 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), access: None, whole_packages: false, loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), access: None, opened: None, whole_packages: false, loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
+    }
+    pub fn within(self, packages: Packages) -> Loader {
+        Loader { opened: Some(Arc::new(packages)), ..self }
     }
     pub fn with_opened(mut self, packages: Arc<Packages>) -> Loader {
         self.loaded.sources.packages = packages;
@@ -164,10 +168,16 @@ impl Loader {
         let texts = self.texts.iter().map(|(p, t)| (p.clone(), t.clone()));
         let folder = package_of(&self.root);
         let own = Package::new(folder, texts);
-        self.loaded.sources.packages = Arc::new(match self.access {
-            Some(access) => packages::open(folder, &self.root, own, access)?.with_tests(self.whole_packages),
-            None => Packages::new(own, String::new(), vec![], vec![], vec![]),
+        self.loaded.sources.packages = Arc::new(match (self.opened.take(), self.access) {
+            (Some(opened), _) => return self.load_found(opened, files, modules),
+            (None, Some(access)) => packages::open(folder, &self.root, own, access)?.with_tests(self.whole_packages),
+            (None, None) => Packages::new(own, String::new(), vec![], vec![], vec![]),
         });
+        self.load_found(self.loaded.sources.packages.clone(), files, modules)
+    }
+
+    fn load_found(&mut self, packages: Arc<Packages>, files: Vec<(PathBuf, String, Text)>, modules: &[String]) -> Result<(), String> {
+        self.loaded.sources.packages = packages;
         let mut found = vec![];
         for (path, module, text) in files {
             self.requested.insert(module.clone());
@@ -336,7 +346,7 @@ fn text_of(kept: &Kept, within: &str) -> Result<Text, String> {
 
 fn reached(packages: &Packages, from: &str, paths: Vec<Vec<&'static str>>) -> Vec<Vec<String>> {
     let to = |path: Vec<&'static str>| match packages.reach(from, path[0]) {
-        Reach::Module(first) => Some(std::iter::once(first).chain(path[1..].iter().copied()).map(str::to_owned).collect()),
+        Reach::Module(first) => Some(std::iter::once(first.into_owned()).chain(path[1..].iter().map(|p| p.to_string())).collect()),
         _ => None,
     };
     paths.into_iter().filter_map(to).collect()

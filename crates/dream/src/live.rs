@@ -5,11 +5,12 @@ use crate::damage::Damage;
 use crate::driver::{Built, Listener, REFRESH, Recorded, SUCCESS, WHOLE_BUILD, Whole, now, refresh_asked};
 use crate::front::Judge;
 use crate::library::Library;
-use crate::modules::{Loader, Stamp};
+use crate::modules::Stamp;
 use crate::rebuild::{self, Job};
 use crate::state::{Found, Loading, Made, Place, Read, Renewed, State};
 use crate::timing::Timings;
-use crate::{diagnostics, fingerprint, process};
+use crate::{diagnostics, fingerprint, process, space};
+use dream_store::Store;
 use dream_base::image;
 use dream_base::source::is_made;
 use dream_base::system::FORKS;
@@ -26,6 +27,8 @@ use std::path::{Path, PathBuf};
 pub trait Reports {
     fn found(&self, diags: Vec<Diag>, sources: &SourceMap, first_file: usize, done: bool);
     fn colored(&self, file: &SourceFile, pieces: &[Piece]);
+    fn apart(&self);
+    fn lasts(&self);
 }
 
 struct Check<'a> {
@@ -53,16 +56,20 @@ struct Opened<'a> {
 }
 
 impl<'a> Opened<'a> {
-    fn new(files: &'a [PathBuf], texts: &'a Texts, keeps: bool) -> Result<Opened<'a>, String> {
-        let origin = Origin::of(files, texts)?;
+    fn new(program: Option<&Path>, files: &'a [PathBuf], texts: &'a Texts, keeps: bool) -> Result<Opened<'a>, String> {
+        let origin = Origin::within(program, files, texts)?;
         let Ok(Request::Run(mut o)) = cli::parse([Command::Check.name().into(), OsString::from(&origin.root)].into_iter()) else { return Err("there is nothing to check".into()) };
+        if origin.project.merged().is_none() {
+            o = space::with_target_of_place(o)?;
+        }
         let in_std = origin.project.std.is_some();
         o.check_all = in_std;
+        dream_base::word::set_bits(if o.target.is_narrow() { 32 } else { 64 });
         if !keeps {
             o.cache = Cache::Off;
         }
         let library = if in_std { Library::default() } else { Library::for_a_program()? };
-        let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR));
+        let key = fingerprint::build_key(&o, &origin.root, Path::new(EDITOR)).map(|key| origin.project.merged().map_or(key, |m| m.with_parts(key)));
         let place = library.made.zip(key).zip(origin.project.cache_directory(&o)).and_then(|((made, key), directory)| Place::new(&directory.join("editor"), key, made));
         let (always, refresh) = refresh_asked();
         let whole = unsafe {
@@ -83,8 +90,8 @@ impl<'a> Opened<'a> {
     }
 }
 
-pub fn check(files: &[PathBuf], texts: &Texts, keeps: bool, asked: &str, reports: &dyn Reports) -> Result<(), String> {
-    let opened = Opened::new(files, texts, keeps)?;
+pub fn check(program: Option<&Path>, files: &[PathBuf], texts: &Texts, keeps: bool, asked: &str, reports: &dyn Reports) -> Result<(), String> {
+    let opened = Opened::new(program, files, texts, keeps)?;
     if let Some(state) = opened.state(asked)? {
         std::mem::forget(opened.library);
         return if opened.check.again(state, asked, opened.always, reports)? { Ok(()) } else { Err(process::start_over(WHOLE_BUILD)) };
@@ -101,8 +108,8 @@ enum Basis {
     Std(ManuallyDrop<Library>),
 }
 
-pub fn ready<'a>(files: &'a [PathBuf], texts: &'a Texts, keeps: bool, asked: &str) -> Result<Ready<'a>, String> {
-    let opened = Opened::new(files, texts, keeps)?;
+pub fn ready<'a>(program: Option<&Path>, files: &'a [PathBuf], texts: &'a Texts, keeps: bool, asked: &str) -> Result<Ready<'a>, String> {
+    let opened = Opened::new(program, files, texts, keeps)?;
     let state = opened.state(asked)?;
     let library = ManuallyDrop::new(opened.library);
     Ok(Ready { check: opened.check, basis: state.map_or(Basis::Std(library), Basis::State) })
@@ -118,7 +125,7 @@ impl Ready<'_> {
                     Wanted::Choices(path, at) => Look::Choices(path, at),
                     _ => Look::Names,
                 };
-                Ok(Analysis::after(library, shown, texts.clone(), look)?.seen())
+                Ok(Analysis::after(library, origin, texts.clone(), look)?.seen())
             }
         }
     }
@@ -127,9 +134,6 @@ impl Ready<'_> {
 impl Check<'_> {
     fn job(&self) -> Job<'_> {
         Job { o: &self.o, project: &self.origin.project, files: &self.origin.files, texts: self.texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }
-    }
-    fn ledger(&self) -> PathBuf {
-        self.origin.project.modules_root.join("dream.assume")
     }
     fn color(&self, reports: &dyn Reports, program: &Program, first: DefId, sources: &SourceMap, read: &Read, before: impl Fn(&Path) -> Option<Range<u32>>) {
         for path in self.shown {
@@ -165,8 +169,7 @@ impl Check<'_> {
     fn again(&self, state: &mut State, asked: &str, always: bool, reports: &dyn Reports) -> Result<bool, String> {
         let began = now();
         let before: Vec<(PathBuf, Range<u32>)> = state.loaded.sources.files[state.first_file..].iter().filter(|f| self.shown.contains(&f.path)).map(|f| (f.path.clone(), range_of(f))).collect();
-        let ledger = self.ledger();
-        let job = Job { ledger: Some(Recorded { path: &ledger, is_kept: false }), ..self.job() };
+        let job = Job { ledger: Some(Recorded { project: &self.origin.project, is_kept: false }), ..self.job() };
         let Some(built) = rebuild::rebuild(&job, state, &mut Timings::start(false), &mut vec![])? else { return Ok(false) };
         let succeeded = !matches!(built, Built::Nothing);
         let sources = &state.loaded.sources;
@@ -195,11 +198,14 @@ impl Check<'_> {
             (Some(_), None) => return Ok(()),
             (None, _) => None,
         };
+        let first_one = if FORKS && refresh.is_none() { place.as_ref().and_then(Place::reserve_first) } else { None };
+        first_one.iter().for_each(|_| reports.lasts());
         let began = now();
         let stamps: Vec<Stamp> = origin.files.iter().map(|f| Stamp::of(&f.0)).collect();
         image::begin();
         let names = ManuallyDrop::new(library.names);
-        let mut loader = Loader::new(&origin.project.modules_root, origin.project.std.clone(), library.loaded).with_packages(crate::packages::Access::Look).with_texts(texts.iter().map(|(path, text)| (path.clone(), Text::from(&**text))).collect());
+        let texts_again = || texts.iter().map(|(path, text)| (path.clone(), Text::from(&**text))).collect();
+        let mut loader = origin.project.loader(library.loaded, crate::packages::Access::Look, &texts_again())?.with_texts(texts_again());
         let first_file = loader.loaded.asts.len();
         loader.load(&origin.files, &[])?;
         let mut loaded = ManuallyDrop::new(loader.loaded);
@@ -208,6 +214,9 @@ impl Check<'_> {
         let (asts, sources) = { let l = &mut *loaded; (&mut l.asts, &mut l.sources) };
         let mut expanded = dream_expand::expand_with(asts, sources, &names, Default::default());
         found.expanded = std::mem::take(&mut expanded.diags);
+        if origin.project.merged().is_some() {
+            found.parsed.extend(space::know_imports(&mut loaded, first_file));
+        }
         let sources = &loaded.sources;
         let first = library.checked.program().defs.len();
         let mut judge = Judge { asts: &loaded.asts[first_file..], sources, real: None, first, damage: Damage::default() };
@@ -220,11 +229,18 @@ impl Check<'_> {
             reports.found(diagnostics::held_so_far(), sources, first_file, false);
             read.replace(Some(new));
         };
-        let whole = Whole { o, first_file, tested: loaded.asts.len() - first_file, loaded: &loaded, store: None, output: Path::new(process::NOWHERE), keep: place.is_some(), shows_at_once: false, lacks_std: false };
-        let ledger = self.ledger();
+        let store = origin.project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
+        let whole = Whole { o, first_file, tested: loaded.asts.len() - first_file, loaded: &loaded, store: store.as_ref(), output: Path::new(process::NOWHERE), keep: place.is_some(), shows_at_once: false, project: Some(&origin.project), lacks_std: false };
         let mut results = None;
         let listener = Listener { uses: Some(&uses), before_proofs: Some(&before_proofs) };
-        let built = whole.build(Some(Recorded { path: &ledger, is_kept: false }), library.checked, judge, &mut Timings::start(false), found, &mut results, &listener)?;
+        let built = whole.build(Some(Recorded { project: &self.origin.project, is_kept: false }), library.checked, judge, &mut Timings::start(false), found, &mut results, &listener)?;
+        if matches!(built, Built::Apart) {
+            reports.apart();
+            return Ok(());
+        }
+        if let (Some(store), None) = (store, &refresh) {
+            _ = store.commit();
+        }
         let diags = diagnostics::take_held().map_or(vec![], |h| h.0);
         let is_sound = !diags.iter().any(|d| d.code == diagnostics::INTERNAL);
         reports.found(diags, sources, first_file, true);
@@ -236,7 +252,10 @@ impl Check<'_> {
             let try_out = |state: &mut State, what| rebuild::try_out(&self.job(), state, what);
             match next {
                 Some(next) => place.save_next(next, state, try_out),
-                None if FORKS => place.save(state, false, try_out),
+                None if FORKS => {
+                    drop(first_one);
+                    place.save(state, false, try_out);
+                }
                 None => {
                     place.make_room();
                     let is_free = place.reserve_next().is_some();

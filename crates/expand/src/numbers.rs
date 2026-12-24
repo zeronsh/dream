@@ -13,7 +13,7 @@ const FUEL: i64 = 50_000_000;
 pub struct Numbers {
     names: OnceLock<Layer>,
     looked_into: Mutex<Vec<(u32, ItemId)>>,
-    missed: AtomicBool,
+    missed: Mutex<Vec<u32>>,
     found: Mutex<FxHashMap<(u32, ExprId), Result<i128, Diag>>>,
     whole: bool,
     refused: AtomicBool,
@@ -21,13 +21,13 @@ pub struct Numbers {
 
 impl Numbers {
     pub fn new(whole: bool) -> Numbers {
-        Numbers { names: OnceLock::new(), looked_into: Mutex::default(), missed: AtomicBool::new(false), found: Mutex::default(), whole, refused: AtomicBool::new(false) }
+        Numbers { names: OnceLock::new(), looked_into: Mutex::default(), missed: Mutex::default(), found: Mutex::default(), whole, refused: AtomicBool::new(false) }
     }
     pub fn refused(&self) -> bool {
         self.refused.load(Ordering::Relaxed)
     }
-    pub fn looked_into(self) -> (Vec<(u32, ItemId)>, bool) {
-        (self.looked_into.into_inner().unwrap(), self.missed.into_inner())
+    pub fn looked_into(self) -> (Vec<(u32, ItemId)>, Vec<u32>) {
+        (self.looked_into.into_inner().unwrap(), self.missed.into_inner().unwrap())
     }
 
     pub fn integer(&self, asts: &[Sheet], sm: &SourceMap, ast: &Ast, e: ExprId, ty: Symbol) -> Result<i128, Diag> {
@@ -67,7 +67,7 @@ impl Numbers {
             worker.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
         });
         self.looked_into.lock().unwrap().extend(world.noted());
-        self.missed.fetch_or(world.missed.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.missed.lock().unwrap().extend(world.missed());
         self.found.lock().unwrap().insert(key, n.clone());
         n
     }

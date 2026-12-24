@@ -2,6 +2,7 @@
 name = "terminal"
 version = "0.1.0"
 public = ["terminal"]
+gives_back = true
 
 [from_std]
 terminal = "terminal"

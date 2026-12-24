@@ -39,6 +39,12 @@ fn put_stamp(out: &mut Vec<u8>, s: &Stamp) {
     out.extend(path);
 }
 
+pub fn bytes_of(s: &Stamp) -> Vec<u8> {
+    let mut out = vec![];
+    put_stamp(&mut out, s);
+    out
+}
+
 fn shown_if_unchanged(data: &[u8]) -> Option<Shown> {
     let (failed, data) = data.split_first()?;
     let (len, data) = data.split_at_checked(8)?;

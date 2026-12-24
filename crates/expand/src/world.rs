@@ -3,7 +3,6 @@ use dream_base::packages::Reach;
 use dream_ast::*;
 use dream_base::{FxHashMap, FxHashSet, List, SourceMap, Symbol, sym};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct ItemRef {
@@ -91,7 +90,7 @@ pub struct World<'a> {
     looked_into: Mutex<Vec<ItemRef>>,
     pub is_settled: bool,
     noted_from: usize,
-    pub missed: AtomicBool,
+    missed: Mutex<Vec<u32>>,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 9] = [
@@ -132,7 +131,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: AtomicBool::new(false), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -144,7 +143,7 @@ impl<'a> World<'a> {
         w
     }
     pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: AtomicBool::new(false), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), is_settled: false, noted_from: old.files() };
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
         for (i, root) in roots.iter().enumerate() {
@@ -184,8 +183,14 @@ impl<'a> World<'a> {
     pub fn noted(&self) -> Vec<(u32, ItemId)> {
         self.looked_into.lock().unwrap().iter().map(|r| (r.file, r.item)).collect()
     }
-    pub fn miss(&self) {
-        self.missed.store(true, Ordering::Relaxed);
+    pub fn miss(&self, by: ModId) {
+        let mut all = self.missed.lock().unwrap();
+        if !all.contains(&by.0) {
+            all.push(by.0);
+        }
+    }
+    pub fn missed(&self) -> Vec<u32> {
+        self.missed.lock().unwrap().clone()
     }
     pub fn looked_into(self) -> Vec<ItemRef> {
         self.looked_into.into_inner().unwrap()
@@ -210,6 +215,9 @@ impl<'a> World<'a> {
     pub fn module(&self, m: ModId) -> &Module {
         let i = m.0 as usize;
         self.old.modules.get(i).unwrap_or_else(|| &self.new.modules[i - self.old.modules.len()])
+    }
+    pub fn named(&self, m: ModId) -> String {
+        self.sm.packages.named(&self.module(m).name).into_owned()
     }
     pub fn module_of(&self, r: ItemRef) -> &Module {
         self.module(ModId(r.file))
@@ -397,7 +405,7 @@ impl<'a> World<'a> {
     }
     fn reached(&self, from: &str, first: Symbol) -> Symbol {
         match self.sm.packages.reach(from, first.as_str()) {
-            Reach::Module(global) => Symbol::intern(global),
+            Reach::Module(global) => Symbol::intern(&global),
             Reach::Unlisted(_) | Reach::Outside => sym::EMPTY,
         }
     }

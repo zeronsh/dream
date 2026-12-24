@@ -778,3 +778,68 @@ fn a_package_beside_the_program_is_the_file_that_is_open() {
     assert!(c.codes("app/src/main.dream", 1).iter().all(|c| c.starts_with('W')));
     c.finish();
 }
+
+#[test]
+fn a_file_that_no_import_reaches_is_not_offered() {
+    let mut c = Client::ready("unreached", EVERYTHING);
+    let main = "fn main() needs Out {\n    Out.println(\"{square_of(3)}\")\n}\n";
+    let tables = "pub fn square_of(n: u32) -> u32 { n * n }\n";
+    c.save("app/main.dream", main);
+    c.save("lib/tables.dream", tables);
+    c.open("lib/tables.dream", tables);
+    c.open("app/main.dream", main);
+    let uri = c.uri("app/main.dream");
+    let m = c.wait(|m| m.get("method").text() == Some("textDocument/publishDiagnostics") && m.at("params.uri").text() == Some(&uri) && !m.at("params.diagnostics").list().is_empty());
+    let message = m.at("params.diagnostics").list()[0].get("message").text().unwrap().to_owned();
+    assert!(message.contains("no `square_of` in scope") && !message.contains("bring it into scope"), "{message}");
+    c.finish();
+}
+
+#[test]
+fn every_member_of_a_workspace_is_seen_from_every_other() {
+    let mut c = Client::ready("workspace", EVERYTHING);
+    let core = "pub fn double(n: u32) -> u64 {\n    n as u64 * 2\n}\n";
+    let main = "use core.double\nuse part.three\n\nfn main() needs Out {\n    Out.println(\"{double(three())}\")\n}\n";
+    let extra = "use part.three\n\npub fn six() -> u32 {\n    three() + three() + \"a\"\n}\n";
+    c.save("dream.toml", "[workspace]\n");
+    c.save("packages/core/dream.toml", "[package]\nname = \"core\"\nversion = \"0.1.0\"\n");
+    c.save("packages/core/src/core.dream", core);
+    c.save("apps/one/src/main.dream", main);
+    c.save("apps/one/src/part.dream", "pub fn three() -> u32 {\n    3\n}\n");
+    c.save("apps/one/src/extra.dream", extra);
+    c.save("apps/two/main.dream", "use core.double\n\nfn main() needs Out {\n    Out.println(\"{double(4)}\")\n}\n");
+    c.open("packages/core/src/core.dream", core);
+    assert_eq!(c.codes("packages/core/src/core.dream", 1), [""; 0]);
+    let answer = c.request("textDocument/references", c.at("packages/core/src/core.dream", core, nth(core, "double", 0)));
+    let mut files: Vec<String> = answer.get("result").list().iter().map(|l| l.get("uri").text().unwrap().to_owned()).collect();
+    files.sort();
+    files.dedup();
+    assert_eq!(files, ["apps/one/src/main.dream", "apps/two/main.dream", "packages/core/src/core.dream"].map(|f| c.uri(f)));
+
+    c.change("packages/core/src/core.dream", 2, &[(None, &core.replace("double", "twice"))]);
+    let is_found = |c: &mut Client, name: &str| {
+        let uri = c.uri(name);
+        let m = c.wait(|m| m.get("method").text() == Some("textDocument/publishDiagnostics") && m.at("params.uri").text() == Some(&uri) && !m.at("params.diagnostics").list().is_empty());
+        m.at("params.diagnostics").list()[0].get("code").text().unwrap().to_owned()
+    };
+    assert!(is_found(&mut c, "apps/one/src/main.dream").starts_with('E'));
+    assert!(is_found(&mut c, "apps/two/main.dream").starts_with('E'));
+    c.change("packages/core/src/core.dream", 3, &[(None, core)]);
+
+    c.open("apps/one/src/extra.dream", extra);
+    assert!(c.codes("apps/one/src/extra.dream", 1).iter().any(|c| c.starts_with('E') && c.ends_with(" 3")));
+    c.open("apps/one/src/main.dream", main);
+    assert!(c.codes("apps/one/src/main.dream", 1).is_empty());
+    let answer = c.request("textDocument/definition", c.at("apps/one/src/main.dream", main, nth(main, "double(", 0)));
+    assert_eq!(answer.get("result").list()[0].get("uri").text(), Some(&c.uri("packages/core/src/core.dream")[..]));
+    let shown = c.hover("apps/one/src/main.dream", main, nth(main, "three())", 0));
+    assert!(shown.contains("in `part`") && !shown.contains('@'), "{shown}");
+
+    c.save("packages/new/dream.toml", "[package]\nname = \"new\"\nversion = \"0.1.0\"\n");
+    c.save("packages/new/src/new.dream", "pub fn nine() -> u32 {\n    9\n}\n");
+    let made = object(&[("uri", c.uri("packages/new/dream.toml").into()), ("type", 1u32.into())]);
+    c.notify("workspace/didChangeWatchedFiles", object(&[("changes", vec![made].into())]));
+    c.change("apps/one/src/main.dream", 2, &[(None, &main.replace("part.three", "new.nine as three"))]);
+    assert!(c.codes("apps/one/src/main.dream", 2).is_empty());
+    c.finish();
+}

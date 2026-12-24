@@ -330,7 +330,7 @@ const USUAL_BASE: u64 = 0x10_0000;
 const USUAL_BASE_ON_ARM: u64 = 0x4020_0000;
 
 pub fn image_shape(cx: &Cx) -> Option<dream_ir::ImageShape> {
-    let d = cx.p.image()?;
+    let d = cx.p.image(cx.p.main?)?;
     let ty = cx.p.consts[&d];
     let TyKind::Adt(def, _) = ty.kind() else { return None };
     let image = evaluate(cx, (d, &[], WHOLE), ty).ok()?;

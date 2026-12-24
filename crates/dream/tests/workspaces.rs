@@ -1,0 +1,460 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Place {
+    folder: PathBuf,
+}
+
+fn said(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+}
+
+fn git(folder: &Path, args: &[&str]) {
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"];
+    let out = Command::new("git").arg("-C").arg(folder).args(identity).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+const CORE: &str = "pub fn double(n: u32) -> u32 { n *% 2 }\n\npub fn half(n: u32) -> u32 { n / 2 }\n\ntest \"double\" {\n    for n in 0u32..9 { assert double(n) == n +% n }\n}\n\ntest \"half\" {\n    assert half(4) == 2\n}\n";
+const WEB: &str = "use core.double\n\npub fn page(n: u32) -> u32 { double(n) +% 1 }\n\ntest \"page\" {\n    for n in 0u32..9 { assert page(n) == n +% n +% 1 }\n}\n";
+const SHOP: &str = "use web.page\nuse names.own\n\nfn main() needs Out {\n    Out.println(\"shop {page(1)} {own()}\")\n}\n";
+const DESK: &str = "use core.half\nuse names.own\n\nfn main() needs Out {\n    Out.println(\"desk {half(8)} {own()}\")\n}\n";
+
+impl Place {
+    fn empty(name: &str) -> Place {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("workspaces").join(name);
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        Place { folder: folder.canonicalize().unwrap() }
+    }
+    fn new(name: &str) -> Place {
+        let p = Place::empty(name);
+        p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+        p.package("core", CORE);
+        p.package("web", WEB);
+        p.write("apps/shop/src/main.dream", SHOP);
+        p.write("apps/shop/src/names.dream", "pub fn own() -> u32 { 1 }\n\ntest \"names of the shop\" {\n    assert own() == 1\n}\n");
+        p.write("apps/desk/main.dream", DESK);
+        p.write("apps/desk/names.dream", "pub fn own() -> str { \"two\" }\n\ntest \"names of the desk\" {\n    assert own() == \"two\"\n}\n");
+        p
+    }
+    fn package(&self, name: &str, text: &str) {
+        self.write(&format!("packages/{name}/dream.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"));
+        self.write(&format!("packages/{name}/src/{name}.dream"), text);
+    }
+    fn write(&self, path: &str, text: &str) {
+        let at = self.folder.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.folder.join(path)).unwrap()
+    }
+    fn dream(&self, folder: &str, args: &[&str]) -> Output {
+        let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages-cache");
+        Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(self.folder.join(folder)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("XDG_CACHE_HOME", cache).output().unwrap()
+    }
+    #[track_caller]
+    fn succeeds(&self, folder: &str, args: &[&str]) -> String {
+        let o = self.dream(folder, args);
+        assert!(o.status.success(), "dream {args:?} in `{folder}`: {}", said(&o));
+        said(&o)
+    }
+    #[track_caller]
+    fn fails(&self, folder: &str, args: &[&str], wanted: &[&str]) -> String {
+        let o = self.dream(folder, args);
+        let text = said(&o);
+        assert_eq!(o.status.code(), Some(1), "dream {args:?} in `{folder}`: {text}");
+        wanted.iter().for_each(|w| assert!(text.contains(w), "dream {args:?} does not say `{w}`:\n{text}"));
+        text
+    }
+    #[track_caller]
+    fn tested(&self, folder: &str, args: &[&str], counts: &str) {
+        let o = self.dream(folder, &[&["test"], args].concat());
+        assert!(said(&o).lines().any(|l| l == counts), "dream test {args:?} does not say `{counts}`:\n{}", said(&o));
+        assert_eq!(o.status.success(), counts.contains(" 0 failed"), "{}", said(&o));
+    }
+    fn built(&self, name: &str) -> PathBuf {
+        self.folder.join(".dream/build").join(name).with_added_extension(std::env::consts::EXE_EXTENSION)
+    }
+    fn runs(&self, name: &str) -> String {
+        let o = Command::new(self.built(name)).output().unwrap_or_else(|e| panic!("{name}: {e}"));
+        said(&o)
+    }
+}
+
+#[test]
+fn all_members_are_checked_built_and_tested_at_once() {
+    let p = Place::new("at-once");
+    p.succeeds("", &["check", "."]);
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 3 1\n".into(), "desk 4 two\n".into()));
+    p.tested("", &["."], "5 passed, 0 failed");
+    assert_eq!(p.succeeds("", &["run", "shop"]), "shop 3 1\n");
+    assert_eq!(p.succeeds("", &["run", "apps/desk"]), "desk 4 two\n");
+    assert_eq!(p.succeeds("apps/shop", &["run"]), "shop 3 1\n");
+    assert!(!p.folder.join("apps/shop/.dream").exists() && !p.folder.join("dream.lock").exists());
+
+    p.package("core", &CORE.replace("n / 2", "n / two"));
+    let text = p.fails("", &["check", "."], &["packages/core/src/core.dream:3:", "two"]);
+    assert_eq!(text.matches("error[E").count(), 1, "{text}");
+    p.fails("apps/desk", &["check"], &["core.dream:3:"]);
+    p.fails("", &["check", "web"], &["core.dream:3:"]);
+    p.package("core", CORE);
+    p.write("apps/desk/main.dream", &DESK.replace("own()}", "own() + 1}"));
+    p.fails("", &["build"], &["apps/desk/main.dream:5:"]);
+    p.succeeds("", &["check", "packages"]);
+    p.succeeds("", &["check", "shop", "core"]);
+    p.fails("", &["check", "nothing"], &["nothing"]);
+    p.write("apps/desk/main.dream", &DESK.replace("use names.own\n", "use names\n").replace("use core.half\n", ""));
+    let text = p.fails("", &["check", "."], &["`use names.own`", "`use core.half`"]);
+    assert!(!text.contains('@'), "{text}");
+}
+
+#[test]
+fn a_program_that_is_built_is_there_whatever_was_chosen_before() {
+    let p = Place::new("chosen");
+    p.succeeds("", &["build", "."]);
+    std::fs::remove_file(p.built("shop")).unwrap();
+    p.succeeds("", &["build", "."]);
+    assert_eq!(p.runs("shop"), "shop 3 1\n");
+    p.package("web", &WEB.replace("+% 1", "+% 2"));
+    p.succeeds("", &["build", "desk"]);
+    p.succeeds("", &["build", "apps"]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 4 1\n".into(), "desk 4 two\n".into()));
+    for release in [true, false, true] {
+        p.package("core", &CORE.replace("*% 2", if release { "*% 5" } else { "*% 3" }));
+        p.succeeds("", if release { &["build", ".", "--release"] } else { &["build", "."] });
+        assert_eq!(p.runs("shop"), if release { "shop 7 1\n" } else { "shop 5 1\n" });
+    }
+    p.write("apps/shop/src/main.dream", &SHOP.replace("shop ", "store "));
+    p.write("apps/new/main.dream", "fn main() needs Out {\n    Out.println(\"new\")\n}\n");
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("new")), ("store 7 1\n".into(), "new\n".into()));
+}
+
+#[test]
+fn only_tests_that_an_edit_reaches_run_again() {
+    let p = Place::new("tests");
+    p.tested("", &["."], "5 passed, 0 failed");
+    p.tested("", &["."], "0 passed, 0 failed, 5 unchanged");
+    p.tested("", &[".", "--again"], "5 passed, 0 failed");
+    p.package("core", &CORE.replace("n *% 2", "n *% 2 +% (n >> 20)"));
+    p.tested("", &["."], "2 passed, 0 failed, 3 unchanged");
+    p.package("core", &CORE.replace("*% 2", "*% 3"));
+    for _ in 0..2 {
+        p.tested("", &["."], "0 passed, 2 failed, 3 unchanged");
+    }
+    let json = p.dream("", &["test", ".", "--json"]);
+    let text = String::from_utf8_lossy(&json.stdout).into_owned();
+    assert_eq!((text.matches("\"unchanged\":true").count(), text.matches("\"passed\":false").count()), (3, 2), "{text}");
+    p.package("core", CORE);
+    p.tested("", &["."], "0 passed, 0 failed, 5 unchanged");
+    p.tested("", &["core", "web"], "0 passed, 0 failed, 3 unchanged");
+    p.tested("", &["packages", "apps/desk"], "0 passed, 0 failed, 4 unchanged");
+    p.tested("", &["apps"], "0 passed, 0 failed, 2 unchanged");
+}
+
+#[test]
+fn a_test_that_reads_the_world_always_runs_again() {
+    let p = Place::new("world");
+    p.package("web", "use std.os.OsClock\n\ntest \"the time goes on\" {\n    provide Clock = OsClock {}\n    assert Clock.now().nanos > 0\n}\n\ntest \"only numbers\" {\n    for n in 0u32..9 { assert n +% n == n *% 2 }\n}\n");
+    p.tested("", &["web"], "2 passed, 0 failed");
+    p.tested("", &["web"], "1 passed, 0 failed, 1 unchanged");
+}
+
+#[test]
+fn members_that_would_disturb_each_other_are_worked_on_alone() {
+    let p = Place::new("apart");
+    p.package("web", "pub struct Page { pub n: u32 }\n");
+    let shows = |text: &str| format!("use web.Page\n\nimpl Display for Page {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{text}\") }}\n}}\n\nfn main() needs Out {{\n    Out.println(\"{{Page {{ n: 3 }}}}\")\n}}\n");
+    p.write("apps/shop/src/main.dream", &shows("shop {self.n}"));
+    p.write("apps/desk/main.dream", &shows("desk {self.n}"));
+    for how in ["check", "build", "test"] {
+        p.succeeds("", &[how, ".", "--no-cache"]);
+        std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    }
+    p.succeeds("", &["check", "."]);
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 3\n".into(), "desk 3\n".into()));
+    p.write("apps/desk/main.dream", &DESK.replace("half(8)", "half(6)"));
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 3\n".into(), "desk 3 two\n".into()));
+}
+
+#[test]
+fn what_comes_from_outside_is_listed_once_at_the_root() {
+    let p = Place::new("outside");
+    p.write("beside/dream.toml", "[package]\nname = \"beside\"\nversion = \"2.0.0\"\n");
+    p.write("beside/src/beside.dream", "pub fn nine() -> u32 { 9 }\n");
+    p.fails("apps/shop", &["add", "../../beside"], &["\"beside\" to `members`", "dream.toml"]);
+    std::fs::rename(p.folder.join("beside"), p.folder.with_file_name("outside-beside")).unwrap_or_else(|_| {
+        std::fs::remove_dir_all(p.folder.with_file_name("outside-beside")).unwrap();
+        std::fs::rename(p.folder.join("beside"), p.folder.with_file_name("outside-beside")).unwrap();
+    });
+    assert!(p.succeeds("apps/shop", &["add", "../../packages/core"]).contains("`use core` is enough"));
+    p.succeeds("apps/shop", &["add", "../../../outside-beside"]);
+    assert!(p.read("dream.toml").contains("beside = { path = \"../outside-beside\" }") && p.read("dream.toml").contains("[workspace]"));
+    assert!(p.read("dream.lock").contains("beside") && !p.folder.join("apps/shop/dream.toml").exists());
+    p.write("apps/desk/main.dream", &DESK.replace("use core.half", "use beside.nine as half").replace("half(8)", "half()"));
+    p.package("web", &WEB.replace("use core.double", "use beside.nine\nuse core.double").replace("+% 1", "+% nine()").replace("+% n +% 1 }", "+% n +% 9 }"));
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 11 1\n".into(), "desk 9 two\n".into()));
+    p.tested("", &["."], "5 passed, 0 failed");
+    assert_eq!(p.succeeds("apps/desk", &["update"]), "nothing is newer\n");
+
+    p.write("packages/web/dream.toml", "[package]\nname = \"web\"\nversion = \"0.1.0\"\n\n[dependencies]\nbeside = { path = \"../../../outside-beside\" }\n");
+    p.fails("", &["check", "."], &["packages/web/dream.toml:6", "listed once, at its root", "`use beside` is enough"]);
+    p.write("packages/web/dream.toml", "[package]\nname = \"web\"\nversion = \"0.1.0\"\n");
+    p.succeeds("apps/desk", &["remove", "beside"]);
+    assert!(!p.read("dream.toml").contains("beside"));
+    p.fails("", &["check", "."], &["there is no module `beside`"]);
+}
+
+#[test]
+fn trusted_code_of_members_is_accepted_by_nobody_and_that_of_others_once_for_all() {
+    let p = Place::new("trust");
+    let trusted = "@trusted\n\nuse std.memory.ready\n\npub fn first(at: ptr<u32>) -> u32\n    requires ready(at, 1)\n{\n    at.load()\n}\n\npub fn one() -> u32 { 1 }\n";
+    p.package("web", trusted);
+    p.write("apps/shop/src/main.dream", "use web.one\n\nfn main() needs Out {\n    Out.println(\"{one()}\")\n}\n");
+    let own = p.succeeds("", &["build", "."]);
+    assert!(!own.contains("E0723"), "{own}");
+    let other = Place::empty("trust-other");
+    other.write("dream.toml", "[package]\nname = \"other\"\nversion = \"1.0.0\"\n");
+    other.write("src/other.dream", trusted);
+    p.succeeds("", &["add", "../trust-other"]);
+    for app in ["shop/src", "desk"] {
+        p.write(&format!("apps/{app}/main.dream"), "use other.one\n\nfn main() needs Out {\n    Out.println(\"{one()}\")\n}\n");
+    }
+    p.fails("", &["check", "."], &["E0723", "other"]);
+    p.succeeds("apps/desk", &["trust", "--accept", "other"]);
+    assert!(p.read("dream.lock").contains("accepted"), "{}", p.read("dream.lock"));
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("1\n".into(), "1\n".into()));
+    p.succeeds("apps/shop", &["check"]);
+}
+
+#[test]
+fn packages_in_a_circle_are_named_whoever_is_looked_at() {
+    let p = Place::new("circle");
+    p.package("core", &format!("use web.page as other\n\n{CORE}"));
+    p.fails("", &["check", "."], &["E0725", "`core` -> `web` -> `core`"]);
+    p.fails("", &["check", "core"], &["E0725", "circle"]);
+    p.package("core", CORE);
+    p.succeeds("", &["check", "."]);
+}
+
+#[test]
+fn a_folder_with_members_that_is_no_workspace_says_how_to_become_one() {
+    let p = Place::new("hint");
+    let root = p.read("dream.toml");
+    std::fs::remove_file(p.folder.join("dream.toml")).unwrap();
+    p.fails("", &["check", "."], &["[workspace]", "members = [\"apps\", \"packages\"]"]);
+    p.write("dream.toml", "[workspace]\nmembers = [\"apps\", \"packages\"]\n");
+    p.succeeds("", &["check", "."]);
+    p.write("dream.toml", "[workspace]\n");
+    p.succeeds("", &["check", "."]);
+    p.write("dream.toml", &root);
+}
+
+#[test]
+fn a_new_member_says_where_it_belongs() {
+    let p = Place::new("new");
+    assert!(p.succeeds("", &["new", "--package", "packages/numbers"]).contains("use it with `use numbers`"));
+    assert!(p.succeeds("apps", &["new", "till"]).contains("it belongs to ../dream.toml"));
+    assert!(p.succeeds("", &["new", "tools/count"]).contains("add \"tools/count\" to `members`"));
+    let ignores = |f: &str| p.folder.join(f).join(".gitignore").exists();
+    assert!(!ignores("packages/numbers") && !ignores("apps/till") && ignores("tools/count"));
+    p.write("apps/till/src/main.dream", "use numbers.double\n\nfn main() needs Out {\n    Out.println(\"{double(21)}\")\n}\n");
+    assert_eq!(p.succeeds("", &["run", "till"]), "42\n");
+    p.tested("", &["."], "6 passed, 0 failed");
+}
+
+#[test]
+fn formatting_the_root_formats_its_members_and_nothing_else() {
+    let p = Place::new("fmt");
+    let ugly = "fn main( ) { }\n";
+    p.write("tests/wrong.dream", ugly);
+    p.write("apps/shop/src/names.dream", "pub fn own( ) -> u32 { 1 }\n");
+    p.fails("", &["fmt", "--check", "."], &["names.dream"]);
+    p.succeeds("", &["fmt"]);
+    assert_eq!(p.read("apps/shop/src/names.dream"), "pub fn own() -> u32 { 1 }\n");
+    assert_eq!(p.read("tests/wrong.dream"), ugly);
+    p.succeeds("", &["fmt", "tests"]);
+    assert_ne!(p.read("tests/wrong.dream"), ugly);
+}
+
+#[test]
+fn every_package_is_compared_with_its_own_last_version() {
+    let p = Place::new("compare");
+    git(&p.folder, &["init", "-q"]);
+    p.write(".gitignore", ".dream\n");
+    git(&p.folder, &["add", "-A"]);
+    git(&p.folder, &["commit", "-q", "-m", "x"]);
+    let text = p.succeeds("", &["compare"]);
+    assert!(text.contains("core: no tag is a version of it yet") && text.contains("web: no tag"), "{text}");
+    git(&p.folder, &["tag", "core-v0.1.0"]);
+    git(&p.folder, &["tag", "web-v0.1.0"]);
+    p.package("core", &CORE.replace("half", "part"));
+    p.package("web", &WEB.replace("page(n: u32) -> u32 { double(n) +% 1 }", "page(n: u32) -> u64 { double(n) as u64 }").replace("n +% n +% 1", "(n +% n) as u64"));
+    p.fails("", &["compare"], &["fn core.half is gone", "fn web.page: result was `u32` and is `u64`"]);
+    let one = p.fails("", &["compare", "core"], &["fn core.half is gone"]);
+    assert!(!one.contains("web"), "{one}");
+    p.write("packages/core/dream.toml", "[package]\nname = \"core\"\nversion = \"0.2.0\"\n");
+    p.succeeds("", &["compare", "packages/core", "core-v0.1.0"]);
+}
+
+#[test]
+fn names_are_looked_up_in_all_members() {
+    let p = Place::new("names");
+    let text = p.succeeds("", &["query", "core.double"]);
+    assert!(text.contains("packages/core/src/core.dream:1:8") && text.contains("packages/web/src/web.dream:3:"), "{text}");
+    let text = p.succeeds("", &["query", "packages/core/src/core.dream:3:8"]);
+    assert!(text.contains("apps/desk/main.dream:5:"), "{text}");
+    let text = p.succeeds("", &["query", "own"]);
+    assert!(text.contains("apps/desk/names.dream:1:") && text.contains("apps/shop/src/names.dream:1:") && !text.contains('@'), "{text}");
+    let text = p.succeeds("", &["api"]);
+    assert!(text.contains("\ncore: double half") && text.contains("\nprograms: apps/desk apps/shop"), "{text}");
+    assert!(p.succeeds("", &["api", "web.page"]).contains("fn page(n: u32) -> u32  [web]"));
+}
+
+#[test]
+fn a_member_is_used_from_other_repositories_as_a_package_alone() {
+    let p = Place::new("published");
+    p.package("web", &WEB.replace("page", "sheet"));
+    git(&p.folder, &["init", "-q"]);
+    p.write(".gitignore", ".dream\n");
+    git(&p.folder, &["add", "-A"]);
+    git(&p.folder, &["commit", "-q", "-m", "x"]);
+    git(&p.folder, &["tag", "web-v0.1.0"]);
+    let user = Place::empty("published-user");
+    let address = format!("file://{}", p.folder.display());
+    user.write("src/main.dream", "use web.sheet\n\nfn main() needs Out {\n    Out.println(\"{sheet(2)}\")\n}\n");
+    user.succeeds("", &["add", &address, "--folder=packages/web"]);
+    assert_eq!(user.succeeds("", &["run"]).lines().last(), Some("5"));
+    assert!(user.read("dream.lock").contains("name = \"core\""), "{}", user.read("dream.lock"));
+}
+
+#[test]
+fn members_for_another_system_are_built_for_it() {
+    let p = Place::new("targets");
+    p.write("apps/kernel/dream.toml", "[program]\ntarget = \"wasm32-wasi\"\n");
+    p.write("apps/kernel/main.dream", "use core.double\n\nfn main() needs Out {\n    Out.println(\"{double(2)}\")\n}\n");
+    p.succeeds("", &["check", "."]);
+    p.succeeds("", &["build", "."]);
+    assert!(std::fs::read(p.folder.join(".dream/build/kernel.wasm")).unwrap().starts_with(b"\0asm"));
+    assert_eq!(p.runs("shop"), "shop 3 1\n");
+    p.write("apps/kernel/dream.toml", "[program]\ntarget = \"wasm32\"\n");
+    p.fails("", &["check", "."], &["unknown target `wasm32`"]);
+}
+
+#[test]
+fn a_program_is_the_same_whether_it_is_built_alone_or_with_all_others() {
+    let p = Place::new("alone");
+    p.write("packages/core/src/core.proof.dream", "ghost fn nothing() {}\n");
+    p.write("apps/desk/main.dream", &DESK.replace("use core.half\nuse names.own", "use names.own\nuse web.page\nuse core.half").replace("half(8)", "half(page(4))"));
+    for how in ["--debug", "--release"] {
+        p.succeeds("", &["build", ".", how]);
+        for (name, folder) in [("shop", "apps/shop"), ("desk", "apps/desk")] {
+            let alone = p.folder.join("alone").with_added_extension(std::env::consts::EXE_EXTENSION);
+            p.succeeds("", &["build", folder, how, "-o", alone.to_str().unwrap()]);
+            assert!(std::fs::read(&alone).unwrap() == std::fs::read(p.built(name)).unwrap(), "{name} {how}");
+        }
+    }
+}
+
+#[test]
+fn a_macro_sees_the_module_of_a_type_under_the_name_it_has_in_its_program() {
+    const PLACED: &str = "pub trait Placed {\n    fn place() -> str\n}\n\npub comptime fn derive_placed(t: Type) -> Code {\n    let at = \"{t.module}.{t.name}\"\n    quote {\n        impl Placed for $t {\n            fn place() -> str { $at }\n        }\n    }\n}\n\n@derive(Placed)\npub struct Price { pub cents: u32 }\n\n";
+    let p = Place::new("modules");
+    p.package("core", &format!("{PLACED}{CORE}"));
+    p.write("apps/desk/names.dream", "use core.{Placed, derive_placed}\n\n@derive(Placed)\npub struct Order { pub n: u32 }\n");
+    p.write("apps/desk/main.dream", "use core.{Placed, Price}\nuse names.Order\n\nfn main() needs Out {\n    Out.println(\"{Order.place()} {Price.place()}\")\n}\n");
+    p.succeeds("", &["build", "."]);
+    assert_eq!(p.runs("desk"), "names.Order core.Price\n");
+    assert_eq!(p.succeeds("apps/desk", &["run"]), "names.Order core.Price\n");
+}
+
+#[test]
+fn what_several_threads_may_use_is_judged_in_every_program() {
+    const SIZES: &str = "pub fn sizes(xs: [u64]) -> Vec<usize>\n    needs shared Alloc\n{\n    xs.par_map(|x| \"{x}\".len)\n}\n\n";
+    let p = Place::new("threads");
+    p.package("core", &format!("{SIZES}{CORE}"));
+    let desk = |needs: &str, sum: &str| p.write("apps/desk/main.dream", &format!("use core.sizes\n\nfn main()\n    needs Out, {needs}\n{{\n    Out.println(\"{{{sum}}}\")\n}}\n"));
+    desk("Alloc", "1");
+    p.succeeds("", &["build", "."]);
+    for _ in 0..2 {
+        desk("Alloc", "sizes([7, 100]).len");
+        p.fails("", &["check", "."], &["E0514", "apps/desk/main.dream:6:"]);
+        p.fails("", &["build", "."], &["E0514", "apps/desk/main.dream:6:"]);
+        desk("shared Alloc", "sizes([7, 100]).len");
+        p.succeeds("", &["build", "."]);
+        assert_eq!((p.runs("desk"), p.runs("shop")), ("2\n".into(), "shop 3 1\n".into()));
+    }
+    p.tested("", &["."], "4 passed, 0 failed");
+    desk("shared Alloc, shared Io", "1");
+    let whole = p.dream("", &["check", "."]);
+    let alone = p.dream("apps/desk", &["check"]);
+    assert_eq!((whole.status.code(), said(&whole)), (alone.status.code(), said(&alone).replace("main.dream:", "apps/desk/main.dream:")));
+}
+
+#[test]
+fn types_of_two_modules_with_one_name_are_not_taken_for_each_other() {
+    let p = Place::new("two-of-a-name");
+    p.package("core", &format!("use std.pack.Pack\n\n@derive(Pack)\npub struct Price {{ pub cents: u32 }}\n\n{CORE}"));
+    p.package("web", &format!("use std.pack.Pack\nuse core.Price\n\n@derive(Pack)\npub struct Page {{ pub price: Price }}\n\n{WEB}"));
+    p.write("apps/desk/core.dream", "use std.pack.Pack\nuse web.Page\n\n@derive(Pack)\npub struct Price { pub page: Page }\n");
+    p.write("apps/desk/main.dream", "use std.pack.shape_of\nuse core.Price\n\nfn main() needs Out, Alloc {\n    Out.println(\"{shape_of<Price>()}\")\n}\n");
+    p.succeeds("", &["build", "."]);
+    assert_eq!(p.runs("desk"), "{page:{price:{cents:u32}}}\n");
+    assert_eq!(p.succeeds("apps/desk", &["run"]), "{page:{price:{cents:u32}}}\n");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn debug_information_is_named_after_the_main_file_of_its_own_program() {
+    let p = Place::new("units");
+    p.succeeds("", &["build", "."]);
+    for (name, main) in [("shop", "apps/shop/src/main.dream"), ("desk", "apps/desk/main.dream")] {
+        let wanted = format!("dream\0{main}\0.\0");
+        assert!(std::fs::read(p.built(name)).unwrap().windows(wanted.len()).any(|w| w == wanted.as_bytes()), "{name}");
+    }
+}
+
+#[test]
+fn the_map_of_a_wasm_module_names_the_files_of_its_own_program() {
+    let p = Place::new("wasm-maps");
+    p.succeeds("", &["build", ".", "--target=wasm32-wasi"]);
+    for (name, own, other) in [("shop", "apps/shop/src/main.dream", "apps/desk/"), ("desk", "apps/desk/main.dream", "apps/shop/")] {
+        let map = p.read(&format!(".dream/build/wasm32-wasi/{name}.wasm.map"));
+        let (_, rest) = map.split_once("\"sources\":[").unwrap();
+        let sources = rest.split_once(']').unwrap().0;
+        assert!(sources.contains(own) && !sources.contains(other), "{name}: {sources}");
+    }
+}
+
+#[test]
+fn a_package_says_that_what_dies_in_its_trusted_modules_is_given_back() {
+    let p = Place::new("gives-back");
+    p.package("bag", "@trusted\n\nuse std.alloc.{Alloc, Heap}\n\nstruct Shelf { names: Vec<String> = [] }\n\nfn add(mut s: Shelf, n: usize)\n    needs Alloc\n{\n    s.names.push(\"book {n}\".to_string())\n}\n\npub fn one() -> u32 { 1 }\n\ntest \"a shelf\" {\n    provide Alloc = Heap {}\n    var shelf = Shelf {}\n    for i in 0..9 { add(mut shelf, i) }\n    assert shelf.names.len == 9\n}\n");
+    p.fails("", &["test", "bag"], &["10 blocks made here and never given back"]);
+    p.write("packages/bag/dream.toml", &(p.read("packages/bag/dream.toml") + "gives_back = true\n"));
+    p.succeeds("", &["test", "bag"]);
+    p.succeeds("", &["test", "bag", "--release"]);
+    p.succeeds("", &["test", "."]);
+}
+
+#[test]
+fn what_one_program_implements_is_unknown_to_the_others() {
+    let p = Place::new("worlds");
+    p.package("core", "pub trait Named {\n    fn name(self) -> u32\n}\n\npub struct Tree { pub n: u32 }\n\npub fn name_of<T: Named>(x: T) -> u32 { x.name() }\n");
+    p.package("web", "pub fn page(n: u32) -> u32 { n }\n");
+    let app = |n: u32| format!("use core.{{Named, Tree, name_of}}\n\nimpl Named for Tree {{\n    fn name(self) -> u32 {{ self.n +% {n} }}\n}}\n\nfn main() needs Out {{\n    Out.println(\"{{name_of(Tree {{ n: 1 }})}}\")\n}}\n");
+    p.write("apps/shop/src/main.dream", &app(10));
+    p.write("apps/desk/main.dream", &app(20));
+    p.succeeds("", &["build", "."]);
+    assert_eq!((p.runs("shop"), p.runs("desk")), ("11\n".into(), "21\n".into()));
+    p.write("apps/desk/main.dream", &app(20).replace("impl Named for Tree {\n    fn name(self) -> u32 { self.n +% 20 }\n}\n", ""));
+    p.fails("", &["build", "."], &["apps/desk/main.dream", "Named"]);
+    p.succeeds("", &["build", "shop"]);
+}
