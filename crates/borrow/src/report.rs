@@ -562,6 +562,9 @@ impl<'a> Checker<'a> {
             }
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
             let own = if into >= Origin::ERROR { 0 } else { 1 << into };
+            if source == own && self.b.locals[self.b.params[into as usize]].kind != LocalKind::Param(Mode::Mut) {
+                continue;
+            }
             let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);
             let own = if source == own || listed & own != 0 && listed != own { 0 } else { own };
             let sources = (listed | Origin::of(&self.stored, into).unwrap_or(0) | source) & !own;
