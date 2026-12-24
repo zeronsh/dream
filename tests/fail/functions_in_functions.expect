@@ -1,0 +1,239 @@
+error[E0209]: `an integer` cannot be converted to `fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(view move fn(_))))))))))))))))))))))))))))))` with `as`
+ --> tests/fail/functions_in_functions.dream:3:9
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:17
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:20
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:23
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:26
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:29
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:32
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:35
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:38
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:41
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:44
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:47
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:50
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:53
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:56
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:59
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:62
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:65
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:68
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:71
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:74
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:77
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:80
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:83
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:86
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:89
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                         ^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:92
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                            ^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:95
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                               ^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:98
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                                  ^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(fn(_)))))))))))))))))))))))))))))))
+
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/functions_in_functions.dream:3:101
+  |
+3 |         1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(_))))))))))))))))))))))))))))))
+  |                                                                                                     ^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: 1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(view (move fn(_)))))))))))))))))))))))))))))))
+
+30 errors; `dream explain E0209` tells more

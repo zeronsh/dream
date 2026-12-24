@@ -1,12 +1,12 @@
 use std.process.{Child, Signal}
 use std.signal.Signals
-use std.time.{Duration, millis, seconds}
+use std.time.{Duration, seconds}
 
 fn work(kind: str)
     needs Signals, Io, Out, Clock
     fails IoError
 {
-    let grace = if kind == "slow" { millis(30) } else { seconds(20) }
+    let grace = if kind == "slow" { seconds(3) } else { seconds(20) }
     let outcome = Signals.until_stopped(
         || {
             defer {

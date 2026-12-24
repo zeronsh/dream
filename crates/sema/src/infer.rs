@@ -98,7 +98,10 @@ impl<'a> Infer<'a> {
         if self.is_copy(t) { t } else { Ty::view(t) }
     }
     pub fn is_copy(&self, t: Ty) -> bool {
-        let t = self.with_defaults(t);
+        self.is_copy_when_known(self.zonk(t))
+    }
+    fn is_copy_when_known(&self, zonked: Ty) -> bool {
+        let t = self.defaults_in(zonked);
         self.known.is_some_and(|(p, env)| crate::resolve::is_copy_in(p, env, t))
     }
     pub fn settles_copy(&self, t: Ty) -> Option<bool> {
@@ -116,7 +119,9 @@ impl<'a> Infer<'a> {
         if holds(at_best(t)) { None } else { Some(false) }
     }
     fn with_defaults(&self, t: Ty) -> Ty {
-        let t = self.zonk(t);
+        self.defaults_in(self.zonk(t))
+    }
+    fn defaults_in(&self, t: Ty) -> Ty {
         if !t.has(flags::INFER) {
             return t;
         }
@@ -124,7 +129,7 @@ impl<'a> Infer<'a> {
             Some(Kind::Int) => Ty::I64,
             Some(Kind::Float) => Ty::F64,
             Some(Kind::Any) => t,
-            None => t.map(&mut |x| self.with_defaults(x)),
+            None => t.map(&mut |x| self.defaults_in(x)),
         }
     }
     pub fn zonk(&self, t: Ty) -> Ty {
@@ -136,7 +141,10 @@ impl<'a> Infer<'a> {
                 let v = self.vars[i as usize].value;
                 if v == OPEN { t } else { self.zonk(v) }
             }
-            TyKind::View(x) => self.view(self.zonk(x)),
+            TyKind::View(x) => {
+                let x = self.zonk(x);
+                if self.is_copy_when_known(x) { x } else { Ty::view(x) }
+            }
             _ if self.outgrown.get() => Ty::ERROR,
             _ => {
                 let t = t.map(&mut |x| self.zonk(x));
