@@ -594,11 +594,13 @@ impl Letters {
 }
 
 @internal
+@ordered
 pub struct Record {
     place: u32
     file: u32
 }
 
+@ordered
 struct LongRecord {
     line: u32
     column: u32
@@ -614,7 +616,9 @@ fn opened(at: ptr<Record>) -> LongRecord
     requires ready(at, 1)
 {
     let r = at.load()
-    if r.file >> CODE_AT == LONG_RECORD { return int_to_ptr<LongRecord>(r.place as usize).load() }
+    if r.file >> CODE_AT == LONG_RECORD {
+        return bytes_at(r.place as usize, size_of<LongRecord>()).read<LongRecord>(0)
+    }
     LongRecord {
         line: r.place >> LINE_AT,
         column: r.place & ((1 << LINE_AT) - 1),
@@ -656,7 +660,10 @@ fn tell_apart(at: ptr<Record>, was_said: bool) {
     all.text(said)
     if place.file != 0 {
         all.text(" at ")
-        all.put(bytes_at(place.file as usize +% 4, int_to_ptr<u32>(place.file as usize).load() as usize))
+        all.put(bytes_at(
+            place.file as usize +% 4,
+            bytes_at(place.file as usize, 4).read<u32>(0) as usize
+        ))
         all.text(":")
         all.number(place.line)
         all.text(":")
