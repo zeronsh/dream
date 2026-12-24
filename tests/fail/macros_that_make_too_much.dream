@@ -1,0 +1,12 @@
+macro more(input: Tokens) -> Code {
+    quote {
+        $for n in input {
+            more! { 1 2 3 4 5 6 7 8 }
+            macro $(Code.name("add_{n.text}"))(input: Tokens) -> Code { quote { ($$input + $n) } }
+        }
+    }
+}
+
+more! { 1 2 }
+
+fn main() {}

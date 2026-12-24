@@ -1,0 +1,47 @@
+fn helper() -> i64 { 10 }
+
+macro two(input: Tokens) -> Code {
+    quote {
+        fn a() -> i64 {
+            fn helper() -> i64 { 1 }
+            struct Kept { n: i64 }
+            Kept { n: helper() }.n
+        }
+        fn b() -> i64 {
+            fn other() -> i64 { 2 }
+            other() + helper()
+        }
+        fn c() -> i64 $input
+    }
+}
+
+two! {
+    {
+        fn mine() -> i64 {
+            fn helper() -> i64 { 100 }
+            helper()
+        }
+        mine() + helper()
+    }
+}
+
+macro twice(input: Tokens) -> Code {
+    quote {
+        {
+            fn step(x: i64) -> i64 { x + 1 }
+            {
+                fn next(x: i64) -> i64 { step(step(x)) }
+                next($input)
+            }
+        } + {
+            fn next(x: i64) -> i64 { helper() * x }
+            next($input)
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{a()} {b()} {c()} {twice! { 5 }}")
+}

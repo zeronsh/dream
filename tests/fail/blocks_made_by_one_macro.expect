@@ -1,0 +1,16 @@
+error[E0111]: there is no `helper` in scope
+  --> tests/fail/blocks_made_by_one_macro.dream:15:1
+   |
+15 | two! {
+   | ^^^^^^
+   = in the code made by `two!` (tests/fail/blocks_made_by_one_macro.dream:9:23):
+   |     other() + helper()
+   |               ^^^^^^
+
+error[E0111]: there is no `other` in scope
+  --> tests/fail/blocks_made_by_one_macro.dream:18:18
+   |
+18 |         mine() + other()
+   |                  ^^^^^
+
+2 errors; `dream explain E0111` tells more

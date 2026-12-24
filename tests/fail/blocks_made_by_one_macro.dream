@@ -1,0 +1,24 @@
+macro two(input: Tokens) -> Code {
+    quote {
+        fn a() -> i64 {
+            fn helper() -> i64 { 1 }
+            helper()
+        }
+        fn b() -> i64 {
+            fn other() -> i64 { 2 }
+            other() + helper()
+        }
+        fn c() -> i64 $input
+    }
+}
+
+two! {
+    {
+        fn mine() -> i64 { 3 }
+        mine() + other()
+    }
+}
+
+fn main() {
+    expect a() + b() + c() == 0
+}

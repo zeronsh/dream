@@ -5,6 +5,8 @@ use dream_base::source::is_made;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use dream_thir::{Body, DefId, DefKind, Program, Ty, TyKind, flags};
 use std::cell::{OnceCell, RefCell};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::rc::Rc;
 
 const BODIES_PER_TASK: usize = 128;
@@ -45,6 +47,7 @@ pub struct Damage {
     made: Covered<Vec<u32>>,
     partly_made: Vec<Span>,
     is_damaged: bool,
+    ends_early: bool,
     lost: FxHashSet<Span>,
     names: FxHashSet<String>,
     lacks_items: bool,
@@ -66,24 +69,31 @@ type Order = (usize, usize);
 
 #[derive(Default)]
 struct Spread {
-    all: Vec<(Span, Order, ItemId)>,
-    reached: Vec<u32>,
+    from: Vec<(u32, Option<(Order, ItemId)>)>,
 }
 
 impl Spread {
     fn of(items: impl Iterator<Item = (Order, ItemId)>, asts: &[Sheet]) -> Spread {
         let mut all: Vec<_> = items.flat_map(|(n, i)| asts[n.0].extents(asts[n.0].items[i].tokens).map(move |s| (s, n, i))).collect();
         all.sort_unstable_by_key(|e| e.0.lo);
-        let reached = all.iter().scan(0, |most, e| {
-            *most = e.0.hi.max(*most);
-            Some(*most)
+        let mut ends: Vec<u32> = all.iter().flat_map(|e| [e.0.lo, e.0.hi]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        let mut next = all.iter().peekable();
+        let mut open = BinaryHeap::new();
+        let from = ends.into_iter().map(|at| {
+            while let Some((s, n, i)) = next.next_if(|e| e.0.lo == at) {
+                open.push(Reverse((*n, i.0, s.hi)));
+            }
+            while open.peek().is_some_and(|e| e.0.2 <= at) {
+                open.pop();
+            }
+            (at, open.peek().map(|e| (e.0.0, ItemId(e.0.1))))
         });
-        Spread { reached: reached.collect(), all }
+        Spread { from: from.collect() }
     }
     fn around(&self, at: u32) -> Option<(Order, ItemId)> {
-        let before = self.all.partition_point(|e| e.0.lo <= at);
-        let near = (0..before).rev().take_while(|i| self.reached[*i] > at).map(|i| self.all[i]);
-        near.filter(|e| at < e.0.hi).map(|e| (e.1, e.2)).min_by_key(|e| e.0)
+        self.from[..self.from.partition_point(|e| e.0 <= at)].last()?.1
     }
 }
 
@@ -194,6 +204,7 @@ impl Damage {
         }
         let items = Extents::of(asts, sources, stage);
         for d in diags {
+            self.ends_early |= d.code == "E0313";
             self.damaged(d.span, sources);
             let around = |at: u32| items.around(at).map(|(a, i)| (&asts[a], i));
             let (mut at, mut found) = (d.span.lo, around(d.span.lo));
@@ -254,7 +265,7 @@ impl Damage {
     }
 
     pub fn caused(&self, d: &Diag, sources: &SourceMap) -> bool {
-        self.lacks_items && matches!(d.code, "E0101" | "E0104" | "E0110" | "E0111" | "E0112") || self.covers(d.span, sources) || std::iter::once(&d.msg).chain(d.labels.iter().map(|l| &l.1)).any(|t| names_in(t).any(|n| self.names.contains(n)))
+        self.ends_early || self.lacks_items && matches!(d.code, "E0101" | "E0104" | "E0110" | "E0111" | "E0112") || self.covers(d.span, sources) || std::iter::once(&d.msg).chain(d.labels.iter().map(|l| &l.1)).any(|t| names_in(t).any(|n| self.names.contains(n)))
     }
 
     fn covers(&self, span: Span, sources: &SourceMap) -> bool {

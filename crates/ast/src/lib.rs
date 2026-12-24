@@ -1,6 +1,7 @@
 pub mod attribute;
 mod compact;
 mod join;
+mod nest;
 mod sheet;
 pub use sheet::{Sheet, Written};
 

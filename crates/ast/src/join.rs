@@ -88,11 +88,17 @@ macro_rules! lists {
         }
     )*};
 }
-lists! {
-    Stmt stmts ExprId expr_lists PatId pat_lists TyId ty_lists ItemId item_lists PathSeg segs GenericArg generic_args GenericParam generic_params Arg args
-    Param params FnTyParam fn_ty_params ClosureParam closure_params FieldDecl fields VariantDecl variants FieldInit field_inits FieldPat field_pats Arm arms
-    InterpPart interp Attr attrs WhereClause wheres LoopSpec loop_specs UseTree uses Ident idents
+macro_rules! all_lists {
+    ($do:ident) => {
+        $do! {
+            Stmt stmts ExprId expr_lists PatId pat_lists TyId ty_lists ItemId item_lists PathSeg segs GenericArg generic_args GenericParam generic_params Arg args
+            Param params FnTyParam fn_ty_params ClosureParam closure_params FieldDecl fields VariantDecl variants FieldInit field_inits FieldPat field_pats Arm arms
+            InterpPart interp Attr attrs WhereClause wheres LoopSpec loop_specs UseTree uses Ident idents
+        }
+    };
 }
+pub(crate) use all_lists;
+all_lists!(lists);
 
 macro_rules! same {
     ($($t:ty)*) => {$(
@@ -102,7 +108,11 @@ macro_rules! same {
         }
     )*};
 }
-same!(Ident Span Symbol Mode bool u8 u32 u64 UnOp BinOp FnTyKind FnFlavor VariantShape);
+macro_rules! all_leaves {
+    ($do:ident) => { $do! { Ident Span Symbol Mode bool u8 u32 u64 UnOp BinOp FnTyKind FnFlavor VariantShape } };
+}
+pub(crate) use all_leaves;
+all_leaves!(same);
 
 impl<T: Moved> Moved for Option<T> {
     #[inline(always)]

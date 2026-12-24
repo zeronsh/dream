@@ -46,6 +46,8 @@ pub struct Names {
     pub bound: FxHashSet<Symbol>,
     pub imports: FxHashMap<Symbol, Vec<Symbol>>,
     settled: FxHashMap<(Symbol, ModId), Symbol>,
+    asked: FxHashSet<Symbol>,
+    in_patterns: FxHashSet<Symbol>,
     pub looked_up: FxHashSet<Symbol>,
 }
 
@@ -74,6 +76,9 @@ impl Settler<'_, '_> {
         for p in &ast.pats.raw[from.pats..] {
             if let PatKind::Bind { name, .. } = p.kind {
                 self.bind(name.sym);
+                if self.marks.has(name.sym) {
+                    self.names.in_patterns.insert(name.sym);
+                }
             }
         }
         for e in &ast.exprs.raw[from.exprs..] {
@@ -111,7 +116,11 @@ impl Settler<'_, '_> {
         };
         for i in from.segs..ast.segs.raw.len() {
             let name = ast.segs.raw[i].name;
-            if !self.marks.has(name.sym) || self.names.bound.contains(&name.sym) {
+            if !self.marks.has(name.sym) {
+                continue;
+            }
+            if self.names.bound.contains(&name.sym) {
+                self.outside(name.sym);
                 continue;
             }
             let settled = if plain.contains(&name.sym) {
@@ -202,6 +211,21 @@ impl Settler<'_, '_> {
     fn bind(&mut self, s: Symbol) {
         if self.marks.has(s) {
             self.names.bound.insert(s);
+        }
+    }
+    fn outside(&mut self, name: Symbol) {
+        if !self.names.asked.insert(name) {
+            return;
+        }
+        let Some((base, home)) = self.origin(name) else { return };
+        if !self.world.is_new(home) {
+            self.names.looked_up.insert(base);
+        }
+        let is_fn = |def: Def| matches!(def, Def::Item(r) if matches!(self.world.item(r).kind, ItemKind::Fn(_)));
+        if let Some(def) = self.world.lookup(home, base)
+            && (is_fn(def) || !self.names.in_patterns.contains(&name))
+        {
+            self.names.imports.entry(name).or_insert_with(|| self.world.path_of(def));
         }
     }
     fn macro_name(&self, s: Symbol) -> Symbol {

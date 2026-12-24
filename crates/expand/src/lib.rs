@@ -17,7 +17,7 @@ mod world;
 pub use apply::called;
 use apply::{Batch, FileState, Outcome};
 use dream_ast::{ItemId, Sheet, Token};
-use dream_base::generated::QUOTED;
+use dream_base::source::MADE;
 use dream_base::par::par_map_large;
 use dream_base::{Diag, FileId, FxHashSet, SourceMap, Span, Symbol};
 use eval::Evaluator;
@@ -30,6 +30,7 @@ pub use numbers::Numbers;
 
 pub const MAX_DEPTH: u32 = 128;
 pub const MAX_EXPANSIONS: usize = 1 << 20;
+pub const MAX_TOKENS: usize = 1 << 23;
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -105,6 +106,7 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             out.diags.push(Diag::error("E0313", site, format!("this program needs more than {MAX_EXPANSIONS} macro expansions")));
             break;
         }
+        let at = work[0].sites[0].span(&asts[work[0].file as usize]);
         let results = {
             let mut world = World::new(asts, sm, &known.0);
             world.is_settled = settled;
@@ -117,7 +119,7 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
         };
         work = vec![];
         let Some(results) = results else {
-            out.diags.push(Diag::error("E0313", Span::NONE, "macros make more code than a program may have"));
+            out.diags.push(Diag::error("E0313", at, format!("macros make more than {MAX_TOKENS} tokens of code")).note("each expansion makes more macro calls, or the code of one is very large"));
             break;
         };
         let mut made_macros = false;
@@ -215,13 +217,20 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
     let jobs: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, w)| (0..w.batches.len()).map(move |b| (f, b))).collect();
     let threads = dream_base::par::threads().min(jobs.len());
     let next = AtomicUsize::new(0);
+    let before = world.sm.end_of_made() as usize;
+    let end = AtomicUsize::new(before);
+    let is_too_much = |end: usize| end - MADE as usize > MAX_TOKENS;
     std::thread::scope(|s| {
         let start = |_| {
             let worker = || {
                 let mut ev = Evaluator::new(world);
-                while let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while !is_too_much(end.load(Ordering::Relaxed))
+                    && let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                {
                     let file = &files[f];
-                    *file.batches[b].lock().unwrap() = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o);
+                    let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o);
+                    end.fetch_add(batch.size(), Ordering::Relaxed);
+                    *file.batches[b].lock().unwrap() = batch;
                 }
             };
             std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion")
@@ -229,7 +238,10 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
         let started: Vec<_> = (0..threads).map(start).collect();
         started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
     });
-    let mut position = world.sm.end_of_made() as usize;
+    if is_too_much(end.into_inner()) {
+        return None;
+    }
+    let mut position = before;
     let evaluated: Vec<_> = files
         .into_iter()
         .map(|f| {
@@ -239,9 +251,6 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
             Mutex::new(Some((f.state, batches, first as u32)))
         })
         .collect();
-    if position >= QUOTED as usize {
-        return None;
-    }
     Some(par_map_large(evaluated.len(), |i| {
         let (state, batches, first) = evaluated[i].lock().unwrap().take().unwrap();
         apply::rebuild(world, state, batches, first, depth, o)

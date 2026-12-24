@@ -1,0 +1,26 @@
+fn size() -> i64 { 7 }
+fn plain(x: i64) -> i64 { x }
+
+macro parts(input: Tokens) -> Code {
+    quote {
+        fn d() -> i64 {
+            let size = 1
+            size + 2
+        }
+        fn e() -> i64 { size() + [1, 2].iter().map(|plain| plain).sum() }
+        fn f() -> i64 { plain(3) }
+    }
+}
+
+parts! {}
+
+macro value(input: Tokens) -> Code {
+    quote { { let size = size() * 2
+        size } }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{d()} {e()} {f()} {value! {}}")
+}

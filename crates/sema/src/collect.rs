@@ -4,7 +4,7 @@ use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_base::packages::Reach;
 use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
-use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
+use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
 
@@ -411,12 +411,22 @@ impl<'a> Collector<'a> {
         let a = &self.cx.asts[ai as usize];
         let mut blocks: Vec<(Span, ast::ExprId, dream_base::List<ast::Stmt>)> = blocks_with_items(a).filter(|b| wanted(b.0)).map(|(span, e, stmts)| (self.cx.sm.called(span), e, stmts)).collect();
         blocks.sort_by_key(|b| (b.0.lo, std::cmp::Reverse(b.0.hi), a.exprs[b.1].span.lo, std::cmp::Reverse(a.exprs[b.1].span.hi)));
+        let nested: Option<FxHashMap<ast::ExprId, (usize, ast::ExprId)>> = blocks.iter().any(|b| a.exprs[b.1].span.is_made()).then(|| {
+            let ours: FxHashSet<ast::ExprId> = blocks.iter().map(|b| b.1).collect();
+            a.nested(|e| ours.contains(&e)).into_iter().enumerate().map(|(k, (e, around))| (e, (k, around))).collect()
+        });
+        if let Some(nested) = &nested {
+            blocks.sort_by_key(|b| nested.get(&b.1).map_or(usize::MAX, |n| n.0));
+        }
         let mut open: Vec<(Span, ScopeId)> = vec![];
         for (span, e, stmts) in blocks {
             while open.last().is_some_and(|o| o.0.hi < span.hi) {
                 open.pop();
             }
-            let parent = open.last().map_or(module_scope, |o| o.1);
+            let parent = match &nested {
+                Some(n) => n.get(&e).and_then(|n| self.cx.block_scopes[ai as usize].get(&n.1)).copied().unwrap_or(module_scope),
+                None => open.last().map_or(module_scope, |o| o.1),
+            };
             let scope = self.cx.scopes.push(Scope { parent, module, names: FxHashMap::default() });
             open.push((span, scope));
             self.cx.block_scopes[ai as usize].insert(e, scope);
