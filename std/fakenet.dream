@@ -179,6 +179,11 @@ fn give_back_kept<T>(all: [Kept<T>])
 
 const MOST_CALLS: u32 = 7
 const RESET: IoError = IoError.ConnectionReset
+const MADE_UP: i32 = 1 << 30
+
+fn number_of(place: usize) -> i32 { place as i32 | MADE_UP }
+
+fn place_of(number: i32) -> usize { (number ^ MADE_UP) as u32 as usize }
 
 fn signal(to: Channel<bool>)
     needs Io
@@ -623,15 +628,15 @@ impl Net for FakeNetHandler {
             w.doors.push(keep(Door { host: self.ip, at, open: true, waiting: Channel.new(128) }))
             w.doors.len - 1
         })?
-        Listener { fd: made as i32 }
+        Listener { fd: number_of(made) }
     }
     fn accept(self, listener: Listener) -> Socket
         needs Io
         fails IoError
     {
         self.begin(Accepting)?
-        let i = self.door(listener.fd as usize).peek().waiting.receive()? else { fail Other(22) }
-        Socket { fd: i as i32 }
+        let i = self.door(place_of(listener.fd)).peek().waiting.receive()? else { fail Other(22) }
+        Socket { fd: number_of(i) }
     }
     fn connect(self, to: Address, limit: Duration) -> Socket
         needs Io, Alloc
@@ -695,7 +700,7 @@ impl Net for FakeNetHandler {
             self.hang_up(i)
             fail e
         }
-        Socket { fd: i as i32 }
+        Socket { fd: number_of(i) }
     }
     fn read(self, socket: Socket, mut into: [u8]) -> usize
         needs Io
@@ -703,10 +708,10 @@ impl Net for FakeNetHandler {
     {
         self.begin(Reading)?
         if into.len == 0 { return 0 }
-        let p = self.pipe(self.net.world.peek().ends[socket.fd as usize].incoming)
+        let p = self.pipe(self.net.world.peek().ends[place_of(socket.fd)].incoming)
         loop {
             let now = Io.now().nanos
-            if self.is_cut(socket.fd as usize) {
+            if self.is_cut(place_of(socket.fd)) {
                 wait_for(p.peek().arrived)?
                 continue
             }
@@ -737,11 +742,11 @@ impl Net for FakeNetHandler {
         self.begin(Writing)?
         if bytes.len == 0 { return 0 }
         let (outgoing, incoming) = self.net.world.change(
-            |mut w| (w.ends[socket.fd as usize].outgoing, w.ends[socket.fd as usize].incoming)
+            |mut w| (w.ends[place_of(socket.fd)].outgoing, w.ends[place_of(socket.fd)].incoming)
         )
         let (p, back) = (self.pipe(outgoing), self.pipe(incoming))
         loop {
-            let is_cut = self.is_cut(socket.fd as usize)
+            let is_cut = self.is_cut(place_of(socket.fd))
             if !is_cut && p.peek().broken { fail RESET }
             if p.peek().ended || !is_cut && p.peek().reader_gone { fail BrokenPipe }
             let free = self.net.world.peek().weather.room -| p.peek().held()
@@ -778,7 +783,7 @@ impl Net for FakeNetHandler {
                 }
                 signal(p.peek().arrived)
                 if n < wanted { fail RESET }
-                let other = socket.fd as usize ^ 1
+                let other = place_of(socket.fd) ^ 1
                 let w = self.net.world.peek()
                 if w.ends[other].is_lost && w.reaches(self.ip, w.ends[other].host, now) {
                     self.break_off(other)
@@ -792,19 +797,19 @@ impl Net for FakeNetHandler {
         needs Io
         fails IoError
     {
-        self.end_after(self.net.world.peek().ends[socket.fd as usize].outgoing)
+        self.end_after(self.net.world.peek().ends[place_of(socket.fd)].outgoing)
     }
     fn close(self, move socket: Socket)
         needs Io
     {
         let Socket { fd, .. } = move socket
-        self.hang_up(fd as usize)
+        self.hang_up(place_of(fd))
     }
     fn unlisten(self, move listener: Listener)
         needs Io
     {
         let Listener { fd, .. } = move listener
-        self.shut(fd as usize)
+        self.shut(place_of(fd))
     }
     fn bind(self, at: Address, shared: bool) -> Post
         needs Io, Alloc
@@ -825,7 +830,7 @@ impl Net for FakeNetHandler {
             if !w.strays.is_empty() { w.collect_strays(w.boxes.len - 1, now) }
             w.boxes.len - 1
         })?
-        Post { fd: made as i32 }
+        Post { fd: number_of(made) }
     }
     fn send(self, post: Post, bytes: [u8], to: Address)
         needs Io, Alloc
@@ -838,7 +843,7 @@ impl Net for FakeNetHandler {
             if w.chance(w.weather.loss) || w.is_cut(self.ip, host_of(self.ip, to.ip)) {
                 return targets
             }
-            var from = w.boxes[post.fd as usize].at().peek().at
+            var from = w.boxes[place_of(post.fd)].at().peek().at
             if from.ip == Ip.ANY || from.ip == Ip.ANY_V6 { from.ip = self.near_ip(to.ip) }
             let copies = if w.chance(w.weather.repeats) { 2usize } else { 1 }
             for i in 0..copies {
@@ -855,7 +860,7 @@ impl Net for FakeNetHandler {
         fails IoError
     {
         self.begin(Receiving)?
-        let b = self.box(post.fd as usize)
+        let b = self.box(place_of(post.fd))
         loop {
             if b.peek().held.is_empty() {
                 wait_for(b.peek().arrived)?
@@ -886,27 +891,27 @@ impl Net for FakeNetHandler {
     {
         let Post { fd, .. } = move post
         let now = Io.now().nanos
-        self.net.world.change(|mut w| w.close_box(fd as usize, now))
+        self.net.world.change(|mut w| w.close_box(place_of(fd), now))
     }
     fn listens_at(self, listener: Listener) -> Address
         fails IoError
     {
-        self.door(listener.fd as usize).peek().at
+        self.door(place_of(listener.fd)).peek().at
     }
     fn bound_at(self, post: Post) -> Address
         fails IoError
     {
-        self.box(post.fd as usize).peek().at
+        self.box(place_of(post.fd)).peek().at
     }
     fn near(self, socket: Socket) -> Address
         fails IoError
     {
-        self.net.world.peek().ends[socket.fd as usize].near
+        self.net.world.peek().ends[place_of(socket.fd)].near
     }
     fn far(self, socket: Socket) -> Address
         fails IoError
     {
-        self.net.world.peek().ends[socket.fd as usize].far
+        self.net.world.peek().ends[place_of(socket.fd)].far
     }
     fn lookup(self, name: str) -> Vec<Ip>
         needs Io, Alloc

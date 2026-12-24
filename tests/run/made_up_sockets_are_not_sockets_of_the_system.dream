@@ -1,0 +1,58 @@
+use std.address.{Address, Ip}
+use std.fakenet.FakeNet
+use std.net.{OsNet, Socket}
+use std.os.IoError
+
+const AT: Address = Address { ip: Ip.LOCAL, port: 700 }
+
+fn spill(socket: Socket) -> str
+    needs Alloc, Io
+{
+    provide Net = OsNet {}
+    match try Net.write(socket, b"spilled") {
+        Ok(_) => "written"
+        Err(_) => "refused"
+    }
+}
+
+fn close_elsewhere(move socket: Socket)
+    needs Io
+{
+    provide Net = OsNet {}
+    Net.close(move socket)
+}
+
+fn meet(count: usize)
+    needs Out, Alloc, Io
+    fails IoError
+{
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let door = Net.listen(AT)?
+    defer Net.unlisten(move door)
+    for _ in 0..count {
+        let near = Net.connect(AT)?
+        defer close_elsewhere(move near)
+        let far = Net.accept(door)?
+        defer close_elsewhere(move far)
+        Out.println("{spill(near)} {spill(far)}")
+    }
+}
+
+fn main()
+    needs Out, Alloc, Io
+    fails IoError
+{
+    provide Net = OsNet {}
+    let door = Net.listen(Address { ip: Ip.LOCAL, port: 0 })?
+    defer Net.unlisten(move door)
+    let near = Net.connect(Net.listens_at(door)?)?
+    defer Net.close(move near)
+    let far = Net.accept(door)?
+    defer Net.close(move far)
+    meet(8)?
+    Net.write_all(near, b"meant")?
+    var room = [0u8; 100]
+    let n = Net.read(far, mut room)?
+    Out.println("{str.from_utf8(room[..n]).or("?")}")
+}
