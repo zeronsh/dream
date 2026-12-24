@@ -14,6 +14,7 @@ from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = "x86_64-pc-windows-gnu"
+MADE_UP_PROGRAMS_FOR_CARDS = {"crates/dream/card", "crates/dream/screens", "crates/gpu/cases", "crates/gpu/fuzz"}
 WRAPPER = """#!{python}
 import os, sys
 ROOT, AT = {root!r}, {at!r}
@@ -42,6 +43,8 @@ def pack(at, out):
     for m in made:
         crate = Path(m["manifest_path"]).parent.relative_to(ROOT).as_posix()
         kind, name, file = m["target"]["kind"][0], m["target"]["name"], Path(m["executable"])
+        if f"{crate}/{name}" in MADE_UP_PROGRAMS_FOR_CARDS:
+            continue
         if m["profile"]["test"]:
             files[f"target/fastrel/deps/{file.name}"] = file
             listing.append({"crate": crate, "name": name, "kind": kind, "file": f"target/fastrel/deps/{file.name}"})
@@ -164,6 +167,7 @@ def run(tree, only, cores, limit, out, with_screen, more):
     for r in results:
         if r["absent"]:
             print(f"not built   {r['crate']}/{r['name']}: {len(r['absent'])}: {' '.join(r['absent'])[:300]}")
+    print(f"left out    {' '.join(sorted(MADE_UP_PROGRAMS_FOR_CARDS))}: random programs reset the driver of a real card")
     for name in left_out:
         print(f"left out    {name}: this system has no node, which runs programs for WebAssembly")
     count = lambda key: sum(len(r[key]) for r in results)
