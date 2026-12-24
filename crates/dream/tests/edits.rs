@@ -1626,7 +1626,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 34] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 35] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1847,6 +1847,10 @@ fn main() {}
     "a line with a string that hid two brackets goes",
     "    }\n    fn see(mut self, a: i64, b: i64)\n    {\n}\nforeign \"c\" {\n    Out.println(\"{first {second}\")",
     "    }\n    fn see(mut self, a: i64, b: i64)\n    {\n}\nforeign \"c\" {\n",
+), (
+    "a method that an invariant asks says less, and the invariant no longer holds",
+    "struct Line {\n    of: i64\n    invariant self.weight(3) >= self.of\n}\n\nimpl Line {\n    ghost fn weight(self, v: i64) -> i64 {\n        self.of + v * 0\n    }\n}\n\nfn doubled(n: i64) -> i64\n    requires 0 <= n && n < 1000\n{\n    let line = Line { of: n }\n    line.of + n\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{doubled(4)}\")\n}\n",
+    "struct Line {\n    of: i64\n    invariant self.weight(3) >= self.of\n}\n\nimpl Line {\n    ghost fn weight(self, v: i64) -> i64 {\n        self.of + v - 9\n    }\n}\n\nfn doubled(n: i64) -> i64\n    requires 0 <= n && n < 1000\n{\n    let line = Line { of: n }\n    line.of + n\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{doubled(4)}\")\n}\n",
 ), (
     "an invariant with an error is checked again where it stands",
     "struct Total {\n        invariant t.values.len as i64 == i\n    }\n\nfn main() {}\n",

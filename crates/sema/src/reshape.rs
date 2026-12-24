@@ -187,6 +187,7 @@ impl<'a> Spread<'a> {
             return self.lose(i);
         }
         self.again.insert(n.def);
+        self.again.extend(self.s.p.adts.get(&n.def).and_then(|a| a.invariant));
     }
 
     fn lose(&mut self, i: u32) {
