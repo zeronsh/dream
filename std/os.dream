@@ -2856,6 +2856,7 @@ struct Entry {
     path: String
     bytes: Vec<u8>
     folder: bool
+    is_gone: bool = false
 }
 
 struct Handle {
@@ -2895,7 +2896,7 @@ impl MemFs {
     {
         let wanted = clean(path)
         for i in 0..self.entries.len {
-            if self.entries[i].path == wanted { return Some(i) }
+            if self.entries[i].path == wanted && !self.entries[i].is_gone { return Some(i) }
         }
         None
     }
@@ -2931,7 +2932,9 @@ impl Fs for MemFs {
     }
     fn close(mut self, move file: File) {
         let File { fd } = move file
+        let i = self.handles[fd as usize].entry
         self.handles[fd as usize].entry = usize.MAX
+        if i < self.entries.len && self.entries[i].is_gone { self.forget(i) }
     }
     fn read(mut self, file: File, mut into: [u8]) -> usize
         fails IoError
@@ -3034,7 +3037,8 @@ impl Fs for MemFs {
         if self.entries
             .iter()
             .any(
-                |e| e.path.len > folder.len &&
+                |e| !e.is_gone &&
+                    e.path.len > folder.len &&
                     e.path.starts_with(folder) &&
                     e.path.bytes()[folder.len] == b'/'
             )
@@ -3050,6 +3054,7 @@ impl Fs for MemFs {
         let folder = clean(path)
         var found: Vec<DirEntry> = []
         for e in self.entries {
+            if e.is_gone { continue }
             let rest = if folder == "." {
                 e.path.as_str()
             } else {
@@ -3074,6 +3079,10 @@ impl MemFs {
     fn forget(mut self, i: usize)
         requires i < self.entries.len
     {
+        if self.handles.iter().any(|h| h.entry == i) {
+            self.entries[i].is_gone = true
+            return
+        }
         self.entries.remove(i)
         for mut h in mut self.handles {
             if h.entry != usize.MAX && h.entry > i { h.entry -= 1 }
