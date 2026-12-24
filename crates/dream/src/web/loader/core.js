@@ -19,6 +19,7 @@ class Program {
   said = ["", "", ""]
   readers = [null, new TextDecoder(), new TextDecoder()]
   timer = 0
+  due = Infinity
   ended = null
   broken = null
   room = 0
@@ -32,6 +33,7 @@ class Program {
   endings = []
   most_wide = Infinity
   refit = null
+  sizes = 0
   lay = null
 
   constructor(given) {
@@ -181,9 +183,12 @@ class Program {
     try {
       return work()
     } catch (problem) {
-      this.stop(problem)
-      if (!(problem instanceof Exit)) throw problem
+      this.ends(problem)
     }
+  }
+  ends(problem) {
+    this.stop(problem)
+    if (!(problem instanceof Exit)) throw problem
   }
   breaks(problem) {
     if (!(problem instanceof Failure)) this.stop(problem)
@@ -204,9 +209,23 @@ class Program {
     try {
       this.exports.wake(ticket, value)
     } catch (problem) {
-      this.stop(problem)
-      if (!(problem instanceof Exit)) throw problem
+      this.ends(problem)
     }
+  }
+  ring = () => {
+    this.due = Infinity
+    if (this.ended) return
+    try {
+      this.exports.resume()
+    } catch (problem) {
+      this.ends(problem)
+    }
+  }
+  ring_at(moment) {
+    if (moment < 0 || moment >= this.due - 0.5) return
+    clearTimeout(this.timer)
+    this.due = moment
+    this.timer = setTimeout(this.ring, Math.min(MOST_WAIT, Math.max(0, Math.ceil(moment - performance.now()))))
   }
   say(channel, text) {
     const all = (this.said[channel] + text).split("\n")
@@ -244,9 +263,7 @@ const core = d => ({
     for (let done = 0; done < count; done += 65536) crypto.getRandomValues(d.bytes(at + done, Math.min(65536, count - done)))
   },
   wake_at(moment) {
-    clearTimeout(d.timer)
-    if (moment < 0) return
-    d.timer = setTimeout(() => d.call(() => d.exports.resume()), Math.min(MOST_WAIT, Math.max(0, Math.ceil(moment - performance.now()))))
+    d.ring_at(moment)
   },
   drop(handle) {
     d.drop(handle)

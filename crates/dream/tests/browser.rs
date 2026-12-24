@@ -89,6 +89,16 @@ fn a_page_outlives_a_lost_card_other_sizes_and_too_many_events() {
 }
 
 #[test]
+fn frames_that_repeat_make_nothing_new_on_the_card() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("steady");
+    let site = Site::start(&dir, &repository().join("tests/web/steady.dream"));
+    node("steady.mjs", &[Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_page_shows_why_its_program_ended() {
     let Some(_held) = chrome() else { return };
     let dir = scratch("problem");

@@ -4,10 +4,11 @@ const MOVED = 1, PRESSED = 2, RELEASED = 3, LEFT = 4, WHEEL = 5, KEY_DOWN = 6, K
 const POINTER_KINDS = { mouse: 0, touch: 1, pen: 2 }
 const EVENT_WORDS = 8
 const MOST_EVENTS = 4096
+const LOOKS_FOR_PADS = 32
 
 const screen = d => {
   const queue = new Float64Array(MOST_EVENTS * EVENT_WORDS)
-  let count = 0, opened = 0, ratio = 0, shown = 1, is_stale = true, waits = null
+  let count = 0, opened = 0, ratio = 0, shown = 1, is_stale = true, waits = null, has_pads = false, looked = 0
   const put = (i, kind, a, b, x, y, z, w, time) => {
     queue[i] = kind
     queue[i + 1] = a
@@ -46,8 +47,11 @@ const screen = d => {
     const wide = Math.max(1, canvas.clientWidth * ratio), high = Math.max(1, canvas.clientHeight * ratio)
     const part = Math.min(1, d.most_wide / wide, d.most_wide / high)
     const width = Math.max(1, Math.round(wide * part)), height = Math.max(1, Math.round(high * part))
-    if (canvas.width !== width) canvas.width = width
-    if (canvas.height !== height) canvas.height = height
+    if (canvas.width !== width || canvas.height !== height) {
+      d.sizes++
+      canvas.width = width
+      canvas.height = height
+    }
     d.lay?.()
     return shown = ratio * part
   }
@@ -92,6 +96,7 @@ const screen = d => {
       if (!/^F\d+$/.test(e.code)) e.preventDefault()
     })
     on(canvas, "keyup", e => note(KEY_UP, KEY_NUMBERS.get(e.code) ?? 0, 0, 0, 0, 0, 0, e.timeStamp))
+    on(globalThis, "gamepadconnected", () => { has_pads = true })
     on(canvas, "blur", e => note(FOCUS_LOST, 0, 0, 0, 0, 0, 0, e.timeStamp))
   }
   return {
@@ -126,16 +131,21 @@ const screen = d => {
       f64[i + 2] = ratio
     },
     screen_pad(player, at) {
+      if (!has_pads && looked++ % LOOKS_FOR_PADS !== 0) return 0
       const pad = navigator.getGamepads?.()[player]
       if (!pad) return 0
+      has_pads = true
       const f64 = d.see().f64, i = at >>> 3
       for (let k = 0; k < 4; k++) f64[i + k] = Math.abs(pad.axes[k] ?? 0) < 0.08 ? 0 : pad.axes[k]
       f64[i + 4] = pad.buttons[6]?.value ?? 0
       f64[i + 5] = pad.buttons[7]?.value ?? 0
-      f64[i + 6] = pad.buttons.slice(0, 16).reduce((all, b, k) => all + (b.pressed ? 2 ** k : 0), 0)
+      let pressed = 0
+      for (let k = 0; k < Math.min(16, pad.buttons.length); k++) if (pad.buttons[k].pressed) pressed |= 1 << k
+      f64[i + 6] = pressed
       return 1
     },
     screen_events(at, most) {
+      if (count === 0) return 0
       const given = Math.min(count, most)
       d.see().f64.set(queue.subarray(0, given * EVENT_WORDS), at >>> 3)
       queue.copyWithin(0, given * EVENT_WORDS, count * EVENT_WORDS)

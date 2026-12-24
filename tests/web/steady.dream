@@ -1,0 +1,63 @@
+use gpu.web.{Buffer, Gpu, GpuError, Target}
+use gpu.web.{compute, render}
+use std.shader
+use std.shader.At
+use web.{Color, Screen}
+
+const ITEMS: usize = 500
+const FRAMES: usize = 60
+
+@ordered
+struct Given { step: f32, number: f32 }
+
+@shader.kernel(16)
+fn added(at: At, mut item: f32, few: [f32], many: [f32], g: Given) {
+    item += few[at.index as usize % few.len] * g.step + many[at.index as usize]
+}
+
+struct Seen { color: [f32; 3] }
+
+@shader.vertex
+fn corner(c: shader.Corner, items: [f32], sizes: [f32], g: Given) -> shader.Placed<Seen> {
+    let size = sizes[c.instance as usize]
+    let x = (c.vertex & 1) as f32 * size + g.number * 0.1
+    let y = (c.vertex >> 1) as f32 * size
+    shader.Placed { at: [x, y, 0.5, 1.0], seen: Seen { color: [items[0], g.step, 1.0] } }
+}
+
+@shader.fragment
+fn colored(seen: Seen) -> [f32; 4] { [seen.color[0], seen.color[1], seen.color[2], 1.0] }
+
+fn main()
+    needs Screen, Gpu, Alloc, Io, Out
+    fails GpuError
+{
+    Gpu.open()?
+    let zeros: Vec<f32> = [0.0; ITEMS]
+    var items = Buffer.storage(zeros, "items")
+    defer items.destroy()
+    let few: Vec<f32> = [1.0, 2.0, 3.0]
+    let many: Vec<f32> = (0..ITEMS).iter().map(|i| (i % 7) as f32).collect()
+    for frame in 1..=FRAMES {
+        if Screen.next_frame() is None { return }
+        compute(|mut pass| {
+            pass.run(Added.with(ITEMS, mut items, few, many, Given { step: 2.0, number: 0.0 }))
+        })
+        for samples in [4u32, 1] {
+            render(Target { clear: Color.BLACK, samples, depth: true }, |mut pass| {
+                for i in 0..5usize {
+                    let given = Given { step: 0.5, number: i as f32 }
+                    pass.paint(Corner.with(items, few, given), Colored.with(), 4, 2, Strip)
+                }
+            })
+        }
+        if frame == 20 || frame == FRAMES { Out.println("frame {frame}") }
+        Out.flush()
+    }
+    var got: Vec<f32> = [0.0; ITEMS]
+    items.read(mut got)?
+    let is_right = (0..ITEMS).iter().all(|i| {
+        got[i] == FRAMES as f32 * (few[i % 3] * 2.0 + many[i])
+    })
+    Out.println("added {is_right}")
+}
