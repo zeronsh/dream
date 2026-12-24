@@ -257,3 +257,15 @@ fn loops_that_dispatch_reload_what_their_rare_ways_change() {
         }
     }
 }
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn what_a_loop_only_carries_is_stored_where_it_changes() {
+    let mut stores = 0;
+    for seed in [4, 34, 37, 71] {
+        let m = parse_module(&program(&mut Rng::new(seed))).unwrap();
+        let code = common::compile_all(&m, dream_cpu::Cpu::baseline(), 0)[m.find("run").unwrap().0 as usize].clone().unwrap();
+        stores += code.bytes.windows(4).filter(|w| w[0] & 0xf8 == 0x48 && w[1] == 0x89 && matches!(w[2] & 0xc7, 0x44 | 0x04) && w[3] == 0x24).count();
+    }
+    assert!(stores <= 32, "{stores} stores to the frame");
+}
