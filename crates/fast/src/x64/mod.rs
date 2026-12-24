@@ -272,10 +272,10 @@ impl Compiler64<'_> {
     }
     #[inline(always)]
     pub fn frame_mem(&self, slot: i32) -> Mem {
-        Mem::base(if slot >= INCOMING && self.realign != 0 { Reg::RBP } else { Reg::RSP }, slot)
+        Mem::base(if slot >= FRAME_HOME && self.realign != 0 { Reg::RBP } else { Reg::RSP }, slot)
     }
     pub fn note_incoming(&mut self, slot: i32) {
-        if slot >= INCOMING {
+        if slot >= FRAME_HOME {
             self.own.incoming.push(self.a.pos() - 4);
         }
     }
@@ -578,7 +578,7 @@ impl Frames<X64> for Compiler64<'_> {
         match i.kind {
             Kind::Iconst | Kind::Fconst => {
                 let imm_pos = |c: &mut Self| {
-                    if slot >= INCOMING {
+                    if slot >= FRAME_HOME {
                         let at = c.a.pos() - 8;
                         c.own.incoming.push(at);
                     }

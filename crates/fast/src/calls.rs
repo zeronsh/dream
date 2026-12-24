@@ -26,7 +26,7 @@ where
             }
             let at = (self.frame as i64 + align - 1) & -align;
             let end = at + s.size as i64;
-            assert!(end < INCOMING as i64, "stack frame of @{} is too large", self.m.decls[self.id].name);
+            assert!(end < FRAME_HOME as i64, "stack frame of @{} is too large", self.m.decls[self.id].name);
             self.slot_at.push(at as i32);
             self.frame = end as i32;
         }
@@ -39,12 +39,21 @@ where
         let params = &f.blocks[Function::ENTRY].params;
         let mut a = M::Assigner::of(sig.conv);
         let mut on_stack = false;
+        let mut apart = Value::NONE;
         for (&v, p) in params.iter().zip(&sig.params) {
             match a.arg(p) {
-                Place::Reg(r) if r == M::CTX => self.inf_mut(v).kind = Kind::Ctx,
+                Place::Reg(_) if p.has(Param::CTX) => self.inf_mut(v).kind = Kind::Ctx,
+                Place::Reg(r) if r == M::CTX => apart = v,
+                Place::Reg(r) if self.is_frame(r) => on_stack = true,
                 Place::Reg(r) => self.define(v, r),
                 Place::Stack(_) => on_stack = true,
             }
+        }
+        if apart.is_some() && self.inf(apart).uses != 0 {
+            let r = self.alloc_for(apart);
+            self.copy(r, M::CTX, self.inf(apart).ty);
+            self.define(apart, r);
+            self.unlock();
         }
         self.incoming_bytes = if sig.conv == Conv::Chain { M::CHAIN_STACK } else { a.stack_bytes() };
         if !on_stack {
@@ -52,10 +61,12 @@ where
         }
         let mut a = M::Assigner::of(sig.conv);
         for (&v, p) in params.iter().zip(&sig.params) {
-            if let Place::Stack(o) = a.arg(p)
-                && self.inf(v).uses != 0
-            {
-                let at = INCOMING + o as i32;
+            let at = match a.arg(p) {
+                Place::Stack(o) => INCOMING + o as i32,
+                Place::Reg(r) if self.is_frame(r) => FRAME_HOME,
+                Place::Reg(_) => continue,
+            };
+            if self.inf(v).uses != 0 {
                 if self.class_of(p.ty) & !self.r.occ != 0 {
                     let r = self.alloc_for(v);
                     self.load_slot(r, p.ty, at);
@@ -302,6 +313,9 @@ where
         }
         n
     }
+    fn is_frame(&self, r: M::Reg) -> bool {
+        self.realign != 0 && M::FRAME == Some(r)
+    }
     pub fn invoke(&mut self, callee: Callee, args: List<Value>, ok: Target, err: Target) {
         self.call(callee, args);
         let sig = &*M::signature(self.m.callee_sig(callee));
@@ -325,7 +339,8 @@ where
         for p in &sig.params {
             for _ in 0..M::Assigner::parts(p.ty) {
                 let v = *rest.next().unwrap();
-                if a.arg(p) == Place::Reg(M::CTX) && self.inf(v).kind != Kind::Ctx {
+                a.arg(p);
+                if p.has(Param::CTX) && self.inf(v).kind != Kind::Ctx {
                     fits = false;
                 }
             }
@@ -343,6 +358,7 @@ where
             for _ in 0..M::Assigner::parts(p.ty) {
                 let v = *rest.next().unwrap();
                 let m = match a.arg(p) {
+                    Place::Reg(r) if self.is_frame(r) => self.move_from(v, ON_STACK, FRAME_HOME),
                     Place::Reg(r) => self.move_from(v, r.n(), -1),
                     Place::Stack(o) => self.move_from(v, ON_STACK, INCOMING + o as i32),
                 };

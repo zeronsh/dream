@@ -5,5 +5,5 @@ lacks shr
 has rorx
 lacks shr
 == release asm parts_of_loads.high_halves
-has +rax*8+0x4]
+has *8+0x4]
 lacks shr

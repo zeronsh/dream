@@ -4,6 +4,7 @@ use crate::{Compiler, NONE};
 use dream_ir::*;
 
 pub const INCOMING: i32 = 1 << 30;
+pub const FRAME_HOME: i32 = INCOMING - 16;
 pub const ON_STACK: u8 = 0xff;
 
 #[derive(Clone, Copy)]
@@ -79,7 +80,7 @@ where
         let size = 8 << class;
         let at = (self.frame + size - 1) & !(size - 1);
         self.frame = at + size;
-        assert!(self.frame < INCOMING, "stack frame of @{} is too large", self.m.decls[self.id].name);
+        assert!(self.frame < FRAME_HOME, "stack frame of @{} is too large", self.m.decls[self.id].name);
         at
     }
     #[inline]

@@ -172,6 +172,24 @@ fn chains_with_as_many_parameters_as_they_have_room_for() {
 }
 
 #[test]
+fn chains_go_round_without_growing_the_stack() {
+    let words = Conv::CHAIN_WORDS - 1;
+    let params: String = (1..=words).map(|v| format!(", v{v}: i64")).collect();
+    let turned: String = (0..words).map(|v| format!(", v{}", (v + 1) % words + 1)).collect();
+    let loads: String = (1..=words).map(|v| format!("  v{} = load.i64 v0 + {} align 8\n", v + 20, v * 8)).collect();
+    let loaded: String = (1..=words).map(|v| format!(", v{}", v + 20)).collect();
+    let sum: String = (2..=words).map(|v| format!("  v{} = add v{}, v{}\n  v{} = xor v{}, v{v}\n", v * 2 + 40, v * 2 + 39, v * 2 + 39, v * 2 + 41, v * 2 + 40)).collect();
+    for (one, other) in [(0, 0), (0, 64), (64, 32), (16, 0)] {
+        let link = |name: &str, next: &str, align: usize| {
+            let (slot, touch) = if align == 0 { (String::new(), "") } else { (format!("  slot s0 64 align {align}\n"), "  v90 = slotaddr s0+0\n  store v0, v90 + 8 align 8\n") };
+            format!("func @{name}(v0: i64{params}) chain -> i64 noinline {{\n{slot}b0:\n{touch}  v30 = iconst.i64 0\n  v31 = cmp.eq v0, v30\n  br v31, b1, b2\nb1:\n  v43 = add v1, v30\n{sum}  ret v{}\nb2:\n  v32 = iconst.i64 1\n  v33 = sub v0, v32\n  tailcall @{next}(v33{turned})\n}}\n", words * 2 + 41)
+        };
+        let (ping, pong) = (link("ping", "pong", one), link("pong", "ping", other));
+        agrees(&format!("{ping}{pong}func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 100003\n{loads}  v2 = call @ping(v1{loaded})\n  ret v2\n}}\n"));
+    }
+}
+
+#[test]
 fn addresses_that_walk_with_a_counter() {
     let around = |loops: &str| {
         agrees(&format!(

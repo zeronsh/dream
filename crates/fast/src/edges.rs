@@ -241,6 +241,10 @@ where
 
     pub fn run_moves(&mut self) {
         let mut moves = std::mem::take(&mut self.moves);
+        let frame = M::FRAME.filter(|_| self.realign != 0).and_then(|r| moves.iter().position(|m| m.dst == r.n()).map(|k| (r, k, self.new_slot(0))));
+        if let Some((_, k, slot)) = frame {
+            (moves[k].dst, moves[k].dst_slot) = (ON_STACK, slot);
+        }
         let to_stack = moves.iter().any(|m| m.dst == ON_STACK);
         if to_stack {
             self.stack_moves(&mut moves);
@@ -270,6 +274,10 @@ where
                     self.materialize(Value(m.val), M::Reg::new(m.dst));
                 }
             }
+        }
+        if let Some((r, _, slot)) = frame {
+            self.load_slot(r, Type::I64, slot);
+            self.free_slots[0].push(slot);
         }
         moves.clear();
         self.moves = moves;
