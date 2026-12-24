@@ -40,30 +40,43 @@ pub trait Pack {
     fn pack_all(values: [Self], mut out: Packer)
         needs Alloc
     {
-        for (i, x) in values.iter().enumerate() {
-            let start = out.bytes.len
-            x.pack(mut out)
-            if i == 0 && out.bytes.len == start && is_nothing<Self>() { return }
-        }
+        pack_each(values, mut out)
     }
     fn unpack_all(count: usize, mut from: Unpacker) -> Vec<Self>
         needs Alloc
         fails PackError
     {
-        let room = from.reserve(count, size_of<Self>())
-        var values: Vec<Self> = Vec.with_capacity(room)
-        for i in 0..count {
-            let start = from.at
-            values.push(unpack_as(mut from)?)
-            if from.at != start { continue }
-            if i == 0 && is_nothing<Self>() && count <= isize.MAX as usize {
-                return vec_with_len(count)
-            }
-            if from.reserve(1, max(size_of<Self>(), 1)) == 0 { fail from.no_such_value() }
-        }
-        from.release(room, size_of<Self>())
-        values
+        unpack_each(count, mut from)?
     }
+}
+
+fn pack_each<T: Pack>(values: [T], mut out: Packer)
+    needs Alloc
+{
+    for (i, x) in values.iter().enumerate() {
+        let start = out.bytes.len
+        x.pack(mut out)
+        if i == 0 && out.bytes.len == start && is_nothing<T>() { return }
+    }
+}
+
+fn unpack_each<T: Pack>(count: usize, mut from: Unpacker) -> Vec<T>
+    needs Alloc
+    fails PackError
+{
+    let room = from.reserve(count, size_of<T>())
+    var values: Vec<T> = Vec.with_capacity(room)
+    for i in 0..count {
+        let start = from.at
+        values.push(unpack_as(mut from)?)
+        if from.at != start { continue }
+        if i == 0 && is_nothing<T>() && count <= isize.MAX as usize {
+            return vec_with_len(count)
+        }
+        if from.reserve(1, max(size_of<T>(), 1)) == 0 { fail from.no_such_value() }
+    }
+    from.release(room, size_of<T>())
+    values
 }
 
 fn is_nothing<T>() -> bool { size_of<T>() == 0 && is_copy<T>() }
@@ -230,6 +243,18 @@ pub fn still_reads(new: str, old: str) -> bool {
     i == new.len && j == old.len
 }
 
+fn copied<T: Plain>(count: usize, mut from: Unpacker) -> Vec<T>
+    needs Alloc
+    fails PackError
+{
+    let size = size_of<T>()
+    if count > from.left() / size { fail TooShort { at: from.bytes.len } }
+    let bytes = from.raw(count * size)?
+    var values: Vec<T> = vec_with_len(count)
+    values.change_bytes(|mut to| to.copy_from(bytes))
+    values
+}
+
 macro numbers(input: Tokens) -> Code {
     let types = input.parts(",").iter().map(|t| Code.ident(t.raw())).collect()
     quote {
@@ -245,7 +270,7 @@ macro numbers(input: Tokens) -> Code {
                 fn unpack(mut from: Unpacker) -> $t
                     fails PackError
                 {
-                    from.take<$t>(($t.BITS / 8) as usize)?
+                    from.take<$t>(size_of<$t>())?
                 }
                 fn shape(mut out: Shape)
                     needs Alloc
@@ -261,19 +286,14 @@ macro numbers(input: Tokens) -> Code {
                     needs Alloc
                     fails PackError
                 {
-                    let size = ($t.BITS / 8) as usize
-                    if count > from.left() / size { fail TooShort { at: from.bytes.len } }
-                    let bytes = from.raw(count * size)?
-                    var values: Vec<$t> = Vec.with_capacity(count)
-                    for i in 0..count { values.push(bytes.read<$t>(i * size)) }
-                    values
+                    copied(count, mut from)?
                 }
             }
         }
     }
 }
 
-numbers! { u8, u16, u32, u64, i8, i16, i32, i64 }
+numbers! { u8, u16, u32, u64, i8, i16, i32, i64, f32, f64 }
 
 macro stored_as(input: Tokens) -> Code {
     let pairs = input.parts(",").iter().map(|p| p.parts(":")).collect()
@@ -300,48 +320,23 @@ macro stored_as(input: Tokens) -> Code {
                 {
                     out.write($("{p[1].raw()}"))
                 }
+                fn pack_all(values: [$(p[0].code())], mut out: Packer)
+                    needs Alloc
+                {
+                    if usize.BITS == 64 { out.raw(values.as_bytes()) } else { pack_each(values, mut out) }
+                }
+                fn unpack_all(count: usize, mut from: Unpacker) -> Vec<$(p[0].code())>
+                    needs Alloc
+                    fails PackError
+                {
+                    if usize.BITS == 64 { copied(count, mut from)? } else { unpack_each(count, mut from)? }
+                }
             }
         }
     }
 }
 
 stored_as! { usize: u64, isize: i64 }
-
-impl Pack for f64 {
-    fn pack(self, mut out: Packer)
-        needs Alloc
-    {
-        out.put(self.to_bits())
-    }
-    fn unpack(mut from: Unpacker) -> f64
-        fails PackError
-    {
-        f64.from_bits(from.take<u64>(8)?)
-    }
-    fn shape(mut out: Shape)
-        needs Alloc
-    {
-        out.write("f64")
-    }
-}
-
-impl Pack for f32 {
-    fn pack(self, mut out: Packer)
-        needs Alloc
-    {
-        out.put(self.to_bits())
-    }
-    fn unpack(mut from: Unpacker) -> f32
-        fails PackError
-    {
-        f32.from_bits(from.take<u32>(4)?)
-    }
-    fn shape(mut out: Shape)
-        needs Alloc
-    {
-        out.write("f32")
-    }
-}
 
 impl Pack for bool {
     fn pack(self, mut out: Packer)
@@ -842,6 +837,16 @@ test "a type whose parameters have bounds or are numbers is packed" {
     expect to_bytes(shelf) == [1, 3, 1, 0]
     let again: Shelf<u8, bool, 4> = from_bytes(to_bytes(shelf))?
     expect again == shelf
+}
+
+test "a list of numbers keeps every bit" {
+    let floats: Vec<f32> = (0..40u32).iter().map(|n| f32.from_bits(n *% 0x9e3779b9)).collect()
+    let bytes = to_bytes((move floats, [usize.MAX, 0, 7].to_vec()))
+    expect bytes.len == 1 + 160 + 1 + 24 && bytes[1..161].read<u32>(4) == 0x9e3779b9
+    let (again, sizes): (Vec<f32>, Vec<usize>) = from_bytes(bytes)?
+    for (n, x) in again.iter().enumerate() { expect x.to_bits() == n as u32 *% 0x9e3779b9 }
+    expect sizes == [usize.MAX, 0, 7]
+    expect try from_bytes<Vec<f64>>(bytes[..8]) is Err(TooShort { at: 8 })
 }
 
 test "a key that comes twice is an error" {
