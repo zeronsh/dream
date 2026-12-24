@@ -656,7 +656,7 @@ fn main(args: [str])
         !flags.stop_after_run &&
         flags.limit is None &&
         !look.needs_spans()
-    let copies = look.is_bare() &&
+    let rows = look.is_rows() &&
         !blocks &&
         before == 0 &&
         after == 0 &&
@@ -664,6 +664,7 @@ fn main(args: [str])
         !flags.pass_all &&
         !flags.stop_after_run &&
         flags.limit is None
+    let copies = rows && look.is_bare()
     let job = Job {
         matcher: move matcher,
         look: move look,
@@ -679,7 +680,8 @@ fn main(args: [str])
         counts_lines: numbers,
         first_only,
         tallies,
-        copies
+        copies,
+        rows
     }
     let as_text = flags.binary is Text || flags.zeros
     let shares = !blocks &&

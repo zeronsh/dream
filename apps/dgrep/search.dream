@@ -6,7 +6,7 @@ use json.Counts
 use packed.Packing
 use std.gzip.Gunzip
 use std.zstd.Unzstd
-use printer.{Line, Look, Printer, Shown, end_of}
+use printer.{FULL, Line, Look, Printer, Shown, end_of}
 use std.lock.Lock
 use std.os.{File, IoError, Mapped}
 use regex.pattern.{Cache, Matcher}
@@ -40,6 +40,7 @@ pub struct Job {
     first_only: bool = false
     tallies: bool = false
     copies: bool = false
+    rows: bool = false
 }
 
 struct Lines {
@@ -317,9 +318,16 @@ impl Worker {
         self.printer.matched(job.look, job.matcher, mut self.cache, path, line, hidden)
         if hidden { return false }
         self.printer.passes_on(job.look)
+        if job.counts_lines && !job.blocks { self.pass_line(job, text, to) }
         self.shown = to
         self.sunk = true
         !job.first_only
+    }
+
+    @inline
+    fn pass_line(mut self, job: Job, text: [u8], to: usize) {
+        self.number += (text[to - 1] == job.look.end) as u64
+        self.counted = to
     }
 
     fn tally(mut self, job: Job, text: [u8]) {
@@ -367,6 +375,34 @@ impl Worker {
         true
     }
 
+    fn write_rows(mut self, job: Job, path: [u8], text: [u8]) -> bool
+        needs Alloc, Out, Clock
+    {
+        let may_be_binary = self.whole && !(self.binary is Text)
+        self.printer.begin_rows(job.look, path)
+        while job.matcher.find_line(mut self.cache, text, self.at) is Some((from, last)) {
+            let to = min(last + 1, text.len)
+            let line = text[from..to]
+            if line.is_empty() { break }
+            if may_be_binary && line.find(0) is Some(_) {
+                self.at = from
+                return false
+            }
+            if self.counted < from { self.number_at(job, text, from) }
+            self.printer.row(job.look, self.number, line)
+            self.pass_line(job, text, to)
+            self.hits += 1
+            self.at = to
+            if self.printer.out.len >= FULL {
+                self.shown = to
+                self.printer.passes_on(job.look)
+            }
+        }
+        if self.hits > 0 { self.shown = max(self.shown, self.at) }
+        self.at = text.len
+        true
+    }
+
     fn scan(mut self, job: Job, path: [u8], text: [u8]) -> bool
         needs Alloc, Out, Clock
     {
@@ -377,6 +413,7 @@ impl Worker {
         if job.copies && self.binary_at is None && self.at < text.len {
             if self.copy_lines(job, text) { return true }
         }
+        if job.rows && self.binary_at is None && self.write_rows(job, path, text) { return true }
         while self.at < text.len {
             if self.is_full(job) && self.left == 0 { return false }
             let (from, to) = match job.matcher.find_line(mut self.cache, text, self.at) {
@@ -700,9 +737,7 @@ impl Worker {
         self.block = move block
     }
 
-    fn report(self, mut into: Found)
-        needs Alloc
-    {
+    fn report(mut self, mut into: Found) {
         self.printer.show_to(mut into.shown)
         into.binary_at = self.binary_at
         into.searched = self.base + max(self.at, self.far) as u64

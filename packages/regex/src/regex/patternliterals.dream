@@ -571,6 +571,7 @@ pub struct Literals {
     apart: bool
     prefix: Option<Finder>
     inner: Option<Finder>
+    starts: Option<Finder>
     lead: Lead
 }
 
@@ -603,7 +604,12 @@ pub fn literals_of(tree: Tree, looks: bool) -> Literals
         None
     }
     let apart = found.exact is Some(all) && none_starts_another(all)
+    let has_starts = inner is Some(_) &&
+        (1..=8).contains(found.prefix.len) &&
+        best.lead.is_useful() &&
+        found.prefix.iter().all(|s| s.len > 0)
     Literals {
+        starts: if has_starts { Some(Finder.new(found.prefix)) } else { None },
         exact: exact && prefix is Some(_),
         apart,
         prefix: move prefix,
@@ -1003,6 +1009,11 @@ impl Finder {
         None
     }
 
+    @inline
+    pub fn is_at(self, bytes: [u8], at: usize) -> bool {
+        self.may_be_at(bytes, at) && self.at(bytes, at) is Some(_)
+    }
+
     pub fn len_of(self, index: usize) -> usize { self.all[index].len }
 
     pub fn count(self) -> usize { self.all.len }
@@ -1096,6 +1107,98 @@ impl Finder {
         requires bytes.len >= 64
     {
         self.next_pair<64>(pair, bytes, from)
+    }
+
+    pub fn count_lines(self, bytes: [u8], end: u8) -> Option<usize> {
+        let pair = self.pair?
+        let counted = if bytes.len >= 64 && has_newer_cpu_for(bytes.len) {
+            self.count_wide(pair, bytes, end)
+        } else if bytes.len >= 64 {
+            self.count_blocks<32>(pair, bytes, end)
+        } else {
+            (0usize, 0usize)
+        }
+        Some(self.count_rest(counted, bytes, end))
+    }
+
+    fn count_rest(self, counted: (usize, usize), bytes: [u8], end: u8) -> usize {
+        var (at, count) = counted
+        while at < bytes.len {
+            let Some((place, _)) = self.next(bytes, at) else { break }
+            count += 1
+            let Some(more) = bytes[place..].find(end) else { break }
+            at = place + more + 1
+        }
+        count
+    }
+
+    @newer_cpu
+    @noinline
+    fn count_wide(self, pair: Shape, bytes: [u8], end: u8) -> (usize, usize)
+        requires bytes.len >= 64
+    {
+        self.count_blocks<64>(pair, bytes, end)
+    }
+
+    @inline
+    fn count_blocks<const N: usize>(self, pair: Shape, bytes: [u8], end: u8) -> (usize, usize)
+        requires N > 0 && N <= 64 && bytes.len >= 64
+    {
+        let Shape { first_at, second_at, third_at, .. } = pair
+        let reach = pair.reach()
+        let or_first: Simd<u8, N> = Simd.splat(pair.or_first)
+        let first: Simd<u8, N> = Simd.splat(pair.first)
+        let or_second: Simd<u8, N> = Simd.splat(pair.or_second)
+        let second: Simd<u8, N> = Simd.splat(pair.second)
+        let or_third: Simd<u8, N> = Simd.splat(pair.or_third)
+        let third: Simd<u8, N> = Simd.splat(pair.third)
+        let ends: Simd<u8, N> = Simd.splat(end)
+        let is_sure = self.shortest <= 3 && self.tests_all(pair)
+        let hits = |at: usize| {
+            (Simd.load(bytes[at + first_at..][..N]) | or_first).lanes_eq(first) &
+                (Simd.load(bytes[at + second_at..][..N]) | or_second).lanes_eq(second) &
+                (Simd.load(bytes[at + third_at..][..N]) | or_third).lanes_eq(third)
+        }
+        if reach > bytes.len - 64 { return (0, 0) }
+        let last = bytes.len - 64 - reach
+        var (i, count, open) = (0usize, 0usize, false)
+        while i <= last {
+            var found = 0u64
+            var breaks = 0u64
+            for part in 0..64 / N {
+                found |= hits(i + part * N).mask64() << (part * N) as u32
+            }
+            if !is_sure {
+                var left = found
+                while left != 0 {
+                    let bit = left & (0 -% left)
+                    left ^= bit
+                    if !self.fits(bytes, 0, i + ctz(bit) as usize) { found ^= bit }
+                }
+            }
+            if found == 0 && !open {
+                i += 64
+                continue
+            }
+            for part in 0..64 / N {
+                let block: Simd<u8, N> = Simd.load(bytes[i + part * N..][..N])
+                breaks |= block.lanes_eq(ends).mask64() << (part * N) as u32
+            }
+            let (some, over) = (~breaks).overflowing_add(found)
+            let (all, over_too) = some.overflowing_add(open as u64)
+            count += (all & breaks).count_ones() as usize
+            open = over || over_too
+            i += 64
+        }
+        if open {
+            count += 1
+            i = match bytes[i..].find(end) { Some(more) => i + more + 1, None => bytes.len }
+        }
+        (i, count)
+    }
+
+    fn tests_all(self, pair: Shape) -> bool {
+        (0..self.shortest).all(|k| pair.first_at == k || pair.second_at == k || pair.third_at == k)
     }
 
     fn next_pair_slowly(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize> {
@@ -1720,5 +1823,30 @@ test "stretches end where a slow search ends them" {
         var right = from
         while right > to && !stretch.members.has(bytes[right - 1]) { right -= 1 }
         expect stretch.back(bytes, from, to) == right
+    }
+}
+
+test "blocks of every width count the same lines" {
+    provide Rand = Random.new(11)
+    for round in 0..400 {
+        provide Alloc = Arena.new(65536)
+        let text = ["a", "ab", "abca", "ab_ab", "(?i)bABc"][round % 5]
+        let l = literals(text, Options {})?
+        let Some(f) = l.prefix else { continue }
+        let Some(pair) = f.pair else { continue }
+        var input: Vec<u8> = []
+        for _ in 0..80 + Rand.below(400) {
+            input.push(b"aabbcB_\n.."[Rand.below(if round % 3 == 0 { 7 } else { 10 }) as usize])
+        }
+        var (at, wanted) = (0usize, 0usize)
+        while f.next(input, at) is Some((place, _)) {
+            wanted += 1
+            at = input.len
+            if input[place..].find(10) is Some(more) { at = place + more + 1 }
+        }
+        expect f.count_rest(f.count_blocks<16>(pair, input, 10), input, 10) == wanted
+        expect f.count_rest(f.count_blocks<32>(pair, input, 10), input, 10) == wanted
+        expect f.count_rest(f.count_blocks<64>(pair, input, 10), input, 10) == wanted
+        expect f.count_lines(input, 10) == Some(wanted)
     }
 }

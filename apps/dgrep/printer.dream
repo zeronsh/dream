@@ -53,12 +53,14 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn is_bare(self) -> bool {
+    pub fn is_bare(self) -> bool { self.is_rows() && !self.names && !self.numbers }
+
+    pub fn is_rows(self) -> bool {
         self.show is Lines &&
             !self.needs_spans() &&
             !self.quiet &&
-            !self.names &&
-            !self.numbers &&
+            !(self.names &&
+                (self.heading || self.zero_after_name || self.path_separator is Some(_))) &&
             !self.offsets &&
             !self.trimmed &&
             !self.colored &&
@@ -104,6 +106,37 @@ pub struct Shown {
     unseen: usize = 0
 }
 
+struct Digits {
+    text: [u8; 21] = [b'0'; 21]
+    first: usize = 20
+    value: u64 = 0
+}
+
+impl Digits {
+    fn set(mut self, value: u64) {
+        if value == self.value + 1 && self.last_grows() {
+            self.value = value
+            return
+        }
+        self.value = value
+        var (left, at) = (value, 19usize)
+        loop {
+            self.text[at] = b'0' + (left % 10) as u8
+            left /= 10
+            if left == 0 || at == 0 { break }
+            at -= 1
+        }
+        self.first = at
+    }
+
+    @inline
+    fn last_grows(mut self) -> bool {
+        if self.text[19] >= b'9' || self.first == 20 { return false }
+        self.text[19] += 1
+        true
+    }
+}
+
 pub struct Printer {
     counted: u64 = 0
     unseen: usize = 0
@@ -131,6 +164,8 @@ pub struct Printer {
     held: Deque<Held> = Deque.new()
     kept: Vec<u8> = []
     written: usize = 0
+    front: Vec<u8> = []
+    digits: Digits = Digits {}
 }
 
 pub fn end_of(text: [u8], end: u8, crlf: bool) -> usize {
@@ -262,11 +297,9 @@ impl Printer {
         }
     }
 
-    pub fn show_to(self, mut into: Shown)
-        needs Alloc
-    {
-        into.out.clear()
-        into.out.extend(self.out)
+    pub fn show_to(mut self, mut into: Shown) {
+        swap(mut into.out, mut self.out)
+        self.out.clear()
         into.rows = self.rows
         into.lines = self.lines
         into.matches = self.matches
@@ -303,6 +336,37 @@ impl Printer {
         if lines.last() != Some(look.end) { self.finish_line(look) }
         self.lines = count
         self.rows = count
+    }
+
+    pub fn begin_rows(mut self, look: Look, path: [u8])
+        needs Alloc
+    {
+        self.front.clear()
+        if look.names {
+            self.front.extend(path)
+            self.front.extend(look.match_separator)
+        }
+        if look.match_separator.len == 1 { self.digits.text[20] = look.match_separator[0] }
+    }
+
+    @inline
+    pub fn row(mut self, look: Look, number: u64, line: [u8])
+        needs Alloc
+    {
+        if self.front.len > 0 { self.out.extend(self.front) }
+        if look.numbers {
+            self.digits.set(number)
+            if look.match_separator.len == 1 {
+                self.out.extend(self.digits.text[self.digits.first..])
+            } else {
+                self.out.extend(self.digits.text[self.digits.first..20])
+                self.out.extend(look.match_separator)
+            }
+        }
+        self.out.extend(line)
+        if line.last() != Some(look.end) { self.finish_line(look) }
+        self.rows += 1
+        self.lines += 1
     }
 
     pub fn separate(mut self, look: Look)

@@ -34,6 +34,9 @@ const MOST_SKIPS: usize = 8
 const NO_CLASS: u16 = u16.MAX
 const WORTH_RUNS: usize = 512
 const LEADS_TRIED: usize = 16
+const STEPS_A_PLACE: usize = 12
+const SOON: usize = 16
+const STEPS_AHEAD: usize = 1024
 
 @derive(Clone)
 @sealed
@@ -48,6 +51,8 @@ pub struct Matcher {
     inner: Option<Finder>
     first: Option<Finder>
     lead: Option<Lead>
+    way: Option<Lead>
+    starts: Option<Finder>
     runs: Option<Runs>
     exact: bool
     settled: bool
@@ -294,6 +299,7 @@ impl Matcher {
             } else {
                 None
             }
+            way: if literals.starts is Some(_) { Some(literals.lead.clone()) } else { None }
             row: if literals.prefix is None && literals.inner is None {
                 row_of(tree, line_end)
             } else {
@@ -302,6 +308,7 @@ impl Matcher {
             runs: if literals.exact { None } else { runs_of(tree, line_end) }
             prefix: take(mut literals.prefix)
             inner: take(mut literals.inner)
+            starts: take(mut literals.starts)
             first: move first
             longest: options.longest
             line_end
@@ -329,6 +336,10 @@ impl Matcher {
             None => {}
         }
         match move self.inner {
+            Some(finder) => finder.free()
+            None => {}
+        }
+        match move self.starts {
             Some(finder) => finder.free()
             None => {}
         }
@@ -1348,7 +1359,23 @@ impl Matcher {
             return Some(self.line_around(bytes, from, at))
         }
         var at = from
-        let finder = self.line_filter()
+        var is_left = false
+        if self.way is Some(way) && self.starts is Some(first) && self.inner is Some(f) {
+            match self.follow_way(mut cache, way, first, f, bytes, from) {
+                At(start, end) => return Some((start, end))
+                Nowhere => return None
+                After(place) => at = place
+            }
+            is_left = true
+        } else if self.inner is None && self.prefix is Some(f) && !self.anchored && !self.crlf {
+            match self.try_starts(mut cache, f, bytes, from) {
+                At(start, end) => return Some((start, end))
+                Nowhere => return None
+                After(place) => at = place
+            }
+            is_left = true
+        }
+        let finder = if is_left { None } else { self.line_filter() }
         let is_inner = self.inner is Some(_)
         if finder is Some(f) {
             var (tries, skipped) = (0usize, 0usize)
@@ -1394,7 +1421,83 @@ impl Matcher {
             filter: finder is None
         })?
         if place == bytes.len && bytes[place - 1] == self.line_end { return None }
-        Some(self.line_around(bytes, at, place))
+        Some(self.line_around(bytes, from, place))
+    }
+
+    @inline
+    fn dies_soon(self, mut cache: Cache, bytes: [u8], from: usize) -> Option<usize> {
+        let program = self.forward
+        let kind = program.kind_before(bytes, from)
+        var state = cache.forward.start(program, kind, false, self.longest, false)
+        for i in from..min(from + SOON, bytes.len) {
+            if state >= SPECIAL { return None }
+            let b = bytes[i]
+            if b >= 128 && program.wide_looks { return None }
+            state = cache.forward.table[state as usize + cache.classes[b as usize] as usize]
+            if state & (UNKNOWN | DEAD | MATCHED) == DEAD { return Some(i - from + 1) }
+        }
+        None
+    }
+
+    fn try_starts(self, mut cache: Cache, finder: Finder, bytes: [u8], from: usize) -> Places {
+        var (at, spent) = (from, 0usize)
+        loop {
+            let Some((place, _)) = finder.next(bytes, at) else { return Places.Nowhere }
+            if self.dies_soon(mut cache, bytes, place) is Some(steps) {
+                spent += steps + STEPS_A_PLACE
+            } else {
+                let found = self.run_forward(mut cache, bytes, place, Run {
+                    searching: false,
+                    earliest: true,
+                    filter: false
+                })
+                if found is Some(_) {
+                    let (start, end) = self.line_around(bytes, from, place)
+                    return Places.At(start, end)
+                }
+                let stopped = if cache.reached_end { bytes.len } else { cache.stopped }
+                spent += stopped - place + STEPS_A_PLACE
+            }
+            at = place + 1
+            if at >= bytes.len { return Places.Nowhere }
+            if spent > at - from + STEPS_AHEAD { return Places.After(at) }
+        }
+    }
+
+    fn follow_way(
+        self,
+        mut cache: Cache,
+        way: Lead,
+        first: Finder,
+        finder: Finder,
+        bytes: [u8],
+        from: usize
+    ) -> Places {
+        var (at, spent) = (from, 0usize)
+        loop {
+            let Some((place, _)) = finder.next(bytes, at) else { return Places.Nowhere }
+            let start = way.start(bytes, from, place)
+            at = place + 1
+            spent += place - start + STEPS_A_PLACE
+            var begins = start
+            while begins <= place && !first.is_at(bytes, begins) { begins += 1 }
+            if begins <= place {
+                let (line, end) = self.line_around(bytes, from, place)
+                let found = self.run_forward(
+                    mut cache,
+                    self.text_of_line(bytes[line..end]),
+                    max(begins, line) - line,
+                    Run { searching: true, earliest: true, filter: false }
+                )
+                if found is Some(_) { return Places.At(line, end) }
+                at = end + 1
+                spent += end - line
+                if at >= bytes.len { return Places.Nowhere }
+            }
+            if spent > at - from + STEPS_AHEAD {
+                return Places.After(self.line_around(bytes, from, min(at, bytes.len)).0)
+            }
+        }
     }
 
     pub fn count_lines(self, mut cache: Cache, bytes: [u8]) -> usize {
@@ -1405,6 +1508,7 @@ impl Matcher {
             return bytes.count(self.line_end) + (bytes[bytes.len - 1] != self.line_end) as usize
         }
         if self.perl is None && self.exact && self.prefix is Some(f) {
+            if f.count_lines(bytes, self.line_end) is Some(all) { return all }
             while at < bytes.len {
                 let Some((place, _)) = f.next(bytes, at) else { break }
                 count += 1
@@ -1482,6 +1586,12 @@ fn last_byte(bytes: [u8], from: usize, to: usize, wanted: u8) -> Option<usize> {
         i -= 32
         let hits = simd_mask(simd_eq(simd_load<u8, 32>(p.add(i)), all))
         if hits != 0 { return Some(i + 31 - hits.leading_zeros() as usize) }
+    }
+    if i > from && i >= 32 {
+        let hits = simd_mask(simd_eq(simd_load<u8, 32>(p.add(i - 32)), all))
+        if hits == 0 { return None }
+        let last = i - 1 - hits.leading_zeros() as usize
+        return if last >= from { Some(last) } else { None }
     }
     while i > from {
         i -= 1
@@ -1593,9 +1703,21 @@ fn random_pattern(depth: u32, mut out: String)
         )
         6 => out.push_str(
             [
-                "ab", "abc", "ca", "bb", " a", r"[ab]{0,3}bc", "(?:a|bb)? A", r"\w*_b", "[^c]+bcé",
-                r"\s*a\n"
-            ][Rand.below(10) as usize]
+                "ab",
+                "abc",
+                "ca",
+                "bb",
+                " a",
+                r"[ab]{0,3}bc",
+                "(?:a|bb)? A",
+                r"\w*_b",
+                "[^c]+bcé",
+                r"\s*a\n",
+                r"\bab[a-c]* a[a-c]*\b",
+                r"a[^b]*bb",
+                r"b\w* b",
+                r"(?:ab|c).* a"
+            ][Rand.below(14) as usize]
         )
         7 => out.push_str("()")
         8 | 9 => {
@@ -1890,4 +2012,46 @@ test "lines of their own begin and end the text" {
     let whole = Matcher.new(r"foo\z", Options { multi_line: true })?
     var cache = whole.cache()
     expect whole.find(mut cache, b"foo\nfoo", 0) == Some((4, 7))
+}
+
+test "a line is told whole when its first places were tried in vain" {
+    let matcher = Matcher.new(r"\bab[a-c]* x", Options { multi_line: true, line_end: Some(10) })?
+    var cache = matcher.cache()
+    var input = "first\n".to_string()
+    for _ in 0..900 { input.push_str("ab") }
+    input.push_str(" abc x\nlast")
+    expect matcher.find_line(mut cache, input.bytes(), 0) == Some((6, input.len - 5))
+}
+
+test "lines are counted as they are found" {
+    provide Rand = Random.new(7)
+    for round in 0..600 {
+        provide Alloc = Arena.new(65536)
+        let text = ["a", "ab", "aba", "abca", "ab_ab", "(?i)ab", "(?i)bABc"][round % 7]
+        let matcher = Matcher.new(text, Options { multi_line: true, line_end: Some(10) })?
+        var cache = matcher.cache()
+        var input = String.new()
+        for _ in 0..Rand.below(400) {
+            input.push_str(
+                [
+                    "a",
+                    "b",
+                    "ab",
+                    "A",
+                    "\n",
+                    "c",
+                    "_",
+                    "aba",
+                    "....................",
+                    "x\n"
+                ][Rand.below(if round % 3 == 0 { 9 } else { 10 }) as usize]
+            )
+        }
+        var (at, wanted) = (0usize, 0usize)
+        while matcher.find_line(mut cache, input.bytes(), at) is Some((_, end)) {
+            wanted += 1
+            at = end + 1
+        }
+        expect matcher.count_lines(mut cache, input.bytes()) == wanted
+    }
 }
