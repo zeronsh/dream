@@ -1,0 +1,71 @@
+use std.alloc.Heap
+use std.btree.BTree
+use std.refs.Ref
+
+struct Chance {
+    state: u64
+    share: u64
+}
+
+@derive(Clone)
+struct Key {
+    name: String
+    chance: Ref<Chance>
+}
+
+impl Key {
+    fn is_whole(self) -> bool { self.name.starts_with("a key with the number ") }
+}
+
+impl Eq for Key { fn eq(self, other: Key) -> bool { self.cmp(other) is Equal } }
+
+impl Ord for Key {
+    fn cmp(self, other: Key) -> Ordering {
+        if !self.is_whole() || !other.is_whole() { panic("a key that is gone is compared") }
+        let share = self.chance.share
+        if share != 0 {
+            let state = self.chance.state *% 6364136223846793005 +% 1442695040888963407
+            self.chance.state = state
+            if (state >> 40) % share == 0 { return if state >> 60 & 1 == 0 { Less } else { Greater } }
+        }
+        self.name.cmp(other.name)
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    for share in [0u64, 2, 7, 40, 300] {
+        let chance = Ref.new(Chance { state: share, share })
+        var tree: BTree<Key, String> = BTree.new()
+        var next = 7 + share
+        var (put, taken) = (0usize, 0usize)
+        for round in 0..12000u64 {
+            next = next *% 6364136223846793005 +% 1442695040888963407
+            let number = (next >> 40) % 900
+            let key = Key { name: "a key with the number {number}", chance }
+            if (next >> 33) % 7 < (if round / 1500 % 2 == 0 { 5 } else { 2 }) {
+                let value: String = "a value with the number {round}"
+                if tree.insert(move key, move value) is Some(old) {
+                    taken += old.starts_with("a value with ") as usize
+                }
+                put += 1
+            } else if tree.remove(key) is Some(old) {
+                taken += old.starts_with("a value with ") as usize
+            }
+            if round % 32 == 0 {
+                let end = if round % 64 == 0 { tree.pop_first() } else { tree.pop_last() }
+                if end is Some((k, v)) {
+                    taken += (k.is_whole() && v.starts_with("a value with ")) as usize
+                }
+            }
+        }
+        var copy = tree.clone()
+        let whole = copy.iter().filter(|p| p.0.is_whole()).count()
+        Out.println("{share}: {put == taken + tree.len} {whole == tree.len} {tree.rev().count() == whole}")
+        if share == 0 { Out.println("{tree.keys().is_sorted()}") }
+        copy.clear()
+        tree.clear()
+    }
+}
