@@ -25,3 +25,8 @@ test "a pattern" {
     expect found is None
     agree(1, 2)
 }
+test "either" {
+    let a = 3
+    let b = 4
+    expect a > b || b < a
+}

@@ -95,7 +95,8 @@ pub fn behind_check(t: &Tables, r: &Registers, memory: &Memory) -> Option<String
     let checked = t.statement(&place)?;
     let text = t.sources.written(checked);
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
-    let sides: Vec<&str> = text.trim_start_matches("expect").split(['=', '!', '<', '>', '&']).map(str::trim).collect();
+    let compared = text.trim_start_matches("expect").split("&&").filter(|c| !c.contains("||") && !c.contains(" implies "));
+    let sides: Vec<&str> = compared.flat_map(|c| c.split(['=', '!', '<', '>'])).map(str::trim).collect();
     let used = t.variables(caller, &place, memory, ROOM).into_iter().filter(|v| words.contains(&v.name) && !sides.contains(&v.name));
     let used: Vec<String> = used.map(|v| format!("{} = {}", v.name, v.value)).collect();
     (!used.is_empty()).then(|| format!("    {}\n", used.join(", ")))

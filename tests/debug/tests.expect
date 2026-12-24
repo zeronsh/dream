@@ -21,7 +21,10 @@ FAILED a truth
 FAILED a pattern
   tests.dream:25: expected found is None
     found = Some(4)
-1 passed, 5 failed
+FAILED either
+  tests.dream:31: expected a > b || b < a
+    a = 3, b = 4
+1 passed, 6 failed
 --- exit status 1
 $ test tests.dream half truth
 FAILED half of nine
@@ -41,6 +44,7 @@ no test has this in its name; there are:
   both sides
   a truth
   a pattern
+  either
 --- exit status 1
 $ test tests.dream eight
 1 passed, 0 failed
@@ -60,7 +64,9 @@ FAILED a truth
   tests.dream:21: expected small(a)
 FAILED a pattern
   tests.dream:25: expected found is None
-1 passed, 5 failed
+FAILED either
+  tests.dream:31: expected a > b || b < a
+1 passed, 6 failed
 --- exit status 1
 $ test tests.dream nine --trace half
 half(n = 9) at tests.dream:1:4
@@ -85,10 +91,12 @@ in picks at tests.dream:12:12
     right: 4
   tests.dream:21: expected small(a)
   tests.dream:25: expected found is None
+  tests.dream:31: expected a > b || b < a
 FAILED half of nine
 FAILED picks
 FAILED both sides
 FAILED a truth
 FAILED a pattern
-1 passed, 5 failed
+FAILED either
+1 passed, 6 failed
 --- exit status 1
