@@ -498,8 +498,11 @@ impl<T: Owned> Lock<T> {
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
     }
     @never_loses("T")
-    pub fn end(move self) -> T {
+    pub fn end(move self) -> T
+        needs Alloc
+    {
         let Room { value, .. } = self.room.load()
+        Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
         move value
     }
     @inline

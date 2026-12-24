@@ -32,8 +32,8 @@ std.jsonindex 9
 std.leaks 36
 std.line 1
 std.linuxscreen 14
-std.lock 29
-std.map 20
+std.lock 32
+std.map 19
 std.mem 3
 std.memory 1
 std.metal 25
@@ -58,7 +58,7 @@ std.shader 17
 std.shared 15
 std.sim 15
 std.simd 4
-std.slice 7
+std.slice 10
 std.sort 48
 std.states 26
 std.str 16

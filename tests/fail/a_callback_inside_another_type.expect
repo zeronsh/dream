@@ -53,7 +53,7 @@ error[E0300]: an owned callback cannot capture the service `Out`
    |
 52 |     Out.println("{run(tells, 3)}")
    |                   ^^^
-   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64) -> i64` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
 
 error[E0200]: expected `move fn(i64) -> i64`, found `move fn(i64) -> i64 fails Bad`
   --> tests/fail/a_callback_inside_another_type.dream:54:19

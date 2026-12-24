@@ -1,0 +1,39 @@
+use std.lock.Lock
+
+linear struct Conn { n: i64 }
+
+fn close(move c: Conn) -> i64 {
+    let Conn { n } = move c
+    n
+}
+
+fn sum_of_connections(count: i64) -> i64
+    needs Alloc
+{
+    var sum = 0
+    for k in 0..count {
+        let one = Lock.new(Conn { n: k })
+        one.change(|mut c| c.n += 1)
+        sum += close(one.end())
+    }
+    sum
+}
+
+fn letters_of_words(count: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for k in 0..count {
+        let words: Lock<Vec<String>> = Lock.new(["word {k}".to_string()])
+        words.change(|mut w| w.push("and one more".to_string()))
+        if k % 2 == 0 { continue }
+        for w in move words.end() { sum += w.len }
+    }
+    sum
+}
+
+test "what a lock kept comes out and its room is given back" {
+    provide Alloc = Heap {}
+    expect sum_of_connections(5) == 15
+    expect letters_of_words(6) == 54
+}

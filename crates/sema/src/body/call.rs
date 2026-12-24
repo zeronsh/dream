@@ -267,7 +267,7 @@ impl<'a> Fcx<'a> {
             };
             self.mismatch(span, bound, found);
         } else if let (TyKind::Closure(_, i, _), FnKind::Owned) = (t.kind(), want.kind) {
-            self.owns_what_it_uses(ClosureId(i), span);
+            self.owns_what_it_uses(ClosureId(i), bound, span);
         }
     }
 
