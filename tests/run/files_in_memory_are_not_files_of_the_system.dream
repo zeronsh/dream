@@ -1,0 +1,41 @@
+use std.os.{File, MemFs}
+
+fn spill(file: File)
+    needs Out, Proc, Alloc
+{
+    let outcome = try Proc.start(["echo", "spilled"], out: Given(file))
+    match move outcome {
+        Ok(child) => Out.println("{Proc.stop(move child):?}")
+        Err(e) => Out.println("{e:?}")
+    }
+}
+
+fn from_memory()
+    needs Out, Proc, Alloc
+    fails IoError
+{
+    var files = MemFs {}
+    files.add("log", "")
+    provide Fs = move files
+    for _ in 0..8 {
+        let file = Fs.open("log", Append)?
+        defer Fs.close(move file)
+        spill(file)
+        Fs.write_all(file, b"line ")?
+    }
+    Out.println("{Fs.read_text("log")?}")
+}
+
+fn main()
+    needs Out, Fs, Proc, Alloc
+    fails IoError
+{
+    let dir = Fs.create_temporary_dir()?
+    defer Fs.remove_all(dir) else {}
+    let path = "{dir}/kept"
+    let kept = Fs.create(path)?
+    defer Fs.close(move kept)
+    Fs.write_all(kept, b"kept\n")?
+    from_memory()?
+    Out.print(Fs.read_text(path)?)
+}

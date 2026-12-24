@@ -527,10 +527,20 @@ fn explain_failure(plan: sys.Launch, error: isize, command: [[u8]], folder: str)
     fail problem
 }
 
+fn number_of(file: File) -> usize
+    fails IoError
+{
+    if file.is_in_memory() {
+        blame(b"a child cannot use a file that is in the memory of this program", NotSupported)
+        fail NotSupported
+    }
+    file.fd as usize
+}
+
 fn number_given(file: Stream) -> usize
     fails IoError
 {
-    if file is Given(f) { return f.fd as usize }
+    if file is Given(f) { return number_of(f)? }
     blame(b"a file beside the three streams of a child is `Given`", NotSupported)
     fail NotSupported
 }
@@ -547,7 +557,7 @@ impl Ends {
     {
         match stream {
             Shared | WithOut => Ends { theirs: number }
-            Given(file) => Ends { theirs: file.fd as usize }
+            Given(file) => Ends { theirs: number_of(file)? }
             Nothing => {
                 let path = SystemPath.of((if on_windows() { "NUL" } else { "/dev/null" }).bytes())?
                 let flags = 0o2000002usize
