@@ -137,6 +137,15 @@ static void save(const char *path, const char *bytes, size_t size) {
     close(fd);
 }
 
+static ssize_t write_synced(int fd, const struct iovec *parts, int count, off_t at) {
+#ifdef __FreeBSD__
+    ssize_t n = pwritev(fd, parts, count, at);
+    return fdatasync(fd) ? -1 : n;
+#else
+    return pwritev2(fd, parts, count, at, RWF_DSYNC);
+#endif
+}
+
 static void copy(const char *from, const char *to) {
     int a = open(from, O_RDONLY | O_CLOEXEC), b = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
     ssize_t n;
@@ -201,6 +210,16 @@ static uint64_t files(const char *what, size_t reps, const char *folder) {
     else if (IS("save_large")) {
         size_t size = load(large, &bytes);
         TIMES save(made, bytes, size);
+    } else if (IS("append")) TIMES {
+        int fd = open(made, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
+        write_all(fd, "twenty bytes of text", 20);
+        close(fd);
+    }
+    else if (IS("write_synced")) {
+        struct iovec parts[2] = {{"twenty bytes ", 13}, {"of text", 7}};
+        int fd = open(made, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+        TIMES need(write_synced(fd, parts, 2, i * 20) == 20, what);
+        close(fd);
     } else if (IS("copy_small")) TIMES copy(small, made);
     else if (IS("copy_large")) TIMES copy(large, made);
     else if (IS("map_large")) TIMES {

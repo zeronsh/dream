@@ -6,6 +6,8 @@ stat_open 53 fstat
 read_at_64 51 pread
 load_small 510 close fstat openat read
 save_small 163 close openat write
+append 165 close openat write
+write_synced 140 pwritev2
 cat 678 close fstat openat read write
 copy_small 400 close*2 copy_file_range fstat*2 openat*2
 copy_empty 540 close*2 fstat*2 openat*2 read

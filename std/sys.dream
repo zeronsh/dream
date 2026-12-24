@@ -1655,7 +1655,7 @@ pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> is
 pub fn write_parts_synced(fd: usize, parts: usize, count: usize, position: usize) -> isize {
     const NO_SUCH_CALL: isize = -38
     const DATA_IS_SYNCED: usize = 2
-    if on_windows() || on_bsd() || on_wasm() || on_android() || position == NO_FILE {
+    if on_windows() || on_bsd() || on_wasm() || position == NO_FILE {
         return NOT_SUPPORTED
     }
     let written = linux(328, fd, parts, count, position, 0, DATA_IS_SYNCED)

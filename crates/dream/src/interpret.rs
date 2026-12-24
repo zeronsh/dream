@@ -62,6 +62,7 @@ const FCHMODAT: i64 = 268;
 const UTIMENSAT: i64 = 280;
 const FALLOCATE: i64 = 285;
 const PWRITEV: i64 = 296;
+const PWRITEV2: i64 = 328;
 const LIMITS: i64 = 302;
 const RENAMEAT2: i64 = 316;
 const GETRANDOM: i64 = 318;
@@ -387,7 +388,7 @@ impl Host for Terminal {
             LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
-            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE => NOT_OFFERED,
+            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));

@@ -969,7 +969,7 @@ pub fn call(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: 
         296 => write_parts_to(a, b, c, d)
         316 => move_to_free(a, b, c, d)
         332 => put_all_facts(about(a, b, c), e)
-        40 | 326 => NOT_OFFERED
+        40 | 326 | 328 => NOT_OFFERED
         _ => lacks_call()
     }
 }

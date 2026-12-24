@@ -83,6 +83,14 @@ fn files(what: str, reps: usize, folder: str) -> u64
             let bytes = Fs.load(large)?
             for _ in 0..reps { Fs.save(made, bytes)? }
         }
+        "append" => for _ in 0..reps { Fs.append_text(made, "twenty bytes of text")? }
+        "write_synced" => {
+            let file = Fs.open(made, Write)?
+            defer Fs.close(move file)
+            for i in 0..reps {
+                Fs.write_synced(file, [b"twenty bytes ", b"of text"], Some(i as u64 * 20))?
+            }
+        }
         "copy_small" => for _ in 0..reps { Fs.copy(small, made)? }
         "copy_empty" => for _ in 0..reps { Fs.copy(below(folder, "many/file0"), made)? }
         "copy_large" => for _ in 0..reps { Fs.copy(large, made)? }

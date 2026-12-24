@@ -42,7 +42,7 @@ pub fn refuses(number: usize) -> bool {
     match number {
         425 | 426 | 427 | 439 | 440 | 441 => true
         332 | 434 => level() < 30
-        327 | 436 => level() < 33
+        327 | 328 | 436 => level() < 33
         _ => false
     }
 }
