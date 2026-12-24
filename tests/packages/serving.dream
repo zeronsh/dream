@@ -578,6 +578,23 @@ test "a connection on which a request could not be sent whole is not used again"
     )?
 }
 
+test "who sends more than is allowed can send it all and has the answer" {
+    provide Io = TaskIo.with_fake_time()
+    provide Net = FakeNet.new().handler()
+    with_server(Settings { limits: Limits { body: 10 } }, |at, seen| {
+        let socket = Net.connect(at)?
+        defer Net.close(move socket)
+        Net.write_all(socket, "POST /echo {H}Content-Length: 1000000\r\n\r\n".bytes())?
+        for _ in 0..100 {
+            Net.write_all(socket, b"x".repeat(10000))?
+            Io.sleep(millis(20))?
+        }
+        var all: Vec<u8> = []
+        Net.read_to_end(socket, mut all, 10000)?
+        expect all.starts_with(b"HTTP/1.1 413 ")
+    })?
+}
+
 test "failures of the network end one connection, not the server" {
     for round in 0..300u32 {
         provide Io = TaskIo.with_fake_time()
