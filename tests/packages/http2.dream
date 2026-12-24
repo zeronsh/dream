@@ -432,3 +432,23 @@ test "a preface with much behind it does not end the server" {
         expect talk(at, get(1, "/"))?.starts_with("1[200 ")
     })?
 }
+
+test "who still sends a body when the answer has come is not taken for a flood" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings { streams: true }, |at| {
+        var all: Vec<u8> = []
+        for i in 0..30u32 {
+            all.extend(frame(HEADERS, 4, i * 2 + 1, asking("POST", "/")))
+            for _ in 0..20 { all.extend(frame(DATA, 0, i * 2 + 1, b"more")) }
+        }
+        all.extend(get(61, "/"))
+        let got = talk(at, all)?
+        expect !got.contains("leave") && got.count("reset ") == 30
+        expect got.contains("61=Hello, World!. ")
+        var endless = frame(HEADERS, 4, 1, asking("POST", "/"))
+        for _ in 0..10_002 { endless.extend(frame(DATA, 0, 1, [])) }
+        expect talk(at, endless)?.ends_with(":11 ")
+    })?
+}
