@@ -137,6 +137,8 @@ const STATICS: &[Word] = &[
 ];
 
 const SERVICES: &[Word] = &[
+    word(&["Json.parse", "Json.decode", "Json.loads", "Json.from_str", "Json.read_str"], "text is read with `json.parse(text)?` after `use std.json`, into a type with `@derive(Json)` that is written where the value goes", None),
+    word(&["Json.stringify", "Json.encode", "Json.dumps", "Json.to_string"], "every value of a type with `@derive(Json)` has `x.to_json()`", None),
     word(&["In.read_to_end", "In.read_bytes"], "`In.read_all()?` gives the whole input as text; bytes are collected with `while In.read_more(mut bytes)? > 0 {}`", None),
     word(&["In.read_to_string", "In.read_string", "In.read_text", "In.readAll", "In.all"], "", Some("read_all")),
     word(&["In.readline", "In.read_lines", "In.next_line", "In.readLine", "In.get_line"], "all lines: `for line in In.lines() { .. }`; one: `var line: String = \"\"` and `In.read_line(mut line)?`, which is false at the end", None),

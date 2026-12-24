@@ -149,7 +149,13 @@ impl<'a> Fcx<'a> {
                 let Some(&(_, m)) = methods.iter().find(|m| m.0 == name.sym) else {
                     let mut c = Closest::new(name.sym.as_str());
                     methods.iter().for_each(|m| c.offer(m.0));
-                    self.diags.push(did_you_mean(Diag::error("E0112", name.span, format!("trait `{}` has no method `{}`", self.cx.name(t), name.sym)), c.get()));
+                    let names: Vec<&str> = methods.iter().filter(|m| !self.cx.p.defs[m.1].internal).map(|m| m.0.as_str()).collect();
+                    let d = Diag::error("E0112", name.span, format!("trait `{}` has no method `{}`", self.cx.name(t), name.sym));
+                    self.diags.push(match vocabulary::service(self.cx.name(t).as_str(), name.sym.as_str()) {
+                        Some(w) => foreign_word(d, w),
+                        None if names.is_empty() => d,
+                        None => did_you_mean(d, c.get()).note(format!("it has {}", names.join(", "))),
+                    });
                     self.check_args_loosely(args);
                     return self.error(span);
                 };
