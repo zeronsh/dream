@@ -2512,6 +2512,7 @@ impl Mapped {
         fails IoError
     {
         const MOST_AT_ONCE: usize = 0x1000_0000
+        if !Fs.on_disk() { fail NotSupported }
         let len = as_word(Fs.size(file)?)?
         if len == 0 { return Mapped {} }
         Mapped {
