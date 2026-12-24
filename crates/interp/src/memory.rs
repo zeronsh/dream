@@ -557,6 +557,9 @@ impl Memory {
         if alone && inside && a.guards.iter_mut().any(|g| g.kind == GuardKind::Invariant && g.window(at, deref as usize).iter().any(|s| *s != 0)) {
             return ub("a noalias parameter that is not readonly points to an invariant location");
         }
+        if alone && inside && Self::is_only_read(&a.guards, &self.tags, parent) {
+            return ub("a noalias parameter that is not readonly comes from a readonly parameter");
+        }
         for (on, kind) in [(alone, GuardKind::Exclusive), (has(Param::NOALIAS) && !alone, GuardKind::NoAlias), (has(Param::READONLY), GuardKind::ReadOnly), (has(Param::CTX), GuardKind::Context)] {
             if on {
                 let state = vec![if alone { CHILD_WRITE } else { CHILD_READ }; deref as usize];
@@ -564,6 +567,10 @@ impl Memory {
             }
         }
         Ok(Some(id))
+    }
+    fn is_only_read(guards: &[Guard], tags: &[Tag], tag: u32) -> bool {
+        let mut t = tag;
+        tag != 0 && guards.iter().rev().any(|g| Self::climb(tags, &mut t, g.tag) && g.kind == GuardKind::ReadOnly)
     }
     pub fn writable(&self, p: &impl Pointer, off: i64) -> bool {
         self.allocs.get((self.inner(p, off) >> 32) as u32).is_some_and(|a| a.writable)
@@ -574,10 +581,18 @@ impl Memory {
         let Memory { allocs, tags, .. } = self;
         let a = &mut allocs.all[ix];
         let mut t = prov;
-        for g in a.guards.iter_mut().rev().filter(|g| g.kind == GuardKind::Exclusive) {
+        let mut leads_through_an_exclusive_one = false;
+        for g in a.guards.iter_mut().rev() {
             if prov == 0 || !Self::climb(tags, &mut t, g.tag) {
                 continue;
             }
+            if g.kind == GuardKind::ReadOnly && leads_through_an_exclusive_one {
+                return ub("a noalias parameter that is not readonly comes from a readonly parameter");
+            }
+            if g.kind != GuardKind::Exclusive {
+                continue;
+            }
+            leads_through_an_exclusive_one = true;
             if !a.writable {
                 return ub("a noalias parameter that is not readonly leads to read-only memory");
             }

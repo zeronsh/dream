@@ -503,3 +503,19 @@ fn a_comparison_is_undefined_only_if_the_undefined_bits_decide_it() {
         }
     }
 }
+
+#[test]
+fn what_an_exclusive_parameter_covers_does_not_come_from_a_readonly_one() {
+    let src = |given: &str, body: &str, count: i64| {
+        format!(
+            "func @g(v0: ptr noalias{given}) {{\nb0:\n v1 = iconst.i64 {count}\n{body} ret\n}}\n\
+             func @h(v0: ptr readonly deref 8) {{\nb0:\n call @g(v0)\n ret\n}}\n\
+             func @f() {{\n slot s0 8 align 8\nb0:\n v0 = slotaddr s0+0\n v1 = iconst.i64 3\n store v1, v0 + 0 align 8\n call @h(v0)\n ret\n}}"
+        )
+    };
+    is_ub(run(&src(" deref 8", "", 1), &[]), "comes from a readonly parameter");
+    is_ub(run(&src("", " valid v0, v1 * 8\n", 1), &[]), "comes from a readonly parameter");
+    assert_eq!(run(&src("", "", 1), &[]), Outcome::Returned(vec![]));
+    assert_eq!(run(&src(" readonly deref 8", "", 1), &[]), Outcome::Returned(vec![]));
+    assert_eq!(run(&src(" readonly", " valid v0, v1 * 8\n", 1), &[]), Outcome::Returned(vec![]));
+}
