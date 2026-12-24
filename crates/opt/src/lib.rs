@@ -10,6 +10,7 @@ pub mod chosen;
 pub mod clone;
 pub mod control;
 pub mod dce;
+mod dwindling;
 pub mod edit;
 mod entries;
 pub mod facts;

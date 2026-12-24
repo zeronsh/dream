@@ -1,3 +1,4 @@
+use crate::dwindling::Dwindling;
 use crate::edit::rename;
 use crate::facts::{Fact, transfer};
 use crate::fan::Fans;
@@ -81,6 +82,7 @@ fn sweep(body: &mut Body, highest: &mut Option<Vec<u64>>) -> Change {
         first.push(params);
         params += bd.params.len() as u32;
     }
+    let dwindling = if cyclic { Dwindling::of(&body.f, &cfg) } else { Dwindling::default() };
     let mut r = Ranges {
         cx: body.cx,
         tables: Default::default(),
@@ -112,6 +114,7 @@ fn sweep(body: &mut Body, highest: &mut Option<Vec<u64>>) -> Change {
         changed: false,
         cfg_changed: false,
         steps: Steps::default(),
+        dwindling,
         highest: highest.take(),
     };
     r.parameters();
@@ -184,6 +187,7 @@ struct Ranges<'a> {
     changed: bool,
     cfg_changed: bool,
     steps: Steps,
+    dwindling: Dwindling,
     highest: Option<Vec<u64>>,
 }
 
@@ -396,11 +400,20 @@ impl Ranges<'_> {
 
     fn would_stay(&self, blocks: &[Block], pass: usize) -> bool {
         blocks.iter().filter(|b| self.reached.contains(b.0 as usize) && self.repeats_at(**b)).all(|&b| {
-            self.f.blocks[b].params.iter().enumerate().all(|(k, &p)| {
-                let (j, ty) = (&self.joined[self.slot(b, k)], self.f.ty(p));
-                !Fact::tracks(ty) || grow(&self.steps, p, ty, &j.header, &j.forward.join(&j.back), j.grown, pass) == j.header
-            })
+            let dwindles = self.dwindling.find(b);
+            dwindles.is_none_or(|h| self.dwindling.has_settled(h, |k| self.joined[self.slot(b, k)].forward))
+                && self.f.blocks[b].params.iter().enumerate().all(|(k, &p)| {
+                    let (j, ty) = (&self.joined[self.slot(b, k)], self.f.ty(p));
+                    !Fact::tracks(ty) || self.within_reach(dwindles, k, &j.forward, ty, grow(&self.steps, p, ty, &j.header, &j.forward.join(&j.back), j.grown, pass)) == j.header
+                })
         })
+    }
+
+    fn within_reach(&self, dwindles: Option<usize>, k: usize, first: &Fact, ty: Type, fact: Fact) -> Fact {
+        match dwindles.and_then(|h| self.dwindling.reach(h, k, first, ty)) {
+            Some(reach) => fact.meet(&reach, ty),
+            None => fact,
+        }
     }
 
     fn leave_scopes(&mut self, open: &mut Vec<(Block, Mark)>, b: Block) {
@@ -415,6 +428,11 @@ impl Ranges<'_> {
 
     fn block(&mut self, b: Block, pass: usize) {
         let header = self.repeats_at(b);
+        let dwindles = if header { self.dwindling.find(b) } else { None };
+        if let (Some(h), false) = (dwindles, self.apply) {
+            let first = self.first[b.0 as usize] as usize;
+            self.dwindling.begin(h, |k| self.joined[first + k].forward);
+        }
         for k in 0..self.f.blocks[b].params.len() {
             let p = self.f.blocks[b].params[k];
             let ty = self.f.ty(p);
@@ -423,18 +441,22 @@ impl Ranges<'_> {
             }
             let slot = self.slot(b, k);
             let j = &mut self.joined[slot];
-            let mut fact = j.forward;
+            let (first, mut fact) = (j.forward, j.forward);
             if header {
                 fact = fact.join(&std::mem::replace(&mut j.back, Fact::EMPTY));
                 if !self.apply {
                     let old = j.header;
                     if !old.is_empty() {
                         fact = grow(&self.steps, p, ty, &old, &fact, j.grown, pass);
+                        fact = self.within_reach(dwindles, k, &first, ty, fact);
+                        let j = &mut self.joined[slot];
                         j.grown += (fact != old) as u8;
                     } else if pass == 0 {
                         j.trend |= if ty.is_int() && ty.scalar_bits() >= 32 && j.init.is_some() && j.trend == 0 { FALLS | FALLS << 1 | RISES | RISES << 1 } else { 0 };
                     }
-                    j.header = fact;
+                    self.joined[slot].header = fact;
+                } else {
+                    fact = self.within_reach(dwindles, k, &first, ty, fact);
                 }
             }
             self.at[p.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
@@ -801,6 +823,9 @@ impl Ranges<'_> {
             }
         } else {
             self.reached.insert(b.0 as usize);
+        }
+        if again && !self.apply && let Some(h) = self.dwindling.find(b) {
+            self.dwindling.goes_round(h, &self.f.vals[t.args], self.f, &self.at);
         }
         let n = self.f.blocks[b].params.len();
         let lead = n - t.args.len();
