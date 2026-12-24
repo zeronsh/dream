@@ -738,7 +738,7 @@ impl Exchange {
         const NOBODY: u64 = 0xffff_ffff
         var writing = true
         defer if writing { sys.close(self.input) }
-        if input.len > ALWAYS_FITS { sys.never_block(self.input, 0) }
+        if input.len > ALWAYS_FITS { check(sys.never_block(self.input, 0))? }
         var written = 0usize
         var takes_more = true
         var ears = Ears {}
@@ -1116,7 +1116,7 @@ impl Proc for OsProc {
         }
         var screen = sys.NewScreen {}
         let at = addr_of_mut(mut screen)
-        check(sys.open_screen(at))?
+        retrying(|| sys.open_screen(at))?
         let ours = at.peek().ours
         let theirs = at.peek().theirs
         sys.resize_screen(ours, rows, columns)
