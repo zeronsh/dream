@@ -5,6 +5,7 @@ use dream_ast::Written;
 use dream_base::{FileId, Hash128, SourceMap};
 use dream_store::compiler_identity;
 use dream_thir::{DefId, FnFlavor};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -45,7 +46,7 @@ impl Library {
 
     pub fn make(waits: Waits) -> Result<Library, String> {
         let Some(identity) = identity() else { return Library::build(None) };
-        let place = image_paths().iter().find_map(|p| Reserved::of(p, waits).ok());
+        let place = reserved(waits);
         if let Some(library) = Library::ready() {
             place.into_iter().for_each(Reserved::give_up);
             return Ok(library);
@@ -126,6 +127,17 @@ fn make_beside() {
     if is_wanted && places.iter().any(is_possible) {
         crate::process::start_maker(&[crate::cli::MAKER, &dream_base::word::bits().to_string()]);
     }
+}
+
+fn reserved(waits: Waits) -> Option<Reserved> {
+    for path in image_paths() {
+        match Reserved::of(&path, waits) {
+            Ok(place) => return Some(place),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return None,
+            Err(_) => {}
+        }
+    }
+    None
 }
 
 fn image_paths() -> Vec<PathBuf> {

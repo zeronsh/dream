@@ -122,7 +122,7 @@ fn the_first_programs_are_made_before_the_image_is_there() {
     assert!(comes(|| at.image().is_file()));
     let later = at.builds("", false);
     assert!(early.iter().all(|e| e.status.success() && e.stdout == later.as_bytes()));
-    assert!(!at.new_image().exists() && !at.dir.join("cache").exists());
+    assert!(comes(|| !at.new_image().exists()) && !at.dir.join("cache").exists());
 }
 
 #[test]
