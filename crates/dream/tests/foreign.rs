@@ -669,3 +669,29 @@ fn a_program_that_names_functions_of_a_page_asks_for_no_library_of_c() {
         }
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_lies_at_another_place_at_every_start() {
+    const POSITION_INDEPENDENT: u8 = 3;
+    const STARTS: usize = 4;
+    let of_this_machine = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+    let is_shuffled = std::fs::read_to_string("/proc/sys/kernel/randomize_va_space").is_ok_and(|s| s.trim() == "2");
+    let machines = ["x86_64", "aarch64", "riscv64"];
+    par_map(machines.len() * 2 * ALL_MODES.len(), 1, |i| {
+        let (machine, name, mode) = (machines[i % 3], ["alone", "hosted"][i / 3 % 2], ALL_MODES[i / 6]);
+        let files = format!("/usr/{machine}-linux-gnu");
+        let is_own = machine == of_this_machine;
+        let dir = folder(&format!("lies-{i}"), &repository().join("tests/foreign/lies"));
+        let (source, target) = (format!("{name}.dream"), format!("--target={machine}-linux"));
+        good(dream(&dir, &[&["build", "--accept-assume", &target, &source, "-o", "a"], mode].concat()), &source);
+        assert_eq!(std::fs::read(dir.join("a")).unwrap()[16], POSITION_INDEPENDENT, "{source} {target} {mode:?}");
+        let runs = is_own || Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() && (name == "alone" || Path::new(&files).exists());
+        if !runs {
+            return skipped(&format!("{source} on {machine}"), "this system runs no programs for it (the packages qemu-user-binfmt and libc6-*-cross do)");
+        }
+        let said: Vec<String> = (0..STARTS).map(|_| good(Command::new("./a").current_dir(&dir).env("QEMU_LD_PREFIX", &files).output().unwrap(), &source)).collect();
+        let places: std::collections::BTreeSet<&str> = said.iter().map(|s| s.strip_prefix("two three four one 26\n").unwrap()).collect();
+        assert!(!is_own || !is_shuffled || places.len() > 1, "{source} {mode:?}: {places:?}");
+    });
+}

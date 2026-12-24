@@ -6,11 +6,6 @@
 .else
 .set GUARD, 4096
 .endif
-.if FORM == 2 || ANDROID
-.set RELATIVE, 1
-.else
-.set RELATIVE, 0
-.endif
 .set FIRST_IMPORT, 0
 .set SET_ABORT_MESSAGE, 0
 .set KEY_CREATE, 8
@@ -27,13 +22,9 @@
 .set TELLER, 128
 .set SIZE_OF_CALL, 5
 
-.macro ADDRESS_OF param, wide, narrow
-.if RELATIVE
-    lea \wide, [rip + .Lbegin]
-    add \wide, qword ptr [rip + \param]
-.else
-    mov \narrow, dword ptr [rip + \param]
-.endif
+.macro ADDRESS_OF param, register
+    lea \register, [rip + .Lbegin]
+    add \register, qword ptr [rip + \param]
 .endm
 
 .macro CALL_C function
@@ -56,7 +47,7 @@ dream_start_begin:
     xor esi, esi
     lea rdx, [rip + .Lmain]
     lea rcx, [rip + .Lnothing_to_run]
-    ADDRESS_OF .Limports, rax, eax
+    ADDRESS_OF .Limports, rax
     call qword ptr [rax + FIRST_IMPORT]
     ud2
 .elseif FORM == 1
@@ -81,7 +72,7 @@ dream_start_begin:
     xor ecx, ecx
     xor r8d, r8d
 .endif
-    mov eax, dword ptr [rip + .Limports]
+    ADDRESS_OF .Limports, rax
     call qword ptr [rax]
     ud2
 .endif
@@ -132,7 +123,7 @@ dream_start_slot:
 .if ANDROID
     mov edi, dword ptr [rcx + KEY_OF_END]
     mov esi, HAS_ENDED
-    ADDRESS_OF .Limports, rax, eax
+    ADDRESS_OF .Limports, rax
     CALL_C SET_SPECIFIC
 .else
     mov byte ptr fs:[rax + 8], 2
@@ -141,7 +132,7 @@ dream_start_slot:
 .Lset_block:
 .if ANDROID
     mov edi, dword ptr [rcx + KEY_OF_END]
-    ADDRESS_OF .Limports, rax, eax
+    ADDRESS_OF .Limports, rax
     CALL_C GET_SPECIFIC
     mov r14, rax
 .else
@@ -199,7 +190,7 @@ dream_start_slot:
     mov rbx, rsp
 .endif
 
-    ADDRESS_OF .Lthread_block, rbp, ebp
+    ADDRESS_OF .Lthread_block, rbp
     mov qword ptr [rbp], rbp
 .if FORM == 0
     lea rax, [rbp + 2048]
@@ -313,7 +304,7 @@ dream_start_slot:
     push 0x10000
     push 0
 .endif
-    ADDRESS_OF .Lsignal_stack, rax, eax
+    ADDRESS_OF .Lsignal_stack, rax
     push rax
     mov rdi, rsp
     xor esi, esi
@@ -372,7 +363,7 @@ dream_start_slot:
     mov rsp, rbx
 .endif
     mov rdi, rbx
-    ADDRESS_OF .Lentry, rax, eax
+    ADDRESS_OF .Lentry, rax
     and rsp, -16
     xor ebp, ebp
     call rax
@@ -386,7 +377,7 @@ dream_start_attach:
     mov qword ptr fs:[-8], rdi
     test rdi, rdi
     jz .Lset_free
-    ADDRESS_OF .Lthread_block, rax, eax
+    ADDRESS_OF .Lthread_block, rax
     mov rcx, qword ptr [rax + 128]
     mov qword ptr [rdi + 128], rcx
     mov rcx, qword ptr [rax + 104]
@@ -551,18 +542,11 @@ dream_start_other_slot:
     sub rsp, 0x2000
     mov rdi, rsp
 .endif
-.if RELATIVE
     lea r8, [rip + .Lbegin]
     mov rsi, r8
     add rsi, qword ptr [rip + .Ltrap_table]
     neg r8
     add r8, rbp
-.else
-    mov r8d, dword ptr [rip + .Ltext_start]
-    neg r8
-    add r8, rbp
-    mov esi, dword ptr [rip + .Ltrap_table]
-.endif
     FIND_TRAP
 
 .if FORM == 2
@@ -588,7 +572,7 @@ dream_start_other_slot:
     jz .Lpanic_done
     mov eax, 0x20746120
     stosd
-    ADDRESS_OF .Lfile_names, rsi, esi
+    ADDRESS_OF .Lfile_names, rsi
     PUT_PLACE_OF_TRAP
 .Lpanic_done:
     mov ebx, 101
@@ -689,7 +673,7 @@ dream_start_other_slot:
 .if FORM == 1
     mov rax, qword ptr fs:[-8]
 .elseif ANDROID
-    ADDRESS_OF .Lthread_slot, rax, eax
+    ADDRESS_OF .Lthread_slot, rax
     mov rax, qword ptr [rax]
     mov rax, qword ptr fs:[rax]
 .else
@@ -769,6 +753,18 @@ dream_start_last_slot:
     lea rsi, [rip + .Lat_pc]
     call .Lput_text
     mov rax, rbp
+    lea rcx, [rip + .Lbegin]
+    sub rax, rcx
+    mov ecx, dword ptr [rip + .Ltext_place]
+.if FORM == 1
+    mov edx, dword ptr [rip + .Ltext_size]
+    cmp rax, rdx
+    jb .Lof_the_program
+    mov rax, rbp
+    xor ecx, ecx
+.Lof_the_program:
+.endif
+    add rax, rcx
     call .Lput_hex
     lea rsi, [rip + .Lat_address]
     call .Lput_text
@@ -782,7 +778,7 @@ dream_start_last_slot:
     push rbp
     mov rbp, rsp
     and rsp, -16
-    ADDRESS_OF .Limports, rax, eax
+    ADDRESS_OF .Limports, rax
     call qword ptr [rax + SET_ABORT_MESSAGE]
     mov rsp, rbp
     pop rbp
@@ -792,14 +788,14 @@ dream_start_last_slot:
     push rbp
     mov rbp, rsp
     and rsp, -16
-    ADDRESS_OF .Lthread_slot, rcx, ecx
+    ADDRESS_OF .Lthread_slot, rcx
     mov edi, dword ptr [rcx + KEY_OF_PLACE]
     mov rsi, r15
-    ADDRESS_OF .Limports, rax, eax
+    ADDRESS_OF .Limports, rax
     call qword ptr [rax + SET_SPECIFIC]
     test eax, eax
     jnz .Lno_place
-    ADDRESS_OF .Lthread_slot, rcx, ecx
+    ADDRESS_OF .Lthread_slot, rcx
     mov rax, qword ptr [rcx]
     cmp qword ptr fs:[rax], r15
     jne .Lno_place
@@ -815,8 +811,8 @@ dream_start_loaded:
     push r12
     push r13
     push r14
-    ADDRESS_OF .Lthread_slot, rbx, ebx
-    ADDRESS_OF .Limports, rbp, ebp
+    ADDRESS_OF .Lthread_slot, rbx
+    ADDRESS_OF .Limports, rbp
     lea rdi, [rbx + KEY_OF_END]
     xor esi, esi
     call qword ptr [rbp + KEY_CREATE]
@@ -901,47 +897,31 @@ dream_start_params:
 .Lscratch_size:
     .quad 0
 .endif
-.if RELATIVE
 .Lthread_block:
     .quad 0
 .Ltrap_table:
     .quad 0
 .Lfile_names:
     .quad 0
-.if ANDROID
+.if FORM == 0
+.Lneeds_more:
+    .quad 0
+.elseif FORM == 1 || ANDROID
 .Limports:
     .quad 0
-.if FORM == 1
+.endif
+.if FORM != 2
 .Lsignal_stack:
     .quad 0
 .Lentry:
     .quad 0
-.else
+.Ltext_place:
+    .long 0
+.Ltext_size:
+    .long 0
+.elseif ANDROID
 .Lthread_slot:
     .quad 0
-.endif
-.endif
-.else
-.Lthread_block:
-    .long 0
-.Lsignal_stack:
-    .long 0
-.Lentry:
-    .long 0
-.Ltext_start:
-    .long 0
-.Ltrap_table:
-    .long 0
-.Lfile_names:
-    .long 0
-.if FORM == 1
-.Limports:
-    .quad 0
-.else
-.Lneeds_more:
-    .long 0
-    .long 0
-.endif
 .endif
 .globl dream_start_explains
 .hidden dream_start_explains

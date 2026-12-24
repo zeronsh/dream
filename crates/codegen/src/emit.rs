@@ -71,8 +71,8 @@ pub trait Emit<M: Machine> {
     fn branch(&mut self, last: &MInst<M>, t: u32, e: u32, next: Option<u32>);
     fn table(&mut self, x: Reg, targets: Vec<Label>) -> u32;
     fn table_again(&mut self, x: Reg, table: u32) -> bool;
-    fn jump_from(&mut self, x: Reg, table: Reg);
-    fn lay_table(&mut self, at: Label, targets: Vec<Label>);
+    fn jump_from(&mut self, x: Reg, table: Reg, size: u8);
+    fn lay_table(&mut self, at: Label, targets: Vec<Label>, size: u8);
     fn finish(&mut self) -> Code;
     fn plan(&mut self, _: &Layout) {}
     fn enter(&mut self, _: u32) {}
@@ -327,11 +327,12 @@ where
                 if last().nuses == 2 {
                     let at = last().ops as usize + 1;
                     let Loc::Reg(base) = a.loc[at] else { unreachable!() };
-                    self.jump_from(x, base);
+                    let size = last().size;
+                    self.jump_from(x, base, size);
                     if !self.tables.iter().any(|t| t.0 == b) {
                         let label = self.table_label(f.vregs[f.ops[at].v].remat);
                         let targets = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
-                        self.lay_table(label, targets);
+                        self.lay_table(label, targets, size);
                         self.tables.push((b, label.0));
                     }
                     return;

@@ -1,0 +1,15 @@
+#![cfg(all(target_arch = "aarch64", target_os = "linux"))]
+
+std::arch::global_asm!(concat!(".set HOSTED, 0\n", include_str!("../src/start/aarch64_rebase.s")), options(raw));
+
+unsafe extern "C" {
+    static dream_rebase_begin: u8;
+    static dream_rebase_end: u8;
+}
+
+#[test]
+fn the_code_that_adjusts_the_pointers_of_programs_on_arm_is_what_its_source_says() {
+    let begin = &raw const dream_rebase_begin;
+    let assembled = unsafe { std::slice::from_raw_parts(begin, (&raw const dream_rebase_end).offset_from_unsigned(begin)) };
+    assert!(assembled == include_bytes!("../src/start/aarch64_rebase.bin"), "assemble the source in src/start again and replace the .bin beside it");
+}

@@ -489,6 +489,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let places = Places {
         text: Position { offset: at_text.offset, address: base + at_text.address },
         readonly: Position { offset: readonly.offset, address: base + readonly.address },
+        rebased: Position { offset: 0, address: 0 },
         lines: after_start(0),
         frames: after_start(1),
         symbol: has_symbols.then_some(&symbol),

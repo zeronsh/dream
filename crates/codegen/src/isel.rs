@@ -73,6 +73,9 @@ pub trait Select<M: Machine> {
     fn store_out(&mut self, v: VReg, at: u32, packed: Option<Type>);
     fn callee(&mut self, v: Value, in_memory: bool) -> Src;
     fn load_callee(&mut self, d: VReg, am: Am);
+    fn from_table(&mut self, _to: VReg, _y: VReg, _table: VReg) {
+        unreachable!("tables of this processor are read by the jump")
+    }
 }
 
 const FULL_TABLE: usize = 8;
@@ -1541,7 +1544,7 @@ where
                 self.jump_compared(x, size, Cc::Ugt, last);
                 self.out.succs.extend([Succ { prob: ABOVE_SIGNS, ..d }, Succ { block: rest, args: List::EMPTY, prob: 1.0 - ABOVE_SIGNS }])
             }
-            Some(most) if self.cx.target.has_tables() && !exact && cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
+            Some(most) if !exact && cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
             _ => self.switch_tree(x, clean, size, &cs, d, impossible),
         };
         let mut pre = std::mem::take(&mut self.group);
@@ -1561,7 +1564,14 @@ where
     }
 
     fn jump_through_table(&mut self, y: VReg) {
-        if !M::TABLES_HAVE_ADDRESSES || self.loops.depth(self.cur) == 0 || self.f.insts.len() > MOST_BESIDE_A_TABLE {
+        let is_hot = self.loops.depth(self.cur) > 0 && self.f.insts.len() <= MOST_BESIDE_A_TABLE;
+        if M::TABLES_HOLD_DISTANCES && self.cx.target.lies_anywhere() && !(is_hot && self.cx.target.keeps_addresses()) {
+            let table = self.constant(Remat::Table(self.out.remats.len() as u32), 8);
+            let to = self.gpr();
+            self.from_table(to, y, table);
+            return self.push(MInst::new(M::Op::TABLE, 4), &[], &[Opnd::reg(to), Opnd::reg(table)]);
+        }
+        if !is_hot || !(M::TABLES_HAVE_ADDRESSES || M::TABLES_HOLD_DISTANCES && self.cx.target.lies_anywhere()) {
             return self.push(MInst::new(M::Op::TABLE, 8), &[], &[Opnd::reg(y)]);
         }
         let table = self.constant(Remat::Table(self.out.remats.len() as u32), 8);
@@ -1612,7 +1622,7 @@ where
             self.jump_compared(y, size, Cc::Ugt, span as i64);
             return self.out.succs.extend([Succ { prob: beyond, ..d }, Succ { block: inner, args: List::EMPTY, prob: 1.0 - beyond }]);
         }
-        if self.cx.target.has_tables() && n >= M::CASES_OF_A_TABLE && span < 2 * n as u128 + 8 {
+        if n >= M::CASES_OF_A_TABLE && span < 2 * n as u128 + 8 {
             let y = self.gpr();
             let mut ts: Vec<Succ> = vec![];
             let mut k = 0;

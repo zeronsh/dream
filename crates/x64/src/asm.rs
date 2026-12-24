@@ -608,6 +608,9 @@ pub struct Asm {
     fixes: Vec<Fix>,
     label_relocs: Vec<u32>,
     tables: Vec<(u32, Label)>,
+    near_tables: Vec<(u32, u32, Label)>,
+    places_of_tables: Vec<(Label, u32)>,
+    to_tables: Vec<u32>,
     consts: Vec<(u32, u32)>,
     slack: Vec<i32>,
     pub prologue: Option<Label>,
@@ -980,8 +983,12 @@ impl Asm {
     }
     pub fn mov_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
         if self.lies_anywhere() {
-            let RelocTarget::Sym(s) = target else { unreachable!() };
-            return self.lea(Sz::Q, dst, Mem::sym(s, i32::try_from(addend).expect("addends are near")));
+            let place = match target {
+                RelocTarget::Sym(s) => Mem::sym(s, i32::try_from(addend).expect("addends are near")),
+                RelocTarget::Rodata(at) => Mem::rodata(at.wrapping_add_signed(i32::try_from(addend).expect("addends are near"))),
+                _ => unreachable!("only a symbol and a constant have an address of their own"),
+            };
+            return self.lea(Sz::Q, dst, place);
         }
         let mut c = self.begin();
         unsafe {
@@ -1579,6 +1586,24 @@ impl Asm {
         self.consts.push((off, bytes.len() as u32));
         off
     }
+    pub fn lay_table_of_addresses(&mut self, at: Label, targets: impl IntoIterator<Item = Label>) {
+        let start = self.jump_table(targets);
+        self.places_of_tables.push((at, start));
+    }
+    pub fn lay_table(&mut self, at: Label, targets: impl IntoIterator<Item = Label>) {
+        self.rodata.resize(self.rodata.len().next_multiple_of(4), 0);
+        self.rodata_align = self.rodata_align.max(4);
+        let start = self.rodata.len() as u32;
+        self.places_of_tables.push((at, start));
+        for l in targets {
+            self.near_tables.push((start, self.rodata.len() as u32, l));
+            self.rodata.extend_from_slice(&[0; 4]);
+        }
+    }
+    pub fn address_of_table(&mut self, dst: Reg, at: Label) {
+        self.lea(Sz::Q, dst, Mem::rodata(at.0));
+        self.to_tables.push(self.relocs.len() as u32 - 1);
+    }
     pub fn jump_table(&mut self, targets: impl IntoIterator<Item = Label>) -> u32 {
         self.rodata.resize(self.rodata.len().next_multiple_of(8), 0);
         self.rodata_align = self.rodata_align.max(8);
@@ -1769,6 +1794,9 @@ impl Asm {
         self.fixes.clear();
         self.label_relocs.clear();
         self.tables.clear();
+        self.near_tables.clear();
+        self.places_of_tables.clear();
+        self.to_tables.clear();
         self.consts.clear();
         self.prologue = None;
         self.unframed.clear();
@@ -1883,7 +1911,7 @@ impl Asm {
     }
     pub fn finish_from(&mut self, skip: u32) -> Code {
         let bytes = self.patched(skip as usize);
-        if !(self.label_relocs.is_empty() && self.tables.is_empty()) {
+        if !(self.label_relocs.is_empty() && self.tables.is_empty() && self.near_tables.is_empty()) {
             self.labels.iter_mut().filter(|l| **l != UNBOUND).for_each(|l| *l -= skip.min(*l));
         }
         self.relocs.iter_mut().for_each(|r| r.offset -= skip);
@@ -1902,7 +1930,14 @@ impl Asm {
             let RelocTarget::Code(l) = r.target else { unreachable!() };
             r.target = code_target(Label(l), &self.labels);
         }
-        let rodata_relocs = self.tables.iter().map(|&(offset, l)| Reloc { offset, kind: RelocKind::Abs64, target: code_target(l, &self.labels), addend: 0 }).collect();
+        for &i in &self.to_tables {
+            let r = &mut self.relocs[i as usize];
+            let RelocTarget::Rodata(l) = r.target else { unreachable!() };
+            r.target = RelocTarget::Rodata(self.places_of_tables.iter().find(|t| t.0.0 == l).expect("every table was laid").1);
+        }
+        let far = self.tables.iter().map(|&(offset, l)| Reloc { offset, kind: RelocKind::Abs64, target: code_target(l, &self.labels), addend: 0 });
+        let near = self.near_tables.iter().map(|&(start, offset, l)| Reloc { offset, kind: RelocKind::Pc32, target: code_target(l, &self.labels), addend: (offset - start) as i64 });
+        let rodata_relocs = far.chain(near).collect();
         let end = bytes.len() as u32;
         let at = |l: &Label| self.labels[l.0 as usize];
         let prologue = self.prologue.as_ref().map_or(0, at);

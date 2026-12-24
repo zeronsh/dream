@@ -254,7 +254,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     };
     start::put(p.target, &places, &options, &mut image[text_at as usize..][..start_size as usize]);
     let position = |at: u64| Position { offset: at, address: at };
-    fill(p, pieces, plan, &Places { text: position(text_at), readonly: position(homes[0]), lines: None, frames: None, symbol: None }, &addresses, &mut image)?;
+    fill(p, pieces, plan, &Places { text: position(text_at), readonly: position(homes[0]), rebased: Position { offset: 0, address: 0 }, lines: None, frames: None, symbol: None }, &addresses, &mut image)?;
     fill_globals(p, plan, &addresses, &mut image, homes, |_, _| {})?;
 
     let is_arm = p.target.arch == Arch::A64;
@@ -297,8 +297,8 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     for f in &text.functions {
         let code = code_of(p, f.function);
         for r in &code.rodata_relocs {
-            let (true, RelocKind::Pc32, RelocTarget::Code(o)) = (is_riscv, r.kind, r.target) else { panic!("libraries have no tables of addresses") };
-            in_rodata.add(f.rodata as u64 + r.offset as u64, RISCV_PC32, TEXT as u32, f.offset as i64 + o as i64 + r.addend);
+            let (RelocKind::Pc32, RelocTarget::Code(o)) = (r.kind, r.target) else { panic!("libraries have no tables of addresses") };
+            in_rodata.add(f.rodata as u64 + r.offset as u64, if is_riscv { RISCV_PC32 } else { R_PC32 }, TEXT as u32, f.offset as i64 + o as i64 + r.addend);
         }
         for r in &code.relocs {
             let place = f.offset as u64 + r.offset as u64;

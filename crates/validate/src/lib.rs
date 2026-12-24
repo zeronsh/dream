@@ -129,16 +129,14 @@ fn normal(f: &Function) -> Function {
 }
 
 fn sites(f: &Function, code: &Code) -> Vec<Sites> {
-    let sweep = flow::reachable(code);
-    let known: Vec<u32> = code.relocs.iter().map(|r| r.offset).collect();
+    let (sweep, through_tables) = flow::reachable(code);
     let (mut calls, mut syscalls) = (vec![], vec![]);
     for (k, d) in sweep.iter().enumerate() {
         let direct = matches!(d.args().first(), Some((Arg::Code(_), _)));
-        let table = d.address().is_some_and(|(m, _)| m.index.is_some() && known.contains(&m.at));
         let branches = matches!(sweep[k + 1..].iter().find(|d| !flow::keeps_flags(d)).map(|d| d.op), Some(Op::Jcc(Cond::B | Cond::Ae)));
         match d.op {
             Op::Call if !direct => calls.push((branches as u8, d.at)),
-            Op::Jmp if !direct && !table => calls.push((2, d.at)),
+            Op::Jmp if !direct && !through_tables.contains(&d.at) => calls.push((2, d.at)),
             Op::Syscall => syscalls.push(d.at),
             _ => {}
         }

@@ -1,4 +1,4 @@
-use crate::flow::{self, End, Flow, Kind, probe_loop};
+use crate::flow::{self, End, Flow, Kind, Table, probe_loop};
 use crate::state::*;
 use crate::{Stop, Target};
 use dream_base::{FxHashMap, FxHashSet, Span};
@@ -7,6 +7,8 @@ use dream_x64::abi::{self, CALLEE_SAVED, Place, Reg, RegSet};
 use dream_x64::decode::{Address, Arg, Decoded, decode};
 use dream_x64::obj::{Reloc, RelocKind, RelocTarget, THREAD_SLOT};
 use dream_x64::Cond;
+
+const SOMEWHERE: u64 = 0x5d3a_91c6_7000;
 
 pub type Res<T> = Result<T, Stop>;
 
@@ -96,6 +98,8 @@ pub struct Lifter<'a> {
     partly: FxHashSet<Value>,
     saved: [Value; 16],
     arrived: [Type; 16],
+    tables: FxHashMap<u32, Value>,
+    through_tables: Vec<(Value, u32, u32)>,
     restored: Vec<(Value, Reg, u32)>,
     frames: Vec<(u32, u8, Frame)>,
     room: i64,
@@ -253,6 +257,8 @@ impl<'a> Lifter<'a> {
             undefined: FxHashMap::default(),
             partly: FxHashSet::default(),
             saved: [Value::NONE; 16],
+            tables: FxHashMap::default(),
+            through_tables: vec![],
             restored: vec![],
             frames: vec![],
             room: 0,
@@ -308,6 +314,10 @@ impl<'a> Lifter<'a> {
             let v = self.undefined(Type::I64, format!("the caller's {r:?}"));
             self.saved[r.0 as usize] = v;
             self.s.gprs[r.0 as usize] = vec![(Piece::Val(v), 8)];
+        }
+        for start in flow::starts_of_tables(self.t.code) {
+            let v = self.int(Type::I64, SOMEWHERE + start as u64);
+            self.tables.insert(start, v);
         }
         let top = Frame { aligned: false, off: 0 };
         self.s.gprs[4] = vec![(Piece::Frame(top), 8)];
@@ -552,6 +562,7 @@ impl<'a> Lifter<'a> {
             }
             Piece::Frame(_) => return unsupported(self.describe("part of a frame address")),
             Piece::Return => return bad(self.describe("the return address is used as a value")),
+            Piece::Distance(_) | Piece::Case(_) => return bad(self.describe("an entry of a jump table is used as a value")),
             Piece::Live(..) => unreachable!(),
         })
     }
@@ -1479,6 +1490,40 @@ impl<'a> Lifter<'a> {
         Ok(())
     }
 
+    pub fn address_of_table(&self, start: u32) -> Option<Value> {
+        self.tables.get(&start).copied()
+    }
+    fn goes_through(&mut self, base: Reg, start: u32) -> Res<()> {
+        let p = self.reg_parts(base, 8);
+        let v = self.word(&p)?;
+        self.through_tables.push((v, start, self.at));
+        Ok(())
+    }
+    fn case(&mut self, r: Reg) -> Res<Value> {
+        let p = self.reg_parts(r, 8);
+        let v = self.word(&p)?;
+        Ok(self.as_ty(v, Type::I64))
+    }
+    fn reads_table(&mut self, d: &Decoded, end: &End) -> Res<bool> {
+        let End::Table(Table { base: Some((base, start)), distances: Some(places), .. }) = end else { return Ok(false) };
+        let to = d.args().first().map(|a| a.0);
+        match (to, d.args().get(1)) {
+            (Some(Arg::R(to)), Some((Arg::M(m), _))) if d.at == places.read => {
+                self.goes_through(*base, *start)?;
+                let v = self.case(m.index.unwrap().0)?;
+                self.write_gpr(to, vec![(Piece::Distance(v), 8)])?;
+            }
+            (Some(Arg::R(to)), _) if d.at == places.sum => {
+                self.goes_through(*base, *start)?;
+                let [(Piece::Distance(v), 8)] = self.reg_parts(to, 8)[..] else { return bad(self.describe("a sum that is not of an entry of a jump table")) };
+                self.write_gpr(to, vec![(Piece::Case(v), 8)])?;
+                self.s.flags = Flags::all(Flag::Unknown);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
     fn stub(&mut self) -> u32 {
         let b = self.f.add_block();
         self.outs.push(None);
@@ -1509,6 +1554,10 @@ impl<'a> Lifter<'a> {
                 k += 1;
                 continue;
             }
+            if self.reads_table(d, &piece.end)? {
+                k += 1;
+                continue;
+            }
             if let Some((a, b, n)) = exchanged(&body[k..]) {
                 let (x, y) = (self.reg_parts(a, n), self.reg_parts(b, n));
                 self.write_vec(a, y);
@@ -1525,11 +1574,20 @@ impl<'a> Lifter<'a> {
             End::Jump(_) => Exit::Goto(to(0)),
             End::Cond(..) if node.succs.len() == 1 => Exit::Goto(to(0)),
             End::Cond(c, ..) => Exit::Br(self.cond(*c)?, to(0), to(1)),
-            End::Table(_) => {
-                let Arg::M(m) = last.arg(0) else { unreachable!() };
-                let p = self.reg_parts(m.index.unwrap().0, 8);
-                let v = self.word(&p)?;
-                let v = self.as_ty(v, Type::I64);
+            End::Table(t) => {
+                let v = match last.arg(0) {
+                    Arg::R(r) => match self.reg_parts(r, 8)[..] {
+                        [(Piece::Case(v), 8)] => v,
+                        _ => return bad(self.describe("a jump to a place that is not from its table")),
+                    },
+                    Arg::M(m) => {
+                        if let Some((r, start)) = t.base {
+                            self.goes_through(r, start)?;
+                        }
+                        self.case(m.index.unwrap().0)?
+                    }
+                    _ => unreachable!(),
+                };
                 let other = self.stub();
                 self.exits[other as usize] = Exit::Unreachable;
                 Exit::Switch(v, node.succs.iter().map(|s| s + 1).collect(), other)
@@ -1693,6 +1751,11 @@ impl Lifter<'_> {
             if !self.always(find(*v), self.bare(self.saved[r.0 as usize]), &incoming) {
                 let what = format!("{r:?} is not restored at {at:#x}");
                 return if self.strays { unsupported(what) } else { bad(what) };
+            }
+        }
+        for (v, start, at) in &self.through_tables {
+            if !self.always(find(*v), self.tables[start], &incoming) {
+                return bad(format!("the jump at {at:#x} does not go through its table"));
             }
         }
         self.check_slots()?;

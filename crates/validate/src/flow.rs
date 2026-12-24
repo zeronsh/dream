@@ -1,5 +1,5 @@
 use crate::Stop;
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::{Sym, TrapCode};
 use dream_x64::{Alu, Cond, Reg, Sz, Un1};
 use dream_x64::decode::{Address, Arg, Decoded, Op, decode};
@@ -11,11 +11,23 @@ const LONGEST_COPY: usize = 24;
 pub enum End {
     Jump(u32),
     Cond(Cond, u32, u32),
-    Table(Vec<u32>),
+    Table(Table),
     Call(u32),
     Tail,
     Ret,
     Trap(Option<TrapCode>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Table {
+    pub targets: Vec<u32>,
+    pub base: Option<(Reg, u32)>,
+    pub distances: Option<Distances>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Distances {
+    pub read: u32,
+    pub sum: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -109,32 +121,79 @@ pub fn relocs(code: &Code) -> FxHashMap<u32, Reloc> {
     code.relocs.iter().map(|r| (r.offset, *r)).collect()
 }
 
-fn table(code: &Code, start: u32) -> Vec<u32> {
-    let starts: Vec<u32> = code.relocs.iter().filter_map(|r| if let RelocTarget::Rodata(o) = r.target { Some((o as i64 + r.addend.max(0)) as u32) } else { None }).collect();
+fn targets(code: &Code, start: u32, kind: RelocKind) -> Vec<u32> {
+    let starts: Vec<u32> = code.relocs.iter().filter_map(|r| start_of_table(code, r)).collect();
+    let size = if kind == RelocKind::Pc32 { 4 } else { 8 };
     let mut out = vec![];
     let mut at = start;
     while let Some(r) = code.rodata_relocs.iter().find(|r| r.offset == at) {
-        let (RelocTarget::Code(to), RelocKind::Abs64) = (r.target, r.kind) else { break };
-        if at != start && starts.contains(&at) {
+        let far = if kind == RelocKind::Pc32 { (at - start) as i64 } else { 0 };
+        let RelocTarget::Code(to) = r.target else { break };
+        if r.kind != kind || at != start && starts.contains(&at) {
             break;
         }
-        out.push((to as i64 + r.addend) as u32);
-        at += 8;
+        out.push((to as i64 + r.addend - far) as u32);
+        at += size;
     }
     out
 }
+fn start_of_table(code: &Code, r: &Reloc) -> Option<u32> {
+    let RelocTarget::Rodata(o) = r.target else { return None };
+    let past = if r.kind == RelocKind::Pc32 { 4 } else { 0 };
+    let start = u32::try_from(o as i64 + r.addend + past).ok()?;
+    code.rodata_relocs.iter().any(|r| r.offset == start).then_some(start)
+}
+pub fn starts_of_tables(code: &Code) -> Vec<u32> {
+    let mut all: Vec<u32> = code.relocs.iter().filter_map(|r| start_of_table(code, r)).collect();
+    all.sort();
+    all.dedup();
+    all
+}
 
-pub fn table_base(d: &Decoded, relocs: &FxHashMap<u32, Reloc>) -> Option<u32> {
-    let Arg::M(m) = d.arg(0) else { return None };
-    let r = relocs.get(&m.at)?;
-    match (r.target, r.kind) {
-        (RelocTarget::Rodata(o), RelocKind::Abs32) if m.base.is_none() && matches!(m.index, Some((_, 8))) => Some((o as i64 + r.addend) as u32),
+fn before(found: &FxHashMap<u32, Decoded>, at: u32) -> Option<Decoded> {
+    (1..=15.min(at)).filter_map(|back| found.get(&(at - back))).find(|d| d.end() == at).copied()
+}
+fn table_near(code: &Code, relocs: &FxHashMap<u32, Reloc>, found: &FxHashMap<u32, Decoded>, d: &Decoded, base: Reg, kind: RelocKind) -> Option<u32> {
+    let loads = found.values().filter(|l| l.op == Op::Lea && l.at < d.at);
+    let tables = loads.filter_map(|l| {
+        let (Arg::R(to), Arg::M(m)) = (l.arg(0), l.arg(1)) else { return None };
+        let start = start_of_table(code, relocs.get(&m.at)?)?;
+        code.rodata_relocs.iter().any(|r| r.offset == start && r.kind == kind).then_some(((to == base, l.at), start))
+    });
+    tables.max().map(|t| t.1)
+}
+
+pub fn table(code: &Code, relocs: &FxHashMap<u32, Reloc>, found: &FxHashMap<u32, Decoded>, d: &Decoded) -> Option<Table> {
+    let whole = |m: &Address, scale| m.disp == 0 && !m.rip && !m.fs && matches!(m.index, Some((_, s)) if s == scale) && !relocs.contains_key(&m.at);
+    match d.arg(0) {
+        Arg::M(m) if whole(&m, 8) => {
+            let start = table_near(code, relocs, found, d, m.base?, RelocKind::Abs64)?;
+            Some(Table { targets: targets(code, start, RelocKind::Abs64), base: Some((m.base?, start)), distances: None })
+        }
+        Arg::M(m) => {
+            let r = relocs.get(&m.at)?;
+            let known = r.kind == RelocKind::Abs32 && m.base.is_none() && matches!(m.index, Some((_, 8)));
+            let RelocTarget::Rodata(o) = r.target else { return None };
+            known.then(|| Table { targets: targets(code, (o as i64 + r.addend) as u32, RelocKind::Abs64), base: None, distances: None })
+        }
+        Arg::R(to) => {
+            let sum = before(found, d.at)?;
+            let read = before(found, sum.at)?;
+            let (Op::Alu(Alu::Add), Sz::Q, Arg::R(sum_to), Arg::R(base)) = (sum.op, sum.sz, sum.args().first()?.0, sum.args().get(1)?.0) else { return None };
+            let (Op::Movsx, Sz::Q, Arg::R(read_to), (Arg::M(m), 4)) = (read.op, read.sz, read.args().first()?.0, *read.args().get(1)?) else { return None };
+            if [sum_to, read_to] != [to; 2] || m.base != Some(base) || !whole(&m, 4) {
+                return None;
+            }
+            let start = table_near(code, relocs, found, d, base, RelocKind::Pc32)?;
+            Some(Table { targets: targets(code, start, RelocKind::Pc32), base: Some((base, start)), distances: Some(Distances { read: read.at, sum: sum.at }) })
+        }
         _ => None,
     }
 }
 
-pub fn reachable(code: &Code) -> Vec<Decoded> {
+pub fn reachable(code: &Code) -> (Vec<Decoded>, FxHashSet<u32>) {
     let relocs = relocs(code);
+    let mut through_tables = FxHashSet::default();
     let mut found: FxHashMap<u32, Decoded> = FxHashMap::default();
     let mut work = vec![0u32];
     while let Some(mut at) = work.pop() {
@@ -143,7 +202,12 @@ pub fn reachable(code: &Code) -> Vec<Decoded> {
             found.insert(at, d);
             match (d.op, d.args().first()) {
                 (Op::Jcc(_) | Op::Jmp, Some((Arg::Code(to), _))) if !relocs.contains_key(&d.imm_at) => work.extend(u32::try_from(*to).ok()),
-                (Op::Jmp, _) => work.extend(table_base(&d, &relocs).map(|b| table(code, b)).unwrap_or_default()),
+                (Op::Jmp, _) => {
+                    if let Some(t) = table(code, &relocs, &found, &d) {
+                        through_tables.insert(d.at);
+                        work.extend(t.targets);
+                    }
+                }
                 _ => {}
             }
             if matches!(d.op, Op::Jmp | Op::Ret | Op::Ud2 | Op::Int3) {
@@ -154,13 +218,14 @@ pub fn reachable(code: &Code) -> Vec<Decoded> {
     }
     let mut all: Vec<Decoded> = found.into_values().collect();
     all.sort_by_key(|d| d.at);
-    all
+    (all, through_tables)
 }
 
 pub fn build(code: &Code, fallible: &dyn Fn(&Decoded) -> bool) -> Result<Flow, Stop> {
     let relocs = relocs(code);
     let traps: FxHashMap<u32, TrapCode> = code.traps.iter().map(|t| (t.0, t.1)).collect();
     let mut decoded: FxHashMap<u32, Decoded> = FxHashMap::default();
+    let mut tables: FxHashMap<u32, Table> = FxHashMap::default();
     let mut leaders: Vec<u32> = vec![0];
     let mut work = vec![0u32];
     let mut leads: FxHashMap<u32, bool> = FxHashMap::default();
@@ -207,16 +272,14 @@ pub fn build(code: &Code, fallible: &dyn Fn(&Decoded) -> bool) -> Result<Flow, S
                 Op::Jmp => {
                     match d.arg(0) {
                         Arg::Code(to) if !relocs.contains_key(&d.imm_at) => go(to)?,
-                        Arg::M(_) => {
-                            if let Some(base) = table_base(&d, &relocs) {
-                                let targets = table(code, base);
-                                if targets.is_empty() {
-                                    return Err(Stop::Bad(format!("the jump table of {:#x} is empty", d.at)));
-                                }
-                                for t in targets {
-                                    go(t as i64)?;
-                                }
+                        _ if let Some(t) = table(code, &relocs, &decoded, &d) => {
+                            if t.targets.is_empty() {
+                                return Err(Stop::Bad(format!("the jump table of {:#x} is empty", d.at)));
                             }
+                            for to in &t.targets {
+                                go(*to as i64)?;
+                            }
+                            tables.insert(d.at, t);
                         }
                         _ => {}
                     }
@@ -261,8 +324,7 @@ pub fn build(code: &Code, fallible: &dyn Fn(&Decoded) -> bool) -> Result<Flow, S
                 Op::Jmp => {
                     break match d.arg(0) {
                         Arg::Code(to) if !relocs.contains_key(&d.imm_at) => End::Jump(to as u32),
-                        Arg::M(_) if table_base(&d, &relocs).is_some() => End::Table(table(code, table_base(&d, &relocs).unwrap())),
-                        _ => End::Tail,
+                        _ => tables.get(&d.at).map_or(End::Tail, |t| End::Table(t.clone())),
                     };
                 }
                 Op::Ret => break End::Ret,
@@ -297,7 +359,7 @@ pub fn build(code: &Code, fallible: &dyn Fn(&Decoded) -> bool) -> Result<Flow, S
                 (Some(failed), Cond::Ae) => vec![(if failed { *f } else { *t }, None)],
                 _ => vec![(*t, None), (*f, None)],
             },
-            End::Table(t) => t.iter().map(|t| (*t, None)).collect(),
+            End::Table(t) => t.targets.iter().map(|t| (*t, None)).collect(),
             End::Call(next) => vec![(*next, Some(false)), (*next, Some(true))],
             End::Tail | End::Ret | End::Trap(_) => vec![],
         };

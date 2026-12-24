@@ -740,7 +740,7 @@ impl Control<X64> for Compiler64<'_> {
             value = t;
         }
         let t = if dense { self.gpr_temp() } else { value };
-        (value, t, if wide { Some(self.gpr_temp()) } else { None })
+        (value, t, if wide || dense && self.a.lies_anywhere() { Some(self.gpr_temp()) } else { None })
     }
     fn jump_key(&mut self, (value, _, big): (Reg, Reg, Option<Reg>), ty: Type, key: i64, cc: Cc, l: Label) {
         self.compare_key(value, key, Sz::of(ty), big);
@@ -760,6 +760,14 @@ impl Control<X64> for Compiler64<'_> {
         }
         self.a.alu_imm(Alu::Cmp, Sz::Q, t, range as i32);
         self.a.jcc(Cond::A, default);
+        if self.a.lies_anywhere() {
+            let (from, at) = (big.expect("tables of distances take a register"), self.a.label());
+            self.a.address_of_table(from, at);
+            self.a.lay_table(at, table);
+            self.a.movsx(Sz::D, Sz::Q, t, Mem::base_index(from, t, 4, 0));
+            self.a.alu(Alu::Add, Sz::Q, t, from);
+            return self.a.jmp_rm(t);
+        }
         let table = self.a.jump_table(table);
         self.a.jmp_rm(Mem::index(t, 8, 0).linked_rodata(table));
     }

@@ -12,6 +12,7 @@ mod macho;
 mod output;
 mod pe;
 mod pieces;
+mod rebase;
 mod relax;
 mod shared;
 mod signature;

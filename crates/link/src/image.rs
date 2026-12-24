@@ -4,7 +4,7 @@ use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{Arch, EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
+use dream_obj::{Arch, EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocKind, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -98,6 +98,7 @@ pub struct Placed {
     pub offset: u32,
     pub rodata: u32,
     pub owns_rodata: bool,
+    pub pool: Home,
     pub name: u32,
 }
 
@@ -107,11 +108,25 @@ pub struct Text {
     sizes: Vec<Sizes>,
     pub size: u64,
     pub rodata_size: u64,
+    pub rebased_size: u64,
     pub names_size: u32,
 }
 
+fn addresses_in_pool<'a>(p: &'a Program<'_>, function: FuncId) -> impl Iterator<Item = (u32, u64)> + 'a {
+    let relocs = if p.target.lies_anywhere() { &code_of(p, function).rodata_relocs[..] } else { &[] };
+    relocs.iter().filter(|r| r.kind == RelocKind::Abs64).map(|r| {
+        let RelocTarget::Code(o) = r.target else { unreachable!("tables of a function lead into it") };
+        (r.offset, (o as u64).wrapping_add_signed(r.addend))
+    })
+}
+
+pub fn addresses_in_pools<'a>(p: &'a Program<'_>, text: &'a Text) -> impl Iterator<Item = (u64, u64)> + 'a {
+    let rebased = text.functions.iter().filter(|f| f.pool == Home::Rebased);
+    rebased.flat_map(|f| addresses_in_pool(p, f.function).map(|(at, to)| (f.rodata as u64 + at as u64, f.offset as u64 + to)))
+}
+
 fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &[FuncId]) -> Text {
-    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::size(p.target, options) as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
+    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::size(p.target, options) as u64, rodata_size: 0, rebased_size: 0, names_size: START_NAME.len() as u32 + 2 };
     let mut pools: FxHashMap<(&[u8], u32), u32> = FxHashMap::default();
     let mut chunk_start = 0;
     let mut chunk_bytes = 0;
@@ -127,18 +142,20 @@ fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &
         let offset = t.size.next_multiple_of(align);
         t.size = offset + shape.code as u64;
         let mut owns_rodata = false;
+        let pool = if shape.alone && addresses_in_pool(p, function).next().is_some() { Home::Rebased } else { Home::Readonly };
         let rodata = if shape.rodata == 0 {
             0
         } else {
-            let fresh = t.rodata_size.next_multiple_of(shape.rodata_align as u64) as u32;
+            let end = if pool == Home::Rebased { &mut t.rebased_size } else { &mut t.rodata_size };
+            let fresh = end.next_multiple_of(shape.rodata_align as u64) as u32;
             let at = if shape.alone { fresh } else { *pools.entry((&code_of(p, function).rodata[..], shape.rodata_align)).or_insert(fresh) };
             if at == fresh {
                 owns_rodata = true;
-                t.rodata_size = fresh as u64 + shape.rodata as u64;
+                *end = fresh as u64 + shape.rodata as u64;
             }
             at
         };
-        t.functions.push(Placed { function, offset: offset as u32, rodata, owns_rodata, name: t.names_size });
+        t.functions.push(Placed { function, offset: offset as u32, rodata, owns_rodata, pool, name: t.names_size });
         t.names_size += shape.name + 1;
         sizes = sizes.after(Sizes { traps: if p.has_reports() { shape.traps as usize } else { 0 }, lines: shape.lines as usize, frames: shape.frame as usize });
         chunk_bytes += shape.code as usize + shape.rodata as usize;
@@ -227,9 +244,10 @@ pub fn text_alignment(live: &Reachable, pieces: &Pieces) -> u32 {
     live.functions.iter().map(|f| pieces.shape(*f).align_log2).max().unwrap_or(0).clamp(4, 12) as u32
 }
 
-fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, readonly_home: impl Fn(&Global) -> Home) -> Result<Globals, LinkError> {
+fn place_globals(p: &Program<'_>, order: &[GlobalId], text: &Text, readonly_home: impl Fn(&Global) -> Home) -> Result<Globals, LinkError> {
     let mut sizes = [0; 4];
-    sizes[Home::Readonly as usize] = readonly_start;
+    sizes[Home::Readonly as usize] = text.rodata_size;
+    sizes[Home::Rebased as usize] = text.rebased_size;
     sizes[Home::Writable as usize] = start::slot_in_data(p.target);
     sizes[Home::Zeroed as usize] = start::THREAD_BLOCK_SIZE + if p.target.is_bare() { start::THREAD_BLOCK_SIZE } else { SIGNAL_STACK_SIZE };
     let is_selector = |id: &GlobalId| p.module.globals[*id].name.starts_with(SELECTOR_PREFIX);
@@ -274,6 +292,7 @@ impl Buffer {
 }
 
 pub struct Addresses {
+    lies_anywhere: bool,
     base: u64,
     pub text: u64,
     pub thread_slot: Option<u64>,
@@ -283,7 +302,7 @@ pub struct Addresses {
 }
 impl Addresses {
     pub fn new(p: &Program<'_>, base: u64, plan: &Plan<'_>, text: u64, homes: [u64; 4]) -> Addresses {
-        let mut a = Addresses { base, text, thread_slot: None, trap: text + start::place_of_traps(p.target), functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
+        let mut a = Addresses { lies_anywhere: p.target.lies_anywhere(), base, text, thread_slot: None, trap: text + start::place_of_traps(p.target), functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
         for f in &plan.text.functions {
             a.functions[f.function.0 as usize] = (text - base) as u32 + f.offset;
         }
@@ -301,6 +320,10 @@ impl Addresses {
             Sym::Global(g) => self.globals[g.0 as usize],
         } as u64
     }
+}
+
+fn holds_whole_address(kind: RelocKind) -> bool {
+    matches!(kind, RelocKind::Abs32 | RelocKind::Abs64)
 }
 
 fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata: u64, addresses: &Addresses) -> bool {
@@ -401,7 +424,7 @@ pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, options: &Options, readonly
     let mut used_files = BitSet::default();
     text.functions.iter().filter(|_| p.has_reports()).flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(f as usize));
     let file_names = file_names(p.sources, &used_files);
-    let globals = place_globals(p, &live.globals, text.rodata_size, readonly_home)?;
+    let globals = place_globals(p, &live.globals, &text, readonly_home)?;
     let traps_in_readonly = globals.size(Home::Readonly);
     let names_in_readonly = traps_in_readonly + sizes.traps as u64 + END_OF_TRAPS.len() as u64;
     let readonly_size = names_in_readonly + file_names.len() as u64;
@@ -419,13 +442,14 @@ pub struct Position {
 pub struct Places<'a> {
     pub text: Position,
     pub readonly: Position,
+    pub rebased: Position,
     pub lines: Option<usize>,
     pub frames: Option<usize>,
     pub symbol: Option<&'a (dyn Fn(usize, &Placed, u64, &Buffer) + Sync)>,
 }
 
 pub fn fill(p: &Program<'_>, pieces: &Pieces, plan: &Plan<'_>, places: &Places<'_>, addresses: &Addresses, image: &mut [u8]) -> Result<(), LinkError> {
-    let Places { text: at_text, readonly, lines, frames, symbol } = *places;
+    let Places { text: at_text, readonly, rebased, lines, frames, symbol } = *places;
     let text = &plan.text;
     let traps_offset = (readonly.offset + plan.traps_in_readonly) as usize;
     image[traps_offset + plan.sizes.traps..][..4].copy_from_slice(&END_OF_TRAPS);
@@ -451,10 +475,12 @@ pub fn fill(p: &Program<'_>, pieces: &Pieces, plan: &Plan<'_>, places: &Places<'
             body.copy_from_slice(&code.bytes);
             gap.fill(gap_fill);
             let address = at_text.address + f.offset as u64;
-            let rodata = readonly.address + f.rodata as u64;
+            let pools = if f.pool == Home::Rebased { rebased } else { readonly };
+            let rodata = pools.address + f.rodata as u64;
             let mut fits = relocate(body, address, &code.relocs, address, rodata, addresses);
+            fits &= !(addresses.lies_anywhere && code.relocs.iter().any(|r| holds_whole_address(r.kind)));
             if f.owns_rodata {
-                let pool = unsafe { buffer.slice(readonly.offset as usize + f.rodata as usize, code.rodata.len()) };
+                let pool = unsafe { buffer.slice(pools.offset as usize + f.rodata as usize, code.rodata.len()) };
                 pool.copy_from_slice(&code.rodata);
                 fits &= relocate(pool, rodata, &code.rodata_relocs, address, rodata, addresses);
             }

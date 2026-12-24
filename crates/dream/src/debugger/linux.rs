@@ -11,7 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 unsafe extern "C" {
     fn ptrace(request: i32, pid: i32, address: usize, data: usize) -> i64;
@@ -55,6 +55,9 @@ const FORWARDED: [i32; 6] = [1, 2, 3, 10, 12, 15];
 const CRASHES: [i32; 5] = [4, 7, 8, 11, TRAP_SIGNAL];
 
 static PROGRAM: AtomicI32 = AtomicI32::new(0);
+static SLIDE: AtomicU64 = AtomicU64::new(0);
+const PLACE_OF_HEADERS: u64 = 3;
+const SIZE_OF_FILE_HEADER: u64 = 64;
 static WAITING: Mutex<VecDeque<(i32, i32)>> = Mutex::new(VecDeque::new());
 
 extern "C" fn forward(signal: i32, info: *const i32, _: *const u8) {
@@ -125,7 +128,13 @@ pub fn handed_over(registers: &str) -> Option<(Registers, Memory)> {
 }
 
 pub fn slide() -> u64 {
-    0
+    SLIDE.load(Ordering::Relaxed)
+}
+
+fn place_in_memory(pid: i32) -> Option<u64> {
+    let told = std::fs::read(format!("/proc/{pid}/auxv")).ok()?;
+    let headers = told.chunks_exact(16).find(|e| e[..8] == PLACE_OF_HEADERS.to_ne_bytes())?;
+    Some(u64::from_ne_bytes(headers[8..].try_into().unwrap()) - SIZE_OF_FILE_HEADER)
 }
 
 pub fn tell(pid: i32, text: &str, itself: bool) {
@@ -295,6 +304,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             let die = if pid == main { DIE_WITH_US } else { 0 };
             unsafe { ptrace(SET_OPTIONS, pid, 0, FOLLOW_FORKS | FOLLOW_THREADS | NOTICE_EXEC | NOTICE_EXIT | die) };
             if pid == main {
+                SLIDE.store(place_in_memory(pid).unwrap_or(0), Ordering::Relaxed);
                 watcher.started(pid);
             }
             resume(CONTINUE, pid, 0);

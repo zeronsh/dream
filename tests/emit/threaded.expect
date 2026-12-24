@@ -18,4 +18,4 @@ count 1 jmp qword ptr [rbx]
 == release asm threaded.again<1>.link
 count 1 jmp qword ptr [rbx]
 == release sections
-lacks .data.rel
+count 1 .data

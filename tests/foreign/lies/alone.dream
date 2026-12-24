@@ -1,0 +1,21 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+
+const NAMES: [str; 4] = ["one", "two", "three", "four"]
+
+fn twice(n: i32) -> i32 { n * 2 }
+fn less(n: i32) -> i32 { n - 1 }
+fn same(n: i32) -> i32 { n }
+
+const WAYS: [static fn(i32) -> i32; 3] = [twice, less, same]
+
+fn main(args: [str])
+    needs Out
+{
+    var sum = 5
+    for i in 0..9 { sum = WAYS[(i + args.len) % 3](sum) }
+    for i in 0..4 { Out.print("{NAMES[(i + args.len) % 4]} ") }
+    Out.println("{sum}")
+    Out.println("{slice_ptr(NAMES[..]).address()}")
+}
