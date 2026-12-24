@@ -17,6 +17,7 @@ const RESULTS_FILE: i32 = 201;
 const PASSED: u8 = 2;
 const HARMLESS: [&str; 3] = ["std.alloc.Alloc", "std.io.Out", "std.io.Err"];
 const WITHOUT_A_TRACE: [&str; 12] = ["alloc", "cells", "cores", "crew", "fuzz", "io", "leaks", "line", "lock", "rt", "sync", "thread"];
+const ASKS_THE_MACHINE: [&str; 4] = ["rt.args", "rt.env_block", "rt.cpu_count", "thread.most_workers"];
 
 fn place(program: &Path) -> PathBuf {
     program.with_added_extension("tests")
@@ -48,6 +49,7 @@ fn touching(module: &Module, code: &[Option<Code>]) -> BitSet {
     let of_std = |f: usize| module.decls[FuncId(f as u32)].name.strip_prefix("std.");
     let is_quiet = |f: usize| of_std(f).is_some_and(|n| WITHOUT_A_TRACE.contains(&n.split('.').next().unwrap_or(n)));
     let is_a_way_out = |f: usize| of_std(f).is_some_and(|n| n.split('.').nth(1).and_then(|n| n.strip_prefix("Os")).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase())));
+    let asks_the_machine = |f: usize| of_std(f).is_some_and(|n| ASKS_THE_MACHINE.contains(&n));
     let is_made = |f: usize| code.get(f).is_some_and(Option::is_some);
     let targets = |c: &Code| c.relocs.iter().chain(&c.rodata_relocs).filter_map(|r| if let RelocTarget::Sym(s) = r.target { Some(s) } else { None }).collect::<Vec<_>>();
     let functions = module.decls.len();
@@ -60,7 +62,7 @@ fn touching(module: &Module, code: &[Option<Code>]) -> BitSet {
     for (f, c) in code.iter().enumerate().filter_map(|(f, c)| Some((f, c.as_ref()?))) {
         let all = targets(c);
         let leaves = |s: &Sym| matches!(s, Sym::Func(g) if !is_made(g.0 as usize) && (of_std(f).is_none() || module.decls[*g].name.starts_with(EXTERN_PREFIX)));
-        if !is_quiet(f) && (c.looks_outside || is_a_way_out(f) || all.iter().any(leaves)) {
+        if asks_the_machine(f) || !is_quiet(f) && (c.looks_outside || is_a_way_out(f) || all.iter().any(leaves)) {
             found.insert(f);
         }
         all.into_iter().filter(|s| !is_quiet(f) || matches!(s, Sym::Global(_)) || matches!(s, Sym::Func(g) if of_std(g.0 as usize).is_none())).for_each(|s| from[number(s)].push(f as u32));
