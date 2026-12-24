@@ -20,6 +20,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let f = &self.frames[self.fr];
         self.frees_all() && f.info.plain && !self.cx.p.frees_by_hand(f.def) && !self.cx.manages.contains(&f.def)
     }
+    pub fn holds_parts(&mut self, l: Lay) -> bool {
+        self.frees_here() && self.cx.owns(l.ty) != Owns::Nothing
+    }
     pub fn dies(&mut self, l: LocalId) -> bool {
         !self.stays_until_the_end(l) && self.may_die(l)
     }
