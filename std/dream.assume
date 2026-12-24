@@ -3598,13 +3598,12 @@ std.simd.Simd<T, N>.gather: 0 < N
 std.simd.Simd<T, N>.to_array: 0 < N
 std.simd.store_halves: inside(ptr_add(to, min(at, half) * size_of()), N)
 std.simd.store_halves: inside(to, N)
+std.slice.[T; N].into_iter: the elements of a slice are `ready` again when left
 std.slice.[T].as_bytes: count == self.len * size_of()
 std.slice.[T].find: self[i] == wanted
 std.slice.[T].prefetch: within(slice_ptr(self), index)
 std.slice.[T].split_at_mut: alone(p, index)
 std.slice.[T].split_at_mut: alone(ptr_add(p, index), self.len - index)
-std.slice.[T].split_change: alone(p, index)
-std.slice.[T].split_change: alone(ptr_add(p, index), self.len - index)
 std.slice.[T].swap: permutation(old(self), self)
 std.slice.[T].swap: ready(ptr_add(p, j), 1)
 std.slice.[T].swap: the elements of a slice are `ready` again when left

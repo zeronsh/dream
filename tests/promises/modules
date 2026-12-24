@@ -15,6 +15,7 @@ open std.alloc
 open std.bar
 open std.bare
 open std.big
+open std.box
 open std.btree
 open std.bus
 open std.bytes
@@ -111,6 +112,7 @@ open std.time
 open std.traits
 open std.transform
 open std.typeface
+open std.types
 open std.typing
 open std.unicode
 open std.url
