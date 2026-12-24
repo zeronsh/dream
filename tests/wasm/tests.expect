@@ -45,6 +45,7 @@ wasi tests/packages/serving.dream: it asks the system for something WebAssembly 
 wasi tests/packages/simmail.dream: tasks that move between cores
 wasi tests/packages/tls_sessions.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/packages/websocket.dream: it needs `Net`: WASI preview 1 opens no connections
+wasi tests/std/arenas_on_cores.dream: tasks that move between cores
 wasi tests/std/cores.dream: tasks that move between cores
 wasi tests/std/cores_linear.dream: tasks that move between cores
 wasi tests/std/cores_net.dream: tasks that move between cores
@@ -104,6 +105,7 @@ web tests/packages/serving.dream: it asks the system for something WebAssembly h
 web tests/packages/simmail.dream: tasks that move between cores
 web tests/packages/tls_sessions.dream: it asks the system for something WebAssembly has no way to do
 web tests/packages/websocket.dream: it asks the system for something WebAssembly has no way to do
+web tests/std/arenas_on_cores.dream: tasks that move between cores
 web tests/std/cores.dream: tasks that move between cores
 web tests/std/cores_linear.dream: tasks that move between cores
 web tests/std/cores_net.dream: tasks that move between cores

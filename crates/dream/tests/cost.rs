@@ -29,13 +29,13 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/bare/ticks", BARE, "--small", 13_200),
     ("bench/bare/ticks", BARE_ARM, "-O", 12_100),
     ("tests/bare/plain", BARE, "-O", 6_900),
-    ("apps/dfd/main", LINUX, "-O", 933_100),
-    ("apps/djq/main", LINUX, "-O", 1_186_900),
+    ("apps/dfd/main", LINUX, "-O", 942_800),
+    ("apps/djq/main", LINUX, "-O", 1_193_000),
     ("apps/dgrep/main", LINUX, "-O", 1_281_000),
-    ("apps/dawk/main", LINUX, "-O", 1_062_600),
-    ("apps/ddu/main", LINUX, "-O", 558_800),
-    ("apps/dfd/main", LINUX, "--small", 538_200),
-    ("apps/djq/main", LINUX, "--small", 718_000),
+    ("apps/dawk/main", LINUX, "-O", 1_074_200),
+    ("apps/ddu/main", LINUX, "-O", 567_200),
+    ("apps/dfd/main", LINUX, "--small", 543_600),
+    ("apps/djq/main", LINUX, "--small", 730_700),
 ];
 const LINUX: &str = "x86_64-linux";
 const BARE: &str = "x86_64-none";

@@ -83,7 +83,7 @@ impl<T> Vec<T> {
             self.grow_to(isize.MAX as usize)
             return
         }
-        let first = if size_of<T>() <= 8 { 8 } else { 4 }
+        let first = if size_of<T>() == 1 { 16 } else if size_of<T>() <= 8 { 8 } else { 4 }
         self.grow_to(max(max(wanted, self.cap *% 2), first))
     }
     @inline

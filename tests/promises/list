@@ -23,6 +23,7 @@ address gpu.vulkan.Slot.used by packages/gpu/src/gpu/vulkan.dream
 address http.Block.at by packages/http/src/http.dream
 address std.alloc.Arena.hole by std/alloc.dream
 address std.alloc.Arena.pos by std/alloc.dream
+address std.alloc.Bins.at by std/alloc.dream
 address std.alloc.Cache.at by std/alloc.dream
 address std.alloc.Chunk.at by std/alloc.dream
 address std.alloc.Fixed.used by std/alloc.dream
@@ -32,7 +33,6 @@ address std.alloc.Hole.from by std/alloc.dream
 address std.alloc.Large.at by std/alloc.dream
 address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
-address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
 address std.bare.Layout.traps by std/bare.dream
 address std.bare.State.layout by std/bare.dream

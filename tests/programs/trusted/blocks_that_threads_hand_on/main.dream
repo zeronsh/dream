@@ -1,0 +1,98 @@
+@trusted
+
+use std.alloc.Alloc
+use std.intrinsics.{int_to_ptr, ptr_set}
+
+struct Piece { at: usize, size: usize, mark: u8, align: usize }
+
+impl Copy for Piece {}
+
+fn size_from(pick: usize) -> usize {
+    match pick % 40 {
+        0 => pick / 40 % 3_000_000 + 1
+        1 | 2 => pick / 40 % 200_000 + 1
+        3..=8 => pick / 40 % 9000 + 1
+        9 => 1009 + pick / 40 % 20
+        _ => pick / 40 % 300 + 1
+    }
+}
+
+fn check(b: Piece) {
+    if b.at % b.align != 0 { panic("not aligned: {b.at} {b.align}") }
+    let step = if b.size > 5000 { 509 } else { 1 }
+    var i = 0usize
+    while i < b.size {
+        if int_to_ptr<u8>(b.at).add(i).load() != b.mark { panic("spoiled {b.size} at {i}") }
+        i += step
+    }
+    if int_to_ptr<u8>(b.at).add(b.size - 1).load() != b.mark {
+        panic("spoiled {b.size} at its end")
+    }
+}
+
+fn turns(seed: usize, count: usize, move given: Vec<Piece>) -> Vec<Piece>
+    needs shared Alloc
+{
+    var all = move given
+    var state = seed as u64 *% 0x9e37_79b9 +% 77
+    for turn in 0..count {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        let pick = (state >> 30) as usize
+        let mark = (pick >> 7) as u8
+        let what = pick % 7
+        if all.len < 20 || what < 3 && all.len < 300 {
+            let size = size_from(pick / 7)
+            let align = if pick / 11 % 60 == 0 {
+                256usize << (pick / 13 % 5) as u32
+            } else {
+                1usize << (pick / 11 % 7) as u32
+            }
+            let at = if pick / 3 % 9 == 0 {
+                let p = Alloc.alloc_zeroed(size, align)
+                check(Piece { at: p.address(), size, mark: 0, align })
+                p
+            } else {
+                Alloc.alloc(size, align)
+            }
+            ptr_set(at, mark, size)
+            all.push(Piece { at: at.address(), size, mark, align })
+        } else if what < 6 {
+            let old = all.swap_remove(pick / 7 % all.len)
+            check(old)
+            Alloc.free(int_to_ptr<u8>(old.at), old.size, old.align)
+        } else {
+            let old = all.swap_remove(pick / 7 % all.len)
+            check(old)
+            let size = old.size + size_from(pick / 9)
+            let at = Alloc.grow(int_to_ptr<u8>(old.at), old.size, size, old.align)
+            check(Piece { at: at.address(), size: old.size, mark: old.mark, align: old.align })
+            ptr_set(at, mark, size)
+            all.push(Piece { at: at.address(), size, mark, align: old.align })
+        }
+    }
+    all
+}
+
+fn main()
+    needs Out
+{
+    let seed: usize = 5
+    let rounds: usize = 4
+    let threads: usize = 4
+    provide Alloc = SharedArena.new()
+    var held: Vec<Vec<Piece>> = []
+    for _ in 0..threads { held.push([]) }
+    for round in 0..rounds {
+        let numbers = (0..threads).iter().collect()
+        let now = held
+        let next = numbers.par_map(|i| {
+            var mine: Vec<Piece> = []
+            for b in now[(i + round) % threads] { mine.push(b) }
+            turns(seed * 1000 + round * 50 + i, 300, move mine)
+        })
+        held = move next
+    }
+    var n = 0usize
+    for list in held { for b in list { check(b); n += 1 } }
+    Out.println("{n > 0}")
+}

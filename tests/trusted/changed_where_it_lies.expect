@@ -6,5 +6,5 @@
 == check E0714 49
 == check E0714 53
 == check E0714 59
-== debug panic: freeing 8 bytes a second time
-== interp panic: freeing 8 bytes a second time
+== debug panic: freeing 16 bytes a second time
+== interp panic: freeing 16 bytes a second time

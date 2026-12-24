@@ -17,7 +17,7 @@ std.dice 13
 std.fakedisk 3
 std.fakenet 43
 std.float 30
-std.fmt 18
+std.fmt 17
 std.freebsd 17
 std.fuzz 307
 std.host 55

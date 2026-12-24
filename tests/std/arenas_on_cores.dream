@@ -1,0 +1,32 @@
+use std.cores.Cores
+use std.time.nanos
+use std.task.{Cancelled, TaskIo}
+
+fn with_its_own_io(i: usize) -> usize
+    needs Alloc
+    fails Cancelled
+{
+    provide Io = TaskIo.new()
+    let (a, b) = Io.both(
+        || {
+            Io.sleep(nanos(1000))?
+            let v: Vec<usize> = [i; 50]
+            v.len
+        },
+        || {
+            let v: Vec<usize> = [i; 70]
+            v.len
+        }
+    )?
+    a + b
+}
+
+test "more tasks than an arena has places allocate at once" {
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    Io.each((0..5000usize).iter(), 1000) |i| {
+        let v: Vec<usize> = [i; 100]
+        Io.sleep(nanos(100000))?
+        expect with_its_own_io(i)? == 120 && v[99] == i
+    }?
+}

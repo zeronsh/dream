@@ -1,7 +1,7 @@
 use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
-    on_macos, on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
+    on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory
@@ -10,6 +10,7 @@ use std.memory.{
     aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready, within
 }
 use std.rt.panic
+use std.sync.{end_turn, take_turn}
 use std.sys
 use std.task.has_company
 use std.traits.{Release, max, min}
@@ -71,6 +72,9 @@ const LARGEST_AT_REST: usize = 1073741824
 const LARGEST_WARM: usize = 134217728
 const MOST_TIMES_LARGER: usize = 8
 const REST_SLOT: usize = 64
+const COUNTS_SLOT: usize = 66
+const MOST_KEPT: usize = 33554432
+const LARGEST_WITH_ROOM: usize = 1048576
 
 struct Chunk {
     at: usize = 0
@@ -608,6 +612,17 @@ fn dedicated_size_for(size: usize) -> usize
     (size +% (unit - 1)) & ~(unit - 1)
 }
 
+fn chunk_size_to_grow(needed: usize) -> usize
+    ensures aligned<usize>(result) &&
+        (needed > 2 * LARGEST || result >= needed && result >= FIRST_CHUNK)
+{
+    let is_only_reserved = !on_windows() && !on_wasm() && !on_bare() && !gives_memory()
+    if needed < LARGEST_WITH_ROOM && is_only_reserved {
+        return chunk_size_for(min(needed * 4, LARGEST_WITH_ROOM))
+    }
+    chunk_size_for(needed)
+}
+
 fn cache_slot(bytes: usize) -> usize {
     (bytes / FIRST_CHUNK).trailing_zeros() as usize
 }
@@ -633,7 +648,19 @@ struct Rest {
     invariant aligned_to(at, CHUNK_HEADER)
 }
 
+struct Counts {
+    kept: usize
+    learned: usize
+    given_back: usize
+}
+
 impl Cache {
+    fn counts(self) -> ptr<Counts>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        int_to_ptr<Spare>(self.at).add(COUNTS_SLOT).cast<Counts>()
+    }
     fn rest(self) -> ptr<Rest>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures inside(result, 1) && ready(result, 1)
@@ -679,9 +706,23 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
     } else {
         end_rest()
     }
+    learn(bytes)
     let last = used % LARGE_PAGE
     let plain = bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
     (if plain { map_plain(bytes) } else { map_memory(bytes) }, bytes)
+}
+
+fn learn(bytes: usize) {
+    let cache = cache_here()
+    if cache.at == 0 { return }
+    let place = cache.counts()
+    let counts = place.load()
+    if counts.given_back < bytes { return }
+    place.store(Counts {
+        kept: counts.kept,
+        learned: counts.learned +% bytes,
+        given_back: counts.given_back -% bytes
+    })
 }
 
 @noinline
@@ -690,11 +731,15 @@ fn cached_chunk(class: usize) -> usize
     ensures aligned_to(result, CHUNK_HEADER)
     ensures result == 0 || mine(int_to_ptr<u8>(result), FIRST_CHUNK << class)
 {
-    let table = cache_here().at
-    if table == 0 { return 0 }
-    let head = int_to_ptr<Spare>(table).add(class)
+    let cache = cache_here()
+    if cache.at == 0 { return 0 }
+    let head = int_to_ptr<Spare>(cache.at).add(class)
     let chunk = head.load().at
-    if chunk != 0 { head.store(int_to_ptr<Spare>(chunk).load()) }
+    if chunk != 0 {
+        head.store(int_to_ptr<Spare>(chunk).load())
+        let kept = addr_of(cache.counts().place().kept)
+        kept.store(kept.load() -% (FIRST_CHUNK << class))
+    }
     chunk
 }
 
@@ -794,7 +839,16 @@ fn give_chunk(chunk: usize, bytes: usize)
     if watch_table().address() != 0 { forget(chunk, bytes) }
     let class = cache_slot(bytes)
     if class >= CACHED_CLASSES || !bytes.is_power_of_two() { return lay_to_rest(chunk, bytes) }
-    let head = int_to_ptr<Spare>(cache_or_new().at).add(class)
+    let cache = cache_or_new()
+    let counts = cache.counts()
+    let kept = counts.peek().kept +% bytes
+    if kept > MOST_KEPT +% counts.peek().learned {
+        let given_back = addr_of(counts.place().given_back)
+        given_back.store(given_back.load() +% bytes)
+        return unmap_memory(chunk, bytes)
+    }
+    addr_of(counts.place().kept).store(kept)
+    let head = int_to_ptr<Spare>(cache.at).add(class)
     int_to_ptr<Spare>(chunk).store(head.load())
     int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
     head.store(Spare { at: chunk })
@@ -847,9 +901,22 @@ pub fn give_bytes(at: usize, size: usize)
     give_chunk(at, chunk_size_for(size))
 }
 
-const SHARED_BYTES: usize = 32768
+const SHARED_BYTES: usize = 36864
 const SHARED_SLOTS: usize = 511
+const MOST_LOOKED_AT: usize = 32
+const OF_MANY: usize = 1
 const SHARED_LARGEST_STEP: usize = 4194304
+const SHARED_CLASSES: usize = 230
+const LONG_CLASSES: usize = 126
+const LINE_CLASSES: usize = 214
+const LARGEST_SMALL: usize = 1016
+const LEAST_REFILL: usize = 4096
+const BATCH_BYTES: usize = 16384
+const BATCH_BLOCKS: usize = 64
+const MOST_DOUBLED: usize = 16
+const MOST_IN_BATCH: usize = 65536
+const MOST_IGNORED: usize = 4096
+const MOST_SPARES: usize = 16
 
 @lang("SharedArena")
 @sealed
@@ -858,150 +925,576 @@ pub struct SharedArena {
     invariant lasting(table, 1)
 }
 
+struct Bin {
+    first: Spare
+    full: Spare
+    left: usize
+    times: usize
+}
+
+struct Bins {
+    at: usize
+    invariant at == 0 || lasting(int_to_ptr<Bin>(at), SHARED_CLASSES)
+    invariant aligned<Bin>(at)
+}
+
+impl Copy for Bins {}
+
+struct Stock {
+    turn: u32
+    first: Spare
+}
+
 struct Slot {
     owner: usize
     pos: usize
     end: usize
     step: usize
-    dedicated: Chunk
-    unused: [usize; 3]
+    bins: Bins
+    ignored: usize
+    unused: [usize; 2]
 }
 
 struct Table {
     first: Chunk
-    has_dedicated: usize
-    unused: [usize; 6]
-    slots: [Slot; 511]
+    has_stock: usize
+    turn: u32
+    spares: usize
+    spare_bytes: usize
+    long: Large
+    resting: Large
+    crowd: u32
+    slots: [Slot; SHARED_SLOTS + 1]
+    stocks: [Stock; SHARED_CLASSES]
+}
+
+@inline
+fn is_apart(size: usize, align: usize) -> bool { size >= DEDICATED || align > LINE }
+
+@inline
+fn top_bit(size: usize) -> usize {
+    usize.BITS as usize -% 1 -% (size - 1).leading_zeros() as usize
+}
+
+@inline
+fn shared_class(size: usize, align: usize) -> usize {
+    if size > LARGEST_SMALL {
+        let top = top_bit(size)
+        return LONG_CLASSES + (top - 9) * 8 + (((size - 1) >> (top - 3) as u32) & 7)
+    }
+    if align > 8 { LINE_CLASSES + (max(size, 1) - 1) / LINE } else { (room_for(size) - 16) / 8 }
+}
+
+@inline
+fn shared_room(size: usize, align: usize) -> usize {
+    if size > LARGEST_SMALL {
+        let unit = 1usize << (top_bit(size) - 3) as u32
+        return (size + unit - 1) & ~(unit - 1)
+    }
+    if align > 8 { (max(size, 1) + LINE - 1) & ~(LINE - 1) } else { room_for(size) }
+}
+
+fn room_of_class(class: usize) -> usize {
+    if class < LONG_CLASSES { return 16 + class * 8 }
+    if class >= LINE_CLASSES { return (class - LINE_CLASSES + 1) * LINE }
+    let doubled = ((class - LONG_CLASSES) / 8) as u32
+    (512 << doubled) + ((class - LONG_CLASSES) % 8 + 1) * (64 << doubled)
+}
+
+fn add_large(first: ptr<Large>, chunk: Large, bytes: usize)
+    requires lasting(first, 1)
+    requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)
+{
+    let header = int_to_ptr<LargeHeader>(chunk.at)
+    let next = first.load()
+    addr_of(header.place().next).store(next)
+    addr_of(header.place().bytes).store(bytes)
+    addr_of(header.place().previous).store(Large { at: 0 })
+    if next.at != 0 {
+        addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(chunk)
+    }
+    first.store(chunk)
+}
+
+fn remove_large(first: ptr<Large>, chunk: Large)
+    requires lasting(first, 1)
+    requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)
+{
+    let header = int_to_ptr<LargeHeader>(chunk.at)
+    let next = addr_of(header.place().next).load()
+    let previous = addr_of(header.place().previous).load()
+    if previous.at == 0 {
+        first.store(next)
+    } else {
+        addr_of(int_to_ptr<LargeHeader>(previous.at).place().next).store(next)
+    }
+    if next.at != 0 {
+        addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(previous)
+    }
+}
+
+@inline
+fn next_batch(batch: Spare) -> ptr<Spare>
+    requires batch.at != 0
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Spare>(batch.at).add(1)
+}
+
+@inline
+fn bin_of(bins: Bins, class: usize) -> ptr<Bin>
+    requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Bin>(bins.at).add(class)
+}
+
+@inline
+fn take_first(bin: ptr<Bin>, first: Spare) -> usize
+    requires lasting(bin, 1) && first.at != 0
+{
+    addr_of(bin.place().first).store(int_to_ptr<Spare>(first.at).load())
+    addr_of(bin.place().left).store(bin.peek().left +% 1)
+    first.at
+}
+
+fn header_of(p: ptr<u8>, align: usize) -> Large
+    ensures result.at != 0 && lasting(int_to_ptr<LargeHeader>(result.at), 1)
+{
+    large_at(p.address() - max(align, CHUNK_HEADER))
+}
+
+@inline
+fn block_at(at: usize, size: usize, align: usize) -> ptr<u8>
+    ensures owned(result, size)
+    ensures inside(result, size)
+    ensures aligned_to(result.address(), align) && within(result, 0)
+{
+    int_to_ptr<u8>(at)
 }
 
 impl SharedArena {
     pub fn new() -> SharedArena {
         SharedArena {}
     }
-    fn slot(self) -> ptr<Slot>
+    @inline
+    fn slot_at(self, i: usize) -> ptr<Slot>
         ensures lasting(result, 1)
     {
+        int_to_ptr<Slot>(addr_of(self.table.place().slots[i]).address())
+    }
+    @inline
+    fn me(self) -> usize {
         let worker = if on_cores() { thread_ptr().add(WORKER_WORD).load() } else { 0 }
-        let me = if worker != 0 { worker } else { thread_ptr().address() }
+        if worker != 0 { worker } else { thread_ptr().address() }
+    }
+    @inline
+    fn likely_slot(self, me: usize) -> ptr<Slot>
+        ensures lasting(result, 1)
+    {
+        self.slot_at((((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize)
+    }
+    @noinline
+    fn find_slot(self, me: usize) -> ptr<Slot>
+        ensures lasting(result, 1)
+    {
         var i = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
-        for _ in 0..SHARED_SLOTS {
+        for _ in 0..MOST_LOOKED_AT {
             if i >= SHARED_SLOTS { i = 0 }
-            let slot = int_to_ptr<Slot>(addr_of(self.table.place().slots[i]).address())
+            let slot = self.slot_at(i)
             let owner = atomic_load(addr_of(slot.place().owner))
             if owner == me || owner == 0 && atomic_cas(addr_of(slot.place().owner), 0usize, me).1 {
                 return slot
             }
             i += 1
         }
-        panic("too many threads share an arena")
+        self.slot_of_many()
     }
+    @cold
     @noinline
-    fn refill(self, slot: ptr<Slot>, size: usize, align: usize) -> ptr<u8>
-        requires lasting(slot, 1)
-        requires power_of_two(align)
-        ensures aligned_to(result.address(), align) && within(result, 0)
+    fn slot_of_many(self) -> ptr<Slot>
+        ensures lasting(result, 1)
     {
+        take_turn(addr_of(self.table.place().crowd))
+        let slot = self.slot_at(SHARED_SLOTS)
+        atomic_store(addr_of(slot.place().owner), OF_MANY)
+        slot
+    }
+    @inline
+    fn leave(self, slot: ptr<Slot>)
+        requires lasting(slot, 1)
+    {
+        if atomic_load(addr_of(slot.place().owner)) == OF_MANY {
+            end_turn(addr_of(self.table.place().crowd))
+        }
+    }
+    fn stock(self, class: usize) -> ptr<Stock>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Stock>(addr_of(self.table.place().stocks[class]).address())
+    }
+    @inline
+    fn has_batch(self, class: usize) -> bool {
+        atomic_load(addr_of(self.table.place().has_stock)) != 0 &&
+            atomic_load(addr_of(self.stock(class).place().first.at)) != 0
+    }
+    @cold
+    @noinline
+    fn take_batch(self, slot: ptr<Slot>, class: usize) -> usize
+        requires lasting(slot, 1)
+    {
+        let bin = bin_of(self.bins(slot), class)
+        let first = bin.peek().first
+        if first.at != 0 { return take_first(bin, first) }
+        var batch = bin.peek().full
+        if batch.at != 0 {
+            addr_of(bin.place().full).store(Spare { at: 0 })
+        } else {
+            let stock = self.stock(class)
+            if atomic_load(addr_of(stock.place().first.at)) == 0 { return 0 }
+            let turn = addr_of(stock.place().turn)
+            take_turn(turn)
+            batch = stock.peek().first
+            if batch.at != 0 {
+                atomic_store(addr_of(stock.place().first.at), next_batch(batch).load().at)
+            }
+            end_turn(turn)
+            if batch.at == 0 { return 0 }
+            let times = bin.peek().times
+            if times < MOST_DOUBLED { addr_of(bin.place().times).store(max(times * 2, 2)) }
+        }
+        addr_of(bin.place().left).store(0)
+        take_first(bin, batch)
+    }
+    @cold
+    @noinline
+    fn end_batch(self, bin: ptr<Bin>, class: usize)
+        requires lasting(bin, 1)
+    {
+        let (first, full) = (bin.peek().first, bin.peek().full)
+        let room = room_of_class(class)
+        let wanted = min(BATCH_BYTES / room, BATCH_BLOCKS) * max(bin.peek().times, 1)
+        addr_of(bin.place().left).store(max(min(wanted, MOST_IN_BATCH / room), 1))
+        if first.at == 0 { return }
+        addr_of(bin.place().full).store(first)
+        addr_of(bin.place().first).store(Spare { at: 0 })
+        if full.at == 0 { return }
+        let stock = self.stock(class)
+        let turn = addr_of(stock.place().turn)
+        take_turn(turn)
+        next_batch(full).store(stock.peek().first)
+        atomic_store(addr_of(stock.place().first.at), full.at)
+        end_turn(turn)
+        let has_stock = addr_of(self.table.place().has_stock)
+        if atomic_load(has_stock) == 0 { atomic_store(has_stock, 1) }
+    }
+    @cold
+    @noinline
+    fn make_bins(self, slot: ptr<Slot>) -> Bins
+        requires lasting(slot, 1)
+        ensures result.at != 0 && lasting(int_to_ptr<Bin>(result.at), SHARED_CLASSES)
+    {
+        let size = SHARED_CLASSES * size_of<Bin>()
+        let at = block_at(self.carve(slot, shared_room(size, 8), LINE), size, LINE)
+        ptr_set(at, 0, size)
+        let bins = Bins { at: at.address() }
+        addr_of(slot.place().bins).store(bins)
+        bins
+    }
+    @inline
+    fn bins(self, slot: ptr<Slot>) -> Bins
+        requires lasting(slot, 1)
+        ensures result.at != 0 && lasting(int_to_ptr<Bin>(result.at), SHARED_CLASSES)
+    {
+        let bins = slot.peek().bins
+        if bins.at != 0 { return bins }
+        self.make_bins(slot)
+    }
+    @inline
+    fn put(self, bins: Bins, class: usize, at: usize)
+        requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
+    {
+        let bin = bin_of(bins, class)
+        if bin.peek().left == 0 { self.end_batch(bin, class) }
+        let freed = Spare { at }
+        int_to_ptr<Spare>(at).store(bin.peek().first)
+        addr_of(bin.place().first).store(freed)
+        addr_of(bin.place().left).store(bin.peek().left -% 1)
+    }
+    fn put_all(self, bins: Bins, from: usize, to: usize)
+        requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
+        requires from <= to
+    {
+        var at = from
+        while to -% at >= SMALLEST_HOLE {
+            let left = to - at
+            let odd = at % LINE
+            let room = if left <= LARGEST_SMALL {
+                left
+            } else if odd != 0 {
+                LINE * 2 - odd
+            } else {
+                let most = min(left, DEDICATED)
+                let unit = 1usize << (usize.BITS - 4 - most.leading_zeros())
+                most & ~(unit - 1)
+            }
+            self.put(bins, shared_class(min(room, DEDICATED - 1), 8), at)
+            at += room
+        }
+    }
+    @inline
+    fn carve(self, slot: ptr<Slot>, room: usize, edge: usize) -> usize
+        requires lasting(slot, 1)
+    {
+        let p = (slot.peek().pos +% (edge - 1)) & ~(edge - 1)
+        let end = slot.peek().end
+        if p <= end && room <= end - p {
+            addr_of(slot.place().pos).store(p + room)
+            return p
+        }
+        self.refill(slot, room)
+    }
+    fn take_waiting(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
+        requires lasting(slot, 1)
+    {
+        let bins = slot.peek().bins
+        if bins.at == 0 { return (0, 0) }
+        var class = LINE_CLASSES
+        let least = shared_class(min(max(room, LEAST_REFILL), DEDICATED - 1), 8)
+        while class > least {
+            class -= 1
+            let bin = bin_of(bins, class)
+            let first = bin.peek().first
+            if first.at != 0 { return (take_first(bin, first), room_of_class(class)) }
+            if bin.peek().full.at != 0 {
+                return (self.take_batch(slot, class), room_of_class(class))
+            }
+        }
+        (0, 0)
+    }
+    @cold
+    @noinline
+    fn refill(self, slot: ptr<Slot>, room: usize) -> usize
+        requires lasting(slot, 1)
+    {
+        var (p, bytes) = self.take_waiting(slot, room)
+        if p == 0 {
+            let step = max(slot.peek().step, FIRST_CHUNK)
+            let whole = max(step, (room + CHUNK_HEADER + 4095) & ~4095)
+            let chunk = map_memory(whole)
+            let turn = addr_of(self.table.place().turn)
+            let first = addr_of(self.table.place().first)
+            take_turn(turn)
+            first.store(write_header(chunk, first.load(), whole, 0, 0))
+            end_turn(turn)
+            addr_of(slot.place().step).store(min(step * 2, SHARED_LARGEST_STEP))
+            (p, bytes) = (chunk + CHUNK_HEADER, whole - CHUNK_HEADER)
+        }
+        var (from, to) = (p + room, p + bytes)
+        let (pos, end) = (slot.peek().pos, slot.peek().end)
+        if to - from >= end - pos {
+            addr_of(slot.place().pos).store(from)
+            addr_of(slot.place().end).store(to)
+            (from, to) = (pos, end)
+        }
+        let bins = slot.peek().bins
+        if bins.at != 0 && from <= to { self.put_all(bins, from, to) }
+        p
+    }
+    @cold
+    @noinline
+    fn take_apart(self, size: usize, align: usize) -> usize {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
-        let needed = size + align + CHUNK_HEADER
-        if size >= DEDICATED {
-            atomic_store(addr_of(self.table.place().has_dedicated), 1)
-            return take_dedicated(
-                int_to_ptr<Chunk>(addr_of(slot.place().dedicated).address()),
-                needed,
-                align
-            )
+        let offset = max(align, CHUNK_HEADER)
+        let needed = max(size + offset, FIRST_CHUNK)
+        let wanted = dedicated_size_for(needed)
+        let (rested, had) = self.take_resting(needed)
+        if rested.at == 0 {
+            let (chunk, bytes) = take_chunk(wanted, needed, false)
+            self.keep_apart(chunk, bytes)
+            return chunk + offset
         }
-        let step = max(slot.peek().step, FIRST_CHUNK)
-        let bytes = max(step, (needed + 4095) & ~4095)
-        let chunk = map_memory(bytes)
-        let header = int_to_ptr<Header>(chunk)
-        addr_of(header.place().bytes).store(bytes)
-        let first = addr_of(self.table.place().first.at)
-        loop {
-            let next = atomic_load(first)
-            addr_of(header.place().next.at).store(next)
-            if atomic_cas(first, next, chunk).1 { break }
+        if had < needed { return self.move_apart(rested, had, wanted) + offset }
+        self.keep_apart(rested.at, had)
+        rested.at + offset
+    }
+    fn move_apart(self, chunk: Large, had: usize, wanted: usize) -> usize {
+        let moved = remap_memory(chunk.at, had, wanted)
+        self.keep_apart(moved, wanted)
+        moved
+    }
+    fn keep_apart(self, chunk: usize, bytes: usize) {
+        let turn = addr_of(self.table.place().turn)
+        take_turn(turn)
+        add_large(addr_of(self.table.place().long), large_at(chunk), bytes)
+        end_turn(turn)
+    }
+    fn take_resting(self, needed: usize) -> (Large, usize) {
+        let resting = addr_of(self.table.place().resting)
+        let spares = addr_of(self.table.place().spares)
+        if atomic_load(spares) == 0 { return (Large { at: 0 }, 0) }
+        let turn = addr_of(self.table.place().turn)
+        take_turn(turn)
+        var best = Large { at: 0 }
+        var bytes = 0usize
+        var chunk = resting.load()
+        while chunk.at != 0 {
+            let has = chunk.bytes()
+            if best.at == 0 ||
+                (if bytes < needed { has > bytes } else { has >= needed && has < bytes })
+            {
+                (best, bytes) = (chunk, has)
+            }
+            chunk = addr_of(int_to_ptr<LargeHeader>(chunk.at).place().next).load()
         }
-        let p = (chunk + CHUNK_HEADER + align - 1) & ~(align - 1)
-        if bytes - needed >= slot.peek().end - slot.peek().pos {
-            addr_of(slot.place().pos).store(p + size)
-            addr_of(slot.place().end).store(chunk + bytes)
+        if best.at != 0 {
+            remove_large(resting, best)
+            atomic_store(spares, spares.load() - 1)
+            let sum = addr_of(self.table.place().spare_bytes)
+            sum.store(sum.load() - bytes)
         }
-        addr_of(slot.place().step).store(min(step * 2, SHARED_LARGEST_STEP))
-        int_to_ptr<u8>(p)
+        end_turn(turn)
+        (best, bytes)
     }
     @cold
     @noinline
-    fn grow_slow(self, slot: ptr<Slot>, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
+    fn give_apart(self, p: ptr<u8>, align: usize) {
+        let chunk = header_of(p, align)
+        let bytes = chunk.bytes()
+        let turn = addr_of(self.table.place().turn)
+        let spares = addr_of(self.table.place().spares)
+        let sum = addr_of(self.table.place().spare_bytes)
+        take_turn(turn)
+        remove_large(addr_of(self.table.place().long), chunk)
+        let rests = spares.load() < MOST_SPARES && sum.load() + bytes <= LARGEST_SPARE
+        if rests {
+            add_large(addr_of(self.table.place().resting), chunk, bytes)
+            addr_of(int_to_ptr<LargeHeader>(chunk.at).place().used).store(1)
+            sum.store(sum.load() + bytes)
+            atomic_store(spares, spares.load() + 1)
+        }
+        end_turn(turn)
+        if !rests { give_large(chunk.at, bytes) }
+    }
+    @cold
+    @noinline
+    fn grow_apart(self, p: ptr<u8>, new: usize, align: usize) -> usize {
+        let offset = max(align, CHUNK_HEADER)
+        let chunk = header_of(p, align)
+        let bytes = chunk.bytes()
+        if new <= bytes - offset { return p.address() }
+        if new > LARGEST { out_of_memory(new) }
+        let turn = addr_of(self.table.place().turn)
+        take_turn(turn)
+        remove_large(addr_of(self.table.place().long), chunk)
+        end_turn(turn)
+        self.move_apart(chunk, bytes, dedicated_size_for(new + offset)) + offset
+    }
+    @noinline
+    fn take(self, size: usize, align: usize) -> usize {
+        if is_apart(size, align) { return self.take_apart(size, align) }
+        let me = self.me()
+        let slot = self.likely_slot(me)
+        let class = shared_class(size, align)
+        if atomic_load(addr_of(slot.place().owner)) == me {
+            let bins = slot.peek().bins
+            if bins.at != 0 {
+                let bin = bin_of(bins, class)
+                let first = bin.peek().first
+                if first.at != 0 { return take_first(bin, first) }
+            }
+        }
+        self.take_slowly(self.find_slot(me), class, size, align)
+    }
+    @noinline
+    fn take_slowly(self, slot: ptr<Slot>, class: usize, size: usize, align: usize) -> usize
         requires lasting(slot, 1)
-        requires new >= old && within(p, 0)
-        requires owned(p, old)
-        requires inside(p, old)
-        ensures owned(result, new)
-        ensures inside(result, new)
-        requires power_of_two(align) && aligned_to(p.address(), align)
-        ensures aligned_to(result.address(), align) && within(result, 0)
-        ensures carried(result, p, old)
     {
-        if old >= DEDICATED &&
-            align <= CHUNK_HEADER &&
-            find_dedicated(addr_of(slot.place().dedicated), p) is Some(found)
+        var at = 0usize
+        let bins = slot.peek().bins
+        if bins.at != 0 &&
+            (bin_of(bins, class).peek().first.at | bin_of(bins, class).peek().full.at) != 0 ||
+            self.has_batch(class)
         {
-            return grow_dedicated(found, new)
+            at = self.take_batch(slot, class)
         }
-        let q = self.alloc(new, align)
-        q.copy_from(p, old)
-        q
+        if at == 0 {
+            let edge = if align > 8 || size > LARGEST_SMALL { LINE } else { 8 }
+            at = self.carve(slot, shared_room(size, align), edge)
+        }
+        self.leave(slot)
+        at
     }
-    @cold
     @noinline
-    fn free_dedicated(self, slot: ptr<Slot>, p: ptr<u8>)
+    fn grown(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> usize
+        requires owned(p, old) && inside(p, old)
+        requires new >= old && within(p, 0)
+    {
+        if is_apart(old, align) { return self.grow_apart(p, new, align) }
+        let at = p.address()
+        if !is_apart(new, align) && old != 0 {
+            let (had, room) = (shared_room(old, align), shared_room(new, align))
+            if had == room { return at }
+            let slot = self.find_slot(self.me())
+            let has_room = at +% had == slot.peek().pos &&
+                room <= slot.peek().end -% at &&
+                (new <= LARGEST_SMALL || at % LINE == 0)
+            if has_room { addr_of(slot.place().pos).store(at + room) }
+            self.leave(slot)
+            if has_room { return at }
+        }
+        let q = block_at(self.take(new, align), new, align)
+        q.copy_from(p, old)
+        self.give(p, old, align)
+        q.address()
+    }
+    @noinline
+    fn give(self, p: ptr<u8>, size: usize, align: usize) {
+        if is_apart(size, align) { return self.give_apart(p, align) }
+        if size == 0 { return }
+        let me = self.me()
+        let slot = self.likely_slot(me)
+        if atomic_load(addr_of(slot.place().owner)) == me {
+            return self.give_to(slot, p.address(), size, align)
+        }
+        self.give_slowly(self.find_slot(me), p.address(), size, align)
+    }
+    @noinline
+    fn give_slowly(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
         requires lasting(slot, 1)
     {
-        let first = addr_of(slot.place().dedicated)
-        if find_dedicated(first, p) is Some(found) { give_dedicated(first, found) }
+        self.give_to(slot, at, size, align)
+        self.leave(slot)
     }
-    @cold
-    @noinline
-    fn release_dedicated(self) {
-        for i in 0..SHARED_SLOTS {
-            unmap_chunks(addr_of(self.table.place().slots[i].dedicated).load())
+    @inline
+    fn give_to(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
+        requires lasting(slot, 1)
+    {
+        let room = shared_room(size, align)
+        if at +% room == slot.peek().pos {
+            addr_of(slot.place().pos).store(at)
+            return
         }
+        if slot.peek().bins.at == 0 {
+            let ignored = slot.peek().ignored + room
+            addr_of(slot.place().ignored).store(ignored)
+            if ignored < MOST_IGNORED { return }
+        }
+        self.put(self.bins(slot), shared_class(size, align), at)
     }
 }
 
 impl Alloc for SharedArena {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
-        let slot = self.slot()
-        let edge = edge_for(size, align)
-        let p = (slot.peek().pos +% edge) & ~edge
-        let end = slot.peek().end
-        if align <= 64 && p <= end && size <= end - p && p != 0 && size < DEDICATED {
-            addr_of(slot.place().pos).store(p + size)
-            return int_to_ptr<u8>(p)
-        }
-        self.refill(slot, size, align)
+        block_at(self.take(size, align), size, align)
     }
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
-        let slot = self.slot()
-        let at = p.address()
-        if at +% old == slot.peek().pos && new <= slot.peek().end -% at {
-            addr_of(slot.place().pos).store(at + new)
-            return p
-        }
-        self.grow_slow(slot, p, old, new, align)
+        block_at(self.grown(p, old, new, align), new, align)
     }
-    fn free(self, p: ptr<u8>, size: usize, align: usize) {
-        let slot = self.slot()
-        if p.address() +% size == slot.peek().pos {
-            addr_of(slot.place().pos).store(p.address())
-        } else if size >= DEDICATED {
-            self.free_dedicated(slot, p)
-        }
-    }
+    fn free(self, p: ptr<u8>, size: usize, align: usize) { self.give(p, size, align) }
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
-        if size < DEDICATED || !begins_new(self.slot().peek().dedicated.at, p) {
+        if !is_apart(size, align) || header_of(p, align).was_used() {
             ptr_set(p, 0, size)
         }
         p
@@ -1019,10 +1512,20 @@ fn unmap_chunks(first: Chunk) {
     }
 }
 
+fn give_all(first: Large) {
+    var chunk = first
+    while chunk.at != 0 {
+        let next = addr_of(int_to_ptr<LargeHeader>(chunk.at).place().next).load()
+        lay_to_rest(chunk.at, chunk.bytes())
+        chunk = next
+    }
+}
+
 impl Release for SharedArena {
     fn release(mut self) {
+        give_all(self.table.peek().long)
+        give_all(self.table.peek().resting)
         unmap_chunks(self.table.peek().first)
-        if self.table.peek().has_dedicated != 0 { self.release_dedicated() }
         unmap_memory(self.table.address(), SHARED_BYTES)
     }
 }
@@ -1041,6 +1544,8 @@ struct LargeHeader {
     next: Large
     bytes: usize
     previous: Large
+    unused: [usize; 4]
+    used: usize
 }
 
 impl Large {
@@ -1050,12 +1555,17 @@ impl Large {
     {
         addr_of(int_to_ptr<LargeHeader>(self.at).place().bytes).load()
     }
+    fn was_used(self) -> bool
+        requires self.at != 0 && lasting(int_to_ptr<LargeHeader>(self.at), 1)
+    {
+        addr_of(int_to_ptr<LargeHeader>(self.at).place().used).load() != 0
+    }
 }
 
 @inline
 fn large_at(at: usize) -> Large
-    requires at != 0 && lasting(int_to_ptr<LargeHeader>(at), 1)
-    requires aligned<LargeHeader>(at)
+    requires at != 0 && lasting(int_to_ptr<LargeHeader>(at), 1) && aligned<LargeHeader>(at)
+    ensures result.at == at
 {
     Large { at }
 }
@@ -1089,6 +1599,22 @@ fn class_size(class: usize) -> usize {
 }
 
 impl Heap {
+    @inline
+    fn take_block(mut self, class: usize) -> ptr<u8>
+        requires class < SIZE_CLASSES
+    {
+        let head = self.lists[class]
+        if head.at == 0 { return self.take_page(class) }
+        self.lists[class] = int_to_ptr<Spare>(head.at).load()
+        int_to_ptr<u8>(head.at)
+    }
+    @inline
+    fn give_block(mut self, class: usize, p: ptr<u8>)
+        requires class < SIZE_CLASSES
+    {
+        p.cast<Spare>().store(self.lists[class])
+        self.lists[class] = Spare { at: p.address() }
+    }
     fn take_page(mut self, class: usize) -> ptr<u8> {
         let bytes = class_size(class)
         self.pages.alloc(bytes, if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
@@ -1097,9 +1623,28 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, CHUNK_HEADER)
-        let (chunk, bytes) = take_chunk(chunk_size_for(needed), needed, false)
+        self.take_long(chunk_size_for(needed), needed, max(align, CHUNK_HEADER))
+    }
+    @inline
+    fn take_longer(mut self, class: usize, size: usize, align: usize) -> ptr<u8>
+        ensures owned(result, size) &&
+            inside(result, size) &&
+            aligned_to(result.address(), align) &&
+            within(result, 0)
+    {
+        if class >= SIZE_CLASSES { return self.take_to_grow(size, align) }
+        self.take_block(class)
+    }
+    @noinline
+    fn take_to_grow(mut self, size: usize, align: usize) -> ptr<u8> {
+        if size > LARGEST || align > 4096 { out_of_memory(size) }
+        let offset = max(align, CHUNK_HEADER)
+        self.take_long(chunk_size_to_grow(size + offset), size + offset, offset)
+    }
+    fn take_long(mut self, wanted: usize, needed: usize, offset: usize) -> ptr<u8> {
+        let (chunk, bytes) = take_chunk(max(wanted, FIRST_CHUNK), needed, false)
         self.link(chunk, bytes)
-        int_to_ptr<u8>(chunk + max(align, CHUNK_HEADER))
+        int_to_ptr<u8>(chunk + offset)
     }
     fn link(mut self, chunk: usize, bytes: usize)
         requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
@@ -1139,10 +1684,10 @@ impl Heap {
         let bytes = chunk.bytes()
         if new <= bytes - offset { return p }
         if new > LARGEST { out_of_memory(new) }
-        let wanted = chunk_size_for(new + offset)
+        let wanted = chunk_size_to_grow(new + offset)
         self.unlink(chunk)
         if has_chunk(wanted) {
-            let q = self.take_large(new, align)
+            let q = self.take_long(wanted, new + offset, offset)
             q.copy_from(p, old)
             keep_chunk(chunk.at, bytes)
             return q
@@ -1159,19 +1704,17 @@ impl Alloc for Heap {
     fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
         let class = size_class(size, align)
         if class >= SIZE_CLASSES { return self.take_large(size, align) }
-        let head = self.lists[class]
-        if head.at == 0 { return self.take_page(class) }
-        self.lists[class] = int_to_ptr<Spare>(head.at).load()
-        int_to_ptr<u8>(head.at)
+        self.take_block(class)
     }
     @lang("Heap.grow")
     fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
         let class = size_class(old, align)
         if class >= SIZE_CLASSES { return self.grow_large(p, old, new, align) }
-        if class != 0 && size_class(new, align) == class { return p }
-        let q = self.alloc(new, align)
+        let wanted = size_class(new, align)
+        if class != 0 && wanted == class { return p }
+        let q = self.take_longer(wanted, new, align)
         q.copy_from(p, old)
-        self.free(p, old, align)
+        if class != 0 { self.give_block(class, p) }
         q
     }
     @lang("Heap.free")
@@ -1185,8 +1728,7 @@ impl Alloc for Heap {
             keep_chunk(chunk.at, chunk.bytes())
             return
         }
-        p.cast<Spare>().store(self.lists[class])
-        self.lists[class] = Spare { at: p.address() }
+        self.give_block(class, p)
     }
     @lang("Heap.alloc_zeroed")
     @noinline
@@ -1387,6 +1929,38 @@ test "a heap that grows and frees long blocks keeps few of them" {
     for (i, bytes) in sizes.iter().enumerate() { expect chunks_kept(bytes) <= before[i] + 1 }
 }
 
+fn all_kept() -> usize {
+    var sum = 0usize
+    for class in 0..CACHED_CLASSES {
+        sum += chunks_kept(FIRST_CHUNK << class) * (FIRST_CHUNK << class)
+    }
+    expect cache_or_new().counts().peek().kept == sum
+    sum
+}
+
+test "what a thread keeps after a peak is bounded, what it needs again and again stays" {
+    empty_cache()
+    for round in 0..4usize {
+        {
+            provide Alloc = Arena(1.kib)
+            for _ in 0..1500 { Alloc.alloc(100000, 8).store(1) }
+        }
+        let kept = all_kept()
+        if round == 0 { expect kept <= MOST_KEPT && kept >= MOST_KEPT / 2 }
+        if round > 1 { expect kept >= 150000000 }
+    }
+    empty_cache()
+    for _ in 0..2 {
+        provide Alloc = Heap {}
+        var blocks: Vec<usize> = []
+        for _ in 0..600 { blocks.push(Alloc.alloc(100000, 8).address()) }
+        for at in blocks { Alloc.free(int_to_ptr<u8>(at), 100000, 8) }
+        blocks.free()
+        expect all_kept() >= MOST_KEPT - 2 * FIRST_CHUNK
+    }
+    empty_cache()
+}
+
 fn at_rest() -> (usize, usize) {
     let rest = cache_or_new().rest()
     (rest.peek().at, rest.peek().bytes)
@@ -1418,6 +1992,20 @@ test "the last large block that was given back serves the next one, whatever its
     expect at_rest().0 != 0
     empty_cache()
     expect thread_ptr().add(CACHE_WORD).load() == 0
+}
+
+test "a long block that grows keeps its place while its chunk has room" {
+    provide Alloc = Heap {}
+    let other = Alloc.alloc(20000, 8)
+    let first = Alloc.grow(other, 20000, 40000, 8)
+    ptr_set(first, 7, 40000)
+    let can_reserve = !on_windows() && !on_wasm() && !on_bare() && !gives_memory()
+    let later = Alloc.grow(first, 40000, 250000, 8)
+    if can_reserve { expect later.address() == first.address() }
+    ptr_set(later.add(40000), 7, 210000)
+    let last = Alloc.grow(later, 250000, 3000000, 8)
+    for i in (0..250000usize).step_by(1000) { expect last.add(i).load() == 7 }
+    Alloc.free(last, 3000000, 8)
 }
 
 test "fixed buffers do not touch the system" {
@@ -2041,4 +2629,74 @@ test "a hole that reaches over a mark by a few bytes is forgotten with what died
     a.change(|mut a| a.free(next, 64, 8))
     filled(a, 200, 11)
     expect holds(between, 16, 2) && holds(long, 64, 9)
+}
+
+test "the classes of a shared arena hold what is put into them" {
+    expect size_of<Table>() <= SHARED_BYTES
+    for align in [1usize, 8, 16, 64] {
+        for size in 1..DEDICATED {
+            if size > 5000 && size % 1021 != 0 && (size & (size - 1)) > 2 { continue }
+            let (class, room) = (shared_class(size, align), shared_room(size, align))
+            expect class < SHARED_CLASSES && room == room_of_class(class) && room >= size
+            expect room % if align > 8 || size > LARGEST_SMALL { LINE } else { 8 } == 0
+        }
+    }
+}
+
+test "a shared arena uses again what died, whoever freed it" {
+    let numbers = (0..8usize).iter().collect()
+    provide Alloc = SharedArena.new()
+    var places: Set<usize> = Set.new()
+    for round in 0..20usize {
+        let made = numbers.par_map(|n| {
+            var list: Vec<usize> = []
+            for i in 0..500usize {
+                let size = 16 + (i + n) % 7 * 100
+                let p = Alloc.alloc(size, 8)
+                ptr_set(p, (size % 251) as u8, size)
+                list.push(p.address())
+            }
+            list
+        })
+        let wrong = numbers.par_map(|n| {
+            let from = (n + round) % 8
+            var wrong = 0usize
+            for i in 0..500usize {
+                let size = 16 + (i + from) % 7 * 100
+                let p = int_to_ptr<u8>(made[from][i])
+                if !holds(p, size, (size % 251) as u8) { wrong += 1 }
+                Alloc.free(p, size, 8)
+            }
+            wrong
+        })
+        for n in wrong { expect n == 0 }
+        for list in made { for at in list { places.insert(at) } }
+    }
+    expect places.len < 30000
+}
+
+test "blocks of a megabyte and more go back to a shared arena from any thread" {
+    let numbers = (0..4usize).iter().collect()
+    provide Alloc = SharedArena.new()
+    var kept: Vec<usize> = []
+    for _ in 0..40 { kept.push(Alloc.alloc(DEDICATED, 8).address()) }
+    for round in 0..30usize {
+        let made = numbers.par_map(|n| {
+            let size = DEDICATED * (1 + (n + round) % 5)
+            let p = Alloc.alloc_zeroed(size, 4096)
+            if !is_zero(p, size) { return 0usize }
+            ptr_set(p, 7, 5000)
+            let q = Alloc.grow(p, size, size * 3, 4096)
+            if q.load() != 7 || q.address() % 4096 != 0 { return 0usize }
+            q.add(size * 3 - 1).store(9)
+            q.address()
+        })
+        let _ = numbers.par_map(|n| {
+            let from = (n + 1) % 4
+            Alloc.free(int_to_ptr<u8>(made[from]), DEDICATED * (1 + (from + round) % 5) * 3, 4096)
+            n
+        })
+        for at in made { expect at != 0 }
+    }
+    for at in kept { Alloc.free(int_to_ptr<u8>(at), DEDICATED, 8) }
 }
