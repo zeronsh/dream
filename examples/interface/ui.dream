@@ -105,7 +105,7 @@ impl Painter {
         needs Alloc
     {
         let i = self.count
-        if i == PARTS { panic("a view of more than {PARTS} parts") }
+        if i >= PARTS { panic("a view of more than {PARTS} parts") }
         self.count = i + 1
         if self.parts[i].shape == shape && self.parts[i].letters[0..letters.len] == letters {
             return
