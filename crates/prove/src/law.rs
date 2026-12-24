@@ -1,5 +1,5 @@
 use crate::ctx::*;
-use crate::discharge::{Engine, Ground};
+use crate::discharge::{Engine, Failure, Ground};
 use crate::exec::Exec;
 use crate::ops::{Frame, INLINE_DEPTH, Key, Ops, Watch, Watched};
 use crate::shared::Shared;
@@ -466,7 +466,7 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<D
                 let (v, ok) = holds(x.o, &mut x.fr, e);
                 x.exists(e);
                 let goal = x.o.ar.implies(ok, v);
-                stated.push((e, s.span));
+                stated.push(e);
                 x.owes(goal, Why::Law(s.span), |own| Some(Clause { given: vec![ok], ..Clause::of(own, e, Named::Alike) }));
             } else {
                 x.stmt(s);
@@ -475,27 +475,17 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<D
     }
     let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
     let mut bits = vec![0; b.exprs.len()];
-    let steps = (0..params.len()).map(|i| (i, true)).chain((0..params.len()).map(|i| (i, false)));
     let mut open: Option<Vec<(Why, T)>> = None;
     let (mut failures, mut inductions) = (vec![], vec![]);
-    for (i, near, limits) in [Limits::NEAR, Limits::FULL].into_iter().flat_map(|l| [(usize::MAX, true, l)].into_iter().chain(steps.clone().map(move |s| (s.0, s.1, l)))) {
-        if i == usize::MAX {
-            engine.budget = limits;
-            failures = engine.run(o, &tree, &mut loops, &obligations, &expected, &mut bits);
-            failures.retain(|f| !matches!(f.obligation.why, Why::Law(_)) || open.as_ref().is_none_or(|o| o.contains(&(f.obligation.why, f.part))));
-        }
-        if failures.is_empty() {
-            break;
-        }
-        if i == usize::MAX {
-            continue;
-        }
-        let Some(given) = (if near { neighbours(o, def, &params, i) } else { hypothesis(o, def, &params, i) }) else { continue };
-        failures.retain(|f| {
+    for limits in [Limits::NEAR, Limits::FULL] {
+        engine.budget = limits;
+        failures = engine.run(o, &tree, &mut loops, &obligations, &expected, &mut bits);
+        failures.retain(|f| !matches!(f.obligation.why, Why::Law(_)) || open.as_ref().is_none_or(|o| o.contains(&(f.obligation.why, f.part))));
+        let mut still_open = |o: &mut Ops<'p>, given: &[T], f: &Failure| {
             if !matches!(f.obligation.why, Why::Law(_)) {
                 return true;
             }
-            let mut facts = given.clone();
+            let mut facts = given.to_vec();
             let mut at = f.obligation.node;
             while at != ROOT {
                 if let NodeKind::Fact(t) = tree.nodes[at as usize].kind {
@@ -504,17 +494,45 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<D
                 at = tree.nodes[at as usize].prev;
             }
             !valid_within(engine, o, &facts, f.part, limits)
-        });
-        if limits.depth == Limits::FULL.depth {
+        };
+        for i in 0..params.len() {
+            if failures.is_empty() {
+                break;
+            }
+            let Some(given) = neighbours(o, def, &params, i) else { continue };
+            failures.retain(|f| still_open(o, &given, f));
             inductions.push(given);
         }
         open = Some(failures.iter().map(|f| (f.obligation.why, f.part)).collect());
+        let mut least: Option<Vec<bool>> = None;
+        for i in 0..params.len() {
+            let left = |l: &Vec<bool>| l.iter().filter(|x| **x).count();
+            if least.as_ref().map_or(failures.len(), left) == 0 {
+                break;
+            }
+            let Some(given) = hypothesis(o, def, &params, i) else { continue };
+            let now: Vec<bool> = failures.iter().map(|f| still_open(o, &given, f)).collect();
+            if least.as_ref().is_none_or(|l| left(&now) < left(l)) {
+                least = Some(now);
+            }
+            inductions.push(given);
+        }
+        if let Some(least) = least {
+            let mut least = least.into_iter();
+            failures.retain(|_| least.next().unwrap());
+        }
+        if failures.is_empty() {
+            break;
+        }
+        if limits.depth != Limits::FULL.depth {
+            inductions.clear();
+        }
     }
     engine.budget = Limits::FULL;
     failures.dedup_by(|b, a| matches!(a.obligation.why, Why::Law(_)) && a.obligation.why == b.obligation.why);
     let mut shapes: Vec<LawShape> = vec![];
-    for (e, span) in stated {
-        if !failures.iter().any(|f| f.obligation.why == Why::Law(span))
+    for e in stated {
+        if !failures.iter().any(|f| matches!(f.obligation.why, Why::Law(_)))
             && let Some((mut s, l, r)) = shape(o.sh, b, e)
             && !shapes.iter().any(|x| (x.kind, x.of) == (s.kind, s.of))
         {
