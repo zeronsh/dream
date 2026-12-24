@@ -194,6 +194,9 @@ impl<'a> Alias<'a> {
             }
         }
     }
+    pub fn lets_others_run(&self, op: &Inst) -> bool {
+        !matches!(*op, Inst::Call(c, _) if self.callee(c).is_some_and(|s| !s.io))
+    }
     pub fn is_captured(&self, r: Root) -> bool {
         match r {
             Root::Param(k) => self.captured_params.contains(k as usize),

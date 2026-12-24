@@ -214,7 +214,7 @@ fn unwritten(f: &Function, n: &Nest, at: LoopId, alias: &Alias, w: &Writes, l: &
 enum Event {
     Load(Value),
     Store(Value),
-    Clobber { reads: bool, writes: bool },
+    Clobber { reads: bool, writes: bool, others: bool },
 }
 
 struct Cell {
@@ -355,13 +355,15 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
                 (reads, writes) = alias.opaque_touches(f, &o.3, &me);
             }
             if reads || writes {
-                c.events.push((b, k, Event::Clobber { reads, writes }));
+                let others = matches!(o.2, Effect::Opaque) && alias.lets_others_run(&o.3);
+                c.events.push((b, k, Event::Clobber { reads, writes, others }));
             }
         }
         for &(b, k, callee, args) in &calls {
             let (reads, writes) = alias.call_touches(f, callee, args, &me);
             if reads || writes {
-                c.events.push((b, k, Event::Clobber { reads, writes }));
+                let others = alias.lets_others_run(&Inst::Call(callee, args));
+                c.events.push((b, k, Event::Clobber { reads, writes, others }));
             }
         }
         if hits > 0 {
@@ -452,9 +454,11 @@ impl Flow {
             return None;
         }
         let mapped = if guaranteed || readable || n.valid.is_empty() { None } else { Scev::new(f, n).mapped(l, &c.addr, &c.addr, None, c.ty.bytes()) };
+        let others = c.events.iter().any(|e| matches!(e.2, Event::Clobber { others: true, .. }));
         let owned = match c.root {
-            Root::Slot(_) => guaranteed || !alias.is_captured(c.root),
             Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
+            _ if alias.is_captured(c.root) && (others || !guaranteed) => false,
+            Root::Slot(_) => true,
             Root::Param(_) if alias.exclusive(f, c.root) => guaranteed || readable || mapped.is_some_and(|p| alias.root[p] == c.root),
             _ => false,
         } || guaranteed && alias.lent(f, c.mem.alias, alias.depth)
