@@ -1,0 +1,34 @@
+const MANY: usize = usize.MAX / 32 + 1
+
+struct Far {
+    n: i64
+    ghost all: [i64; MANY]
+
+    invariant forall i in 0..MANY: all[i] == n
+}
+
+fn far(n: i64) -> Far {
+    ghost var all: [i64; MANY] = [0; MANY]
+    for i in 0..MANY
+        invariant forall k in 0..i: all[k] == n
+    {
+        ghost let one = n
+        ghost all[i] = one
+        assert all[i] == n
+    }
+    Far { n: n, all: all }
+}
+
+fn turns(from: i64, to: i64) -> i64 {
+    var asked = 0
+    for _ in { asked += 1; from }..to {
+        ghost let nothing = 0
+    }
+    asked
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{far(3).n} {turns(0, 1 << 60)}")
+}
