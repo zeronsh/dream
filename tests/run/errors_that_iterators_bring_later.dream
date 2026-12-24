@@ -1,0 +1,53 @@
+enum Bad { At(u32) }
+
+fn count(n: u32) -> Iter<u32>
+    needs Out
+    fails Bad
+{
+    defer Out.print("end ")
+    for i in 0..n {
+        if i == 3 { fail At(i) }
+        yield i
+    }
+}
+
+fn plain(n: u32) -> Iter<u32> { (0..n).map(|x| x * 2) }
+
+fn may(n: u32) -> Iter<u32>
+    fails Bad
+{
+    if n == 7 { fail At(7) }
+    plain(n)
+}
+
+fn asked(n: u32) -> u32
+    needs Out
+    fails Bad
+{
+    var it = count(n)?
+    var s = 0
+    while it.next() is Some(x) { s += x }
+    s
+}
+
+fn both(n: u32) -> u32
+    needs Out
+    fails Bad
+{
+    var s = 0
+    for (a, b) in count(n)?.zip(count(n + 1)?) { s += a * b }
+    s
+}
+
+fn main()
+    needs Out
+{
+    for n in [2, 5, 7u32] {
+        Out.print("{asked(n) catch { At(k) => 100 + k }} {both(n) else { 9 }} ")
+        (|| { for x in count(n)?.map(|x| x + 1) { Out.print("{x} ") } })() catch {
+            At(k) => Out.print("at {k} ")
+        }
+        for x in (may(n) else { continue }) { Out.print("{x} ") }
+        Out.println("")
+    }
+}

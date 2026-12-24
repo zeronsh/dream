@@ -213,11 +213,13 @@ impl<'a> Checker<'a> {
                 self.mask(val, x.ty)
             }
             ExprKind::ToResult(v) => {
+                self.check_errors_are_here(v, "try", x.span);
                 let (ok, err) = self.fallible(v);
                 self.reach = self.raised;
                 self.join(ok, err)
             }
             ExprKind::Catch { value, arms } => {
+                self.check_errors_are_here(value, "catch", x.span);
                 let (ok, err) = self.fallible(value);
                 self.check_kept(value, self.ty(value), x.ty);
                 let returns = std::mem::replace(&mut self.reach, self.raised);
@@ -231,6 +233,7 @@ impl<'a> Checker<'a> {
                 self.recover(value, ok, err, arms, self.reach)
             }
             ExprKind::ElseFail { value, block } => {
+                self.check_errors_are_here(value, "else", x.span);
                 let (ok, _) = self.fallible(value);
                 self.check_kept(value, self.ty(value), x.ty);
                 let returns = std::mem::replace(&mut self.reach, self.raised);

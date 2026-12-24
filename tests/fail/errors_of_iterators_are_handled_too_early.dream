@@ -1,0 +1,51 @@
+enum Bad { At(u32) }
+
+fn count(n: u32) -> Iter<u32>
+    fails Bad
+{
+    for i in 0..n {
+        if i == 3 { fail At(i) }
+        yield i
+    }
+}
+
+fn wrap(n: u32) -> Iter<u32>
+    fails Bad
+{
+    count(n)?.map(|x| x + 1)
+}
+
+trait Source {
+    fn items(self) -> Iter<u32>
+        fails Bad
+}
+
+fn plain(n: u32) -> Iter<u32> { (0..n).map(|x| x * 2) }
+
+fn may(n: u32) -> Iter<u32>
+    fails Bad
+{
+    if n == 7 { fail At(7) }
+    plain(n)
+}
+
+fn sum<I: Iter<u32>, E>(f: fn() -> I fails E) -> u32 {
+    let all = f() else { return 9 }
+    all.sum()
+}
+
+fn sum_of<S: Source>(s: S) -> u32 {
+    let all = s.items() catch { At(n) => return n }
+    all.sum()
+}
+
+fn main()
+    needs Out
+{
+    for x in (count(5) catch { At(_) => return }) { Out.println("{x}") }
+    for x in (wrap(5) else { return }) { Out.println("{x}") }
+    let r = try wrap(5)
+    (|| { for x in wrap(9)? { Out.println("{x}") } })() catch { At(_) => {} }
+    for x in (may(5) else { return }) { Out.println("{x}") }
+    Out.println("{sum(|| count(5)?)}")
+}
