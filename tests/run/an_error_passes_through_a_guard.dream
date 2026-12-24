@@ -1,0 +1,101 @@
+use std.lock.{Lock, Once}
+
+enum Bad { Bad, Worse(u64) }
+
+struct Other { text: str }
+
+trait Guard {
+    fn guarded<R, E>(mut self, body: once fn() -> R fails E) -> R
+        fails E
+}
+
+struct Count { n: u64 }
+
+impl Guard for Count {
+    fn guarded<R, E>(mut self, body: once fn() -> R fails E) -> R
+        fails E
+    {
+        self.n += 1
+        let r = try body()
+        self.n -= 1
+        r?
+    }
+}
+
+@noinline
+fn twice<R, E>(mut c: Count, body: once fn() -> R fails E) -> R
+    fails E
+{
+    c.n += 10
+    let r = try c.guarded(|| body()?)
+    c.n -= 10
+    r?
+}
+
+fn look_inside(mut c: Count, x: u64, look: fn(u64) -> u64, tell: fn(u64)) -> u64
+    fails Other
+{
+    twice(mut c, || {
+        tell(x)
+        let y = look(x)
+        if y == 4 { fail Other { text: "four" } }
+        y
+    })?
+}
+
+fn look_deep(mut c: Count, xs: [u64], look: fn(u64) -> u64) -> u64 {
+    twice(mut c, || {
+        var own = Count { n: 0 }
+        own.guarded(|| {
+            let inner = |x: u64| look(x) + 1
+            var sum = 0u64
+            for x in xs { sum += inner(x) }
+            sum
+        })
+    })
+}
+
+fn look_later(mut c: Count, xs: [u64], look: fn(move u64) -> u64) -> u64 {
+    let seen = xs.iter().map(look)
+    twice(mut c, || seen.sum())
+}
+
+fn change_and_look(l: Lock<u64>, look: fn(u64) -> u64) -> u64 {
+    l.change(|mut x| { x += 1; look(x) })
+}
+
+fn made_once(o: Once<u64>, look: fn(u64) -> u64) -> u64 { o.get(|| look(3)) }
+
+fn main()
+    needs Out, Alloc
+{
+    var c = Count { n: 0 }
+    for x in 0..6u64 {
+        let r = try look_inside(
+            mut c,
+            x,
+            |x| {
+                if x == 3 { fail Bad.Worse(x) }
+                if x == 5 { fail "text" }
+                x
+            },
+            |x| { if x == 2 { fail Bad.Bad } }
+        )
+        match r {
+            Ok(v) => Out.print("{v} {c.n}\n")
+            Err(Other { text }) => Out.print("other {text} {c.n}\n")
+            Err(Worse(n)) => Out.print("worse {n} {c.n}\n")
+            Err(Bad) => Out.print("bad {c.n}\n")
+            Err(_) => Out.print("text {c.n}\n")
+        }
+        let deep = try look_deep(mut c, [1, 2, 3], |y| { if y == x { fail Bad.Bad }; y })
+        let later = try look_later(mut c, [1, 2, 3], |y| { if y == x { fail Bad.Bad }; y })
+        Out.print("{deep is Err(_)} {deep.ok():?} {later.ok():?} {c.n}\n")
+    }
+    let l = Lock.new(7u64)
+    let first = try change_and_look(l, |x| { if x == 8 { fail Bad.Bad }; x })
+    Out.print("{first is Err(_)} {l.try_change(|mut x| { x += 1; x }):?}\n")
+    let o: Once<u64> = Once.new()
+    let second = try made_once(o, |x| { if x == 3 { fail Bad.Bad }; x })
+    Out.print("{second is Err(_)} {o.get(|| 5u64)}\n")
+}

@@ -29,7 +29,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let loose = self.loose.len();
         let r = match callee {
             Callee::Fn { def, args: targs } => {
-                let targs = self.mono_list(targs);
+                let targs = self.type_arguments(def, targs);
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
                 let r = self.call_fn(def, targs, args, jumps, unmet, l, dst, on_fail);
@@ -37,7 +37,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 r
             }
             Callee::Trait { method, args: targs, .. } => {
-                let targs = self.mono_list(targs);
+                let targs = self.type_arguments(method, targs);
                 let unmet = self.unmet(e, method, targs);
                 match self.resolve_trait(method, targs) {
                     Some((d, a)) => self.call_fn(d, a, args, jumps, unmet, l, dst, on_fail),
@@ -46,7 +46,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Callee::Service { service, method, args: targs } => {
                 let service = self.mono(service);
-                let targs = self.mono_list(targs);
+                let targs = self.type_arguments(method, targs);
                 let node = self.env_find(service);
                 let mut ops = self.arguments(args);
                 if let Some((def, args)) = self.unmet(e, method, targs) {
@@ -66,6 +66,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         };
         self.give_back_loose(e, loose, r, l, dst)
+    }
+    fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
+        let args = self.mono_list(args);
+        abi::with_passing_errors(self.cx, def, args)
     }
     pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());

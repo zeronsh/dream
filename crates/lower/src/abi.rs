@@ -188,7 +188,9 @@ pub fn closure_errors(cx: &Cx, t: Ty) -> Vec<Ty> {
     match t.kind() {
         TyKind::Closure(d, id, args) if d.is_some() => {
             let mut v = flat_errors(cx, &cx.bodies.body(d).unwrap().closures[ClosureId(id)].fails, args);
-            v.extend(transparent_errors(cx, d, args));
+            let b = cx.bodies.body(d).unwrap();
+            let captures = &b.closures[ClosureId(id)].captures;
+            v.extend(errors_of_callbacks(cx, d, args, |i| captures.iter().any(|x| b.locals[x.local].ty.any(&mut |t| type_param(t) == Some(i)))));
             v
         }
         TyKind::Opaque(d, args) => fn_errors(cx, d, args),
@@ -196,16 +198,52 @@ pub fn closure_errors(cx: &Cx, t: Ty) -> Vec<Ty> {
     }
 }
 pub fn transparent_errors(cx: &Cx, d: DefId, args: Tys) -> Vec<Ty> {
+    errors_of_callbacks(cx, d, args, |_| true)
+}
+fn errors_of_callbacks(cx: &Cx, d: DefId, args: Tys, is_called: impl Fn(usize) -> bool) -> Vec<Ty> {
     let Some(sig) = cx.p.fns.get(&d) else { return vec![] };
     let mut out = vec![];
     for (i, g) in sig.generics.params.iter().enumerate() {
-        if let GenericKind::Implicit(bound) = g.kind
-            && !matches!(bound.kind(), TyKind::Fn(f) if !f.fails.is_empty())
-        {
+        let passes_on = match g.kind {
+            GenericKind::Implicit(bound) => !matches!(bound.kind(), TyKind::Fn(f) if !f.fails.is_empty()),
+            GenericKind::Type => i == 0 && cx.p.defs[d].parent == cx.lang.iter || sig.generics.bounds.iter().any(|b| b.trait_.def == cx.lang.iter && type_param(b.ty) == Some(i)),
+            _ => false,
+        };
+        if passes_on && is_called(i) {
             out.extend(closure_errors(cx, args[i]));
         }
     }
     out
+}
+pub fn with_passing_errors(cx: &Cx, d: DefId, args: Tys) -> Tys {
+    let Some(sig) = cx.p.fns.get(&d) else { return args };
+    let all = &sig.generics.params;
+    if !all.iter().any(|g| g.kind == GenericKind::Errors) {
+        return args;
+    }
+    let mut out = args.to_vec();
+    for (i, g) in all.iter().enumerate() {
+        let GenericKind::Implicit(bound) = g.kind else { continue };
+        let TyKind::Fn(f) = bound.kind() else { continue };
+        let Some(open) = f.fails.iter().find_map(|t| type_param(*t).filter(|e| all[*e].kind == GenericKind::Errors && only_fails_with(sig, *e))) else { continue };
+        let named = flat_errors(cx, f.fails, args);
+        let passing: Vec<Ty> = closure_errors(cx, args[i]).into_iter().filter(|t| !named.contains(t)).collect();
+        if !passing.is_empty() {
+            out[open] = Ty::error_set(&[flat_errors(cx, &[out[open]], &[]), passing].concat());
+        }
+    }
+    if out == args { args } else { intern_tys(&out) }
+}
+fn type_param(t: Ty) -> Option<usize> {
+    if let TyKind::Param(i, _) = t.kind() { Some(i as usize) } else { None }
+}
+fn only_fails_with(sig: &FnSig, e: usize) -> bool {
+    let has = |t: Ty| t.any(&mut |x| type_param(x) == Some(e));
+    let in_callback = |g: &GenericParam| match g.kind {
+        GenericKind::Implicit(t) => if let TyKind::Fn(f) = t.kind() { has(f.ret) || f.params.iter().any(|p| has(p.1)) } else { has(t) },
+        _ => false,
+    };
+    !has(sig.ret) && !sig.params.iter().any(|p| has(p.ty)) && !sig.generics.params.iter().any(in_callback)
 }
 pub fn fn_errors(cx: &Cx, d: DefId, args: Tys) -> Vec<Ty> {
     let Some(sig) = cx.p.fns.get(&d) else { return vec![] };
