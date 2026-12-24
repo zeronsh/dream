@@ -267,3 +267,25 @@ impl Agenda {
         self.dirty.pop()
     }
 }
+
+pub ghost fn what_is_noticed(store: Store, s: Sense, a: Ledger, g: Agenda, m: usize, d: usize)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        is_noticed(store, s, a, g, 0, IDS, m) &&
+        m != 0 &&
+        store.batches[m].count > 0 &&
+        d == list_of(s, m)
+    ensures a.owed[m] implies is_on(g.dirty, g.pos[m], m)
+    ensures store.batches[m].row && a.askew[d] implies is_witness(store, s, g.dirty, g.spot[d], d)
+{}
+
+pub ghost fn so_it_is_noticed(store: Store, s: Sense, a: Ledger, g: Agenda, m: usize, d: usize)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        d == list_of(s, m) &&
+        (m != 0 && store.batches[m].count > 0 implies
+            (a.owed[m] implies is_on(g.dirty, g.pos[m], m)) &&
+                (store.batches[m].row && a.askew[d] implies
+                    is_witness(store, s, g.dirty, g.spot[d], d)))
+    ensures is_noticed(store, s, a, g, 0, IDS, m)
+{}

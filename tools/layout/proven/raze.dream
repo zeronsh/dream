@@ -2,6 +2,7 @@ use batch.{Batch, FULL, LINK, NAME, ORDER, RANK, SHAPE, in_order, is_in_order, i
 use change.{is_seat, told}
 use names.Names
 use store.{BATCHES, Store, is_seat_of}
+use tree
 use tree.{
     GROUP, NONE, Tree, is_dropped, is_held, is_holding, is_open, is_right_name, is_right_seat,
     same_frame
@@ -141,14 +142,23 @@ ghost fn it_is_named_in(b: Batch, seat: i64, n: usize, j: usize, x: usize)
     an_owner_tells(seat, n, j)
 }
 
+pub struct Pile {
+    list: Vec<u32>
+    ghost pos: [usize; 0x01ff_0000]
+}
+
+pub ghost fn is_put_at(list: [u32], q: usize, m: usize) -> bool {
+    q < list.len && list[q] as usize == m
+}
+
 impl Tree {
-    pub fn raze(mut self, n: usize, mut pile: Vec<u32>)
+    pub fn raze(mut self, n: usize, mut pile: Pile)
         needs Alloc
         requires n < self.store.batches.len &&
             1 <= self.store.batches[n].count &&
             self.store.batches[n].count as usize <= FULL &&
             self.loose[n] &&
-            pile.len < 0x1000_0000
+            pile.list.len < 0x1000_0000
         ensures is_dropped(old(self).store, self.store, n) &&
             same_frame(old(self), self) &&
             self.names.dir.len == old(self).names.dir.len &&
@@ -166,17 +176,26 @@ impl Tree {
             self.out[told(old(self).store.batches[n], NAME, q) as usize % 0x8000_0000]
         ensures forall m in 0..self.store.batches.len: (old(self).loose[m] implies self.loose[m]) &&
             (self.loose[m] && !old(self).loose[m] implies is_of(old(self).store.batches[m], n))
-        ensures old(pile).len <= pile.len &&
-            pile.len <= old(pile).len + 64 &&
-            forall p in 0..old(pile).len: pile[p] == old(pile)[p]
-        ensures forall p in old(pile).len..pile.len: (pile[p] as usize) < self.store.batches.len &&
-            self.store.batches[pile[p] as usize].count > 0 &&
-            self.loose[pile[p] as usize] &&
-            !old(self).loose[pile[p] as usize]
-        ensures forall p, q in old(pile).len..pile.len: p != q implies pile[p] != pile[q]
+        ensures old(pile).list.len <= pile.list.len &&
+            pile.list.len <= old(pile).list.len + 64 &&
+            forall p in 0..old(pile).list.len: pile.list[p] == old(pile).list[p]
+        ensures forall p in old(pile).list.len..pile.list.len: (pile.list[p] as usize) <
+            self.store.batches.len &&
+            self.store.batches[pile.list[p] as usize].count > 0 &&
+            self.loose[pile.list[p] as usize] &&
+            !old(self).loose[pile.list[p] as usize]
+        ensures forall p, q in old(pile).list.len..pile.list.len: p != q implies
+            pile.list[p] != pile.list[q]
+        ensures forall m in 0..self.store.batches.len: m < BATCHES && self.loose[m] implies if old(
+            self
+        ).loose[m] {
+            pile.pos[m] == old(pile).pos[m]
+        } else {
+            is_put_at(pile.list, pile.pos[m], m)
+        }
     {
         ghost let before = self
-        ghost let first = pile.len
+        ghost let first = pile.list.len
         ghost let b = self.store.batches[n]
         let c = self.store.batches[n].count as usize
         assert is_ordered(b) by in_order(b)
@@ -207,14 +226,27 @@ impl Tree {
                 0 <= told(b, LINK, j) &&
                 told(b, LINK, j) < before.store.batches.len as i64 implies
                 self.loose[told(b, LINK, j) as usize]
-            invariant first <= pile.len &&
-                pile.len <= first + r &&
-                forall p in 0..first: pile[p] == old(pile)[p]
-            invariant forall p in first..pile.len: comes_before(b, before.store, pile[p], r as i64)
-            invariant forall p in first..pile.len: (pile[p] as usize) < before.store.batches.len &&
-                self.loose[pile[p] as usize] &&
-                !before.loose[pile[p] as usize]
-            invariant forall p, q in first..pile.len: p != q implies pile[p] != pile[q]
+            invariant first <= pile.list.len &&
+                pile.list.len <= first + r &&
+                forall p in 0..first: pile.list[p] == old(pile).list[p]
+            invariant forall p in first..pile.list.len: comes_before(
+                b,
+                before.store,
+                pile.list[p],
+                r as i64
+            )
+            invariant forall p in first..pile.list.len: (pile.list[p] as usize) <
+                before.store.batches.len &&
+                self.loose[pile.list[p] as usize] &&
+                !before.loose[pile.list[p] as usize]
+            invariant forall p, q in first..pile.list.len: p != q implies
+                pile.list[p] != pile.list[q]
+            invariant forall m in 0..self.store.batches.len: m < BATCHES && self.loose[m] implies
+                if before.loose[m] {
+                    pile.pos[m] == old(pile).pos[m]
+                } else {
+                    is_put_at(pile.list, pile.pos[m], m)
+                }
         {
             let j = self.store.slot(n, r)
             assert is_seat_of(before.store, n, j) && b.cell[RANK][j] == r as i64
@@ -266,8 +298,9 @@ impl Tree {
                 assert seat_in(before.store.batches[l as usize].owner as i64) == j
                 assert !comes_before(b, before.store, l, r as i64)
                 assert comes_before(b, before.store, l, r as i64 + 1)
-                assert forall p in first..pile.len: pile[p] != l
-                pile.push(l)
+                assert forall p in first..pile.list.len: pile.list[p] != l
+                ghost pile.pos[l as usize] = pile.list.len
+                pile.list.push(l)
                 ghost self.loose[l as usize] = true
             }
         }
@@ -323,5 +356,99 @@ impl Tree {
                 n,
                 m
             )
+    }
+
+    pub fn raze_run(mut self, n: usize)
+        needs Alloc
+        requires n < self.store.batches.len &&
+            self.store.batches[n].count as usize > FULL &&
+            self.loose[n]
+        ensures is_dropped(old(self).store, self.store, n) &&
+            same_frame(old(self), self) &&
+            self.names.dir.len == old(self).names.dir.len &&
+            self.names.seat == old(self).names.seat &&
+            self.loose == old(self).loose
+        ensures forall x in 0..0x8000_0000: self.names.used[x] ==
+            (old(self).names.used[x] && !is_in_run(old(self).store.batches[n], x)) &&
+            self.out[x] == (old(self).out[x] || is_in_run(old(self).store.batches[n], x))
+        ensures forall x in 0..0x8000_0000: is_in_run(old(self).store.batches[n], x) implies
+            old(self).names.used[x] && old(self).names.seat[x] / 64 == n as i64
+    {
+        ghost let before = self
+        ghost let b = self.store.batches[n]
+        let (first, count) = (
+            self.store.batches[n].name as usize,
+            self.store.batches[n].count as usize
+        )
+        assert is_seat_of(before.store, n, 0)
+        assert is_right_name(b, before.names, before.out, n, 0)
+        self.dissolve_many(n)
+        ghost let mid = self
+        for x in first..first + count
+            invariant identical(self.store, mid.store) &&
+                same_frame(mid, self) &&
+                self.names.dir.len == mid.names.dir.len &&
+                self.names.seat == mid.names.seat &&
+                self.out == mid.out &&
+                self.loose == mid.loose &&
+                first + count <= 16 * self.names.dir.len
+            invariant forall y in 0..0x8000_0000: self.names.used[y] ==
+                (mid.names.used[y] && (y < first || y >= x))
+        {
+            self.names.give(x)
+        }
+        assert forall x in 0..0x8000_0000: is_in_run(b, x) == (first <= x && x < first + count)
+        assert forall m in 0..self.store.batches.len, i in 0..64: is_seat_of(
+            self.store,
+            m,
+            i
+        ) implies
+            is_right_name(self.store.batches[m], self.names, self.out, m, i) by it_is_not_in_it(
+                before.store,
+                self.store,
+                before.names,
+                self.names,
+                before.out,
+                self.out,
+                b,
+                n,
+                m,
+                i
+            )
+    }
+}
+
+pub ghost fn is_in_run(b: Batch, x: usize) -> bool {
+    b.name as usize <= x && x < b.name as usize + b.count as usize
+}
+
+ghost fn it_is_not_in_it(
+    a: Store,
+    b: Store,
+    names: Names,
+    now: Names,
+    out: [bool; 0x8000_0000],
+    still: [bool; 0x8000_0000],
+    r: Batch,
+    n: usize,
+    m: usize,
+    i: usize
+)
+    requires is_dropped(a, b, n) &&
+        m < a.batches.len &&
+        i < 64 &&
+        a.batches.len <= BATCHES &&
+        now.dir.len == names.dir.len &&
+        now.seat == names.seat
+    requires forall x in 0..0x8000_0000: now.used[x] == (names.used[x] && !is_in_run(r, x)) &&
+        still[x] == (out[x] || is_in_run(r, x))
+    requires forall x in 0..0x8000_0000: is_in_run(r, x) implies names.seat[x] / 64 == n as i64
+    requires is_seat_of(a, m, i) implies is_right_name(a.batches[m], names, out, m, i)
+    ensures is_seat_of(b, m, i) implies is_right_name(b.batches[m], now, still, m, i)
+{
+    if is_seat_of(b, m, i) {
+        if a.batches[m].count as usize <= FULL {
+            assert (64 * m as i64 + i as i64) / 64 == m as i64
+        }
     }
 }

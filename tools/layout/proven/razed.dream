@@ -13,7 +13,7 @@ use moves.{
 }
 use names.Names
 use page.{Page, same_rest}
-use raze.{is_named_in, is_of, seat_in}
+use raze.{Pile, is_in_run, is_named_in, is_put_at, is_of, seat_in}
 use sense.{IDS, Sense, is_sensible, it_is_sensible, it_makes_sense}
 use shape.Shape
 use sizes.LARGE
@@ -165,13 +165,13 @@ ghost fn it_is_not_loose(tr: Tree, m: usize, i: usize, l: usize)
 }
 
 impl<F: Font> Page<F> {
-    pub fn raze(mut self, n: usize, mut pile: Vec<u32>)
+    pub fn raze(mut self, n: usize, mut pile: Pile)
         needs Alloc
         requires n < self.kids.tree.store.batches.len &&
             1 <= self.kids.tree.store.batches[n].count &&
             self.kids.tree.store.batches[n].count as usize <= FULL &&
             self.kids.tree.loose[n] &&
-            pile.len < 0x1000_0000
+            pile.list.len < 0x1000_0000
         requires n != 0
         ensures is_dropped(old(self).kids.tree.store, self.kids.tree.store, n) &&
             same_frame(old(self).kids.tree, self.kids.tree) &&
@@ -202,15 +202,22 @@ impl<F: Font> Page<F> {
         ).kids.tree.loose[m] implies self.kids.tree.loose[m]) &&
             (self.kids.tree.loose[m] && !old(self).kids.tree.loose[m] implies
                 is_of(old(self).kids.tree.store.batches[m], n))
-        ensures old(pile).len <= pile.len &&
-            pile.len <= old(pile).len + 64 &&
-            forall p in 0..old(pile).len: pile[p] == old(pile)[p]
-        ensures forall p in old(pile).len..pile.len: (pile[p] as usize) <
+        ensures old(pile).list.len <= pile.list.len &&
+            pile.list.len <= old(pile).list.len + 64 &&
+            forall p in 0..old(pile).list.len: pile.list[p] == old(pile).list[p]
+        ensures forall p in old(pile).list.len..pile.list.len: (pile.list[p] as usize) <
             self.kids.tree.store.batches.len &&
-            self.kids.tree.store.batches[pile[p] as usize].count > 0 &&
-            self.kids.tree.loose[pile[p] as usize] &&
-            !old(self).kids.tree.loose[pile[p] as usize]
-        ensures forall p, q in old(pile).len..pile.len: p != q implies pile[p] != pile[q]
+            self.kids.tree.store.batches[pile.list[p] as usize].count > 0 &&
+            self.kids.tree.loose[pile.list[p] as usize] &&
+            !old(self).kids.tree.loose[pile.list[p] as usize]
+        ensures forall p, q in old(pile).list.len..pile.list.len: p != q implies
+            pile.list[p] != pile.list[q]
+        ensures forall m in 0..self.kids.tree.store.batches.len: m < BATCHES &&
+            self.kids.tree.loose[m] implies if old(self).kids.tree.loose[m] {
+                pile.pos[m] == old(pile).pos[m]
+            } else {
+                is_put_at(pile.list, pile.pos[m], m)
+            }
         ensures is_razed_in(old(self).a, self.a, n, list_of(self.kids.count.s, n))
         ensures forall x in 0..0x8000_0000: self.a.home[x] == if !self.kids.tree.names.used[x] ||
             self.kids.tree.out[x]
@@ -279,4 +286,110 @@ impl<F: Font> Page<F> {
                     i
                 )
     }
+
+    pub fn raze_run(mut self, n: usize)
+        needs Alloc
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count as usize > FULL &&
+            self.kids.tree.loose[n] &&
+            n != 0
+        ensures is_dropped(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            self.kids.tree.names.dir.len == old(self).kids.tree.names.dir.len &&
+            self.kids.tree.names.seat == old(self).kids.tree.names.seat &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            identical(self.kids.count, old(self).kids.count) &&
+            identical(self.kids.gap, old(self).kids.gap)
+        ensures forall x in 0..0x8000_0000: (self.kids.tree.names.used[x] implies
+                old(self).kids.tree.names.used[x]) &&
+            (old(self).kids.tree.out[x] implies self.kids.tree.out[x])
+        ensures is_razed_in(old(self).a, self.a, n, list_of(self.kids.count.s, n))
+        ensures same_rest(old(self), self)
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let t = self.kids.count.s
+        ghost let id = list_of(t, n)
+        assert is_sensible(t) by it_is_sensible(self.kids.count)
+        assert is_seat_of(was, n, 0) && is_noted(was, t, before.a, n, 0)
+        self.kids.raze_run(n)
+        ghost let now = self.kids.tree.store
+        ghost self.a.askew[id] = true
+        ghost var homes = before.a.home
+        for x in 0..0x8000_0000usize
+            invariant forall y in 0..0x8000_0000: homes[y] == if y < x &&
+                (!self.kids.tree.names.used[y] || self.kids.tree.out[y])
+            {
+                -1
+            } else {
+                before.a.home[y]
+            }
+        {
+            ghost homes[x] = if !self.kids.tree.names.used[x] || self.kids.tree.out[x] {
+                -1
+            } else {
+                homes[x]
+            }
+        }
+        ghost self.a.home = homes
+        assert forall v in 0..0x8000_0000: !self.kids.tree.names.used[v] ||
+            self.kids.tree.out[v] implies
+            before.a.home[v] == -1 || before.a.home[v] == id as i64 by its_home_was_in_it(
+                was,
+                before.kids.tree.names,
+                before.kids.tree.out,
+                self.kids.tree.names,
+                self.kids.tree.out,
+                t,
+                before.a,
+                n,
+                id,
+                v
+            )
+        assert is_razed_in(before.a, self.a, n, id)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_it_is_razed(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    self.kids.tree.names,
+                    self.kids.tree.out,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    id,
+                    v,
+                    i
+                )
+    }
+}
+
+ghost fn its_home_was_in_it(
+    b: Store,
+    names: Names,
+    out: [bool; 0x8000_0000],
+    now: Names,
+    still: [bool; 0x8000_0000],
+    s: Sense,
+    x: Ledger,
+    n: usize,
+    id: usize,
+    v: usize
+)
+    requires n < b.batches.len &&
+        n < BATCHES &&
+        b.batches[n].count as usize > FULL &&
+        s.list[n] == id as i64 &&
+        v < 0x8000_0000 &&
+        is_noted(b, s, x, n, 0)
+    requires !names.used[v] || out[v] implies x.home[v] == -1
+    requires now.used[v] == (names.used[v] && !is_in_run(b.batches[n], v)) &&
+        still[v] == (out[v] || is_in_run(b.batches[n], v))
+    ensures !now.used[v] || still[v] implies x.home[v] == -1 || x.home[v] == id as i64
+{
+    if is_in_run(b.batches[n], v) { what_is_noted(b, s, x, n, 0) }
 }

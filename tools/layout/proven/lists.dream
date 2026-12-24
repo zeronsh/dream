@@ -8,7 +8,7 @@ use groups.{
 use insert.{Entry, is_sound}
 use kids.{Kids, is_entry}
 use places.{all_hold, all_of_it_holds, all_tells, an_open_link}
-use raze.{is_named_in, is_of}
+use raze.{Pile, is_in_run, is_named_in, is_put_at, is_of}
 use run.MANY
 use sense.{
     ADDED, Gap, IDS, Sense, a_far_run, a_new_run_place, holds, holds_run, is_sensible,
@@ -209,13 +209,13 @@ impl Kids {
         ) by a_run_is_left(before.tree.store, self.tree.store, self.count.s, n, x)
     }
 
-    pub fn raze(mut self, n: usize, mut pile: Vec<u32>)
+    pub fn raze(mut self, n: usize, mut pile: Pile)
         needs Alloc
         requires n < self.tree.store.batches.len &&
             1 <= self.tree.store.batches[n].count &&
             self.tree.store.batches[n].count as usize <= FULL &&
             self.tree.loose[n] &&
-            pile.len < 0x1000_0000
+            pile.list.len < 0x1000_0000
         ensures is_dropped(old(self).tree.store, self.tree.store, n) &&
             same_frame(old(self).tree, self.tree) &&
             self.tree.names.dir.len == old(self).tree.names.dir.len &&
@@ -237,19 +237,72 @@ impl Kids {
                 self.tree.loose[m]) &&
             (self.tree.loose[m] && !old(self).tree.loose[m] implies
                 is_of(old(self).tree.store.batches[m], n))
-        ensures old(pile).len <= pile.len &&
-            pile.len <= old(pile).len + 64 &&
-            forall p in 0..old(pile).len: pile[p] == old(pile)[p]
-        ensures forall p in old(pile).len..pile.len: (pile[p] as usize) <
+        ensures old(pile).list.len <= pile.list.len &&
+            pile.list.len <= old(pile).list.len + 64 &&
+            forall p in 0..old(pile).list.len: pile.list[p] == old(pile).list[p]
+        ensures forall p in old(pile).list.len..pile.list.len: (pile.list[p] as usize) <
             self.tree.store.batches.len &&
-            self.tree.store.batches[pile[p] as usize].count > 0 &&
-            self.tree.loose[pile[p] as usize] &&
-            !old(self).tree.loose[pile[p] as usize]
-        ensures forall p, q in old(pile).len..pile.len: p != q implies pile[p] != pile[q]
+            self.tree.store.batches[pile.list[p] as usize].count > 0 &&
+            self.tree.loose[pile.list[p] as usize] &&
+            !old(self).tree.loose[pile.list[p] as usize]
+        ensures forall p, q in old(pile).list.len..pile.list.len: p != q implies
+            pile.list[p] != pile.list[q]
+        ensures forall m in 0..self.tree.store.batches.len: m < BATCHES &&
+            self.tree.loose[m] implies if old(self).tree.loose[m] {
+                pile.pos[m] == old(pile).pos[m]
+            } else {
+                is_put_at(pile.list, pile.pos[m], m)
+            }
     {
         ghost let before = self
         assert is_sensible(self.count.s) by it_is_sensible(self.count)
         self.tree.raze(n, mut pile)
+        assert forall x in 0..self.tree.store.batches.len, q in 0..64: holds(
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            self.gap,
+            x,
+            q
+        ) by a_place_is_left(
+            before.tree.store,
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            self.gap,
+            n,
+            x,
+            q
+        )
+        assert forall x in 0..self.tree.store.batches.len: holds_run(
+            self.tree.store,
+            self.count.s,
+            x
+        ) by a_run_is_left(before.tree.store, self.tree.store, self.count.s, n, x)
+    }
+
+    pub fn raze_run(mut self, n: usize)
+        needs Alloc
+        requires n < self.tree.store.batches.len &&
+            self.tree.store.batches[n].count as usize > FULL &&
+            self.tree.loose[n]
+        ensures is_dropped(old(self).tree.store, self.tree.store, n) &&
+            same_frame(old(self).tree, self.tree) &&
+            self.tree.names.dir.len == old(self).tree.names.dir.len &&
+            self.tree.names.seat == old(self).tree.names.seat &&
+            self.tree.loose == old(self).tree.loose &&
+            identical(self.count, old(self).count) &&
+            identical(self.gap, old(self).gap)
+        ensures forall x in 0..0x8000_0000: self.tree.names.used[x] ==
+            (old(self).tree.names.used[x] && !is_in_run(old(self).tree.store.batches[n], x)) &&
+            self.tree.out[x] ==
+                (old(self).tree.out[x] || is_in_run(old(self).tree.store.batches[n], x))
+        ensures forall x in 0..0x8000_0000: is_in_run(old(self).tree.store.batches[n], x) implies
+            old(self).tree.names.used[x] && old(self).tree.names.seat[x] / 64 == n as i64
+    {
+        ghost let before = self
+        assert is_sensible(self.count.s) by it_is_sensible(self.count)
+        self.tree.raze_run(n)
         assert forall x in 0..self.tree.store.batches.len, q in 0..64: holds(
             self.tree.store,
             self.tree.open,

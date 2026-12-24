@@ -37,7 +37,7 @@ pub ghost fn is_evened(x: Ledger, y: Ledger, z: usize, id: usize, room: i64, lev
             y.askew[d] == x.askew[d] && y.held[d] == x.held[d] && y.level[d] == x.level[d]
 }
 
-ghost fn its_holder_is(t: Tree, s: Sense, g: Gap, m: usize, i: usize, l: usize)
+pub ghost fn its_holder_is(t: Tree, s: Sense, g: Gap, m: usize, i: usize, l: usize)
     requires is_seat_of(t.store, m, i) &&
         t.store.batches.len <= BATCHES &&
         is_sensible(s) &&
