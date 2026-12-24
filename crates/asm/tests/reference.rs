@@ -5,6 +5,43 @@ fn tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
+fn knows(arch: Arch) -> bool {
+    match arch {
+        Arch::X64 => cfg!(target_arch = "x86_64") && !cfg!(target_os = "macos") && tool("as"),
+        Arch::A64 => tool("aarch64-linux-gnu-as") || cfg!(target_os = "macos") && tool("clang"),
+        Arch::Rv64 => tool("riscv64-linux-gnu-as"),
+    }
+}
+
+const ARM_WITH_ALL: &str = ".arch armv8.9-a+sha3+sm4+bf16+i8mm+memtag+fp16+fp16fml+dotprod+crypto+lse+mops+rng\n";
+
+fn by_clang(lines: &[String]) -> Vec<Option<Vec<u8>>> {
+    let dir = std::env::temp_dir().join(format!("dream-asm-clang-{}-{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (s, o) = (dir.join("a.s"), dir.join("a.o"));
+    let assembled = |known: &[bool]| {
+        let lines: Vec<&str> = lines.iter().zip(known).map(|(line, known)| if *known { line.as_str() } else { "nop" }).collect();
+        std::fs::write(&s, format!("{ARM_WITH_ALL}{}\n", lines.join("\n"))).unwrap();
+        Command::new("clang").args(["-c", "-target", "aarch64-linux-gnu", "-o"]).arg(&o).arg(&s).output().unwrap()
+    };
+    let mut known = vec![true; lines.len()];
+    let said = String::from_utf8(assembled(&known).stderr).unwrap();
+    for line in said.lines().filter(|l| l.contains(": error: ")) {
+        let at: usize = line.split_once("a.s:").unwrap().1.split(':').next().unwrap().parse().unwrap();
+        known[at - 2] = false;
+    }
+    assert!(assembled(&known).status.success(), "{said}");
+    let object = std::fs::read(&o).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let word = |at: usize| u64::from_le_bytes(object[at..at + 8].try_into().unwrap()) as usize;
+    let sections = u16::from_le_bytes([object[60], object[61]]) as usize;
+    const RUNS: usize = 4;
+    let code = (0..sections).map(|k| word(40) + k * 64).find(|h| word(h + 8) & RUNS != 0 && word(h + 32) != 0).unwrap();
+    let bytes = &object[word(code + 24)..][..word(code + 32)];
+    assert_eq!(bytes.len(), lines.len() * 4);
+    bytes.chunks(4).zip(known).map(|(b, known)| known.then(|| b.to_vec())).collect()
+}
+
 fn template(arch: Arch, text: &str) -> Template {
     Template { arch, touches: Touches::Everything, stack: 0, operands: vec![], changes: vec![], consts: vec![], text: text.into() }
 }
@@ -12,7 +49,7 @@ fn template(arch: Arch, text: &str) -> Template {
 fn by_the_system(arch: Arch, lines: &[String]) -> Vec<Vec<u8>> {
     let (assembler, copy, head) = match arch {
         Arch::X64 => ("as", "objcopy", ".intel_syntax noprefix\n"),
-        Arch::A64 => ("aarch64-linux-gnu-as", "aarch64-linux-gnu-objcopy", ".arch armv8.9-a+sha3+sm4+bf16+i8mm+memtag+fp16+fp16fml+dotprod+crypto+lse+mops+rng\n"),
+        Arch::A64 => ("aarch64-linux-gnu-as", "aarch64-linux-gnu-objcopy", ARM_WITH_ALL),
         Arch::Rv64 => ("riscv64-linux-gnu-as", "riscv64-linux-gnu-objcopy", ".option norvc\n.option arch, +zicbom, +zicboz, +zicbop, +zicond, +zihintpause, +zihintntl, +zawrs, +zfa, +zfh, +zba, +zbb, +zbc, +zbs, +zbkb, +zbkc, +zbkx, +zkne, +zknd, +zknh, +zksed, +zksh\n"),
     };
     let dir = std::env::temp_dir().join(format!("dream-asm-{}-{}-{:?}", arch.name(), std::process::id(), std::thread::current().id()));
@@ -91,6 +128,14 @@ fn compare(arch: Arch, lines: Vec<String>) {
         }
     }
     assert!(refused.is_empty(), "{} refused of {}:\n{}", refused.len(), refused.len() + kept.len(), refused.iter().step_by(refused.len() / 40 + 1).cloned().collect::<Vec<_>>().join("\n"));
+    if matches!(arch, Arch::A64) && !tool("aarch64-linux-gnu-as") {
+        let theirs = by_clang(&kept);
+        let wrong: Vec<String> = kept.iter().zip(&ours).zip(&theirs).filter(|((_, a), b)| b.as_ref().is_some_and(|b| b != *a)).map(|((l, a), b)| format!("{l}: {a:02x?} and not {b:02x?}")).collect();
+        assert!(wrong.is_empty(), "{} of {} differ:\n{}", wrong.len(), kept.len(), wrong.join("\n"));
+        let unknown = theirs.iter().filter(|b| b.is_none()).count();
+        assert!(unknown * 100 < kept.len(), "clang knows {unknown} of {} lines not", kept.len());
+        return;
+    }
     let theirs = by_the_system(arch, &kept);
     let same = |k: usize| {
         let mut both = read_back(arch, &[ours[k].clone(), theirs[k].clone()]).into_iter().map(|l| {
@@ -109,7 +154,7 @@ fn compare(arch: Arch, lines: Vec<String>) {
 
 #[test]
 fn every_form_of_x64_is_what_as_writes() {
-    if !tool("as") {
+    if !knows(Arch::X64) {
         return;
     }
     let mut d = Dice(0x9e37_79b9_7f4a_7c15);
@@ -253,7 +298,7 @@ fn every_form_of_x64_is_what_as_writes() {
 
 #[test]
 fn every_form_of_arm64_is_what_as_writes() {
-    if !tool("aarch64-linux-gnu-as") {
+    if !knows(Arch::A64) {
         return;
     }
     let mut d = Dice(0x1234_5678_9abc_def1);
@@ -336,7 +381,7 @@ fn every_form_of_arm64_is_what_as_writes() {
 
 #[test]
 fn every_form_of_riscv64_is_what_as_writes() {
-    if !tool("riscv64-linux-gnu-as") {
+    if !knows(Arch::Rv64) {
         return;
     }
     const GENERAL: [&str; 12] = ["zero", "ra", "sp", "x9", "t0", "s0", "fp", "a0", "a5", "s11", "t6", "x31"];
@@ -422,7 +467,7 @@ fn large_numbers_and_labels_of_riscv64() {
 
 #[test]
 fn what_is_written_by_hand_is_what_as_writes() {
-    if tool("aarch64-linux-gnu-as") {
+    if knows(Arch::A64) {
         let mut lines: Vec<String> = include_str!("arm64.lines").lines().map(str::to_string).collect();
         for name in ["and", "orr", "eor", "ands"] {
             for v in [1u64, 0xff, 0xff00, 0x5555_5555, 0x7fff_fffe, 0x8000_0001, 0xf0f0_f0f0, 0xffff_0000] {
@@ -439,7 +484,7 @@ fn what_is_written_by_hand_is_what_as_writes() {
         }
         compare(Arch::A64, lines);
     }
-    if tool("as") {
+    if knows(Arch::X64) {
         compare(Arch::X64, include_str!("x64.lines").lines().map(str::to_string).collect());
     }
 }
