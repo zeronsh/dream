@@ -1,6 +1,7 @@
 use crate::verify::verify;
 use crate::{Options, check, print};
 use dream_ast::Sheet;
+use dream_base::par::par_for;
 use dream_base::{Diag, SourceMap};
 use dream_thir::Program;
 use std::sync::LazyLock;
@@ -75,12 +76,13 @@ fn lengths_that_are_computed_have_hashes() {
 fn programs_and_examples() {
     for dir in ["tests/run", "examples"] {
         let all: Vec<(String, String)> = programs(dir).into_iter().map(|(path, text)| (std::path::Path::new(&path).file_stem().unwrap().to_str().unwrap().to_owned(), text)).collect();
-        for (name, text) in &all {
+        par_for(all.len(), 1, |i| {
+            let (name, text) = &all[i];
             println!("{dir}/{name}");
             let beside = all.iter().filter(|(other, _)| other != name && text.contains(&format!("use {other}.")));
             let modules: Vec<(&str, &str)> = std::iter::once((&**name, &**text)).chain(beside.map(|(n, t)| (&**n, &**t))).collect();
             run(&modules, Options::default()).ok();
-        }
+        });
     }
 }
 
