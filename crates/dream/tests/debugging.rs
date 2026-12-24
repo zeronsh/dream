@@ -330,3 +330,50 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     let said = String::from_utf8(run.wait_with_output().unwrap().stderr).unwrap();
     assert!(said.contains("in last(") && said.contains("i = 11"), "{said}");
 }
+
+#[cfg(target_os = "linux")]
+fn running(program: &Path) -> Vec<i32> {
+    let all = std::fs::read_dir("/proc").unwrap().flatten();
+    let pids = all.filter_map(|e| e.file_name().to_str()?.parse().ok());
+    pids.filter(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| exe == program)).collect()
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stopped-from-outside");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let body = "    var x = 1u64\n    loop {\n        x = x *% 6364136223846793005 +% 1\n        assert x != 0\n    }\n";
+    let tests: String = (0..4).map(|n| format!("test \"never done {n}\" {{\n{body}}}\n\n")).collect();
+    std::fs::write(dir.join("never.dream"), tests).unwrap();
+    for round in 0..20 {
+        let program = dir.join(format!("never-{round}"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+        command.args(["test", "never.dream", "-o"]).arg(&program).current_dir(&dir).process_group(0);
+        let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let start = Instant::now();
+        while running(&program).len() < 2 {
+            assert!(start.elapsed() < Duration::from_secs(120), "the tests do not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(round * 3));
+        for signal in [15, 18] {
+            unsafe { kill(-(child.id() as i32), signal) };
+        }
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() || !running(&program).is_empty() {
+            if start.elapsed() > Duration::from_secs(30) {
+                let left = running(&program);
+                left.iter().for_each(|pid| drop(unsafe { kill(*pid, 9) }));
+                let _ = child.kill();
+                panic!("round {round}: {} programs still run", left.len());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}

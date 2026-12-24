@@ -255,6 +255,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
     PROGRAM.store(main, Ordering::Relaxed);
     let mut known = Threads::default();
     let mut children = vec![];
+    let mut new = vec![];
     loop {
         let mut status = 0;
         let waiting = WAITING.lock().unwrap().pop_front();
@@ -274,14 +275,32 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         if status & 0xff != 0x7f {
             known.forget(pid);
             children.retain(|p| *p != pid);
+            new.retain(|p| *p != pid);
             if pid != main {
                 continue;
             }
             PROGRAM.store(0, Ordering::Relaxed);
             for p in children {
-                kill(p, STOP);
-                unsafe { waitpid(p, &mut status, ANY_KIND) };
-                resume(DETACH, p, 0);
+                let mut last = 0;
+                let mut stopped = false;
+                WAITING.lock().unwrap().retain(|&(who, how)| {
+                    if who == p {
+                        (last, stopped) = (how, how & 0xff == 0x7f);
+                    }
+                    who != p
+                });
+                if last != 0 && !stopped {
+                    continue;
+                }
+                if !stopped {
+                    kill(p, STOP);
+                    if unsafe { waitpid(p, &mut last, ANY_KIND) } != p || last & 0xff != 0x7f {
+                        continue;
+                    }
+                }
+                let (signal, event) = (last >> 8 & 0xff, last >> 16);
+                let its_own = event == 0 && ![STOP, TRAP].contains(&signal);
+                resume(DETACH, p, if its_own { signal } else { 0 });
                 kill(p, 18);
             }
             return Some(match status & 0x7f {
@@ -296,13 +315,20 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             unsafe { ptrace(SET_OPTIONS, pid, 0, FOLLOW_FORKS | FOLLOW_THREADS | NOTICE_EXEC | NOTICE_EXIT | die) };
             if pid == main {
                 watcher.started(pid);
+                resume(CONTINUE, pid, 0);
+                continue;
             }
+            new.push(pid);
+        }
+        if event == 0 && signal == STOP && new.contains(&pid) {
+            new.retain(|p| *p != pid);
             resume(CONTINUE, pid, 0);
             continue;
         }
         if event == EVENT_EXEC {
             known.forget(pid);
             children.retain(|p| *p != pid);
+            new.retain(|p| *p != pid);
             resume(DETACH, pid, 0);
             continue;
         }
@@ -310,9 +336,9 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             watcher.leaving(pid);
         }
         if event == 1 || event == 2 {
-            let mut new = 0u64;
-            unsafe { ptrace(EVENT_MESSAGE, pid, 0, &raw mut new as usize) };
-            children.push(new as i32);
+            let mut child = 0u64;
+            unsafe { ptrace(EVENT_MESSAGE, pid, 0, &raw mut child as usize) };
+            children.push(child as i32);
         }
         if event != 0 {
             resume(CONTINUE, pid, 0);
