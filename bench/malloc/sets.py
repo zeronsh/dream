@@ -6,7 +6,7 @@ WORK = ["larson", "xmalloc", "cache_scratch", "cache_thrash", "sh6", "sh8", "mst
         "glibc_simple", "fragmentation", "nothing", "lists", "texts", "maps"]
 GIVES = {"larson", "xmalloc", "cache_scratch", "sh8", "mstress", "rptest"}
 PERF = (sorted(glob.glob("/usr/lib/linux-tools-*/perf")) or ["perf"])[-1]
-FIELDS = ["ms", "Minstr", "faults", "peak", "rest"]
+FIELDS = ["ms", "Mcycles", "Minstr", "faults", "peak", "rest"]
 
 
 def limits():
@@ -19,37 +19,32 @@ def build(command, **more):
         sys.exit(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
 
 
-def once(command, library, counted):
+def once(command, library):
     env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
     if library:
-        command = ["env", f"LD_PRELOAD={library}", *command]
-    if counted:
-        command = [PERF, "stat", "-x,", "-e", "instructions:u,page-faults", *command]
+        env["LD_PRELOAD"] = str(library)
+    command = [PERF, "stat", "-x,", "-e", "cycles:u,instructions:u,page-faults", *command]
     try:
         done = subprocess.run(command, capture_output=True, text=True, env=env, preexec_fn=limits, timeout=30)
     except subprocess.TimeoutExpired:
         return None
     if done.returncode:
         return None
-    if counted:
-        rows = [line.split(",") for line in done.stderr.splitlines() if line.count(",") > 3]
-        return [int(row[0]) if row[0].isdigit() else 0 for row in rows]
+    rows = [line.split(",")[0] for line in done.stderr.splitlines() if line.count(",") > 3]
+    cycles, instructions, faults = [int(n) if n.isdigit() else 0 for n in rows]
     nanos, most, now, _ = map(int, done.stdout.split())
-    return [nanos / 1e6, most / 1024, now / 1024]
+    return [nanos / 1e6, cycles / 1e6, instructions / 1e6, faults, most / 1024, now / 1024]
 
 
 def measure(kinds, work, threads, rounds):
-    best, counts = {}, {}
-    for turn in range(rounds + 1):
+    best = {}
+    for _ in range(rounds):
         for kind, (program, library, how) in kinds.items():
-            if how == "heap" and threads > 1 and work in GIVES or turn and best.get(kind, 0) is None:
+            if how == "heap" and threads > 1 and work in GIVES or best.get(kind, 0) is None:
                 continue
-            found = once([str(program), work, str(threads), *([how] if how else [])], library, turn == 0)
-            if turn == 0:
-                counts[kind], best[kind] = found, found and [float("inf")] * 3
-            else:
-                best[kind] = found and list(map(min, best[kind], found))
-    return {k: None if best[k] is None else [best[k][0], counts[k][0] / 1e6, counts[k][1], *best[k][1:]] for k in best}
+            found = once([str(program), work, str(threads), *([how] if how else [])], library)
+            best[kind] = found and list(map(min, best.get(kind, found), found))
+    return best
 
 
 def shown(x):
@@ -82,7 +77,7 @@ def main():
             if found:
                 kinds[name.split("_")[0]] = (out / "c", found[0], "")
         kinds = {k: v for k, v in kinds.items() if not options.kinds or k in options.kinds}
-        print(f"{'':<14}{'':>2} {'':<7}" + "".join(f"{k:>10}" for k in kinds))
+        print(f"{'':<14}{'':>2} {'':<8}" + "".join(f"{k:>10}" for k in kinds))
         for work in options.work:
             for threads in options.threads:
                 if work == "nothing" and threads not in (1, 8):
@@ -94,7 +89,7 @@ def main():
                 for i, field in enumerate(FIELDS):
                     if field in options.fields:
                         cells = ["-" if k not in found else "failed" if found[k] is None else shown(found[k][i]) for k in kinds]
-                        print(f"{work:<14}{threads:>2} {field:<7}" + "".join(f"{c:>10}" for c in cells), flush=True)
+                        print(f"{work:<14}{threads:>2} {field:<8}" + "".join(f"{c:>10}" for c in cells), flush=True)
 
 
 if __name__ == "__main__":
