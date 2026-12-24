@@ -413,6 +413,8 @@ def twins(gen):
             text = re.sub(r"\b(M\.Event|M\.Note|P\.Item|T|U)\b", lambda x: as_types[x[1]], text)
             text = re.sub(r"\bm: M\b", f"m: {m}", text)
             text = re.sub(r"\bp: P\b", "p: Bus", text)
+            if as_types["T"] != "i64":
+                text = text.replace(", mut out: i64)", " from ts, mut out: i64)", 1)
             out.append(f"\nfn twin{n}_{name}{text}")
     return "".join(out)
 
