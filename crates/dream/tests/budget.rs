@@ -14,11 +14,11 @@ struct Budget {
 }
 
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "word_count", visits: 525_000, size: 85_000, instructions: 750_000_000 },
-    Budget { name: "sort_strings", visits: 343_000, size: 68_400, instructions: 480_000_000 },
-    Budget { name: "json", visits: 1_430_000, size: 133_300, instructions: 1_600_000_000 },
-    Budget { name: "matmul", visits: 324_000, size: 34_100, instructions: 610_000_000 },
-    Budget { name: "many_functions", visits: 520_000, size: 49_400, instructions: 695_000_000 },
+    Budget { name: "word_count", visits: 525_000, size: 85_000, instructions: 725_000_000 },
+    Budget { name: "sort_strings", visits: 343_000, size: 68_400, instructions: 390_000_000 },
+    Budget { name: "json", visits: 1_380_000, size: 133_300, instructions: 1_600_000_000 },
+    Budget { name: "matmul", visits: 324_000, size: 34_100, instructions: 595_000_000 },
+    Budget { name: "many_functions", visits: 501_000, size: 49_400, instructions: 662_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {

@@ -5,7 +5,7 @@ use crate::fold;
 use crate::pm::{Body, Change, ModCx, Pass};
 use crate::simplify::is_leaf;
 use crate::tables;
-use dream_base::{BitSet, FxHashMap, Span};
+use dream_base::{BitSet, FxHashMap, List, Span};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 
@@ -474,14 +474,16 @@ impl Ranges<'_> {
         let mut since = 0;
         for k in 0..self.f.blocks[b].insts.len() {
             let i = self.f.blocks[b].insts[k];
-            let op = self.f.insts[i].op;
+            let told = self.highest.is_some().then(|| self.f.insts[i].op);
             let goes_on = self.inst(i);
-            self.tell(self.f.insts[i].first);
-            match op {
-                Inst::Assume(c) => self.tell_what_holds(b, since, c),
-                Inst::Valid(..) => {}
-                _ if op.has_effect() => since = k + 1,
-                _ => {}
+            if let Some(op) = told {
+                self.tell(self.f.insts[i].first);
+                match op {
+                    Inst::Assume(c) => self.tell_what_holds(b, since, c),
+                    Inst::Valid(..) => {}
+                    _ if op.has_effect() => since = k + 1,
+                    _ => {}
+                }
             }
             if !goes_on {
                 if !(k + 1 == self.f.blocks[b].insts.len() && self.f.blocks[b].term == Term::Unreachable) {
@@ -852,7 +854,7 @@ impl Ranges<'_> {
                 }
             } else if !self.apply && a != p {
                 if pass == 0 {
-                    self.suggest(b, k, a, &self.f.vals[t.args].to_vec());
+                    self.suggest(b, k, a, t.args);
                 }
                 for signed in [false, true] {
                     for (bit, x, y) in [(FALLS << signed as u8, a, p), (RISES << signed as u8, p, a)] {
@@ -871,7 +873,7 @@ impl Ranges<'_> {
             _ => None,
         }
     }
-    fn suggest(&mut self, b: Block, index: usize, a: Value, args: &[Value]) {
+    fn suggest(&mut self, b: Block, index: usize, a: Value, args: List<Value>) {
         let from = self.bounds.len();
         for signed in [false, true] {
             let mut l = self.heads[(a.0 * 4 + signed as u32) as usize];
@@ -883,7 +885,7 @@ impl Ranges<'_> {
                     Def::Inst(..) => self.home[k.other.0 as usize],
                 };
                 let params = &self.f.blocks[b].params;
-                let limit = match args.iter().position(|x| *x == k.other) {
+                let limit = match self.f.vals[args].iter().position(|x| *x == k.other) {
                     Some(at) => Some(params[params.len() - args.len() + at]),
                     None => (home != b && self.cfg.dominates(home, b)).then_some(k.other),
                 };

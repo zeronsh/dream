@@ -45,8 +45,19 @@ struct Joined {
 }
 
 pub fn loads_parts(f: &Function) -> bool {
-    let narrow = |op: &Inst| matches!(op, Inst::Load(Type::I8 | Type::I16 | Type::I32, ..));
-    f.blocks.iter().any(|b| b.insts.iter().filter(|i| narrow(&f.insts[**i].op)).nth(1).is_some())
+    let narrow = |i: &&InstId| matches!(f.insts[**i].op, Inst::Load(Type::I8 | Type::I16 | Type::I32, ..));
+    let puts_together = |i: &InstId| matches!(f.insts[*i].op, Inst::Bin(BinOp::Or | BinOp::Xor | BinOp::Add, a, _) if is_joined(f.ty(a)));
+    let moves_bytes = |i: &InstId| match f.insts[*i].op {
+        Inst::Bin(BinOp::Shl, _, c) => f.as_iconst(c).is_some_and(|k| k % 8 == 0),
+        Inst::Bin(BinOp::And, _, c) => f.as_iconst(c).is_some_and(|m| m.to_le_bytes().iter().any(|b| *b == 0xff)),
+        Inst::Un(UnOp::Bswap, _) => true,
+        _ => false,
+    };
+    f.blocks.iter().any(|b| b.insts.iter().filter(narrow).nth(1).is_some() && b.insts.iter().any(puts_together)) && f.blocks.iter().any(|b| b.insts.iter().any(moves_bytes))
+}
+
+fn is_joined(ty: Type) -> bool {
+    matches!(ty, Type::I16 | Type::I32 | Type::I64)
 }
 
 fn run(body: &mut Body) -> Change {
@@ -77,7 +88,7 @@ fn block(f: &mut Function, b: Block, uses: &[u32]) -> bool {
     for (at, i) in insts.iter().enumerate() {
         match f.insts[*i].op {
             Inst::Load(ty, .., m) if ty.is_int() && !ty.is_vector() && ty != Type::B1 && !m.has(Mem::VOLATILE | Mem::NONTEMPORAL | Mem::AHEAD) => _ = loads.insert(*i, version),
-            Inst::Bin(BinOp::Or | BinOp::Xor | BinOp::Add, a, _) if matches!(f.ty(a), Type::I16 | Type::I32 | Type::I64) => roots.push((at, version)),
+            Inst::Bin(BinOp::Or | BinOp::Xor | BinOp::Add, a, _) if is_joined(f.ty(a)) => roots.push((at, version)),
             op => version += (op.writes_mem() || op.has_effect() && !matches!(op, Inst::Check(..) | Inst::Ck(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_))) as u32,
         }
     }

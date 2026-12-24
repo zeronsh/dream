@@ -370,7 +370,7 @@ def write(folder, groups, seed=7):
             made = generate.KINDS[name](u, r)
             again = random.Random()
             again.setstate(state)
-            for who, text in zip(ORDER, [*made, *OTHERS[name](u, again)]):
+            for who, text in zip(ORDER, [*made[:4], *OTHERS[name](u, again)]):
                 if who in texts:
                     texts[who] += text
         earlier = sorted({r.randrange(0, g) for _ in range(2)}) if g else []

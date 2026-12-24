@@ -226,5 +226,7 @@ pub fn lanes(ty: Type, bytes: &[u8]) -> Vec<u64> {
 }
 pub fn pack(ty: Type, lanes: &[u64]) -> Box<[u8]> {
     let n = ty.scalar_bytes() as usize;
-    lanes.iter().flat_map(|l| l.to_le_bytes().into_iter().take(n)).collect()
+    let mut bytes = Vec::with_capacity(n * lanes.len());
+    lanes.iter().for_each(|l| bytes.extend_from_slice(&l.to_le_bytes()[..n]));
+    bytes.into_boxed_slice()
 }

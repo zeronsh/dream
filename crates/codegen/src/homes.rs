@@ -1,3 +1,4 @@
+use crate::color::Groups;
 use crate::flow::Flow;
 use crate::live::Live;
 use crate::mir::*;
@@ -20,7 +21,7 @@ pub struct Homes {
     passed: Vec<(VReg, VReg, f32)>,
     read: Vec<f32>,
     known: Vec<Lives>,
-    entered: Vec<(VReg, MBlock)>,
+    entered: Option<Groups<u32>>,
 }
 
 fn passed<M: Machine>(f: &MFunc<M>) -> Vec<(VReg, VReg, f32)> {
@@ -55,9 +56,12 @@ impl Homes {
         let blocks = live.start.len() - 1;
         let mut present = BitSet::new(blocks);
         present.insert(live.def_block[v.0 as usize].0 as usize);
-        let from = self.entered.partition_point(|e| e.0 < v);
-        for e in self.entered[from..].iter().take_while(|e| e.0 == v) {
-            present.insert(e.1.0 as usize);
+        let entered = self.entered.get_or_insert_with(|| {
+            let each = (0..blocks as u32).flat_map(|b| live.at(MBlock(b)).iter().map(move |l| (l.v.0, b)));
+            Groups::new(live.def_block.len(), each)
+        });
+        for b in entered.at(v.0) {
+            present.insert(*b as usize);
         }
         self.present.insert(v, present);
     }
@@ -111,8 +115,6 @@ impl Homes {
             }
             self.passed = passed(f);
             self.passed.sort_by_key(|p| p.0);
-            self.entered = f.blocks.ids().flat_map(|b| live.at(b).iter().map(move |l| (l.v, b))).collect();
-            self.entered.sort_unstable();
         }
         match self.known[v.0 as usize] {
             Lives::InRegisters => return false,
