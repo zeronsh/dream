@@ -26,7 +26,7 @@ SHARED = ["crates", "std", "tests", "examples", "apps", "packages", "bench", "ed
 ALONE = {"budget", "cost", "waiting", "growth", "memory"}
 NEED_RUST = {"gpu"}
 LIMIT = 3600
-SURROUNDINGS = "ulimit -s 8192 && PATH=/usr/local/bin:$PATH"
+SURROUNDINGS = "ulimit -s 8192 && PATH=/usr/local/bin:$PATH DREAM_WAITS_FOR_STD=1"
 TOOLS = {"node": "node", "git": "git", "python3": "python3", "objdump": "binutils", "bash": "bash"}
 
 FIRST_START = """#!/bin/sh
