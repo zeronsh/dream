@@ -1,0 +1,20 @@
+$ test large_frames.dream
+FAILED a value beside many
+  large_frames.dream:25: expected ended is Err(_)
+    ended = Ok(1)
+0 passed, 1 failed
+--- exit status 1
+$ run large_frames.dream
+panic: index out of bounds at large_frames.dream:4:46
+  the index is 1000, the length is 1000
+in third(of = [1, 1, 1, 40, 1, 1, 1, 1, .. 992 more], i = 1000) at large_frames.dream:4:46
+    fn third(of: [u64; 1000], i: usize) -> u64 { of[i] }
+in over_a_few_pages(i = 1000) at large_frames.dream:10:5
+    third(room, i) + seen
+  room = [1, 1, 1, 40, 1, 1, 1, 1, .. 992 more], seen = 1040
+in over_many_pages(i = 1000) at large_frames.dream:17:5
+    over_a_few_pages(i) + seen
+  room = [2, 2, 2, 2, 2, 50, 2, 2, .. 19992 more], seen = 1050
+in main() at large_frames.dream:30:37
+    fn main() needs Out { Out.println("{over_many_pages(1000)}") }
+--- exit status 101

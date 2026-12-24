@@ -1,0 +1,30 @@
+@noinline
+fn half(n: u64) -> Result<u64, str> { if n % 2 == 0 { Ok(n / 2) } else { Err("odd") } }
+
+fn third(of: [u64; 1000], i: usize) -> u64 { of[i] }
+
+fn over_a_few_pages(i: usize) -> u64 {
+    var room = [1u64; 1000]
+    room[3] = 40
+    let seen = room[3] + i as u64
+    third(room, i) + seen
+}
+
+fn over_many_pages(i: usize) -> u64 {
+    var room = [2u64; 20000]
+    room[5] = 50
+    let seen = room[5] + i as u64
+    over_a_few_pages(i) + seen
+}
+
+test "a value beside many" {
+    var room = [1u64; 2000]
+    for i in 0..3u64 {
+        room[7] = i
+        let ended = match half(i) { Ok(n) => Ok(n + 1), Err(e) => Err(e) }
+        expect ended is Err(_)
+    }
+    expect room[0] == 1
+}
+
+fn main() needs Out { Out.println("{over_many_pages(1000)}") }

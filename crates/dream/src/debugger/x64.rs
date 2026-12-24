@@ -1,14 +1,16 @@
 use super::system::Memory;
 use super::tables::{Back, Layout};
+use dream_link::{PrologueStep, prologue_step};
 
 pub const BREAK: &[u8] = &[0xcc];
 pub const TRAP_SIGNAL: i32 = 4;
 pub const PAST_BREAK: u64 = 1;
 pub const SLOTS_BELOW_CFA: u64 = 8;
-pub const LONGEST_PROLOGUE: usize = 48;
+pub const LONGEST_PROLOGUE: usize = 96;
 
 const SP: usize = 4;
 const FP: usize = 5;
+const PUSH: u8 = 0x50;
 const PC: usize = if cfg!(target_os = "freebsd") { 17 } else { 16 };
 const ORDER: [usize; 16] = if cfg!(target_os = "freebsd") { [14, 13, 12, 11, 20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0] } else { [10, 11, 12, 5, 19, 4, 13, 14, 9, 8, 7, 6, 3, 2, 1, 0] };
 
@@ -52,39 +54,24 @@ pub fn layout(r: &Registers, code: &[u8], offset: usize, inside: bool) -> Layout
         && at < offset
         && let Some((len, step)) = prologue_step(&code[at..])
     {
+        let is_a_loop = step == PrologueStep::Probes && code[at] == PUSH;
         at += len;
         match step {
-            Step::Push(reg) => {
+            PrologueStep::Push(reg) => {
                 depth += 8;
                 saved.push((reg, depth));
             }
-            Step::Reserve(n) => {
-                depth += n;
+            PrologueStep::Reserve(n) => {
+                depth += n as u64;
                 break;
             }
-            Step::FramePointer => {
+            PrologueStep::FramePointer => {
                 aligned = true;
                 break;
             }
+            PrologueStep::Probes => depth += if is_a_loop && offset < at { 8 } else { 0 },
         }
     }
     let cfa = if aligned { r.get(FP as u8) } else { r.sp() }.wrapping_add(depth);
     Layout { cfa, back: Back::At(cfa.wrapping_sub(8)), saved: saved.into_iter().map(|(reg, depth)| (reg, cfa.wrapping_sub(depth))).collect() }
-}
-
-enum Step {
-    Push(u8),
-    Reserve(u64),
-    FramePointer,
-}
-
-fn prologue_step(code: &[u8]) -> Option<(usize, Step)> {
-    Some(match *code {
-        [op @ 0x50..=0x57, ..] => (1, Step::Push(op & 7)),
-        [0x41, op @ 0x50..=0x57, ..] => (2, Step::Push(8 | op & 7)),
-        [0x48, 0x83, 0xec, n, ..] => (4, Step::Reserve(n as i8 as u32 as u64)),
-        [0x48, 0x81, 0xec, a, b, c, d, ..] => (7, Step::Reserve(u32::from_le_bytes([a, b, c, d]) as u64)),
-        [0x48, 0x8b, 0xec, ..] | [0x48, 0x89, 0xe5, ..] => (3, Step::FramePointer),
-        _ => return None,
-    })
 }

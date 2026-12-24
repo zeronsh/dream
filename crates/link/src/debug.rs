@@ -159,6 +159,7 @@ pub fn common_frame_entry(arch: Arch) -> Vec<u8> {
     out
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub enum PrologueStep {
     Push(u8),
     Reserve(u32),
