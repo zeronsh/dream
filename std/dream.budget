@@ -16,7 +16,7 @@ std.crew 12
 std.dice 13
 std.fakedisk 3
 std.fakenet 43
-std.float 30
+std.float 28
 std.fmt 17
 std.freebsd 17
 std.fuzz 307
