@@ -16,6 +16,7 @@ rename 265 rename*2
 folder 157 mkdir rmdir
 list 20600 close getdents openat
 walk 7300 close*4 getdents*4 openat*4
+read_line 790 close openat read*2
 now 200
 recent 80
 random_16 34 getrandom

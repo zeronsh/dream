@@ -998,6 +998,7 @@ pub linear struct Reader {
     block: Vec<u8>
     place: Place
     filled: usize
+    is_over: bool = false
 }
 
 struct Place {
@@ -1078,6 +1079,10 @@ impl Reader {
         needs Fs, Alloc
         fails IoError
     {
+        if self.is_over {
+            self.is_over = false
+            return 0
+        }
         let at = min(self.place.at, self.block.len)
         let left = self.block.len - at
         if at > 0 { self.block.drain_front(at) }
@@ -1134,7 +1139,8 @@ impl Reader {
                 self.refill()? == 0
             }
             if ended {
-                if self.block.is_empty() { return (0, usize.MAX) }
+                if self.place.at >= self.block.len { return (0, usize.MAX) }
+                self.is_over = true
                 return self.judge(self.block.len, 0)?
             }
         }
@@ -2675,15 +2681,22 @@ pub struct OsIn {
     buffer: usize = NO_BUFFER
     end: usize = 0
     place: Place = Place {}
+    is_over: bool = false
 }
 
 const IN_BUFFER: usize = 65536
 const NO_BUFFER: usize = 1
 
 impl OsIn {
+    fn has_told_its_end(mut self) -> bool {
+        let was = self.is_over
+        self.is_over = false
+        was
+    }
     fn refill(mut self) -> bool
         fails IoError
     {
+        if self.has_told_its_end() { return false }
         if self.buffer == NO_BUFFER { self.buffer = map_memory(IN_BUFFER) }
         self.place = Place {}
         self.end = 0
@@ -2719,6 +2732,7 @@ impl In for OsIn {
     {
         if self.place.at == self.end {
             if into.len >= IN_BUFFER {
+                if self.has_told_its_end() { return 0 }
                 let (at, len) = (slice_ptr(into).address(), into.len)
                 let n = read_when_ready(0, at, len)?
                 assert n <= into.len
@@ -2747,7 +2761,10 @@ impl In for OsIn {
         }
         var any = false
         loop {
-            if self.place.at == self.end && !more_or_nothing(try self.refill(), mut line)? { break }
+            if self.place.at == self.end && !more_or_nothing(try self.refill(), mut line)? {
+                self.is_over = any
+                break
+            }
             any = true
             let at = self.place.at
             let (used, done) = take_line(self.held()[at..], mut line)
@@ -3438,6 +3455,7 @@ struct InPieces {
     text: Vec<u8>
     at: usize = 0
     most: usize
+    ends_at: usize = usize.MAX
 }
 
 impl Fs for InPieces {
@@ -3450,7 +3468,12 @@ impl Fs for InPieces {
     fn read(mut self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
-        let n = min(min(self.most, into.len), self.text.len - self.at)
+        if self.at == self.ends_at {
+            self.ends_at = usize.MAX
+            return 0
+        }
+        let left = min(self.text.len, self.ends_at) -| self.at
+        let n = min(min(self.most, into.len), left)
         into[..n].copy_from(self.text[self.at..self.at + n])
         self.at += n
         n
@@ -3556,6 +3579,18 @@ test "lines are the same whatever pieces they come in" {
             expect from.read_line()? is None && from.read_line()? is None
         }
     }
+}
+
+test "an end behind a line without a newline is told once, then come the lines written since" {
+    let text = b"one\ntwothree\n".to_vec()
+    provide Fs = InPieces { move text, most: 100, ends_at: 7 }
+    var from = Reader.open("text")?
+    defer from.close()
+    expect from.read_line()? == Some("one")
+    expect from.read_line()? == Some("two")
+    expect from.read_line()? is None
+    expect from.read_line()? == Some("three")
+    expect from.read_line()? is None && from.read_line()? is None
 }
 
 test "what removes folders leaves nothing in the heap" {

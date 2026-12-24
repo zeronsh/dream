@@ -243,7 +243,8 @@ static uint64_t files(const char *what, size_t reps, const char *folder) {
     } else if (IS("walk")) {
         snprintf(path, sizeof path, "%s/tree", folder);
         TIMES visit(AT_FDCWD, path, &sum);
-    } else if (IS("read_lines")) {
+    } else if (IS("read_line")) TIMES sum += read_lines(small);
+    else if (IS("read_lines")) {
         snprintf(path, sizeof path, "%s/lines", folder);
         TIMES sum += read_lines(path);
     } else if (IS("write_lines")) TIMES {

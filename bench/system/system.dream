@@ -135,6 +135,11 @@ fn files(what: str, reps: usize, folder: str) -> u64
                 sum += Fs.walk(tree)?.len as u64
             }
         }
+        "read_line" => for _ in 0..reps {
+            var from = Reader.open(small)?
+            defer from.close()
+            while from.read_line()? is Some(line) { sum += line.len as u64 }
+        }
         "read_lines" => {
             let lines = below(folder, "lines")
             for _ in 0..reps {

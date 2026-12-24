@@ -10,7 +10,7 @@ REPS = {
     "now": 300000, "time": 300000, "recent": 1000000, "random_16": 20000, "rand": 3000000, "env": 100000,
     "open_close": 20000, "stat": 30000, "stat_missing": 30000, "stat_open": 40000, "read_at_64": 40000, "read_blocks": 20,
     "load_small": 10000, "load_large": 4, "save_small": 10000, "save_large": 4, "append": 10000, "write_synced": 10000, "copy_small": 5000, "copy_large": 4, "map_large": 20,
-    "create_remove": 10000, "rename": 10000, "folder": 5000, "list": 100, "walk": 40, "read_lines": 8, "write_lines": 8,
+    "create_remove": 10000, "rename": 10000, "folder": 5000, "list": 100, "walk": 40, "read_line": 10000, "read_lines": 8, "write_lines": 8,
     "print_lines": 500000, "error_lines": 40000, "run_true": 40, "start_true": 60, "capture_echo": 40,
     "parallel": 3000, "memory_1m": 200, "memory_64m": 4,
     "tcp_accept": 1500, "tcp_echo": 3000, "tcp_bulk": 1000, "request": 4000, "cat": 5000, "udp_echo": 4000,
@@ -90,7 +90,7 @@ def calls(program, name, reps, folder, note):
     return traced([program, name, str(reps), folder], note)
 
 
-ONLY_BEST = ("append", "write_synced")
+ONLY_BEST = ("append", "read_line", "write_synced")
 
 
 def missing(kind, name):
