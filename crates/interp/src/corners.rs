@@ -4,12 +4,13 @@ use crate::rng::Rng;
 use dream_ir::parse::parse_module;
 use std::fmt::Write;
 
+mod learned;
 mod reused;
 
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 43] = [
+pub const KINDS: [(&str, fn(&mut Text)); 50] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -53,6 +54,13 @@ pub const KINDS: [(&str, fn(&mut Text)); 43] = [
     ("handed again", reused::handed),
     ("handed once more", reused::handed),
     ("copied", reused::copied),
+    ("published", learned::published),
+    ("claimed", learned::claimed),
+    ("reloaded", learned::reloaded),
+    ("guarded", learned::guarded),
+    ("ordered", learned::ordered),
+    ("by turns", learned::by_turns),
+    ("short words", learned::short_words),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -139,6 +147,9 @@ impl Text {
     fn end(&mut self, ret: &str) {
         self.line(format_args!("ret {ret}"));
         self.out.push_str("}\n");
+    }
+    fn end_early(&mut self, ret: &str) {
+        self.line(format_args!("ret {ret}"));
     }
     fn apart(&mut self, percent: usize) -> String {
         if self.r.chance(percent) { " noalias".into() } else { String::new() }
