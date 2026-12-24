@@ -485,3 +485,15 @@ test "a table that was made small and large again is empty on both sides" {
         expect hear(HEADERS)? == second
     })?
 }
+
+test "a request that is malformed does not free another one from its deadline" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        let wrong = joined([asking("POST", "/echo"), fields([("X", "y")])])
+        let both =
+            joined([frame(HEADERS, 4, 1, asking("POST", "/echo")), frame(HEADERS, 4, 3, wrong)])
+        expect talk(at, both, seconds(50))?.starts_with("reset 3:1 reset 1:8 ")
+    })?
+}
