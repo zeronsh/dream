@@ -3143,7 +3143,7 @@ impl<'p> Ops<'p> {
             TyKind::Tuple(ts) => {
                 for (i, x) in ts.iter().enumerate() {
                     let k = self.kind(*x);
-                    out.push((Arena::TRUE, self.get(v, Proj::Field { variant: 0, i: i as u32, k }), *x));
+                    out.push((Arena::TRUE, self.get(v, Proj::Field { i: i as u32, k }), *x));
                 }
             }
             TyKind::Adt(d, _) => {
@@ -3431,7 +3431,7 @@ impl<'p> Exec<'_, 'p> {
         self.shown.push(Shown { place, ty, at, may_be_gone: false, broken: false, unsettled: true });
     }
     fn is_only_lent(&self, place: &Place) -> bool {
-        matches!(self.fr.body.locals[place.root].kind, LocalKind::Param(Mode::Read) | LocalKind::Borrow) || !place.proj.iter().all(|x| matches!(x, Proj::Field { .. }))
+        matches!(self.fr.body.locals[place.root].kind, LocalKind::Param(Mode::Read) | LocalKind::Borrow) || !place.proj.iter().all(|x| matches!(x, Proj::Field { .. } | Proj::Part { .. }))
     }
     pub fn settles(&mut self) {
         if !self.o.memory.on || self.o.memory.blind || self.o.memory.only_asks {
@@ -5075,7 +5075,7 @@ impl<'p> Exec<'_, 'p> {
                 let k = self.o.vec_kind(self.fr.ty(x));
                 Some(self.place_without_index(x)?.then(Proj::VecSeq(k)))
             }
-            ExprKind::Coerce(Coercion::StringToStr, x) => Some(self.place_without_index(x)?.then(Proj::Field { variant: 0, i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
+            ExprKind::Coerce(Coercion::StringToStr, x) => Some(self.place_without_index(x)?.then(Proj::Field { i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
             _ => None,
         }
     }

@@ -1,0 +1,32 @@
+@derive(Eq)
+enum Shape { Round(i64, i64), Flat(usize, usize) }
+
+fn both_changed(start: Shape, xs: [i64; 4]) -> i64 {
+    var x = start
+    var y = start
+    var was = 0
+    if x is Round(mut r, _) { was = r; r = 1 }
+    if y is Round(mut r, _) { r = 2 }
+    if start is Flat(n, m) {
+        assert x == start
+        assert y == start
+        assert x == y
+        assert m == 77
+        return xs[n]
+    }
+    assert x is Round(1, _) && y is Round(2, _)
+    was
+}
+
+fn once_kept(start: Option<i64>, n: i64) -> i64
+    ensures start is None implies result == n
+{
+    var x = start
+    var y = start
+    if x is Some(mut v) { v = 1 }
+    if y is Some(mut v) { v = 2 }
+    if x == y { assert start is None }
+    if start is None { return n }
+    assert x != y
+    3
+}

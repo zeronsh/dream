@@ -1362,7 +1362,7 @@ impl Arena {
         match self.op(x) {
             Op::Mk if (self.payload(x) >> 32) as u32 == variant => return self.arg(x, i as usize),
             Op::Upd => {
-                if self.upd_place(x) == (variant, i) {
+                if self.payload(x) == (variant as u64) << 32 | i as u64 {
                     return self.arg(x, 1);
                 }
                 let y = self.arg(x, 0);
@@ -1375,42 +1375,35 @@ impl Arena {
         }
         self.fld_raw(variant, i, x, k)
     }
-    pub fn upd(&mut self, variant: u32, i: u32, x: T, v: T) -> T {
-        let r = self.upd_of(variant, i, x, v);
+    pub fn upd(&mut self, i: u32, x: T, v: T) -> T {
+        let r = self.upd_of(i, x, v);
         if self.made.is_some() {
-            self.note(Made::Of(Op::Upd, K::VAL, (variant as u64) << 32 | i as u64, vec![x, v]), r);
+            self.note(Made::Of(Op::Upd, K::VAL, i as u64, vec![x, v]), r);
         }
         r
     }
-    fn upd_of(&mut self, variant: u32, i: u32, x: T, v: T) -> T {
+    fn upd_of(&mut self, i: u32, x: T, v: T) -> T {
         if self.op(x) == Op::Mk {
-            let (a, b) = self.mk_shape(x);
-            if a != variant {
-                return x;
-            }
+            assert_eq!(self.payload(x), 1, "only what has one shape is changed in a part");
             let mut f = self.args(x).to_vec();
             f[i as usize] = v;
-            return self.mk(a, b, &f);
+            return self.mk(0, 1, &f);
         }
-        let place = (variant as u64) << 32 | i as u64;
+        let place = i as u64;
         if self.op(v) == Op::Fld && self.payload(v) == place && self.arg(v, 0) == x {
             return x;
         }
         if self.op(x) == Op::Upd {
             let (y, other, w) = (self.arg(x, 0), self.payload(x), self.arg(x, 1));
             if other == place {
-                return self.upd(variant, i, y, v);
+                return self.upd(i, y, v);
             }
             if place < other {
-                let z = self.upd(variant, i, y, v);
+                let z = self.upd(i, y, v);
                 return self.intern(Op::Upd, self.node(x).k, other, &[z, w], NEG_INF, INF);
             }
         }
         self.intern(Op::Upd, self.node(x).k, place, &[x, v], NEG_INF, INF)
-    }
-    pub fn upd_place(&self, t: T) -> (u32, u32) {
-        let p = self.payload(t);
-        ((p >> 32) as u32, p as u32)
     }
 
     pub fn len_raw(&mut self, s: T) -> T {
@@ -1734,10 +1727,7 @@ impl Arena {
             Op::Eq => self.eq(a[0], a[1]),
             Op::Tag => self.tag(a[0], n.payload as u32),
             Op::Fld => self.fld((n.payload >> 32) as u32, n.payload as u32, a[0], n.k),
-            Op::Upd => {
-                let (variant, i) = self.upd_place(t);
-                self.upd(variant, i, a[0], a[1])
-            }
+            Op::Upd => self.upd(n.payload as u32, a[0], a[1]),
             Op::Len => self.seq_len(a[0]),
             Op::Sel => self.sel(a[0], a[1]),
             Op::Store => self.store(a[0], a[1], a[2]),

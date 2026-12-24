@@ -249,7 +249,7 @@ impl<'p> Ops<'p> {
             TyKind::Tuple(ts) => {
                 for (i, x) in ts.iter().enumerate() {
                     let k = self.kind(*x);
-                    let f = self.get(v, Proj::Field { variant: 0, i: i as u32, k });
+                    let f = self.get(v, Proj::Field { i: i as u32, k });
                     self.valid_parts(f, *x, inner(path, &i.to_string()), out);
                 }
             }

@@ -15,7 +15,8 @@ pub enum Key {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Proj {
-    Field { variant: u32, i: u32, k: K },
+    Field { i: u32, k: K },
+    Part { of: Ty, variant: u32, i: u32, k: K },
     VecSeq(K),
     VecLen(K),
     VecRep(u32, K),
@@ -428,11 +429,12 @@ impl<'p> Ops<'p> {
             return if i == 1 { Proj::VecLen(k) } else { Proj::VecRep(i, self.kind(ft)) };
         }
         let k = self.kind(ft);
-        Proj::Field { variant, i, k }
+        if self.variants(t) > 1 { Proj::Part { of: t, variant, i, k } } else { Proj::Field { i, k } }
     }
     pub fn get(&mut self, v: T, p: Proj) -> T {
         match p {
-            Proj::Field { variant, i, k, .. } => self.ar.fld(variant, i, v, k),
+            Proj::Field { i, k } => self.ar.fld(0, i, v, k),
+            Proj::Part { variant, i, k, .. } => self.ar.fld(variant, i, v, k),
             Proj::VecSeq(k) => self.ar.fld(0, 0, v, k),
             Proj::VecLen(k) => {
                 let s = self.ar.fld(0, 0, v, k);
@@ -473,27 +475,32 @@ impl<'p> Ops<'p> {
     pub fn put(&mut self, v: T, p: &[Proj], new: T) -> T {
         let Some((&first, rest)) = p.split_first() else { return new };
         match first {
-            Proj::Field { variant, i, .. } => {
+            Proj::Field { i, .. } => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
                 let x = self.put(old, rest, new);
-                self.ar.upd(variant, i, v, x)
+                self.ar.upd(i, v, x)
+            }
+            Proj::Part { of, variant, i, .. } => {
+                let old = if rest.is_empty() { new } else { self.get(v, first) };
+                let x = self.put(old, rest, new);
+                self.build(of, variant, &[(i, x)], Some(v))
             }
             Proj::VecSeq(_) => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
                 let x = self.put(old, rest, new);
-                self.ar.upd(0, 0, v, x)
+                self.ar.upd(0, v, x)
             }
             Proj::VecLen(k) => {
                 let s = self.ar.sym(k, sym::EMPTY);
                 let l = self.ar.seq_len(s);
                 let f = self.ar.eq(l, new);
                 self.fact(f);
-                self.ar.upd(0, 0, v, s)
+                self.ar.upd(0, v, s)
             }
             Proj::VecRep(i, _) => {
                 let r = self.ar.fld(0, 1, v, K::VAL);
-                let r = self.ar.upd(0, i, r, new);
-                self.ar.upd(0, 1, v, r)
+                let r = self.ar.upd(i, r, new);
+                self.ar.upd(1, v, r)
             }
             Proj::Index(i) => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
@@ -532,7 +539,7 @@ impl<'p> Ops<'p> {
             return v;
         }
         let k = match p.proj.last() {
-            Some(&Proj::Field { k, .. }) => k,
+            Some(&(Proj::Field { k, .. } | Proj::Part { k, .. })) => k,
             Some(Proj::Index(_)) => {
                 let list = self.read(fr, &Place { root: p.root, proj: p.proj[..p.proj.len() - 1].to_vec() });
                 self.ar.elem_kind(list)
