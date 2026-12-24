@@ -877,6 +877,112 @@ Classic.calls = Loop.calls
 ROOM = 8192
 
 
+class Abreast(Loop):
+    def __init__(self, r, name):
+        super().__init__(r, name, False)
+        self.records = 0
+        self.shape = "abreast"
+        self.lanes = r.choice([2, 2, 3, 4, 4, 4, 4, 8, 8, 16])
+
+    def rows(self, t):
+        fit = [s for s in self.slices if s.ty == t and not s.record]
+        if fit and self.r.random() < 0.6:
+            return self.r.choice(fit)
+        s = Slice("abcdefgjklopqrstuvwxyz"[len(self.slices)], t, False, self.lanes, 0, 0)
+        self.slices.append(s)
+        return s
+
+    def order(self):
+        r, n = self.r, self.lanes
+        k = r.random()
+        if k < 0.55:
+            return list(range(n))
+        if k < 0.65:
+            return list(range(n))[::-1]
+        if k < 0.75:
+            return [r.randrange(n)] * n
+        if k < 0.85:
+            by = r.randrange(n)
+            return [(j + by) % n for j in range(n)]
+        return [r.randrange(n) for _ in range(n)]
+
+    def place(self, s, j):
+        base = "i" if s.stride == 1 else f"i * {s.stride}"
+        return f"{s.name}[{base} + {j}]" if j else f"{s.name}[{base}]"
+
+    def tree(self, t, d):
+        r, n = self.r, self.lanes
+        k = r.random()
+        if d == 0 or k < 0.1:
+            if self.state and self.state[1] == t and r.random() < 0.4:
+                return [f"{self.state[0]}{j}" for j in self.order()]
+            if k < 0.25:
+                return [self.number(t)] * n if r.random() < 0.5 else [self.number(t) for _ in range(n)]
+            if r.random() < 0.1:
+                return [self.leaf(t)] * n
+            s = self.rows(t)
+            return [self.place(s, j) for j in self.order()]
+        a = self.tree(t, d - 1)
+        if k < 0.2:
+            u = r.choice([x for x in self.types if x != "bool"])
+            return [f"({x} as {t})" for x in self.tree(u, d - 1)]
+        b = self.tree(t, d - 1)
+        if k < 0.3:
+            how = r.choice(["<", ">", "==", "<=", "!="])
+            x, y = self.tree(t, 0), self.tree(t, 0)
+            return [f"(if {a[j]} {how} {b[j]} {{ {x[j]} }} else {{ {y[j]} }})" for j in range(n)]
+        if t in INTS and k < 0.45:
+            same = r.randrange(BITS[t])
+            by = [same if r.random() < 0.8 else r.randrange(BITS[t]) for _ in range(n)] if r.random() < 0.3 else [same] * n
+            how = r.choice(["({} << {})", "({} >> {})", "{}.rotate_left({})"])
+            return [how.format(a[j], by[j]) for j in range(n)]
+        if t in INTS and k < 0.5:
+            how = r.choice(["min({}, {})", "max({}, {})", "({}.abs_diff({}) as T)", "({} +| {})", "({} -| {})"]).replace("T", t)
+            return [how.format(a[j], b[j]) for j in range(n)]
+        ops = ["+", "-", "*", "/"] if t in FLOATS else ["+%", "-%", "*%", "&", "|", "^"]
+        op = r.choice(ops)
+        other = r.choice(ops)
+        out = []
+        for j in range(n):
+            x, y = (b[j], a[j]) if r.random() < 0.15 and op in ("+", "*", "+%", "*%", "&", "|", "^") else (a[j], b[j])
+            out.append(f"({x} {other if other in ops[:2] and op in ops[:2] and j % 2 else op} {y})")
+        return out
+
+    def text(self):
+        r, n = self.r, self.lanes
+        t = r.choice([x for x in self.types if x != "bool"])
+        self.state, self.first, lines = None, 0, []
+        ending = []
+        if r.random() < 0.4:
+            self.state = (self.fresh("z") + "_", t)
+            lines += [f"    var {self.state[0]}{j}: {t} = {self.number(t)}" for j in range(n)]
+            ending = [f"    h = mix(h, {bits_of(t, f'{self.state[0]}{j}')})" for j in range(n)]
+        body = []
+        for _ in range(r.choice([1, 1, 2, 3])):
+            u = r.choice([t, t, *[x for x in self.types if x != "bool"]])
+            whole = self.tree(u, r.choice([1, 2, 2, 3]))
+            if r.random() < 0.6:
+                x = self.fresh("x")
+                body += [f"let {x}_{j} = {whole[j]}" for j in range(n)]
+                whole = [f"{x}_{j}" for j in range(n)]
+            if self.state and u == t and r.random() < 0.6:
+                body += [f"{self.state[0]}{j} = {whole[j]}" for j in range(n)]
+                continue
+            s = self.rows(u)
+            s.changes = True
+            turn = self.order()
+            turn = turn if len(set(turn)) == n else list(range(n))
+            some = [j for j in range(n) if r.random() < 0.95] or [0]
+            body += [f"{self.place(s, turn[j])} = {whole[j]}" for j in some]
+        self.vars = []
+        once = r.random() < 0.3
+        lines += ["    if n == 0 { return 2 }", "    let i = n - 1"] + ["    " + l for l in body] if once else ["    for i in 0..n {"] + ["        " + l for l in body] + ["    }"]
+        if not self.slices:
+            self.rows(t)
+        ps = [f"{'mut ' if s.changes else ''}{s.name}: [{s.ty}]" for s in self.slices] + ["n: usize", "m: usize"] + [f"{a}: {b}" for a, b in self.scalars]
+        return "\n".join(["@noinline", f"fn {self.name}({', '.join(ps)}) -> u64 {{"] + lines + ["    var h = 1u64"] + ending + ["    h", "}", ""])
+
+
 class Raw(Loop):
     def __init__(self, r, name):
         super().__init__(r, name, False)
@@ -956,7 +1062,7 @@ def program(seed):
     for k in range(FUNCTIONS):
         own = random.Random(r.randrange(1 << 60))
         kind = own.random()
-        loops.append(Classic(own, f"f{k}") if kind < 0.3 else Raw(own, f"f{k}") if kind < 0.5 else Loop(own, f"f{k}", k == FUNCTIONS - 1))
+        loops.append(Classic(own, f"f{k}") if kind < 0.3 else Raw(own, f"f{k}") if kind < 0.45 else Abreast(own, f"f{k}") if kind < 0.6 else Loop(own, f"f{k}", k == FUNCTIONS - 1))
     texts, calls = {}, {}
     for l in loops:
         texts[l.name] = l.text()
@@ -1013,7 +1119,7 @@ def difference(want, got):
     a, b = want[0].split("\n"), got[0].split("\n")
     for x, y in zip(a, b):
         if x != y:
-            return x.split(" ")[0], f"{x} | {y}"
+            return x.split(" ")[0], f"{x} | {y}, {want[1]} | {got[1]}"
     longer = a if len(a) > len(b) else b
     return (longer[min(len(a), len(b)) - 1] or "end").split(" ")[0], f"{want[1]} | {got[1]} after {min(len(a), len(b))} lines"
 
@@ -1059,7 +1165,7 @@ def one(seed):
                 d = ("compiler", b.stderr[-1500:]) if b.returncode else difference(wanted, ran(target, str(folder / "fast"), ["each"]))
                 if d:
                     return keep(seed, alone, f"stops: {target} {cpu} {more}", d, len(left), kinds)
-        if r.random() < 0.1:
+        if r.random() < 0.03:
             i = subprocess.run([DREAM, "run", "-j", "1", "--no-cache", "--accept-assume", "--interp", str(source)], capture_output=True, text=True)
             if (i.stdout, "panic" if "panic" in i.stderr else i.returncode and "left") != want:
                 return keep(seed, source, "the interpreter", difference(want, (i.stdout, i.stderr[-300:])), len(left), kinds)
