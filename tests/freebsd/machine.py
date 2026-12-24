@@ -277,6 +277,8 @@ def main():
     parser.add_argument("--dream", default=str(ROOT / "target/debug/dream"))
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     o = parser.parse_args()
+    if o.what in ("suite", "programs") and any(n.startswith("-") for n in o.rest):
+        parser.error("options stand before the command")
     if o.what == "up":
         up()
     elif o.what == "down":
