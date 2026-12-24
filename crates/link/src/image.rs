@@ -152,14 +152,12 @@ fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &
     t
 }
 
-fn file_names(sources: &SourceMap, used: &BitSet) -> Vec<u8> {
+fn file_names(sources: &SourceMap, files: &[u32]) -> Vec<u8> {
     const LONGEST: usize = 4096;
     let mut out = vec![];
-    for (i, f) in sources.in_order().enumerate().take(used.iter().last().map_or(0, |l| l + 1)) {
-        if used.contains(i) {
-            let path = sources.path_in_program(f);
-            out.extend(&path.as_bytes()[..path.floor_char_boundary(LONGEST)]);
-        }
+    for file in files {
+        let path = sources.path_in_program(sources.numbered(*file));
+        out.extend(&path.as_bytes()[..path.floor_char_boundary(LONGEST)]);
         out.push(0);
     }
     out
@@ -398,9 +396,7 @@ pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, options: &Options, readonly
     }
     let text = place_functions(p, pieces, options, &live.functions);
     let sizes = *text.sizes.last().expect("sizes start at nothing");
-    let mut used_files = BitSet::default();
-    text.functions.iter().filter(|_| p.has_reports()).flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(f as usize));
-    let file_names = file_names(p.sources, &used_files);
+    let file_names = file_names(p.sources, if p.has_reports() { pieces.files_of_traps() } else { &[] });
     let globals = place_globals(p, &live.globals, text.rodata_size, readonly_home)?;
     let traps_in_readonly = globals.size(Home::Readonly);
     let names_in_readonly = traps_in_readonly + sizes.traps as u64 + END_OF_TRAPS.len() as u64;
@@ -520,10 +516,10 @@ pub enum DebugSection {
     Info,
 }
 
-pub fn blobs_of_debug_info(p: &Program<'_>, plan: &Plan<'_>, text_address: u64) -> [(DebugSection, Vec<u8>, usize); 4] {
+pub fn blobs_of_debug_info(p: &Program<'_>, pieces: &Pieces, plan: &Plan<'_>, text_address: u64) -> [(DebugSection, Vec<u8>, usize); 4] {
     let (abbreviations, info) = debug::compile_unit(p.sources, text_address, plan.text.size);
     [
-        (DebugSection::Line, debug::line_header(p.sources, plan.sizes.lines), plan.sizes.lines),
+        (DebugSection::Line, debug::line_header(p.sources, pieces.files_of_lines(), plan.sizes.lines), plan.sizes.lines),
         (DebugSection::Frame, debug::common_frame_entry(p.target.arch), plan.sizes.frames),
         (DebugSection::Abbrev, abbreviations, 0),
         (DebugSection::Info, info, 0),

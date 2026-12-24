@@ -234,6 +234,7 @@ impl<'a> World<'a> {
         a == b || x.starts_with("std.") && y.starts_with("std.") || packages.package_of(x).is_some_and(|p| packages.package_of(y) == Some(p))
     }
     pub fn module_that_derives(&self, from: ModId, derive: Symbol, shown: Symbol) -> Option<String> {
+        self.sm.unread.looked_for_everywhere();
         let (packages, home) = (&self.sm.packages, &self.module(from).name[..]);
         let mut all: Vec<&str> = self.old.modules.iter().chain(&self.new.modules).filter(|m| (m.items.contains_key(&shown) || m.uses.contains_key(&shown)) && m.items.get(&derive).is_some_and(|r| self.item(*r).is_pub)).map(|m| &m.name[..]).collect();
         all.retain(|m| packages.is_alone() || packages.sees(home, m));

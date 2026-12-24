@@ -1414,7 +1414,7 @@ fn proven_only_while_all_is_whole(name: &str, claim: &str, refused: &str) {
 #[test]
 fn warnings_are_repeated_and_a_failed_build_keeps_the_proofs_that_held() {
     let dir = fresh("edits-kept");
-    let source = |last: &str| (0..20).map(|i| format!("fn held_{i}(n: u32) -> u32\n    requires n < 9\n    ensures result == n + {i}\n{{\n    n + {i}\n}}\n")).collect::<String>() + last + "fn main() {\n    var unused = 1\n}\n";
+    let source = |last: &str| (0..20).map(|i| format!("fn held_{i}(n: u32) -> u32\n    requires n < 9\n    ensures result == n + {i}\n{{\n    n + {i}\n}}\n")).collect::<String>() + "fn all() {\n" + &(0..20).map(|i| format!("    held_{i}(1)\n")).collect::<String>() + "}\n" + last + "fn main() {\n    var unused = 1\n    all()\n" + if last.is_empty() { "}\n" } else { "    wrong()\n}\n" };
     let run = |last: &str| {
         save(&dir, &vec![("main.dream".into(), source(last))]);
         std::thread::sleep(Duration::from_millis(40));

@@ -36,16 +36,14 @@ def main():
     needs = set()
     for part in PARTS:
         source, name = ROOT / part, part.split("/")[1] + "_part"
-        toml = source / "dream.toml"
-        if toml.exists() and "[dependencies]\n" in (text := toml.read_text()):
-            dependencies |= {x for x in text.split("[dependencies]\n")[1].split("\n[")[0].splitlines() if x}
+        dependencies |= {p for f in source.rglob("*.dream") for p in re.findall(r"^\s*(?:pub )?use (\w+)", f.read_text(), flags=re.M) if (ROOT / "packages" / p).is_dir()}
         lines += copied(source, out / name)
         uses += f"use {name}.main as {name}_main\n"
         head = re.search(r"^fn main\((.*?)\)(.*?)\{\n", (source / "main.dream").read_text(), flags=re.M | re.S)
         needs |= set(re.findall(r"\w+", head[2].split("needs")[1].split("fails")[0]))
         calls += f'        "{name}" => {{ {name}_main.main_of_it({"args" if head[1] else ""}){" catch { _ => {} }" if "fails" in head[2] else ""} }}\n'
     (out / "main.dream").write_text(f'{uses}\nfn main(args: [str])\n    needs {", ".join(sorted(needs))}\n{{\n    match args.at(1) else {{ "" }} {{\n{calls}        _ => Out.println("nothing"),\n    }}\n}}\n')
-    (out / "dream.toml").write_text("[dependencies]\n" + "\n".join(sorted(dependencies)) + "\n")
+    (out / "dream.toml").write_text("[dependencies]\n" + "".join(f'{d} = "0.1.0"\n' for d in sorted(dependencies)))
     print(lines, "lines")
 
 

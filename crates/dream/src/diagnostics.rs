@@ -155,6 +155,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     if diags.is_empty() {
         return false;
     }
+    let sources = &*sources.with_whole_texts();
     let mut diags = arrange(diags, sources);
     let mut s = state();
     for d in &mut diags {

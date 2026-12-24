@@ -14,6 +14,7 @@ use crate::space::Merged;
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
+use dream_base::unread::Unread;
 use dream_base::{Diag, Hash128, SourceMap, Span};
 use dream_obj::{Form, Os, Target};
 use dream_prove::ledger::Ledger;
@@ -451,6 +452,12 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         std::env::remove_var(WHOLE_BUILD);
         asked || refresh.is_some()
     };
+    let everything = unsafe {
+        let asked = std::env::var_os(EVERYTHING).is_some();
+        std::env::remove_var(EVERYTHING);
+        asked
+    };
+    let whole = whole || everything;
     if let (Some(place), true, false) = (&place, store.is_some(), whole)
         && let Some(restart) = process::restart_with(WHOLE_BUILD)
     {
@@ -459,7 +466,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
             Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
             Loading::State(state) => {
                 std::mem::forget(library);
-                ledgers.extend(proofs::Trailed::new(o, &project, &state.loaded.sources.packages).files);
+                ledgers.extend(proofs::Trailed::new(o, &project, &state.loaded.sources).files);
                 let read = stamps_of(&ledgers);
                 let mut stamps = vec![];
                 let job = rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: ledger_kept, store: store.as_ref(), output: &output };
@@ -488,6 +495,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let names = ManuallyDrop::new(library.names);
     let mut loader = project.loader(library.loaded, o.access(), &texts)?;
     loader.whole_packages = o.of_packages;
+    loader.only_reached = !everything && project.merged().is_none() && builds_only_what_is_reached(o, &files, &output);
     let main = loader.loaded.asts.len();
     loader.loaded.stamps.extend(files.iter().filter(|f| f.0 != project.file).map(|f| Stamp::of(&f.0)));
     timings.phase("parse", || loader.load(&files, &[]))?;
@@ -526,8 +534,8 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         return Ok(if judge.damage.is_empty() { Built::Printed } else { Built::Nothing });
     }
     let o = &foreign::formed(o, &asts[main..], sources)?;
-    let place = place.filter(|_| o.target.form != Form::Library);
-    let proofs = proofs::Trailed::new(o, &project, &sources.packages);
+    let place = place.filter(|_| o.target.form != Form::Library && !everything);
+    let proofs = proofs::Trailed::new(o, &project, sources);
     let proofs_files = proofs.files.clone();
     ledgers.extend(proofs_files.iter().cloned());
     let read = stamps_of(&ledgers);
@@ -564,6 +572,11 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     Ok(built)
 }
 
+fn builds_only_what_is_reached(o: &Options, files: &[(PathBuf, String)], output: &Path) -> bool {
+    let is_a_program = matches!(o.command, Command::Build | Command::Run) && !apk::is_app(o) && !foreign::is_library(output) && o.target.form == Form::Static && o.target.os != Os::Android;
+    is_a_program && files.len() == 1 && o.emit.is_empty() && !o.coverage && !o.count_checks && !o.validate && !o.fuzz && !o.orders && !o.check_all
+}
+
 pub fn refresh_asked() -> (bool, Option<OsString>) {
     match std::env::var_os(REFRESH) {
         Some(when) if when == ALWAYS => (true, None),
@@ -576,6 +589,12 @@ pub fn now() -> Duration {
 }
 
 pub const WHOLE_BUILD: &str = "DREAM_WHOLE_BUILD";
+pub fn must_see_everything(unread: &Unread, found: &Found) -> bool {
+    let has_errors = |all: &[(DefId, dream_base::Diag)]| all.iter().any(|d| d.1.is_error());
+    unread.is_missed() || unread.makes_more && (found.expanded.iter().any(|d| d.is_error()) || has_errors(&found.headers) || has_errors(&found.checked))
+}
+
+pub const EVERYTHING: &str = "DREAM_EVERYTHING";
 pub const REFRESH: &str = "DREAM_REFRESH";
 pub const SUCCESS: &str = "success";
 const ALWAYS: &str = "always";
@@ -687,9 +706,10 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
         let is_known = |f: &dream_base::SourceFile| globals.is_empty() || packages.member_of(&f.module).is_some_and(|m| globals.contains(&m.global));
         let shown = |site: &str| packages.plain(site).into_owned();
-        let found = ledger.update(program, &own, o.accept_assume, is_whole, &shown, |module| {
+        let found = ledger.update(program, &own, o.accept_assume, (is_whole, !sources.unread.is_a_part), &shown, |module| {
             let is_a_file = !of_std && spellings.has_file(&folder, &folder.join(module.replace('.', "/")).with_extension("dream"));
-            is_a_file.then(|| sources.files.iter().any(|f| packages.plain(&f.module) == module && is_known(f)))
+            let is_of_a_package = || sources.unread.is_a_part && !packages.is_alone();
+            if is_a_file { Some(sources.files.iter().any(|f| packages.plain(&f.module) == module && is_known(f))) } else { is_of_a_package().then_some(false) }
         });
         let new = ledger.render();
         if is_kept && found.is_empty() && new != text {
@@ -775,6 +795,9 @@ impl Whole<'_> {
         let options = dream_sema::Options { check_all: o.check_all, first_tested: first_file, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), lacks: if o.command == Command::Test { &[] } else { o.target.lacks() }, system: if o.command == Command::Test { "" } else { o.target.os.name() }, ..Default::default() };
         let (checked, noted) = timings.phase("check", || dream_sema::check_noting(library, &loaded.asts, sources, options, listener.uses));
         (found.headers, found.checked) = (noted.headers, noted.bodies);
+        if must_see_everything(&sources.unread, &found) {
+            return Err(process::start_over(EVERYTHING));
+        }
         if self.lacks_std && found.headers.iter().chain(&found.checked).any(|(_, d)| d.is_error()) {
             return Err(process::start_over(WAITS_FOR_STD));
         }

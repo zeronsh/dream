@@ -5,6 +5,7 @@ pub mod comments;
 pub mod dump;
 mod expr;
 mod foreign;
+pub mod glance;
 mod item;
 pub mod lexer;
 pub mod packed;
@@ -96,6 +97,10 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, 
 pub const MARKS: [dream_base::Symbol; 2] = [sym::TRUSTED, sym::SMALL];
 
 pub fn marks(text: &str) -> [bool; MARKS.len()] {
+    past_marks(text).0
+}
+
+pub(crate) fn past_marks(text: &str) -> ([bool; MARKS.len()], &str) {
     fn past_blanks(text: &str) -> &str {
         let mut rest = text.trim_start();
         while let Some(comment) = rest.strip_prefix("//") {
@@ -104,12 +109,13 @@ pub fn marks(text: &str) -> [bool; MARKS.len()] {
         rest
     }
     let mut left = text;
-    MARKS.map(|mark| {
+    let found = MARKS.map(|mark| {
         let after = past_blanks(left).strip_prefix('@').and_then(|rest| past_blanks(rest).strip_prefix(mark.as_str()));
         let after = after.filter(|after| !after.starts_with(|c: char| c == '_' || c.is_alphanumeric()));
         left = after.unwrap_or(left);
         after.is_some()
-    })
+    });
+    (found, left)
 }
 
 pub struct Body {

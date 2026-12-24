@@ -14,7 +14,7 @@ mod tests;
 mod value;
 mod world;
 
-pub use apply::called;
+pub use apply::{called, snake};
 use apply::{Batch, FileState, Outcome};
 use dream_ast::{ItemId, Sheet, Token};
 use dream_base::source::MADE;

@@ -418,7 +418,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let mut debug_blobs: Vec<(usize, Vec<u8>)> = vec![];
     let mut long_names = vec![];
     if options.debug_info {
-        for (name, start, rest) in blobs_of_debug_info(p, &plan, base + at_text.address) {
+        for (name, start, rest) in blobs_of_debug_info(p, pieces, &plan, base + at_text.address) {
             let mut field = [0; 8];
             let place = format!("/{}", 4 + text.names_size as usize + long_names.len());
             field[..place.len()].copy_from_slice(place.as_bytes());

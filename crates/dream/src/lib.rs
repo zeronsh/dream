@@ -40,6 +40,8 @@ mod programs;
 pub mod process;
 mod proofs;
 mod query;
+mod closure;
+mod reach;
 mod rebuild;
 mod rights;
 mod reduce;

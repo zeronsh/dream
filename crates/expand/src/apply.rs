@@ -201,7 +201,7 @@ pub struct Outcome {
     pub expansions: Vec<Expansion>,
 }
 
-fn snake(s: &str) -> String {
+pub fn snake(s: &str) -> String {
     let mut out = String::new();
     let mut lower = false;
     for c in s.chars() {

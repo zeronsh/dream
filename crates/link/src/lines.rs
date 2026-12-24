@@ -65,6 +65,34 @@ impl<'a> LineIndex<'a> {
     }
 }
 
+pub struct FileCursor<'a> {
+    sources: &'a SourceMap,
+    numbers: &'a [u32],
+    file: u32,
+    start: u32,
+    end: u32,
+}
+impl<'a> FileCursor<'a> {
+    pub fn new(sources: &'a SourceMap, numbers: &'a [u32]) -> Self {
+        FileCursor { sources, numbers, file: 0, start: 1, end: 0 }
+    }
+    pub fn file(&mut self, span: Span) -> Option<u32> {
+        if span.is_none() {
+            return None;
+        }
+        let pos = self.sources.settled(span.lo);
+        if !(self.start..self.end).contains(&pos) {
+            let file = self.sources.file_at(pos)?.0;
+            let source = &self.sources.files[file as usize];
+            if pos - source.base > source.text.len() as u32 {
+                return None;
+            }
+            (self.file, self.start, self.end) = (self.numbers[file as usize], source.base, source.base + source.text.len() as u32 + 1);
+        }
+        Some(self.file)
+    }
+}
+
 pub struct Cursor<'i, 'a> {
     index: &'i LineIndex<'a>,
     file: u32,

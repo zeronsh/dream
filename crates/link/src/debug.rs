@@ -54,12 +54,12 @@ fn sleb(out: &mut Vec<u8>, mut v: i64) {
     }
 }
 
-pub fn line_header(sources: &SourceMap, program_size: usize) -> Vec<u8> {
+pub fn line_header(sources: &SourceMap, files: &[u32], program_size: usize) -> Vec<u8> {
     let mut rest = vec![1, 1, 1, LINE_BASE as u8, LINE_RANGE as u8, OPCODE_BASE];
     rest.extend([0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]);
     rest.push(0);
-    for f in sources.in_order() {
-        rest.extend(f.path.as_os_str().as_encoded_bytes());
+    for f in files {
+        rest.extend(sources.numbered(*f).path.as_os_str().as_encoded_bytes());
         rest.extend([0, 0, 0, 0]);
     }
     rest.push(0);

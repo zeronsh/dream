@@ -73,7 +73,7 @@ pub fn source_map(sources: &SourceMap, marks: &[Mark], code_start: u32) -> Strin
     out.push_str("],\"sourcesContent\":[");
     for (k, f) in used.iter().enumerate() {
         comma(k, &mut out);
-        quoted(&sources.numbered(*f as u32).text, &mut out);
+        quoted(sources.whole_text(sources.numbered(*f as u32)), &mut out);
     }
     out.push_str("],\"names\":[],\"mappings\":\"");
     out.push_str(&mappings);

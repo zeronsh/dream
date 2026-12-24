@@ -90,6 +90,11 @@ pub fn padded(src: &str) -> Vec<u8> {
     b.extend_from_slice(&[0; PAD]);
     b
 }
+pub fn empty() -> Vec<u8> {
+    let mut b = BUFFER.take();
+    b.clear();
+    b
+}
 pub fn recycle(b: Vec<u8>) {
     if b.capacity() <= 16 << 20 {
         BUFFER.set(b);

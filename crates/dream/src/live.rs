@@ -230,7 +230,7 @@ impl Check<'_> {
             reports.found(diagnostics::held_so_far(), sources, first_file, false);
             read.replace(Some(new));
         };
-        let proofs = Trailed::new(o, &origin.project, &loaded.sources.packages);
+        let proofs = Trailed::new(o, &origin.project, &loaded.sources);
         let store = origin.project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
         let whole = Whole { o, first_file, tested: loaded.asts.len() - first_file, loaded: &loaded, store: store.as_ref(), output: Path::new(process::NOWHERE), keep: place.is_some(), shows_at_once: false, project: Some(&origin.project), lacks_std: false, trails: Some(&proofs.trails) };
         let mut results = None;

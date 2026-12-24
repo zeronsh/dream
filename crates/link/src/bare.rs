@@ -152,7 +152,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         symbols_offset = file.add(Section { name: ".symtab", kind: SHT_SYMTAB, size: (symbol_count * SYMBOL_SIZE) as u64, link, info: symbol_count as u32, align: 8, entry_size: SYMBOL_SIZE as u64, ..Default::default() });
         names_offset = file.add(Section { name: ".strtab", kind: SHT_STRTAB, size: text.names_size as u64, align: 1, ..Default::default() });
         if options.debug_info {
-            for (name, start, rest) in blobs_of_debug_info(p, &plan, m.text[0]) {
+            for (name, start, rest) in blobs_of_debug_info(p, pieces, &plan, m.text[0]) {
                 let at = file.add(Section { name: DEBUG_SECTIONS[name as usize], kind: SHT_PROGBITS, size: (start.len() + rest) as u64, align: 1, ..Default::default() });
                 debug_blobs.push((at as usize, start));
             }

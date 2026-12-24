@@ -717,6 +717,7 @@ impl Evaluator<'_> {
         }
         self.world.miss(self.here);
         self.world.miss(m);
+        self.world.sm.unread.listed(&self.world.module(m).name);
         let ast = &self.world.asts[m.0 as usize];
         let mut out = vec![];
         for &item in &ast.root {
@@ -749,6 +750,7 @@ impl Evaluator<'_> {
     pub fn module_value(&mut self, name: Option<&str>) -> Option<Value> {
         let Some(name) = name else { return Some(Value::Module(self.here)) };
         self.world.miss(self.here);
+        self.world.sm.unread.asked_for_module(name);
         let path: Vec<Symbol> = name.split('.').map(Symbol::intern).collect();
         self.world.seen_from(self.here, &path).map(Value::Module)
     }

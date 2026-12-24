@@ -11,7 +11,13 @@ pub struct Found {
 
 impl<'a> Fcx<'a> {
     pub fn inherent(&mut self, t: Ty, name: Symbol) -> Option<Target> {
-        self.member_of(&self.cx.inherent, 0, t, name)
+        let found = self.member_of(&self.cx.inherent, 0, t, name);
+        if found.is_none()
+            && let Some((d, _)) = t.as_adt()
+        {
+            self.cx.sm.unread.asked_for_member(self.cx.p.defs[d].name, name);
+        }
+        found
     }
     fn handler_method(&mut self, t: Ty, name: Symbol) -> Option<Target> {
         self.member_of(&self.cx.handler_methods, 1, t, name)
@@ -426,6 +432,9 @@ impl<'a> Fcx<'a> {
             i.methods.iter().for_each(|m| best.offer(m.0));
         }
         self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
+        if let Some((d, _)) = t.as_adt() {
+            self.cx.sm.unread.offer(dream_base::unread::Hint::Member { of: self.cx.p.defs[d].name }, |_, name, _| best.offer(name));
+        }
         let of_iterators = !on_type && head_key(t).is_some_and(|_| self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == "iter")) && self.cx.p.traits.get(&self.cx.lang.iter).is_some_and(|i| i.methods.iter().any(|m| m.0 == name.sym));
         let has = |n: &str| n == "len" || self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == n);
         let word = vocabulary::member(&self.show(t), name.sym.as_str(), on_type).filter(|w| w.1.is_none_or(|n| has(n) || self.find_static(t, Symbol::intern(n), Span::NONE).is_some()));
@@ -463,6 +472,7 @@ impl<'a> Fcx<'a> {
             && !self.cx.in_std(o)
             && let Some(module) = self.cx.unread_module_with(o, name.sym)
         {
+            self.cx.sm.unread.asked_for_module(&module);
             let d = d.note(format!("it is in the module `{module}`, which nothing uses yet: add `use {module}`"));
             return self.diags.push(self.cx.with_use(d, &module));
         }
@@ -499,7 +509,7 @@ impl<'a> Fcx<'a> {
                 let fields: Vec<String> = self.cx.p.adts[&o].variants[0].fields.iter().map(|f| format!("{}: ..", f.name)).collect();
                 d.note(format!("build one with `{} {{ {} }}`, or write a function `new` in an `impl`", self.cx.name(o), fields.join(", ")))
             }
-            None => match best.get() {
+            None => match best.get().inspect(|b| if given.is_some() && !self.cx.inherent.keys().any(|k| k.1 == *b) { self.cx.sm.unread.looked_for_everywhere() }) {
                 Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
                 Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
                 None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Tuple(_)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..) | TyKind::Array(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),

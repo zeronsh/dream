@@ -2,7 +2,9 @@ use dream_base::Text;
 use dream_ast::{Ast, FileIdOpt, Sheet, Item, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
+use crate::closure::{self, Closure};
 use crate::packages::{self, Access};
+use crate::reach::{self, Reached, Seen};
 use dream_base::content::Kept;
 use dream_base::packages::{Member, Packages, Place, Reach};
 use dream_base::source::MADE;
@@ -43,6 +45,8 @@ pub fn is_other_std(directory: &Path) -> bool {
     MODULES.iter().any(|m| m.path.strip_prefix("std/").is_some_and(|name| std::fs::read_to_string(directory.join(name)).is_ok_and(|t| t != m.text) || !directory.join(name).exists()))
 }
 
+const READ_AT_MOST: usize = 4;
+
 pub const PRELUDE: &str = "std.prelude";
 
 use dream_base::package::Spellings;
@@ -82,6 +86,7 @@ pub struct Loader {
     access: Option<Access>,
     opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
+    pub only_reached: bool,
 }
 
 pub struct Found {
@@ -138,7 +143,7 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, only_reached: false, loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -193,7 +198,39 @@ impl Loader {
         if !self.prebuilt {
             wanted.push(split(PRELUDE));
         }
+        if self.only_reached && self.texts.is_empty() {
+            let reached = self.reached(found)?;
+            let of_std = self.parse(reached);
+            if self.prebuilt {
+                return Ok(());
+            }
+            (found, wanted) = (vec![], [wanted, of_std].concat());
+        }
         self.follow(found, wanted)
+    }
+
+    pub fn reached_again(mut self, files: Vec<(String, Found)>) -> Option<(Vec<(String, Found)>, Loaded)> {
+        self.prebuilt = true;
+        let found = self.reached(files).ok()?;
+        Some((found, self.loaded))
+    }
+
+    fn reached(&mut self, given: Vec<(String, Found)>) -> Result<Vec<(String, Found)>, String> {
+        let packages = self.loaded.sources.packages.clone();
+        for _ in 0..READ_AT_MOST {
+            let (files, stamps) = Closure::new(&packages, self.root.clone()).follow(given.iter().map(|(module, f)| (module.clone(), f.path.clone(), f.text.clone())).collect())?;
+            let Reached { views, mut unread, read } = reach::from_main(&packages, &files);
+            if closure::has_changed(&files) {
+                continue;
+            }
+            self.loaded.stamps.extend(stamps);
+            self.requested.extend(files.iter().map(|f| f.module.clone()));
+            let seen = files.iter().zip(views).filter_map(|(f, view)| Some((f.module.clone(), Found { text: view?, path: f.path.clone() }))).collect();
+            unread.hints = Some(Box::new(Seen { files, read }));
+            self.loaded.sources.unread = Arc::new(unread);
+            return Ok(seen);
+        }
+        Err("the source files change while they are read".into())
     }
 
     fn follow(&mut self, mut found: Vec<(String, Found)>, mut wanted: Vec<Vec<String>>) -> Result<(), String> {
@@ -359,8 +396,8 @@ pub fn text_of(kept: &Kept, within: &str) -> Result<Text, String> {
     String::from_utf8(bytes).map(Into::into).map_err(|_| format!("cannot read {}: it is not UTF-8", kept.path(within).display()))
 }
 
-fn reached(packages: &Packages, from: &str, paths: Vec<Vec<&'static str>>) -> Vec<Vec<String>> {
-    let to = |path: Vec<&'static str>| match packages.reach(from, path[0]) {
+fn reached(packages: &Packages, from: &str, paths: Vec<Vec<&str>>) -> Vec<Vec<String>> {
+    let to = |path: Vec<&str>| match packages.reach(from, path[0]) {
         Reach::Module(first) => Some(std::iter::once(first.into_owned()).chain(path[1..].iter().map(|p| p.to_string())).collect()),
         _ => None,
     };

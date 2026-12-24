@@ -183,7 +183,7 @@ impl<'a> Collector<'a> {
             return scope;
         }
         let State { proof_scopes, scopes, .. } = &mut self.cx.known;
-        *proof_scopes.entry(module).or_insert_with(|| scopes.push(Scope { parent: scope, module, names: FxHashMap::default() }))
+        *proof_scopes.entry(module).or_insert_with(|| scopes.push(Scope { parent: scope, module, names: FxHashMap::default(), key: 0 }))
     }
     fn complain(&mut self, owner: DefId, d: Diag) {
         self.diags.push((owner, d));
@@ -203,7 +203,7 @@ impl<'a> Collector<'a> {
         };
         let name = Symbol::intern(name);
         let d = self.def(DefKind::Module, name, parent, Span::NONE, true, Src { ast: 0, item: ItemId::NONE, scope: ScopeId::NONE, thunk: ast::ExprId::NONE, thunk_ty: ast::TyId::NONE });
-        let s = self.cx.scopes.push(Scope { parent: ScopeId::NONE, module: d, names: FxHashMap::default() });
+        let s = self.cx.scopes.push(Scope { parent: ScopeId::NONE, module: d, names: FxHashMap::default(), key: dream_base::hash::hash_bytes(path.as_bytes()) });
         self.cx.src[d].scope = s;
         self.cx.module_scope.insert(d, s);
         self.cx.modules.insert(key, d);
@@ -470,7 +470,7 @@ impl<'a> Collector<'a> {
                 Some(n) => n.get(&e).and_then(|n| self.cx.block_scopes[ai as usize].get(&n.1)).copied().unwrap_or(module_scope),
                 None => open.last().map_or(module_scope, |o| o.1),
             };
-            let scope = self.cx.scopes.push(Scope { parent, module, names: FxHashMap::default() });
+            let scope = self.cx.scopes.push(Scope { parent, module, names: FxHashMap::default(), key: 0 });
             open.push((span, scope));
             self.cx.block_scopes[ai as usize].insert(e, scope);
             for s in &a.stmts[stmts] {
@@ -597,6 +597,9 @@ impl<'a> Collector<'a> {
                 } else if early {
                     return Err(None);
                 } else {
+                    if let Reach::Module(global) = cx.reach(home, first.sym) {
+                        cx.sm.unread.asked_for_module(&global);
+                    }
                     let mut c = Closest::new(first.sym.as_str());
                     cx.first_names(home).into_iter().for_each(|m| c.offer(m));
                     let d = Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym));
@@ -656,8 +659,14 @@ impl<'a> Collector<'a> {
                 let keeps_its_name = i + 1 < u.prefix.len() || u.tree.alias.span != seg.span;
                 return Err(Some(self.of_a_package(u, d, seg.sym, if keeps_its_name { new.to_string() } else { named_as_before(new, seg.sym) })));
             }
+            cx.sm.unread.asked_for_module(&format!("{path}.{}", seg.sym));
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
+            cx.sm.unread.offer(dream_base::unread::Hint::Name { module: cx.scopes[scope].key }, |_, name, sort| {
+                if sort != dream_base::unread::Sort::Any {
+                    c.offer(name);
+                }
+            });
             let d = Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym));
             return Err(Some(self.imported_from(u, d).unwrap_or_else(|d| crate::types::absent(d, &path, seg.sym, c.get()))));
         }

@@ -26,7 +26,7 @@ impl Ledger {
             out
         })
     }
-    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, is_whole: bool, shown: &dyn Fn(&str) -> String, was_read: impl Fn(&str) -> Option<bool>) -> Vec<Diag> {
+    pub fn update(&mut self, p: &Program, assumptions: &[Assumption], accept: bool, (is_whole, sees_all): (bool, bool), shown: &dyn Fn(&str) -> String, was_read: impl Fn(&str) -> Option<bool>) -> Vec<Diag> {
         let mut found: BTreeMap<String, Vec<Assumption>> = BTreeMap::new();
         for a in assumptions.iter().filter(|a| p.path(a.owner).starts_with("std.") == self.of_std) {
             match a.outside.filter(|_| self.of_std) {
@@ -41,8 +41,10 @@ impl Ledger {
         }
         if is_whole && self.sites.keys().any(|site| !found.contains_key(site)) {
             let known: FxHashSet<String> = p.defs.ids().filter(|d| !p.has_body(*d)).map(|d| shown(&p.path(d))).collect();
-            let is_of_another_program = |site: &str| site.rmatch_indices('.').find_map(|(i, _)| was_read(&site[..i])) == Some(false);
-            self.sites.retain(|site, _| found.contains_key(site) || known.contains(site) || is_of_another_program(site));
+            let was_read = |site: &str| site.rmatch_indices('.').find_map(|(i, _)| was_read(&site[..i]));
+            let seen: FxHashSet<String> = if sees_all { FxHashSet::default() } else { p.with_bodies().map(|d| shown(&p.path(d))).collect() };
+            let is_left_out = |site: &str| !sees_all && !seen.contains(site) && was_read(site).is_some();
+            self.sites.retain(|site, _| found.contains_key(site) || known.contains(site) || is_left_out(site) || was_read(site) == Some(false));
         }
         let mut diags = vec![];
         for (site, all) in found {

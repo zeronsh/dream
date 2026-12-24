@@ -1,6 +1,7 @@
 use dream_base::packages::{GivesBack, Reach};
 use dream_ast::{Ast, Sheet, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
+use dream_base::unread::{Hint, Sort};
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{CKind, DefId, Program, Ty};
 use std::ops::{Deref, DerefMut};
@@ -49,6 +50,7 @@ pub struct Scope {
     pub parent: ScopeId,
     pub module: DefId,
     pub names: FxHashMap<Symbol, Names>,
+    pub key: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -402,6 +404,9 @@ impl<'a> Cx<'a> {
             {
                 return *n;
             }
+            if sc.key != 0 {
+                self.sm.unread.looked_up(sc.key, name);
+            }
             s = sc.parent;
         }
         self.at_home(name, ns)
@@ -416,6 +421,13 @@ impl<'a> Cx<'a> {
         let mut best = Closest::new(name.as_str());
         while s.is_some() {
             let sc = &self.scopes[s];
+            if sc.key != 0 {
+                self.sm.unread.offer(Hint::Name { module: sc.key }, |_, name, sort| {
+                    if sort.fits(ns) {
+                        best.offer(name);
+                    }
+                });
+            }
             for (k, n) in &sc.names {
                 if n.has(ns) {
                     best.offer(*k);
@@ -428,6 +440,11 @@ impl<'a> Cx<'a> {
     pub fn elsewhere(&self, scope: ScopeId, name: Symbol, ns: u8) -> Vec<String> {
         let home = self.scopes[scope].module;
         let mut paths: Vec<String> = vec![];
+        self.sm.unread.offer(Hint::Anywhere { name }, |module, name, sort| {
+            if sort.fits(ns) && module != self.p.path(home) && self.sm.packages.sees(self.module_name_of(home), module) {
+                paths.push(format!("{module}.{name}"));
+            }
+        });
         let shown = |m: DefId| self.sm.packages.called_from(self.module_name_of(home), &self.p.path(m));
         let can_be_named = |m: &str| m.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c == '_' || c.is_alphanumeric()));
         for (&m, &s) in &self.module_scope {
@@ -483,6 +500,19 @@ impl<'a> Cx<'a> {
     }
     pub fn show(&self, t: Ty) -> String {
         self.p.ty_str(t)
+    }
+}
+
+trait Fits {
+    fn fits(self, ns: u8) -> bool;
+}
+impl Fits for Sort {
+    fn fits(self, ns: u8) -> bool {
+        match self {
+            Sort::Type => ns & TY != 0,
+            Sort::Value => ns & VAL != 0,
+            Sort::Any => true,
+        }
     }
 }
 

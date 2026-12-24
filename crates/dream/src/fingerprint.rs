@@ -43,6 +43,7 @@ fn put_stamp(out: &mut Vec<u8>, s: &Stamp) {
         None => [0, 0, 0, 0, u64::MAX, 0],
         Some(FileState::Unreadable) => [1, 0, 0, 0, u64::MAX, 0],
         Some(FileState::Folder(h)) => [2, h.0, h.1, 0, u64::MAX, 0],
+        Some(FileState::Modules(h)) => [3, h.0, h.1, 0, u64::MAX, 0],
         Some(FileState::File { modified, changed, size, inode }) => [modified.0 as u64, modified.1 as u64, changed.0 as u64, changed.1 as u64, size, inode],
     };
     out.extend((path.len() as u64).to_le_bytes());
@@ -77,7 +78,8 @@ fn unchanged(mut data: &[u8]) -> Option<bool> {
         let state = match words {
             [0, _, _, _, u64::MAX, _] => None,
             [1, _, _, _, u64::MAX, _] => Some(FileState::Unreadable),
-            [_, a, b, _, u64::MAX, _] => Some(FileState::Folder(Hash128(a, b))),
+            [2, a, b, _, u64::MAX, _] => Some(FileState::Folder(Hash128(a, b))),
+            [_, a, b, _, u64::MAX, _] => Some(FileState::Modules(Hash128(a, b))),
             [seconds, nanos, changed, changed_nanos, size, inode] => Some(FileState::File { modified: (seconds as i64, nanos as i64), changed: (changed as i64, changed_nanos as i64), size, inode }),
         };
         if !(Stamp { path: process::path_from_bytes(path.to_vec()), state }).is_current() {

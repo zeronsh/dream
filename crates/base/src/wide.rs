@@ -77,6 +77,14 @@ mod arch {
         pub fn without_first(self) -> Lanes {
             Lanes(self.0 & (self.0 - 1))
         }
+        #[inline(always)]
+        pub fn below(self, n: usize) -> Lanes {
+            Lanes(self.0 & ((1 << n) - 1))
+        }
+        #[inline(always)]
+        pub fn count(self) -> usize {
+            self.0.count_ones() as usize
+        }
     }
 }
 
@@ -149,6 +157,15 @@ mod arch {
         #[inline(always)]
         pub fn without_first(self) -> Lanes {
             Lanes(self.0 & !(0xf << self.0.trailing_zeros()))
+        }
+        #[inline(always)]
+        pub fn below(self, n: usize) -> Lanes {
+            let above = u64::MAX.checked_shl(n as u32 * BITS_PER_LANE).unwrap_or(0);
+            Lanes(self.0 & !above)
+        }
+        #[inline(always)]
+        pub fn count(self) -> usize {
+            (self.0.count_ones() / BITS_PER_LANE) as usize
         }
     }
 }
@@ -225,6 +242,14 @@ mod arch {
         pub fn without_first(self) -> Lanes {
             Lanes(self.0 & (self.0 - 1))
         }
+        #[inline(always)]
+        pub fn below(self, n: usize) -> Lanes {
+            Lanes(self.0 & ((1 << n) - 1))
+        }
+        #[inline(always)]
+        pub fn count(self) -> usize {
+            self.0.count_ones() as usize
+        }
     }
 }
 
@@ -251,6 +276,7 @@ mod tests {
         assert_eq!((lanes.any().then(|| lanes.first()), lanes.first_unset()), (first, first_unset), "{text:?}");
         for n in 0..=LANES {
             assert_eq!(lanes.any_below(n), set[..n].contains(&true));
+            assert_eq!(lanes.below(n).count(), set[..n].iter().filter(|s| **s).count());
         }
         for (i, _) in set.iter().enumerate().filter(|s| *s.1) {
             assert_eq!(lanes.first(), i);

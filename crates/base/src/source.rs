@@ -8,6 +8,8 @@ use crate::packages::{Packages, Worlds};
 use crate::symbol::Symbol;
 use crate::generated::QUOTED;
 use crate::token::Token;
+use crate::unread::Unread;
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -169,6 +171,7 @@ pub struct SourceMap {
     pub packages: Arc<Packages>,
     pub worlds: Arc<Worlds>,
     pub made: Arc<Vec<Fragment>>,
+    pub unread: Arc<Unread>,
     pub is_released: bool,
     pub order: Vec<u32>,
 }
@@ -263,6 +266,19 @@ impl Fragment {
 }
 
 impl SourceMap {
+    pub fn whole_text<'a>(&'a self, file: &'a SourceFile) -> &'a Text {
+        self.unread.written.get(&file.path).unwrap_or(&file.text)
+    }
+    pub fn with_whole_texts(&self) -> Cow<'_, SourceMap> {
+        if self.unread.written.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        for file in &mut out.files {
+            file.text = self.whole_text(file).clone();
+        }
+        Cow::Owned(out)
+    }
     pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Text>) -> FileId {
         let base = self.end();
         self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
@@ -276,7 +292,11 @@ impl SourceMap {
         }
     }
     pub fn with_use(&self, d: Diag, path: &str) -> Diag {
-        let Some(file) = self.writer(d.span.lo).map(|f| self.file(f)).filter(|f| !f.imports(path)) else { return d };
+        let Some(file) = self.writer(d.span.lo).map(|f| self.file(f)) else { return d };
+        let file = SourceFile { text: self.whole_text(file).clone(), ..file.clone() };
+        if file.imports(path) {
+            return d;
+        }
         let (at, is_use) = file.place_of_uses();
         let (at, end) = (self.unsettled(file.base + at as u32), file.end_of_line());
         d.insert_before(Span::new(at, at + 1), format!("use {path}{end}{}", if is_use { "" } else { end }))
@@ -304,7 +324,7 @@ impl SourceMap {
         }
     }
     pub fn as_written(&self) -> SourceMap {
-        SourceMap { files: self.files.clone(), packages: self.packages.clone(), ..SourceMap::default() }
+        SourceMap { files: self.files.clone(), packages: self.packages.clone(), unread: self.unread.clone(), ..SourceMap::default() }
     }
     pub fn module_at(&self, position: u32) -> &str {
         self.file_of(position).map_or("", |f| &self.file(f).module)
@@ -324,7 +344,7 @@ impl SourceMap {
         self.files = crate::alloc::with_room(self.files.iter().cloned());
     }
     pub fn copied(&self) -> SourceMap {
-        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), is_released: self.is_released, order: self.order.clone() }
+        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), unread: Arc::default(), is_released: self.is_released, order: self.order.clone() }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]

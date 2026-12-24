@@ -74,6 +74,7 @@ pub struct Trails {
     pub worth: u64,
     pub worth_a_change: u64,
     pub around: u64,
+    pub sees_all: bool,
     kept: Vec<Kept>,
     found: Mutex<BTreeMap<String, (Trail, u64)>>,
     present: Mutex<(FxHashSet<String>, FxHashSet<String>)>,
@@ -83,7 +84,7 @@ pub struct Trails {
 
 impl Default for Trails {
     fn default() -> Trails {
-        Trails { is_narrow: dream_base::word::bits() == 32, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, around: 0, kept: vec![], found: Mutex::default(), present: Mutex::default(), #[cfg(test)] led: Mutex::default() }
+        Trails { is_narrow: dream_base::word::bits() == 32, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, sees_all: true, around: 0, kept: vec![], found: Mutex::default(), present: Mutex::default(), #[cfg(test)] led: Mutex::default() }
     }
 }
 
@@ -117,7 +118,9 @@ impl Trails {
         let mut present = self.present.lock().unwrap();
         for d in p.with_bodies().filter(|d| !(p.std_is_built_in && p.is_std(*d))) {
             present.0.insert(p.path(d));
-            present.1.insert(p.path(p.module_of(d)));
+            if self.sees_all {
+                present.1.insert(p.path(p.module_of(d)));
+            }
         }
     }
     pub fn render(self, before: &str, is_own: impl Fn(&str) -> bool) -> Option<String> {

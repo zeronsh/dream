@@ -4,7 +4,7 @@ use crate::backend;
 use crate::cli::{Command, Options};
 use crate::damage::Damage;
 use crate::foreign::{self, Linked};
-use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts, keep_ledger, lower_options, prove_options, verify};
+use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts, keep_ledger, lower_options, must_see_everything, prove_options, verify};
 use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports, imports_within, of_units, package_of};
 use crate::packages::{self, Access};
@@ -13,11 +13,12 @@ use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
 use crate::{generate, tested};
-use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
+use dream_ast::{TokenKind, Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
 use dream_base::par::par_map;
 use dream_base::source::MADE;
+use dream_base::unread::Unread;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
@@ -50,6 +51,8 @@ struct Changed {
     changed: Vec<(usize, Text)>,
     vanished: Vec<usize>,
     others_changed: bool,
+    listing: Option<Vec<(String, Found)>>,
+    unread: Option<Arc<Unread>>,
 }
 
 fn listed_alike(job: &Job, before: &Packages) -> Option<Packages> {
@@ -76,6 +79,9 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     if of_descriptions.iter().any(|s| state.may_have_changed(s)) {
         packages.take_stamps_of(listed_alike(job, packages)?);
     }
+    if state.is_partly_read {
+        return changed_views(state, job, stamps);
+    }
     let all = &state.loaded.stamps;
     let may_have_changed = par_map(all.len(), STAMPS_AT_ONCE, |i| state.may_have_changed(&all[i]) || is_given(&all[i]));
     for (s, may_have_changed) in all.iter().zip(may_have_changed) {
@@ -83,7 +89,7 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
             stamps.push(s.clone());
             continue;
         }
-        let now = Stamp::of(&s.path);
+        let now = s.again();
         let given = job.texts.get(&s.path);
         let files: Vec<usize> = (state.first_file..state.loaded.sources.files.len()).filter(|i| state.loaded.sources.files[*i].path == s.path).collect();
         let (is_same, is_there) = (now == *s && given.is_some() == state.given.contains(&s.path), now.state.is_some() || given.is_some());
@@ -99,6 +105,42 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
     }
     out.changed.retain(|(i, text)| state.loaded.sources.files[*i].text != *text);
     out.changed.sort_by_key(|c| c.0);
+    Some(out)
+}
+
+fn changed_views(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
+    let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
+    let all = &state.loaded.stamps;
+    let now = par_map(all.len(), STAMPS_AT_ONCE, |i| if state.may_have_changed(&all[i]) { all[i].again() } else { all[i].clone() });
+    if now == *all && !out.others_changed && state.hints.is_none() {
+        let files = &state.read_in_part;
+        let texts = par_map(files.len(), 1, |i| read_text(&files[i]));
+        let written = files.iter().cloned().zip(texts).filter_map(|(path, text)| Some((path, text?))).collect();
+        out.unread = Some(Arc::new(Unread::of_a_part(written)));
+        *stamps = now;
+        return Some(out);
+    }
+    let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: read_text(path)?, path: path.clone() }))).collect::<Option<_>>()?;
+    let loader = Loader::new(&job.project.modules_root, None, Loaded::default()).with_opened(state.loaded.sources.packages.clone());
+    let (listing, loaded) = loader.reached_again(root)?;
+    *stamps = loaded.stamps;
+    stamps.extend(crate::driver::given_stamps(job.files));
+    let has_errors_outside_of_bodies = state.found.expanded.iter().chain(state.found.headers.iter().map(|d| &d.1)).any(Diag::is_error);
+    if has_errors_outside_of_bodies && state.hints.is_some_and(|before| loaded.sources.unread.hints.as_ref().is_none_or(|h| h.fingerprint() != before)) {
+        return None;
+    }
+    let files = &state.loaded.sources.files[state.first_file..];
+    let places: FxHashMap<&Path, usize> = listing.iter().enumerate().map(|(i, l)| (&*l.1.path, i)).collect();
+    for (i, f) in (state.first_file..).zip(files) {
+        match places.get(&*f.path) {
+            None => out.vanished.push(i),
+            Some(at) if listing[*at].1.text != f.text => out.changed.push((i, listing[*at].1.text.clone())),
+            Some(_) => {}
+        }
+    }
+    out.others_changed = !listing.iter().map(|l| &*l.1.path).eq(files.iter().map(|f| &*f.path));
+    out.unread = Some(loaded.sources.unread);
+    out.listing = Some(listing);
     Some(out)
 }
 
@@ -174,13 +216,13 @@ fn matters_to_macros(macros: &Macros, a: &Ast, item: ItemId) -> bool {
         ItemKind::Impl { .. } => {}
         _ => names.push(a.items[item].name.sym),
     }
-    is_macro(a, item) || names.iter().any(|n| macros.called.contains(n) || macros.read.contains(n) || n.as_str().starts_with("derive_"))
+    names.iter().any(|n| macros.called.contains(n) || macros.read.contains(n) || n.as_str().starts_with("derive_"))
 }
 
 fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
     let asts = &state.loaded.asts;
     let mut stays: FxHashSet<(usize, ItemId)> = FxHashSet::default();
-    let mut all = vec![];
+    let (mut all, mut gone) = (vec![], vec![]);
     for (i, units) in shape.iter().enumerate().filter_map(|(i, u)| Some((state.first_file + i, u.as_ref()?))) {
         for u in units {
             match u.was {
@@ -189,14 +231,27 @@ fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
                 Was::New | Was::Extended(..) => all.push((u.ast, u.item)),
             }
         }
-        all.extend(asts[i].root.iter().map(|item| (i, *item)).filter(|at| !stays.contains(at)));
+        gone.extend(asts[i].root.iter().map(|item| (i, *item)).filter(|at| !stays.contains(at)));
     }
+    let is_named = |macro_: Symbol| shape.iter().enumerate().any(|(i, units)| {
+        let names_it = |a: &Ast, item: ItemId| a.tokens[a.items[item].tokens.range()].iter().any(|t| t.kind == TokenKind::Ident && t.sym() == macro_);
+        match units {
+            Some(units) => units.iter().any(|u| names_it(&asts[u.ast], u.item)),
+            None => asts.get(state.first_file + i).is_some_and(|a| a.root.iter().any(|item| names_it(a, *item))),
+        }
+    });
+    let is_needed = |at: &(usize, ItemId)| {
+        let item = &asts[at.0].items[at.1];
+        !is_macro(&asts[at.0], at.1) || item.name.sym.as_str().starts_with("derive_") || is_named(item.name.sym)
+    };
     let (packages, worlds) = (&state.loaded.sources.packages, &state.loaded.sources.worlds);
     let home = |a: usize| state.loaded.sources.files.get(asts[a].file.0.0 as usize).and_then(|f| worlds.of_std.get(&f.module).copied().or_else(|| packages.number_of(&f.module).map(|n| n as u32)));
     let mut missed: Vec<Option<u32>> = state.macros.missed.iter().map(|f| home(*f as usize)).collect();
     missed.dedup();
     let is_missed = |a: usize| !missed.is_empty() && missed.iter().any(|f| worlds.sees(*f, home(a)));
-    !all.iter().any(|(a, _)| is_missed(*a)) && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
+    let is_unseen = !all.iter().chain(&gone).any(|(a, _)| is_missed(*a));
+    all.extend(gone.into_iter().filter(is_needed));
+    is_unseen && all.iter().all(|(a, item)| !matters_to_macros(&state.macros, &asts[*a], *item) && !state.macros.looked_into.contains(&(*a as u32, *item)))
 }
 
 fn expand(state: &mut State, sources: &mut SourceMap, old: usize, shape: &mut Shape) -> Option<()> {
@@ -327,6 +382,23 @@ struct Listed {
     parsed: Vec<Diag>,
 }
 
+fn list_views(state: &State, taken: &Taken, listing: &[(String, Found)]) -> Option<Listed> {
+    let known: FxHashSet<&Path> = taken.sources.files[state.first_file..].iter().map(|f| &*f.path).collect();
+    let (mut fresh, mut parsed, mut next) = (vec![], vec![], taken.next);
+    for (module, f) in listing.iter().filter(|l| !known.contains(&*l.1.path)) {
+        let source = SourceFile { path: dream_base::system::shown(&f.path).into(), module: module.clone(), text: f.text.clone(), base: next };
+        next = source.base.checked_add(f.text.len() as u32 + 1).filter(|n| *n < MADE)?;
+        let (ast, diags) = dream_parse::parse_file(FileId::NONE, &source);
+        if !ast.damaged.is_none() && !ast.sites.is_empty() {
+            return None;
+        }
+        fresh.push((ast, source.base));
+        parsed.extend(diags);
+    }
+    let files = listing.iter().map(|(module, f)| (module.clone(), Found { path: f.path.clone(), text: f.text.clone() })).collect();
+    Some(Listed { files, fresh, parsed })
+}
+
 fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamps: &mut Vec<Stamp>) -> Option<Listed> {
     let files = &taken.sources.files[state.first_file..];
     let known = |module: &str, path: &Path| files.iter().position(|f| f.path == path && f.module == module);
@@ -427,6 +499,9 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
     let mut made = std::mem::take(&mut state.loaded.sources.made);
     let before = std::mem::take(&mut state.loaded.sources);
     state.loaded.sources = before.clone();
+    if let Some(unread) = &texts.unread {
+        state.loaded.sources.unread = unread.clone();
+    }
     for by_units in [false, true] {
         let mut taken = timings.phase("parse", || take_in(state, &texts.changed, by_units))?;
         if taken.is_by_units() {
@@ -441,8 +516,11 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         }
         let mut old = first_piece;
         state.loaded.asts.append(&mut taken.asts);
-        if texts.others_changed || !texts.vanished.is_empty() || taken.is_by_units() && changes_an_import(state, &taken.shape) {
-            let listed = list_files(job, state, &taken, &texts.vanished, stamps)?;
+        if texts.others_changed || !texts.vanished.is_empty() || texts.listing.is_none() && taken.is_by_units() && changes_an_import(state, &taken.shape) {
+            let listed = match &texts.listing {
+                Some(listing) => list_views(state, &taken, listing)?,
+                None => list_files(job, state, &taken, &texts.vanished, stamps)?,
+            };
             if !listed.files.iter().map(|f| (&f.0, &f.1.path)).eq(taken.sources.files[state.first_file..].iter().map(|f| (&f.module, &f.path))) {
                 if !taken.bodies.is_empty() {
                     state.loaded.asts.truncate(first_piece);
@@ -499,6 +577,9 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));
         found.parsed.retain(|d| !in_region(d));
         found.parsed.extend(std::mem::take(&mut taken.parsed));
+        if must_see_everything(&state.loaded.sources.unread, found) {
+            return None;
+        }
         if let (Some(read), Some(new)) = (&mut state.read, noting) {
             asking.choices = new.take_choices();
             read.renewed = Renewed { names: new.take_names(), gone: lost, changed: changed.clone(), headers: headers.clone(), regions: if is_reshaped { std::mem::take(&mut taken.regions) } else { vec![] }, ..Renewed::default() };
@@ -592,9 +673,13 @@ pub fn look(job: &Job, state: &mut State, cursor: Option<(&Path, usize)>) -> Opt
 }
 
 pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
-    let proofs = Trailed::new(job.o, job.project, &state.loaded.sources.packages);
-    let compared = timings.phase("compare", || if as_they_are(&proofs.files) == state.trails { changed_files(state, job, stamps) } else { None });
+    if state.is_partly_read {
+        state.loaded.sources.unread = Arc::new(Unread::of_a_part(FxHashMap::default()));
+    }
+    let files = Trailed::new(job.o, job.project, &state.loaded.sources).files;
+    let compared = timings.phase("compare", || if as_they_are(&files) == state.trails { changed_files(state, job, stamps) } else { None });
     let Some(texts) = compared else { return Ok(None) };
+    let proofs = Trailed::new(job.o, job.project, &state.loaded.sources);
     let built = rebuild_with(job, state, texts, timings, stamps, &proofs.trails)?;
     let Some(built) = built else { return Ok(None) };
     let built = Ok(built);

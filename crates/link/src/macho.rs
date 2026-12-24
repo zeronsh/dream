@@ -430,7 +430,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let mut file = Layout { next: (HEADER_SIZE + commands_size) as u64 };
     let text_align = text_alignment(live, pieces);
     let text_at = file.place(text.size, 1 << text_align);
-    let debug_blobs = if options.debug_info { blobs_of_debug_info(p, &plan, base + text_at).to_vec() } else { vec![] };
+    let debug_blobs = if options.debug_info { blobs_of_debug_info(p, pieces, &plan, base + text_at).to_vec() } else { vec![] };
     let stubs_at = file.place(imports.in_code.len() as u64 * STUB_SIZE, 4);
     let readonly_at = file.place(readonly_size, alignment);
     let selector_names_at = file.place(selector_names.len() as u64, 1);

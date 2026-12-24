@@ -24,6 +24,7 @@ pub struct Stamp {
 pub enum FileState {
     File { modified: (i64, i64), changed: (i64, i64), size: u64, inode: u64 },
     Folder(Hash128),
+    Modules(Hash128),
     Unreadable,
 }
 
@@ -34,8 +35,14 @@ impl Stamp {
     pub fn is_file(&self) -> bool {
         matches!(self.state, Some(FileState::File { .. }))
     }
+    pub fn again(&self) -> Stamp {
+        match self.state {
+            Some(FileState::Modules(_)) => Stamp { path: self.path.clone(), state: Modules::of(&self.path).map(|m| m.state()) },
+            _ => Stamp::of(&self.path),
+        }
+    }
     pub fn is_current(&self) -> bool {
-        self.state != Some(FileState::Unreadable) && FileState::of(&self.path) == self.state
+        self.state != Some(FileState::Unreadable) && self.again().state == self.state
     }
 }
 impl FileState {
@@ -58,6 +65,36 @@ impl FileState {
             FileState::File { modified, changed, .. } => long_before(modified) && long_before(changed),
             _ => true,
         }
+    }
+}
+
+pub struct Modules {
+    pub names: Vec<String>,
+}
+impl Modules {
+    pub fn of(folder: &Path) -> Option<Modules> {
+        let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+        let mut names = vec![];
+        for e in std::fs::read_dir(folder).ok()?.flatten() {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            let Ok(kind) = e.file_type() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            let of_link = if kind.is_symlink() { std::fs::metadata(e.path()).ok().map(|m| m.file_type()) } else { None };
+            let kind = of_link.unwrap_or(kind);
+            if kind.is_dir() {
+                names.push(name + "/");
+            } else if kind.is_file() && name.ends_with(".dream") {
+                names.push(name);
+            }
+        }
+        names.sort_unstable();
+        Some(Modules { names })
+    }
+    pub fn state(&self) -> FileState {
+        let FileState::Folder(names) = FileState::of_names(&self.names) else { return FileState::Unreadable };
+        FileState::Modules(names)
     }
 }
 

@@ -63,6 +63,9 @@ pub struct State {
     pub took: Duration,
     pub edited: Edited,
     pub is_broken: bool,
+    pub is_partly_read: bool,
+    pub hints: Option<u64>,
+    pub read_in_part: Vec<PathBuf>,
     pub ranks: Vec<u128>,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
@@ -173,7 +176,11 @@ impl State {
         loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, ranks: vec![], roots, given, trails, read }
+        let is_partly_read = loaded.sources.unread.is_a_part;
+        let hints = loaded.sources.unread.hints_given();
+        let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
+        read_in_part.sort_unstable();
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, ranks: vec![], roots, given, trails, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();

@@ -1,8 +1,7 @@
 use crate::cli::{Options, Style};
 use crate::driver::{Built, Project};
 use dream_base::package::Package;
-use dream_base::packages::Packages;
-use dream_base::{Hash128, StableHasher};
+use dream_base::{Hash128, SourceMap, StableHasher};
 use dream_prove::trails::Trails;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -54,7 +53,7 @@ fn read_in(files: &Package) -> Option<Box<dyn FnOnce() -> Arc<str> + Send>> {
 }
 
 impl Trailed {
-    pub fn new(o: &Options, project: &Project, packages: &Packages) -> Trailed {
+    pub fn new(o: &Options, project: &Project, sources: &SourceMap) -> Trailed {
         if o.check_proofs {
             return Trailed::default();
         }
@@ -64,7 +63,7 @@ impl Trailed {
         if project.merged().is_none() {
             out.trails.add("", "", move || before.get_or_init(|| read(&from)).clone());
         }
-        for m in &packages.members {
+        for m in &sources.packages.members {
             out.files.extend(m.files.root().filter(|_| m.files.kept().is_none()).map(|r| r.join(FILE)));
             if let Some(text) = read_in(&m.files) {
                 out.trails.add(&m.global, &m.name, text);
@@ -75,6 +74,7 @@ impl Trailed {
             out.files.extend(project.std.as_ref().map(|p| p.join(FILE)));
             add_std(&mut out.trails, project.std.as_deref());
         }
+        out.trails.sees_all = !sources.unread.is_a_part;
         out.path = Some(path).filter(|_| project.merged().is_none());
         out.files.extend(out.path.clone());
         out
