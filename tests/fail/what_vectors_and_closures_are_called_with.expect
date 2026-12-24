@@ -1,0 +1,65 @@
+warning[W0521]: `self` is `mut` but never changed
+ --> tests/fail/what_vectors_and_closures_are_called_with.dream:2:26
+  |
+2 | impl Lines { fn each(mut self, f: fn(u32)) { f(1) } }
+  |                          ^^^^
+  = a plain parameter `self` lets callers keep using it
+
+error[E0112]: `each` is a method with arguments; call it with `each(..)`
+ --> tests/fail/what_vectors_and_closures_are_called_with.dream:8:5
+  |
+8 |     l.each | x | Out.println("{x}")
+  |     ^^^^^^
+  = a closure without the parentheses of the call has its body in braces: `each |..| { .. }`
+
+error[E0111]: there is no `x` in scope
+ --> tests/fail/what_vectors_and_closures_are_called_with.dream:8:14
+  |
+8 |     l.each | x | Out.println("{x}")
+  |              ^
+
+error[E0111]: there is no `x` in scope
+ --> tests/fail/what_vectors_and_closures_are_called_with.dream:8:32
+  |
+8 |     l.each | x | Out.println("{x}")
+  |                                ^
+
+error[E0112]: `each` is a method with arguments; call it with `each(..)`
+ --> tests/fail/what_vectors_and_closures_are_called_with.dream:9:5
+  |
+9 |     l.each || Out.println("")
+  |     ^^^^^^
+  = a closure without the parentheses of the call has its body in braces: `each |..| { .. }`
+
+error[E0200]: expected `bool`, found `()`
+ --> tests/fail/what_vectors_and_closures_are_called_with.dream:9:15
+  |
+9 |     l.each || Out.println("")
+  |               ^^^^^^^^^^^^^^^
+
+error[E0207]: `+%` cannot be applied to `Simd<u8, 16>` and `Simd<u8, 16>`
+  --> tests/fail/what_vectors_and_closures_are_called_with.dream:11:13
+   |
+11 |     var b = a +% a
+   |             ^^^^^^
+   = `+`, `-` and `*` of vectors wrap in every lane, `add_saturating` and `sub_saturating` stop at the ends of the type
+   = try: var b = a + a
+
+error[E0300]: `new` needs the service `Alloc`, which is not available here
+  --> tests/fail/what_vectors_and_closures_are_called_with.dream:15:17
+   |
+ 4 | fn main()
+   |    ---- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+...
+15 |     let c = Box.new(4)
+   |                 ^^^
+   = try: needs Out, Alloc
+
+error[E0112]: `Box<i64>` has no field or method `into_inner`
+  --> tests/fail/what_vectors_and_closures_are_called_with.dream:16:38
+   |
+16 |     Out.println("{b.to_array():?} {c.into_inner()}")
+   |                                      ^^^^^^^^^^ write `unbox`
+   = try: Out.println("{b.to_array():?} {c.unbox()}")
+
+8 errors, 1 warning; `dream explain E0112` tells more

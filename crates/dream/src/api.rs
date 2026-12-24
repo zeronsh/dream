@@ -9,9 +9,9 @@ use std::process::ExitCode;
 
 const MOST_FOUND: usize = 25;
 const WITHIN_THE_COMPILER: &[&str] = &["std.intrinsics", "std.rt", "std.sys", "std.prim", "std.ptr", "std.prelude", "std.pow10"];
-const PRIMITIVES: &[&str] = &["str", "char", "[T]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool", "ptr<T>"];
+const PRIMITIVES: &[&str] = &["str", "char", "[T]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool", "ptr<T>", "Simd<T, N>"];
 const LENDERS: &[(&str, &str)] = &[("Vec", "[T]"), ("String", "str")];
-const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("ptr", "ptr<T>"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
+const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("ptr", "ptr<T>"), ("Simd", "Simd<T, N>"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
 
 const SAME: &[&[&str]] = &[
     &["print", "stdout", "output", "write", "println"],

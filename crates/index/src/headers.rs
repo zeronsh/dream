@@ -143,8 +143,9 @@ impl Index<'_> {
 
     pub fn impls_on_primitive(&self, name: &str) -> Vec<DefId> {
         let of_slices = |i: &dream_thir::Impl| name == "[T]" && matches!(i.ty.kind(), dream_thir::TyKind::Slice(_));
+        let of_vectors = |i: &dream_thir::Impl| name == "Simd<T, N>" && matches!(i.ty.kind(), dream_thir::TyKind::Simd(..));
         let named = |i: &dream_thir::Impl| i.ty.as_adt().is_none() && self.program.ty_str(i.ty) == name;
-        let mut out: Vec<DefId> = self.program.impls.iter().filter(|(_, i)| of_slices(i) || named(i)).map(|(d, _)| *d).collect();
+        let mut out: Vec<DefId> = self.program.impls.iter().filter(|(_, i)| of_slices(i) || of_vectors(i) || named(i)).map(|(d, _)| *d).collect();
         out.sort();
         out
     }

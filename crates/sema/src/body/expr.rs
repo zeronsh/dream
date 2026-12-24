@@ -750,7 +750,15 @@ impl<'a> Fcx<'a> {
                 d
             }
         } else {
-            Diag::error("E0207", span, format!("`{s}` cannot be applied to {} and {}", self.quoted(a), self.quoted(b)))
+            let d = Diag::error("E0207", span, format!("`{s}` cannot be applied to {} and {}", self.quoted(a), self.quoted(b)));
+            match s.trim_end_matches(['%', '|']) {
+                plain if matches!(a.kind(), TyKind::Simd(..)) && s.len() == 2 && matches!(plain, "+" | "-" | "*") => {
+                    let d = d.note("`+`, `-` and `*` of vectors wrap in every lane, `add_saturating` and `sub_saturating` stop at the ends of the type");
+                    let between = Span::new(at.hi, bt.lo.max(at.hi));
+                    if s.ends_with('%') { d.replace(between, self.cx.sm.text(between).replacen(s, plain, 1)) } else { d }
+                }
+                _ => d,
+            }
         };
         self.diags.push(d);
         let t = if op.is_compare() { Ty::BOOL } else { Ty::ERROR };

@@ -106,6 +106,7 @@ const MEMBERS: &[Word] = &[
     word(&["is_lowercase", "is_ascii_lowercase", "islower", "is_lower"], "", Some("is_ascii_lower")),
     word(&["is_lowercase", "is_ascii_lowercase", "islower"], "", Some("is_lower")),
     word(&["to_digit"], "", Some("digit")),
+    word(&["into_inner", "into_value"], "", Some("unbox")),
     word(&["substring", "substr", "slice", "subslice"], "a part is written `x[from..to]`", None),
     word(&["charAt", "char_at"], "a byte is `text[i]`, a character `text.chars().nth(i)`", None),
     word(&["reversed"], "backwards: `for x in xs.rev()`; in place: `xs.reverse()`", None),

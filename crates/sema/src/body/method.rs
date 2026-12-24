@@ -343,7 +343,9 @@ impl<'a> Fcx<'a> {
                 self.diags.push(Diag::error("E0112", span, format!("`{0}` is a constant of the type, not a part of the value: write `{1}.{0}`", name.sym, self.show(t))));
                 return self.error(span);
             }
-            self.diags.push(Diag::error("E0112", span, format!("`{0}` is a method with arguments; call it with `{0}(..)`", name.sym)));
+            let d = Diag::error("E0112", span, format!("`{0}` is a method with arguments; call it with `{0}(..)`", name.sym));
+            let follows = self.cx.sm.text(Span::new(span.hi, span.hi + 2));
+            self.diags.push(if follows == " |" { d.note(format!("a closure without the parentheses of the call has its body in braces: `{} |..| {{ .. }}`", name.sym)) } else { d });
             return self.error(span);
         }
         self.no_member(t, name, false, None);

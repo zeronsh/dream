@@ -1,0 +1,17 @@
+struct Lines { n: u32 = 0 }
+impl Lines { fn each(mut self, f: fn(u32)) { f(1) } }
+
+fn main()
+    needs Out
+{
+    var l = Lines {}
+    l.each | x | Out.println("{x}")
+    l.each || Out.println("")
+    let a: Simd<u8, 16> = Simd.splat(3)
+    var b = a +% a
+    b = b *% a
+    b = b +| a
+    b +%= a
+    let c = Box.new(4)
+    Out.println("{b.to_array():?} {c.into_inner()}")
+}
