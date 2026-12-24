@@ -237,6 +237,7 @@ fn keeps_promises(f: &Function, pointers: &Pointers, copied: &Copied, calls: &[G
         Root::Param(k) => is_alone(f.sig.params[k as usize].flags) && pointers.private(root),
         _ => false,
     };
+    let is_constant = matches!(root, Root::Global(g) if !pointers.cx.global(g).writable);
     calls.iter().all(|c| {
         let params = &pointers.cx.m.decls[c.to].sig.params;
         let own = params[c.as_param];
@@ -245,6 +246,9 @@ fn keeps_promises(f: &Function, pointers: &Pointers, copied: &Copied, calls: &[G
         !unmet
             && f.vals[c.args].iter().zip(params).enumerate().all(|(k, (v, p))| {
                 if k == c.as_param || !f.ty(*v).is_ptr() || !wants_all(&own) && !wants_all(p) {
+                    return true;
+                }
+                if is_constant && !wants_all(&own) && is_alone(p.flags) && pointers.root(*v) != root {
                     return true;
                 }
                 let read_from = slot_of(f, *v).and_then(|s| chosen.get(&s)).map(|c| c.from);
