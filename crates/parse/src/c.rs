@@ -317,7 +317,7 @@ impl Parser<'_> {
         let place = self.made_call(at_home("foreign_place", INTRINSICS), &[(Mode::Read, symbol)], s);
         let found = self.made_call(at_home("found", C), &[(Mode::Read, place)], s);
         let body = self.made_block(vec![], found, s);
-        let decl = FnDecl { flavor: FnFlavor::Normal, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
+        let decl = FnDecl { flavor: FnFlavor::Normal, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, fails_from: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
         Ok((name, ItemKind::Fn(decl)))
     }
 
@@ -482,7 +482,7 @@ impl Parser<'_> {
             let requires = self.ast.expr_lists.extend(requires.into_iter().chain(failures.iter().map(|f| f.cond)));
             let ensures = self.ast.expr_lists.extend(ensures);
             let needs = needs.unwrap_or(List::EMPTY);
-            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, from, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() }), None));
+            return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, from, needs, fails, fails_from: List::EMPTY, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() }), None));
         }
         if is_optional {
             let (name, kind) = self.function_that_may_miss(name, symbol, &given, &written, result)?;
@@ -499,7 +499,7 @@ impl Parser<'_> {
         let fails = self.ast.ty_lists.extend(failures.iter().map(|f| f.ty).collect::<Vec<_>>());
         let requires = self.ast.expr_lists.extend(requires);
         let ensures = self.ast.expr_lists.extend(ensures);
-        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens: TokenRange::default() }), is_plain.then_some((symbol, by_address))))
+        Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from, needs, fails, fails_from: List::EMPTY, requires, ensures, body, body_tokens: TokenRange::default() }), is_plain.then_some((symbol, by_address))))
     }
 
     fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u32, TyId)> {
@@ -658,7 +658,7 @@ impl Parser<'_> {
         };
         let body = self.made_block(vec![], place, s);
         let ret = self.made_ty(sym::PTR, &[ty], s);
-        let decl = FnDecl { flavor: FnFlavor::Normal, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures, body, body_tokens: TokenRange::default() };
+        let decl = FnDecl { flavor: FnFlavor::Normal, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, fails_from: List::EMPTY, requires: List::EMPTY, ensures, body, body_tokens: TokenRange::default() };
         Ok((name, ItemKind::Fn(decl)))
     }
 
@@ -677,7 +677,7 @@ impl Parser<'_> {
         let body = self.made_block(vec![], place, s);
         let ret = self.made_ty(sym::PTR, &[ty], s);
         let flavor = FnFlavor::Normal;
-        let decl = FnDecl { flavor, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
+        let decl = FnDecl { flavor, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, fails_from: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
         Ok((name, ItemKind::Fn(decl)))
     }
 

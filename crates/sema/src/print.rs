@@ -95,6 +95,7 @@ impl Printer<'_> {
                     let _ = write!(self.o, " {w} {}", l.iter().map(|t| if s.shared.contains(t) { format!("shared {}", p.ty_str(*t)) } else { p.ty_str(*t) }).collect::<Vec<_>>().join(", "));
                 }
             }
+            self.o += &self.origins(&s.from, Origin::ERROR);
         } else if let Some(t) = p.consts.get(&self.owner) {
             let _ = write!(self.o, ": {}", p.ty_str(*t));
         }
@@ -122,7 +123,8 @@ impl Printer<'_> {
     fn origins(&self, from: &[Origin], into: u32) -> String {
         let Some(sources) = Origin::of(from, into) else { return String::new() };
         let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.name(*l)).collect();
-        format!(" from ({})", names.join(", "))
+        let alloc = (sources & Origin::ALLOC != 0).then(|| "Alloc".to_string());
+        format!(" from ({})", names.into_iter().chain(alloc).collect::<Vec<_>>().join(", "))
     }
     fn param(&self, l: LocalId) -> String {
         let x = &self.b.locals[l];

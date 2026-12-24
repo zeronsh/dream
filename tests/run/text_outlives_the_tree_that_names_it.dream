@@ -1,0 +1,71 @@
+enum Expr { Num(u64), Name(str), Sum(Box<Expr>, Box<Expr>), All(Vec<Expr>) }
+
+fn first_name(e: Expr) -> str {
+    match e {
+        Num(_) => ""
+        Name(n) => n
+        Sum(a, b) => {
+            let found = first_name(a)
+            if found.is_empty() { first_name(b) } else { found }
+        }
+        All(items) => {
+            for x in items {
+                let found = first_name(x)
+                if !found.is_empty() { return found }
+            }
+            ""
+        }
+    }
+}
+
+fn read(text: str) -> Expr from text
+    needs Alloc
+{
+    var all: Vec<Expr> = []
+    for w in text.split(" ") {
+        all.push(if w.to_u64() is Some(n) { Expr.Num(n) } else { Expr.Name(w) })
+    }
+    Expr.Sum(Box.new(Expr.Num(1)), Box.new(Expr.All(move all)))
+}
+
+fn name_in(text: str) -> str {
+    provide Alloc = Arena.new(4096)
+    let e = read(text)
+    first_name(e)
+}
+
+fn meaning(text: str, name: str) -> str {
+    provide Alloc = Arena.new(4096)
+    var known: Map<str, str> = Map.new()
+    for line in text.split(";") {
+        if line.split_once("=") is Some((k, v)) { known.insert(k, v) }
+    }
+    known.get(name) else { "unknown" }
+}
+
+fn kept_while_the_map_changes(text: str) -> str
+    needs Alloc
+{
+    var known: Map<str, str> = Map.new()
+    known.insert("a", text)
+    let found = known.get("a") else { "" }
+    known.insert("a", "other")
+    known.clear()
+    found
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let text = "1 2 three 4".to_string()
+    let names = "far=away;near=here".to_string()
+    let name = name_in(text)
+    let far = meaning(names, "far")
+    let none = meaning(names, "nowhere")
+    let kept = kept_while_the_map_changes(text)
+    {
+        provide Alloc = Arena.new(4096)
+        let filler = ["zzzzzzzz"; 100].to_vec()
+        Out.println("{name} {far} {none} {kept} {filler.len}")
+    }
+}

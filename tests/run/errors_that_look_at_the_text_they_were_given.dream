@@ -1,0 +1,128 @@
+enum Trouble { Unknown(str), Unexpected { found: str, wanted: str }, Ended }
+enum Expr { Num(u64), Name(str), Sum(Box<Expr>, Box<Expr>), Call { name: str, args: Vec<Expr> } }
+
+struct Parser {
+    src: str
+    pos: usize = 0
+}
+
+impl Parser {
+    fn skip(mut self) {
+        while self.pos < self.src.len() && self.src.bytes()[self.pos] == b' ' { self.pos += 1 }
+    }
+    fn word(mut self) -> str {
+        self.skip()
+        let from = self.pos
+        while self.pos < self.src.len() && self.src.bytes()[self.pos].is_alnum() { self.pos += 1 }
+        self.src[from..self.pos]
+    }
+    fn eat(mut self, c: u8) -> bool {
+        self.skip()
+        let is_there = self.pos < self.src.len() && self.src.bytes()[self.pos] == c
+        if is_there { self.pos += 1 }
+        is_there
+    }
+    fn part(mut self) -> Expr from self
+        needs Alloc
+        fails Trouble from self
+    {
+        let w = self.word()
+        if w.is_empty() {
+            if self.pos == self.src.len() { fail Trouble.Ended }
+            fail Trouble.Unexpected { found: self.src[self.pos..], wanted: "a name" }
+        }
+        if w.to_u64() is Some(n) { return Expr.Num(n) }
+        if !self.eat(b'(') { return Expr.Name(w) }
+        var args: Vec<Expr> = []
+        while !self.eat(b')') {
+            args.push(self.sum()?)
+            _ = self.eat(b',')
+        }
+        Expr.Call { name: w, move args }
+    }
+    fn sum(mut self) -> Expr from self
+        needs Alloc
+        fails Trouble from self
+    {
+        var left = self.part()?
+        while self.eat(b'+') {
+            let right = self.part()?
+            left = Expr.Sum(Box.new(move left), Box.new(move right))
+        }
+        left
+    }
+}
+
+fn value(e: Expr, names: Map<str, u64>) -> u64
+    fails Trouble from e
+{
+    match e {
+        Num(n) => n
+        Name(n) => names.get(n) else { fail Trouble.Unknown(n) }
+        Sum(a, b) => value(a, names)? + value(b, names)?
+        Call { name, args } => {
+            if name != "sum" { fail Trouble.Unknown(name) }
+            var all = 0u64
+            for a in args { all += value(a, names)? }
+            all
+        }
+    }
+}
+
+fn worth(src: str) -> u64
+    fails Trouble from src
+{
+    provide Alloc = Arena.new(4096)
+    var names: Map<str, u64> = Map.new()
+    names.insert("x", 2)
+    var p = Parser { src }
+    let e = p.sum()?
+    value(e, names)?
+}
+
+fn told(t: Trouble)
+    needs Out
+{
+    match t {
+        Unknown(n) => Out.println("unknown {n}")
+        Unexpected { found, wanted } => Out.println("found {found}, wanted {wanted}")
+        Ended => Out.println("ended")
+    }
+}
+
+trait Reader {
+    fn read(self, src: str) -> u64
+        needs Alloc
+        fails Trouble from src
+}
+
+struct Digits {}
+
+impl Reader for Digits {
+    fn read(self, src: str) -> u64
+        needs Alloc
+        fails Trouble
+    {
+        let clean: String = src.replace("_", "")
+        clean.to_u64() else { fail Trouble.Unexpected { found: src, wanted: "digits" } }
+    }
+}
+
+fn both<R: Reader>(r: R, a: str, b: str) -> u64
+    fails Trouble from (a, b)
+{
+    provide Alloc = Arena.new(256)
+    r.read(a)? + r.read(b)?
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for text in ["1 + x + 3", "sum(x, 2, x + 1)", "1 + ;", "1 +", "far(1)", "x + y"] {
+        let own = text.to_string()
+        Out.println("{worth(own) catch { e => { told(e); continue } }}")
+    }
+    let (a, b) = ("1_000".to_string(), "2x".to_string())
+    Out.println("{both(Digits {}, a, a) else { 0 }}")
+    _ = both(Digits {}, a, b) catch { e => { told(e); 0 } }
+}

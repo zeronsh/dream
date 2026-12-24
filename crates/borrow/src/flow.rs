@@ -409,8 +409,8 @@ impl Builder<'_> {
         for (i, q) in sig.params.iter().enumerate().filter(|(_, q)| q.mode == Mode::Mut) {
             let Some(set) = Origin::of(&sig.from, i as u32) else { continue };
             let makes = self.shape(cx, q.ty.subst(args)).generics();
-            let mut from = Need::default();
-            for j in bits(set as u64) {
+            let mut from = Need { ambient: set & Origin::ALLOC != 0, ..Need::default() };
+            for j in bits((set & !Origin::ALLOC) as u64) {
                 let s = self.shape(cx, sig.params[j].ty.subst(args));
                 from.callbacks |= takes_callbacks(self.p, sig.params[j].ty, args.len());
                 from.explicit |= s.explicit != 0 || sig.params[j].mode != Mode::Move && !is_scalar(sig.params[j].ty);
@@ -520,7 +520,7 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.into == Origin::RESULT { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
+        let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
         if kept.is_none() && sig.params.len() <= MAX_PARAMS && ambient & SERVICES != 0 && !sig.needs.iter().any(|s| self.lends_owners(*s)) {
             let given = flow.callbacks.iter_mut().flatten().flat_map(|c| &mut c.params).map(|a| &mut a.from);
             let sinks = [&mut flow.result, &mut flow.error, &mut flow.item].into_iter().chain(&mut flow.params).chain(given);
@@ -549,11 +549,16 @@ impl Builder<'_> {
         Flow { hands_out, params, ..flow }
     }
 
-    fn unable(&self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
+    fn unable(&mut self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
         let wanted = Viewed::of(self.p, out);
         let mut r = [0; 3];
+        let hides_addresses = self.props.of(self.p, out) & props::COPIED_OWNERS != 0;
         for (i, q) in sig.params.iter().enumerate() {
             let offered = Viewed::of(self.p, q.1);
+            if !hides_addresses && wanted.never_looks_into(self.p, q.1) {
+                r[TOP] |= source(i, OWNED);
+                r[DEEP] |= source(i, OWNED);
+            }
             for (slot, wanted) in [(TOP, &wanted.top), (DEEP, &wanted.deep)] {
                 let supplied = |m: Ty| wanted.iter().any(|w| contains(self.p, m, *w, *w != Ty::STR));
                 if callback_type(q.1, generics).is_some() && !wanted.contains(&Ty::ERROR) {
@@ -689,6 +694,7 @@ impl Builder<'_> {
             }
         }
         let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all & !captured, silent, sig.ambient, &mut made)).collect();
+        let unsaid = if sig.in_callback || sig.keeps || sig.from.is_empty() { 0 } else { ALLOC };
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over & !said_by_type(s),
@@ -696,7 +702,7 @@ impl Builder<'_> {
                 None if slot == OWNED => all & REGIONS & !opaque & !if shares { 0 } else { kept_by_owner },
                 None => all & !unable[slot],
                 Some(i) if slot == OWNED => source(i, OWNED) | handed_over & !said_by_type(s),
-                Some(i) => handed_in | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
+                Some(i) => handed_in & !unsaid | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
             };
             let gather = |set: u64, slots: &[usize]| bits(set).filter_map(|g| generic.get(g)).fold(0, |a, k| slots.iter().fold(a, |a, s| a | k[*s]));
             let kept = own.map_or(0, |i| if s.generics() != 0 { source(i, OWNED) | source(i, TOP) | source(i, DEEP) } else { 0 });
@@ -712,7 +718,8 @@ impl Builder<'_> {
         let failed = self.shape_of_all(&cx, sig.fails);
         let mut shares = |t: Ty| self.props.of(self.p, t) & props::COPIED_OWNERS != 0;
         let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
-        let error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
+        let grown = (0..n).filter(|i| sig.params[*i].0 == Mode::Mut).fold(0, |a, i| a | source(i, OWNED));
+        let mut error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
         let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
         let callbacks_given = (0..n).filter(|i| sig.params[*i].0 == Mode::Move && is_kept(sig.params[*i].1)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
         let mut params: Vec<Sink> = Vec::with_capacity(n);
@@ -788,12 +795,13 @@ impl Builder<'_> {
             };
             let s = self.shape(&cx, content);
             let unable = if s.generics() == 0 { self.unable(sig, generics, content) } else { [0; 3] };
-            let given = sources_of(o.from & !(1 << i)) & all;
+            let given = sources_of(o.from & !(1 << i)) & all | listed(o.from) & sig.ambient;
             let owned = sink(&s, None, unable, true)[OWNED] & given;
             let taken = |slot: usize| if s.generics() != 0 || s.explicit >> slot & 1 != 0 { given & !unable[slot] } else { 0 };
             let own = sources_of(1 << i);
-            let kept = narrowed(params[i], o.from | 1 << i);
+            let kept = narrowed(params[i], o.from | 1 << i, sig.in_callback, grown);
             let views = if is_slice { [0, taken(TOP) | taken(DEEP)] } else { [taken(TOP), taken(DEEP)] };
+            let views = views.map(|v| if v & grown & !own != 0 { v | ALLOC & sig.ambient } else { v });
             let its = if sig.params[i].0 == Mode::Move { own } else { 0 };
             params[i] = [kept[OWNED] | owned & !own | its & ALL_OWNED, kept[TOP] | views[0] | its, kept[DEEP] | views[1] | its];
         }
@@ -809,17 +817,20 @@ impl Builder<'_> {
             item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t) } else { [0; 3] }, true);
             result = [all & REGIONS, all, item[0] | item[1] | item[2]];
         }
+        let widened = |s: Sink, of: &Shape, set: u32| {
+            let given = (sources_of(set) & all | listed(set) & sig.ambient) & if sig.in_callback { !PLACES } else { !0 };
+            let s = narrowed(s, set, sig.in_callback, grown);
+            if of.generics() == 0 { s } else { [s[OWNED] | given & REGIONS, s[TOP] | given, s[DEEP] | given] }
+        };
+        if let Some(set) = Origin::of(&sig.from, Origin::ERROR) {
+            error = widened(error, &failed, set);
+        }
         if let Some(set) = Origin::of(&sig.from, Origin::RESULT) {
-            let given = sources_of(set) & all & if sig.in_callback { !PLACES } else { !0 };
-            let widened = |s: Sink, of: &Shape| {
-                let s = narrowed(s, set);
-                if of.generics() == 0 { s } else { [s[OWNED] | given & REGIONS, s[TOP] | given, s[DEEP] | given] }
-            };
             if let Some(t) = item_ty {
-                item = widened(item, &self.shape(&cx, t));
+                item = widened(item, &self.shape(&cx, t), set);
                 result[DEEP] = item[0] | item[1] | item[2];
             } else {
-                result = widened(result, &ret);
+                result = widened(result, &ret, set);
             }
         }
         let given = item_ty.unwrap_or(sig.ret);
@@ -859,9 +870,15 @@ impl Builder<'_> {
 pub fn sources_of(params: u32) -> Sources {
     bits(params as u64).filter(|i| *i < MAX_PARAMS).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE))
 }
-fn narrowed(sink: Sink, params: u32) -> Sink {
-    let others = sources_of(!params);
-    [sink[OWNED], sink[TOP] & !others, sink[DEEP] & !others]
+fn listed(set: u32) -> Sources {
+    SERVICES | if set & Origin::ALLOC != 0 { ALLOC } else { 0 }
+}
+fn narrowed(sink: Sink, set: u32, in_callback: bool, grown: Sources) -> Sink {
+    let views = |from: Sources| {
+        let from = from & !sources_of(!set);
+        if in_callback || set & Origin::ALLOC != 0 || from & grown != 0 { from } else { from & !ALLOC }
+    };
+    [sink[OWNED], views(sink[TOP]), views(sink[DEEP])]
 }
 
 pub fn callback_type(t: Ty, generics: &Generics) -> Option<&'static FnTy> {
@@ -1104,7 +1121,7 @@ impl<'p> Flows<'p> {
 }
 
 fn is_open(t: Ty) -> bool {
-    !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Ptr(_) | TyKind::Error)
+    !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Ptr(_) | TyKind::Error)
 }
 fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
     match t.kind() {
@@ -1137,6 +1154,10 @@ impl Viewed {
         let mut v = Viewed::default();
         v.walk(p, t, false, false);
         v
+    }
+    pub fn never_looks_into(&self, p: &Program, owner: Ty) -> bool {
+        let mut wanted = self.top.iter().chain(&self.deep).peekable();
+        wanted.peek().is_some() && !wanted.any(|w| contains(p, owner, *w, true))
     }
     fn walk(&mut self, p: &Program, t: Ty, behind: bool, inside: bool) {
         if self.seen.contains(&(t, behind)) {
@@ -1214,7 +1235,7 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
             TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) => recast(x),
             _ => next == 0 && matches!(memory.kind(), TyKind::Slice(_)) && recast(t),
         };
-        if found || recast || !inner && is_open(t) || work.len() > MOST_TYPES {
+        if found || recast || !inner && is_open(t) || behind_address(p, t) == Some(Ty::UNIT) || work.len() > MOST_TYPES {
             return true;
         }
         let mut add = |x: Ty| {

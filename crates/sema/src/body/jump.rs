@@ -172,12 +172,13 @@ impl Fcx<'_> {
         if !self.fits_its_model(wanted, span) {
             return Some(self.error(span));
         }
-        let made = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, if wanted.from.is_empty() { &[] } else { &sig.from }, wanted.like);
+        let stated = Origin::in_types(&sig.from);
+        let made = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, if wanted.from.is_empty() { &[] } else { &stated }, wanted.like);
         if !self.s.infer.unify(want, made) {
             self.mismatch(span, want, made);
             return Some(self.error(span));
         }
-        if wanted.from.is_empty() && sig.from.iter().any(|o| o.into != Origin::RESULT) {
+        if wanted.from.is_empty() && sig.from.iter().any(|o| !o.is_given_back()) {
             self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note("it stores views in what it is given, and callers only know what the type says: write the same `from` there").label(def_span(self.cx, d), "defined here"));
         }
         Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))

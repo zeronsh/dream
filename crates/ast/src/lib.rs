@@ -199,6 +199,7 @@ pub struct FnDecl {
     pub from: List<Ident>,
     pub needs: List<TyId>,
     pub fails: List<TyId>,
+    pub fails_from: List<Ident>,
     pub requires: List<ExprId>,
     pub ensures: List<ExprId>,
     pub body: ExprId,
@@ -422,10 +423,10 @@ impl Ast {
         }
     }
     pub fn origins(&self, items: usize, tys: usize, [params, of_types, of_closures]: [usize; 3]) -> impl Iterator<Item = List<Ident>> {
-        let result = |k: &ItemKind| if let ItemKind::Fn(f) = k { f.from } else { List::EMPTY };
+        let results = |k: &ItemKind| if let ItemKind::Fn(f) = k { [f.from, f.fails_from] } else { [List::EMPTY; 2] };
         let of_type = |k: &TyKind| if let TyKind::Fn { from, .. } = k { *from } else { List::EMPTY };
         let params = self.params.raw[params..].iter().map(|p| p.from).chain(self.fn_ty_params.raw[of_types..].iter().map(|p| p.from)).chain(self.closure_params.raw[of_closures..].iter().map(|p| p.from));
-        params.chain(self.items.raw[items..].iter().map(move |i| result(&i.kind))).chain(self.tys.raw[tys..].iter().map(move |t| of_type(&t.kind))).filter(|l| !l.is_empty())
+        params.chain(self.items.raw[items..].iter().flat_map(move |i| results(&i.kind))).chain(self.tys.raw[tys..].iter().map(move |t| of_type(&t.kind))).filter(|l| !l.is_empty())
     }
     pub fn written_tokens(&self) -> &[Token] {
         &self.tokens[..self.written.min(self.tokens.len())]

@@ -79,7 +79,15 @@ pub struct Origin {
 }
 impl Origin {
     pub const RESULT: u32 = u32::MAX;
-    pub const MOST: usize = 32;
+    pub const ERROR: u32 = u32::MAX - 1;
+    pub const MOST: usize = 31;
+    pub const ALLOC: u32 = 1 << 31;
+    pub fn in_types(from: &[Origin]) -> Vec<Origin> {
+        from.iter().filter(|o| o.into != Origin::ERROR).map(|o| Origin { from: o.from & !Origin::ALLOC, ..*o }).filter(|o| o.from != 0).collect()
+    }
+    pub fn is_given_back(self) -> bool {
+        self.into >= Origin::ERROR
+    }
     pub fn of(from: &[Origin], into: u32) -> Option<u32> {
         from.iter().find(|c| c.into == into).map(|c| c.from)
     }

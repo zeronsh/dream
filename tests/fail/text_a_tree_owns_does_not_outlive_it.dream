@@ -1,0 +1,45 @@
+enum Expr { Num(Box<u64>), Name(str), Text(String), Sum(Box<Expr>, Box<Expr>) }
+
+fn first_name(e: Expr) -> str {
+    match e {
+        Num(_) => ""
+        Name(n) => n
+        Text(t) => t
+        Sum(a, _) => first_name(a)
+    }
+}
+
+fn from_the_tree(text: str) -> str {
+    provide Alloc = Arena.new(4096)
+    let e = Expr.Text("{text}!")
+    first_name(e)
+}
+
+fn made_for_the_map(text: str) -> str {
+    provide Alloc = Arena.new(4096)
+    var known: Map<str, str> = Map.new()
+    known.insert("a", "{text}!")
+    known.get("a") else { "" }
+}
+
+fn owned_by_the_map(text: str) -> str {
+    provide Alloc = Arena.new(4096)
+    var known: Map<str, String> = Map.new()
+    known.insert("a", text.to_string())
+    match known.get("a") {
+        Some(found) => found[..]
+        None => ""
+    }
+}
+
+fn gone_with_the_map(text: str) -> String
+    needs Alloc
+{
+    var known: Map<str, String> = Map.new()
+    known.insert("a", text.to_string())
+    let found = known.get("a") else { return "" }
+    known.clear()
+    found.to_string()
+}
+
+fn main() {}

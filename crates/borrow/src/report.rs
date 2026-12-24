@@ -289,6 +289,20 @@ impl<'a> Checker<'a> {
         {
             d.notes = vec![way];
         }
+        if let Token::Region { handler } = self.s.tokens.all[t as usize]
+            && self.is_alloc_handler(handler)
+            && let Some(callee) = self.fails_from_anywhere(e)
+            && let [d] = &mut self.diags[known..]
+        {
+            d.notes.push(format!("or say in the signature of `{callee}` what its error looks at, as in `fails .. from self`: then it holds nothing from `Alloc`"));
+        }
+    }
+    fn fails_from_anywhere(&self, e: ExprId) -> Option<Symbol> {
+        let ExprKind::Propagate { call, .. } = self.b.exprs[e].kind else { return None };
+        let ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }, .. } = self.b.exprs[call].kind else { return None };
+        let sig = self.p.sig(def);
+        let has_views = sig.params.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::Adt(..))));
+        (has_views && Origin::of(&sig.from, Origin::ERROR).is_none()).then(|| self.p.defs[def].name)
     }
     fn owned_field(&self, e: ExprId) -> Option<String> {
         let e = self.value_of(e);
@@ -312,12 +326,18 @@ impl<'a> Checker<'a> {
         Some(format!("an error outlives the function, so it owns what it tells: declare {place} and fill it with a copy (`{copy}`)"))
     }
     pub fn report_escape(&mut self, t: u32, span: Span, what: &str) {
-        let is_unlisted = |s: u32| self.source_of(t).is_some_and(|i| s >> i & 1 == 0);
-        if what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_some_and(is_unlisted) {
-            return self.report_unlisted_result(t, span);
+        let into = match what {
+            "the result" => Some(Origin::RESULT),
+            "the error" if self.runs.is_empty() => Some(Origin::ERROR),
+            _ => None,
+        };
+        if let Some(into) = into
+            && self.flow.and_then(|f| f.sources(into)).is_some_and(|s| self.source_bit(t).is_some_and(|b| s & b == 0))
+        {
+            return self.report_unlisted(into, t, span);
         }
         if what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_none() && self.source_of(t).is_some() && self.may_be_a_view_unsaid() {
-            return self.report_unlisted_result(t, span);
+            return self.report_unlisted(Origin::RESULT, t, span);
         }
         let d = match self.s.tokens.all[t as usize] {
             Token::Loan { root, site, .. } if self.temps.iter().any(|(e, r)| *r == root && matches!(self.b.exprs[*e].kind, ExprKind::Coerce(Coercion::Behind, x) if self.is_place(x))) => {
@@ -397,6 +417,7 @@ impl<'a> Checker<'a> {
             Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
             Token::Region { handler } if self.ends_with_its_call(handler) => "memory of this call".into(),
             Token::Region { .. } => "memory of this `provide` block".into(),
+            Token::Caller { alloc: true } => "memory of `Alloc`".into(),
             Token::Caller { .. } => "memory of a service".into(),
         };
         let d = Diag::error("E0505", span, format!("this stores {from} in `{name}`, which the caller keeps"));
@@ -405,7 +426,8 @@ impl<'a> Checker<'a> {
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
-                Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, i),
+                Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
+                None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
@@ -423,14 +445,33 @@ impl<'a> Checker<'a> {
         };
         self.param_index(l).filter(|i| *i < Origin::MOST)
     }
-    fn say_from(&self, d: Diag, into: u32, source: usize) -> Diag {
+    pub fn source_bit(&self, t: u32) -> Option<u32> {
+        match self.s.tokens.all[t as usize] {
+            Token::Caller { alloc: true } => Some(Origin::ALLOC),
+            _ => self.source_of(t).map(|i| 1 << i),
+        }
+    }
+    fn holder_name(&self, into: u32) -> String {
+        match into {
+            Origin::RESULT => "the result".into(),
+            Origin::ERROR => "the error".into(),
+            i => format!("`{}`", self.root_text(self.b.params[i as usize].0)),
+        }
+    }
+    fn say_from(&self, d: Diag, into: u32, source: u32) -> Diag {
+        let what = self.holder_name(into);
+        if source == Origin::ALLOC {
+            let own = if into >= Origin::ERROR { 0 } else { 1 << into };
+            let clause = self.clause(self.flow.and_then(|f| f.sources(into)).unwrap_or(0) & !own | source);
+            return d.note(format!("the signature has to say it: `{}` after the type of {what}", clause.trim_start()));
+        }
         let name = |i: usize| self.root_text(self.b.params[i].0);
-        let what = if into == Origin::RESULT { "the result".to_string() } else { format!("`{}`", name(into as usize)) };
+        let source = source.trailing_zeros() as usize;
         let copy = "store an owned copy (`.to_string()`, `.clone()`) or an index";
         if self.checks_contract && into == 0 && flow::Flows::contract(self.p, self.def).1 {
             return d.note(format!("a handler keeps only what is moved into it: `move {}` in the service and here; otherwise {copy}", name(source)));
         }
-        let listed = self.flow.filter(|_| source as u32 == into).and_then(|f| f.sources(into)).unwrap_or(0);
+        let listed = self.flow.filter(|_| into >= Origin::ERROR || source as u32 == into).and_then(|f| f.sources(into)).unwrap_or(0);
         let clause = self.clause(listed | 1 << source);
         if self.checks_contract {
             return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `{}`; otherwise {copy}", clause.trim_start()));
@@ -441,9 +482,9 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         self.report(d);
         if self.diags.len() > known
-            && let Some(source) = self.source_of(t).filter(|_| !self.checks_contract)
+            && let Some(source) = self.source_bit(t).filter(|b| !self.checks_contract && (*b != Origin::ALLOC || into < Origin::ERROR || self.flow.and_then(|f| f.sources(into)).is_some()))
         {
-            self.unannounced.push((known, into, source as u32));
+            self.unannounced.push((known, into, source));
         }
     }
     fn may_be_a_view_unsaid(&self) -> bool {
@@ -455,15 +496,18 @@ impl<'a> Checker<'a> {
             hidden.unwrap_or(s.ret).any(&mut |t| matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }))
         })
     }
-    pub fn report_unlisted_result(&mut self, t: u32, span: Span) {
-        let Some(source) = self.source_of(t) else { return };
+    pub fn report_unlisted(&mut self, into: u32, t: u32, span: Span) {
+        let Some(source) = self.source_bit(t) else { return };
         let one = self.s.sets.one(t);
-        self.note_sources(Origin::RESULT, [one, Set::EMPTY]);
-        let name = self.root_text(self.b.params[source].0);
-        let unsaid = if self.flow.and_then(|f| f.sources(Origin::RESULT)).is_some() { "`from` does not list" } else { "the signature does not say" };
-        let d = Diag::error("E0504", span, format!("the result holds a view from `{name}`, which {unsaid}"));
-        let d = self.say_from(d, Origin::RESULT, source);
-        self.report_unannounced(d, Origin::RESULT, t);
+        self.note_sources(into, [one, Set::EMPTY]);
+        let held = match source {
+            Origin::ALLOC => "memory of `Alloc`".to_string(),
+            _ => format!("a view from `{}`", self.root_text(self.b.params[source.trailing_zeros() as usize].0)),
+        };
+        let unsaid = if self.flow.and_then(|f| f.sources(into)).is_some() { "`from` does not list" } else { "the signature does not say" };
+        let d = Diag::error("E0504", span, format!("{} holds {held}, which {unsaid}", self.holder_name(into)));
+        let d = self.say_from(d, into, source);
+        self.report_unannounced(d, into, t);
     }
     pub fn report_kept_capture(&mut self, given: ExprId, into: u32) {
         let d = Diag::error("E0505", self.span(given), format!("this callback may store a view it captured in argument {}, which the type it is used as rules out", into + 1));
@@ -477,7 +521,7 @@ impl<'a> Checker<'a> {
         self.report(d.note("the type says it with `from`: `fn(line: str, mut out: Vec<str> from line)`"));
     }
     fn clause(&self, sources: u32) -> String {
-        let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.b.locals[*l].name.to_string()).collect();
+        let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.b.locals[*l].name.to_string()).chain((sources & Origin::ALLOC != 0).then(|| "Alloc".into())).collect();
         match &names[..] {
             [] => String::new(),
             [one] => format!(" from {one}"),
@@ -487,10 +531,10 @@ impl<'a> Checker<'a> {
     pub fn announce(&mut self) {
         for (k, into, source) in std::mem::take(&mut self.unannounced) {
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
-            let own = if into == Origin::RESULT { 0 } else { 1 << into };
+            let own = if into >= Origin::ERROR { 0 } else { 1 << into };
             let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);
-            let own = if source == into || listed & own != 0 && listed != own { 0 } else { own };
-            let sources = (listed | Origin::of(&self.stored, into).unwrap_or(0) | 1 << source) & !own;
+            let own = if source == own || listed & own != 0 && listed != own { 0 } else { own };
+            let sources = (listed | Origin::of(&self.stored, into).unwrap_or(0) | source) & !own;
             let text = self.clause(if sources == 0 { 1 << into } else { sources });
             self.diags[k].fix.push((at, text));
         }
@@ -902,14 +946,15 @@ impl<'a> Checker<'a> {
         }
         for o in self.sig.map_or(&[][..], |s| &s.from) {
             let used = Origin::of(&self.stored, o.into).unwrap_or(0) & o.from;
-            let wide = o.from & !used & !(if o.into == Origin::RESULT { 0 } else { 1 << o.into });
+            let wide = o.from & !used & !(if o.is_given_back() { 0 } else { 1 << o.into });
             let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|_| wide != 0) else { continue };
-            if o.into == Origin::RESULT && used == 0 {
+            if o.is_given_back() && used == 0 {
                 continue;
             }
             let name = |i: usize| self.root_text(self.b.params[i].0);
-            let extra = flow::bits(wide as u64).map(|i| format!("`{}`", name(i))).collect::<Vec<_>>().join(" and ");
-            let what = if o.into == Origin::RESULT { "the result never holds".to_string() } else { format!("nothing stores in `{}`", name(o.into as usize)) };
+            let params = flow::bits((wide & !Origin::ALLOC) as u64).map(name);
+            let extra = params.chain((wide & Origin::ALLOC != 0).then(|| "Alloc".into())).map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" and ");
+            let what = if o.is_given_back() { format!("{} never holds", self.holder_name(o.into)) } else { format!("nothing stores in `{}`", name(o.into as usize)) };
             let d = Diag::warning("W0523", Span::new(at.lo + 1, at.hi), format!("{what} a view of {extra}")).note("callers have to keep what `from` lists unchanged as long as they use the result");
             self.report(d.replace(at, self.clause(used)));
         }

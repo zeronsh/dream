@@ -21,7 +21,7 @@ impl Borrow<'_> {
     pub(crate) fn warn_unneeded(&self, shared: &mut Shared, def: DefId, body: &Body, diags: &mut Vec<Diag>) {
         let p = self.program;
         let sig = p.sig(def);
-        if p.is_trusted(def) && sig.from.iter().any(|o| o.into != Origin::RESULT) {
+        if p.is_trusted(def) && sig.from.iter().any(|o| !o.is_given_back()) {
             return;
         }
         let mut left = sig.generics.bounds.clone();

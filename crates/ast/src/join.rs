@@ -150,7 +150,7 @@ macro_rules! all_structs {
             Attr { name, args, arguments, applied, span }
             Item { kind, name, span, is_pub, attrs, tokens }
             Generics { params, wheres }
-            FnDecl { flavor, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens }
+            FnDecl { flavor, generics, params, ret, from, needs, fails, fails_from, requires, ensures, body, body_tokens }
             Param { name, mode, ty, from, default }
             FieldDecl { name, ty, default, attrs, ghost }
             VariantDecl { name, fields, shape, attrs }

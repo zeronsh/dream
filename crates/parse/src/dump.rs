@@ -196,6 +196,7 @@ impl Dump<'_> {
                     d.from(f.from);
                     d.tys("needs", f.needs);
                     d.tys("fails", f.fails);
+                    d.from(f.fails_from);
                     for (name, l) in [("requires", f.requires), ("ensures", f.ensures)] {
                         for e in &d.ast.expr_lists[l] {
                             d.opt_expr(name, *e);

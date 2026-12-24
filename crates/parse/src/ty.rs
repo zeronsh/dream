@@ -39,7 +39,7 @@ impl Parser<'_> {
                 self.bump();
                 TyKind::Any(self.bounds()?)
             }
-            Ident if self.cur.val == word::SHARED.0 && self.nth(1).kind == Ident && !self.nth(1).nl => {
+            Ident if self.cur.val == word::SHARED.0 && self.nth(1).kind == Ident => {
                 self.bump();
                 let s = self.span();
                 let kind = self.ty_kind()?;

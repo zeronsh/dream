@@ -1075,7 +1075,7 @@ pub fn or_absent<T: Json>(move value: Option<T>, name: str, from: Reader) -> T
 }
 
 impl Value {
-    pub fn parse(text: str) -> Value from text
+    pub fn parse(text: str) -> Value from (text, Alloc)
         needs Alloc
         fails JsonError
     {

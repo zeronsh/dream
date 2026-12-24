@@ -383,6 +383,9 @@ impl<'a> Fcx<'a> {
         if d.ret.is_some() {
             self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });
         }
+        if let Some(last) = self.ast.ty_lists[d.fails].last() {
+            self.body.sinks.push(SinkAt { into: Origin::ERROR, at: crate::from::sink_at(self.ast, self.ast.tys[*last].span, d.fails_from) });
+        }
         let needed = &self.ast.ty_lists[d.needs];
         if needed.len() == sig.needs.len() {
             self.body.needs_at = sig.needs.iter().zip(needed).map(|(s, t)| (*s, self.ast.tys[*t].span)).collect();

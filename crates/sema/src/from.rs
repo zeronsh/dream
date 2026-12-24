@@ -22,9 +22,9 @@ pub(crate) fn may_hold_places(t: Ty) -> bool {
     t.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_)))
 }
 
-pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_service: bool, diags: &mut Vec<Diag>) -> Vec<Origin> {
-    let result = Stated { into: Origin::RESULT, name: sym::EMPTY, is_open: true, may_hold_places: false, from: result };
-    let stated = params.iter().chain([&result]).filter(|s| !s.from.is_empty());
+pub(crate) fn clauses(a: &Ast, params: &[Stated], [result, error]: [List<Ident>; 2], of_service: bool, may_name_alloc: bool, diags: &mut Vec<Diag>) -> Vec<Origin> {
+    let [result, error] = [(Origin::RESULT, result), (Origin::ERROR, error)].map(|(into, from)| Stated { into, name: sym::EMPTY, is_open: true, may_hold_places: false, from });
+    let stated = params.iter().chain([&result, &error]).filter(|s| !s.from.is_empty());
     let mut out = vec![];
     for s in stated {
         let names = &a.idents[s.from];
@@ -34,13 +34,14 @@ pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_servic
             continue;
         }
         let mut from = 0u32;
-        let is_handler = |n: &Ident| of_service && s.into == Origin::RESULT && n.sym == sym::SELF_VALUE;
+        let is_handler = |n: &Ident| of_service && s.into >= Origin::ERROR && n.sym == sym::SELF_VALUE;
         for (i, n) in names.iter().enumerate() {
             match params.iter().find(|p| p.name == n.sym).or_else(|| params.iter().find(|p| base_name(p.name) == base_name(n.sym))) {
                 Some(p) if p.into == s.into && names.len() > 1 && !s.may_hold_places => diags.push(Diag::error("E0254", n.span, format!("`{}` always keeps what it holds, `from` lists the other parameters", n.sym)).note("its own name alone says that nothing else is stored in it")),
                 Some(p) if p.into as usize >= Origin::MOST => {}
                 Some(p) if from >> p.into & 1 != 0 => diags.push(Diag::error("E0254", n.span, format!("`{}` is listed twice", n.sym))),
                 Some(p) => from |= 1 << p.into,
+                None if may_name_alloc && n.sym == sym::ALLOC => from |= Origin::ALLOC,
                 None if is_handler(n) => {
                     if names[..i].iter().any(is_handler) {
                         diags.push(Diag::error("E0254", n.span, "`self` is listed twice"));
@@ -50,7 +51,7 @@ pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_servic
                     let mut near = Closest::new(n.sym.as_str());
                     params.iter().for_each(|p| near.offer(p.name));
                     let d = Diag::error("E0254", n.span, format!("there is no parameter `{}`", n.sym));
-                    let d = if n.sym == sym::SELF_VALUE { d.note("only a method can name `self`, and the result of a function of a service, where it is the handler") } else { d };
+                    let d = if n.sym == sym::SELF_VALUE { d.note("only a method can name `self`, and the result of a function of a service, where it is the handler") } else if n.sym == sym::ALLOC { d.note("a function that does not say `needs Alloc` makes no memory that something could look at: leave the `Alloc` out here") } else { d };
                     diags.push(did_you_mean(d, near.get()));
                 }
             }
@@ -83,5 +84,7 @@ pub(crate) fn declared(p: &Program, d: DefId) -> Option<(DefId, bool)> {
 }
 
 pub(crate) fn of_handler(c: &Origin) -> Origin {
-    if c.into == Origin::RESULT { Origin { into: c.into, from: c.from << 1 | 1 } } else { Origin { into: c.into + 1, from: c.from << 1 } }
+    let alloc = c.from & Origin::ALLOC;
+    let params = (c.from & !alloc) << 1 & !Origin::ALLOC | alloc;
+    if c.is_given_back() { Origin { into: c.into, from: params | 1 } } else { Origin { into: c.into + 1, from: params } }
 }

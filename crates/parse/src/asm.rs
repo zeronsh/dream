@@ -171,7 +171,7 @@ impl Parser<'_> {
         };
         let requires = self.ast.expr_lists.extend(requires);
         let ensures = self.ast.expr_lists.extend(ensures);
-        let mut decl = FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() };
+        let mut decl = FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, fails_from: List::EMPTY, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() };
         if self.as_written {
             decl.body_tokens = body_tokens;
             return Ok((name, ItemKind::Fn(decl)));

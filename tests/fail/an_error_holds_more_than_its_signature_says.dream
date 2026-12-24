@@ -1,0 +1,86 @@
+struct Bad { what: str }
+
+trait Parse {
+    fn parse(self, src: str) -> usize
+        needs Alloc
+        fails Bad from src
+}
+
+struct Own { text: String }
+
+impl Parse for Own {
+    fn parse(self, src: str) -> usize
+        needs Alloc
+        fails Bad
+    {
+        if src.len() == 1 { fail Bad { what: src } }
+        if src.len() == 2 { fail Bad { what: self.text } }
+        fail Bad { what: "{src}!" }
+    }
+}
+
+struct Says {}
+
+impl Parse for Says {
+    fn parse(self, src: str) -> usize
+        needs Alloc
+        fails Bad from (self, src)
+    {
+        fail Bad { what: src }
+    }
+}
+
+fn wrong(src: str, other: str) -> usize
+    needs Alloc
+    fails Bad from src
+{
+    if src == "a" { fail Bad { what: other } }
+    if src == "b" { fail Bad { what: "{src}!" } }
+    0
+}
+
+fn made(src: str) -> str from src
+    needs Alloc
+{
+    "{src}!"
+}
+
+fn kept(mut out: Vec<str> from src, src: str)
+    needs Alloc
+{
+    out.push(src)
+    out.push("{src}!")
+}
+
+struct Lexer { src: str, last: str }
+
+impl Lexer {
+    fn step(mut self) -> str from self
+        needs Alloc
+    {
+        self.last = "{self.src}!"
+        self.src
+    }
+    fn list(mut self) -> usize
+        needs Alloc
+        fails Bad
+    {
+        fail Bad { what: self.src }
+    }
+}
+
+fn escapes(src: str) -> usize
+    fails Bad
+{
+    provide Alloc = Arena.new(4096)
+    var l = Lexer { src, last: "" }
+    l.list()?
+}
+
+fn no_alloc(src: str) -> usize
+    fails Bad from Alloc
+{
+    1
+}
+
+fn main() {}

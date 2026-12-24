@@ -113,7 +113,11 @@ impl Reader<'_> {
         }
         for o in &f.from {
             let name = |i: u32| f.params.get(i as usize).map_or("the result".to_owned(), |p| format!("`{}`", p.name));
-            let into = if o.into == Origin::RESULT { "the result".to_owned() } else { name(o.into) };
+            let into = match o.into {
+                Origin::RESULT => "the result".to_owned(),
+                Origin::ERROR => "the error".to_owned(),
+                i => name(i),
+            };
             out.add(Rule::Asks, format!("{into} looks into {}", name(o.from)), "");
         }
         if f.callbacks != Default::default() {

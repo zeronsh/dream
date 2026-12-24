@@ -1,5 +1,5 @@
 use crate::check::{Access, Checker, Operand, Place, Reach, Run};
-use crate::flow::{self, ALLOC, ANYWHERE, Builder, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
+use crate::flow::{self, ALLOC, ANYWHERE, Builder, Viewed, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
 use crate::path::Path;
 use crate::place::{content_of, is_view};
 use crate::props::{self, is_scalar};
@@ -664,7 +664,7 @@ impl<'a> Checker<'a> {
         let through_views = slot != OWNED && (lent || !op.sliced && !matches!(op.ty.kind(), TyKind::Slice(_))) && k & props::EXCLUSIVE == 0;
         k & (props::SHARED_OWNERS | props::SHARED) == 0 && (op.mode == Mode::Read || through_views)
     }
-    fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool) -> Set {
+    fn gather(&mut self, from: Sources, into: usize, shares: bool, cx: &Site, places: bool, seen: Option<&Viewed>) -> Set {
         let mut out = Set::EMPTY;
         if from & PRODUCED != 0 && cx.has_callee {
             let op = self.pending[cx.first - 1];
@@ -687,6 +687,9 @@ impl<'a> Checker<'a> {
             if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
                 continue;
             }
+            if matches!(slot, OWNED | PLACE) && !op.sliced && seen.is_some_and(|v| v.never_looks_into(self.p, op.ty)) {
+                continue;
+            }
             if into == OWNED && !shares && (self.only_reads(&op, slot, cx.reads.checked_shr(i as u32).is_some_and(|r| r & 1 != 0)) || slot == DEEP && self.is_callback_operand(&op)) {
                 continue;
             }
@@ -703,7 +706,8 @@ impl<'a> Checker<'a> {
     }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
-        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places) } else { Set::EMPTY };
+        let seen = (k & (props::V0 | props::V1) != 0 && k & props::COPIED_OWNERS == 0).then(|| Viewed::of(self.p, t)).filter(|v| !self.may_view_anything(&v.open.concat()));
+        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_ref().filter(|_| i != OWNED)) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
@@ -849,7 +853,7 @@ impl<'a> Checker<'a> {
         if let Some(item) = self.item_of(t) {
             let each = self.gather_all(&contract.item, item, &site, places);
             let shares = self.props(item) & props::SHARED_OWNERS != 0;
-            let kept = self.gather(contract.result[OWNED], OWNED, shares, &site, places);
+            let kept = self.gather(contract.result[OWNED], OWNED, shares, &site, places, None);
             let kept = self.regions(kept);
             ok.owned = self.union(kept, each.owned);
             if k & props::V1 != 0 {
@@ -1500,18 +1504,20 @@ impl<'a> Checker<'a> {
     pub fn note_sources(&mut self, into: u32, views: [Set; 2]) {
         for set in views {
             for t in self.s.sets.get(set) {
-                let l = match self.s.tokens.all[*t as usize] {
-                    Token::Param { local, .. } => local,
-                    Token::Loan { root, .. } if self.is_body_local(root) && self.kind_of(root) != Some(LocalKind::Param(Mode::Move)) => LocalId(root),
-                    _ => continue,
-                };
-                if let Some(i) = self.param_index(l).filter(|i| *i < Origin::MOST) {
+                if let Some(from) = self.source_bit(*t) {
                     match self.stored.iter_mut().find(|o| o.into == into) {
-                        Some(o) => o.from |= 1 << i,
-                        None => self.stored.push(Origin { into, from: 1 << i }),
+                        Some(o) => o.from |= from,
+                        None => self.stored.push(Origin { into, from }),
                     }
                 }
             }
+        }
+    }
+    pub fn check_error_sources(&mut self, v: Val, e: ExprId) {
+        let Some(sources) = self.flow.and_then(|f| f.sources(Origin::ERROR)).filter(|_| !self.is_written_in_c()) else { return };
+        self.note_sources(Origin::ERROR, [v.top, v.deep]);
+        if let Some(t) = self.unlisted([v.top, v.deep], sources) {
+            self.report_unlisted(Origin::ERROR, t, self.result_span(e));
         }
     }
     pub fn check_result_sources(&mut self, v: Val, e: ExprId, hidden: Option<Ty>) {
@@ -1528,7 +1534,7 @@ impl<'a> Checker<'a> {
         };
         self.note_sources(Origin::RESULT, [v.top, v.deep]);
         if let Some(t) = self.unlisted([v.top, v.deep], sources) {
-            self.report_unlisted_result(t, self.result_span(e));
+            self.report_unlisted(Origin::RESULT, t, self.result_span(e));
         }
     }
     pub fn check_closure_exit(&mut self, v: Val, e: ExprId, failing: bool) {

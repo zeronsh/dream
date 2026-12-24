@@ -632,7 +632,7 @@ impl Cx<'_> {
             ret = Ty::ERROR;
         }
         let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.mode, q.ty), may_hold_places: crate::from::may_hold_places(q.ty), from: p.from }).collect();
-        let from = crate::from::clauses(a, &stated, f.from, self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, diags);
+        let from = crate::from::clauses(a, &stated, [f.from, f.fails_from], self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, needs.contains(&alloc), diags);
         let mut sig = FnSig {
             generics: g,
             flavor: match f.flavor {
@@ -1418,10 +1418,10 @@ impl Cx<'_> {
         }
         for c in &h.from {
             let known = w.from.iter().map(|c| if is_service { crate::from::of_handler(c) } else { *c }).find(|x| x.into == c.into).map(|x| x.from);
-            let names = |set: u32| h.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| set >> i & 1 != 0).map(|(_, p)| format!("`{}`", p.name)).collect::<Vec<_>>().join(" and ");
-            let more = c.from & !known.unwrap_or(if c.into == Origin::RESULT { !0 } else { 0 });
+            let names = |set: u32| h.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| set >> i & 1 != 0).map(|(_, p)| format!("`{}`", p.name)).chain((set & Origin::ALLOC != 0).then(|| "`Alloc`".into())).collect::<Vec<_>>().join(" and ");
+            let more = c.from & !known.unwrap_or(if c.is_given_back() { !0 } else { 0 });
             if more != 0 {
-                let what = h.params.get(c.into as usize).map_or("the result".into(), |p| format!("`{}`", p.name));
+                let what = h.params.get(c.into as usize).map_or(if c.into == Origin::ERROR { "the error" } else { "the result" }.into(), |p| format!("`{}`", p.name));
                 return fail(diags, format!("{what} of `{name}` may hold views of {}, which its declaration does not say", names(more)));
             }
         }

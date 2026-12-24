@@ -1128,7 +1128,7 @@ impl<'a> Checker<'a> {
         let deep = self.supplying(v.deep, &seen.deep, &seen.open[1]);
         Val { top, deep, ..v }
     }
-    fn may_view_anything(&self, open: &[Ty]) -> bool {
+    pub fn may_view_anything(&self, open: &[Ty]) -> bool {
         let built = self.flow.map_or(!0, |f| f.built);
         open.iter().any(|t| !matches!(t.kind(), TyKind::Param(i, _) if i < 64 && built >> i & 1 == 0))
     }
@@ -1328,6 +1328,9 @@ impl<'a> Checker<'a> {
                     && (failing || self.when == Leaving::Anyhow)
                 {
                     self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
+                    if failing {
+                        self.check_error_sources(v, e);
+                    }
                     if !failing && self.sig.is_some_and(|s| s.generator.is_none()) {
                         let item = match self.sig.map(|s| s.ret.kind()) {
                             Some(TyKind::Opaque(d, _)) => self.p.opaque.get(&d).map(|o| o.item),
@@ -1373,7 +1376,7 @@ impl<'a> Checker<'a> {
         self.runs.last_mut().unwrap().filled = filled;
     }
     fn check_filled(&mut self, span: Span) {
-        for o in self.flow.map_or(&[][..], |f| &f.from).iter().filter(|o| o.into != Origin::RESULT) {
+        for o in self.flow.map_or(&[][..], |f| &f.from).iter().filter(|o| !o.is_given_back()) {
             let Some(l) = self.b.params.get(o.into as usize).copied() else { continue };
             let poison = self.s.state.cells[l.0 as usize].poison;
             if poison != 0 && !self.told_of_a_store() {

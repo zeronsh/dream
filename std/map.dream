@@ -68,7 +68,7 @@ fn hashed<K: Hash>(key: view K, seed: u64) -> (u64, u64) {
 @sealed
 pub struct Map<K, V> {
     slots: ptr<Slot<K, V>>
-    tags: ptr<()>
+    tags: ptr<Tags>
     mask: usize
     len: usize
     room: usize
@@ -78,6 +78,8 @@ pub struct Map<K, V> {
         inside(slots, seats_for(mask, room)) &&
         inside(tags.cast<u8>(), side_for(mask))
 }
+
+enum Tags { Written }
 
 const NO_TAGS: [u8; 24] = [0; 24]
 
@@ -161,7 +163,7 @@ impl<K, V> Map<K, V> {
     {
         Map {
             slots: dangling<Slot<K, V>>(),
-            tags: slice_ptr(NO_TAGS).cast<()>(),
+            tags: slice_ptr(NO_TAGS).cast<Tags>(),
             mask: 0,
             len: 0,
             room: 0,
@@ -199,7 +201,7 @@ impl<K, V> Map<K, V> {
         ptr_set(tags, 0, side_for(mask))
         Map {
             slots: block.cast<Slot<K, V>>(),
-            tags: tags.cast<()>(),
+            tags: tags.cast<Tags>(),
             mask,
             len: 0,
             room,

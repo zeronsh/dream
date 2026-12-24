@@ -147,7 +147,7 @@ impl Cx<'_> {
                 };
                 let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(&ps).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.0, q.1), may_hold_places: crate::from::may_hold_places(q.1), from: p.from }).collect();
                 let known = s.diags.len();
-                let from = crate::from::clauses(a, &stated, from, false, s.diags);
+                let from = crate::from::clauses(a, &stated, [from, dream_base::List::EMPTY], false, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
                 let like = match like {
                     Some(p) => match self.function_named(a, env, p, "after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type", s.diags) {

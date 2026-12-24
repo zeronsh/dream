@@ -574,7 +574,7 @@ impl Parser<'_> {
             self.union_type()?;
         }
         let from = if ret.is_some() { self.from_clause()? } else { List::EMPTY };
-        let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
+        let (mut needs, mut fails, mut fails_from) = (List::EMPTY, List::EMPTY, List::EMPTY);
         let (mut requires, mut ensures) = (vec![], vec![]);
         let mut groups = 0;
         loop {
@@ -588,6 +588,9 @@ impl Parser<'_> {
                     self.bump();
                     let l = self.ty_seq()?;
                     fails = self.join(fails, l);
+                    if self.at_word(word::COMES_FROM) {
+                        fails_from = self.from_clause()?;
+                    }
                 }
                 KwRequires => {
                     self.bump();
@@ -633,7 +636,7 @@ impl Parser<'_> {
             }
         };
         let body_tokens = TokenRange { start, end: self.i as u32 };
-        Ok((name, ItemKind::Fn(FnDecl { flavor, generics, params, ret, from, needs, fails, requires, ensures, body, body_tokens })))
+        Ok((name, ItemKind::Fn(FnDecl { flavor, generics, params, ret, from, needs, fails, fails_from, requires, ensures, body, body_tokens })))
     }
     fn params(&mut self) -> R<List<Param>> {
         let from = self.params.len();
