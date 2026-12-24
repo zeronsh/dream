@@ -1,0 +1,42 @@
+@trusted
+
+use std.address.Address
+use std.intrinsics.{on_bsd, on_windows}
+use std.net.{Net, OsNet, Socket}
+use std.os.IoError
+use std.process.OsProc
+use std.sys
+use std.time.{Duration, millis}
+
+fn begins_to_connect(to: Address)
+    needs Net
+    fails IoError
+{
+    let socket = Net.connect(to, millis(20))?
+    Net.close(move socket)
+}
+
+test "signals that keep coming do not put off the deadline of a connection" {
+    if on_bsd() || on_windows() { return }
+    provide Net = OsNet {}
+    provide Proc = OsProc {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let to = Net.listens_at(listener)?
+    sys.linux(50, listener.fd as usize, 0, 0, 0, 0, 0)
+    let waits = Net.connect(to)?
+    defer Net.close(move waits)
+    expect try begins_to_connect(to) is Err(TimedOut)
+    let me = Proc.id()
+    let storm = "for i in $(seq 60); do kill -STOP {me}; kill -CONT {me}; sleep 0.02; done"
+    let child = Proc.start(["sh", "-c", storm])?
+    let start = Io.now()
+    let outcome = try Net.connect(to, millis(200))
+    let took = Io.now().since(start)
+    Proc.stop(move child, millis(0))
+    match move outcome {
+        Ok(socket) => { Net.close(move socket); expect false }
+        Err(e) => expect e is TimedOut
+    }
+    expect took < millis(900)
+}

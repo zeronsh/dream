@@ -3649,14 +3649,26 @@ fn prepare_socket(fd: usize) {
     c_call("setsockopt", fd, 0xffff, 0x1022, slice_ptr(on).address(), 4, 0)
 }
 
-pub fn connect_within(fd: usize, name: usize, len: usize, nanos: u64) -> isize {
-    let limit = [nanos / 1_000_000_000, (nanos % 1_000_000_000 + 999) / 1000]
-    if !on_bsd() { linux(54, fd, 1, 21, slice_ptr(limit).address(), 16, 0) }
-    var result = INTERRUPTED
-    while result == INTERRUPTED { result = connect_at_once(fd, name, len) }
-    let none = [0u64; 2]
-    if !on_bsd() { linux(54, fd, 1, 21, slice_ptr(none).address(), 16, 0) }
-    if result == in_progress() { timed_out() } else { result }
+const ALREADY_CONNECTING: isize = -114
+
+pub fn connect_within(fd: usize, name: usize, len: usize, limit: u64) -> isize {
+    let end = nanos(Steady) +| limit
+    var (result, left) = (INTERRUPTED, limit)
+    while result == INTERRUPTED && left > 0 {
+        limit_sending(fd, left)
+        result = connect_at_once(fd, name, len)
+        left = end -| nanos(Steady)
+    }
+    limit_sending(fd, 0)
+    let is_under_way = result == in_progress() || result == ALREADY_CONNECTING
+    if is_under_way || result == INTERRUPTED { timed_out() } else { result }
+}
+
+fn limit_sending(fd: usize, limit: u64) {
+    if on_bsd() { return }
+    let micros = min((limit % 1_000_000_000 + 999) / 1000, 999_999)
+    let time = [limit / 1_000_000_000, micros]
+    linux(54, fd, 1, 21, slice_ptr(time).address(), 16, 0)
 }
 
 pub enum Choice {
