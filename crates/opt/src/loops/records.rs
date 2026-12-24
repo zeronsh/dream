@@ -425,7 +425,7 @@ fn lift_constants(f: &mut Function, body: Block, before: Block) {
 fn copied(f: &mut Function, c: &mut Cloner, i: InstId, to: Block) {
     let i = c.inst(f, i);
     if let Inst::Load(_, _, _, m) = &mut f.insts[i].op {
-        *m = Mem { flags: 0, alias: AliasId::NONE, ..*m };
+        *m = Mem { flags: m.flags & Mem::AHEAD, alias: AliasId::NONE, ..*m };
     }
     f.blocks[to].insts.push(i);
 }
@@ -557,8 +557,7 @@ fn counted(f: &mut Function, n: &Nest, p: &Plan, frozen: bool, join: Block, span
 
 fn build(f: &mut Function, n: &Nest, p: &Plan) -> (Block, Block) {
     let sh = &p.shape;
-    let depth = n.loops.loops[p.l].depth;
-    f.alias.iter_mut().filter(|a| a.depth >= depth).for_each(|a| a.depth += 1);
+    deepen(f, n.loops.loops[p.l].depth);
     let span = f.blocks[sh.latch].term_span;
     let entry = edge_args(f, sh.pre, sh.header).to_vec();
     let params = f.blocks[sh.header].params.clone();
