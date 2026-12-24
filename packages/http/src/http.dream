@@ -390,6 +390,7 @@ impl Reply {
         self.closes = !head.stays_open()
         self.waits = head.waits && head.minor == 1
         self.received = 0
+        self.left = 0
     }
     fn deliver(mut self, bytes: [u8])
         needs Net, Io
