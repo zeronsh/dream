@@ -1396,6 +1396,7 @@ impl<'a> Fcx<'a> {
         if let Some(t) = extra.first() {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }
+        self.body.closures[id].fails.extend_from_slice(f.fails);
         self.owns_what_it_uses(id, to, span);
         self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
     }

@@ -422,7 +422,7 @@ impl<'a> Fcx<'a> {
             c.ret = ret;
             c.needs = needs;
             c.given = given;
-            c.fails = flat;
+            c.fails = if let TyKind::ErrorSet(all) = Ty::error_set(&flat).kind() { all.to_vec() } else { vec![] };
         }
         for i in 0..self.body.stmts.raw.len() {
             if let StmtKind::Provide { service, handler, value } = self.body.stmts.raw[i].kind {
