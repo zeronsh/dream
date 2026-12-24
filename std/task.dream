@@ -9,7 +9,7 @@ use std.bare
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
 use std.orders
-use std.os.IoError
+use std.os.{IoError, OsFs, place_for_test}
 use std.cores
 use std.cores.moves
 use std.crew.{
@@ -1263,11 +1263,58 @@ pub fn wait_for(request: Request) -> isize {
         }
         if result < 0 { return result }
         written = max(written, result)
+        if ends_early(request, result) &&
+            given.peek().slip.owner != 0 &&
+            active_loop().peek().driver is Completion
+        {
+            move_on(request, result as usize)
+        }
         if synced == 0 { return written }
         if synced != sys.INTERRUPTED && !(synced == sys.cancelled() && stray) { return synced }
         let again = Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }
         given.store(Errand { slip: Slip { owner: 0 }, request: move again })
     }
+}
+
+@inline
+fn ends_early(request: Request, count: isize) -> bool {
+    const SECTOR: isize = 512
+    if request.extra != AT_ITS_PLACE || count <= 0 { return false }
+    match request.code {
+        READ => count < request.len as isize && count % SECTOR == 0
+        WRITE => count < request.len as isize
+        WRITE_PARTS => true
+        _ => false
+    }
+}
+
+fn size_of_parts(request: Request) -> usize {
+    var size = 0usize
+    for i in 0..request.len { size += int_to_ptr<usize>(request.at).add(i * 2 + 1).load() }
+    size
+}
+
+@cold
+@noinline
+fn move_on(request: Request, count: usize) {
+    const REGULAR: u32 = 8
+    const DISK: u32 = 6
+    if request.code == WRITE_PARTS && count == size_of_parts(request) { return }
+    let fd = request.fd as usize
+    let place = sys.place_in(fd)
+    if place < 0 { return }
+    let after = place as usize + count
+    if request.code == READ {
+        var byte = [0u8]
+        let more = sys.read_from(fd, addr_of_mut(mut byte).address(), 1, after)
+        if more >= 0 || more == sys.INTERRUPTED || more == sys.again() { return }
+    }
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    if sys.describe_file(fd, into.address()) < 0 { return }
+    let kind = sys.mode_of(into.load()) >> 12 & 15
+    let is_inside = request.code == READ || after as u64 <= sys.size_of_file(into.load())
+    if kind == DISK || kind == REGULAR && is_inside { sys.seek(fd, after) }
 }
 
 @inline
@@ -3960,4 +4007,45 @@ test "a set of files is ready as long as a side that was asked for is" {
     expect !is_ready()
     expect sys.write(pair[1] as usize, slice_ptr(b"a").address(), 1) == 1
     expect is_ready() && is_ready()
+}
+
+fn write_beyond_a_limit(limit: u64, path: str) -> Vec<Option<usize>>
+    needs Fs, Alloc
+    fails IoError
+{
+    var seen: Vec<Option<usize>> = []
+    let much: Vec<u8> = [7; 250000]
+    let file = Fs.open(path, Write)?
+    defer Fs.close(move file)
+    Fs.write_all(file, b"first")?
+    for _ in 0..3 { seen.push(if try Fs.write(file, much) is Ok(n) { Some(n) } else { None }) }
+    expect Fs.size(file)? == limit
+    seen
+}
+
+test "a file that takes only a part is written on behind that part" {
+    if on_bsd() || on_windows() || on_wasm() { return }
+    provide Fs = OsFs {}
+    const SIZE_OF_FILES: usize = 1
+    const TOO_LARGE: usize = 25
+    const LIMIT: u64 = 98304
+    let path = place_for_test("std-task-limit")
+    let ignored = [1usize, 0, 0, 0]
+    var before = [0u64; 2]
+    let old = addr_of_mut(mut before)
+    let found = sys.linux(302, 0, SIZE_OF_FILES, 0, old.address(), 0, 0)
+    if found < 0 { return }
+    sys.linux(13, TOO_LARGE, slice_ptr(ignored).address(), 0, 8, 0, 0)
+    let limits = [LIMIT, old.load()[1]]
+    sys.linux(302, 0, SIZE_OF_FILES, slice_ptr(limits).address(), 0, 0, 0)
+    defer sys.linux(302, 0, SIZE_OF_FILES, old.address(), 0, 0, 0)
+    for by_epoll in [false, true] {
+        provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
+        let (seen, _) = Io.both(
+            || write_beyond_a_limit(LIMIT, path)?,
+            || Io.sleep(Duration { nanos: 1_000_000 })?
+        )?
+        expect seen == [Some(LIMIT as usize - 5), None, None]
+    }
+    Fs.remove(path)?
 }

@@ -1695,6 +1695,11 @@ pub fn seek(fd: usize, position: usize) -> isize {
     }
 }
 
+pub fn place_in(fd: usize) -> isize {
+    if on_windows() { return NOT_SUPPORTED }
+    if on_bsd() { long(c_call("lseek", fd, 0, 1, 0, 0, 0)) } else { linux(8, fd, 0, 1, 0, 0, 0) }
+}
+
 @inline
 pub fn end_of(fd: usize) -> isize {
     if on_windows() { return windows.end_of(fd) }
