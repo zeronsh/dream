@@ -193,7 +193,7 @@ impl<M: Machine> Scheduler<M> {
             if !M::steps(&ins) || ins.has(MInst::<M>::FLAGS_USED) {
                 continue;
             }
-            let (d, s) = (f.ops[ins.ops as usize].v, f.ops[ins.ops as usize + 1].v);
+            let &[Opnd { v: d, .. }, Opnd { v: s, .. }, ..] = f.opnds(&ins) else { continue };
             if d == s || self.stamp[s.0 as usize] == alive || f.vregs[s].is_remat() {
                 continue;
             }
