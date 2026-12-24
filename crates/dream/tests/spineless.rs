@@ -26,7 +26,7 @@ fn copy_all(from: &Path, to: &Path) {
 }
 
 fn compiler(args: &[&str], program: &Path) -> (bool, String) {
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(program).output().unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg("--locked").arg(program).output().unwrap();
     (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr))
 }
 

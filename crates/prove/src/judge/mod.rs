@@ -66,6 +66,12 @@ pub struct Judge {
 }
 
 impl Judge {
+    pub fn forget(&mut self) {
+        self.claims.clear();
+        self.known.clear();
+        self.unfolded.clear();
+        self.bounded.clear();
+    }
     pub fn hear(&mut self, ar: &mut Arena, p: &Proof) {
         for s in &p.steps {
             self.bounded.extend(p.items(s).iter().filter_map(|i| if let Origin2::Low(t) | Origin2::High(t) = i.0 { Some(t) } else { None }));

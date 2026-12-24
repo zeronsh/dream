@@ -246,7 +246,7 @@ fn build_one(j: &Job, program: &mut Program, all_sources: &SourceMap, asts: &[Sh
         crate::generate::check_target(o)?;
         let std_is_built_in = program.std_is_built_in;
         let loaded = &Loaded { sources: Default::default(), asts: vec![], diags: vec![], stamps: vec![], std_is_built_in };
-        let whole = Whole { o, first_file: 0, tested: 0, loaded, store: store.as_ref(), output: &j.output, keep: false, shows_at_once: true, project: None, lacks_std: false };
+        let whole = Whole { o, first_file: 0, tested: 0, loaded, store: store.as_ref(), output: &j.output, keep: false, shows_at_once: true, project: None, lacks_std: false, trails: None };
         let first = program.library.defs;
         whole.lower(program, &sources, first, &mut timings).map(|b| b.0)
     })();

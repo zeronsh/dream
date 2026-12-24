@@ -13,12 +13,14 @@ mod ops;
 mod on_demand;
 mod parts;
 mod quick;
+mod recall;
 pub mod rat;
 mod report;
 mod shared;
 pub mod show;
 pub mod smt;
 mod spec;
+pub mod trails;
 pub mod term;
 mod unseen;
 #[cfg(test)]
@@ -31,7 +33,7 @@ use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::par_map};
+use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}};
 use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
 use exec::{Exec, model_of};
@@ -42,6 +44,8 @@ use memory::Asked;
 use ops::{Frame, Ops};
 pub use on_demand::OnDemand;
 pub use shared::{FnInfo, Shared};
+use recall::Trail;
+use trails::Trails;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -59,6 +63,7 @@ pub struct Proof {
     pub assumptions: Vec<Assumption>,
     pub law: Option<Law>,
     pub stats: Stats,
+    trail: Vec<u8>,
 }
 
 pub struct Prover<'p> {
@@ -187,6 +192,11 @@ impl<'p> Prover<'p> {
     pub fn prove(&mut self, def: DefId) -> Proof {
         self.owes_values = false;
         let mut out = self.reason(def);
+        if !out.diags.is_empty() && self.engine.recall.has_helped() {
+            self.engine.recall.be_careful();
+            self.engine.judge.forget();
+            out = self.reason(def);
+        }
         if self.engine.certify {
             self.decide(def, &mut out);
         }
@@ -198,6 +208,24 @@ impl<'p> Prover<'p> {
             out.facts[body.value.0.0 as usize] |= fact::NEEDS_LAWS;
         }
         out
+    }
+    fn prove_along(&mut self, def: DefId, trails: &Trails) -> Proof {
+        let path = self.ops.sh.p.path(def);
+        let known = trails.of(&path);
+        self.engine.recall.is_on = true;
+        self.engine.recall.worth = trails.worth;
+        self.engine.recall.mark = 1 << self.engine.thorough as u8;
+        self.engine.recall.begin(known.clone());
+        let mut proof = self.prove(def);
+        let (trail, effort) = self.engine.recall.end();
+        if proof.diags.iter().any(Diag::is_error) {
+            return proof;
+        }
+        if !trail.is_empty() {
+            proof.trail = effort.to_le_bytes().into_iter().chain(trail.encode()).collect();
+        }
+        trails.found(path, &known, (&trail, effort), self.engine.recall.mark);
+        proof
     }
     fn decide(&mut self, def: DefId, out: &mut Proof) {
         let sh = self.ops.sh;
@@ -536,6 +564,7 @@ impl Proof {
             [place(s.of)?, place(other)?, s.at.0].iter().for_each(|x| out.extend(x.to_le_bytes()));
         }
         out.extend(&self.facts);
+        out.extend(&self.trail);
         Some(out)
     }
     fn decode(data: &[u8], mentions: &[DefId], exprs: usize) -> Option<Proof> {
@@ -556,7 +585,8 @@ impl Proof {
             shapes.push(LawShape { kind, of: named(0)?, at: ExprId(word(2)), defined_alike: shape[0] & 1 != 0 });
             data = rest;
         }
-        (data.len() == exprs).then(|| Proof { facts: data.to_vec(), law: (*count > 0).then_some(Law { proven: true, sampled: false, shapes }), ..Proof::default() })
+        let (facts, trail) = data.split_at_checked(exprs)?;
+        Some(Proof { facts: facts.to_vec(), trail: trail.to_vec(), law: (*count > 0).then_some(Law { proven: true, sampled: false, shapes }), ..Proof::default() })
     }
 }
 
@@ -588,7 +618,7 @@ fn large_first(sizes: &[usize]) -> Vec<Vec<usize>> {
     groups
 }
 
-pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
+pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
     let p = several.wide.p;
     let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else { options.optimize || several.of(defs[i]).owes_proof(defs[i]) });
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
@@ -600,30 +630,42 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let grouped = |(w, all): (u32, Vec<usize>)| large_first(&all.iter().map(|i| sizes[*i]).collect::<Vec<_>>()).into_iter().map(move |g| (w, g.into_iter().map(|i| all[i]).collect::<Vec<_>>())).collect::<Vec<_>>();
     let mut groups: Vec<(u32, Vec<usize>)> = of_world.into_iter().flat_map(grouped).collect();
     groups.sort_by_key(|g| std::cmp::Reverse(g.1.iter().map(|i| sizes[*i]).sum::<usize>()));
+    let search = |prover: &mut Prover<'p>, d: DefId| match trails {
+        Some(t) => prover.prove_along(d, t),
+        None => prover.prove(d),
+    };
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
         if keys::rests_on_what_is_left_out(several.of(d), d) {
             return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
         }
-        let Some(cache) = cache else { return (prover.prove(d), None) };
+        let Some(cache) = cache else { return (search(prover, d), None) };
         let key = &keys[i];
         if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, p.body(d)?.exprs.len())) {
+            if let (Some(t), Some((effort, trail))) = (trails, proof.trail.split_first_chunk())
+                && let Some(trail) = Trail::decode(trail)
+            {
+                let path = p.path(d);
+                t.found(path.clone(), &t.of(&path), (&trail, u64::from_le_bytes(*effort)), 1 << options.optimize as u8);
+            }
             return (proof, Some(key.node));
         }
-        let proof = prover.prove(d);
+        let proof = search(prover, d);
         if let Some(data) = proof.encode(&key.mentions) {
             cache.put(key.hash, &data);
         }
         (proof, None)
     };
-    let results = par_map(groups.len(), 1, |g| {
+    let takes_long = work.len() >= GROUP || groups.first().is_some_and(|g| g.1.iter().map(|i| sizes[*i]).sum::<usize>() >= LARGE);
+    let each_group = |g: usize| {
         let mut prover = Prover::new(several.numbered(groups[g].0), options);
         let one = |&i: &usize| {
             let ((proof, closure), reads) = separately(|| known(&mut prover, i));
             (i, (work[i], proof, closure.map_or(Evidence::Read(reads), Evidence::Closure)))
         };
         groups[g].1.iter().map(one).collect::<Vec<_>>()
-    });
+    };
+    let results = if takes_long { par_map_large(groups.len(), each_group) } else { par_map(groups.len(), 1, each_group) };
     let mut results: Vec<_> = results.into_iter().flatten().collect();
     results.sort_unstable_by_key(|r| r.0);
     (results.into_iter().map(|r| r.1).collect(), closures)
@@ -711,7 +753,7 @@ impl Kept {
         self.dependents[first..].iter().take_while(move |d| d.0 == r).map(|d| d.1)
     }
 
-    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], reshaped: Option<&[DefId]>, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>) -> Option<Redone> {
+    pub fn redo<'p>(&'p self, p: &'p Program, changed: &[DefId], reshaped: Option<&[DefId]>, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> Option<Redone> {
         let is_reshaped = reshaped.is_some();
         let around: Vec<Read> = reshaped.into_iter().flatten().map(|d| Read::around(*d)).collect();
         let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().copied()).collect();
@@ -765,7 +807,7 @@ impl Kept {
             return None;
         }
         let unlawful = if is_reshaped { Some(self.unlawful_now(&several, options)?) } else { None };
-        let proofs: Vec<(DefId, Proof)> = prove_each(&several, &again, options, cache).0.into_iter().map(|(d, proof, _)| (d, proof)).collect();
+        let proofs: Vec<(DefId, Proof)> = prove_each(&several, &again, options, cache, trails).0.into_iter().map(|(d, proof, _)| (d, proof)).collect();
         let mut stats = Stats::default();
         proofs.iter().for_each(|(_, proof)| stats.add(&proof.stats));
         trusted.sort_unstable();
@@ -802,15 +844,16 @@ pub struct Proved {
 }
 
 pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> (Vec<Diag>, Vec<Assumption>, Stats) {
-    let Proved { diags, assumptions, stats, .. } = prove_and_keep(p, options, &|_, _| false, cache);
+    let Proved { diags, assumptions, stats, .. } = prove_and_keep(p, options, &|_, _| false, cache, None);
     (diags.into_iter().map(|d| d.1).collect(), assumptions, stats)
 }
 
-pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>) -> Proved {
+pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> Proved {
     let work: Vec<DefId> = p.with_bodies().filter(|d| d.0 as usize >= options.first).collect();
     let wide = Shared::new(p);
     let several = Several::around(&wide);
-    let (results, closures) = prove_each(&several, &work, options, cache);
+    let (results, closures) = prove_each(&several, &work, options, cache, trails);
+    trails.into_iter().for_each(|t| t.note_what_is_there(p));
     let mut unlawful = FxHashSet::default();
     let mut found = vec![];
     for (d, lawful, reads) in lawful_orders(&several, &orders(&wide, options).collect::<Vec<_>>()) {

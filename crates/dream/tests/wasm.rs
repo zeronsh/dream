@@ -190,7 +190,7 @@ fn many_pauses_with_many_values_stay_small() {
 #[test]
 fn a_proven_layout_engine_runs() {
     let output = scratch().join("spineless.wasm");
-    let built = compiler(&["build", "examples/spineless", "--release", "--target=wasm32-web", "-o", output.to_str().unwrap()]);
+    let built = compiler(&["build", "examples/spineless", "--release", "--locked", "--target=wasm32-web", "-o", output.to_str().unwrap()]);
     assert_eq!(built.exit, 0, "{}", built.stderr);
     let ran = execute(Path::new("node"), &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()], "");
     let wanted = std::fs::read_to_string(repository().join("examples/spineless/main.expect")).unwrap();

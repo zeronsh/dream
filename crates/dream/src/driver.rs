@@ -8,7 +8,7 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, space, state, tested, trust, web};
+use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, proofs, query, rebuild, reduce, rights, space, state, tested, trust, web};
 use crate::packages::Access;
 use crate::space::Merged;
 use dream_base::image::{self, Zone};
@@ -17,6 +17,7 @@ use dream_base::system::FORKS;
 use dream_base::{Diag, Hash128, SourceMap, Span};
 use dream_obj::{Form, Os, Target};
 use dream_prove::ledger::Ledger;
+use dream_prove::trails::Trails;
 use dream_sema::uses::Uses;
 use dream_store::{Kind, Store};
 use dream_thir::DefId;
@@ -469,9 +470,11 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let place = place.filter(|_| o.target.form != Form::Library);
     let read = stamps_of(&ledgers);
     let mut results = None;
+    let proofs = proofs::Trailed::new(o, &project, &sources.packages);
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
-    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std };
+    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std, trails: Some(&proofs.trails) };
     let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
+    proofs.keep(o, &built)?;
     if matches!(built, Ok(Built::Apart)) {
         return built;
     }
@@ -688,6 +691,7 @@ pub struct Whole<'a> {
     pub shows_at_once: bool,
     pub lacks_std: bool,
     pub project: Option<&'a Project>,
+    pub trails: Option<&'a Trails>,
 }
 
 impl Whole<'_> {
@@ -744,7 +748,7 @@ impl Whole<'_> {
                 }
                 let mut t = timings.borrow_mut();
                 let cache = store.map(Proofs);
-                let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|c| c as _)));
+                let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|c| c as _), self.trails));
                 t.work(proven.stats.checks as usize, "checks");
                 (found.proven, found.assumptions, proofs, trusted) = (proven.diags, proven.assumptions, proven.kept, proven.trusted);
                 Some(())

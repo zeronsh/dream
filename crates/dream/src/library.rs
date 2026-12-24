@@ -74,6 +74,7 @@ impl Library {
 
     pub fn build(place: Option<PathBuf>) -> Result<Library, String> {
         let is_embedded = place.is_none();
+        let trails = crate::proofs::of_std(place.as_deref());
         let mut loader = Loader::new(Path::new(""), place, Loaded::default());
         loader.load(&[], &all_of_std())?;
         let Loaded { mut sources, mut asts, mut diags, stamps, std_is_built_in } = loader.loaded;
@@ -85,7 +86,7 @@ impl Library {
             let p = checked.program();
             let runs = |d: &DefId| !p.fns.get(d).is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro));
             diags.extend(dream_borrow::Borrow::new(p).check_each(&p.defs.ids().filter(runs).collect::<Vec<_>>()));
-            diags.extend(dream_prove::prove_all(checked.program_mut(), dream_prove::Options { optimize: true, ..Default::default() }, None).0);
+            diags.extend(dream_prove::prove_and_keep(checked.program_mut(), dream_prove::Options { optimize: true, ..Default::default() }, &|_, _| false, None, Some(&trails)).diags.into_iter().map(|d| d.1));
         }
         if diags.iter().any(|d| d.is_error()) {
             diagnostics::report(&diags, &sources);

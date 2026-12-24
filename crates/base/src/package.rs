@@ -111,6 +111,9 @@ impl Package {
     pub fn is_at_the_place_of(&self, other: &Package) -> bool {
         (&self.root, &self.folder, self.kept.is_some()) == (&other.root, &other.folder, other.kept.is_some())
     }
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
     pub fn new(root: &Path, open_texts: impl Iterator<Item = (PathBuf, Text)>) -> Package {
         let folder = root.to_owned();
         let root = Path::new(".").join(root);

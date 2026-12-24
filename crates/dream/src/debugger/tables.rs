@@ -98,7 +98,7 @@ impl Tables {
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         dream_borrow::check_tracked(program, &users);
         let proofs = store.as_ref().map(Proofs);
-        dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|_, _| false, proofs.as_ref().map(|c| c as _));
+        dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|_, _| false, proofs.as_ref().map(|c| c as _), None);
         let program: &'static Program = program;
         let recorded = dream_lower::lower_recorded(program, Box::leak(Box::new(dream_prove::OnDemand::new(program))), sources, lower_options(o, program))?;
         let module = &recorded.module;

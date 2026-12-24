@@ -130,6 +130,7 @@ pub struct Ops<'p> {
     pub family: Vec<DefId>,
     pub memory: crate::memory::Memory,
     pub words: Vec<crate::memory::guard::Word<'p>>,
+    pub known: crate::valid::Known<'p>,
 }
 
 #[derive(Default)]
@@ -145,6 +146,7 @@ pub struct Watched {
     pub in_a_step: bool,
 }
 
+pub const OWN_KEYS: usize = 16;
 pub const INLINE_DEPTH: u32 = 6;
 const PLAIN_DEPTH: u32 = 3;
 const PLAIN_FIELDS: usize = 12;
@@ -181,6 +183,7 @@ impl<'p> Ops<'p> {
             family: vec![],
             memory: Default::default(),
             words: vec![],
+            known: Default::default(),
         }
     }
     pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
@@ -208,6 +211,7 @@ impl<'p> Ops<'p> {
         self.family.clear();
         self.memory = Default::default();
         self.words.clear();
+        self.known.clear();
     }
 
     pub fn bare(&self, mut t: Ty) -> Ty {
@@ -293,6 +297,9 @@ impl<'p> Ops<'p> {
         self.array_len(s, t);
         s
     }
+    pub fn is_unknown(&self, t: T) -> bool {
+        self.ar.op(t) == Op::App && matches!((self.ar.payload(t) as usize).checked_sub(OWN_KEYS).and_then(|i| self.keys.get(i)), Some(Key::Prim("unknown", _)))
+    }
     pub fn array_len(&mut self, v: T, t: Ty) {
         if let Some(x) = self.sh.ghost(t) {
             return self.array_len(v, x);
@@ -328,7 +335,7 @@ impl<'p> Ops<'p> {
         if id == next {
             self.keys.push(k);
         }
-        id as u64 + 16
+        id as u64 + OWN_KEYS as u64
     }
     pub fn app(&mut self, k: Key, args: &[T], kind: K) -> T {
         let id = self.key(k);

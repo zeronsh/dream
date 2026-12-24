@@ -339,7 +339,7 @@ impl Loader {
     }
 }
 
-fn text_of(kept: &Kept, within: &str) -> Result<Text, String> {
+pub fn text_of(kept: &Kept, within: &str) -> Result<Text, String> {
     let bytes = kept.read(within)?.unwrap_or_default();
     String::from_utf8(bytes).map(Into::into).map_err(|_| format!("cannot read {}: it is not UTF-8", kept.path(within).display()))
 }

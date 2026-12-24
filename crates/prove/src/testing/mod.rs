@@ -5,3 +5,4 @@ mod laws;
 mod solver;
 mod program;
 mod judged;
+mod trails;

@@ -8,6 +8,7 @@ use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts
 use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports, package_of};
 use crate::packages::{self, Access};
+use crate::proofs::Trailed;
 use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
@@ -20,6 +21,7 @@ use dream_base::source::MADE;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
 use dream_link::{Edit, Program};
+use dream_prove::trails::Trails;
 use dream_obj::Form;
 use dream_sema::choices::Choices;
 use dream_sema::uses::Uses;
@@ -555,7 +557,7 @@ pub fn try_out(job: &Job, state: &mut State, what: Pretended) {
     let mut stamps = vec![];
     if let Some(mut texts) = changed_files(state, job, &mut stamps) {
         pretend_an_edit(state, &mut texts, what);
-        let _ = rebuild_with(job, state, texts, &mut Timings::start(false), &mut stamps);
+        let _ = rebuild_with(job, state, texts, &mut Timings::start(false), &mut stamps, &Trails::default());
     }
 }
 
@@ -590,10 +592,17 @@ pub fn look(job: &Job, state: &mut State, cursor: Option<(&Path, usize)>) -> Opt
 
 pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
     let Some(texts) = timings.phase("compare", || changed_files(state, job, stamps)) else { return Ok(None) };
-    rebuild_with(job, state, texts, timings, stamps)
+    let proofs = Trailed::new(job.o, job.project, &state.loaded.sources.packages);
+    let built = rebuild_with(job, state, texts, timings, stamps, &proofs.trails)?;
+    let Some(built) = built else { return Ok(None) };
+    let built = Ok(built);
+    if job.store.is_some() {
+        proofs.keep(job.o, &built)?;
+    }
+    built.map(Some)
 }
 
-fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
+fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timings, stamps: &mut Vec<Stamp>, trails: &Trails) -> Result<Option<Built>, String> {
     let Job { ledger, store, output, .. } = *job;
     let form = foreign::form(job.o, &state.loaded.asts[state.first_file..]);
     if form == Form::Library {
@@ -660,7 +669,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), store.map(Proofs).as_ref().map(|p| p as _)))?;
+            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), store.map(Proofs).as_ref().map(|p| p as _), Some(trails)))?;
             t.work(redone.stats.checks as usize, "checks");
             trusted = redone.trusted;
             if let Some(unlawful) = redone.unlawful {
@@ -705,7 +714,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(Some(Built::Nothing));
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
-    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, lacks_std: false };
+    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, lacks_std: false, trails: None };
     if program.main != had_main {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }

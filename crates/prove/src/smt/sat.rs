@@ -10,6 +10,7 @@ pub type Lit = u32;
 pub const NONE: u32 = u32::MAX;
 const BY_CONGRUENCE: u32 = 1 << 31;
 const MOST_WHOLES: usize = 3;
+const EACH_NODE: u64 = 20;
 const HUGE_FACTOR: i128 = 1 << 48;
 #[inline]
 pub fn neg(l: Lit) -> Lit {
@@ -134,7 +135,7 @@ impl Proof {
         self.earlier.extend(earlier);
         self.push(Origin::Learned, clause, (start, self.earlier.len() as u32))
     }
-    pub fn needed(&self) -> Proof {
+    fn marked(&self) -> Vec<u32> {
         let mut place = vec![NONE; self.steps.len()];
         self.steps.iter().position(|s| self.clause(s).is_empty()).into_iter().for_each(|i| place[i] = 0);
         for (i, s) in self.steps.iter().enumerate().rev() {
@@ -142,6 +143,14 @@ impl Proof {
                 self.earlier(s).iter().for_each(|e| place[*e as usize] = 0);
             }
         }
+        place
+    }
+    pub fn inputs(&self) -> FxHashSet<T> {
+        let marked = self.marked();
+        self.steps.iter().zip(marked).filter(|(_, m)| *m != NONE).filter_map(|(s, _)| if let Origin::Input(t) = s.origin { Some(t) } else { None }).collect()
+    }
+    pub fn needed(&self) -> Proof {
+        let mut place = self.marked();
         let mut out = Proof { atoms: self.atoms.clone(), ..Proof::default() };
         for (i, s) in self.steps.iter().enumerate() {
             if place[i] == NONE {
@@ -360,6 +369,10 @@ impl Solver {
                 }
             }
         }
+    }
+
+    pub fn effort(&self) -> u64 {
+        self.sx.work + self.eg.nodes.len() as u64 * EACH_NODE + self.lits.len() as u64
     }
 
     fn model(&self, ar: &Arena) -> Model {

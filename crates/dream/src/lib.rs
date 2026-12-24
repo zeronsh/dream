@@ -38,6 +38,7 @@ pub mod outline;
 pub mod packages;
 mod programs;
 pub mod process;
+mod proofs;
 mod query;
 mod rebuild;
 mod rights;

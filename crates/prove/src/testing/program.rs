@@ -1,6 +1,7 @@
 use crate::audit::{checks, code_exprs};
 use crate::ledger::{Ledger, OUTSIDE};
 use crate::shared::Shared;
+use crate::trails::Trails;
 use crate::{Options, prove_all};
 use dream_base::packages::{Member, Packages};
 use dream_base::{Diag, SourceMap};
@@ -128,10 +129,11 @@ pub fn describe(p: &Program, sm: &SourceMap, diags: &[Diag], assumptions: &[Assu
     s
 }
 
-fn prove_only_the_program(p: &mut Program, options: Options) -> (Vec<Diag>, Vec<Assumption>) {
+pub fn prove_only_the_program(p: &mut Program, options: Options, trails: Option<&Trails>) -> (Vec<Diag>, Vec<Assumption>) {
     let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && !p.is_std(b.0)).map(|b| b.0).collect();
     let wide = Shared::new(p);
-    let results = crate::prove_each(&crate::shared::Several::around(&wide), &work, options, None).0;
+    let results = crate::prove_each(&crate::shared::Several::around(&wide), &work, options, None, trails).0;
+    trails.into_iter().for_each(|t| t.note_what_is_there(p));
     let (mut diags, mut assumptions) = (vec![], vec![]);
     for (d, proof, _) in results {
         diags.extend(proof.diags);
@@ -150,7 +152,7 @@ pub fn run(name: &str, text: &str) -> (String, String) {
     let (mut p, sm, diags) = load(name, text, false);
     let rendered = |d: &[Diag]| d.iter().map(|d| d.render(&sm, false)).collect::<String>();
     assert!(diags.is_empty(), "{}", rendered(&diags));
-    let (mut diags, mut assumptions) = prove_only_the_program(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() });
+    let (mut diags, mut assumptions) = prove_only_the_program(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, None);
     let user = |s: dream_base::Span| sm.loc(s.lo).is_some_and(|l| l.file.module == "main");
     diags.retain(|d| user(d.span));
     assumptions.retain(|a| user(a.span));

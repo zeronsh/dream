@@ -4,6 +4,7 @@ use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
+use crate::recall::{Recall, SPLIT, WAYS, way};
 use crate::smt::{Limits, Model, Solver, Unfold, Verdict, check::check};
 use crate::term::{Arena, Made, Op, T};
 use dream_base::{FxHashMap, FxHashSet};
@@ -69,6 +70,10 @@ pub struct Engine {
     pub until_one_fails: Option<Vec<bool>>,
     pub places: Vec<u32>,
     open: FxHashSet<u32>,
+    pub recall: Recall,
+    effort: u64,
+    plan: Vec<u8>,
+    winning: Vec<T>,
 }
 
 pub struct Trusted {
@@ -114,6 +119,7 @@ impl Engine {
         self.open.clear();
         self.helped = None;
         self.until_one_fails = None;
+        self.recall.clear_terms();
     }
 
     pub fn run(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], obligations: &[Obligation], expected: &[(ExprId, u8)], facts: &mut [u8]) -> Vec<Failure> {
@@ -493,10 +499,71 @@ impl Engine {
     }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let facts = self.known_at(o, tree, loops, node, 60);
-        let limit = if limits.conflicts > 1000 { 260 } else { 80 };
-        let mut facts = self.relevant(&o.ar, &facts, goal, limit);
-        facts.push(o.ar.not(goal));
-        self.solve(o, &facts, limits)
+        let not_goal = o.ar.not(goal);
+        self.recalled(o, &facts, not_goal, limits, |s, o| {
+            let limit = if limits.conflicts > 1000 { 260 } else { 80 };
+            let mut facts = s.relevant(&o.ar, &facts, goal, limit);
+            facts.push(not_goal);
+            s.search(o, &facts, limits)
+        })
+    }
+    fn recalled(&mut self, o: &mut Ops, facts: &[T], not_goal: T, limits: Limits, search: impl FnOnce(&mut Engine, &mut Ops) -> Verdict) -> Verdict {
+        if !self.recall.is_on {
+            return search(self, o);
+        }
+        let asked = self.recall.asked(o, facts, not_goal, limits);
+        for i in self.recall.candidates(&asked) {
+            if let Some((core, plan)) = self.recall.follow(o, i, facts, not_goal)
+                && self.along(o, &core, &mut plan.iter(), None)
+            {
+                self.recall.holds(o, &asked, facts);
+                if limits.depth > Limits::LIKE.depth {
+                    self.helped = plan.last().and_then(|w| WAYS.get(*w as usize)).copied();
+                }
+                return Verdict::Unsat;
+            }
+        }
+        if self.recall.is_lost(&asked) {
+            return Verdict::Exhausted;
+        }
+        let (before, helped) = (self.effort, self.helped);
+        self.plan.clear();
+        let verdict = search(self, o);
+        let is_found = matches!(verdict, Verdict::Unsat);
+        if !is_found {
+            self.helped = helped;
+        }
+        if self.recall.is_worth_keeping(self.effort - before) {
+            if is_found {
+                let (plan, mut core) = (std::mem::take(&mut self.plan), std::mem::take(&mut self.winning));
+                core.retain(|f| *f != not_goal);
+                core.push(not_goal);
+                let mut mended = vec![];
+                let is_kept = self.along(o, &core, &mut plan.iter(), Some(&mut mended));
+                core.pop();
+                self.recall.won(o, &asked, is_kept.then_some((core, mended)));
+            } else {
+                self.recall.lost(&asked);
+            }
+        }
+        verdict
+    }
+    fn along(&mut self, o: &mut Ops, facts: &[T], plan: &mut std::slice::Iter<u8>, mut mended: Option<&mut Vec<u8>>) -> bool {
+        let Some(&first) = plan.next() else { return false };
+        if first == SPLIT {
+            let Some(c) = facts.last().and_then(|goal| undecided(&o.ar, *goal)) else { return false };
+            let other = o.ar.not(c);
+            mended.iter_mut().for_each(|m| m.push(SPLIT));
+            return [c, other].into_iter().all(|c| {
+                let here: Vec<T> = given(&mut o.ar, facts, c).into_iter().map(|f| f.0).collect();
+                self.along(o, &here, plan, mended.as_deref_mut())
+            });
+        }
+        let others = (0..WAYS.len() as u8).filter(|w| mended.is_some() && *w != first);
+        let holds = |w: &u8| WAYS.get(*w as usize).is_some_and(|limits| matches!(self.attempt(o, facts, *limits), Verdict::Unsat));
+        let found = std::iter::once(first).chain(others).find(holds);
+        mended.into_iter().for_each(|m| m.extend(found));
+        found.is_some()
     }
     fn known_at(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, joins: usize) -> Vec<T> {
         let mut facts = vec![];
@@ -529,6 +596,10 @@ impl Engine {
         first
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
+        let Some((goal, others)) = facts.split_last() else { return self.search(o, facts, limits) };
+        self.recalled(o, others, *goal, limits, |s, o| s.search(o, facts, limits))
+    }
+    fn search(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         let deeper = limits.depth > Limits::LIKE.depth;
         let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
         let some = deeper && little.len() < facts.len();
@@ -557,9 +628,22 @@ impl Engine {
                 && let Some(c) = split
             {
                 let other = o.ar.not(c);
-                let (here, there) = (given(&mut o.ar, facts, c), given(&mut o.ar, facts, other));
-                let verdict = self.by_cases(o, &here, limits, more - 1, bare);
-                return if matches!(verdict, Verdict::Unsat) { self.by_cases(o, &there, limits, more - 1, bare) } else { verdict };
+                let sides = [c, other].map(|c| given(&mut o.ar, facts, c));
+                let (at, mut used) = (self.plan.len(), vec![]);
+                self.plan.push(SPLIT);
+                for side in sides {
+                    let here: Vec<T> = side.iter().map(|f| f.0).collect();
+                    let verdict = self.by_cases(o, &here, limits, more - 1, bare);
+                    if !matches!(verdict, Verdict::Unsat) {
+                        self.plan.truncate(at);
+                        return verdict;
+                    }
+                    used.extend(side.iter().filter(|f| self.winning.contains(&f.0)).filter_map(|f| f.1.map(|i| facts[i])));
+                }
+                used.sort_unstable();
+                used.dedup();
+                self.winning = used;
+                return Verdict::Unsat;
             }
             let work = if layered && split.is_some() { way.work.min(SPLIT_AFTER) } else { way.work };
             let verdict = self.attempt(o, facts, Limits { work, ..way });
@@ -596,6 +680,8 @@ impl Engine {
             let (v, p) = self.solver.solve_with_proof(&mut ar, facts, &mut noting, limits);
             ar.made = noting.made;
             if matches!(v, Verdict::Unsat) {
+                self.winning = p.inputs().into_iter().collect();
+                self.winning.sort_unstable();
                 let p = p.needed();
                 let checked = check(&mut ar, facts, &p).unwrap_or_else(|e| panic!("proof rejected: {e}"));
                 self.judge.hear(&mut ar, &p);
@@ -606,10 +692,24 @@ impl Engine {
                 }
             }
             v
+        } else if self.recall.is_on {
+            let (v, p) = self.solver.solve_with_proof(&mut ar, facts, &mut Unfolder { sh, ops: o }, limits);
+            if matches!(v, Verdict::Unsat) {
+                self.winning = p.inputs().into_iter().collect();
+                self.winning.sort_unstable();
+            }
+            v
         } else {
             self.solver.solve(&mut ar, facts, &mut Unfolder { sh, ops: o }, limits)
         };
         o.ar = ar;
+        self.effort += self.solver.effort();
+        if self.recall.is_on
+            && matches!(verdict, Verdict::Unsat)
+            && let Some(way) = way(limits)
+        {
+            self.plan.push(way);
+        }
         verdict
     }
 
@@ -717,14 +817,14 @@ fn undecided(ar: &Arena, goal: T) -> Option<T> {
     None
 }
 
-fn given(ar: &mut Arena, facts: &[T], c: T) -> Vec<T> {
+fn given(ar: &mut Arena, facts: &[T], c: T) -> Vec<(T, Option<usize>)> {
     let parts = if ar.op(c) == Op::And { [&[c], ar.args(c)].concat() } else { vec![c] };
     let known: Vec<(T, T)> = parts.into_iter().map(|p| if ar.op(p) == Op::Not { (ar.arg(p, 0), Arena::FALSE) } else { (p, Arena::TRUE) }).collect();
-    let mut out = vec![c];
+    let mut out = vec![(c, None)];
     for (i, f) in facts.iter().enumerate() {
         let f = ar.replace(*f, &known);
         if f != Arena::TRUE || i + 1 == facts.len() {
-            out.push(f);
+            out.push((f, Some(i)));
         }
     }
     out

@@ -1,0 +1,344 @@
+use crate::ops::{Key, OWN_KEYS, Ops};
+use crate::smt::Limits;
+use crate::term::{Op, T};
+use dream_base::{FxHashMap, FxHashSet, Symbol};
+
+pub const WAYS: [Limits; 10] = [Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, Limits::DEEP, Limits::NEAR, Limits::FULL, Limits::LITTLE, Limits::SHORT, Limits::PART];
+pub const SPLIT: u8 = 15;
+const PROVER: u64 = include!(concat!(env!("OUT_DIR"), "/prover.rs"));
+const MORE_TO_BE_ADDED: u64 = 4;
+const MOST_FACTS: usize = 63;
+const MOST_STEPS: usize = 255;
+
+pub fn way(l: Limits) -> Option<u8> {
+    WAYS.iter().position(|w| Limits { work: 0, ..*w } == Limits { work: 0, ..l }).map(|i| i as u8)
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Won {
+    pub goal: u32,
+    pub plan: Vec<u8>,
+    pub facts: Vec<u16>,
+}
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Trail {
+    pub won: Vec<(u8, Won)>,
+    pub lost: Vec<(u8, u32)>,
+}
+
+fn word(out: &mut Vec<u8>, mut v: usize) {
+    while v > 127 {
+        out.push(v as u8 | 128);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+struct Reader<'a>(&'a [u8]);
+impl Reader<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let (first, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(*first)
+    }
+    fn word(&mut self) -> Option<usize> {
+        let mut v = 0;
+        for shift in [0, 7, 14, 21] {
+            let b = self.byte()?;
+            v |= (b as usize & 127) << shift;
+            if b < 128 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    fn many<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (first, rest) = self.0.split_first_chunk()?;
+        self.0 = rest;
+        Some(*first)
+    }
+}
+
+impl Trail {
+    pub fn is_empty(&self) -> bool {
+        self.won.is_empty() && self.lost.is_empty()
+    }
+    pub fn len(&self) -> usize {
+        self.won.len() + self.lost.len()
+    }
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![];
+        word(&mut out, self.won.len());
+        for (marks, w) in &self.won {
+            out.push(marks << 6 | w.facts.len() as u8);
+            out.extend(w.goal.to_le_bytes());
+            if let [one] = w.plan[..] {
+                out.push(one);
+            } else {
+                out.extend([SPLIT, w.plan.len() as u8]);
+                out.extend(w.plan.chunks(2).map(|c| c[0] | c.get(1).copied().unwrap_or(0) << 4));
+            }
+            w.facts.iter().for_each(|f| out.extend(f.to_le_bytes()));
+        }
+        for (marks, l) in &self.lost {
+            out.push(*marks);
+            out.extend(l.to_le_bytes());
+        }
+        out
+    }
+    pub fn decode(data: &[u8]) -> Option<Trail> {
+        let mut r = Reader(data);
+        let mut out = Trail::default();
+        for _ in 0..r.word()? {
+            let first = r.byte()?;
+            let goal = u32::from_le_bytes(r.many()?);
+            let plan = match r.byte()? {
+                SPLIT => {
+                    let n = r.byte()? as usize;
+                    let mut plan = vec![];
+                    for _ in 0..n.div_ceil(2) {
+                        let two = r.byte()?;
+                        plan.extend([two & 15, two >> 4]);
+                    }
+                    plan.truncate(n);
+                    plan
+                }
+                one => vec![one],
+            };
+            let facts = (0..first & 63).map(|_| r.many().map(u16::from_le_bytes)).collect::<Option<_>>()?;
+            out.won.push((first >> 6, Won { goal, plan, facts }));
+        }
+        while !r.0.is_empty() {
+            out.lost.push((r.byte()?, u32::from_le_bytes(r.many()?)));
+        }
+        Some(out)
+    }
+    pub fn not_in(&self, old: &Trail) -> usize {
+        let won = |w: &&(u8, Won)| !old.won.iter().any(|o| o.1.goal == w.1.goal && o.1.facts == w.1.facts);
+        let lost = |l: &&(u8, u32)| old.lost.binary_search_by_key(&l.1, |o| o.1).is_err();
+        self.won.iter().filter(won).count() + self.lost.iter().filter(lost).count()
+    }
+    pub fn without(&self, mark: u8) -> Trail {
+        let won = self.won.iter().map(|w| (w.0 & !mark, w.1.clone())).filter(|w| w.0 != 0);
+        let lost = self.lost.iter().map(|l| (l.0 & !mark, l.1)).filter(|l| l.0 != 0);
+        Trail { won: won.collect(), lost: lost.collect() }
+    }
+    fn arrange(&mut self) {
+        self.won.sort_by(|a, b| (a.1.goal, &a.1.plan, &a.1.facts).cmp(&(b.1.goal, &b.1.plan, &b.1.facts)));
+        self.won.dedup_by(|b, a| a.1 == b.1 && {
+            a.0 |= b.0;
+            true
+        });
+        self.lost.sort_unstable_by_key(|l| l.1);
+        self.lost.dedup_by(|b, a| a.1 == b.1 && {
+            a.0 |= b.0;
+            true
+        });
+    }
+    pub fn and(mut self, other: Trail) -> Trail {
+        self.won.extend(other.won);
+        self.lost.extend(other.lost);
+        self.arrange();
+        self
+    }
+}
+
+#[inline]
+fn mix(a: u64, b: u64) -> u64 {
+    let x = (a ^ b.rotate_left(29)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    x ^ x >> 32
+}
+
+#[derive(Default)]
+struct Hashes {
+    of: Vec<u64>,
+    syms: Vec<u32>,
+    seen: FxHashMap<Symbol, u32>,
+}
+impl Hashes {
+    fn clear(&mut self) {
+        self.of.clear();
+        self.syms.clear();
+        self.seen.clear();
+    }
+    fn get(&mut self, o: &Ops, t: T) -> u64 {
+        while self.of.len() <= t.0 as usize {
+            let next = T(self.of.len() as u32);
+            let h = self.next(o, next);
+            self.of.push(h);
+        }
+        self.of[t.0 as usize]
+    }
+    fn next(&mut self, o: &Ops, t: T) -> u64 {
+        let ar = &o.ar;
+        let op = ar.op(t);
+        let first = mix(op as u64 + 1, ar.args(t).len() as u64);
+        let of = |x: &T| self.of[x.0 as usize];
+        let together = |all: u64, x: &T| all.wrapping_add(mix(of(x), 3));
+        let in_order = |all: u64, x: &T| mix(all, of(x));
+        let payload = match op {
+            Op::Sym => {
+                while self.syms.len() <= ar.payload(t) as usize {
+                    let nth = self.seen.entry(ar.hints[self.syms.len()]).or_default();
+                    self.syms.push(*nth);
+                    *nth += 1;
+                }
+                let i = ar.payload(t) as usize;
+                mix(ar.hints[i].stable_hash(), self.syms[i] as u64)
+            }
+            Op::Lin => {
+                let k = ar.lin_const(t);
+                let sum = ar.args(t).iter().zip(ar.lin_coefs(t)).fold(0u64, |all, (x, c)| all.wrapping_add(mix(of(x), *c as u64 ^ (*c >> 64) as u64)));
+                return mix(mix(first, k as u64 ^ (k >> 64) as u64), sum);
+            }
+            Op::Str => Symbol(ar.payload(t) as u32).stable_hash(),
+            Op::App => match (ar.payload(t) as usize).checked_sub(OWN_KEYS).and_then(|i| o.keys.get(i).copied()) {
+                Some(Key::Fn(d, _)) => o.sh.p.defs[d].name.stable_hash(),
+                Some(Key::Ran(d, _)) => mix(o.sh.p.defs[d].name.stable_hash(), 7),
+                Some(Key::Prim(name, _)) => name.bytes().fold(11, |h, b| mix(h, b as u64)),
+                Some(Key::Behind(_)) => 13,
+                None => ar.payload(t),
+            },
+            Op::Rank => 0,
+            _ => ar.payload(t),
+        };
+        let first = mix(first, payload);
+        match op {
+            Op::Diff | Op::Mul | Op::And | Op::Or | Op::Eq | Op::Iff | Op::BitAnd | Op::BitOr | Op::BitXor => mix(first, ar.args(t).iter().fold(0, together)),
+            _ => ar.args(t).iter().fold(first, in_order),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Recall {
+    pub is_on: bool,
+    pub mark: u8,
+    pub worth: u64,
+    known: Trail,
+    used: Vec<bool>,
+    skipped: Vec<bool>,
+    found: Trail,
+    effort: u64,
+    fresh: FxHashMap<u32, Vec<usize>>,
+    failed: FxHashSet<u32>,
+    gave_up: bool,
+    was_followed: bool,
+    is_careful: bool,
+    hashes: Hashes,
+}
+
+pub struct Asked {
+    goal: u32,
+    context: u32,
+}
+
+impl Recall {
+    pub fn begin(&mut self, known: Trail) {
+        self.used = vec![false; known.won.len()];
+        self.skipped = vec![false; known.lost.len()];
+        self.known = known;
+        self.found = Trail::default();
+        self.effort = 0;
+        self.fresh.clear();
+        self.failed.clear();
+        (self.gave_up, self.was_followed, self.is_careful) = (false, false, false);
+        self.hashes.clear();
+    }
+    pub fn clear_terms(&mut self) {
+        self.hashes.clear();
+    }
+    pub fn has_helped(&self) -> bool {
+        (self.gave_up || self.was_followed) && !self.is_careful
+    }
+    pub fn end(&mut self) -> (Trail, u64) {
+        let mut found = std::mem::take(&mut self.found);
+        let known = self.used.iter().chain(&self.skipped).filter(|u| **u).count() as u64;
+        let effort = self.effort + known * self.worth * MORE_TO_BE_ADDED;
+        let used = self.known.won.iter().zip(&self.used).filter(|w| *w.1).map(|w| (self.mark, w.0.1.clone()));
+        found.won.extend(used);
+        let skipped = self.known.lost.iter().zip(&self.skipped).filter(|l| *l.1).map(|l| (self.mark, l.0.1));
+        found.lost.extend(skipped);
+        found.arrange();
+        (found, effort)
+    }
+    pub fn be_careful(&mut self) {
+        self.is_careful = true;
+    }
+
+    pub fn asked(&mut self, o: &Ops, facts: &[T], not_goal: T, limits: Limits) -> Asked {
+        let goal = self.hashes.get(o, not_goal);
+        let all = facts.iter().fold(0u64, |all, f| all.wrapping_add(mix(self.hashes.get(o, *f), 5)));
+        let how = mix(limits.work, limits.conflicts as u64 | (limits.depth as u64) << 32);
+        Asked { goal: (goal >> 16) as u32, context: (mix(mix(mix(goal, all), how), PROVER) >> 16) as u32 }
+    }
+    pub fn candidates(&mut self, asked: &Asked) -> Vec<usize> {
+        if self.is_careful {
+            return vec![];
+        }
+        let first = self.known.won.partition_point(|w| w.1.goal < asked.goal);
+        let n = self.known.won[first..].iter().take_while(|w| w.1.goal == asked.goal).count();
+        let fresh = self.fresh.get(&asked.goal).into_iter().flatten().map(|i| self.known.won.len() + i);
+        (first..first + n).chain(fresh).collect()
+    }
+    fn way(&self, i: usize) -> &Won {
+        let old = self.known.won.len();
+        if i < old { &self.known.won[i].1 } else { &self.found.won[i - old].1 }
+    }
+    fn needed(&mut self, o: &Ops, i: usize, facts: &[T]) -> Option<Vec<T>> {
+        let (mut found, mut core) = (0u64, vec![]);
+        for f in facts {
+            let h = (self.hashes.get(o, *f) >> 8) as u16;
+            if let Some(at) = self.way(i).facts.iter().position(|x| *x == h) {
+                found |= 1 << at;
+                core.push(*f);
+            }
+        }
+        (found.count_ones() as usize == self.way(i).facts.len()).then_some(core)
+    }
+    pub fn follow(&mut self, o: &Ops, i: usize, facts: &[T], not_goal: T) -> Option<(Vec<T>, Vec<u8>)> {
+        let mut core = self.needed(o, i, facts)?;
+        core.push(not_goal);
+        Some((core, self.way(i).plan.clone()))
+    }
+    pub fn holds(&mut self, o: &Ops, asked: &Asked, facts: &[T]) {
+        self.was_followed = true;
+        for i in self.candidates(asked) {
+            if self.used.get(i) == Some(&false) && self.needed(o, i, facts).is_some() {
+                self.used[i] = true;
+            }
+        }
+    }
+    pub fn is_lost(&mut self, asked: &Asked) -> bool {
+        if self.is_careful {
+            return false;
+        }
+        let old = self.known.lost.binary_search_by_key(&asked.context, |l| l.1);
+        old.iter().for_each(|i| self.skipped[*i] = true);
+        let is_lost = old.is_ok() || self.failed.contains(&asked.context);
+        self.gave_up |= is_lost;
+        is_lost
+    }
+    pub fn is_worth_keeping(&mut self, effort: u64) -> bool {
+        let is_worth_it = self.is_on && effort >= if self.known.is_empty() { self.worth } else { self.worth * MORE_TO_BE_ADDED };
+        self.effort += if is_worth_it { effort } else { 0 };
+        is_worth_it
+    }
+    pub fn won(&mut self, o: &Ops, asked: &Asked, by: Option<(Vec<T>, Vec<u8>)>) {
+        if self.is_careful {
+            self.known.lost.binary_search_by_key(&asked.context, |l| l.1).into_iter().for_each(|i| self.skipped[i] = false);
+            self.found.lost.retain(|l| l.1 != asked.context);
+        }
+        let Some((facts, plan)) = by else { return };
+        let mut facts: Vec<u16> = facts.iter().map(|f| (self.hashes.get(o, *f) >> 8) as u16).collect();
+        facts.sort_unstable();
+        facts.dedup();
+        if facts.len() <= MOST_FACTS && plan.len() <= MOST_STEPS {
+            self.fresh.entry(asked.goal).or_default().push(self.found.won.len());
+            self.found.won.push((self.mark, Won { goal: asked.goal, plan, facts }));
+        }
+    }
+    pub fn lost(&mut self, asked: &Asked) {
+        self.failed.insert(asked.context);
+        self.found.lost.push((self.mark, asked.context));
+    }
+}

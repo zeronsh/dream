@@ -1,17 +1,62 @@
 use crate::ctx::{Clause, Named};
 use crate::ops::{Key, Ops, Proj};
 use crate::shared::{Shared, Source};
-use crate::term::{Arena, K, T};
-use dream_base::{FxHashSet, Span, Symbol, sym};
+use crate::term::{Arena, K, Op, T};
+use crate::visit::{any_within, children};
+use dream_base::{FxHashMap, FxHashSet, Span, Symbol, sym};
 use dream_thir::*;
 use std::rc::Rc;
 
+#[derive(Clone)]
 pub struct Part<'p> {
     pub goal: T,
     pub from: Option<Clause<'p>>,
     pub clause: Span,
     pub of: DefId,
     pub path: Symbol,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct How {
+    depth: u32,
+    in_math: bool,
+    in_body: bool,
+    ghost_calls: bool,
+}
+#[derive(Clone)]
+struct Seen<R> {
+    r: R,
+    side: Vec<T>,
+    layered: bool,
+}
+#[derive(Default)]
+pub struct Known<'p> {
+    clauses: FxHashMap<(DefId, ExprId, Tys, How, Vec<T>), Seen<T>>,
+    values: FxHashMap<(T, Ty, Symbol, How), Seen<Vec<Part<'p>>>>,
+    reads: FxHashMap<(DefId, ExprId), Option<Rc<[usize]>>>,
+}
+impl Known<'_> {
+    pub fn clear(&mut self) {
+        self.clauses.clear();
+        self.values.clear();
+    }
+}
+
+fn params_read(b: &Body, e: ExprId) -> Option<Rc<[usize]>> {
+    fn walk(b: &Body, e: ExprId, out: &mut Vec<usize>) {
+        if let ExprKind::Local(l) = b.exprs[e].kind {
+            out.extend(b.params.iter().position(|p| *p == l));
+        }
+        children(b, e, &mut |x| walk(b, x, out));
+    }
+    if any_within(b, e, &|x| matches!(b.exprs[x].kind, ExprKind::Closure { .. })) {
+        return None;
+    }
+    let mut out = vec![];
+    walk(b, e, &mut out);
+    out.sort_unstable();
+    out.dedup();
+    Some(out.into())
 }
 
 impl Shared<'_> {
@@ -147,7 +192,55 @@ impl<'p> Ops<'p> {
             _ => None,
         }
     }
+    fn once<R: Clone, Q: std::hash::Hash + Eq>(&mut self, of: for<'a> fn(&'a mut Known<'p>) -> &'a mut FxHashMap<Q, Seen<R>>, key: impl FnOnce(How) -> Q, terms: impl Fn(&R) -> Vec<T>, f: impl FnOnce(&mut Self) -> R) -> R {
+        if self.memory.on || !self.bound.is_empty() || self.watch.is_some() {
+            return f(self);
+        }
+        let key = key(How { depth: self.depth, in_math: self.in_math, in_body: self.in_body, ghost_calls: self.ghost_calls });
+        if let Some(seen) = of(&mut self.known).get(&key) {
+            let Seen { r, side, layered } = seen.clone();
+            self.side.extend(side);
+            self.layered |= layered;
+            return r;
+        }
+        let (terms_before, facts_before, layered) = (self.ar.len(), self.side.len(), std::mem::take(&mut self.layered));
+        let r = f(self);
+        let side = self.side[facts_before..].to_vec();
+        let told = [terms(&r), side.clone()].concat();
+        if !self.holds_an_unknown(told, terms_before) {
+            let seen = Seen { r: r.clone(), side, layered: self.layered };
+            of(&mut self.known).insert(key, seen);
+        }
+        self.layered |= layered;
+        r
+    }
+    fn holds_an_unknown(&self, mut open: Vec<T>, since: usize) -> bool {
+        let mut seen = FxHashSet::default();
+        while let Some(t) = open.pop() {
+            if (t.0 as usize) < since || !seen.insert(t) {
+                continue;
+            }
+            if self.ar.op(t) == Op::Sym || self.is_unknown(t) {
+                return true;
+            }
+            open.extend_from_slice(self.ar.args(t));
+        }
+        false
+    }
     fn valid_inside(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part<'p>>) {
+        let parts = self.once(
+            |k| &mut k.values,
+            |how| (v, t, path, how),
+            |parts| parts.iter().map(|p| p.goal).collect(),
+            |o| {
+                let mut out = vec![];
+                o.valid_afresh(v, t, path, &mut out);
+                out
+            },
+        );
+        out.extend(parts);
+    }
+    fn valid_afresh(&mut self, v: T, t: Ty, path: Symbol, out: &mut Vec<Part<'p>>) {
         match t.kind() {
             TyKind::Slice(x) | TyKind::Array(x, _) => {
                 let n = self.length(v, t, false);
@@ -242,7 +335,12 @@ impl<'p> Ops<'p> {
         let mut fr = self.frame(&Source { def, body, targs: args, requires: false, skip: 0, own_words: false }, &vals);
         let whole = Rc::new(fr.clone());
         for c in &body.requires {
-            let goal = self.unasked(|o| o.eval(&mut fr, *c));
+            let reads = self.known.reads.entry((def, *c)).or_insert_with(|| params_read(body, *c)).clone();
+            let read = match reads {
+                Some(reads) => reads.iter().map(|i| vals[*i]).collect(),
+                None => vals.clone(),
+            };
+            let goal = self.once(|k| &mut k.clauses, |how| (def, *c, args, how, read), |goal| vec![*goal], |o| o.unasked(|o| o.eval(&mut fr, *c)));
             out.push(Part { goal, from: Some(Clause::of(&whole, *c, Named::Value(path))), clause: body.exprs[*c].span, of: d, path });
         }
     }
