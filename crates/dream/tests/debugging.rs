@@ -219,6 +219,19 @@ fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn a_trace_misses_no_call_of_other_threads() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("traced-threads");
+    std::fs::create_dir_all(&dir).unwrap();
+    let begun = "use std.thread.threads\n\n@noinline\nfn half(n: u64) -> u64 { n / 2 }\n\nfn main() {\n    threads(|t| {\n";
+    let calls = "        t.start(|| { for i in 0..500u64 { if half(i * 2) != i { panic(\"wrong\") } } })\n";
+    std::fs::write(dir.join("many.dream"), format!("{begun}{}    }})\n}}\n", calls.repeat(4))).unwrap();
+    let said = ran(&dir, "run many.dream --trace half --limit 100000");
+    assert_eq!(said.matches("half returns").count(), 2000);
+    assert!(said.ends_with("--- exit status 0\n"));
+}
+
+#[test]
 #[cfg(unix)]
 fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-std");

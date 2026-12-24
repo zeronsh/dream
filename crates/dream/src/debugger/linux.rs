@@ -1,7 +1,7 @@
 pub use super::elf::symbols;
 use super::machine::{Registers, TRAP_SIGNAL};
 use super::tracee::{End, Stepped, Watcher, kill};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write as _;
@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 unsafe extern "C" {
     fn ptrace(request: i32, pid: i32, address: usize, data: usize) -> i64;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn syscall(number: i64, ...) -> i64;
     fn sigaction(signal: i32, new: *const Handler, old: *mut Handler) -> i32;
 }
 
@@ -47,6 +48,7 @@ const ANY_KIND: i32 = 0x4000_0000;
 const AT_ONCE: i32 = 1;
 pub const TRAP: i32 = 5;
 const STOP: i32 = 19;
+const SIGNAL_THREAD: i64 = if cfg!(target_arch = "x86_64") { 234 } else { 131 };
 const SA_SIGINFO: i32 = 4;
 const FORWARDED: [i32; 6] = [1, 2, 3, 10, 12, 15];
 
@@ -137,14 +139,69 @@ fn resume(how: i32, pid: i32, signal: i32) {
     unsafe { ptrace(how, pid, 0, signal as usize) };
 }
 
+fn state(pid: i32) -> char {
+    let said = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    said.rsplit(") ").next().and_then(|rest| rest.chars().next()).unwrap_or('X')
+}
 fn has_ended(pid: i32) -> bool {
-    let Ok(said) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return true };
-    said.rsplit(") ").next().is_some_and(|rest| rest.starts_with(['Z', 'X']))
+    matches!(state(pid), 'Z' | 'X')
+}
+fn process_of(thread: i32) -> i32 {
+    let said = std::fs::read_to_string(format!("/proc/{thread}/status")).unwrap_or_default();
+    said.lines().find_map(|l| l.strip_prefix("Tgid:")).and_then(|n| n.trim().parse().ok()).unwrap_or(thread)
+}
+
+#[derive(Default)]
+struct Threads {
+    process: HashMap<i32, i32>,
+    stops_later: HashSet<i32>,
+}
+
+impl Threads {
+    fn forget(&mut self, thread: i32) {
+        self.process.remove(&thread);
+        self.stops_later.remove(&thread);
+    }
+
+    fn hold_others(&mut self, thread: i32) -> Vec<i32> {
+        let process = self.process[&thread];
+        let others: Vec<i32> = self.process.iter().filter(|(t, p)| **p == process && **t != thread).map(|(t, _)| *t).collect();
+        let running = others.into_iter().filter(|t| !WAITING.lock().unwrap().iter().any(|w| w.0 == *t));
+        let asked: Vec<i32> = running.filter(|t| self.stops_later.contains(t) || unsafe { syscall(SIGNAL_THREAD, process, *t, STOP) } == 0).collect();
+        asked.into_iter().filter(|t| self.is_held(*t)).collect()
+    }
+
+    fn is_held(&mut self, thread: i32) -> bool {
+        let mut status = 0;
+        loop {
+            match unsafe { waitpid(thread, &mut status, ANY_KIND | AT_ONCE) } {
+                0 if matches!(state(thread), 'Z' | 'X' | 'D') => {
+                    self.stops_later.insert(thread);
+                    return false;
+                }
+                0 => std::thread::yield_now(),
+                n if n < 0 => return false,
+                _ if status == STOP << 8 | 0x7f => {
+                    self.stops_later.remove(&thread);
+                    return true;
+                }
+                _ => {
+                    WAITING.lock().unwrap().push_back((thread, status));
+                    self.stops_later.insert(thread);
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+fn leaves(status: i32) -> bool {
+    status & 0xff != 0x7f || status >> 16 == EVENT_EXIT
 }
 
 pub fn step(pid: i32) -> Stepped {
     let mut later = None;
-    let mut one_leaves = false;
+    let mut one_leaves = WAITING.lock().unwrap().iter().any(|w| leaves(w.1));
     resume(STEP, pid, 0);
     let mut status = 0;
     loop {
@@ -162,7 +219,7 @@ pub fn step(pid: i32) -> Stepped {
             continue;
         }
         if n != pid {
-            one_leaves |= status & 0xff != 0x7f || status >> 16 == EVENT_EXIT;
+            one_leaves |= leaves(status);
             WAITING.lock().unwrap().push_back((n, status));
             continue;
         }
@@ -196,7 +253,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
     };
     let main = child.id() as i32;
     PROGRAM.store(main, Ordering::Relaxed);
-    let mut known = vec![];
+    let mut known = Threads::default();
     let mut children = vec![];
     loop {
         let mut status = 0;
@@ -215,7 +272,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             return Some(End::Exit(0));
         }
         if status & 0xff != 0x7f {
-            known.retain(|p| *p != pid);
+            known.forget(pid);
             children.retain(|p| *p != pid);
             if pid != main {
                 continue;
@@ -233,8 +290,8 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             });
         }
         let (mut signal, event) = (status >> 8 & 0xff, status >> 16);
-        if !known.contains(&pid) {
-            known.push(pid);
+        if !known.process.contains_key(&pid) {
+            known.process.insert(pid, process_of(pid));
             let die = if pid == main { DIE_WITH_US } else { 0 };
             unsafe { ptrace(SET_OPTIONS, pid, 0, FOLLOW_FORKS | FOLLOW_THREADS | NOTICE_EXEC | NOTICE_EXIT | die) };
             if pid == main {
@@ -244,7 +301,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             continue;
         }
         if event == EVENT_EXEC {
-            known.retain(|p| *p != pid);
+            known.forget(pid);
             children.retain(|p| *p != pid);
             resume(DETACH, pid, 0);
             continue;
@@ -261,11 +318,17 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
             resume(CONTINUE, pid, 0);
             continue;
         }
-        if signal == TRAP
-            && let Some(stepped) = watcher.trapped(pid)
-        {
+        if signal == STOP && known.stops_later.remove(&pid) {
+            resume(CONTINUE, pid, 0);
+            continue;
+        }
+        let held = if signal == TRAP { known.hold_others(pid) } else { vec![] };
+        let trapped = if signal == TRAP { watcher.trapped(pid) } else { None };
+        held.into_iter().for_each(|t| resume(CONTINUE, t, 0));
+        if let Some(stepped) = trapped {
             match stepped {
                 Stepped::Done(later) => {
+                    let later = later.filter(|s| *s != STOP || !known.stops_later.remove(&pid));
                     resume(CONTINUE, pid, later.unwrap_or(0));
                     continue;
                 }
