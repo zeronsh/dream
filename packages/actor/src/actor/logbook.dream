@@ -277,26 +277,28 @@ fn shrink(b: ptr<Buffer>)
 fn stand_in(c: ptr<Callers>, at: usize)
     requires lent(c, 1)
 {
-    let Callers { at: old, room, len, round } = c.peek()
+    let was = c.load()
+    let (len, room) = (was.len, was.room)
     if len < room {
-        int_to_ptr<usize>(old).add(len).store(at)
+        int_to_ptr<usize>(was.at).add(len).store(at)
         return addr_of(c.place().len).store(len + 1)
     }
     let wanted = max(room * 2, FIRST_CALLERS)
-    let fresh = map_memory(wanted * 8)
+    let fresh = map_memory(wanted * size_of<usize>())
     int_to_ptr<usize>(fresh).add(len).store(at)
     if room > 0 {
-        int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(old), len)
-        unmap_memory(old, room * 8)
+        int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(was.at), len)
+        unmap_memory(was.at, room * size_of<usize>())
     }
-    c.store(Callers { at: fresh, room: wanted, len: len + 1, round })
+    c.store(Callers { at: fresh, room: wanted, len: len + 1, round: was.round })
 }
 
 fn drop_callers(c: ptr<Callers>)
     requires lent(c, 1)
 {
-    if c.peek().room > 0 { unmap_memory(c.peek().at, c.peek().room * 8) }
-    c.store(Callers { round: c.peek().round })
+    let was = c.load()
+    if was.room > 0 { unmap_memory(was.at, was.room * size_of<usize>()) }
+    c.store(Callers { round: was.round })
 }
 
 fn step_out(b: ptr<Logbook>, at: usize) -> bool
