@@ -433,7 +433,7 @@ impl<'p> Eval<'p> {
             Stmt::Scope(b) => {
                 self.block(b, sink)?;
             }
-            Stmt::ProvideArena(_) | Stmt::Pause => {}
+            Stmt::ProvideMemory(_) | Stmt::Pause => {}
             Stmt::Defer(_) | Stmt::Provide { .. } => unreachable!("handled by the block"),
         }
         Ok(())

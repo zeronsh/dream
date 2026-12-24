@@ -101,7 +101,7 @@ impl Grow {
     }
     pub fn movable(&self, l: usize) -> bool {
         let x = &self.f.locals[l];
-        self.readable(l) && x.owned && x.frozen == 0 && self.f.calm == 0 && x.turn == self.f.turn && x.region == self.f.region && !self.p.copies(&x.ty) && !self.viewed_from_outside(l)
+        self.readable(l) && x.owned && x.frozen == 0 && self.f.calm == 0 && x.turn == self.f.turn && x.region <= self.f.region && !self.p.copies(&x.ty) && !self.viewed_from_outside(l)
     }
     pub fn changed(&mut self, l: usize) {
         for x in &mut self.f.locals {

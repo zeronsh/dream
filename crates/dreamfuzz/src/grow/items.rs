@@ -538,6 +538,9 @@ impl Grow {
         self.f.ret = Some(Ty::Unit);
         let body = self.scoped(|g| {
             let mut stmts = vec![];
+            if g.d.chance(50) {
+                stmts.push(g.memory());
+            }
             for _ in 0..g.d.between(3, 6) {
                 let s = g.let_stmt(2);
                 stmts.push(s);

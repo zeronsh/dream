@@ -2,9 +2,9 @@ use crate::corpus::Corpus;
 use crate::dice::Dice;
 use crate::{grow, model};
 
-const WORDS: [&str; 117] = [
+const WORDS: [&str; 118] = [
     "mut", "move", "let", "var", "return", "x", "self", "Self", "fn", "match", "if", "else", "None", "Some(", "Ok(", "Err(", "as u8", "as usize", "loop {", "while", "for x in", "break", "continue", "yield", "defer", ".clone()", "is", "struct S {", "enum E {",
-    "trait T {", "impl", "impl T for", "service V {", "provide", "provide Alloc = Arena(64)", "needs", "needs Alloc, Out", "fails", "requires", "ensures", "invariant", "decreases", "assert", "assume", "forall i in 0..9:", "exists", "old(", "result", "implies",
+    "trait T {", "impl", "impl T for", "service V {", "provide", "provide Alloc = Arena(64)", "provide Alloc = Heap {}", "needs", "needs Alloc, Out", "fails", "requires", "ensures", "invariant", "decreases", "assert", "assume", "forall i in 0..9:", "exists", "old(", "result", "implies",
     "const N: usize =", "comptime", "comptime fn", "macro", "quote {", "$for f in t.fields {", "$if", "$name", "$(", "html! {", "sql! {", "regex! {", "@derive(Eq, Ord, Hash, Debug, Clone, Json)", "@inline", "@derive(", "use std.", "use", "pub", "type", "view",
     "linear", "ghost fn", "law", "any a: u8,", "test \"t\" {", "expect", "where", "once fn()", "move fn()", "fn(i64) -> i64", "catch {", "catch e {", "?", "try", "fail", "dyn", "ptr<u8>", "Vec<", "Map<", "Option<", "Iter<", "Simd<f32, 8>", "[u8; 3]", "<T: Copy>",
     "<const N: usize>", "0", "-1", "1.5", "1e999", "0x", "0b2", "1_", "'", "'a'", "\"", "\"{", "{x:?}", "r#\"", "b\"", "/*", "*/", "//", "\\", ";", "|x|", "||", "_", "@",

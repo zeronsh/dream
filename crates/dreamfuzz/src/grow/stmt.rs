@@ -638,13 +638,17 @@ impl Grow {
         })
     }
 
+    pub fn memory(&mut self) -> Stmt {
+        Stmt::ProvideMemory(self.d.pick(&[Memory::Arena(64), Memory::Arena(256), Memory::Arena(4096), Memory::Growing, Memory::Heap, Memory::Heap, Memory::Heap, Memory::Heap, Memory::Shared]))
+    }
+
     fn scope_stmt(&mut self, d: usize) -> Stmt {
         let n = self.d.between(1, 3);
         Stmt::Scope(self.scoped(|g| {
             let mut stmts = vec![];
             match g.d.below(3) {
                 0 if g.f.effects.alloc && g.f.yields.is_none() => {
-                    stmts.push(Stmt::ProvideArena(g.d.pick(&[64, 256, 4096])));
+                    stmts.push(g.memory());
                     g.f.region += 1;
                 }
                 1 => stmts.extend(g.defer()),
