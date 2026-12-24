@@ -1,0 +1,520 @@
+@trusted
+
+use std.alloc.SharedArena
+use std.intrinsics.{int_to_ptr, ptr_set, str_from_bytes}
+use std.sync.Atomics
+use std.thread.threads
+use std.time.Instant
+
+const BOXES: usize = 64
+
+struct Dice { state: u64 }
+
+impl Dice {
+    @inline
+    fn new(me: usize) -> Dice { Dice { state: 88172645463325252 +% me as u64 *% 7919 } }
+    @inline
+    fn next(mut self) -> u64 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        self.state
+    }
+}
+
+@inline
+fn word(at: usize) -> ptr<u64> { int_to_ptr(at) }
+
+@inline
+fn make(wanted: usize) -> usize
+    needs Alloc
+{
+    let size = max((wanted + 7) & ~7, 16)
+    let p = Alloc.alloc(size, 16).address()
+    word(p).store(size as u64)
+    word(p + size - 8).store(~(size as u64))
+    p
+}
+
+@inline
+fn end(p: usize) -> u64
+    needs Alloc
+{
+    let size = word(p).load() as usize
+    if size < 16 || size > 1 << 24 || word(p + size - 8).load() != ~(size as u64) {
+        panic("wrong: content")
+    }
+    Alloc.free(int_to_ptr(p), size, 16)
+    size as u64
+}
+
+@inline
+fn place(row: usize, i: usize) -> ptr<usize> { int_to_ptr(row +% i *% 8) }
+
+fn empty_row(count: usize) -> usize
+    needs Alloc
+{
+    let p = Alloc.alloc(count * 8, 8)
+    ptr_set(p, 0, count * 8)
+    p.address()
+}
+
+fn new_row(count: usize, mut dice: Dice) -> usize
+    needs Alloc
+{
+    let row = empty_row(count)
+    for i in 0..count { place(row, i).store(make(larson_size(dice.next()))) }
+    row
+}
+
+fn end_row(row: usize, count: usize, room: usize)
+    needs Alloc
+{
+    for i in 0..count {
+        let p = place(row, i).load()
+        if p != 0 { let _ = end(p) }
+    }
+    Alloc.free(int_to_ptr(row), room * 8, 8)
+}
+
+@inline
+fn larson_size(r: u64) -> usize { 16 + ((r >> 24) % 496) as usize }
+
+@inline
+fn small_size(r: u64) -> usize {
+    let k = r >> 20 & 127
+    let s = r >> 28
+    if k < 96 { return 16 + (s % 48) as usize }
+    if k < 122 { return 64 + (s % 192) as usize }
+    256 + (s % 744) as usize
+}
+
+@inline
+fn server_size(r: u64) -> usize {
+    16 + ((r >> 40) % (16u64 << ((r >> 20) % 10) as u32)) as usize
+}
+
+@inline
+fn power_size(r: u64) -> usize { 16 << ((r >> 30) | 64).trailing_zeros() }
+
+@inline
+fn mstress_size(r: u64) -> usize {
+    if (r >> 20) % 1000 == 0 { return 20000 + ((r >> 32) % 100000) as usize }
+    16 * (1 + ((r >> 32) % (1u64 << ((r >> 27) % 7) as u32)) as usize)
+}
+
+fn larson(me: usize, all: usize, boxes: Atomics<usize>) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    var row = new_row(1000, mut dice)
+    for _ in 0..160 / all {
+        for _ in 0..25000 {
+            let r = dice.next()
+            let at = place(row, (r % 1000) as usize)
+            sum +%= end(at.load())
+            at.store(make(larson_size(r)))
+        }
+        row = boxes.at((dice.next() % 16) as usize).swap(row)
+        if row == 0 { row = new_row(1000, mut dice) }
+    }
+    end_row(row, 1000, 1000)
+    sum
+}
+
+fn end_chain(first: usize) -> u64
+    needs Alloc
+{
+    var (p, sum) = (first, 0u64)
+    while p != 0 {
+        let after = word(p + 8).load() as usize
+        sum +%= end(p)
+        p = after
+    }
+    sum
+}
+
+fn xmalloc(me: usize, all: usize, boxes: Atomics<usize>) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    for _ in 0..80000 / all {
+        var first = 0usize
+        for _ in 0..100 {
+            let p = make(32 + ((dice.next() >> 20) % 224) as usize)
+            word(p + 8).store(first as u64)
+            first = p
+        }
+        sum +%= end_chain(boxes.at((dice.next() % 64) as usize).swap(first))
+    }
+    sum
+}
+
+fn cache(me: usize, all: usize, boxes: Atomics<usize>, given: bool) -> u64
+    needs Alloc
+{
+    if given { let _ = end(boxes.at(me).swap(0)) }
+    var sum = 0u64
+    for _ in 0..16000 / all {
+        let p = make(16)
+        let at = word(p)
+        for _ in 0..4000 { at.store_volatile(at.load_volatile() +% 1) }
+        let seen = at.load_volatile()
+        if seen != 4016 { panic("wrong: count") }
+        sum +%= seen
+        at.store_volatile(16)
+        let _ = end(p)
+    }
+    sum
+}
+
+fn smart(me: usize, all: usize, boxes: Atomics<usize>, gives: bool) -> u64
+    needs Alloc
+{
+    const ROW: usize = 2000
+    var (dice, sum) = (Dice.new(me), 0u64)
+    var row = empty_row(ROW)
+    for round in 0..4000 / all {
+        for i in 0..ROW {
+            if place(row, i).load() == 0 { place(row, i).store(make(small_size(dice.next()))) }
+        }
+        if gives {
+            row = boxes.at((dice.next() % 16) as usize).swap(row)
+            if row == 0 { row = empty_row(ROW) }
+        }
+        match round % 3 {
+            0 => for i in 0..ROW { if i % 8 != 0 { sum +%= take_out(row, i) } }
+            1 => for i in (0..ROW).rev() { if i % 8 != 1 { sum +%= take_out(row, i) } }
+            _ => for k in 0..2usize {
+                for j in 0..ROW / 2 {
+                    let i = j * 2 + k
+                    if i % 8 != 2 { sum +%= take_out(row, i) }
+                }
+            }
+        }
+    }
+    end_row(row, ROW, ROW)
+    sum
+}
+
+@inline
+fn take_out(row: usize, i: usize) -> u64
+    needs Alloc
+{
+    let p = place(row, i).load()
+    if p == 0 { return 0 }
+    place(row, i).store(0)
+    end(p)
+}
+
+fn mstress(me: usize, all: usize, boxes: Atomics<usize>) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    let kept = empty_row(4000)
+    var count = 0usize
+    for _ in 0..400000 / all {
+        let r = dice.next()
+        if r % 8 < 5 && count < 4000 {
+            place(kept, count).store(make(mstress_size(r)))
+            count += 1
+        } else if count != 0 {
+            let at = place(kept, (r >> 8) as usize % count)
+            let last = place(kept, count - 1)
+            if r % 8 == 5 {
+                let got = boxes.at(((r >> 32) % 64) as usize).swap(at.load())
+                if got != 0 {
+                    at.store(got)
+                    continue
+                }
+            } else {
+                sum +%= end(at.load())
+            }
+            at.store(last.load())
+            count -= 1
+        }
+    }
+    end_row(kept, count, 4000)
+    sum
+}
+
+fn rptest(me: usize, all: usize, boxes: Atomics<usize>) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    var row = empty_row(4000)
+    for round in 0..24000 / all {
+        let r = dice.next()
+        let (from, step) = ((r % 4000) as usize, 1 + ((r >> 20) % 7) as usize)
+        for i in 0..100usize {
+            let at = place(row, (from + i * step) % 4000)
+            if at.load() != 0 { sum +%= end(at.load()) }
+            at.store(make(server_size(dice.next())))
+        }
+        if round % 50 == 49 {
+            row = boxes.at((dice.next() % 16) as usize).swap(row)
+            if row == 0 { row = empty_row(4000) }
+        }
+    }
+    end_row(row, 4000, 4000)
+    sum
+}
+
+fn alloc_test(me: usize, all: usize) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    let row = empty_row(32768)
+    for _ in 0..8000000 / all {
+        let r = dice.next()
+        let at = place(row, (r % 32768) as usize)
+        if at.load() != 0 {
+            sum +%= end(at.load())
+            at.store(0)
+        } else {
+            at.store(make(power_size(r)))
+        }
+    }
+    end_row(row, 32768, 32768)
+    sum
+}
+
+fn glibc_simple(all: usize) -> u64
+    needs Alloc
+{
+    var row = [0usize; 1600]
+    var sum = 0u64
+    for _ in 0..1000 / all {
+        for size in [16, 64, 256, 1024usize] {
+            for count in [25, 100, 400, 1600usize] {
+                for mut p in mut row[0..count] { p = make(size) }
+                for p in row[0..count] { sum +%= end(p) }
+            }
+        }
+    }
+    sum
+}
+
+fn fragmentation(me: usize, all: usize) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    let row = empty_row(1 << 20)
+    var (count, live) = (0usize, 0usize)
+    for round in 0..48usize {
+        let least = if round % 8 == 7 { 40000 } else { 64 + round * 977 % 4000 }
+        loop {
+            let size = least + (dice.next() >> 20) as usize % (least / 4)
+            if live + size > (40 << 20) / all { break }
+            let p = make(size)
+            place(row, count).store(p)
+            count += 1
+            live += word(p).load() as usize
+        }
+        var kept = 0usize
+        for i in 0..count {
+            let p = place(row, i).load()
+            if dice.next() >> 61 != 0 {
+                let size = end(p)
+                live -= size as usize
+                sum +%= size
+            } else {
+                place(row, kept).store(p)
+                kept += 1
+            }
+        }
+        count = kept
+    }
+    end_row(row, count, 1 << 20)
+    sum
+}
+
+fn lists(me: usize, all: usize) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    for _ in 0..200 / all {
+        var some: [Vec<u64>; 8] = [[], [], [], [], [], [], [], []]
+        for i in 0..1 + dice.next() % 20000 {
+            for k in 0..8usize { some[k].push(i ^ k as u64) }
+        }
+        for list in some {
+            for x in list { sum +%= x }
+        }
+        for _ in 0..2000 {
+            var list: Vec<u64> = []
+            let few = 1 + dice.next() % 40
+            for k in 0..few { list.push(k) }
+            sum +%= list[(few / 2) as usize]
+        }
+    }
+    sum
+}
+
+fn texts(me: usize, all: usize) -> u64
+    needs Alloc
+{
+    let piece = "abcdefghijklmnopqrstuvwxyz"
+    var (dice, sum) = (Dice.new(me), 0u64)
+    var row: Vec<String> = []
+    for _ in 0..1000 { row.push("") }
+    for _ in 0..800000 / all {
+        let r = dice.next()
+        var t: String = ""
+        let pieces = if (r >> 40) % 2000 == 0 { 8000 } else { 1 + (r >> 20) % 8 }
+        for k in 0..pieces { t.push_str(piece[0..5 + ((r >> (k & 15) as u32) % 20) as usize]) }
+        let i = (r % 1000) as usize
+        if row[i].len != 0 { sum +%= row[i].len as u64 + row[i].bytes()[row[i].len - 1] as u64 }
+        row[i] = move t
+    }
+    sum
+}
+
+fn maps(me: usize, all: usize) -> u64
+    needs Alloc
+{
+    var (dice, sum) = (Dice.new(me), 0u64)
+    for _ in 0..40 / all {
+        var large: Map<u64, u64> = Map.new()
+        for _ in 0..100000 { large.update(dice.next() % 200000 + 1, 0) |mut n| { n += 1 } }
+        sum +%= large.len as u64
+        for _ in 0..2000 {
+            var few: Map<u64, u64> = Map.new()
+            for _ in 0..20 { few.update(dice.next() | 1, 0) |mut n| { n += 1 } }
+            sum +%= few.len as u64
+        }
+    }
+    sum
+}
+
+fn work(name: str, me: usize, all: usize, boxes: Atomics<usize>) -> u64
+    needs Alloc
+{
+    match name {
+        "larson" => larson(me, all, boxes)
+        "xmalloc" => xmalloc(me, all, boxes)
+        "cache_scratch" => cache(me, all, boxes, true)
+        "cache_thrash" => cache(me, all, boxes, false)
+        "sh6" => smart(me, all, boxes, false)
+        "sh8" => smart(me, all, boxes, true)
+        "mstress" => mstress(me, all, boxes)
+        "rptest" => rptest(me, all, boxes)
+        "alloc_test" => alloc_test(me, all)
+        "glibc_simple" => glibc_simple(all)
+        "fragmentation" => fragmentation(me, all)
+        "nothing" => end(make(100 + me))
+        "lists" => lists(me, all)
+        "texts" => texts(me, all)
+        "maps" => maps(me, all)
+        _ => panic("no such work")
+    }
+}
+
+fn begin(name: str, all: usize, boxes: Atomics<usize>)
+    needs Alloc
+{
+    if name == "cache_scratch" { for i in 0..all { boxes.at(i).store(make(16)) } }
+}
+
+fn over(name: str, boxes: Atomics<usize>)
+    needs Alloc
+{
+    for i in 0..BOXES {
+        let p = boxes.at(i).swap(0)
+        if p == 0 { continue }
+        match name {
+            "larson" => end_row(p, 1000, 1000)
+            "sh8" => end_row(p, 2000, 2000)
+            "rptest" => end_row(p, 4000, 4000)
+            _ => { let _ = end_chain_or_block(name, p) }
+        }
+    }
+}
+
+fn end_chain_or_block(name: str, p: usize) -> u64
+    needs Alloc
+{
+    if name == "xmalloc" { end_chain(p) } else { end(p) }
+}
+
+fn rounds(name: str) -> usize { if name == "mstress" { 10 } else { 1 } }
+
+fn kilobytes(status: str, name: str) -> u64 {
+    let (_, after) = status.split_once(name) else { return 0 }
+    let (number, _) = after.trim_start().split_once(' ') else { return 0 }
+    number.to_u64() else { 0 }
+}
+
+fn tell(start: Instant, sum: u64)
+    needs Clock, Fs, Out
+{
+    let nanos = (Clock.now() - start).nanos
+    var bytes = [0u8; 4096]
+    let file = Fs.open("/proc/self/status") else { return }
+    let len = Fs.read(file, mut bytes) else { 0 }
+    Fs.close(move file)
+    let status = str_from_bytes(bytes[0..len])
+    let (most, now) = (kilobytes(status, "VmHWM:"), kilobytes(status, "VmRSS:"))
+    Out.println("{nanos} {most} {now} {sum}")
+}
+
+fn alone(name: str, boxes: Atomics<usize>)
+    needs Alloc, Clock, Fs, Out
+{
+    let start = Clock.now()
+    var sum = 0u64
+    for _ in 0..rounds(name) {
+        begin(name, 1, boxes)
+        sum +%= work(name, 0, 1, boxes)
+        over(name, boxes)
+    }
+    tell(start, sum)
+}
+
+fn many(name: str, all: usize, boxes: Atomics<usize>, sums: Atomics<u64>)
+    needs shared Alloc, Clock, Fs, Out
+{
+    let start = Clock.now()
+    for _ in 0..rounds(name) {
+        begin(name, all, boxes)
+        threads(|mut t| {
+            for me in 0..all { t.start(|| { sums.at(0).add(work(name, me, all, boxes)) }) }
+        })
+        over(name, boxes)
+    }
+    tell(start, sums.at(0).load())
+}
+
+fn many_heaps(name: str, all: usize, boxes: Atomics<usize>, sums: Atomics<u64>)
+    needs Clock, Fs, Out
+{
+    let start = Clock.now()
+    threads(|mut t| {
+        for me in 0..all {
+            t.start(|| {
+                provide Alloc = Heap {}
+                sums.at(0).add(work(name, me, all, boxes))
+            })
+        }
+    })
+    tell(start, sums.at(0).load())
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Fs, Out
+{
+    if args.len < 4 { panic("sets WORK THREADS heap|shared") }
+    let (name, kind) = (args[1], args[3])
+    let all = args[2].to_usize() else { 1 }
+    let boxes: Atomics<usize> = Atomics.new(BOXES, 0)
+    let sums: Atomics<u64> = Atomics.new(1, 0)
+    if kind == "shared" {
+        provide Alloc = SharedArena.new()
+        if all == 1 { alone(name, boxes) } else { many(name, all, boxes, sums) }
+    } else if all == 1 {
+        provide Alloc = Heap {}
+        alone(name, boxes)
+    } else {
+        many_heaps(name, all, boxes, sums)
+    }
+}
