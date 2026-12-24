@@ -841,6 +841,11 @@ impl<M: Machine> Spiller<'_, M> {
             }
         }
     }
+    fn new_on_arrival(&self, v: VReg, header: MBlock, k: usize) -> f32 {
+        let f = self.f;
+        let new = self.fl.preds(header).iter().filter(|(_, s)| f.regs[f.succs.raw[*s as usize].args][k] != v);
+        new.map(|&(p, s)| f.blocks[p].freq * f.succs.raw[s as usize].prob).sum()
+    }
     fn place_stores_of(&mut self, v: VReg, evictions: &[(VReg, MBlock)], ways: &mut Ways) {
         let f = self.f;
         let def = self.live.def_block[v.0 as usize];
@@ -879,9 +884,15 @@ impl<M: Machine> Spiller<'_, M> {
             let up = self.fl.idom[b];
             *if up == def { &mut at_def } else { &mut ways.below[up.0 as usize] } += ways.below[k];
         }
-        if ways.blocks.is_empty() || f.blocks[def].freq * WORTH_SPLITTING <= at_def {
-            let is_param = f.regs[f.blocks[def].params].contains(&v);
-            self.plan.stores.push((v, if is_param { StoreAt::BlockStart(def) } else { StoreAt::AfterDef }));
+        let place = f.regs[f.blocks[def].params].iter().position(|p| *p == v);
+        let arriving = place.filter(|_| self.fl.is_header(def)).map(|k| self.new_on_arrival(v, def, k));
+        let once = arriving.unwrap_or(f32::MAX).min(f.blocks[def].freq);
+        if ways.blocks.is_empty() || once * WORTH_SPLITTING <= at_def {
+            if arriving.is_some_and(|new| new < f.blocks[def].freq * WORTH_SPLITTING) {
+                self.plan.born_in_memory[v.0 as usize] = true;
+            } else {
+                self.plan.stores.push((v, if place.is_some() { StoreAt::BlockStart(def) } else { StoreAt::AfterDef }));
+            }
             return;
         }
         for &b in &ways.blocks {

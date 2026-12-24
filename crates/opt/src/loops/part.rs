@@ -7,8 +7,9 @@ use dream_base::{BitSet, FxHashMap};
 use dream_ir::cfg::{Cfg, LoopId};
 use dream_ir::*;
 
-const FEWEST_LOADS: usize = 2;
-const MOST_LOADS: usize = 16;
+const FEWEST_GAINS: usize = 2;
+const MOST_GAINS: usize = 16;
+const MOST_MERGES: usize = 64;
 const ALWAYS_COPIED: usize = 48;
 const MOST_COPIED: usize = 1024;
 const MOST_LOOPS: usize = 8;
@@ -129,53 +130,95 @@ fn frequencies(f: &Function, n: &Nest, l: LoopId) -> FxHashMap<Block, f32> {
 
 fn spoiled(f: &Function, n: &Nest, alias: &Alias, s: &mut Scev, l: LoopId, often: &FxHashMap<Block, f32>) -> Option<BitSet> {
     let header = n.loops.loops[l].header;
-    let mut kept = BitSet::new(f.values.len());
+    let mut kept: FxHashMap<Value, Vec<Block>> = FxHashMap::default();
+    for k in 0..f.blocks[header].params.len() {
+        if let Some(by) = strays(f, n, l, k) {
+            kept.insert(f.blocks[header].params[k], by);
+        }
+    }
     let mut all = BitSet::new(f.blocks.len());
-    let mut loads = 0;
+    let mut gains = 0;
     let mut certain = true;
     let mut writes: Option<Vec<(Block, Vec<Write>)>> = None;
     for &i in &f.blocks[header].insts {
         let op = f.insts[i].op;
         let mut same = true;
-        f.operands(&op, |v| same &= !n.defined_in(l, v) || kept.contains(v.0 as usize));
+        let mut by: Vec<Block> = vec![];
+        f.operands(&op, |v| match kept.get(&v) {
+            Some(b) => by.extend(b),
+            None => same &= !n.defined_in(l, v),
+        });
         match op {
             Inst::Load(ty, _, _, mem) if same && !mem.has(Mem::VOLATILE) => {
                 let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                 let loc = alias.loc(s, &a);
-                if !(certain || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc))) {
-                    continue;
-                }
-                if !loc.frozen {
+                same = certain || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc));
+                if same && !loc.frozen {
                     let writes = writes.get_or_insert_with(|| writes_of(f, n, alias, s, l));
-                    let by: Vec<Block> = writes.iter().filter(|(_, w)| w.iter().any(|w| w.may_change(f, n, alias, l, &loc))).map(|w| w.0).collect();
-                    if by.iter().map(|b| often.get(b).copied().unwrap_or(0.0)).sum::<f32>() > OFTEN {
-                        continue;
-                    }
-                    if !by.is_empty() {
-                        loads += 1;
-                    }
-                    by.iter().for_each(|b| _ = all.insert(unit_of(n, l, *b).0 as usize));
-                }
-                f.insts[i].results().for_each(|v| _ = kept.insert(v.0 as usize));
-            }
-            Inst::Check(..) | Inst::Ck(..) => {
-                certain &= same;
-                if same {
-                    f.insts[i].results().for_each(|v| _ = kept.insert(v.0 as usize));
+                    by.extend(writes.iter().filter(|(_, w)| w.iter().any(|w| w.may_change(f, n, alias, l, &loc))).map(|w| unit_of(n, l, w.0)));
                 }
             }
-            _ if op.is_pure() => {
-                if same && (certain || !op.may_ub()) {
-                    f.insts[i].results().for_each(|v| _ = kept.insert(v.0 as usize));
-                }
+            Inst::Check(..) | Inst::Ck(..) => {}
+            _ if op.is_pure() => same &= certain || !op.may_ub(),
+            _ => {
+                same = false;
+                certain &= !op.has_effect() || matches!(op, Inst::Store(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_));
             }
-            _ => certain &= !op.has_effect() || matches!(op, Inst::Store(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_)),
         }
-        if loads == MOST_LOADS {
+        by.sort_unstable();
+        by.dedup();
+        same &= !by.contains(&header) && by.iter().map(|b| often.get(b).copied().unwrap_or(0.0)).sum::<f32>() <= OFTEN;
+        let checks = matches!(op, Inst::Check(..) | Inst::Ck(..));
+        if !same {
+            certain &= !checks;
+            continue;
+        }
+        if !by.is_empty() && (checks || matches!(op, Inst::Load(..))) {
+            gains += 1;
+            by.iter().for_each(|b| _ = all.insert(b.0 as usize));
+        }
+        f.insts[i].results().for_each(|v| _ = kept.insert(v, by.clone()));
+        if gains == MOST_GAINS {
             break;
         }
     }
-    (loads >= FEWEST_LOADS && !all.contains(header.0 as usize)).then_some(all)
+    (gains >= FEWEST_GAINS).then_some(all)
+}
+
+fn strays(f: &Function, n: &Nest, l: LoopId, k: usize) -> Option<Vec<Block>> {
+    let header = n.loops.loops[l].header;
+    let own = f.blocks[header].params[k];
+    let mut work = vec![(header, k)];
+    let mut seen = vec![];
+    let mut by = vec![];
+    let mut stays = false;
+    while let Some((to, k)) = work.pop() {
+        for &p in n.cfg.preds[to].iter().filter(|p| n.loops.contains(l, **p)) {
+            f.successors(p, |t| {
+                if t.block != to {
+                    return;
+                }
+                let v = (k + t.args.len()).checked_sub(f.blocks[to].params.len()).map(|k| f.vals[t.args][k]);
+                let merges = v.and_then(|v| match f.values[v].def {
+                    Def::Param(b, k) if b != header && n.loops.of[b] == l => Some((b, k as usize)),
+                    _ => None,
+                });
+                match merges {
+                    _ if v == Some(own) => stays = true,
+                    Some(m) if !seen.contains(&m) => {
+                        seen.push(m);
+                        work.push(m);
+                    }
+                    Some(_) => {}
+                    None => by.push(unit_of(n, l, p)),
+                }
+            });
+        }
+        if seen.len() > MOST_MERGES {
+            return None;
+        }
+    }
+    (stays && !by.contains(&header)).then_some(by)
 }
 
 fn unit_of(n: &Nest, l: LoopId, b: Block) -> Block {

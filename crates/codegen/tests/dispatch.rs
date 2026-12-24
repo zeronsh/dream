@@ -156,7 +156,14 @@ fn program(r: &mut Rng) -> String {
     let (pc, turn, state) = (of[0], of[1], &of[2..]);
     let code = t.put("load.ptr v0 + 0 align 8".into());
     let long = t.put("load.i64 v0 + 8 align 8".into());
-    let fields: Vec<usize> = (0..r.below(FIELDS + 1)).map(|k| t.put(format!("load.i64 v0 + {} align 8", 32 + 8 * k))).collect();
+    let mut fields: Vec<usize> = (0..r.below(FIELDS + 1)).map(|k| t.put(format!("load.i64 v0 + {} align 8", 32 + 8 * k))).collect();
+    if r.below(2) == 0 {
+        let row = [t.mixed(r, &[state[0], one]), state[r.below(carried)]][r.below(2)];
+        let low = t.number(FIELDS as i64 - 1);
+        let k = t.put(format!("and v{row}, v{low}"));
+        let place = t.put(format!("addr v0 + v{k}*8 + 32"));
+        fields.push(t.put(format!("load.i64 v{place} + 0 align 8")));
+    }
     let below = t.put(format!("sub v{long}, v{one}"));
     let at = t.put(format!("and v{pc}, v{below}"));
     let inside = t.put(format!("cmp.ult v{at}, v{long}"));

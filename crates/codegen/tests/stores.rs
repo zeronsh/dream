@@ -3,6 +3,7 @@
 mod common;
 use common::{agree, compile_all, valid};
 use dream_cpu::Cpu;
+use dream_ir::Module;
 use dream_ir::parse::parse_module;
 
 const TWO_RARE_WAYS: &str = "
@@ -60,18 +61,72 @@ b0:
 }
 ";
 
-#[test]
-fn a_value_is_stored_on_the_rare_ways_that_need_it_in_memory() {
-    let m = parse_module(TWO_RARE_WAYS).unwrap();
-    valid(&m);
+fn carried(many: usize) -> String {
+    let list = |of: &dyn Fn(usize) -> String| (0..many).map(of).collect::<Vec<_>>().join(", ");
+    let changed = (0..many).map(|k| format!("  v{} = xor v{}, v20\n", 200 + k, 100 + k)).collect::<String>();
+    let sum = (0..many).map(|k| format!("  v{} = add v{}, v{}\n", 401 + k, 400 + k, 300 + k)).collect::<String>();
+    format!(
+        "func @mixed(v0: ptr, v1: i64) -> i64 noinline {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 64
+  jump b1(v2, v1, {})
+b1(v5: i64, v6: i64, {}):
+  v10 = addr v0 + v5*8
+  v20 = load.i64 v10 + 0 align 8
+  v11 = add v6, v20
+  v13 = add v5, v3
+  v14 = cmp.ult v13, v4
+  v12 = cmp.eq v20, v4
+  br v12, b2, b3 unlikely
+b2:
+{changed}  br v14, b1(v13, v11, {}), b4({})
+b3:
+  br v14, b1(v13, v11, {}), b4({})
+b4({}):
+  v400 = add v11, v2
+{sum}  ret v{}
+}}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = iconst.i64 5
+  v2 = call @mixed(v0, v1)
+  ret v2
+}}
+",
+        list(&|k| ["v1", "v3", "v4"][k % 3].into()),
+        list(&|k| format!("v{}: i64", 100 + k)),
+        list(&|k| format!("v{}", 200 + k)),
+        list(&|k| format!("v{}", 200 + k)),
+        list(&|k| format!("v{}", 100 + k)),
+        list(&|k| format!("v{}", 100 + k)),
+        list(&|k| format!("v{}: i64", 300 + k)),
+        400 + many
+    )
+}
+
+fn stores_where_it_is_hot(m: &Module) -> usize {
+    valid(m);
     for x in [0u8, 64, 65, 3] {
         agree(m.clone(), m.find("main").unwrap(), (0..1024).map(|i| if i % 8 == 0 { x } else { 0 }).collect()).unwrap();
     }
-    let code = compile_all(&m, Cpu::baseline(), 0)[m.find("mixed").unwrap().0 as usize].clone().unwrap();
+    let code = compile_all(m, Cpu::baseline(), 0)[m.find("mixed").unwrap().0 as usize].clone().unwrap();
     let find = |what: &dyn Fn(&[u8]) -> bool| code.bytes.windows(4).position(what).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
     let reads = find(&|w| w[0] & 0xf8 == 0x48 && w[1] == 0x8b && w[2] & 0xc7 == 0x04 && w[3] & 0xc0 == 0xc0);
     let returns = find(&|w| w[0] == 0xc3);
     assert!(reads < returns, "{:02x?}", code.bytes);
-    let stores = code.bytes[reads..returns].windows(3).filter(|w| w[0] & 0xf8 == 0x48 && w[1] == 0x89 && matches!(w[2] & 0xc7, 0x44 | 0x04)).count();
-    assert_eq!(stores, 0, "{:02x?}", code.bytes);
+    code.bytes[reads..returns].windows(4).filter(|w| w[0] & 0xf8 == 0x48 && w[1] == 0x89 && matches!(w[2] & 0xc7, 0x44 | 0x04) && w[3] == 0x24).count()
+}
+
+#[test]
+fn a_value_is_stored_on_the_rare_ways_that_need_it_in_memory() {
+    assert_eq!(stores_where_it_is_hot(&parse_module(TWO_RARE_WAYS).unwrap()), 0);
+}
+
+#[test]
+fn what_a_loop_only_carries_is_not_stored_each_turn() {
+    for many in [4, 20, 40] {
+        assert_eq!(stores_where_it_is_hot(&parse_module(&carried(many)).unwrap()), 0, "{many}");
+    }
 }
