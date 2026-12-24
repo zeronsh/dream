@@ -38,7 +38,7 @@ fn a_stranger_needs_nothing_else(home: &Path, program: &Path) {
         let out = did(Command::new(program).args(args).current_dir(&folder).env_clear().env("HOME", home).env("PATH", home.join("no tools")));
         String::from_utf8(out.stdout).unwrap()
     };
-    let mut names: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages")).unwrap().map(|p| p.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages")).unwrap().map(|p| p.unwrap()).filter(|p| p.path().join("dream.toml").is_file()).map(|p| p.file_name().into_string().unwrap()).collect();
     names.sort();
     names.iter().for_each(|n| drop(dream(&["add", n])));
     let uses: String = names.iter().map(|n| format!("use {n}\n")).collect();

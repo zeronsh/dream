@@ -34,7 +34,7 @@ fn modules_below(folder: &Path, before: &str, found: &mut Vec<(PathBuf, String)>
 pub fn compile_with_packages() -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
     let mut sources = SourceMap::default();
     add_std(&mut sources);
-    let mut names: Vec<String> = std::fs::read_dir(root().join("packages")).unwrap().map(|p| p.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(root().join("packages")).unwrap().map(|p| p.unwrap()).filter(|p| p.path().join("dream.toml").is_file()).map(|p| p.file_name().into_string().unwrap()).collect();
     names.sort();
     let uses: Vec<(String, u32)> = names.iter().cloned().zip(0..).collect();
     let mut members = vec![];

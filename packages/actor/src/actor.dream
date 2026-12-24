@@ -1336,6 +1336,7 @@ impl<A: Actor> One<A> {
     pub fn unless_full(self) -> One<A> {
         One { door: self.door, name: self.name, hash: self.hash, refuses: true }
     }
+    @keeps
     pub fn act<T, E>(self, work: once fn(mut Turn<A>) -> T fails E) -> T
         needs Io
         fails E, Failure

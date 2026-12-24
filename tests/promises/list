@@ -1,9 +1,10 @@
+address actor.Posted.seat by packages/actor/src/actor.dream
+address actor.desk.Callers.at by packages/actor/src/actor/desk.dream
 address actor.journal.Batch.at by packages/actor/src/actor/journal.dream
 address actor.journal.Batch.len by packages/actor/src/actor/journal.dream
 address actor.journal.Desk.leaving by packages/actor/src/actor/journal.dream
 address actor.logbook.Buffer.at by packages/actor/src/actor/logbook.dream
 address actor.logbook.Buffer.len by packages/actor/src/actor/logbook.dream
-address actor.logbook.Callers.at by packages/actor/src/actor/logbook.dream
 address actor.logbook.Logbook.segments by packages/actor/src/actor/logbook.dream
 address actor.roster.Alarms.at by packages/actor/src/actor/roster.dream
 address actor.roster.Chunk.pos by packages/actor/src/actor/roster.dream
@@ -99,6 +100,7 @@ address std.task.Fiber.kept by std/task.dream
 address std.task.Fiber.outcome by std/task.dream
 address std.task.Fiber.queue by std/task.dream
 address std.task.Fiber.scratch_start by std/task.dream
+address std.task.Fiber.stack_at by std/task.dream
 address std.task.Loop.blocks by std/task.dream
 address std.task.Loop.outer by std/task.dream
 address std.task.Loop.watches by std/task.dream
@@ -137,8 +139,8 @@ address walk.Shared.roots by packages/walk/src/walk.dream
 address walk.Worker.block by packages/walk/src/walk.dream
 address walk.Worker.here by packages/walk/src/walk.dream
 address walk.Worker.shared by packages/walk/src/walk.dream
+callback actor.One<A>.act by tests/packages/actors.dream
 callback std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
-callback std.bare.answer by std/bare.dream
 callback std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
 callback std.c.Callback<T>.lend by tests/foreign/expat.dream
 callback std.cores.both by tests/std/cores.dream
@@ -279,8 +281,8 @@ hidden_type std.fakenet.Kept.T by std/fakenet.dream
 hidden_type std.map.Beside.K by std/map.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
+keeps actor.One<A>.act by tests/packages/actors.dream
 keeps std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
-keeps std.bare.answer by std/bare.dream
 keeps std.bare.begin by std/bare.dream
 keeps std.cores.spawn by tests/std/cores_linear.dream
 keeps std.fuzz.run by std/fuzz.dream
@@ -344,9 +346,11 @@ sealed actor.Actors by tests/packages/actors.dream
 sealed actor.Door by packages/actor/src/actor.dream
 sealed actor.One by tests/packages/actors.dream
 sealed actor.Turn by packages/actor/src/actor.dream
+sealed actor.desk.Caller by packages/actor/src/actor/desk.dream
+sealed actor.desk.Callers by packages/actor/src/actor/desk.dream
+sealed actor.desk.Desk by packages/actor/src/actor/desk.dream
 sealed actor.journal.Journal by tests/packages/journal.dream
 sealed actor.logbook.Buffer by packages/actor/src/actor/logbook.dream
-sealed actor.logbook.Callers by packages/actor/src/actor/logbook.dream
 sealed actor.logbook.Head by packages/actor/src/actor/logbook.dream
 sealed actor.logbook.Logbook by packages/actor/src/actor/logbook.dream
 sealed actor.logbook.Spot by packages/actor/src/actor/logbook.dream
@@ -380,6 +384,7 @@ sealed std.alloc.Heap by std/alloc.dream
 sealed std.alloc.InHeap by std/alloc.dream
 sealed std.alloc.SharedArena by std/alloc.dream
 sealed std.bare.Bell by examples/kernel/main.dream
+sealed std.bare.Guards by tests/bare/plain.dream
 sealed std.bare.Held by tests/bare/handlers.dream, tests/fail/on_x86_64-none/values.dream
 sealed std.bare.Lines by examples/kernel/pc.dream
 sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
