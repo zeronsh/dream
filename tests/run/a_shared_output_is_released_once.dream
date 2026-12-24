@@ -1,0 +1,11 @@
+use std.io.SharedOut
+use std.traits.Release
+
+fn main() {
+    var out = SharedOut.new()
+    out.println("before")
+    out.release()
+    out.release()
+    provide Out = out
+    Out.println("after")
+}

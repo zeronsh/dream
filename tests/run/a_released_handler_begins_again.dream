@@ -1,0 +1,18 @@
+use std.io.OsOut
+use std.traits.Release
+
+fn main()
+    needs Err
+{
+    var first = OsOut {}
+    first.print("one\n")
+    first.release()
+    var second = OsOut {}
+    second.print("two\n")
+    first.print("three\n")
+    first.release()
+    second.release()
+    second.release()
+    provide Out = first
+    Out.println("four")
+}

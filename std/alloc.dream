@@ -935,7 +935,7 @@ const MOST_SPARES: usize = 16
 @sealed
 pub struct SharedArena {
     table: ptr<Table> = int_to_ptr<Table>(map_memory(SHARED_BYTES))
-    invariant lasting(table, 1)
+    invariant table.address() == 0 || lasting(table, 1)
 }
 
 struct Bin {
@@ -1058,6 +1058,10 @@ fn block_at(at: usize, size: usize, align: usize) -> ptr<u8>
 impl SharedArena {
     pub fn new() -> SharedArena {
         SharedArena {}
+    }
+    @inline
+    fn stands(self) {
+        if self.table.address() == 0 { panic("this arena was released before") }
     }
     @inline
     fn slot_at(self, i: usize) -> ptr<Slot>
@@ -1374,6 +1378,7 @@ impl SharedArena {
     }
     @noinline
     fn take(self, size: usize, align: usize) -> usize {
+        self.stands()
         if is_apart(size, align) { return self.take_apart(size, align) }
         let me = self.me()
         let slot = self.likely_slot(me)
@@ -1412,6 +1417,7 @@ impl SharedArena {
         requires owned(p, old) && inside(p, old)
         requires new >= old && within(p, 0)
     {
+        self.stands()
         if is_apart(old, align) { return self.grow_apart(p, new, align) }
         let at = p.address()
         if !is_apart(new, align) && old != 0 {
@@ -1432,6 +1438,7 @@ impl SharedArena {
     }
     @noinline
     fn give(self, p: ptr<u8>, size: usize, align: usize) {
+        self.stands()
         if is_apart(size, align) { return self.give_apart(p, align) }
         if size == 0 { return }
         let me = self.me()
@@ -1505,10 +1512,12 @@ fn give_all(first: Large) {
 
 impl Release for SharedArena {
     fn release(mut self) {
+        if self.table.address() == 0 { return }
         give_all(self.table.peek().long)
         give_all(self.table.peek().resting)
         unmap_chunks(self.table.peek().first)
         unmap_memory(self.table.address(), SHARED_BYTES)
+        self.table = int_to_ptr<Table>(0)
     }
 }
 

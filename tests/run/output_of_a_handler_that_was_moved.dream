@@ -1,0 +1,21 @@
+use std.io.OsOut
+
+fn begun(text: str) -> OsOut {
+    var out = OsOut {}
+    out.print(text)
+    out
+}
+
+fn deep(n: usize) -> usize {
+    var xs = [n; 100]
+    for i in 0..100 { xs[i] ^= i * 0x4141_4141 }
+    if n == 0 { xs[7] } else { deep(n - 1) +% xs[n] }
+}
+
+fn main(args: [str]) {
+    var out = begun("made in a function that has ended, ")
+    let n = deep(5 + args.len)
+    out.print("and written")
+    out.print(" when the program stops\n")
+    panic("the sum is {n > 1}")
+}

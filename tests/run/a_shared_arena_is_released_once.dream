@@ -1,0 +1,14 @@
+use std.alloc.SharedArena
+use std.traits.Release
+
+fn main()
+    needs Out
+{
+    var arena = SharedArena.new()
+    arena.release()
+    arena.release()
+    Out.println("released")
+    provide Alloc = arena
+    let xs = [1, 2, 3].to_vec()
+    Out.println("{xs.len}")
+}

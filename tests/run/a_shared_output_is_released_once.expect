@@ -1,0 +1,4 @@
+== exit 101
+== stderr panic: this output was released before
+== stdout
+before

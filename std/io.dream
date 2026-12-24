@@ -1,10 +1,8 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
 use std.host.is_in_a_host
-use std.intrinsics.{
-    addr_of_mut, int_to_ptr, on_wasm, publish, slice_from_raw, slice_ptr, thread_ptr
-}
-use std.rt.{ReleaseAtEnd, exit, map_memory, unmap_memory, write_all, write_bytes}
+use std.intrinsics.{int_to_ptr, on_wasm, publish, slice_from_raw, slice_ptr, thread_ptr}
+use std.rt.{ReleaseAtEnd, exit, map_memory, panic, unmap_memory, write_all, write_bytes}
 use std.room.Space
 use std.str.broken_part
 use std.string.String
@@ -47,85 +45,100 @@ fn as_text(bytes: [u8], print: fn(str)) {
 }
 
 const BUFFER_SIZE: usize = 65536
-const ROOM: usize = 65520
+const HEAD: usize = 32
+const ROOM: usize = BUFFER_SIZE - HEAD
 const PENDING_WORD: usize = 7
 
 const FIRST_BUFFER_WORD: usize = 217
-const FIRST_ROOM: usize = 1008
+const FIRST_ROOM: usize = 1024 - HEAD
 
 @sealed
 pub struct OsOut {
     buffer: usize = 0
-    used: usize = 0
     room: usize = 0
+}
+
+@inline
+fn count_before(buffer: usize) -> ptr<usize> { int_to_ptr<usize>(buffer -% 8) }
+
+fn write_head(base: usize, next: usize, used: usize) {
+    int_to_ptr<[usize; 4]>(base).store([next, base +% 16, base +% HEAD, used])
 }
 
 impl OsOut {
     fn link(self) -> ptr<usize> {
-        let base = self.buffer -% 16
+        let base = self.buffer -% HEAD
         var link = thread_ptr().add(PENDING_WORD)
         while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
         link
     }
-    fn register(mut self, base: usize) {
+    fn begin(mut self, base: usize, room: usize) {
         let word = thread_ptr().add(PENDING_WORD)
-        let link = int_to_ptr<usize>(base)
-        link.store(word.load())
-        link.add(1).store(addr_of_mut(mut self).address())
+        write_head(base, word.load(), 0)
         word.store(base)
+        self.buffer = base +% HEAD
+        self.room = room
     }
     fn widen(mut self, len: usize) {
         if on_wasm() {
             let base = wasm.page_for_output()
-            if base == 0 { return }
-            self.register(base)
-            self.buffer = base +% 16
-            self.room = ROOM
+            if base != 0 { self.begin(base, ROOM) }
             return
         }
         let first = thread_ptr().add(FIRST_BUFFER_WORD)
-        let is_new = self.buffer == 0
-        let is_enough = is_new && first.load() != 0 && len <= FIRST_ROOM
-        let base = if is_enough { first.load() } else { map_memory(BUFFER_SIZE) }
-        if is_new {
-            if is_enough { first.store(0) }
-            self.register(base)
-        } else {
-            let before = self.buffer - 16
-            let link = self.link()
-            int_to_ptr<u8>(base).copy_from(int_to_ptr<u8>(before), 16 + self.used)
-            if link.load() > 1 { link.store(base) }
-            first.store(before)
+        if self.buffer == 0 {
+            if first.load() == 0 || len > FIRST_ROOM {
+                return self.begin(map_memory(BUFFER_SIZE), ROOM)
+            }
+            let base = first.load()
+            first.store(0)
+            return self.begin(base, FIRST_ROOM)
         }
-        self.buffer = base + 16
-        self.room = if is_enough { FIRST_ROOM } else { ROOM }
+        let base = map_memory(BUFFER_SIZE)
+        let before = self.buffer - HEAD
+        let used = count_before(self.buffer).load()
+        write_head(base, int_to_ptr<usize>(before).load(), used)
+        int_to_ptr<u8>(base + HEAD).copy_from(int_to_ptr<u8>(self.buffer), used)
+        let link = self.link()
+        if link.load() > 1 { link.store(base) }
+        first.store(before)
+        self.buffer = base + HEAD
+        self.room = ROOM
     }
     @cold
     @noinline
     fn spill(mut self, bytes: [u8]) {
         if self.room != ROOM { self.widen(bytes.len) }
-        if bytes.len > self.room -% self.used { self.flush() }
-        if bytes.len >= ROOM || on_wasm() && self.buffer == 0 {
+        if self.buffer == 0 {
             if !write_bytes(1, bytes) { end_without_output() }
             return
         }
-        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(bytes), bytes.len)
-        self.used +%= bytes.len
+        if bytes.len > self.room -% count_before(self.buffer).load() { self.flush() }
+        if bytes.len >= ROOM {
+            if !write_bytes(1, bytes) { end_without_output() }
+            return
+        }
+        self.add(bytes)
+    }
+    @inline
+    fn add(mut self, bytes: [u8]) {
+        let count = count_before(self.buffer)
+        let used = count.load()
+        int_to_ptr<u8>(self.buffer +% used).copy_from(slice_ptr(bytes), bytes.len)
+        count.store(used +% bytes.len)
         publish()
     }
     @inline
     fn put(mut self, bytes: [u8]) {
-        if self.buffer == 0 || bytes.len > self.room -% self.used {
+        if self.buffer == 0 || bytes.len > self.room -% count_before(self.buffer).load() {
             self.spill(bytes)
             return
         }
-        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(bytes), bytes.len)
-        self.used +%= bytes.len
-        publish()
+        self.add(bytes)
     }
     @noinline
-    fn leave(self) {
-        let base = self.buffer -% 16
+    fn leave(mut self) {
+        let base = self.buffer -% HEAD
         let own = int_to_ptr<usize>(base)
         let link = self.link()
         if link.load() > 1 { link.store(own.load()) }
@@ -138,6 +151,8 @@ impl OsOut {
         } else {
             unmap_memory(base, BUFFER_SIZE)
         }
+        self.buffer = 0
+        self.room = 0
     }
 }
 
@@ -147,9 +162,12 @@ impl Out for OsOut {
     fn print(mut self, text: str) { self.put(text.bytes()) }
     fn write(mut self, bytes: [u8]) { self.put(bytes) }
     fn flush(mut self) {
-        if self.used > 0 {
-            let pending = slice_from_raw(int_to_ptr<u8>(self.buffer), self.used)
-            self.used = 0
+        if self.buffer == 0 { return }
+        let count = count_before(self.buffer)
+        let used = count.load()
+        if used > 0 {
+            count.store(0)
+            let pending = slice_from_raw(int_to_ptr<u8>(self.buffer), used)
             if !write_bytes(1, pending) { end_without_output() }
         }
     }
@@ -167,24 +185,31 @@ impl ReleaseAtEnd for OsOut { fn release_at_end(mut self) { self.flush() } }
 @sealed
 pub struct SharedOut {
     lock: ptr<u32>
-    invariant lasting(lock, 1)
+    invariant lock.address() == 0 || lasting(lock, 1)
 }
 
 impl SharedOut {
     pub fn new() -> SharedOut { SharedOut { lock: int_to_ptr<u32>(map_memory(4096)) } }
+    @inline
+    fn turn(self) -> ptr<u32>
+        ensures lasting(result, 1)
+    {
+        if self.lock.address() == 0 { panic("this output was released before") }
+        self.lock
+    }
 }
 
 impl Out for SharedOut {
     fn print(self, text: str) { self.write(text.bytes()) }
     fn write(self, bytes: [u8]) {
         if bytes.len == 0 { return }
-        take_turn(self.lock)
+        take_turn(self.turn())
         let done = write_bytes(1, bytes)
         end_turn(self.lock)
         if !done { end_without_output() }
     }
     fn println(self, text: str) {
-        take_turn(self.lock)
+        take_turn(self.turn())
         let done = write_line(1, text)
         end_turn(self.lock)
         if !done { end_without_output() }
@@ -192,7 +217,11 @@ impl Out for SharedOut {
 }
 
 impl Release for SharedOut {
-    fn release(mut self) { unmap_memory(self.lock.address(), 4096) }
+    fn release(mut self) {
+        if self.lock.address() == 0 { return }
+        unmap_memory(self.lock.address(), 4096)
+        self.lock = int_to_ptr<u32>(0)
+    }
 }
 
 impl ReleaseAtEnd for SharedOut { fn release_at_end(mut self) {} }

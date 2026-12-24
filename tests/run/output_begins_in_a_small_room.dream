@@ -22,7 +22,7 @@ fn beside(text: str)
 fn main(args: [str])
     needs Out, Alloc
 {
-    let sizes = [0usize, 1, 500, 507, 0, 1, 2, 990, 17, 1008, 1009, 3, 5]
+    let sizes = [0usize, 1, 500, 507, 0, 1, 2, 990, 17, 991, 992, 993, 1008, 1009, 3, 5]
     Out.print("")
     for n in sizes {
         Out.print(letters(n))
