@@ -139,13 +139,15 @@ impl<'a> Checker<'a> {
                 });
                 out
             }
-            ExprKind::Loop { id, body, invariants, .. } => self.run_loop(id, self.pending.len(), |c, _| {
+            ExprKind::Loop { id, body, invariants, decreases } => self.run_loop(id, self.pending.len(), |c, _| {
                 c.stated_at_the_head(invariants);
+                c.stated_at_the_head(decreases);
                 c.expr(body);
                 None
             }),
-            ExprKind::While { id, cond, body, invariants, .. } => self.run_loop(id, self.pending.len(), |c, m| {
+            ExprKind::While { id, cond, body, invariants, decreases } => self.run_loop(id, self.pending.len(), |c, m| {
                 c.stated_at_the_head(invariants);
+                c.stated_at_the_head(decreases);
                 c.open();
                 let from = c.scratch.len();
                 c.expr(cond);

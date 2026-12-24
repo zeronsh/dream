@@ -39,6 +39,17 @@ fn taken_in_a_turn(move all: Vec<u64>) -> usize {
     eaten
 }
 
+fn measured_by_it(move all: Vec<u64>) -> usize {
+    let eaten = eat(move all)
+    var i = 0
+    while i < 3
+        decreases all.len + 3 - i
+    {
+        i += 1
+    }
+    eaten
+}
+
 fn stays(move all: Vec<u64>, way: Way) -> usize {
     let long = all.len
     for i in 0..3
@@ -56,5 +67,6 @@ fn main() needs Alloc {
     _ = taken_before([1, 2])
     _ = taken_by_a_closure([1, 2])
     _ = taken_in_a_turn([1, 2])
+    _ = measured_by_it([1, 2])
     _ = stays([1, 2], Left)
 }

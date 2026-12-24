@@ -35,4 +35,14 @@ error[E0500]: `all` is moved again by the next iteration of the loop
    |                                      ^^^ moved here in an earlier iteration
    = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
 
-4 errors; `dream explain E0500` tells more
+error[E0500]: `all.len` was moved and can no longer be used
+  --> tests/fail/an_invariant_about_what_is_gone.dream:46:19
+   |
+43 |     let eaten = eat(move all)
+   |                          --- `all` moved here
+...
+46 |         decreases all.len + 3 - i
+   |                   ^^^^^^^
+   = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
+
+5 errors; `dream explain E0500` tells more
