@@ -5,7 +5,7 @@ use std.fmt.{Debug, Display, Fmt}
 use walk.ignore.{Rules, Verdict}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
-    int_to_ptr, on_android, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
+    int_to_ptr, on_android, on_macos, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr
 }
 use std.memory.{aligned, lasting, lent, ready, standing}
 use std.option.Option
@@ -1176,6 +1176,14 @@ impl Worker {
         if (always || count > 1) && s.peek().workers > 1 { wake_one(s) }
     }
 
+    fn take_over(mut self, at: ptr<Rest>) -> Rest {
+        let rest = at.load()
+        let (from, size) = (rest.from as usize, (rest.to - rest.from) as usize)
+        int_to_ptr<u8>(self.block + from).copy_from(at.add(1).cast<u8>(), size)
+        self.heap.free(at.cast<u8>(), size_of<Rest>() + size, 8)
+        rest
+    }
+
     fn process_rest<S>(
         mut self,
         walk: Walk,
@@ -1185,11 +1193,9 @@ impl Worker {
         visit: fn(mut S, Entry) -> Step
     ) {
         let s = self.shared()
-        let rest = at.load()
+        let rest = self.take_over(at)
         let node = int_to_ptr<Node>(rest.node)
-        let (from, size) = (rest.from as usize, (rest.to - rest.from) as usize)
-        int_to_ptr<u8>(self.block + from).copy_from(at.add(1).cast<u8>(), size)
-        self.heap.free(at.cast<u8>(), size_of<Rest>() + size, 8)
+        let from = rest.from as usize
         if atomic_load(addr_of(s.place().stopped)) == 0 {
             self.enter(node)
             let to = rest.to as usize
@@ -2389,6 +2395,41 @@ test "all orders in which two workers leave the folders they share" {
         other.place().heap.release()
         unmap_memory(room, 4096)
     })
+}
+
+test "a whole list of a folder goes from one worker to another" {
+    let room = map_memory(8192)
+    let s = int_to_ptr<Shared>(room)
+    addr_of(s.place().queues).store(room + 4096)
+    addr_of(s.place().workers).store(1)
+    var (one, two) = (Worker { shared: room, index: 0 }, Worker { shared: room, index: 0 })
+    one.block = map_memory(BLOCK_BYTES)
+    two.block = map_memory(BLOCK_BYTES)
+    let node = one.new_node(0, b"r", 0, 2)
+    for i in 0..4u8 {
+        ptr_set(int_to_ptr<u8>(one.block), i + 1, MOST_OF_A_REST)
+        one.hand_over(node, i as u32, 0, MOST_OF_A_REST)
+    }
+    for i in 0..4u8 {
+        let item = take_last(s.peek().queue(0))
+        expect item & 3 == 2
+        let rest = two.take_over(int_to_ptr<Rest>(item & ~3))
+        expect rest.turn == 3 - i as u32 && rest.to as usize == MOST_OF_A_REST
+        expect int_to_ptr<u8>(two.block + MOST_OF_A_REST - 1).load() == 4 - i
+    }
+    expect node.peek().users == 5 && node.peek().handles == 5
+    let q = s.peek().queue(0).peek()
+    unmap_memory(q.buffer, q.room * 8)
+    unmap_memory(one.block, BLOCK_BYTES)
+    unmap_memory(two.block, BLOCK_BYTES)
+    one.heap.release()
+    two.heap.release()
+    var chunks = [0usize; 8]
+    for i in 0..8 { chunks[i] = one.heap.alloc(BLOCK_BYTES + 8, 8).address() }
+    chunks.sort()
+    for i in 1..8 { expect chunks[i - 1] != chunks[i] }
+    one.heap.release()
+    unmap_memory(room, 8192)
 }
 
 test "rules in memory" {
