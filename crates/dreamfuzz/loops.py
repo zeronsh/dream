@@ -951,7 +951,7 @@ class Abreast(Loop):
     def text(self):
         r, n = self.r, self.lanes
         t = r.choice([x for x in self.types if x != "bool"])
-        self.state, self.first, lines = None, 0, []
+        self.state, self.low, lines = None, 0, []
         ending = []
         if r.random() < 0.4:
             self.state = (self.fresh("z") + "_", t)
@@ -976,7 +976,7 @@ class Abreast(Loop):
             body += [f"{self.place(s, turn[j])} = {whole[j]}" for j in some]
         self.vars = []
         once = r.random() < 0.3
-        lines += ["    if n == 0 { return 2 }", "    let i = n - 1"] + ["    " + l for l in body] if once else ["    for i in 0..n {"] + ["        " + l for l in body] + ["    }"]
+        lines += [f"    if n < {self.low + 1} {{ return 2 }}", "    let i = n - 1"] + ["    " + l for l in body] if once else [f"    for i in {self.low}..n {{"] + ["        " + l for l in body] + ["    }"]
         if not self.slices:
             self.rows(t)
         ps = [f"{'mut ' if s.changes else ''}{s.name}: [{s.ty}]" for s in self.slices] + ["n: usize", "m: usize"] + [f"{a}: {b}" for a, b in self.scalars]
