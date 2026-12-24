@@ -841,7 +841,7 @@ impl Reply {
                 self.filled += count
                 self.left = 0
             }
-            Sized => if self.left > 0 && !self.head_only {
+            Sized => if self.left > 0 && !self.head_only && !has_no_body(self.status) {
                 self.cut_off()?
                 fail WrongLength
             }

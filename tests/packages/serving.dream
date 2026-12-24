@@ -46,6 +46,7 @@ fn answer(request: Request, mut reply: Reply, seen: Atomic<u64>)
             reply.length(5)?
             reply.write(b"ab")?
         }
+        "/unchanged" => { reply.status(304)?; reply.length(5)? }
         "/late" => {
             reply.header("A", "b")?
             reply.status(201)?
@@ -158,6 +159,8 @@ fn exercise_answers()
             "HTTP/1.1 200 OK/X-A: b/Content-Length: 6//HTTP/1.1 200 OK/Content-Length: 14//HTTP/1.1 200 OK/Content-Length: 5//"
         expect talk(at, "GET /sized {H}\r\nGET /late {H}\r\n")? ==
             "HTTP/1.1 200 OK/Content-Length: 5//abcdeHTTP/1.1 201 Created/A: b/Content-Length: 4//made"
+        expect talk(at, "GET /unchanged {H}\r\nGET / {H}\r\n")? ==
+            "HTTP/1.1 304 Not Modified//{HELLO}"
         expect talk(at, "GET /short {H}\r\nGET / {H}\r\n")? ==
             "HTTP/1.1 200 OK/Content-Length: 5//ab"
         expect talk(
