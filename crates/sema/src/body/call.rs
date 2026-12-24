@@ -1385,12 +1385,38 @@ impl<'a> Fcx<'a> {
         if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.iter().all(|s| *s == alloc) {
             self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it").insert_before(span, "move "));
         }
+        if self.body.closures[id].given.is_empty() && !f.needs.is_empty() && !self.is_handed_its_services(e, id, f) {
+            let to = self.show(to);
+            self.diags.push(Diag::error("E0300", span, format!("this callback is used elsewhere with the services of the function it is written in, and `{to}` gets them from its callers")).note(format!("give it this type where it is made: `let name: {to} = move |..| ..`")));
+            return self.error(span);
+        }
         let extra: Vec<Ty> = self.body.closures[id].fails.iter().copied().filter(|t| !f.fails.contains(t)).collect();
         if let Some(t) = extra.first() {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }
         self.owns_what_it_uses(id, to, span);
         self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
+    }
+    fn is_handed_its_services(&mut self, e: ExprId, id: ClosureId, f: &'static FnTy) -> bool {
+        let is_named = match self.body.exprs[e].kind {
+            ExprKind::Closure(_) => false,
+            ExprKind::Local(_) => true,
+            _ => return false,
+        };
+        let types: Vec<Ty> = self.body.exprs.iter().map(|x| x.ty).collect();
+        let owner = self.owner;
+        let uses = types.into_iter().filter(|t| self.zonk(*t).any(&mut |t| matches!(t.kind(), TyKind::Closure(d, i, _) if d == owner && i == id.0))).count();
+        if uses != 1 + is_named as usize {
+            return false;
+        }
+        for s in f.needs {
+            let service = self.zonk(*s);
+            let handler = self.local(sym::EMPTY, Ty::UNIT, false, LocalKind::Var, Span::NONE);
+            let c = &mut self.body.closures[id];
+            c.given.push((service, handler));
+            c.needs.retain(|n| *n != service);
+        }
+        true
     }
     fn owns_what_it_uses(&mut self, id: ClosureId, to: Ty, span: Span) {
         let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));

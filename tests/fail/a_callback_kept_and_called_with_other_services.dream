@@ -1,0 +1,7 @@
+fn main() needs Out, Alloc {
+    let k = 8
+    let say = move |word: str| -> String { "{word} {k}" }
+    Out.println(say("x"))
+    let v: Vec<move fn(str) -> String needs Alloc> = [say]
+    Out.println(v[0]("hello"))
+}

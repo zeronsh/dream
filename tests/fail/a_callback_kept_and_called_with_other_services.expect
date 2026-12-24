@@ -1,0 +1,8 @@
+error[E0300]: this callback is used elsewhere with the services of the function it is written in, and `move fn(str) -> String needs Alloc` gets them from its callers
+ --> tests/fail/a_callback_kept_and_called_with_other_services.dream:5:55
+  |
+5 |     let v: Vec<move fn(str) -> String needs Alloc> = [say]
+  |                                                       ^^^
+  = give it this type where it is made: `let name: move fn(str) -> String needs Alloc = move |..| ..`
+
+1 error; `dream explain E0300` tells more

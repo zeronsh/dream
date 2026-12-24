@@ -1,0 +1,64 @@
+fn deep(f: move fn(i64) -> i64, n: i64) -> i64 { if n == 0 { f(0) } else { deep(f, n - 1) + f(n) } }
+
+fn times(m: i64) -> (move fn(i64) -> i64)
+    needs Alloc
+{
+    let g = move |k: i64| k * m
+    g
+}
+
+fn chosen(first: bool, m: i64) -> (move fn(i64) -> i64)
+    needs Alloc
+{
+    let a = move |k: i64| k + m
+    let b = move |k: i64| k - m
+    if first { a } else { b }
+}
+
+fn greeting(name: str) -> (move fn(str) -> String needs Alloc)
+    needs Alloc
+{
+    let owned: String = "{name}!"
+    let parts: Vec<String> = [owned.clone(), "and"]
+    let say = move |word: str| -> String { "{word} {owned} {parts.len} {parts[1]}" }
+    say
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let m = args.len as i64 + 2
+    let q = move |k: i64| k * m
+    Out.println("{deep(q, 10)} {times(m)(7)} {chosen(true, m)(7)} {chosen(false, m)(7)}")
+    let nothing = move |k: i64| k + 1
+    let kept: move fn(i64) -> i64 = nothing
+    Out.println("{deep(kept, 3)}")
+    let inner = move |k: i64| k + m
+    let outer = move |k: i64| inner(k) * 10
+    let all: Vec<move fn(i64) -> i64> = [outer]
+    Out.println("{all[0](4)}")
+    let hello = greeting("Ada")
+    Out.println("{hello("hello")} {hello("bye")}")
+    var greetings: Map<str, move fn(str) -> String needs Alloc> = Map.new()
+    for name in ["Bo", "Cy"] {
+        let one = greeting(name)
+        let _ = greetings.insert(name, move one)
+        let text: String = "<{name}>"
+        let two = move |word: str| -> String { "{word}{text}" }
+        let _ = greetings.insert("again", two)
+    }
+    if greetings.get("Bo") is Some(f) { Out.println(f("dear")) }
+    if greetings.get("again") is Some(f) { Out.println(f("dear")) }
+    let quiet = move |word: str| -> String { word[..1].to_string() }
+    let shout = move |word: str| -> String { "{word}{m}!" }
+    let words: Vec<move fn(str) -> String needs Alloc> = [quiet, shout]
+    for w in words { Out.println(w("hey")) }
+}
+
+test "nothing stays behind" {
+    let f = greeting("x")
+    expect f("a") == "a x! 2 and"
+    let text: String = "never kept"
+    let unused = move |n: usize| text.len + n
+    expect unused(1) == 11
+}
