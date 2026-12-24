@@ -1,7 +1,7 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, blank, call_addr,
-    in_library, int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call,
-    windows_call_at
+    addr_of, addr_of_mut, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or, atomic_store,
+    blank, call_addr, in_library, int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap,
+    windows_call, windows_call_at
 }
 use std.rt.whole_text
 use std.memory.{aligned, aligned_to, lasting, lent, mine, owned, ready}
@@ -2555,8 +2555,7 @@ fn is_marked(fd: usize, mark: u32) -> bool {
 @inline
 fn mark(fd: usize, mark: u32) {
     if fd >= HIGHEST_FILE { return }
-    let facts = facts_of_file(fd)
-    atomic_store(facts, atomic_load(facts) | mark)
+    atomic_or(facts_of_file(fd), mark)
 }
 
 const PLACE_OF_LOCK: usize = usize.MAX / 2 - 1
@@ -2566,10 +2565,7 @@ pub fn unlock_file(fd: usize) -> isize {
     let place = [0usize, 0, PLACE_OF_LOCK, 0]
     let at = slice_ptr(place).address()
     let result = done(windows_call("UnlockFileEx@kernel32", [handle_of(fd), 0, 1, 0, at]))
-    if is_marked(fd, IS_LOCKED) {
-        let facts = facts_of_file(fd)
-        atomic_store(facts, atomic_load(facts) & ~IS_LOCKED)
-    }
+    if is_marked(fd, IS_LOCKED) { atomic_and(facts_of_file(fd), ~IS_LOCKED) }
     if result == NOT_LOCKED || result == DENIED { 0 } else { result }
 }
 
