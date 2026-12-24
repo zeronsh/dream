@@ -125,6 +125,20 @@ fn compiling_stays_within_its_budget() {
     assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
 }
 
+#[test]
+fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
+    const ALLOWED: u64 = 3_200_000_000;
+    let checked = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
+        c.args(["check", "--no-cache", "-j1", "--target=x86_64-linux"]).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream")).env("DREAM_VERIFY", "0").output().unwrap()
+    };
+    assert!(checked().status.success());
+    let (done, instructions) = counted(checked);
+    assert!(done.status.success());
+    println!("{instructions:?} of {ALLOWED}");
+    assert!(instructions.is_none_or(|n| n < ALLOWED), "a check of apps/dgrep takes {instructions:?} instructions, more than {ALLOWED}");
+}
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {

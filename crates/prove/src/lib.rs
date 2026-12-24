@@ -355,15 +355,18 @@ fn believes_c(p: &Program, d: DefId) -> bool {
     matches!(sig.c, Some(CFn::Called { .. })) && (sig.params.iter().any(says) || asks())
 }
 pub fn conditions_of_trusted(p: &Program) -> Conditions {
+    conditions_of_trusted_in(p, |_| true)
+}
+pub fn conditions_of_trusted_in(p: &Program, asked: impl Fn(DefId) -> bool) -> Conditions {
     if !p.trusts() {
         return Conditions::default();
     }
-    let own = |d: DefId| p.is_trusted(d) && !p.is_std(d);
+    let own = |d: DefId| p.is_trusted(d) && !p.is_std(d) && asked(d);
     let mut all = conditions(p, own);
     believe_marked(p, own, &mut all);
     let mut called: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
     called.sort();
-    all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
+    all.assumed.extend(called.into_iter().filter(|d| asked(*d)).map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
     all
 }
 pub fn assumed_by_word(p: &Program, of: impl IntoIterator<Item = DefId>) -> Vec<Assumption> {

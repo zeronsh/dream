@@ -453,9 +453,11 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
-    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { dream_prove::conditions_of_trusted(program).assumed };
+    let packages = &sources.packages;
+    let is_asked = |d: DefId| packages.is_alone() || o.no_assume.is_some() || packages.member_of(&program.path(d)).is_none_or(|m| !m.is_vouched_for);
+    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { dream_prove::conditions_of_trusted_in(program, is_asked).assumed };
     let all = [assumptions, &raw].concat();
-    let is_own = |a: &&dream_thir::Assumption| sources.packages.is_alone() || sources.packages.number_of(&program.path(a.owner)).is_none();
+    let is_own = |a: &&dream_thir::Assumption| packages.is_alone() || packages.number_of(&program.path(a.owner)).is_none();
     let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
     let is_whole = !of_std || o.inputs.iter().any(|i| i.is_dir());
     let mut diags = ledger.update(program, &own, o.accept_assume, is_whole, |module| {
