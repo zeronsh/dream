@@ -1532,6 +1532,11 @@ impl<'a> Checker<'a> {
             self.check_filled(self.span(v));
             self.check_held_across_yield(self.span(v));
         }
+        if let Some(handler) = self.p.handler_that_waits(self.def)
+            && self.changes_between_items(handler)
+        {
+            self.kill(self.b.params[0].0, Path::ROOT, Death::Waited, self.span(v));
+        }
         Val::NONE
     }
 

@@ -137,6 +137,12 @@ impl Checker<'_> {
     pub fn provided_at(&self, service: Ty) -> u32 {
         self.provides.iter().rposition(|x| x.0 == service).map_or(0, |i| i as u32 + 1)
     }
+    pub fn changes_between_items(&self, handler: &Impl) -> bool {
+        if let ImplOf::Service(s, _) = handler.of {
+            note(Read::around(s));
+        }
+        handler.methods.values().filter_map(|m| self.p.fns.get(m)).any(changes_self)
+    }
     pub fn entered_by(&self, callee: Callee) -> Option<Entered> {
         let Callee::Service { service, method, .. } = callee else { return None };
         let s = service_of(service)?;

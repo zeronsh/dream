@@ -618,6 +618,11 @@ impl Program {
     pub fn is_empty_variant(&self, e: &crate::Expr) -> bool {
         matches!(e.kind, crate::ExprKind::Adt { fields, base, .. } if fields.is_empty() && base.is_none()) && e.ty.as_adt().is_some_and(|(d, _)| self.adts[&d].is_enum && !self.adts[&d].linear)
     }
+    pub fn handler_that_waits(&self, d: DefId) -> Option<&Impl> {
+        let sig = self.fns.get(&d).filter(|s| s.has_self && s.generator.is_some())?;
+        debug_assert!(!sig.params.is_empty());
+        self.impls.get(&self.defs[d].parent).filter(|i| matches!(i.of, ImplOf::Service(..)))
+    }
     pub fn is_main(&self, d: DefId) -> bool {
         self.main == Some(d) || self.mains.contains(&d)
     }

@@ -1,3 +1,11 @@
+error[E0502]: this handler may change between two items of this iterator, but `self` is taken as if it stayed the same
+  --> tests/fail/interrupted_between_results.dream:16:12
+   |
+16 |     fn all(self) -> Iter<usize> {
+   |            ^^^^
+   = whoever goes through the iterator may use the handler after every `yield`
+   = try: fn all(mut self) -> Iter<usize> {
+
 error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
   --> tests/fail/interrupted_between_results.dream:27:18
    |
@@ -12,4 +20,4 @@ error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes,
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
 
-2 errors; `dream explain E0516` tells more
+3 errors; `dream explain E0502` tells more

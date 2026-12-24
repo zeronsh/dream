@@ -1,0 +1,56 @@
+use std.alloc.Heap
+
+service Shelf {
+    fn lengths() -> Iter<usize>
+    fn last_twice() -> Iter<usize>
+    fn mapped() -> Iter<usize>
+    fn named() -> Iter<usize>
+    fn first_if_any() -> Iter<usize>
+    fn as_it_was() -> Iter<usize>
+    fn waits() -> Iter<usize>
+    fn empty()
+}
+
+struct Books { names: Vec<String> }
+
+impl Books {
+    fn each(self) -> Iter<usize> { for name in self.names { yield name.len } }
+}
+
+impl Shelf for Books {
+    fn lengths(mut self) -> Iter<usize> { for name in self.names { yield name.len } }
+    fn last_twice(mut self) -> Iter<usize> {
+        if self.names is [.., last] {
+            yield 1
+            yield last.len
+        }
+    }
+    fn mapped(mut self) -> Iter<usize> { for n in self.names.iter().map(|name| name.len) { yield n } }
+    fn named(mut self) -> Iter<usize> {
+        if self.names.len > 0 {
+            let first = mut self.names[0]
+            yield 1
+            first.clear()
+        }
+    }
+    fn first_if_any(mut self) -> Iter<usize> {
+        if self.names.len > 0 {
+            yield 1
+            yield self.names[0].len
+        }
+    }
+    fn as_it_was(self) -> Iter<usize> { for name in self.names { yield name.len } }
+    fn waits(mut self) -> Iter<usize> { for n in self.each() { yield n } }
+    fn empty(mut self) { self.names = [] }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Shelf = Books { names: ["a rather long name that needs memory".to_string(), "another".to_string()] }
+    for n in Shelf.lengths() {
+        Out.println("{n}")
+        Shelf.empty()
+    }
+}
