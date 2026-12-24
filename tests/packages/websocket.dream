@@ -1,4 +1,4 @@
-use std.address.Address
+use std.address.{Address, Ip}
 use std.fakenet.{FakeNet, Weather}
 use http.{HttpError, Reply, Request, Settings, serve}
 use std.net.{Net, Socket}
@@ -211,6 +211,54 @@ test "only a page of the same host may connect, and only as the protocol asks" {
         expect status_of(at, version)? == "400"
         expect status_of(at, "Sec-WebSocket-Key: short\r\n{version}")? == "400"
     })?
+}
+
+struct Zeros {}
+
+impl Rand for Zeros {
+    fn next(self) -> u64 { 0 }
+}
+
+fn heard_by(answer: str, host: str) -> (bool, String)
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    provide Rand = Zeros {}
+    let listener = Net.listen(Address { ip: Ip.parse(host).unwrap(), port: 0 })?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    var asked = String.new()
+    var opened = false
+    Io.both(
+        || {
+            let socket = Net.accept(listener)?
+            defer Net.close(move socket)
+            var block = [0u8; 2000]
+            let n = Net.read(socket, mut block)?
+            asked = String.from_utf8_lossy(block[..n].to_vec())
+            Net.write_all(socket, "HTTP/1.1 101 X\r\n{answer}\r\n".bytes())?
+        },
+        || try connect("ws://{at}/", SocketSettings {}, |inbox, outbox| opened = true)
+    )?
+    (opened, move asked)
+}
+
+test "a client opens a socket only when the answer says so, and names its host as the address does" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let right =
+        "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ICX+Yqv66kxgM0FcWaLWlFLwTAI=\r\n"
+    let (opened, asked) = heard_by(right, "::1")?
+    expect opened && asked.contains("\r\nHost: [::1]:")
+    for wrong in [
+        "Connection: Upgrade\r\nSec-WebSocket-Accept: ICX+Yqv66kxgM0FcWaLWlFLwTAI=\r\n",
+        "{right}Sec-WebSocket-Accept: ICX+Yqv66kxgM0FcWaLWlFLwTAI=\r\n",
+        "{right}Sec-WebSocket-Extensions: permessage-deflate\r\n",
+        "Upgrade: websocket\r\nSec-WebSocket-Accept: AAAA\r\n"
+    ] {
+        expect !heard_by(wrong, "127.0.0.1")?.0
+    }
 }
 
 test "messages of all sizes come back" { exercise_echo()? }
