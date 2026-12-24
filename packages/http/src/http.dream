@@ -609,6 +609,10 @@ impl Reply {
         self.send_until(self.filled)?
         converse_by_frames(self.socket, settings, false, [], body)?
     }
+    fn end_whole(mut self, length: u64) {
+        if self.line == 0 && !self.body.ended() { self.closes = true }
+        self.end_head(Some(length))
+    }
     fn end_head(mut self, length: Option<u64>) {
         if self.line != 0 { return self.end_head_on_stream(length) }
         if !has_no_body(self.status) {
@@ -655,7 +659,7 @@ impl Reply {
     {
         self.header("Content-Type", kind)?
         self.room(FRAMING_ROOM)?
-        self.end_head(Some(bytes.len as u64))
+        self.end_whole(bytes.len as u64)
         self.stage = Finished
         if self.head_only || has_no_body(self.status) { return }
         if self.line != 0 { return self.send_on_stream(bytes, true)? }
@@ -834,12 +838,12 @@ impl Reply {
         match self.stage {
             Heading => {
                 self.room(FRAMING_ROOM)?
-                self.end_head(Some(0))
+                self.end_whole(0)
             }
             Held => {
                 let (from, count) = (self.body_at, self.filled - self.body_at)
                 self.filled = from - FRAMING_ROOM
-                self.end_head(Some(count as u64 + self.left))
+                self.end_whole(count as u64 + self.left)
                 self.out.space().copy_within(from..from + count, self.filled)
                 self.filled += count
                 self.left = 0
