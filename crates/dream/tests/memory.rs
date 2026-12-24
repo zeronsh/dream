@@ -160,3 +160,57 @@ fn a_checked_program_holds_back_no_more_than_a_share_of_its_room() {
         assert!(ran.status.success() && ran.stdout != b"0\n", "{room} MB: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_of_the_package_http_stays_small() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    const MOST_KILOBYTES: usize = 2_300;
+    const REQUEST: &[u8] = b"GET /plaintext HTTP/1.1\r\nHost: a\r\n\r\n";
+    const ANSWER: &[u8] = b"Hello, World!";
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("server");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/versus/server/server.dream");
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--release"]).arg(source).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut server = Command::new(&program).args([port.to_string(), "1".into()]).spawn().unwrap();
+    let connected = || {
+        for _ in 0..1000 {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => return stream,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+        panic!("the server does not answer");
+    };
+    let peak = |id: u32| -> usize {
+        let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmHWM")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    let mut peaks = [0; 3];
+    for seen in &mut peaks {
+        let mut streams: Vec<TcpStream> = (0..64).map(|_| connected()).collect();
+        for _ in 0..50 {
+            for stream in &mut streams {
+                stream.write_all(&REQUEST.repeat(16)).unwrap();
+            }
+            for stream in &mut streams {
+                let (mut got, mut part) = (vec![], [0; 4096]);
+                while got.windows(ANSWER.len()).filter(|w| *w == ANSWER).count() < 16 {
+                    let n = stream.read(&mut part).unwrap();
+                    assert!(n > 0, "the server hung up");
+                    got.extend_from_slice(&part[..n]);
+                }
+            }
+        }
+        *seen = peak(server.id());
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(peaks[2] <= MOST_KILOBYTES, "{peaks:?} KB");
+    assert!(peaks[2] <= peaks[0] + 100, "{peaks:?} KB: it grows with every connection");
+}
