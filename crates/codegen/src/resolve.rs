@@ -78,6 +78,26 @@ impl Allocation {
     }
 }
 
+fn without_returns(all: &[Step], read: Bits) -> Vec<bool> {
+    let mut kept = vec![true; all.len()];
+    let plain = |s: &Step| !s.swap && s.dst.is_reg() && s.src.is_reg();
+    for k in 0..all.len() {
+        let s = all[k];
+        let same = |x: &Step| plain(x) && x.class == s.class && x.bytes >= s.bytes && ((x.dst, x.src) == (s.src, s.dst) || (x.dst, x.src) == (s.dst, s.src));
+        let changes = |x: &Step| [s.dst, s.src].contains(&x.dst) || x.swap && [s.dst, s.src].contains(&x.src);
+        if plain(&s) && let Some(j) = (0..k).rev().find(|j| kept[*j] && changes(&all[*j])) {
+            kept[k] = !same(&all[j]);
+        }
+    }
+    for k in (0..all.len()).rev() {
+        let Loc::Reg(r) = all[k].dst else { continue };
+        let later = || (k + 1..all.len()).filter(|j| kept[*j]).map(|j| &all[j]);
+        let is_read = later().find_map(|x| if x.src == all[k].dst || x.swap && x.dst == all[k].dst { Some(true) } else if x.dst == all[k].dst { Some(false) } else { None });
+        kept[k] &= !plain(&all[k]) || is_read.unwrap_or(read >> r.0 & 1 != 0);
+    }
+    kept
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tie {
     Same(usize),
@@ -379,6 +399,7 @@ impl<M: Machine> Resolver<'_, M> {
     fn edge_moves(&mut self) {
         let f = self.f;
         self.out.edges = vec![(0, 0); f.succs.raw.len()];
+        let mut made: Vec<Vec<Step>> = vec![vec![]; f.succs.raw.len()];
         let mut hoisted: Vec<(u32, Vec<Step>)> = vec![];
         let mut leaving = vec![(MBlock::NONE, MEM); f.vregs.len()];
         let mut always_home = self.p.born_in_memory.clone();
@@ -394,10 +415,14 @@ impl<M: Machine> Resolver<'_, M> {
                 self.hoist(b, &mut edges, &mut hoisted);
             }
             for e in edges {
-                let from = self.out.steps.len() as u32;
-                self.out.steps.extend(e.steps);
-                self.out.edges[e.succ] = (from, self.out.steps.len() as u32);
+                made[e.succ] = e.steps;
             }
+        }
+        self.join_passed(&mut made);
+        for (e, steps) in made.into_iter().enumerate() {
+            let from = self.out.steps.len() as u32;
+            self.out.steps.extend(steps);
+            self.out.edges[e] = (from, self.out.steps.len() as u32);
         }
         for (at, steps) in hoisted {
             let k = self.out.before.partition_point(|b| b.0 < at);
@@ -411,6 +436,35 @@ impl<M: Machine> Resolver<'_, M> {
                 self.out.steps.extend(steps);
                 self.out.before.insert(k, (at, from, self.out.steps.len() as u32));
             }
+        }
+    }
+
+    fn join_passed(&self, made: &mut [Vec<Step>]) {
+        let f = self.f;
+        for into in 0..f.succs.raw.len() {
+            let d = &f.blocks[f.succs.raw[into].block];
+            let only_passes = d.preds == 1 && d.insts.len() == 1 && f.insts[d.insts.start as usize].op == M::Op::JMP;
+            if !only_passes || made[into].is_empty() {
+                continue;
+            }
+            let from = d.succs.range().start;
+            if from == into || made[from].is_empty() || self.out.before.binary_search_by_key(&d.insts.start, |b| b.0).is_ok() {
+                continue;
+            }
+            let next = f.succs.raw[from].block;
+            let start = 2 * f.blocks[next].insts.start;
+            let read = self.p.entry[next.0 as usize].iter().fold(self.c.occ[start as usize], |m, e| m | 1 << self.c.at(e.1, start).0);
+            let first = made[into].len();
+            let mut all = std::mem::take(&mut made[into]);
+            all.append(&mut made[from]);
+            let kept = without_returns(&all, read);
+            let mut rest = vec![];
+            for (k, s) in all.into_iter().enumerate() {
+                if kept[k] {
+                    if k < first { &mut made[into] } else { &mut rest }.push(s);
+                }
+            }
+            made[from] = rest;
         }
     }
 

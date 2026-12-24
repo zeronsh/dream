@@ -291,7 +291,7 @@ impl Isel<'_, A64> {
         let x = self.reg(a);
         if !ty.scalar().is_gpr() {
             if lane == 0 {
-                return self.copy(d, x);
+                return self.as_one(d, x);
             }
             return self.put(Kind::VShuffle, word(|e| e.s_dup_lane(size, V, V, lane)), d, &[x]);
         }

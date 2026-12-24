@@ -1176,7 +1176,7 @@ impl Isel<'_, X64> {
     }
     pub fn extract_low(&mut self, d: VReg, x: VReg, lane: u32, ty: Type) {
         match (ty, lane) {
-            (Type::F32 | Type::F64, 0) => self.copy(d, x),
+            (Type::F32 | Type::F64, 0) => self.as_one(d, x),
             (Type::F64, _) => self.v2i(vop::VPERMILPD, 16, d, x, 1),
             (Type::F32, 1) => self.v2(vop::VMOVSHDUP, 16, d, x),
             (Type::F32, _) => self.v2i(vop::VPERMILPS, 16, d, x, lane as u8),
