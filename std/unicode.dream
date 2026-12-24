@@ -623,10 +623,12 @@ pub fn complement(ranges: [(u32, u32)], last: u32 = LAST) -> Vec<(u32, u32)>
     var out: Vec<(u32, u32)> = []
     var from = 0u32
     for (a, b) in ranges {
+        if a > last { break }
         if a > from { out.push((from, a - 1)) }
-        from = b +| 1
+        if b >= last { return out }
+        from = b + 1
     }
-    if from <= last { out.push((from, last)) }
+    out.push((from, last))
     out
 }
 
@@ -943,5 +945,9 @@ test "sets of ranges" {
     expect union([(5, 9), (1, 2), (3, 3), (8, 12), (20, 20)]) == [(1, 3), (5, 12), (20, 20)]
     expect complement([(1, 3), (5, 0x10ffff)]) == [(0, 0), (4, 4)] &&
         complement([]) == [(0, 0x10ffff)]
+    expect complement([(3, 5), (300, 310)], 255) == [(0, 2), (6, 255)] &&
+        complement([(300, 310)], 255) == [(0, 255)] &&
+        complement([(9, 300)], 255) == [(0, 8)] &&
+        complement([(5, u32.MAX)], u32.MAX) == [(0, 4)]
     expect common([(1, 5), (7, 9)], [(0, 1), (4, 8)]) == [(1, 1), (4, 5), (7, 8)]
 }
