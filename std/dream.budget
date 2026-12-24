@@ -3,7 +3,7 @@ std.android 2
 std.androidscreen 147
 std.appkit 165
 std.attached 31
-std.bare 54
+std.bare 47
 std.box 1
 std.btree 94
 std.bytes 7
@@ -13,7 +13,7 @@ std.code 4
 std.collections 20
 std.com 5
 std.context 9
-std.cores 175
+std.cores 174
 std.cpu 2
 std.crew 12
 std.dice 13
