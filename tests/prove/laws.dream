@@ -211,6 +211,26 @@ law circular {
     sum_to(n) == 0
 }
 
+ghost fn on(x: u64, y: u64) -> bool {
+    if x == 0 { true } else { on(x - 1, y) }
+}
+
+law each_half_by_its_own_induction {
+    any x: u64, y: u64
+    on(x, y) && on(0, 1) && on(1, 0) implies x == 0 && y == 0
+}
+
+law each_statement_by_its_own_induction {
+    any x: u64, y: u64
+    on(x, y) && on(0, 1) && on(1, 0) implies x == 0
+    on(x, y) && on(0, 1) && on(1, 0) implies y == 0
+}
+
+law always_on {
+    any x: u64, y: u64
+    on(x, y)
+}
+
 fn main() {
     let _ = (occurrences([1u32], 1), sum(3), sum_closed(3), sum_without_lemma(3))
 }
