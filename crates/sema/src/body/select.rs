@@ -357,8 +357,11 @@ impl<'a> Fcx<'a> {
         let stopped = resolve::why_stopped(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: t.def, args });
         let d = match ty.kind() {
             _ if let Some(why) = stopped => d.note(why),
-            TyKind::Param(_, n) => d.note(format!("add the bound `{n}: {shown}`")),
-            _ if crate::owned::asks(&self.cx.p, t.def) && !resolve::builtin(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: self.cx.lang.owned, args: &[] }) => crate::owned::explain(&self.cx.p, &self.generics.bounds, ty, self.cx.lang.owned, d),
+            TyKind::Param(_, n) => {
+                let d = d.note(format!("add the bound `{n}: {shown}`"));
+                if args.is_empty() { crate::owned::with_bound(&self.cx.p, self.owner, self.generics, ty, &shown, d) } else { d }
+            }
+            _ if (t.def == self.cx.lang.owned || !self.cx.p.is_std(t.def)) && crate::owned::asks(&self.cx.p, t.def) && !resolve::builtin(&self.cx.p, &self.generics.bounds, ty, TraitRef { def: self.cx.lang.owned, args: &[] }) => crate::owned::explain(&self.cx.p, &self.generics.bounds, ty, self.cx.lang.owned, d),
             _ if t.args.is_empty() && matches!(name.as_str(), "Eq" | "Ord" | "Hash" | "Debug" | "Clone" | "Default" | "Sample") => self.suggest_derive(d, ty, t.def),
             TyKind::Adt(a, _) if t.def == self.cx.lang.copy && self.cx.p.own_clone.contains(&a) => d.note(format!("`{}` has a `Clone` of its own, so it is copied by `.clone()` and not on its own", self.cx.name(a))),
             TyKind::Adt(a, args) if t.def == self.cx.lang.copy && self.owns_something(a, args) => {

@@ -1,0 +1,21 @@
+fn sort_many<U: Int + Copy, const N: usize>(mut keys: [U], mut scratch: [U], digit: fn(U) -> usize)
+    requires keys.len == scratch.len
+{
+    var counts = [0usize; N]
+    var turn = 0
+    while turn < 2 {
+        for k in keys { let d = digit(k); if d < N { counts[d] += 1 } }
+        var i = 0
+        while i < keys.len && i < scratch.len { scratch[i] = keys[i]; i += 1 }
+        i = 0
+        while i < keys.len && i < scratch.len { keys[i] = scratch[i]; i += 1 }
+        turn += 1
+    }
+    keys[0..].sort()
+}
+fn main() needs Out {
+    var a = [3u32, 1, 2]
+    var b = [0u32; 3]
+    sort_many<u32, 4>(mut a, mut b, |k| k as usize)
+    Out.println("{a:?}")
+}

@@ -6,7 +6,7 @@ use std.sync.fence
 use std.traits.{Copy, Default, Eq, Ord, Ordering}
 
 @lang("Plain")
-pub trait Plain: Copy {}
+pub trait Plain: Owned + Copy {}
 
 @lang("Ghost")
 struct Ghost<T> {}

@@ -45,6 +45,7 @@ error[E0240]: `T` does not implement `Owned`
 14 | fn any<T>(move t: T) { keep(move t) }
    |                        ^^^^
    = add the bound `T: Owned`
+   = try: fn any<T: Owned>(move t: T) { keep(move t) }
 
 error[E0240]: `view M` does not implement `Owned`
   --> tests/fail/owned_is_unmet.dream:15:34

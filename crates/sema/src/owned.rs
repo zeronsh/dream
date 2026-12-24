@@ -179,6 +179,18 @@ pub fn explain(p: &Program, env: &[Bound], t: Ty, want: DefId, d: Diag) -> Diag 
     d.note(if path.is_empty() { format!("{what}{instead}") } else { format!("{what}, held by {}{instead}", path.join(", in ")) })
 }
 
+pub fn with_bound(p: &Program, def: DefId, generics: &Generics, t: Ty, bound: &str, d: Diag) -> Diag {
+    let TyKind::Param(i, name) = t.kind() else { return d };
+    let is_promised_elsewhere = i >= generics.parent_count && p.impls.get(&p.defs[def].parent).is_some_and(|im| im.of != ImplOf::Inherent);
+    match generics.params.get(i as usize) {
+        Some(q) if matches!(q.kind, GenericKind::Type) && name != sym::SELF_TYPE && q.at.0 != Span::NONE && !is_promised_elsewhere => {
+            let is_first = (q.at.0.hi - q.at.0.lo) as usize == name.as_str().len();
+            d.insert_after(q.at.0, format!("{} {bound}", if is_first { ":" } else { " +" }))
+        }
+        _ => d,
+    }
+}
+
 pub(crate) fn asked(cx: &Cx, owner: DefId, sig: &FnSig, g: ast::Generics) -> Vec<Ask> {
     let a = &cx.asts[cx.src[owner].ast as usize];
     let written = |b: &ast::TyId| match a.tys[*b].kind {

@@ -40,7 +40,7 @@ impl Borrow<'_> {
             diags.push(d.note(format!("without it `{shown}` may also be a type that borrows, and callers need not copy")).replace(ask.cut, ""));
         }
     }
-    pub(crate) fn advise_owned(&self, shared: &mut Shared, def: DefId, body: &Body, diags: &mut [Diag]) {
+    pub(crate) fn advise_owned(&self, shared: &mut Shared, def: DefId, body: &Body, diags: &mut Vec<Diag>) {
         let p = self.program;
         let Some(sig) = p.fns.get(&def) else { return };
         let Some(owned) = p.lang.items.get(&sym::OWNED).copied() else { return };
@@ -65,7 +65,8 @@ impl Borrow<'_> {
         let with = |asked: &[Ty]| bounds.iter().copied().chain(asked.iter().map(|t| Bound { ty: *t, trait_: TraitRef { def: owned, args: &[] } })).collect::<Vec<_>>();
         let is_there = |d: &Diag, found: &[Diag]| found.iter().any(|f| (f.code, f.span) == (d.code, d.span));
         let best = self.errors_with(shared, def, body, with(&open));
-        for d in diags.iter_mut().filter(|d| is_about_a_view(d)) {
+        let mut wanted: Vec<(usize, Vec<Ty>)> = vec![];
+        for (k, d) in diags.iter().enumerate().filter(|(_, d)| is_about_a_view(d)) {
             if is_there(d, &best) {
                 continue;
             }
@@ -76,10 +77,33 @@ impl Borrow<'_> {
                     asked = fewer;
                 }
             }
-            for t in asked {
-                self.advise(d, def, sig, t);
-            }
+            wanted.push((k, asked));
         }
+        let mut gone = vec![];
+        for (n, (k, asked)) in wanted.iter().enumerate() {
+            if gone.contains(k) {
+                continue;
+            }
+            let same: Vec<usize> = wanted[n + 1..].iter().filter(|o| o.1 == *asked).map(|o| o.0).collect();
+            let d = &mut diags[*k];
+            asked.iter().for_each(|t| self.advise(d, def, sig, *t));
+            if same.is_empty() && !d.fix.is_empty() {
+                continue;
+            }
+            d.fix.clear();
+            for t in asked {
+                *d = dream_sema::owned::with_bound(p, def, &sig.generics, *t, "Owned", std::mem::replace(d, Diag::error("", d.span, "")));
+            }
+            if !same.is_empty() {
+                d.notes.push(format!("{} more {} here with the same cause", same.len(), if same.len() == 1 { "error" } else { "errors" }));
+            }
+            gone.extend(same);
+        }
+        let mut k = 0;
+        diags.retain(|_| {
+            k += 1;
+            !gone.contains(&(k - 1))
+        });
     }
 
     fn advise(&self, d: &mut Diag, def: DefId, sig: &FnSig, t: Ty) {

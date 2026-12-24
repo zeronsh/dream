@@ -10,7 +10,7 @@ use std.traits.{
     Sub
 }
 
-pub trait Num: Copy + Eq + Ord + Default + Add + Sub + Mul + Div + Rem {
+pub trait Num: Owned + Copy + Eq + Ord + Default + Add + Sub + Mul + Div + Rem {
     fn from_int(value: i64) -> Self
 }
 

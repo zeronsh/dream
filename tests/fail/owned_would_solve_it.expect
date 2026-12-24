@@ -39,6 +39,7 @@ error[E0505]: this stores a view into `line` in `all`, which the caller keeps
    = the caller cannot see from the signature that the two are connected
    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn both<T: Parse + Owned, U: Parse>(mut all: Vec<T>) -> U
 
 error[E0504]: the result would point into `line`, which ends here
   --> tests/fail/owned_would_solve_it.dream:46:5
@@ -55,6 +56,7 @@ error[E0504]: the result would point into `line`, which ends here
    |             borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
    = a `U` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn both<T: Parse, U: Parse + Owned>(mut all: Vec<T>) -> U
 
 error[E0504]: the result would point into `e`, which ends here
   --> tests/fail/owned_would_solve_it.dream:60:5
@@ -86,18 +88,6 @@ error[E0504]: the result would point into `line`, which ends here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
 
-error[E0505]: this stores a view into `line` in `self`, which the caller keeps
-  --> tests/fail/owned_would_solve_it.dream:89:9
-   |
-82 | impl<T: Parse> Shelf<T> {
-   |      -------- add `+ Owned` here
-...
-89 |         self.items.push(move t)
-   |         ^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
-   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
-
 error[E0502]: `t` points into something that has changed
   --> tests/fail/owned_would_solve_it.dream:89:30
    |
@@ -112,6 +102,8 @@ error[E0502]: `t` points into something that has changed
    |                              ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = 1 more error here with the same cause
+   = try: impl<T: Parse + Owned> Shelf<T> {
 
 error[E0504]: the result would point into `t`, which ends here
   --> tests/fail/owned_would_solve_it.dream:97:5
@@ -131,4 +123,4 @@ error[E0504]: the result would point into `line`, which ends here
     |     ^^^^
     = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
-10 errors; `dream explain E0504` tells more
+9 errors; `dream explain E0504` tells more

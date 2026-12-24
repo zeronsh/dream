@@ -1170,12 +1170,12 @@ impl Cx<'_> {
         let diags = &mut vec![];
         for (d, x) in self.p.adts.iter_from(self.old.adts) {
             for f in x.variants.iter().flat_map(|v| &v.fields) {
-                self.bounds_hold(f.ty, &x.generics.bounds, f.span, diags);
+                self.bounds_hold(f.ty, (*d, &x.generics), f.span, diags);
             }
             found(*d, diags);
         }
         for (d, i) in self.p.impls.iter_from(self.old.impls) {
-            self.bounds_hold(i.ty, &i.generics.bounds, self.impl_span(*d), diags);
+            self.bounds_hold(i.ty, (*d, &i.generics), self.impl_span(*d), diags);
             found(*d, diags);
         }
         for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(d, _)| self.src[**d].thunk.is_none()) {
@@ -1183,17 +1183,18 @@ impl Cx<'_> {
             found(*d, diags);
         }
         for (d, t) in self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)) {
-            self.bounds_hold(*t, self.container(*d).0.map_or(&[], |g| &g.bounds), def_span(self, *d), diags);
+            self.bounds_hold(*t, (*d, self.container(*d).0.unwrap_or(&Generics::default())), def_span(self, *d), diags);
             found(*d, diags);
         }
     }
     pub fn check_signature_bounds(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {
         let known = self.container(d).1;
         for t in s.params.iter().map(|p| p.ty).chain([s.ret]).filter(|t| Some(*t) != known) {
-            self.bounds_hold(t, &s.generics.bounds, def_span(self, d), diags);
+            self.bounds_hold(t, (d, &s.generics), def_span(self, d), diags);
         }
     }
-    fn bounds_hold(&self, t: Ty, env: &[Bound], span: Span, diags: &mut Vec<Diag>) {
+    fn bounds_hold(&self, t: Ty, (owner, generics): (DefId, &Generics), span: Span, diags: &mut Vec<Diag>) {
+        let env = &generics.bounds;
         t.any(&mut |x| {
             let TyKind::Adt(d, args) = x.kind() else { return false };
             let bounds = self.p.adts.get(&d).map_or(&[][..], |a| &a.generics.bounds);
@@ -1206,7 +1207,8 @@ impl Cx<'_> {
                     diags.push(if let Some(why) = stopped {
                         d.note(why)
                     } else if let TyKind::Param(_, n) = ty.kind() {
-                        d.note(format!("add the bound `{n}: {}`", self.name(want.def)))
+                        let d = d.note(format!("add the bound `{n}: {}`", self.name(want.def)));
+                        if want.args.is_empty() { crate::owned::with_bound(&self.p, owner, generics, ty, self.name(want.def).as_str(), d) } else { d }
                     } else {
                         crate::owned::explain(&self.p, env, ty, want.def, d)
                     });

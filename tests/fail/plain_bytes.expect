@@ -63,6 +63,7 @@ error[E0240]: `T` does not implement `Plain`
 40 | fn any<T>(b: [u8]) -> T { b.read(0) }
    |                             ^^^^
    = add the bound `T: Plain`
+   = try: fn any<T: Plain>(b: [u8]) -> T { b.read(0) }
 
 error[E0240]: `bool` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:42:41
