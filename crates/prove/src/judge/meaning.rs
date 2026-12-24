@@ -6,6 +6,7 @@ const DEEPEST: u32 = 3;
 const FUEL: u32 = 30_000;
 const ROUNDS: usize = 6;
 const FEW: usize = 4;
+const MOST_NESTED: usize = 5;
 pub const DOMAIN: [i128; 9] = [0, 1, 2, 3, 4, -1, 5, 6, 9];
 
 fn bits(ty: u64) -> u32 {
@@ -273,7 +274,7 @@ impl<'a> Model<'a> {
     fn counterexample(&mut self, f: T, l: &mut Local) -> Option<Option<Vec<V>>> {
         let (first, _) = self.ar.forall_shape(f);
         let kinds = self.ar.bvar_kinds(f);
-        if kinds.len() > 3 {
+        if kinds.len() > 3 || first as usize + kinds.len() > MOST_NESTED {
             return None;
         }
         let mut unsure = false;
