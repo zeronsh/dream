@@ -21,8 +21,8 @@ use std.port
 use std.port.Operation
 use std.ptr.place_until_called
 use std.ring.{
-    AT_ITS_PLACE, CALL, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
-    WRITE, WRITE_PARTS, READ
+    AT_ITS_PLACE, CALL, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, RECEIVE_MESSAGE, Request, Ring,
+    SEND, SEND_MESSAGE, SYNC, WHOLE, WRITE, WRITE_PARTS, READ
 }
 use std.memory.{inside, ready, within as inside_room}
 use std.rt.{c_bytes, env_block, map_memory, patience, refuse, unmap_memory}
@@ -2034,6 +2034,17 @@ fn is_scratch(at: usize) -> bool {
     at -% start < thread_ptr().add(2).load() - start
 }
 
+fn lies_in_scratch(request: Request) -> bool {
+    if request.code != SEND_MESSAGE && request.code != RECEIVE_MESSAGE {
+        return is_scratch(request.at)
+    }
+    let message = int_to_ptr<[usize; 4]>(request.at).load()
+    for i in 0..message[3] {
+        if is_scratch(int_to_ptr<usize>(message[2]).add(i * 2).load()) { return true }
+    }
+    false
+}
+
 fn is_text_of_task(request: Request) -> bool {
     let at = if request.code == RECEIVE || request.code == SEND {
         request.at
@@ -2129,7 +2140,7 @@ fn wait_for_handles(watched: usize, count: usize)
 fn on_ring(l: ptr<Loop>, request: Request) -> isize
     requires lasting(l, 1)
 {
-    let moves_away = is_scratch(request.at) || is_scratch(request.payload)
+    let moves_away = lies_in_scratch(request)
     loop {
         let result = if moves_away { request.attempt() } else { complete(l, request).0 }
         if result != sys.again() { return result }

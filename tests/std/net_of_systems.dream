@@ -1,8 +1,8 @@
 use std.address.{Address, Ip}
 use std.net.{Handle, Listener, OsNet, Post, Setting, Socket}
-use std.os.OsFs
+use std.os.{File, IoError, OsFs}
 use std.process.OsProc
-use std.task.TaskIo
+use std.task.{Cancelled, TaskIo}
 use std.time.{millis, seconds}
 
 fn on_windows() -> bool { OsFs {}.exists("C:/Windows") }
@@ -284,4 +284,53 @@ test "who is left by the peer reads what came, may finish and change settings" {
     Net.set(Stream(near), NoDelay(true))?
     leave_politely(near)?
     leave_politely(one)?
+}
+
+fn stuff(socket: Socket) -> usize
+    needs Net, Io
+    fails IoError, Cancelled
+{
+    Net.set(Stream(socket), SendRoom(5000))?
+    var count = 0
+    loop {
+        count += Io.within(millis(1), || Net.write(socket, [b'.'; 1000])?)? else { return count }
+    }
+}
+
+fn hand_on(socket: Socket, file: File, text: str)
+    needs Net
+    fails IoError
+{
+    if text.bytes().len > 0 { Net.pass(socket, file, text.bytes())? }
+}
+
+fn look_away(text: str)
+    needs Io
+    fails Cancelled
+{
+    Io.sleep(millis(1))?
+    expect text.len == 200
+}
+
+test "text formatted in place waits for room in a socket unchanged" {
+    if on_windows() { return }
+    for by_epoll in [false, true] {
+        provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
+        provide Net = OsNet {}
+        provide Fs = OsFs {}
+        let (near, far) = Net.pair()?
+        defer { Net.close(move near); Net.close(move far) }
+        let file = Fs.create_temporary_file()?
+        defer Fs.close(move file)
+        var left = stuff(near)?
+        Io.both(|| hand_on(near, file, "{7:a>200}")?, || {
+            var block = [0u8; 1000]
+            while left > 0 {
+                look_away("{8:b>200}")?
+                left -= Net.read(far, mut block[..min(left, 1000)])?
+            }
+            Net.read_exact(far, mut block[..200])?
+            expect block[..199] == [b'a'; 199] && block[199] == b'7'
+        })?
+    }
 }
