@@ -23,6 +23,8 @@ pub enum Head {
     Fn(FnSig, Option<OpaqueIter>),
 }
 
+type Position = (u32, bool, u32, DefId);
+
 #[derive(Default)]
 struct Starts(RefCell<FxHashMap<u32, Vec<u32>>>);
 impl Starts {
@@ -892,10 +894,10 @@ impl Cx<'_> {
             let impls = self.p.impls_of_trait.get(&target).or_else(|| self.p.impls_of_service.get(&target)).unwrap();
             self.check_overlap(impls, &mut found);
         }
-        found.sort_by_key(|d| (d.1.span, d.1.labels.first().map(|l| l.0)));
-        diags.extend(found);
+        found.sort_by_key(|d| d.0);
+        diags.extend(found.into_iter().map(|d| d.1));
     }
-    fn check_overlap(&self, impls: &[DefId], diags: &mut Vec<Owned>) {
+    fn check_overlap(&self, impls: &[DefId], found: &mut Vec<([Position; 2], Owned)>) {
         let mut groups: FxHashMap<u64, Vec<DefId>> = FxHashMap::default();
         for d in impls {
             groups.entry(head_key(self.p.impls[d].ty).unwrap_or(0)).or_default().push(*d);
@@ -904,14 +906,17 @@ impl Cx<'_> {
         let starts = Starts::default();
         let mut report = |x: DefId, y: DefId| {
             if !(self.is_old(x) && self.is_old(y)) && self.overlaps(x, y) {
-                let (first, second) = if self.place_of(x, &starts) < self.place_of(y, &starts) { (x, y) } else { (y, x) };
+                let mut both = [self.place_of(x, &starts), self.place_of(y, &starts)];
+                both.sort();
+                let [first, second] = both.map(|p| p.3);
                 let what = match self.p.impls[&first].of {
                     ImplOf::Trait(t) => self.name(t.def),
                     ImplOf::Service(s, _) => self.name(s),
                     ImplOf::Inherent => sym::EMPTY,
                 };
                 let d = Diag::error("E0232", self.impl_span(second), format!("`{what}` is implemented twice for `{}`", self.show(self.p.impls[&second].ty)));
-                diags.push((second, d.label(self.impl_span(first), "first implemented here")));
+                both.reverse();
+                found.push((both, (second, d.label(self.impl_span(first), "first implemented here"))));
             }
         };
         for g in groups.values().chain([&blanket]) {
@@ -1033,7 +1038,7 @@ impl Cx<'_> {
         }
     }
 
-    fn place_of(&self, d: DefId, starts: &Starts) -> (u32, bool, u32, DefId) {
+    fn place_of(&self, d: DefId, starts: &Starts) -> Position {
         let src = &self.src[d];
         let Some(m) = self.scopes.get(src.scope).map(|s| s.module).filter(|_| !self.p.changeable.first.is_none() && d >= self.p.changeable.first) else { return (0, false, 0, d) };
         let a = &self.asts[src.ast as usize];
