@@ -1,0 +1,9 @@
+error[E0010]: only a `struct` is declared `linear`
+ --> tests/fail/linear_enum.dream:3:1
+  |
+3 | linear enum Job { Idle(Ticket), Lost(u32) }
+  | ^^^^^^
+  = an enum with a part that is linear is linear by itself
+  = try: enum Job { Idle(Ticket), Lost(u32) }
+
+1 error; `dream explain E0010` tells more

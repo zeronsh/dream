@@ -136,7 +136,7 @@ impl Parser<'_> {
             self.diags.push(d);
         }
     }
-    fn mention(&mut self, d: Diag) {
+    pub(crate) fn mention(&mut self, d: Diag) {
         let line = self.line_start(self.i.min(self.end.saturating_sub(1)));
         self.mention_once(line, d);
     }

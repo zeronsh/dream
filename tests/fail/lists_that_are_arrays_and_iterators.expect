@@ -1,0 +1,31 @@
+error[E0112]: `[{integer}; 1]` has no field or method `push`
+ --> tests/fail/lists_that_are_arrays_and_iterators.dream:5:11
+  |
+5 |     queue.push(2)
+  |           ^^^^
+  = the length of an array is part of its type; a list whose length changes is a `Vec`: `var xs: Vec<i64> = [..]`
+
+error[E0200]: expected `[i64]`, found `Iter from map<Iter from iter<{integer}>, {integer}, {integer}, closure in main>`
+ --> tests/fail/lists_that_are_arrays_and_iterators.dream:7:18
+  |
+7 |     found.extend(queue.iter().map(|x| x + 1))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = an iterator makes its items when they are asked for: `xs.extend_iter(move items)` puts them at the end of a `Vec`, `.collect()` into a new one
+  = try: found.extend_iter(move queue.iter().map(|x| x + 1))
+
+error[E0200]: expected `[i64]`, found `Range<{integer}>`
+ --> tests/fail/lists_that_are_arrays_and_iterators.dream:8:18
+  |
+8 |     found.extend(1..4)
+  |                  ^^^^
+  = an iterator makes its items when they are asked for: `xs.extend_iter(move items)` puts them at the end of a `Vec`, `.collect()` into a new one
+  = try: found.extend_iter(move 1..4)
+
+error[E0112]: `[str; 2]` has no field or method `pop`
+  --> tests/fail/lists_that_are_arrays_and_iterators.dream:10:22
+   |
+10 |     let last = names.pop()
+   |                      ^^^
+   = the length of an array is part of its type; a list whose length changes is a `Vec`: `var xs: Vec<str> = [..]`
+
+4 errors; `dream explain E0112` tells more

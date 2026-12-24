@@ -1,0 +1,12 @@
+fn main()
+    needs Out, Alloc
+{
+    var queue = [1]
+    queue.push(2)
+    var found: Vec<i64> = []
+    found.extend(queue.iter().map(|x| x + 1))
+    found.extend(1..4)
+    var names = ["a", "b"]
+    let last = names.pop()
+    Out.println("{found:?} {last:?}")
+}

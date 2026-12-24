@@ -1,0 +1,7 @@
+linear struct Ticket { id: u32 }
+
+linear enum Job { Idle(Ticket), Lost(u32) }
+
+fn main() {
+    let job = Idle(Ticket { id: 1 })
+}

@@ -730,6 +730,13 @@ impl<'a> Fcx<'a> {
             (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
             (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`").insert_after(span, ".to_string()"),
             (TyKind::Adt(o, _), TyKind::Opaque(..)) if o == lang.vec => d = d.note("an iterator makes its items when they are asked for; `.collect()` puts them into a `Vec`").insert_after(span, ".collect()"),
+            (TyKind::Slice(_), _) if matches!(g.kind(), TyKind::Opaque(..)) || self.is_range(g) => {
+                d = d.note("an iterator makes its items when they are asked for: `xs.extend_iter(move items)` puts them at the end of a `Vec`, `.collect()` into a new one");
+                let method = Span::new(span.lo.saturating_sub(7), span.lo);
+                if self.cx.sm.text(method) == "extend(" {
+                    d = d.replace(method, "extend_iter(move ");
+                }
+            }
             (TyKind::Adt(o, _), TyKind::Adt(found, _)) if o != found && found == lang.vec && let Some((items, maker)) = self.made_from_items(span, w) => {
                 d = d.note(format!("`.collect()` makes a `Vec`; from an iterator `{maker}` makes this")).replace(span, format!("{maker}({items})"));
             }

@@ -17,6 +17,6 @@ error[E0112]: `[Cell; 2]` has no field or method `push`
    |
 14 |     v.push(Cell { n: 3, kids: [] })
    |       ^^^^
-   = `dream api [Cell;` lists what it has
+   = the length of an array is part of its type; a list whose length changes is a `Vec`: `var xs: Vec<Cell> = [..]`
 
 3 errors; `dream explain E0208` tells more

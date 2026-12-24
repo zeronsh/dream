@@ -137,7 +137,7 @@ impl Parser<'_> {
             KwConst | KwUse | KwType | KwMacro => next() == Ident,
             KwComptime | KwGhost => next() == KwFn,
             Ident => match t.sym() {
-                word::LINEAR => next() == KwStruct,
+                word::LINEAR => matches!(next(), KwStruct | KwEnum),
                 word::TEST => next() == Str,
                 sym::FOREIGN => self.at_foreign(i),
                 sym::ASM => self.at_asm(i),
@@ -249,6 +249,11 @@ impl Parser<'_> {
             Ident if t.sym() == word::LINEAR && self.nth(1).kind == KwStruct => {
                 self.bump();
                 self.strukt(true)
+            }
+            Ident if t.sym() == word::LINEAR && self.nth(1).kind == KwEnum => {
+                let word = self.bump().span();
+                self.mention(Diag::error("E0010", word, "only a `struct` is declared `linear`").note("an enum with a part that is linear is linear by itself").replace(Span::new(word.lo, self.cur.lo), ""));
+                self.item_kind(s)
             }
             KwEnum => {
                 self.bump();

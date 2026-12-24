@@ -468,6 +468,17 @@ impl<'a> Fcx<'a> {
             let d = if self.has_copies(t) { self.suggest_derive(d, t, self.cx.lang.clone) } else { d.note("there is only one of it: whoever only uses it takes it as a plain argument or as a `view`") };
             return self.diags.push(d);
         }
+        if let TyKind::Array(x, _) = t.kind()
+            && let grown = Ty::adt(self.cx.lang.vec, &[x])
+            && head_key(grown).is_some_and(|k| self.cx.inherent.contains_key(&(k, name.sym)))
+        {
+            let item = match self.s.infer.kind(x) {
+                Some(Kind::Int) => "i64".into(),
+                Some(Kind::Float) => "f64".into(),
+                _ => self.show(x),
+            };
+            return self.diags.push(d.note(format!("the length of an array is part of its type; a list whose length changes is a `Vec`: `var xs: Vec<{item}> = [..]`")));
+        }
         self.diags.push(match word {
             Some(w) => {
                 let d = foreign_word(d, w);
@@ -489,7 +500,7 @@ impl<'a> Fcx<'a> {
             None => match best.get() {
                 Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
                 Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
-                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Tuple(_)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
+                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Tuple(_)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..) | TyKind::Array(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
                 None => d,
             },
         });
