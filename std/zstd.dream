@@ -257,6 +257,7 @@ fn read_shares(
             if value > lower { value -= edge }
         }
         let share = value - 1
+        if share == 1i32 << (log & 15) { fail Damaged }
         left -= if share < 0 { 1 } else { share }
         if left < 0 { fail Damaged }
         shares[symbol] = share as i16
@@ -969,7 +970,7 @@ impl Decoder {
         } else {
             next += head
             if next > stop { fail Damaged }
-            var shares = [0i16; 16]
+            var shares = [0i16; HUFFMAN_BITS as usize + 1]
             let (log, body) = read_shares(data, start + 1, next, 6, mut shares)?
             var slots = [0u64; 512]
             spread(shares, log, WEIGHT_SHAPES, mut slots)?
@@ -1089,7 +1090,7 @@ impl Decoder {
         var at = start + 1
         var count = data[start] as usize
         if count >= 128 {
-            if end - at < 2 { fail Damaged }
+            if end - at < if count == 255 { 2 } else { 1usize } { fail Damaged }
             if count == 255 {
                 count = data.read<u16>(at) as usize + 0x7f00
                 at += 2
@@ -1376,4 +1377,20 @@ test "a block of zstd is given out as soon as all of it is there" {
     }
     from.finish()
     expect from.next_pushed()? == Some([]) && got == b"abczzzzde"
+}
+
+test "a count of no sequences may take two bytes" {
+    let packed = b"\x28\xb5\x2f\xfd\x00\x00\x85\x00\x00\x68Hello World!\x0a\x80\x00"
+    expect unzstd(packed)? == b"Hello World!\x0a"
+    expect (try unzstd(packed[..packed.len - 1])) is Err(_)
+    var short = packed.to_vec()
+    short.pop()
+    short[6] = 0x7d
+    expect (try unzstd(short)) is Err(Damaged)
+}
+
+test "weights name no symbol above eleven" {
+    let packed =
+        b"\x28\xb5\x2f\xfd\x00\x00\x6d\x00\x00\x42\x40\x02\x06\x10\xf0\xfb\x01\x42\x04\x00\x10\x00".to_vec()
+    expect (try unzstd(packed)) is Err(Damaged)
 }
