@@ -1869,7 +1869,9 @@ impl Gen<'_> {
                 sig.errs = Some(self.many_results());
             }
         }
-        if long.as_ref().map_or(chained, |l| l.conv == Conv::Chain) && !sig.params.iter().any(|p| p.has(Param::CTX)) && Conv::chains(&sig.params) {
+        let split = || Sig { params: [&sig.params[..], &[Param::new(Type::PTR)]].concat(), ..Sig::default() }.without_vectors().params;
+        let has_room = Conv::chains(&sig.params) && (cfg!(not(target_arch = "riscv64")) || Conv::chains(&split()));
+        if long.as_ref().map_or(chained, |l| l.conv == Conv::Chain) && !sig.params.iter().any(|p| p.has(Param::CTX)) && has_room {
             sig.conv = Conv::Chain;
         }
         if let Some(long) = long {

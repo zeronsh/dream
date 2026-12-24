@@ -199,11 +199,11 @@ fn a_switch_of_tasks_finds_the_slot_of_the_thread_as_its_system_keeps_it() {
     let m = parse_module(text).unwrap();
     let main = m.find("main").unwrap();
     let from = |target: Target| {
-        let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named("apple-m1").unwrap(), check: true, target, ..Ctx::default() });
+        let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named("apple-m1").unwrap(), check: true, target: Target { form: Form::Library, ..target }, ..Ctx::default() });
         text_of(&code).into_iter().find(|l| l.starts_with("mrs ")).unwrap()
     };
     let mac = from(Target::A64_MACOS);
-    assert_ne!(mac, from(Target { form: Form::Library, ..Target::A64_LINUX }));
+    assert_ne!(mac, from(Target::A64_LINUX));
     assert_eq!([from(Target::A64_IOS), from(Target::A64_IOS_SIMULATOR)], [mac.clone(), mac]);
 }
 
