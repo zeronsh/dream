@@ -98,7 +98,7 @@ impl Machine {
         fails E, Cancelled
     {
         let host = self.host()
-        var end = Instant { nanos: u64.MAX }
+        var end = Instant { nanos: i64.MAX as u64 }
         let outcome = try until_the_end(
             self.disk.dice,
             within,
@@ -196,7 +196,7 @@ pub fn until_power_fails<T, E>(
     needs Io, Alloc
     fails E, Cancelled
 {
-    var end = Instant { nanos: u64.MAX }
+    var end = Instant { nanos: i64.MAX as u64 }
     let outcome = try until_the_end(
         disk.dice,
         within,

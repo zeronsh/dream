@@ -8,7 +8,7 @@ pub struct Duration {
     nanos: i64
 }
 
-@derive(Eq, Ord)
+@derive(Eq)
 pub struct Instant {
     nanos: u64
 }
@@ -56,7 +56,7 @@ impl Duration {
     pub const ZERO: Duration = Duration { nanos: 0 }
     pub const MAX: Duration = Duration { nanos: 0x7fff_ffff_ffff_ffff }
 
-    pub fn from_secs_f64(x: f64) -> Duration { Duration { nanos: (x * 1e9) as i64 } }
+    pub fn from_secs_f64(x: f64) -> Duration { Duration { nanos: (x * 1e9).round() as i64 } }
     pub fn as_nanos(self) -> i64 { self.nanos }
     pub fn as_micros(self) -> i64 { self.nanos / 1000 }
     pub fn as_millis(self) -> i64 { self.nanos / 1_000_000 }
@@ -116,6 +116,11 @@ impl Display for Duration {
 
 impl Debug for Duration { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 
+impl Ord for Instant {
+    @inline
+    fn cmp(self, other: Instant) -> Ordering { (self.nanos as i64).cmp(other.nanos as i64) }
+}
+
 impl Instant {
     pub fn since(self, earlier: Instant) -> Duration {
         Duration { nanos: self.nanos as i64 - earlier.nanos as i64 }
@@ -151,7 +156,9 @@ impl Sub<Duration> for Time {
     fn sub(self, before: Duration) -> Time { self.after(-before) }
 }
 
-impl Debug for Instant { fn debug(self, mut out: Fmt) { out.write("Instant({self.nanos})") } }
+impl Debug for Instant {
+    fn debug(self, mut out: Fmt) { out.write("Instant({self.nanos as i64})") }
+}
 
 pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
     let months = month + 9
@@ -282,7 +289,9 @@ impl Time {
         var time = Civil { date, hour, minute, second, nanos }.to_time()
         if (b[i] == b'Z' || b[i] == b'z') && i + 1 == b.len { return Some(time) }
         if (b[i] != b'+' && b[i] != b'-') || b.len != i + 6 || b[i + 3] != b':' { return None }
-        let offset = digits(b[i + 1..i + 3])? as i64 * 3600 + digits(b[i + 4..i + 6])? as i64 * 60
+        let (hours, minutes) = (digits(b[i + 1..i + 3])? as i64, digits(b[i + 4..i + 6])? as i64)
+        if hours > 23 || minutes > 59 { return None }
+        let offset = hours * 3600 + minutes * 60
         time.seconds += if b[i] == b'-' { offset } else { -offset }
         Some(time)
     }
@@ -335,9 +344,21 @@ test "times from text" {
     expect Time.parse("2024-02-30T12:34:56Z") == None &&
         Time.parse("2024-02-29T12:34:56") == None &&
         Time.parse("") == None
+    expect Time.parse("2024-02-29T12:34:56+24:00") == None &&
+        Time.parse("2024-02-29T12:34:56-01:60") == None &&
+        Time.parse("2024-02-29T12:34:56-23:59") == Some(Time { seconds: 1709296436 })
+}
+
+test "a moment before the clock began is earlier than all after it" {
+    let start = Instant { nanos: 5 }
+    let before = start - hours(1)
+    expect before < start && start > before && max(before, start) == start
+    expect start - before == hours(1) && before + hours(1) == start && before + hours(2) > start
 }
 
 test "durations" {
     expect "{millis(1500)} {micros(20)} {nanos(7)} {seconds(-3)}" == "1.500s 20us 7ns -3s"
+    expect Duration.from_secs_f64(1.001) == millis(1001) &&
+        Duration.from_secs_f64(-0.000_001_001) == nanos(-1001)
     expect seconds(2) + millis(5) == millis(2005) && minutes(2) > seconds(119)
 }

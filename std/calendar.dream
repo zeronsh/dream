@@ -799,7 +799,8 @@ impl Reading {
         }
         let start = days_of(self.m.year, 1, 1)
         if !(self.has_month && self.has_day) && self.has_yearday {
-            let (_, month, day) = day_of_days(start + self.m.yearday)
+            let (year, month, day) = day_of_days(start + self.m.yearday)
+            if !self.has_month && !self.has_day { self.m.year = year }
             if !self.has_month { self.m.month = month }
             if !self.has_day { self.m.day = day }
             self.has_month = true
@@ -811,10 +812,11 @@ impl Reading {
             let yearday = (shift - weekday_of(start)).rem_floor(7) +
                 (self.week - 1) * 7 +
                 (self.m.weekday - shift).rem_floor(7)
-            let (_, month, day) = day_of_days(start + yearday)
+            let (year, month, day) = day_of_days(start + yearday)
+            self.m.year = year
             self.m.month = month
             self.m.day = day
-            self.m.yearday = yearday
+            self.m.yearday = start + yearday - days_of(year, 1, 1)
             self.has_yearday = true
         }
         if self.has_date {
@@ -867,6 +869,14 @@ test "moments from text" {
     expect Time.parse_as("9 sep 2001  3:46:40 AM +0200", "%d %b %Y %I:%M:%S %p %z", zone) ==
         Some(Time { seconds: 1_000_000_000 })
     expect Time.parse_as("2001-252", "%Y-%j", zone) == Some(Time { seconds: 999_993_600 })
+    for (text, form, date) in [
+        ("2045 0 1", "%Y %W %w", "2044-12-26 361"),
+        ("2024 53 6", "%Y %U %w", "2025-01-11 011"),
+        ("2001 366", "%Y %j", "2002-01-01 001"),
+        ("2024 366", "%Y %j", "2024-12-31 366")
+    ] {
+        expect Time.parse_as(text, form, zone) is Some(t) && t.format("%F %j", zone) == date
+    }
     for (text, form) in [
         ("2001-13-01", "%F"),
         ("1 x", "%d"),

@@ -484,7 +484,7 @@ impl FakeNetHandler {
             |mut w| for mut h in mut w.hosts { if h.ip == self.ip { h.ends_at = moment.nanos } }
         )
     }
-    pub fn stay_on(self) { self.lose_power_at(Instant { nanos: u64.MAX }) }
+    pub fn stay_on(self) { self.lose_power_at(Instant { nanos: i64.MAX as u64 }) }
     pub fn start_again(self)
         needs Io, Alloc
     {
