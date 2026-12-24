@@ -2855,8 +2855,8 @@ std.sort.[T].sort_by: permutation(old(self), self)
 std.sort.[T].sort_by_key: permutation(old(self), self)
 std.sort.[T].sort_unstable: permutation(old(self), self)
 std.sort.[T].sort_unstable_by: permutation(old(self), self)
-std.sort.borrow_space: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when built
-std.sort.borrow_space: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when returned
+std.sort.borrow_space: Space keeps `inside(at, size) && mine(at, size)` when built
+std.sort.borrow_space: Space keeps `inside(at, size) && mine(at, size)` when returned
 std.sort.borrow_space: aligned(at)
 std.sort.choose_pivot: lent(a, 1) && lent(b, 1) && lent(c, 1)
 std.sort.next_run: room(space, few() + SPARE)
@@ -2872,10 +2872,9 @@ std.sort.sort_beside: lent(all, n)
 std.sort.sort_digits: room(space, few() + SPARE)
 std.sort.sort_few: room(p, n)
 std.sort.sort_few: room(ptr_add(space, start), 8)
-std.sort.sort_in_place: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
+std.sort.sort_in_place: Space keeps `inside(at, size) && mine(at, size)` when passed
 std.sort.sort_in_place: aligned(ptr_to_int(texts))
 std.sort.sort_in_place: lent(ptr_cast(texts), n)
-std.sort.sort_numbers: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
 std.sort.sort_piece: lent(room, n)
 std.sort.sort_piece: room(p, n)
 std.sort.sort_piece: room(room, n)

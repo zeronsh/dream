@@ -1,0 +1,147 @@
+struct Stop
+
+struct Wide { name: String, key: u64, place: usize, extra: [u64; 3] }
+
+trait Card {
+    fn made(key: u64, place: usize) -> Self
+        needs Alloc
+    fn key(self) -> u64
+    fn place(self) -> usize
+}
+
+impl Card for Wide {
+    fn made(key: u64, place: usize) -> Wide
+        needs Alloc
+    {
+        Wide { name: "n{key}", key, place, extra: [key, key + 1, key + 2] }
+    }
+    fn key(self) -> u64 {
+        if self.name.len > 1 && self.extra[2] == self.key + 2 { self.key } else { 0 }
+    }
+    fn place(self) -> usize { self.place }
+}
+
+impl Card for Vec<u64> {
+    fn made(key: u64, place: usize) -> Vec<u64>
+        needs Alloc
+    {
+        [key, place as u64]
+    }
+    fn key(self) -> u64 { self[0] }
+    fn place(self) -> usize { self[1] as usize }
+}
+
+impl Card for Box<(u64, usize)> {
+    fn made(key: u64, place: usize) -> Box<(u64, usize)>
+        needs Alloc
+    {
+        Box.new((key, place))
+    }
+    fn key(self) -> u64 { self.0 }
+    fn place(self) -> usize { self.1 }
+}
+
+fn cards<T: Card>(n: usize, shape: usize) -> Vec<T>
+    needs Alloc
+{
+    var all: Vec<T> = []
+    for i in 0..n {
+        let mixed = (i as u64 * 7919 + 13) % 1009
+        let key = match shape {
+            0 => mixed
+            1 => mixed % 5
+            2 => if i % 23 == 22 { mixed } else { i as u64 }
+            3 => (n - i) as u64
+            4 => (i % (n * 4 / 7 + 1) * 2) as u64
+            _ => (i % (n * 3 / 7 + 1) * 2) as u64
+        }
+        all.push(T.made(key, i))
+    }
+    all
+}
+
+fn sorted_until<T: Card>(mut xs: Vec<T>, way: usize, limit: usize) -> usize
+    fails Stop
+{
+    var n = 0usize
+    match way {
+        0 => xs.sort_by(|a, b| {
+            n += 1
+            if n == limit { fail Stop }
+            a.key().cmp(b.key())
+        })?
+        1 => xs.sort_unstable_by(|a, b| {
+            n += 1
+            if n == limit { fail Stop }
+            a.key().cmp(b.key())
+        })?
+        _ => {
+            xs.partition(|a| {
+                n += 1
+                if n == limit { fail Stop }
+                a.key() % 3 == 0
+            })?
+        }
+    }
+    n
+}
+
+fn all_there<T: Card>(xs: Vec<T>, n: usize) -> bool
+    needs Alloc
+{
+    var seen: Vec<bool> = [false; n]
+    for x in xs {
+        if seen[x.place()] { return false }
+        seen[x.place()] = true
+    }
+    xs.len == n
+}
+
+fn tried<T: Card>(name: str)
+    needs Out, Alloc
+{
+    var (stops, ends) = (0usize, 0usize)
+    for (n, step) in [(2usize, 1usize), (7, 1), (13, 1), (30, 1), (40, 1), (90, 7), (700, 97)] {
+        for shape in 0..6usize {
+            for way in 0..3usize {
+                var limit = 1usize
+                loop {
+                    var xs: Vec<T> = cards(n, shape)
+                    let ended = match try sorted_until(mut xs, way, limit) {
+                        Ok(_) => true
+                        Err(_) => false
+                    }
+                    if !all_there(xs, n) {
+                        Out.println("{name}: lost of {n}, shape {shape}, way {way}, step {limit}")
+                    }
+                    if ended {
+                        if way < 2 {
+                            for i in 1..xs.len {
+                                let (a, b) = (xs[i - 1].key(), xs[i].key())
+                                if a > b ||
+                                    way == 0 && a == b && xs[i - 1].place() > xs[i].place()
+                                {
+                                    Out.println("{name}: not in order")
+                                }
+                            }
+                        }
+                        ends += 1
+                        break
+                    }
+                    stops += 1
+                    limit += step
+                }
+            }
+        }
+    }
+    Out.println("{name}: {ends} sorted, left often: {stops > 5000}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    tried<Wide>("wide")
+    tried<Vec<u64>>("list")
+    tried<Box<(u64, usize)>>("box")
+}

@@ -6,7 +6,6 @@ use std.intrinsics.{
     simd_splat, simd_steps, simd_store, simd_xor, size_of, slice_from_raw, slice_ptr, thread_ptr,
     unlikely
 }
-use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
 use std.option.Option
 use std.room.Space as Blank
@@ -55,19 +54,14 @@ fn few<T>() -> usize
 struct Space<T> {
     at: ptr<Held<T>>
     size: usize
-    kept: usize
     before: usize
-    invariant kept <= size && inside(at, size) && mine(at, size)
+    invariant inside(at, size) && mine(at, size)
 }
 
-fn borrow_space<T>(p: ptr<Held<T>>, n: usize, count: usize, may_leave: bool) -> Space<T>
-    requires lent(p, n)
-    ensures result.kept == if is_copy<T>() || !may_leave { 0 } else { n }
-    ensures result.size == result.kept + count + SPARE
-    ensures ready(result.at, result.kept)
+fn borrow_space<T>(count: usize) -> Space<T>
+    ensures result.size == count + SPARE
 {
-    let kept = if is_copy<T>() || !may_leave { 0 } else { n }
-    let size = kept + count + SPARE
+    let size = count + SPARE
     let thread = thread_ptr()
     var before = thread.add(1).load()
     let edge = max(align_of<T>(), 64)
@@ -81,17 +75,12 @@ fn borrow_space<T>(p: ptr<Held<T>>, n: usize, count: usize, may_leave: bool) -> 
     } else {
         thread.add(1).store(at + bytes)
     }
-    let space = Space { at: int_to_ptr<Held<T>>(at), size, kept, before }
-    space.at.copy_from(p, kept)
-    space
+    Space { at: int_to_ptr<Held<T>>(at), size, before }
 }
 
 impl<T> Space<T> {
     @inline
-    fn end(move self, p: ptr<Held<T>>, finished: bool)
-        requires lent(p, self.kept) && ready(self.at, self.kept)
-    {
-        if !finished { p.copy_from(self.at, self.kept) }
+    fn end(move self) {
         if self.before == 0 {
             unmap_memory(self.at.address(), self.size * size_of<T>())
         } else {
@@ -108,6 +97,7 @@ fn insert_one<T>(p: ptr<Held<T>>, at: usize, less: fn(T, T) -> bool)
     if !less(p.add(at).peek().it, p.add(at -% 1).peek().it) { return }
     let held = p.add(at).load()
     var j = at
+    defer { p.add(j).store(held) }
     loop
         invariant 0 < j && j <= at
     {
@@ -115,7 +105,6 @@ fn insert_one<T>(p: ptr<Held<T>>, at: usize, less: fn(T, T) -> bool)
         j -%= 1
         if j == 0 || !less(held.it, p.add(j -% 1).peek().it) { break }
     }
-    p.add(j).store(held)
 }
 
 fn insert_tail<T>(p: ptr<Held<T>>, sorted_len: usize, n: usize, less: fn(T, T) -> bool)
@@ -165,6 +154,7 @@ fn merge_halves<T>(
 {
     var (left, right) = (0usize, middle)
     var (left_end, right_end) = (middle, n)
+    defer { if left != left_end || right != right_end { to.copy_from(from, n) } }
     for i in 0..n / 2
         invariant left <= i && right == middle + (i - left)
         invariant left_end <= middle &&
@@ -187,7 +177,6 @@ fn merge_halves<T>(
         left +%= take_left as usize
         right +%= !take_left as usize
     }
-    if left != left_end || right != right_end { to.copy_from(from, n) }
 }
 
 @inline
@@ -413,6 +402,7 @@ fn merge<T>(p: ptr<Held<T>>, middle: usize, n: usize, space: ptr<Held<T>>, less:
     if middle <= n -% middle {
         space.copy_from(p, middle)
         var (i, j, k) = (0usize, middle, 0usize)
+        defer { p.add(k).copy_from(space.add(i), middle -% i) }
         while i < middle && j < n
             invariant i <= middle && middle <= j && j <= n && k == i + (j - middle)
         {
@@ -422,11 +412,11 @@ fn merge<T>(p: ptr<Held<T>>, middle: usize, n: usize, space: ptr<Held<T>>, less:
             i +%= !right as usize
             k +%= 1
         }
-        p.add(k).copy_from(space.add(i), middle -% i)
     } else {
         let m = n -% middle
         space.copy_from(p.add(middle), m)
         var (i, j, k) = (middle, m, n)
+        defer { p.add(k -% j).copy_from(space, j) }
         while i > 0 && j > 0
             invariant i <= middle && j <= m && k == i + j
         {
@@ -436,7 +426,6 @@ fn merge<T>(p: ptr<Held<T>>, middle: usize, n: usize, space: ptr<Held<T>>, less:
             i -%= left as usize
             j -%= !left as usize
         }
-        p.add(k -% j).copy_from(space, j)
     }
 }
 
@@ -967,6 +956,7 @@ fn unstable_partition<T>(p: ptr<Held<T>>, n: usize, goes_left: fn(T) -> bool) ->
     if is_copy<T>() && size_of<T>() <= 8 { return partition_copied(p, n, goes_left) }
     let held = p.load()
     var gap = p
+    defer { gap.store(held) }
     var left = 0usize
     for i in 1..n
         invariant left < i
@@ -983,7 +973,7 @@ fn unstable_partition<T>(p: ptr<Held<T>>, n: usize, goes_left: fn(T) -> bool) ->
     let to_left = goes_left(held.it)
     let l = p.add(left)
     gap.move_from(l, 1)
-    l.store(held)
+    gap = l
     left +% to_left as usize
 }
 
@@ -1120,7 +1110,7 @@ fn depth_for(n: usize) -> u32 {
     2 * (64 - n.leading_zeros())
 }
 
-fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
+fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
@@ -1128,19 +1118,17 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
         insert_tail(p, 1, n, less)
         return
     }
-    let space = borrow_space(p, n, n, may_leave)
-    var finished = false
-    defer { space.end(p, finished) }
-    let free = space.at.add(space.kept)
+    let space = borrow_space(n)
+    defer { space.end() }
+    let free = space.at
     if n <= few<T>() && !for_size() {
         sort_few(p, n, free, less)
     } else {
         merge_runs<T, Q>(p, n, free, depth_for(n), less)
     }
-    finished = true
 }
 
-fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
+fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
@@ -1148,10 +1136,9 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
         insert_tail(p, 1, n, less)
         return
     }
-    let space = borrow_space(p, n, few<T>(), may_leave)
-    var finished = false
-    defer { space.end(p, finished) }
-    let free = space.at.add(space.kept)
+    let space = borrow_space(few<T>())
+    defer { space.end() }
+    let free = space.at
     if for_size() {
         heap_sort(p, n, less)
     } else if n <= few<T>() {
@@ -1159,7 +1146,6 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     } else if run_length(p, n, less) < n {
         unstable_quicksort(p, n, free, depth_for(n), less)
     }
-    finished = true
 }
 
 fn runs_up_to<T>(p: ptr<Held<T>>, n: usize, most: usize, less: fn(T, T) -> bool) -> usize
@@ -1217,24 +1203,12 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
             return sort_in_shares(p, n, u32.MAX as usize, depth_for(n), order)
         }
     } else if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
-        return sort_unstable_with(
-            p,
-            n,
-            false,
-            |a, b| order_number(a, order) < order_number(b, order)
-        )
+        return sort_unstable_with(p, n, |a, b| order_number(a, order) < order_number(b, order))
     }
     if is_far_from_order(p, n, order) {
-        let space = borrow_space(
-            p,
-            n,
-            MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, piece<T>()),
-            false
-        )
-        var finished = false
-        defer { space.end(p, finished) }
-        sort_digits(p, n, space.at.add(space.kept), order)
-        finished = true
+        let space = borrow_space(MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, piece<T>()))
+        defer { space.end() }
+        sort_digits(p, n, space.at, order)
     }
 }
 
@@ -1243,15 +1217,13 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires lent(p, n)
 {
     if n < RADIX_SMALLEST_STABLE && !shares_copies() || n >= u32.MAX as usize || for_size() {
-        sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
+        sort_with<T, Stable>(p, n, |a, b| order_number(a, order) < order_number(b, order))
     } else if shares_copies() {
         sort_by_places(p, n, order)
     } else if is_far_from_order(p, n, order) {
-        let space = borrow_space(p, n, n + MOST_COUNTS * size_of<u32>() / size_of<T>(), false)
-        var finished = false
-        defer { space.end(p, finished) }
-        sort_group(p, n, space.at.add(space.kept), order)
-        finished = true
+        let space = borrow_space(n + MOST_COUNTS * size_of<u32>() / size_of<T>())
+        defer { space.end() }
+        sort_group(p, n, space.at, order)
     }
 }
 
@@ -1270,8 +1242,8 @@ fn merge_two_runs<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    let space = borrow_space(p, n, n, false)
-    defer { space.end(p, true) }
+    let space = borrow_space(n)
+    defer { space.end() }
     merge(p, run_length(p, n, less), n, space.at, less)
 }
 
@@ -1509,10 +1481,9 @@ fn sort_in_place<T: Ord, R: Beside>(texts: ptr<Held<T>>, n: usize) -> bool
     requires lent(texts, n)
 {
     if size_of<Packed<R>>() != size_of<T>() { return false }
-    let nothing = dangling<Held<Packed<R>>>()
     let scratch = scratch_for<R>(n)
-    let space = borrow_space(nothing, 0, scratch + room_aside<R>(n), false)
-    defer { space.end(nothing, true) }
+    let space = borrow_space(scratch + room_aside<R>(n))
+    defer { space.end() }
     let aside = space.at.address() +% scratch *% size_of<Packed<R>>()
     let (start, words) = (texts.address(), size_of<T>() / 8)
     let soon = if n < IN_CACHE { n } else { SOON }
@@ -1542,12 +1513,11 @@ fn sort_beside<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    let nothing = dangling<Held<Packed<u64>>>()
     let line = max(align_of<T>(), 64)
     let scratch = n + scratch_for<u64>(n)
     let room = (n * (size_of<T>() + size_of<u32>()) + line).div_ceil(size_of<Packed<u64>>())
-    let space = borrow_space(nothing, 0, max(room, scratch + room_aside<u64>(n)), false)
-    defer { space.end(nothing, true) }
+    let space = borrow_space(max(room, scratch + room_aside<u64>(n)))
+    defer { space.end() }
     let all = space.at
     let aside = all.address() +% scratch *% size_of<Packed<u64>>()
     let soon = if n < IN_CACHE { n } else { SOON }
@@ -1599,8 +1569,8 @@ fn sort_long_texts<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    let space = borrow_space(p, n, n, false)
-    defer { space.end(p, true) }
+    let space = borrow_space(n)
+    defer { space.end() }
     sort_by_halves(p, n, space.at, less)
 }
 
@@ -2002,8 +1972,8 @@ fn sort_placed(p: ptr<Held<Placed>>, n: usize)
     requires lent(p, n)
 {
     let order = |x: Placed| x.key
-    let space = borrow_space(p, n, n + MOST_COUNTS, false)
-    defer { space.end(p, true) }
+    let space = borrow_space(n + MOST_COUNTS)
+    defer { space.end() }
     sort_group(p, n, space.at, order)
 }
 
@@ -2011,9 +1981,8 @@ fn sort_placed(p: ptr<Held<Placed>>, n: usize)
 fn put_in_places<T>(p: ptr<Held<T>>, n: usize, place: fn(usize) -> usize)
     requires lent(p, n)
 {
-    let nothing = dangling<Held<T>>()
-    let space = borrow_space(nothing, 0, n, false)
-    defer { space.end(nothing, true) }
+    let space = borrow_space<T>(n)
+    defer { space.end() }
     for i in 0..n
         invariant ready(space.at, i)
     {
@@ -2037,9 +2006,8 @@ fn sort_by_short_places<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    let nothing = dangling<Held<u64>>()
-    let space = borrow_space(nothing, 0, n, false)
-    defer { space.end(nothing, true) }
+    let space = borrow_space<u64>(n)
+    defer { space.end() }
     var seen = 0u64
     for i in 0..n
         invariant ready(space.at, i)
@@ -2062,9 +2030,8 @@ fn sort_by_wide_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    let nothing = dangling<Held<Placed>>()
-    let space = borrow_space(nothing, 0, n, false)
-    defer { space.end(nothing, true) }
+    let space = borrow_space<Placed>(n)
+    defer { space.end() }
     for i in 0..n
         invariant ready(space.at, i)
     {
@@ -2118,9 +2085,8 @@ fn sort_as_keys<T, F>(p: ptr<Held<T>>, n: usize, order: F)
         if is_plain { return }
         for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u32>(start, i).load() as u64)) }
     } else {
-        let nothing = dangling<Held<u32>>()
-        let space = borrow_space(nothing, 0, n, false)
-        defer { space.end(nothing, true) }
+        let space = borrow_space<u32>(n)
+        defer { space.end() }
         for i in 0..n
             invariant ready(space.at, i)
         {
@@ -2153,7 +2119,7 @@ impl<T> [T] {
         {
             self.sort_by(|a, b| a.cmp(b))
         } else {
-            sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
+            sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, |a, b| a < b)
         }
         assume sorted(self)
         assume permutation(old(self), self)
@@ -2174,7 +2140,6 @@ impl<T> [T] {
             sort_with<T, Stable>(
                 slice_ptr(self).cast<Held<T>>(),
                 self.len,
-                true,
                 |a, b| order(a, b) is Less
             )
         }
@@ -2191,12 +2156,9 @@ impl<T> [T] {
         } else if orders_by_text(key) {
             sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, key)
         } else {
-            sort_with<T, Stable>(
-                slice_ptr(self).cast<Held<T>>(),
-                self.len,
-                true,
-                |a, b| is_before(key(a), key(b))
-            )
+            sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, |a, b| {
+                is_before(key(a), key(b))
+            })
         }
         assume permutation(old(self), self)
     }
@@ -2210,7 +2172,6 @@ impl<T> [T] {
             sort_unstable_with(
                 slice_ptr(self).cast<Held<T>>(),
                 self.len,
-                true,
                 |a, b| order(a, b) is Less
             )
         }
@@ -2226,7 +2187,7 @@ impl<T> [T] {
         } else if T.is_text() || orders_floats(|a: T, b: T| a.cmp(b)) {
             self.sort()
         } else {
-            sort_unstable_with(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
+            sort_unstable_with(slice_ptr(self).cast<Held<T>>(), self.len, |a, b| a < b)
         }
         assume permutation(old(self), self)
     }
@@ -2239,11 +2200,9 @@ impl<T> [T] {
     {
         let (p, n) = (slice_ptr(self).cast<Held<T>>(), self.len)
         {
-            let space = borrow_space(p, n, few<T>(), false)
-            var finished = false
-            defer { space.end(p, finished) }
-            select_with(p, n, index, space.at.add(space.kept), |a, b| is_before(a, b))
-            finished = true
+            let space = borrow_space(few<T>())
+            defer { space.end() }
+            select_with(p, n, index, space.at, |a, b| is_before(a, b))
         }
         assume permutation(old(self), self)
     }
@@ -2255,11 +2214,7 @@ impl<T> [T] {
         let (p, n) = (slice_ptr(self).cast<Held<T>>(), self.len)
         var left = 0usize
         if n > 0 {
-            let space = borrow_space(p, n, 0, true)
-            var finished = false
-            defer { space.end(p, finished) }
             left = unstable_partition(p, n, goes_left)
-            finished = true
         }
         assume permutation(old(self), self)
         if left < n { left } else { n }
