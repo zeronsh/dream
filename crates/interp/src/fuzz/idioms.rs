@@ -494,7 +494,7 @@ impl Gen<'_> {
         let (to, from) = self.r.pick(&[(Type::I8, Type::I16), (Type::I8, Type::I16), (Type::I16, Type::I32), (Type::I32, Type::I64), (Type::I8, Type::I32)]);
         let lanes = self.r.pick(&[4, 8, 16, 32]);
         let (small, big) = (to.vec(lanes), from.vec(lanes));
-        if big.bytes() > 64 || small.bytes() < 8 {
+        if big.bytes() > self.widest() || small.bytes() < 8 {
             return;
         }
         let (a, b) = (self.val(small), self.val(small));
