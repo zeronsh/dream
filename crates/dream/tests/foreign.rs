@@ -46,8 +46,10 @@ const IS_MACOS: bool = cfg!(target_os = "macos");
 const SHARED: &str = if IS_MACOS { "dylib" } else { "so" };
 const BESIDE_IT: &str = if IS_MACOS { "-Wl,-rpath,@loader_path" } else { "-Wl,-rpath,$ORIGIN" };
 
-const NOT_FOUND: &str = "libnothing.so.9: cannot open shared object file: No such file or directory";
-const NOT_FOUND_ON_FREEBSD: &str = "Shared object \"libnothing.so.9\" not found, required by \"program\"";
+const SAID_ON_FREEBSD: [(&str, &str); 2] = [
+    ("Shared object \"libnothing.so.9\" not found, required by \"program\"", "libnothing.so.9: cannot open shared object file: No such file or directory"),
+    ("1 3\n1 5\n3 5\n", "3 5\n1 5\n1 3\n"),
+];
 
 #[test]
 fn programs_use_libraries_of_c() {
@@ -82,7 +84,8 @@ fn programs_use_libraries_of_c() {
         if is_skipped(name, &said) {
             return false;
         }
-        let said = said.replace(NOT_FOUND_ON_FREEBSD, NOT_FOUND);
+        let known: &[(&str, &str)] = if cfg!(target_os = "freebsd") { &SAID_ON_FREEBSD } else { &[] };
+        let said = known.iter().fold(said, |said, (here, elsewhere)| said.replace(here, elsewhere));
         assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", ALL_MODES[i % 3]);
         true
     });

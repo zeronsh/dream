@@ -164,7 +164,7 @@ def send(programs):
     facts = lambda name: f"{name} {(s := (ROOT / name).stat()).st_size} {int(s.st_mtime)}"
     listed = SHARED + [n for n in (str(p.relative_to(ROOT)) for p in programs) if facts(n) not in there_now]
     folders = sorted({str(pathlib.Path(f).parent) for f in listed} | {f"target/{TARGET}/tmp"})
-    pack = subprocess.Popen(["tar", "-C", str(ROOT), "--exclude=target/debug", "--exclude=target/release", "-cf", "-", *listed], stdout=subprocess.PIPE)
+    pack = subprocess.Popen(["tar", "-C", str(ROOT), "--exclude=target/debug", "--exclude=target/release", "--exclude=.dream", "-cf", "-", *listed], stdout=subprocess.PIPE)
     there(f"cd {shlex.quote(str(ROOT))} && rm -rf {' '.join(SHARED)} && mkdir -p {' '.join(map(shlex.quote, folders))} && tar -xf -", stdin=pack.stdout, check=True)
     if pack.wait() != 0:
         sys.exit("the files could not be packed")
@@ -173,6 +173,13 @@ def send(programs):
 def bring_tools():
     if there(" && ".join(f"test -x /usr/local/bin/{t}" for t in TOOLS), stdout=subprocess.DEVNULL).returncode != 0:
         there(f"env ASSUME_ALWAYS_YES=yes PKG_RWHICH_DATABASE=no pkg install -y {' '.join(TOOLS.values())}", user="root", check=True, stdout=subprocess.DEVNULL)
+
+
+def prepare_std(dream):
+    first = f"cd /tmp && echo 'fn main() {{}}' > first.dream && {shlex.quote(str(dream))} check first.dream"
+    ready = f"for i in $(jot 120); do test -s {shlex.quote(str(dream))}.std && exit; sleep 1; done; exit 1"
+    if there(f"{first} && ({ready})").returncode != 0:
+        sys.exit("the compiler does not lay std aside")
 
 
 def suite(arguments, only, threads):
@@ -184,6 +191,7 @@ def suite(arguments, only, threads):
         tests.remove(test)
         print(f"SKIPPED {test[1].name}/{test[0]}: it asks for rustc, which the machine does not have", flush=True)
     send(programs + [t[2] for t in tests])
+    prepare_std(next(p for p in programs if p.name == "dream"))
 
     def one(test, threads):
         name, folder, file = test

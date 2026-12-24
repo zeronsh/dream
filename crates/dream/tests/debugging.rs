@@ -10,7 +10,11 @@ fn cases() -> PathBuf {
 }
 
 fn ran(dir: &Path, line: &str) -> String {
-    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(line.split_whitespace()).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
+    let mut command = if cfg!(target_os = "freebsd") { Command::new("sh") } else { Command::new(env!("CARGO_BIN_EXE_dream")) };
+    if cfg!(target_os = "freebsd") {
+        command.args(["-c", "ulimit -s 8192; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_dream")]);
+    }
+    let o = command.args(line.split_whitespace()).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
     let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let out = if out.is_empty() { String::new() } else { format!("--- output\n{out}") };
     format!("$ {line}\n{err}{out}--- exit status {}\n", o.status.code().map_or("none".into(), |c| c.to_string()))
