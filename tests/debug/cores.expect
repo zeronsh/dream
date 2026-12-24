@@ -1,0 +1,24 @@
+$ test cores.dream
+FAILED a task on several cores fails
+panic: two is not doubled at cores.dream:5:17
+in double(x = 2) at cores.dream:5:17
+    if x == 2 { panic("two is not doubled") }
+in test "a task on several cores fails" at cores.dream:11:46
+    let doubled = Io.map([1, 2, 3], 1, |x| { double(x) })?
+0 passed, 1 failed
+--- exit status 1
+$ test -O cores.dream
+FAILED a task on several cores fails
+panic: two is not doubled at cores.dream:5:17
+0 passed, 1 failed
+--- exit status 1
+$ run cores.dream
+panic: two is not doubled at cores.dream:5:17
+in double(x = 2) at cores.dream:5:17
+    if x == 2 { panic("two is not doubled") }
+in a callback in main(x = 2) at cores.dream:20:46
+    Out.println("{Io.map([1, 2, 3], 1, |x| { double(x) })?:?}")
+--- exit status 101
+$ run -O cores.dream
+panic: two is not doubled at cores.dream:5:17
+--- exit status 101

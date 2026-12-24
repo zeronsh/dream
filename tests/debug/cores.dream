@@ -1,0 +1,21 @@
+use std.cores.Cores
+use std.task.Cancelled
+
+fn double(x: i32) -> i32 {
+    if x == 2 { panic("two is not doubled") }
+    x * 2
+}
+
+test "a task on several cores fails" {
+    provide Io = Cores.with_fake_time(2)
+    let doubled = Io.map([1, 2, 3], 1, |x| { double(x) })?
+    expect doubled.len == 3
+}
+
+fn main()
+    needs Out, Alloc
+    fails Cancelled
+{
+    provide Io = Cores.with_fake_time(2)
+    Out.println("{Io.map([1, 2, 3], 1, |x| { double(x) })?:?}")
+}
