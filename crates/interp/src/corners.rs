@@ -2318,7 +2318,7 @@ fn dwindling(t: &mut Text) {
     }
     let mut less = t.v(format_args!("{op} {x}, {k}"));
     if t.r.chance(15) {
-        let c = t.v(format_args!("cmp.ult v1, {less}"));
+        let c = t.v(format_args!("trunc.b1 {next}"));
         less = t.v(format_args!("select {c}, {less}, {x}"));
     } else if t.r.chance(15) {
         less = t.v(format_args!("{op} {less}, {k}"));
