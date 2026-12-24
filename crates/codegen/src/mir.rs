@@ -273,6 +273,9 @@ impl<M: Machine> MFunc<M> {
     pub fn saved(&self) -> RegSet {
         self.kept().union(self.also_saved)
     }
+    pub fn arrives(&self, v: VReg) -> RegSet {
+        RegSet(self.arrivals.iter().filter(|a| a.0 == v).fold(0, |all, a| all | 1 << a.1.0)).inter(self.given)
+    }
     pub fn arrives_in(&self, v: VReg, r: Reg) -> bool {
         self.given.has(r) && self.arrivals.contains(&(v, r))
     }

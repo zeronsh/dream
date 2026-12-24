@@ -3,12 +3,13 @@ use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan};
 use dream_cpu::Cpu;
 
-const FARTHEST: usize = 48;
-const PATIENCE: usize = 12;
-const ROUNDS: usize = 2;
-const EFFORT: usize = 256;
 const SHARE: f32 = 1e-3;
 const TO_SAVE: f32 = 2.0;
+const PATIENCE: usize = 1000;
+const ROUNDS: usize = 2;
+const EFFORT: usize = 256;
+const STEPS: usize = 128;
+const LOWEST: i32 = 2 * (127 - 20);
 const CLOSED: u32 = u32::MAX;
 const LINKS: usize = 96;
 
@@ -52,7 +53,40 @@ struct Turner<'a, M: Machine> {
     changed: Vec<u32>,
     left: usize,
     trail: Vec<Turn>,
-    pulled: Vec<(f32, u32, u8)>,
+    pull: Vec<f32>,
+    pulled: Pulled,
+    hope: f32,
+    vain: Vec<u128>,
+    closed: Vec<u128>,
+}
+
+struct Pulled {
+    waits: u128,
+    last: [u32; STEPS],
+    all: Vec<(u32, u32)>,
+}
+
+fn step(w: f32) -> u32 {
+    ((w.to_bits() >> 22) as i32 - LOWEST).clamp(0, STEPS as i32 - 1) as u32
+}
+
+impl Pulled {
+    fn push(&mut self, step: u32, frag: u32) {
+        let before = if self.waits >> step & 1 != 0 { self.last[step as usize] } else { CLOSED };
+        self.waits |= 1 << step;
+        self.last[step as usize] = self.all.len() as u32;
+        self.all.push((frag, before));
+    }
+
+    fn pop(&mut self) -> Option<(u32, u32)> {
+        let step = self.waits.checked_ilog2()?;
+        let (frag, before) = self.all[self.last[step as usize] as usize];
+        self.last[step as usize] = before;
+        if before == CLOSED {
+            self.waits ^= 1 << step;
+        }
+        Some((step, frag))
+    }
 }
 
 struct Turn {
@@ -69,10 +103,11 @@ pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Gro
     if wishing.is_empty() && chains.is_empty() {
         return;
     }
-    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pulled: vec![] };
+    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pull: vec![0.0; n], pulled: Pulled { waits: 0, last: [0; STEPS], all: vec![] }, hope: 0.0, vain: vec![0; n], closed: vec![0; n] };
     for _ in 0..ROUNDS {
         wishing.iter().for_each(|(_, i)| t.improve(*i));
         again.fill(false);
+        t.vain.fill(0);
         for i in std::mem::take(&mut t.changed) {
             again[i as usize] = true;
             links.at(i).iter().for_each(|(j, _)| again[*j as usize] = true);
@@ -168,27 +203,37 @@ impl<M: Machine> Turner<'_, M> {
         self.left = self.left.saturating_sub(busy.len() + (last - first) as usize);
         self.room_of[b.0 as usize] = self.rooms.len() as u32;
         self.rooms.push(Room { first, last, start, busy });
+        self.close(self.rooms.len() - 1);
         self.rooms.len() - 1
     }
 
-    fn fits(&self, room: &Room, i: u32, to: u8) -> bool {
-        let x = self.frag(i);
-        let bit = 1u128 << to;
-        if self.p.avail.inter(self.f.registers(x.v)).0 & bit == 0 {
-            return false;
+    fn close(&mut self, room: usize) {
+        let room = &self.rooms[room];
+        let quiet = self.out.quiet.as_ref().is_some_and(|q| room.first < room.last && q[self.frag(room.first).block.0 as usize]);
+        let kept = if quiet { self.f.kept().0 } else { 0 };
+        for i in room.first..room.last {
+            let x = self.frag(i);
+            let mut closed = !self.p.avail.inter(self.f.registers(x.v)).0 | (kept & !self.f.arrives(x.v).0);
+            let own = self.fixed_of.at(i);
+            let busy = &room.busy[(x.start - room.start) as usize..(x.end - room.start) as usize];
+            if own.is_empty() {
+                closed |= busy.iter().fold(0, |all, b| all | b);
+            } else {
+                for (q, b) in (x.start..x.end).zip(busy) {
+                    let of_it = own.iter().map(|k| &self.fixed[*k as usize]).filter(|u| (u.point..u.point + u.points as u32).contains(&q));
+                    closed |= b & !of_it.fold(0, |all, u| all | 1 << u.reg);
+                }
+            }
+            if self.f.is_wide(x.v) && self.f.class(x.v) != Class::Gpr {
+                let from = self.halves_lost.partition_point(|h| h.0 < x.start + 1);
+                closed |= self.halves_lost[from..].iter().take_while(|h| h.0 < x.end).fold(0, |all, h| all | h.1);
+            }
+            self.closed[i as usize] = closed;
         }
-        if self.f.kept().has(Reg(to)) && !self.f.arrives_in(x.v, Reg(to)) && self.out.quiet.as_ref().is_some_and(|q| q[x.block.0 as usize]) {
-            return false;
-        }
-        let own = |q: u32| self.fixed_of.at(i).iter().map(|k| &self.fixed[*k as usize]).any(|u| u.reg == to && (u.point..u.point + u.points as u32).contains(&q));
-        if (x.start..x.end).any(|q| room.busy[(q - room.start) as usize] & bit != 0 && !own(q)) {
-            return false;
-        }
-        let wide = self.f.is_wide(x.v) && self.f.class(x.v) != Class::Gpr;
-        !wide || {
-            let from = self.halves_lost.partition_point(|h| h.0 < x.start + 1);
-            self.halves_lost[from..].iter().take_while(|h| h.0 < x.end).all(|h| h.1 & bit == 0)
-        }
+    }
+
+    fn fits(&self, i: u32, to: u8) -> bool {
+        self.closed[i as usize] >> to & 1 == 0
     }
 
     fn swap(&mut self, i: u32, to: u8, trail: &mut Vec<Turn>) -> bool {
@@ -200,7 +245,7 @@ impl<M: Machine> Turner<'_, M> {
         while let Some(&Turn { frag: i, from: own }) = trail.get(k) {
             k += 1;
             let other = if own == from { to } else { from };
-            if self.turned[i as usize] || !self.movable(i) || !self.fits(room, i, other) {
+            if self.turned[i as usize] || !self.movable(i) || !self.fits(i, other) {
                 trail.truncate(begun);
                 return false;
             }
@@ -217,7 +262,7 @@ impl<M: Machine> Turner<'_, M> {
         true
     }
 
-    fn turn(&mut self, turns: &[Turn], other: u8, pulled: &mut Vec<(f32, u32, u8)>) -> f32 {
+    fn turn(&mut self, turns: &[Turn], other: u8) -> f32 {
         let mut gain = 0.0;
         for t in turns {
             let (from, to) = (t.from, t.from ^ other);
@@ -227,7 +272,13 @@ impl<M: Machine> Turner<'_, M> {
                 if r == from {
                     gain -= w;
                     if !self.turned[j as usize] {
-                        pulled.push((w, j, from));
+                        let pull = &mut self.pull[j as usize];
+                        let before = *pull;
+                        *pull += w;
+                        self.hope += w;
+                        if before == 0.0 || step(before) != step(*pull) {
+                            self.pulled.push(step(*pull), j);
+                        }
                     }
                 } else if r == to {
                     gain += w;
@@ -241,6 +292,7 @@ impl<M: Machine> Turner<'_, M> {
             }
             self.out.reg[t.frag as usize] = to;
             self.turned[t.frag as usize] = true;
+            self.hope -= std::mem::take(&mut self.pull[t.frag as usize]);
         }
         gain
     }
@@ -267,11 +319,16 @@ impl<M: Machine> Turner<'_, M> {
             }
         }
         wanted.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        wanted.into_iter().any(|(w, to)| self.left > 0 && self.follow(i, to, w));
+        for (w, to) in wanted {
+            let vain = self.vain[i as usize] >> (self.reg(i) ^ to) & 1 != 0;
+            if self.left == 0 || !vain && self.follow(i, to, w) {
+                break;
+            }
+        }
     }
 
     fn follow(&mut self, i: u32, to: u8, wanted: f32) -> bool {
-        let (mut trail, mut pulled) = (std::mem::take(&mut self.trail), std::mem::take(&mut self.pulled));
+        let mut trail = std::mem::take(&mut self.trail);
         let (mut gain, mut best, mut tries) = (0.0f32, (wanted * SHARE, 0), 0);
         let both = self.reg(i) ^ to;
         let mut next = Some(i);
@@ -279,42 +336,41 @@ impl<M: Machine> Turner<'_, M> {
             tries += 1;
             let done = trail.len();
             if self.swap(i, self.reg(i) ^ both, &mut trail) {
-                gain += self.turn(&trail[done..], both, &mut pulled);
+                gain += self.turn(&trail[done..], both);
                 if gain > best.0 {
                     best = (gain, trail.len());
                 }
             }
-            if trail.len().max(tries) > FARTHEST.min(best.1 + PATIENCE) || self.left == 0 {
+            if trail.len().max(tries) > best.1 + PATIENCE || self.left == 0 {
                 break;
             }
-            self.left = self.left.saturating_sub(2 * pulled.len());
-            let (mut strongest, mut kept, mut hope): (Option<(usize, f32)>, usize, f32) = (None, 0, 0.0);
-            pulled.retain(|&(w, j, from)| {
-                let stays = !self.turned[j as usize] && self.reg(j) == from;
-                if stays {
-                    if strongest.is_none_or(|s| w.total_cmp(&s.1).is_gt()) {
-                        strongest = Some((kept, w));
-                    }
-                    kept += 1;
-                    hope += w;
+            if gain + self.hope <= best.0 {
+                break;
+            }
+            next = None;
+            while next.is_none() && let Some((s, j)) = self.pulled.pop() {
+                let pull = &mut self.pull[j as usize];
+                if *pull > 0.0 && step(*pull) == s {
+                    self.hope -= std::mem::take(pull);
+                    next = Some(j).filter(|j| self.movable(*j));
                 }
-                stays
-            });
-            if gain + hope <= best.0 {
-                break;
             }
-            next = strongest.map(|s| pulled.remove(s.0)).filter(|x| self.movable(x.1)).map(|x| x.1);
         }
+        self.pulled.all.drain(..).for_each(|x| self.pull[x.0 as usize] = 0.0);
+        self.pulled.waits = 0;
+        self.hope = 0.0;
         for t in &trail {
             self.turned[t.frag as usize] = false;
+        }
+        if best.1 == 0 {
+            trail.iter().for_each(|t| self.vain[t.frag as usize] |= 1 << both);
         }
         for t in trail.drain(best.1..) {
             self.out.reg[t.frag as usize] = t.from;
         }
         self.changed.extend(trail.iter().map(|t| t.frag));
         trail.clear();
-        pulled.clear();
-        (self.trail, self.pulled) = (trail, pulled);
+        self.trail = trail;
         best.1 > 0
     }
 
@@ -333,7 +389,7 @@ impl<M: Machine> Turner<'_, M> {
         while let Some(&(j, own, start, end)) = moved.get(k) {
             k += 1;
             let other = a ^ b ^ own;
-            if leaves(j) || k > LINKS || j != x && (!self.movable(j) || j != d && self.frag(j).start < at || !self.fits(room, j, other)) {
+            if leaves(j) || k > LINKS || j != x && (!self.movable(j) || j != d && self.frag(j).start < at || !self.fits(j, other)) {
                 return;
             }
             self.left = self.left.saturating_sub((room.last - room.first) as usize);
@@ -361,6 +417,7 @@ impl<M: Machine> Turner<'_, M> {
             room.busy[(q - room.start) as usize] |= 1 << if q < at { a } else { b };
         }
         room.busy[(at - 1 - room.start) as usize] |= 1 << b;
+        self.close(known);
     }
 
     fn settle(&mut self) {
