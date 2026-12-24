@@ -164,6 +164,19 @@ fn an_image_that_cannot_be_written_is_left_out() {
     assert_eq!(at.builds("", false), wanted);
 }
 
+#[test]
+fn a_compiler_that_takes_the_place_of_another_makes_its_image_at_once() {
+    let at = Installed::new("replaced");
+    std::fs::write(at.image(), "of another compiler").unwrap();
+    std::fs::write(at.new_image(), []).unwrap();
+    let wanted = at.builds("", false);
+    assert!(std::fs::read(at.image()).unwrap() == b"of another compiler");
+    std::fs::File::options().write(true).open(at.dir.join("bin/dream")).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    assert_eq!(at.builds("", false), wanted);
+    assert!(comes(|| at.image().metadata().is_ok_and(|m| m.len() > 1 << 20) && !at.new_image().exists()));
+    assert_eq!(at.builds("", false), wanted);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere() {
