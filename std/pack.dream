@@ -172,7 +172,9 @@ impl Unpacker {
     {
         let short = self.take<u8>(1)?
         if short < 0xff { return short as usize }
-        self.take<u64>(8)? as usize
+        let long = self.take<u64>(8)?
+        if long < 0xff || long > usize.MAX as u64 { fail NoSuchValue { at: self.at - 9 } }
+        long as usize
     }
     pub fn raw(mut self, len: usize) -> [u8]
         fails PackError
@@ -288,7 +290,10 @@ macro stored_as(input: Tokens) -> Code {
                 fn unpack(mut from: Unpacker) -> $(p[0].code())
                     fails PackError
                 {
-                    from.take<$(p[1].code())>(8)? as $(p[0].code())
+                    let stored = from.take<$(p[1].code())>(8)?
+                    let value = stored as $(p[0].code())
+                    if value as $(p[1].code()) != stored { fail NoSuchValue { at: from.at - 8 } }
+                    value
                 }
                 fn shape(mut out: Shape)
                     needs Alloc
@@ -365,7 +370,7 @@ impl Pack for char {
     fn unpack(mut from: Unpacker) -> char
         fails PackError
     {
-        char.from_u32(from.take<u32>(4)?) else { fail from.no_such_value() }
+        char.from_u32(from.take<u32>(4)?) else { fail NoSuchValue { at: from.at - 4 } }
     }
     fn shape(mut out: Shape)
         needs Alloc
@@ -395,9 +400,10 @@ impl Pack for String {
         needs Alloc
         fails PackError
     {
+        let start = from.at
         let len = from.count()?
         let bytes = from.raw(len)?
-        let text = str.from_utf8(bytes) else { fail from.no_such_value() }
+        let text = str.from_utf8(bytes) else { fail NoSuchValue { at: start } }
         text.to_string()
     }
     fn shape(mut out: Shape)
@@ -609,7 +615,9 @@ impl Pack for Time {
         fails PackError
     {
         let seconds = from.take<i64>(8)?
-        Time { seconds, nanos: from.take<u32>(4)? }
+        let nanos = from.take<u32>(4)?
+        if nanos >= 1_000_000_000 { fail NoSuchValue { at: from.at - 12 } }
+        Time { seconds, nanos }
     }
     fn shape(mut out: Shape)
         needs Alloc
@@ -666,7 +674,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
                 {
                     match from.take<$tag>($size)? {
                         $for v in t.variants { $(v.index) => { $(unpack_fields(v.fields, |values| rebuild(t, v, values))) } }
-                        _ => fail from.no_such_value()
+                        _ => fail PackError.NoSuchValue { at: from.at - $size }
                     }
                 }
                 fn shape(mut out: Shape)
@@ -811,6 +819,18 @@ test "a count that no bytes stand behind takes neither time nor memory" {
     var memory: Vec<u8> = [0; 1 << 23]
     provide Alloc = Fixed { buffer: mut memory }
     expect try from_bytes<Wide>(bytes) is Err(TooShort { .. })
+}
+
+test "one value has one form, and an error says where the value begins" {
+    expect try from_bytes<String>([255, 1, 0, 0, 0, 0, 0, 0, 0, 97]) is Err(NoSuchValue { at: 0 })
+    expect try from_bytes<(u8, char)>([1, 0, 0xd8, 0, 0]) is Err(NoSuchValue { at: 1 })
+    expect try from_bytes<(u8, String)>([1, 2, 97, 200]) is Err(NoSuchValue { at: 1 })
+    var bytes = to_bytes(Time { seconds: 5, nanos: 999_999_999 })
+    expect try from_bytes<Time>(bytes) is Ok(Time { seconds: 5, nanos: 999_999_999 })
+    bytes[8] = 0
+    bytes[9] += 2
+    expect try from_bytes<Time>(bytes) is Err(NoSuchValue { at: 0 })
+    expect (try from_bytes<Vec<usize>>([1, 0, 0, 0, 0, 1, 0, 0, 0]) is Ok(_)) == (usize.BITS == 64)
 }
 
 test "a key that comes twice is an error" {
