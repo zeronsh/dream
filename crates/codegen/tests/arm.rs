@@ -4,7 +4,7 @@ use dream_cpu::{Cpu, Feature};
 use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
-use dream_ir::{Function, Inst, Sym, verify};
+use dream_ir::{Function, Inst, Sym, UnOp, verify};
 use dream_obj::{Code, Form, RelocKind, RelocTarget, Target};
 
 const SIZES: [(&str, &str); 4] = [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")];
@@ -439,6 +439,21 @@ fn what_is_prepared_for_this_machine_is_sound() {
         }
     }
     assert!(changed > 1000, "{changed}");
+}
+
+#[test]
+fn masks_that_reach_a_block_as_its_parameter_are_sound_there() {
+    let start = "func @main(v0: i32x2) -> i32 {\nb0:\n  v1 = movemask v0\n  v2 = iconst.i32 0\n  v3 = iconst.i32 -1\n  v4 = iconst.i32 2\n";
+    for rest in [
+        "  jump b1(v1)\nb1(v5: i32):\n  v6 = not v5\n  v7 = and v6, v4\n  v8 = cmp.eq v7, v4\n  v9 = zext.i32 v8\n  ret v9\n",
+        "  v10 = cmp.ne v1, v2\n  br v10, b1(v1), b2\nb1(v5: i32):\n  v6 = ctz v5\n  v7 = add v5, v3\n  v8 = and v5, v7\n  v9 = cmp.ne v8, v2\n  br v9, b1(v8), b2\nb2:\n  ret v2\n",
+    ] {
+        let m = parse_module(&format!("{start}{rest}}}\n")).unwrap();
+        let f = m.bodies.iter().flatten().next().unwrap();
+        let e = expand(f, &Ctx { cpu: Cpu::named("apple-m1").unwrap(), target: Target::A64_LINUX, ..Ctx::default() }).unwrap();
+        assert!(!e.insts.iter().any(|i| matches!(i.op, Inst::Un(UnOp::MoveMask, _))));
+        verify::function(&m, &e).unwrap();
+    }
 }
 
 #[test]
