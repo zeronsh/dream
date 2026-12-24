@@ -1,0 +1,46 @@
+enum Wrong { At(str), Full }
+
+struct Numbers {
+    known: Map<u32, u32>
+    even: Set<u64>
+}
+
+impl Numbers {
+    fn number(mut self, n: u32) -> u32
+        needs Alloc
+        fails Wrong
+    {
+        if self.known.get(n) is Some(id) { return id }
+        if n > 7 { fail Full }
+        if n == 5 { fail At("five") }
+        self.known.insert(n, n * 2)
+        self.even.insert(n as u64 * 2)
+        n * 2
+    }
+}
+
+fn build(n: u32) -> u32
+    needs Alloc
+    fails Wrong
+{
+    var b = Numbers { known: Map.new(), even: Set.new() }
+    b.number(n)? + b.number(n)? + b.even.len as u32
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for n in [3u32, 5, 8] {
+        let said = build(n) catch {
+            At(what) => {
+                Out.println("at {what}")
+                continue
+            }
+            Full => {
+                Out.println("full")
+                continue
+            }
+        }
+        Out.println("{said}")
+    }
+}

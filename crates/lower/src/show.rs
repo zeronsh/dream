@@ -10,8 +10,6 @@ const MOST_NESTED: usize = 4;
 const DEEPEST: u32 = 4;
 const LARGEST: u64 = 1 << 40;
 const GROUP: u64 = 16;
-const PLACES_IN_A_ROW: u64 = 32;
-const ROW_BYTES: u64 = 8;
 
 pub trait Memory {
     fn read(&self, at: u64, into: &mut [u8]) -> bool;
@@ -224,23 +222,22 @@ impl Shower<'_> {
     }
 
     fn map(&self, args: &[Ty], lay: Lay, at: u64, depth: u32, out: &mut String) -> Option<()> {
-        let [tags, mask, len, end] = [self.part_word(lay, at, "tags")?, self.part_word(lay, at, "mask")?, self.part_word(lay, at, "len")?, self.part_word(lay, at, "end")?];
+        let [tags, mask, len] = [self.part_word(lay, at, "tags")?, self.part_word(lay, at, "mask")?, self.part_word(lay, at, "len")?];
         let slots = self.part(lay, at, "slots")?;
-        if end > LARGEST || mask > LARGEST || len > end {
+        if mask > LARGEST || len > mask + GROUP {
             return None;
         }
         let TyKind::Ptr(slot) = slots.0.ty.kind() else { return None };
         let (slot, first) = (self.cx.layout(slot), self.word(slots.1)?);
-        let rows = tags + (mask + GROUP) * 5 + ROW_BYTES;
         let mut found = vec![];
-        for place in 0..end {
+        for seat in 0..mask + GROUP {
             if found.len() == 64.min(len as usize) {
                 break;
             }
-            if len < end && mask != 0 && self.number(rows + place / PLACES_IN_A_ROW * ROW_BYTES, 4)? >> (place % PLACES_IN_A_ROW) & 1 == 1 {
+            if self.number(tags + seat, 1)? == 0 {
                 continue;
             }
-            let here = first + place * slot.size;
+            let here = first + seat * slot.size;
             let (key, value) = (self.part(slot, here, "key")?, self.part(slot, here, "value")?);
             let mut text = String::new();
             self.value(key.0, key.1, depth + 1, &mut text)?;
