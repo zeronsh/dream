@@ -728,7 +728,11 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         }
     };
     let linked = Linked::of(o, module, output)?;
-    let program = Program { target: o.target, module, code, sources, needs: linked.needs() };
-    timings.phase("index", || pieces.update(&program, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
-    generate::link(o, &program, pieces, output, timings).map(|program| Some(Built::Program(program)))
+    let made = Program { target: o.target, module, code, sources, needs: linked.needs() };
+    timings.phase("index", || pieces.update(&made, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
+    let made = generate::link(o, &made, pieces, output, timings)?;
+    if std::fs::metadata(output).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize)) {
+        return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
+    }
+    Ok(Some(Built::Program(made)))
 }

@@ -632,13 +632,10 @@ impl Whole<'_> {
             verify(|| dream_ir::verify::module(&module))?;
         }
         let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
-        let chosen;
-        let (o, optimized) = if o.small && o.engine == Engine::Optimizing {
-            chosen = generate::optimize_for_size(o, &mut module, sources, output, timings)?;
-            (&chosen, None)
-        } else {
-            (o, image::within(apart, || generate::optimize(o, &mut module, timings, keep)))
-        };
+        let chosen = generate::smaller_way(o, &module, sources, output, timings)?;
+        let keep = keep && chosen.is_none();
+        let o = chosen.as_ref().unwrap_or(o);
+        let optimized = image::within(apart, || generate::optimize(o, &mut module, timings, keep));
         if o.fuzz {
             timings.phase("cover", || crate::cover::insert(&mut module, words, sources));
             verify(|| dream_ir::verify::module(&module))?;

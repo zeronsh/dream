@@ -82,23 +82,26 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
     kept
 }
 
-pub fn optimize_for_size(o: &Options, module: &mut Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Options, String> {
-    let mut best: Option<(usize, Options, Module)> = None;
-    for small in [true, false] {
+const MOST_TRIED_TWICE: usize = 6000;
+
+pub fn may_be_smaller_as_fast(o: &Options, bytes: usize) -> bool {
+    let least = if o.target.os.is_apple() { 32 << 10 } else { 0 };
+    o.small && o.engine == Engine::Optimizing && bytes < least + (16 << 10)
+}
+
+pub fn smaller_way(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
+    if !o.small || o.engine != Engine::Optimizing || instruction_count(module) > MOST_TRIED_TWICE {
+        return Ok(None);
+    }
+    let mut size_of = |small: bool| {
         let way = Options { small, emit: vec![], ..o.clone() };
         let mut m = module.clone();
         optimize(&way, &mut m, timings, false);
-        let size = size(&way, &m, sources, output, timings)?;
-        if best.as_ref().is_none_or(|b| size < b.0) {
-            best = Some((size, way, m));
-        }
-    }
-    let (_, way, m) = best.expect("there are several ways");
-    *module = m;
-    if o.emit.contains(&Emit::Ir) {
-        print!("{module}");
-    }
-    Ok(Options { emit: o.emit.clone(), ..way })
+        size(&way, &m, sources, output, timings)
+    };
+    let small = size_of(true)?;
+    let is_smaller = may_be_smaller_as_fast(o, small) && size_of(false)? < small;
+    Ok(is_smaller.then(|| Options { small: false, ..o.clone() }))
 }
 
 fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<usize, String> {

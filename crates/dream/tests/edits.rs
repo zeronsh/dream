@@ -818,6 +818,12 @@ fn optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_buil
 }
 
 #[test]
+fn builds_made_for_size_equal_clean_builds_after_edits() {
+    let corpus = corpus_files();
+    campaign("edits-small", 24, 8, &[&["build", "--small", "--target=x86_64-linux"]], in_a_file(edit_body), |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });
+}
+
+#[test]
 fn an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state() {
     let corpus = corpus_files();
     let quick = campaign("edits-editor", 40, 20, &[EDITOR], edit_items, |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });
