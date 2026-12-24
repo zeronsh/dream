@@ -1327,10 +1327,19 @@ fn kind_of_entry(number: u8) -> Option<FileKind> {
     }
 }
 
-fn kind_at(folder: usize, name: usize) -> FileKind {
+@cold
+@noinline
+fn kind_at(folder: usize, name: usize, matters: bool) -> Option<FileKind>
+    fails IoError
+{
+    if !matters { return Some(Special) }
     var stat = [0u64; 18]
-    if sys.describe_entry(folder, name, addr_of_mut(mut stat).address()) < 0 { return Special }
-    parse_info(stat).kind
+    let into = addr_of_mut(mut stat).address()
+    retrying(|| sys.describe_entry(folder, name, into)) catch {
+        NotFound => return None
+        e => fail e
+    }
+    Some(parse_info(stat).kind)
 }
 
 fn parse_info(stat: [u64; 18]) -> Info {
@@ -2195,7 +2204,7 @@ impl Fs for OsFs {
         needs Alloc
         fails IoError
     {
-        let all = listing_of(path.bytes())?
+        let all = listing_of(path.bytes(), for_names: true)?
         var names: Vec<String> = Vec.with_capacity(all.found.len)
         for f in all.found { names.push(all.text_of(f)) }
         names
@@ -2508,6 +2517,7 @@ struct Listing {
     found: Vec<Found> = []
     is_text: bool = true
     for_paths: bool = false
+    for_names: bool = false
 }
 
 @inline
@@ -2555,7 +2565,7 @@ impl Listing {
                 let name = slice_from_raw(int_to_ptr<u8>(name_at), sys.length_of_name(entry))
                 if name.len <= 2 && (name == b"." || name == b"..") { continue }
                 let kind = kind_of_entry(sys.kind_of_entry(entry)) else {
-                    kind_at(fd as usize, name_at)
+                    kind_at(fd as usize, name_at, !self.for_names)? else { continue }
                 }
                 let place = self.names.len
                 let has_slash = self.for_paths && kind is Directory
@@ -2594,13 +2604,13 @@ fn open_listing(path: [u8]) -> usize
     })?
 }
 
-fn listing_of(path: [u8]) -> Listing
+fn listing_of(path: [u8], for_names: bool = false) -> Listing
     needs Alloc
     fails IoError
 {
     let fd = open_listing(path)?
     defer sys.close(fd)
-    var all = Listing {}
+    var all = Listing { for_names }
     all.read(fd as i32) catch {
         e => {
             blame(path, e)
