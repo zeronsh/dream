@@ -1,0 +1,54 @@
+
+declare @use(i64)
+
+func @sets(v0: ptr noalias nonnull, v1: ptr noalias nonnull, v2: i64) noinline {
+  alias a0 domain 0 owned
+  alias a1 domain 0 owned
+b0:
+  store v2, v0 + 0 align 8 alias a0
+  store v2, v1 + 8 align 8 alias a1
+  ret
+}
+
+func @keeps(v0: ptr noalias nonnull, v1: ptr noalias nonnull) noinline {
+b0:
+  store v1, v0 + 0 align 8
+  ret
+}
+
+func @reads_once_beside_what_the_callee_writes(v0: ptr noalias nonnull, v1: ptr noalias nonnull, v2: ptr) {
+  alias a0 domain 0 class 3
+  alias a1 domain 0 owned
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = load.i64 v2 + 0 align 8 alias a0
+  jump b1(v3)
+b1(v6: i64):
+  store v5, v1 + 0 align 8 alias a1
+  call @sets(v0, v1, v6)
+  v7 = add v6, v4
+  v8 = cmp.ult v7, v5
+  br v8, b1(v7), b2
+b2:
+  ret
+}
+
+func @reads_again_what_a_kept_pointer_may_reach(v0: ptr noalias nonnull, v1: ptr noalias nonnull) {
+  alias a0 domain 0 owned
+  alias a1 domain 0 owned
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  call @keeps(v0, v1)
+  v4 = load.ptr v0 + 0 align 8 alias a0
+  jump b1(v2)
+b1(v5: i64):
+  v6 = load.i64 v4 + 0 align 8
+  store v5, v1 + 0 align 8 alias a1
+  v7 = add v5, v3
+  v8 = cmp.ult v7, v6
+  br v8, b1(v7), b2
+b2:
+  ret
+}

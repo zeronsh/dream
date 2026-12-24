@@ -329,6 +329,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     timings.phase("parse", || loader.load(&files, &[]))?;
     let mut loaded = ManuallyDrop::new(loader.loaded);
     timings.measured(|| loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
+    loaded.sources.is_released = o.engine == Engine::Optimizing;
     loaded.stamps.push(root.clone());
     loaded.stamps.extend(stamps_of_given);
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
@@ -552,6 +553,7 @@ impl Whole<'_> {
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);
         let program = checked.program_mut();
+        program.std_is_built_in = loaded.std_is_built_in;
         if keep {
             program.changeable.first = DefId(first as u32);
         }
@@ -582,7 +584,7 @@ impl Whole<'_> {
                 }
                 let mut t = timings.borrow_mut();
                 let cache = store.map(Proofs);
-                let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, first), cache.as_ref().map(|c| c as _)));
+                let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), cache.as_ref().map(|c| c as _)));
                 t.work(proven.stats.checks as usize, "checks");
                 (found.proven, found.assumptions, proofs) = (proven.diags, proven.assumptions, proven.kept);
                 Some(())
@@ -617,7 +619,7 @@ impl Whole<'_> {
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }
         let coverage = o.coverage.then(|| Coverage::of(program));
-        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, program, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
+        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &dream_prove::OnDemand::new(program), sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
         timings.measured(|| generate::instruction_count(&module), "insts");
         if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));
@@ -701,6 +703,6 @@ pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> 
     Ok(())
 }
 
-pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
-    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first, asks: false }
+pub fn prove_options(o: &Options, loaded: &Loaded, first: usize) -> dream_prove::Options {
+    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first, asks: false, std_when_asked: loaded.std_is_built_in && !o.check_all && !o.check_proofs && !o.coverage }
 }

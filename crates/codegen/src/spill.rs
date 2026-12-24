@@ -39,6 +39,8 @@ const MANY_ARMS: usize = 4;
 pub const SELDOM: f32 = 0.25;
 const WORTH_IT: f32 = 1.05;
 const LOOSE: usize = 8;
+const WORTH_SPLITTING: f32 = 0.9;
+const MOST_WAYS: usize = 1024;
 
 impl Plan {
     fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>) {
@@ -830,30 +832,85 @@ impl<M: Machine> Spiller<'_, M> {
         let mut ev = std::mem::take(&mut self.evictions);
         ev.sort();
         ev.dedup();
-        let mut i = 0;
-        while i < ev.len() {
-            let v = ev[i].0;
-            let mut at = ev[i].1;
-            while i < ev.len() && ev[i].0 == v {
-                at = self.fl.intersect(at, ev[i].1);
-                i += 1;
+        let nb = self.f.blocks.len();
+        let mut ways = Ways { below: vec![0.0; nb], seen: vec![VReg::NONE; nb], leaves: vec![VReg::NONE; nb], blocks: vec![] };
+        for of in ev.chunk_by(|a, b| a.0 == b.0) {
+            let v = of[0].0;
+            if !self.plan.born_in_memory[v.0 as usize] {
+                self.place_stores_of(v, of, &mut ways);
             }
-            if self.plan.born_in_memory[v.0 as usize] {
-                continue;
-            }
-            let def = self.live.def_block[v.0 as usize];
-            let mut best = def;
-            let mut best_freq = self.f.blocks[def].freq;
-            let mut b = at;
-            while b != def {
-                if self.f.blocks[b].freq < best_freq * 0.9 && self.plan.entry[b.0 as usize].iter().any(|e| e.0 == v) {
-                    best = b;
-                    best_freq = self.f.blocks[b].freq;
-                }
-                b = self.fl.idom[b];
-            }
-            let is_param = self.f.regs[self.f.blocks[def].params].contains(&v);
-            self.plan.stores.push((v, if best != def || is_param { StoreAt::BlockStart(best) } else { StoreAt::AfterDef }));
         }
     }
+    fn new_on_arrival(&self, v: VReg, header: MBlock, k: usize) -> f32 {
+        let f = self.f;
+        let new = self.fl.preds(header).iter().filter(|(_, s)| f.regs[f.succs.raw[*s as usize].args][k] != v);
+        new.map(|&(p, s)| f.blocks[p].freq * f.succs.raw[s as usize].prob).sum()
+    }
+    fn place_stores_of(&mut self, v: VReg, evictions: &[(VReg, MBlock)], ways: &mut Ways) {
+        let f = self.f;
+        let def = self.live.def_block[v.0 as usize];
+        let enters = |b: MBlock| self.plan.entry[b.0 as usize].iter().any(|e| e.0 == v);
+        ways.blocks.clear();
+        for &(_, at) in evictions {
+            if at == def {
+                ways.blocks.clear();
+                break;
+            }
+            if !enters(at) {
+                continue;
+            }
+            ways.leaves[at.0 as usize] = v;
+            let mut b = at;
+            while b != def && ways.seen[b.0 as usize] != v {
+                ways.seen[b.0 as usize] = v;
+                ways.below[b.0 as usize] = 0.0;
+                ways.blocks.push(b);
+                b = self.fl.idom[b];
+            }
+            if ways.blocks.len() > MOST_WAYS {
+                ways.blocks.clear();
+                break;
+            }
+        }
+        ways.blocks.sort_unstable();
+        let mut at_def = 0.0;
+        for &b in ways.blocks.iter().rev() {
+            let k = b.0 as usize;
+            let here = f.blocks[b].freq;
+            if ways.leaves[k] == v || here * WORTH_SPLITTING <= ways.below[k] && enters(b) {
+                ways.below[k] = here;
+                ways.leaves[k] = v;
+            }
+            let up = self.fl.idom[b];
+            *if up == def { &mut at_def } else { &mut ways.below[up.0 as usize] } += ways.below[k];
+        }
+        let place = f.regs[f.blocks[def].params].iter().position(|p| *p == v);
+        let arriving = place.filter(|_| self.fl.is_header(def)).map(|k| self.new_on_arrival(v, def, k));
+        let once = arriving.unwrap_or(f32::MAX).min(f.blocks[def].freq);
+        if ways.blocks.is_empty() || once * WORTH_SPLITTING <= at_def {
+            if arriving.is_some_and(|new| new < f.blocks[def].freq * WORTH_SPLITTING) {
+                self.plan.born_in_memory[v.0 as usize] = true;
+            } else {
+                self.plan.stores.push((v, if place.is_some() { StoreAt::BlockStart(def) } else { StoreAt::AfterDef }));
+            }
+            return;
+        }
+        for &b in &ways.blocks {
+            let up = self.fl.idom[b];
+            let covered = up != def && ways.seen[up.0 as usize] == VReg::NONE;
+            if !covered && ways.leaves[b.0 as usize] == v {
+                self.plan.stores.push((v, StoreAt::BlockStart(b)));
+            }
+            if covered || ways.leaves[b.0 as usize] == v {
+                ways.seen[b.0 as usize] = VReg::NONE;
+            }
+        }
+    }
+}
+
+struct Ways {
+    below: Vec<f32>,
+    seen: Vec<VReg>,
+    leaves: Vec<VReg>,
+    blocks: Vec<MBlock>,
 }

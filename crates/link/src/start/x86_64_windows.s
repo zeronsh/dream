@@ -424,6 +424,7 @@ dream_windows_begin:
     ROUTINES_FOR_TEXT
 
     TEXTS
+    TEXTS_ABOUT_NEEDS
 .Lpanic_of_stack:
     .asciz "panic: stack overflow"
 .Lout_of_memory:
@@ -450,7 +451,6 @@ dream_windows_params:
 .Lwords_of_process:
     .long 0
 .Lneeds:
-    .zero 384
 .globl dream_windows_end
 .hidden dream_windows_end
 dream_windows_end:

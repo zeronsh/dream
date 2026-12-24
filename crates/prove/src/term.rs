@@ -219,8 +219,8 @@ pub struct Arena {
     pub kinds: Vec<Kind>,
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
-    parts: FxHashMap<(T, u64, K), T>,
     pub made: Option<FxHashSet<(Made, T)>>,
+    through: FxHashMap<(Op, u64, K, T), T>,
 }
 
 impl Default for Arena {
@@ -243,8 +243,6 @@ fn sat_mul(a: i128, b: i128) -> i128 {
     a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
 }
 const MOST_FACTORS: usize = 12;
-const OF_FIELDS: u64 = 1 << 63;
-const OF_LENGTH: u64 = 1 << 62;
 
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
@@ -275,8 +273,8 @@ impl Arena {
             kinds: builtin_kinds(),
             shapes: vec![],
             scratch: vec![],
-            parts: FxHashMap::default(),
             made: None,
+            through: FxHashMap::default(),
         };
         a.reset();
         a
@@ -290,7 +288,7 @@ impl Arena {
         self.hints.clear();
         self.kinds.truncate(18);
         self.shapes.clear();
-        self.parts.clear();
+        self.through.clear();
         self.made.iter_mut().for_each(FxHashSet::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
@@ -896,6 +894,18 @@ impl Arena {
         if let Some(k) = self.as_int(b) {
             match op {
                 Op::BitAnd if k == 0 => return b,
+                Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 && self.op(a) == Op::BitOr && self.as_int(self.arg(a, 1)).is_some() => {
+                    let [x, c] = [0, 1].map(|i| self.arg(a, i));
+                    let (x, c) = (self.bit(op, x, b), self.bit(op, c, b));
+                    return self.bit(Op::BitOr, x, c);
+                }
+                Op::BitAnd if ra.0 < 0 && ra.0 > -(1 << 64) && k > 0 && k < 1 << 60 && (k + 1) & k == 0 => {
+                    let above = (-ra.0 + k) & !k;
+                    let a = self.add_k(a, above);
+                    let m = self.int(k + 1);
+                    return self.rem(a, m);
+                }
+                Op::BitOr if ra.0 >= 0 && ra.1 <= k && (k + 1) & k == 0 => return b,
                 Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 => {
                     let m = self.int(k + 1);
                     return self.rem(a, m);
@@ -1291,6 +1301,16 @@ impl Arena {
         self.intern(Op::Choice, k, i as u64, &[f], NEG_INF, INF)
     }
 
+    fn through(&mut self, op: Op, of: u64, k: K, x: T, side: impl Fn(&mut Arena, T) -> T) -> T {
+        if let Some(known) = self.through.get(&(op, of, k, x)) {
+            return *known;
+        }
+        let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+        let (a, b) = (side(self, a), side(self, b));
+        let r = self.ite(c, a, b);
+        self.through.insert((op, of, k, x), r);
+        r
+    }
     pub fn tag(&mut self, x: T, n: u32) -> T {
         let r = self.tag_of(x, n);
         if self.made.is_some() {
@@ -1305,15 +1325,7 @@ impl Arena {
         match self.op(x) {
             Op::Mk => return self.int((self.payload(x) >> 32) as i128),
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
-                let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
-                let whole = (x, n as u64, K::MATH);
-                if let Some(known) = self.parts.get(&whole) {
-                    return *known;
-                }
-                let (a, b) = (self.tag(a, n), self.tag(b, n));
-                let r = self.ite(c, a, b);
-                self.parts.insert(whole, r);
-                return r;
+                return self.through(Op::Tag, n as u64, K::MATH, x, |t, side| t.tag(side, n));
             }
             Op::Upd => {
                 let y = self.arg(x, 0);
@@ -1355,15 +1367,7 @@ impl Arena {
                 return self.fld(variant, i, y, k);
             }
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
-                let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
-                let whole = (x, OF_FIELDS | (variant as u64) << 32 | i as u64, k);
-                if let Some(known) = self.parts.get(&whole) {
-                    return *known;
-                }
-                let (a, b) = (self.fld(variant, i, a, k), self.fld(variant, i, b, k));
-                let r = self.ite(c, a, b);
-                self.parts.insert(whole, r);
-                return r;
+                return self.through(Op::Fld, (variant as u64) << 32 | i as u64, k, x, |t, side| t.fld(variant, i, side, k));
             }
             _ => {}
         }
@@ -1434,17 +1438,7 @@ impl Arena {
                 let n = Symbol(self.payload(s) as u32).as_str().len();
                 self.int(n as i128)
             }
-            Op::Ite => {
-                let (c, a, b) = (self.arg(s, 0), self.arg(s, 1), self.arg(s, 2));
-                let whole = (s, OF_LENGTH, K::LEN);
-                if let Some(known) = self.parts.get(&whole) {
-                    return *known;
-                }
-                let (a, b) = (self.seq_len(a), self.seq_len(b));
-                let r = self.ite(c, a, b);
-                self.parts.insert(whole, r);
-                r
-            }
+            Op::Ite => self.through(Op::Len, 0, K::MATH, s, |t, side| t.seq_len(side)),
             _ => self.len_raw(s),
         }
     }

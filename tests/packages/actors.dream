@@ -447,6 +447,27 @@ test "an alarm rings while the program runs, also when the actor sleeps" {
     })
 }
 
+test "a method that takes hundreds of ticks holds its actor awake" {
+    sim.each_seed(5, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let ended = try Diary.host(
+            "bank",
+            |bank| {
+                let ann = bank.of("ann")
+                expect ann.write_two(1, millis(3000), false)?.len == 2
+                Io.sleep(millis(20))?
+                expect bank.awake() == 0 && ann.read()?.0.len == 2
+            },
+            Options { idle: millis(2) }
+        )
+        expect ended is Ok(_)
+    })
+}
+
 fn flip(path: str, at: u64)
     needs Fs
     fails IoError

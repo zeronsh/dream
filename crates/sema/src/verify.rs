@@ -215,7 +215,32 @@ impl Verifier<'_> {
                 self.bad(x.span, format!("a call of `{}` breaks the bound `{s}: {}`", self.p.path(def), self.p.defs[t.def].name));
             }
         }
+        for (g, t) in sig.generics.params.iter().zip(targs) {
+            if let GenericKind::Implicit(b) = g.kind
+                && let TyKind::Fn(want) = b.kind()
+                && !self.takes_what(*t, want, targs)
+            {
+                let s = self.show(*t);
+                self.bad(x.span, format!("a call of `{}` gives `{s}` for its callback `{}`", self.p.path(def), g.name));
+            }
+        }
         self.exact(x.ty, sig.ret.subst(targs), x.span, &format!("the result of `{}`", self.p.path(def)));
+    }
+
+    fn takes_what(&self, t: Ty, want: &FnTy, targs: Tys) -> bool {
+        let params: Vec<Ty> = match t.kind() {
+            TyKind::Closure(d, i, args) => {
+                let Some(b) = self.p.contract(d) else { return false };
+                b.closures[ClosureId(i)].params.iter().map(|p| b.locals[p.local].ty.subst(args)).collect()
+            }
+            TyKind::Fn(f) => f.params.iter().map(|p| p.1).collect(),
+            TyKind::Param(i, _) => match self.generics.params[i as usize].kind {
+                GenericKind::Implicit(b) if let TyKind::Fn(f) = b.kind() => f.params.iter().map(|p| p.1).collect(),
+                _ => return false,
+            },
+            _ => return t.has(flags::ERROR),
+        };
+        params.len() == want.params.len() && params.iter().zip(want.params).all(|(a, b)| self.norm(*a) == self.norm(b.1.subst(targs)))
     }
 
     fn arms(&mut self, arms: List<Arm>, scrut: Ty, ty: Ty) {

@@ -107,6 +107,9 @@ pub struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
+    pub fn is_small(&self) -> bool {
+        self.cx.opts.small || self.f.attrs.is_small()
+    }
     pub fn new(cx: &'a ModCx<'a>, id: FuncId, f: Function) -> Self {
         Body { f, id, cx, lawful: false, quick_ways: false, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
     }
@@ -170,6 +173,9 @@ impl<'a> Body<'a> {
             return false;
         }
         if self.ran.iter().any(|r| *r == (p.name, self.epoch)) || opts.skip.iter().any(|s| s == p.name) {
+            return false;
+        }
+        if p.name == "promote" && self.f.slots.is_empty() {
             return false;
         }
         if FOR_LOOPS.iter().any(|(name, least)| *name == p.name && self.loops().loops.len() < *least) {

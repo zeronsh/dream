@@ -1,9 +1,9 @@
 
 use crate::hash::hash_bytes;
 use crate::image::{Root, Saved, lasting_room};
+use crate::lock::Lock;
 use std::alloc::Layout;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -20,11 +20,11 @@ struct Entry {
 const TEXTS_AT_ONCE: usize = 2 << 10;
 
 #[repr(align(64))]
-struct Shard(Mutex<ShardInner>);
+struct Shard(Lock<ShardInner>);
 impl Clone for Shard {
     fn clone(&self) -> Shard {
-        let of = self.0.lock().unwrap();
-        Shard(Mutex::new(ShardInner { table: of.table.clone(), len: of.len, chunk: std::ptr::null_mut(), left: 0 }))
+        let of = self.0.lock();
+        Shard(Lock::new(ShardInner { table: of.table.clone(), len: of.len, chunk: std::ptr::null_mut(), left: 0 }))
     }
 }
 struct ShardInner {
@@ -50,7 +50,7 @@ impl Clone for Interner {
 static INTERNER: Root<Interner> = Root::new(|| {
     let i = Interner {
         shards: std::array::from_fn(|_| {
-            Shard(Mutex::new(ShardInner { table: vec![0; 128], len: 0, chunk: std::ptr::null_mut(), left: 0 }))
+            Shard(Lock::new(ShardInner { table: vec![0; 128], len: 0, chunk: std::ptr::null_mut(), left: 0 }))
         }),
         chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
         next: AtomicU32::new(0),
@@ -98,7 +98,7 @@ impl Interner {
     }
     fn intern(&self, s: &str) -> Symbol {
         let h = hash_bytes(s.as_bytes());
-        let mut g = self.shards[(h >> 58) as usize % SHARDS].0.lock().unwrap();
+        let mut g = self.shards[(h >> 58) as usize % SHARDS].0.lock();
         let mut mask = g.table.len() - 1;
         let mut i = h as usize & mask;
         loop {

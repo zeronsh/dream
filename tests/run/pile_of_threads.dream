@@ -1,0 +1,90 @@
+@trusted
+
+use std.intrinsics.{addr_of, align_of, atomic_cas, atomic_peek, atomic_xchg, int_to_ptr, size_of}
+use std.memory.{Passes, aligned, guarded, guards, inside, owned, ready}
+use std.sync.Atomic
+use std.thread.threads
+
+struct Node<T> {
+    next: usize
+    value: T
+}
+
+@sealed
+@shared
+struct Pile<T: Owned> {
+    first: ptr<usize>
+    holds: Passes<T> = Passes {}
+    invariant guards(
+        first,
+        |at| at == 0 ||
+            aligned<Node<T>>(at) &&
+                owned(int_to_ptr<Node<T>>(at), 1) &&
+                inside(int_to_ptr<Node<T>>(at), 1) &&
+                ready(int_to_ptr<Node<T>>(at), 1) &&
+                guarded(first, int_to_ptr<Node<T>>(at).peek().next)
+    )
+}
+
+impl<T: Owned> Pile<T> {
+    fn new() -> Pile<T>
+        needs Alloc
+    {
+        let first = Alloc.alloc(size_of<usize>(), align_of<usize>()).cast<usize>()
+        first.store(0)
+        Pile { first }
+    }
+    fn push(self, move value: T)
+        needs Alloc
+    {
+        let node = Alloc.alloc(size_of<Node<T>>(), align_of<Node<T>>()).cast<Node<T>>()
+        node.store(Node { next: 0, value: move value })
+        var seen = atomic_peek(self.first)
+        loop
+            invariant owned(node, 1) && inside(node, 1) && ready(node, 1)
+        {
+            addr_of(node.place().next).store(seen)
+            let (now, done) = atomic_cas(self.first, seen, node.address())
+            if done { return }
+            seen = now
+        }
+    }
+    fn take_all(self, each: fn(move T))
+        needs Alloc
+    {
+        var at = atomic_xchg(self.first, 0)
+        while at != 0
+            invariant guarded(self.first, at)
+        {
+            let node = int_to_ptr<Node<T>>(at)
+            let Node { next, value } = node.load()
+            Alloc.free(node.cast<u8>(), size_of<Node<T>>(), align_of<Node<T>>())
+            at = next
+            each(move value)
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    let pile: Pile<String> = Pile.new()
+    let (count, sum) = (Atomic.new(0u64), Atomic.new(0u64))
+    let empty = || pile.take_all(|word| {
+        count.add(1)
+        sum.add(word.len() as u64)
+    })
+    threads(|mut all| {
+        for who in 0..4u64 {
+            all.start(|| {
+                for i in 0..5000u64 {
+                    pile.push("{who} says {i % 10}")
+                    if i % 100 == who { empty() }
+                }
+            })
+        }
+    })
+    empty()
+    Out.println("{count.load()} words of {sum.load()} letters")
+}

@@ -1,0 +1,72 @@
+@trusted
+
+use std.memory.{alone, lent, mine, ready}
+
+struct Pair {
+    a: u64
+    b: u64
+}
+
+fn both(mut x: u64, mut y: u64) { x += y }
+
+fn with(mut x: Pair, y: Pair) { x.a += y.a }
+
+fn run(mut x: Pair, f: once fn() -> u64) { x.a = f() }
+
+fn at(mut x: u64, p: ptr<u64>)
+    requires lent(p, 1)
+{
+    x += p.load()
+}
+
+fn changes(p: ptr<Pair>, f: once fn(mut Pair))
+    requires ready(p, 1) && alone(p, 1)
+{
+    f(mut p.place())
+}
+
+pub fn a_part_of_its_own(p: ptr<Pair>)
+    requires mine(p, 1) && ready(p, 1)
+{
+    both(mut p.place().a, mut p.place().b)
+    changes(p, |mut x| x.a = 1)
+    changes(p, |mut x| x.b = 1)
+}
+
+pub fn twice_the_same(p: ptr<Pair>)
+    requires mine(p, 1) && ready(p, 1)
+{
+    both(mut p.place().a, mut p.place().a)
+}
+
+pub fn the_whole_and_a_part(p: ptr<Pair>)
+    requires mine(p, 1) && ready(p, 1)
+{
+    with(mut p.place(), p.peek())
+}
+
+pub fn its_address_as_well(p: ptr<u64>)
+    requires mine(p, 1) && ready(p, 1)
+{
+    at(mut p.place(), p)
+}
+
+pub fn only_lent(p: ptr<u64>)
+    requires lent(p, 1)
+{
+    both(mut p.place(), mut p.place())
+}
+
+pub fn by_a_closure(p: ptr<Pair>)
+    requires mine(p, 1) && ready(p, 1)
+{
+    run(mut p.place(), || p.load().b)
+}
+
+pub fn by_what_changes_it(p: ptr<Pair>)
+    requires mine(p, 1) && ready(p, 1)
+{
+    changes(p, |mut x| x.a = p.load().b)
+}
+
+fn main() {}

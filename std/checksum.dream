@@ -644,26 +644,33 @@ pub fn sha256(data: [u8]) -> [u8; 32] {
 
 const HEX_DIGITS: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
 
-pub fn to_hex(data: [u8]) -> String
-    needs Alloc
+fn write_hex(data: [u8], mut out: [u8])
+    requires out.len >= data.len * 2
 {
-    var text: Vec<u8> = [0; data.len * 2]
     let digits: Simd<u8, 16> = Simd.load(HEX_DIGITS)
     var at = 0usize
     while data.len - at >= 16
-        invariant at <= data.len && text.len == data.len * 2
+        invariant at <= data.len
     {
         let v: Simd<u8, 16> = Simd.load(data[at..])
         let (high, low) = (digits.lookup(v >> 4), digits.lookup(v & Simd.splat(15)))
-        high.interleave_low(low).store(mut text[at * 2..])
-        high.interleave_high(low).store(mut text[at * 2 + 16..])
+        high.interleave_low(low).store(mut out[at * 2..])
+        high.interleave_high(low).store(mut out[at * 2 + 16..])
         at += 16
     }
     for i in at..data.len {
-        text[i * 2] = HEX_DIGITS[(data[i] >> 4) as usize]
-        text[i * 2 + 1] = HEX_DIGITS[(data[i] & 15) as usize]
+        out[i * 2] = HEX_DIGITS[(data[i] >> 4) as usize]
+        out[i * 2 + 1] = HEX_DIGITS[(data[i] & 15) as usize]
     }
-    String.from_utf8(move text).or("")
+}
+
+pub fn to_hex(data: [u8]) -> String
+    needs Alloc
+{
+    var text = String.with_capacity(data.len * 2)
+    write_hex(data, mut text.spare())
+    text.fill(data.len * 2)
+    text
 }
 
 @inline
@@ -673,24 +680,38 @@ fn hex_digits(text: Simd<u8, 16>) -> Simd<u8, 16> {
     digits.min(letters)
 }
 
-pub fn from_hex(text: str) -> Option<Vec<u8>>
-    needs Alloc
+fn read_hex(b: [u8], mut out: [u8]) -> bool
+    requires b.len % 2 == 0 && b.len / 2 <= out.len
 {
-    let b = text.bytes()
-    if b.len % 2 != 0 { return None }
-    var bytes: Vec<u8> = [0; b.len / 2]
+    let n = b.len / 2
     var at = 0usize
-    while bytes.len - at >= 16
-        invariant at <= bytes.len && b.len == bytes.len * 2
+    while n - at >= 16
+        invariant at <= n
     {
         let first = hex_digits(Simd.load(b[at * 2..]))
         let second = hex_digits(Simd.load(b[at * 2 + 16..]))
-        if first.max(second).lanes_gt(Simd.splat(15)).any() { return None }
-        (first.evens(second) << 4 | first.odds(second)).store(mut bytes[at..])
+        if first.max(second).lanes_gt(Simd.splat(15)).any() { return false }
+        (first.evens(second) << 4 | first.odds(second)).store(mut out[at..])
         at += 16
     }
-    for i in at..bytes.len { bytes[i] = (hex_digit(b[i * 2])? << 4) | hex_digit(b[i * 2 + 1])? }
-    Some(move bytes)
+    for i in at..n {
+        let (Some(high), Some(low)) = (hex_digit(b[i * 2]), hex_digit(b[i * 2 + 1])) else {
+            return false
+        }
+        out[i] = high << 4 | low
+    }
+    true
+}
+
+pub fn from_hex(text: str) -> Option<Vec<u8>>
+    needs Alloc
+{
+    if text.len % 2 != 0 { return None }
+    let n = text.len / 2
+    var bytes = String.with_capacity(n)
+    if !read_hex(text.bytes(), mut bytes.spare()) { return None }
+    bytes.fill(n)
+    Some(bytes.into_bytes())
 }
 
 fn hex_digit(b: u8) -> Option<u8> {
@@ -880,30 +901,47 @@ fn read_letters_wide(text: [u8], mut out: [u8]) -> usize {
     at
 }
 
+fn write_whole_threes(data: [u8], mut out: [u8]) -> usize
+    requires out.len >= data.len / 3 * 4
+{
+    if on_arm() { return write_letters_by_planes(data, mut out) }
+    var at = 0usize
+    if has_newer_cpu_for(data.len) { at = write_letters_wide(data, mut out) }
+    if data.len - at >= 28 { at += write_letters(data[at..], mut out[at / 3 * 4..]) }
+    at
+}
+
 pub fn to_base64(data: [u8]) -> String
     needs Alloc
 {
-    var text: Vec<u8> = [0; data.len.div_ceil(3) * 4]
-    var at = 0usize
-    if has_newer_cpu_for(data.len) { at = write_letters_wide(data, mut text) }
-    if on_arm() {
-        at = write_letters_by_planes(data, mut text)
-    } else if data.len - at >= 28 {
-        at += write_letters(data[at..], mut text[at / 3 * 4..])
-    }
-    text.truncate(at / 3 * 4)
+    var text = String.with_capacity(data.len.div_ceil(3) * 4)
+    let at = write_whole_threes(data, mut text.spare())
+    text.fill(at / 3 * 4)
     for three in data[at..].chunks(3) {
         var x = 0u32
         for i in 0..3usize { x = x << 8 | if i < three.len { three[i] as u32 } else { 0 } }
         for i in 0..4usize {
-            text.push(if i <= three.len {
+            text.push_byte(if i <= three.len {
                 LETTERS[(x >> (18 - i * 6) as u32 & 63) as usize]
             } else {
                 b'='
             })
         }
     }
-    String.from_utf8(move text).or("")
+    text
+}
+
+fn read_whole_fours(text: [u8], mut out: [u8]) -> Option<usize>
+    requires out.len >= text.len / 4 * 3
+{
+    if on_arm() && text.len > 4 {
+        let start = text.len - 4
+        return if read_letters_by_planes(text[..start], mut out) { Some(start) } else { None }
+    }
+    var start = 0usize
+    if has_newer_cpu_for(text.len) { start = read_letters_wide(text, mut out) }
+    if text.len - start > 32 { start += read_letters(text[start..], mut out[start / 4 * 3..]) }
+    Some(start)
 }
 
 pub fn from_base64(text: str) -> Option<Vec<u8>>
@@ -911,16 +949,10 @@ pub fn from_base64(text: str) -> Option<Vec<u8>>
 {
     let b = text.bytes()
     if b.len % 4 != 0 { return None }
-    var bytes: Vec<u8> = [0; b.len / 4 * 3]
-    var start = 0usize
-    if has_newer_cpu_for(b.len) { start = read_letters_wide(b, mut bytes) }
-    if on_arm() && b.len > 4 {
-        start = b.len - 4
-        if !read_letters_by_planes(b[..start], mut bytes) { return None }
-    } else if b.len - start > 32 {
-        start += read_letters(b[start..], mut bytes[start / 4 * 3..])
-    }
-    bytes.truncate(start / 4 * 3)
+    var held = String.with_capacity(b.len / 4 * 3)
+    let Some(start) = read_whole_fours(b, mut held.spare()) else { return None }
+    held.fill(start / 4 * 3)
+    var bytes = held.into_bytes()
     for at in (start..b.len).step_by(4) {
         let four = b[at..at + 4]
         let missing = if at + 4 < b.len || four[3] != b'=' {

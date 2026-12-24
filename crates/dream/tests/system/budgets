@@ -18,7 +18,7 @@ recent 80
 random_16 34 getrandom
 env 55
 print_lines 41
-error_lines 34 write
+error_lines 37 write
 start_true 1000 clone sigprocmask*2 wait4
 tcp_accept 2000 accept4 close*2 connect setsockopt*3 socket
 tcp_echo 469 recvfrom*2 sendto*2

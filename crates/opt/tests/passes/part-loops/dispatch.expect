@@ -1,0 +1,146 @@
+
+declare @grow(ptr, i64) -> i64
+
+declare @leaves()
+
+func @the_rare_way_goes_round_outside(v0: ptr, v1: ptr noalias nonnull, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 1
+  v4 = iconst.i64 3
+  jump b1(v2)
+b1(v5: i64):
+  jump b2(v5)
+b2(v6: i64):
+  v7 = load.ptr v0 + 0 align 8
+  v8 = load.i64 v0 + 8 align 8
+  v9 = cmp.ult v6, v8
+  check.bounds v9
+  v10 = addr v7 + v6 * 8 + 0
+  v11 = load.i64 v10 + 0 align 8
+  v12 = and v11, v4
+  v13 = add v6, v3
+  switch v12 [0: b3, 1: b4, 2: b6(v11, v6, v13), else b7(v11)]
+b3:
+  store v11, v1 + 0 align 8
+  jump b5(v13)
+b4:
+  store v6, v1 + 8 align 8
+  v14 = mul v11, v6
+  v15 = add v14, v13
+  store v14, v1 + 16 align 8
+  jump b5(v15)
+b5(v16: i64):
+  jump b2(v16)
+b6(v17: i64, v18: i64, v19: i64):
+  v20 = call @grow(v0, v17)
+  v21 = mul v17, v18
+  v22 = add v21, v19
+  store v21, v1 + 16 align 8
+  jump b1(v22)
+b7(v23: i64):
+  ret v23
+}
+
+func @what_most_ways_spoil_is_left(v0: ptr, v1: ptr noalias nonnull, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 1
+  v4 = iconst.i64 3
+  jump b1(v2)
+b1(v5: i64):
+  v6 = load.ptr v0 + 0 align 8
+  v7 = load.i64 v0 + 8 align 8
+  v8 = cmp.ult v5, v7
+  check.bounds v8
+  v9 = addr v6 + v5 * 8 + 0
+  v10 = load.i64 v9 + 0 align 8
+  v11 = and v10, v4
+  v12 = add v5, v3
+  switch v11 [0: b2, 1: b3, 2: b4, else b6(v10)]
+b2:
+  v13 = call @grow(v0, v10)
+  jump b5(v13)
+b3:
+  v14 = call @grow(v0, v12)
+  jump b5(v14)
+b4:
+  v15 = call @grow(v0, v5)
+  jump b5(v15)
+b5(v16: i64):
+  jump b1(v16)
+b6(v17: i64):
+  ret v17
+}
+
+func @a_loop_inside_spoils_as_one(v0: ptr, v1: ptr noalias nonnull, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 1
+  v4 = iconst.i64 3
+  jump b1(v2)
+b1(v5: i64):
+  jump b2(v5)
+b2(v6: i64):
+  v7 = load.ptr v0 + 0 align 8
+  v8 = load.i64 v0 + 8 align 8
+  v9 = cmp.ult v6, v8
+  check.bounds v9
+  v10 = addr v7 + v6 * 8 + 0
+  v11 = load.i64 v10 + 0 align 8
+  v12 = and v11, v4
+  v13 = add v6, v3
+  switch v12 [0: b3, 1: b4, 2: b6(v11, v13), else b9(v11)]
+b3:
+  store v11, v1 + 0 align 8
+  jump b5
+b4:
+  store v6, v1 + 8 align 8
+  jump b5
+b5:
+  jump b2(v13)
+b6(v14: i64, v15: i64):
+  jump b7(v14)
+b7(v16: i64):
+  v17 = call @grow(v0, v16)
+  v18 = cmp.ult v17, v14
+  br v18, b7(v17), b8(v17)
+b8(v19: i64):
+  store v19, v1 + 16 align 8
+  jump b1(v15)
+b9(v20: i64):
+  ret v20
+}
+
+func @what_only_a_call_changes_stays_for_the_others(v0: ptr, v1: ptr noalias nonnull, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 1
+  v4 = iconst.i64 3
+  v5 = iconst.i64 9
+  jump b1(v2)
+b1(v6: i64):
+  jump b2(v2)
+b2(v7: i64):
+  v8 = cmp.ult v6, v5
+  check.bounds v8
+  v9 = addr v0 + v6 * 16 + 0
+  v10 = load.ptr v9 + 0 align 8
+  v11 = load.i64 v9 + 8 align 8
+  v12 = cmp.ult v7, v11
+  check.bounds v12
+  v13 = addr v10 + v7 * 8 + 0
+  v14 = load.i64 v13 + 0 align 8
+  v15 = and v14, v4
+  v16 = add v7, v3
+  switch v15 [0: b3, 1: b4, 2: b6(v14), else b7(v14)]
+b3:
+  store v14, v1 + 0 align 8
+  jump b5(v16)
+b4:
+  store v7, v1 + 8 align 8
+  jump b5(v14)
+b5(v17: i64):
+  jump b2(v17)
+b6(v18: i64):
+  call @leaves()
+  jump b1(v18)
+b7(v19: i64):
+  ret v19
+}

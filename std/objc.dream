@@ -2,12 +2,12 @@ use std.alloc.{Alloc, Heap}
 use std.c.{CStr, Foreign, Function}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, foreign_closure, atomic_publish, atomic_replace, int_to_ptr,
-    size_of, thread_ptr
+    addr_of, addr_of_mut, foreign_closure, atomic_publish, atomic_replace, int_to_ptr, size_of,
+    thread_ptr
 }
 use std.macros.{Code, MacroError, Module, Parser, Span, Token, TokenKind, Tokens}
 use std.mem.Plain
-use std.memory.agreed
+use std.memory.{agreed, lasting}
 use std.option.Option
 use std.alloc.in_heap
 use std.rt.panic
@@ -349,17 +349,25 @@ const AFTER_THE_ROOT: usize = 16
 @inline
 fn room_of(object: ptr<Object>, after_root: bool = false) -> ptr<Room>
     needs Foreign
+    ensures lasting(result, 1)
 {
     if after_root { return int_to_ptr<Room>(object.address() +% AFTER_THE_ROOT) }
     int_to_ptr<Room>(object_getIndexedIvars(object).address() +% 15 & ~15)
 }
 
 @inline
-fn depth_of(at: ptr<Room>) -> ptr<usize> { at.cast<usize>().add(1) }
+fn depth_of(at: ptr<Room>) -> ptr<usize>
+    requires lasting(at, 1)
+    ensures lasting(result, 1)
+{
+    addr_of(at.place().depth)
+}
 
 @inline
-fn enter(at: ptr<Room>, more: usize) {
-    let owner = at.cast<usize>()
+fn enter(at: ptr<Room>, more: usize)
+    requires lasting(at, 1)
+{
+    let owner = addr_of(at.place().owner)
     let me = thread_ptr().address()
     let depth = depth_of(at)
     var (before, free) = atomic_replace<usize, 1>(owner, 0, me)
@@ -377,7 +385,9 @@ fn enter(at: ptr<Room>, more: usize) {
 }
 
 @inline
-fn enter_alone(at: ptr<Room>, more: usize, limit: usize) {
+fn enter_alone(at: ptr<Room>, more: usize, limit: usize)
+    requires lasting(at, 1)
+{
     let held = at.load()
     if held.owner != thread_ptr().address() { belongs_elsewhere() }
     if held.depth >= limit { still_runs() }
@@ -458,13 +468,20 @@ pub fn opened(object: ptr<Object>, after_root: bool, is_confined: bool, changes:
     at.address() +% size_of<Room>()
 }
 
+@inline
+fn room_before(state: usize) -> ptr<Room>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Room>(state -% size_of<Room>())
+}
+
 @internal
 @inline
 pub fn closed(state: usize, is_confined: bool, changes: bool) {
-    let at = int_to_ptr<Room>(state -% size_of<Room>())
+    let at = room_before(state)
     let depth = depth_of(at)
     if !is_confined && (changes || depth.load() == 1) {
-        atomic_publish(at.cast<usize>(), 0)
+        atomic_publish(addr_of(at.place().owner), 0)
     } else {
         depth.store(if changes { 0 } else { depth.load() - 1 })
     }

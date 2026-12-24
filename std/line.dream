@@ -1,8 +1,9 @@
 @trusted
 
 use std.crew.{Slip, drop_in}
-use std.intrinsics.{addr_of, addr_of_mut, atomic_load, int_to_ptr}
+use std.intrinsics.{addr_of, atomic_load, int_to_ptr}
 use std.memory.{lasting, lent}
+use std.ptr.place_until_called
 use std.sync.{end_turn, take_turn}
 use std.task.{call_back, fiber_at, inbox_of_loop, is_cancelled, loop_here, rest, task_here}
 use std.thread.runs_beside_others
@@ -39,7 +40,7 @@ pub fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
 pub fn at_waiter(mut waiter: Waiter) -> usize
     ensures result != 0 && lasting(waiter_at(result), 1)
 {
-    addr_of_mut(mut waiter).address()
+    place_until_called(mut waiter).address()
 }
 
 @raw
@@ -169,14 +170,14 @@ pub fn is_called(w: ptr<Waiter>) -> bool
 
 @raw
 pub fn hold_turn(turn: ptr<u32>)
-    requires lent(turn, 1)
+    requires lasting(turn, 1)
 {
     if runs_beside_others() { take_turn(turn) }
 }
 
 @raw
 pub fn pass_turn(turn: ptr<u32>)
-    requires lent(turn, 1)
+    requires lasting(turn, 1)
 {
     if runs_beside_others() { end_turn(turn) }
 }

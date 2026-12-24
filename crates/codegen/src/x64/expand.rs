@@ -164,6 +164,7 @@ pub fn needed(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> boo
                 Shl | LShr => sb < 4,
                 AShr => sb < 4 || sb == 8 && !has(vop::VPSRAVQ),
                 SMin | SMax | UMin | UMax => sb == 8 && !has(vop::VPMINSQ),
+                Rotl | Rotr if sb > 1 && !wide && splat_bits(f, b).is_some_and(|n| n % 8 == 0) => false,
                 Rotl | Rotr => sb < 4 || !has(vop::VPROLVD),
                 SAddSat | SSubSat | UAddSat | USubSat => sb >= 4,
                 SMulHi | UMulHi => matches!(sb, 1 | 8),

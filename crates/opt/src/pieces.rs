@@ -78,6 +78,10 @@ fn run(body: &mut Body, constants: bool) -> Change {
 }
 
 fn join(f: &Function, run: &mut Vec<Store>, constants: bool, found: &mut Vec<(Vec<InstId>, InstId, Whole)>) {
+    if run.len() < 2 {
+        run.clear();
+        return;
+    }
     let last = run.last().map(|s| s.inst);
     run.sort_by_key(|s| s.at);
     let mut rest = &run[..];
@@ -101,9 +105,10 @@ fn join(f: &Function, run: &mut Vec<Store>, constants: bool, found: &mut Vec<(Ve
     run.clear();
 }
 
-fn traced(f: &Function, mut v: Value, mut k: u32) -> Vec<Byte> {
-    let mut all = vec![Byte::Of(v, k)];
-    while all.len() < DEEPEST {
+fn trace(f: &Function, mut v: Value, mut k: u32, all: &mut Vec<Byte>) {
+    let last = all.len() + DEEPEST;
+    all.push(Byte::Of(v, k));
+    while all.len() < last {
         let bytes = f.ty(v).bytes();
         if let Some(c) = f.as_iconst(v) {
             all.push(Byte::Is((c >> (8 * k)) as u8));
@@ -142,12 +147,21 @@ fn traced(f: &Function, mut v: Value, mut k: u32) -> Vec<Byte> {
             }
         }
     }
-    all
 }
 
 fn whole(f: &Function, stores: &[Store], bytes: u32, constants: bool) -> Option<Whole> {
-    let mut all: Vec<Vec<Byte>> = stores.iter().flat_map(|s| (0..s.bytes).map(|k| traced(f, s.value, k))).collect();
-    let known = |b: &Vec<Byte>| if let Some(Byte::Is(c)) = b.last() { Some(*c) } else { None };
+    if !constants && stores.iter().all(|s| f.as_iconst(s.value).is_some()) {
+        return None;
+    }
+    let mut traces: Vec<Byte> = Vec::with_capacity(4 * bytes as usize);
+    let mut ends = [0; 8];
+    for (at, (s, k)) in stores.iter().flat_map(|s| (0..s.bytes).map(move |k| (s, k))).enumerate() {
+        trace(f, s.value, k, &mut traces);
+        ends[at] = traces.len();
+    }
+    let mut all: [&[Byte]; 8] = std::array::from_fn(|k| &traces[if k == 0 { 0 } else { ends[k - 1].min(ends[k]) }..ends[k]]);
+    let all = &mut all[..bytes as usize];
+    let known = |b: &&[Byte]| if let Some(Byte::Is(c)) = b.last() { Some(*c) } else { None };
     if all.iter().all(|b| known(b).is_some()) {
         let c = all.iter().rev().fold(0u64, |c, b| c << 8 | known(b).unwrap() as u64);
         return constants.then(|| Whole::Constant(sext(c, 8 * bytes)));
@@ -160,7 +174,7 @@ fn whole(f: &Function, stores: &[Store], bytes: u32, constants: bool) -> Option<
         if filled < 2 || filled < all.len() && !matches!(filled, 2 | 4) || all[filled..].iter().any(|b| !b.contains(&Byte::Is(0))) {
             continue;
         }
-        for b in &all[0] {
+        for b in all[0] {
             let Byte::Of(from, first) = *b else { continue };
             if first + filled as u32 <= f.ty(from).bytes() && all[..filled].iter().zip(first..).all(|(b, k)| b.contains(&Byte::Of(from, k))) {
                 return Some(Whole::Cut { from, first, bytes: filled as u32, swapped });

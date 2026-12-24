@@ -95,6 +95,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::OwnedCode(id) => fx.closure(key, id, true),
         Part::Interrupt { closure, line } => fx.interrupt_entry(key, closure, line),
         Part::Interrupted { closure, line } => fx.interrupted(key, closure, line),
+        Part::Ended { closure, gets_code } => fx.ended(key, closure, gets_code),
         Part::Disposal(id) => fx.disposal(key, id),
         Part::ItemCode => fx.item_code(key),
         Part::Entry => fx.program_entry(false),
@@ -206,10 +207,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.return_place(r);
     }
     fn interrupt_entry(&mut self, key: InstKey, closure: u32, line: u32) {
+        let mut given: Vec<dream_ir::Value> = (0..self.abi.params.len()).map(|i| self.b.param(i)).collect();
+        if self.never_returns(key, closure) {
+            let (f, _) = self.cx.inst(InstKey { part: Part::Ended { closure, gets_code: given.len() > 1 }, ..key });
+            given.push(self.b.i64(line as i64));
+            self.b.call(dream_ir::Callee::Func(f), &given, &[]);
+            return self.b.term(dream_ir::Term::Unreachable);
+        }
         let (f, _) = self.cx.inst(InstKey { part: Part::Interrupted { closure, line }, ..key });
-        let given: Vec<dream_ir::Value> = (0..self.abi.params.len()).map(|i| self.b.param(i)).collect();
         self.b.call(dream_ir::Callee::Func(f), &given, &[]);
         self.b.ret(&[]);
+    }
+    fn never_returns(&self, key: InstKey, closure: u32) -> bool {
+        let c = &self.cx.bodies.body(key.def).unwrap().closures[ClosureId(closure)];
+        self.cx.mono_in_closure(key.def, closure, c.ret, key.args) == Ty::NEVER
+    }
+    fn ended(&mut self, key: InstKey, closure: u32, gets_code: bool) {
+        let block = self.b.ins(dream_ir::Inst::ThreadPtr);
+        let line = 1 + gets_code as usize;
+        for (i, from) in [Some(line), Some(0), gets_code.then_some(1)].into_iter().enumerate() {
+            if let Some(from) = from {
+                let given = self.b.param(from);
+                self.b.store(given, block, self.b.word_at((dream_ir::INTERRUPT_WORDS + i) as i32), Mem::natural(Type::I64));
+            }
+        }
+        let (f, _) = self.cx.inst(InstKey { part: Part::OwnedCode(closure), ..key });
+        self.b.call(dream_ir::Callee::Func(f), &[block], &[]);
+        self.b.term(dream_ir::Term::Unreachable);
     }
     fn interrupted(&mut self, key: InstKey, closure: u32, line: u32) {
         let block = self.b.ins(dream_ir::Inst::ThreadPtr);
@@ -373,6 +397,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             s.b.set(code, one);
         });
         if !self.b.dead() {
+            self.ends_program = !self.cx.opts.target.is_wasm() && !self.cx.opts.leaks;
             self.close_scopes(depth);
             let c = self.b.get(code);
             let il = self.lay(Ty::I32);

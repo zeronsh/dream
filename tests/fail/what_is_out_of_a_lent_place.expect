@@ -1,0 +1,29 @@
+error[E0714]: `what_is_out_of_a_lent_place.out_while_others_look` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_out_of_a_lent_place.dream:46:5
+   |
+46 |     others()
+   |     ^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_out_of_a_lent_place.used_after_others` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_out_of_a_lent_place.dream:54:5
+   |
+54 |     others()
+   |     ^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_out_of_a_lent_place.out_on_one_way` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_out_of_a_lent_place.dream:65:5
+   |
+65 |     others()
+   |     ^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_out_of_a_lent_place.out_while_a_word_is_written` needs `what was moved out of a place that is only `lent` is put back before a word is written that others read`, which is not proven
+  --> tests/fail/what_is_out_of_a_lent_place.dream:72:5
+   |
+72 |     atomic_store(word, 0u32)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+4 errors; `dream explain E0714` tells more

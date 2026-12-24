@@ -62,7 +62,7 @@ fn modules_below(folder: &Path, before: &str, found: &mut Vec<(PathBuf, String)>
 fn load_packages() -> (Program, SourceMap, Vec<Diag>, Vec<String>) {
     let mut sm = SourceMap::default();
     add_std(&mut sm, |_, text| text);
-    let mut names: Vec<String> = std::fs::read_dir(root().join("packages")).unwrap().map(|p| p.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(root().join("packages")).unwrap().map(|p| p.unwrap()).filter(|p| p.path().join("dream.toml").is_file()).map(|p| p.file_name().into_string().unwrap()).collect();
     names.sort();
     let uses: Vec<(String, u32)> = names.iter().cloned().zip(0..).collect();
     let mut members = vec![];
@@ -354,7 +354,7 @@ fn no_program_hands_an_address_to_a_package() {
     assert!(told.is_empty(), "every program can call this with numbers of its own, and the package takes them for addresses:\n{}", told.join("\n"));
 }
 
-const MISTAKES: [(&str, &str, &str); 34] = [
+const MISTAKES: [(&str, &str, &str); 46] = [
     ("std.vec", "self.ptr.add(n).store(move value)", "self.ptr.add(n + 1).store(move value)"),
     ("std.vec", "if n == self.cap { self.grow_for(1) }", ""),
     ("std.vec", "p.add(1).move_from(p, self.len -% index)", "p.add(1).move_from(p, self.len -% index +% 1)"),
@@ -389,6 +389,18 @@ const MISTAKES: [(&str, &str, &str); 34] = [
     ("std.alloc", "max((size +% 7) & ~7, SMALLEST_HOLE)", "max((size +% 7) & ~3, SMALLEST_HOLE)"),
     ("std.alloc", "addr_of(header.place().kind).store(kind)\n    addr_of(header.place().added)", "addr_of(header.place().added)"),
     ("std.alloc", "addr_of(header.place().previous).store(Large { at: 0 })\n", ""),
+    ("std.lock", "atomic_load(state) != MADE", "atomic_peek(state) != MADE"),
+    ("std.lock", "                    self.place.store(move value)\n                    settle(state, MADE)", "                    settle(state, MADE)\n                    self.place.store(move value)"),
+    ("std.lock", "if atomic_xchg(state, end) == AWAITED { futex_wake(state, EVERYONE) }", "atomic_put(state, end)"),
+    ("std.lock", "if atomic_cas(state, EMPTY, BEING_MADE).1 {", "if atomic_load(state) == EMPTY {"),
+    ("std.lock", "                    settle(state, EMPTY)\n", "                    settle(state, MADE)\n"),
+    ("std.lock", "atomic_replace<u32, ACQUIRE>(state, now, now + 1).1) {", "atomic_replace<u32, ACQUIRE>(state, now, now).1) {"),
+    ("std.lock", "atomic_change<u32, SUBTRACT, RELEASE>(state, 1) - 1", "atomic_change<u32, SUBTRACT, RELEASE>(state, 2) - 2"),
+    ("std.lock", "if unlikely(!atomic_replace<u32, ACQUIRE>(state, 0u32, CHANGED_BY_ONE).1)", "if unlikely(!atomic_replace<u32, ACQUIRE>(state, 0u32, 1u32).1)"),
+    ("std.sync", "if now == 0 && atomic_cas(at, 0u32, 1u32).1 { return }", "if now == 0 { return }"),
+    ("std.sync", "while atomic_xchg(at, 2u32) != 0 {", "while atomic_xchg(at, 2u32) == 2 {"),
+    ("std.crew", "        let at = c.place().line.take_first()\n        if on_windows() && at != 0 { atomic_store(doing, at) }\n        end_turn(turn)\n", "        end_turn(turn)\n        let at = c.place().line.take_first()\n        if on_windows() && at != 0 { atomic_store(doing, at) }\n"),
+    ("std.crew", "    take_turn(turn)\n    let was_there", "    let was_there"),
 ];
 
 #[test]

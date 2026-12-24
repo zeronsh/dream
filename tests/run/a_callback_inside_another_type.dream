@@ -1,0 +1,37 @@
+struct Own<F> { body: F }
+
+impl<F: move fn(i64) -> i64> Own<F> {
+    fn at(self, x: i64) -> i64 { (self.body)(x) }
+}
+
+fn run<F: move fn(i64) -> i64>(own: Own<F>, x: i64) -> i64 { (own.body)(x) }
+
+fn mapped<T, F: move fn(i64) -> T>(own: Own<F>) -> T { (own.body)(2) }
+
+fn risky<E, F: move fn(i64) -> i64 fails E>(own: Own<F>) -> i64
+    fails E
+{
+    (own.body)(2)?
+}
+
+fn twice<F: move fn(i64) -> i64>(body: F) -> i64 { body(body(1)) }
+
+fn of_a_number(body: fn(move fn(i64) -> i64) -> i64) -> i64 { body(move |x| x * 5) }
+
+fn passes<F: move fn(i64) -> i64>(own: Own<F>) -> i64 { run(own, 1) }
+
+@derive(Debug)
+struct Bad { by: i64 }
+
+fn main()
+    needs Alloc, Out
+{
+    let by = 2
+    let own = Own { body: move |x: i64| x * by }
+    Out.println("{run(own, 3)} {own.at(4)} {passes(own)}")
+    Out.println("{run(Own { body: move |x| x * by }, 5)}")
+    Out.println("{mapped(Own { body: move |x| x > 1 })}")
+    let failing = Own { body: move |x: i64| if x > 1 { fail Bad { by: x } } else { x } }
+    Out.println("{try risky(failing):?}")
+    Out.println("{of_a_number(twice)}")
+}

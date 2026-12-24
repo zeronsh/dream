@@ -21,6 +21,8 @@ impl String {
     }
     pub fn with_capacity(cap: usize) -> String
         needs Alloc
+        ensures result.len == 0
+        ensures result.bytes.cap == cap
     {
         String { bytes: Vec.with_capacity(cap) }
     }
@@ -162,7 +164,13 @@ impl String {
     @lang("String.free")
     @internal
     @inline
-    pub fn spare(mut self) -> mut [u8] { self.bytes.spare_slice() }
+    pub fn spare(mut self) -> mut [u8]
+        ensures self.len == old(self.len)
+        ensures self.bytes.cap == old(self.bytes.cap)
+        ensures self.len + result.len == self.bytes.cap
+    {
+        self.bytes.spare_slice()
+    }
     @internal
     @inline
     pub fn fill(mut self, count: usize) {

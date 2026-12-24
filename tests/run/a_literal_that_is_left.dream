@@ -1,0 +1,108 @@
+struct Two { words: Vec<i64>, more: i64, room: [i64; 4] }
+
+enum Kind { None, Held(Vec<i64>, Two) }
+
+fn counted(from: i64, n: i64) -> Vec<i64>
+    needs Alloc
+{
+    (from..from + n).iter().map(|v| v).collect()
+}
+
+fn returned(leaves: bool, n: i64) -> Two
+    needs Alloc
+{
+    Two {
+        words: counted(0, n)
+        more: {
+            if leaves { return Two { words: counted(100, n), more: 2, room: [1; 4] } }
+            1
+        }
+        room: [0; 4]
+    }
+}
+
+fn broken(leaves: bool, n: i64) -> Two
+    needs Alloc
+{
+    'all: loop {
+        break Two {
+            words: counted(0, n)
+            more: {
+                if leaves { break 'all Two { words: counted(200, n), more: 2, room: [1; 4] } }
+                1
+            }
+            room: [0; 4]
+        }
+    }
+}
+
+fn deferred(leaves: bool, n: i64, mut log: Vec<i64>) -> (Vec<i64>, i64, [i64; 4])
+    needs Alloc
+{
+    (
+        counted(0, n),
+        {
+            defer log.push(n)
+            if leaves { return (counted(300, n), 2, [1; 4]) }
+            1
+        },
+        [0; 4],
+    )
+}
+
+fn listed(leaves: bool, n: i64) -> [Vec<i64>; 3]
+    needs Alloc
+{
+    [
+        counted(0, n),
+        counted(10, n),
+        {
+            if leaves { return [counted(400, n), counted(410, n), counted(420, n)] }
+            counted(20, n)
+        },
+    ]
+}
+
+fn found(n: i64) -> Option<i64> { if n > 5 { None } else { Some(n) } }
+
+fn missing(n: i64) -> Option<Two>
+    needs Alloc
+{
+    Some(Two { words: counted(0, 4), more: found(n)?, room: [0; 4] })
+}
+
+fn nested(leaves: bool, n: i64) -> Kind
+    needs Alloc
+{
+    Held(counted(0, n), Two {
+        words: counted(10, n)
+        more: {
+            if leaves {
+                return Held(counted(500, n), Two { words: counted(510, n), more: 2, room: [1; 4] })
+            }
+            1
+        }
+        room: [0; 4]
+    })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var log: Vec<i64> = []
+    for leaves in [true, false] {
+        let a = returned(leaves, 5)
+        let b = broken(leaves, 5)
+        let c = deferred(leaves, 5, mut log)
+        let d = listed(leaves, 5)
+        let e = missing(if leaves { 7 } else { 3 })
+        let f = nested(leaves, 5)
+        let others: Vec<Vec<i64>> = (0..9).iter().map(|k| counted(9000 + k * 10, 5)).collect()
+        Out.println("{a.words:?} {b.words:?} {c.0:?}")
+        Out.println("{d[0]:?} {d[1]:?} {d[2]:?}")
+        if e is Some(e) { Out.println("{e.words:?} {e.more}") }
+        if f is Held(x, y) { Out.println("{x:?} {y.words:?} {y.more}") }
+        Out.println("{others[8]:?} {log:?}")
+    }
+}

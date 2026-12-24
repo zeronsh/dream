@@ -216,7 +216,7 @@
     ret
 .endm
 
-.macro TEXTS
+.macro TEXTS_ABOUT_NEEDS
 .Lcompiled_for:
     .asciz "fatal: this program was compiled for "
 .Land_needs:
@@ -225,6 +225,9 @@
     .asciz ", "
 .Lmissing_here:
     .asciz ", which this CPU does not have\n"
+.endm
+
+.macro TEXTS
 .Lpanic:
     .asciz "panic: "
 .Lstack_overflow:

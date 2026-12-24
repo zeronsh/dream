@@ -118,7 +118,7 @@ fn check(p: &Program<'_>, shape: &ImageShape) -> Result<(), LinkError> {
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let shape = p.module.image.ok_or_else(|| LinkError::Image { why: "nothing says how it looks".into() })?;
     check(p, &shape)?;
-    let plan = plan(p, pieces, |_| Home::Readonly)?;
+    let plan = plan(p, pieces, &options, |_| Home::Readonly)?;
     let m = Memory::new(p, &shape, &plan)?;
     let text = &plan.text;
     let writable_size = plan.globals.size(Home::Writable);
@@ -188,7 +188,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let entry = plan.entry.map_or(0, |entry| addresses.of(Sym::Func(entry)));
     let layout = m.layout(m.zeroed, entry, m.readonly[0] + plan.traps_in_readonly, m.readonly[0] + plan.names_in_readonly, &options);
-    let start_size = start::code(p.target).len();
+    let start_size = start::size(p.target, &options);
     let start = &mut image[text_offset as usize..][..start_size];
     start::put_bare(p.target, m.text[0], &layout, &options, start);
     if !is_x86 {

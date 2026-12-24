@@ -220,27 +220,54 @@ impl<'a> Fcx<'a> {
             self.well_formed(t, span);
             self.s.infer.unify(inst[from + i], t);
             if let GenericKind::Implicit(bound) = own[i].kind {
+                let wrong = self.diags.len();
                 self.fits_callback(t, bound.subst(inst), span);
+                if self.diags.len() > wrong {
+                    inst[from + i] = Ty::ERROR;
+                }
             }
         }
     }
 
-    fn fits_callback(&mut self, t: Ty, bound: Ty, span: Span) {
+    pub fn fits_callback(&mut self, t: Ty, bound: Ty, span: Span) {
         let bound = self.normalize(bound);
         let t = self.s.infer.shallow(t);
         let TyKind::Fn(want) = bound.kind() else { return };
         if t == Ty::ERROR {
             return;
         }
-        let is_owned = match t.kind() {
-            TyKind::Closure(..) => true,
-            TyKind::Fn(f) => f.kind == FnKind::Owned,
-            TyKind::Param(i, _) => matches!(self.generics.params[i as usize].kind, GenericKind::Implicit(b) if matches!(b.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)),
-            _ => false,
+        if matches!(t.kind(), TyKind::Infer(_)) {
+            self.callbacks.push((t, bound, span));
+            return;
+        }
+        let (kind, from) = match t.kind() {
+            TyKind::Closure(d, i, _) if d == self.owner => {
+                let c = &self.body.closures[ClosureId(i)];
+                (Some(c.kind), c.from.clone())
+            }
+            TyKind::Fn(f) => (Some(f.kind), f.from.to_vec()),
+            TyKind::Param(i, _) => match self.generics.params[i as usize].kind {
+                GenericKind::Implicit(b) if let TyKind::Fn(f) = b.kind() => (Some(f.kind), f.from.to_vec()),
+                _ => (None, vec![]),
+            },
+            _ => (None, vec![]),
         };
-        let is_same = self.callable(t).is_some_and(|(ps, ret, _, fails)| ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret) && fails.iter().all(|f| want.fails.contains(f)));
-        if !is_owned || !is_same {
-            self.mismatch(span, bound, t);
+        let mut unlisted = vec![];
+        let is_same = kind == Some(want.kind)
+            && from == want.from
+            && self.callable(t).is_some_and(|(ps, ret, _, fails)| {
+                let is_same = ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret);
+                self.bind_errors(want, &fails, &mut unlisted);
+                is_same
+            });
+        if !is_same || !unlisted.is_empty() {
+            let found = match (t.kind(), self.callable(t)) {
+                (TyKind::Closure(..), Some((ps, ret, _, fails))) => Ty::func_from(kind.unwrap(), &ps, ret, &[], &fails, &from),
+                _ => t,
+            };
+            self.mismatch(span, bound, found);
+        } else if let (TyKind::Closure(_, i, _), FnKind::Owned) = (t.kind(), want.kind) {
+            self.owns_what_it_uses(ClosureId(i), span);
         }
     }
 
@@ -489,7 +516,9 @@ impl<'a> Fcx<'a> {
                 if !self.s.infer.unify(args[0], i) {
                     self.mismatch(span, args[0], i);
                 }
-                self.s.infer.unify(slot, t);
+                if !self.s.infer.unify(slot, t) {
+                    self.mismatch(span, slot, t);
+                }
                 v
             }
             None => {
@@ -636,6 +665,14 @@ impl<'a> Fcx<'a> {
             let t = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, inst) };
             let ty = self.normalize(ty);
             self.require(ty, t, span);
+        }
+        for (i, g) in sig.generics.params.iter().enumerate() {
+            if let GenericKind::Implicit(b) = g.kind
+                && g.is_named
+                && !sig.params.iter().any(|p| matches!(p.ty.kind(), TyKind::Param(k, _) if k as usize == i))
+            {
+                self.fits_callback(inst[i], b.subst(inst), span);
+            }
         }
     }
     pub fn check_ghost(&mut self, def: DefId, sig: &FnSig, span: Span) {
@@ -886,7 +923,14 @@ impl<'a> Fcx<'a> {
                 return self.error(span);
             }
         }
-        self.s.infer.unify(slot, t);
+        if !self.s.infer.unify(slot, t) {
+            let known = self.s.infer.shallow(slot);
+            if known != Ty::ERROR {
+                let what = if let TyKind::Closure(..) = known.kind() { "that of another callback".to_string() } else { self.quoted(known) };
+                let note = "every closure has a type of its own: loop over each iterator on its own or collect both into a `Vec`, give each callback a type parameter of its own, or take it as `move fn(..)`";
+                self.diags.push(Diag::error("E0200", span, format!("the type that is wanted here is already {what}")).note(note));
+            }
+        }
         v
     }
     fn shallow_owned(&self, t: Ty) -> Ty {
@@ -981,8 +1025,11 @@ impl<'a> Fcx<'a> {
                         }
                         ids[i] = match self.implicit_bound(sig, sig.params[i].ty) {
                             Some((slot, b)) if matches!(b.kind(), TyKind::Adt(..)) => self.iterator_arg(ids[i], inst[slot], b.subst(&inst), span),
-                            Some((slot, _)) => {
-                                self.s.infer.unify(inst[slot], ft.params[i].1);
+                            Some((slot, b)) => {
+                                if !self.s.infer.unify(inst[slot], ft.params[i].1) {
+                                    self.mismatch(span, inst[slot], ft.params[i].1);
+                                }
+                                self.fits_callback(inst[slot], b.subst(&inst), span);
                                 ids[i]
                             }
                             None => {

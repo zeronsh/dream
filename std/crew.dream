@@ -4,7 +4,7 @@ use std.intrinsics.{
     atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause,
     slice_ptr, str_bytes
 }
-use std.memory.{lasting, lent}
+use std.memory.{aligned, guards, lasting, lent, parted, parts}
 use std.orders
 use std.ring.{CALL, READ, Request}
 use std.rt.{args, map_memory, refuse, unmap_memory}
@@ -15,10 +15,12 @@ use std.windows
 
 @internal
 pub const MOST_HELPERS: usize = 16
+
 const OFFICE_BYTES: usize = 4096
 const NAPS: u32 = 1
 @internal
 pub const HEARS_BELL: u32 = 2
+
 const NO_BELL: u32 = 0xffff_ffff
 const CREW_PLACE: usize = 1024
 
@@ -44,7 +46,7 @@ pub fn new_inbox() -> usize { inbox_with(NO_BELL) }
 fn inbox_with(bell_in: u32) -> usize {
     let at = map_memory(OFFICE_BYTES)
     inbox_at(at).store(Inbox { bell_in })
-    crew_at(at).store(Crew {})
+    int_to_ptr<u8>(at).add(CREW_PLACE).cast<Crew>().store(Crew {})
     at
 }
 
@@ -122,14 +124,18 @@ pub struct Errand {
     took: u64 = 0
 }
 
+struct Line {
+    first: usize = 0
+    last: usize = 0
+}
+
 struct Crew {
     turn: u32 = 0
     posted: u32 = 0
     idle: u32 = 0
     ending: u32 = 0
     count: usize = 0
-    first: usize = 0
-    last: usize = 0
+    line: Line = Line {}
     threads: [usize; MOST_HELPERS] = [0; MOST_HELPERS]
     doing: [usize; MOST_HELPERS] = [0; MOST_HELPERS]
     invariant count <= MOST_HELPERS
@@ -201,32 +207,57 @@ fn take_held(inbox: usize) -> usize {
 }
 
 fn crew_at(at: usize) -> ptr<Crew>
-    ensures lasting(result, 1)
+    ensures aligned<Crew>(at + CREW_PLACE) &&
+        guards(
+            addr_of(result.place().turn),
+            |v| v != 0 || parts(addr_of(result.place().turn), 1, 1)
+        ) &&
+        parted(addr_of(result.place().line), 1, addr_of(result.place().turn), 1) &&
+        lasting(addr_of(result.place().posted), 1) &&
+        lasting(addr_of(result.place().idle), 1) &&
+        lasting(addr_of(result.place().ending), 1) &&
+        lasting(addr_of(result.place().count), 1) &&
+        lasting(addr_of(result.place().threads), 1) &&
+        lasting(addr_of(result.place().doing), 1)
 {
     int_to_ptr<Crew>(at + CREW_PLACE)
 }
 
-fn append(c: ptr<Crew>, at: usize)
-    requires lent(c, 1)
-{
-    addr_of(errand_at(at).place().slip.next).store(0)
-    if c.peek().last == 0 {
-        addr_of(c.place().first).store(at)
-    } else {
-        addr_of(errand_at(c.peek().last).place().slip.next).store(at)
+impl Line {
+    fn append(mut self, at: usize) {
+        addr_of(errand_at(at).place().slip.next).store(0)
+        if self.last == 0 {
+            self.first = at
+        } else {
+            addr_of(errand_at(self.last).place().slip.next).store(at)
+        }
+        self.last = at
     }
-    addr_of(c.place().last).store(at)
-}
-
-fn take_first(c: ptr<Crew>) -> usize
-    requires lent(c, 1)
-{
-    let at = c.peek().first
-    if at == 0 { return 0 }
-    let next = errand_at(at).peek().slip.next
-    addr_of(c.place().first).store(next)
-    if next == 0 { addr_of(c.place().last).store(0) }
-    at
+    fn take_first(mut self) -> usize {
+        let at = self.first
+        if at == 0 { return 0 }
+        let next = errand_at(at).peek().slip.next
+        self.first = next
+        if next == 0 { self.last = 0 }
+        at
+    }
+    fn take_out(mut self, at: usize) -> bool {
+        var before = 0usize
+        var here = self.first
+        while here != 0 && here != at {
+            before = here
+            here = errand_at(here).peek().slip.next
+        }
+        if here == 0 { return false }
+        let next = errand_at(here).peek().slip.next
+        if before == 0 {
+            self.first = next
+        } else {
+            addr_of(errand_at(before).place().slip.next).store(next)
+        }
+        if next == 0 { self.last = before }
+        true
+    }
 }
 
 @internal
@@ -235,8 +266,8 @@ pub fn send_errand(crew: usize, at: usize) -> bool {
     let turn = addr_of(c.place().turn)
     let idle = addr_of(c.place().idle)
     take_turn(turn)
-    let waits = c.peek().first != 0
-    append(c, at)
+    let waits = c.peek().line.first != 0
+    c.place().line.append(at)
     end_turn(turn)
     if (waits || atomic_load(idle) == 0) && c.peek().count < MOST_HELPERS {
         let helper = c.peek().count
@@ -258,34 +289,20 @@ pub fn take_back(crew: usize, at: usize) -> bool {
     let c = crew_at(crew)
     let turn = addr_of(c.place().turn)
     take_turn(turn)
-    var before = 0usize
-    var here = c.peek().first
-    while here != 0 && here != at {
-        before = here
-        here = errand_at(here).peek().slip.next
-    }
-    if here != 0 {
-        let next = errand_at(here).peek().slip.next
-        if before == 0 {
-            addr_of(c.place().first).store(next)
-        } else {
-            addr_of(errand_at(before).place().slip.next).store(next)
-        }
-        if next == 0 { addr_of(c.place().last).store(before) }
-    }
+    let was_there = c.place().line.take_out(at)
     end_turn(turn)
-    here != 0
+    was_there
 }
 
 fn thread_of(c: ptr<Crew>, helper: usize) -> ptr<usize>
-    requires lasting(c, 1) && helper < MOST_HELPERS
+    requires lasting(addr_of(c.place().threads), 1) && helper < MOST_HELPERS
     ensures lasting(result, 1)
 {
     addr_of(c.place().threads).cast<usize>().add(helper)
 }
 
 fn doing_of(c: ptr<Crew>, helper: usize) -> ptr<usize>
-    requires lasting(c, 1) && helper < MOST_HELPERS
+    requires lasting(addr_of(c.place().doing), 1) && helper < MOST_HELPERS
     ensures lasting(result, 1)
 {
     addr_of(c.place().doing).cast<usize>().add(helper)
@@ -321,24 +338,25 @@ fn help(place: usize) -> usize {
     let c = crew_at(crew)
     let (turn, posted) = (addr_of(c.place().turn), addr_of(c.place().posted))
     let (idle, ending) = (addr_of(c.place().idle), addr_of(c.place().ending))
+    let doing = doing_of(c, helper)
     loop {
         let seen = atomic_load(posted)
         take_turn(turn)
-        let at = take_first(c)
-        if on_windows() && at != 0 { atomic_store(doing_of(c, helper), at) }
+        let at = c.place().line.take_first()
+        if on_windows() && at != 0 { atomic_store(doing, at) }
         end_turn(turn)
         if at != 0 {
-            let errand = errand_at(at)
-            let request = errand.peek().request
+            let request = errand_at(at).peek().request
             let start = sys.cycles()
             let result = if on_libc() && on_windows() && request.code == CALL {
                 windows.call_c(request.at)
             } else {
                 request.act()
             }
+            let errand = errand_at(at)
             addr_of(errand.place().slip.result).store(result)
             addr_of(errand.place().took).store(sys.cycles() -% start)
-            if on_windows() { is_over(doing_of(c, helper), at) }
+            if on_windows() { is_over(doing, at) }
             drop_in(crew, addr_of(errand.place().slip).address())
             continue
         }

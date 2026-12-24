@@ -158,7 +158,6 @@ impl Machine for Rv64 {
     const CTX: Reg = Reg(abi::CTX.0);
     const STACK: Reg = Reg(R::SP.0);
     const COPY_TEMP: Reg = Reg(F31.0);
-    const TAIL_TARGET: Reg = Reg(FREE.0);
     const PRESSURE: [u32; CLASSES] = [22, 30, 28];
     const HIGH_VECS: RegSet = RegSet(0);
     const MASK_REGS: RegSet = VECTORS;

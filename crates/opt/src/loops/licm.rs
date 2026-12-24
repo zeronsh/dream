@@ -7,7 +7,7 @@ use dream_base::{BitSet, FxHashMap, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
-const MAX_WRITES: usize = 64;
+const MAX_WRITES: usize = 256;
 
 pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut n = k.take(f);

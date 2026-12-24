@@ -248,6 +248,9 @@ impl Decoder<'_> {
     fn one(&mut self) -> Res<Decoded> {
         let (mut rep, mut repne, mut lock) = (false, false, false);
         let mut b = self.byte()?;
+        while b == 0x3e {
+            b = self.byte()?;
+        }
         loop {
             match b {
                 0x66 => self.wide16 = true,

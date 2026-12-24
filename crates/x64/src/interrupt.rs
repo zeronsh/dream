@@ -2,12 +2,48 @@ use crate::abi::CALLER_SAVED;
 use crate::asm::{Alu, Asm, L, Mem, Sz, vop};
 use crate::obj::Code;
 use crate::{Reg, RegSet};
-use dream_ir::{BLOCK_OF_INTERRUPTS_WORD, FuncId, Sym};
+use dream_ir::{InterruptAnswer, BLOCK_OF_INTERRUPTS_WORD, Sym};
 
 const PUSHED_BY_THE_CPU: u32 = 40;
 const LOST_TO_ALIGNMENT: u32 = 8;
 
-pub fn entry(target: FuncId, clobbers: u64, gets_code: bool, wide: bool) -> Code {
+fn enter(a: &mut Asm) {
+    a.mov(Sz::Q, Reg::RAX, Mem::base(Reg::RAX, 8 * BLOCK_OF_INTERRUPTS_WORD as i32));
+    a.set_thread_ptr(Reg::RAX, Reg::RAX);
+}
+
+fn finished(mut a: Asm, target: dream_ir::FuncId, below: u32) -> Code {
+    let mut c = a.finish(false);
+    c.frame_size = LOST_TO_ALIGNMENT + PUSHED_BY_THE_CPU + below;
+    c.callees = vec![target];
+    c.align_log2 = 4;
+    c
+}
+
+fn last_entry(target: dream_ir::FuncId, gets_code: bool, line: u32) -> Code {
+    let code = gets_code as u32 * 8;
+    let room = (PUSHED_BY_THE_CPU + code).next_multiple_of(16) - PUSHED_BY_THE_CPU - code;
+    let mut a = Asm::new();
+    a.thread_ptr(Reg::RAX);
+    enter(&mut a);
+    a.lea(Sz::Q, Reg::RDI, Mem::base(Reg::RSP, code as i32));
+    if gets_code {
+        a.mov(Sz::Q, Reg::RSI, Mem::base(Reg::RSP, 0));
+    }
+    a.mov_imm(if gets_code { Reg::RDX } else { Reg::RSI }, line as i64);
+    if room > 0 {
+        a.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, room as i32);
+    }
+    a.call(Sym::Func(target));
+    a.ud2();
+    finished(a, target, code + room)
+}
+
+pub fn entry(answer: InterruptAnswer, clobbers: u64, wide: bool) -> Code {
+    let InterruptAnswer { target, code: gets_code, line } = answer;
+    if let Some(line) = line {
+        return last_entry(target, gets_code, line);
+    }
     let needed = RegSet::of(if gets_code { &[Reg::RAX, Reg::RDI, Reg::RSI] } else { &[Reg::RAX, Reg::RDI] });
     let changed = RegSet::from_bits(clobbers).inter(CALLER_SAVED).union(needed);
     let words: Vec<Reg> = changed.iter().filter(|r| r.0 < 16).collect();
@@ -23,8 +59,7 @@ pub fn entry(target: FuncId, clobbers: u64, gets_code: bool, wide: bool) -> Code
     words.iter().for_each(|r| a.push(*r));
     a.thread_ptr(Reg::RAX);
     a.push(Reg::RAX);
-    a.mov(Sz::Q, Reg::RAX, Mem::base(Reg::RAX, 8 * BLOCK_OF_INTERRUPTS_WORD as i32));
-    a.set_thread_ptr(Reg::RAX, Reg::RAX);
+    enter(&mut a);
     if room > 0 {
         a.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, room as i32);
     }
@@ -47,9 +82,5 @@ pub fn entry(target: FuncId, clobbers: u64, gets_code: bool, wide: bool) -> Code
         a.lea(Sz::Q, Reg::RSP, Mem::base(Reg::RSP, 8));
     }
     a.iretq();
-    let mut c = a.finish(false);
-    c.frame_size = LOST_TO_ALIGNMENT + PUSHED_BY_THE_CPU + code + pushed + room;
-    c.callees = vec![target];
-    c.align_log2 = 4;
-    c
+    finished(a, target, code + pushed + room)
 }

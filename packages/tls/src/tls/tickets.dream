@@ -1,16 +1,15 @@
 @trusted
 
 use std.alloc.{give_bytes, take_bytes}
-use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, mut_slice_from_raw, size_of}
+use std.intrinsics.{addr_of, atomic_cas, atomic_load, int_to_ptr, size_of}
 use std.option.Option
-use std.memory.lasting
+use std.memory.{aligned, guards, parted, parts}
 use std.sync.{end_turn, take_turn}
 use std.thread.first_block
 
 const SHELF_WORD: usize = 199
 const ROOM: usize = 65536 - 8192
 const PLACES: usize = 32
-const TURN_BYTES: usize = 64
 
 @internal
 pub struct Terms {
@@ -118,33 +117,63 @@ impl Shelf {
     }
 }
 
-fn shelf(makes: bool) -> Option<usize> {
-    let word = first_block().add(SHELF_WORD)
-    let known = atomic_load(word)
-    if known != 0 { return Some(known) }
-    if !makes { return None }
-    let bytes = TURN_BYTES + size_of<Shelf>()
-    let at = take_bytes(bytes)
-    mut_slice_from_raw(int_to_ptr<u8>(at), bytes).fill(0)
-    int_to_ptr<Shelf>(at + TURN_BYTES).change(|mut shelf| { shelf.places = [None; 32] })
-    let (other, is_first) = atomic_cas(word, 0, at)
-    if is_first { return Some(at) }
-    give_bytes(at, bytes)
-    Some(other)
+@align(64)
+struct Kept {
+    turn: u32
+    shelf: Shelf
 }
 
-fn turn_at(at: usize) -> ptr<u32>
-    ensures lasting(result, 1)
+struct Cupboard {
+    at: ptr<Kept>
+    invariant guards(addr_of(at.place().turn), |v| v != 0 || parts(addr_of(at.place().turn), 1, 1))
+    invariant parted(addr_of(at.place().shelf), 1, addr_of(at.place().turn), 1)
+}
+
+impl Copy for Cupboard {}
+
+fn word_of_the_shelf() -> ptr<usize>
+    ensures guards(
+        result,
+        |at| at == 0 ||
+            aligned<Kept>(at) &&
+                guards(
+                    addr_of(int_to_ptr<Kept>(at).place().turn),
+                    |v| v != 0 || parts(addr_of(int_to_ptr<Kept>(at).place().turn), 1, 1)
+                ) &&
+                parted(
+                    addr_of(int_to_ptr<Kept>(at).place().shelf),
+                    1,
+                    addr_of(int_to_ptr<Kept>(at).place().turn),
+                    1
+                )
+    )
 {
-    int_to_ptr<u32>(at)
+    first_block().add(SHELF_WORD)
+}
+
+fn cupboard(makes: bool) -> Option<Cupboard> {
+    let word = word_of_the_shelf()
+    let known = atomic_load(word)
+    if known != 0 { return Some(Cupboard { at: int_to_ptr<Kept>(known) }) }
+    if !makes { return None }
+    let at = take_bytes(size_of<Kept>())
+    let fresh = int_to_ptr<Kept>(at)
+    fresh.store(Kept {
+        turn: 0,
+        shelf: Shelf { places: [None; 32], count: 0, used: 0, bytes: [0; ROOM] }
+    })
+    let (other, is_first) = atomic_cas(word, 0, at)
+    if is_first { return Some(Cupboard { at: fresh }) }
+    give_bytes(at, size_of<Kept>())
+    Some(Cupboard { at: int_to_ptr<Kept>(other) })
 }
 
 fn with_shelf<R>(makes: bool, f: once fn(mut Shelf) -> R) -> Option<R> {
-    let at = shelf(makes)?
-    let turn = turn_at(at)
+    let kept = cupboard(makes)?.at
+    let turn = addr_of(kept.place().turn)
     take_turn(turn)
     defer end_turn(turn)
-    Some(int_to_ptr<Shelf>(at + TURN_BYTES).change(f))
+    Some(f(mut kept.place().shelf))
 }
 
 @internal

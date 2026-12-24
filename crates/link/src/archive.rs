@@ -109,7 +109,7 @@ impl Symbols {
 }
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
-    let plan = plan(p, pieces, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
+    let plan = plan(p, pieces, &options, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
     let exports = exported(p, &plan);
     let names: Vec<&str> = exports.iter().map(|e| &*e.name).collect();
     Ok(match p.target.os {
@@ -174,7 +174,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     }
     let thread_slot = symbols.add("dream_thread_slot", THREAD_LOCAL, THREAD_SLOT_SECTION, 0, start::SIZE_OF_THREAD_PLACE);
     assert_eq!(thread_slot, THREAD_SLOT_SYMBOL);
-    let start_size = start::code(p.target).len() as u64;
+    let start_size = start::size(p.target, &options) as u64;
     let offsets: FxHashMap<FuncId, u64> = text.functions.iter().map(|f| (f.function, f.offset as u64)).collect();
     if options.symbols {
         symbols.add("dream_attach", FUNCTION, TEXT, 0, start_size);
@@ -287,7 +287,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         for at in start::thread_slots_in_library(p.target) {
             in_text.add(at - 4, R_GOTTPOFF, THREAD_SLOT_SYMBOL, -4);
         }
-        let params = start_size - start::X86_64_LIBRARY_PARAMS as u64;
+        let params = start::params_of_x86_library(p.target) as u64;
         for (i, (section, at)) in places.into_iter().enumerate() {
             let place = params + i as u64 * 8;
             in_text.add(place, R_PC64, section as u32, (at + place) as i64);

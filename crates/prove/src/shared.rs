@@ -198,7 +198,7 @@ impl<'p> Shared<'p> {
         let of_text = self.p.impls.get(&self.p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Inherent) && i.ty.as_adt().is_some_and(|(t, _)| t == self.ids.text));
         of_text && self.p.fns.get(&d).is_some_and(|s| s.generics.params.is_empty())
     }
-    fn is_alloc(&self, service: Ty) -> bool {
+    pub fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.ids.alloc)
     }
     fn is_shared(&self, t: Ty) -> bool {
@@ -374,7 +374,7 @@ impl<'p> Shared<'p> {
         implied(self.p, b, e, &mut |callee| out.extend(self.run_by(callee)));
         out
     }
-    fn called(&self, d: DefId) -> Vec<DefId> {
+    pub fn called(&self, d: DefId) -> Vec<DefId> {
         let Some(b) = self.p.body(d) else { return vec![] };
         b.exprs.ids().flat_map(|e| self.called_at(b, e)).collect()
     }
@@ -523,6 +523,9 @@ fn touch(op: Intrinsic) -> Touch {
     }
 }
 
+pub fn asks_others(op: Intrinsic) -> bool {
+    matches!(touch(op), Touch::Acts | Touch::Varies)
+}
 pub fn reads_contents(op: Intrinsic) -> bool {
     matches!(touch(op), Touch::Reads | Touch::Varies)
 }
@@ -642,6 +645,7 @@ impl Own {
         let mut doing = Doing { shared: sig.is_some_and(|s| s.params.iter().any(|p| sh.is_shared(p.ty))), ..Doing::default() };
         let (mut next, mut seen, mut asked) = (vec![], FxHashSet::default(), FxHashSet::default());
         let mut implicit = FxHashSet::default();
+        let formed = only_formed(b);
         for (i, e) in b.exprs.raw.iter().enumerate() {
             doing.stirs = doing.stirs || stirs_alone(sh.p, b, ExprId(i as u32));
             match e.kind {
@@ -659,7 +663,7 @@ impl Own {
                 }
                 ExprKind::Call { callee: Callee::Service { service, .. }, .. } => doing.also(Doing { unsteady: true, stirs: true, varies: !sh.is_alloc(service), ..Doing::default() }),
                 ExprKind::Call { callee: Callee::Value(f), .. } => doing.also(Doing { unsteady: true, stirs: true, varies: !given(b, f), ..Doing::default() }),
-                ExprKind::Intrinsic { op, .. } => doing.touch(op),
+                ExprKind::Intrinsic { op, .. } if !formed.contains(&ExprId(i as u32)) => doing.touch(op),
                 _ => {}
             }
             implied(sh.p, b, ExprId(i as u32), &mut |callee| match callee {
@@ -742,11 +746,23 @@ impl Reach<'_, '_> {
     }
 }
 
+fn only_formed(b: &Body) -> FxHashSet<ExprId> {
+    let whole = |mut e: ExprId| {
+        while let ExprKind::Field(x, _) = b.exprs[e].kind {
+            e = x;
+        }
+        matches!(b.exprs[e].kind, ExprKind::Intrinsic { op: Intrinsic::PtrLoad | Intrinsic::PtrPeek, .. }).then_some(e)
+    };
+    let of = |e: &Expr| if let ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } = e.kind { whole(b.expr_lists[args][0]) } else { None };
+    b.exprs.raw.iter().filter_map(of).collect()
+}
+
 pub fn deeds(p: &Program, b: &Body) -> Hash128 {
     let mut h = StableHasher::default();
     let stirs = (0..b.exprs.len()).any(|i| stirs_alone(p, b, ExprId(i as u32)));
     h.u32(stirs as u32);
-    for e in &b.exprs.raw {
+    let formed = only_formed(b);
+    for (i, e) in b.exprs.iter_enumerated() {
         match e.kind {
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => _ = h.u32(1).u32(def.0),
             ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => {
@@ -756,7 +772,7 @@ pub fn deeds(p: &Program, b: &Body) -> Hash128 {
             ExprKind::Call { callee: Callee::Service { service, .. }, .. } => _ = h.u32(3).u32(service.0),
             ExprKind::Call { callee: Callee::Value(f), .. } => _ = h.u32(4 + given(b, f) as u32),
             ExprKind::FnItem(def, _) => _ = h.u32(6).u32(def.0),
-            ExprKind::Intrinsic { op, .. } => _ = h.u32(7).u32(steady(op) as u32).u32(touch(op) as u32),
+            ExprKind::Intrinsic { op, .. } => _ = h.u32(7).u32((steady(op) || formed.contains(&i)) as u32).u32(touch(op) as u32),
             _ => {}
         }
     }
@@ -815,6 +831,6 @@ pub fn simple(b: &Body, e: ExprId, steps: bool) -> bool {
     all
 }
 
-fn model_of(t: Ty) -> Option<DefId> {
+pub fn model_of(t: Ty) -> Option<DefId> {
     if let TyKind::Fn(f) = t.kind() { Some(f.like).filter(|d| d.is_some()) } else { None }
 }

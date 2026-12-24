@@ -158,7 +158,6 @@ impl Index {
         true
     }
 
-    @cold
     @noinline
     fn grow(mut self)
         needs Alloc

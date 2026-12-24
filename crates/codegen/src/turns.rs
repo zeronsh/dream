@@ -1,13 +1,32 @@
 use crate::color::{Coloring, FixedUse, Groups, UNSET};
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan};
-use std::collections::BTreeMap;
 
 const FARTHEST: usize = 48;
 const PATIENCE: usize = 12;
 const ROUNDS: usize = 2;
 const EFFORT: usize = 256;
 const SHARE: f32 = 1e-3;
+const CLOSED: u32 = u32::MAX;
+
+fn all_at(regs: &[u8], wanted: u8, mut found: impl FnMut(usize)) {
+    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let (eights, rest) = regs.as_chunks::<8>();
+    let pattern = u64::from_le_bytes([wanted; 8]);
+    for (k, eight) in eights.iter().enumerate() {
+        let other = u64::from_le_bytes(*eight) ^ pattern;
+        let mut same = !((other & LOW) + LOW | other | LOW);
+        while same != 0 {
+            found(8 * k + same.trailing_zeros() as usize / 8);
+            same &= same - 1;
+        }
+    }
+    for (k, r) in rest.iter().enumerate() {
+        if *r == wanted {
+            found(8 * eights.len() + k);
+        }
+    }
+}
 
 struct Room {
     first: u32,
@@ -24,10 +43,13 @@ struct Turner<'a, M: Machine> {
     fixed: &'a [FixedUse],
     fixed_of: Groups<u32>,
     halves_lost: &'a [(u32, u128)],
-    rooms: BTreeMap<u32, Room>,
+    rooms: Vec<Room>,
+    room_of: Vec<u32>,
     turned: Vec<bool>,
     changed: Vec<u32>,
     left: usize,
+    trail: Vec<Turn>,
+    pulled: Vec<(f32, u32, u8)>,
 }
 
 struct Turn {
@@ -43,7 +65,7 @@ pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Gro
         return;
     }
     let fixed_of = Groups::new(n, fixed.iter().enumerate().filter(|(_, x)| x.frag != MEM).map(|(k, x)| (x.frag, k as u32)));
-    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: BTreeMap::new(), turned: vec![false; n], changed: vec![], left: EFFORT * n };
+    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pulled: vec![] };
     for _ in 0..ROUNDS {
         wishing.iter().for_each(|(_, i)| t.improve(*i));
         again.fill(false);
@@ -86,9 +108,10 @@ impl<M: Machine> Turner<'_, M> {
         x.start < x.end && self.reg(i) < UNSET
     }
 
-    fn open(&mut self, b: MBlock) {
-        if self.rooms.contains_key(&b.0) {
-            return;
+    fn open(&mut self, b: MBlock) -> usize {
+        let known = self.room_of[b.0 as usize];
+        if known != CLOSED {
+            return known as usize;
         }
         let first = self.p.frags.partition_point(|x| x.block < b) as u32;
         let last = self.p.frags.partition_point(|x| x.block <= b) as u32;
@@ -109,7 +132,9 @@ impl<M: Machine> Turner<'_, M> {
             }
         }
         self.left = self.left.saturating_sub(busy.len() + (last - first) as usize);
-        self.rooms.insert(b.0, Room { first, last, start, busy });
+        self.room_of[b.0 as usize] = self.rooms.len() as u32;
+        self.rooms.push(Room { first, last, start, busy });
+        self.rooms.len() - 1
     }
 
     fn fits(&self, room: &Room, i: u32, to: u8) -> bool {
@@ -133,10 +158,9 @@ impl<M: Machine> Turner<'_, M> {
     }
 
     fn swap(&mut self, i: u32, to: u8, trail: &mut Vec<Turn>) -> bool {
-        let b = self.frag(i).block;
-        self.open(b);
+        let room = self.open(self.frag(i).block);
         let from = self.reg(i);
-        let (room, begun) = (&self.rooms[&b.0], trail.len());
+        let (room, begun) = (&self.rooms[room], trail.len());
         trail.push(Turn { frag: i, from });
         let mut k = begun;
         while let Some(&Turn { frag: i, from: own }) = trail.get(k) {
@@ -148,12 +172,13 @@ impl<M: Machine> Turner<'_, M> {
             }
             let x = *self.frag(i);
             self.left = self.left.saturating_sub((room.last - room.first) as usize);
-            for (j, _) in (room.first..).zip(&self.out.reg[room.first as usize..room.last as usize]).filter(|(_, r)| **r == other) {
+            all_at(&self.out.reg[room.first as usize..room.last as usize], other, |k| {
+                let j = room.first + k as u32;
                 let y = self.frag(j);
                 if y.start < x.end && x.start < y.end && trail[begun..].iter().all(|t| t.frag != j) {
                     trail.push(Turn { frag: j, from: other });
                 }
-            }
+            });
         }
         true
     }
@@ -203,8 +228,7 @@ impl<M: Machine> Turner<'_, M> {
     }
 
     fn follow(&mut self, i: u32, to: u8, wanted: f32) -> bool {
-        let mut trail: Vec<Turn> = vec![];
-        let mut pulled: Vec<(f32, u32, u8)> = vec![];
+        let (mut trail, mut pulled) = (std::mem::take(&mut self.trail), std::mem::take(&mut self.pulled));
         let (mut gain, mut best, mut tries) = (0.0f32, (wanted * SHARE, 0), 0);
         let both = self.reg(i) ^ to;
         let mut next = Some(i);
@@ -221,9 +245,18 @@ impl<M: Machine> Turner<'_, M> {
                 break;
             }
             self.left = self.left.saturating_sub(2 * pulled.len());
-            pulled.retain(|&(_, j, from)| !self.turned[j as usize] && self.reg(j) == from);
-            let strongest = (0..pulled.len()).max_by(|&a, &b| pulled[a].0.total_cmp(&pulled[b].0).then(b.cmp(&a)));
-            next = strongest.map(|k| pulled.remove(k)).filter(|x| self.movable(x.1)).map(|x| x.1);
+            let (mut strongest, mut kept): (Option<(usize, f32)>, usize) = (None, 0);
+            pulled.retain(|&(w, j, from)| {
+                let stays = !self.turned[j as usize] && self.reg(j) == from;
+                if stays {
+                    if strongest.is_none_or(|s| w.total_cmp(&s.1).is_gt()) {
+                        strongest = Some((kept, w));
+                    }
+                    kept += 1;
+                }
+                stays
+            });
+            next = strongest.map(|s| pulled.remove(s.0)).filter(|x| self.movable(x.1)).map(|x| x.1);
         }
         for t in &trail {
             self.turned[t.frag as usize] = false;
@@ -232,11 +265,14 @@ impl<M: Machine> Turner<'_, M> {
             self.out.reg[t.frag as usize] = t.from;
         }
         self.changed.extend(trail.iter().map(|t| t.frag));
+        trail.clear();
+        pulled.clear();
+        (self.trail, self.pulled) = (trail, pulled);
         best.1 > 0
     }
 
     fn settle(&mut self) {
-        for (_, room) in std::mem::take(&mut self.rooms) {
+        for room in std::mem::take(&mut self.rooms) {
             let at = room.start as usize;
             self.out.occ[at..at + room.busy.len()].copy_from_slice(&room.busy);
             for i in room.first..room.last {

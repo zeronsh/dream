@@ -1,0 +1,27 @@
+error[E0111]: there is no `expected` in scope
+ --> tests/fail/a_check_with_parentheses.dream:4:36
+  |
+4 |     let ok = match twice(2) { 4 => expected(twice(3) == 6), _ => false }
+  |                                    ^^^^^^^^
+
+error[E0111]: a test checks with the statement `expect a == b`, without parentheses
+ --> tests/fail/a_check_with_parentheses.dream:5:18
+  |
+5 |     let other = [expect(twice(4) == 8)]
+  |                  ^^^^^^
+  = try: let other = [expect twice(4) == 8]
+
+error[E0111]: a test checks with the statement `expect a == b`, without parentheses
+ --> tests/fail/a_check_with_parentheses.dream:6:16
+  |
+6 |     let last = expect(twice(4) == 8, "eight") || expect()
+  |                ^^^^^^
+  = try: let last = expect twice(4) == 8 || expect()
+
+error[E0111]: there is no `expect` in scope
+ --> tests/fail/a_check_with_parentheses.dream:6:50
+  |
+6 |     let last = expect(twice(4) == 8, "eight") || expect()
+  |                                                  ^^^^^^
+
+4 errors; `dream explain E0111` tells more

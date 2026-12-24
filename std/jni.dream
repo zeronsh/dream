@@ -8,7 +8,7 @@ use std.intrinsics.{
 }
 use std.macros.{Code, MacroError, Module, Parser, Token, TokenKind, Tokens}
 use std.mem.Plain
-use std.memory.agreed
+use std.memory.{agreed, aligned, lasting}
 use std.option.Option
 use std.rt.panic
 use std.string.String
@@ -534,6 +534,20 @@ pub struct Kept<S> {
     state: S
 }
 
+@inline
+fn box_at<S>(at: usize) -> ptr<Kept<S>>
+    ensures aligned<Kept<S>>(at) && lasting(result, 1)
+{
+    int_to_ptr<Kept<S>>(at)
+}
+
+@inline
+fn door_of(at: usize) -> ptr<usize>
+    ensures aligned<usize>(at) && lasting(result, 2)
+{
+    int_to_ptr<usize>(at)
+}
+
 @cold
 @noinline
 fn still_runs() -> never {
@@ -543,7 +557,7 @@ fn still_runs() -> never {
 @internal
 @inline
 pub fn opened(at: usize, changes: bool) {
-    let room = int_to_ptr<usize>(at)
+    let room = door_of(at)
     let me = thread_ptr().address()
     let more = if changes { HOLDS_STILL + 1 } else { 1 }
     var depth = more
@@ -560,7 +574,7 @@ pub fn opened(at: usize, changes: bool) {
 @internal
 @inline
 pub fn closed(at: usize) {
-    let room = int_to_ptr<usize>(at)
+    let room = door_of(at)
     let depth = room.add(1).load()
     if depth % HOLDS_STILL == 1 { atomic_store(room, 0) } else { room.add(1).store(depth - 1) }
 }
@@ -575,18 +589,18 @@ pub fn boxed<S: Plain>(state: S) -> usize {
 
 @internal
 @inline
-pub fn reading<S, R>(at: usize, run: once fn(S) -> R) -> R {
+pub fn reading<S: Plain, R>(at: usize, run: once fn(S) -> R) -> R {
     opened(at, false)
     defer closed(at)
-    run(int_to_ptr<Kept<S>>(at).peek().state)
+    run(box_at<S>(at).peek().state)
 }
 
 @internal
 @inline
-pub fn changing<S, R>(at: usize, run: once fn(mut S) -> R) -> R {
+pub fn changing<S: Plain, R>(at: usize, run: once fn(mut S) -> R) -> R {
     opened(at, true)
     defer closed(at)
-    addr_of(int_to_ptr<Kept<S>>(at).place().state).change(run)
+    addr_of(box_at<S>(at).place().state).change(run)
 }
 
 @internal

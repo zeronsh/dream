@@ -396,6 +396,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn for_next(&mut self, c: Consumer, p: Place, l: Lay, method: Option<(DefId, Tys)>) {
+        if self.b.dead() {
+            return;
+        }
         let p = match p {
             Place::Val(v) => self.new_vars(l, &v),
             p => p,

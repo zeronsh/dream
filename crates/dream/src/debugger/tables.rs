@@ -78,18 +78,7 @@ pub struct Stop {
 
 impl Tables {
     pub fn of(o: &Options, text: &[(String, u64, u64)]) -> Option<Tables> {
-        let now = Tables::compute(o, text, Library::std().ok()?)?;
-        if now.fits() {
-            return Some(now);
-        }
-        Tables::compute(o, text, Library::default()).filter(Tables::fits).or(Some(now))
-    }
-
-    fn fits(&self) -> bool {
-        self.placed.iter().all(|(_, len, f)| f.is_none_or(|f| self.code[f.0 as usize].as_ref().is_some_and(|c| c.0.bytes.len() as u64 == *len)))
-    }
-
-    fn compute(o: &Options, text: &[(String, u64, u64)], library: Library) -> Option<Tables> {
+        let library = Library::std().ok()?;
         let project = Project::locate(o).ok()?;
         let files = project.files(o).ok()?;
         let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
@@ -105,12 +94,13 @@ impl Tables {
         let (checked, _) = dream_sema::check_by_owner(library.checked, &loaded.asts, sources, options);
         let checked = Box::leak(Box::new(checked));
         let program = checked.program_mut();
+        program.std_is_built_in = loaded.std_is_built_in;
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         dream_borrow::check_tracked(program, &users);
         let proofs = store.as_ref().map(Proofs);
-        dream_prove::prove_and_keep(program, prove_options(o, first), proofs.as_ref().map(|c| c as _));
+        dream_prove::prove_and_keep(program, prove_options(o, loaded, first), proofs.as_ref().map(|c| c as _));
         let program: &'static Program = program;
-        let recorded = dream_lower::lower_recorded(program, sources, lower_options(o, program))?;
+        let recorded = dream_lower::lower_recorded(program, Box::leak(Box::new(dream_prove::OnDemand::new(program))), sources, lower_options(o, program))?;
         let module = &recorded.module;
         let code: Vec<_> = par_map(module.bodies.len(), 8, |i| {
             let id = FuncId(i as u32);

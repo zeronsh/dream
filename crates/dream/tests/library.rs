@@ -133,6 +133,39 @@ fn a_library_is_made_before_the_image_is_there() {
 }
 
 #[test]
+fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
+    let at = Installed::new("same-bytes");
+    let images = ["std", "std32"].map(|name| at.dir.join("bin/dream").with_extension(name));
+    let held = images.clone().map(|image| image.with_added_extension("new"));
+    held.iter().for_each(|h| std::fs::write(h, []).unwrap());
+    std::fs::create_dir_all(at.dir.join("own/shapes")).unwrap();
+    std::fs::write(at.dir.join("own/main.dream"), "use shapes.round.area\n\nfn main(args: [str])\n    needs Out, Fs, Alloc\n{\n    let text = Fs.read_text(args[0]) else { \"\".to_string() }\n    Out.println(\"{area(text.len as f64)} {args[text.len]}\")\n}\n").unwrap();
+    std::fs::write(at.dir.join("own/shapes/round.dream"), "pub fn area(r: f64) -> f64 { (r * r * 3.14).sqrt() }\n").unwrap();
+    let programs = ["tests/run/hello.dream", "tests/run/derives.dream", "bench/programs/json.dream"].map(|p| repository().join(p)).into_iter().chain([at.dir.join("own/main.dream")]);
+    let programs: Vec<PathBuf> = programs.collect();
+    let build = |program: &Path, options: &[&str], waits: bool| {
+        let output = at.dir.join("program");
+        let mut c = Command::new(at.dir.join("bin/dream"));
+        c.args(["build", "--no-cache", "-o"]).arg(&output).args(options).arg(program).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache"));
+        if waits {
+            c.env("DREAM_WAITS_FOR_STD", "1");
+        }
+        let built = c.output().unwrap();
+        assert!(built.status.success(), "{} {options:?}: {}", program.display(), String::from_utf8_lossy(&built.stderr));
+        std::fs::read(output).unwrap()
+    };
+    let ways = [&["--release", "--target=x86_64-linux"][..], &["--debug", "--target=x86_64-linux"], &["--small", "--target=aarch64-macos"], &["--release", "--target=wasm32-wasi"], &["--debug", "--target=wasm32-wasi"]];
+    let all = || ways.iter().flat_map(|w| programs.iter().map(move |p| (p, *w)));
+    let before: Vec<Vec<u8>> = all().map(|(p, w)| build(p, w, false)).collect();
+    assert!(!images.iter().any(|i| i.exists()));
+    held.iter().for_each(|h| std::fs::remove_file(h).unwrap());
+    let after: Vec<Vec<u8>> = all().map(|(p, w)| build(p, w, true)).collect();
+    assert!(images.iter().all(|i| i.is_file()));
+    let other: Vec<String> = all().zip(before.iter().zip(&after)).filter(|(_, (a, b))| a != b).map(|((p, w), (a, b))| format!("{} {w:?}: {} bytes without the image, {} with it", p.display(), a.len(), b.len())).collect();
+    assert!(other.is_empty(), "{}", other.join("\n"));
+}
+
+#[test]
 fn compilers_that_start_at_once_make_one_image() {
     let at = Installed::new("at-once");
     let all: Vec<_> = (0..4).map(|_| at.within("", true).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();

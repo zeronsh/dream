@@ -1019,7 +1019,7 @@ fn relaxation_shrinks() {
 }
 
 fn without_prefixes(text: &str) -> String {
-    text.split(' ').filter(|w| !w.starts_with("rex") && !matches!(*w, "{evex}" | "data16")).collect::<Vec<_>>().join(" ")
+    text.split(' ').filter(|w| !w.starts_with("rex") && !matches!(*w, "{evex}" | "data16" | "ds")).collect::<Vec<_>>().join(" ")
 }
 
 fn accepted(starts: impl Iterator<Item = Vec<u8>>, fields: impl Fn(u8) -> std::ops::Range<u8>) -> (Vec<u8>, Vec<u32>) {

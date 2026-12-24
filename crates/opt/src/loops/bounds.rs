@@ -80,10 +80,17 @@ fn unchecked(f: &mut Function, i: InstId) {
     };
 }
 
+fn has_checks(f: &Function, blocks: &[Block]) -> bool {
+    blocks.iter().any(|b| f.blocks[*b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Check(..) | Inst::Ck(..))))
+}
+
 pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
     let mut n = k.take(f);
     let mut changed = false;
     for l in n.loops.loops.ids().rev() {
+        if !has_checks(f, &n.loops.loops[l].blocks) {
+            continue;
+        }
         let Some(v) = ({
             let mut s = Scev::new(f, &n);
             s.focus(l);

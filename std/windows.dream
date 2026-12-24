@@ -3,7 +3,7 @@ use std.intrinsics.{
     int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call, windows_call_at
 }
 use std.rt.whole_text
-use std.memory.{aligned, aligned_to, lasting, mine, owned, ready}
+use std.memory.{aligned, aligned_to, lasting, lent, mine, owned, ready}
 
 const RESERVE: usize = 0x2000
 const COMMIT: usize = 0x1000
@@ -493,7 +493,9 @@ pub fn process_id() -> u32 {
 }
 
 @internal
-pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool {
+pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
+    requires lasting(block, 1)
+{
     const SCRATCH_BYTES: usize = 0x4000_0000
     const LEAST_SCRATCH_BYTES: usize = 0x10_0000
     const PAGE: usize = 4096
@@ -826,7 +828,9 @@ fn whole_place(at: ptr<u16>, into: ptr<u16>) -> isize {
 }
 
 @noinline
-fn find_inside(folder: usize, name: usize, into: ptr<u16>) -> isize {
+fn find_inside(folder: usize, name: usize, into: ptr<u16>) -> isize
+    requires lent(into, 1)
+{
     let first = int_to_ptr<u8>(name).load()
     if first == b'/' || first == b'\\' || first != 0 && int_to_ptr<u8>(name + 1).load() == b':' {
         return find_from_here(name, into)
@@ -1715,7 +1719,9 @@ fn write_to_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
     len as isize
 }
 
-fn put_character(bytes: [u8], out: ptr<u16>) -> usize {
+fn put_character(bytes: [u8], out: ptr<u16>) -> usize
+    requires lent(out, 1)
+{
     let text = str.from_utf8(bytes) else {
         out.store(0xfffd)
         return 1
@@ -2258,7 +2264,9 @@ pub fn make_link(target: usize, path: usize) -> isize {
     if ok as u8 == 0 { last_error() } else { 0 }
 }
 
-fn leads_to_folder(path: ptr<u16>, size: usize, target: ptr<u16>, count: usize) -> bool {
+fn leads_to_folder(path: ptr<u16>, size: usize, target: ptr<u16>, count: usize) -> bool
+    requires lent(target, 1)
+{
     const NOTHING: u32 = 0xffff_ffff
     var joined: [u16; PLACE_UNITS] = blank()
     let at = addr_of_mut(mut joined).cast<u16>()
@@ -2889,7 +2897,9 @@ fn launch_with(
     (error, if error < 0 { TheProgram } else { Nothing })
 }
 
-fn usual_place(path: usize, into: ptr<u16>) -> isize {
+fn usual_place(path: usize, into: ptr<u16>) -> isize
+    requires lent(into, 1)
+{
     const LONGEST_USUAL: usize = 248
     var place: [u16; PLACE_UNITS] = blank()
     let at = addr_of_mut(mut place).cast<u16>()
@@ -3067,7 +3077,10 @@ const CHANGING: u32 = 1
 const GONE: u32 = 2
 
 fn screen_at(at: usize) -> ptr<Screen> { int_to_ptr<Screen>(at) }
-pub fn typed_on(screen: usize) -> usize { screen_at(screen).peek().typed }
+
+pub fn typed_on(screen: usize) -> usize {
+    screen_at(screen).peek().typed
+}
 
 fn takes_screen(screen: ptr<Screen>, state: u32) -> bool {
     let known = addr_of_mut(mut screen.place().state)
@@ -3083,7 +3096,9 @@ fn size_of_screen(rows: usize, columns: usize) -> usize {
     max(1, min(columns, 32767)) | max(1, min(rows, 32767)) << 16
 }
 
-pub fn open_screen(rows: usize, columns: usize, ours: ptr<i32>) -> isize {
+pub fn open_screen(rows: usize, columns: usize, ours: ptr<i32>) -> isize
+    requires lent(ours, 1)
+{
     var typed = [0i32; 2]
     var shown = [0i32; 2]
     let (typed_at, shown_at) = (addr_of_mut(mut typed), addr_of_mut(mut shown))
@@ -3121,7 +3136,9 @@ pub fn open_screen(rows: usize, columns: usize, ours: ptr<i32>) -> isize {
     screen as isize
 }
 
-pub fn resize_screen(screen: usize, rows: usize, columns: usize) -> isize {
+pub fn resize_screen(screen: usize, rows: usize, columns: usize) -> isize
+    requires lent(screen_at(screen), 1)
+{
     let known = screen_at(screen)
     if !takes_screen(known, CHANGING) { return 0 }
     let failed = windows_call("ResizePseudoConsole@kernel32", [
@@ -3140,7 +3157,9 @@ fn end_screen(screen: ptr<Screen>) -> bool {
 
 foreign fn leader_has_ended(screen: ptr<u8>, is_time: u8) { end_screen(screen.cast<Screen>()) }
 
-fn end_screen_with(screen: usize, process: usize) {
+fn end_screen_with(screen: usize, process: usize)
+    requires lent(screen_at(screen), 1)
+{
     const FOREVER_THERE: usize = 0xffff_ffff
     const ONCE_AND_LONG: usize = 0x18
     let known = screen_at(screen)
@@ -4019,7 +4038,9 @@ pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
     }
 }
 
-pub fn socket_pair(ends: ptr<i32>) -> isize {
+pub fn socket_pair(ends: ptr<i32>) -> isize
+    requires lent(ends, 1)
+{
     const NOT_SHARED: usize = 0xffff_fffb
     const LOOPBACK: u64 = 0x0100_007f_0000_0002
     let door = create_socket(true, 1)

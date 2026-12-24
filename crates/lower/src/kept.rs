@@ -282,7 +282,7 @@ impl Kept {
         &self.uses[self.starts[i] as usize..self.starts[i + 1] as usize]
     }
 
-    pub fn redo(&mut self, p: &Program, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
+    pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
         if opts.watched != self.watched {
             return None;
         }
@@ -293,7 +293,7 @@ impl Kept {
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
-        let mut cx = Cx::with(p, p, sources, opts, self.lang.again(p), self.shared.clone(), t);
+        let mut cx = Cx::with(p, bodies, sources, opts, self.lang.again(p), self.shared.clone(), t);
         cx.omits.is_on = true;
         cx.omits.reached = self.reached.clone();
         let mut reached: FxHashSet<DefId> = FxHashSet::default();

@@ -24,6 +24,7 @@ use std.pack.{
 }
 use std.path.parent
 use std.rand.system_random
+use std.ptr.place_until_called
 use std.rt.{map_memory, unmap_memory}
 use actor.roster.{
     Alarms, Den, Roster, Rooms, drop_rooms, give_back_rooms, give_room, take_room, asleep_at,
@@ -193,6 +194,8 @@ struct Card {
     flags: u8 = HOLLOW
     idle: u8 = 0
     room: u8
+    invariant hold == 0 || lasting(hold_at(hold), 1)
+    invariant next == 0 || lasting(card_at(next), 1)
 }
 
 struct Hold {
@@ -203,6 +206,9 @@ struct Hold {
     waiting: u32 = 0
     applied: u32 = 0
     pending: Vec<u8>
+    invariant first == 0 || lasting(asker_at(first), 1)
+    invariant last == 0 || lasting(asker_at(last), 1)
+    invariant next == 0 || lasting(card_at(next), 1)
 }
 
 struct Asker {
@@ -215,10 +221,11 @@ struct Asker {
     first_since: u64 = 0
     failed: Option<Failure> = None
     invariant task != 0 && lasting(fiber_at(task), 1)
+    invariant next == 0 || lasting(asker_at(next), 1)
+    invariant previous == 0 || lasting(asker_at(previous), 1)
 }
 
-@sealed
-pub struct Shard {
+struct Shard {
     book: Logbook
     roster: Roster
     alarms: Alarms
@@ -246,6 +253,12 @@ pub struct Shard {
     bell: usize = 0
     trouble: IoError = Cancelled
     invariant keeper == 0 || lasting(bell_at(keeper), 1)
+    invariant first == 0 || lasting(card_at(first), 1)
+    invariant last == 0 || lasting(card_at(last), 1)
+    invariant first_to_wake == 0 || lasting(card_at(first_to_wake), 1)
+    invariant last_to_wake == 0 || lasting(card_at(last_to_wake), 1)
+    invariant waker == 0 || lasting(bell_at(waker), 1)
+    invariant bell == 0 || lasting(bell_at(bell), 1)
 }
 
 @inline
@@ -273,7 +286,7 @@ fn hold_at(at: usize) -> ptr<Hold>
 
 @inline
 fn hold_of(c: usize) -> ptr<Hold>
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
     ensures lasting(result, 1) && lent(result, 1)
 {
     hold_at(card_at(c).peek().hold)
@@ -281,21 +294,21 @@ fn hold_of(c: usize) -> ptr<Hold>
 
 @inline
 fn holder_of(c: usize) -> usize
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     if card_at(c).peek().hold == 0 { 0 } else { hold_of(c).peek().holder }
 }
 
 @inline
 fn is_asked(c: usize) -> bool
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     card_at(c).peek().hold != 0 && hold_of(c).peek().first != 0
 }
 
 @inline
 fn give_to(s: usize, c: usize, holder: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     if card_at(c).peek().hold == 0 {
         var at = shard_at(s).peek().spare_hold
@@ -312,7 +325,7 @@ fn give_to(s: usize, c: usize, holder: usize)
 
 @inline
 fn let_loose(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let at = card_at(c).peek().hold
     if at == 0 { return }
@@ -372,14 +385,14 @@ fn text_at(at: usize, len: usize) -> [u8] { slice_from_raw(int_to_ptr<u8>(at), l
 
 @inline
 fn has_name(c: usize, name: str) -> bool
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     card_at(c).peek().name_len as usize == name.len &&
         text_at(card_at(c).peek().name, name.len) == name.bytes()
 }
 
 fn set_name<A>(s: usize, c: usize, name: [u8])
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let inside = c + card_size<A>()
     let at = if name.len <= card_at(c).peek().room as usize {
@@ -400,14 +413,22 @@ fn heap_at(s: usize) -> ptr<Heap>
 }
 
 @inline
-fn flag(c: usize, set: u8, clear: u8) {
+fn flag(c: usize, set: u8, clear: u8)
+    requires lasting(card_at(c), 1)
+{
     addr_of(card_at(c).place().flags).store(card_at(c).peek().flags & ~clear | set)
 }
 
 @inline
-fn has(c: usize, flags: u8) -> bool { card_at(c).peek().flags & flags != 0 }
+fn has(c: usize, flags: u8) -> bool
+    requires lasting(card_at(c), 1)
+{
+    card_at(c).peek().flags & flags != 0
+}
 
-fn put_last(s: usize, at: usize) {
+fn put_last(s: usize, at: usize)
+    requires lasting(card_at(at), 1)
+{
     let last = shard_at(s).peek().last
     addr_of(card_at(at).place().next).store(0)
     if last == 0 {
@@ -418,14 +439,18 @@ fn put_last(s: usize, at: usize) {
     addr_of(shard_at(s).place().last).store(at)
 }
 
-fn put_first(s: usize, at: usize) {
+fn put_first(s: usize, at: usize)
+    requires lasting(card_at(at), 1)
+{
     let first = shard_at(s).peek().first
     addr_of(card_at(at).place().next).store(first)
     if first == 0 { addr_of(shard_at(s).place().last).store(at) }
     addr_of(shard_at(s).place().first).store(at)
 }
 
-fn take_first(s: usize) -> usize {
+fn take_first(s: usize) -> usize
+    ensures result == 0 || lasting(card_at(result), 1)
+{
     let at = shard_at(s).peek().first
     if at == 0 { return 0 }
     let next = card_at(at).peek().next
@@ -438,6 +463,7 @@ fn card_size<A>() -> usize { state_at<A>() + size_of<A>() }
 
 fn new_card<A: Actor>(s: usize, hash: u64, name_len: usize) -> usize
     requires lent(roster_of(s), 1)
+    ensures lasting(card_at(result), 1)
 {
     let (end, base, count) = asleep_at(roster_of(s), hash)
     let room = if name_len <= LONGEST_INSIDE { name_len } else { 0 }
@@ -449,7 +475,9 @@ fn new_card<A: Actor>(s: usize, hash: u64, name_len: usize) -> usize
     at
 }
 
-fn put_to_sleep<A: Actor>(s: usize, at: usize) {
+fn put_to_sleep<A: Actor>(s: usize, at: usize)
+    requires lasting(card_at(at), 1)
+{
     let c = at
     if card_at(c).peek().end == 0 {
         strike(roster_of(s), card_at(c).peek().hash)
@@ -471,7 +499,10 @@ fn put_to_sleep<A: Actor>(s: usize, at: usize) {
     addr_of(shard_at(s).place().awake).store(shard_at(s).peek().awake - 1)
 }
 
-fn may_sleep<A: Actor>(s: usize, at: usize) -> bool {
+fn may_sleep<A: Actor>(s: usize, at: usize) -> bool
+    requires lasting(shard_at(s), 1)
+    requires lasting(card_at(at), 1)
+{
     let c = at
     if card_at(c).peek().hold != 0 || has(c, RECHECK) { return false }
     if card_at(c).peek().end != 0 && book_of(s).peek().settled <= card_at(c).peek().end {
@@ -499,8 +530,8 @@ fn make_room_for_one<A: Actor>(s: usize) {
 }
 
 fn step_out(s: usize, c: usize, a: ptr<Asker>)
-    requires lent(a, 1)
-    requires lent(card_at(c), 1)
+    requires lasting(a, 1)
+    requires lasting(card_at(c), 1)
 {
     let (next, previous) = (a.peek().next, a.peek().previous)
     if previous == 0 {
@@ -518,14 +549,14 @@ fn step_out(s: usize, c: usize, a: ptr<Asker>)
 }
 
 fn first_of(c: usize) -> ptr<Asker>
-    requires lent(card_at(c), 1)
-    ensures lasting(result, 1) && lent(result, 1)
+    requires lasting(card_at(c), 1)
+    ensures lasting(result, 1)
 {
     asker_at(hold_of(c).peek().first)
 }
 
 fn call_first(s: usize, c: usize, failed: Option<Failure>)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let a = first_of(c)
     if failed is None { give_to(s, c, a.peek().task) }
@@ -535,10 +566,14 @@ fn call_first(s: usize, c: usize, failed: Option<Failure>)
     ring_asker(a)
 }
 
-fn ring_asker(a: ptr<Asker>) { ring_bell(addr_of(a.place().bell).address()) }
+fn ring_asker(a: ptr<Asker>)
+    requires lasting(a, 1)
+{
+    ring_bell(addr_of(a.place().bell).address())
+}
 
 fn decline_all(s: usize, c: usize, why: Failure)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     while is_asked(c) { call_first(s, c, Some(why)) }
     if holder_of(c) == 0 { let_loose(s, c) }
@@ -547,7 +582,7 @@ fn decline_all(s: usize, c: usize, why: Failure)
 @noinline
 fn wait_in_line(s: usize, c: usize, refuses: bool)
     fails Failure
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let me = task_here()
     if holder_of(c) == me { fail Deadlock }
@@ -556,7 +591,7 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
     }
     if is_cancelled() { fail Cancelled }
     var asker = Asker { bell: new_bell(), task: me, previous: hold_of(c).peek().last }
-    let a = addr_of_mut(mut asker)
+    let a = place_until_called(mut asker)
     let bell = addr_of(a.place().bell).address()
     if hold_of(c).peek().last == 0 {
         addr_of(hold_of(c).place().first).store(a.address())
@@ -584,7 +619,7 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
 }
 
 fn queue_to_wake(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     give_to(s, c, WAKING)
     addr_of(hold_of(c).place().next).store(0)
@@ -598,7 +633,9 @@ fn queue_to_wake(s: usize, c: usize)
     call_bell(shard_at(s).peek().waker)
 }
 
-fn next_to_wake(s: usize) -> usize {
+fn next_to_wake(s: usize) -> usize
+    ensures result == 0 || lasting(card_at(result), 1)
+{
     let at = shard_at(s).peek().first_to_wake
     if at == 0 { return 0 }
     let next = hold_of(at).peek().next
@@ -609,7 +646,7 @@ fn next_to_wake(s: usize) -> usize {
 
 @inline
 fn hand_on(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     flag(c, TOUCHED, 0)
     if !is_asked(c) && !has(c, RECHECK | STALE) {
@@ -621,7 +658,7 @@ fn hand_on(s: usize, c: usize)
 
 @noinline
 fn hand_to_next(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     if has(c, STALE) { throw_away(s, c) }
     if !is_asked(c) && !has(c, RECHECK) {
@@ -634,7 +671,7 @@ fn hand_to_next(s: usize, c: usize)
 }
 
 fn lets_others_pass(s: usize, c: usize) -> bool
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let (a, now) = (first_of(c), clock())
     let since = a.peek().first_since
@@ -646,7 +683,7 @@ fn lets_others_pass(s: usize, c: usize) -> bool
 }
 
 fn tell_first(c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let a = first_of(c)
     if a.peek().is_free { return }
@@ -655,7 +692,7 @@ fn tell_first(c: usize)
 }
 
 fn try_to_enter(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let a = first_of(c)
     addr_of(a.place().is_free).store(false)
@@ -667,7 +704,7 @@ fn try_to_enter(s: usize, c: usize)
 }
 
 fn begin<A: Actor>(s: usize, c: usize, name: str)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     set_name<A>(s, c, name.bytes())
     provide Alloc = in_den(addr_of(card_at(c).place().den).address(), rooms_of(s))
@@ -677,14 +714,15 @@ fn begin<A: Actor>(s: usize, c: usize, name: str)
 }
 
 fn is_known(s: usize, hash: u64) -> bool {
-    card_of(roster_of(s), hash) != 0 || asleep_at(roster_of(s), hash).0 != 0
+    card_in(s, hash) != 0 || asleep_at(roster_of(s), hash).0 != 0
 }
 
 fn take_turn<A: Actor>(s: usize, hash: u64, name: Option<str>, refuses: bool) -> usize
     fails Failure
+    ensures lasting(card_at(result), 1)
 {
     if shard_at(s).peek().is_closing { fail Closed }
-    var at = card_of(roster_of(s), hash)
+    var at = card_in(s, hash)
     if at == 0 {
         make_room_for_one<A>(s)
         at = new_card<A>(s, hash, if name is Some(name) { name.len } else { 0 })
@@ -705,15 +743,22 @@ fn take_turn<A: Actor>(s: usize, hash: u64, name: Option<str>, refuses: bool) ->
     at
 }
 
+@inline
+fn card_in(s: usize, hash: u64) -> usize
+    ensures result == 0 || lasting(card_at(result), 1)
+{
+    card_of(roster_of(s), hash)
+}
+
 fn throw_away(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     empty_den(addr_of(card_at(c).place().den).address(), rooms_of(s))
     flag(c, HOLLOW, STALE)
 }
 
 fn give_back_pending(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     var bytes = addr_of(hold_of(c).place().pending).load()
     addr_of(hold_of(c).place().pending).store([])
@@ -729,7 +774,7 @@ fn give_back_pending(s: usize, c: usize)
 
 fn write_prefix(s: usize, c: usize, mut out: Vec<u8>, is_named: bool)
     needs Alloc
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     if shard_at(s).peek().has_alarm { out.extend([card_at(c).peek().alarm].as_bytes()) }
     if is_named {
@@ -750,7 +795,7 @@ fn nanos_of(time: Option<Time>) -> u64 {
 }
 
 fn note_alarm<A: Actor>(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let alarm = nanos_of(state_of<A>(c).peek().alarm())
     if alarm == card_at(c).peek().alarm { return }
@@ -765,7 +810,8 @@ fn ring_at(s: usize, time: u64, hash: u64) {
 }
 
 fn take_picture<A: Actor>(s: usize, c: usize) -> bool
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
+    requires lasting(shard_at(s), 1)
 {
     provide Alloc = in_heap(heap_of(s))
     var out = Packer {}
@@ -788,7 +834,7 @@ fn take_picture<A: Actor>(s: usize, c: usize) -> bool
 
 @noinline
 fn tidy_up<A: Actor>(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     let rooms = rooms_of(s)
     provide Alloc = in_heap(heap_of(s))
@@ -810,7 +856,7 @@ fn tidy_up<A: Actor>(s: usize, c: usize)
 }
 
 fn write_down<A: Actor>(s: usize, c: usize)
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     if shard_at(s).peek().has_alarm {
         note_alarm<A>(s, c)
@@ -832,7 +878,8 @@ fn write_down<A: Actor>(s: usize, c: usize)
 @noinline
 fn finish_events<A: Actor>(s: usize, c: usize, is_right: bool)
     fails Failure
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
+    requires lasting(shard_at(s), 1)
 {
     let is_too_large = hold_of(c).peek().pending.len > LONGEST_RECORD
     if !is_right || is_too_large {
@@ -854,6 +901,8 @@ fn finish_events<A: Actor>(s: usize, c: usize, is_right: bool)
 
 fn end_turn<A: Actor>(s: usize, at: usize, is_right: bool) -> u64
     fails Failure
+    requires lasting(shard_at(s), 1)
+    requires lasting(card_at(at), 1)
 {
     let c = at
     defer hand_on(s, c)
@@ -867,7 +916,7 @@ fn end_turn<A: Actor>(s: usize, at: usize, is_right: bool) -> u64
 
 fn undo(s: usize, hash: u64, previous: u64, error: IoError) {
     addr_of(shard_at(s).place().trouble).store(error)
-    let at = card_of(roster_of(s), hash)
+    let at = card_in(s, hash)
     if at == 0 { return }
     let c = at
     addr_of(card_at(c).place().end).store(previous)
@@ -916,6 +965,7 @@ fn damaged(old: Old) -> Failure { Damaged { part: old.part, at: old.position } }
 fn replay<A: Actor>(s: usize, c: usize, old: Old, is_base: bool)
     needs Alloc
     fails Failure
+    requires lasting(card_at(c), 1)
 {
     let read = try read_old<A>(s, c, old, is_base)
     if read is Err(_) { fail damaged(old) }
@@ -925,6 +975,8 @@ fn replay<A: Actor>(s: usize, c: usize, old: Old, is_base: bool)
 fn read_old<A: Actor>(s: usize, c: usize, old: Old, is_base: bool)
     needs Alloc
     fails PackError
+    requires lasting(card_at(c), 1)
+    requires lent(head_at(old.at), 1)
 {
     let head = head_at(old.at).peek()
     let den = addr_of(card_at(c).place().den).address()
@@ -968,7 +1020,7 @@ fn read_old<A: Actor>(s: usize, c: usize, old: Old, is_base: bool)
 }
 
 fn name_of(c: usize) -> str
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     str_from_bytes(text_at(card_at(c).peek().name, card_at(c).peek().name_len as usize))
 }
@@ -976,7 +1028,7 @@ fn name_of(c: usize) -> str
 fn remember<A: Actor>(s: usize, c: usize, at_once: bool) -> bool
     needs Fs, Io
     fails Failure
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     while card_at(c).peek().end != 0 && book_of(s).peek().settled <= card_at(c).peek().end {
         if at_once { return false }
@@ -1013,6 +1065,7 @@ fn remember<A: Actor>(s: usize, c: usize, at_once: bool) -> bool
 
 fn wake<A: Actor>(s: usize, at: usize, at_once: bool) -> bool
     needs Fs, Io
+    requires lasting(card_at(at), 1)
 {
     let c = at
     let outcome = try remember<A>(s, c, at_once)
@@ -1084,6 +1137,7 @@ pub struct Turn<A: Actor> {
     shard: usize
     card: usize
     kept: [A; 0] = []
+    invariant lasting(card_at(card), 1)
 }
 
 impl<A: Actor> Turn<A> {
@@ -1110,7 +1164,7 @@ impl<A: Actor> Turn<A> {
 @moves
 fn take_pending(s: usize, c: usize) -> Vec<u8>
     needs Alloc
-    requires lent(card_at(c), 1)
+    requires lasting(card_at(c), 1)
 {
     if hold_of(c).peek().applied > 0 { return addr_of(hold_of(c).place().pending).load() }
     var bytes = addr_of(shard_at(s).place().spare).load()
@@ -1252,6 +1306,7 @@ fn ring_all<A: Actor>(s: usize, now: fn() -> u64, ring: fn(mut Turn<A>))
 fn ring_one<A: Actor>(s: usize, hash: u64, time: u64, ring: fn(mut Turn<A>))
     needs Io
     fails Failure
+    requires lasting(shard_at(s), 1)
 {
     enter(s)
     defer leave(s)
@@ -1284,7 +1339,7 @@ fn look_around<A: Actor>(s: usize)
             flag(at, 0, TOUCHED)
             addr_of(card_at(at).place().idle).store(0)
         } else {
-            addr_of(card_at(at).place().idle).store(card_at(at).peek().idle + 1)
+            addr_of(card_at(at).place().idle).store(card_at(at).peek().idle +| 1)
         }
         if card_at(at).peek().idle >= TICKS_TO_SLEEP && may_sleep<A>(s, at) {
             put_to_sleep<A>(s, at)
@@ -1352,11 +1407,12 @@ fn base_of(s: usize, i: usize) -> (u64, u64)
 fn refresh<A: Actor>(s: usize, hash: u64, mark: u64)
     needs Io
     fails Failure
+    requires lasting(shard_at(s), 1)
 {
     enter(s)
     defer leave(s)
     if !is_known(s, hash) { return }
-    if card_of(roster_of(s), hash) == 0 && !shard_at(s).peek().is_closing {
+    if card_in(s, hash) == 0 && !shard_at(s).peek().is_closing {
         let at = new_card<A>(s, hash, 0)
         flag(at, BRIEF, 0)
         put_first(s, at)
@@ -1372,6 +1428,7 @@ fn clean<A: Actor>(s: usize, folder: str)
     needs Fs, Alloc, Io
     fails Failure
     requires lent(roster_of(s), 1)
+    requires lasting(shard_at(s), 1)
 {
     let book = book_of(s)
     let count = count_of(book)

@@ -1,0 +1,13 @@
+@trusted
+
+foreign "x" {
+    struct Node { next: Node }
+    struct First { second: Second }
+    struct Second { firsts: [First; 2] }
+    union Same {
+        number: u32
+        same: Same
+    }
+}
+
+fn main() {}

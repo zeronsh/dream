@@ -85,17 +85,19 @@ fn run(body: &mut Body) -> Change {
         }
         _ => None,
     });
-    let has_carries = body.f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(body.f.insts[*i].op, Inst::Carry(..)));
-    if !has_carries {
+    let has = |body: &Body, wanted: fn(&Inst) -> bool| body.f.blocks.iter().flat_map(|b| &b.insts).any(|i| wanted(&body.f.insts[*i].op));
+    let is_chained = has(body, |i| matches!(i, Inst::Carry(..)));
+    if !is_chained && !has(body, |i| matches!(i, Inst::Ovf(CkOp::UAdd | CkOp::USub, ..))) {
         return joined;
     }
-    let begun = apply(body, |f, i, near, _| match f.insts[i].op {
+    let begin = |f: &Function, i: InstId, near: &[InstId], _: &[u32]| match f.insts[i].op {
         Inst::Carry(_, _, _, c) => {
             let (op, sum) = started(f, c, near)?;
             Some(Joined { op, sum, flag: Some(c) })
         }
         _ => None,
-    });
+    };
+    let begun = if is_chained { apply(body, begin) } else { Change::None };
     let ends = apply(body, |f, i, _, uses| match f.insts[i].op {
         Inst::Bin(BinOp::Add, x, y) if f.ty(x) == Type::I64 => {
             let op = ended(f, x, y, uses).or_else(|| ended(f, y, x, uses))?;

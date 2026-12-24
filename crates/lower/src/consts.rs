@@ -14,6 +14,7 @@ use dream_thir::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 pub const WHOLE: u32 = u32::MAX;
 const STATIC_BYTES: u64 = 1 << 26;
@@ -219,7 +220,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
     let bodies = crate::run_queue(&child);
     bodies.iter().for_each(|b| replay(&b.1.reads));
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
-    if !failed.is_empty() {
+    if !failed.is_empty() || child.lacks_a_constant.load(Ordering::Relaxed) {
         cx.diags.lock().unwrap().extend(failed);
         return Err(Failure::plain(String::new()));
     }
@@ -301,6 +302,9 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
             cx.shared.images.lock().unwrap().entry(key).or_insert((r, Arc::new(reads))).clone()
         }
     };
+    if image.is_none() {
+        cx.lacks_a_constant.store(true, Ordering::Relaxed);
+    }
     let (id, more) = tracked(|| image.map(|i| import(cx, &i)));
     let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
     cx.store_const(key, id, reads)
@@ -318,13 +322,10 @@ pub fn image_shape(cx: &Cx) -> Option<dream_ir::ImageShape> {
     let TyKind::Adt(def, _) = ty.kind() else { return None };
     let image = evaluate(cx, (d, &[], WHOLE), ty).ok()?;
     let l = cx.layout(ty);
-    let number = |name: &str| {
-        let i = cx.p.adts[&def].variants[0].fields.iter().position(|f| f.name.as_str() == name)?;
-        let at = l.fields()[i].off as usize;
-        Some(u64::from_le_bytes(image.first()?.data.get(at..at + 8)?.try_into().ok()?))
-    };
+    let at = |name: &str| Some(l.fields()[cx.p.adts[&def].variants[0].fields.iter().position(|f| f.name.as_str() == name)?].off as usize);
+    let number = |name: &str| Some(u64::from_le_bytes(image.first()?.data.get(at(name)?..)?.first_chunk().copied()?));
     let usual = if cx.opts.target.arch == dream_obj::Arch::A64 { USUAL_BASE_ON_ARM } else { USUAL_BASE };
-    Some(dream_ir::ImageShape { base: number("base").map(|b| if b == 0 { usual } else { b })?, stack: number("stack")?, interrupt_stack: number("interrupt_stack")?, texts: number("texts")? })
+    Some(dream_ir::ImageShape { base: number("base").map(|b| if b == 0 { usual } else { b })?, stack: number("stack")?, interrupt_stack: number("interrupt_stack")?, texts: number("texts")?, reports: *image.first()?.data.get(at("reports")?)? != 0 })
 }
 fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];

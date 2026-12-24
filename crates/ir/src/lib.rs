@@ -547,6 +547,11 @@ pub struct FuncAttrs {
     pub block: Option<BlockOp>,
     pub laws: Laws,
 }
+impl FuncAttrs {
+    pub fn is_small(&self) -> bool {
+        self.small || self.cold
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Laws {
     pub hold: u8,
@@ -632,12 +637,20 @@ pub struct Module {
     pub image: Option<ImageShape>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InterruptAnswer {
+    pub target: FuncId,
+    pub code: bool,
+    pub line: Option<u32>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ImageShape {
     pub base: u64,
     pub stack: u64,
     pub interrupt_stack: u64,
     pub texts: u64,
+    pub reports: bool,
 }
 
 pub const fn pointer(narrow: bool) -> Type {
@@ -716,13 +729,26 @@ pub fn classes_disjoint(classes: &IndexVec<AliasId, AliasClass>, a: AliasId, b: 
 impl Function {
     pub const ENTRY: Block = Block(0);
     pub const LARGEST_FRAME: u64 = (1 << 30) - (1 << 26);
-    pub fn answers_interrupt(&self) -> Option<FuncId> {
+    pub fn answers_interrupt(&self) -> Option<InterruptAnswer> {
         let [b] = &self.blocks.raw[..] else { return None };
-        let [i] = b.insts[..] else { return None };
+        let (i, line) = match b.insts[..] {
+            [i] => (i, None),
+            [line, i] => match self.insts[line].op {
+                Inst::Iconst(Type::I64, n) => (i, Some((self.insts[line].first, u32::try_from(n).ok()?))),
+                _ => return None,
+            },
+            _ => return None,
+        };
         let Inst::Call(Callee::Func(target), given) = self.insts[i].op else { return None };
         let word = |k: usize| self.sig.params.get(k).is_none_or(|p| p.ty == Type::I64 && p.flags == 0);
         let is_plain = (1..=2).contains(&b.params.len()) && word(0) && word(1) && self.sig.rets.is_empty();
-        (is_plain && self.vals[given] == b.params[..] && matches!(b.term, Term::Ret(l) if l.is_empty())).then_some(target)
+        let gives = self.vals[given].iter().eq(b.params.iter().chain(line.iter().map(|l| &l.0)));
+        let returns = match b.term {
+            Term::Ret(l) if l.is_empty() => true,
+            Term::Unreachable => false,
+            _ => return None,
+        };
+        (is_plain && gives && line.is_some() != returns).then_some(InterruptAnswer { target, code: b.params.len() > 1, line: line.map(|l| l.1) })
     }
     pub fn frame_never_fits(&self) -> bool {
         self.slots.iter().map(|s| s.size as u64 + (1 << s.align_log2)).sum::<u64>() > Self::LARGEST_FRAME

@@ -62,12 +62,44 @@ fn call_if_long(f: &mut Function, b: Block, k: usize, id: FuncId) {
     (d.insts, d.term, d.term_span) = (after, term, term_span);
 }
 
+fn call_if_alike(f: &mut Function, b: Block, k: usize, id: FuncId) {
+    let order = f.blocks[b].insts[k];
+    let (_, [p, q, n]) = BlockOp::of(&f.insts[order].op).unwrap();
+    let result = f.insts[order].first;
+    let after = f.blocks[b].insts.split_off(k + 1);
+    f.blocks[b].insts.pop();
+    let (term, term_span) = (std::mem::replace(&mut f.blocks[b].term, Term::None), f.blocks[b].term_span);
+    let mut x = Builder::at(f, b);
+    x.span = x.f.spans[order];
+    let (words, differ, whole, rest) = (x.block(), x.block(), x.block(), x.block());
+    let least = x.i64(Type::I64.bytes() as i64);
+    let has_words = x.cmp(Cc::Uge, n, least);
+    x.br(has_words, words, &[], whole, &[]);
+    x.switch_to(words);
+    let [a, c] = [p, q].map(|p| x.ins(Inst::Load(Type::I64, p, 0, Mem::align(1))));
+    let same = x.cmp(Cc::Eq, a, c);
+    x.br(same, whole, &[], differ, &[]);
+    x.switch_to(differ);
+    let [a, c] = [a, c].map(|v| x.un(UnOp::Bswap, v));
+    let below = x.cmp(Cc::Ult, a, c);
+    let (less, more) = (x.iconst(Type::I32, -1), x.iconst(Type::I32, 1));
+    let r = x.ins(Inst::Select(below, less, more));
+    x.jump(rest, &[r]);
+    x.switch_to(whole);
+    let r = x.call(Callee::Func(id), &[Type::I32], &[p, q, n]);
+    x.jump(rest, &r);
+    f.insts[order] = InstNode { op: Inst::Nop, first: Value::NONE, count: 0 };
+    f.values[result].def = Def::Param(rest, 0);
+    let d = &mut f.blocks[rest];
+    (d.params, d.insts, d.term, d.term_span) = (vec![result], after, term, term_span);
+}
+
 fn run(body: &mut Body) -> Change {
     if body.f.attrs.block.is_some() || body.f.attrs.scalar || body.cx.shared.functions().next().is_none() {
         return Change::None;
     }
     let loops = body.loops();
-    let small = body.cx.opts.small || body.f.attrs.small;
+    let small = body.is_small();
     let most = if small { LAID_OUT_IF_SMALL } else { LAID_OUT };
     let (mut changed, mut split) = (false, false);
     for b in body.f.blocks.ids() {
@@ -86,13 +118,16 @@ fn run(body: &mut Body) -> Change {
                 HOT_DEPTH
             };
             let depth = if small { 0 } else { loops.depth(b) };
-            if laid_out || repeated || id.is_none() || depth >= hot {
+            if laid_out || repeated || id.is_none() || depth >= hot && op != BlockOp::Order {
                 continue;
             }
             let is_text = body.f.as_iconst(args[2]).is_none() && !multiple(&body.f, args[2], TEXT_IS_NO_MULTIPLE_OF);
             changed = true;
             if op == BlockOp::Copy && is_text && depth >= HOT_DEPTH_OF_SHORT && !cold {
                 call_if_long(&mut body.f, b, k, id);
+                split = true;
+            } else if op == BlockOp::Order && depth >= hot && !cold {
+                call_if_alike(&mut body.f, b, k, id);
                 split = true;
             } else {
                 let args = body.f.vals.extend(args);

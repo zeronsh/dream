@@ -1,18 +1,41 @@
 use super::scev::Nest;
-use dream_ir::{Block, Function};
+use crate::pm::Body;
+use crate::summary::Summary;
+use dream_base::FxHashMap;
 use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::{Block, Callee, FuncId, Function, Inst, Term};
 use std::rc::Rc;
+
+pub type Callees = FxHashMap<FuncId, Summary>;
 
 #[derive(Default)]
 pub struct Known {
     cfg: Option<(Rc<Cfg>, Rc<Loops>)>,
     nest: Option<Rc<Nest>>,
     closed: bool,
+    callees: Rc<Callees>,
 }
 
 impl Known {
-    pub fn with(cfg: Rc<Cfg>, loops: Rc<Loops>) -> Known {
-        Known { cfg: Some((cfg, loops)), nest: None, closed: false }
+    pub fn of(b: &mut Body) -> Known {
+        let cfg = Some((b.cfg(), b.loops()));
+        let mut callees = Callees::default();
+        let mut add = |c: Callee| {
+            if let Callee::Func(g) = c {
+                callees.entry(g).or_insert_with(|| b.cx.summary(g).clone());
+            }
+        };
+        for d in b.f.blocks.iter() {
+            for i in &d.insts {
+                if let Inst::Call(c, _) = b.f.insts[*i].op {
+                    add(c);
+                }
+            }
+            if let Term::Invoke { callee, .. } | Term::TailCall(callee, _) = d.term {
+                add(callee);
+            }
+        }
+        Known { cfg, nest: None, closed: false, callees: Rc::new(callees) }
     }
     pub fn cfg(&mut self, f: &Function) -> (Rc<Cfg>, Rc<Loops>) {
         self.cfg
@@ -26,7 +49,7 @@ impl Known {
     pub fn nest(&mut self, f: &Function) -> Rc<Nest> {
         if self.nest.is_none() {
             let (cfg, loops) = self.cfg(f);
-            self.nest = Some(Rc::new(Nest::with(f, cfg, loops)));
+            self.nest = Some(Rc::new(Nest::with(f, cfg, loops, self.callees.clone())));
         }
         self.nest.clone().unwrap()
     }
@@ -42,7 +65,7 @@ impl Known {
         self.closed = false;
     }
     pub fn blocks(&mut self) {
-        *self = Known::default();
+        *self = Known { callees: std::mem::take(&mut self.callees), ..Known::default() };
     }
     pub fn absorb(&mut self, into: &[Block]) {
         self.insts();

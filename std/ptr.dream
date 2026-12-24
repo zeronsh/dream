@@ -1,6 +1,14 @@
 use std.intrinsics.{addr_of, addr_of_mut, align_of, int_to_ptr, loose_cast}
-use std.memory.{aligned, alone, apart, inside, ready, within}
+use std.memory.{aligned, alone, apart, inside, lasting, ready, within}
 use std.traits.{Copy, Eq}
+
+@internal
+@inline
+pub fn place_until_called<W>(mut waiter: W) -> ptr<W>
+    ensures result.address() != 0 && lasting(result, 1)
+{
+    addr_of_mut(mut waiter)
+}
 
 impl<T> ptr<T> {
     @intrinsic("ptr_load")

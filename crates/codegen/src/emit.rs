@@ -23,6 +23,7 @@ pub trait Assembler: 'static {
     fn mark_prologue(&mut self);
     fn mark_frame(&mut self, framed: bool);
     fn here(&self) -> u32;
+    fn hold(&mut self) {}
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
 }
 
@@ -34,8 +35,9 @@ pub struct Emitter<'a, M: Machine> {
     pub a: &'a Allocation,
     pub at: MBlock,
     pub cpu: &'a Cpu,
-    small: bool,
-    pub is_packed: bool,
+    pub small: bool,
+    pub spreads: bool,
+    pub half: bool,
     pub asm: &'a mut M::Asm,
     pub frame: Frame,
     blocks: Label,
@@ -74,13 +76,13 @@ pub trait Emit<M: Machine> {
     fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, is_packed: bool, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
     let (written, halves_lost, needs) = frame::demands(f, a);
     let frame = Frame::plan(f, a, written);
-    let lay = layout(f, fl, a, &needs);
+    let lay = layout(f, fl, a, &needs, small);
     asm.clear();
     let blocks = asm.labels(lay.nodes.len());
     let mut e = Emitter {
@@ -90,7 +92,8 @@ where
         at: MBlock(0),
         cpu,
         small,
-        is_packed,
+        spreads: cpu.spreads_forwards && !small && (f.chained() || lay.nodes.iter().any(|n| matches!(n.term, Terminal::Table) && n.block.is_some_and(|b| fl.depth(b) > 0))),
+        half: false,
         asm,
         frame,
         blocks,
@@ -256,6 +259,7 @@ where
         }
         if let Some(b) = node.block {
             self.at = b;
+            self.asm.hold();
             let d = &f.blocks[b];
             let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
             for i in d.insts.clone() {

@@ -1,0 +1,20 @@
+fn main()
+    needs Alloc, Out
+{
+    let xs = [1, 2, 3]
+    let s = "hello".to_string()
+    var a = xs.iter().map(|x| x + s.len as i64)
+    Out.println("{a.next():?}")
+    a = xs.iter().map(|x| x * 4096)
+    Out.println("{a.next():?}")
+    var b = xs.iter().filter(|x| x > 1).map(|x| x + 1)
+    b = xs.iter().filter(|x| x > s.len as i64).map(|x| x + 1)
+    var c = xs.iter().take(2)
+    c = xs.iter().take(1)
+    var d = xs.iter().zip(xs.iter())
+    d = xs.iter().zip(xs.rev())
+    var e = xs.iter().chain(xs.iter())
+    e = xs.iter().chain(xs.rev().take(1))
+    e = xs.rev().chain(xs.iter())
+    Out.println("{b.next():?} {c.next():?}")
+}

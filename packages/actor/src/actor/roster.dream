@@ -211,15 +211,14 @@ pub fn put_alarm(a: ptr<Alarms>, time: u64, hash: u64)
     requires lent(a, 1)
 {
     if a.peek().len == a.peek().room {
-        let was = a.load()
-        let (old, room) = (was.at, was.room)
-        let wanted = max(room * 2, 256)
+        let wanted = max(a.peek().room * 2, 256)
         let fresh = map_memory(wanted * size_of<Alarm>())
-        if room > 0 {
-            int_to_ptr<Alarm>(fresh).move_from(int_to_ptr<Alarm>(old), was.len)
-            unmap_memory(old, room * size_of<Alarm>())
+        let was = a.load()
+        if was.room > 0 {
+            int_to_ptr<Alarm>(fresh).move_from(int_to_ptr<Alarm>(was.at), was.len)
         }
         a.store(Alarms { at: fresh, room: wanted, len: was.len })
+        if was.room > 0 { unmap_memory(was.at, was.room * size_of<Alarm>()) }
     }
     var i = a.peek().len
     addr_of(a.place().len).store(i + 1)
@@ -266,8 +265,8 @@ pub fn drop_alarms(a: ptr<Alarms>)
     requires lent(a, 1)
 {
     let was = a.load()
-    if was.room > 0 { unmap_memory(was.at, was.room * size_of<Alarm>()) }
     a.store(Alarms {})
+    if was.room > 0 { unmap_memory(was.at, was.room * size_of<Alarm>()) }
 }
 
 @sealed
@@ -298,12 +297,14 @@ struct Span {
     previous: usize = 0
     len: u32 = 0
     class: u32
+    invariant aligned<Span>(next) && aligned<Span>(previous)
 }
 
 struct Large {
     next: usize
     previous: usize = 0
     bytes: usize
+    invariant aligned<Large>(next) && aligned<Large>(previous)
 }
 
 @sealed
@@ -325,6 +326,7 @@ pub struct Rooms {
     large: usize = 0
     fresh: usize = 0
     fresh_end: usize = 0
+    invariant aligned<Large>(large)
 }
 
 fn rooms_at(at: usize) -> ptr<Rooms>
@@ -375,14 +377,12 @@ fn put_on(pile: ptr<Pile>, value: usize)
 {
     let (room, len) = (pile.peek().room, pile.peek().len)
     if len == room {
-        let at = pile.load().at
         let wanted = max(room * 2, 512)
         let fresh = map_memory(wanted * size_of<usize>())
-        if room > 0 {
-            int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(at), len)
-            unmap_memory(at, room * size_of<usize>())
-        }
+        let was = pile.load()
+        if room > 0 { int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(was.at), len) }
         pile.store(Pile { at: fresh, room: wanted, len })
+        if room > 0 { unmap_memory(was.at, room * size_of<usize>()) }
     }
     int_to_ptr<usize>(pile.peek().at).add(len).store(value)
     addr_of(pile.place().len).store(len + 1)
@@ -401,8 +401,8 @@ fn drop_pile(pile: ptr<Pile>)
     requires lent(pile, 1)
 {
     let was = pile.load()
-    if was.room > 0 { unmap_memory(was.at, was.room * size_of<usize>()) }
     pile.store(Pile {})
+    if was.room > 0 { unmap_memory(was.at, was.room * size_of<usize>()) }
 }
 
 fn empty_at(r: ptr<Rooms>, kind: usize) -> ptr<usize>
@@ -587,12 +587,21 @@ pub fn drop_rooms(rooms: usize) {
 pub struct InDen {
     den: usize
     rooms: usize
+    invariant aligned<Den>(den) && lasting(den_at(den), 1)
 }
 
 @internal
-pub fn in_den(den: usize, rooms: usize) -> InDen { InDen { den, rooms } }
+pub fn in_den(den: usize, rooms: usize) -> InDen
+    requires aligned<Den>(den) && lasting(den_at(den), 1)
+{
+    InDen { den, rooms }
+}
 
-fn den_at(at: usize) -> ptr<Den> { int_to_ptr<Den>(at) }
+fn den_at(at: usize) -> ptr<Den>
+    requires aligned<Den>(at)
+{
+    int_to_ptr<Den>(at)
+}
 
 @inline
 fn chunk_at(at: usize) -> ptr<Chunk> { int_to_ptr<Chunk>(at) }
@@ -682,7 +691,9 @@ impl Alloc for InDen {
 }
 
 @internal
-pub fn empty_den(at: usize, rooms: usize) {
+pub fn empty_den(at: usize, rooms: usize)
+    requires aligned<Den>(at) && lent(den_at(at), 1)
+{
     var chunk = den_at(at).peek().chunk
     while chunk != 0 {
         let (next, bytes) = (chunk_at(chunk).peek().next, chunk_at(chunk).peek().bytes)

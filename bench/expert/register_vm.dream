@@ -1,0 +1,188 @@
+enum Op {
+    Load
+    Small
+    Move
+    Add
+    Sub
+    Mul
+    Rem
+    AddSmall
+    Less
+    AtMost
+    Same
+    Jump
+    New
+    Get
+    Set
+    Call
+    Give
+    FloatAdd
+    FloatMul
+    FloatOf
+    Whole
+}
+
+use Op.{
+    Add, AddSmall, AtMost, Call, FloatAdd, FloatMul, FloatOf, Get, Give, Jump, Less, Load, Move, Mul, New, Rem,
+    Same, Set, Small, Sub, Whole
+}
+
+enum Fault {
+    NoSuchArray
+    OutOfRange
+    TooDeep
+    DividesByZero
+}
+
+struct Step {
+    op: Op
+    a: u8
+    b: u8
+    c: u8
+}
+
+struct Function {
+    steps: Vec<Step>
+    constants: Vec<i64>
+}
+
+struct Frame {
+    function: u32
+    pc: u32
+    base: u32
+}
+
+struct Machine {
+    functions: Vec<Function>
+    arrays: Vec<Vec<i64>>
+    frames: Vec<Frame>
+}
+
+const WINDOW: usize = 256
+const STACK: usize = 1 << 16
+
+fn step(op: Op, a: u8, b: u8, c: i8) -> Step { Step { op, a, b, c: c as u8 } }
+fn wide(op: Op, a: u8, n: i16) -> Step { Step { op, a, b: n as u8, c: (n >> 8) as u8 } }
+fn number(s: Step) -> i16 { (s.b as u16 | s.c as u16 << 8) as i16 }
+fn float(bits: i64) -> f64 { f64.from_bits(bits as u64) }
+
+impl Machine {
+    fn run(mut self, entry: usize, mut r: [i64]) -> i64
+        fails Fault
+        needs Alloc
+    {
+        var function = entry
+        var pc = 0usize
+        var base = 0usize
+        loop {
+            let f = self.functions[function]
+            let s = f.steps[pc]
+            pc += 1
+            let (a, b, c) = (base + s.a as usize, base + s.b as usize, base + s.c as usize)
+            match s.op {
+                Load => r[a] = f.constants[number(s) as usize]
+                Small => r[a] = number(s) as i64
+                Move => r[a] = r[b]
+                Add => r[a] = r[b] +% r[c]
+                Sub => r[a] = r[b] -% r[c]
+                Mul => r[a] = r[b] *% r[c]
+                Rem => {
+                    if r[c] == 0 { fail DividesByZero }
+                    r[a] = r[b] % r[c]
+                }
+                AddSmall => r[a] = r[b] +% s.c as i8 as i64
+                Less => if r[a] >= r[b] { pc += 1 }
+                AtMost => if r[a] > r[b] { pc += 1 }
+                Same => if r[a] != r[b] { pc += 1 }
+                Jump => pc = (pc as i64 + number(s) as i64) as usize
+                New => {
+                    if r[b] < 0 { fail OutOfRange }
+                    let count = r[b] as usize
+                    r[a] = self.arrays.len as i64
+                    self.arrays.push([0i64; count])
+                }
+                Get => {
+                    if r[b] as usize >= self.arrays.len { fail NoSuchArray }
+                    let from = self.arrays[r[b] as usize]
+                    if r[c] as usize >= from.len { fail OutOfRange }
+                    r[a] = from[r[c] as usize]
+                }
+                Set => {
+                    let (into, at) = (r[a] as usize, r[b] as usize)
+                    if into >= self.arrays.len { fail NoSuchArray }
+                    if at >= self.arrays[into].len { fail OutOfRange }
+                    self.arrays[into][at] = r[c]
+                }
+                Call => {
+                    if a + WINDOW > r.len { fail TooDeep }
+                    self.frames.push(Frame { function: function as u32, pc: pc as u32, base: base as u32 })
+                    function = s.b as usize
+                    pc = 0
+                    base = a
+                }
+                Give => {
+                    let result = r[a]
+                    r[base] = result
+                    let Some(back) = self.frames.pop() else { return result }
+                    function = back.function as usize
+                    pc = back.pc as usize
+                    base = back.base as usize
+                }
+                FloatAdd => r[a] = (float(r[b]) + float(r[c])).to_bits() as i64
+                FloatMul => r[a] = (float(r[b]) * float(r[c])).to_bits() as i64
+                FloatOf => r[a] = (r[b] as f64).to_bits() as i64
+                Whole => r[a] = float(r[b]) as i64
+            }
+        }
+    }
+}
+
+fn program() -> Vec<Function>
+    needs Alloc
+{
+    let main: Vec<Step> = [
+        wide(Load, 1, 0), step(Call, 1, 1, 0), step(Move, 0, 1, 0), wide(Load, 1, 1), step(Call, 1, 2, 0), step(Add, 0, 0, 1), wide(Load, 1, 2),
+        step(Call, 1, 3, 0), step(Add, 0, 0, 1), wide(Load, 1, 3), step(Call, 1, 4, 0), step(Add, 0, 0, 1), step(Give, 0, 0, 0)
+    ]
+    let sieve: Vec<Step> = [
+        step(New, 1, 0, 0), wide(Small, 2, 2), wide(Small, 3, 0), wide(Small, 4, 1), wide(Small, 6, 0), step(Less, 2, 0, 0), wide(Jump, 0, 1),
+        step(Give, 3, 0, 0), step(Get, 5, 1, 2), step(Same, 5, 6, 0), wide(Jump, 0, 1), wide(Jump, 0, 8), step(AddSmall, 3, 3, 1), step(Mul, 7, 2, 2),
+        step(Less, 7, 0, 0), wide(Jump, 0, 1), wide(Jump, 0, 3), step(Set, 1, 7, 4), step(Add, 7, 7, 2), wide(Jump, 0, -6), step(AddSmall, 2, 2, 1),
+        wide(Jump, 0, -17)
+    ]
+    let fib: Vec<Step> = [
+        wide(Small, 1, 2), step(Less, 0, 1, 0), step(Give, 0, 0, 0), step(AddSmall, 2, 0, -1), step(Call, 2, 2, 0), step(AddSmall, 3, 0, -2),
+        step(Call, 3, 2, 0), step(Add, 0, 2, 3), step(Give, 0, 0, 0)
+    ]
+    let product: Vec<Step> = [
+        step(Mul, 1, 0, 0), step(New, 2, 1, 0), step(New, 3, 1, 0), wide(Small, 4, 0), step(Less, 4, 1, 0), wide(Jump, 0, 1), wide(Jump, 0, 7),
+        step(FloatOf, 5, 4, 0), step(Set, 2, 4, 5), step(Sub, 6, 1, 4), step(FloatOf, 5, 6, 0), step(Set, 3, 4, 5), step(AddSmall, 4, 4, 1),
+        wide(Jump, 0, -10), wide(Small, 4, 0), step(FloatOf, 12, 4, 0), step(Less, 4, 0, 0), wide(Jump, 0, 2), step(Whole, 0, 12, 0), step(Give, 0, 0, 0),
+        wide(Small, 5, 0), step(Less, 5, 0, 0), wide(Jump, 0, 2), step(AddSmall, 4, 4, 1), wide(Jump, 0, -9), wide(Small, 6, 0), step(FloatOf, 7, 6, 0),
+        step(Mul, 8, 4, 0), step(Move, 9, 5, 0), step(Less, 6, 0, 0), wide(Jump, 0, 3), step(FloatAdd, 12, 12, 7), step(AddSmall, 5, 5, 1),
+        wide(Jump, 0, -13), step(Get, 10, 2, 8), step(Get, 11, 3, 9), step(FloatMul, 10, 10, 11), step(FloatAdd, 7, 7, 10), step(AddSmall, 8, 8, 1),
+        step(Add, 9, 9, 0), step(AddSmall, 6, 6, 1), wide(Jump, 0, -13)
+    ]
+    let divisors: Vec<Step> = [
+        wide(Small, 1, 1), wide(Small, 2, 0), step(AtMost, 1, 0, 0), wide(Jump, 0, 1), step(Give, 2, 0, 0), step(Move, 3, 0, 0), step(Move, 4, 1, 0),
+        wide(Small, 5, 0), step(Same, 4, 5, 0), wide(Jump, 0, 4), step(Rem, 6, 3, 4), step(Move, 3, 4, 0), step(Move, 4, 6, 0), wide(Jump, 0, -6),
+        step(Add, 2, 2, 3), step(AddSmall, 1, 1, 1), wide(Jump, 0, -15)
+    ]
+    let sizes: Vec<i64> = [2000000, 31, 130, 2000000]
+    var all: Vec<Function> = []
+    all.push(Function { steps: move main, constants: move sizes })
+    all.push(Function { steps: move sieve, constants: [] })
+    all.push(Function { steps: move fib, constants: [] })
+    all.push(Function { steps: move product, constants: [] })
+    all.push(Function { steps: move divisors, constants: [] })
+    all
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var m = Machine { functions: program(), arrays: [], frames: [] }
+    var stack: Vec<i64> = [0; STACK]
+    let n = m.run(0, mut stack) catch { _ => -1 }
+    Out.println("{n}")
+}

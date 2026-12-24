@@ -289,21 +289,19 @@ What it cannot check is what the instructions mean: a function that is not `pure
         ("dec count", "why `changes` has it"),
     ]),
     topic!("foreign", "C libraries, libraries for C", "\
-`foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has (`foreign \"Metal.framework\"` a framework of macOS); the program is linked with it. Nobody checks a declaration against the header of the library, so each one is recorded in `dream.assume`
-as `agreed()`. Calls need the service `Foreign`, unless the declaration says `needs ()` (pure) or names its own; one with `Io` may block, and other tasks run meanwhile. Wrap a library so that its users see no `ptr`:
-a `linear struct` for a handle that must be closed, a `view` in it for the owner it depends on; examples/sqlite does that.
-Types: `c_int` is `i32`, `size_t` is `usize`, `char *` is `CStr` for text (a literal or `\"{text}\"` where it is passed) and `[u8]` with a length beside it for bytes; `WStr` is the text in UTF-16 that Windows takes, made from a literal while compiling or from `utf16.to_wide(text)` with `WStr.ended`; a pointer that can be null is `ptr<T>?` or `CStr?`; `mut x: T` passes the
+`foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has (`foreign \"Metal.framework\"` a framework of macOS). Nobody checks a declaration against the library's header, so `dream.assume` records it as `agreed()`.
+Calls need the service `Foreign`, unless the declaration says `needs ()` (pure) or names its own; one with `Io` may block, and other tasks run meanwhile. Wrap a library so that its users see no `ptr`: a `linear struct` for a handle, as examples/sqlite does.
+Types: `c_int` is `i32`, `size_t` is `usize`, `char *` is `CStr` for text (a literal or `\"{text}\"` where it is passed) and `[u8]` with a length beside it for bytes; `WStr` is UTF-16 for Windows: a literal, or `utf16.to_wide(text)` with `WStr.ended`; a pointer that can be null is `ptr<T>?` or `CStr?`; `mut x: T` passes the
 address of a variable, as `mut x` among the arguments of `...` does, `x: view T` one that C only reads, `out x: T` makes the call return what C stores there, `fails E when result < 0` turns an error code into an error (`Errno` reads errno). `struct`, `union` and
-`enum Name: i32` lie in memory as C has them, `@packed` and `@flags` go before them; `let name: T` is a variable of C, and `type Name` one known only by its address, a `view Name` with the rules of every view or a `ptr<Name>`. `@optional` before a function that only newer systems have
-makes its name give the address or None: `if newer() is Some(f) { f(1) }`.
+`enum Name: i32` lie as in C, `@packed` and `@flags` go before them; `let name: T` is a variable of C, `type Name` one known only by its address, as `view Name` or `ptr<Name>`.
+`@optional` goes before a function that only newer systems have: `if newer() is Some(f) { f(1) }`.
 A callback is a `foreign fn`, or a closure where C passes a pointer back: declare `f: fn(i32, user)` and `user` where that pointer is given. What a callback allocates ends with its call.
-`pub foreign fn` is a function that C calls by its name: `dream build -O a.dream -o liba.so` (or `liba.a`, `liba.dylib` on macOS) makes a library and the header `a.h`. `std.c.Library` loads a library while the program runs.
-The systems are declared already, with the names of their own headers: `std.linux` has every call of the kernel (`syscall(SYS_getpid)?`, `ioctl(fd, TIOCGWINSZ, mut size)?`), `std.darwin` libSystem of macOS, `std.win32` Windows, for modules marked `@trusted`.
-What they do not have takes one line in a `foreign` block of your own.
+`pub foreign fn` is for C to call: `dream build -O a.dream -o liba.so` (or `.a`, `.dylib`) makes a library and the header `a.h`; `std.c.Library` loads one at run time.
+Declared already, with the names of their headers: `std.linux` (every call of the kernel: `ioctl(fd, TIOCGWINSZ, mut size)?`), `std.darwin` (libSystem of macOS), `std.win32`.
 `--library-path=DIR` says where a library lies, `--rpath='$ORIGIN'` that it comes with the program.
-Objective-C on macOS: `objc!` of `std.objc` declares classes, each method is a direct call of `objc_msgSend`:
+Objective-C on macOS: `objc!` of `std.objc` declares classes:
 `objc! { from \"Foundation.framework\" class NSFileManager { fn defaultManager() -> Own<NSFileManager>  @selector(\"removeItemAtPath:error:\") fn remove(self, path: view NSString) fails Problem } }`.
-A method without `self` belongs to the class; without `@selector` the name and the names of the parameters after the first make the selector, and `fails Problem` adds `error:`. An object in hand is `Own<T>`, linear: `.get()` is a view of it for calls,
+A method without `self` belongs to the class; without `@selector` the name and the names of the parameters after the first make the selector, and `fails Problem` adds `error:`. An object in hand is `Own<T>`, linear: `.get()` lends it for calls,
 `.release()` ends it, `keep(view)` makes another one. `-> view T` is an object that `self` keeps alive. `fn(..)` is a block that runs during the call; `later fn(..)` one that runs after it: pass an object and a `foreign fn` that gets it first.
 `protocol N { .. }` declares the methods of a delegate; `class N with State, Protocol { .. }` is a class made here, its methods are those of the struct `State` (`@ordered`, plain numbers), `N.new(State { .. })` makes an object. With
 `owns State { fn new(..) .. }` the state may keep lists and texts. `@confined class`: one thread, no lock. `pool(|| ..)` is an autorelease pool.", [

@@ -8,7 +8,7 @@ use crate::packages::Packages;
 use crate::symbol::Symbol;
 use crate::generated::QUOTED;
 use crate::token::Token;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 crate::newtype_index!(pub struct FileId, "file");
@@ -168,6 +168,7 @@ pub struct SourceMap {
     pub moves: Vec<Move>,
     pub packages: Arc<Packages>,
     pub made: Arc<Vec<Fragment>>,
+    pub is_released: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -220,6 +221,17 @@ impl SourceMap {
         }
         self.file_of(at)
     }
+    pub fn path_in_program(&self, file: &SourceFile) -> String {
+        let path = file.path.to_string_lossy().replace('\\', "/");
+        let is_below = !file.path.has_root() && file.path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        match file.path.file_name() {
+            Some(name) if self.is_released && !is_below => match file.module.as_str() {
+                "" => name.to_string_lossy().into_owned(),
+                module => module.replace('.', "/") + ".dream",
+            },
+            _ => path,
+        }
+    }
     pub fn as_written(&self) -> SourceMap {
         SourceMap { files: self.files.clone(), packages: self.packages.clone(), ..SourceMap::default() }
     }
@@ -241,7 +253,7 @@ impl SourceMap {
         self.files = crate::alloc::with_room(self.files.iter().cloned());
     }
     pub fn copied(&self) -> SourceMap {
-        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), made: Arc::new(Closed::all(&self.made)) }
+        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), made: Arc::new(Closed::all(&self.made)), is_released: self.is_released }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]

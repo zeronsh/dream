@@ -31,7 +31,9 @@ pub fn implied(p: &Program, b: &Body, e: ExprId, f: &mut dyn FnMut(Callee)) {
         ExprKind::For { source: IterSource::Next { method, args }, .. } => f(named(method, args)),
         ExprKind::Propagate { map: ErrorMap::From { def, args }, .. } | ExprKind::PropagateResult { map: ErrorMap::From { def, args }, .. } => f(named(def, args)),
         ExprKind::Interp { parts, .. } => b.interp[parts].iter().for_each(|x| {
-            if let InterpPart::Expr { method, .. } = x {
+            if let InterpPart::Expr { method, .. } = x
+                && !matches!(method, Callee::Trait { method: DefId::NONE, .. })
+            {
                 f(*method)
             }
         }),

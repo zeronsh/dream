@@ -7,7 +7,7 @@ use std.intrinsics.{
     foreign_closure, foreign_pointer, int_to_ptr, on_android, on_arm, on_bsd, on_windows, ptr_cast,
     size_of, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
-use std.memory.{agreed, aligned}
+use std.memory.{agreed, aligned, lasting}
 use std.option.Option
 use std.rt.panic
 use std.string.String
@@ -365,10 +365,19 @@ pub fn found<A, R>(code: ptr<u8>) -> Option<Function<A, R>> {
 pub fn last_errno() -> Errno { Errno { code: errno_place().load() } }
 
 @inline
-fn errno_place() -> ptr<i32> {
-    if on_windows() { return _errno() }
-    if on_bsd() { return __error() }
-    if on_android() { __errno() } else { __errno_location() }
+fn errno_place() -> ptr<i32>
+    ensures lasting(result, 1)
+{
+    let at = if on_windows() {
+        _errno()
+    } else if on_bsd() {
+        __error()
+    } else if on_android() {
+        __errno()
+    } else {
+        __errno_location()
+    }
+    at
 }
 
 const MOST_THROWN: usize = 240
@@ -485,6 +494,14 @@ struct Helper {
     counter: usize
     bell: usize
     next: usize
+    invariant next == 0 || lasting(int_to_ptr<Helper>(next), 1)
+}
+
+@inline
+fn idle_helper() -> usize
+    ensures result == 0 || lasting(int_to_ptr<Helper>(result), 1)
+{
+    thread_ptr().add(HELPER_WORD).load()
 }
 
 @internal
@@ -509,7 +526,8 @@ pub fn beside(code: usize, env: usize, pointers: usize, deeper: usize) -> bool {
 
 fn call_beside(code: usize, env: usize) {
     let list = thread_ptr().add(HELPER_WORD)
-    let at = if list.load() == 0 { new_helper() } else { list.load() }
+    let idle = idle_helper()
+    let at = if idle == 0 { new_helper() } else { idle }
     if at == 0 { panic("the system gives no thread for a function of C that may wait") }
     let helper = int_to_ptr<Helper>(at)
     list.store(helper.peek().next)
@@ -525,7 +543,7 @@ fn call_beside(code: usize, env: usize) {
     while atomic_load(is_done) == 0 { wait_through(counter) }
     while sys.read(counter, addr_of_mut(mut count).address(), 8) == sys.INTERRUPTED {}
     let errno = helper.peek().errno
-    addr_of(helper.place().next).store(list.load())
+    addr_of(helper.place().next).store(idle_helper())
     list.store(at)
     errno_place().store(errno)
 }
@@ -537,7 +555,9 @@ fn call_on_windows(code: usize, env: usize) {
     windows.set_errors_of_c(at)
 }
 
-fn new_helper() -> usize {
+fn new_helper() -> usize
+    ensures result == 0 || lasting(int_to_ptr<Helper>(result), 1)
+{
     let (counter, bell) = sys.counter()
     if sys.failed(counter) { return 0 }
     let memory = sys.map_private(4096)
@@ -559,7 +579,9 @@ fn close_counter(counter: usize, bell: usize) {
     if bell != counter { sys.close(bell) }
 }
 
-fn help(at: usize) -> usize {
+fn help(at: usize) -> usize
+    requires lasting(int_to_ptr<Helper>(at), 1)
+{
     let helper = int_to_ptr<Helper>(at)
     let turn = addr_of(helper.place().turn)
     var seen = 0u32
@@ -580,8 +602,10 @@ fn help(at: usize) -> usize {
 
 @internal
 pub fn dismiss_helpers() {
-    var at = thread_ptr().add(HELPER_WORD).load()
-    while at != 0 {
+    var at = idle_helper()
+    while at != 0
+        invariant at == 0 || lasting(int_to_ptr<Helper>(at), 1)
+    {
         let helper = int_to_ptr<Helper>(at)
         at = helper.peek().next
         addr_of(helper.place().code).store(0)

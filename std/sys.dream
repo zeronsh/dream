@@ -2758,7 +2758,9 @@ pub fn enter_folder(path: usize) -> isize {
 }
 
 @inline
-pub fn open_pipe(ends: ptr<i32>) -> isize {
+pub fn open_pipe(ends: ptr<i32>) -> isize
+    requires lent(ends, 1)
+{
     if on_windows() { return windows.open_pipe(ends) }
     if on_freebsd() {
         c_call("pipe2", ends.address(), 0x10_0000, 0, 0, 0, 0)
@@ -3037,7 +3039,9 @@ fn close_in_program_from(first: usize) {
     close(list as usize)
 }
 
-fn prepare_child(launch: ptr<Launch>) -> isize {
+fn prepare_child(launch: ptr<Launch>) -> isize
+    requires lent(launch, 1)
+{
     let plan = launch.peek()
     let joined = join_group(plan.group)
     if joined < 0 { return joined }
@@ -3201,7 +3205,9 @@ fn spawn_first(plan: Launch, doing: usize, how: usize) -> isize {
     }
 }
 
-fn launch_on_screen_of_macos(launch: ptr<Launch>) -> isize {
+fn launch_on_screen_of_macos(launch: ptr<Launch>) -> isize
+    requires lent(launch, 1)
+{
     const EVERY_SIGNAL: usize = 1
     const EXACTLY: usize = 3
     var ends = [0i32; 2]
@@ -3264,7 +3270,9 @@ pub fn leave_screen(screen: usize, child: usize) {
     if on_windows() { windows.leave_screen(screen, child) }
 }
 
-pub fn open_screen(into: ptr<NewScreen>) -> isize {
+pub fn open_screen(into: ptr<NewScreen>) -> isize
+    requires lent(into, 1)
+{
     if on_wasm() { return wasm.lacks_call() }
     let name = addr_of_mut(mut into.place().name).address()
     let ours = if on_bsd() {
@@ -3342,7 +3350,9 @@ pub fn watch_child(child: usize) -> isize {
     -1
 }
 
-fn launch_on_windows(plan: ptr<Launch>) -> isize {
+fn launch_on_windows(plan: ptr<Launch>) -> isize
+    requires lent(plan, 1)
+{
     let given = plan.peek()
     let (result, failing) = windows.launch(windows.Start {
         programs: given.programs,
@@ -3381,7 +3391,9 @@ pub fn id_of_child(child: usize) -> u32 {
 @inline
 pub fn let_go(child: usize) { if on_windows() { windows.let_go(child) } }
 
-pub fn launch(plan: ptr<Launch>) -> isize {
+pub fn launch(plan: ptr<Launch>) -> isize
+    requires lent(plan, 1)
+{
     if on_windows() { return launch_on_windows(plan) }
     if !on_macos() { return launch_beside(plan) }
     if plan.peek().screen != 0 {
@@ -3391,7 +3403,9 @@ pub fn launch(plan: ptr<Launch>) -> isize {
     }
 }
 
-pub fn replace_process(plan: ptr<Launch>) -> isize {
+pub fn replace_process(plan: ptr<Launch>) -> isize
+    requires lent(plan, 1)
+{
     if on_windows() { return replace_on_windows(plan) }
     if on_macos() { return launch_on_macos(plan, true) }
     if plan.peek().folder != 0 {

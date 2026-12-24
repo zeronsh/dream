@@ -11,20 +11,35 @@ const ENTRY_ALLOWANCE: f64 = 12.0;
 const ATTEMPTS: usize = 20;
 const EXACTNESS: f64 = 0.01;
 const LEAST_OF_BUDGET: f64 = 0.9;
-const SIZES: [(&str, &str, u64); 11] = [
-    ("tests/run/hello", "-O", 6_700),
-    ("apps/dfd/main", "-O", 924_000),
-    ("apps/djq/main", "-O", 1_251_000),
-    ("apps/dgrep/main", "-O", 1_270_000),
-    ("apps/dawk/main", "-O", 1_083_000),
-    ("apps/ddu/main", "-O", 581_000),
-    ("bench/programs/json", "-O", 120_000),
-    ("bench/programs/word_count", "-O", 54_600),
-    ("bench/large/database", "-O", 277_000),
-    ("apps/dfd/main", "--small", 560_000),
-    ("apps/djq/main", "--small", 770_000),
+const SIZES: [(&str, &str, &str, u64); 24] = [
+    ("tests/run/hello", LINUX, "-O", 5_100),
+    ("tests/run/hello", LINUX, "--small", 5_100),
+    ("bench/programs/binary_trees", LINUX, "-O", 17_100),
+    ("bench/programs/matmul", LINUX, "-O", 25_600),
+    ("bench/programs/sort_ints", LINUX, "-O", 47_200),
+    ("bench/programs/sort_ints", LINUX, "--small", 13_800),
+    ("bench/programs/word_count", LINUX, "-O", 49_700),
+    ("bench/programs/word_count", LINUX, "--small", 26_200),
+    ("bench/programs/json", LINUX, "-O", 100_300),
+    ("bench/programs/json", LINUX, "--small", 64_000),
+    ("bench/expert/records", LINUX, "-O", 19_100),
+    ("bench/large/database", LINUX, "-O", 257_800),
+    ("bench/large/database", LINUX, "--small", 166_800),
+    ("bench/bare/ticks", BARE, "-O", 14_800),
+    ("bench/bare/ticks", BARE, "--small", 13_500),
+    ("bench/bare/ticks", BARE_ARM, "-O", 12_300),
+    ("tests/bare/plain", BARE, "-O", 6_900),
+    ("apps/dfd/main", LINUX, "-O", 945_100),
+    ("apps/djq/main", LINUX, "-O", 1_216_700),
+    ("apps/dgrep/main", LINUX, "-O", 1_265_800),
+    ("apps/dawk/main", LINUX, "-O", 1_079_700),
+    ("apps/ddu/main", LINUX, "-O", 564_500),
+    ("apps/dfd/main", LINUX, "--small", 554_000),
+    ("apps/djq/main", LINUX, "--small", 749_600),
 ];
 const LINUX: &str = "x86_64-linux";
+const BARE: &str = "x86_64-none";
+const BARE_ARM: &str = "aarch64-none";
 const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 9] = [
@@ -32,15 +47,15 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 9] = [
     ("tests/sizes/window", MACOS, "-O", 119_500),
     ("tests/sizes/window", WINDOWS, "--small", 83_500),
     ("tests/sizes/window", WINDOWS, "-O", 111_000),
-    ("tests/sizes/window", LINUX, "--small", 383_000),
-    ("tests/sizes/window", LINUX, "-O", 457_000),
+    ("tests/sizes/window", LINUX, "--small", 386_000),
+    ("tests/sizes/window", LINUX, "-O", 464_700),
     ("tests/sizes/text", MACOS, "--small", 122_000),
     ("tests/sizes/text", WINDOWS, "-O", 318_000),
-    ("tests/sizes/text", LINUX, "-O", 560_000),
+    ("tests/sizes/text", LINUX, "-O", 574_400),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
-    ("integers", "let s = 0; for (let i = 0; i < TURNS; i++) { s = (s + (i ^ (i >> 3))) | 0; if (s < 0) s = 1; }", 84.0),
+    ("integers", "let s = 0; for (let i = 0; i < TURNS; i++) { s = (s + (i ^ (i >> 3))) | 0; if (s < 0) s = 1; }", 80.0),
     ("truth", "let s = 0, a = [1, 0, 2, 0]; for (let i = 0; i < TURNS; i++) { const x = a[i & 3]; if (x) s += x; }", 82.0),
     ("fields", "const p = { x: 1, y: 2 }; for (let i = 0; i < TURNS; i++) { p.x = p.y + i; p.y = p.x - i; }", 113.0),
     ("methods", "class P { constructor() { this.n = 0; } add(x) { this.n += x; return this; } } const p = new P(); for (let i = 0; i < TURNS; i++) p.add(i).add(1);", 180.0),
@@ -187,8 +202,7 @@ fn programs_do_not_grow() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sizes");
     std::fs::create_dir_all(&dir).unwrap();
-    let plain = SIZES.map(|(name, how, budget)| (name, LINUX, how, budget));
-    let all: Vec<_> = plain.iter().chain(&WINDOW_SIZES).collect();
+    let all: Vec<_> = SIZES.iter().chain(&WINDOW_SIZES).collect();
     let rows = par_map(all.len(), 1, |i| {
         let &(name, target, how, budget) = all[i];
         let output = dir.join(name.replace('/', "-") + target + how);

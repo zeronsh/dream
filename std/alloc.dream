@@ -2,9 +2,11 @@ use std.intrinsics.{
     addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
     on_macos, on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
 }
-use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
+use std.rt.{
+    ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory
+}
 use std.memory.{
-    aligned, aligned_to, carried, inside, lasting, mine, owned, power_of_two, ready, within
+    aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready, within
 }
 use std.rt.panic
 use std.sys
@@ -157,6 +159,8 @@ fn write_header(at: usize, next: Chunk, bytes: usize, kind: usize, added: usize)
     Chunk { at }
 }
 
+@cold
+@noinline
 fn add_dedicated(
     first: ptr<Chunk>,
     needed: usize,
@@ -172,8 +176,7 @@ fn add_dedicated(
         within(first, 1)
     ensures aligned_to(result.address(), align) && within(result, 0)
 {
-    let bytes = dedicated_size_for(needed) + extra
-    let (at, _) = take_chunk(bytes, needed, false)
+    let (at, bytes) = take_chunk(dedicated_size_for(needed) + extra, needed, false)
     let chunk = write_header(at, first.load(), bytes, 1, added)
     first.store(chunk)
     int_to_ptr<u8>((chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1))
@@ -569,6 +572,8 @@ impl Release for Arena {
     }
 }
 
+impl ReleaseAtEnd for Arena { fn release_at_end(mut self) {} }
+
 @inline
 fn room_for(size: usize) -> usize
     ensures result >= SMALLEST_HOLE
@@ -584,7 +589,8 @@ fn edge_for(size: usize, align: usize) -> usize {
 }
 
 fn chunk_size_for(size: usize) -> usize
-    ensures aligned<usize>(result) && result >= size && result >= FIRST_CHUNK
+    ensures aligned<usize>(result) &&
+        (size > 2 * LARGEST || result >= size && result >= FIRST_CHUNK)
 {
     if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
 }
@@ -798,13 +804,25 @@ pub fn empty_cache() {
 }
 
 @raw
-pub fn take_bytes(size: usize) -> usize {
-    let (chunk, _) = take_chunk(chunk_size_for(size), size, false)
+pub fn take_bytes(size: usize) -> usize
+    ensures aligned_to(result, CHUNK_HEADER)
+    ensures result != 0 &&
+        chunk_size_for(size) >= size &&
+        mine(int_to_ptr<u8>(result), chunk_size_for(size))
+{
+    if size > LARGEST { out_of_memory(size) }
+    let wanted = chunk_size_for(size)
+    let (chunk, bytes) = take_chunk(wanted, size, false)
+    if bytes > wanted { unmap_memory(chunk + wanted, bytes - wanted) }
     chunk
 }
 
 @raw
-pub fn give_bytes(at: usize, size: usize) {
+pub fn give_bytes(at: usize, size: usize)
+    requires at != 0 &&
+        aligned_to(at, CHUNK_HEADER) &&
+        mine(int_to_ptr<u8>(at), chunk_size_for(size))
+{
     give_chunk(at, chunk_size_for(size))
 }
 
@@ -988,6 +1006,8 @@ impl Release for SharedArena {
     }
 }
 
+impl ReleaseAtEnd for SharedArena { fn release_at_end(mut self) {} }
+
 struct Large {
     at: usize
     invariant at == 0 || lasting(int_to_ptr<LargeHeader>(at), 1)
@@ -1056,8 +1076,7 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, CHUNK_HEADER)
-        let bytes = chunk_size_for(needed)
-        let (chunk, _) = take_chunk(bytes, needed, false)
+        let (chunk, bytes) = take_chunk(chunk_size_for(needed), needed, false)
         self.link(chunk, bytes)
         int_to_ptr<u8>(chunk + max(align, CHUNK_HEADER))
     }
@@ -1183,6 +1202,8 @@ impl Release for Heap {
         self.lists = [Spare { at: 0 }; 41]
     }
 }
+
+impl ReleaseAtEnd for Heap { fn release_at_end(mut self) {} }
 
 pub struct Fixed {
     buffer: mut [u8]
@@ -1828,7 +1849,9 @@ test "blocks of a sparse arena never overlap" {
     exercise_blocks(2000, 24, 5, 3000000, 1021)
 }
 
-fn filled(arena: ptr<Arena>, size: usize, with: u8) -> ptr<u8> {
+fn filled(arena: ptr<Arena>, size: usize, with: u8) -> ptr<u8>
+    requires lent(arena, 1)
+{
     let p = arena.change(|mut a| a.alloc(size, 8))
     ptr_set(p, with, size)
     p
@@ -1839,7 +1862,9 @@ fn holds(p: ptr<u8>, size: usize, what: u8) -> bool {
     true
 }
 
-fn chunks_of(arena: ptr<Arena>) -> (usize, usize) {
+fn chunks_of(arena: ptr<Arena>) -> (usize, usize)
+    requires lent(arena, 1)
+{
     var (count, sum) = (0usize, 0usize)
     var chunk = arena.peek().chunk
     while chunk.at != 0 {

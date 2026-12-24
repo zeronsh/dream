@@ -17,7 +17,7 @@ fn the_start_up_code_of_libraries_is_what_its_source_says() {
     let from_begin = |at: *const u8| at as u64 - begin as u64;
     let assembled = unsafe { std::slice::from_raw_parts(begin, from_begin(&raw const dream_start_end) as usize) };
     assert!(assembled == include_bytes!("../src/start/x86_64_library.bin"), "assemble the source in src/start again and replace the .bin beside it");
-    assert_eq!(from_begin(&raw const dream_start_end) - from_begin(&raw const dream_start_params), 24 + 384);
+    assert_eq!(from_begin(&raw const dream_start_end) - from_begin(&raw const dream_start_params), 24);
     let slots = [&raw const dream_start_slot, &raw const dream_start_other_slot, &raw const dream_start_last_slot];
     assert_eq!(slots.map(from_begin), dream_link::SLOTS_IN_LIBRARY);
 }

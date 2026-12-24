@@ -85,7 +85,7 @@ impl<'p> Ops<'p> {
         c
     }
     fn is_opaque(&self, d: DefId) -> bool {
-        self.sh.hides_its_parts(d) && !(self.sh.p.is_trusted(d) && self.home == Some(self.sh.p.module_of(d)))
+        self.sh.hides_its_parts(d) && !((self.memory.on || self.sh.p.is_trusted(d)) && self.home == Some(self.sh.p.module_of(d)))
     }
     fn contains_itself(&mut self, t: Ty) -> bool {
         if let Some(c) = self.recursive.get(&t) {

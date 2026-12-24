@@ -202,6 +202,11 @@ impl Words<'_> {
                 }
             }
             ExprKind::Intrinsic { op, args, .. } => tight(format!("{}({})", op.stated(), self.list(b.expr_lists[args].iter().copied()))),
+            ExprKind::Closure(c) if !matches!(b.exprs[b.closures[c].body].kind, ExprKind::Block { .. }) => {
+                let c = &b.closures[c];
+                let params: Vec<String> = c.params.iter().map(|p| if p.local.is_some() { self.local(p.local) } else { "_".into() }).collect();
+                (format!("|{}| {}", params.join(", "), self.at(c.body, LOOSE)), LOOSE)
+            }
             ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.expr(tail),
             ExprKind::If { cond, then, els } if els.is_some() => (format!("if {} {{ {} }} else {{ {} }}", self.at(cond, LOOSE), self.at(then, LOOSE), self.at(els, LOOSE)), LOOSE),
             ExprKind::Match { scrut, arms, .. } => {

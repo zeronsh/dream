@@ -249,7 +249,7 @@ fn the_entry_of_an_interrupt_only_calls() {
     verify::module(&m).unwrap();
     assert_eq!(m.to_string(), parse::parse_module(&m.to_string()).unwrap().to_string());
     let entry = m.bodies[m.find("entry").unwrap()].as_ref().unwrap();
-    assert_eq!(entry.answers_interrupt(), m.find("tick"));
+    assert_eq!(entry.answers_interrupt(), m.find("tick").map(|target| InterruptAnswer { target, code: false, line: None }));
     for (from, to) in [("  call @tick(v0)\n  ret", "  ret"), ("  call @tick(v0)\n  ret", "  call @tick(v0)\n  call @tick(v0)\n  ret"), ("(v0: i64) interrupt", "(v0: i64, v1: i64) interrupt")] {
         let m = parse::parse_module(&HANDLER.replace(from, to)).unwrap();
         assert!(verify::module(&m).is_err(), "{to}");

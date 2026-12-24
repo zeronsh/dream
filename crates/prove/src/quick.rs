@@ -60,45 +60,42 @@ impl Form {
         (0..self.len()).find(|&i| self.t[i] == t).map_or(0, |i| self.c[i])
     }
     #[inline]
-    fn plus(&self, scale: i64, by: i64, o: &Form, most: usize) -> Option<Form> {
-        let k = weighed(self.k, scale)?.checked_add(weighed(o.k, by)?)?;
+    fn set_to_sum(&mut self, x: &Form, scale: i64, o: &Form, by: i64, most: usize) -> Option<()> {
+        let k = weighed(x.k, scale)?.checked_add(weighed(o.k, by)?)?;
         if k.unsigned_abs() > K_LIMIT.unsigned_abs() {
             return None;
         }
-        let mut r = Form::konst(k);
-        let (mut i, mut j) = (0, 0);
-        let (n, m) = (self.len().min(WIDTH), o.len().min(WIDTH));
-        while i < n && j < m {
-            let (a, b) = (self.t[i].0, o.t[j].0);
+        self.k = k;
+        let (mut i, mut j, mut at) = (0, 0, 0);
+        let (n, m, most) = (x.len().min(WIDTH), o.len().min(WIDTH), most.min(WIDTH));
+        while i < n || j < m {
+            let a = if i < n { x.t[i].0 } else { NONE };
+            let b = if j < m { o.t[j].0 } else { NONE };
             let mut c = 0i64;
             if a <= b {
-                c = self.c[i].checked_mul(scale)?;
+                c = x.c[i].checked_mul(scale)?;
                 i += 1;
             }
             if b <= a {
                 c = c.checked_add(o.c[j].checked_mul(by)?)?;
                 j += 1;
             }
-            if c != 0 && (r.len() == most || !r.push(T(a.min(b)), c)) {
-                return None;
+            if c != 0 {
+                if at >= most {
+                    return None;
+                }
+                self.t[at] = T(a.min(b));
+                self.c[at] = c;
+                at += 1;
             }
         }
-        while i < n {
-            if r.len() == most || !r.push(self.t[i], self.c[i].checked_mul(scale)?) {
-                return None;
-            }
-            i += 1;
-        }
-        while j < m {
-            if r.len() == most || !r.push(o.t[j], o.c[j].checked_mul(by)?) {
-                return None;
-            }
-            j += 1;
-        }
-        Some(r)
+        self.n = at as u8;
+        Some(())
     }
     fn add(&self, by: i64, o: &Form) -> Option<Form> {
-        self.plus(1, by, o, WIDTH)
+        let mut r = Form::konst(0);
+        r.set_to_sum(self, 1, o, by, WIDTH)?;
+        Some(r)
     }
     fn more(mut self, k: i128) -> Form {
         self.k += k;
@@ -194,7 +191,7 @@ fn times(a: i128, c: i128) -> i128 {
     }
 }
 
-fn without(l: &Form, t: T, c: i64, f: &Form) -> Option<Form> {
+fn without(r: &mut Form, l: &Form, t: T, c: i64, f: &Form) -> Option<()> {
     let d = f.coef(t);
     if d == 0 || (d > 0) != (c > 0) {
         return None;
@@ -206,7 +203,9 @@ fn without(l: &Form, t: T, c: i64, f: &Form) -> Option<Form> {
         let size = |x: i64| i64::try_from((x / g).unsigned_abs()).ok();
         (size(d)?, size(c)?)
     };
-    Some(l.plus(scale, -by, f, MAX_ATOMS.min(l.len() + 1))?.more(1 - scale as i128))
+    r.set_to_sum(l, scale, f, -by, MAX_ATOMS.min(l.len() + 1))?;
+    r.k += 1 - scale as i128;
+    Some(())
 }
 
 impl Quick {
@@ -579,6 +578,7 @@ impl Quick {
         if let Some(i) = (0..l.len()).find(|&i| ar.op(l.t[i]) == Op::Ite) {
             return self.structural(ar, l, l.t[i], l.c[i], depth);
         }
+        let mut r = Form::konst(0);
         for i in 0..l.len() {
             let (t, c) = (l.t[i], l.c[i]);
             let mut p = self.info.get(t.0 as usize).map_or(NONE, |x| x.head);
@@ -594,7 +594,7 @@ impl Quick {
                     continue;
                 }
                 if self.fuel > 0
-                    && let Some(r) = without(l, t, c, &self.ineqs[post.ineq as usize])
+                    && without(&mut r, l, t, c, &self.ineqs[post.ineq as usize]).is_some()
                     && self.nonpositive(ar, &r, depth - 1)
                 {
                     return true;
@@ -604,7 +604,8 @@ impl Quick {
         (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
     }
     fn eliminate(&mut self, ar: &mut Arena, l: &Form, t: T, c: i64, f: &Form, depth: u32) -> bool {
-        self.fuel > 0 && without(l, t, c, f).is_some_and(|r| self.nonpositive(ar, &r, depth - 1))
+        let mut r = Form::konst(0);
+        self.fuel > 0 && without(&mut r, l, t, c, f).is_some() && self.nonpositive(ar, &r, depth - 1)
     }
     fn at_least(&mut self, ar: &mut Arena, t: T, k: i128, depth: u32) -> bool {
         Form::of(ar, t).and_then(|f| Form::konst(k).add(-1, &f)).is_some_and(|l| self.nonpositive(ar, &l, depth - 1))

@@ -11,6 +11,8 @@ LOOPS = ["raw", "rest", "direct", "chain", "match", "c_direct", "c_tail_none", "
 FLOOR = ["nothing_shared", "nothing", "adds_shared", "adds", "ones_shared", "ones", "twos", "threes", "ones_last", "twos_last", "threes_last"]
 FLOOR_TURNS = 8_000_000
 FLOOR_STEPS = 25
+DESIGNS = ["single", "held", "fused", "fused_held", "fused_first"]
+DESIGN_STEPS = 12
 MACHINES = ["bytecode_vm", "threaded_vm"]
 SCRIPTS = [("calls", 32), ("properties", 20_000_000), ("doubles", 20_000_000), ("trees", 300)]
 
@@ -27,6 +29,7 @@ def compile_all(dream, cc):
     jobs = [([*build, f"{n}.dream", "-o", OUT / n], HERE) for n in ["rest", "direct", "chain", "match"]]
     jobs += [([*build, "--accept-assume", "raw.dream", "-o", OUT / "raw"], HERE / "raw"), ([*build, "--accept-assume", "main.dream", "-o", OUT / "script"], HERE / "script")]
     jobs += [([*build, "--accept-assume", "main.dream", "-o", OUT / "floor"], HERE / "floor"), ([*c, "floor/floor.c", "-o", OUT / "c_floor"], HERE)]
+    jobs += [([*build, "--accept-assume", "main.dream", "-o", OUT / "design"], HERE / "design")]
     jobs += [([*build, "bytecode_vm.dream", "-o", OUT / "bytecode_vm"], ROOT / "examples"), ([*build, "threaded_vm.dream", "-o", OUT / "threaded_vm"], ROOT / "examples")]
     jobs += [([*c, "switch.c", "-o", OUT / "c_switch"], HERE), ([*c, "tail.c", "-o", OUT / "c_tail"], HERE), ([*c, "-DNONE", "-DBRANCH", "tail.c", "-o", OUT / "c_tail_none"], HERE)]
     jobs += [([*c, "direct.c", "-o", OUT / "c_direct"], HERE), ([*c, "script/core.c", "-lm", "-o", OUT / "c_script"], HERE)]
@@ -77,6 +80,14 @@ def main():
             sys.exit(f"{name}: {a} and {b}")
         n = FLOOR_TURNS * FLOOR_STEPS
         print(f"{name:<15} {ns / n:6.3f} ns {ours / n:5.2f} cycles  C {c_ns / n:6.3f} ns {theirs / n:5.2f} cycles a step", flush=True)
+    answers = set()
+    for name in DESIGNS:
+        (cycles, instructions, ns), told = measured(OUT / "design", [name, TURNS], runs)
+        answers.add(told)
+        n = TURNS * DESIGN_STEPS
+        print(f"design {name:<12} {ns / n:6.3f} ns {cycles / n:6.2f} cycles {instructions / n:6.2f} instructions a step", flush=True)
+    if len(answers) != 1:
+        sys.exit(f"the designs do not agree: {answers}")
     for name in MACHINES:
         (cycles, instructions, ns), _ = measured(OUT / name, ["benchmark"], runs)
         print(f"{name:<15} {ns / 1e6:7.1f} ms {cycles / 1e6:8.1f} M cycles {instructions / 1e6:8.1f} M instructions", flush=True)

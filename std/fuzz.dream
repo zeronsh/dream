@@ -1,6 +1,6 @@
 @trusted
 
-use std.memory.lent
+use std.memory.{lasting, lent}
 use std.alloc.Arena
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_or, atomic_publish, atomic_store,
@@ -117,6 +117,7 @@ struct Shared {
     slots: usize
     index: usize
     log: usize
+    invariant lasting(int_to_ptr<Board>(table), 1)
 }
 
 struct Slot {
@@ -139,8 +140,14 @@ const SLOT_BYTES: usize = 256 + TAPE_WORDS * 8
 
 fn seats() -> usize { if on_wasm() { 1 } else { SEATS } }
 
+impl Copy for Shared {}
+
 impl Shared {
-    fn board(self) -> ptr<Board> { int_to_ptr<Board>(self.table) }
+    fn board(self) -> ptr<Board>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Board>(self.table)
+    }
     fn new() -> Shared {
         let n = round(coverage().len, 64) + 64
         let head = round(BOARD_BYTES + n + SITES, 4096)
@@ -154,7 +161,9 @@ impl Shared {
         shared.board().store(Board { section })
         shared
     }
-    fn lying_at(at: usize) -> Shared {
+    fn lying_at(at: usize) -> Shared
+        requires lasting(int_to_ptr<Board>(at), 1)
+    {
         let n = round(coverage().len, 64) + 64
         let slots = at + round(BOARD_BYTES + n + SITES, 4096)
         let index = slots + seats() * SLOT_BYTES
@@ -351,6 +360,9 @@ struct Worker {
     climbed: usize = 0
     hash: u64 = 0
     is_quick: bool = false
+    invariant lasting(pieces, MOST_PIECES) && count <= MOST_PIECES
+    invariant lasting(words, MOST_WORDS) && word_count <= MOST_WORDS && given < MOST_WORDS
+    invariant lasting(shared.slot(me), 1)
 }
 
 const SCRATCH_BYTES: usize = 4 * TAPE_WORDS * 8
@@ -361,7 +373,11 @@ const WORN_AT: usize = TRIED_AT + SITES
 const OF_WORKER: usize = WORN_AT + SITES * 4
 const MOST_PIECES: usize = TAPE_WORDS / 2
 
-fn below(mut r: Random, n: usize) -> usize { mul_wide(r.next(), n as u64).1 as usize }
+fn below(mut r: Random, n: usize) -> usize
+    ensures n == 0 || result < n
+{
+    mul_wide(r.next(), n as u64).1 as usize
+}
 
 struct Told {
     count: usize = 0
@@ -391,7 +407,9 @@ fn forget_told(t: ptr<Told>)
     ptr_set(addr_of(t.place().met).cast<u8>(), 0, SITES)
 }
 
-fn is_wanted(t: ptr<Told>, site: usize) -> bool {
+fn is_wanted(t: ptr<Told>, site: usize) -> bool
+    requires lent(t, 1)
+{
     if t.address() == 0 || t.peek().count >= MOST_TOLD { return false }
     let times = addr_of(t.place().sites[site % SITES])
     if times.load() as usize >= MOST_OF_A_SITE { return false }
@@ -735,7 +753,9 @@ impl Worker {
             }
         }
     }
-    fn change_number(mut self, i: usize) {
+    fn change_number(mut self, i: usize)
+        requires i < self.count
+    {
         let old = int_to_ptr<u64>(self.pieces.add(i).load())
         let new = int_to_ptr<u64>(self.take_scratch(3))
         ptr_copy(new, old, 3)
@@ -767,7 +787,9 @@ impl Worker {
         }
         new.add(2).store(y)
     }
-    fn change_bytes(mut self, i: usize) {
+    fn change_bytes(mut self, i: usize)
+        requires i < self.count
+    {
         let piece = int_to_ptr<u64>(self.pieces.add(i).load())
         var len = (piece.load() >> 8) as usize
         if self.open != i {
@@ -784,7 +806,10 @@ impl Worker {
         len = self.change_text(data, len, self.open_room)
         head.store(head_of_bytes(len))
     }
-    fn change_text(mut self, data: ptr<u8>, len: usize, room: usize) -> usize {
+    fn change_text(mut self, data: ptr<u8>, len: usize, room: usize) -> usize
+        requires lent(data, room) && len <= room
+        ensures lent(data, room) && result <= room
+    {
         let kind = if len == 0 { 1 + below(mut self.random, 2) } else { below(mut self.random, 14) }
         match kind {
             0 => {
@@ -906,7 +931,9 @@ impl Worker {
         let x = self.random.next()
         if x & 1 == 0 { (x >> 8) as u8 } else { LIKELY[(x >> 8) as usize % 32] }
     }
-    fn change_digits(mut self, data: ptr<u8>, len: usize, room: usize) -> usize {
+    fn change_digits(mut self, data: ptr<u8>, len: usize, room: usize) -> usize
+        requires lent(data, room) && len <= room
+    {
         var at = below(mut self.random, len)
         let is_digit = |b: u8| b >= b'0' && b <= b'9'
         while at < len && !is_digit(data.add(at).load()) { at += 1 }
@@ -1027,7 +1054,9 @@ impl Worker {
         }
         thread_ptr().add(TOLD_WORD).store(0)
     }
-    fn least_worn(mut self, list: ptr<Told>, count: usize, skipped: u64) -> usize {
+    fn least_worn(mut self, list: ptr<Told>, count: usize, skipped: u64) -> usize
+        requires lent(list, 1)
+    {
         let climbed = int_to_ptr<u8>(self.scratch + GOALS_AT)
         let tried = int_to_ptr<u8>(self.scratch + TRIED_AT)
         let worn = int_to_ptr<u32>(self.scratch + WORN_AT)
@@ -1045,7 +1074,9 @@ impl Worker {
         }
         best
     }
-    fn note_climbed(mut self, list: ptr<Told>) {
+    fn note_climbed(mut self, list: ptr<Told>)
+        requires lent(list, 1)
+    {
         let met = addr_of(list.place().met).cast<u8>()
         if self.climbed != 0 || met.add(self.goal).load() == 0 { return }
         let goals = int_to_ptr<u64>(self.scratch + GOALS_AT)
@@ -1075,7 +1106,9 @@ impl Worker {
             pair.peek().is_text
         )
     }
-    fn meets(mut self, list: ptr<Told>) -> usize {
+    fn meets(mut self, list: ptr<Told>) -> usize
+        requires lent(list, 1)
+    {
         var found = 0usize
         let met = addr_of(list.place().met).cast<u64>()
         let before = int_to_ptr<u64>(self.shared.met)

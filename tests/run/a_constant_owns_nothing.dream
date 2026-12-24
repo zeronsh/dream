@@ -1,0 +1,23 @@
+enum Held { Low { at: i64 }, Many(Vec<i32>) }
+
+fn lowest(all: [Held; 3]) -> i64 {
+    var sum = 0
+    for h in all {
+        sum += match h {
+            Low { at } => at
+            Many(xs) => xs.len as i64
+        }
+    }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for _ in 0..3 {
+        let all: [Held; 3] = [Low { at: 1 }, Low { at: 2 }, Low { at: 3 }]
+        let more: [Held; 3] = [Low { at: 1 }, Many([1, 2]), Low { at: 3 }]
+        Out.println("{lowest(all)} {lowest(more)}")
+    }
+}

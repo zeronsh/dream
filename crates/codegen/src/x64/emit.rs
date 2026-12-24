@@ -2,7 +2,7 @@ use super::{MASK_TEMP, MInst, Op, X64};
 use crate::emit::{Assembler, Emit};
 use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, UpperHalves, cc};
 use crate::resolve::{Loc, Step, Tie, tie};
-use crate::x64::timing::{USED, feature};
+use crate::x64::timing::{USED, feature, load};
 use crate::x64::wide::has_masks;
 use dream_base::Span;
 use dream_cpu::Feature;
@@ -15,6 +15,7 @@ const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub
 const SHIFT: [Shift; 8] = [Shift::Rol, Shift::Ror, Shift::Rcl, Shift::Rcr, Shift::Shl, Shift::Shr, Shift::Shl, Shift::Sar];
 const BLS: [Bls; 4] = [Bls::R, Bls::R, Bls::Msk, Bls::I];
 
+const RARELY: f32 = 0.1;
 const COPY_TEMP: Reg = Reg(X64::COPY_TEMP.0);
 
 fn cond(c: u8) -> Cond {
@@ -71,6 +72,9 @@ impl Assembler for Asm {
     }
     fn here(&self) -> u32 {
         self.pos()
+    }
+    fn hold(&mut self) {
+        self.hold();
     }
     fn join_tails(&mut self, tails: &mut Vec<Tail>) {
         self.join_tails(tails);
@@ -170,6 +174,9 @@ impl Emit<X64> for Emitter<'_> {
         let ops = self.f.opnds(i);
         let l = vlen(i.size);
         let evex = i.op == Op::VShift && asm::VShift::ALL.iter().any(|s| *s as u8 == i.sub && s.needs_evex());
+        if self.spreads && i.mindex != NO_OPND && self.f.blocks[self.at].freq > RARELY && load(i, self.cpu).is_some() && self.asm.starts_in_half(self.half) {
+            self.half = !self.half;
+        }
         let high = self.loc[..i.n().min(self.loc.len())].iter().any(|l| matches!(*l, Loc::Reg(r) if X64::HIGH_VECS.union(X64::MASK_REGS).has(r)));
         assert!(!(high || i.size == 64 || i.mmask != NO_OPND) || has_masks(self.cpu), "{:?} needs AVX-512, which {} does not have", i.op, self.cpu.name);
         if let Some(needed) = feature(i.vop).or(evex.then_some(Feature::Avx512vl)) {
@@ -580,7 +587,7 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn finish(&mut self) -> Code {
         let mut c = self.asm.finish(true);
-        c.align_log2 = c.align_log2.max(if self.is_packed { 1 } else { 4 });
+        c.align_log2 = c.align_log2.max(if self.small { 1 } else { 4 });
         c
     }
 }

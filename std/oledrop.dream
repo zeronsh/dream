@@ -1,6 +1,7 @@
 @trusted
 @small
 
+use std.memory.{lasting, lent}
 use std.alloc.Arena
 use std.c.{Foreign, Function}
 use std.com.method
@@ -134,7 +135,9 @@ foreign fn ask_source(own: ptr<Source>, id: ptr<u8>, into: ptr<usize>) -> i32 {
     answer(own.address(), is_known(id, 0x121), into)
 }
 
-fn answer(own: usize, is_good: bool, into: ptr<usize>) -> i32 {
+fn answer(own: usize, is_good: bool, into: ptr<usize>) -> i32
+    requires lent(into, 1)
+{
     into.store(if is_good { own } else { 0 })
     if is_good { 0 } else { NO_INTERFACE }
 }
@@ -156,12 +159,14 @@ fn has(data: usize, kind: u32) -> bool
 
 fn low_place(own: ptr<Target>, at: u64) -> Event
     needs Foreign
+    requires lent(own, 1)
 {
     DragOver { at: place_on_screen(own.peek().sheet, at as u32 as i32, (at >> 32) as u32 as i32) }
 }
 
 foreign fn enter(own: ptr<Target>, data: usize, keys: u32, at: u64, effect: ptr<u32>) -> i32
     needs Foreign
+    requires lent(own, 1) && lent(effect, 1)
 {
     let sheet = own.peek().sheet
     let is_good =
@@ -175,6 +180,7 @@ foreign fn enter(own: ptr<Target>, data: usize, keys: u32, at: u64, effect: ptr<
 
 foreign fn over(own: ptr<Target>, keys: u32, at: u64, effect: ptr<u32>) -> i32
     needs Foreign
+    requires lent(own, 1) && lent(effect, 1)
 {
     let is_good = own.peek().is_welcome
     effect.store(if is_good { COPIES } else { 0 })
@@ -183,13 +189,16 @@ foreign fn over(own: ptr<Target>, keys: u32, at: u64, effect: ptr<u32>) -> i32
     0
 }
 
-foreign fn leave(own: ptr<Target>) -> i32 {
+foreign fn leave(own: ptr<Target>) -> i32
+    requires lent(own, 1)
+{
     if own.peek().is_welcome { tell(own.peek().sheet, DragLeft) }
     0
 }
 
 foreign fn drop(own: ptr<Target>, data: usize, keys: u32, at: u64, effect: ptr<u32>) -> i32
     needs Foreign
+    requires lent(own, 1) && lent(effect, 1)
 {
     let sheet = own.peek().sheet
     effect.store(if own.peek().is_welcome { COPIES } else { 0 })
@@ -244,10 +253,15 @@ pub fn forget(window: usize)
     RevokeDragDrop(window)
 }
 
-foreign fn keep_data(own: ptr<Data>) -> u32 { atomic_add(addr_of(own.place().users), 1u32) + 1 }
+foreign fn keep_data(own: ptr<Data>) -> u32
+    requires lent(own, 1)
+{
+    atomic_add(addr_of(own.place().users), 1u32) + 1
+}
 
 foreign fn release_data(own: ptr<Data>) -> u32
     needs Foreign
+    requires lent(own, 1)
 {
     let left = atomic_sub(addr_of(own.place().users), 1u32) - 1
     if left != 0 { return left }
@@ -256,7 +270,9 @@ foreign fn release_data(own: ptr<Data>) -> u32
     0
 }
 
-fn find(own: ptr<Data>, wanted: ptr<Format>) -> usize? {
+fn find(own: ptr<Data>, wanted: ptr<Format>) -> usize?
+    requires lent(own, 1) && lent(wanted, 1)
+{
     let (w, d) = (wanted.peek(), own.peek())
     if w.medium & 1 == 0 || w.aspect != 1 { return None }
     (0..d.count as usize).find(|i| d.formats[i].kind == w.kind)
@@ -264,6 +280,7 @@ fn find(own: ptr<Data>, wanted: ptr<Format>) -> usize? {
 
 foreign fn get(own: ptr<Data>, wanted: ptr<Format>, into: ptr<Medium>) -> i32
     needs Foreign
+    requires lent(own, 1) && lent(wanted, 1) && lent(into, 1)
 {
     into.store(Medium {})
     let i = find(own, wanted) else { return NO_FORMAT }

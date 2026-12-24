@@ -1,0 +1,195 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, ptr_to_int, slice_ptr}
+use std.memory.{aligned, ready}
+
+struct Kept {
+    at: usize
+    invariant at == 0 || aligned<u32>(at) && ready(int_to_ptr<u32>(at), 1)
+}
+
+impl Copy for Kept {}
+
+struct Shelf { last: Kept }
+
+fn kept(at: usize) -> Kept
+    requires aligned<u32>(at) && ready(int_to_ptr<u32>(at), 1)
+{
+    Kept { at }
+}
+
+fn reads(k: Kept) -> u32 {
+    if k.at == 0 { 0 } else { int_to_ptr<u32>(k.at).load() }
+}
+
+fn bump(mut x: u32) { x += 1 }
+
+fn right() -> u32 {
+    var x = 3u32
+    let k = kept(ptr_to_int(addr_of_mut(mut x)))
+    reads(k)
+}
+
+fn right_in_a_block() -> u32 {
+    var sum = 0u32
+    for i in 0..3 {
+        var x = 3u32
+        let k = kept(ptr_to_int(addr_of_mut(mut x)))
+        sum = sum +% reads(k)
+    }
+    sum
+}
+
+fn right_other(mut s: Shelf) -> u32 {
+    var x = 3u32
+    let k = kept(ptr_to_int(addr_of_mut(mut x)))
+    reads(k) +% reads(s.last)
+}
+
+fn right_view(p: Kept) -> Kept {
+    var x = 3u32
+    let k = kept(ptr_to_int(addr_of_mut(mut x)))
+    p
+}
+
+fn returns_what_was_built() -> Kept {
+    var x = 3u32
+    kept(ptr_to_int(addr_of_mut(mut x)))
+}
+
+fn returns_what_it_built() -> Kept {
+    var x = 3u32
+    Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+}
+
+fn leaves_what_was_built(mut s: Shelf) {
+    var x = 3u32
+    s.last = kept(ptr_to_int(addr_of_mut(mut x)))
+}
+
+fn leaves_what_it_built(mut s: Shelf) {
+    var x = 3u32
+    s.last = Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+}
+
+fn after_the_block() -> u32 {
+    var k = Kept { at: 0 }
+    {
+        var x = 3u32
+        k = kept(ptr_to_int(addr_of_mut(mut x)))
+    }
+    var y = 4u32
+    bump(mut y)
+    reads(k)
+}
+
+fn after_a_break() -> u32 {
+    var k = Kept { at: 0 }
+    loop {
+        var x = 3u32
+        k = Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+        break
+    }
+    reads(k)
+}
+
+fn in_the_next_turn(n: usize) -> u32 {
+    var k = Kept { at: 0 }
+    var sum = 0u32
+    for i in 0..n {
+        sum = sum +% reads(k)
+        var x = 3u32
+        k = Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+        if i == 7 { continue }
+    }
+    sum
+}
+
+fn leaves_early(mut s: Shelf, b: bool) {
+    var x = 3u32
+    if b {
+        s.last = Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+        return
+    }
+}
+
+fn within_a_closure(mut s: Shelf) {
+    let f = |mut t: Shelf| {
+        var x = 3u32
+        t.last = Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+    }
+    f(mut s)
+}
+
+fn of_a_parameter(x: u32) -> Kept {
+    Kept { at: ptr_to_int(addr_of(x)) }
+}
+
+fn of_an_array() -> Kept {
+    var xs = [1u32, 2, 3]
+    Kept { at: ptr_to_int(slice_ptr(xs)) }
+}
+
+fn of_a_list() -> Kept
+    needs Alloc
+{
+    var xs: Vec<u32> = [1u32, 2, 3]
+    Kept { at: ptr_to_int(slice_ptr(xs)) }
+}
+
+fn of_a_list_in_a_block() -> u32
+    needs Alloc
+{
+    var k = Kept { at: 0 }
+    {
+        var xs: Vec<u32> = [1u32, 2, 3]
+        k = Kept { at: ptr_to_int(slice_ptr(xs)) }
+    }
+    reads(k)
+}
+
+fn of_a_slice(xs: [u32]) -> Kept
+    requires xs.len > 1
+{
+    Kept { at: ptr_to_int(slice_ptr(xs)) }
+}
+
+fn says_that_it_stays() -> usize
+    ensures aligned<u32>(result) && ready(int_to_ptr<u32>(result), 1)
+{
+    var x = 3u32
+    ptr_to_int(addr_of_mut(mut x))
+}
+
+fn of_a_changing_parameter(mut x: u32) -> Kept {
+    Kept { at: ptr_to_int(addr_of_mut(mut x)) }
+}
+
+fn right_free(mut s: Shelf) -> Kept
+    needs Alloc
+{
+    var x = 3u32
+    let at = ptr_to_int(addr_of_mut(mut x))
+    let p = Alloc.alloc(4, 4).cast<u32>()
+    p.store(1u32)
+    Kept { at: ptr_to_int(p) }
+}
+
+struct Pair { a: Vec<u32>, b: [u32; 4] }
+
+fn of_a_part() -> Kept
+    needs Alloc
+{
+    var p = Pair { a: [1u32], b: [1, 2, 3, 4] }
+    let b = p.b
+    Kept { at: ptr_to_int(slice_ptr(b)) }
+}
+
+fn of_a_match(x: Option<u32>) -> Kept {
+    match x {
+        Some(v) => Kept { at: ptr_to_int(addr_of(v)) }
+        None => Kept { at: 0 }
+    }
+}
+
+fn main() {}

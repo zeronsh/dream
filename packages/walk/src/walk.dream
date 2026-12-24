@@ -7,7 +7,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
     int_to_ptr, on_android, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
 }
-use std.memory.lasting
+use std.memory.{aligned, lasting, lent, ready, standing}
 use std.option.Option
 use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry, no_links, place_for_test}
 use std.path
@@ -110,6 +110,9 @@ pub struct Entry {
     facts: usize
     gate: usize
     bytes: [u8]
+    invariant held == 0 || aligned<Stat>(held) && ready(int_to_ptr<Stat>(held), 1)
+    invariant facts == 0 || aligned<Stat>(facts) && ready(int_to_ptr<Stat>(facts), 1)
+    invariant gate == 0 || aligned<Gate>(gate) && lasting(int_to_ptr<Gate>(gate), 1)
 }
 
 impl Entry {
@@ -272,7 +275,9 @@ struct Gate {
     outside: u32 = 0
 }
 
-fn pass_gate(at: usize) {
+fn pass_gate(at: usize)
+    requires at == 0 || aligned<Gate>(at) && lasting(int_to_ptr<Gate>(at), 1)
+{
     if !on_macos() || at == 0 { return }
     let inside = addr_of(int_to_ptr<Gate>(at).place().inside)
     let outside = addr_of(int_to_ptr<Gate>(at).place().outside)
@@ -293,7 +298,9 @@ fn pass_gate(at: usize) {
     }
 }
 
-fn leave_gate(at: usize) {
+fn leave_gate(at: usize)
+    requires at == 0 || aligned<Gate>(at) && lasting(int_to_ptr<Gate>(at), 1)
+{
     if !on_macos() || at == 0 { return }
     let gate = int_to_ptr<Gate>(at)
     atomic_sub(addr_of(gate.place().inside), 1u32)
@@ -305,6 +312,7 @@ fn leave_gate(at: usize) {
 
 struct Kept {
     arena: usize
+    invariant aligned<Arena>(arena) && lasting(int_to_ptr<Arena>(arena), 1)
 }
 
 impl Alloc for Kept {
@@ -334,6 +342,7 @@ struct Level {
     ignore: Rules
     git: Rules
     exclude: Rules
+    invariant above == 0 || aligned<Level>(above) && lasting(int_to_ptr<Level>(above), 1)
 }
 
 struct Node {
@@ -351,6 +360,8 @@ struct Node {
     root: u32
     blocks: u32
     linked: bool
+    invariant parent == 0 || aligned<Node>(parent) && lasting(int_to_ptr<Node>(parent), 1)
+    invariant level == 0 || aligned<Level>(level) && lasting(int_to_ptr<Level>(level), 1)
 }
 
 struct Root {
@@ -359,6 +370,7 @@ struct Root {
     start: usize
     device: u64
     outside_paths: bool
+    invariant top == 0 || aligned<Level>(top) && lasting(int_to_ptr<Level>(top), 1)
 }
 
 struct Queue {
@@ -369,6 +381,8 @@ struct Queue {
     first: usize
     last: usize
     padding: [u64; 3]
+    invariant first <= last && last - first <= room
+    invariant aligned<usize>(buffer) && (room == 0 || lasting(int_to_ptr<usize>(buffer), room))
 }
 
 struct Bytes {
@@ -420,6 +434,10 @@ struct Shared {
     after: [u64; 8]
     gate: Gate
     last: [u64; 8]
+    invariant aligned<Queue>(queues) && standing(int_to_ptr<Queue>(queues), workers)
+    invariant aligned<Root>(roots)
+    invariant global == 0 || aligned<Rules>(global) && ready(int_to_ptr<Rules>(global), 1)
+    invariant explicit == 0 || aligned<Rules>(explicit) && ready(int_to_ptr<Rules>(explicit), 1)
 }
 
 struct Rest {
@@ -427,6 +445,7 @@ struct Rest {
     turn: u32
     from: u32
     to: u32
+    invariant aligned<Node>(node) && lasting(int_to_ptr<Node>(node), 1)
 }
 
 struct Worker {
@@ -438,6 +457,8 @@ struct Worker {
     block: usize = 0
     heap: Heap = Heap {}
     alone_until: i64 = 0
+    invariant aligned<Shared>(shared) && lasting(int_to_ptr<Shared>(shared), 1)
+    invariant here == 0 || aligned<Node>(here) && lasting(int_to_ptr<Node>(here), 1)
 }
 
 fn c_bytes(at: usize) -> [u8] {
@@ -724,13 +745,19 @@ fn wait_for_work(s: ptr<Shared>) -> bool
 }
 
 @inline
-fn name_of(node: ptr<Node>) -> [u8] {
+fn name_of(node: ptr<Node>) -> [u8]
+    requires lent(node, 1)
+{
     slice_from_raw(node.add(1).cast<u8>(), node.peek().name_len as usize)
 }
 
-fn leave_level(at: usize) {
+fn leave_level(at: usize)
+    requires at == 0 || aligned<Level>(at) && lasting(int_to_ptr<Level>(at), 1)
+{
     var level = int_to_ptr<Level>(at)
-    while level.address() != 0 {
+    while level.address() != 0
+        invariant level.address() == 0 || lasting(level, 1)
+    {
         if atomic_sub(addr_of(level.place().users), 1u32) != 1 { return }
         let above = level.peek().above
         level.place().memory.reset()
@@ -739,7 +766,10 @@ fn leave_level(at: usize) {
     }
 }
 
-fn new_level(above: usize, base: usize) -> ptr<Level> {
+fn new_level(above: usize, base: usize) -> ptr<Level>
+    requires above == 0 || aligned<Level>(above) && lasting(int_to_ptr<Level>(above), 1)
+    ensures lasting(result, 1)
+{
     let level = int_to_ptr<Level>(map_memory(4096))
     if above != 0 { atomic_add(addr_of(int_to_ptr<Level>(above).place().users), 1u32) }
     level.store(Level {
@@ -758,7 +788,9 @@ fn new_level(above: usize, base: usize) -> ptr<Level> {
     level
 }
 
-fn add_file(level: ptr<Level>, at: ptr<Rules>, folder: isize, name: str, ignore_case: bool) {
+fn add_file(level: ptr<Level>, at: ptr<Rules>, folder: isize, name: str, ignore_case: bool)
+    requires lasting(level, 1) && lasting(at, 1)
+{
     provide Alloc = Kept { arena: addr_of(level.place().memory).address() }
     var text: Vec<u8> = []
     if !read_beside(folder, name, mut text) { return }
@@ -767,13 +799,16 @@ fn add_file(level: ptr<Level>, at: ptr<Rules>, folder: isize, name: str, ignore_
 
 fn add_text(at: ptr<Rules>, text: [u8], ignore_case: bool)
     needs Alloc
+    requires lasting(at, 1)
 {
     var rules = if at.peek().is_empty() { Rules.new(ignore_case) } else { at.load() }
     rules.add_lines(text)
     at.store(move rules)
 }
 
-fn add_excludes(level: ptr<Level>, folder: isize, ignore_case: bool) {
+fn add_excludes(level: ptr<Level>, folder: isize, ignore_case: bool)
+    requires lasting(level, 1)
+{
     provide Alloc = Kept { arena: addr_of(level.place().memory).address() }
     var link: Vec<u8> = []
     if !read_beside(folder, ".git", mut link) {
@@ -843,14 +878,19 @@ impl Walk {
         seen
     }
 
-    fn that_count(self, above: usize, seen: Seen) -> Seen {
+    fn that_count(self, above: usize, seen: Seen) -> Seen
+        requires above == 0 || aligned<Level>(above) && lasting(int_to_ptr<Level>(above), 1)
+    {
         let in_git = !self.require_git ||
             seen.repository ||
             above != 0 && int_to_ptr<Level>(above).peek().in_git
         Seen { ..seen, git: seen.git && in_git }
     }
 
-    fn level_for(self, above: usize, base: usize, folder: isize, found: Seen) -> usize {
+    fn level_for(self, above: usize, base: usize, folder: isize, found: Seen) -> usize
+        requires above == 0 || aligned<Level>(above) && lasting(int_to_ptr<Level>(above), 1)
+        ensures result == 0 || aligned<Level>(result) && lasting(int_to_ptr<Level>(result), 1)
+    {
         let seen = self.that_count(above, found)
         if !seen.custom && !seen.ignore && !seen.git && !seen.repository {
             if above != 0 { atomic_add(addr_of(int_to_ptr<Level>(above).place().users), 1u32) }
@@ -895,7 +935,10 @@ fn judge(
     wide: [u8],
     start: usize,
     folder: bool
-) -> Verdict {
+) -> Verdict
+    requires lent(s, 1)
+    requires first == 0 || aligned<Level>(first) && lasting(int_to_ptr<Level>(first), 1)
+{
     let name = path[start..]
     if walk.chosen is Some(rules) {
         let verdict = rules.choose(below(path, walk.chosen_base.bytes()), name, folder)
@@ -906,7 +949,9 @@ fn judge(
     var left_git = false
     var result = Verdict.Unknown
     var at = first
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || aligned<Level>(at) && lasting(int_to_ptr<Level>(at), 1)
+    {
         let level = int_to_ptr<Level>(at).peek()
         let inside = if level.outside { wide } else { path }
         let local = inside[min(level.base, inside.len)..]
@@ -948,7 +993,9 @@ fn judge(
     result
 }
 
-fn drop_handle(s: ptr<Shared>, node: ptr<Node>) {
+fn drop_handle(s: ptr<Shared>, node: ptr<Node>)
+    requires lasting(s, 1) && lasting(node, 1)
+{
     if atomic_sub(addr_of(node.place().handles), 1u32) != 1 { return }
     let fd = node.peek().fd
     if fd >= 0 {
@@ -958,13 +1005,22 @@ fn drop_handle(s: ptr<Shared>, node: ptr<Node>) {
 }
 
 impl Worker {
-    fn shared(self) -> ptr<Shared> { int_to_ptr<Shared>(self.shared) }
+    fn shared(self) -> ptr<Shared>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Shared>(self.shared)
+    }
 
-    fn root_of(self, node: ptr<Node>) -> ptr<Root> {
+    fn root_of(self, node: ptr<Node>) -> ptr<Root>
+        requires lent(node, 1)
+    {
         int_to_ptr<Root>(self.shared().peek().roots).add(node.peek().root as usize)
     }
 
-    fn new_node(mut self, parent: usize, name: [u8], depth: usize, prefix: usize) -> ptr<Node> {
+    fn new_node(mut self, parent: usize, name: [u8], depth: usize, prefix: usize) -> ptr<Node>
+        requires parent == 0 || aligned<Node>(parent) && lasting(int_to_ptr<Node>(parent), 1)
+        ensures lasting(result, 1)
+    {
         let size = 96 + name.len + 1
         let node = self.heap.alloc(size, 8).cast<Node>()
         node.store(Node {
@@ -989,9 +1045,13 @@ impl Worker {
         node
     }
 
-    fn drop_node(mut self, from: usize) {
+    fn drop_node(mut self, from: usize)
+        requires from == 0 || aligned<Node>(from) && lasting(int_to_ptr<Node>(from), 1)
+    {
         var at = from
-        while at != 0 {
+        while at != 0
+            invariant at == 0 || aligned<Node>(at) && lasting(int_to_ptr<Node>(at), 1)
+        {
             let node = int_to_ptr<Node>(at)
             if atomic_sub(addr_of(node.place().users), 1u32) != 1 { return }
             let next = node.peek().parent
@@ -1006,13 +1066,17 @@ impl Worker {
         self.path.len = len
     }
 
-    fn enter(mut self, node: ptr<Node>) {
+    fn enter(mut self, node: ptr<Node>)
+        requires lasting(node, 1)
+    {
         let parent = node.peek().parent
         let before = self.here
         var at = before
         if parent != 0 && at != 0 {
             let depth = int_to_ptr<Node>(parent).peek().depth
-            while at != 0 && int_to_ptr<Node>(at).peek().depth > depth {
+            while at != 0 && int_to_ptr<Node>(at).peek().depth > depth
+                invariant at == 0 || aligned<Node>(at) && lasting(int_to_ptr<Node>(at), 1)
+            {
                 at = int_to_ptr<Node>(at).peek().parent
             }
         }
@@ -1024,7 +1088,9 @@ impl Worker {
             self.set_length(prefix)
             var end = prefix
             var step = node
-            loop {
+            loop
+                invariant lasting(step, 1)
+            {
                 let name = name_of(step)
                 let base = if step.peek().parent == 0 {
                     0
@@ -1047,7 +1113,9 @@ impl Worker {
         self.drop_node(before)
     }
 
-    fn open_node(mut self, node: ptr<Node>) -> isize {
+    fn open_node(mut self, node: ptr<Node>) -> isize
+        requires lasting(node, 1)
+    {
         let parent = node.peek().parent
         let follow = parent == 0 || node.peek().linked
         let (x64, arm) = open_flags(follow)
@@ -1101,7 +1169,9 @@ impl Worker {
         self.drop_node(node.address())
     }
 
-    fn hand_over(mut self, node: ptr<Node>, turn: u32, from: usize, to: usize) {
+    fn hand_over(mut self, node: ptr<Node>, turn: u32, from: usize, to: usize)
+        requires lasting(node, 1)
+    {
         let size = to - from
         let rest = self.heap.alloc(size_of<Rest>() + size, 8).cast<Rest>()
         rest.store(Rest { node: node.address(), turn, from: from as u32, to: to as u32 })
@@ -1228,12 +1298,16 @@ impl Worker {
         self.drop_node(node.address())
     }
 
-    fn folder_path(self, node: ptr<Node>) -> [u8] {
+    fn folder_path(self, node: ptr<Node>) -> [u8]
+        requires lasting(node, 1)
+    {
         let whole = self.path.view_of(node.peek().prefix)
         if name_of(node).ends_with(b"/") { whole } else { whole[..whole.len - 1] }
     }
 
-    fn find_rules(mut self, walk: Walk, node: ptr<Node>, fd: isize, filled: usize, ended: bool) {
+    fn find_rules(mut self, walk: Walk, node: ptr<Node>, fd: isize, filled: usize, ended: bool)
+        requires lasting(node, 1)
+    {
         let parent = node.peek().parent
         let above = if parent == 0 {
             self.root_of(node).peek().top
@@ -1272,7 +1346,9 @@ impl Worker {
         mut state: S,
         failed: fn(mut S, Failure),
         visit: fn(mut S, Entry) -> Step
-    ) -> bool {
+    ) -> bool
+        requires lasting(node, 1)
+    {
         let s = self.shared()
         let prefix = node.peek().prefix
         let level = node.peek().level
@@ -1451,7 +1527,11 @@ fn steady_nanos() -> i64 {
     sys.nanos(Steady) as i64
 }
 
-fn name_of_address(node: ptr<Node>) -> usize { node.add(1).address() }
+fn name_of_address(node: ptr<Node>) -> usize
+    requires lasting(node, 1)
+{
+    node.add(1).address()
+}
 
 fn stop(s: ptr<Shared>)
     requires lasting(s, 1)
@@ -1471,9 +1551,13 @@ fn describe_open(fd: isize) -> Stat
     Stat { inode: w[4], device: device_number(w[17]) }
 }
 
-fn loops(from: ptr<Node>, target: Stat) -> bool {
+fn loops(from: ptr<Node>, target: Stat) -> bool
+    requires lasting(from, 1)
+{
     var at = from.address()
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || aligned<Node>(at) && lasting(int_to_ptr<Node>(at), 1)
+    {
         let node = int_to_ptr<Node>(at).peek()
         if node.inode == target.inode && node.device == target.device { return true }
         at = node.parent
@@ -1526,6 +1610,7 @@ struct Item {
     trail: usize
     linked: bool
     root: usize
+    invariant level == 0 || aligned<Level>(level) && lasting(int_to_ptr<Level>(level), 1)
 }
 
 struct Trail {
@@ -1535,10 +1620,14 @@ struct Trail {
 }
 
 impl Walk {
-    fn outside(self, folder: [u8]) -> usize {
+    fn outside(self, folder: [u8]) -> usize
+        ensures result == 0 || aligned<Level>(result) && lasting(int_to_ptr<Level>(result), 1)
+    {
         var level = 0usize
         var end = 1usize
-        while end < folder.len {
+        while end < folder.len
+            invariant level == 0 || aligned<Level>(level) && lasting(int_to_ptr<Level>(level), 1)
+        {
             let fd = open_far(folder[..end], true)
             if fd >= 0 {
                 let base = if end == 1 { 1 } else { end + 1 }
@@ -1587,7 +1676,9 @@ impl Walk {
             return root
         }
         var at = root.top
-        while at != 0 {
+        while at != 0
+            invariant at == 0 || aligned<Level>(at) && lasting(int_to_ptr<Level>(at), 1)
+        {
             let level = int_to_ptr<Level>(at).peek()
             if level.custom.needs_path ||
                 level.ignore.needs_path ||
@@ -1728,6 +1819,7 @@ impl Walk {
         visit: fn(mut S, Entry) -> Step
     )
         needs Alloc
+        requires lasting(s, 1)
     {
         var roots: Vec<Root> = Vec.with_capacity(self.count())
         var nodes: Vec<usize> = []
@@ -1788,6 +1880,7 @@ impl Walk {
         visit: fn(mut S, Entry) -> Step
     )
         needs Fs
+        requires lasting(s, 1)
     {
         provide Alloc = Heap {}
         let disk = Fs.on_disk()
@@ -2002,6 +2095,8 @@ impl Walk {
 
     fn level_from(self, above: usize, base: usize, folder: [u8], found: Seen) -> usize
         needs Fs
+        requires above == 0 || aligned<Level>(above) && lasting(int_to_ptr<Level>(above), 1)
+        ensures result == 0 || aligned<Level>(result) && lasting(int_to_ptr<Level>(result), 1)
     {
         let seen = self.that_count(above, found)
         let level = new_level(above, base)
@@ -2026,6 +2121,7 @@ impl Walk {
 
 fn add_from(level: ptr<Level>, at: ptr<Rules>, folder: [u8], name: str, ignore_case: bool)
     needs Fs
+    requires lasting(level, 1) && lasting(at, 1)
 {
     provide Alloc = Kept { arena: addr_of(level.place().memory).address() }
     let folder = str.from_utf8(folder) else { return }

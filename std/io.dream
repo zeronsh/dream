@@ -3,7 +3,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of_mut, int_to_ptr, on_wasm, publish, slice_from_raw, slice_ptr, thread_ptr
 }
-use std.rt.{exit, map_memory, unmap_memory, write_all, write_bytes}
+use std.rt.{ReleaseAtEnd, exit, map_memory, unmap_memory, write_all, write_bytes}
 use std.room.Space
 use std.str.broken_part
 use std.string.String
@@ -99,6 +99,7 @@ impl OsOut {
         self.buffer = base + 16
         self.room = if is_enough { FIRST_ROOM } else { ROOM }
     }
+    @cold
     @noinline
     fn spill(mut self, bytes: [u8]) {
         if self.room != ROOM { self.widen(bytes.len) }
@@ -160,6 +161,8 @@ impl Release for OsOut {
     }
 }
 
+impl ReleaseAtEnd for OsOut { fn release_at_end(mut self) { self.flush() } }
+
 @sealed
 pub struct SharedOut {
     lock: ptr<u32>
@@ -190,6 +193,8 @@ impl Out for SharedOut {
 impl Release for SharedOut {
     fn release(mut self) { unmap_memory(self.lock.address(), 4096) }
 }
+
+impl ReleaseAtEnd for SharedOut { fn release_at_end(mut self) {} }
 
 const LINE_AT_ONCE: usize = 1024
 

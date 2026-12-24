@@ -5,7 +5,9 @@ use std.intrinsics.{
     atomic_put, atomic_replace, atomic_store, atomic_xchg, dispose, int_to_ptr, pause, size_of,
     thread_ptr, unlikely
 }
-use std.memory.{Passes, aligned, inside, lasting, lent, ready, within}
+use std.memory.{
+    Passes, aligned, fixed, guarded, guards, held, inside, lasting, lent, mine, parted, parts, ready
+}
 use std.rt.patience
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
@@ -19,6 +21,7 @@ const RELEASE: usize = 2
 const SUBTRACT: usize = 1
 const CHANGED_BY_ONE: u32 = 0x3fff_ffff
 const HOLDERS: u32 = 0x3fff_ffff
+const ALL: usize = 0x3fff_ffff
 const READERS_WAIT: u32 = 0x4000_0000
 const CHANGERS_WAIT: u32 = 0x8000_0000
 const MOST_READERS: u32 = 0x3fff_fffe
@@ -35,10 +38,26 @@ const WAITERS_TURN_WORD: usize = 205
 struct Gate {
     state: u32 = 0
     called: u32 = 0
+    watch: Watch = Watch {}
+}
+
+struct Watch {
     changes: u32 = 0
     watchers: u32 = 0
     to_ask: u32 = 0
 }
+
+struct Door {
+    gate: ptr<Gate>
+    invariant guards(
+        addr_of(gate.place().state),
+        |v| parts(addr_of(gate.place().state), (HOLDERS - (v & HOLDERS)) as usize, ALL)
+    )
+    invariant guards(addr_of(gate.place().called), |_| true)
+    invariant parted(addr_of(gate.place().watch), 1, addr_of(gate.place().state), ALL)
+}
+
+impl Copy for Door {}
 
 struct Held {
     gate: usize
@@ -59,25 +78,13 @@ struct Stuck {
     thread: usize
     gate: usize
     next: usize
-    invariant aligned<Gate>(gate) && lasting(int_to_ptr<Gate>(gate), 1)
     invariant next == 0 || aligned<Stuck>(next) && lasting(int_to_ptr<Stuck>(next), 1)
 }
 
 impl Copy for Stuck {}
 
-fn gate_at(at: usize) -> ptr<Gate>
-    requires aligned<Gate>(at)
-{
-    int_to_ptr<Gate>(at)
-}
-
 @inline
-fn state_of(g: ptr<Gate>) -> ptr<u32>
-    requires lasting(g, 1)
-    ensures lasting(result, 1)
-{
-    int_to_ptr<u32>(addr_of(g.place().state).address())
-}
+fn state_of(d: Door) -> ptr<u32> { addr_of(d.gate.place().state) }
 
 fn innermost_of(thread: usize) -> ptr<Innermost>
     ensures lasting(result, 1)
@@ -184,7 +191,7 @@ fn calm_down(p: ptr<Patience>)
 
 fn wait_patiently(p: ptr<Patience>, at: ptr<u32>, seen: u32)
     requires lent(p, 1)
-    requires lasting(at, 1)
+    requires guards(at, |v| guarded(at, v))
 {
     sys.wait_on_for(at.address(), seen, SUSPICIOUS_AFTER)
     if atomic_load(at) == seen { grow_suspicious(p) }
@@ -209,15 +216,29 @@ fn may_look_again(looks: u32) -> bool {
     true
 }
 
+@inline
+fn take_alone(d: Door) -> u32
+    ensures guarded(state_of(d), result)
+{
+    atomic_peek(state_of(d))
+}
+
+@inline
+fn put_alone(d: Door, now: u32)
+    requires guarded(state_of(d), now)
+{
+    atomic_put(state_of(d), now)
+}
+
 @cold
 @noinline
-fn wait_to_change(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn wait_to_change(d: Door)
+    ensures parts(state_of(d), ALL, ALL)
 {
-    if holds(g.address()) { refuse_second_time() }
-    let state = state_of(g)
-    let called = addr_of(g.place().called)
-    var patience = Patience { stuck: Stuck { thread: 0, gate: g.address(), next: 0 } }
+    if holds(d.gate.address()) { refuse_second_time() }
+    let state = state_of(d)
+    let called = addr_of(d.gate.place().called)
+    var patience = Patience { stuck: Stuck { thread: 0, gate: d.gate.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
     var (others, looks) = (0u32, 0u32)
     loop {
@@ -245,12 +266,12 @@ fn wait_to_change(g: ptr<Gate>)
 
 @cold
 @noinline
-fn wait_to_read(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn wait_to_read(d: Door)
+    ensures parts(state_of(d), 1, ALL)
 {
-    if holds(g.address()) { refuse_second_time() }
-    let state = state_of(g)
-    var patience = Patience { stuck: Stuck { thread: 0, gate: g.address(), next: 0 } }
+    if holds(d.gate.address()) { refuse_second_time() }
+    let state = state_of(d)
+    var patience = Patience { stuck: Stuck { thread: 0, gate: d.gate.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
     var looks = 0u32
     loop {
@@ -271,148 +292,140 @@ fn wait_to_read(g: ptr<Gate>)
     calm_down(p)
 }
 
-fn call_changer(g: ptr<Gate>)
-    requires lasting(g, 1)
-{
-    let called = addr_of(g.place().called)
+fn call_changer(d: Door) {
+    let called = addr_of(d.gate.place().called)
     atomic_add(called, 1u32)
     futex_wake(called, 1)
 }
 
 @cold
 @noinline
-fn call_next(g: ptr<Gate>, seen: u32)
-    requires lasting(g, 1)
-{
-    let state = state_of(g)
+fn call_next(d: Door, seen: u32) {
+    let state = state_of(d)
     var now = seen
     if now == CHANGERS_WAIT {
         let (other, done) = atomic_cas(state, now, 0u32)
         if done {
-            call_changer(g)
+            call_changer(d)
             return
         }
         now = other
     }
     if now == READERS_WAIT | CHANGERS_WAIT {
         if !atomic_cas(state, now, READERS_WAIT).1 { return }
-        call_changer(g)
+        call_changer(d)
         now = READERS_WAIT
     }
     if now == READERS_WAIT && atomic_cas(state, now, 0u32).1 { futex_wake(state, EVERYONE) }
 }
 
 @inline
-fn released(state: ptr<u32>, what: u32) -> u32
-    requires lasting(state, 1)
+fn enter_to_change(d: Door)
+    ensures parts(state_of(d), ALL, ALL)
 {
-    atomic_change<u32, SUBTRACT, RELEASE>(state, what) - what
-}
-
-@inline
-fn enter_to_change(g: ptr<Gate>)
-    requires lasting(g, 1)
-{
-    let state = state_of(g)
+    let state = state_of(d)
     if runs_beside_others() {
         if unlikely(!atomic_replace<u32, ACQUIRE>(state, 0u32, CHANGED_BY_ONE).1) {
-            wait_to_change(g)
+            wait_to_change(d)
         }
     } else {
-        if unlikely(state.load() != 0) { refuse_second_time() }
-        state.store(CHANGED_BY_ONE)
+        if unlikely(take_alone(d) != 0) { refuse_second_time() }
+        put_alone(d, CHANGED_BY_ONE)
     }
 }
 
 @inline
-fn open_after_change(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn open_after_change(d: Door)
+    requires parts(state_of(d), ALL, ALL)
 {
-    let state = state_of(g)
+    let state = state_of(d)
     if runs_beside_others() {
-        let left = released(state, CHANGED_BY_ONE)
-        if unlikely(left != 0) { call_next(g, left) }
+        let left = atomic_change<u32, SUBTRACT, RELEASE>(state, CHANGED_BY_ONE) - CHANGED_BY_ONE
+        if unlikely(left != 0) { call_next(d, left) }
     } else {
-        state.store(0)
+        put_alone(d, 0)
     }
 }
 
 @cold
 @noinline
-fn leave_and_ask(g: ptr<Gate>, how_many: u32)
-    requires lasting(g, 1)
+fn leave_and_ask(d: Door, how_many: u32)
+    requires parts(state_of(d), ALL, ALL)
 {
-    let changes = addr_of(g.place().changes)
+    let changes = addr_of(d.gate.place().watch.changes)
     let one_by_one = sys.wakes_in_order()
-    addr_of(g.place().to_ask).store(if one_by_one { how_many } else { 0 })
+    addr_of(d.gate.place().watch.to_ask).store(if one_by_one { how_many } else { 0 })
     atomic_store(changes, changes.load() +% 1)
-    open_after_change(g)
+    open_after_change(d)
     futex_wake(changes, if one_by_one { 1 } else { EVERYONE })
 }
 
 @inline
-fn leave_after_change(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn leave_after_change(d: Door)
+    requires parts(state_of(d), ALL, ALL)
 {
-    let watchers = g.peek().watchers
-    if unlikely(watchers != 0) { leave_and_ask(g, watchers - 1) } else { open_after_change(g) }
+    let watchers = d.gate.peek().watch.watchers
+    if unlikely(watchers != 0) { leave_and_ask(d, watchers - 1) } else { open_after_change(d) }
 }
 
 @inline
-fn enter_to_read(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn enter_to_read(d: Door)
+    ensures parts(state_of(d), 1, ALL)
 {
-    let state = state_of(g)
+    let state = state_of(d)
     if runs_beside_others() {
         let now = atomic_peek(state)
         if unlikely(!admits_reader(now) || !atomic_replace<u32, ACQUIRE>(state, now, now + 1).1) {
-            wait_to_read(g)
+            wait_to_read(d)
         }
     } else {
-        if unlikely(state.load() == CHANGED_BY_ONE) { refuse_second_time() }
-        state.store(state.load() + 1)
+        let now = take_alone(d)
+        if unlikely(now >= CHANGED_BY_ONE) { refuse_second_time() }
+        put_alone(d, now + 1)
     }
 }
 
 @inline
-fn leave_after_read(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn leave_after_read(d: Door)
+    requires parts(state_of(d), 1, ALL)
 {
-    let state = state_of(g)
+    let state = state_of(d)
     if runs_beside_others() {
-        let left = released(state, 1)
-        if unlikely(is_free(left) && left & CHANGERS_WAIT != 0) { call_next(g, left) }
+        let left = atomic_change<u32, SUBTRACT, RELEASE>(state, 1) - 1
+        if unlikely(is_free(left) && left & CHANGERS_WAIT != 0) { call_next(d, left) }
     } else {
-        state.store(state.load() - 1)
+        let now = take_alone(d)
+        put_alone(d, now - 1)
     }
 }
 
-fn leave_unchanged(g: ptr<Gate>)
-    requires lasting(g, 1)
+fn leave_unchanged(d: Door)
+    requires parts(state_of(d), ALL, ALL)
 {
-    let to_ask = g.peek().to_ask
+    let to_ask = d.gate.peek().watch.to_ask
     if to_ask == 0 {
-        open_after_change(g)
+        open_after_change(d)
         return
     }
-    addr_of(g.place().to_ask).store(to_ask - 1)
-    open_after_change(g)
-    futex_wake(addr_of(g.place().changes), 1)
+    addr_of(d.gate.place().watch.to_ask).store(to_ask - 1)
+    open_after_change(d)
+    futex_wake(addr_of(d.gate.place().watch.changes), 1)
 }
 
-fn wait_for_change(g: ptr<Gate>, limit: u64)
-    requires lasting(g, 1)
+fn wait_for_change(d: Door, limit: u64)
+    requires parts(state_of(d), ALL, ALL)
+    ensures parts(state_of(d), ALL, ALL)
 {
     if !runs_beside_others() {
         panic("no other thread runs that could change what this one waits for")
     }
-    let changes = addr_of(g.place().changes)
-    let watchers = addr_of(g.place().watchers)
+    let changes = addr_of(d.gate.place().watch.changes)
+    let watchers = addr_of(d.gate.place().watch.watchers)
     let seen = changes.load()
     watchers.store(watchers.load() + 1)
-    leave_unchanged(g)
+    leave_unchanged(d)
     sys.wait_on_for(changes.address(), seen, limit)
-    enter_to_change(g)
+    enter_to_change(d)
     watchers.store(watchers.load() - 1)
 }
 
@@ -429,6 +442,23 @@ pub fn during<R, E>(gate: usize, body: once fn() -> R fails E) -> R
     result?
 }
 
+@inline
+fn entered(d: Door) -> Held { Held { gate: d.gate.address(), before: innermost().load().at } }
+
+@inline
+fn hold(held: ptr<Held>)
+    requires lent(held, 1)
+{
+    innermost().store(Innermost { at: held.address() })
+}
+
+@inline
+fn let_go(held: ptr<Held>)
+    requires lent(held, 1)
+{
+    innermost().store(Innermost { at: held.peek().before })
+}
+
 @shared
 struct Room<T> {
     gate: Gate
@@ -440,7 +470,13 @@ struct Room<T> {
 pub struct Lock<T: Owned> {
     room: ptr<Room<T>>
     value: Passes<T> = Passes {}
-    invariant lasting(room, 1)
+    invariant guards(
+        addr_of(room.place().gate.state),
+        |v| parts(addr_of(room.place().gate.state), (HOLDERS - (v & HOLDERS)) as usize, ALL)
+    )
+    invariant guards(addr_of(room.place().gate.called), |_| true)
+    invariant parted(addr_of(room.place().gate.watch), 1, addr_of(room.place().gate.state), ALL)
+    invariant parted(addr_of(room.place().value), 1, addr_of(room.place().gate.state), ALL)
 }
 
 impl<T: Owned> Lock<T> {
@@ -460,44 +496,72 @@ impl<T: Owned> Lock<T> {
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
     }
     @inline
+    fn door(self) -> Door { Door { gate: addr_of(self.room.place().gate) } }
+    @inline
     pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E
     {
-        let g = addr_of(self.room.place().gate)
-        enter_to_change(g)
-        let result = try during(g.address(), || body(mut self.room.place().value)?)
-        leave_after_change(g)
+        let d = self.door()
+        enter_to_change(d)
+        var held = entered(d)
+        hold(addr_of_mut(mut held))
+        let result = try body(mut self.room.place().value)
+        let_go(addr_of_mut(mut held))
+        leave_after_change(d)
         result?
     }
     @inline
     pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
         fails E
     {
-        let g = addr_of(self.room.place().gate)
-        enter_to_read(g)
-        let result = try during(g.address(), || body(self.room.place().value)?)
-        leave_after_read(g)
+        let d = self.door()
+        enter_to_read(d)
+        var held = entered(d)
+        hold(addr_of_mut(mut held))
+        let result = try body(self.room.peek().value)
+        let_go(addr_of_mut(mut held))
+        leave_after_read(d)
         result?
     }
     pub fn try_change<R, E>(self, body: once fn(mut T) -> R fails E) -> Option<R>
         fails E
     {
-        let g = addr_of(self.room.place().gate)
-        if !atomic_cas(state_of(g), 0u32, CHANGED_BY_ONE).1 { return None }
-        let result = try during(g.address(), || body(mut self.room.place().value)?)
-        leave_after_change(g)
+        let d = self.door()
+        if !atomic_cas(state_of(d), 0u32, CHANGED_BY_ONE).1 { return None }
+        var held = entered(d)
+        hold(addr_of_mut(mut held))
+        let result = try body(mut self.room.place().value)
+        let_go(addr_of_mut(mut held))
+        leave_after_change(d)
         Some(result?)
+    }
+    @inline
+    fn is_ready(self, ready: fn(T) -> bool) -> bool
+        requires parts(state_of(self.door()), ALL, ALL)
+        ensures parts(state_of(self.door()), ALL, ALL)
+    {
+        let d = self.door()
+        var held = entered(d)
+        hold(addr_of_mut(mut held))
+        let answer = ready(self.room.peek().value)
+        let_go(addr_of_mut(mut held))
+        answer
     }
     pub fn change_when<R, E>(self, ready: fn(T) -> bool, body: once fn(mut T) -> R fails E) -> R
         fails E
     {
-        let g = addr_of(self.room.place().gate)
-        enter_to_change(g)
-        while !during(g.address(), || ready(self.room.place().value)) {
-            wait_for_change(g, FOREVER)
+        let d = self.door()
+        enter_to_change(d)
+        while !self.is_ready(ready)
+            invariant parts(state_of(d), ALL, ALL)
+        {
+            wait_for_change(d, FOREVER)
         }
-        let result = try during(g.address(), || body(mut self.room.place().value)?)
-        leave_after_change(g)
+        var held = entered(d)
+        hold(addr_of_mut(mut held))
+        let result = try body(mut self.room.place().value)
+        let_go(addr_of_mut(mut held))
+        leave_after_change(d)
         result?
     }
     pub fn change_within<R, E>(
@@ -508,19 +572,24 @@ impl<T: Owned> Lock<T> {
     ) -> Option<R>
         fails E
     {
-        let g = addr_of(self.room.place().gate)
+        let d = self.door()
         let end = now_nanos() +| max(limit.nanos, 0) as u64
-        enter_to_change(g)
-        while !during(g.address(), || ready(self.room.place().value)) {
+        enter_to_change(d)
+        while !self.is_ready(ready)
+            invariant parts(state_of(d), ALL, ALL)
+        {
             let now = now_nanos()
             if now >= end {
-                leave_unchanged(g)
+                leave_unchanged(d)
                 return None
             }
-            wait_for_change(g, end - now)
+            wait_for_change(d, end - now)
         }
-        let result = try during(g.address(), || body(mut self.room.place().value)?)
-        leave_after_change(g)
+        var held = entered(d)
+        hold(addr_of_mut(mut held))
+        let result = try body(mut self.room.place().value)
+        let_go(addr_of_mut(mut held))
+        leave_after_change(d)
         Some(result?)
     }
 }
@@ -542,7 +611,13 @@ pub struct Once<T: Owned> {
     cradle: ptr<Cradle>
     place: ptr<T>
     value: Passes<T> = Passes {}
-    invariant lasting(cradle, 1) && inside(place, 1)
+    invariant guards(
+        addr_of(cradle.place().state),
+        |s| s == BEING_MADE ||
+            s == AWAITED ||
+            (s != MADE || fixed(place, 1)) && (s != EMPTY || mine(place, 1))
+    )
+    invariant guards(addr_of(cradle.place().maker), |_| true)
 }
 
 impl<T: Owned> Once<T> {
@@ -592,7 +667,8 @@ impl<T: Owned> Once<T> {
 }
 
 fn settle(state: ptr<u32>, end: u32)
-    requires lasting(state, 1)
+    requires guards(state, |s| s == BEING_MADE || s == AWAITED || guarded(state, s))
+    requires guarded(state, end)
 {
     if atomic_xchg(state, end) == AWAITED { futex_wake(state, EVERYONE) }
 }
@@ -600,8 +676,9 @@ fn settle(state: ptr<u32>, end: u32)
 @cold
 @noinline
 fn must_make(state: ptr<u32>, maker: ptr<usize>) -> bool
-    requires lasting(state, 1)
-    requires lasting(maker, 1)
+    requires guards(state, |s| s == BEING_MADE || s == AWAITED || guarded(state, s))
+    requires guards(maker, |_| true)
+    ensures (!result || guarded(state, EMPTY)) && (result || held(state, MADE))
 {
     loop {
         match atomic_load(state) {

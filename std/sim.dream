@@ -1,4 +1,4 @@
-use std.memory.{lasting, lent}
+use std.memory.{aligned, lasting, lent}
 use std.dice.{Dice, MOST_STEPS, Step, chance_at, put_dice, roll_at, taken_at}
 use std.address.Ip
 use std.fakedisk.{FakeDisk, FakeFiles, Wear}
@@ -240,7 +240,11 @@ struct Job {
 
 const ARCHIVE_AT: usize = size_of<Board>().next_multiple_of(4096)
 
-fn archive_of(board: ptr<Board>) -> usize { board.address() + ARCHIVE_AT }
+fn archive_of(board: ptr<Board>) -> usize
+    ensures aligned<u64>(result) && lasting(int_to_ptr<u8>(result), ARCHIVE_BYTES)
+{
+    board.address() + ARCHIVE_AT
+}
 
 fn setting(name: str) -> Option<str> {
     let block = env_block()
@@ -393,7 +397,9 @@ fn look_for_bad<E>(board: ptr<Board>, worker: usize, count: usize, body: fn(Worl
     exit(WANTS_MORE)
 }
 
-fn put_seed(board: ptr<Board>, worker: usize, seed: usize) {
+fn put_seed(board: ptr<Board>, worker: usize, seed: usize)
+    requires lent(board, 1)
+{
     addr_of(board.place().steps[worker][0]).store(Step { seed: seed as u64 })
 }
 
@@ -465,12 +471,16 @@ fn calmest<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> u64
     high
 }
 
-fn with_fewer_steps<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> usize {
+fn with_fewer_steps<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) -> usize
+    requires lasting(board, 1) && count <= 64
+{
     let steps = addr_of(board.place().steps[0]).cast<Step>()
     let until = sys.nanos(Steady) + 5_000_000_000
     var count = count
     var i = 0usize
-    while i + 1 < count && sys.nanos(Steady) < until {
+    while i + 1 < count && sys.nanos(Steady) < until
+        invariant lasting(board, 1) && count <= 64
+    {
         let step = steps.add(i).load()
         ptr_move(steps.add(i), steps.add(i + 1), count - i - 1)
         if is_bad(board, Run { count: count - 1 }, true, body) {
@@ -491,7 +501,9 @@ fn steps_before(board: ptr<Board>, count: usize, calm: u64) -> usize
     count
 }
 
-fn one_after_the_other<E>(board: ptr<Board>, count: usize, body: fn(World) fails E) {
+fn one_after_the_other<E>(board: ptr<Board>, count: usize, body: fn(World) fails E)
+    requires lasting(board, 1)
+{
     let status = thread_ptr().add(TEST_WORD).load()
     for i in 0..count {
         put_seed(board, 0, i)

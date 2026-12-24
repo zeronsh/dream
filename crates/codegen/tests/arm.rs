@@ -514,3 +514,19 @@ fn a_volatile_row_is_stored_at_once() {
     let stores = |how: &str| names("apple-m1", &text(how)).into_iter().filter(|l| l.starts_with("st")).map(|l| l[..5].to_string()).collect::<Vec<_>>();
     assert_eq!((stores("").len(), stores(" volatile")), (2, vec!["str q".to_string()]));
 }
+#[test]
+fn a_tail_call_jumps_through_the_register_its_target_is_in() {
+    let step = "sig 0 (ptr, i64) chain -> i64\nfunc @main(v0: ptr, v1: i64) chain -> i64 {\nb0:\n  v2 = load.i64 v0 + 0\n  v3 = addr v0 + v2 * 8 + 0\n  v4 = load.ptr v3 + 0\n  v5 = add v1, v2\n  tailcall v4:sig0(v0, v5)\n}\n";
+    let jumps = |all: &[String]| (all.iter().filter(|l| l.contains("x16")).count(), all.last().unwrap().starts_with("br x"));
+    let all = names("apple-m1", step);
+    assert_eq!((jumps(&all), all.len()), ((0, true), 4), "{all:#?}");
+    let all = names("apple-m1", &step.replace(" chain", ""));
+    assert_eq!((jumps(&all), all.len()), ((0, true), 4), "{all:#?}");
+}
+#[test]
+fn the_target_of_a_tail_call_outlives_the_frame() {
+    let all = names("apple-m1", "sig 0 (i64) -> i64\ndeclare @other(i64) -> i64\nfunc @main(v0: ptr, v1: i64) -> i64 {\nb0:\n  v2 = call @other(v1)\n  v3 = add v2, v1\n  tailcall v0:sig0(v3)\n}\n");
+    let at = |start: &str| all.iter().rposition(|l| l.starts_with(start)).unwrap_or_else(|| panic!("no {start}: {all:#?}"));
+    assert!(at("mov x16, x") < at("ldp "), "{all:#?}");
+    assert_eq!(all.last().unwrap(), "br x16", "{all:#?}");
+}

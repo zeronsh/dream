@@ -404,7 +404,7 @@ fn chain_of(p: &Program<'_>, plan: &Plan<'_>, home: Home, start: u64) -> Vec<u64
 }
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
-    let plan = plan(p, pieces, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
+    let plan = plan(p, pieces, &options, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
     no_sections(p, &plan)?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let is_library = p.target.form == Form::Library;
@@ -417,7 +417,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         _ => with_text(LC_LOAD_DYLINKER, &[], LOADER),
     };
     let libraries = [imports.commands(), p.needs.search.iter().flat_map(|folder| with_text(LC_RPATH, &[], folder)).collect()].concat();
-    let start_size = start::code(p.target).len();
+    let start_size = start::size(p.target, &options);
     let unwind = Ranges::new(std::iter::once((0, 0)).chain(text.functions.iter().flat_map(|f| {
         let shape = pieces.shape(f.function);
         of_function(f.offset, shape.code, shape.unwind, pieces.bare(f.function))

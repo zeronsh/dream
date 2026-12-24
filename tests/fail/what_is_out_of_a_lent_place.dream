@@ -1,0 +1,75 @@
+@trusted
+use std.intrinsics.atomic_store
+use std.mem.dangling
+use std.memory.{lasting, lent, mine, owned, ready}
+
+@sealed
+pub struct Line {
+    at: ptr<usize>
+    room: usize = 0
+    invariant room == 0 || ready(at, room) && owned(at, room) && mine(at, room)
+}
+fn empty() -> Line { Line { at: dangling<usize>() } }
+fn others()
+    needs Out
+{
+    Out.println("others look at every place that is lent")
+}
+fn put_back_before(p: ptr<Line>)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = p.load()
+    p.store(empty())
+    others()
+    let y = p.load()
+    p.store(move x)
+    others()
+    drop_line(move y)
+}
+fn only_allocates(p: ptr<Line>)
+    needs Alloc
+    requires lent(p, 1)
+{
+    let x = p.load()
+    var v: Vec<u64> = [1, 2, 3]
+    p.store(move x)
+    v.push(4)
+}
+fn drop_line(move x: Line) {}
+
+fn out_while_others_look(p: ptr<Line>)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = p.load()
+    others()
+    p.store(move x)
+}
+fn used_after_others(p: ptr<Line>) -> usize
+    needs Out
+    requires lent(p, 1)
+{
+    let x = p.load()
+    others()
+    let n = if x.room > 0 { x.at.load() } else { 0 }
+    p.store(empty())
+    n
+}
+fn out_on_one_way(p: ptr<Line>, first: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = p.load()
+    if first { p.store(empty()) }
+    others()
+    p.store(move x)
+}
+fn out_while_a_word_is_written(p: ptr<Line>, word: ptr<u32>)
+    requires lent(p, 1) && lasting(word, 1)
+{
+    let x = p.load()
+    atomic_store(word, 0u32)
+    p.store(move x)
+}
+fn main() {}

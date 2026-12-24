@@ -13,7 +13,7 @@ pub mod image;
 pub mod index;
 pub mod json;
 pub mod kept;
-mod lock;
+pub mod lock;
 pub mod map;
 pub mod package;
 pub mod packages;

@@ -256,7 +256,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.let_go(loose);
                     return Place::Val(parts.iter().flat_map(|v| v.iter().copied()).collect());
                 }
-                let d = dst.unwrap_or_else(|| self.temp(l));
+                let d = self.place_to_build_in(e, l, dst);
                 let loose = self.loose.len();
                 order::turns(body, e, &mut |k, _, i| self.eval_held(i, d.add(l.fields()[k].off)));
                 self.let_go(loose);
@@ -274,7 +274,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 {
                     return Place::Mem(Addr::global(g));
                 }
-                let d = dst.unwrap_or_else(|| self.temp(l));
+                let d = self.place_to_build_in(e, l, dst);
                 let loose = self.loose.len();
                 order::turns(body, e, &mut |k, _, i| self.eval_held(i, d.add(k as u32 * elem.stride())));
                 self.let_go(loose);
@@ -841,7 +841,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !(3..=MOST_COMPARED_WHOLE).contains(&l.size) || self.b.dead() {
             return;
         }
-        let (p, one) = (self.pointer(at), self.b.size(1));
+        let (p, one) = (self.pointer(at), self.b.iconst(Type::I64, 1));
         self.b.emit(dream_ir::Inst::Valid(p, one, l.size as u32));
     }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
@@ -1595,6 +1595,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Mem(d)
     }
 
+    fn place_to_build_in(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Addr {
+        match dst {
+            Some(d) if !self.holds_parts(l) || !scan::leaves_with_value(self.body(), e) => d,
+            _ => self.temp(l),
+        }
+    }
     fn construct(&mut self, e: ExprId, l: Lay, variant: u32, fields: dream_base::List<FieldInit>, base: ExprId, dst: Option<Addr>) -> Place {
         let body = self.body();
         let inits = &body.field_inits[fields];
@@ -1631,10 +1637,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             return Place::Val(vals.iter().flat_map(|v| v.iter().copied()).collect());
         }
-        let d = match dst {
-            Some(d) if base.is_none() => d,
-            _ => self.temp(l),
-        };
+        let d = self.place_to_build_in(e, l, dst.filter(|_| base.is_none()));
         let mut done = vec![false; count];
         let base_first = base.is_some() && self.is_plain_place(base) && inits.iter().all(|i| self.changes_nothing(i.value));
         if base_first {

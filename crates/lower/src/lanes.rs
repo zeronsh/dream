@@ -86,7 +86,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn every(&mut self, ty: Type, x: i64) -> Value {
         let size = ty.scalar_bytes() as usize;
-        let lanes: Vec<u8> = (0..ty.lanes()).flat_map(|_| x.to_le_bytes()[..size].to_vec()).collect();
+        let lanes = x.to_le_bytes()[..size].repeat(ty.lanes() as usize);
         self.b.vconst(ty, &lanes)
     }
     fn steps(&mut self, ty: Type) -> Value {

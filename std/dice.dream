@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.lent
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of}
 use std.rand.Random
 
@@ -45,7 +46,9 @@ pub fn put_dice(at: usize, steps: usize, count: usize, calm_after: u64) {
     turn_to_next(state_at(at))
 }
 
-fn turn_to_next(s: ptr<State>) {
+fn turn_to_next(s: ptr<State>)
+    requires lent(s, 1)
+{
     if s.peek().left == 0 {
         addr_of(s.place().until).store(u64.MAX)
         return
@@ -63,7 +66,9 @@ fn turn_to_next(s: ptr<State>) {
 @internal
 pub fn taken_at(at: usize) -> u64 { state_at(at).peek().taken }
 
-fn next_at(at: usize) -> u64 {
+fn next_at(at: usize) -> u64
+    requires lent(state_at(at), 1)
+{
     let s = state_at(at)
     if s.peek().taken >= s.peek().calm_after { return 0 }
     if s.peek().taken >= s.peek().until { turn_to_next(s) }

@@ -5,7 +5,7 @@ use names.world.{
     is_builtin_type, is_primitive
 }
 use source.Span
-use symbol.{EMPTY, Names, OLD, PTR, RESULT, SELF_TYPE, SELF_VALUE, Symbol, UNDERSCORE, USER}
+use symbol.{EMPTY, EXPECT, Names, OLD, PTR, RESULT, SELF_TYPE, SELF_VALUE, Symbol, UNDERSCORE, USER}
 use syntax.ast.{
     Arg, Arm, Ast, BinaryOp, ExprId, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Name,
     Param, Path, PatternId, Segment, Statement, TypeId, Variant
@@ -604,7 +604,17 @@ impl Resolver {
             }
             Call { callee, args } => {
                 var known = true
-                if self.tree.exprs.at(callee).kind is Named(path) {
+                if self.undeclared(callee) is Some(name) &&
+                    name.symbol == EXPECT &&
+                    [1, 2].contains(args.len)
+                {
+                    known = false
+                    self.say(Diag.error(
+                        111,
+                        name.span,
+                        "a test checks with the statement `expect a == b`, without parentheses"
+                    ))
+                } else if self.tree.exprs.at(callee).kind is Named(path) {
                     known = self.value_path(path, true)
                 } else {
                     self.expr(callee)

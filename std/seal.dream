@@ -589,6 +589,15 @@ impl Sum {
             pad: [key.read<u64>(16), key.read<u64>(24)]
         }
     }
+    @inline
+    fn key_in_words(self) -> [u64; 2] {
+        let [r0, r1, r2] = self.r
+        [r0 | r1 << 44, r1 >> 20 | r2 << 24]
+    }
+    @inline
+    fn keep(mut self, h: [u64; 3]) {
+        self.h = [h[0] & LOW44, (h[0] >> 44 | h[1] << 20) & LOW44, h[1] >> 24 | h[2] << 40]
+    }
     fn add(mut self, data: [u8]) {
         var at = 0usize
         if data.len >= WORTH_LANES && has_newer_cpu() {
@@ -596,8 +605,7 @@ impl Sum {
             self.add_abreast(data[..at])
         }
         if at == data.len { return }
-        let [r0, r1, r2] = self.r
-        let r = [r0 | r1 << 44, r1 >> 20 | r2 << 24]
+        let r = self.key_in_words()
         var h = in_words(self.h)
         while data.len - at >= BLOCK {
             h = taken_and_multiplied(h, [data.read<u64>(at), data.read<u64>(at + 8)], r)
@@ -608,7 +616,7 @@ impl Sum {
             last[..data.len - at].copy_from(data[at..])
             h = taken_and_multiplied(h, [last[..].read<u64>(0), last[..].read<u64>(8)], r)
         }
-        self.h = [h[0] & LOW44, (h[0] >> 44 | h[1] << 20) & LOW44, h[1] >> 24 | h[2] << 40]
+        self.keep(h)
     }
     @newer_cpu
     @noinline
@@ -690,21 +698,36 @@ fn quarter<const N: usize>(mut x: [Simd<u32, N>; 16], a: usize, b: usize, c: usi
 }
 
 @inline
-fn stir<const N: usize>(mut x: [Simd<u32, N>; 16], start: [u32; 16]) {
+fn begun<const N: usize>(start: [u32; 16]) -> [Simd<u32, N>; 16] {
+    var x = [Simd<u32, N>.splat(0); 16]
     for i in 0..16usize { x[i] = Simd<u32, N>.splat(start[i]) }
     x[12] = x[12] + Simd<u32, N>.steps()
-    for _ in 0..10 {
-        quarter(mut x, 0, 4, 8, 12)
-        quarter(mut x, 1, 5, 9, 13)
-        quarter(mut x, 2, 6, 10, 14)
-        quarter(mut x, 3, 7, 11, 15)
-        quarter(mut x, 0, 5, 10, 15)
-        quarter(mut x, 1, 6, 11, 12)
-        quarter(mut x, 2, 7, 8, 13)
-        quarter(mut x, 3, 4, 9, 14)
-    }
-    for i in 0..16usize { x[i] = x[i] + Simd<u32, N>.splat(start[i]) }
-    x[12] = x[12] + Simd<u32, N>.steps()
+    x
+}
+
+@inline
+fn two_turns<const N: usize>(mut x: [Simd<u32, N>; 16]) {
+    quarter(mut x, 0, 4, 8, 12)
+    quarter(mut x, 1, 5, 9, 13)
+    quarter(mut x, 2, 6, 10, 14)
+    quarter(mut x, 3, 7, 11, 15)
+    quarter(mut x, 0, 5, 10, 15)
+    quarter(mut x, 1, 6, 11, 12)
+    quarter(mut x, 2, 7, 8, 13)
+    quarter(mut x, 3, 4, 9, 14)
+}
+
+@inline
+fn ended<const N: usize>(mut x: [Simd<u32, N>; 16], start: [u32; 16]) {
+    let first = begun<N>(start)
+    for i in 0..16usize { x[i] = x[i] + first[i] }
+}
+
+@inline
+fn stir<const N: usize>(mut x: [Simd<u32, N>; 16], start: [u32; 16]) {
+    x = begun<N>(start)
+    for _ in 0..10 { two_turns(mut x) }
+    ended(mut x, start)
 }
 
 fn start_of(key: [u32; 8], nonce: [u32; 3], count: u32) -> [u32; 16] {
@@ -773,12 +796,32 @@ fn turned_over(x: [Words; 16], half: usize) -> [Words; 8]
     rows
 }
 
-fn blend_eight(key: [u32; 8], nonce: [u32; 3], count: u32, mut data: [u8]) -> usize {
+fn blend_eight(
+    key: [u32; 8],
+    nonce: [u32; 3],
+    count: u32,
+    mut data: [u8],
+    mut sum: Sum,
+    behind: usize
+) -> usize {
     var start = start_of(key, nonce, count)
+    let r = sum.key_in_words()
+    var h = in_words(sum.h)
     var at = 0usize
     while data.len - at >= STREAM {
-        var x = [Words.splat(0); 16]
-        stir(mut x, start)
+        var x = begun<8>(start)
+        let sums = at >= behind
+        for turn in 0..10usize {
+            two_turns(mut x)
+            if sums && turn < 8 {
+                let from = at - behind + turn * 64
+                for i in 0..4usize {
+                    let two = data[from + i * 16..from + i * 16 + 16]
+                    h = taken_and_multiplied(h, [two.read<u64>(0), two.read<u64>(8)], r)
+                }
+            }
+        }
+        ended(mut x, start)
         for half in 0..2usize {
             let rows = turned_over(x, half)
             for i in 0..8usize {
@@ -790,6 +833,7 @@ fn blend_eight(key: [u32; 8], nonce: [u32; 3], count: u32, mut data: [u8]) -> us
         start[12] +%= 8
         at += STREAM
     }
+    sum.keep(h)
     at
 }
 
@@ -853,15 +897,20 @@ impl Streamed {
         stream(self.key, words, 0, mut made)
         var sum = Sum.new(made[..32])
         sum.add(extra)
-        if !seals { sum.add(data) }
+        let first = min(STREAM - 64, data.len)
+        let blended = (data.len - first) / STREAM * STREAM
+        if !seals { sum.add(data[..first]) }
         blend(mut data, 0, made[64..])
-        var at = min(STREAM - 64, data.len)
-        at += blend_eight(self.key, words, 8, mut data[at..])
+        if seals { sum.add(data[..first]) }
+        let behind = if seals { STREAM } else { 0usize }
+        blend_eight(self.key, words, 8, mut data[first..], mut sum, behind)
+        let at = first + blended
+        if seals { sum.add(data[at - min(blended, STREAM)..at]) } else { sum.add(data[at..]) }
         if at < data.len {
             stream(self.key, words, ((at + 64) / 64) as u32, mut made)
             blend(mut data, at, made)
         }
-        if seals { sum.add(data) }
+        if seals { sum.add(data[at..]) }
         self.ended(mut sum, extra.len, data.len)
     }
     fn ended(self, mut sum: Sum, extra: usize, len: usize) -> [u8; 16] {

@@ -140,6 +140,7 @@ pub struct Cpu {
     pub align_loop: u32,
     pub loop_ops: u32,
     pub unlaminates_indexed: bool,
+    pub spreads_forwards: bool,
     pub reads_result: ReadsResult,
     fuses: u8,
     costs: Vec<[Option<Cost>; 3]>,

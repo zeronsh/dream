@@ -4,7 +4,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, call_code, fn_addr, int_to_ptr, on_wasm, on_windows, switch_stack,
     thread_ptr
 }
-use std.memory.agreed
+use std.memory.{agreed, lasting, lent}
 use std.rt.panic
 use std.sys
 use std.windows
@@ -36,6 +36,8 @@ impl Context {
 @inline
 pub fn switch(from: ptr<Context>, to: ptr<Context>, value: usize = 0) -> usize
     requires agreed()
+    requires lasting(to, 1)
+    requires lasting(from, 1)
 {
     let block = thread_ptr()
     let next = to.peek().texts

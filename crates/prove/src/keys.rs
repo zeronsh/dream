@@ -19,6 +19,7 @@ pub enum View {
 }
 
 pub type Node = (DefId, View);
+const OF_USERS_FOR_STD: DefId = DefId::NONE;
 
 struct Own {
     hash: Hash128,
@@ -83,9 +84,35 @@ impl<'a, 'p> Keys<'a, 'p> {
         shard.lock().unwrap().insert(t, s.clone());
         s
     }
-    fn own(&'a self, def: DefId, view: View) -> Own {
+    fn is_fixed(&self, def: DefId) -> bool {
+        self.sh.p.std_is_built_in && self.sh.is_std(def)
+    }
+    fn of_users_for_std(&'a self) -> Own {
         let p = self.sh.p;
         let mut d = self.digest();
+        let mut open: Vec<DefId> = p.traits.keys().chain(p.services.keys()).copied().filter(|t| self.is_fixed(*t)).collect();
+        open.sort_unstable();
+        for t in open {
+            note(Read::around(t));
+            let impls = p.impls_of_trait.get(&t).or_else(|| p.impls_of_service.get(&t));
+            for i in impls.into_iter().flatten().filter(|i| !self.is_fixed(**i)) {
+                d.def(*i);
+                d.n(crate::law::lawful_if_compared(self.sh, *i) as u32);
+            }
+        }
+        let (hash, mentions) = d.done();
+        Own { hash, mentions }
+    }
+    fn own(&'a self, def: DefId, view: View) -> Own {
+        if def == OF_USERS_FOR_STD {
+            return self.of_users_for_std();
+        }
+        let p = self.sh.p;
+        let mut d = self.digest();
+        if self.is_fixed(def) {
+            d.path(def);
+            return Own { hash: d.h.finish(), mentions: vec![OF_USERS_FOR_STD] };
+        }
         d.def(def);
         d.def(p.defs[def].parent);
         if let Some(t) = p.consts.get(&def) {
@@ -153,6 +180,9 @@ impl<'a, 'p> Keys<'a, 'p> {
         Own { hash, mentions }
     }
     fn view(&self, def: DefId, from: View) -> View {
+        if def == OF_USERS_FOR_STD || self.is_fixed(def) {
+            return View::Contract;
+        }
         match self.sh.p.fns.get(&def) {
             _ if from == View::Deep || self.sh.p.defs[def].kind == DefKind::Law => View::Deep,
             Some(s) if s.flavor == FnFlavor::Ghost => View::Deep,
@@ -169,7 +199,7 @@ impl<'a, 'p> Keys<'a, 'p> {
     }
     fn impls(&'a self) -> Hash128 {
         let mut d = self.digest();
-        for (def, i) in self.sh.p.impls.iter() {
+        for (def, i) in self.sh.p.impls.iter().filter(|(d, _)| !self.is_fixed(**d)) {
             d.def(*def);
             d.implementation(i);
         }

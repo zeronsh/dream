@@ -147,8 +147,8 @@ fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
     two_of_one_name(cx, p).or_else(|| cx.exports().next().is_none().then(nothing))
 }
 
-pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
-    let mut cx = Cx::new(p, p, sources, Opts { record: true, ..opts });
+pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
+    let mut cx = Cx::new(p, bodies, sources, Opts { record: true, ..opts });
     (cx.omits.is_on, cx.omits.parks) = (true, true);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     let def = if opts.tests { DefId::NONE } else { p.main? };

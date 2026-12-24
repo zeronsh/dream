@@ -1,0 +1,80 @@
+@trusted
+
+use std.memory.{lasting, mine, ready}
+
+struct Block {
+    at: ptr<u8>
+    invariant mine(at, 16) && ready(at, 16)
+}
+
+struct Pair {
+    n: usize = 0
+    a: Block
+    b: Block
+}
+
+impl Block {
+    fn make() -> Block
+        needs Alloc
+    {
+        let at = Alloc.alloc(16, 8)
+        for i in 0..16
+            invariant ready(at, i)
+        {
+            at.add(i).store(0)
+        }
+        Block { at }
+    }
+    fn mark(mut self, p: ptr<u64>)
+        requires lasting(p, 1)
+    {
+        p.store(1)
+        self.at.store(self.at.load() +% 1)
+    }
+}
+
+fn end(p: ptr<u8>)
+    needs Alloc
+    requires mine(p, 16)
+{
+    Alloc.free(p, 16, 8)
+}
+
+impl Pair {
+    fn count(mut self) { self.n +%= 1 }
+    fn marked(mut self, turns: usize, p: ptr<u64>, some: bool, more: bool)
+        requires lasting(p, 1)
+    {
+        for i in 0..turns {
+            self.a.mark(p)
+            if i == 3 { continue }
+            if some {
+                if more { self.b.mark(p) }
+                if i == 4 { continue }
+            }
+            self.count()
+        }
+        self.count()
+    }
+    fn free_one(mut self, first: bool, both: bool)
+        needs Alloc
+    {
+        if first {
+            if both { self.count() }
+            end(self.a.at)
+        }
+        self.count()
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let one = Alloc.alloc(8, 8).cast<u64>()
+    one.store(0)
+    var pair = Pair { a: Block.make(), b: Block.make() }
+    pair.marked(9, one, true, true)
+    pair.free_one(true, true)
+    pair.marked(9, one, true, true)
+    Out.println("{pair.n}")
+}

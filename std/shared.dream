@@ -1,5 +1,6 @@
 @trusted
 
+use std.memory.lasting
 use std.intrinsics.{
     addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, on_freebsd, pause,
     size_of, unlikely
@@ -48,6 +49,7 @@ pub linear struct Shared<T: Plain> {
     value: ptr<T>
     seat: u32
     fd: i32
+    invariant lasting(head, 1) && lasting(value, 1)
 }
 
 fn is_head_of(head: Head, size: usize) -> bool { head.mark == MARK && head.size == size as u64 }
@@ -196,6 +198,7 @@ impl<T: Plain> Shared<T> {
     }
     fn wait_until(self, ready: fn(T) -> bool, end: u64) -> bool
         fails SharedError
+        requires lasting(self.value, 1)
     {
         self.enter_whole()?
         while !during(self.head.address(), || ready(self.value.place())) {

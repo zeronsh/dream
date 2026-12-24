@@ -1,0 +1,7 @@
+fn twice(n: i64) -> i64 { n * 2 }
+
+fn main() {
+    let ok = match twice(2) { 4 => expected(twice(3) == 6), _ => false }
+    let other = [expect(twice(4) == 8)]
+    let last = expect(twice(4) == 8, "eight") || expect()
+}

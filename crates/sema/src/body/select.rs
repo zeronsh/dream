@@ -295,6 +295,12 @@ impl<'a> Fcx<'a> {
     pub fn settle(&mut self) {
         let (cause, depth) = (self.cause, self.depth);
         self.settle_pending();
+        if !self.callbacks.is_empty() {
+            for (t, bound, span) in std::mem::take(&mut self.callbacks) {
+                self.fits_callback(t, bound, span);
+            }
+            self.settle_pending();
+        }
         (self.cause, self.depth) = (cause, depth);
     }
     fn settle_pending(&mut self) {

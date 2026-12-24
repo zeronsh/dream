@@ -22,6 +22,7 @@ const LANES: u32 = 0xffff
 const COUNTLESS: u8 = 0xff
 const FARTHEST: usize = 32
 const FAR: usize = 1 << 22
+const LARGE: usize = 1 << 23
 const LONG: usize = 1 << 22
 const TURNS: u64 = 3
 const MOST: usize = usize.MAX / 8
@@ -179,9 +180,9 @@ impl<K, V> Map<K, V> {
     {
         if count <= GROUP { return Map.shaped(0, if count <= FEW { FEW } else { GROUP }, seed) }
         var groups = count.div_ceil(FULL).next_power_of_two()
-        let is_large = groups / 2 * GROUP * size_of<Slot<K, V>>() >= FAR
+        let is_large = groups / 2 * GROUP * size_of<Slot<K, V>>() >= LARGE
         if is_large && count <= groups / 2 * FULLER { groups /= 2 }
-        let full = if groups * GROUP * size_of<Slot<K, V>>() >= FAR { FULLER } else { FULL }
+        let full = if groups * GROUP * size_of<Slot<K, V>>() >= LARGE { FULLER } else { FULL }
         let (mask, room) = ((groups - 1) * GROUP, groups * full)
         if room < count || mask >= MOST { panic("a map cannot hold so many entries") }
         Map.shaped(mask, room, seed)
@@ -1183,4 +1184,29 @@ test "maps poured into each other stay fast and end the same way each time" {
         orders.push(order)
     }
     expect orders[0] == orders[1]
+}
+
+test "a large table that is nearly full keeps what it holds while entries come and go" {
+    let blank = [0u8; 8192]
+    var m: Map<u64, (u64, [u8; 8192])> = Map.new()
+    var held: Vec<u64> = Vec.new()
+    var next = 0u64
+    while held.len < 890 {
+        m.insert(next, (next *% 3, blank))
+        held.push(next)
+        next += 1
+    }
+    var x = 7u64
+    for _ in 0..3_000 {
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        let at = (x >> 33) as usize % held.len
+        let gone = m.remove(held[at]) else { (0, blank) }
+        expect gone.0 == held[at] *% 3
+        m.insert(next, (next *% 3, blank))
+        held[at] = next
+        next += 1
+    }
+    expect m.len == held.len
+    for key in held { expect m.get(key) is Some(found) && found.0 == key *% 3 }
+    expect m.iter().all(|entry| entry.1.0 == entry.0 *% 3)
 }

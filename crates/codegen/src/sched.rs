@@ -307,7 +307,6 @@ impl<M: Machine> Scheduler<M> {
         }
         let mut timer = Timer::new(f, cpu);
         let carried = timer.loop_body(b);
-        let body = timer.body(insts, carried.as_deref().unwrap_or(&[]));
         let time = |body: &_| if carried.is_some() { cycles_per_iteration(cpu, body) } else { cycles_once(cpu, body) as f64 };
         let us = units(insts);
         let n = us.len();
@@ -396,6 +395,7 @@ impl<M: Machine> Scheduler<M> {
         if (f.classes()).any(|c| after[c] as i32 > limit[c]) {
             return false;
         }
+        let body = timer.body(insts, carried.as_deref().unwrap_or(&[]));
         let (new, old) = (time(&body.reordered(&order)), time(&body));
         if new > old || tighter && new > old * WORTH_REGISTERS {
             return false;

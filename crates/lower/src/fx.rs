@@ -62,6 +62,9 @@ impl Place {
     pub fn is_refilled(self) -> bool {
         matches!(self, Place::Mem(a) if a.refilled)
     }
+    pub fn is_constant(self) -> bool {
+        matches!(self, Place::Mem(Addr { base: Base::Global(_), .. }))
+    }
 }
 
 #[derive(Clone)]
@@ -136,6 +139,7 @@ pub struct Frame<'a> {
     pub fail: usize,
     pub out: usize,
     pub proven: bool,
+    pub facts: std::cell::OnceCell<&'a [u8]>,
     pub states: bool,
     pub beyond: Option<JoinId>,
     pub site: dream_base::Span,
@@ -259,6 +263,7 @@ pub struct Fx<'a, 'c> {
     pub apart: u8,
     pub in_memory: bool,
     pub starts_over: bool,
+    pub ends_program: bool,
     pub keeps_homes: bool,
     pub found: Vec<crate::homes::Home>,
     pub visits: Vec<Visit>,
@@ -305,6 +310,7 @@ where
             apart: if abi.sig.params.iter().any(|p| p.has(Param::CTX)) { Mem::APART } else { 0 },
             in_memory: false,
             starts_over: false,
+            ends_program: false,
         }
     }
 
@@ -359,7 +365,8 @@ where
         self.body().exprs[e].kind
     }
     pub fn fact(&self, e: ExprId, f: u8) -> bool {
-        self.frames[self.fr].proven && self.body().has_fact(e, f)
+        let frame = &self.frames[self.fr];
+        frame.proven && dream_thir::holds(frame.facts.get_or_init(|| self.cx.bodies.facts(frame.def)), e, f)
     }
     pub fn guard(&mut self, e: ExprId, f: u8, code: TrapCode) -> Option<TrapCode> {
         match self.fact(e, f) {

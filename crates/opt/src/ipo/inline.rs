@@ -187,7 +187,7 @@ fn known(f: &Function, w: &Ways, arg: Value) -> Option<i64> {
 
 fn quick_ways_help(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, at: &Place) -> bool {
     let attrs = &cx.m.decls[g].attrs;
-    cost.head.is_some() && !cx.opts.small && !f.attrs.small && attrs.inline != Inline::Never && (f.attrs.newer || !attrs.newer) && (f.attrs.scalar || !attrs.scalar) && !(cost.recursive || at.cold || attrs.cold || at.full)
+    cost.head.is_some() && !(cx.opts.small || f.attrs.is_small()) && attrs.inline != Inline::Never && (f.attrs.newer || !attrs.newer) && (f.attrs.scalar || !attrs.scalar) && !(cost.recursive || at.cold || attrs.cold || at.full)
 }
 
 fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, at: &Place) -> bool {
@@ -222,7 +222,7 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
         return true;
     }
     let copies = copies_of(cx, g);
-    if cx.opts.small || f.attrs.small {
+    if cx.opts.small || f.attrs.is_small() {
         let is_only_site = copies == 1 && cost.slot_bytes <= MAX_SLOT_BYTES && !at.full;
         let saved = if takes_one_way { cost.size as i64 / copies.max(1) } else { 0 };
         return size <= if is_only_site { ONLY_SITE } else { CALL_IF_SMALL + saved };

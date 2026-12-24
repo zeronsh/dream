@@ -440,6 +440,7 @@ pub struct Program {
     pub trusting: FxHashSet<DefId>,
     pub vouched_for: FxHashSet<DefId>,
     pub unlawful: FxHashSet<DefId>,
+    pub std_is_built_in: bool,
     pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
 }
@@ -490,6 +491,9 @@ pub trait Bodies: Sync {
         self.contract(d).is_some()
     }
     fn hidden(&self, d: DefId) -> Option<Ty>;
+    fn facts(&self, d: DefId) -> &[u8] {
+        self.contract(d).map_or(&[], |b| &b.facts)
+    }
 }
 impl Bodies for Program {
     fn body(&self, d: DefId) -> Option<&Body> {
@@ -506,7 +510,7 @@ impl Bodies for Program {
     }
 }
 
-pub const MEMORY_STATES: [&str; 17] = ["power_of_two", "aligned_to", "lasting", "standing", "lent", "room", "mine", "within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
+pub const MEMORY_STATES: [&str; 23] = ["guards", "parts", "parted", "guarded", "held", "fixed", "power_of_two", "aligned_to", "lasting", "standing", "lent", "room", "mine", "within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
 
 impl Program {
     pub fn export(&self, d: DefId) -> Option<Symbol> {

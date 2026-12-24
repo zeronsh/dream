@@ -1,0 +1,15 @@
+fn less(n: u32) -> u32 {
+    var a = n
+    for _ in 0..3u32 { a = a - 1 }
+    a
+}
+
+const A: [u32; 2] = [comptime less(1), 7]
+const B: u32 = A[0] + A[1]
+const C: u32 = A[1] * 2
+
+fn main()
+    needs Out
+{
+    Out.println("{B} {C}")
+}

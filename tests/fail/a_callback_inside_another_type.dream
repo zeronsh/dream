@@ -1,0 +1,66 @@
+struct Own<F> { body: F }
+
+impl<F: move fn(i64) -> str> Own<F> {
+    fn text(self, x: i64) -> str { (self.body)(x) }
+}
+
+fn run<F: move fn(i64) -> i64>(own: Own<F>, x: i64) -> i64 { (own.body)(x) }
+
+fn both<F: move fn() -> i64>(move a: F, move b: F) -> i64 { a() + b() }
+
+fn next<F: move fn(i64) -> F>(move body: F, x: i64) -> F { body(x) }
+
+fn maybe<F: move fn(i64) -> i64>(x: Option<F>) -> i64 { if x is Some(f) { f(2) } else { 3 } }
+
+fn twice<F: move fn(i64) -> i64>(body: F) -> i64 { body(body(1)) }
+
+fn of_a_text(body: fn(move fn(str) -> i64) -> i64) -> i64 { body(move |s| s.len as i64) }
+
+fn of_a_number(body: fn(i64) -> i64) -> i64 { body(8) }
+
+fn passes<F>(own: Own<F>) -> i64 { run(own, 1) }
+
+@derive(Debug)
+struct Bad { by: i64 }
+
+fn main()
+    needs Alloc, Out
+{
+    var n = 0
+    let by = 2
+    let wrong_parameter = Own { body: move |s: str| s.len as i64 }
+    Out.println("{run(wrong_parameter, 4096)}")
+    let wrong_result = Own { body: move |x: i64| (x, x) }
+    Out.println("{wrong_result.text(4096)}")
+    Out.println("{run(Own { body: 7 }, 3)}")
+    Out.println("{both(move || 1, move || by)}")
+    Out.println("{maybe(Some(5))}")
+    Out.println("{next(move |x| x * 3, 14)}")
+    let changes = Own {
+        body: |x: i64| {
+            n += x
+            n
+        }
+    }
+    Out.println("{run(changes, 3)}")
+    let tells = Own {
+        body: move |x: i64| {
+            Out.println("{x}")
+            x
+        }
+    }
+    Out.println("{run(tells, 3)}")
+    let failing = Own { body: move |x: i64| if x > 1 { fail Bad { by: x } } else { x } }
+    Out.println("{run(failing, 3)}")
+    Out.println("{of_a_text(twice)} {of_a_number(twice)}")
+}
+
+enum Either<F: move fn(i64) -> i64> { Left(F), Right }
+
+trait Shown {
+    fn shown(self) -> i64
+}
+
+impl<F: move fn(i64) -> i64> Shown for Own<F> {
+    fn shown(self) -> i64 { (self.body)(3) }
+}

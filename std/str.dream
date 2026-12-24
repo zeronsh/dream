@@ -1088,8 +1088,8 @@ pub fn count_byte(b: [u8], wanted: u8) -> usize {
 }
 
 pub fn count_starts(b: [u8]) -> usize {
-    let (top, second): (Simd<u8, 32>, Simd<u8, 32>) = (Simd.splat(0xc0), Simd.splat(0x80))
-    count_where(b, |v| (v & top).lanes_ne(second), |x| x & 0xc0 != 0x80)
+    let last: Simd<i8, 32> = Simd.splat(-65)
+    count_where(b, |v| v.view_as<i8, 32>().lanes_gt(last).view_as<u8, 32>(), |x| x & 0xc0 != 0x80)
 }
 
 @inline
@@ -1099,10 +1099,39 @@ fn hits_at(b: [u8], at: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u64
     wide(simd_load<u8, 32>(slice_ptr(b).add(at))).mask() as u64
 }
 
+@noinline
+fn count_many(b: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize {
+    var n = 0usize
+    var i = 0usize
+    while b.len - i >= 128
+        invariant i <= b.len
+    {
+        let rounds = min((b.len - i) / 128, 255)
+        var hits = [Simd<u8, 32>.splat(0); 4]
+        for round in 0..rounds {
+            for k in 0..4usize {
+                let v = simd_load<u8, 32>(slice_ptr(b).add(i + round * 128 + k * 32))
+                hits[k] = hits[k] - wide(v)
+            }
+        }
+        i += rounds * 128
+        var whole = Simd<u16, 16>.splat(0)
+        for k in 0..4usize {
+            whole = whole + hits[k].low<16>().to<u16>() + hits[k].high<16>().to<u16>()
+        }
+        n +%= whole.sum() as usize
+    }
+    n
+}
+
 @inline
 fn count_where(b: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>, single: fn(u8) -> bool) -> usize {
     var n = 0usize
     var i = 0usize
+    if b.len >= 512 {
+        n = count_many(b, wide)
+        i = b.len / 128 * 128
+    }
     while b.len - i >= 128
         invariant i <= b.len
     {

@@ -1,0 +1,22 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+
+fn last(p: ptr<u8>, n: usize) -> u8
+    requires ready(p, n) && n > 0
+{
+    assert ready(p, n + 1)
+    p.add(n).load()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let at = Alloc.alloc(16, 8)
+    for i in 0..16
+        invariant ready(at, i)
+    {
+        at.add(i).store(7)
+    }
+    Out.println("{last(at, 16)}")
+}

@@ -1,0 +1,102 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, atomic_xchg
+}
+use std.memory.{guards, parts}
+
+const ALL: usize = 4
+
+struct Gate { state: u32 = 0 }
+
+struct Door {
+    gate: ptr<Gate>
+    invariant guards(
+        addr_of(gate.place().state),
+        |v| parts(addr_of(gate.place().state), (4u32 - (v & 3)) as usize, ALL)
+    )
+}
+
+fn enters(d: Door)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    let state = addr_of(d.gate.place().state)
+    loop {
+        let now = atomic_load(state)
+        if now < 3 && atomic_cas(state, now, now + 1).1 { return }
+    }
+}
+
+fn enters_once(d: Door) -> bool
+    ensures !result || parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    atomic_cas(addr_of(d.gate.place().state), 0u32, 1u32).1
+}
+
+fn leaves(d: Door)
+    requires parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    let state = addr_of(d.gate.place().state)
+    loop
+        invariant parts(addr_of(d.gate.place().state), 1, ALL)
+    {
+        let now = atomic_load(state)
+        if now > 0 && now < 4 && atomic_cas(state, now, now - 1).1 { return }
+    }
+}
+
+fn enters_without_a_count(d: Door)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    let state = addr_of(d.gate.place().state)
+    if !atomic_cas(state, 0u32, 0u32).1 { enters(d) }
+}
+
+fn returns_without_a_count(d: Door)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    let state = addr_of(d.gate.place().state)
+    if atomic_cas(state, 0u32, 0u32).1 { return }
+    enters(d)
+}
+
+fn counts_one_and_has_two(d: Door)
+    ensures parts(addr_of(d.gate.place().state), 2, ALL)
+{
+    if !atomic_cas(addr_of(d.gate.place().state), 0u32, 1u32).1 { loop {} }
+}
+
+fn leaves_and_stays(d: Door)
+    requires parts(addr_of(d.gate.place().state), 1, ALL)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    leaves(d)
+}
+
+fn leaves_by_a_store_and_stays(d: Door)
+    requires parts(addr_of(d.gate.place().state), 3, ALL)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    atomic_store(addr_of(d.gate.place().state), 1u32)
+}
+
+fn leaves_by_an_exchange_and_stays(d: Door)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    if atomic_xchg(addr_of(d.gate.place().state), 0u32) != 0 { loop {} }
+}
+
+fn exchanges_and_stays(d: Door)
+    ensures parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    if atomic_xchg(addr_of(d.gate.place().state), 1u32) != 0 { loop {} }
+}
+
+fn leaves_twice(d: Door)
+    requires parts(addr_of(d.gate.place().state), 1, ALL)
+{
+    leaves(d)
+    leaves(d)
+}
+
+fn main() {}

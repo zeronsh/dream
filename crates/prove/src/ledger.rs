@@ -52,7 +52,8 @@ impl Ledger {
                 let instead = left.first().map_or(String::new(), |x| format!(", where `{x}` is recorded"));
                 diags.extend(new.iter().map(|a| {
                     if a.raw {
-                        return unproven(a, "E0714", format!("`{site}` needs `{}`, which is not proven{instead}", a.what)).note("state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption");
+                        let state = if a.what.as_str().contains("keeps `parts(") { "with `requires` of a function, as a value cannot keep parts of a word" } else { "with `requires` or in the `invariant` of a type" };
+                        return unproven(a, "E0714", format!("`{site}` needs `{}`, which is not proven{instead}", a.what)).note(format!("state it {state}, or run with `--accept-assume` to record it in `dream.assume` as an assumption"));
                     }
                     let d = Diag::error("E0709", a.span, "this assumption is not in `dream.assume`");
                     d.note(format!("`{site}` assumes `{}`{instead}: prove it, or run with `--accept-assume` to record it", a.what))
@@ -76,6 +77,12 @@ const MEANINGS: &[(&str, &str)] = &[
     ("standing(", "the places are never given back while anything that knows them is in use, and may be written; what they hold is not known"),
     ("room(", "for the time of the call the places are alive and nobody else uses them, whatever else is called; what they hold is not known"),
     ("lent(", "for the time of the call the places are alive, hold values of this type and may be written, whatever else is called"),
+    ("guards(", "only atomic operations touch the word, and whoever changes it takes over what the rule says of the old value and hands over what it says of the new one"),
+    ("guarded(", "what the rule of the word says of this value belongs to whoever is told so"),
+    ("held(", "the word has held this value, and everything was seen that whoever wrote it had done"),
+    ("fixed(", "the places are never given back while anything that knows them is in use, and hold values of this type that nobody changes any more"),
+    ("parts(", "this many of the parts that the word hands out, of so many in all, are held here and by nobody else"),
+    ("parted(", "the places are never given back while anything that knows them is in use; whoever holds a part of the word may read them, and whoever holds all of them is alone with them"),
     ("mine(", "nobody else has the bytes: they may be written, divided, and given to somebody"),
     ("owned(", "the memory was allocated with this size and is not freed yet"),
     ("apart(", "the two parts of memory have no place in common"),

@@ -269,8 +269,12 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::Interrupt { line, .. } | Part::Interrupted { line, .. } => {
             let is_entry = matches!(k.part, Part::Interrupt { .. });
             let params = vec![(Mode::Read, Ty::USIZE, Role::Plain); 1 + (cx.opts.target.arch == dream_obj::Arch::X64 && dream_ir::gets_code_on_x86(line)) as usize];
-            let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
+            let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
             build_as(cx, Shape { params: &params, ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs, if is_entry { Conv::Interrupt } else { Conv::Dream })
+        }
+        Part::Ended { gets_code, .. } => {
+            let params = vec![(Mode::Read, Ty::USIZE, Role::Plain); 2 + gets_code as usize];
+            build(cx, Shape { params: &params, ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, cold: true, ..FuncAttrs::default() })
         }
         Part::Disposal(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[cx.heap_record()] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::ItemCode => {

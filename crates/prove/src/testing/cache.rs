@@ -27,10 +27,15 @@ impl Memory {
     }
 }
 
-const OPTIMIZE: Options = Options { optimize: true, check_proofs: false, first: 0, asks: false };
+const OPTIMIZE: Options = Options { optimize: true, check_proofs: false, first: 0, asks: false, std_when_asked: false };
 
 fn proven(cache: &Memory, text: &str) -> Option<Program> {
+    proven_beside(cache, text, true)
+}
+
+fn proven_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Program> {
     let (mut p, _, diags) = load("main", text, false);
+    p.std_is_built_in = std_is_built_in;
     diags.is_empty().then(|| {
         prove_all(&mut p, OPTIMIZE, Some(cache));
         p
@@ -71,6 +76,21 @@ fn a_method_is_no_part_of_what_its_neighbours_say() {
 }
 
 #[test]
+fn what_a_program_adds_to_a_trait_of_std_belongs_to_the_proofs_beside_std() {
+    let text = |eq: &str| format!("struct Card {{ rank: i32, suit: i32 }}\nimpl Eq for Card {{\n    fn eq(self, other: Self) -> bool {{ {eq} }}\n}}\nfn has(all: [Card], c: Card) -> bool {{ all.contains(c) }}\nfn twice(n: u32) -> u32 {{ n +% n }}\nfn main() {{}}\n");
+    let cache = Memory::default();
+    let proven = |eq: &str| {
+        proven(&cache, &text(eq)).unwrap();
+        cache.counts()
+    };
+    let whole = "self.rank == other.rank && self.suit == other.suit";
+    let (_, all) = proven(whole);
+    assert_eq!(proven(whole), (all, all));
+    let (found, _) = proven("self.rank == other.rank");
+    assert!(found < all - 1, "{found} of {all}");
+}
+
+#[test]
 fn clauses_of_an_endless_loop_belong_to_its_proof() {
     let text = |bound: &str| format!("fn main() {{\n    var i = 0u32\n    loop\n        invariant i <= {bound}\n        decreases 9 - i\n    {{\n        if i == 9 {{ break }}\n        i += 1\n    }}\n}}\n");
     let cache = Memory::default();
@@ -91,7 +111,6 @@ fn cached_proofs_agree_with_fresh_ones_after_edits() {
     let start: usize = std::env::var("PROVE_SEED").map_or(0, |n| n.parse().unwrap());
     let mut files: Vec<_> = std::fs::read_dir(root().join("tests/prove")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
     files.sort();
-    let cache = Memory::default();
     let texts: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
     let mut edited: Vec<(usize, String)> = vec![];
     for (i, text) in texts.iter().enumerate() {
@@ -100,8 +119,9 @@ fn cached_proofs_agree_with_fresh_ones_after_edits() {
         edits.truncate(edits.len() - start % step);
         edited.extend(edits.into_iter().rev().step_by(step).map(|t| (i, t)));
     }
+    let cache = Memory::default();
     let agree = |i: usize, t: &str| {
-        let Some(p) = proven(&cache, t) else { return 0 };
+        let Some(p) = proven_beside(&cache, t, i % 4 != 0) else { return 0 };
         let sh = Shared::new(&p);
         let mut prover = Prover::new(&sh, OPTIMIZE);
         let mut compared = 0;

@@ -404,8 +404,8 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         start_handlers(cx, wanted, &mut seen, &mut work);
         let heap = cx.p.lang.get("Heap");
         work.extend(heap.into_iter().flat_map(|d| field_defaults(cx, d)).filter(|f| seen.insert(f.0 as usize)));
-        let releases = cx.p.lang.get("Release").and_then(|t| cx.p.impls_of_trait.get(&t));
-        for i in releases.into_iter().flatten() {
+        let releases = ["Release", "ReleaseAtEnd"].into_iter().filter_map(|name| cx.p.impls_of_trait.get(&cx.p.lang.get(name)?));
+        for i in releases.flatten() {
             work.extend(cx.p.impls[i].methods.values().filter(|m| seen.insert(m.0 as usize)));
         }
         work.extend(cx.p.adts.iter_from(cx.old.adts).filter_map(|a| a.1.invariant).filter(|d| seen.insert(d.0 as usize)));

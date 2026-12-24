@@ -1,0 +1,3 @@
+== release asm dispatch_with_rare_ways.Machine.run
+count 11 jmp qword ptr [
+lacks imul r

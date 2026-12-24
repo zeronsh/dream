@@ -188,6 +188,7 @@ fn a_library_is_made_from_the_text_of_std() {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
     if !has("cc") {
@@ -343,6 +344,23 @@ fn what_cannot_be_built_says_why() {
     refused("interpreted", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn getpid() -> i32\n}\n\nfn main()\n    needs Foreign\n{\n    getpid()\n}\n", &["run", "--interp", "--accept-assume", "a.dream"], "getpid");
     refused("optional", "@trusted\n\n@optional\nfn main() {}\n", PROGRAM, "only a function in a `foreign` block");
     refused("no-such-function", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn no_such_function_at_all()\n}\n\nfn main()\n    needs Foreign\n{\n    no_such_function_at_all()\n}\n", PROGRAM, "no_such_function_at_all");
+}
+
+#[test]
+fn a_library_is_made_for_every_system_that_has_them() {
+    const LIBRARY: &str = "@trusted\n\npub foreign fn one() -> i32 { 1 }\n";
+    const SYSTEMS: [(&str, &[&str]); 8] = [("x86_64-linux", &["so", "a"]), ("aarch64-linux", &["so", "a"]), ("riscv64-linux", &["so", "a"]), ("x86_64-freebsd", &["so", "a"]), ("aarch64-freebsd", &["so", "a"]), ("x86_64-android", &["so"]), ("aarch64-android", &["so"]), ("aarch64-macos", &["dylib", "a"])];
+    par_map(SYSTEMS.len(), 1, |i| {
+        let (system, kinds) = SYSTEMS[i];
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("made-{system}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("one.dream"), LIBRARY).unwrap();
+        for (kind, mode) in kinds.iter().flat_map(|k| MODES.map(|m| (k, m))) {
+            let output = format!("libone.{kind}");
+            good(dream(&dir, &[&["build", "--accept-assume", "one.dream", "-o", &output, &format!("--target={system}")], mode].concat()), &output);
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]

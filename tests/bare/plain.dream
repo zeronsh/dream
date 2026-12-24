@@ -1,0 +1,19 @@
+@trusted
+
+use serial.{say, say_panic}
+use std.bare.{Guards, Image}
+
+const IMAGE: Image = Image { guards: Guards.none(), reports: false, panic: say_panic }
+
+@noinline
+fn sum(numbers: [u64], count: usize) -> u64 {
+    var all = 0u64
+    for i in 0..count { all += numbers[i] }
+    all
+}
+
+fn main() {
+    let numbers = [3u64, 5, 7]
+    say("{sum(numbers, 3)}")
+    say("{sum(numbers, 4)}")
+}

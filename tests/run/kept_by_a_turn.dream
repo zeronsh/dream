@@ -1,0 +1,58 @@
+@trusted
+
+use std.alloc.SharedArena
+use std.intrinsics.{addr_of, align_of, size_of}
+use std.memory.{guards, parted, parts}
+use std.sync.{end_turn, take_turn}
+use std.thread.threads
+use std.traits.Owned
+
+struct Kept<T: Owned> {
+    turn: u32
+    value: T
+}
+
+@sealed
+@shared
+struct Common<T: Owned> {
+    at: ptr<Kept<T>>
+    invariant guards(addr_of(at.place().turn), |v| v != 0 || parts(addr_of(at.place().turn), 1, 1))
+    invariant parted(addr_of(at.place().value), 1, addr_of(at.place().turn), 1)
+}
+
+impl<T: Owned> Copy for Common<T> {}
+
+impl<T: Owned> Common<T> {
+    fn new(move value: T) -> Common<T>
+        needs Alloc
+    {
+        let at = Alloc.alloc(size_of<Kept<T>>(), align_of<Kept<T>>()).cast<Kept<T>>()
+        at.store(Kept { turn: 0, value: move value })
+        Common { at }
+    }
+    fn change<R>(self, body: once fn(mut T) -> R) -> R {
+        let turn = addr_of(self.at.place().turn)
+        take_turn(turn)
+        let r = body(mut self.at.place().value)
+        end_turn(turn)
+        r
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    let numbers: Common<Vec<u32>> = Common.new([])
+    let count = Common.new(0u64)
+    threads(|mut t| {
+        for number in 1..4u32 {
+            t.start(|| {
+                for _ in 0..1000 { count.change(|mut n| n += 1) }
+                numbers.change(|mut all| all.push(number))
+            })
+        }
+    })
+    Out.println(count.change(|mut n| "{n}"))
+    Out.println(numbers.change(|mut all| "{all.len}"))
+}

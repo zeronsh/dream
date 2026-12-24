@@ -227,7 +227,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     externs.keys().for_each(|f| addresses.place(*f, 0));
     from_start.iter().for_each(|f| addresses.place(*f, at[TEXT]));
     let mut image = vec![0u8; (base + at[ZEROED]) as usize];
-    let start_size = start::code(p.target).len();
+    let start_size = start::size(p.target, &options);
     let places = start::Places { text: 0, text_size: text.size, thread_block: 0, entry: 0, trap_table: 0, file_names: 0, imports: 0, thread_slot: 0, global_pointer: 0, makes_texts: true };
     start::put(p.target, &places, &options, &mut image[(base + at[TEXT]) as usize..][..start_size]);
     let position = |s: usize| Position { offset: base + at[s], address: at[s] };

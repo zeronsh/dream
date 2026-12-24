@@ -69,6 +69,7 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
             "align_loop" => cpu.align_loop = number()?,
             "loop_ops" => cpu.loop_ops = number()?,
             "unlaminates_indexed" => cpu.unlaminates_indexed = true,
+            "spreads_forwards" => cpu.spreads_forwards = true,
             "reads_result" => {
                 for name in rest.split(' ') {
                     let all = &mut cpu.reads_result;

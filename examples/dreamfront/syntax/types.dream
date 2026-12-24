@@ -132,7 +132,11 @@ impl Parser {
             }
         }
         var like: Path? = None
-        if calls == Address && !self.line_break() && self.at_word(LIKE) && self.next_kind() == Ident {
+        if calls == Address &&
+            !self.line_break() &&
+            self.at_word(LIKE) &&
+            self.next_kind() == Ident
+        {
             self.bump()
             like = Some(self.path(true)?)
         }

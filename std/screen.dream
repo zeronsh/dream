@@ -1,6 +1,7 @@
 @trusted
 @small
 
+use std.memory.lasting
 use std.alloc.{Arena, Heap}
 use std.androidscreen
 use std.appkit
@@ -391,6 +392,7 @@ impl Waiting {
 @internal
 pub fn take(from: ptr<Waiting>, heap: usize) -> Event?
     needs Alloc
+    requires lasting(from, 1)
 {
     let w = from.peek()
     if w.taken < w.events.len {
@@ -411,6 +413,7 @@ pub fn take(from: ptr<Waiting>, heap: usize) -> Event?
 pub fn wait_for(at: ptr<Waiting>, heap: usize) -> Event
     needs Alloc
     fails Cancelled
+    requires lasting(at, 1)
 {
     loop {
         if is_cancelled() { fail Cancelled }
@@ -778,6 +781,7 @@ struct Room {
 pub struct FakeScreen {
     room: ptr<Room>
     thread: Confined = Confined {}
+    invariant lasting(room, 1)
 }
 
 @sealed
@@ -793,7 +797,9 @@ impl FakeScreen {
     }
     pub fn handler(self) -> FakeScreenHandler { FakeScreenHandler { screen: self } }
     fn heap(self) -> usize { addr_of(self.room.place().heap).address() }
-    fn sheet(self, number: usize) -> ptr<Sheet> {
+    fn sheet(self, number: usize) -> ptr<Sheet>
+        ensures lasting(result, 1)
+    {
         let all = self.room.peek().sheets
         if number == 0 || number > all.len { panic("there is no window {number}") }
         all[number - 1]
@@ -950,7 +956,11 @@ impl Screen for FakeScreenHandler {
     fn surface(self, window: Window) -> ptr<u8> { panic("a made up window has no surface") }
 }
 
-fn sheet_of(window: Window) -> ptr<Sheet> { int_to_ptr<Sheet>(pane_of(window)) }
+fn sheet_of(window: Window) -> ptr<Sheet>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Sheet>(pane_of(window))
+}
 
 fn told(n: Node) -> String
     needs Alloc

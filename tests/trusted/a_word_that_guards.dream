@@ -1,0 +1,180 @@
+@trusted
+
+use std.intrinsics.{addr_of, atomic_cas, atomic_change, atomic_load, atomic_peek, atomic_publish, atomic_put, atomic_store, atomic_xchg, int_to_ptr, pause}
+use std.memory.{aligned, guarded, guards, inside, mine, owned, ready}
+
+struct Kept {
+    turn: ptr<u32>
+    value: ptr<u64>
+    invariant guards(turn, |v| v != 0 || mine(value, 1) && ready(value, 1))
+}
+
+struct Seen {
+    turn: ptr<u32>
+    value: ptr<u64>
+    invariant guards(turn, |v| v != 0 || ready(value, 1))
+}
+
+fn take(at: ptr<u32>)
+    requires guards(at, |v| v != 0 || guarded(at, 0))
+    ensures guarded(at, 0)
+{
+    while atomic_xchg(at, 1) != 0 { pause() }
+}
+
+fn give(at: ptr<u32>)
+    requires guards(at, |v| v != 0 || guarded(at, 0))
+    requires guarded(at, 0)
+{
+    atomic_store(at, 0)
+}
+
+fn fine(k: Kept) -> u64 {
+    take(k.turn)
+    let x = k.value.load()
+    give(k.turn)
+    x
+}
+
+fn fine_with_weaker_orders(k: Kept) -> u64 {
+    if atomic_change<u32, 5, 1>(k.turn, 1) != 0 { return 0 }
+    let x = k.value.load()
+    atomic_publish(k.turn, 0)
+    x
+}
+
+fn after_it_was_given(k: Kept) -> u64 {
+    take(k.turn)
+    give(k.turn)
+    k.value.load()
+}
+
+fn given_twice(k: Kept) {
+    take(k.turn)
+    give(k.turn)
+    give(k.turn)
+}
+
+fn never_taken(k: Kept) {
+    give(k.turn)
+}
+
+fn stored_plainly(k: Kept) {
+    k.turn.store(0)
+}
+
+fn loaded_plainly(k: Kept) -> u32 {
+    k.turn.load()
+}
+
+fn given_without_release(k: Kept) {
+    take(k.turn)
+    atomic_put(k.turn, 0)
+}
+
+fn taken_without_acquire(k: Kept) -> u64 {
+    if atomic_change<u32, 5, 0>(k.turn, 1) != 0 { return 0 }
+    k.value.load()
+}
+
+fn only_looked_at(k: Kept) -> u64 {
+    if atomic_load(k.turn) != 0 { return 0 }
+    k.value.load()
+}
+
+fn the_other_value(k: Kept) -> u64 {
+    if atomic_xchg(k.turn, 1) != 1 { return 0 }
+    k.value.load()
+}
+
+fn after_it_failed(k: Kept) -> u64 {
+    if atomic_cas(k.turn, 0, 1).1 { return 0 }
+    k.value.load()
+}
+
+fn another_rule(at: ptr<u32>)
+    requires guards(at, |v| v != 1 || guarded(at, 0))
+{}
+
+fn asks_for_another_rule(k: Kept) {
+    another_rule(k.turn)
+}
+
+struct Raw {
+    at: ptr<u32>
+    value: ptr<u64>
+}
+
+fn made(raw: Raw) -> Kept
+    requires mine(raw.at, 1) && ready(raw.at, 1) && mine(raw.value, 1) && ready(raw.value, 1)
+{
+    raw.at.store(0)
+    Kept { turn: raw.at, value: raw.value }
+}
+
+fn used_after_it_was_made(raw: Raw) -> Kept
+    requires mine(raw.at, 1) && ready(raw.at, 1) && mine(raw.value, 1) && ready(raw.value, 1)
+{
+    raw.at.store(0)
+    let k = Kept { turn: raw.at, value: raw.value }
+    raw.value.store(3)
+    k
+}
+
+fn word_used_after_it_was_made(raw: Raw) -> Kept
+    requires mine(raw.at, 1) && ready(raw.at, 1) && mine(raw.value, 1) && ready(raw.value, 1)
+{
+    raw.at.store(0)
+    let k = Kept { turn: raw.at, value: raw.value }
+    raw.at.store(0)
+    k
+}
+
+fn guards_what_was_kept(raw: Raw) -> Seen
+    requires mine(raw.at, 1) && ready(raw.at, 1) && mine(raw.value, 1) && ready(raw.value, 1)
+{
+    raw.at.store(0)
+    Seen { turn: raw.at, value: raw.value }
+}
+
+struct Node {
+    next: usize
+    value: u64
+}
+
+struct Pile {
+    first: ptr<usize>
+    invariant guards(first, |at| at == 0 || aligned<Node>(at) && owned(int_to_ptr<Node>(at), 1) && inside(int_to_ptr<Node>(at), 1) && ready(int_to_ptr<Node>(at), 1) && guarded(first, int_to_ptr<Node>(at).peek().next))
+}
+
+fn put_on(p: Pile, node: ptr<Node>)
+    requires owned(node, 1) && inside(node, 1) && ready(node, 1) && aligned<Node>(node.address())
+{
+    let seen = atomic_peek(p.first)
+    addr_of(node.place().next).store(seen)
+    atomic_cas(p.first, seen, node.address())
+}
+
+fn put_on_with_a_wrong_next(p: Pile, node: ptr<Node>)
+    requires owned(node, 1) && inside(node, 1) && ready(node, 1) && aligned<Node>(node.address())
+{
+    let seen = atomic_peek(p.first)
+    atomic_cas(p.first, seen, node.address())
+}
+
+fn put_over_the_others(p: Pile, node: ptr<Node>)
+    requires owned(node, 1) && inside(node, 1) && ready(node, 1) && aligned<Node>(node.address())
+{
+    addr_of(node.place().next).store(atomic_peek(p.first))
+    atomic_store(p.first, node.address())
+}
+
+fn take_one(p: Pile) -> u64 {
+    let at = atomic_load(p.first)
+    if at == 0 { return 0 }
+    let node = int_to_ptr<Node>(at)
+    if atomic_cas(p.first, at, node.peek().next).1 { return node.peek().value }
+    0
+}
+
+fn main() {}

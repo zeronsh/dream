@@ -753,9 +753,12 @@ fn args_of_page() -> [str] {
 }
 
 @internal
-pub fn needed(bytes: usize) -> usize {
+pub fn needed(bytes: usize) -> usize
+    ensures aligned_to(result, 4096) && result != 0
+    ensures mine(int_to_ptr<u8>(result), bytes) && ready(int_to_ptr<u8>(result), bytes)
+{
     let at = map(bytes, true)
-    if at == NONE_LEFT { out_of_memory(bytes) }
+    if at < 0 { out_of_memory(bytes) }
     at as usize
 }
 

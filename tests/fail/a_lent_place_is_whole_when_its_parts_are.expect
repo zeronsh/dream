@@ -86,14 +86,11 @@ error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_12` needs `lent(p,
     = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_13` needs `Line keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when passed`, which is not proven
-   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:170:5
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_13` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:169:5
     |
-170 |     addr_of(p.place().a).store(move x)
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
-    = `mine(...)` says that nobody else has the bytes: they may be written, divided, and given to somebody
-    = `aligned(...)` says that the address is a multiple of what the type needs
+169 |     other()
+    |     ^^^^^^^
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_14` needs `lent(p, 1)`, which is not proven
@@ -117,6 +114,13 @@ error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_16` needs `what wa
     |
 198 |     for i in 0..3 {
     |     ^^^^^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_16` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:205:9
+    |
+205 |         other()
+    |         ^^^^^^^
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_17` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
@@ -149,4 +153,4 @@ error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_19` needs `what wa
     | ^
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-19 errors; `dream explain E0714` tells more
+20 errors; `dream explain E0714` tells more

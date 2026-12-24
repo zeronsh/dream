@@ -1,7 +1,6 @@
 use crate::clone::Cloner;
 use crate::pm::{Body, Change, Pass};
 use crate::simplify::is_leaf;
-use dream_base::FxHashMap;
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 
@@ -46,50 +45,59 @@ fn run(body: &mut Body) -> Change {
     let cfg = body.cfg();
     let loops = body.loops();
     let f = &mut body.f;
-    let mut away = vec![Place::Nowhere; f.values.len()];
+    let sides_of = |f: &Function, b: Block| {
+        let Term::Br { then, els, .. } = f.blocks[b].term else { return [None, None] };
+        let open = |s: Block| cfg.preds[s] == [b] && loops.depth(s) <= loops.depth(b);
+        [then.block, els.block].map(|s| (then.block != els.block && open(s)).then_some(s))
+    };
+    let mut away = vec![Place::Many; f.values.len()];
     let mut home = vec![Block::NONE; f.values.len()];
+    let mut some = false;
     for &b in &cfg.rpo {
+        if sides_of(f, b) == [None, None] {
+            continue;
+        }
         for &i in &f.blocks[b].insts {
-            f.insts[i].results().for_each(|v| home[v.0 as usize] = b);
+            let node = &f.insts[i];
+            if node.count == 1 && could_move(&node.op, false) {
+                (home[node.first.0 as usize], away[node.first.0 as usize]) = (b, Place::Nowhere);
+                some = true;
+            }
         }
     }
-    for &b in &cfg.rpo {
+    for &b in cfg.rpo.iter().filter(|_| some) {
         let mut note = |v: Value| {
             let k = v.0 as usize;
-            if home[k] != b && away[k] != Place::Many {
-                away[k] = match over(&cfg, away[k], Place::In(b)) {
-                    Place::In(at) if at == home[k] || home[k].is_none() => Place::Many,
-                    place => place,
-                };
+            if away[k] == Place::Many || home[k] == b || away[k] == Place::In(b) {
+                return;
+            }
+            away[k] = over(&cfg, away[k], Place::In(b));
+            if away[k] == Place::In(home[k]) {
+                away[k] = Place::Many;
             }
         };
         f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut note));
         f.term_operands(&f.blocks[b].term, &mut note);
     }
     let mut changed = false;
-    let mut near: FxHashMap<Value, Place> = FxHashMap::default();
+    let mut near = vec![Place::Nowhere; f.values.len()];
     for &b in cfg.rpo.iter().rev() {
-        let Term::Br { then, els, .. } = f.blocks[b].term else { continue };
-        let open = |s: Block| cfg.preds[s] == [b] && loops.depth(s) <= loops.depth(b);
-        let sides = [then.block, els.block].map(|s| (then.block != els.block && open(s)).then_some(s));
-        if sides == [None, None] {
+        let sides = sides_of(f, b);
+        if !some || sides == [None, None] {
             continue;
         }
-        near.clear();
         f.term_operands(&f.blocks[b].term, |v| {
-            near.insert(v, Place::In(b));
+            if home[v.0 as usize] == b {
+                near[v.0 as usize] = Place::In(b);
+            }
         });
         let mut settled = false;
         let mut moved: Vec<(InstId, Block)> = vec![];
         for &i in f.blocks[b].insts.iter().rev() {
             let node = f.insts[i];
-            let movable = node.count == 1
-                && match node.op {
-                    Inst::Load(_, _, _, m) => !m.has(Mem::VOLATILE) && !settled,
-                    op => op.is_pure() && !is_leaf(&op),
-                };
+            let movable = node.count == 1 && could_move(&node.op, settled);
             settled |= node.op.has_effect();
-            let uses = if movable { over(&cfg, away[node.first.0 as usize], near.get(&node.first).copied().unwrap_or(Place::Nowhere)) } else { Place::Many };
+            let uses = if movable { over(&cfg, away[node.first.0 as usize], near[node.first.0 as usize]) } else { Place::Many };
             let to = match uses {
                 Place::In(at) => sides.into_iter().flatten().find(|s| cfg.dominates(*s, at)).unwrap_or(b),
                 _ => b,
@@ -98,8 +106,10 @@ fn run(body: &mut Body) -> Change {
                 moved.push((i, to));
             }
             f.operands(&node.op, |v| {
-                let place = near.entry(v).or_insert(Place::Nowhere);
-                *place = over(&cfg, *place, Place::In(to));
+                let place = &mut near[v.0 as usize];
+                if home[v.0 as usize] == b && *place != Place::In(b) {
+                    *place = over(&cfg, *place, Place::In(to));
+                }
             });
         }
         if moved.is_empty() {

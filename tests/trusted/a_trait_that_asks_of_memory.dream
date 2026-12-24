@@ -1,0 +1,66 @@
+@trusted
+
+use std.memory.{lasting, ready}
+
+struct Word { at: ptr<u32> }
+
+impl Copy for Word {}
+
+trait Sees {
+    fn sees(self, w: Word) -> u32
+        requires ready(w.at, 1)
+    fn makes(self, w: Word) -> bool
+        ensures !result || lasting(w.at, 1)
+    { false }
+}
+
+struct Asks {}
+
+impl Sees for Asks {
+    fn sees(self, w: Word) -> u32 { w.at.load() }
+}
+
+struct AsksForMore {}
+
+impl Sees for AsksForMore {
+    fn sees(self, w: Word) -> u32
+        requires ready(w.at, 2)
+    {
+        w.at.load() +% w.at.add(1).load()
+    }
+    fn makes(self, w: Word) -> bool { true }
+}
+
+struct AsksForLess {}
+
+impl Sees for AsksForLess {
+    fn sees(self, w: Word) -> u32
+        requires ready(w.at, 0)
+    {
+        0
+    }
+}
+
+fn right<G: Sees>(g: G, w: Word) -> u32
+    requires ready(w.at, 1)
+{
+    g.sees(w)
+}
+
+fn right_when_made<G: Sees>(g: G, w: Word) -> u32 {
+    if g.makes(w) { w.at.load() } else { 0 }
+}
+
+fn without_a_word<G: Sees>(g: G, w: Word) -> u32 { g.sees(w) }
+
+fn when_it_was_not_made<G: Sees>(g: G, w: Word) -> u32 {
+    if g.makes(w) { 0 } else { w.at.load() }
+}
+
+fn takes(f: fn(Word) -> u32, w: Word) -> u32 { f(w) }
+
+fn as_a_value<G: Sees>(g: G, w: Word) -> u32 {
+    takes(|x| g.sees(x), w)
+}
+
+fn main() {}

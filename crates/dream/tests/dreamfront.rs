@@ -203,6 +203,15 @@ fn copy_sources(from: &Path, to: &Path) {
 }
 
 #[test]
+fn a_check_with_parentheses_is_reported_like_the_compiler_does() {
+    let file = "tests/fail/a_check_with_parentheses.dream";
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--diagnostics=text", file]).current_dir(repository()).output().unwrap();
+    let text = String::from_utf8_lossy(&o.stderr).into_owned();
+    let said: Vec<String> = text.lines().filter_map(|l| l.strip_prefix("error[")).map(|l| l.replacen("]: ", " ", 1)).collect();
+    assert_eq!(unresolved(&repository(), file), said);
+}
+
+#[test]
 fn renamed_names_are_reported_like_the_compiler_does() {
     const NAMING: [&str; 7] = ["E0100", "E0101", "E0103", "E0104", "E0110", "E0111", "E0204"];
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("renamed");

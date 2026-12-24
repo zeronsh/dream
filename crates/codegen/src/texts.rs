@@ -6,15 +6,21 @@ const MOST_PLACES: usize = 64;
 
 pub fn makes_none(f: &Function) -> bool {
     let mut places: BTreeSet<(Value, i32)> = BTreeSet::new();
+    let mut placed = vec![false; f.values.len()];
     let insts = || f.blocks.iter().flat_map(|b| &b.insts).map(|i| (*i, f.insts[*i].op));
     for (i, op) in insts() {
         if matches!(op, Inst::ThreadPtr) {
             places.extend(f.insts[i].results().map(|v| (v, 0)));
+            f.insts[i].results().for_each(|v| placed[v.0 as usize] = true);
         }
     }
     loop {
         let known = places.len();
-        let more = |from: Value, to: Value, by: i32, places: &mut BTreeSet<(Value, i32)>| {
+        let mut more = |from: Value, to: Value, by: i32, places: &mut BTreeSet<(Value, i32)>| {
+            if !placed[from.0 as usize] {
+                return;
+            }
+            placed[to.0 as usize] = true;
             let added: Vec<_> = places.range((from, i32::MIN)..=(from, i32::MAX)).map(|p| (to, p.1.saturating_add(by))).collect();
             places.extend(added);
         };
@@ -39,7 +45,7 @@ pub fn makes_none(f: &Function) -> bool {
         }
     }
     let of = |v: Value| places.range((v, i32::MIN)..=(v, i32::MAX)).map(|p| p.1);
-    let is_other = |v: Value| of(v).next().is_none();
+    let is_other = |v: Value| !placed[v.0 as usize];
     let is_apart = |p: Value, disp: i32, bytes: u32| of(p).map(|at| at.saturating_add(disp)).all(|at| WORDS_FOR_TEXTS.iter().all(|w| at >= w * 8 + 8 || at.saturating_add(bytes as i32) <= w * 8));
     let all = |each: &mut dyn FnMut(&mut dyn FnMut(Value))| {
         let mut other = true;
@@ -47,8 +53,8 @@ pub fn makes_none(f: &Function) -> bool {
         other
     };
     insts().all(|(_, op)| match op {
-        Inst::Load(ty, p, disp, _) => is_apart(p, disp, ty.bytes()),
-        Inst::Store(v, p, disp, _) => is_other(v) && is_apart(p, disp, f.ty(v).bytes()),
+        Inst::Load(ty, p, disp, _) => is_other(p) || is_apart(p, disp, ty.bytes()),
+        Inst::Store(v, p, disp, _) => is_other(v) && (is_other(p) || is_apart(p, disp, f.ty(v).bytes())),
         Inst::Addr { index, .. } if index.is_none() => true,
         Inst::Select(c, ..) => is_other(c),
         Inst::Cmp(..) | Inst::Nop => true,

@@ -1,0 +1,83 @@
+@trusted
+
+use std.intrinsics.{addr_of, align_of, int_to_ptr, size_of}
+use std.memory.{aligned, inside, lasting, owned, ready}
+
+struct Task {
+    before: usize
+    after: usize
+    number: u32
+    invariant before == 0 || aligned<Task>(before) && lasting(task_at(before), 1)
+    invariant after == 0 || aligned<Task>(after) && lasting(task_at(after), 1)
+}
+
+fn task_at(at: usize) -> ptr<Task>
+    requires aligned<Task>(at)
+{
+    int_to_ptr<Task>(at)
+}
+
+@sealed
+struct Handle {
+    at: usize
+    invariant at != 0 && aligned<Task>(at) && lasting(task_at(at), 1)
+}
+
+impl Copy for Handle {}
+
+@sealed
+struct Queue {
+    first: usize = 0
+    last: usize = 0
+    invariant first == 0 || aligned<Task>(first) && lasting(task_at(first), 1)
+    invariant last == 0 || aligned<Task>(last) && lasting(task_at(last), 1)
+}
+
+fn new_task(number: u32) -> Handle
+    needs Alloc
+{
+    let task = Alloc.alloc(size_of<Task>(), align_of<Task>()).cast<Task>()
+    task.store(Task { before: 0, after: 0, number })
+    Handle { at: task.address() }
+}
+
+fn number_of(task: Handle) -> u32 { task_at(task.at).peek().number }
+
+impl Queue {
+    fn put(mut self, task: Handle) {
+        let t = task_at(task.at)
+        addr_of(t.place().before).store(self.last)
+        addr_of(t.place().after).store(0)
+        if self.last == 0 {
+            self.first = task.at
+        } else {
+            addr_of(task_at(self.last).place().after).store(task.at)
+        }
+        self.last = task.at
+    }
+    fn unlink(mut self, task: Handle) {
+        let t = task_at(task.at)
+        let (before, after) = (t.peek().before, t.peek().after)
+        if before == 0 { self.first = after } else { addr_of(task_at(before).place().after).store(after) }
+        if after == 0 { self.last = before } else { addr_of(task_at(after).place().before).store(before) }
+        addr_of(t.place().before).store(0)
+        addr_of(t.place().after).store(0)
+    }
+    fn take(mut self) -> Option<Handle> {
+        if self.first == 0 { return None }
+        let task = Handle { at: self.first }
+        self.unlink(task)
+        Some(task)
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var queue = Queue {}
+    let tasks = (0..10u32).map(|i| new_task(i)).collect()
+    for t in tasks { queue.put(t) }
+    for i in [0usize, 9, 4, 5] { queue.unlink(tasks[i]) }
+    queue.put(tasks[4])
+    while queue.take() is Some(t) { Out.println("{number_of(t)}") }
+}

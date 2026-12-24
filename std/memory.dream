@@ -55,6 +55,36 @@ pub ghost fn owned<T>(p: ptr<T>, count: usize) -> bool
 @raw
 pub ghost fn mine<T>(p: ptr<T>, count: usize) -> bool
 
+@lang("guards")
+@internal
+@raw
+pub ghost fn guards<T>(p: ptr<T>, rule: fn(T) -> bool) -> bool
+
+@lang("guarded")
+@internal
+@raw
+pub ghost fn guarded<T>(p: ptr<T>, value: T) -> bool
+
+@lang("held")
+@internal
+@raw
+pub ghost fn held<T>(p: ptr<T>, value: T) -> bool
+
+@lang("fixed")
+@internal
+@raw
+pub ghost fn fixed<T>(p: ptr<T>, count: usize) -> bool
+
+@lang("parts")
+@internal
+@raw
+pub ghost fn parts<T>(word: ptr<T>, count: usize, whole: usize) -> bool
+
+@lang("parted")
+@internal
+@raw
+pub ghost fn parted<T, W>(p: ptr<T>, count: usize, word: ptr<W>, whole: usize) -> bool
+
 @lang("carried")
 @internal
 @raw

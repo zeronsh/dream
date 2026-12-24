@@ -580,13 +580,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let visit = self.visit(self.frames.len(), false);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
         let holds = self.cx.facts_hold(def, args);
-        if !holds && body.value.0.is_some() && body.has_fact(body.value.0, fact::NEEDS_LAWS) {
+        if !holds && body.value.0.is_some() && dream_thir::holds(self.cx.bodies.facts(def), body.value.0, fact::NEEDS_LAWS) {
             let name = self.cx.p.defs[def].name;
             let of = self.cx.lawless(args).map_or(String::new(), |t| format!(", and `{}` breaks them", self.cx.p.ty_str(t)));
             let d = Diag::error("E0710", self.cx.p.defs[def].span, format!("the `invariant` of what `{name}` makes is only proven for types whose order keeps its laws{of}"));
             self.cx.warn_once(d.note("comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for"));
         }
-        self.frames.push(Frame { alive: FxHashMap::default(), parts: vec![], awaited: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { alive: FxHashMap::default(), parts: vec![], awaited: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 
@@ -1288,7 +1288,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Some(a)
         };
-        if self.cx.release_method(parts[0]).is_some() {
+        if self.cx.release_method(parts[0], false).is_some() {
             let at = addr.unwrap_or(Addr::ptr(Value::NONE));
             self.defer(Action::Release { ty: Ty::tuple(&[service, record]), addr: at });
         }
@@ -1297,7 +1297,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn release_handler(&mut self, ty: Ty, addr: Addr) {
         let TyKind::Tuple([service, record]) = ty.kind() else { unreachable!() };
         let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
-        let (def, args) = self.cx.release_method(parts[0]).unwrap();
+        let (def, args) = self.cx.release_method(parts[0], self.ends_program).unwrap();
         let rl = self.lay(*record);
         let node = EnvNode { service: *service, ty: *record, addr: (!rl.zero()).then_some(addr), parent: NO_ENV };
         let (p, hl) = self.handler_value(node);
