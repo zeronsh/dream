@@ -143,6 +143,34 @@ fn every_row_can_match() {
     assert!(never.is_empty(), "an editor refuses the whole file for {}", never.join(", "));
 }
 
+fn is_named(rules: &Json, node: &str) -> bool {
+    fn aliased(rule: &Json, node: &str) -> bool {
+        match rule {
+            Json::Object(fields) => {
+                let here = rule.get("type").text() == Some("ALIAS") && *rule.get("named") == Json::Bool(true) && rule.get("value").text() == Some(node);
+                here || fields.iter().any(|f| aliased(&f.1, node))
+            }
+            Json::List(items) => items.iter().any(|x| aliased(x, node)),
+            _ => false,
+        }
+    }
+    !rules.get(node).is_null() || aliased(rules, node)
+}
+
+#[test]
+fn every_node_that_is_asked_for_has_a_name_in_the_grammar() {
+    let grammar = crate::tree_sitter::grammar();
+    for editor in [Editor::Standard, Editor::Zed, Editor::Helix] {
+        for line in highlights(editor).lines() {
+            let plain: std::string::String = line.split('"').step_by(2).collect::<Vec<_>>().join(" ");
+            for part in plain.split('(').skip(1) {
+                let node: std::string::String = part.chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
+                assert!(node.is_empty() || is_named(grammar.get("rules"), &node), "an editor refuses the whole file for ({node}) in {line}");
+            }
+        }
+    }
+}
+
 pub fn is_constant(text: &str) -> bool {
     text.len() > 1 && text.starts_with(|c: char| c.is_ascii_uppercase()) && !text.contains(|c: char| c.is_ascii_lowercase())
 }
@@ -227,5 +255,5 @@ pub fn highlights(editor: Editor) -> std::string::String {
 }
 
 fn is_word(r: &Row) -> bool {
-    r.parent.is_empty() && (crate::words::keywords().iter().any(|k| k.text() == r.node) || crate::words::contextual().contains(&r.node))
+    !is_named(crate::tree_sitter::grammar().get("rules"), r.node) ||     r.parent.is_empty() && (crate::words::keywords().iter().any(|k| k.text() == r.node) || crate::words::contextual().contains(&r.node))
 }
