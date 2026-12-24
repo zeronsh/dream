@@ -191,7 +191,15 @@ pub fn beyond_imports(diags: Vec<Diag>, asts: &[Sheet], sources: &SourceMap) -> 
     if never.is_empty() {
         return diags;
     }
-    diags.into_iter().filter(|d| failed.contains(&d.span) || !names_in(&d.msg).any(|n| never.contains(n))).collect()
+    let may_be_a_variant = |d: &Diag| d.code == "E0111" && names_in(&d.msg).next().is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase()));
+    let is_left = |d: &Diag| failed.contains(&d.span) || !may_be_a_variant(d) && !names_in(&d.msg).any(|n| never.contains(n));
+    let guessed_later = |mut d: Diag| {
+        if !failed.contains(&d.span) || d.labels.iter().any(|l| l.1.starts_with("did you mean")) {
+            d.fix.clear();
+        }
+        d
+    };
+    diags.into_iter().filter(is_left).map(guessed_later).collect()
 }
 
 pub fn unfinished(p: &Program, first: usize) -> Vec<DefId> {

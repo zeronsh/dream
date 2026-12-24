@@ -573,6 +573,24 @@ fn copy(from: &Path, to: &Path) {
 }
 
 #[test]
+fn programs_of_an_older_dream_are_repaired_and_only_their_imports_change() {
+    let p = Place::new("older");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/old");
+    for (name, target) in [("actors", None), ("files", None), ("stars", Some("--target=wasm32-web"))] {
+        let (before, now) = (tests.join(name), p.folder.join(name));
+        copy(&before, &now);
+        let with = |command| [Some(command), target, Some("main.dream")].into_iter().flatten().collect::<Vec<_>>();
+        p.succeeds(name, &with("fix"));
+        p.succeeds(name, &with("build"));
+        for e in std::fs::read_dir(&before).unwrap().map(|e| e.unwrap()) {
+            let rest = |folder: &Path| std::fs::read_to_string(folder.join(e.file_name())).unwrap().lines().filter(|l| !l.starts_with("use ")).map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(rest(&before), rest(&now), "{name}: {:?}", e.file_name());
+        }
+    }
+    assert_eq!(p.dream("files", &["run", "main.dream"]).stdout, b"1 0 true\n");
+}
+
+#[test]
 fn programs_mean_the_same_when_their_code_is_in_a_package() {
     let p = Place::new("moved");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");

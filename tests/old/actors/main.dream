@@ -1,0 +1,109 @@
+use reservation.Reservation
+use std.actor.{Actors, Failure, StartError, actor, Options}
+use std.os.MemFs
+use std.pack.Pack
+use std.sim
+use std.sync.Atomic
+use std.task.TaskIo
+use std.time.{micros, millis, seconds}
+
+@derive(Pack)
+struct Account { balance: u64 = 0, refused: u32 = 0 }
+
+@derive(Pack)
+enum Booking { Deposited(u64), Withdrawn(u64), Refused(u64) }
+
+enum No { TooLittle { has: u64 } }
+
+@actor
+impl Account {
+    fn apply(mut self, event: Booking) {
+        match event {
+            Deposited(amount) => self.balance += amount
+            Withdrawn(amount) => self.balance -= amount
+            Refused(_) => self.refused += 1
+        }
+    }
+    pub fn deposit(mut self, amount: u64) -> u64 {
+        self.apply(Deposited(amount))
+        self.balance
+    }
+    pub fn withdraw(mut self, amount: u64) -> Result<u64, No> {
+        if amount > self.balance {
+            self.apply(Refused(amount))
+            return Err(TooLittle { has: self.balance })
+        }
+        self.apply(Withdrawn(amount))
+        Ok(self.balance)
+    }
+    pub fn balance(self) -> u64 { self.balance }
+}
+
+fn main()
+    needs Out, Alloc, Io, Fs, Clock
+{
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = sim.FakeTime {}
+    session() catch { e => Out.println("{e}") }
+}
+
+fn session()
+    needs Out, Alloc, Io, Fs, Clock
+    fails Failure, StartError
+{
+    Account.host("bank", |bank| {
+        let (ann, bob) = (bank.of("ann"), bank.of("bob"))
+        Out.println("ann {ann.deposit(5)?}, bob {bob.deposit(7)?}")
+        match ann.withdraw(6)? {
+            Ok(left) => Out.println("ann has {left} left")
+            Err(TooLittle { has }) => Out.println("ann has only {has}")
+        }
+    })?
+    Account.host("bank", |bank| {
+        Out.println("the next day: ann {bank.of("ann").balance()?}, bob {bank.of("bob").withdraw(3)? is Ok(left) && left == 4}")
+    })?
+    Reservation.host("tables", |tables| {
+        let table = tables.of("table 4")
+        Out.println("held for ann: {table.hold("ann", seconds(60))?}, for bob: {table.hold("bob", seconds(60))?}")
+    })?
+    Io.sleep(seconds(90))?
+    Reservation.host("tables", |tables| {
+        Io.sleep(millis(1))?
+        Out.println("a minute later, for bob: {tables.of("table 4").hold("bob", seconds(60))?}")
+    })?
+}
+
+test "what was answered survives when the power fails" {
+    sim.each_seed(1000, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        let (asked, answered) = (Atomic.new(0u64), Atomic.new(0u64))
+        let small = || Options { smallest_part: 1 << 12 + world.roll(2), largest_part: 1 << 14 }
+        let deposit_forever = |bank: Actors<Account>| {
+            loop {
+                let by = world.roll(100) + 1
+                asked.add(by)
+                let balance = bank.of("ann").deposit(by)?
+                expect balance <= asked.load()
+                if balance > answered.load() { answered.store(balance) }
+                Io.sleep(micros(world.roll(300) as i64))?
+            }
+        }
+        for _ in 0..3 {
+            let ended = try sim.until_power_fails(disk, millis(20), || {
+                Account.host(
+                    "bank",
+                    |bank| Io.each(0..3, 3, |_| deposit_forever(bank)?)?,
+                    options: small()
+                )?
+            })
+            expect ended is Ok(None)
+            let kept = try Account.host("bank", |bank| bank.of("ann").balance()?, options: small())
+            expect kept is Ok(balance) && balance >= answered.load() && balance <= asked.load()
+        }
+    })
+}

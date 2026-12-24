@@ -623,7 +623,9 @@ impl<'a> Collector<'a> {
             {
                 let whole = u.prefix[i - 1].span.to(seg.span);
                 let d = Diag::error("E0101", whole, format!("`{old}` is no longer part of std: it is the package `{name}`, which comes with the compiler")).note(format!("`dream add {name}` puts it into `dream.toml`, and its name is `{new}`"));
-                return Err(Some(if cx.sm.text(whole) == old { d.replace(whole, new) } else { d }));
+                let keeps_its_name = i + 1 < u.prefix.len() || u.tree.alias.span != seg.span || new.rsplit('.').next() == Some(seg.sym.as_str());
+                let written = if keeps_its_name { new.to_string() } else { format!("{new} as {}", seg.sym) };
+                return Err(Some(if cx.sm.text(whole) == old { d.replace(whole, written) } else { d }));
             }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));

@@ -1,0 +1,224 @@
+use std.gpu.{
+    Buffer, ComputePipeline, DrawPipeline, Drawing, FakeGpu, Gpu, GpuError, Slot, Vertex, Wgsl
+}
+use std.gpu.{compute, render}
+use std.gpu
+use std.task.TaskIo
+use std.web.{Color, Event, FakeScreen, Pointer, Screen}
+
+const STARS: usize = 300_000
+const GROUP: usize = 64
+const TURN: f32 = 6.2831855
+
+@derive(Wgsl, Vertex)
+@ordered
+struct Star {
+    place: [f32; 2]
+    speed: [f32; 2]
+}
+
+@derive(Wgsl)
+@ordered
+struct Settings {
+    mouse: [f32; 2]
+    size: [f32; 2]
+    step: f32
+    pull: f32
+    time: f32
+    ratio: f32
+}
+
+const ARMS: u32 = 3
+const WINDING: f32 = 4.6
+const SPIN: f32 = 0.16
+const REACH: f32 = 0.52
+
+fn mover() -> String
+    needs Alloc
+{
+    "{Star.wgsl()}{Settings.wgsl()}
+@group(0) @binding(0) var<storage, read_write> stars: array<Star>;
+@group(0) @binding(1) var<uniform> s: Settings;
+
+fn random(star: u32, t: f32) -> vec4f \{
+    var v = vec4u(star, bitcast<u32>(t), star ^ 0x9e3779b9u, 7u) * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> vec4u(16u);
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return vec4f(v >> vec4u(8u)) / 16777216.0;
+\}
+
+fn born(chance: vec4f) -> vec2f \{
+    let far = pow(chance.x, 0.7);
+    let arm = floor(chance.y * {ARMS}.0) * {TURN / ARMS as f32};
+    let wide = (fract(chance.y * 97.0) + chance.z - 1.0) * (1.5 - far);
+    let turn = arm + far * {WINDING} + wide + s.time * {SPIN};
+    return vec2f(cos(turn), sin(turn)) * far;
+\}
+
+@compute @workgroup_size({GROUP})
+fn main(@builtin(global_invocation_id) id: vec3u) \{
+    if (id.x >= arrayLength(&stars)) \{ return; \}
+    var star = stars[id.x];
+    let whole = s.size * {REACH};
+    let spot = (star.place - s.size * 0.5) / whole;
+    let orbit = vec2f(-spot.y, spot.x) * whole * {SPIN};
+    let away = s.mouse - star.place;
+    let near = 1.0 / (dot(away, away) / (s.ratio * s.ratio) + 900.0);
+    let across = vec2f(-away.y, away.x);
+    var push = (orbit - star.speed) * 1.6 - spot * whole * {SPIN * SPIN};
+    push += (away * 5200.0 + across * 7800.0) * near * s.pull;
+    star.speed += push * s.step;
+    star.place += star.speed * s.step;
+    let chance = random(id.x, s.time);
+    if (chance.w < s.step * 0.12) \{
+        let place = born(random(id.x, s.time + 1.0));
+        star.place = s.size * 0.5 + place * whole;
+        star.speed = vec2f(-place.y, place.x) * whole * {SPIN};
+    \}
+    stars[id.x] = star;
+\}
+"
+}
+
+fn painter() -> String
+    needs Alloc
+{
+    "{Settings.wgsl()}
+@group(0) @binding(0) var<uniform> s: Settings;
+
+struct Seen \{
+    @builtin(position) place: vec4f,
+    @location(0) corner: vec2f,
+    @location(1) color: vec3f,
+\}
+
+@vertex
+fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) star: u32, @location(0) place: vec2f, @location(1) speed: vec2f) -> Seen \{
+    let corner = vec2f(f32(i & 1u) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0);
+    let fast = clamp(length(speed) / (150.0 * s.ratio) - 0.35, 0.0, 1.0);
+    let far = length((place - s.size * 0.5) / (s.size * {REACH}));
+    let kind = fract(f32(star) * 0.61803);
+    let core = vec3f(1.0, 0.78, 0.50);
+    let middle = vec3f(0.86, 0.34, 0.66);
+    let edge = vec3f(0.22, 0.42, 1.0);
+    var color = mix(mix(core, middle, smoothstep(0.02, 0.38, far)), edge, smoothstep(0.28, 0.78, far + kind * 0.18));
+    color = mix(color, vec3f(1.0, 0.95, 0.86), fast);
+    let radius = (0.8 + 0.9 * fast + 1.3 * smoothstep(0.985, 1.0, kind)) * s.ratio;
+    let at = (place + corner * radius) / s.size * 2.0 - 1.0;
+    return Seen(vec4f(at.x, -at.y, 0.0, 1.0), corner, color);
+\}
+
+@fragment
+fn fragment(seen: Seen) -> @location(0) vec4f \{
+    let light = max(0.0, 1.0 - dot(seen.corner, seen.corner));
+    return vec4f(seen.color, light * 0.5);
+\}
+"
+}
+
+fn count_for(width: f32, height: f32) -> usize {
+    max(GROUP, min(STARS, (width * height) as usize / 4))
+}
+
+fn scattered(count: usize, width: f32, height: f32) -> Vec<Star>
+    needs Alloc, Rand
+{
+    var stars: Vec<Star> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let far = (Rand.float() as f32).pow(0.7)
+        let arm = Rand.below(ARMS as u64) as f32 * TURN / ARMS as f32
+        let wide = (Rand.float() + Rand.float() - 1.0) as f32 * (1.5 - far)
+        let turn = arm + far * WINDING + wide
+        let (x, y) = (turn.cos() * far * width * REACH, turn.sin() * far * height * REACH)
+        stars.push(Star {
+            place: [width * 0.5 + x, height * 0.5 + y]
+            speed: [
+                -turn.sin() * far * width * REACH * SPIN,
+                turn.cos() * far * height * REACH * SPIN
+            ]
+        })
+    }
+    move stars
+}
+
+fn play()
+    needs Screen, Gpu, Alloc, Rand, Io, Clock
+    fails GpuError
+{
+    Gpu.open()?
+    let Some(first) = Screen.next_frame() else { return }
+    let count = count_for(first.width, first.height)
+    let stars = Buffer.vertices(scattered(count, first.width, first.height), "stars")
+    defer stars.destroy()
+    var settings = Settings {
+        mouse: [first.width * 0.5, first.height * 0.5]
+        size: [first.width, first.height]
+        step: 0.0
+        pull: 0.0
+        time: 0.0
+        ratio: first.ratio
+    }
+    let shared = Buffer.uniform(settings, "settings")
+    defer shared.destroy()
+    let move_them = ComputePipeline.new(mover())?
+    defer move_them.release()
+    let draw_them = DrawPipeline.new(Drawing {
+        shader: painter()
+        slots: [Slot.instances<Star>()]
+        shape: Strip
+        blend: Add
+    })?
+    defer draw_them.release()
+    let moved = move_them.bind([stars.binding(), shared.binding()])?
+    defer moved.release()
+    let drawn = draw_them.bind([shared.binding()])?
+    defer drawn.release()
+    while Screen.next_frame() is Some(frame) {
+        while Screen.next_event() is Some(event) {
+            match event {
+                Moved(p) => {
+                    settings.mouse = [p.x, p.y];
+                    if settings.pull == 0.0 { settings.pull = 1.0 }
+                }
+                Pressed(p, _) => { settings.mouse = [p.x, p.y]; settings.pull = -5.0 }
+                Released(_, _) => settings.pull = 1.0
+                _ => {}
+            }
+        }
+        settings.size = [frame.width, frame.height]
+        settings.step = min(frame.step, 0.033)
+        settings.time = frame.time as f32
+        settings.ratio = frame.ratio
+        shared.set(settings)
+        compute(|mut pass| {
+            pass.use(move_them)
+            pass.bind(moved)
+            pass.dispatch((count as u32).div_ceil(GROUP as u32))
+        })
+        render(gpu.Target { clear: Color.hex(0x04050b) }, |mut pass| {
+            pass.use(draw_them)
+            pass.bind(drawn)
+            pass.vertices(stars)
+            pass.draw(0..4, 0..count as u32)
+        })
+    }
+}
+
+fn main()
+    needs Screen, Gpu, Alloc, Rand, Io, Clock
+    fails GpuError
+{
+    Screen.set_title("Stars")
+    play()?
+}
+
+test "the stars run without a browser" {
+    provide Io = TaskIo.with_fake_time()
+    provide Screen = FakeScreen {
+        frames: 10,
+        script: [(3, Event.Moved(Pointer { x: 10.0, y: 10.0 }))]
+    }
+    provide Gpu = FakeGpu {}
+    play()?
+}

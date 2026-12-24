@@ -1,0 +1,27 @@
+use kinds.{Kinds, Show}
+use std.glob.GlobError
+use std.pattern.{Matcher, Options, PatternError}
+use std.walk.{Entry, Kind, Step, Walk}
+
+fn options(whole: bool) -> Options {
+    Options { whole: if whole { Words } else { Anywhere } }
+}
+
+fn step(entry: Entry, mut found: Vec<Kind>) -> Step
+    needs Alloc
+{
+    if entry.is_folder() { return Continue }
+    found.push(entry.kind)
+    if found.len > 8 { Stop } else { Continue }
+}
+
+fn count(kinds: Kinds, show: Show) -> usize {
+    if show is Lines { kinds.globs.len } else { kinds.rules.len }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let kinds: Vec<Kind> = [Unknown]
+    Out.println("{kinds.len} {count(Kinds {}, Lines)} {options(true).whole is Words}")
+}

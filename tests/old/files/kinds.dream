@@ -1,0 +1,12 @@
+use std.ignore.Rules
+use std.glob.Glob
+
+pub struct Kinds {
+    globs: Vec<Glob> = []
+    rules: Vec<Rules> = []
+}
+
+pub enum Show {
+    Lines
+    Counts
+}

@@ -5,6 +5,8 @@ struct Wall { color: Color, tiles: Vek<u8> }
 
 fn show(wall: Wall, more: Vec<u8>) -> Color { paint(wall.color, more.len) }
 
+fn is_dark(wall: Wall) -> bool { wall.color == Black || wall.color == Lines }
+
 fn count(text: Strin) -> usize { text.len }
 
 fn main() {}

@@ -10,13 +10,11 @@ error[E0101]: module `std.vec` has no `Vek`
   |
 2 | use std.vec.{Vec, Vek}
   |                   ^^^ did you mean `Vec`?
-  = try: use std.vec.{Vec, Vec}
 
 error[E0110]: there is no type `Strin` in scope
- --> tests/fail/a_failed_import_is_told_once.dream:8:16
-  |
-8 | fn count(text: Strin) -> usize { text.len }
-  |                ^^^^^ did you mean `String`?
-  = try: fn count(text: String) -> usize { text.len }
+  --> tests/fail/a_failed_import_is_told_once.dream:10:16
+   |
+10 | fn count(text: Strin) -> usize { text.len }
+   |                ^^^^^ did you mean `String`?
 
 3 errors; `dream explain E0101` tells more

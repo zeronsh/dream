@@ -26,9 +26,6 @@ error[E0110]: there is no type `Random` in scope
 7 |     let r = Random.new(3)
   |             ^^^^^^
   = bring it into scope with `use std.rand.Random`
-  = try:
-        use std.rand.Random
-        use std.heap.MinHeap
 
 error[E0111]: there is no `isqrt` in scope
  --> tests/fail/imports_from_the_wrong_module.dream:8:13
