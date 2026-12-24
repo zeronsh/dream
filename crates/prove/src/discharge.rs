@@ -67,6 +67,8 @@ pub struct Engine {
     claimed: Vec<(u32, T)>,
     pub trusted: Vec<Trusted>,
     pub until_one_fails: Option<Vec<bool>>,
+    pub places: Vec<u32>,
+    open: FxHashSet<u32>,
 }
 
 pub struct Trusted {
@@ -108,6 +110,8 @@ impl Engine {
         self.testable.clear();
         self.claimed.clear();
         self.trusted.clear();
+        self.places.clear();
+        self.open.clear();
         self.helped = None;
         self.until_one_fails = None;
     }
@@ -128,6 +132,11 @@ impl Engine {
                 continue;
             }
             let (raw, contract) = (matches!(ob.why, Why::Raw(_)), self.must_hold(ob.why));
+            let place = if let Why::Raw(i) = ob.why { self.places.get(i as usize).copied() } else { None };
+            if place.is_some_and(|x| self.open.contains(&x)) {
+                self.stats.open += 1;
+                continue;
+            }
             let assertion = matches!(ob.why, Why::Assert(_) | Why::Exists { .. });
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
@@ -176,6 +185,7 @@ impl Engine {
                     Verdict::Exhausted => None,
                 };
                 self.stats.open += 1;
+                self.open.extend(place);
                 *misses += !contract as u32;
                 self.deny(ob.why, facts);
                 if contract {

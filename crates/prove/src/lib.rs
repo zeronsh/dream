@@ -375,24 +375,23 @@ impl<'p> Prover<'p> {
         let Exec { tree, mut loops, mut obligations, asked, .. } = x;
         obligations.iter_mut().filter(|o| !matches!(o.why, Why::Raw(_))).for_each(|o| o.goal = term::Arena::TRUE);
         let mut facts = vec![0; body.exprs.len()];
+        let mut sites: FxHashMap<_, usize> = FxHashMap::default();
+        let mut all: Vec<(&Asked, bool)> = vec![];
+        for a in &asked {
+            let at = *sites.entry((a.by, a.span, &a.what)).or_insert(all.len());
+            if at == all.len() {
+                all.push((a, false));
+            }
+            self.engine.places.push(at as u32);
+        }
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &[], &mut facts);
-        let mut open = vec![false; asked.len()];
         for f in failures {
             if let Why::Raw(i) = f.obligation.why {
-                open[i as usize] = true;
+                all[self.engine.places[i as usize] as usize].1 = true;
                 #[cfg(test)]
                 if std::env::var_os("PROVE_OPEN").is_some() {
                     println!("OPEN {} {}\n   {}", asked[i as usize].what, sh.p.path(def), self.ops.said(f.obligation.goal, 9));
                 }
-            }
-        }
-        let mut sites: FxHashMap<_, usize> = FxHashMap::default();
-        let mut all: Vec<(&Asked, bool)> = vec![];
-        for (a, open) in asked.iter().zip(open) {
-            let at = *sites.entry((a.by, a.span, &a.what)).or_insert(all.len());
-            match all.get_mut(at) {
-                Some(x) => x.1 |= open,
-                None => all.push((a, open)),
             }
         }
         let module = out.by_module.entry(sh.p.path(sh.p.module_of(def))).or_default();
