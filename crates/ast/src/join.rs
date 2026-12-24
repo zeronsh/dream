@@ -49,6 +49,28 @@ fn from_raw<T, A: Arena<T>>(raw: Vec<T>) -> A {
     A::of(raw)
 }
 
+macro_rules! emptied {
+    ($($arena:ident: $t:ty),* $(,)?) => {
+        impl Ast {
+            pub fn take_all(&mut self) -> Ast {
+                Ast {
+                    tokens: exactly(&mut self.tokens), sites: std::mem::take(&mut self.sites), root: std::mem::take(&mut self.root), written: self.written,
+                    file: self.file, damaged: self.damaged, strays: self.strays, trusted: self.trusted.take(), small: self.small.take(), speaks_c: std::mem::take(&mut self.speaks_c),
+                    $($arena: from_raw(exactly(&mut self.$arena.raw))),*
+                }
+            }
+        }
+    };
+}
+fn exactly<T: Copy>(all: &mut Vec<T>) -> Vec<T> {
+    let bytes = size_of_val(&all[..]);
+    let step = if bytes > 1 { (1 << (bytes - 1).ilog2()) / 4 } else { 1 };
+    let mut to = Vec::with_capacity(bytes.next_multiple_of(step.max(16)) / size_of::<T>());
+    to.extend_from_slice(all);
+    all.clear();
+    to
+}
+
 macro_rules! arenas {
     ($do:ident) => {
         $do! {
@@ -61,6 +83,7 @@ macro_rules! arenas {
 }
 pub(crate) use arenas;
 arenas!(joined);
+arenas!(emptied);
 
 trait Moved {
     fn moved(self, by: &Offsets) -> Self;

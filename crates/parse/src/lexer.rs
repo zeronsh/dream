@@ -101,6 +101,14 @@ struct Lexer<'a> {
 }
 
 pub fn lex(src: &str, base: u32) -> Lexed {
+    lex_into(Vec::with_capacity(most_tokens(src)), src, base)
+}
+
+pub fn most_tokens(src: &str) -> usize {
+    src.len() / 3 + 16
+}
+
+pub fn lex_into(out: Vec<Token>, src: &str, base: u32) -> Lexed {
     let bytes = scan::padded(src);
     let mut l = Lexer {
         src,
@@ -110,7 +118,7 @@ pub fn lex(src: &str, base: u32) -> Lexed {
         base,
         nl: true,
         ws: true,
-        out: Vec::with_capacity(src.len() / 3 + 16),
+        out,
         sites: vec![],
         diags: vec![],
         buf: String::new(),

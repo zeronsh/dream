@@ -18,7 +18,9 @@ mod ty;
 pub mod word;
 
 use dream_ast::*;
+use dream_base::alloc::apart;
 use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};
+use std::cell::Cell;
 use token::TokenKind::{self, *};
 
 pub use expr::binding_strength;
@@ -37,7 +39,7 @@ pub fn parse_in_pieces(id: FileId, file: &SourceFile, pieces: usize) -> Option<A
 }
 
 pub fn parse_as_written(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
-    parse_tokens(id, lexer::lex(&file.text, file.base), Manner::AsWritten, (&file.text, file.base))
+    parse_text(id, &file.text, file.base, Manner::AsWritten)
 }
 
 pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
@@ -45,7 +47,7 @@ pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
 }
 
 pub fn parse_again(file: FileId, text: &'static str, base: u32) -> Ast {
-    parse_tokens(file, lexer::lex(text, base), Manner::Whole, (text, base)).0
+    parse_text(file, text, base, Manner::Whole).0
 }
 
 pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
@@ -53,7 +55,7 @@ pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
 }
 
 fn parse_with(id: FileId, file: &SourceFile, lazy: bool) -> (Ast, Vec<Diag>) {
-    parse_tokens(id, lexer::lex(&file.text, file.base), if lazy { Manner::Lazy } else { Manner::Whole }, (&file.text, file.base))
+    parse_text(id, &file.text, file.base, if lazy { Manner::Lazy } else { Manner::Whole })
 }
 
 pub fn parse_lexed(id: FileId, lexed: lexer::Lexed, manner: Manner) -> (Ast, Vec<Diag>) {
@@ -67,23 +69,57 @@ pub enum Manner {
     AsWritten,
 }
 
+const LARGE: usize = 1 << 17;
+const USUAL: usize = 1 << 14;
+thread_local!(static DRAFT: Cell<Option<Box<Ast>>> = const { Cell::new(None) });
+
+fn parse_text(id: FileId, text: &str, base: u32, manner: Manner) -> (Ast, Vec<Diag>) {
+    let most = lexer::most_tokens(text);
+    if most > LARGE {
+        return parse_tokens(id, lexer::lex(text, base), manner, (text, base));
+    }
+    let mut draft = DRAFT.take().unwrap_or_else(|| apart(new_draft));
+    let mut tokens = std::mem::take(&mut draft.tokens);
+    tokens.reserve(most);
+    let diags = parse_into(&mut draft, id, lexer::lex_into(tokens, text, base), manner, (text, base));
+    let ast = draft.take_all();
+    DRAFT.set(Some(draft));
+    (ast, diags)
+}
+
+fn new_draft() -> Box<Ast> {
+    let mut draft = Box::new(Ast { tokens: Vec::with_capacity(2 * USUAL), ..Default::default() });
+    make_room(&mut draft, USUAL);
+    draft
+}
+
+fn make_room(ast: &mut Ast, tokens: usize) {
+    ast.exprs.raw.reserve(tokens * 5 / 8);
+    ast.segs.raw.reserve(tokens / 4);
+    ast.args.raw.reserve(tokens / 12);
+    ast.stmts.raw.reserve(tokens / 24);
+    ast.pats.raw.reserve(tokens / 28);
+    ast.tys.raw.reserve(tokens / 20);
+    ast.items.raw.reserve(tokens / 64);
+    ast.params.raw.reserve(tokens / 64);
+    ast.interp.raw.reserve(tokens / 64);
+    ast.idents.raw.reserve(tokens / 64);
+}
+
 fn parse_tokens(id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, u32)) -> (Ast, Vec<Diag>) {
-    let lazy = manner == Manner::Lazy;
+    let mut ast = Ast::default();
+    make_room(&mut ast, if manner == Manner::Lazy { lexed.tokens.len() / 8 } else { lexed.tokens.len() });
+    let diags = parse_into(&mut ast, id, lexed, manner, source);
+    (ast, diags)
+}
+
+fn parse_into(ast: &mut Ast, id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, u32)) -> Vec<Diag> {
     let lexer::Lexed { tokens, sites, mut diags, damaged, strays, resumes } = lexed;
     let n = tokens.len();
-    let mut ast = Ast { file: FileIdOpt(id), damaged, strays, sites, ..Default::default() };
-    let scale = if lazy { 8 } else { 1 };
-    ast.exprs.raw.reserve(n / 3 / scale);
-    ast.stmts.raw.reserve(n / 16 / scale);
-    ast.segs.raw.reserve(n / 4 / scale);
-    ast.expr_lists.raw.reserve(n / 32 / scale);
-    ast.args.raw.reserve(n / 12 / scale);
-    ast.pats.raw.reserve(n / 24 / scale);
-    ast.tys.raw.reserve(n / 12);
-    ast.items.raw.reserve(n / 64);
-    let mut p = Parser::new(&mut ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
+    (ast.file, ast.damaged, ast.strays, ast.sites) = (FileIdOpt(id), damaged, strays, sites);
+    let mut p = Parser::new(ast, &tokens, TokenRange { start: 0, end: n as u32 - 1 });
     p.source = source;
-    p.lazy = lazy && diags.is_empty();
+    p.lazy = manner == Manner::Lazy && diags.is_empty();
     p.as_written = manner == Manner::AsWritten;
     let root = p.file_items(resumes);
     let end = tokens.last().map_or(u32::MAX, |t| t.lo);
@@ -91,7 +127,7 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, 
     ast.root = root;
     ast.written = n;
     ast.tokens = tokens;
-    (ast, diags)
+    diags
 }
 
 pub const MARKS: [dream_base::Symbol; 2] = [sym::TRUSTED, sym::SMALL];
