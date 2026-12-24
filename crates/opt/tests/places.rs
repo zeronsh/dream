@@ -122,3 +122,29 @@ fn what_guards_say_about_an_index_holds_where_it_is_used() {
     }
     assert!(changed * 2 > count, "only {changed} of {count} were changed");
 }
+
+#[test]
+fn filling_no_bytes_in_the_middle_of_a_number_leaves_it() {
+    let text = "func @f(v0: ptr, v1: b1) -> i64 {
+ slot s0 16 align 16
+b0:
+ v2 = slotaddr s0+0
+ v3 = iconst.i64 16
+ memcopy v2, v0, v3 align 8
+ v4 = addr v2 + 1
+ v5 = iconst.i8 -8
+ v6 = iconst.i64 0
+ memset v4, v5, v6 align 1
+ br v1, b1, b2
+b1:
+ store v6, v2 + 0 align 8
+ jump b2
+b2:
+ v7 = load.i64 v2 + 0 align 8
+ ret v7
+}
+";
+    let mut m = parse_module(text).unwrap();
+    optimize_with(&mut m, &Opts { verify: true, ..Opts::default() }, &[dream_opt::promote::PROMOTE]);
+    assert!(m.to_string().contains("ret v"), "{m}");
+}

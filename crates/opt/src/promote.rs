@@ -611,7 +611,9 @@ impl Promoter<'_> {
                 let lo = (o + off) as u32;
                 for c in cells_in(&self.slots[s.0 as usize].cells, lo, len) {
                     let (from, to) = (lo.max(c.lo) - c.lo, lo.saturating_add(len).min(c.hi) - c.lo);
-                    f(c.var, first_bytes(to) & !first_bytes(from), write);
+                    if from < to {
+                        f(c.var, first_bytes(to) & !first_bytes(from), write);
+                    }
                 }
             }
         };
