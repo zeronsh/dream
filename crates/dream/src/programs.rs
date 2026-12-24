@@ -166,6 +166,11 @@ impl Programs<'_> {
             for s in foreign::stamps(&o, &sheets(asts, &files)) {
                 h.bytes(&fingerprint::bytes_of(&s));
             }
+            let members: BTreeSet<usize> = files.iter().filter_map(|f| sources.packages.number_of(&sources.files.get(asts[f].file.0.0 as usize)?.module)).collect();
+            for m in members.into_iter().map(|m| &sources.packages.members[m]) {
+                h.str(&m.global).str(&m.version).u64(m.gives_back as u64);
+                m.files.stamps().iter().for_each(|s| _ = h.bytes(&fingerprint::bytes_of(s)));
+            }
             let size = files.iter().map(|f| texts[f].2).sum();
             let key = fingerprint::build_key(&o, &o.inputs[0], &output).map(|k| key(Kind::Build, h.hash(k).finish()));
             Job { main, files, order: order.into_iter().map(|i| asts[i].file.0.0).collect(), output, step: p.path_to_name_it(), o, key, size }

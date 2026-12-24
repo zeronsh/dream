@@ -134,6 +134,32 @@ fn a_program_that_is_built_is_there_whatever_was_chosen_before() {
 }
 
 #[test]
+fn a_program_is_built_again_when_a_file_it_holds_changes() {
+    let p = Place::new("held-files");
+    let edit = |path: &str, text: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        p.write(path, text);
+    };
+    p.write("packages/core/data/x.txt", "one");
+    p.write("apps/shop/page.html", "page");
+    p.package("core", &format!("const DATA: str = file_text! {{ \"data/x.txt\" }}\npub fn data() -> str {{ DATA }}\n\n{CORE}"));
+    p.write("apps/shop/src/main.dream", "use core.data\n\nconst PAGE: str = file_text! { \"page.html\" }\n\nfn main() needs Out {\n    Out.println(\"{PAGE} {data()} {comptime Package.has(\"more.html\")}\")\n}\n");
+    for how in ["--debug", "--release"] {
+        p.succeeds("", &["build", ".", how]);
+        edit("packages/core/data/x.txt", &format!("two{how}"));
+        p.succeeds("", &["build", ".", how]);
+        edit("apps/shop/page.html", &format!("other{how}"));
+        p.succeeds("", &["build", ".", how]);
+        assert_eq!(p.runs("shop"), format!("other{how} two{how} false\n"));
+        edit("apps/shop/more.html", "");
+        p.succeeds("", &["build", ".", how]);
+        assert_eq!(p.runs("shop"), format!("other{how} two{how} true\n"));
+        assert!(p.succeeds("", &["build", ".", how]).contains("nothing had changed"));
+        std::fs::remove_file(p.folder.join("apps/shop/more.html")).unwrap();
+    }
+}
+
+#[test]
 fn only_tests_that_an_edit_reaches_run_again() {
     let p = Place::new("tests");
     p.tested("", &["."], "5 passed, 0 failed");
