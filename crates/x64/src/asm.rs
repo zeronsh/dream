@@ -677,7 +677,7 @@ impl Cursor {
 }
 
 fn push_nops(buf: &mut Vec<u8>, mut n: usize) {
-    const NOPS: [&[u8]; 10] = [
+    const NOPS: [&[u8]; 12] = [
         &[],
         &[0x90],
         &[0x66, 0x90],
@@ -688,9 +688,11 @@ fn push_nops(buf: &mut Vec<u8>, mut n: usize) {
         &[0x0f, 0x1f, 0x80, 0, 0, 0, 0],
         &[0x0f, 0x1f, 0x84, 0x00, 0, 0, 0, 0],
         &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0, 0, 0, 0],
+        &[0x66, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0, 0, 0, 0],
+        &[0x66, 0x66, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0, 0, 0, 0],
     ];
     while n > 0 {
-        let k = n.min(9);
+        let k = n.min(NOPS.len() - 1);
         buf.extend_from_slice(NOPS[k]);
         n -= k;
     }

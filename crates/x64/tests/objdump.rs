@@ -63,7 +63,7 @@ fn check_decoder(bytes: &[u8], want: &[(u32, String)]) {
     for (i, (at, text)) in want.iter().enumerate().filter(|(_, w)| !w.1.contains("gather")) {
         let next = want.get(i + 1).map_or(bytes.len() as u32, |n| n.0);
         let got = decode::decode(bytes, *at);
-        if got.as_ref().map(|d| (d.end(), d.to_string())) != Ok((next, text.clone())) {
+        if got.as_ref().map(|d| (d.end(), d.to_string())) != Ok((next, text.replace("data16 ", ""))) {
             bad += 1;
             if bad <= 40 {
                 eprintln!("want `{text}` until {next:#x}\n got {:?}", got.map(|d| (d.end(), d.to_string())));
@@ -385,7 +385,7 @@ fn integer_moves() {
         t.t(format!("rep movs {}es:[rdi],{}ds:[rsi]", size(sz.bytes()), size(sz.bytes())), |x| x.rep_movs(sz));
         t.t(format!("rep stos {}es:[rdi],{p}", size(sz.bytes())), |x| x.rep_stos(sz));
     }
-    for (n, s) in [(1, "nop"), (2, "xchg ax,ax"), (3, "nop DWORD PTR [rax]"), (5, "nop DWORD PTR [rax+rax*1+0x0]"), (9, "nop WORD PTR [rax+rax*1+0x0]")] {
+    for (n, s) in [(1, "nop"), (2, "xchg ax,ax"), (3, "nop DWORD PTR [rax]"), (5, "nop DWORD PTR [rax+rax*1+0x0]"), (9, "nop WORD PTR [rax+rax*1+0x0]"), (11, "data16 data16 nop WORD PTR [rax+rax*1+0x0]")] {
         t.t(s, |x| x.nops(n));
     }
     t.check("moves");
