@@ -46,6 +46,7 @@ pub mod summary;
 pub mod tables;
 pub mod vec;
 pub mod versions;
+pub mod views;
 pub mod words;
 
 pub use ipo::graph::Order;

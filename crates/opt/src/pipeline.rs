@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, views, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -63,6 +63,7 @@ pub const ALL: &[Pass] = &[
     words::COUNT_IN_WORDS,
     chosen::CHOOSE_LOADED,
     fields::JOIN_FIELDS,
+    views::READ_IN_PLACE,
 ];
 
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -74,6 +75,7 @@ pub(crate) const SCALAR: &[Pass] = &[
     control::CLEAN_CFG,
     control::THREAD,
     memory::MEMORY,
+    views::READ_IN_PLACE,
     ranges::RANGES,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
@@ -84,6 +86,7 @@ pub(crate) const SCALAR: &[Pass] = &[
 const KNOWN: &[Pass] = &[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG];
 
 const LATE: &[Pass] = &[
+    views::READ_IN_PLACE,
     calls::CALLS,
     fields::JOIN_FIELDS,
     control::CLEAN_CFG,

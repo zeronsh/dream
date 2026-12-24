@@ -400,6 +400,9 @@ impl<'a> Pointers<'a> {
         let given = f.vals[args].iter().enumerate().filter(|(k, v)| f.ty(**v).is_ptr() && (*k >= 64 || mask >> k & 1 != 0));
         Reach { anything: t == Touch::Anything, places: given.map(|(_, v)| self.anywhere(f, *v)).collect() }
     }
+    pub fn read_at(&self, place: Place) -> Reach {
+        Reach { anything: false, places: vec![place] }
+    }
     pub fn read_by_call(&self, f: &Function, g: FuncId, args: List<Value>) -> Reach {
         self.passed(f, self.cx.summary(g).reads, args)
     }

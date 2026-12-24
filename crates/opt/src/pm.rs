@@ -181,6 +181,9 @@ impl<'a> Body<'a> {
         if FOR_LOOPS.iter().any(|(name, least)| *name == p.name && self.loops().loops.len() < *least) {
             return false;
         }
+        if p.name == crate::views::READ_IN_PLACE.name && (self.f.slots.is_empty() || !crate::views::fills_a_slot(&self.f)) {
+            return false;
+        }
         let before = opts.validate.map(|_| self.f.clone());
         let start = opts.time.then(|| (Instant::now(), self.f.live_insts()));
         let ch = (p.run)(self);
