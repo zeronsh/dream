@@ -265,27 +265,35 @@ fn cbrt(x: f64) -> f64 {
     (t * back).copysign(x)
 }
 
+@inline
+fn root_of_squares(big: f64, small: f64) -> f64 {
+    let (p, p_lo) = exact_square(big)
+    let (q, q_lo) = exact_square(small)
+    let s = p + q
+    let h = s.sqrt()
+    let rest = (-h).mul_add(h, s) + (p - s + q + (p_lo + q_lo))
+    rest.mul_add(h * (0.5 / s), h)
+}
+
+@inline
 fn hypot(x: f64, y: f64) -> f64 {
     let a = x.abs()
     let b = y.abs()
-    if a == f64.INFINITY || b == f64.INFINITY { return f64.INFINITY }
     let big = if a > b { a } else { b }
     let small = if a > b { b } else { a }
-    if small == 0.0 || !(small == small && big == big) { return a + b }
-    let k = if big > 1e150 {
-        3.054936363499605e-151
-    } else if big < 1e-140 {
-        4.149515568880993e180
+    if big > 1e-130 && big < 1e150 { root_of_squares(big, small) } else { far_hypot(big, small) }
+}
+
+@noinline
+fn far_hypot(big: f64, small: f64) -> f64 {
+    if big == f64.INFINITY || small == f64.INFINITY { return f64.INFINITY }
+    if big == 0.0 || !(big == big && small == small) { return big + small }
+    let (up, down) = if big > 1.0 {
+        (power_of_two(-600), power_of_two(600))
     } else {
-        1.0
+        (power_of_two(600), power_of_two(-600))
     }
-    let p = big * k
-    let q = small * k
-    let h = p.mul_add(p, q * q).sqrt()
-    let square = h * h
-    let p2 = p * p
-    let e = (-q).mul_add(q, square - p2) + h.mul_add(h, -square) - p.mul_add(p, -p2)
-    (h - e / (2.0 * h)) / k
+    root_of_squares(big * up, small * up) * down
 }
 
 fn reduce_large(x: f64) -> (i64, f64, f64) {
@@ -1180,4 +1188,12 @@ test "a quotient rounded up to a whole number" {
     expect 3.0f32.div_euclid(0.1) == 29.0 && 6.0.div_euclid(3.0) == 2.0
     expect (-1.0).div_euclid(f64.INFINITY) == -1.0 && 1.0.div_euclid(-f64.INFINITY) == 0.0
     expect 1e308.div_euclid(1e-10) == f64.INFINITY && 1.0.div_euclid(0.0) == f64.INFINITY
+}
+
+test "sides of any size" {
+    expect 1e308.hypot(1.0) == 1e308 && 1.0.hypot(-1e308) == 1e308
+    expect 3e300.hypot(4e300) == 5e300 && 1.5e-323.hypot(2e-323) == 2.5e-323
+    expect 1.7e308.hypot(1.7e308) == f64.INFINITY && 5e-324.hypot(0.0) == 5e-324
+    expect f64.NAN.hypot(-f64.INFINITY) == f64.INFINITY && f64.NAN.hypot(1.0).is_nan()
+    expect 3e30f32.hypot(4e30) == 5e30 && (-0.0).hypot(0.0).to_bits() == 0
 }
