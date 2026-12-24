@@ -1,4 +1,4 @@
-use crate::cli::{Command, Engine, Options};
+use crate::cli::{Command, Options};
 use crate::diagnostics::{self, Shown};
 use crate::process;
 use crate::modules::{FileState, Stamp};
@@ -8,19 +8,30 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
+const ASKED_OF_THE_SYSTEM: [&str; 10] = ["DREAM_STD", "DREAM_PACKAGES", "DREAM_SKIP_PASS", "DREAM_OPT_LEVEL", "DREAM_CPU", "DREAM_VERIFY", "DREAM_PRINT_AFTER", "DREAM_PRINT_FUNC", "DREAM_TIME_PASSES", "SDKROOT"];
+
 pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
+    let Options {
+        command, engine, cpu, target, library_path, rpath, debug_info,
+        strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, no_assume, locked, accept, of_packages, exports_of_std,
+        inputs: _, output: _, target_given: _, line: _, program_args: _, trace: _, limit: _, says: _, chance: _, corpus: _, emit: _, run: _, no_run: _, jobs: _, time: _, again: _, commit: _, folder: _,
+        check_only: _, words: _, search: _, range: _, shape: _, tokens_only: _, cache: _, diagnostics: _, color: _,
+    } = o;
     let mut h = StableHasher::default();
-    h.str(o.cpu.as_str()).str(o.target.name());
-    h.u64(if o.command == Command::Fix { Command::Check } else { o.command } as u64).u64((o.engine == Engine::Optimizing) as u64).u64(o.strip as u64 | (o.fuzz as u64) << 1 | (o.orders as u64) << 2 | (o.small as u64) << 3 | (o.of_packages as u64) << 4).u64(o.debug_info.map_or(2, |d| d as u64));
-    h.u64(o.check_all as u64).u64(o.check_proofs as u64).u64(o.accept_assume as u64 | (o.check_facts as u64) << 1).u64(diagnostics::style()).u64(crate::driver::returning(o) as u64);
-    h.u64(o.no_assume.is_some() as u64).str(&o.no_assume.iter().flatten().map(|m| format!("{m},")).collect::<String>());
-    for folder in o.library_path.iter().map(|p| p.as_os_str()).chain(o.rpath.iter().map(OsStr::new)) {
+    h.str(cpu.as_str()).str(target.name()).u64(if *command == Command::Fix { Command::Check } else { *command } as u64).u64(*engine as u64).u64(debug_info.map_or(2, |d| d as u64));
+    let chosen = [strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, locked, accept, of_packages, exports_of_std];
+    h.u64(chosen.iter().fold(0, |all, is_chosen| all << 1 | **is_chosen as u64));
+    h.u64(diagnostics::style()).u64(crate::driver::returning(o) as u64);
+    h.u64(no_assume.as_ref().map_or(0, |all| all.len() as u64 + 1));
+    no_assume.iter().flatten().for_each(|m| _ = h.str(m));
+    h.u64(library_path.len() as u64);
+    for folder in library_path.iter().map(|p| p.as_os_str()).chain(rpath.iter().map(OsStr::new)) {
         h.bytes(folder.as_encoded_bytes());
     }
     for path in [std::env::current_dir().ok()?.as_path(), root, output] {
         h.bytes(path.as_os_str().as_encoded_bytes());
     }
-    for name in ["DREAM_STD", "DREAM_SKIP_PASS"] {
+    for name in ASKED_OF_THE_SYSTEM {
         h.bytes(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
     }
     Some(key(Kind::Build, h.finish()))
@@ -94,6 +105,26 @@ pub fn record(store: &Store, key: Hash128, began: Duration, shown: &Shown, sourc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whatever_changes_the_answer_changes_the_key() {
+        let key = |words: &str| {
+            let args = words.split(' ').map(std::ffi::OsString::from);
+            let Ok(crate::cli::Request::Run(o)) = crate::cli::parse(args) else { panic!("{words}") };
+            build_key(&o, Path::new("a.dream"), Path::new("a")).unwrap()
+        };
+        let all = [
+            "check a.dream", "check a.dream --leaks", "check a.dream --locked", "check a.dream --all", "check a.dream --no-assume", "check a.dream --no-assume=a", "check a.dream --no-assume=a,b",
+            "check a.dream --library-path=/a", "check a.dream --rpath=/a", "check a.dream --library-path=/a --rpath=/b", "check a.dream --library-path=/a --library-path=/b",
+            "build a.dream", "build a.dream --release", "build a.dream --release --small", "build a.dream --strip", "build a.dream --no-debug", "build a.dream -g",
+        ];
+        let keys: Vec<Hash128> = all.iter().map(|words| key(words)).collect();
+        for (i, k) in keys.iter().enumerate() {
+            assert!(!keys[..i].contains(k), "{}", all[i]);
+        }
+        assert!(key("check a.dream") == key("fix a.dream"));
+        assert!(key("check a.dream") == key("check a.dream --time"));
+    }
 
     const GRANULARITY: Duration = Duration::from_millis(20);
 
