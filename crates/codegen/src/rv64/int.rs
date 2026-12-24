@@ -180,9 +180,6 @@ impl Isel<'_, Rv64> {
         self.push(MInst { flags: EVERYTHING, ..MInst::new(Op::Syscall, 8) }, &[Opnd::fixed(d, R::A0)], &uses);
     }
 
-    pub fn takes(&self, v: Value) -> Option<Inst> {
-        if self.single(v) && !self.needed(v) && self.def_block(v) == self.cur { self.def(v) } else { None }
-    }
     pub fn upper_zero(&self, v: Value) -> bool {
         self.has_upper_zero(v, LOOKS)
     }

@@ -236,9 +236,6 @@ impl Isel<'_, A64> {
         self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
 
-    pub fn takes(&self, v: Value) -> Option<Inst> {
-        if self.single(v) && !self.needed(v) && self.def_block(v) == self.cur { self.def(v) } else { None }
-    }
     pub fn fold_load(&mut self, v: Value, log2: u32) -> Option<Am> {
         let (i, p, off) = self.load_source(v)?;
         self.mark_done(i);

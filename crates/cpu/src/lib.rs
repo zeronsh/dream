@@ -290,6 +290,9 @@ impl Cpu {
     pub fn registers_of_a_loop(&self) -> (usize, usize) {
         if matches!(self.arch, Arch::A64 | Arch::Rv64) { (24, 30) } else { (13, 15) }
     }
+    pub fn busy(&self, k: Kind, w: Width) -> u32 {
+        self.cost(k, w).uses().iter().map(|u| u.times as u32 * u.busy as u32).max().unwrap_or(1).max(1)
+    }
     pub fn latency(&self, k: Kind, w: Width) -> u32 {
         self.cost(k, w).latency as u32
     }

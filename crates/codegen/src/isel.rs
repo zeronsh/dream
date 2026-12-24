@@ -492,6 +492,9 @@ where
     pub fn single(&self, v: Value) -> bool {
         self.uses[v.0 as usize] == 1
     }
+    pub fn takes(&self, v: Value) -> Option<Inst> {
+        if self.single(v) && !self.needed(v) && self.def_block(v) == self.cur { self.def(v) } else { None }
+    }
 
     pub fn gpr(&mut self) -> VReg {
         self.out.vreg(Class::Gpr, 8)

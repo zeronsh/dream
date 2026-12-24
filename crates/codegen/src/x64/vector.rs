@@ -1188,7 +1188,56 @@ impl Isel<'_, X64> {
             (_, k) => self.vextract(vop::VPEXTRB_ST, 16, d, x, k as u8),
         }
     }
+    fn lanes_apart(&self, a: Value, b: Value, lane: u32) -> Option<Vec<Value>> {
+        let ty = self.ty(a);
+        let count = ty.lanes() as usize;
+        if ty.bytes() != 16 || !ty.is_float() || count > 2 && self.load_foldable(b) {
+            return None;
+        }
+        let mut lanes = vec![Value::NONE; count];
+        lanes[lane as usize] = b;
+        let mut v = a;
+        loop {
+            match self.takes(v)? {
+                Inst::Insert(a, x, k) if lanes[k as usize].is_none() && !self.load_foldable(x) => {
+                    lanes[k as usize] = x;
+                    v = a;
+                }
+                Inst::Splat(_, x) if self.constant_bytes(v).is_none() => {
+                    let mut left = lanes.iter_mut().filter(|l| l.is_none());
+                    *left.next()? = x;
+                    return left.next().is_none().then_some(lanes);
+                }
+                _ => return None,
+            }
+        }
+    }
+    pub fn insert_apart(&mut self, r: Value, a: Value, v: Value, lane: u32) -> bool {
+        let Some(lanes) = self.lanes_apart(a, v, lane) else { return false };
+        let d = self.reg(r);
+        if let [a, b] = lanes[..] {
+            let x = self.reg(a);
+            if self.load_foldable(b) {
+                let y = self.rm(b);
+                self.push_vrm(MInst { vop: vop::VMOVHPD, ..MInst::new(Op::V3, 16) }, &[Opnd::reg(d)], &[Opnd::reg(x)], y);
+            } else {
+                let y = self.reg(b);
+                self.v3(vop::VUNPCKLPD, 16, d, x, y);
+            }
+            return true;
+        }
+        let [low, high] = [0, 2].map(|k| {
+            let (x, y, t) = (self.reg(lanes[k]), self.reg(lanes[k + 1]), self.vec(16));
+            self.v3(vop::VUNPCKLPS, 16, t, x, y);
+            t
+        });
+        self.v3(vop::VUNPCKLPD, 16, d, low, high);
+        true
+    }
     pub fn insert(&mut self, r: Value, a: Value, v: Value, lane: u32) {
+        if self.insert_apart(r, a, v, lane) {
+            return;
+        }
         let ty = self.ty(a);
         let sb = ty.scalar_bytes();
         let per = 32 / sb;

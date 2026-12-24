@@ -917,6 +917,9 @@ impl Isel<'_, X64> {
         d
     }
     fn wide_insert(&mut self, r: Value, a: Value, v: Value, lane: u32) {
+        if self.insert_apart(r, a, v, lane) {
+            return;
+        }
         let ty = self.ty(a);
         let (w, sb) = (self.width(ty), ty.scalar_bytes());
         let d = self.reg(r);
