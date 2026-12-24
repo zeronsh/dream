@@ -1,0 +1,35 @@
+use std.alloc.Heap
+
+struct Named { name: String, other: String, k: usize }
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "the text number {k}, long enough to need memory".to_string()
+}
+
+fn give<T, R>(move p: T, f: fn(move T) -> R) -> R { f(move p) }
+fn once_over<T, R>(move p: T, f: once fn(move T) -> R) -> R { f(move p) }
+
+test "parts of a closure's parameter" {
+    provide Alloc = Heap {}
+    let a = give((text(1), text(2)), |(k, _)| k)
+    let b = give((text(3), text(4)), |(_, k)| k)
+    let c = give((text(5), text(6)), |(k, n)| k)
+    let d = give((text(7), text(8)), |(k, n)| k.len + n.len)
+    let e = give((text(9), (text(10), text(11))), |(_, (k, _))| k)
+    let f = give(Named { name: text(12), other: text(13), k: 1 }, |Named { name, .. }| name)
+    let g = give((text(14), text(15)), |_| 1)
+    let h = give(text(16), |_| 1)
+    let i = give((text(17), text(18)), |(k, n)| if n.len > 5 { k } else { n })
+    let j = once_over((text(19), text(20)), |(k, _)| k)
+    let m = give((text(22), text(23)), |whole| whole.1.len)
+    let o = give((text(24), text(25)), |(k, n)| n)
+    let v: Vec<String> =
+        [(text(26), text(27)), (text(28), text(29))].into_iter().map(|(k, _)| k).collect()
+    let other = [text(90), text(91), text(92), text(93)]
+    expect a == text(1) && b == text(4) && c == text(5) && d == 90 && g + h == 2
+    expect e == text(10) && f == text(12) && i == text(17) && j == text(19)
+    expect m == text(23).len && o == text(25)
+    expect v == [text(26), text(28)]
+}
