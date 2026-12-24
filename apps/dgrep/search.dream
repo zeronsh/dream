@@ -22,7 +22,7 @@ const USUAL_LINE: usize = 4096
 const SLOTS_EACH: usize = 3
 const PROBE: u64 = 300_000
 const WORTH_A_THREAD: u64 = 2_000_000
-const MEMORY_SPEED: u64 = 32
+const MEMORY_SPEED: u64 = 20
 
 pub struct Job {
     matcher: Matcher
