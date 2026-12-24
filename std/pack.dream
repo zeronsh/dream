@@ -1,13 +1,17 @@
 use std.derive.{rebuild, variant_pattern}
+use std.intrinsics.is_copy
 use std.macros.{Code, Field, Tokens, Type, Variant}
 use std.map.{Map, Set}
 use std.mem.Plain
 use std.time.{Duration, Time}
 
+const DEEPEST: usize = 1024
+
 pub enum PackError {
     TooShort { at: usize }
     NoSuchValue { at: usize }
     NotRead { left: usize }
+    TooDeep { at: usize }
 }
 
 impl Display for PackError {
@@ -16,6 +20,7 @@ impl Display for PackError {
             TooShort { at } => out.write("the bytes end at {at}, before the value does")
             NoSuchValue { at } => out.write("byte {at} begins no value of this type")
             NotRead { left } => out.write("{left} bytes are left after the value")
+            TooDeep { at } => out.write("the values are nested too deeply at byte {at}")
         }
     }
 }
@@ -49,6 +54,10 @@ pub fn unpack_as<T: Pack>(mut from: Unpacker) -> T
     needs Alloc
     fails PackError
 {
+    if is_copy<T>() { return T.unpack(mut from)? }
+    if from.depth == DEEPEST { fail TooDeep { at: from.at } }
+    from.depth += 1
+    defer from.depth -= 1
     T.unpack(mut from)?
 }
 
@@ -115,6 +124,7 @@ impl Packer {
 pub struct Unpacker {
     bytes: [u8]
     at: usize
+    depth: usize = 0
 }
 
 impl Unpacker {
@@ -733,6 +743,20 @@ test "what is too short or no value is an error" {
         damaged[i] ^= 0x55
         try from_bytes<Garden>(damaged)
     }
+}
+
+test "bytes that nest without an end are an error" {
+    var bytes: Vec<u8> = []
+    for _ in 0..200000 { bytes.extend([2, 1]) }
+    expect try from_bytes<Tree>(bytes) is Err(TooDeep { .. })
+    var tree: Tree = Nothing
+    for _ in 0..500 {
+        var sides: Vec<Tree> = []
+        sides.push(move tree)
+        tree = Fork { sides: move sides, weight: 1.0 }
+    }
+    let again: Tree = from_bytes(to_bytes(tree))?
+    expect again == tree
 }
 
 test "a shape says what the bytes mean" {
