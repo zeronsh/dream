@@ -11,7 +11,7 @@ const NAMES: [str; 30] = [
 
 @shader.kernel(64)
 fn all_of_math(at: At, mut out: [f32], from: [f32]) {
-    let x = from[at.index as usize]
+    let x = from[at.index]
     let y = from[(at.index as usize * 7 + 3) % from.len]
     out[0] = x.exp()
     out[1] = x.exp2()
@@ -56,7 +56,7 @@ fn of_two(at: At, mut out: [f32], from: [f32]) {
 
 @shader.kernel(1)
 fn kind_of(at: At, mut here: u32, from: [f32]) {
-    let x = from[at.index as usize]
+    let x = from[at.index]
     var kind = 0u32
     if x.is_nan() { kind += 1 }
     if x != x { kind += 2 }
@@ -128,7 +128,7 @@ fn main()
     var there = gpu.buffer(kinds)
     defer there.close()
     var last = gpu.begin().compute()
-    last.run(KindOf.with(9, mut there, edges))
+    last.run(kind_of.times(9, mut there, edges))
     last.end().send()
     gpu.read(there, mut kinds)
     for i in 0..9 {
