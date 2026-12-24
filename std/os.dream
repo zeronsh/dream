@@ -32,6 +32,7 @@ use std.vec.Vec
 const PAGE: usize = 4096
 const MOST_FILES: u32 = 0x7fff_ffff
 const COPIED_AT_ONCE: usize = 1 << 26
+const NOT_A_PLACE: i32 = 22
 
 pub enum IoError {
     NotFound
@@ -219,6 +220,7 @@ fn as_word(place: u64) -> usize
     fails IoError
 {
     if usize.BITS < 64 && place > 0xffff_0000 { fail FileTooLarge }
+    if place >> 63 != 0 { fail IoError.from_errno(NOT_A_PLACE) }
     place as usize
 }
 
@@ -1627,6 +1629,7 @@ impl Fs for OsFs {
     fn next_data(self, file: File, from: u64) -> Option<(u64, u64)>
         fails IoError
     {
+        if from >> 63 != 0 { return None }
         let fd = file.fd as usize
         let start = sys.next_stretch(fd, as_word(from)?, true)
         if sys.is_past_the_last(start) { return None }
