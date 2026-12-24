@@ -649,6 +649,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         let v = self.o.ranged(&self.fr, v, p);
         self.keep_elements(p, v, at);
         self.o.write(&mut self.fr, p, v);
+        if let Some(i) = p.proj.iter().position(|x| matches!(x, Proj::Behind(..)))
+            && let Proj::Behind(t, _) = p.proj[i]
+        {
+            let hidden = self.o.read(&self.fr, &Place { root: p.root, proj: p.proj[..i].to_vec() });
+            self.trust(hidden, t);
+        }
         if self.o.memory.on && (p.proj.iter().any(|x| matches!(x, Proj::VecSeq(_) | Proj::VecRep(..) | Proj::Sub(..))) || self.may_be_seen(p.root)) {
             self.contents_change();
         }
@@ -916,6 +922,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let p = self.place(a)?;
                 let t = self.o.bare(self.fr.ty(a));
                 let to = self.o.bare(self.fr.ty(e));
+                if self.guarded && (self.o.memory.on || self.o.carries(t)) {
+                    let v = self.o.read(&self.fr, &p);
+                    self.owe(v, t, self.fr.body.exprs[a].span, When::Passed, sym::EMPTY);
+                }
                 Some(if dream_sema::any::widens(t, to) { p } else { p.then(Proj::Behind(t, to)) })
             }
             ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
@@ -1121,6 +1131,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::Coerce(c, a) => {
                 let v = ev!(self, a);
+                if matches!(c, Coercion::Behind | Coercion::Boxed) {
+                    self.owe(v, self.fr.ty(a), b.exprs[a].span, When::Passed, sym::EMPTY);
+                }
                 let r = self.o.coerce(c, v, self.fr.ty(a), ty);
                 self.flush();
                 r
