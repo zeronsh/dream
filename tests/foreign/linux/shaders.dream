@@ -67,6 +67,11 @@ fn chosen(at: [f32; 2], colors: [[f32; 4]; 12], first: u32) -> [f32; 4] {
     colors[(first + (at[0] * 4.0) as u32) as usize % 12]
 }
 
+@shader.fragment
+fn crossed(at: [f32; 2], front: Picture, back: Picture) -> [f32; 3] {
+    [front.sample_nearest(at).b, ..back.sample_nearest(at).br]
+}
+
 @shader.vertex
 fn whole(c: Corner) -> Placed<[f32; 2]> {
     let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0
@@ -149,6 +154,13 @@ fn main()
     pass.paint(whole.with(), painted.with(picture), 3)
     pass.end().send()
     Out.println("{gpu.read_texture(second):?}")
+
+    let third = gpu.texture(4, 2)
+    defer third.close()
+    var pass = gpu.begin().draw(third)
+    pass.paint(whole.with(), crossed.with(picture, second), 3)
+    pass.end().send()
+    Out.println("{gpu.read_texture(third):?}")
 
     var small = gpu.buffer([[0.0f32; 4]; 2])
     defer small.close()

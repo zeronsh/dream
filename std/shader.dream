@@ -23,26 +23,28 @@ pub struct Pixel { x: f32, y: f32, is_front: bool }
 pub struct Placed<T> { at: [f32; 4], seen: T }
 
 @sealed
-pub struct Picture { place: ptr<u8> }
+pub struct Picture { texels: [u8] }
 
 impl Picture {
     @inline
+    fn place(self) -> ptr<u8> { slice_ptr(self.texels) }
+    @inline
     pub fn sample(self, at: [f32; 2]) -> [f32; 4] {
-        card_call<(ptr<u8>, f32, f32, i32), [f32; 4]>("gpu.sample", (self.place, at[0], at[1], 1))
+        card_call<(ptr<u8>, f32, f32, i32), [f32; 4]>("gpu.sample", (self.place(), at[0], at[1], 1))
     }
     @inline
     pub fn sample_nearest(self, at: [f32; 2]) -> [f32; 4] {
-        card_call<(ptr<u8>, f32, f32, i32), [f32; 4]>("gpu.sample", (self.place, at[0], at[1], 0))
+        card_call<(ptr<u8>, f32, f32, i32), [f32; 4]>("gpu.sample", (self.place(), at[0], at[1], 0))
     }
     @inline
     pub fn texel(self, x: u32, y: u32) -> [f32; 4] {
         let size = self.size()
         if x >= size[0] || y >= size[1] { return [0.0; 4] }
-        card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place, x, y))
+        card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place(), x, y))
     }
     @inline
     pub fn size(self) -> [u32; 2] {
-        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place,))
+        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
     }
 }
 
@@ -89,7 +91,9 @@ pub fn put<T>(room: Room<T>, move value: T) { room.first.store(move value) }
 
 @internal
 @inline
-pub fn picture_at(room: Room<u8>) -> Picture { Picture { place: room.first } }
+pub fn picture_at(room: Room<u8>) -> Picture from room {
+    Picture { texels: slice_from_raw(room.first, 0) }
+}
 
 @internal
 @inline

@@ -699,7 +699,9 @@ impl<'a> Fcx<'a> {
         let plural = if most == 1 { "" } else { "s" };
         let name = self.cx.name(d);
         let shape: Vec<String> = sig.params[skip..].iter().map(|p| p.name.to_string()).collect();
-        self.diags.push(Diag::error("E0203", span, format!("`{name}` takes {want} argument{plural} ({}), found {found}", shape.join(", "))).note(format!("`{}`", self.signature(d))));
+        let wrong = Diag::error("E0203", span, format!("`{name}` takes {want} argument{plural} ({}), found {found}", shape.join(", ")));
+        let written = self.signature(d);
+        self.diags.push(if written.is_empty() { wrong } else { wrong.note(format!("`{written}`")) });
     }
     fn signature(&self, d: DefId) -> String {
         let src = &self.cx.src[d];

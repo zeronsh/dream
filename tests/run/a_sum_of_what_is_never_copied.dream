@@ -1,0 +1,18 @@
+struct Nat { limbs: i64, text: String }
+
+impl Add for Nat {
+    fn add(self, other: Nat) -> Nat { Nat { limbs: self.limbs + other.limbs, text: "" } }
+}
+
+fn twice<T: Add>(a: T) -> T { a + a }
+
+fn total<T: Add<T>>(xs: [T], start: T) -> T { start + xs[0] + xs[1] }
+
+fn main()
+    needs Out
+{
+    let a = Nat { limbs: 1, text: "" }
+    let c = twice(a)
+    let more = [Nat { limbs: 2, text: "" }, Nat { limbs: 3, text: "" }]
+    Out.println("{c.limbs} {total(more, c).limbs}")
+}

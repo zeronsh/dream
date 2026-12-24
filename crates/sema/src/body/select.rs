@@ -336,7 +336,8 @@ impl<'a> Fcx<'a> {
             return;
         }
         let name = self.cx.name(t.def);
-        let shown = if args.is_empty() { name.to_string() } else { format!("{name}<{}>", args.iter().map(|a| self.show(*a)).collect::<Vec<_>>().join(", ")) };
+        let last = args.iter().rposition(|a| *a != ty && !matches!(a.kind(), TyKind::Infer(_))).map_or(0, |k| k + 1).max(args.len().min(1));
+        let shown = if args.is_empty() { name.to_string() } else { format!("{name}<{}>", args[..last].iter().map(|a| self.show(*a)).collect::<Vec<_>>().join(", ")) };
         let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", shortened(self.show(ty))));
         if let TyKind::Any(any) = self.see_through(ty).kind()
             && crate::any::args_of(&self.cx.p, any, t.def).is_some()

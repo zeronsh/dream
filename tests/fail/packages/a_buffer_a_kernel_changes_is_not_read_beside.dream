@@ -4,7 +4,7 @@ use std.shader.At
 use gpu.vulkan.Gpu
 
 @shader.kernel(64)
-fn blurred(at: At, mut here: f32, all: [f32]) { here = all[(at.index as usize + 1) % all.len] }
+fn blurred(at: At, mut here: f32, all: [f32]) { here = all[(at.index + 1) as usize % all.len] }
 
 fn main()
     needs Foreign
@@ -12,7 +12,7 @@ fn main()
     let gpu = Gpu.open() else { return }
     var line = gpu.buffer([1.0f32, 2.0, 3.0])
     var work = gpu.begin().compute()
-    work.run(blurred.with(3, mut line, line))
+    work.run(blurred.with(mut line, line))
     work.end().send()
     line.close()
     gpu.close()

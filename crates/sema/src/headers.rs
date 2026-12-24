@@ -823,7 +823,7 @@ impl Cx<'_> {
                 },
                 _ => false,
             }) || sig.params.iter().any(|q| self.hands_out(q.ty, i, &mut vec![]));
-            if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && crate::resolve::with_supers(&self.p, me, b.trait_).iter().any(|t| self.can_make(t.def))) {
+            if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && crate::resolve::with_supers(&self.p, me, b.trait_).iter().any(|t| self.can_make(*t, me))) {
                 sig.generics.bounds.push(Bound { ty: me, trait_: copy });
             }
         }
@@ -880,11 +880,13 @@ impl Cx<'_> {
         let says_so = self.ast(d).attrs[self.item(d).attrs].iter().any(|x| x.name.sym == sym::MOVES);
         says_so || a.variants.iter().flat_map(|v| &v.fields).any(|f| self.hands_out(f.ty, i, seen))
     }
-    fn can_make(&self, t: DefId) -> bool {
-        let ItemKind::Trait { items, .. } = self.item(t).kind else { return false };
-        let a = self.ast(t);
+    fn can_make(&self, t: TraitRef, me: Ty) -> bool {
+        let ItemKind::Trait { items, generics, .. } = self.item(t.def).kind else { return false };
+        let a = self.ast(t.def);
+        let mut names = vec![sym::SELF_TYPE];
+        names.extend(a.generic_params[generics.params].iter().zip(t.args).filter(|(_, x)| x.any(&mut |x| x == me)).map(|(p, _)| p.name.sym));
         a.item_lists[items].iter().any(|i| match a.items[*i].kind {
-            ItemKind::Fn(f) => f.ret.is_some() && names_self(a, f.ret) && !a.wheres[f.generics.wheres].iter().any(|w| names_self(a, w.ty)),
+            ItemKind::Fn(f) => f.ret.is_some() && names_one_of(a, f.ret, &names) && !a.wheres[f.generics.wheres].iter().any(|w| names_self(a, w.ty)),
             _ => false,
         })
     }
@@ -1550,10 +1552,13 @@ fn find_twice(params: &[ast::Param], diags: &mut Vec<Diag>) {
     }
 }
 fn names_self(a: &Ast, t: ast::TyId) -> bool {
+    names_one_of(a, t, &[sym::SELF_TYPE])
+}
+fn names_one_of(a: &Ast, t: ast::TyId, names: &[Symbol]) -> bool {
     match a.tys[t].kind {
-        A::Path(p) => a.segs[p.segs].iter().any(|s| s.name.sym == sym::SELF_TYPE || a.generic_args[s.args].iter().any(|g| matches!(g, ast::GenericArg::Ty(t) if names_self(a, *t)))),
-        A::Option(t) | A::Array(t, _) => names_self(a, t),
-        A::Tuple(ts) => a.ty_lists[ts].iter().any(|t| names_self(a, *t)),
+        A::Path(p) => a.segs[p.segs].iter().any(|s| names.contains(&s.name.sym) || a.generic_args[s.args].iter().any(|g| matches!(g, ast::GenericArg::Ty(t) if names_one_of(a, *t, names)))),
+        A::Option(t) | A::Array(t, _) => names_one_of(a, t, names),
+        A::Tuple(ts) => a.ty_lists[ts].iter().any(|t| names_one_of(a, *t, names)),
         _ => false,
     }
 }
