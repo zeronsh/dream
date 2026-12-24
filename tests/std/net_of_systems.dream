@@ -1,4 +1,6 @@
 use std.address.{Address, Ip}
+use std.alloc.SharedArena
+use std.cores.Cores
 use std.net.{Handle, Listener, OsNet, Post, Setting, Socket}
 use std.os.{File, IoError, OsFs}
 use std.process.OsProc
@@ -333,4 +335,50 @@ test "text formatted in place waits for room in a socket unchanged" {
             expect block[..199] == [b'a'; 199] && block[199] == b'7'
         })?
     }
+}
+
+fn note_before_text()
+    needs Net, Io, Fs, Alloc
+    fails IoError
+{
+    let (near, far) = Net.pair()?
+    defer { Net.close(move near); Net.close(move far) }
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    var block = [0u8; 64]
+    expect Io.within(millis(1), || Net.read(far, mut block)?)? is None
+    Net.pass(near, file, b"N")?
+    Net.write_all(near, b"text")?
+    expect Io.within(seconds(5), || Net.read_exact(far, mut block[..5])?)? is Some(_)
+    expect block[..5] == b"Ntext"
+}
+
+fn read_before_there_is_room()
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let (near, far) = Net.pair()?
+    defer { Net.close(move near); Net.close(move far) }
+    let much = [1u8].repeat(80_000)
+    expect Net.write(near, much)? == much.len
+    var block = [0u8; 64]
+    expect Io.within(millis(1), || Net.read(near, mut block)?)? is None
+    expect Io.within(seconds(5), || Net.write(near, much[..1000])?)? == Some(1000)
+}
+
+test "a socket of this machine gives what follows a file, and takes what it has room for" {
+    if on_windows() { return }
+    for by_epoll in [false, true] {
+        provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
+        provide Net = OsNet {}
+        provide Fs = OsFs {}
+        note_before_text()?
+        read_before_there_is_room()?
+    }
+    provide Io = Cores.new(2)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    note_before_text()?
+    read_before_there_is_room()?
 }

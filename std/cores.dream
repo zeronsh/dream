@@ -18,10 +18,10 @@ use std.rt.{cpu_count, map_memory, refuse, unmap_memory}
 use std.sync.{Atomic, end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
 use std.task.{
-    Cancelled, Fiber, Io, NOT_CUT, OF_CORES, Queue, READ_READY, Task, Tasks, Timer, WRITE_READY,
-    current, enter_scope, fiber_at, has_an_end, holds_lock, is_cancelled, meld, now_nanos,
-    paused_with_lock, pausing, push_back, ready_marks, reserve, room_beyond_need, stop_if_cancelled,
-    take_first, timer_at
+    COMES_IN_PIECES, COMES_WHOLE, Cancelled, Fiber, Io, NOT_CUT, OF_CORES, Queue, READ_READY, Task,
+    Tasks, Timer, WRITE_READY, current, enter_scope, fiber_at, has_an_end, holds_lock, is_cancelled,
+    manner_of_coming, meld, now_nanos, paused_with_lock, pausing, push_back, ready_marks,
+    registered_for, reserve, room_beyond_need, stop_if_cancelled, take_first, timer_at
 }
 use std.thread.{end_of_thread, first_block, start_helper, start_worker, tell_its_library, threads}
 use std.time.{Duration, Instant}
@@ -1830,7 +1830,7 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
         if is_cancelled() { return sys.cancelled() }
         take_turn(turn)
         if atomic_load(state) & REGISTERED == 0 {
-            atomic_or(state, REGISTERED)
+            atomic_or(state, registered_for(writing))
             let result = sys.watch_file(f.peek().events - 1, fd as usize)
             if result < 0 {
                 atomic_and(state, ~REGISTERED)
@@ -1906,7 +1906,7 @@ pub fn perform(request: Request) -> isize {
             let result = request.attempt()
             if result == sys.in_progress() { return finish_connecting(request.fd) }
             if result != sys.again() {
-                if result > 0 && request.leaves_nothing(result as usize) {
+                if result > 0 && leaves_nothing(request, result as usize, state) {
                     clear_marks(state, seen, marks & ~ENDED)
                 }
                 give_way_after_long_work()
@@ -1917,6 +1917,17 @@ pub fn perform(request: Request) -> isize {
         let waited = wait_for_edge(request.fd, request.writes())
         if waited < 0 { return waited }
     }
+}
+
+fn leaves_nothing(request: Request, count: usize, state: ptr<u32>) -> bool
+    requires lasting(state, 1)
+{
+    if !request.leaves_nothing(count) { return false }
+    if request.writes() { return true }
+    if atomic_load(state) & (COMES_IN_PIECES | COMES_WHOLE) == 0 {
+        atomic_or(state, manner_of_coming(request.fd))
+    }
+    atomic_load(state) & COMES_IN_PIECES == 0
 }
 
 fn finish_connecting(fd: i32) -> isize {
