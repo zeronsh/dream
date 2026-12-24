@@ -303,12 +303,12 @@ impl<'a> Fcx<'a> {
             Sel::Impl(d, iargs) => {
                 let im = &self.cx.p.impls[&d];
                 Some(match im.methods.get(&self.cx.name(method)) {
-                    Some(m) => {
+                    Some(m) if self.takes_what_is_declared(*m, method) => {
                         let mut v = iargs;
                         v.extend_from_slice(&args[n..]);
                         (*m, intern_tys(&v))
                     }
-                    None => (method, args),
+                    _ => (method, args),
                 })
             }
             Sel::Builtin if self.cx.p.fns.get(&method).is_some_and(|f| f.has_body) => Some((method, args)),

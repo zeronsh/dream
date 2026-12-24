@@ -108,12 +108,19 @@ impl<'a> Fcx<'a> {
         self.cause = span;
         match self.select(t, TraitRef { def: tr, args: intern_tys(&args) }) {
             Sel::Impl(d, iargs) => match self.cx.p.impls[&d].methods.get(&self.cx.name(m)) {
-                Some(x) => Target { def: *x, inst: iargs, trait_: false },
+                Some(x) if self.takes_what_is_declared(*x, m) => Target { def: *x, inst: iargs, trait_: false },
+                Some(_) => Target { def: m, inst, trait_: true },
                 None => Target { def: m, inst, trait_: false },
             },
             Sel::Builtin if self.cx.p.fns.get(&m).is_some_and(|f| f.has_body) => Target { def: m, inst, trait_: false },
             _ => Target { def: m, inst, trait_: true },
         }
+    }
+
+    pub fn takes_what_is_declared(&self, made: DefId, declared: DefId) -> bool {
+        let takes = |f: &FnSig| (f.has_self, f.params.len(), f.generics.params.len() - f.generics.parent_count as usize);
+        let [made, declared] = [made, declared].map(|d| self.cx.p.fns.get(&d).map(takes));
+        made.is_some() && (made == declared || declared.is_none())
     }
 
     pub fn find_method(&mut self, recv: ExprId, name: Symbol, span: Span) -> Option<Found> {

@@ -1,0 +1,59 @@
+struct Line { v: [i64; 3] }
+
+impl Index<usize> for Line {
+    type Item = i64
+    fn index() -> view i64 { 3 }
+}
+
+struct Row { v: [i64; 3] }
+
+impl Index<usize> for Row {
+    type Item = i64
+    fn index(self, i: usize) -> view i64 { self.v[i] }
+}
+
+impl IndexMut<usize> for Row {
+    fn index_mut(mut self) -> mut i64 { self.v[0] }
+}
+
+struct Sum { v: i64 }
+
+impl Add for Sum {
+    type Output = Sum
+    fn add(self) -> Sum { Sum { v: self.v } }
+}
+
+impl Eq for Sum {
+    fn eq() -> bool { true }
+}
+
+struct Count { n: i64 }
+
+impl Iter<i64> for Count {
+    fn next(mut self, by: i64) -> Option<i64> { None }
+}
+
+struct Shown { n: i64 }
+
+impl Display for Shown {
+    fn fmt(self) {}
+}
+
+impl Clone for Shown {
+    fn clone<A>(self) -> Shown { Shown { n: self.n } }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let l = Line { v: [1, 2, 3] }
+    Out.println("{l[1]}")
+    var r = Row { v: [1, 2, 3] }
+    r[1] = 4
+    r[1] += 2
+    let s = Sum { v: 1 } + Sum { v: 2 }
+    Out.println("{s.v} {s == s} {Shown { n: 1 }}")
+    for i in (Count { n: 1 }) { Out.println("{i}") }
+    let c = Shown { n: 1 }
+    Out.println("{c.clone().n}")
+}
