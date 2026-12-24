@@ -1,0 +1,99 @@
+trait Source {
+    type Error
+    type Item
+    fn next(mut self) -> Option<Self.Item>
+        fails Self.Error
+}
+
+@derive(Debug)
+enum Broken { At(usize) }
+
+@derive(Debug)
+enum Wrong { Source(Broken), TooMany }
+
+impl From<Broken> for Wrong {
+    fn from(move e: Broken) -> Wrong { Source(e) }
+}
+
+struct Upto { at: i64, end: i64 }
+
+struct Lines { all: Vec<str>, at: usize = 0 }
+
+impl Source for Upto {
+    type Error = never
+    type Item = i64
+    fn next(mut self) -> Option<i64> {
+        if self.at == self.end { return None }
+        self.at += 1
+        Some(self.at)
+    }
+}
+
+impl Source for Lines {
+    type Error = Broken
+    type Item = i64
+    fn next(mut self) -> Option<i64>
+        fails Broken
+    {
+        if self.at == self.all.len { return None }
+        let n = self.all[self.at].to_i64() else { fail At(self.at) }
+        self.at += 1
+        Some(n)
+    }
+}
+
+fn sum<S: Source<Item = i64>>(mut from: S) -> i64
+    fails S.Error
+{
+    var n = 0
+    while from.next()? is Some(x) { n += x }
+    n
+}
+
+fn sum_or<S: Source<Item = i64>>(mut from: S, other: i64) -> i64 {
+    var n = 0
+    loop {
+        let next = from.next() catch { _ => return other }
+        let Some(x) = next else { return n }
+        n += x
+    }
+}
+
+fn few<S: Source<Item = i64, Error = Broken>>(mut from: S) -> i64
+    fails Wrong
+{
+    let n = sum(mut from)?
+    if n > 100 { fail TooMany }
+    n
+}
+
+fn few_of_none() -> i64
+    fails Wrong
+{
+    var u = Upto { at: 0, end: 20 }
+    let n = sum(mut u)
+    if n > 100 { fail TooMany }
+    n
+}
+
+fn tried<S: Source>(mut from: S) -> Result<Option<S.Item>, S.Error> { try from.next() }
+
+fn main()
+    needs Out, Alloc
+{
+    var u = Upto { at: 0, end: 4 }
+    Out.println("{sum(mut u)}")
+    var v = Upto { at: 0, end: 5 }
+    Out.println("{sum_or(mut v, -1)}")
+    var good = Lines { all: ["1", "2"] }
+    var bad = Lines { all: ["1", "x"] }
+    Out.println("{try sum(mut good):?} {try sum(mut bad):?}")
+    var more = Lines { all: ["70", "80"] }
+    var worse = Lines { all: ["y"] }
+    Out.println("{try few(mut more):?} {try few(mut worse):?} {try few_of_none():?}")
+    var w = Upto { at: 0, end: 1 }
+    if tried(mut w) is Ok(Some(n)) { Out.println("{n}") }
+    var last = Lines { all: ["z"] }
+    if tried(mut last) is Err(e) { Out.println("{e:?}") }
+    Out.println("{sum_or(mut last, 7)}")
+}

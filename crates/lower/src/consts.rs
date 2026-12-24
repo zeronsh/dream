@@ -25,6 +25,7 @@ const FUEL: u64 = 4_000_000_000;
 pub enum ConstLink {
     Blob(usize),
     Func(InstKey),
+    Table(Content, Option<Ty>),
 }
 #[derive(Clone, Debug)]
 pub struct ConstBlob {
@@ -134,7 +135,7 @@ struct Shapes<'c, 'a> {
     cx: &'c Cx<'a>,
     list: Vec<Shape>,
     index: FxHashMap<Ty, usize>,
-    problem: Option<String>,
+    hidden: &'c [(Content, Option<Ty>, dream_ir::GlobalId)],
 }
 impl Shapes<'_, '_> {
     fn of(&mut self, ty: Ty) -> usize {
@@ -155,6 +156,17 @@ impl Shapes<'_, '_> {
             return;
         }
         let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
+        let handed_as = match l.ty.kind() {
+            TyKind::Fn(f) if f.kind == FnKind::Owned => Some(Some(l.ty)),
+            TyKind::Any(_) => Some(None),
+            TyKind::View(t) if matches!(t.kind(), TyKind::Any(_)) => Some(None),
+            _ => None,
+        };
+        if let Some(handed_as) = handed_as {
+            let all = self.hidden;
+            let cases = all.iter().filter(|t| t.1 == handed_as).map(|t| (t.2, self.of(if let Content::Value(x) = t.0 { x } else { Ty::UNIT }))).collect();
+            return out.push((at, Field::Hidden { cases }));
+        }
         match (l.ty.kind(), &l.kind) {
             (TyKind::Fn(f), _) if f.kind == FnKind::Address => out.push((at, Field::Func)),
             (TyKind::Ptr(_), _) => out.push((at, Field::Null)),
@@ -188,7 +200,7 @@ impl Shapes<'_, '_> {
             (TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..), _) => {}
             _ => {
                 let t = self.cx.p.ty_str(l.ty);
-                self.problem.get_or_insert(format!("a constant cannot hold a value of type `{t}`, but a function can make it"));
+                out.push((at, Field::Refused(format!("a constant cannot hold a value of type `{t}`, but a function can make it"))));
             }
         }
     }
@@ -225,12 +237,11 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
         cx.diags.lock().unwrap().extend(failed);
         return Err(Failure::plain(String::new()));
     }
-    let Assembled { module, order, .. } = crate::assemble(&child, bodies, root);
-    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), problem: None };
+    let Assembled { module, order, numbering } = crate::assemble(&child, bodies, root);
+    let mut hidden = child.t.behind.lock().unwrap().hidden();
+    hidden.iter_mut().for_each(|t| t.2 = numbering.global[t.2.0 as usize]);
+    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden };
     let shape = shapes.of(ty);
-    if let Some(p) = shapes.problem {
-        return Err(Failure::plain(p));
-    }
     let limits = Limits { fuel: FUEL, ..Limits::default() };
     let refused = Rc::new(RefCell::new(None));
     let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
@@ -245,6 +256,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
             let key = child.inst_of(order[f.0 as usize]).key;
             ConstLink::Func(if key.part == Part::Named { InstKey { part: Part::Chained, ..key } } else { key })
         }
+        Sym::Global(g) if let Some(t) = hidden.iter().find(|t| t.2 == g) => ConstLink::Table(t.0, t.1),
         Sym::Global(g) => ConstLink::Blob(*copied.entry(g.0).or_insert_with(|| {
             let d = &module.globals[g];
             let mut data = d.data.clone();
@@ -346,6 +358,7 @@ fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
             .map(|(o, l, add)| {
                 let s = match l {
                     ConstLink::Blob(b) => Sym::Global(place(cx, image, ids, open, *b)),
+                    ConstLink::Table(of, handed_as) => Sym::Global(cx.table_of(*of, *handed_as)),
                     ConstLink::Func(key) if cx.only_names && key.part == Part::Chained => Sym::Func(cx.inst(InstKey { part: Part::Named, ..*key }).0),
                     ConstLink::Func(key) => Sym::Func(cx.inst(*key).0),
                 };

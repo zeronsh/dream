@@ -1,0 +1,113 @@
+trait Shape: Owned {
+    fn area(self) -> i64
+    fn name(self) -> str { "shape" }
+}
+
+struct Square { side: i64 }
+
+struct Named { label: String, parts: Vec<any Shape> }
+
+struct Unit {}
+
+impl Shape for Square {
+    fn area(self) -> i64 { self.side * self.side }
+}
+
+impl Shape for Named {
+    fn area(self) -> i64 { self.parts.iter().map(|p| p.area()).sum() }
+    fn name(self) -> str { self.label }
+}
+
+impl Shape for Unit {
+    fn area(self) -> i64 { 1 }
+    fn name(self) -> str { "unit" }
+}
+
+struct Command {
+    name: str
+    run: move fn(str) -> i64 needs Out
+}
+
+fn hello(who: str) -> i64
+    needs Out
+{
+    Out.println("hello {who}")
+    0
+}
+
+fn bye(who: str) -> i64
+    needs Out
+{
+    Out.println("bye {who}")
+    1
+}
+
+fn adder(by: i64, text: String) -> move fn(i64) -> i64
+    needs Alloc
+{
+    let _ = text
+    move |x| x + by
+}
+
+fn greeter(move text: String) -> move fn(str) -> i64 needs Out
+    needs Alloc
+{
+    move |who| {
+        Out.println("{text}, {who}")
+        text.len as i64
+    }
+}
+
+const COMMANDS: [Command; 3] = [
+    Command { name: "hello", run: hello },
+    Command { name: "bye", run: bye },
+    Command { name: "greet", run: greeter("good day".to_string()) }
+]
+
+const STEPS: Vec<move fn(i64) -> i64> = [
+    adder(1, "a".to_string()),
+    move |x| x * 2,
+    adder(40, "b".to_string())
+]
+
+const SHAPES: [any Shape; 3] = [
+    Square { side: 3 },
+    Named { label: "two of them".to_string(), parts: [Square { side: 2 }, Unit {}] },
+    Unit {}
+]
+
+const MAYBE: [Option<any Shape>; 2] = [None, Some(Square { side: 5 })]
+
+fn run(name: str, who: str) -> Option<i64>
+    needs Out
+{
+    let c = COMMANDS.iter().find(|c| c.name == name)?
+    Some((c.run)(who))
+}
+
+fn biggest(all: [any Shape]) -> i64 { all.iter().map(|s| s.area()).max() else { 0 } }
+
+fn main()
+    needs Out, Alloc
+{
+    for name in ["hello", "greet", "bye", "none"] { Out.println("{run(name, "you"):?}") }
+    var x = 1
+    for step in STEPS { x = step(x) }
+    Out.println("{x} {STEPS[0](1)} {STEPS.len}")
+    for s in SHAPES { Out.println("{s.name()} {s.area()}") }
+    Out.println("{biggest(SHAPES)}")
+    for m in MAYBE {
+        if m is Some(s) { Out.println("some {s.area()}") } else { Out.println("none") }
+    }
+    var own: Vec<any Shape> = [Unit {}]
+    own.push(Square { side: 9 })
+    Out.println("{biggest(own)}")
+}
+
+test "tables under a heap that counts" {
+    provide Alloc = Heap {}
+    var sum = 0
+    for s in SHAPES { sum += s.area() + s.name().len as i64 }
+    for f in STEPS { sum += f(sum) }
+    expect sum == 466
+}

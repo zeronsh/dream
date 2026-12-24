@@ -1,0 +1,64 @@
+struct World { time: f64, ticks: u64, log: Vec<String> }
+
+trait Param {
+    fn fetch(world: World) -> Self
+}
+
+struct Time { seconds: f64 }
+
+struct Ticks { count: u64 }
+
+impl Param for Time {
+    fn fetch(world: World) -> Time { Time { seconds: world.time } }
+}
+
+impl Param for Ticks {
+    fn fetch(world: World) -> Ticks { Ticks { count: world.ticks } }
+}
+
+struct Told { ticks: i64, seconds: f64 }
+
+type System = move fn(mut World) needs Alloc
+
+fn one<A: Param>(f: static fn(A) -> Told) -> System
+    needs Alloc
+{
+    move |mut world| {
+        let told = f(A.fetch(world))
+        apply(told, mut world)
+    }
+}
+
+fn two<A: Param, B: Param>(f: static fn(A, B) -> Told) -> System
+    needs Alloc
+{
+    move |mut world| {
+        let told = f(A.fetch(world), B.fetch(world))
+        apply(told, mut world)
+    }
+}
+
+fn apply(told: Told, mut world: World)
+    needs Alloc
+{
+    world.ticks = (world.ticks as i64 + told.ticks) as u64
+    world.time += told.seconds
+    world.log.push("{told.ticks} {told.seconds}")
+}
+
+fn clock(t: Time) -> Told { Told { ticks: 1, seconds: t.seconds } }
+
+fn both(t: Time, n: Ticks) -> Told { Told { ticks: n.count as i64, seconds: t.seconds / 2.0 } }
+
+fn back(t: Time) -> Told { Told { ticks: 0, seconds: -t.seconds } }
+
+const SYSTEMS: [System; 3] = [one(clock), two(both), one(back)]
+
+fn main()
+    needs Out, Alloc
+{
+    var world = World { time: 1.5, ticks: 3, log: [] }
+    for run in SYSTEMS { run(mut world) }
+    for line in world.log { Out.println(line) }
+    Out.println("{world.time} {world.ticks}")
+}

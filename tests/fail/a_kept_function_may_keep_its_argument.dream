@@ -1,0 +1,28 @@
+struct World { ticks: u64, log: Vec<String> }
+
+trait Param {
+    fn fetch(world: World) -> Self
+}
+
+fn may_keep<A: Param>(move f: move fn(A)) -> move fn(World)
+    needs Alloc
+{
+    move |world| f(A.fetch(world))
+}
+
+fn puts_it_into_another<A: Param + Owned>(f: static fn(mut Vec<A>, move A), move all: Vec<A>) -> move fn(World)
+    needs Alloc
+{
+    move |world| {
+        var mine: Vec<A> = []
+        f(mut mine, A.fetch(world))
+    }
+}
+
+fn keeps_nothing<A: Param>(f: static fn(A)) -> move fn(World)
+    needs Alloc
+{
+    move |world| f(A.fetch(world))
+}
+
+fn main() {}

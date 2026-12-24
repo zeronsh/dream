@@ -1053,6 +1053,9 @@ impl<'a> Checker<'a> {
             return;
         }
         let ExprKind::Local(l) = self.b.exprs[f].kind else { return };
+        if matches!(self.b.locals[l].ty.kind(), TyKind::Fn(ft) if ft.kind == FnKind::Address && ft.params.iter().all(|q| q.0 != Mode::Mut)) {
+            return;
+        }
         let (Some(p), Some(flow)) = (self.param_index(l), self.flow) else { return };
         let Some(Some(cb)) = flow.callbacks.get(p) else { return };
         for (j, a) in cb.params.iter().enumerate() {

@@ -1,0 +1,144 @@
+@derive(Debug)
+enum Wrong { TooDeep, Bad { at: usize } }
+
+trait Serialize {
+    fn put<S: Serializer>(self, move into: S) -> S.Ok
+        needs Alloc
+        fails S.Error
+}
+
+trait SeqWriter {
+    type Ok
+    type Error
+    fn element<T: Serialize>(mut self, value: T)
+        needs Alloc
+        fails Self.Error
+    fn end(move self) -> Self.Ok
+        needs Alloc
+        fails Self.Error
+}
+
+trait Serializer {
+    type Ok
+    type Error
+    type Seq: SeqWriter<Ok = Self.Ok, Error = Self.Error>
+    fn number(move self, value: i64) -> Self.Ok
+        needs Alloc
+        fails Self.Error
+    fn text(move self, value: str) -> Self.Ok
+        needs Alloc
+        fails Self.Error
+    fn seq(move self, len: usize) -> Self.Seq
+        needs Alloc
+        fails Self.Error
+}
+
+impl Serialize for i64 {
+    fn put<S: Serializer>(self, move into: S) -> S.Ok
+        needs Alloc
+        fails S.Error
+    {
+        into.number(self)?
+    }
+}
+
+impl Serialize for str {
+    fn put<S: Serializer>(self, move into: S) -> S.Ok
+        needs Alloc
+        fails S.Error
+    {
+        into.text(self)?
+    }
+}
+
+impl<T: Serialize> Serialize for Vec<T> {
+    fn put<S: Serializer>(self, move into: S) -> S.Ok
+        needs Alloc
+        fails S.Error
+    {
+        var seq = into.seq(self.len)?
+        for x in self { seq.element(x)? }
+        seq.end()?
+    }
+}
+
+struct Json { depth: usize = 0 }
+
+struct JsonSeq { depth: usize, out: String }
+
+impl Serializer for Json {
+    type Ok = String
+    type Error = Wrong
+    type Seq = JsonSeq
+    fn number(move self, value: i64) -> String
+        needs Alloc
+        fails Wrong
+    {
+        "{value}"
+    }
+    fn text(move self, value: str) -> String
+        needs Alloc
+        fails Wrong
+    {
+        "{value:?}"
+    }
+    fn seq(move self, len: usize) -> JsonSeq
+        needs Alloc
+        fails Wrong
+    {
+        if self.depth > 2 { fail TooDeep }
+        JsonSeq { depth: self.depth + 1, out: "[".to_string() }
+    }
+}
+
+impl SeqWriter for JsonSeq {
+    type Ok = String
+    type Error = Wrong
+    fn element<T: Serialize>(mut self, value: T)
+        needs Alloc
+        fails Wrong
+    {
+        if self.out.len > 1 { self.out.push(',') }
+        self.out.push_str(value.put(Json { depth: self.depth })?)
+    }
+    fn end(move self) -> String
+        needs Alloc
+        fails Wrong
+    {
+        var out = move self.out
+        out.push(']')
+        out
+    }
+}
+
+struct Count {}
+
+struct CountSeq { sum: usize }
+
+impl Serializer for Count {
+    type Ok = usize
+    type Error = never
+    type Seq = CountSeq
+    fn number(move self, value: i64) -> usize { 1 }
+    fn text(move self, value: str) -> usize { value.len }
+    fn seq(move self, len: usize) -> CountSeq { CountSeq { sum: 0 } }
+}
+
+impl SeqWriter for CountSeq {
+    type Ok = usize
+    type Error = never
+    fn element<T: Serialize>(mut self, value: T)
+        needs Alloc
+    {
+        self.sum += value.put(Count {})
+    }
+    fn end(move self) -> usize { self.sum }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let all: Vec<Vec<i64>> = [[1, 2], [3]]
+    Out.println("{try all.put(Json {}):?}")
+    Out.println("{all.put(Count {})}")
+}

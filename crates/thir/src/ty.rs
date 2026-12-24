@@ -515,6 +515,7 @@ fn error_list(ts: &[Ty]) -> Tys {
     for t in ts {
         match t.kind() {
             TyKind::ErrorSet(inner) => v.extend_from_slice(inner),
+            TyKind::Never => {}
             _ => v.push(*t),
         }
     }

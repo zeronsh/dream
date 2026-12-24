@@ -1,0 +1,12 @@
+@trusted
+
+fn count(at: i64) -> move fn() -> i64
+    needs Alloc
+{
+    let p = Alloc.alloc(8, 8)
+    move || p.address() as i64 + at
+}
+
+const BAD: [move fn() -> i64; 1] = [count(3)]
+
+fn main() needs Out { Out.println("{BAD[0]()}") }

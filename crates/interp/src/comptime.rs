@@ -14,6 +14,8 @@ pub struct Shape {
 pub enum Field {
     Func,
     Null,
+    Hidden { cases: Vec<(GlobalId, usize)> },
+    Refused(String),
     Ptr { to: usize, count: Count },
     Array { of: usize, count: u64 },
     Variant { tag: Type, at: u64, cases: Vec<(i64, Option<usize>)>, other: Option<usize> },
@@ -55,6 +57,7 @@ pub enum Error {
     OutOfMemory,
     Unsupported(String),
     DanglingResult(String),
+    Refused(String),
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,6 +68,7 @@ impl std::fmt::Display for Error {
             Error::OutOfFuel => f.write_str("evaluation takes too long"),
             Error::OutOfMemory => f.write_str("evaluation needs too much memory"),
             Error::Unsupported(s) => write!(f, "not possible at compile time: {s}"),
+            Error::Refused(s) => f.write_str(s),
             Error::DanglingResult(s) => write!(f, "the result cannot be kept: {s}"),
         }
     }
@@ -145,10 +149,25 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                     t @ Target::Func(_) => links.push((here, t)),
                     _ => return bad("a function pointer does not point to a function"),
                 },
+                Field::Refused(why) => return Err(Error::Refused(why.clone())),
                 Field::Null if word(here)? == 0 => {}
                 Field::Null => return bad("a pointer that is known while compiling can only be the null pointer"),
-                Field::Ptr { to, count } => {
+                Field::Hidden { .. } | Field::Ptr { .. } => {
                     let p = word(here)?;
+                    let hidden;
+                    let (to, count) = match field {
+                        Field::Ptr { to, count } => (to, count),
+                        Field::Hidden { cases } => {
+                            let at = here + word_size as u64;
+                            let table = vm.resolve(word(at)?);
+                            let Target::Data { global: Some(g), .. } = table else { return bad("nobody knows which value lies behind it") };
+                            links.push((at, table));
+                            let Some((_, to)) = cases.iter().find(|c| c.0 == g).filter(|c| shapes[c.1].size > 0) else { continue };
+                            hidden = *to;
+                            (&hidden, &Count::Fixed(1))
+                        }
+                        _ => unreachable!(),
+                    };
                     let n = match count {
                         Count::Fixed(n) => *n,
                         Count::At(d) => word(here.wrapping_add(*d as u64))?,

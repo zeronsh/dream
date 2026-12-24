@@ -167,6 +167,7 @@ pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {
     for f in fails {
         match cx.mono(*f, args).kind() {
             TyKind::ErrorSet(ts) => out.extend_from_slice(ts),
+            TyKind::Never => {}
             _ => out.push(cx.mono(*f, args)),
         }
     }

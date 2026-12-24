@@ -12,7 +12,7 @@ use dream_thir::*;
 const HEADER: usize = 2;
 const COMPARED: usize = 3;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Content {
     Value(Ty),
     Item(DefId, Tys),
@@ -41,6 +41,9 @@ impl Behind {
     }
     pub fn is_empty(&self) -> bool {
         self.tables.is_empty() && self.calls.is_empty()
+    }
+    pub fn hidden(&self) -> Vec<(Content, Option<Ty>, GlobalId)> {
+        self.tables.iter().map(|t| (t.of, t.handed_as, t.at)).collect()
     }
     pub fn is_table(&self, g: GlobalId) -> bool {
         self.tables.iter().any(|x| x.at == g)
