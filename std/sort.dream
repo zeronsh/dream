@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    align_of, for_size, int_to_ptr, is_copy, mut_slice_from_raw, on_arm, on_wasm, on_x64,
+    align_of, for_size, int_to_ptr, is_copy, likely, mut_slice_from_raw, on_arm, on_wasm, on_x64,
     order_number, order_text, orders_by_number, orders_by_text, orders_floats, orders_numbers,
     prefetch, simd_add, simd_and, simd_cast, simd_eq, simd_extract, simd_gt, simd_join, simd_load,
     simd_low, simd_lt, simd_max, simd_min, simd_permute, simd_pick, simd_reinterpret, simd_select,
@@ -23,6 +23,8 @@ const PACKED_ADDRESS: u64 = 0xffff_ffff_ffff
 const PIECE: usize = 8192
 const SMALL_PIECE: usize = 32768
 const FEW_RUNS: usize = 2
+const FEW_ASTRAY: usize = 8
+const ROW: usize = 8
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
 const TINY: usize = 7
@@ -1194,6 +1196,76 @@ fn sort_in_shares<T, F>(p: ptr<Held<T>>, n: usize, most: usize, depth: u32, orde
     sort_in_shares(rest.add(same), n - smaller - same, most, depth - 1, order)
 }
 
+fn sort_astray<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F) -> bool
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let (all, aside) = (p.address(), space.address())
+    let key = |i: usize| order_number(nth<Held<T>>(all, i).peek().it, order)
+    let most = n / FEW_ASTRAY
+    var (kept, astray, in_a_row) = (1usize, 0usize, 0usize)
+    var last = key(0)
+    var i = 1usize
+    while i < n {
+        let now = key(i)
+        if likely(now >= last) {
+            nth<Held<T>>(all, kept).store(nth<Held<T>>(all, i).load())
+            last = now
+            kept +%= 1
+            i +%= 1
+            in_a_row = 0
+            continue
+        }
+        if astray == most || astray > 4 * ROW && astray > i / 4 {
+            for j in 0..astray { nth<Held<T>>(all, kept +% j).store(nth<Held<T>>(aside, j).load()) }
+            return false
+        }
+        if in_a_row == 0 && (kept < 2 || now >= key(kept -% 2)) {
+            nth<Held<T>>(aside, astray).store(nth<Held<T>>(all, kept -% 1).load())
+            nth<Held<T>>(all, kept -% 1).store(nth<Held<T>>(all, i).load())
+            last = now
+            astray +%= 1
+            i +%= 1
+            continue
+        }
+        if in_a_row == ROW {
+            in_a_row = 0
+            var back = 1usize
+            while back <= ROW && back < kept && key(kept -% 1 -% back) > now { back += 1 }
+            if back <= ROW && back < kept {
+                astray -%= ROW
+                i -%= ROW
+                for _ in 0..back {
+                    kept -%= 1
+                    nth<Held<T>>(aside, astray).store(nth<Held<T>>(all, kept).load())
+                    astray +%= 1
+                }
+                last = key(kept -% 1)
+                continue
+            }
+        }
+        nth<Held<T>>(aside, astray).store(nth<Held<T>>(all, i).load())
+        astray +%= 1
+        i +%= 1
+        in_a_row +%= 1
+    }
+    sort_numbers(nth<Held<T>>(aside, 0), min(astray, n), order)
+    var to = n
+    while astray > 0 {
+        astray -%= 1
+        let x = nth<Held<T>>(aside, astray).load()
+        let wanted = order_number(x.it, order)
+        while kept > 0 && key(kept -% 1) > wanted {
+            kept -%= 1
+            to -%= 1
+            nth<Held<T>>(all, to).store(nth<Held<T>>(all, kept).load())
+        }
+        to -%= 1
+        nth<Held<T>>(all, to).store(x)
+    }
+    true
+}
+
 fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
@@ -1206,9 +1278,12 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
         return sort_unstable_with(p, n, |a, b| order_number(a, order) < order_number(b, order))
     }
     if is_far_from_order(p, n, order) {
-        let space = borrow_space(MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, piece<T>()))
+        let digits = MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, piece<T>())
+        let space = borrow_space(max(digits, n / FEW_ASTRAY))
         defer { space.end() }
-        sort_digits(p, n, space.at, order)
+        if n < RADIX_SMALLEST || !sort_astray(p, n, space.at, order) {
+            sort_digits(p, n, space.at, order)
+        }
     }
 }
 

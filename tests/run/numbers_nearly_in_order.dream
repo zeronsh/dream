@@ -1,0 +1,58 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        if sides == 0 { 0 } else { (self.state >> 33) % sides }
+    }
+}
+
+fn check<T: Ord + Copy>(name: str, all: Vec<T>)
+    needs Out, Alloc
+{
+    var a = all.clone()
+    a.sort()
+    var b = all.clone()
+    b.sort_by(|x, y| x.cmp(y))
+    var c = all.clone()
+    c.sort_unstable_by(|x, y| y.cmp(x))
+    c.reverse()
+    var d: Vec<T> = all.clone()
+    for i in 1..d.len { var j = i; while j > 0 && d[j] < d[j - 1] { d.swap(j, j - 1); j -= 1 } }
+    if a != d || b != d || c != d { Out.println("bad {name} {all.len}") }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var d = Dice { state: 99 }
+    var count = 0
+    for round in 0..400 {
+        let n = (100 + d.roll(if round % 80 == 0 { 9000 } else { 300 })) as usize
+        let (every, reach, kind) = (d.roll(60) + 1, d.roll(2 * n as u64) + 1, d.roll(6))
+        let all: Vec<u64> = (0..n)
+            .map(|i| match kind {
+                0 => if d.roll(every) == 0 { d.roll(reach) } else { i as u64 }
+                1 => if i % every as usize < 3 { i as u64 + reach } else { i as u64 }
+                2 => if i as u64 > n as u64 - n as u64 / (every + 2) {
+                    d.roll(reach)
+                } else {
+                    i as u64
+                }
+                3 => if (i as u64) < reach / 8 { n as u64 * 2 - i as u64 } else { i as u64 }
+                4 => (i as u64 + reach) % n as u64
+                _ => if d.roll(every) == 0 {
+                    if d.roll(2) == 0 { u64.MAX } else { 0 }
+                } else {
+                    i as u64 / 3
+                }
+            })
+            .collect()
+        check("u64", all)
+        check("i32", all.iter().map(|x| x as i32 - 50).collect())
+        check("u8", all.iter().map(|x| x as u8).collect())
+        check("i64", all.iter().map(|x| 0 - x as i64).collect())
+        count += 1
+    }
+    Out.println("{count} rounds")
+}
