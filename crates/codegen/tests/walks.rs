@@ -150,3 +150,86 @@ fn a_walk_through_records_visits_each_of_them() {
         }
     }
 }
+
+const WINDOWS: &str = "
+func @f(v0: ptr, v1: i64) -> i32x4 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i32 0
+  v4 = splat.i32x4 v3
+  jump b1(v2, v4)
+b1(v5: i64, v6: i32x4):
+  v7 = addr v0 + v5 * 1 + 0
+  v8 = load.i8x16 v7 + 0 align 1
+  v9 = load.i8x16 v7 + 64 align 1
+  v10 = shuffle v8, v9, xFIRST
+  v11 = zext.i16x8 v10
+  v12 = load.i16x8 v7 + 128 align 1
+  v13 = shuffle v11, v12, xSECOND
+  v14 = zext.i32x4 v13
+  v15 = xor v6, v14
+  v16 = iconst.i64 32
+  v17 = add v5, v16
+  v18 = cmp.ne v17, v1
+  br v18, b1(v17, v15), b2
+b2:
+  ret v15
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 96
+  v2 = call @f(v0, v1)
+  v3 = bitcast.i64x2 v2
+  v4 = extract v3, 0
+  v5 = extract v3, 1
+  store v5, v0 + 0 align 8
+  ret v4
+}
+";
+
+#[test]
+fn a_window_over_two_rows_takes_from_both() {
+    for first in [0, 4, 8, 9, 12, 16, 20] {
+        for second in [0, 4, 8, 12] {
+            let window = |from: usize, lanes: usize| (from..from + lanes).map(|k| format!("{k:02x}")).collect::<String>();
+            let m = parse_module(&WINDOWS.replace("FIRST", &window(first, 8)).replace("SECOND", &window(second, 4))).unwrap();
+            agree(m.clone(), m.find("main").unwrap(), (0..1024).map(|k| (k * 7 % 251) as u8).collect()).unwrap();
+        }
+    }
+}
+
+const FAR: &str = "
+func @f(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  v6 = addr v0 + v4 * 8 + 0
+  v7 = load.i64 v6 + -2147483640 align 8
+  v8 = load.i64 v6 + -2147483648 align 8
+  v9 = sub v7, v8
+  v10 = xor v5, v9
+  v11 = add v4, v3
+  v12 = cmp.ne v11, v1
+  br v12, b1(v11, v10), b2
+b2:
+  ret v10
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 5
+  v2 = ptrtoint.i64 v0
+  v3 = iconst.i64 2147483648
+  v4 = add v2, v3
+  v5 = inttoptr.ptr v4
+  v6 = call @f(v5, v1)
+  ret v6
+}
+";
+
+#[test]
+fn a_walk_reads_as_far_back_as_an_offset_goes() {
+    let m = parse_module(FAR).unwrap();
+    agree(m.clone(), m.find("main").unwrap(), (0..1024).map(|k| (k * 7 % 251) as u8).collect()).unwrap();
+}

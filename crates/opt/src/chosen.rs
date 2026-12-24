@@ -57,7 +57,7 @@ fn run(body: &mut Body) -> Change {
     let mut changed = false;
     for &b in &cfg.rpo {
         let known = match cfg.preds[b][..] {
-            [p] => after.get(&p).cloned().unwrap_or_default(),
+            [p] if !matches!(f.blocks[p].term, Term::Invoke { .. }) => after.get(&p).cloned().unwrap_or_default(),
             _ => vec![],
         };
         let (known, done) = block(f, b, known, &multiples);

@@ -1536,7 +1536,9 @@ impl Isel<'_, A64> {
             return;
         }
         let ty = self.ty(v);
-        if let Some(lanes) = self.lanes_from_memory(v) {
+        if !m.has(dream_ir::Mem::VOLATILE)
+            && let Some(lanes) = self.lanes_from_memory(v)
+        {
             let size = ty.scalar_bytes();
             let am = self.amode(p, off, super::address::NO_INDEX).within(m);
             for (k, x) in (0i32..).zip(lanes) {

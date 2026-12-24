@@ -500,7 +500,9 @@ impl Emitter<'_> {
             }
         }
         self.asm.load(form, t, Mem::Off(b, off));
-        self.remember(b, off, [t, t]);
+        if form != PRFM {
+            self.remember(b, off, [t, t]);
+        }
     }
     fn forget<const N: usize>(&mut self, places: [Loc; N]) {
         places.into_iter().filter_map(reg).filter(|r| !r.is_vec()).for_each(|r| self.notes.walked[r.enc() as usize] = 0);

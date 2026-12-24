@@ -1721,7 +1721,7 @@ impl Simplifier<'_> {
                     Cc::Slt | Cc::Sgt => (f.smin >= all.smin >> n && f.smax <= all.smax >> n, sext(k, w) as i128),
                     _ => (f.umax <= m >> n, k as i128),
                 };
-                if !holds || cc == Cc::Ult && k == 0 {
+                if !holds || cc == Cc::Ult && k == 0 || equality && k as u64 & mask(n as u32) != 0 {
                     return None;
                 }
                 let k = if matches!(cc, Cc::Slt | Cc::Ult) { ((k - 1) >> n) + 1 } else { k >> n };
