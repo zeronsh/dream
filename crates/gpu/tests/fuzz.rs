@@ -31,7 +31,7 @@ fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
     }
     let on = |way: Way| check_native(&c, &|m, f, mem| run_on(which, m, f, mem, way));
     on(way).or_else(|e| {
-        if which == Engine::Chrome {
+        if which != Engine::Vulkan {
             return Err(e);
         }
         on(Way::Hidden).map_err(|_| e)?;
@@ -56,10 +56,16 @@ fn optimized(campaign: Campaign) {
         campaign.expect_clean(&|c| check(Engine::Vulkan, c, Way::Optimized));
     }
 }
-fn in_chrome(campaign: Campaign, way: Way) {
-    if has_card(Engine::Chrome) {
-        campaign.expect_clean(&|c| check(Engine::Chrome, c, way));
+fn on(which: Engine, campaign: Campaign, way: Way) {
+    if has_card(which) {
+        campaign.expect_clean(&|c| check(which, c, way));
     }
+}
+fn in_chrome(campaign: Campaign, way: Way) {
+    on(Engine::Chrome, campaign, way);
+}
+fn by_metal(campaign: Campaign, way: Way) {
+    on(Engine::Metal, campaign, way);
 }
 
 #[test]
@@ -100,6 +106,23 @@ fn natives_in_chrome() {
 }
 
 #[test]
+fn programs_by_metal() {
+    by_metal(Campaign::new(first(), count(80)), Way::Optimized);
+}
+#[test]
+fn kernels_by_metal() {
+    by_metal(Campaign::kernels(first(), count(40)), Way::Optimized);
+}
+#[test]
+fn edges_by_metal() {
+    by_metal(Campaign::edges(first(), count(40)), Way::Plain);
+}
+#[test]
+fn natives_by_metal() {
+    by_metal(Campaign::native(first(), count(80)), Way::Optimized);
+}
+
+#[test]
 fn many_programs_are_run() {
     const LOOKS: u64 = 400;
     let share = |campaign: Campaign, way: Way| (0..LOOKS).filter(|seed| runs(&fitted(Engine::Vulkan, &campaign.case(*seed)), way)).count() as u64 * 100 / LOOKS;
@@ -117,7 +140,7 @@ fn why_programs_are_not_run() {
     for campaign in [Campaign::new(0, 0), Campaign::native(0, 0)] {
         for seed in 0..400 {
             let c = fitted(Engine::Vulkan, &campaign.case(seed));
-            let why = verify::module(&c.module).and_then(|_| common::prepared(&c.module, c.entry, Way::Optimized).map(|_| ()));
+            let why = verify::module(&c.module).and_then(|_| common::prepared(&c.module, c.entry, false, Way::Optimized).map(|_| ()));
             if let Err(e) = why {
                 *reasons.entry(e.chars().take(60).filter(|c| !c.is_ascii_digit()).collect()).or_default() += 1;
             }

@@ -678,6 +678,9 @@ pub fn card_call<A, R>(name: str, args: A) -> R
 @intrinsic("card_made")
 pub fn card_made<F>(function: F, stage: str, group: i32, what: str) -> [u8]
 
+@intrinsic("card_early")
+pub fn card_early<F>(function: F, stage: str, group: i32, given: usize) -> bool
+
 @intrinsic("for_size")
 pub fn for_size() -> bool
 

@@ -8,9 +8,11 @@ use dream_ir::{
 };
 
 pub const TROUBLE: &str = "gpu.trouble";
+pub const PUT: [&str; 3] = ["gpu.put8", "gpu.put16", "gpu.put32"];
 const RELAXED: Order = Order::Relaxed;
 const FEWEST_HALVED: usize = 6;
 const COPIED_AT_ONCE: i64 = 64;
+pub const MOST_TERMS: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -26,17 +28,36 @@ pub struct Trouble {
     pub span: Span,
 }
 
+#[derive(Clone, Default)]
+struct Form {
+    terms: Vec<(Value, u32)>,
+    disp: i64,
+}
+
+impl Form {
+    fn fits(self) -> Option<Form> {
+        (self.terms.len() <= MOST_TERMS && i32::try_from(self.disp * 4).is_ok() && self.terms.iter().all(|t| t.1 < 1 << 28)).then_some(self)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Spot {
+    Word(Value),
+    Formed(i64),
+}
+
 struct Legal<'a> {
     m: &'a Module,
     old: &'a Function,
     places: Places,
     lanes: IndexVec<Value, Vec<Part>>,
+    forms: IndexVec<Value, Option<Form>>,
     blocks: IndexVec<Block, Block>,
     s: Words<'a>,
     calls: &'a mut Module,
     troubles: &'a mut Vec<Trouble>,
     fails: FxHashMap<Trouble, Block>,
-    split: Vec<Root>,
+    puts_bytes: bool,
     span: Span,
 }
 
@@ -46,7 +67,7 @@ enum Access {
     Store(Value),
 }
 
-pub fn legal(m: &Module, id: FuncId, troubles: &mut Vec<Trouble>) -> Answer<Module> {
+pub fn legal(m: &Module, id: FuncId, puts_bytes: bool, troubles: &mut Vec<Trouble>) -> Answer<Module> {
     let f = m.bodies[id].as_ref().expect("a shader has a body");
     let mut f = f.clone();
     if f.has_wider_or_masked(Type::MAX_BYTES) {
@@ -79,12 +100,13 @@ pub fn legal(m: &Module, id: FuncId, troubles: &mut Vec<Trouble>) -> Answer<Modu
         old: &f,
         places,
         lanes: IndexVec::from_elem(vec![], f.values.len()),
+        forms: IndexVec::from_elem(None, f.values.len()),
         blocks,
         s: Words { b: Builder::at(&mut new, Function::ENTRY) },
         calls: &mut out,
         troubles,
         fails: FxHashMap::default(),
-        split,
+        puts_bytes,
         span: Span::NONE,
     };
     l.run()?;
@@ -167,6 +189,7 @@ impl Legal<'_> {
                     self.s.b.f.blocks[to].insts.push(zero);
                     let lo = self.s.b.f.insts[zero].first;
                     self.set_one(v, ty, lo);
+                    self.forms[v] = Some(Form::default());
                     continue;
                 }
                 let lo = self.s.b.f.add_param(to, Type::I32);
@@ -556,15 +579,15 @@ impl Legal<'_> {
             MemCmp(a, b, n) => self.compare_bytes(r, a, b, n, false)?,
             AtomicLoad(ty, p, _) => {
                 self.is_atomic(ty)?;
-                let at = self.word_at(p)?;
-                let v = self.at_place(p, at, &[Type::I32], |s, root, r| vec![if r.is_own() { s.b.load(Type::I32, root, 0) } else { s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED)) }])?;
+                let at = self.word_at(p);
+                let v = self.at_place(p, at, &[Type::I32], |s, root, own| vec![if own { s.b.load(Type::I32, root, 0) } else { s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED)) }])?;
                 self.set_one(r, ty, v[0]);
             }
             AtomicStore(v, p, _) => {
                 self.is_atomic(self.old.ty(v))?;
-                let (at, v) = (self.word_at(p)?, self.low(v));
-                self.at_place(p, at, &[], |s, root, r| {
-                    if r.is_own() {
+                let (at, v) = (self.word_at(p), self.low(v));
+                self.at_place(p, at, &[], |s, root, own| {
+                    if own {
                         s.b.store(v, root, 0);
                     } else {
                         s.b.emit(Inst::AtomicStore(v, root, RELAXED));
@@ -574,9 +597,9 @@ impl Legal<'_> {
             }
             AtomicRmw(o, p, v, _) => {
                 self.is_atomic(ty)?;
-                let (at, v) = (self.word_at(p)?, self.low(v));
-                let old = self.at_place(p, at, &[Type::I32], |s, root, r| {
-                    if !r.is_own() {
+                let (at, v) = (self.word_at(p), self.low(v));
+                let old = self.at_place(p, at, &[Type::I32], |s, root, own| {
+                    if !own {
                         return vec![s.b.ins(Inst::AtomicRmw(o, root, v, RELAXED))];
                     }
                     let old = s.b.load(Type::I32, root, 0);
@@ -595,9 +618,9 @@ impl Legal<'_> {
             }
             CmpXchg(p, e, x, _) => {
                 self.is_atomic(ty)?;
-                let (at, e, x) = (self.word_at(p)?, self.low(e), self.low(x));
-                let old = self.at_place(p, at, &[Type::I32, Type::B1], |s, root, r| {
-                    if !r.is_own() {
+                let (at, e, x) = (self.word_at(p), self.low(e), self.low(x));
+                let old = self.at_place(p, at, &[Type::I32, Type::B1], |s, root, own| {
+                    if !own {
                         let (v, hit) = s.b.ins2(Inst::CmpXchg(root, e, x, RELAXED));
                         return vec![v, hit];
                     }
@@ -736,8 +759,10 @@ impl Legal<'_> {
         let unit = |k: i64| if in_bytes { k } else { k / 4 };
         let Some((base, index, scale)) = from else {
             let lo = self.s.int(unit(disp as i64));
+            self.forms[r] = (disp % 4 == 0).then_some(Form { terms: vec![], disp: disp as i64 / 4 });
             return self.set_one(r, ty, lo);
         };
+        self.forms[r] = self.formed(base, index, scale, disp);
         let mut own = self.place_as(base, r);
         if index.is_some() {
             let k = self.low(index);
@@ -754,6 +779,24 @@ impl Legal<'_> {
             own.lo = self.s.with(BinOp::Add, own.lo, unit(disp as i64));
         }
         self.set(r, vec![Part { ty, ..own }]);
+    }
+    fn formed(&mut self, base: Value, index: Value, scale: u32, disp: i32) -> Option<Form> {
+        let mut form = self.forms[base].clone()?;
+        if disp % 4 != 0 {
+            return None;
+        }
+        form.disp += disp as i64 / 4;
+        if index.is_some() {
+            if scale % 4 != 0 {
+                return None;
+            }
+            let k = self.low(index);
+            match form.terms.iter().position(|t| t.1 == scale / 4) {
+                Some(at) => form.terms[at].0 = self.s.add(form.terms[at].0, k),
+                None => form.terms.push((k, scale / 4)),
+            }
+        }
+        form.fits()
     }
     fn compared(&mut self, cc: Cc, a: Value, b: Value) -> Answer<Value> {
         let (p, q) = (self.places.of[a].clone(), self.places.of[b].clone());
@@ -783,7 +826,7 @@ impl Legal<'_> {
             Root::Global(g) => self.s.b.ins(Inst::GlobalAddr(g, 0)),
         }
     }
-    fn at_place(&mut self, p: Value, word: Value, gives: &[Type], mut f: impl FnMut(&mut Words, Value, Root) -> Vec<Value>) -> Answer<Vec<Value>> {
+    fn at_place(&mut self, p: Value, spot: Spot, gives: &[Type], mut f: impl FnMut(&mut Words, Value, bool) -> Vec<Value>) -> Answer<Vec<Value>> {
         if self.places.lost[p] {
             return self.refuse("reaches memory through an address that comes out of memory");
         }
@@ -809,9 +852,8 @@ impl Legal<'_> {
                 self.s.b.switch_to(own);
             }
             let root = self.root(*r);
-            let index = self.s.b.cast(CastOp::Zext, Type::I64, word);
-            let at = self.s.b.addr(root, index, 4, 0);
-            let values = f(&mut self.s, at, *r);
+            let at = self.spotted(p, root, spot);
+            let values = f(&mut self.s, at, matches!(r, Root::Slot(_)));
             let Some((end, _)) = &end else { return Ok(values) };
             self.s.b.jump(*end, &values);
             if next.is_some() {
@@ -822,7 +864,19 @@ impl Legal<'_> {
         self.s.b.switch_to(end);
         Ok(values)
     }
-    fn word(&mut self, p: Value, at: Value, ty: Type, what: Access) -> Answer<Value> {
+    fn spotted(&mut self, p: Value, root: Value, spot: Spot) -> Value {
+        let (terms, disp) = match spot {
+            Spot::Word(w) => (vec![(w, 1)], 0),
+            Spot::Formed(disp) => (self.forms[p].as_ref().unwrap().terms.clone(), disp),
+        };
+        let mut at = root;
+        for (k, (x, scale)) in terms.iter().enumerate() {
+            let index = self.s.b.cast(CastOp::Zext, Type::I64, *x);
+            at = self.s.b.addr(at, index, scale * 4, if k + 1 == terms.len() { disp as i32 * 4 } else { 0 });
+        }
+        if terms.is_empty() { self.s.b.addr(root, Value::NONE, 1, disp as i32 * 4) } else { at }
+    }
+    fn word(&mut self, p: Value, at: Spot, ty: Type, what: Access) -> Answer<Value> {
         let m = Mem::align(4);
         let gives = [ty];
         let split = self.split.clone();
@@ -844,31 +898,41 @@ impl Legal<'_> {
         })?;
         Ok(r.first().copied().unwrap_or(Value::NONE))
     }
-    fn word_at(&mut self, p: Value) -> Answer<Value> {
+    fn word_at(&mut self, p: Value) -> Spot {
+        if let Some(form) = &self.forms[p] {
+            return Spot::Formed(form.disp);
+        }
         let at = self.low(p);
-        Ok(if self.places.of[p].in_bytes { self.s.with(BinOp::LShr, at, 2) } else { at })
+        Spot::Word(if self.places.of[p].in_bytes { self.s.with(BinOp::LShr, at, 2) } else { at })
     }
     fn byte_at(&mut self, p: Value, o: i64) -> Value {
         let at = self.low(p);
         let at = if self.places.of[p].in_bytes { at } else { self.s.with(BinOp::Shl, at, 2) };
         if o == 0 { at } else { self.s.with(BinOp::Add, at, o) }
     }
-    fn places_of_words(&mut self, p: Value, o: i64, aligned: bool) -> Option<Box<dyn Fn(&mut Words, i64) -> Value>> {
+    fn places_of_words(&mut self, p: Value, o: i64, aligned: bool) -> Option<Box<dyn Fn(&mut Words, i64) -> Spot>> {
+        if let Some(form) = &self.forms[p]
+            && o % 4 == 0
+            && i32::try_from((form.disp + o / 4) * 4 + 1024).is_ok()
+        {
+            let at = form.disp + o / 4;
+            return Some(Box::new(move |_, k| Spot::Formed(at + k)));
+        }
         if !self.places.of[p].in_bytes && o % 4 == 0 {
             let at = self.low(p);
-            return Some(Box::new(move |s, k| if o / 4 + k == 0 { at } else { s.with(BinOp::Add, at, o / 4 + k) }));
+            return Some(Box::new(move |s, k| Spot::Word(if o / 4 + k == 0 { at } else { s.with(BinOp::Add, at, o / 4 + k) })));
         }
         if aligned {
             let at = self.byte_at(p, o);
             let at = self.s.with(BinOp::LShr, at, 2);
-            return Some(Box::new(move |s, k| if k == 0 { at } else { s.with(BinOp::Add, at, k) }));
+            return Some(Box::new(move |s, k| Spot::Word(if k == 0 { at } else { s.with(BinOp::Add, at, k) })));
         }
         None
     }
 
     fn part_from(&mut self, p: Value, at: Value, bits: u32, aligned: bool) -> Answer<Value> {
         let index = self.s.with(BinOp::LShr, at, 2);
-        let low = self.word(p, index, Type::I32, Access::Load)?;
+        let low = self.word(p, Spot::Word(index), Type::I32, Access::Load)?;
         let sh = self.s.with(BinOp::And, at, 3);
         let sh = self.s.with(BinOp::Shl, sh, 3);
         let first = self.s.bin(BinOp::LShr, low, sh);
@@ -877,13 +941,20 @@ impl Legal<'_> {
         }
         let last = self.s.with(BinOp::Add, at, bits as i64 / 8 - 1);
         let index = self.s.with(BinOp::LShr, last, 2);
-        let high = self.word(p, index, Type::I32, Access::Load)?;
+        let high = self.word(p, Spot::Word(index), Type::I32, Access::Load)?;
         let high = self.s.with(BinOp::Shl, high, 1);
         let rest = self.s.with(BinOp::Xor, sh, 31);
         let high = self.s.bin(BinOp::Shl, high, rest);
         Ok(self.s.or(first, high))
     }
     fn part_to(&mut self, p: Value, at: Value, v: Value, bits: u32, aligned: bool) -> Answer<()> {
+        if self.puts_bytes && !self.places.lost[p] && matches!(self.places.of[p].roots[..], [Root::Param(_)]) {
+            let root = self.root(self.places.of[p].roots[0]);
+            let of = |v: Value| self.s.b.f.ty(v);
+            let g = declared(self.calls, PUT[bits as usize / 16], &[of(root), Type::I32, Type::I32], &[], false);
+            self.s.b.call(Callee::Func(g), &[], &[root, at, v]);
+            return Ok(());
+        }
         let mask = if bits == 32 { -1 } else { (1i64 << bits) - 1 };
         let v = self.s.with(BinOp::And, v, mask);
         let index = self.s.with(BinOp::LShr, at, 2);
@@ -907,21 +978,10 @@ impl Legal<'_> {
         self.merge(p, index, own, put)
     }
     fn merge(&mut self, p: Value, index: Value, own: Value, put: Value) -> Answer<()> {
-        let split = self.split.clone();
-        self.at_place(p, index, &[], |s, root, r| {
-            if split.contains(&r) {
-                let old = s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED));
-                let other = s.xor(old, put);
-                let turned = s.and(other, own);
-                s.b.ins(Inst::AtomicRmw(RmwOp::Xor, root, turned, RELAXED));
-                return vec![];
-            }
-            let old = s.b.load(Type::I32, root, 0);
-            let kept = s.bin(BinOp::AndNot, old, own);
-            let new = s.or(kept, put);
-            s.b.store(new, root, 0);
-            vec![]
-        })?;
+        let old = self.word(p, Spot::Word(index), Type::I32, Access::Load)?;
+        let kept = self.s.bin(BinOp::AndNot, old, own);
+        let new = self.s.or(kept, put);
+        self.word(p, Spot::Word(index), Type::I32, Access::Store(new))?;
         Ok(())
     }
 
@@ -1038,12 +1098,13 @@ impl Legal<'_> {
             let (to, from) = (self.low(d), self.low(s));
             if size <= COPIED_AT_ONCE {
                 let mut words = vec![];
+                let (from, to) = (self.places_of_words(s, 0, true).unwrap(), self.places_of_words(d, 0, true).unwrap());
                 for k in 0..size / 4 {
-                    let at = self.s.with(BinOp::Add, from, k);
+                    let at = from(&mut self.s, k);
                     words.push(self.word(s, at, Type::I32, Access::Load)?);
                 }
                 for (k, w) in words.into_iter().enumerate() {
-                    let at = self.s.with(BinOp::Add, to, k as i64);
+                    let at = to(&mut self.s, k as i64);
                     self.word(d, at, Type::I32, Access::Store(w))?;
                 }
                 return Ok(());
@@ -1053,9 +1114,9 @@ impl Legal<'_> {
             return self.counted(count, |x, k| {
                 let k = x.turned(k, count, back);
                 let at = x.s.add(from, k);
-                let w = x.word(s, at, Type::I32, Access::Load)?;
+                let w = x.word(s, Spot::Word(at), Type::I32, Access::Load)?;
                 let at = x.s.add(to, k);
-                x.word(d, at, Type::I32, Access::Store(w)).map(|_| ())
+                x.word(d, Spot::Word(at), Type::I32, Access::Store(w)).map(|_| ())
             });
         }
         let (to, from) = (self.byte_at(d, 0), self.byte_at(s, 0));
@@ -1084,8 +1145,9 @@ impl Legal<'_> {
             let word = self.s.with(BinOp::Mul, byte, 0x0101_0101);
             let to = self.low(d);
             if size <= COPIED_AT_ONCE {
+                let to = self.places_of_words(d, 0, true).unwrap();
                 for k in 0..size / 4 {
-                    let at = self.s.with(BinOp::Add, to, k);
+                    let at = to(&mut self.s, k);
                     self.word(d, at, Type::I32, Access::Store(word))?;
                 }
                 return Ok(());
@@ -1093,7 +1155,7 @@ impl Legal<'_> {
             let count = self.s.int(size / 4);
             return self.counted(count, |x, k| {
                 let at = x.s.add(to, k);
-                x.word(d, at, Type::I32, Access::Store(word)).map(|_| ())
+                x.word(d, Spot::Word(at), Type::I32, Access::Store(word)).map(|_| ())
             });
         }
         let to = self.byte_at(d, 0);

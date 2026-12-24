@@ -103,6 +103,7 @@ pub enum Part {
     TestsPlace,
     Exports,
     Block(dream_ir::BlockOp),
+    Early,
     ConstEval(u32),
     Extern(Symbol, u8),
     Import(Symbol, &'static dream_ir::Sig),
@@ -1192,6 +1193,7 @@ impl<'a> Cx<'a> {
             Part::TestTable => s = "run_test".into(),
             Part::TestsPlace => s = format!("{EXPORT_PREFIX}tests"),
             Part::Block(op) => s = format!("bytes.{op}"),
+            Part::Early => s += ".early",
             Part::ConstEval(i) => s += &format!(".const{i}"),
             Part::Called => match self.exported(k.def) {
                 Some(name) => s = format!("{EXPORT_PREFIX}{name}"),

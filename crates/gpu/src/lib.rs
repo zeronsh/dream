@@ -1,14 +1,23 @@
+mod ahead;
+mod alike;
 mod checks;
+mod early;
 mod legal;
 mod lent;
+mod numbers;
 mod places;
+mod rounds;
 mod shader;
+mod shapes;
 mod spirv;
+mod sums;
 mod text;
+mod top;
 mod tree;
 mod turn;
 mod words;
 
+pub use early::{Early, done_early};
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use shader::{Access, Input, Interface, Output, Stage};
 pub use spirv::Vulkan;
@@ -17,6 +26,7 @@ pub use text::Tongue;
 use dream_base::Span;
 use dream_ir::{Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
 use dream_opt::ipo::inline;
+use dream_opt::pm::Change;
 use dream_opt::{Opts, Pass, control, dce, memory, optimize_with, promote, ranges, simplify};
 use shader::Shader;
 
@@ -60,6 +70,7 @@ const AFTER: &[Pass] = &[
     control::CLEAN_CFG,
 ];
 
+const WRITTEN_OUT: Pass = Pass { name: "write-out-for-cards", run: |b| Change::cfg(ahead::write_out_what_asks(&mut b.f)) };
 const KNOWN: &str = "gpu.known";
 const DEEPEST: usize = 120;
 
@@ -110,22 +121,41 @@ pub fn simplified(m: &mut Module) {
     }
     m.bodies.iter_mut().flatten().for_each(lent::read_in_place);
     optimize_with(m, &Opts::default(), MIDDLE);
+    m.bodies.iter_mut().flatten().for_each(ahead::ask_for_all);
+    optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
+    for _ in 0..ahead::LEVELS_WRITTEN_OUT {
+        optimize_with(m, &Opts::default(), &[WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]);
+    }
+    m.bodies.iter_mut().flatten().for_each(ahead::ask_before_loops);
+    optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
 
-pub fn ready(m: &Module, id: FuncId) -> Result<Ready, Refusal> {
+pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal> {
     let mut troubles = vec![];
-    let mut module = legal::legal(m, id, &mut troubles)?;
+    let mut module = legal::legal(m, id, puts_bytes, &mut troubles)?;
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     checks::twins(f);
     checks::either(f);
     optimize_with(&mut module, &Opts::default(), AFTER);
-    let mut module = legal::legal(&module, FuncId(0), &mut troubles)?;
+    let mut module = legal::legal(&module, FuncId(0), puts_bytes, &mut troubles)?;
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let mut f = module.bodies[FuncId(0)].take().unwrap();
     checks::together(&module, &mut f);
-    let f = module.bodies[FuncId(0)].insert(f);
+    f.blocks.iter_mut().for_each(|b| {
+        if let Term::Br { then, els, .. } = b.term
+            && then.block == els.block
+            && then.args.is_empty()
+        {
+            b.term = Term::Jump(then);
+        }
+    });
+    numbers::take_no_more_than_there_is(&mut f);
+    module.bodies[FuncId(0)] = Some(f);
+    optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
+    let f = module.bodies[FuncId(0)].as_mut().unwrap();
+    numbers::carry_as_numbers(f);
     tree::settle_edges(f);
     f.compact();
     Ok(Ready { module, troubles })
@@ -158,24 +188,54 @@ impl Ready {
                 Inst::Load(_, p, ..) => note(p, Access::Reads),
                 Inst::Store(_, p, ..) => note(p, Access::Writes),
                 Inst::AtomicLoad(_, p, _) | Inst::AtomicStore(_, p, _) | Inst::AtomicRmw(_, p, ..) | Inst::CmpXchg(p, ..) => note(p, Access::Shares),
-                Inst::Call(Callee::Func(_), args) => f.vals[args].iter().filter(|v| f.ty(**v).is_ptr()).for_each(|v| note(*v, Access::Reads)),
+                Inst::Call(Callee::Func(g), args) => {
+                    let how = if legal::PUT.contains(&&self.module.decls[g].name[..]) { Access::Writes } else { Access::Reads };
+                    f.vals[args].iter().filter(|v| f.ty(**v).is_ptr()).for_each(|v| note(*v, how));
+                }
                 _ => {}
             }
         }
         found
     }
+    pub fn reads_of(&self, param: usize, all: u32) -> u32 {
+        let f = self.function();
+        let mut read = 0;
+        for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            let mut end = 0u64;
+            let mut is_known = true;
+            let mut p = match f.insts[*i].op {
+                Inst::Load(ty, p, off, _) => {
+                    end = ty.bytes() as u64 + off as u64;
+                    p
+                }
+                _ => continue,
+            };
+            while let Some(Inst::Addr { base, index, disp, .. }) = f.def_inst(p) {
+                is_known &= index.is_none() && disp >= 0;
+                end += disp.max(0) as u64;
+                p = base;
+            }
+            if f.values[p].def == dream_ir::Def::Param(Function::ENTRY, param as u32) {
+                read = read.max(if is_known { end.min(all as u64) as u32 } else { all });
+            }
+        }
+        read
+    }
     pub fn function(&self) -> &Function {
         self.module.bodies[FuncId(0)].as_ref().unwrap()
     }
     pub fn write(&self, face: &Interface, name: &str, to: &Target) -> Result<Code, Refusal> {
-        let f = self.function();
-        let tree = tree::tree(f);
         let text = matches!(to, Target::Text(_));
+        let mut f = self.function().clone();
+        sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
+        top::ask_at_the_top(&mut f);
+        let f = &f;
+        let tree = tree::tree(f);
         if text && tree::depth(&tree.steps) > DEEPEST {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {DEEPEST} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
-        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else { &spirv::repeats }, text)?;
+        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal))?;
         Ok(match to {
             Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),
@@ -200,7 +260,7 @@ fn leaves_at_once(f: &mut Function, b: Block, kept: usize) -> bool {
 }
 
 pub fn make(m: &Module, id: FuncId, face: &Interface, name: &str, to: &Target) -> Result<Made, Refusal> {
-    let ready = ready(m, id)?;
+    let ready = ready(m, id, *to == Target::Text(Tongue::Metal))?;
     Ok(Made { code: ready.write(face, name, to)?, troubles: ready.troubles })
 }
 

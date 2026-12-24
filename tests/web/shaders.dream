@@ -160,6 +160,7 @@ fn letters()
     defer counts.destroy()
     compute(|mut pass| {
         for _ in 0..3 { pass.run(tally.times(text.len, text.bytes(), mut counts)) }
+        pass.run(tally.times(64, text.bytes(), mut counts))
     })
     var many = [0u32; 8]
     counts.read(mut many)?

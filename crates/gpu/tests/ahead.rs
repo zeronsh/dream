@@ -1,0 +1,373 @@
+use dream_gpu::{done_early, simplified};
+use dream_interp::rng::Rng;
+use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
+use dream_ir::*;
+
+const GIVEN: usize = 8;
+const INPUTS: u64 = 16;
+const LIMITS: Limits = Limits { fuel: 200_000, memory: 1 << 20, depth: 8, stack: 1 << 16 };
+
+struct Made<'a, 'f> {
+    r: &'a mut Rng,
+    b: Builder<'f>,
+    pool: Vec<Value>,
+    given: Vec<Value>,
+    data: Value,
+    out: Value,
+    sum: Slot,
+    left: u32,
+}
+
+impl Made<'_, '_> {
+    fn one_of<T: Copy>(&mut self, all: &[T]) -> T {
+        all[self.r.below(all.len())]
+    }
+    fn chance(&mut self, of: usize) -> bool {
+        self.r.below(of) == 0
+    }
+    fn int(&mut self, k: i64) -> Value {
+        self.b.iconst(Type::I32, k)
+    }
+    fn leaf(&mut self) -> Value {
+        match self.r.below(8) {
+            0 => {
+                let k = self.one_of(&[0, 1, 2, 3, 7, 8, 16, -1, i32::MAX as i64, i32::MIN as i64]);
+                self.int(k)
+            }
+            1 | 2 => {
+                let all = self.given.clone();
+                self.one_of(&all)
+            }
+            _ => {
+                let near = self.pool.len().saturating_sub(6);
+                let all = if self.chance(3) { self.pool.clone() } else { self.pool[near..].to_vec() };
+                self.one_of(&all)
+            }
+        }
+    }
+    fn small(&mut self) -> Value {
+        if self.chance(3) {
+            let k = self.r.below(7) as i64;
+            return self.int(k);
+        }
+        let all = self.given[1..].to_vec();
+        let v = self.one_of(&all);
+        if self.chance(3) {
+            return v;
+        }
+        let k = self.r.below(9) as i64;
+        let most = self.int(k);
+        self.b.bin(BinOp::UMin, v, most)
+    }
+    fn expr(&mut self, depth: u32) -> Value {
+        use BinOp::*;
+        if depth == 0 || self.chance(4) {
+            return self.leaf();
+        }
+        let x = self.expr(depth - 1);
+        let v = match self.r.below(16) {
+            0..=5 => {
+                let y = self.expr(depth - 1);
+                let op = self.one_of(&[CkOp::UAdd, CkOp::UAdd, CkOp::USub, CkOp::UMul, CkOp::SAdd, CkOp::SSub, CkOp::SMul]);
+                self.b.ins(Inst::Ck(op, x, y))
+            }
+            6 | 7 => {
+                let y = self.leaf();
+                let op = self.one_of(&[Add, Sub, Mul, UMin, UMax, SMin, SMax, Xor, Or]);
+                self.b.bin(op, x, y)
+            }
+            8 | 9 => {
+                let y = self.leaf();
+                let zero = self.int(0);
+                let fits = self.b.cmp(Cc::Ne, y, zero);
+                self.b.emit(Inst::Check(fits, TrapCode::DivZero));
+                let op = self.one_of(&[UDiv, URem, URem]);
+                self.b.bin(op, x, y)
+            }
+            10 => {
+                let k = self.one_of(&[1, 2, 5, 16]);
+                let y = self.int(k);
+                let op = self.one_of(&[Shl, LShr, AShr, And, SRem, SDiv]);
+                self.b.bin(op, x, y)
+            }
+            11 | 12 => {
+                let c = self.cond();
+                let (p, q) = (self.leaf(), x);
+                self.b.ins(Inst::Select(c, p, q))
+            }
+            _ => self.read(x),
+        };
+        self.pool.push(v);
+        v
+    }
+    fn cond(&mut self) -> Value {
+        let (x, y) = (self.leaf(), self.leaf());
+        let cc = self.one_of(&[Cc::Ult, Cc::Ult, Cc::Ule, Cc::Ugt, Cc::Eq, Cc::Ne, Cc::Slt, Cc::Sge]);
+        let c = self.b.cmp(cc, x, y);
+        if self.chance(4) {
+            let d = self.b.cmp(Cc::Ne, y, x);
+            let op = self.one_of(&[BinOp::And, BinOp::Or]);
+            return self.b.bin(op, c, d);
+        }
+        c
+    }
+    fn place(&mut self, base: Value, len: Value, x: Value) -> Value {
+        let signed = self.chance(4);
+        let wide = self.b.cast(if signed { CastOp::Sext } else { CastOp::Zext }, Type::I64, x);
+        let fits = if signed || self.chance(2) {
+            let len = self.b.cast(CastOp::Zext, Type::I64, len);
+            self.b.cmp(Cc::Ult, wide, len)
+        } else {
+            self.b.cmp(Cc::Ult, x, len)
+        };
+        self.b.emit(Inst::Check(fits, TrapCode::Bounds));
+        self.b.addr(base, wide, 4, 0)
+    }
+    fn read(&mut self, x: Value) -> Value {
+        let p = self.place(self.data, self.given[0], x);
+        self.b.load(Type::I32, p, 0)
+    }
+    fn block(&mut self, depth: u32) {
+        let mark = self.pool.len();
+        for _ in 0..1 + self.r.below(3) {
+            self.statement(depth);
+        }
+        self.pool.truncate(mark);
+    }
+    fn loops(&mut self, depth: u32) {
+        let start = if self.chance(2) { self.int(0) } else { self.small() };
+        let limit = if self.chance(5) { self.leaf() } else { self.small() };
+        let step = if self.chance(4) { self.one_of(&[2, 3, -1]) } else { 1 };
+        let step = if self.chance(9) { self.small() } else { self.int(step) };
+        let cc = self.one_of(&[Cc::Ult, Cc::Ult, Cc::Ult, Cc::Slt, Cc::Ne, Cc::Ule]);
+        let (head, body, end) = (self.b.block(), self.b.block(), self.b.block());
+        let i = self.b.f.add_param(head, Type::I32);
+        self.b.jump(head, &[start]);
+        self.b.switch_to(head);
+        let stays = self.b.cmp(cc, i, limit);
+        self.b.br(stays, body, &[], end, &[]);
+        self.b.switch_to(body);
+        let mark = self.pool.len();
+        self.pool.push(i);
+        self.block(depth);
+        if self.chance(5) {
+            let c = self.cond();
+            let on = self.b.block();
+            self.b.br(c, end, &[], on, &[]);
+            self.b.switch_to(on);
+            self.block(depth);
+        }
+        let next = match self.r.below(4) {
+            0 => self.b.ins(Inst::Ck(CkOp::UAdd, i, step)),
+            1 => self.b.ins(Inst::Ck(CkOp::SAdd, i, step)),
+            _ => self.b.bin(BinOp::Add, i, step),
+        };
+        self.b.jump(head, &[next]);
+        self.pool.truncate(mark);
+        self.b.switch_to(end);
+    }
+    fn statement(&mut self, depth: u32) {
+        if self.left == 0 {
+            return;
+        }
+        self.left -= 1;
+        match self.r.below(if depth == 0 { 5 } else { 10 }) {
+            0..=2 => {
+                let x = self.expr(2);
+                let p = self.b.ins(Inst::SlotAddr(self.sum, 0));
+                let old = self.b.load(Type::I32, p, 0);
+                let new = if self.chance(3) { self.b.ins(Inst::Ck(CkOp::UAdd, old, x)) } else { self.b.bin(BinOp::Add, old, x) };
+                self.b.store(new, p, 0);
+            }
+            3 => {
+                let (x, v) = (self.expr(2), self.leaf());
+                let p = self.place(self.out, self.given[0], x);
+                self.b.store(v, p, 0);
+            }
+            4 => {
+                let v = self.expr(3);
+                self.pool.push(v);
+            }
+            5 | 6 => {
+                let c = self.cond();
+                let (yes, no, end) = (self.b.block(), self.b.block(), self.b.block());
+                let v = self.b.f.add_param(end, Type::I32);
+                self.b.br(c, yes, &[], no, &[]);
+                for side in [yes, no] {
+                    self.b.switch_to(side);
+                    let mark = self.pool.len();
+                    if side == yes || self.chance(2) {
+                        self.block(depth - 1);
+                    }
+                    let own = self.expr(1);
+                    self.b.jump(end, &[own]);
+                    self.pool.truncate(mark);
+                }
+                self.b.switch_to(end);
+                self.pool.push(v);
+            }
+            _ => self.loops(depth - 1),
+        }
+    }
+}
+
+fn program(seed: u64) -> Module {
+    let mut m = Module::default();
+    let pointer = Param { flags: Param::NOALIAS, ..Param::new(m.pointer()) };
+    let sig = Sig { params: vec![pointer, pointer, pointer, Param::new(Type::I32)], ..Sig::default() };
+    let id = m.declare("shader", sig.clone(), FuncAttrs::default());
+    let mut f = Function { sig, ..Function::default() };
+    let mut b = Builder::start(&mut f);
+    let (from, data, out, index) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    let sum = b.slot(4, 4);
+    let given: Vec<Value> = (0..GIVEN).map(|k| b.load(Type::I32, from, k as i32 * 4)).collect();
+    let (left, start) = (b.block(), b.block());
+    let is_past = b.cmp(Cc::Uge, index, given[4]);
+    b.br(is_past, left, &[], start, &[]);
+    b.switch_to(left);
+    b.ret(&[]);
+    b.switch_to(start);
+    let p = b.ins(Inst::SlotAddr(sum, 0));
+    let zero = b.iconst(Type::I32, 0);
+    b.store(zero, p, 0);
+    let mut r = Rng::new(seed);
+    let mut x = Made { r: &mut r, b, pool: vec![index, given[2], given[3]], given, data, out, sum, left: 9 };
+    if x.chance(2) {
+        let own = x.int(1);
+        let by = x.b.bin(BinOp::UMax, x.given[2], own);
+        let (row, column) = (x.b.bin(BinOp::UDiv, index, by), x.b.bin(BinOp::URem, index, by));
+        x.pool.extend([row, column]);
+    }
+    if x.chance(3) {
+        let (yes, end) = (x.b.block(), x.b.block());
+        let zero = x.b.iconst(Type::I32, 0);
+        let (by, of) = (x.given[5], x.given[6]);
+        let is_some = x.b.cmp(Cc::Ne, by, zero);
+        let got = x.b.f.add_param(end, Type::I32);
+        x.b.br(is_some, yes, &[], end, &[zero]);
+        x.b.switch_to(yes);
+        let part = x.b.bin(BinOp::UDiv, of, by);
+        x.b.jump(end, &[part]);
+        x.b.switch_to(end);
+        x.pool.push(got);
+    }
+    for _ in 0..3 {
+        x.statement(2);
+    }
+    let p = x.b.ins(Inst::SlotAddr(sum, 0));
+    let last = x.b.load(Type::I32, p, 0);
+    let own = x.b.cast(CastOp::Zext, Type::I64, index);
+    let fits = x.b.cmp(Cc::Ult, index, x.given[0]);
+    x.b.emit(Inst::Check(fits, TrapCode::Bounds));
+    let p = x.b.addr(out, own, 4, 0);
+    x.b.store(last, p, 0);
+    x.b.ret(&[]);
+    m.define(id, f);
+    m
+}
+
+fn values(r: &mut Rng) -> [u32; GIVEN] {
+    let mut all = [0; GIVEN].map(|_: u32| match r.below(12) {
+        0 => u32::MAX - r.below(3) as u32,
+        1 => i32::MAX as u32 - r.below(2) as u32,
+        2 | 3 => r.below(70) as u32,
+        _ => r.below(9) as u32,
+    });
+    let (wide, high) = (1 + r.below(8) as u32, 1 + r.below(8) as u32);
+    all[0] = wide * high;
+    if r.below(4) > 0 {
+        (all[2], all[3]) = (wide, high);
+    }
+    if r.below(4) > 0 {
+        all[4] = wide * high;
+    }
+    all
+}
+
+const EARLY: usize = 4;
+
+fn worked_out(early: &Module, given: &[u32]) -> Vec<u32> {
+    let mut all = given.to_vec();
+    all.resize(GIVEN + EARLY, 0);
+    let mut k = Machine::with(early, LIMITS, Box::new(NoHost)).unwrap();
+    let block = k.buffer(&all.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>(), 16).unwrap();
+    let out = k.call(early.find("early").unwrap(), &[block]);
+    assert!(matches!(out, Outcome::Returned(_)), "what is done early ends with {out:?}\n{early}");
+    k.read(block, all.len() as u64 * 4).unwrap().0.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect()
+}
+
+fn run(m: &Module, given: &[u32], data: &[u32], index: u32) -> (Outcome, Vec<u8>) {
+    let bytes = |all: &[u32]| all.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let mut k = Machine::with(m, LIMITS, Box::new(NoHost)).unwrap();
+    let (a, b, c) = (k.buffer(&bytes(given), 16).unwrap(), k.buffer(&bytes(data), 16).unwrap(), k.buffer(&bytes(&vec![7; data.len()]), 16).unwrap());
+    let out = k.call(m.find("shader").unwrap(), &[a, b, c, Val::i32(index as i32)]);
+    (out, k.read(c, data.len() as u64 * 4).unwrap().0)
+}
+
+fn check(seed: u64) -> Result<u32, String> {
+    let before = program(seed);
+    verify::module(&before).unwrap();
+    let mut after = before.clone();
+    simplified(&mut after);
+    let shader = after.find("shader").unwrap();
+    let mut later = after.clone();
+    let early = done_early(later.bodies[shader].as_mut().unwrap(), 0, GIVEN as u32 * 4, EARLY, false).map(|(f, _)| {
+        let mut m = Module::default();
+        let id = m.declare("early", f.sig.clone(), FuncAttrs::default());
+        m.define(id, f);
+        verify::module(&m).unwrap();
+        verify::module(&later).unwrap();
+        m
+    });
+    let mut r = Rng::new(seed ^ 0xa5a5);
+    let mut looked = 0;
+    for _ in 0..INPUTS {
+        let given = values(&mut r);
+        let data: Vec<u32> = (0..given[0]).map(|_| if r.below(8) == 0 { r.next() as u32 } else { r.below(12) as u32 }).collect();
+        let index = r.below(1 + given[4].min(64) as usize) as u32;
+        let (want, all) = run(&before, &given, &data, index);
+        if want.is_inconclusive() || want.is_ub() {
+            continue;
+        }
+        looked += 1;
+        for (after, given) in [(&after, given.to_vec())].into_iter().chain(early.iter().map(|e| (&later, worked_out(e, &given)))) {
+            let (got, own) = run(after, &given, &data, index);
+            let same = match (&want, &got) {
+                (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
+                (Outcome::Returned(_), Outcome::Returned(_)) => true,
+                _ => false,
+            };
+            if !same || matches!(want, Outcome::Returned(_)) && all != own {
+                return Err(format!("seed {seed}, given {given:?}, index {index}, data {data:?}\nwants {want:?} {all:?}\ngets  {got:?} {own:?}\n{before}\n{after}"));
+            }
+        }
+    }
+    Ok(looked)
+}
+
+#[test]
+fn shaders_that_ask_ahead_do_the_same() {
+    let setting = |name: &str, default: u64| std::env::var(name).map_or(default, |s| s.parse().unwrap());
+    let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 300));
+    let next = std::sync::atomic::AtomicU64::new(first);
+    let looked = std::sync::atomic::AtomicU64::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= first + count {
+                        return;
+                    }
+                    match check(seed) {
+                        Ok(n) => _ = looked.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed),
+                        Err(e) => panic!("{e}"),
+                    }
+                }
+            });
+        }
+    });
+    let looked = looked.into_inner();
+    println!("{looked} runs of {count} shaders");
+    assert!(looked >= count, "too few shaders run to their end: {looked} runs");
+}

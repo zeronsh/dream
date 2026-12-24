@@ -3,17 +3,26 @@ use crate::layout::*;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, Span, Symbol};
-use dream_gpu::{Access, Code, Input, Interface, Output, Refusal, Stage, Tongue, Vulkan};
+use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, Tongue, Vulkan};
 use dream_ir::{Builder, Callee, CastOp, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::{DefId, Ty, TyKind};
 use std::sync::Arc;
 
-pub struct Card {
+#[derive(Default)]
+pub struct Made {
     pub code: Vec<u8>,
     pub facts: Vec<u8>,
-    pub troubles: String,
 }
+
+pub struct Card {
+    pub made: Made,
+    pub otherwise: Option<(u32, Made)>,
+    pub troubles: String,
+    pub early: Option<Function>,
+}
+
+const DONE_EARLY: usize = 4;
 
 const REFUSED: &str = "E0911";
 const PICTURES: u32 = 8;
@@ -144,6 +153,7 @@ impl<'a> Cx<'a> {
         let first = if matches!(sort, Sort::Fragment) { MOST_BUFFERS[1] } else { 0 };
         let first_picture = PICTURES + if matches!(sort, Sort::Fragment) { MOST_PICTURES[1] } else { 0 };
         let (mut buffers, mut pictures, mut given) = (0, 0, 0u64);
+        let mut early_at = 0;
         let mut inputs = vec![];
         let mut sig = Sig::default();
         let (mut seen, mut to) = (vec![], None);
@@ -157,7 +167,9 @@ impl<'a> Cx<'a> {
             let pointer = Param { flags: Param::NOALIAS | Param::NONNULL, ..Param::new(self.pointer()) };
             match name {
                 "given" => {
-                    given = pointee(p.ty).size;
+                    let l = pointee(p.ty);
+                    given = l.size;
+                    early_at = l.fields().last().map_or(0, |f| f.off);
                     inputs.push(Input::Given);
                     sig.params.push(pointer);
                 }
@@ -191,9 +203,8 @@ impl<'a> Cx<'a> {
                     pictures += 1;
                 }
                 _ => {
-                    let size = pointee(p.ty).size as u32;
-                    inputs.push(Input::Buffer { place: first + buffers, access: Access::Reads });
-                    sig.params.push(Param { align_log2: size.trailing_zeros().min(2) as u8, ..pointer });
+                    inputs.push(Input::Buffer { place: first + buffers, access: Access::Reads, size: pointee(p.ty).size as u32 });
+                    sig.params.push(pointer);
                     buffers += 1;
                 }
             }
@@ -233,51 +244,61 @@ impl<'a> Cx<'a> {
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort);
         let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s))?;
-        let mut ready = dream_gpu::ready(&joined, shader)?;
+        let mut ready = dream_gpu::ready(&joined, shader, tongue == Some(Tongue::Metal))?;
         if matches!(sort, Sort::Fragment) {
             ready.leaves_early(0);
         }
-        let uses = ready.uses();
-        let mut facts = vec![0, NOWHERE, NOWHERE, buffers as u8, pictures as u8];
-        for (i, used) in inputs.iter_mut().zip(&uses) {
-            if let Input::Buffer { access, .. } = i {
-                *access = used.unwrap_or(Access::Reads);
-                facts.push(match used {
-                    None => 0,
-                    Some(Access::Reads) => 1,
-                    Some(Access::Writes) => 2,
-                    Some(Access::Shares) => 3,
-                });
-            }
-        }
-        let pushed = given as u32 <= MOST_PUSHED[k];
-        let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
-        let stops = matches!(sort, Sort::Kernel) && !ready.troubles.is_empty();
-        facts[0] = pushed as u8;
-        facts[1] = if given == 0 { NOWHERE } else { given_at as u8 };
-        facts[2] = if stops { TROUBLE as u8 } else { NOWHERE };
-        let face = Interface {
-            stage: match sort {
-                Sort::Kernel => Stage::Kernel(group),
-                Sort::Vertex => Stage::Vertex,
-                Sort::Fragment => Stage::Fragment,
-            },
-            group: 0,
-            inputs,
-            outputs,
-            given: given as u32,
-            given_at,
-            trouble: stops.then_some(TROUBLE),
-        };
-        let to = match tongue {
-            Some(t) => dream_gpu::Target::Text(t),
-            None => dream_gpu::Target::Vulkan(Vulkan { given_is_pushed: pushed, given_offset: if matches!(sort, Sort::Fragment) { MOST_PUSHED[1] } else { 0 }, ..Vulkan::default() }),
-        };
+        let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
+        let early = ready.done_early(given_param, early_at, DONE_EARLY, self.opts.target.is_narrow());
+        let (early, other) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
         let name = if tongue == Some(Tongue::Metal) { "shader" } else { "main" };
-        let code = match ready.write(&face, name, &to)? {
-            Code::Text(t) => t.into_bytes(),
-            Code::Words(w) => w.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        let made = |ready: &Ready| -> Result<Made, Refusal> {
+            let given = ready.reads_of(given_param, given as u32).next_multiple_of(16).min(given as u32);
+            let pushed = given <= MOST_PUSHED[k];
+            let to = match tongue {
+                Some(t) => dream_gpu::Target::Text(t),
+                None => dream_gpu::Target::Vulkan(Vulkan { given_is_pushed: pushed, given_offset: if matches!(sort, Sort::Fragment) { MOST_PUSHED[1] } else { 0 }, ..Vulkan::default() }),
+            };
+            let mut inputs = inputs.clone();
+            let mut facts = vec![0, NOWHERE, NOWHERE, buffers as u8, pictures as u8, given.div_ceil(16).min(255) as u8];
+            for (i, used) in inputs.iter_mut().zip(ready.uses()) {
+                if let Input::Buffer { access, .. } = i {
+                    *access = used.unwrap_or(Access::Reads);
+                    facts.push(match used {
+                        None => 0,
+                        Some(Access::Reads) => 1,
+                        Some(Access::Writes) => 2,
+                        Some(Access::Shares) => 3,
+                    });
+                }
+            }
+            let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
+            let stops = matches!(sort, Sort::Kernel) && ready.stops() > 0;
+            facts[0] = pushed as u8;
+            facts[1] = if given == 0 { NOWHERE } else { given_at as u8 };
+            facts[2] = if stops { TROUBLE as u8 } else { NOWHERE };
+            let face = Interface {
+                stage: match sort {
+                    Sort::Kernel => Stage::Kernel(group),
+                    Sort::Vertex => Stage::Vertex,
+                    Sort::Fragment => Stage::Fragment,
+                },
+                group: 0,
+                inputs,
+                outputs: outputs.clone(),
+                given,
+                given_at,
+                count_at: matches!(sort, Sort::Kernel).then_some(0),
+                trouble: stops.then_some(TROUBLE),
+            };
+            let code = match ready.write(&face, name, &to)? {
+                Code::Text(t) => t.into_bytes(),
+                Code::Words(w) => w.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            };
+            Ok(Made { code, facts })
         };
+        let otherwise = other.map(|(at, r)| Ok((at, made(&r)?))).transpose()?;
+        let made = made(&ready)?;
         let troubles: Vec<String> = ready
             .troubles
             .iter()
@@ -288,7 +309,7 @@ impl<'a> Cx<'a> {
                 if place.is_empty() { what } else { format!("{place}: {what}") }
             })
             .collect();
-        Ok(Card { code, facts, troubles: troubles.join("\n") })
+        Ok(Card { made, otherwise, troubles: troubles.join("\n"), early })
     }
 
     #[allow(clippy::too_many_arguments)]

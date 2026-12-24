@@ -505,8 +505,14 @@ impl Words<'_> {
             _ => {
                 let (x, y) = (self.cleaned(ty, a.lo, signed), self.cleaned(ty, b.lo, signed));
                 let r = self.bin(op.wrapping(), x, y);
-                let again = self.cleaned(ty, r, signed);
-                let bad = self.cmp(Cc::Ne, again, r);
+                let bad = if matches!(op, CkOp::SAdd | CkOp::SSub) {
+                    let own_sign = self.with(BinOp::Shl, r, 32 - ty.scalar_bits() as i64);
+                    let signs = self.xor(r, own_sign);
+                    self.is(Cc::Slt, signs, 0)
+                } else {
+                    let again = self.cleaned(ty, r, signed);
+                    self.cmp(Cc::Ne, again, r)
+                };
                 (Part { ty, lo: r, hi: Value::NONE }, bad)
             }
         }

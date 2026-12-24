@@ -1,8 +1,7 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, card_call, card_made, int_to_ptr, mut_slice_from_raw, on_card, size_of, slice_from_raw,
-    slice_ptr
+    addr_of, addr_of_mut, card_call, card_early, card_made, int_to_ptr, mut_slice_from_raw, on_card, size_of, slice_from_raw, slice_ptr, str_bytes, str_from_bytes
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
 use std.mem.Plain
@@ -12,6 +11,8 @@ use std.sync.{Cells, atomics_at}
 use std.vec.Vec
 
 pub const MOST_PLACES: usize = 8
+@internal
+pub const PLACES_FROM: usize = 6
 
 pub struct At { index: u32, count: u32 }
 
@@ -205,6 +206,9 @@ impl Place {
 pub fn bytes_at<G>(given: ptr<G>) -> [u8] { slice_from_raw(given.cast<u8>(), size_of<G>()) }
 
 @raw
+pub fn given_at<G>(mut given: G) -> usize { addr_of_mut(mut given).address() }
+
+@raw
 pub fn word_at(address: usize) -> u32 { int_to_ptr<u32>(address).load() }
 
 @raw
@@ -223,6 +227,22 @@ impl Shader {
     }
     @raw
     pub fn key(self) -> usize { slice_ptr(self.code).address() }
+    @internal
+    @inline
+    pub fn takes(self) -> usize { min((self.facts[3] + self.facts[4]) as usize, MOST_PLACES) }
+    @internal
+    @inline
+    pub fn bytes_read(self, given: usize) -> usize {
+        let parts = self.facts[5] as usize
+        if parts == 255 { given } else { min(given, parts * 16) }
+    }
+    @internal
+    @inline
+    pub fn read_of(self, given: [u8]) -> [u8] { given[..self.bytes_read(given.len)] }
+    @internal
+    pub fn has_troubles(self, troubles: str) -> bool {
+        slice_ptr(str_bytes(self.troubles)).address() == slice_ptr(str_bytes(troubles)).address()
+    }
 }
 
 pub trait Held<T> {
@@ -295,7 +315,7 @@ pub struct Colors<S, G> {
 
 @internal
 @inline
-pub fn text_of(bytes: [u8]) -> str { str.from_utf8_prefix(bytes) }
+pub fn text_of(bytes: [u8]) -> str { str_from_bytes(bytes) }
 
 @internal
 pub fn length(count: usize) -> u32 {
@@ -503,11 +523,11 @@ comptime fn places(parts: [Part]) -> Code {
     quote { [$(all.join(", "))] }
 }
 
-comptime fn made(item: Item, glue: Code, stage: str, group: i64) -> Code {
+comptime fn made(glue: Code, stage: str, group: i64, code: str, facts: str) -> Code {
     quote {
         OwnShader {
-            code: card_made($glue, $stage, $(Code.int(group)), "code"),
-            facts: card_made($glue, $stage, $(Code.int(group)), "facts"),
+            code: card_made($glue, $stage, $(Code.int(group)), $code),
+            facts: card_made($glue, $stage, $(Code.int(group)), $facts),
             troubles: text_of(card_made($glue, $stage, $(Code.int(group)), "troubles")),
             group: $(Code.int(group))
         }
@@ -568,7 +588,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { count: u32, $(joined(parts, |p| p.field)) }
+        pub struct $given { count: u32, $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) index: u32) {
             let g = whole(given)
             if index >= g.count { return }
@@ -576,16 +596,17 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         }
         pub struct $thing {}
         impl $thing {
-            pub fn code() -> OwnShader { $(made(item, glue, "kernel", group as i64)) }
+            pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
-                OwnRun {
-                    shader: $thing.code(),
-                    count,
-                    places: $(places(parts)),
-                    given: $given { count: length(count), $(joined(parts, |p| p.value)) }
+                var given = $given { count: length(count), $(joined(parts, |p| p.value)) }
+                let shader = if card_early($glue, "kernel", $(Code.int(group as i64)), given_at(mut given)) {
+                    $thing.code()
+                } else {
+                    $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
                 }
+                OwnRun { shader: move shader, count, places: $(places(parts)), given: move given }
             }
         }
     }
@@ -614,20 +635,22 @@ pub macro vertex(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { $(joined(parts, |p| p.field)) }
+        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) to: OwnRoom<$result>, vertex: u32, instance: u32) {
             let g = whole(given)
             put(to, $(Code.ident(item.name))($(passed.join(", "))))
         }
         pub struct $thing {}
         impl $thing {
-            pub fn code() -> OwnShader { $(made(item, glue, "vertex", 1)) }
+            pub fn code() -> OwnShader { $(made(glue, "vertex", 1, "code", "facts")) }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
-                OwnPoints {
-                    shader: $thing.code(),
-                    places: $(places(parts)),
-                    given: $given { $(joined(parts, |p| p.value)) }
+                var given = $given { $(joined(parts, |p| p.value)) }
+                let shader = if card_early($glue, "vertex", 1, given_at(mut given)) {
+                    $thing.code()
+                } else {
+                    $(made(glue, "vertex", 1, "code_otherwise", "facts_otherwise"))
                 }
+                OwnPoints { shader: move shader, places: $(places(parts)), given: move given }
             }
         }
     }
@@ -662,20 +685,22 @@ pub macro fragment(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { $(joined(parts, |p| p.field)) }
+        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) seen: OwnRoom<$seen>, to: OwnRoom<[f32; 4]>, x: f32, y: f32, front: bool) -> bool {
             let g = whole(given)
             painted($(Code.ident(item.name))($(passed.join(", "))), to)
         }
         pub struct $thing {}
         impl $thing {
-            pub fn code() -> OwnShader { $(made(item, glue, "fragment", 1)) }
+            pub fn code() -> OwnShader { $(made(glue, "fragment", 1, "code", "facts")) }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
-                OwnColors {
-                    shader: $thing.code(),
-                    places: $(places(parts)),
-                    given: $given { $(joined(parts, |p| p.value)) }
+                var given = $given { $(joined(parts, |p| p.value)) }
+                let shader = if card_early($glue, "fragment", 1, given_at(mut given)) {
+                    $thing.code()
+                } else {
+                    $(made(glue, "fragment", 1, "code_otherwise", "facts_otherwise"))
                 }
+                OwnColors { shader: move shader, places: $(places(parts)), given: move given }
             }
         }
     }

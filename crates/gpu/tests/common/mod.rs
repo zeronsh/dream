@@ -2,6 +2,7 @@
 use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, ready};
 use dream_interp::diff::Native;
 use dream_interp::fuzz::Case;
+use dream_interp::{Machine, Outcome};
 use dream_ir::*;
 use std::cell::RefCell;
 use std::io::{Read, Write};
@@ -58,7 +59,7 @@ pub fn singled(m: &mut Module) {
 
 pub fn tamed(m: &mut Module, which: Engine) {
     numbers_at_the_border(m);
-    if which == Engine::Chrome {
+    if which != Engine::Vulkan {
         finite(m);
     }
 }
@@ -210,7 +211,7 @@ pub fn has_doubles(m: &Module) -> bool {
 pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     let mut m = m.clone();
     let pointer = m.pointer();
-    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, align_log2: 2, ..Param::new(pointer) }; 2], ..Sig::default() };
+    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, ..Param::new(pointer) }; 3], ..Sig::default() };
     let narrow = m.narrow;
     let id = m.declare("shader", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, attrs: FuncAttrs { narrow, ..FuncAttrs::default() }, ..Function::default() };
@@ -225,6 +226,7 @@ pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     m.define(id, f);
     let mut f = inline::joined(&m, id, &|_| true).map_err(|_| "calls itself".to_string())?;
     at_home(&m, &mut f);
+    first_loads_are_given(&mut f);
     m.define(id, f);
     for g in m.decls.ids() {
         if g != id {
@@ -232,6 +234,30 @@ pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
         }
     }
     Ok(m)
+}
+
+const GIVEN: i32 = 128;
+const EARLY: usize = 4;
+const ALL_GIVEN: usize = GIVEN as usize + EARLY * 4;
+
+fn with_what_is_early(m: &Module, given: &[u8]) -> Vec<u8> {
+    let mut k = Machine::new(m);
+    let block = k.buffer(given, 16).unwrap();
+    let out = k.call(m.find("early").unwrap(), &[block]);
+    assert!(matches!(out, Outcome::Returned(_)), "what is done early ends with {out:?}\n{m}");
+    k.read(block, given.len() as u64).unwrap().0
+}
+
+fn first_loads_are_given(f: &mut Function) {
+    let (mem, given) = (f.blocks[Function::ENTRY].params[0], f.blocks[Function::ENTRY].params[2]);
+    for k in 0..f.blocks[Function::ENTRY].insts.len() {
+        let i = f.blocks[Function::ENTRY].insts[k];
+        match &mut f.insts[i].op {
+            Inst::Load(ty, p, at, _) if *p == mem && *at >= 0 && *at % 4 == 0 && *at + ty.bytes() as i32 <= GIVEN && ty.bytes() >= 4 => *p = given,
+            op if op.has_effect() && !matches!(op, Inst::Check(..) | Inst::Ck(..)) => return,
+            _ => {}
+        }
+    }
 }
 
 fn at_home(m: &Module, f: &mut Function) {
@@ -294,13 +320,30 @@ pub enum Way {
     Hidden,
 }
 
-pub fn interface(ready: &Ready) -> Interface {
-    let shares = ready.function().blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(ready.function().insts[*i].op, Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..)));
-    let place = |place, shares| Input::Buffer { place, access: if shares { Access::Shares } else { Access::Writes } };
-    Interface { stage: Stage::Kernel(1), group: 0, inputs: vec![place(0, shares), place(1, false)], outputs: vec![], given: 0, given_at: 3, trouble: Some(2) }
+fn is_given(ready: &Ready) -> bool {
+    let f = ready.function();
+    let given = f.blocks[Function::ENTRY].params[2];
+    let mut is_read = false;
+    f.blocks.iter().flat_map(|b| &b.insts).for_each(|i| f.operands(&f.insts[*i].op, |v| is_read |= v == given));
+    is_read
 }
 
-pub fn prepared(c: &Module, entry: FuncId, way: Way) -> Result<Ready, String> {
+const SIZES: [u32; 6] = [4, 8, 12, 16, 24, 48];
+
+pub fn interface(ready: &Ready) -> Interface {
+    let shares = ready.function().blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(ready.function().insts[*i].op, Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..)));
+    let place = |place, shares, size| Input::Buffer { place, access: if shares { Access::Shares } else { Access::Writes }, size };
+    let size = SIZES[ready.function().insts.len() % SIZES.len()];
+    Interface { stage: Stage::Kernel(1), group: 0, inputs: vec![place(0, shares, size), place(1, false, 8), Input::Given], outputs: vec![], given: if is_given(ready) { ALL_GIVEN as u32 } else { 0 }, given_at: 3, count_at: None, trouble: Some(2) }
+}
+
+pub struct Prepared {
+    pub ready: Ready,
+    pub early: Option<Module>,
+    pub otherwise: Option<(u32, Ready)>,
+}
+
+pub fn prepared(c: &Module, entry: FuncId, puts_bytes: bool, way: Way) -> Result<Prepared, String> {
     let mut m = wrapped(c, entry)?;
     let id = m.find("shader").unwrap();
     if way != Way::Plain {
@@ -309,13 +352,22 @@ pub fn prepared(c: &Module, entry: FuncId, way: Way) -> Result<Ready, String> {
     if way == Way::Hidden {
         hide_constants(m.bodies[id].as_mut().unwrap());
     }
-    let ready = ready(&m, id).map_err(|e| e.message)?;
+    let mut ready = ready(&m, id, puts_bytes).map_err(|e| e.message)?;
+    let early = ready.done_early(2, GIVEN as u32, EARLY, false);
+    let (early, otherwise) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
+    let early = early.map(|f| {
+        let mut m = Module::default();
+        let id = m.declare("early", f.sig.clone(), FuncAttrs::default());
+        m.define(id, f);
+        verify::module(&m).unwrap_or_else(|e| panic!("what is done early is malformed: {e}"));
+        m
+    });
     verify::module(&ready.module).unwrap_or_else(|e| panic!("the legal module is malformed: {e}"));
-    Ok(ready)
+    Ok(Prepared { ready, early, otherwise })
 }
 
 pub fn can_run(c: &Case, way: Way) -> bool {
-    !has_doubles(&c.module) && prepared(&c.module, c.entry, way).is_ok()
+    !has_doubles(&c.module) && prepared(&c.module, c.entry, false, way).is_ok()
 }
 
 const SIGNED_REST: u32 = 138;
@@ -331,15 +383,29 @@ fn orders(code: &[u32]) -> impl Iterator<Item = u32> {
 }
 
 pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way) -> Native {
-    let ready = match prepared(m, entry, way) {
+    let Prepared { mut ready, early, otherwise } = match prepared(m, entry, which == Engine::Metal, way) {
         Ok(r) => r,
         Err(e) => return Native::Crashed(e),
     };
+    let mut given = mem[..mem.len().min(GIVEN as usize)].to_vec();
+    given.resize(ALL_GIVEN, 0);
+    if let Some(m) = &early {
+        given = with_what_is_early(m, &given);
+    }
+    if let Some((at, no)) = otherwise
+        && given[at as usize..][..4] == [0; 4]
+    {
+        ready = no;
+    }
+    if !is_given(&ready) {
+        given.clear();
+    }
     let to = match which {
         Engine::Vulkan => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
         Engine::Chrome => Target::Text(Tongue::Wgsl),
+        Engine::Metal => Target::Text(Tongue::Metal),
     };
-    let code = match ready.write(&interface(&ready), NAME, &to) {
+    let code = match ready.write(&interface(&ready), if which == Engine::Metal { "shader" } else { NAME }, &to) {
         Ok(Code::Words(w)) => {
             assert!(!orders(&w).any(|o| [SIGNED_REST, SIGNED_MODULO].contains(&o)), "Vulkan leaves signed rests of numbers below zero open");
             w
@@ -353,14 +419,24 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     };
     if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
         let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
-        let name = if which == Engine::Vulkan { "last.spv" } else { "last.wgsl" };
+        let name = kept(which, "last");
         std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();
         std::fs::write(std::path::Path::new(&dir).join("last.ir"), ready.module.to_string()).unwrap();
     }
-    let mut buffers = [mem.to_vec(), vec![0; 8], vec![0; 4]];
-    if let Err(e) = on_card(which, &code, &[], [1, 1, 1], &mut buffers) {
+    let mut elements = mem.to_vec();
+    elements.resize(mem.len().next_multiple_of(48), 0);
+    let mut buffers = [elements, vec![0; 8], vec![0; 4]];
+    if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
+        let first = std::path::Path::new(&dir).join(kept(which, "first"));
+        if !first.exists() {
+            std::fs::copy(std::path::Path::new(&dir).join(kept(which, "last")), &first).unwrap();
+            std::fs::write(first.with_extension("memory"), &buffers[0]).unwrap();
+            std::fs::write(first.with_extension("given"), &given).unwrap();
+        }
+    }
+    if let Err(e) = on_card(which, &code, &given, [1, 1, 1], &mut buffers) {
         if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
-            let (from, to) = if which == Engine::Vulkan { ("last.spv", "crashed.spv") } else { ("last.wgsl", "crashed.wgsl") };
+            let (from, to) = (kept(which, "last"), kept(which, "crashed"));
             std::fs::copy(std::path::Path::new(&dir).join(from), std::path::Path::new(&dir).join(to)).unwrap();
         }
         return Native::Crashed(e);
@@ -374,9 +450,25 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
         let mut all = std::fs::OpenOptions::new().append(true).create(true).open(std::path::Path::new(&dir).join("all.txt")).unwrap();
         writeln!(all, "=== {way:?} {:x}\n{m}\n{}", u64::from_le_bytes(buffers[1][..].try_into().unwrap()), ready.module).unwrap();
     }
-    mem.copy_from_slice(&buffers[0]);
+    mem.copy_from_slice(&buffers[0][..mem.len()]);
     Native::Returned(i64::from_le_bytes(buffers[1][..].try_into().unwrap()))
 }
+
+fn kept(which: Engine, name: &str) -> String {
+    let kind = match which {
+        Engine::Vulkan => "spv",
+        Engine::Chrome => "wgsl",
+        Engine::Metal => "metal",
+    };
+    format!("{name}.{kind}")
+}
+
+static METAL: LazyLock<Option<std::path::PathBuf>> = LazyLock::new(|| {
+    let to = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("card-of-metal-{}", std::process::id()));
+    let from = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/card.m");
+    let made = cfg!(target_os = "macos") && Command::new("clang").args(["-O1", "-w", "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal", from, "-o"]).arg(&to).status().is_ok_and(|s| s.success());
+    made.then_some(to)
+});
 
 static SERVER: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
     let to = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("card-{}", std::process::id()));
@@ -400,6 +492,7 @@ impl Card {
     fn open(which: Engine) -> Card {
         let mut start = match which {
             Engine::Vulkan => Command::new(&*SERVER),
+            Engine::Metal => Command::new(METAL.as_deref().unwrap_or(std::path::Path::new("false"))),
             Engine::Chrome => {
                 let mut c = Command::new(std::env::var("DREAM_NODE").unwrap_or("node".into()));
                 c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/page.mjs"));
@@ -445,6 +538,7 @@ impl Card {
 pub enum Engine {
     Vulkan,
     Chrome,
+    Metal,
 }
 
 const CHROMES: usize = 3;
@@ -460,7 +554,7 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
         c.get_or_insert_with(|| Card::open(which));
     };
     match which {
-        Engine::Vulkan => CARD.with(|c| {
+        Engine::Vulkan | Engine::Metal => CARD.with(|c| {
             let mut c = c.borrow_mut();
             filled(&mut c);
             f(&mut c)
@@ -479,13 +573,16 @@ pub fn has_card(which: Engine) -> bool {
 
 pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Result<(), String> {
     with_card(which, |c| {
-        let card = c.as_mut().unwrap();
-        if !card.works {
-            return Err("no graphics card".into());
-        }
-        card.run(code, given, groups, buffers).unwrap_or_else(|| {
+        for _ in 0..if which == Engine::Metal { 2 } else { 1 } {
+            let card = c.get_or_insert_with(|| Card::open(which));
+            if !card.works {
+                return Err("no graphics card".into());
+            }
+            if let Some(done) = card.run(code, given, groups, buffers) {
+                return done;
+            }
             *c = None;
-            Err("the driver crashed".into())
-        })
+        }
+        Err("the driver crashed".into())
     })
 }

@@ -281,6 +281,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::InterruptAddr => return self.entry_of_interrupt(args, l),
             I::CardCall => return self.call_card(args, l),
             I::CardMade => return self.made_for_card(args, l),
+            I::CardEarly => return self.done_early(args, l),
             I::MemoryGrow | I::MemorySize => return self.ask_engine(op, args, l),
             I::WindowsCall | I::WindowsCallAt => return self.call_windows(op, args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
@@ -799,7 +800,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::CardEarly | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
@@ -1139,10 +1140,38 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         };
         Place::Val(match what.as_str() {
-            "code" => self.aligned_bytes_value(&card.code),
-            "facts" => self.bytes_value(&card.facts),
+            "code" => self.aligned_bytes_value(&card.made.code),
+            "facts" => self.bytes_value(&card.made.facts),
+            "code_otherwise" => self.aligned_bytes_value(card.otherwise.as_ref().map_or(&[], |o| &o.1.code)),
+            "facts_otherwise" => self.bytes_value(card.otherwise.as_ref().map_or(&[], |o| &o.1.facts)),
             _ => self.bytes_value(card.troubles.as_bytes()),
         })
+    }
+    fn done_early(&mut self, args: &[ExprId], l: Lay) -> Place {
+        let (ExprKind::FnItem(def, []), ExprKind::Str(stage), ExprKind::Int(group)) = (self.kind(args[0]), self.kind(args[1]), self.kind(args[2])) else {
+            self.unsupported("a function for the graphics card that is not written out");
+            return self.dead_place(l);
+        };
+        let given = self.value(args[3])[0];
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let span = self.cx.sources.called(self.body().exprs[args[0]].span);
+        let mut fits = None;
+        if let Some(card) = self.cx.card(def, stage.as_str(), group as u32, span)
+            && card.early.is_some()
+        {
+            let (f, _) = self.cx.inst(InstKey { def, part: Part::Early, args: &[] });
+            let place = self.b.pointer_at(given);
+            self.b.call(dream_ir::Callee::Func(f), &[place], &[]);
+            if let Some((at, _)) = card.otherwise {
+                let word = self.b.load(Type::I32, place, at as i32, Mem::natural(Type::I32));
+                let zero = self.b.iconst(Type::I32, 0);
+                fits = Some(self.b.cmp(dream_ir::Cc::Ne, word, zero));
+            }
+        }
+        let fits = fits.unwrap_or_else(|| self.b.iconst(Type::B1, 1));
+        Place::Val(Vals::of(&[fits]))
     }
     fn aligned_bytes_value(&mut self, b: &[u8]) -> Vals {
         let g = self.cx.global(dream_ir::Global { data: b.to_vec(), align_log2: 2, ..dream_ir::Global::default() });

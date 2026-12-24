@@ -11,7 +11,7 @@ use std.rt.panic
 use gpu.Surface
 use std.shader.{Blend, Shape}
 use std.shader.{
-    Colors, Held, Kept, Place, Points, Run, Shader, Shown, bytes_at, put_word, trouble_of, word_at
+    Colors, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at, put_word, trouble_of, word_at
 }
 
 foreign struct Extent { width: f64, height: f64 }
@@ -175,6 +175,8 @@ const STRIP: usize = 4
 const COMPLETED: usize = 4
 const TROUBLE: usize = 7
 const WATCHED: usize = 256
+const SIDE: usize = 24
+const PICTURES: usize = 4
 
 @derive(Eq, Debug)
 pub enum Format {
@@ -194,6 +196,36 @@ impl Format {
             Color => 4
             Coverage => 1
         }
+    }
+}
+
+struct Settled {
+    first: usize = 0
+    second: usize = 0
+    blend: Blend = Replace
+    width: usize = 1
+    places: [usize; 48] = [0; 48]
+}
+
+impl Settled {
+    @inline
+    fn takes_shaders(mut self, first: usize, second: usize, blend: Blend) -> bool {
+        if self.first == first && self.second == second && self.blend == blend { return false }
+        self.first = first
+        self.second = second
+        self.blend = blend
+        true
+    }
+    @inline
+    fn takes(mut self, at: usize, what: usize) -> bool {
+        if self.places[at] == what { return false }
+        self.places[at] = what
+        true
+    }
+    fn forgets(mut self, at: usize) {
+        if at >= SIDE { return }
+        self.places[at] = 0
+        self.places[SIDE + at] = 0
     }
 }
 
@@ -274,13 +306,14 @@ pub linear struct Pass {
     width: usize
     height: usize
     format: Format
-    into: usize
+    set: Settled
 }
 
 @sealed
 pub linear struct Work {
     encoder: Own<MTLComputeCommandEncoder>
     commands: Commands
+    set: Settled
 }
 
 @sealed
@@ -781,7 +814,7 @@ impl Commands {
         let count = look(ring).slots[slot].watches
         for i in 0..count {
             let w = look(ring).slots[slot].watched[i]
-            if w.key == key && w.troubles == shader.troubles { return (troubles, i * 16) }
+            if w.key == key && shader.has_troubles(w.troubles) { return (troubles, i * 16) }
         }
         if count == WATCHED {
             panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
@@ -821,7 +854,7 @@ impl Commands {
             width: texture.width(),
             height: texture.height(),
             format,
-            into: addr_of(texture).address()
+            set: Settled {}
         }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
@@ -842,7 +875,7 @@ impl Commands {
         let Some(encoder) = self.own.computeCommandEncoder() else {
             panic("the GPU takes no more work")
         }
-        Work { encoder: move encoder, commands: move self }
+        Work { encoder: move encoder, commands: move self, set: Settled {} }
     }
     pub fn send(move self)
         needs Foreign
@@ -976,8 +1009,10 @@ fn pipeline_of(
     object<MTLRenderPipelineState>(state)
 }
 
-fn padded(bytes: [u8]) -> [u8; BY_VALUE] {
-    var all = [0u8; BY_VALUE]
+fn is_ready(bytes: [u8]) -> bool { bytes.len >= 16 && bytes.len % 4 == 0 }
+
+fn padded<const N: usize>(bytes: [u8]) -> [u8; N] {
+    var all = [0u8; N]
     all[..bytes.len].copy_from(bytes)
     all
 }
@@ -1006,10 +1041,10 @@ fn in_reach(at: usize, places: usize) {
 fn orders<T>(mut _encoder: Own<T>) -> view T { _encoder.get() }
 
 impl Pass {
-    pub fn use_pipeline(self, pipeline: Pipeline)
+    pub fn use_pipeline(mut self, pipeline: Pipeline)
         needs Foreign
     {
-        belongs(pipeline.core, self.commands.gpu.ring)
+        self.set.first = 0
         self.encoder.setRenderPipelineState(pipeline.state.get())
     }
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
@@ -1018,6 +1053,7 @@ impl Pass {
         let bytes = items.len * size_of<T>()
         if bytes == 0 { return }
         in_reach(at, 31)
+        self.set.forgets(at)
         if bytes <= BY_VALUE {
             self.encoder.setVertexBytes(slice_ptr(items).cast<u8>(), bytes, at)
             self.encoder.setFragmentBytes(slice_ptr(items).cast<u8>(), bytes, at)
@@ -1032,15 +1068,17 @@ impl Pass {
     {
         belongs(buffer.core, self.commands.gpu.ring)
         in_reach(at, 31)
-        orders(mut self.encoder).setVertexBuffer(buffer.own.get(), 0, at)
-        orders(mut self.encoder).setFragmentBuffer(buffer.own.get(), 0, at)
+        self.set.forgets(at)
+        self.encoder.setVertexBuffer(buffer.own.get(), 0, at)
+        self.encoder.setFragmentBuffer(buffer.own.get(), 0, at)
     }
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
         belongs(texture.core, self.commands.gpu.ring)
         in_reach(at, 128)
-        orders(mut self.encoder).setFragmentTexture(texture.own.get(), at)
+        self.set.forgets(at + PICTURES)
+        self.encoder.setFragmentTexture(texture.own.get(), at)
     }
     pub fn only_in(self, x: usize, y: usize, width: usize, height: usize)
         needs Foreign
@@ -1056,10 +1094,10 @@ impl Pass {
         let facts = shader.facts
         let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
         for i in 0..buffers {
-            if facts[5 + i] == 0 { continue }
+            if facts[PLACES_FROM + i] == 0 { continue }
             let at = side * 4 + i
             if places[i].holder is Card {
-                belongs(places[i].owner, self.commands.gpu.ring)
+                if !self.set.takes(side * SIDE + at, places[i].first) { continue }
                 let buffer = object<MTLBuffer>(places[i].first)
                 if side == 0 {
                     self.encoder.setVertexBuffer(buffer, 0, at)
@@ -1068,6 +1106,7 @@ impl Pass {
                 }
                 continue
             }
+            self.set.forgets(at)
             let items = places[i].items
             if items.len <= BY_VALUE {
                 self.give_bytes(items, at, side)
@@ -1081,9 +1120,8 @@ impl Pass {
             }
         }
         for i in 0..pictures {
-            belongs(places[buffers + i].owner, self.commands.gpu.ring)
             let first = places[buffers + i].first
-            if first == self.into { panic("a texture is read while it is drawn into") }
+            if !self.set.takes(side * SIDE + PICTURES + 8 + side * 4 + i, first) { continue }
             let texture = object<MTLTexture>(first)
             if side == 0 {
                 self.encoder.setVertexTexture(texture, 8 + i)
@@ -1092,19 +1130,23 @@ impl Pass {
             }
         }
         if facts[1] != 255 {
-            self.give_bytes(bytes_at(addr_of(given)), facts[1] as usize, side)
+            self.give_bytes(shader.read_of(bytes_at(addr_of(given))), facts[1] as usize, side)
         }
     }
     fn give_bytes(self, bytes: [u8], at: usize, side: usize)
         needs Foreign
     {
-        let all = padded(bytes)
-        let size = max(bytes.len + 15 & ~15, 16)
-        if side == 0 {
-            self.encoder.setVertexBytes(slice_ptr(all), size, at)
-        } else {
-            self.encoder.setFragmentBytes(slice_ptr(all), size, at)
+        let give = |from: ptr<u8>, size: usize| {
+            if side == 0 {
+                self.encoder.setVertexBytes(from, size, at)
+            } else {
+                self.encoder.setFragmentBytes(from, size, at)
+            }
         }
+        if is_ready(bytes) { return give(slice_ptr(bytes), bytes.len) }
+        if bytes.len <= 16 { return give(slice_ptr(padded<16>(bytes)), 16) }
+        let all = padded<BY_VALUE>(bytes)
+        give(slice_ptr(all), max(bytes.len + 15 & ~15, 16))
     }
     fn show<S, G, F>(
         mut self,
@@ -1118,8 +1160,11 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
-        let state = pipeline_of(self.commands.gpu, points.shader, colors.shader, self.format, blend)
-        self.encoder.setRenderPipelineState(state)
+        if self.set.takes_shaders(points.shader.key(), colors.shader.key(), blend) {
+            let gpu = self.commands.gpu
+            let state = pipeline_of(gpu, points.shader, colors.shader, self.format, blend)
+            self.encoder.setRenderPipelineState(state)
+        }
         self.give_all(points.shader, points.places, points.given, 0)
         self.give_all(colors.shader, colors.places, colors.given, 1)
         self.encoder.drawPrimitives(kind, 0, vertices, copies)
@@ -1173,6 +1218,7 @@ impl Work {
         let bytes = items.len * size_of<T>()
         if bytes == 0 { return }
         in_reach(at, 31)
+        self.set.forgets(at)
         if bytes <= BY_VALUE {
             self.encoder.setBytes(slice_ptr(items).cast<u8>(), bytes, at)
             return
@@ -1185,55 +1231,69 @@ impl Work {
     {
         belongs(buffer.core, self.commands.gpu.ring)
         in_reach(at, 31)
-        orders(mut self.encoder).setBuffer(buffer.own.get(), 0, at)
+        self.set.forgets(at)
+        self.encoder.setBuffer(buffer.own.get(), 0, at)
     }
     pub fn give_texture(mut self, at: usize, texture: Texture)
         needs Foreign
     {
         belongs(texture.core, self.commands.gpu.ring)
         in_reach(at, 128)
-        orders(mut self.encoder).setTexture(texture.own.get(), at)
+        self.set.forgets(at + PICTURES)
+        self.encoder.setTexture(texture.own.get(), at)
+    }
+    fn give_bytes(self, bytes: [u8], at: usize)
+        needs Foreign
+    {
+        if is_ready(bytes) { return self.encoder.setBytes(slice_ptr(bytes), bytes.len, at) }
+        if bytes.len <= 16 { return self.encoder.setBytes(slice_ptr(padded<16>(bytes)), 16, at) }
+        let all = padded<BY_VALUE>(bytes)
+        self.encoder.setBytes(slice_ptr(all), max(bytes.len + 15 & ~15, 16), at)
     }
     pub fn run<G>(mut self, what: Run<G>)
         needs Foreign
     {
         if what.count == 0 { return }
         let facts = what.shader.facts
-        let state = kernel_of(self.commands.gpu, what.shader)
-        self.encoder.setComputePipelineState(state)
+        if self.set.takes_shaders(what.shader.key(), 0, Replace) {
+            let state = kernel_of(self.commands.gpu, what.shader)
+            self.encoder.setComputePipelineState(state)
+            self.set.width = state.threadExecutionWidth()
+        }
         let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
         for i in 0..buffers {
-            if facts[5 + i] == 0 { continue }
+            if facts[PLACES_FROM + i] == 0 { continue }
             if what.places[i].holder is Card {
-                belongs(what.places[i].owner, self.commands.gpu.ring)
-                self.encoder.setBuffer(object<MTLBuffer>(what.places[i].first), 0, i)
+                let first = what.places[i].first
+                if self.set.takes(i, first) {
+                    self.encoder.setBuffer(object<MTLBuffer>(first), 0, i)
+                }
                 continue
             }
+            self.set.forgets(i)
             let items = what.places[i].items
             if items.len <= BY_VALUE {
-                let all = padded(items)
-                self.encoder.setBytes(slice_ptr(all), max(items.len + 15 & ~15, 16), i)
+                self.give_bytes(items, i)
                 continue
             }
             let (room, from) = self.commands.put(items)
             self.encoder.setBuffer(room, from, i)
         }
         for i in 0..pictures {
-            belongs(what.places[buffers + i].owner, self.commands.gpu.ring)
-            let texture = object<MTLTexture>(what.places[buffers + i].first)
-            self.encoder.setTexture(texture, 8 + i)
+            let first = what.places[buffers + i].first
+            if self.set.takes(PICTURES + 8 + i, first) {
+                self.encoder.setTexture(object<MTLTexture>(first), 8 + i)
+            }
         }
         if facts[1] != 255 {
-            let all = padded(bytes_at(addr_of(what.given)))
-            let size = size_of<G>() + 15 & ~15
-            self.encoder.setBytes(slice_ptr(all), size, facts[1] as usize)
+            self.give_bytes(what.shader.read_of(bytes_at(addr_of(what.given))), facts[1] as usize)
         }
         if facts[2] != 255 {
             let (room, from) = self.commands.watch(what.shader)
-            self.encoder.setBuffer(room, from, TROUBLE)
+            if self.set.takes(TROUBLE, from + 1) { self.encoder.setBuffer(room, from, TROUBLE) }
         }
         self.encoder.dispatchThreads(Counts { width: what.count, height: 1, depth: 1 }, Counts {
-            width: state.threadExecutionWidth(),
+            width: self.set.width,
             height: 1,
             depth: 1
         })
@@ -1242,21 +1302,18 @@ impl Work {
         needs Foreign
     {
         if count == 0 { return }
-        belongs(kernel.core, self.commands.gpu.ring)
-        orders(mut self.encoder).setComputePipelineState(kernel.state.get())
-        orders(mut self.encoder).dispatchThreads(
-            Counts { width: count, height: 1, depth: 1 },
-            Counts {
-                width: kernel.state.threadExecutionWidth(),
-                height: 1,
-                depth: 1
-            }
-        )
+        self.set.first = 0
+        self.encoder.setComputePipelineState(kernel.state.get())
+        self.encoder.dispatchThreads(Counts { width: count, height: 1, depth: 1 }, Counts {
+            width: kernel.state.threadExecutionWidth(),
+            height: 1,
+            depth: 1
+        })
     }
     pub fn end(move self) -> Commands from self
         needs Foreign
     {
-        let Work { encoder, commands } = move self
+        let Work { encoder, commands, .. } = move self
         encoder.endEncoding()
         encoder.release()
         commands

@@ -1,6 +1,7 @@
-use crate::legal::{Refusal, TROUBLE};
+use crate::legal::{PUT, Refusal, TROUBLE};
+use crate::shapes::{At, Part, Shape, Whole, Wholes};
 use crate::tree::{Step, Tree};
-use dream_base::{IndexVec, Span};
+use dream_base::{FxHashMap, IndexVec, Span};
 use dream_ir::{Block, Callee, CastOp, Def, Function, GlobalId, Inst, InstId, Module, Slot, Term, Type, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -12,7 +13,7 @@ pub enum Stage {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Input {
-    Buffer { place: u32, access: Access },
+    Buffer { place: u32, access: Access, size: u32 },
     Given,
     Picture { place: u32 },
     Index,
@@ -46,6 +47,7 @@ pub struct Interface {
     pub outputs: Vec<Output>,
     pub given: u32,
     pub given_at: u32,
+    pub count_at: Option<u32>,
     pub trouble: Option<u32>,
 }
 
@@ -67,12 +69,6 @@ pub enum Home {
     Global(GlobalId),
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct At {
-    pub home: Home,
-    pub index: Value,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Seat {
     pub location: u32,
@@ -87,7 +83,9 @@ pub struct Shader<'a> {
     pub tree: Tree,
     pub how: IndexVec<Value, How>,
     pub at: IndexVec<Value, Option<At>>,
-    pub homes: Vec<(Home, Type)>,
+    pub homes: Vec<(Home, Shape)>,
+    pub wholes: Vec<Whole>,
+    pub whole_of: FxHashMap<InstId, (usize, u8)>,
     pub seen_in: Vec<Seat>,
     pub seen_out: Vec<Seat>,
 }
@@ -99,10 +97,10 @@ pub fn writes(op: &Inst) -> bool {
 }
 
 impl<'a> Shader<'a> {
-    pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool) -> Result<Shader<'a>, Refusal> {
+    pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool) -> Result<Shader<'a>, Refusal> {
         let n = f.values.len();
-        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], seen_in: vec![], seen_out: vec![] };
-        s.addresses()?;
+        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![] };
+        s.addresses(packs)?;
         s.uses(repeats, inlines);
         s.scopes();
         s.seats();
@@ -116,25 +114,29 @@ impl<'a> Shader<'a> {
         }
     }
 
-    fn addresses(&mut self) -> Result<(), Refusal> {
+    fn placed(&self, p: Value) -> Option<At> {
+        match self.f.def_inst(p) {
+            Some(Inst::SlotAddr(s, o)) => Some(At::start(Home::Slot(s), o / 4)),
+            Some(Inst::GlobalAddr(g, o)) => Some(At::start(Home::Global(g), o / 4)),
+            Some(Inst::Addr { base, index, scale, disp }) => {
+                let index = if index.is_some() && let Some(Inst::Cast(CastOp::Zext, _, word)) = self.f.def_inst(index) { word } else { index };
+                self.placed(base)?.moved(index, scale, disp)
+            }
+            Some(_) => None,
+            None => match self.input(p) {
+                Some(Input::Buffer { place, .. }) => Some(At::start(Home::Buffer(place), 0)),
+                Some(Input::Given) => Some(At::start(Home::Given, 0)),
+                _ => None,
+            },
+        }
+    }
+    fn addresses(&mut self, packs: bool) -> Result<(), Refusal> {
         let f = self.f;
-        let mut votes: Vec<(Home, u32, u32)> = vec![];
+        let mut found: Vec<(Home, Vec<(At, Type)>)> = vec![];
         for b in f.blocks.iter() {
             for &i in &b.insts {
-                if let Inst::Addr { base, index, scale: 4, disp: 0 } = f.insts[i].op
-                    && index.is_some()
-                {
-                    let home = match f.def_inst(base) {
-                        Some(Inst::SlotAddr(s, 0)) => Some(Home::Slot(s)),
-                        Some(Inst::GlobalAddr(g, 0)) => Some(Home::Global(g)),
-                        _ => match self.input(base) {
-                            Some(Input::Buffer { place, .. }) => Some(Home::Buffer(place)),
-                            Some(Input::Given) => Some(Home::Given),
-                            _ => None,
-                        },
-                    };
-                    let index = if let Some(Inst::Cast(CastOp::Zext, _, word)) = f.def_inst(index) { word } else { index };
-                    self.at[f.insts[i].first] = home.map(|home| At { home, index });
+                if let Inst::Addr { .. } = f.insts[i].op {
+                    self.at[f.insts[i].first] = self.placed(f.insts[i].first);
                 }
                 let (p, ty) = match f.insts[i].op {
                     Inst::Load(ty, p, 0, _) => (p, ty),
@@ -145,31 +147,55 @@ impl<'a> Shader<'a> {
                     _ => continue,
                 };
                 let Some(at) = self.at[p] else { return Err(Refusal { message: "an address has no home".into(), span: f.spans[i] }) };
-                let k = votes.iter().position(|v| v.0 == at.home).unwrap_or_else(|| {
-                    votes.push((at.home, 0, 0));
-                    votes.len() - 1
-                });
-                if ty == Type::F32 {
-                    votes[k].1 += 1;
-                } else {
-                    votes[k].2 += 1;
+                let ty = if ty == Type::F32 { ty } else { Type::I32 };
+                match found.iter_mut().find(|h| h.0 == at.home) {
+                    Some(h) => h.1.push((at, ty)),
+                    None => found.push((at.home, vec![(at, ty)])),
                 }
             }
         }
-        votes.sort_by_key(|v| v.0);
-        let shared = |h: Home| self.is_shared(h);
-        self.homes = votes.into_iter().map(|(h, floats, words)| (h, if floats > 0 && words == 0 && !shared(h) && h != Home::Given && self.is_plain(h) { Type::F32 } else { Type::I32 })).collect();
+        found.sort_by_key(|v| v.0);
+        self.homes = found
+            .into_iter()
+            .map(|(h, all)| {
+                let shape = match h {
+                    Home::Given => Some(Shape { stride: 4, parts: vec![Part { at: 0, lanes: 4, ty: Type::I32 }] }).filter(|_| all.iter().all(|(at, _)| at.terms().all(|t| t.1 % 4 == 0))),
+                    Home::Buffer(_) if !self.is_shared(h) => Shape::found(self.size_of(h) / 4, &all, packs),
+                    _ => None,
+                };
+                let is_real = all.iter().all(|a| a.1 == Type::F32) && !self.is_shared(h) && h != Home::Given && self.is_plain(h);
+                (h, shape.unwrap_or_else(|| Shape::plain(if is_real { Type::F32 } else { Type::I32 })))
+            })
+            .collect();
+        let mut wholes = Wholes::default();
+        let place_of = |p: Value| self.at[p];
+        let shape_of = |h: Home| self.shape(h).filter(|s| s.stride > 1 && h != Home::Given).cloned();
+        f.blocks.ids().for_each(|b| Wholes::find(f, b, &place_of, &shape_of, &mut wholes));
+        (self.wholes, self.whole_of) = (wholes.all, wholes.of);
         Ok(())
     }
+    fn size_of(&self, h: Home) -> u32 {
+        self.face.inputs.iter().find_map(|i| if let Input::Buffer { place, size, .. } = i { (Home::Buffer(*place) == h).then_some(*size) } else { None }).unwrap_or(0)
+    }
+    pub fn shape(&self, h: Home) -> Option<&Shape> {
+        self.homes.iter().find(|x| x.0 == h).map(|x| &x.1)
+    }
+    pub fn kind(&self, at: &At) -> Type {
+        self.shape(at.home).map_or(Type::I32, |s| s.parts[s.reached(at).part].ty)
+    }
+    pub fn lanes(&self, at: &At) -> u8 {
+        self.shape(at.home).map_or(1, |s| s.parts[s.reached(at).part].lanes)
+    }
+    pub fn whole_at(&self, i: InstId) -> Option<(usize, &Whole, bool)> {
+        let (k, _) = self.whole_of.get(&i)?;
+        Some((*k, &self.wholes[*k], self.wholes[*k].shown_at == i))
+    }
     pub fn is_shared(&self, h: Home) -> bool {
-        matches!(h, Home::Buffer(place) if self.face.inputs.contains(&Input::Buffer { place, access: Access::Shares }))
+        matches!(h, Home::Buffer(own) if self.face.inputs.iter().any(|i| matches!(i, Input::Buffer { place, access: Access::Shares, .. } if *place == own)))
     }
     fn is_plain(&self, h: Home) -> bool {
         let Home::Global(g) = h else { return true };
         self.table(g).iter().all(|w| f32::from_bits(*w).is_finite() && *w != 1 << 31)
-    }
-    pub fn kind(&self, h: Home) -> Type {
-        self.homes.iter().find(|x| x.0 == h).map_or(Type::I32, |x| x.1)
     }
 
     fn uses(&mut self, repeats: &dyn Fn(&Inst) -> bool, inlines: bool) {
@@ -185,12 +211,19 @@ impl<'a> Shader<'a> {
                 if f.insts[i].count == 1 && self.at[f.insts[i].first].is_some() {
                     continue;
                 }
+                let told_by_another = self.whole_at(i).is_some_and(|w| !w.2);
                 f.operands(&op, |v| {
-                    let index = self.at[v].map(|a| a.index);
-                    for v in [Some(v), index].into_iter().flatten() {
+                    let mut use_of = |v: Value| {
                         count[v] = if twice { MANY } else { count[v].saturating_add(1) };
                         user[v] = (b, k as u32);
+                    };
+                    if let Some(at) = self.at[v] {
+                        if !told_by_another {
+                            at.terms().for_each(|t| use_of(t.0));
+                        }
+                        return;
                     }
+                    use_of(v);
                 });
             }
             f.term_operands(&f.blocks[b].term, |v| {
@@ -227,6 +260,13 @@ impl<'a> Shader<'a> {
             }
             wrote[insts.len() + 1] = wrote[insts.len()];
             let mut place: Vec<u32> = (0..insts.len() as u32 + 1).collect();
+            for (k, i) in insts.iter().enumerate() {
+                if matches!(f.insts[*i].op, Inst::Store(..))
+                    && let Some((_, whole, _)) = self.whole_at(*i)
+                {
+                    place[k] = insts.iter().position(|x| *x == whole.shown_at).unwrap() as u32;
+                }
+            }
             for (k, &i) in insts.iter().enumerate().rev() {
                 let node = f.insts[i];
                 if node.count == 0 {
@@ -240,18 +280,22 @@ impl<'a> Shader<'a> {
                     }
                     continue;
                 }
+                if self.at[v].is_some() {
+                    self.how[v] = How::Inline;
+                    continue;
+                }
                 if count[v] == 0 {
                     self.how[v] = How::Unused;
                     continue;
                 }
                 let constant = matches!(node.op, Inst::Iconst(..) | Inst::Fconst(..));
-                if constant || self.at[v].is_some() || matches!(node.op, Inst::SlotAddr(..) | Inst::GlobalAddr(..)) {
+                if constant || matches!(node.op, Inst::SlotAddr(..) | Inst::GlobalAddr(..)) {
                     self.how[v] = How::Inline;
                     continue;
                 }
                 let moves = inlines && count[v] == 1 && user[v].0 == b && heights[k] <= DEEPEST;
                 let to = if moves { place[user[v].1 as usize] as usize } else { k };
-                let still = !matches!(node.op, Inst::Load(..)) || wrote[to] == wrote[k + 1];
+                let still = !matches!(node.op, Inst::Load(..)) || self.whole_of.contains_key(&i) || wrote[to] == wrote[k + 1];
                 if moves && still {
                     place[k] = to as u32;
                     self.how[v] = How::Inline;
@@ -312,7 +356,8 @@ impl<'a> Shader<'a> {
         let mut kept = vec![];
         for b in f.blocks.ids() {
             let mut look = |v: Value| {
-                for v in [Some(v), self.at[v].map(|a| a.index)].into_iter().flatten() {
+                let terms = self.at[v].map(|a| a.terms);
+                for v in terms.into_iter().flatten().map(|t| t.0).filter(|v| v.is_some()).chain([v]) {
                     if self.how[v] == How::Let && !within(scope_of[b], scope_of[made_in[v]]) {
                         kept.push(v);
                     }
@@ -346,6 +391,10 @@ impl<'a> Shader<'a> {
         }
     }
 
+    pub fn is_run_counted(&self, a: Value, b: Value) -> bool {
+        let is_count = |p: Value| self.at[p].is_some_and(|at| at.home == Home::Given && at.terms().next().is_none() && Some(at.disp as u32 * 4) == self.face.count_at);
+        self.input(a) == Some(Input::Index) && matches!(self.f.def_inst(b), Some(Inst::Load(_, p, 0, _)) if is_count(p))
+    }
     pub fn takes(&self, wanted: Input) -> bool {
         self.f.blocks[Function::ENTRY].params.iter().zip(&self.face.inputs).any(|(v, i)| *i == wanted && self.how[*v] == How::Input)
     }
@@ -362,12 +411,19 @@ impl<'a> Shader<'a> {
             return false;
         }
         let Def::Inst(i, _) = self.f.values[v].def else { return false };
-        let mut found = self.at[v].is_some_and(|a| self.reads(a.index, wanted));
+        let mut found = self.at[v].is_some_and(|a| a.terms().any(|t| self.reads(t.0, wanted)));
         self.f.operands(&self.f.insts[i].op, |x| found |= self.reads(x, wanted));
         found
     }
     pub fn tells(&self, i: InstId) -> bool {
         matches!(self.f.insts[i].op, Inst::Call(Callee::Func(g), _) if self.m.decls[g].name == TROUBLE)
+    }
+    pub fn puts(&self, op: &Inst) -> Option<u32> {
+        let Inst::Call(Callee::Func(g), _) = op else { return None };
+        PUT.iter().position(|name| self.m.decls[*g].name == *name).map(|k| 8 << k)
+    }
+    pub fn at_start(&self, p: Value) -> Option<Home> {
+        self.placed(p).map(|at| at.home)
     }
     pub fn slot_words(&self, s: Slot) -> u32 {
         (self.f.slots[s].size / 4).max(1)

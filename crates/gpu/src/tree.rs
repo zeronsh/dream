@@ -130,11 +130,36 @@ fn leaves(steps: &[Step]) -> bool {
     }
 }
 
+fn ways_out(steps: &[Step]) -> usize {
+    let of = |s: &Step| match s {
+        Step::Leave => 1,
+        Step::If(_, yes, no) => ways_out(yes) + ways_out(no),
+        _ => 0,
+    };
+    steps.iter().map(of).sum()
+}
+
+fn last_words(inside: &mut [Step]) -> Vec<Step> {
+    if ways_out(inside) != 1 {
+        return vec![];
+    }
+    let only = inside.iter_mut().find_map(|s| match s {
+        Step::If(_, yes, no) if no.is_empty() && matches!(yes[..], [Step::Run(_), Step::Give(_), Step::Leave]) => Some(yes),
+        _ => None,
+    });
+    only.map(|yes| yes.drain(..2).collect()).unwrap_or_default()
+}
+
 fn flat(steps: Vec<Step>) -> Vec<Step> {
     let mut out = vec![];
     for s in steps {
         match s {
-            Step::Loop(inside) => out.push(Step::Loop(flat(inside))),
+            Step::Loop(inside) => {
+                let mut inside = flat(inside);
+                let after = last_words(&mut inside);
+                out.push(Step::Loop(inside));
+                out.extend(after);
+            }
             Step::If(c, yes, no) => {
                 let (yes, no) = (flat(yes), flat(no));
                 if leaves(&yes) && !no.is_empty() {

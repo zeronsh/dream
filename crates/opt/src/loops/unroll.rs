@@ -264,6 +264,10 @@ fn is_plain(f: &Function, blocks: &[Block]) -> bool {
     blocks.iter().all(|b| matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && f.blocks[*b].insts.iter().all(suits))
 }
 
+pub fn full_up_to(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, size: usize) -> bool {
+    full_within(f, known, wanted, |_| false, size)
+}
+
 pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
     let shape = n.shape[l].as_ref()?;
     let blocks = &n.loops.loops[l].blocks;

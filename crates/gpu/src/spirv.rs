@@ -1,10 +1,13 @@
 use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
+use crate::shapes::{At, Shape};
 use crate::tree::{Cond, Step};
 use dream_base::FxHashMap;
-use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Inst, InstId, RmwOp, Term, Type, UnOp, Value};
+use dream_ir::floats;
+use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Function, Inst, InstId, RmwOp, Term, Type, UnOp, Value};
 
 type Id = u32;
+
 
 mod op {
     pub const EXTENSION: u16 = 10;
@@ -107,6 +110,7 @@ mod op {
     pub const ATOMIC_OR: u16 = 241;
     pub const ATOMIC_XOR: u16 = 242;
     pub const LOOP_MERGE: u16 = 246;
+    pub const PHI: u16 = 245;
     pub const SELECTION_MERGE: u16 = 247;
     pub const LABEL: u16 = 248;
     pub const BRANCH: u16 = 249;
@@ -166,7 +170,6 @@ const CLASS_STORAGE: u32 = 12;
 const BUILTIN_POSITION: u32 = 0;
 const BUILTIN_FRAG_COORD: u32 = 15;
 const BUILTIN_FRONT: u32 = 17;
-const BUILTIN_GROUPS: u32 = 24;
 const BUILTIN_GLOBAL: u32 = 28;
 const BUILTIN_VERTEX: u32 = 42;
 const BUILTIN_INSTANCE: u32 = 43;
@@ -217,6 +220,7 @@ struct Writer<'a> {
     lib: Id,
     ids: Vec<Id>,
     homes: FxHashMap<Home, (Id, Id)>,
+    wholes: FxHashMap<usize, Id>,
     pictures: FxHashMap<u32, Id>,
     samplers: FxHashMap<bool, Id>,
     inputs: FxHashMap<u32, Id>,
@@ -229,6 +233,8 @@ struct Writer<'a> {
     index: Id,
     ended: bool,
     block: Id,
+    run: Block,
+    whole_already: Vec<Value>,
     queries: bool,
 }
 
@@ -258,6 +264,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         lib: 0,
         ids: vec![0; s.f.values.len()],
         homes: FxHashMap::default(),
+        wholes: FxHashMap::default(),
         pictures: FxHashMap::default(),
         samplers: FxHashMap::default(),
         inputs: FxHashMap::default(),
@@ -270,6 +277,8 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         index: 0,
         ended: false,
         block: 0,
+        run: Function::ENTRY,
+        whole_already: vec![],
         queries: false,
     };
     w.lib = w.id();
@@ -379,7 +388,7 @@ impl Writer<'_> {
         put(if class == CLASS_FUNCTION { &mut self.out.variables } else { &mut self.out.globals }, op::VARIABLE, &[ty, id, class]);
         id
     }
-    fn block_of(&mut self, one: Id, len: Option<u32>, only_read: bool, offset: u32, class: u32) -> Id {
+    fn block_of(&mut self, one: Id, stride: u32, len: Option<u32>, only_read: bool, offset: u32, class: u32) -> Id {
         let list = self.id();
         match len {
             Some(n) => {
@@ -388,7 +397,7 @@ impl Writer<'_> {
             }
             None => put(&mut self.out.globals, op::TYPE_RUNTIME_ARRAY, &[list, one]),
         }
-        self.mark(list, &[DECORATE_STRIDE, 4]);
+        self.mark(list, &[DECORATE_STRIDE, stride]);
         let block = self.id();
         put(&mut self.out.globals, op::TYPE_STRUCT, &[block, list]);
         self.mark(block, &[DECORATE_BLOCK]);
@@ -397,6 +406,20 @@ impl Writer<'_> {
             put(&mut self.out.marks, op::MEMBER_DECORATE, &[block, 0, DECORATE_NON_WRITABLE]);
         }
         self.variable(class, block)
+    }
+    fn element(&mut self, shape: &Shape) -> Id {
+        let parts: Vec<Id> = shape.parts.iter().map(|p| self.vector(p.ty, p.lanes as u32)).collect();
+        if shape.is_one() {
+            return parts[0];
+        }
+        let id = self.id();
+        let mut all = vec![id];
+        all.extend(parts);
+        put(&mut self.out.globals, op::TYPE_STRUCT, &all);
+        for (k, p) in shape.parts.iter().enumerate() {
+            put(&mut self.out.marks, op::MEMBER_DECORATE, &[id, k as u32, DECORATE_OFFSET, p.at * 4]);
+        }
+        id
     }
     fn bound(&mut self, id: Id, place: u32) {
         self.mark(id, &[DECORATE_SET, self.s.face.group]);
@@ -411,7 +434,8 @@ impl Writer<'_> {
 
     fn interface(&mut self) {
         let s = self.s;
-        for &(h, ty) in &s.homes {
+        for (h, shape) in &s.homes {
+            let (h, ty) = (*h, shape.parts[0].ty);
             if let Home::Global(g) = h {
                 let words = s.table(g);
                 let one = self.ty(ty);
@@ -431,13 +455,11 @@ impl Writer<'_> {
         }
         for i in &s.face.inputs {
             match *i {
-                Input::Buffer { place, access } => {
+                Input::Buffer { place, access, .. } => {
                     let h = Home::Buffer(place);
-                    if !s.homes.iter().any(|x| x.0 == h) {
-                        continue;
-                    }
-                    let one = self.ty(s.kind(h));
-                    let id = self.block_of(one, None, access == Access::Reads, 0, CLASS_STORAGE);
+                    let Some(shape) = s.shape(h) else { continue };
+                    let one = self.element(shape);
+                    let id = self.block_of(one, shape.stride * 4, None, access == Access::Reads, 0, CLASS_STORAGE);
                     self.bound(id, place);
                     self.homes.insert(h, (id, CLASS_STORAGE));
                 }
@@ -445,7 +467,7 @@ impl Writer<'_> {
                     let one = self.ty(Type::I32);
                     let words = s.face.given.div_ceil(4);
                     let (class, from) = if self.v.given_is_pushed { (CLASS_PUSH, self.v.given_offset) } else { (CLASS_STORAGE, 0) };
-                    let id = self.block_of(one, Some(words), !self.v.given_is_pushed, from, class);
+                    let id = self.block_of(one, 4, Some(words), !self.v.given_is_pushed, from, class);
                     if !self.v.given_is_pushed {
                         self.bound(id, s.face.given_at);
                     }
@@ -463,7 +485,7 @@ impl Writer<'_> {
         }
         if let Some(place) = s.face.trouble {
             let one = self.ty(Type::I32);
-            self.trouble = self.block_of(one, Some(1), false, 0, CLASS_STORAGE);
+            self.trouble = self.block_of(one, 4, Some(1), false, 0, CLASS_STORAGE);
             self.bound(self.trouble, place);
         }
         for l in &s.seen_in {
@@ -492,7 +514,8 @@ impl Writer<'_> {
 
     fn locals(&mut self) {
         let s = self.s;
-        for &(h, ty) in &s.homes {
+        for (h, shape) in &s.homes {
+            let (h, ty) = (*h, shape.parts[0].ty);
             if let Home::Slot(slot) = h {
                 let one = self.ty(ty);
                 let n = self.word(s.slot_words(slot));
@@ -556,12 +579,9 @@ impl Writer<'_> {
                     let Stage::Kernel(n) = s.face.stage else { continue };
                     if self.index == 0 {
                         let id = self.builtin(BUILTIN_GLOBAL, Type::I32, 3);
-                        let groups = self.builtin(BUILTIN_GROUPS, Type::I32, 3);
                         let x = self.make(op::COMPOSITE_EXTRACT, word, &[id, 0]);
                         let y = self.make(op::COMPOSITE_EXTRACT, word, &[id, 1]);
-                        let row = self.make(op::COMPOSITE_EXTRACT, word, &[groups, 0]);
-                        let n = self.word(n);
-                        let row = self.make(op::I_MUL, word, &[row, n]);
+                        let row = self.word(n * crate::text::MOST_GROUPS);
                         let down = self.make(op::I_MUL, word, &[y, row]);
                         self.index = self.make(op::I_ADD, word, &[x, down]);
                     }
@@ -601,6 +621,7 @@ impl Writer<'_> {
             }
             match step {
                 Step::Run(b) => {
+                    self.run = *b;
                     for &i in &self.s.f.blocks[*b].insts {
                         self.inst(i)?;
                     }
@@ -766,15 +787,58 @@ impl Writer<'_> {
         Ok(self.ids[v.0 as usize])
     }
 
+    fn index(&mut self, at: &At, stride: u32) -> Result<Id, Refusal> {
+        let word = self.ty(Type::I32);
+        let element = at.disp.div_euclid(stride as i32) as u32;
+        let mut sum = None;
+        for (x, scale) in at.terms() {
+            let mut own = self.value(x)?;
+            if scale != stride {
+                let k = self.word(scale / stride);
+                own = self.make(op::I_MUL, word, &[own, k]);
+            }
+            sum = Some(sum.map_or(own, |s| self.make(op::I_ADD, word, &[s, own])));
+        }
+        let more = self.word(element);
+        Ok(match sum {
+            None => more,
+            Some(s) if element == 0 => s,
+            Some(s) => self.make(op::I_ADD, word, &[s, more]),
+        })
+    }
+    fn chain(&mut self, at: &At, is_whole: bool) -> Result<Id, Refusal> {
+        let (id, class) = self.homes[&at.home];
+        let mut all = vec![id];
+        if matches!(class, CLASS_STORAGE | CLASS_PUSH | CLASS_UNIFORM) {
+            all.push(self.word(0));
+        }
+        if at.home == Home::Given {
+            all.push(self.index(at, 1)?);
+            let one = self.ty(Type::I32);
+            let to = self.pointer(class, one);
+            all.insert(0, to);
+            let id = self.id();
+            all.insert(1, id);
+            self.code(op::ACCESS_CHAIN, &all);
+            return Ok(id);
+        }
+        let shape = self.s.shape(at.home).unwrap();
+        let reached = shape.reached(at);
+        let part = shape.parts[reached.part];
+        all.push(self.index(at, shape.stride)?);
+        if !shape.is_one() {
+            all.push(self.word(reached.part as u32));
+        }
+        if part.lanes > 1 && !is_whole {
+            all.push(self.word(reached.lane as u32));
+        }
+        let one = self.vector(part.ty, if is_whole { part.lanes as u32 } else { 1 });
+        let to = self.pointer(class, one);
+        Ok(self.make(op::ACCESS_CHAIN, to, &all))
+    }
     fn place(&mut self, p: Value) -> Result<Id, Refusal> {
         let at = self.s.at[p].unwrap();
-        let index = self.value(at.index)?;
-        let (id, class) = self.homes[&at.home];
-        let one = self.ty(self.s.kind(at.home));
-        let to = self.pointer(class, one);
-        let within = matches!(class, CLASS_STORAGE | CLASS_PUSH | CLASS_UNIFORM);
-        let zero = self.word(0);
-        Ok(if within { self.make(op::ACCESS_CHAIN, to, &[id, zero, index]) } else { self.make(op::ACCESS_CHAIN, to, &[id, index]) })
+        self.chain(&at, false)
     }
     fn seen_as(&mut self, v: Id, from: Type, to: Type) -> Id {
         if from == to {
@@ -804,12 +868,38 @@ impl Writer<'_> {
         let (scope, relaxed) = (self.word(1), self.word(0));
         match node.op {
             Inst::Store(v, p, ..) => {
-                let kind = s.kind(s.at[p].unwrap().home);
+                let kind = s.kind(&s.at[p].unwrap());
+                if let Some((_, whole, is_here)) = s.whole_at(i) {
+                    if !is_here {
+                        return Ok(());
+                    }
+                    let lanes = s.lanes(&whole.at);
+                    let mut all = vec![];
+                    for i in &whole.lanes[..lanes as usize] {
+                        let Inst::Store(v, ..) = s.f.insts[*i].op else { unreachable!() };
+                        let x = self.value(v)?;
+                        all.push(self.seen_as(x, s.f.ty(v), kind));
+                    }
+                    let ty = self.vector(kind, lanes as u32);
+                    let x = self.make(op::COMPOSITE_CONSTRUCT, ty, &all);
+                    let at = self.chain(&whole.at, true)?;
+                    self.code(op::STORE, &[at, x]);
+                    return Ok(());
+                }
                 let x = self.value(v)?;
                 let x = self.seen_as(x, s.f.ty(v), kind);
                 let at = self.place(p)?;
                 self.code(op::STORE, &[at, x]);
                 return Ok(());
+            }
+            Inst::Load(..) if let Some((k, whole, true)) = s.whole_at(i) => {
+                let ty = self.vector(s.kind(&whole.at), s.lanes(&whole.at) as u32);
+                let at = self.chain(&whole.at, true)?;
+                let id = self.make(op::LOAD, ty, &[at]);
+                self.wholes.insert(k, id);
+                if matches!(s.how[first], How::Unused | How::Inline) {
+                    return Ok(());
+                }
             }
             Inst::AtomicStore(v, p, _) => {
                 let x = self.value(v)?;
@@ -843,6 +933,9 @@ impl Writer<'_> {
             Inst::Call(..) if node.count != 1 => return self.many(i),
             Inst::AtomicRmw(..) | Inst::AtomicLoad(..) => {}
             _ if node.count == 0 || matches!(s.how[first], How::Unused | How::Inline) => return Ok(()),
+            Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) => {
+                return if self.whole_already.contains(&first) { Ok(()) } else { self.wholes(i) };
+            }
             _ => {}
         }
         let id = self.result(i, word, bit, real)?;
@@ -880,10 +973,15 @@ impl Writer<'_> {
         };
         Ok(match node.op {
             Inst::Load(ty, p, ..) => {
-                let kind = s.kind(s.at[p].unwrap().home);
-                let at = self.place(p)?;
+                let kind = s.kind(&s.at[p].unwrap());
                 let one = self.ty(kind);
-                let x = self.make(op::LOAD, one, &[at]);
+                let x = match s.whole_of.get(&i) {
+                    Some((k, lane)) => self.make(op::COMPOSITE_EXTRACT, one, &[self.wholes[k], *lane as u32]),
+                    None => {
+                        let at = self.place(p)?;
+                        self.make(op::LOAD, one, &[at])
+                    }
+                };
                 self.seen_as(x, kind, ty)
             }
             Inst::AtomicLoad(_, p, _) => {
@@ -1082,7 +1180,6 @@ impl Writer<'_> {
                     CastOp::Bitcast => self.seen_as(x, from, to),
                     CastOp::SiToFp => self.make(op::CONVERT_S_TO_F, real, &[x]),
                     CastOp::UiToFp => self.make(op::CONVERT_U_TO_F, real, &[x]),
-                    CastOp::FpToSi | CastOp::FpToUi => self.whole(x, o == CastOp::FpToSi, word, bit, real),
                     _ => return Err(no_such(&node.op)),
                 }
             }
@@ -1127,6 +1224,62 @@ impl Writer<'_> {
         let (most, endless) = (self.word(0x7fff_ffff), self.word(0x7f80_0000));
         let size = self.make(op::BITWISE_AND, word, &[bits, most]);
         self.make(if is { op::U_LESS_EQUAL } else { op::U_GREATER }, bit, &[size, endless])
+    }
+    fn wholes(&mut self, i: InstId) -> Result<(), Refusal> {
+        let s = self.s;
+        let of = |i: InstId| match s.f.insts[i].op {
+            Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, x) => Some((s.f.insts[i].first, x, o == CastOp::FpToSi)),
+            _ => None,
+        };
+        let insts = &s.f.blocks[self.run].insts;
+        let at = insts.iter().position(|j| *j == i).unwrap();
+        let is_known = |x: Value| !matches!(s.f.values[x].def, Def::Inst(j, _) if insts[at..].contains(&j));
+        let all: Vec<_> = insts[at..].iter().filter_map(|j| of(*j)).filter(|(v, x, _)| is_known(*x) && !matches!(s.how[*v], How::Unused | How::Inline)).collect();
+        let (word, bit, real) = (self.ty(Type::I32), self.ty(Type::B1), self.ty(Type::F32));
+        let mut asked = vec![];
+        let mut fits = 0;
+        for (v, x, signed) in all {
+            self.whole_already.push(v);
+            let is_proven = {
+                let reach = floats::span(s.f, x);
+                reach.holds(signed, 31) && (signed || reach.lo >= -0.5)
+            };
+            let mut x = self.value(x)?;
+            if is_proven {
+                let r = self.make(if signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[x]);
+                self.bind(v, r);
+                continue;
+            }
+            let (size, limit) = if signed {
+                (self.lib(ext::F_ABS, real, &[x]), 2147483648.0f32)
+            } else {
+                let zero = self.real(0);
+                x = self.lib(ext::N_MAX, real, &[x, zero]);
+                (x, 4294967296.0)
+            };
+            let limit = self.real(limit.to_bits());
+            let is_near = self.make(op::F_LESS, bit, &[size, limit]);
+            fits = if fits == 0 { is_near } else { self.make(op::LOGICAL_AND, bit, &[fits, is_near]) };
+            asked.push((v, x, signed));
+        }
+        if asked.is_empty() {
+            return Ok(());
+        }
+        let (near, far, after) = (self.id(), self.id(), self.id());
+        self.code(op::SELECTION_MERGE, &[after, 0]);
+        self.end(op::BRANCH_CONDITIONAL, &[fits, near, far]);
+        self.start(near);
+        let quick: Vec<Id> = asked.iter().map(|(_, x, signed)| self.make(if *signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[*x])).collect();
+        self.end(op::BRANCH, &[after]);
+        self.start(far);
+        let slow: Vec<Id> = asked.iter().map(|(_, x, signed)| self.whole(*x, *signed, word, bit, real)).collect();
+        self.end(op::BRANCH, &[after]);
+        self.start(after);
+        let made: Vec<Id> = quick.iter().zip(&slow).map(|(a, b)| self.make(op::PHI, word, &[*a, near, *b, far])).collect();
+        for ((v, ..), id) in asked.iter().zip(made) {
+            self.bind(*v, id);
+        }
+        Ok(())
     }
     fn whole(&mut self, x: Id, signed: bool, word: Id, bit: Id, real: Id) -> Id {
         let (low, high, limit, most) = if signed { (-2147483648.0f32, 2147483520.0f32, 2147483648.0f32, i32::MAX as u32) } else { (0.0, 4294967040.0, 4294967296.0, u32::MAX) };

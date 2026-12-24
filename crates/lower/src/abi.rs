@@ -420,6 +420,10 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             FnAbi { sig: sig.clone(), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
         Part::Block(op) => FnAbi { sig: op.sig(), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, op.attrs()) },
+        Part::Early => {
+            let sig = Sig { params: vec![Param::new(cx.pointer())], ..Sig::default() };
+            FnAbi { sig, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()) }
+        }
         Part::Away(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::AwayOnStack(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain); 2], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, own_stack: true, ..FuncAttrs::default() }),
         Part::Through(name, sig) => {

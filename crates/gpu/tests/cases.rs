@@ -8,7 +8,7 @@ use dream_ir::parse::parse_module;
 fn agrees(text: &str) {
     let module = parse_module(text).unwrap();
     let case = Case { module, entry: FuncId(0), mem: (0..256u32).map(|k| (k * 37 + 11) as u8).collect() };
-    for which in [Engine::Vulkan, Engine::Chrome] {
+    for which in [Engine::Vulkan, Engine::Chrome, Engine::Metal] {
         if !has_card(which) {
             _ = run_on(which, &case.module, case.entry, &mut case.mem.clone(), Way::Optimized);
             continue;

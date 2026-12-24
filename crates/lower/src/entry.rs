@@ -72,6 +72,10 @@ fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if let Part::Block(op) = key.part {
         return Compiled { f: op.function(), sigs: vec![], uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
     }
+    if key.part == Part::Early {
+        let f = cx.cards.lock().unwrap().get(&key.def).and_then(|c| c.as_ref()?.early.clone()).unwrap();
+        return Compiled { f, sigs: vec![], uses: vec![], reads: Reads::default(), record: None };
+    }
     let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));
     if key.part == Part::State || key.part == Part::Next && !cx.is_boxed(iterator()) {
         let m = cx.machine(iterator());
@@ -114,7 +118,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Through(name, sig) => fx.call_through(name, sig),
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => fx.boxed_next(key),
-        Part::State | Part::Extern(..) | Part::Import(..) | Part::Handed | Part::Block(_) => unreachable!(),
+        Part::State | Part::Extern(..) | Part::Import(..) | Part::Handed | Part::Block(_) | Part::Early => unreachable!(),
     }
     if fx.starts_over {
         return None;

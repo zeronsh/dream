@@ -12,7 +12,7 @@ use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.shader.{Blend, Shape}
 use std.shader.{
-    Colors, Held, Kept, Place, Points, Run, Shader, Shown, bytes_at, trouble_of, word_at
+    Colors, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at, trouble_of, word_at
 }
 use std.sync.Confined
 use gpu.vk.{
@@ -2332,8 +2332,7 @@ fn give_all<G>(
     let facts = shader.facts
     let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
     for i in 0..buffers {
-        if facts[5 + i] == 0 { continue }
-        if places[i].holder is Card { belongs(places[i].owner, core) }
+        if facts[PLACES_FROM + i] == 0 { continue }
         given.buffers[side * 4 + i] = match places[i].holder {
             Card => VkDescriptorBufferInfo {
                 buffer: VkBuffer { at: places[i].first as u64 },
@@ -2347,7 +2346,7 @@ fn give_all<G>(
         given.images[side * 4 + i] = VkImageView { at: places[buffers + i].first as u64 }
     }
     if facts[1] == 255 { return }
-    let bytes = bytes_at(addr_of(values))
+    let bytes = shader.read_of(bytes_at(addr_of(values)))
     if facts[0] == 1 {
         let from = side * PUSHED / 2
         pushed[from..from + bytes.len].copy_from(bytes)
@@ -2362,7 +2361,7 @@ fn watch(core: usize, slot: usize, shader: Shader) -> VkDescriptorBufferInfo
     let count = look(core).slots[slot].watches
     for i in 0..count {
         let w = look(core).slots[slot].watched[i]
-        if w.key == shader.key() && w.troubles == shader.troubles { return w.room }
+        if w.key == shader.key() && shader.has_troubles(w.troubles) { return w.room }
     }
     if count == WATCHED {
         panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
