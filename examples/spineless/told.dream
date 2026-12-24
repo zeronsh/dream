@@ -1,0 +1,254 @@
+use batch.FULL
+use add.is_well
+use desk.{Desk, kid}
+use find
+use rooms.an_owner_is_there
+use press.{all_stay_whole, is_fine, is_whole, it_stays_fine, nothing_is_new}
+use sense.no_gap
+use shape.{NO_PART, Shape}
+use store.is_seat_of
+use worth.Font
+
+pub const SELF: u32 = 0
+pub const AFTER: u32 = 1
+pub const LIST: u32 = 2
+pub const INSIDE: u32 = 3
+const TOLD: usize = 1 << 16
+
+@derive(Clone)
+pub struct Change { name: u32, what: u32 }
+
+pub ghost fn is_only_told<F: Font>(a: Desk<F>, b: Desk<F>) -> bool {
+    identical(a.page, b.page) &&
+        identical(a.agenda, b.agenda) &&
+        a.sick == b.sick &&
+        a.lost == b.lost &&
+        a.width == b.width &&
+        a.height == b.height
+}
+
+ghost fn it_goes_on<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>)
+    requires is_only_told(a, b) && is_only_told(b, c)
+    ensures is_only_told(a, c)
+{}
+
+pub ghost fn it_is_fine_told<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>)
+    requires is_fine(a, b) && is_only_told(b, c)
+    ensures is_fine(a, c)
+{
+    nothing_is_new(b, c)
+    it_stays_fine(a, b, c)
+}
+
+ghost fn whole_when_only_told<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_only_told(a, b) && is_whole(a.page.kids.tree)
+    ensures is_whole(b.page.kids.tree)
+{}
+
+pub ghost fn it_stays_whole_told<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_fine(a, b) && is_whole(a.page.kids.tree)
+    ensures is_whole(b.page.kids.tree)
+{
+    all_stay_whole(a, b)
+}
+
+pub ghost fn it_is_well_told<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>)
+    requires is_well(a, b) && is_only_told(b, c)
+    ensures is_well(a, c)
+{}
+
+impl<F: Font> Desk<F> {
+    @inline
+    pub fn tell(mut self, name: u32, what: u32)
+        needs Alloc
+        ensures is_only_told(old(self), self)
+    {
+        if self.told.len < TOLD {
+            self.told.push(Change { name: name, what: what })
+        } else {
+            self.told[0] = Change { name: 0, what: INSIDE }
+        }
+    }
+
+    @inline
+    pub fn heard(mut self)
+        ensures is_only_told(old(self), self)
+    {
+        self.told.clear()
+    }
+
+    pub fn widen(mut self, from: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree)
+        ensures is_only_told(old(self), self)
+    {
+        ghost let before = self
+        var n = from
+        for _ in 0..0x100_0000usize
+            invariant is_only_told(before, self)
+        {
+            if n == 0 ||
+                n >= self.page.kids.tree.store.batches.len ||
+                self.page.kids.tree.store.batches[n].count == 0 ||
+                self.page.kids.tree.store.batches[n].known ||
+                self.page.kids.tree.store.batches[n].row
+            {
+                return
+            }
+            let x = self.page.kids.tree.store.batches[n].owner as usize
+            let (m, j) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, j) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, j) == n by an_owner_is_there(self.page, n, x)
+            let z = self.page.kids.tree.store.shape(m, j) as usize
+            if z != 0 {
+                if z >= self.page.shapes.len ||
+                    self.page.shapes[z].steady ||
+                    self.page.shapes[z].w.pull != 0
+                {
+                    return
+                }
+                let name = self.page.kids.tree.store.name(m, j)
+                ghost let here = self
+                self.tell(name, INSIDE)
+                assert is_only_told(before, self) by it_goes_on(before, here, self)
+            }
+            n = m
+        }
+    }
+
+    @inline
+    pub fn widen_from(mut self, n: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree)
+        ensures is_only_told(old(self), self)
+    {
+        if self.agenda.dirty.len > 0 && self.agenda.dirty[self.agenda.dirty.len - 1] as usize == n {
+            return
+        }
+        self.widen(n)
+    }
+
+    pub fn tell_owner(mut self, from: usize, what: u32)
+        needs Alloc
+        requires is_whole(self.page.kids.tree)
+        ensures is_only_told(old(self), self)
+    {
+        ghost let before = self
+        var n = from
+        for _ in 0..64
+            invariant is_only_told(before, self)
+        {
+            if n == 0 ||
+                n >= self.page.kids.tree.store.batches.len ||
+                self.page.kids.tree.store.batches[n].count == 0
+            {
+                return
+            }
+            let x = self.page.kids.tree.store.batches[n].owner as usize
+            let (m, j) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, j) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, j) == n by an_owner_is_there(self.page, n, x)
+            if self.page.kids.tree.store.shape(m, j) != 0 {
+                let name = self.page.kids.tree.store.name(m, j)
+                self.tell(name, what)
+                return
+            }
+            n = m
+        }
+    }
+
+    @inline
+    pub fn tell_of(mut self, k: usize, z: usize, name: u32, moves: bool, grows: bool)
+        needs Alloc
+        requires z < self.page.shapes.len && k < self.page.kids.tree.store.batches.len
+        ensures is_only_told(old(self), self)
+    {
+        ghost let before = self
+        let inner = k != 0 &&
+            (self.page.kids.tree.store.batches[k].row ||
+                self.page.kids.tree.store.batches[k].bent ||
+                !self.page.shapes[z].start ||
+                !self.page.shapes[z].steady && self.page.shapes[z].w.pull == 0)
+        let same = !moves && !inner && (grows || k != 0 && !self.page.shapes[z].single)
+        if moves { self.tell(name, AFTER) }
+        ghost let one = self
+        if inner { self.tell(name, INSIDE) }
+        assert is_only_told(before, self) by it_goes_on(before, one, self)
+        ghost let two = self
+        if same { self.tell(name, SELF) }
+        assert is_only_told(before, self) by it_goes_on(before, two, self)
+    }
+
+    @inline
+    pub fn tell_new(mut self, x: Option<usize>)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
+        ensures is_only_told(old(self), self)
+    {
+        if x is Some(x) { self.tell_edit(x) }
+    }
+
+    pub fn tell_edit(mut self, x: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
+        ensures is_only_told(old(self), self)
+    {
+        ghost let before = self
+        if self.find(x) is Some(p) && p.m < self.page.kids.tree.store.batches.len {
+            let bent = self.page.kids.tree.store.batches[p.m].bent
+            if x < 0x7fff_fff0 { self.tell(x as u32, AFTER) }
+            ghost let one = self
+            if bent { self.tell_owner(p.m, INSIDE) }
+            assert is_only_told(before, self) by it_goes_on(before, one, self)
+            ghost let two = self
+            self.widen_from(p.m)
+            assert is_only_told(before, self) by it_goes_on(before, two, self)
+        }
+    }
+
+    @inline
+    pub fn tell_dress(mut self, m: usize, x: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree)
+        ensures is_only_told(old(self), self)
+    {
+        ghost let before = self
+        if x < 0x7fff_fff0 { self.tell(x as u32, INSIDE) }
+        ghost let one = self
+        if m < self.page.kids.tree.store.batches.len && self.page.kids.tree.store.batches[m].bent {
+            self.tell_owner(m, INSIDE)
+        }
+        assert is_only_told(before, self) by it_goes_on(before, one, self)
+    }
+
+    pub fn tell_removal(mut self, x: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
+        ensures is_only_told(old(self), self)
+    {
+        ghost let before = self
+        if self.find(x) is Some(p) && p.m < self.page.kids.tree.store.batches.len {
+            if p.r > 0 {
+                let i = self.page.kids.tree.store.slot(p.m, p.r - 1)
+                let before_it = self.page.kids.tree.store.name(p.m, i)
+                if self.page.kids.tree.store.batches[p.m].bent {
+                    self.tell_owner(p.m, INSIDE)
+                } else {
+                    self.tell(before_it, AFTER)
+                }
+            } else {
+                let what = if self.page.kids.tree.store.batches[p.m].bent { INSIDE } else { LIST }
+                self.tell_owner(p.m, what)
+            }
+            ghost let two = self
+            assert is_only_told(before, two)
+            assert is_whole(two.page.kids.tree) by whole_when_only_told(before, two)
+            self.widen(p.m)
+            assert is_only_told(before, self) by it_goes_on(before, two, self)
+        }
+    }
+}

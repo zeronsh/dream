@@ -1,0 +1,206 @@
+use batch.{FULL, NAME, SHAPE}
+use bent.its_level_tells
+use change.told
+use descend.{is_led, is_right_there, it_is_in_the_hall, it_is_set_off, name_there}
+use desk.{Desk, kid}
+use eye.{Eye, it_sees_the_same}
+use grown.NARROW
+use hall.{Hall, OFF, is_hall}
+use herekid.{is_kid_here, is_turn, it_is_a_kid}
+use holds.is_here
+use kidat
+use kidat.{is_a_case_of, is_box_or_run, is_set_off}
+use ledger.{list_of, name_at}
+use look.LIMIT
+use meets.{is_apt, is_true}
+use near.{is_rect, is_seen}
+use plain.{Doc, Plain}
+use read.{Rect, is_list, is_ready}
+use sense.ADDED
+use settled.{is_box, it_is_its_list}
+use starts.a_side
+use store.{BATCHES, is_seat_of}
+use summed.begins_there
+use sweep
+use swept.swept
+use trace.{Step, is_there, is_traced, what_is_traced, where_it_begins}
+use visit
+use worth.Font
+
+ghost fn it_opens_that<F: Font>(d: Desk<F>, s: Step, k: usize)
+    requires is_ready(d) &&
+        is_led(d, s) &&
+        k as i64 == told(d.page.kids.tree.store.batches[s.m], SHAPE, s.i)
+    ensures s.n != 0 &&
+        s.n < BATCHES &&
+        s.top < BATCHES &&
+        s.top < d.page.kids.tree.store.batches.len &&
+        is_list(d, s.m, s.i, k, s.top) &&
+        k < d.page.shapes.len
+{
+    what_is_traced(d, s.n, s.r, s.top, s.m, s.i, s.before)
+    it_is_its_list(d, s.m, s.i, s.top, k)
+}
+
+impl<F: Font> Desk<F> {
+    fn set_off(self, eye: Eye, o: Hall, s: Step) -> Option<i64>
+        requires is_ready(self) &&
+            is_led(self, s) &&
+            o.l == s.top &&
+            s.n != 0 &&
+            s.top < BATCHES &&
+            s.n < BATCHES
+        ensures result is Some(at) implies
+            0 - OFF <= at &&
+                at <= OFF &&
+                (is_true(self, eye.doc, eye.plain) &&
+                        is_hall(
+                            self,
+                            eye.doc,
+                            eye.plain,
+                            o,
+                            list_of(self.page.kids.count.s, o.l),
+                            self.page.kids.count.s.size[o.l]
+                        ) implies
+                    is_set_off(
+                        self,
+                        eye.doc,
+                        eye.plain,
+                        o,
+                        list_of(self.page.kids.count.s, o.l),
+                        begins_there(self.page.kids.tree, self.page.kids.count.s, s.n, s.r),
+                        at
+                    ))
+    {
+        ghost let x = name_there(self, s.n, s.j, s.r)
+        ghost let idx = begins_there(self.page.kids.tree, self.page.kids.count.s, s.n, s.r)
+        assert 0 <= self.page.kids.count.s.base[s.n] &&
+            self.page.kids.count.s.base[s.n] <= idx &&
+            idx <= self.page.kids.count.s.base[s.n] + self.page.kids.count.s.size[s.n] &&
+            self.page.kids.count.s.base[s.n] + self.page.kids.count.s.size[s.n] <=
+                ADDED as i64 by where_it_begins(self, s.n, s.r)
+        assert is_kid_here(self, s.n, s.j, s.r, x, s.top, idx) by it_is_a_kid(
+            self,
+            s.n,
+            s.j,
+            s.r,
+            x,
+            s.top,
+            s.m,
+            s.i,
+            s.before,
+            idx
+        )
+        var at = s.before
+        if o.bent {
+            if self.sweep(s.n, s.r, o.level, o.row) is Some(v) { at = v } else { return None }
+        }
+        if at > OFF || at < 0 - OFF { return None }
+        assert is_true(self, eye.doc, eye.plain) &&
+            is_hall(
+                self,
+                eye.doc,
+                eye.plain,
+                o,
+                list_of(self.page.kids.count.s, o.l),
+                self.page.kids.count.s.size[o.l]
+            ) implies
+            is_set_off(
+                self,
+                eye.doc,
+                eye.plain,
+                o,
+                list_of(self.page.kids.count.s, o.l),
+                idx,
+                at
+            ) by it_is_set_off(self, eye, o, s.n, s.r, s.m, s.i, s.before, idx, at, x, s.j)
+        Some(at)
+    }
+
+    pub fn descend(self, mut eye: Eye, s: Step, r: Rect) -> Option<Rect>
+        needs Alloc
+        requires is_ready(self) && is_led(self, s)
+        ensures identical(eye.doc, old(eye).doc) && identical(eye.plain, old(eye).plain)
+        ensures result is Some(v) implies
+            (is_true(self, eye.doc, eye.plain) &&
+                    is_right_there(
+                        self,
+                        eye,
+                        name_at(self.page.kids.tree.store.batches[s.m], s.i),
+                        s.m,
+                        s.i,
+                        r
+                    ) implies
+                is_right_there(self, eye, name_there(self, s.n, s.j, s.r), s.n, s.j, v))
+    {
+        let k = self.page.kids.tree.store.shape(s.m, s.i) as usize
+        assert s.n != 0 &&
+            s.n < BATCHES &&
+            s.top < BATCHES &&
+            s.top < self.page.kids.tree.store.batches.len &&
+            is_list(self, s.m, s.i, k, s.top) &&
+            k < self.page.shapes.len by it_opens_that(self, s, k)
+        ghost let z = name_at(self.page.kids.tree.store.batches[s.m], s.i)
+        ghost let x = name_there(self, s.n, s.j, s.r)
+        ghost let idx = begins_there(self.page.kids.tree, self.page.kids.count.s, s.n, s.r)
+        ghost let c = eye.doc
+        ghost let p = eye.plain
+        ghost let id = list_of(self.page.kids.count.s, s.top)
+        ghost let size = self.page.kids.count.s.size[s.top]
+        assert 0 <= self.page.kids.count.s.base[s.n] &&
+            self.page.kids.count.s.base[s.n] <= idx &&
+            idx <= self.page.kids.count.s.base[s.n] + self.page.kids.count.s.size[s.n] &&
+            self.page.kids.count.s.base[s.n] + self.page.kids.count.s.size[s.n] <=
+                ADDED as i64 by where_it_begins(self, s.n, s.r)
+        ghost eye.here = z
+        let o = if self.hall(mut eye, s.m, s.i, k, s.top, r) is Some(o) { o } else { return None }
+        assert is_true(self, c, p) && is_right_there(self, eye, z, s.m, s.i, r) implies
+            is_hall(self, c, p, o, id, size)
+        let at = if self.set_off(eye, o, s) is Some(at) { at } else { return None }
+        assert is_kid_here(self, s.n, s.j, s.r, x, s.top, idx) &&
+            x < 0x7fff_fff0 by it_is_named_there(self, s, x, idx)
+        ghost eye.here = x
+        let v = if self.kid_at(mut eye, o, s.n, s.j, s.r, at) is Some(v) { v } else { return None }
+        assert is_true(self, c, p) && is_right_there(self, eye, z, s.m, s.i, r) implies
+            is_apt(self, p, x, s.n, s.j) by it_is_apt_too(self, eye, s, k, z, x, idx, r, o)
+        Some(v)
+    }
+}
+
+ghost fn it_is_named_there<F: Font>(d: Desk<F>, s: Step, x: usize, idx: i64)
+    requires is_ready(d) &&
+        is_led(d, s) &&
+        s.n < BATCHES &&
+        x == name_there(d, s.n, s.j, s.r) &&
+        idx == begins_there(d.page.kids.tree, d.page.kids.count.s, s.n, s.r)
+    ensures is_kid_here(d, s.n, s.j, s.r, x, s.top, idx) && x < 0x7fff_fff0
+{
+    it_is_a_kid(d, s.n, s.j, s.r, x, s.top, s.m, s.i, s.before, idx)
+}
+
+ghost fn it_is_apt_too<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    s: Step,
+    k: usize,
+    z: usize,
+    x: usize,
+    idx: i64,
+    r: Rect,
+    o: Hall
+)
+    requires is_ready(d) &&
+        is_led(d, s) &&
+        s.top < BATCHES &&
+        s.n < BATCHES &&
+        z == name_at(d.page.kids.tree.store.batches[s.m], s.i) &&
+        x == name_there(d, s.n, s.j, s.r) &&
+        idx == begins_there(d.page.kids.tree, d.page.kids.count.s, s.n, s.r) &&
+        k as i64 == told(d.page.kids.tree.store.batches[s.m], SHAPE, s.i) &&
+        k < d.page.shapes.len &&
+        o.l == s.top
+    ensures is_true(d, e.doc, e.plain) && is_right_there(d, e, z, s.m, s.i, r) implies
+        is_apt(d, e.plain, x, s.n, s.j)
+{
+    it_is_in_the_hall(d, e, s, k, z, x, idx, r, o)
+}

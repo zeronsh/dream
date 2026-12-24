@@ -1,0 +1,476 @@
+use ends.{MOST_KIDS, MOST_LISTS}
+use grown.{NARROW, is_grown}
+use look.{Holds, Kids, LIMIT, Look, Span, frame, is_line, shift, span, within}
+use parts.{MUCH, all_sizes, is_natural}
+use placed.is_laid
+use shape.{NO_PART, Shape, is_filled}
+use worth.{Font, lies_along}
+
+pub struct Doc {
+    shape: [i64; 0x7fff_fff0]
+    text: [i64; 0x7fff_fff0]
+    list: [i64; 0x7fff_fff0]
+    many: [i64; MOST_LISTS]
+    kid: [[i64; MOST_KIDS]; MOST_LISTS]
+}
+
+pub struct Side {
+    given: [[i64; 4096]; 0x7fff_fff0]
+    size: [[i64; 4096]; 0x7fff_fff0]
+    grown: [[i64; 4096]; 0x7fff_fff0]
+    at: [[i64; 4096]; 0x7fff_fff0]
+    from: [i64; 0x7fff_fff0]
+    level: [i64; MOST_LISTS]
+}
+
+pub struct Plain { w: Side, h: Side }
+
+pub ghost fn first(a: [[i64; 4096]; 0x7fff_fff0], x: i64) -> i64 {
+    if 0 <= x && x < 0x7fff_fff0 { a[x as usize][0] } else { 0 }
+}
+
+pub ghost fn adds(a: [[i64; 4096]; 0x7fff_fff0], kid: [i64; MOST_KIDS], gap: i64, n: i64) -> i64 {
+    if n <= 0 || n > MOST_KIDS as i64 {
+        0
+    } else {
+        adds(a, kid, gap, n - 1) + first(a, kid[n as usize - 1]) + gap
+    }
+}
+
+pub ghost fn most(a: [[i64; 4096]; 0x7fff_fff0], kid: [i64; MOST_KIDS], n: i64) -> i64 {
+    if n <= 0 || n > MOST_KIDS as i64 {
+        0
+    } else {
+        max(most(a, kid, n - 1), first(a, kid[n as usize - 1]))
+    }
+}
+
+pub ghost fn along(shapes: [Shape], d: Doc, x: i64, wide: bool) -> Span {
+    if 0 <= x &&
+        x < 0x7fff_fff0 &&
+        0 < d.shape[x as usize] &&
+        d.shape[x as usize] < shapes.len as i64
+    {
+        lies_along(shapes[d.shape[x as usize] as usize], wide)
+    } else {
+        Span { least: 0, most: 0, pull: 0 }
+    }
+}
+
+pub ghost fn pulls_to(size: i64, s: Span, t: i64) -> i64 {
+    within(s.least as i64, s.most as i64, size + s.pull as i64 * t)
+}
+
+pub ghost fn adds_at(
+    shapes: [Shape],
+    d: Doc,
+    a: [[i64; 4096]; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    wide: bool,
+    gap: i64,
+    t: i64,
+    n: i64
+) -> i64 {
+    if n <= 0 || n > MOST_KIDS as i64 {
+        0
+    } else {
+        adds_at(shapes, d, a, kid, wide, gap, t, n - 1) +
+            pulls_to(
+                first(a, kid[n as usize - 1]),
+                along(shapes, d, kid[n as usize - 1], wide),
+                t
+            ) +
+            gap
+    }
+}
+
+pub ghost fn is_its_level(
+    shapes: [Shape],
+    d: Doc,
+    a: [[i64; 4096]; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    wide: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    t: i64
+) -> bool {
+    NARROW <= t &&
+        t <= LIMIT &&
+        (t == NARROW || adds_at(shapes, d, a, kid, wide, gap, t, n) - gap <= room) &&
+        (t == LIMIT || adds_at(shapes, d, a, kid, wide, gap, t + 1, n) - gap > room)
+}
+
+pub ghost fn kids_of(d: Doc, z: usize) -> usize
+    requires z < 0x7fff_fff0
+{
+    if 0 <= d.list[z] && d.list[z] < MOST_LISTS as i64 { d.list[z] as usize } else { 0 }
+}
+
+pub ghost fn count_of(d: Doc, z: usize) -> i64
+    requires z < 0x7fff_fff0
+{
+    if d.list[z] < 0 { 0 } else { d.many[kids_of(d, z)] }
+}
+
+pub ghost fn holds_in(d: Doc, p: Side, z: usize, l: Look, wide: bool) -> i64
+    requires z < 0x7fff_fff0
+{
+    if d.list[z] < 0 {
+        0
+    } else if is_line(l, wide) {
+        max(0, adds(p.size, d.kid[kids_of(d, z)], l.gap as i64, count_of(d, z)) - l.gap as i64)
+    } else {
+        most(p.size, d.kid[kids_of(d, z)], count_of(d, z))
+    }
+}
+
+pub ghost fn room_inside(s: Shape, p: Side, z: usize) -> i64
+    requires z < 0x7fff_fff0
+{
+    if s.open < s.parts.len && s.open < 4096 {
+        p.grown[z][s.open] - frame(s.parts[s.open].look)
+    } else {
+        0
+    }
+}
+
+@folded
+pub ghost fn is_wide<F: Font>(font: F, s: Shape, d: Doc, p: Plain, z: usize) -> bool
+    requires z < 0x7fff_fff0
+{
+    is_filled(s.parts, p.w.given[z]) &&
+        all_sizes(p.w.size[z], s.parts.len) &&
+        is_natural(s.parts, true, p.w.given[z], p.w.size[z]) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: p.w.given[z][s.holes[i].part as usize % 4096] ==
+                font.wide_of(d.text[z], i)) &&
+        (s.open < 4096 && s.open < s.parts.len implies
+            p.w.given[z][s.open] == holds_in(d, p.w, z, s.parts[s.open].look, true))
+}
+
+@folded
+pub ghost fn is_tall<F: Font>(font: F, s: Shape, d: Doc, p: Plain, z: usize) -> bool
+    requires z < 0x7fff_fff0
+{
+    is_filled(s.parts, p.h.given[z]) &&
+        all_sizes(p.h.size[z], s.parts.len) &&
+        is_natural(s.parts, false, p.h.given[z], p.h.size[z]) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: p.h.given[z][s.holes[i].part as usize % 4096] ==
+                font.tall_of(
+                    d.text[z],
+                    i,
+                    max(
+                        0,
+                        p.w.grown[z][s.holes[i].part as usize % 4096] -
+                            frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )) &&
+        (s.open < 4096 && s.open < s.parts.len implies
+            p.h.given[z][s.open] == holds_in(d, p.h, z, s.parts[s.open].look, false))
+}
+
+pub ghost fn handed_to(
+    shapes: [Shape],
+    d: Doc,
+    p: Side,
+    l: Look,
+    wide: bool,
+    room: i64,
+    t: i64,
+    x: i64
+) -> i64 {
+    let s = along(shapes, d, x, wide)
+    if s.pull == 0 {
+        first(p.size, x)
+    } else if is_line(l, wide) {
+        pulls_to(first(p.size, x), s, t)
+    } else {
+        within(s.least as i64, s.most as i64, room)
+    }
+}
+
+@folded
+pub ghost fn is_shared(shapes: [Shape], s: Shape, d: Doc, p: Side, z: usize, wide: bool) -> bool
+    requires z < 0x7fff_fff0
+{
+    is_grown(s.parts, wide, p.size[z], p.grown[z][0], p.grown[z]) &&
+        0 <= p.grown[z][0] &&
+        p.grown[z][0] <= LIMIT &&
+        (s.open < 4096 && s.open < s.parts.len && 0 <= d.list[z] implies
+            is_its_level(
+                shapes,
+                d,
+                p.size,
+                d.kid[kids_of(d, z)],
+                wide,
+                s.parts[s.open].look.gap as i64,
+                count_of(d, z),
+                room_inside(s, p, z),
+                p.level[kids_of(d, z)]
+            ) &&
+                forall i in 0..MOST_KIDS: (i as i64) < count_of(d, z) implies
+                    first(p.grown, d.kid[kids_of(d, z)][i]) ==
+                        handed_to(
+                            shapes,
+                            d,
+                            p,
+                            s.parts[s.open].look,
+                            wide,
+                            room_inside(s, p, z),
+                            p.level[kids_of(d, z)],
+                            d.kid[kids_of(d, z)][i]
+                        ))
+}
+
+pub ghost fn begins_at(d: Doc, p: Side, l: Look, wide: bool, room: i64, z: usize, i: usize) -> i64
+    requires z < 0x7fff_fff0 && i < MOST_KIDS
+{
+    let kid = d.kid[kids_of(d, z)]
+    let g = l.gap as i64
+    frame(l) / 2 + if is_line(l, wide) {
+        shift(l.along, room - (adds(p.grown, kid, g, count_of(d, z)) - g)) +
+            adds(p.grown, kid, g, i as i64)
+    } else {
+        shift(l.across, room - first(p.grown, kid[i]))
+    }
+}
+
+@folded
+pub ghost fn is_set(shapes: [Shape], s: Shape, d: Doc, p: Side, z: usize, wide: bool) -> bool
+    requires z < 0x7fff_fff0
+{
+    is_laid(s.parts, wide, p.grown[z], p.at[z]) &&
+        (s.open < 4096 && s.open < s.parts.len && 0 <= d.list[z] implies
+            forall i in 0..MOST_KIDS: (i as i64) < count_of(d, z) &&
+                    0 <= d.kid[kids_of(d, z)][i] &&
+                    d.kid[kids_of(d, z)][i] < 0x7fff_fff0 implies
+                p.from[d.kid[kids_of(d, z)][i] as usize] ==
+                    p.from[z] +
+                        p.at[z][s.open] +
+                        begins_at(d, p, s.parts[s.open].look, wide, room_inside(s, p, z), z, i))
+}
+
+@folded
+pub ghost fn is_plain<F: Font>(
+    font: F,
+    shapes: [Shape],
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64
+) -> bool {
+    p.w.grown[0][0] == width &&
+        p.h.grown[0][0] == height &&
+        p.w.from[0] == 0 &&
+        p.h.from[0] == 0 &&
+        forall z in 0..0x7fff_fff0: 0 < d.shape[z] && d.shape[z] < shapes.len as i64 implies
+            is_box_plain(font, shapes, shapes[d.shape[z] as usize], d, p, z)
+}
+
+@folded
+pub ghost fn is_box_plain<F: Font>(
+    font: F,
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize
+) -> bool
+    requires z < 0x7fff_fff0
+{
+    is_wide(font, s, d, p, z) &&
+        is_tall(font, s, d, p, z) &&
+        is_shared(shapes, s, d, p.w, z, true) &&
+        is_shared(shapes, s, d, p.h, z, false) &&
+        is_set(shapes, s, d, p.w, z, true) &&
+        is_set(shapes, s, d, p.h, z, false)
+}
+
+pub ghost fn a_box_is_plain<F: Font>(
+    font: F,
+    shapes: [Shape],
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64,
+    z: usize
+)
+    requires is_plain(font, shapes, d, p, width, height) &&
+        z < 0x7fff_fff0 &&
+        0 < d.shape[z] &&
+        d.shape[z] < shapes.len as i64
+    ensures is_wide(font, shapes[d.shape[z] as usize], d, p, z) &&
+        is_tall(font, shapes[d.shape[z] as usize], d, p, z) &&
+        is_shared(shapes, shapes[d.shape[z] as usize], d, p.w, z, true) &&
+        is_shared(shapes, shapes[d.shape[z] as usize], d, p.h, z, false) &&
+        is_set(shapes, shapes[d.shape[z] as usize], d, p.w, z, true) &&
+        is_set(shapes, shapes[d.shape[z] as usize], d, p.h, z, false)
+{
+    assert is_box_plain(font, shapes, shapes[d.shape[z] as usize], d, p, z)
+}
+
+pub ghost fn what_is_wide<F: Font>(font: F, s: Shape, d: Doc, p: Plain, z: usize)
+    requires z < 0x7fff_fff0 && is_wide(font, s, d, p, z)
+    ensures is_filled(s.parts, p.w.given[z]) &&
+        all_sizes(p.w.size[z], s.parts.len) &&
+        is_natural(s.parts, true, p.w.given[z], p.w.size[z]) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: p.w.given[z][s.holes[i].part as usize % 4096] ==
+                font.wide_of(d.text[z], i)) &&
+        (s.open < 4096 && s.open < s.parts.len implies
+            p.w.given[z][s.open] == holds_in(d, p.w, z, s.parts[s.open].look, true))
+{}
+
+pub ghost fn what_is_tall<F: Font>(font: F, s: Shape, d: Doc, p: Plain, z: usize)
+    requires z < 0x7fff_fff0 && is_tall(font, s, d, p, z)
+    ensures is_filled(s.parts, p.h.given[z]) &&
+        all_sizes(p.h.size[z], s.parts.len) &&
+        is_natural(s.parts, false, p.h.given[z], p.h.size[z]) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: p.h.given[z][s.holes[i].part as usize % 4096] ==
+                font.tall_of(
+                    d.text[z],
+                    i,
+                    max(
+                        0,
+                        p.w.grown[z][s.holes[i].part as usize % 4096] -
+                            frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )) &&
+        (s.open < 4096 && s.open < s.parts.len implies
+            p.h.given[z][s.open] == holds_in(d, p.h, z, s.parts[s.open].look, false))
+{}
+
+pub ghost fn what_is_shared(shapes: [Shape], s: Shape, d: Doc, p: Side, z: usize, wide: bool)
+    requires z < 0x7fff_fff0 && is_shared(shapes, s, d, p, z, wide)
+    ensures is_grown(s.parts, wide, p.size[z], p.grown[z][0], p.grown[z]) &&
+        0 <= p.grown[z][0] &&
+        p.grown[z][0] <= LIMIT
+    ensures s.open < 4096 && s.open < s.parts.len && 0 <= d.list[z] implies
+        is_its_level(
+            shapes,
+            d,
+            p.size,
+            d.kid[kids_of(d, z)],
+            wide,
+            s.parts[s.open].look.gap as i64,
+            count_of(d, z),
+            room_inside(s, p, z),
+            p.level[kids_of(d, z)]
+        )
+{}
+
+pub ghost fn what_a_kid_gets(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Side,
+    z: usize,
+    wide: bool,
+    i: usize
+)
+    requires z < 0x7fff_fff0 &&
+        is_shared(shapes, s, d, p, z, wide) &&
+        s.open < 4096 &&
+        s.open < s.parts.len &&
+        0 <= d.list[z] &&
+        i < MOST_KIDS &&
+        (i as i64) < count_of(d, z)
+    ensures first(p.grown, d.kid[kids_of(d, z)][i]) ==
+        handed_to(
+            shapes,
+            d,
+            p,
+            s.parts[s.open].look,
+            wide,
+            room_inside(s, p, z),
+            p.level[kids_of(d, z)],
+            d.kid[kids_of(d, z)][i]
+        )
+{}
+
+pub ghost fn what_it_holds(
+    d: Doc,
+    p: Side,
+    z: usize,
+    l: Look,
+    wide: bool,
+    id: usize,
+    n: i64,
+    row: bool
+)
+    requires z < 0x7fff_fff0 &&
+        0 <= d.list[z] &&
+        id == kids_of(d, z) &&
+        n == count_of(d, z) &&
+        row == (l.kids == Row)
+    ensures holds_in(d, p, z, l, wide) == if row == wide {
+        max(0, adds(p.size, d.kid[id], l.gap as i64, n) - l.gap as i64)
+    } else {
+        most(p.size, d.kid[id], n)
+    }
+{}
+
+pub ghost fn what_the_root_is<F: Font>(
+    font: F,
+    shapes: [Shape],
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64
+)
+    requires is_plain(font, shapes, d, p, width, height)
+    ensures p.w.grown[0][0] == width &&
+        p.h.grown[0][0] == height &&
+        p.w.from[0] == 0 &&
+        p.h.from[0] == 0
+{}
+
+pub ghost fn how_it_is_set(shapes: [Shape], s: Shape, d: Doc, p: Side, z: usize, wide: bool)
+    requires z < 0x7fff_fff0 && is_set(shapes, s, d, p, z, wide)
+    ensures is_laid(s.parts, wide, p.grown[z], p.at[z])
+{}
+
+pub ghost fn where_a_kid_is(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Side,
+    z: usize,
+    wide: bool,
+    i: usize
+)
+    requires z < 0x7fff_fff0 &&
+        is_set(shapes, s, d, p, z, wide) &&
+        s.open < 4096 &&
+        s.open < s.parts.len &&
+        0 <= d.list[z] &&
+        i < MOST_KIDS &&
+        (i as i64) < count_of(d, z) &&
+        0 <= d.kid[kids_of(d, z)][i] &&
+        d.kid[kids_of(d, z)][i] < 0x7fff_fff0
+    ensures p.from[d.kid[kids_of(d, z)][i] as usize] ==
+        p.from[z] +
+            p.at[z][s.open] +
+            begins_at(d, p, s.parts[s.open].look, wide, room_inside(s, p, z), z, i)
+{}
+
+pub ghost fn what_a_wide_hole_is<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    i: usize,
+    q: usize
+)
+    requires z < 0x7fff_fff0 &&
+        is_wide(font, s, d, p, z) &&
+        i < s.holes.len &&
+        q == s.holes[i].part as usize &&
+        s.open == NO_PART &&
+        q < 4096
+    ensures p.w.given[z][q] == font.wide_of(d.text[z], i)
+{}

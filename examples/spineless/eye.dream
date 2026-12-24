@@ -1,0 +1,249 @@
+use ends.{MOST_KIDS, MOST_LISTS}
+use fill.{broaden, heighten}
+use grown.{grown, is_grown}
+use framed.{
+    are_tall_texts, are_the_frames, are_wide_texts, is_boxed, is_broadened, is_sized, is_width_of,
+    they_are_tall_texts, they_are_wide_texts
+}
+use solved.{the_frames_are, the_width_comes}
+use look.{LIMIT, frame, within}
+use parts.{MUCH, all_sizes, natural}
+use placed.placed
+use plain.{Doc, Plain, Side}
+use shape.{NO_PART, Shape, is_filled}
+use worth.Font
+
+pub struct Frames { w: Vec<i64>, h: Vec<i64>, x: Vec<i64>, y: Vec<i64> }
+
+pub struct Kept { z: usize, w: i64, h: i64, f: Frames }
+
+pub const KEPT: usize = 64
+
+pub struct Eye {
+    a: Vec<i64>
+    f: Frames
+    kept: Vec<Kept>
+    ghost doc: Doc
+    ghost plain: Plain
+    ghost here: usize
+
+    invariant kept.len == KEPT && 0 <= here && here < 0x7fff_fff0
+}
+
+ghost fn nothing_said() -> Doc {
+    Doc {
+        shape: [0; 0x7fff_fff0],
+        text: [0; 0x7fff_fff0],
+        list: [0; 0x7fff_fff0],
+        many: [0; MOST_LISTS],
+        kid: [[0; MOST_KIDS]; MOST_LISTS]
+    }
+}
+
+ghost fn nothing_known() -> Side {
+    Side {
+        given: [[0; 4096]; 0x7fff_fff0],
+        size: [[0; 4096]; 0x7fff_fff0],
+        grown: [[0; 4096]; 0x7fff_fff0],
+        at: [[0; 4096]; 0x7fff_fff0],
+        from: [0; 0x7fff_fff0],
+        level: [0; MOST_LISTS]
+    }
+}
+
+pub ghost fn it_sees_the_same(a: Eye, b: Eye) -> bool {
+    identical(a.doc, b.doc) && identical(a.plain, b.plain) && a.here == b.here
+}
+
+fn no_frames() -> Frames { Frames { w: Vec.new(), h: Vec.new(), x: Vec.new(), y: Vec.new() } }
+
+fn nothing_kept() -> Vec<Kept>
+    needs Alloc
+    ensures result.len == KEPT
+{
+    var kept: Vec<Kept> = Vec.new()
+    while kept.len < KEPT
+        invariant kept.len <= KEPT
+    {
+        kept.push(Kept { z: 0, w: 0, h: 0, f: no_frames() })
+    }
+    kept
+}
+
+pub fn new_eye() -> Eye
+    needs Alloc
+{
+    Eye {
+        a: Vec.new(),
+        f: no_frames(),
+        kept: nothing_kept(),
+        doc: nothing_said(),
+        plain: Plain { w: nothing_known(), h: nothing_known() },
+        here: 0
+    }
+}
+
+pub ghost fn is_drawn(s: Shape, f: Frames) -> bool {
+    s.parts.len <= f.w.len &&
+        s.parts.len <= f.h.len &&
+        s.parts.len <= f.x.len &&
+        s.parts.len <= f.y.len &&
+        forall q in 0..s.parts.len: 0 <= f.w[q] && f.w[q] <= LIMIT && 0 <= f.h[q] && f.h[q] <= LIMIT
+}
+
+impl Eye {
+    pub fn fit(mut self, n: usize)
+        needs Alloc
+        ensures n <= self.a.len &&
+            n <= self.f.w.len &&
+            n <= self.f.h.len &&
+            n <= self.f.x.len &&
+            n <= self.f.y.len &&
+            it_sees_the_same(old(self), self)
+    {
+        if self.a.len < n { self.a = [0; n] }
+        if self.f.w.len < n { self.f.w = [0; n] }
+        if self.f.h.len < n { self.f.h = [0; n] }
+        if self.f.x.len < n { self.f.x = [0; n] }
+        if self.f.y.len < n { self.f.y = [0; n] }
+    }
+
+    pub fn natural_width<F: Font>(mut self, font: F, s: Shape, link: u32, cw: i64) -> i64
+        needs Alloc
+        requires 0 <= cw && cw <= MUCH
+        ensures 0 <= result && result <= LIMIT && it_sees_the_same(old(self), self)
+        ensures self.here < 0x7fff_fff0 &&
+            is_broadened(font, s, self.doc, self.plain, self.here, link as i64, cw) implies
+            is_width_of(self.plain, self.here, result)
+    {
+        self.fit(s.parts.len)
+        broaden(font, s, link, cw, mut self.a)
+        ghost let gw = self.a
+        assert is_filled(s.parts, gw) &&
+            are_wide_texts(font, s, link as i64, cw, gw) by they_are_wide_texts(
+                font,
+                s,
+                link as i64,
+                cw,
+                gw
+            )
+        natural(s.parts, true, mut self.a)
+        ghost let d = self.doc
+        ghost let p = self.plain
+        ghost let x = self.here
+        ghost let v = self.a[0]
+        assert x < 0x7fff_fff0 && is_broadened(font, s, d, p, x, link as i64, cw) implies
+            is_width_of(p, x, v) by the_width_comes(font, s, d, p, x, link as i64, cw, gw, self.a)
+        self.a[0]
+    }
+
+    pub fn solve<F: Font>(mut self, font: F, s: Shape, link: u32, cw: i64, ch: i64, w: i64, h: i64)
+        needs Alloc
+        requires 0 <= cw &&
+            cw <= MUCH &&
+            0 <= ch &&
+            ch <= MUCH &&
+            0 <= w &&
+            w <= LIMIT &&
+            0 <= h &&
+            h <= LIMIT
+        ensures is_drawn(s, self.f) && it_sees_the_same(old(self), self)
+        ensures self.here < 0x7fff_fff0 &&
+            is_boxed(font, s, self.doc, self.plain, self.here, link as i64, cw, ch) &&
+            is_sized(self.plain, self.here, w, h) implies
+            are_the_frames(s, self.plain, self.here, self.f.w, self.f.h, self.f.x, self.f.y)
+    {
+        self.fit(s.parts.len)
+        broaden(font, s, link, cw, mut self.a)
+        ghost let gw = self.a
+        assert is_filled(s.parts, gw) &&
+            are_wide_texts(font, s, link as i64, cw, gw) by they_are_wide_texts(
+                font,
+                s,
+                link as i64,
+                cw,
+                gw
+            )
+        natural(s.parts, true, mut self.a)
+        ghost let nw = self.a
+        grown(s.parts, true, self.a, w, mut self.f.w)
+        assert forall q in 0..s.parts.len: 0 <= self.f.w[q] && self.f.w[q] <= LIMIT
+        heighten(font, s, link, ch, self.f.w, mut self.a)
+        ghost let gh = self.a
+        assert is_filled(s.parts, gh) &&
+            are_tall_texts(font, s, link as i64, ch, gh, self.f.w) by they_are_tall_texts(
+                font,
+                s,
+                link as i64,
+                ch,
+                gh,
+                self.f.w
+            )
+        natural(s.parts, false, mut self.a)
+        grown(s.parts, false, self.a, h, mut self.f.h)
+        assert forall q in 0..s.parts.len: 0 <= self.f.h[q] && self.f.h[q] <= LIMIT
+        placed(s.parts, true, self.f.w, mut self.f.x)
+        placed(s.parts, false, self.f.h, mut self.f.y)
+        ghost let d = self.doc
+        ghost let p = self.plain
+        ghost let x = self.here
+        assert x < 0x7fff_fff0 &&
+            is_boxed(font, s, d, p, x, link as i64, cw, ch) &&
+            is_sized(p, x, w, h) implies
+            are_the_frames(s, p, x, self.f.w, self.f.h, self.f.x, self.f.y) by the_frames_are(
+                font,
+                s,
+                d,
+                p,
+                x,
+                link as i64,
+                cw,
+                ch,
+                w,
+                h,
+                gw,
+                nw,
+                gh,
+                self.a,
+                self.f.w,
+                self.f.h,
+                self.f.x,
+                self.f.y
+            )
+    }
+
+    @noinline
+    fn keep(mut self, i: usize, z: usize, w: i64, h: i64)
+        requires i < KEPT
+        ensures it_sees_the_same(old(self), self)
+    {
+        self.kept[i].z = z
+        self.kept[i].w = w
+        self.kept[i].h = h
+        swap(mut self.kept[i].f, mut self.f)
+    }
+
+    @inline
+    pub fn frames_of<F: Font>(
+        mut self,
+        font: F,
+        s: Shape,
+        z: usize,
+        link: u32,
+        w: i64,
+        h: i64
+    ) -> usize
+        needs Alloc
+        requires 0 <= w && w <= LIMIT && 0 <= h && h <= LIMIT
+        ensures result < KEPT && self.kept.len == KEPT && it_sees_the_same(old(self), self)
+    {
+        if s.parts.len == 1 { return 0 }
+        let i = (z *% 5 +% w as usize) & 63
+        if self.kept[i].z == z && self.kept[i].w == w && self.kept[i].h == h && s.holes.len == 0 {
+            return i
+        }
+        self.solve(font, s, link, 0, 0, w, h)
+        self.keep(i, z, w, h)
+        i
+    }
+}

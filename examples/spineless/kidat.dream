@@ -1,0 +1,359 @@
+use ends.{MOST_KIDS, MOST_LISTS}
+use agree.what_a_case_is
+use batch.{DEEP, FULL, LONG, SHAPE}
+use bent.{ALL, a_long_is_short, its_level_tells, stretched}
+use change.told
+use desk.{Desk, kid}
+use eye.{Eye, it_sees_the_same}
+use framed.{how_wide_it_is, is_width_of}
+use grown.NARROW
+use hall.{Hall, OFF, WIDE, is_hall, it_is_open, what_a_hall_is}
+use herekid.{is_kid_here, they_lie_alike, what_a_kid_is, what_is_noted_of_it}
+use holds.is_here
+use kidlaw.{
+    a_kid_is_that_deep, a_kid_is_that_long, a_kid_starts_across, a_kid_starts_along, is_the_kid
+}
+use ledger.list_of
+use look.{LIMIT, Place, Span, shift, within}
+use meets.{is_apt, is_true, what_is_apt, a_shape_is_small, what_is_true}
+use near
+use near.{FARTHEST, is_rect, is_seen, it_is_a_rect}
+use plain.{Doc, Plain, adds}
+use read.{Rect, is_ready}
+use rows.{noted, stretch, takes_up}
+use sense.ADDED
+use settled.{is_box, it_is_its_list}
+use shape.Shape
+use summed.begins_there
+use starts.{a_side, is_entered, what_is_entered}
+use store.{BATCHES, is_seat_of}
+use trace.where_it_begins
+use tree.Tree
+use truth.{is_tall_true, what_is_tall_true}
+use worth.{Font, lies_along}
+
+impl<F: Font> Desk<F> {
+    fn wide_at(self, mut eye: Eye, n: usize, j: usize, s: usize) -> Option<i64>
+        needs Alloc
+        requires is_ready(self) &&
+            is_box_or_run(self, n, j) &&
+            s as i64 == told(self.page.kids.tree.store.batches[n], SHAPE, j) &&
+            s < self.page.shapes.len
+        ensures it_sees_the_same(old(eye), eye) && (result is Some(v) implies 0 <= v && v <= LIMIT)
+        ensures result is Some(v) implies
+            (is_seen(self, eye, n, j, s) implies is_width_of(eye.plain, eye.here, v))
+    {
+        if self.page.kids.tree.store.batches[n].count as usize <= FULL {
+            return self.natural_at(mut eye, n, j, s)
+        }
+        self.natural_in_run(mut eye, n, j, s)
+    }
+
+    pub fn kid_at(
+        self,
+        mut eye: Eye,
+        o: Hall,
+        n: usize,
+        j: usize,
+        r: usize,
+        at: i64
+    ) -> Option<Rect>
+        needs Alloc
+        requires is_ready(self) &&
+            is_box_or_run(self, n, j) &&
+            r <= self.page.kids.tree.store.batches[n].count as usize &&
+            0 - OFF <= at &&
+            at <= OFF
+        ensures it_sees_the_same(old(eye), eye)
+        ensures result is Some(v) implies
+            (is_a_case_of(
+                self,
+                eye,
+                o,
+                n,
+                j,
+                r,
+                begins_there(self.page.kids.tree, self.page.kids.count.s, n, r),
+                at
+            ) implies is_rect(eye.plain, eye.here, v))
+    {
+        ghost let i = begins_there(self.page.kids.tree, self.page.kids.count.s, n, r)
+        assert 0 <= self.page.kids.count.s.base[n] &&
+            self.page.kids.count.s.base[n] <= i &&
+            i <= self.page.kids.count.s.base[n] + self.page.kids.count.s.size[n] &&
+            self.page.kids.count.s.base[n] + self.page.kids.count.s.size[n] <=
+                ADDED as i64 by where_it_begins(self, n, r)
+        ghost let before = eye
+        let s = self.page.kids.tree.store.shape(n, j) as usize
+        if s >= self.page.shapes.len { return None }
+        let v = self.page.kids.tree.store.long(n, j)
+        if v < 0 || v > LIMIT { return None }
+        let along = if o.row { self.page.shapes[s].w } else { self.page.shapes[s].h }
+        let side = if o.row { self.page.shapes[s].h } else { self.page.shapes[s].w }
+        let long = if o.bent && along.pull != 0 {
+            stretched(v, along, o.level)
+        } else {
+            min(v, LIMIT)
+        }
+        var deep = 0
+        if side.pull != 0 {
+            deep = within(side.least as i64, side.most as i64, o.deep)
+        } else if o.row {
+            deep = self.page.kids.tree.store.deep(n, j) as i64
+        } else if self.wide_at(mut eye, n, j, s) is Some(w) {
+            deep = w
+        } else {
+            return None
+        }
+        if deep > LIMIT { return None }
+        let c = shift(o.across, o.deep - deep)
+        let to = o.at + at
+        if to > OFF || to < 0 - OFF { return None }
+        let z = if o.row {
+            Rect { x: o.x + to, y: o.y + c, w: long, h: deep }
+        } else {
+            Rect { x: o.x + c, y: o.y + to, w: deep, h: long }
+        }
+        assert is_a_case_of(self, eye, o, n, j, r, i, at) implies
+            is_rect(eye.plain, eye.here, z) by so_it_is_that_big(
+                self,
+                eye,
+                o,
+                n,
+                j,
+                r,
+                i,
+                at,
+                s,
+                long,
+                deep,
+                z
+            )
+        Some(z)
+    }
+}
+
+pub ghost fn is_box_or_run<F: Font>(d: Desk<F>, n: usize, j: usize) -> bool {
+    is_seat_of(d.page.kids.tree.store, n, j) &&
+        n < d.page.kids.tree.store.batches.len &&
+        j < 64 &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, j) != 0 &&
+        if d.page.kids.tree.store.batches[n].count as usize > FULL {
+            j == 0
+        } else {
+            is_box(d, n, j)
+        }
+}
+
+pub ghost fn is_set_off<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    i: i64,
+    at: i64
+) -> bool { id < MOST_LISTS && at == adds(a_side(p, o.row).grown, c.kid[id], o.gap, i) }
+
+pub ghost fn is_a_case_of<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    o: Hall,
+    n: usize,
+    j: usize,
+    r: usize,
+    i: i64,
+    at: i64
+) -> bool {
+    o.l < BATCHES &&
+        is_true(d, e.doc, e.plain) &&
+        is_hall(
+            d,
+            e.doc,
+            e.plain,
+            o,
+            list_of(d.page.kids.count.s, o.l),
+            d.page.kids.count.s.size[o.l]
+        ) &&
+        is_kid_here(d, n, j, r, e.here, o.l, i) &&
+        is_apt(d, e.plain, e.here, n, j) &&
+        is_set_off(d, e.doc, e.plain, o, list_of(d.page.kids.count.s, o.l), i, at)
+}
+
+ghost fn so_it_is_that_big<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    o: Hall,
+    n: usize,
+    j: usize,
+    r: usize,
+    i: i64,
+    at: i64,
+    s: usize,
+    long: i64,
+    deep: i64,
+    v: Rect
+)
+    requires n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        j < 64 &&
+        s as i64 == told(d.page.kids.tree.store.batches[n], SHAPE, j) &&
+        s < d.page.shapes.len
+    requires long == if o.bent && lies_along(d.page.shapes[s], o.row).pull != 0 {
+        stretch(
+            told(d.page.kids.tree.store.batches[n], LONG, j),
+            lies_along(d.page.shapes[s], o.row),
+            o.level
+        )
+    } else {
+        min(told(d.page.kids.tree.store.batches[n], LONG, j), LIMIT)
+    }
+    requires if lies_along(d.page.shapes[s], !o.row).pull != 0 {
+        deep ==
+            within(
+                lies_along(d.page.shapes[s], !o.row).least as i64,
+                lies_along(d.page.shapes[s], !o.row).most as i64,
+                o.deep
+            )
+    } else if o.row {
+        deep == told(d.page.kids.tree.store.batches[n], DEEP, j)
+    } else {
+        is_seen(d, e, n, j, s) implies is_width_of(e.plain, e.here, deep)
+    }
+    requires v.w == (if o.row { long } else { deep }) &&
+        v.h == (if o.row { deep } else { long }) &&
+        v.x == (if o.row { o.x + o.at + at } else { o.x + shift(o.across, o.deep - deep) }) &&
+        v.y == (if o.row { o.y + shift(o.across, o.deep - deep) } else { o.y + o.at + at })
+    ensures is_a_case_of(d, e, o, n, j, r, i, at) implies is_rect(e.plain, e.here, v)
+{
+    if is_a_case_of(d, e, o, n, j, r, i, at) {
+        what_a_kid_is(d, n, j, r, e.here, o.l, i)
+        assert is_seen(d, e, n, j, s)
+        it_is_that_big(d, e, o, n, j, r, i, at, s, long, deep, v)
+    }
+}
+
+ghost fn it_is_that_big<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    o: Hall,
+    n: usize,
+    j: usize,
+    r: usize,
+    i: i64,
+    at: i64,
+    s: usize,
+    long: i64,
+    deep: i64,
+    v: Rect
+)
+    requires n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        j < 64 &&
+        s as i64 == told(d.page.kids.tree.store.batches[n], SHAPE, j) &&
+        s < d.page.shapes.len &&
+        is_a_case_of(d, e, o, n, j, r, i, at)
+    requires long == if o.bent && lies_along(d.page.shapes[s], o.row).pull != 0 {
+        stretch(
+            told(d.page.kids.tree.store.batches[n], LONG, j),
+            lies_along(d.page.shapes[s], o.row),
+            o.level
+        )
+    } else {
+        min(told(d.page.kids.tree.store.batches[n], LONG, j), LIMIT)
+    }
+    requires if lies_along(d.page.shapes[s], !o.row).pull != 0 {
+        deep ==
+            within(
+                lies_along(d.page.shapes[s], !o.row).least as i64,
+                lies_along(d.page.shapes[s], !o.row).most as i64,
+                o.deep
+            )
+    } else if o.row {
+        deep == told(d.page.kids.tree.store.batches[n], DEEP, j)
+    } else {
+        is_width_of(e.plain, e.here, deep)
+    }
+    requires v.w == (if o.row { long } else { deep }) &&
+        v.h == (if o.row { deep } else { long }) &&
+        v.x == (if o.row { o.x + o.at + at } else { o.x + shift(o.across, o.deep - deep) }) &&
+        v.y == (if o.row { o.y + shift(o.across, o.deep - deep) } else { o.y + o.at + at })
+    ensures is_rect(e.plain, e.here, v)
+{
+    let c = e.doc
+    let p = e.plain
+    let x = e.here
+    let id = list_of(d.page.kids.count.s, o.l)
+    let m = d.page.kids.count.s.size[o.l]
+    what_a_kid_is(d, n, j, r, x, o.l, i)
+    what_is_noted_of_it(d, c, p, n, j, r, x, o.l, i)
+    let k = i as usize
+    it_is_the_kid(d, c, p, o, id, m, k, x, s)
+    a_kid_is_that_long(d, c, p, o, id, m, k, x, s, long)
+    they_lie_alike(d, c, p, n, j, r, x, o.l, i)
+    it_is_open(d, c, p, o, id, m)
+    what_a_hall_is(d, c, p, o, id, m, d.page.shapes[o.k].open)
+    what_is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, m, o.long)
+    if lies_along(d.page.shapes[s], !o.row).pull == 0 { it_is_that_tall(d, e, o, n, j, deep) }
+    a_kid_is_that_deep(d, c, p, o, id, m, k, x, s, deep)
+    a_kid_starts_along(d, c, p, o, id, m, k, x, s, at)
+    a_kid_starts_across(d, c, p, o, id, m, k, x, s, deep)
+    it_is_a_rect(p, x, v)
+}
+
+ghost fn it_is_the_kid<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    m: i64,
+    k: usize,
+    x: usize,
+    s: usize
+)
+    requires is_hall(d, c, p, o, id, m) &&
+        id < MOST_LISTS &&
+        k < MOST_KIDS &&
+        (k as i64) < m &&
+        x < 0x7fff_fff0 &&
+        d.page.kids.count.s.kid[id][k] == x as i64 &&
+        s < d.page.shapes.len &&
+        s as i64 == d.page.a.note[x].shape
+    ensures is_the_kid(d, o, id, m, k, x, s)
+{
+    it_is_open(d, c, p, o, id, m)
+}
+
+ghost fn it_is_that_tall<F: Font>(d: Desk<F>, e: Eye, o: Hall, n: usize, j: usize, deep: i64)
+    requires n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        j < 64 &&
+        is_true(d, e.doc, e.plain) &&
+        is_apt(d, e.plain, e.here, n, j) &&
+        d.page.a.note[e.here].deep == told(d.page.kids.tree.store.batches[n], DEEP, j) &&
+        o.l < d.page.kids.tree.store.batches.len &&
+        o.row == d.page.kids.tree.store.batches[n].row
+    requires if o.row {
+        deep == told(d.page.kids.tree.store.batches[n], DEEP, j)
+    } else {
+        is_width_of(e.plain, e.here, deep)
+    }
+    ensures deep == a_side(e.plain, !o.row).size[e.here][0]
+{
+    a_shape_is_small(d, e.plain, e.here, n, j)
+    what_is_apt(
+        d,
+        e.plain,
+        e.here,
+        n,
+        j,
+        kid(d.page, n, j),
+        told(d.page.kids.tree.store.batches[n], SHAPE, j) as usize
+    )
+    if o.row {
+        what_is_tall_true(d.page.kids.tree, d.page.a.note, e.plain.h.size, e.here)
+    } else {
+        how_wide_it_is(e.plain, e.here, deep)
+    }
+}

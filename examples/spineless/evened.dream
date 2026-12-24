@@ -1,0 +1,357 @@
+use ends.MOST_LISTS
+use agree.{its_turn_is, rank_of}
+use batch.{FULL, LINK, NAME, SHAPE}
+use change.told
+use ledger.{
+    Ledger, a_group_entry, a_group_is_right, held_of, is_entry_right, is_level_right, is_noted,
+    is_paid, it_is_noted, it_is_paid, its_level_is_right, a_run_is_noted, link_of, list_of, name_at,
+    pitch_of, under, what_is_noted, what_is_paid, what_its_level_is
+}
+use lines.FAR
+use page.{Page, same_rest}
+use rows.is_row_right
+use sense.{
+    Gap, IDS, Sense, a_leaf_says, a_place_is_a_rule, holds, is_placed, is_sensible, it_is_sensible,
+    it_makes_sense, nth, turn_of
+}
+use shape.Shape
+use store.{BATCHES, is_seat_of}
+use tree.{Tree, is_right_seat}
+use worth.{Font, head, is_free, seen, spot}
+use written.{a_link_leads_down, no_two_names}
+
+pub ghost fn is_evened(x: Ledger, y: Ledger, z: usize, id: usize, room: i64, level: i64) -> bool
+    requires z < 0x7fff_fff0 && id < IDS
+{
+    y.line == x.line &&
+        y.pitch == x.pitch &&
+        y.home == x.home &&
+        y.owed == x.owed &&
+        identical(y.work, x.work) &&
+        identical(y.note, x.note) &&
+        y.stale[z] &&
+        !y.askew[id] &&
+        y.held[id] == room &&
+        y.level[id] == level &&
+        (forall v in 0..0x7fff_fff0: v != z implies y.stale[v] == x.stale[v]) &&
+        forall d in 0..MOST_LISTS: d != id implies
+            y.askew[d] == x.askew[d] && y.held[d] == x.held[d] && y.level[d] == x.level[d]
+}
+
+pub ghost fn its_holder_is(t: Tree, s: Sense, g: Gap, m: usize, i: usize, l: usize)
+    requires is_seat_of(t.store, m, i) &&
+        t.store.batches.len <= BATCHES &&
+        is_sensible(s) &&
+        s.list[m] >= 0 &&
+        l == link_of(t.store, t.open, m, i) &&
+        l > 0 &&
+        told(t.store.batches[m], SHAPE, i) != 0
+    requires forall q in 0..64: holds(t.store, t.open, s, g, m, q)
+    ensures l < BATCHES &&
+        s.list[l] >= 0 &&
+        s.holder[list_of(s, l)] == name_at(t.store.batches[m], i) as i64
+{
+    a_link_leads_down(t, m, i)
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, i)
+    it_makes_sense(s, m)
+    it_makes_sense(s, l)
+    let b = t.store.batches[m]
+    let r = rank_of(b, i)
+    its_turn_is(t.store, m, i)
+    assert holds(t.store, t.open, s, g, m, r)
+    a_place_is_a_rule(t.store, t.open, s, g, m, r)
+    a_leaf_says(t.open, s, m, b.count as i64, r as i64, nth(b, SHAPE, r), l, nth(b, NAME, r))
+}
+
+ghost fn when_it_is_even<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    g: Gap,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    j: usize,
+    k: usize,
+    z: usize,
+    id: usize,
+    room: i64,
+    level: i64,
+    m: usize,
+    i: usize
+)
+    requires t.store.batches.len <= BATCHES &&
+        is_sensible(s) &&
+        is_seat_of(t.store, n, j) &&
+        t.store.batches[n].count as usize <= FULL &&
+        k == link_of(t.store, t.open, n, j) &&
+        k > 0 &&
+        told(t.store.batches[n], SHAPE, j) != 0 &&
+        z == name_at(t.store.batches[n], j) &&
+        id == list_of(s, k) &&
+        is_evened(x, y, z, id, room, level)
+    requires is_seat_of(t.store, m, i) &&
+        s.list[m] >= 0 &&
+        s.list[n] >= 0 &&
+        is_paid(font, shapes, t.store, t.open, s, x, m, i) &&
+        is_level_right(shapes, t.store, t.open, s, x, m, i) &&
+        is_noted(t.store, s, x, m, i)
+    requires forall v in 0..t.store.batches.len, q in 0..64: holds(t.store, t.open, s, g, v, q)
+    requires !under(t.store, k).row ||
+        is_free(under(t.store, k)) ||
+        is_row_right(
+            shapes,
+            s.kid[id],
+            x.note,
+            x.home,
+            id as i64,
+            x.pitch[k],
+            s.size[k],
+            room,
+            level
+        )
+    ensures is_paid(font, shapes, t.store, t.open, s, y, m, i) &&
+        is_level_right(shapes, t.store, t.open, s, y, m, i) &&
+        is_noted(t.store, s, y, m, i)
+{
+    let l = link_of(t.store, t.open, m, i)
+    let b = t.store.batches[m]
+    let u = name_at(b, i)
+    let d = list_of(s, l)
+    a_link_leads_down(t, m, i)
+    a_link_leads_down(t, n, j)
+    what_is_noted(t.store, s, x, m, i)
+    if b.count as usize <= FULL {
+        it_is_noted(t.store, s, y, m, i)
+    } else {
+        a_run_is_noted(t.store, s, y, m, i)
+    }
+    if m == n && i == j {
+        it_is_paid(font, shapes, t.store, t.open, s, y, m, i, l, u)
+        its_level_is_right(shapes, t.store, t.open, s, y, m, i, l, d)
+    } else {
+        no_two_names(t, n, j, m, i)
+        what_is_paid(font, shapes, t.store, t.open, s, x, m, i, l, u)
+        what_its_level_is(shapes, t.store, t.open, s, x, m, i, l, d)
+        its_holder_is(t, s, g, n, j, k)
+        if l > 0 && told(b, SHAPE, i) != 0 {
+            its_holder_is(t, s, g, m, i, l)
+            assert d != id
+        }
+        if !y.stale[u] && !(l > 0 && y.owed[l]) && told(b, SHAPE, i) == 0 && l > 0 {
+            a_group_does_not_hold(font, shapes, t, s, x, y, m, i, l, u)
+        }
+        it_is_paid(font, shapes, t.store, t.open, s, y, m, i, l, u)
+        its_level_is_right(shapes, t.store, t.open, s, y, m, i, l, d)
+    }
+}
+
+ghost fn a_group_does_not_hold<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    m: usize,
+    i: usize,
+    l: usize,
+    u: usize
+)
+    requires m < t.store.batches.len &&
+        m < BATCHES &&
+        i < 64 &&
+        l < BATCHES &&
+        u < 0x7fff_fff0 &&
+        told(t.store.batches[m], SHAPE, i) == 0 &&
+        y.pitch == x.pitch
+    requires is_entry_right(
+        font,
+        shapes,
+        spot(t.store.batches[m], m),
+        seen(t.store.batches[m], i),
+        under(t.store, l),
+        l > 0,
+        x.pitch[m],
+        t.store.batches[m].gap as i64,
+        pitch_of(x, l),
+        held_of(s, x, l),
+        x.work[u]
+    )
+    ensures is_entry_right(
+        font,
+        shapes,
+        spot(t.store.batches[m], m),
+        seen(t.store.batches[m], i),
+        under(t.store, l),
+        l > 0,
+        y.pitch[m],
+        t.store.batches[m].gap as i64,
+        pitch_of(y, l),
+        held_of(s, y, l),
+        y.work[u]
+    )
+{
+    a_group_entry(
+        font,
+        shapes,
+        spot(t.store.batches[m], m),
+        seen(t.store.batches[m], i),
+        under(t.store, l),
+        l > 0,
+        x.pitch[m],
+        t.store.batches[m].gap as i64,
+        pitch_of(x, l),
+        held_of(s, x, l),
+        x.work[u]
+    )
+    a_group_is_right(
+        font,
+        shapes,
+        spot(t.store.batches[m], m),
+        seen(t.store.batches[m], i),
+        under(t.store, l),
+        l > 0,
+        y.pitch[m],
+        t.store.batches[m].gap as i64,
+        pitch_of(y, l),
+        held_of(s, y, l),
+        y.work[u]
+    )
+}
+
+ghost fn so_it_is_even(x: Ledger, y: Ledger, z: usize, id: usize, room: i64, level: i64)
+    requires z < 0x7fff_fff0 && id < IDS
+    requires y.line == x.line && y.pitch == x.pitch && y.home == x.home && y.owed == x.owed
+    requires identical(y.work, x.work) && identical(y.note, x.note)
+    requires y.stale[z] && forall v in 0..0x7fff_fff0: v != z implies y.stale[v] == x.stale[v]
+    requires !y.askew[id] && y.held[id] == room && y.level[id] == level
+    requires forall d in 0..MOST_LISTS: d != id implies y.askew[d] == x.askew[d]
+    requires forall d in 0..MOST_LISTS: d != id implies y.held[d] == x.held[d]
+    requires forall d in 0..MOST_LISTS: d != id implies y.level[d] == x.level[d]
+    ensures is_evened(x, y, z, id, room, level)
+{}
+
+impl<F: Font> Page<F> {
+    @inline
+    pub fn even(mut self, n: usize, j: usize)
+        requires 0 - FAR <= self.room &&
+            self.room <= FAR &&
+            0 - FAR <= self.level &&
+            self.level <= FAR
+        requires is_seat_of(self.kids.tree.store, n, j) &&
+            self.kids.tree.store.batches[n].count as usize <= FULL &&
+            told(self.kids.tree.store.batches[n], SHAPE, j) != 0 &&
+            link_of(self.kids.tree.store, self.kids.tree.open, n, j) > 0
+        requires !under(
+            self.kids.tree.store,
+            link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+        ).row ||
+            is_free(under(
+                self.kids.tree.store,
+                link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+            )) ||
+            is_row_right(
+                self.shapes,
+                self.kids.count.s.kid[list_of(
+                    self.kids.count.s,
+                    link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+                )],
+                self.a.note,
+                self.a.home,
+                list_of(
+                    self.kids.count.s,
+                    link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+                ) as i64,
+                pitch_of(self.a, link_of(self.kids.tree.store, self.kids.tree.open, n, j)),
+                self.kids.count.s.size[link_of(self.kids.tree.store, self.kids.tree.open, n, j)],
+                self.room,
+                self.level
+            )
+        ensures identical(self.kids, old(self).kids) &&
+            identical(self.draft, old(self).draft) &&
+            is_evened(
+                old(self).a,
+                self.a,
+                name_at(self.kids.tree.store.batches[n], j),
+                list_of(
+                    self.kids.count.s,
+                    link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+                ),
+                self.room,
+                self.level
+            ) &&
+            self.room == old(self).room &&
+            self.level == old(self).level
+        ensures same_rest(old(self), self)
+    {
+        ghost let before = self
+        ghost let s = self.kids.count.s
+        ghost let k = link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+        ghost let id = list_of(s, k)
+        ghost let z = name_at(self.kids.tree.store.batches[n], j)
+        assert is_sensible(s) by it_is_sensible(self.kids.count)
+        ghost let room = self.room
+        assert 0 <= id && id < IDS && k < BATCHES
+        ghost let level = self.level
+        ghost self.a.held[id] = room
+        assert self.a.held[id] == room
+        ghost self.a.level[id] = level
+        assert self.a.held[id] == room && self.a.level[id] == level
+        ghost self.a.askew[id] = false
+        ghost self.a.stale[z] = true
+        assert self.a.held[id] == room && self.a.level[id] == level && !self.a.askew[id]
+        assert forall d in 0..MOST_LISTS: d != id implies self.a.askew[d] == before.a.askew[d]
+        assert is_evened(before.a, self.a, z, id, self.room, self.level) by so_it_is_even(
+            before.a,
+            self.a,
+            z,
+            id,
+            self.room,
+            self.level
+        )
+        assert forall m in 0..self.kids.tree.store.batches.len, i in 0..64: is_seat_of(
+            self.kids.tree.store,
+            m,
+            i
+        ) implies
+            is_paid(
+                self.font,
+                self.shapes,
+                self.kids.tree.store,
+                self.kids.tree.open,
+                s,
+                self.a,
+                m,
+                i
+            ) &&
+                is_level_right(
+                    self.shapes,
+                    self.kids.tree.store,
+                    self.kids.tree.open,
+                    s,
+                    self.a,
+                    m,
+                    i
+                ) &&
+                is_noted(self.kids.tree.store, s, self.a, m, i) by when_it_is_even(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    s,
+                    self.kids.gap,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    k,
+                    z,
+                    id,
+                    self.room,
+                    self.level,
+                    m,
+                    i
+                )
+    }
+}

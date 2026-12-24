@@ -1,0 +1,604 @@
+use ends.MOST_LISTS
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use change.told
+use rows.{is_row_right, noted}
+use sense.{IDS, Sense}
+use shape.Shape
+use store.{BATCHES, Store, is_seat_of}
+use tree.is_open
+use worth.{
+    Font, Head, Seen, Spot, a_group_is_worth_it_bent, it_is_bent, gap_of, head, is_broad,
+    is_flagged, is_free, is_group_worth, is_high, is_meant, is_stretched, lies_along, seen, spot
+}
+
+pub struct Work {
+    gw: [i64; 4096],
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096]
+}
+
+pub struct Ledger {
+    work: [Work; 0x7fff_fff0]
+    note: [Seen; 0x7fff_fff0]
+    home: [i64; 0x7fff_fff0]
+    stale: [bool; 0x7fff_fff0]
+    held: [i64; MOST_LISTS]
+    level: [i64; MOST_LISTS]
+    askew: [bool; MOST_LISTS]
+    line: [bool; MOST_LISTS]
+    pitch: [i64; 0x01ff_0000]
+    owed: [bool; 0x01ff_0000]
+}
+
+pub ghost fn home_of(b: Batch, s: Sense, m: usize) -> i64 {
+    if m < BATCHES && b.row && 0 <= s.list[m] { s.list[m] } else { -1 }
+}
+
+pub ghost fn bare(e: Seen) -> Seen {
+    Seen { shape: 0, name: 0, link: e.link, long: e.long, deep: e.deep, low: e.low, high: e.high }
+}
+
+pub ghost fn nobody() -> Head {
+    Head { extent: 0, peak: 0, low: 0, high: 0, row: false, known: false, bent: false }
+}
+
+@folded
+pub ghost fn is_worth<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    x: Work
+) -> bool {
+    is_flagged(s, at, e, h) &&
+        is_broad(font, s, at, e, h, x.gw, x.wide) &&
+        is_high(font, s, at, e, h, x.wide, x.gh, x.tall, x.gr) &&
+        is_meant(s, at, e, h, held, x.wide, x.gr) &&
+        is_stretched(s, x.wide, x.gr)
+}
+
+@folded
+pub ghost fn is_entry_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+) -> bool {
+    if e.shape == 0 {
+        gap == 0 && under == pitch && is_group_worth(at, bare(e), h)
+    } else {
+        0 < e.shape &&
+            e.shape < shapes.len as i64 &&
+            gap == pitch &&
+            (opened implies under == gap_of(shapes[e.shape as usize])) &&
+            is_worth(font, shapes[e.shape as usize], at, bare(e), h, held, x)
+    }
+}
+
+pub ghost fn link_of(store: Store, open: [bool], m: usize, j: usize) -> usize
+    requires m < store.batches.len && j < 64
+{
+    let l = told(store.batches[m], LINK, j)
+    if is_open(open, store.batches[m], j) &&
+        0 < l &&
+        l < store.batches.len as i64 &&
+        l < BATCHES as i64
+    {
+        l as usize
+    } else {
+        0
+    }
+}
+
+pub ghost fn under(store: Store, l: usize) -> Head {
+    if 0 < l && l < store.batches.len { head(store.batches[l]) } else { nobody() }
+}
+
+pub ghost fn list_of(s: Sense, l: usize) -> usize {
+    if l < BATCHES && 0 <= s.list[l] && s.list[l] < IDS as i64 { s.list[l] as usize } else { 0 }
+}
+
+pub ghost fn pitch_of(a: Ledger, l: usize) -> i64 {
+    if 0 < l && l < BATCHES { a.pitch[l] } else { 0 }
+}
+
+pub ghost fn held_of(s: Sense, a: Ledger, l: usize) -> i64 {
+    if 0 < l && l < BATCHES { a.held[list_of(s, l)] } else { 0 }
+}
+
+pub ghost fn name_at(b: Batch, j: usize) -> usize
+    requires j < 64
+{
+    let x = told(b, NAME, j)
+    if 0 <= x && x < 0x7fff_fff0 { x as usize } else { 0 }
+}
+
+@folded
+pub ghost fn is_paid<F: Font>(
+    font: F,
+    shapes: [Shape],
+    store: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    j: usize
+) -> bool
+    requires m < store.batches.len && m < BATCHES && j < 64
+{
+    let b = store.batches[m]
+    let l = link_of(store, open, m, j)
+    a.stale[name_at(b, j)] ||
+        l > 0 && l < BATCHES && a.owed[l] ||
+        is_entry_right(
+            font,
+            shapes,
+            spot(b, m),
+            seen(b, j),
+            under(store, l),
+            l > 0,
+            a.pitch[m],
+            b.gap as i64,
+            pitch_of(a, l),
+            held_of(s, a, l),
+            a.work[name_at(b, j)]
+        )
+}
+
+pub ghost fn it_is_paid<F: Font>(
+    font: F,
+    shapes: [Shape],
+    store: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    j: usize,
+    l: usize,
+    z: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        j < 64 &&
+        l == link_of(store, open, m, j) &&
+        z == name_at(store.batches[m], j) &&
+        l < BATCHES
+    requires a.stale[z] ||
+        l > 0 && a.owed[l] ||
+        is_entry_right(
+            font,
+            shapes,
+            spot(store.batches[m], m),
+            seen(store.batches[m], j),
+            under(store, l),
+            l > 0,
+            a.pitch[m],
+            store.batches[m].gap as i64,
+            pitch_of(a, l),
+            held_of(s, a, l),
+            a.work[z]
+        )
+    ensures is_paid(font, shapes, store, open, s, a, m, j)
+{}
+
+pub ghost fn what_is_paid<F: Font>(
+    font: F,
+    shapes: [Shape],
+    store: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    j: usize,
+    l: usize,
+    z: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        j < 64 &&
+        l == link_of(store, open, m, j) &&
+        z == name_at(store.batches[m], j) &&
+        l < BATCHES &&
+        is_paid(font, shapes, store, open, s, a, m, j)
+    ensures a.stale[z] ||
+        l > 0 && a.owed[l] ||
+        is_entry_right(
+            font,
+            shapes,
+            spot(store.batches[m], m),
+            seen(store.batches[m], j),
+            under(store, l),
+            l > 0,
+            a.pitch[m],
+            store.batches[m].gap as i64,
+            pitch_of(a, l),
+            held_of(s, a, l),
+            a.work[z]
+        )
+{}
+
+@folded
+pub ghost fn is_level_right(
+    shapes: [Shape],
+    store: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    j: usize
+) -> bool
+    requires m < store.batches.len && j < 64
+{
+    let l = link_of(store, open, m, j)
+    let id = list_of(s, l)
+    l == 0 ||
+        l >= BATCHES ||
+        told(store.batches[m], SHAPE, j) == 0 ||
+        a.askew[id] ||
+        !under(store, l).row ||
+        is_free(under(store, l)) ||
+        is_row_right(
+            shapes,
+            s.kid[id],
+            a.note,
+            a.home,
+            id as i64,
+            a.pitch[l],
+            s.size[l],
+            a.held[id],
+            a.level[id]
+        )
+}
+
+pub ghost fn its_level_is_right(
+    shapes: [Shape],
+    store: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    j: usize,
+    l: usize,
+    id: usize
+)
+    requires m < store.batches.len &&
+        j < 64 &&
+        l == link_of(store, open, m, j) &&
+        id == list_of(s, l) &&
+        l < BATCHES
+    requires l == 0 ||
+        told(store.batches[m], SHAPE, j) == 0 ||
+        a.askew[id] ||
+        !under(store, l).row ||
+        is_free(under(store, l)) ||
+        is_row_right(
+            shapes,
+            s.kid[id],
+            a.note,
+            a.home,
+            id as i64,
+            a.pitch[l],
+            s.size[l],
+            a.held[id],
+            a.level[id]
+        )
+    ensures is_level_right(shapes, store, open, s, a, m, j)
+{}
+
+pub ghost fn what_its_level_is(
+    shapes: [Shape],
+    store: Store,
+    open: [bool],
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    j: usize,
+    l: usize,
+    id: usize
+)
+    requires m < store.batches.len &&
+        j < 64 &&
+        l == link_of(store, open, m, j) &&
+        id == list_of(s, l) &&
+        l < BATCHES &&
+        is_level_right(shapes, store, open, s, a, m, j)
+    ensures l == 0 ||
+        told(store.batches[m], SHAPE, j) == 0 ||
+        a.askew[id] ||
+        !under(store, l).row ||
+        is_free(under(store, l)) ||
+        is_row_right(
+            shapes,
+            s.kid[id],
+            a.note,
+            a.home,
+            id as i64,
+            a.pitch[l],
+            s.size[l],
+            a.held[id],
+            a.level[id]
+        )
+{}
+
+@folded
+pub ghost fn is_noted(store: Store, s: Sense, a: Ledger, m: usize, j: usize) -> bool
+    requires m < store.batches.len && m < BATCHES && j < 64
+{
+    let b = store.batches[m]
+    let e = seen(b, j)
+    if b.count as usize > FULL {
+        forall x in 0..0x7fff_fff0: b.name as usize <= x &&
+            x < b.name as usize + b.count as usize implies
+            a.home[x] == home_of(store.batches[m], s, m) &&
+                identical(a.note[x], renamed(e, x as i64))
+    } else {
+        a.home[name_at(b, j)] == home_of(b, s, m) && identical(a.note[name_at(b, j)], e)
+    }
+}
+
+pub ghost fn it_is_noted(store: Store, s: Sense, a: Ledger, m: usize, j: usize)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        j < 64 &&
+        store.batches[m].count as usize <= FULL
+    requires a.home[name_at(store.batches[m], j)] == home_of(store.batches[m], s, m) &&
+        identical(a.note[name_at(store.batches[m], j)], seen(store.batches[m], j))
+    ensures is_noted(store, s, a, m, j)
+{}
+
+pub ghost fn a_run_is_noted(store: Store, s: Sense, a: Ledger, m: usize, j: usize)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        j < 64 &&
+        store.batches[m].count as usize > FULL
+    requires forall x in 0..0x7fff_fff0: store.batches[m].name as usize <= x &&
+        x < store.batches[m].name as usize + store.batches[m].count as usize implies
+        a.home[x] == home_of(store.batches[m], s, m) &&
+            identical(a.note[x], renamed(seen(store.batches[m], j), x as i64))
+    ensures is_noted(store, s, a, m, j)
+{}
+
+pub ghost fn renamed(e: Seen, x: i64) -> Seen {
+    Seen {
+        shape: e.shape,
+        name: x,
+        link: e.link,
+        long: e.long,
+        deep: e.deep,
+        low: e.low,
+        high: e.high
+    }
+}
+
+pub ghost fn what_is_noted(store: Store, s: Sense, a: Ledger, m: usize, j: usize)
+    requires m < store.batches.len && m < BATCHES && j < 64 && is_noted(store, s, a, m, j)
+    ensures store.batches[m].count as usize <= FULL implies
+        a.home[name_at(store.batches[m], j)] == home_of(store.batches[m], s, m) &&
+            identical(a.note[name_at(store.batches[m], j)], seen(store.batches[m], j))
+    ensures store.batches[m].count as usize > FULL implies
+        forall x in 0..0x7fff_fff0: store.batches[m].name as usize <= x &&
+            x < store.batches[m].name as usize + store.batches[m].count as usize implies
+            a.home[x] == home_of(store.batches[m], s, m) &&
+                identical(a.note[x], renamed(seen(store.batches[m], j), x as i64))
+{}
+
+pub ghost fn a_name_is_nothing<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    f: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        identical(f, renamed(e, f.name))
+    ensures is_entry_right(font, shapes, at, f, h, opened, pitch, gap, under, held, x)
+{
+    assert identical(bare(e), bare(f))
+}
+
+pub ghost fn it_is_right_when_bent<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        bt.bent
+    ensures is_entry_right(font, shapes, bt, e, h, opened, pitch, gap, under, held, x)
+{
+    if e.shape == 0 {
+        a_group_is_worth_it_bent(at, bt, bare(e), h)
+    } else {
+        it_is_worth_it_bent(font, shapes[e.shape as usize], at, bt, bare(e), h, held, x)
+    }
+}
+
+ghost fn it_is_worth_it_bent<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    x: Work
+)
+    requires is_worth(font, s, at, e, h, held, x) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        bt.bent
+    ensures is_worth(font, s, bt, e, h, held, x)
+{
+    it_is_bent(font, s, at, bt, e, h, held, x.gw, x.wide, x.gh, x.tall, x.gr)
+}
+
+pub ghost fn another_pitch_is_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work,
+    p: i64
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        e.shape != 0
+    ensures is_entry_right(font, shapes, at, e, h, opened, p, p, under, held, x)
+{}
+
+pub ghost fn a_group_entry<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        e.shape == 0
+    ensures gap == 0 && under == pitch && is_group_worth(at, bare(e), h)
+{}
+
+pub ghost fn an_entry_is_flagged<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        e.shape != 0
+    ensures 0 < e.shape &&
+        e.shape < shapes.len as i64 &&
+        gap == pitch &&
+        (opened implies under == gap_of(shapes[e.shape as usize])) &&
+        is_flagged(shapes[e.shape as usize], at, bare(e), h)
+    ensures is_broad(font, shapes[e.shape as usize], at, bare(e), h, x.gw, x.wide) &&
+        is_high(font, shapes[e.shape as usize], at, bare(e), h, x.wide, x.gh, x.tall, x.gr) &&
+        is_meant(shapes[e.shape as usize], at, bare(e), h, held, x.wide, x.gr) &&
+        is_stretched(shapes[e.shape as usize], x.wide, x.gr)
+{}
+
+pub ghost fn a_group_is_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires e.shape == 0 && gap == 0 && under == pitch && is_group_worth(at, bare(e), h)
+    ensures is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x)
+{}
+
+pub ghost fn it_is_worth_it<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    x: Work
+)
+    requires is_flagged(s, at, e, h) &&
+        is_broad(font, s, at, e, h, x.gw, x.wide) &&
+        is_high(font, s, at, e, h, x.wide, x.gh, x.tall, x.gr) &&
+        is_meant(s, at, e, h, held, x.wide, x.gr) &&
+        is_stretched(s, x.wide, x.gr)
+    ensures is_worth(font, s, at, e, h, held, x)
+{}
+
+pub ghost fn a_box_is_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires 0 < e.shape &&
+        e.shape < shapes.len as i64 &&
+        gap == pitch &&
+        (opened implies under == gap_of(shapes[e.shape as usize])) &&
+        is_worth(font, shapes[e.shape as usize], at, bare(e), h, held, x)
+    ensures is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x)
+{}
+
+pub ghost fn it_is_right_with_more<F: Font>(
+    font: F,
+    shapes: [Shape],
+    now: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        shapes.len <= now.len &&
+        e.shape < shapes.len as i64 &&
+        forall s in 0..shapes.len: identical(now[s], shapes[s])
+    ensures is_entry_right(font, now, at, e, h, opened, pitch, gap, under, held, x)
+{
+    if e.shape > 0 { assert identical(now[e.shape as usize], shapes[e.shape as usize]) }
+}

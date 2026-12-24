@@ -1,0 +1,226 @@
+use batch.{
+    in_order, Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE, even,
+    has_empty_holes, is_batch, is_filled, is_in_range, is_live, is_ordered, is_room, is_shown,
+    it_stays_a_batch, kind, kinds_of, nothing_is_shown, planned, roomy, sealed, shown, shown_at,
+    size, size_of, start, write_in
+}
+use heap.{CLASSES, apart, give, is_apart_from_spare, is_spare, take}
+use pool.{
+    FAR, REACH, HALF, a_place_fits, column_fits, columns_lie_apart, from, is_fit, is_plan, lane,
+    seen, total, value, width
+}
+
+pub ghost fn a_run_has_no_columns(b: Batch, cells: [u8], c: usize)
+    requires is_batch(b, cells) && c < 8 && b.plan[c] % 8 != 0
+    ensures b.count as usize <= FULL
+{
+    if b.count as usize > FULL {
+        if c < 7 {
+            assert from(b.plan, 1, c) + width(b.plan[c] as usize % 8) * 1 <=
+                from(b.plan, 1, 7) by columns_lie_apart(b.plan, 1, c, 7)
+        }
+    }
+}
+
+pub ghost fn a_live_one_is_in_the_room(b: Batch, cells: [u8], j: usize)
+    requires is_batch(b, cells) && b.count as usize <= FULL && is_live(b, j)
+    ensures j < b.room as usize
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+}
+
+pub ghost fn is_seat(b: Batch, j: usize) -> bool {
+    j < 64 && if b.count as usize > FULL { j == 0 } else { is_live(b, j) }
+}
+
+pub ghost fn told(b: Batch, c: usize, j: usize) -> i64
+    requires j < 64 && c < 8
+{
+    if b.count as usize > FULL { even(b, c, j) } else { b.cell[c][j] }
+}
+
+@inline
+pub fn lane_of(b: Batch, cells: [u8], c: usize, p: usize, j: usize) -> u32
+    requires is_batch(b, cells) &&
+        is_seat(b, j) &&
+        c < 8 &&
+        p == b.plan[c] as usize &&
+        1 <= p % 8 &&
+        p % 8 <= 3 &&
+        (c == ORDER implies false)
+    ensures result as i64 == b.cell[c][j] && b.count as usize <= FULL
+{
+    assert b.count as usize <= FULL by a_run_has_no_columns(b, cells, c)
+    assert j < b.room as usize by a_live_one_is_in_the_room(b, cells, j)
+    assert from(b.plan, b.room as usize, c) + width(p % 8) * j + width(p % 8) <=
+        size(b) by a_place_fits(b.plan, b.room as usize, c, j)
+    assert b.cell[c][j] == shown(b, cells, c, j)
+    lane(cells, b.at as usize + p / 8 * b.room as usize, p % 8, j)
+}
+
+@inline
+pub fn shape_of(b: Batch, cells: [u8], j: usize) -> u32
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures result as i64 == told(b, SHAPE, j)
+{
+    let p = b.plan[SHAPE] as usize
+    if p % 8 == 0 { b.shape } else { lane_of(b, cells, SHAPE, p, j) }
+}
+
+@inline
+pub fn name_of(b: Batch, cells: [u8], j: usize) -> u32
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures result as i64 == told(b, NAME, j)
+{
+    let p = b.plan[NAME] as usize
+    if p % 8 == 0 { b.name + j as u32 } else { lane_of(b, cells, NAME, p, j) }
+}
+
+@inline
+pub fn link_of(b: Batch, cells: [u8], j: usize) -> u32
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures result as i64 == told(b, LINK, j)
+{
+    let p = b.plan[LINK] as usize
+    if p % 8 == 0 { b.link } else { lane_of(b, cells, LINK, p, j) }
+}
+
+@inline
+pub fn deep_of(b: Batch, cells: [u8], j: usize) -> u32
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures result as i64 == told(b, DEEP, j)
+{
+    let p = b.plan[DEEP] as usize
+    if p % 8 == 0 { b.peak } else { lane_of(b, cells, DEEP, p, j) }
+}
+
+@inline
+pub fn low_of(b: Batch, cells: [u8], j: usize) -> u32
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures result as i64 == told(b, LOW, j)
+{
+    let p = b.plan[LOW] as usize
+    if p % 8 == 0 { b.low } else { lane_of(b, cells, LOW, p, j) }
+}
+
+@inline
+pub fn high_of(b: Batch, cells: [u8], j: usize) -> u32
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures sealed(result as i64) == told(b, HIGH, j)
+{
+    let p = b.plan[HIGH] as usize
+    if p % 8 == 0 { b.high } else { lane_of(b, cells, HIGH, p, j) -% 1 }
+}
+
+@inline
+pub fn long_of(b: Batch, cells: [u8], j: usize) -> i64
+    requires is_batch(b, cells) && is_seat(b, j)
+    ensures result == told(b, LONG, j)
+{
+    let p = b.plan[LONG] as usize
+    if p % 8 == 0 { return b.long as i64 }
+    if p % 8 < 4 { lane_of(b, cells, LONG, p, j) as i64 } else { long_far(b, cells, j) }
+}
+
+fn long_far(b: Batch, cells: [u8], j: usize) -> i64
+    requires is_batch(b, cells) && is_seat(b, j) && b.plan[LONG] % 8 == 4
+    ensures result == told(b, LONG, j)
+{
+    let p = b.plan[LONG] as usize
+    assert b.count as usize <= FULL by a_run_has_no_columns(b, cells, LONG)
+    assert j < b.room as usize by a_live_one_is_in_the_room(b, cells, j)
+    assert from(b.plan, b.room as usize, LONG) + 8 * j + 8 <= size(b) by a_place_fits(
+        b.plan,
+        b.room as usize,
+        LONG,
+        j
+    )
+    assert b.cell[LONG][j] == shown(b, cells, LONG, j)
+    let s = b.at as usize + p / 8 * b.room as usize
+    lane(cells, s, 3, 2 * j) as i64 + HALF * lane(cells, s, 3, 2 * j + 1) as i64
+}
+
+@inline
+pub fn slot_of(b: Batch, cells: [u8], r: usize) -> usize
+    requires is_batch(b, cells) && b.count as usize <= FULL && r < b.room as usize
+    ensures result as i64 == b.cell[ORDER][r] && result < b.room as usize
+{
+    let p = b.plan[ORDER] as usize
+    assert is_ordered(b) by in_order(b)
+    if p % 8 == 0 { return r }
+    assert from(b.plan, b.room as usize, ORDER) + r + 1 <= size(b) by a_place_fits(
+        b.plan,
+        b.room as usize,
+        ORDER,
+        r
+    )
+    assert b.cell[ORDER][r] == shown(b, cells, ORDER, r)
+    cells[b.at as usize + p / 8 * b.room as usize + r] as usize
+}
+
+@inline
+pub fn rank_of(b: Batch, cells: [u8], j: usize) -> usize
+    requires is_batch(b, cells) && is_live(b, j) && b.count as usize <= FULL
+    ensures result as i64 == b.cell[RANK][j] && result < b.count as usize
+{
+    assert is_ordered(b) by in_order(b)
+    if b.plan[ORDER] % 8 == 0 { j } else { rank_mixed(b, cells, j) }
+}
+
+fn rank_mixed(b: Batch, cells: [u8], j: usize) -> usize
+    requires is_batch(b, cells) &&
+        is_live(b, j) &&
+        b.count as usize <= FULL &&
+        b.plan[ORDER] % 8 != 0
+    ensures result as i64 == b.cell[RANK][j] && result < b.count as usize
+{
+    let (c, p) = (b.count as usize, b.plan[ORDER] as usize)
+    assert is_ordered(b) by in_order(b)
+    let s = b.at as usize + p / 8 * b.room as usize
+    assert from(b.plan, b.room as usize, ORDER) + b.room as usize <= size(b) by column_fits(
+        b.plan,
+        b.room as usize,
+        ORDER
+    )
+    for i in 0..c
+        invariant forall q in 0..i: b.cell[ORDER][q] != j as i64
+        invariant s + c <= cells.len
+    {
+        assert b.cell[ORDER][i] == shown(b, cells, ORDER, i)
+        if cells[s + i] == j as u8 { return i }
+    }
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    0
+}
+
+pub fn seek_in(b: Batch, cells: [u8], j: usize) -> Option<usize>
+    requires is_batch(b, cells) && b.count as usize <= FULL && j < 64
+    ensures result is Some(r) implies
+        is_live(b, j) && r as i64 == b.cell[RANK][j] && r < b.count as usize
+{
+    let c = b.count as usize
+    let p = b.plan[ORDER] as usize
+    assert is_ordered(b) by in_order(b)
+    if p % 8 == 0 {
+        assert b.cell[ORDER][j] == j as i64 && b.cell[RANK][b.cell[ORDER][j] as usize] == j as i64
+        return if j < c { Some(j) } else { None }
+    }
+    let s = b.at as usize + p / 8 * b.room as usize
+    assert from(b.plan, b.room as usize, ORDER) + b.room as usize <= size(b) by column_fits(
+        b.plan,
+        b.room as usize,
+        ORDER
+    )
+    for i in 0..c
+        invariant s + c <= cells.len
+    {
+        assert b.cell[ORDER][i] == shown(b, cells, ORDER, i)
+        if cells[s + i] == j as u8 {
+            assert b.cell[RANK][b.cell[ORDER][i] as usize] == i as i64 &&
+                b.cell[ORDER][i] == j as i64
+            return Some(i)
+        }
+    }
+    None
+}

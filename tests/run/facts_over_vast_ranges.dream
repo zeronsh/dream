@@ -1,0 +1,36 @@
+const FAR: i64 = 1 << 40
+
+struct Line {
+    of: i64
+    invariant forall v in 0 - FAR..FAR: self.weight(v) >= self.of
+}
+
+impl Line {
+    ghost fn weight(self, v: i64) -> i64 {
+        self.of + v * 0
+    }
+}
+
+ghost fn is_even_everywhere(n: i64) -> bool {
+    forall v in 0..FAR: (v * 2 + n) % 2 == n % 2
+}
+
+fn doubled(n: i64) -> i64
+    requires 0 <= n && n < 1000
+    ensures result == n * 2
+    ensures forall v in 0..FAR: v * n >= 0
+{
+    let line = Line { of: n }
+    assert is_even_everywhere(n)
+    line.of + n
+}
+
+fn main()
+    needs Out
+{
+    var sum = 0
+    for i in 0..1000 {
+        sum += doubled(i)
+    }
+    Out.println("{sum}")
+}

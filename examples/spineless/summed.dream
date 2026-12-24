@@ -1,0 +1,1071 @@
+use ends.MOST_KIDS
+use batch.{
+    Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, ORDER, RANK, SHAPE, in_order, is_batch,
+    is_in_range, is_live, is_in_order, is_ordered, sealed
+}
+use change.{is_seat, told}
+use landed.is_in_line
+use ledger.{
+    Ledger, a_group_entry, an_entry_is_flagged, bare, held_of, is_entry_right, is_level_right,
+    is_noted, is_paid, link_of, list_of, name_at, nobody, pitch_of, renamed, under, what_is_noted,
+    what_is_paid
+}
+use places.{
+    the_run_is_known, a_held_one_is_not_empty, a_link_is_lower, all_hold, all_tells, a_turn_is_live,
+    an_open_link, is_known, is_opened, what_a_leaf_holds
+}
+use rows.noted
+use sense.{
+    ADDED, Gap, IDS, LONGEST, Sense, a_rule_says, a_place_is_a_rule, a_run_is_full, end_of,
+    group_rule, holds, holds_run, is_sensible, it_makes_sense, no_gap, nth, start_of, turn_of
+}
+use shape.Shape
+use rise.its_extent
+use sizes.{LARGE, it_is_measured}
+use store.{BATCHES, Store, is_seat_of}
+use sums.{is_bottom, is_top}
+use tally.{is_summed, picked, reached}
+use tree.{Tree, is_open, is_right_seat}
+use worth.{
+    Font, Head, Seen, Spot, a_group_says, head, is_flagged, is_group_worth, lies_along, seen, spot,
+    what_is_flagged
+}
+use written.a_link_leads_down
+
+pub ghost fn lengths(
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    gap: i64,
+    lo: i64,
+    n: i64
+) -> i64 {
+    if n <= lo || n <= 0 || n > MOST_KIDS as i64 {
+        0
+    } else {
+        lengths(note, kid, gap, lo, n - 1) + noted(note, kid[n as usize - 1]).long + gap
+    }
+}
+
+pub ghost fn deepest(note: [Seen; 0x7fff_fff0], kid: [i64; MOST_KIDS], lo: i64, n: i64) -> i64 {
+    if n <= lo || n <= 0 || n > MOST_KIDS as i64 {
+        0
+    } else {
+        max(deepest(note, kid, lo, n - 1), noted(note, kid[n as usize - 1]).deep)
+    }
+}
+
+pub ghost fn is_under(e: Seen, low: i64, high: i64) -> bool {
+    0 <= e.low &&
+        e.low <= low &&
+        0 <= e.high &&
+        0 <= high &&
+        (e.high == 0 || 0 < high && high <= e.high)
+}
+
+pub ghost fn is_kid_of(shapes: [Shape], e: Seen, b: Head) -> bool {
+    0 < e.shape &&
+        e.shape < shapes.len as i64 &&
+        0 <= e.long &&
+        0 <= e.deep &&
+        is_under(e, b.low, b.high) &&
+        (b.bent || lies_along(shapes[e.shape as usize], b.row).pull == 0)
+}
+
+pub ghost fn two_lengths(
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    gap: i64,
+    lo: i64,
+    m: i64,
+    n: i64
+)
+    requires 0 <= n && 0 <= lo && lo <= m && m <= n && n <= MOST_KIDS as i64
+    ensures lengths(note, kid, gap, lo, n) ==
+        lengths(note, kid, gap, lo, m) + lengths(note, kid, gap, m, n)
+{
+    if 0 < n && m < n { two_lengths(note, kid, gap, lo, m, n - 1) }
+}
+
+ghost fn a_depth_is_no_less(note: [Seen; 0x7fff_fff0], kid: [i64; MOST_KIDS], lo: i64, n: i64)
+    requires 0 <= n && n <= MOST_KIDS as i64
+    ensures 0 <= deepest(note, kid, lo, n)
+{
+    if 0 < n && lo < n { a_depth_is_no_less(note, kid, lo, n - 1) }
+}
+
+ghost fn two_depths(note: [Seen; 0x7fff_fff0], kid: [i64; MOST_KIDS], lo: i64, m: i64, n: i64)
+    requires 0 <= n && 0 <= lo && lo <= m && m <= n && n <= MOST_KIDS as i64
+    ensures deepest(note, kid, lo, n) == max(deepest(note, kid, lo, m), deepest(note, kid, m, n)) &&
+        0 <= deepest(note, kid, m, n)
+{
+    if 0 < n && m < n {
+        two_depths(note, kid, lo, m, n - 1)
+    } else {
+        a_depth_is_no_less(note, kid, lo, n)
+    }
+}
+
+@folded
+pub ghost fn is_told_up(shapes: [Shape], store: Store, s: Sense, a: Ledger, m: usize) -> bool
+    requires m < store.batches.len && m < BATCHES
+{
+    let h = head(store.batches[m])
+    let kid = s.kid[list_of(s, m)]
+    let (lo, hi) = (s.base[m], s.base[m] + s.size[m])
+    h.extent == lengths(a.note, kid, a.pitch[m], lo, hi) &&
+        (h.row || h.known implies h.peak == deepest(a.note, kid, lo, hi)) &&
+        forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < hi implies
+            is_kid_of(shapes, noted(a.note, kid[i]), h)
+}
+
+pub ghost fn what_is_told_up(
+    shapes: [Shape],
+    store: Store,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    hi: i64,
+    i: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        is_told_up(shapes, store, s, a, m) &&
+        is_sensible(s) &&
+        id == list_of(s, m) &&
+        lo == s.base[m] &&
+        hi == s.base[m] + s.size[m]
+    ensures 0 <= lo &&
+        lo <= hi &&
+        hi <= ADDED as i64 &&
+        head(store.batches[m]).extent == lengths(a.note, s.kid[id], a.pitch[m], lo, hi)
+    ensures store.batches[m].row || store.batches[m].known implies
+        store.batches[m].peak as i64 == deepest(a.note, s.kid[id], lo, hi)
+    ensures i < MOST_KIDS && lo <= i as i64 && (i as i64) < hi implies
+        is_kid_of(shapes, noted(a.note, s.kid[id][i]), head(store.batches[m]))
+{
+    it_makes_sense(s, m)
+}
+
+ghost fn so_it_is_told_up(
+    shapes: [Shape],
+    store: Store,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    hi: i64
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        is_sensible(s) &&
+        id == list_of(s, m) &&
+        lo == s.base[m] &&
+        hi == s.base[m] + s.size[m]
+    requires head(store.batches[m]).extent == lengths(a.note, s.kid[id], a.pitch[m], lo, hi)
+    requires store.batches[m].row || store.batches[m].known implies
+        store.batches[m].peak as i64 == deepest(a.note, s.kid[id], lo, hi)
+    requires forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < hi implies
+        is_kid_of(shapes, noted(a.note, s.kid[id][i]), head(store.batches[m]))
+    ensures is_told_up(shapes, store, s, a, m)
+{
+    it_makes_sense(s, m)
+}
+
+@folded
+pub ghost fn is_calm<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Ledger) -> bool {
+    t.store.batches.len <= BATCHES &&
+        all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        is_in_line(t.store, s, a) &&
+        t.open[0] &&
+        (forall m in 0..t.store.batches.len: m != 0 && t.store.batches[m].count > 0 implies
+            !a.owed[m]) &&
+        forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+            !a.stale[name_at(t.store.batches[m], i)] &&
+                is_paid(font, shapes, t.store, t.open, s, a, m, i) &&
+                is_noted(t.store, s, a, m, i) &&
+                is_level_right(shapes, t.store, t.open, s, a, m, i) &&
+                is_even_there(t, s, a, m, i)
+}
+
+pub ghost fn so_it_is_calm<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Ledger)
+    requires all_hold(t, s, no_gap()) && is_sensible(s) && is_in_line(t.store, s, a) && t.open[0]
+    requires forall m in 0..t.store.batches.len: m != 0 && t.store.batches[m].count > 0 implies
+        !a.owed[m]
+    requires forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+        !a.stale[name_at(t.store.batches[m], i)] && is_even_there(t, s, a, m, i)
+    requires forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+        is_paid(font, shapes, t.store, t.open, s, a, m, i)
+    requires forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+        is_noted(t.store, s, a, m, i) && is_level_right(shapes, t.store, t.open, s, a, m, i)
+    ensures is_calm(font, shapes, t, s, a)
+{}
+
+pub ghost fn is_even_there(t: Tree, s: Sense, a: Ledger, m: usize, i: usize) -> bool
+    requires m < t.store.batches.len && i < 64
+{
+    let l = link_of(t.store, t.open, m, i)
+    l == 0 ||
+        told(t.store.batches[m], SHAPE, i) == 0 ||
+        !under(t.store, l).row ||
+        !a.askew[list_of(s, l)]
+}
+
+pub ghost fn what_is_calm<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    i: usize,
+    l: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        is_seat_of(t.store, m, i) &&
+        l == link_of(t.store, t.open, m, i)
+    ensures t.store.batches.len <= BATCHES &&
+        l < BATCHES &&
+        l < t.store.batches.len &&
+        (l > 0 implies t.store.batches[l].count > 0 && l != m) &&
+        is_noted(t.store, s, a, m, i) &&
+        is_level_right(shapes, t.store, t.open, s, a, m, i) &&
+        is_even_there(t, s, a, m, i)
+    ensures is_entry_right(
+        font,
+        shapes,
+        spot(t.store.batches[m], m),
+        seen(t.store.batches[m], i),
+        under(t.store, l),
+        l > 0,
+        a.pitch[m],
+        t.store.batches[m].gap as i64,
+        pitch_of(a, l),
+        held_of(s, a, l),
+        a.work[name_at(t.store.batches[m], i)]
+    )
+{
+    a_link_leads_down(t, m, i)
+    what_is_paid(font, shapes, t.store, t.open, s, a, m, i, l, name_at(t.store.batches[m], i))
+}
+
+pub ghost fn it_is_calm<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Ledger)
+    requires is_calm(font, shapes, t, s, a)
+    ensures t.store.batches.len <= BATCHES &&
+        all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        is_in_line(t.store, s, a) &&
+        t.open[0]
+{}
+
+pub ghost fn what_an_entry_says<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    i: usize,
+    l: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        is_seat_of(t.store, m, i) &&
+        l == link_of(t.store, t.open, m, i)
+    ensures told(t.store.batches[m], SHAPE, i) != 0 implies
+        t.store.batches[m].gap as i64 == a.pitch[m] && is_kid_of(
+            shapes,
+            seen(t.store.batches[m], i),
+            Head {
+                extent: 0,
+                peak: 0,
+                low: told(t.store.batches[m], LOW, i),
+                high: told(t.store.batches[m], HIGH, i),
+                row: t.store.batches[m].row,
+                known: false,
+                bent: t.store.batches[m].bent || m == 0
+            }
+        )
+    ensures told(t.store.batches[m], SHAPE, i) == 0 implies
+        t.store.batches[m].gap == 0 &&
+            pitch_of(a, l) == a.pitch[m] &&
+            is_group_worth(
+                spot(t.store.batches[m], m),
+                bare(seen(t.store.batches[m], i)),
+                under(t.store, l)
+            )
+{
+    what_is_calm(font, shapes, t, s, a, m, i, l)
+    let e = seen(t.store.batches[m], i)
+    let x = a.work[name_at(t.store.batches[m], i)]
+    if e.shape != 0 {
+        an_entry_is_flagged(
+            font,
+            shapes,
+            spot(t.store.batches[m], m),
+            e,
+            under(t.store, l),
+            l > 0,
+            a.pitch[m],
+            t.store.batches[m].gap as i64,
+            pitch_of(a, l),
+            held_of(s, a, l),
+            x
+        )
+        what_is_flagged(
+            shapes[e.shape as usize],
+            spot(t.store.batches[m], m),
+            bare(e),
+            under(t.store, l)
+        )
+    } else {
+        a_group_entry(
+            font,
+            shapes,
+            spot(t.store.batches[m], m),
+            e,
+            under(t.store, l),
+            l > 0,
+            a.pitch[m],
+            t.store.batches[m].gap as i64,
+            pitch_of(a, l),
+            held_of(s, a, l),
+            x
+        )
+    }
+}
+
+ghost fn tops(b: Batch, r: usize) -> i64
+    requires r <= 64
+{
+    if r == 0 { 0 } else { max(tops(b, r - 1), nth(b, DEEP, r - 1)) }
+}
+
+ghost fn tops_go_up(b: Batch, q: usize, r: usize, v: i64)
+    requires r <= 64 && (forall i in 0..64: b.cell[DEEP][i] <= v) && 0 <= v
+    ensures tops(b, r) <= v && 0 <= tops(b, r) && (q < r implies nth(b, DEEP, q) <= tops(b, r))
+{
+    if r > 0 { tops_go_up(b, q, r - 1, v) }
+}
+
+ghost fn it_is_under_the_top(b: Batch, cells: [u8], j: usize, v: i64)
+    requires is_batch(b, cells) &&
+        b.count as usize <= FULL &&
+        j < 64 &&
+        (forall i in 0..64: b.cell[DEEP][i] <= v) &&
+        0 <= v
+    ensures b.cell[DEEP][j] <= tops(b, b.count as usize)
+{
+    assert is_ordered(b) by in_order(b)
+    tops_go_up(b, 0, b.count as usize, v)
+    if is_live(b, j) {
+        assert turn_of(b, b.cell[RANK][j] as usize) == j
+        tops_go_up(b, b.cell[RANK][j] as usize, b.count as usize, v)
+    }
+}
+
+ghost fn the_peak_is_the_top(b: Batch, cells: [u8])
+    requires is_batch(b, cells) && b.count as usize <= FULL && is_top(b.cell[DEEP], b.peak as i64)
+    ensures tops(b, b.count as usize) == b.peak as i64
+{
+    tops_go_up(b, 0, b.count as usize, b.peak as i64)
+    assert forall j in 0..64: b.cell[DEEP][j] <= tops(b, b.count as usize) by it_is_under_the_top(
+        b,
+        cells,
+        j,
+        b.peak as i64
+    )
+}
+
+ghost fn a_pick(b: Batch, r: usize)
+    requires is_in_order(b) && r < 64
+    ensures picked(b, r) == b.cell[LONG][turn_of(b, r)]
+{
+    assert is_ordered(b) by in_order(b)
+}
+
+@folded
+pub ghost fn is_so_far(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    r: usize
+) -> bool
+    requires r <= 64
+{
+    0 <= lo &&
+        lo <= at &&
+        at <= ADDED as i64 &&
+        reached(b, r) + b.gap as i64 * r as i64 == lengths(note, kid, pitch, lo, at) &&
+        (b.row || b.known implies tops(b, r) == deepest(note, kid, lo, at)) &&
+        forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < at implies
+            is_kid_of(shapes, noted(note, kid[i]), head(b))
+}
+
+ghost fn a_cell_is_under(b: Batch, cells: [u8], i: usize)
+    requires is_batch(b, cells) && is_summed(b) && b.count as usize <= FULL && i < 64
+    ensures b.cell[LOW][i] <= b.low as i64 &&
+        (b.cell[HIGH][i] == 0 || b.high < MOST && b.high as i64 + 1 <= b.cell[HIGH][i]) &&
+        0 <= b.cell[LOW][i] &&
+        0 <= b.cell[HIGH][i] &&
+        0 <= b.cell[DEEP][i]
+{
+    assert is_top(b.cell[LOW], b.low as i64) && is_bottom(b.cell[HIGH], b.high as i64)
+    assert is_in_range(b)
+}
+
+ghost fn one_kid_more(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    r: usize,
+    e: Seen
+)
+    requires r < 64 &&
+        is_so_far(shapes, b, note, kid, pitch, lo, at, r) &&
+        at < ADDED as i64 &&
+        identical(noted(note, kid[at as usize]), e) &&
+        is_kid_of(shapes, e, head(b)) &&
+        b.gap as i64 == pitch &&
+        e.long == picked(b, r) &&
+        e.deep == nth(b, DEEP, r)
+    ensures is_so_far(shapes, b, note, kid, pitch, lo, at + 1, r + 1)
+{}
+
+ghost fn a_leaf_goes_on<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        t.level[m] == 0 &&
+        r < t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m]
+    requires is_so_far(
+        shapes,
+        t.store.batches[m],
+        a.note,
+        s.kid[id],
+        a.pitch[m],
+        lo,
+        lo + r as i64,
+        r
+    )
+    ensures is_so_far(
+        shapes,
+        t.store.batches[m],
+        a.note,
+        s.kid[id],
+        a.pitch[m],
+        lo,
+        lo + r as i64 + 1,
+        r + 1
+    )
+{
+    it_is_calm(font, shapes, t, s, a)
+    it_makes_sense(s, m)
+    let b = t.store.batches[m]
+    let i = turn_of(b, r)
+    all_tells(t, s, no_gap(), m, r)
+    what_a_leaf_holds(t, s, m, r)
+    a_link_leads_down(t, m, i)
+    let l = link_of(t.store, t.open, m, i)
+    what_is_calm(font, shapes, t, s, a, m, i, l)
+    what_an_entry_says(font, shapes, t, s, a, m, i, l)
+    what_is_noted(t.store, s, a, m, i)
+    a_cell_is_under(b, t.store.pool, i)
+    let e = seen(b, i)
+    assert s.size[m] == b.count as i64 && lo + r as i64 < ADDED as i64
+    assert e.long == told(b, LONG, i) &&
+        told(b, LONG, i) == b.cell[LONG][i] &&
+        e.deep == nth(b, DEEP, r)
+    assert b.cell[LONG][i] == picked(b, r) by a_pick(b, r)
+    assert s.kid[id][lo as usize + r] == told(b, NAME, i)
+    assert identical(noted(a.note, s.kid[id][lo as usize + r]), e)
+    assert is_kid_of(shapes, e, head(b))
+    one_kid_more(shapes, b, a.note, s.kid[id], a.pitch[m], lo, lo + r as i64, r, e)
+}
+
+ghost fn a_list_fits(
+    shapes: [Shape],
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    h: Head,
+    k: Head,
+    lo: i64,
+    hi: i64,
+    i: usize
+)
+    requires (i < MOST_KIDS && lo <= i as i64 && (i as i64) < hi implies
+            is_kid_of(shapes, noted(note, kid[i]), h)) &&
+        h.row == k.row &&
+        (k.bent || !h.bent) &&
+        h.low <= k.low &&
+        0 <= k.high &&
+        (h.high == 0 implies k.high >= 0) &&
+        (h.high == 0 || 0 < k.high && k.high <= h.high)
+    ensures i < MOST_KIDS && lo <= i as i64 && (i as i64) < hi implies
+        is_kid_of(shapes, noted(note, kid[i]), k)
+{}
+
+ghost fn many_kids_more(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    to: i64,
+    r: usize
+)
+    requires r < 64 &&
+        is_so_far(shapes, b, note, kid, pitch, lo, at, r) &&
+        at <= to &&
+        to <= ADDED as i64 &&
+        b.gap == 0 &&
+        picked(b, r) == lengths(note, kid, pitch, at, to) &&
+        (b.row || b.known implies nth(b, DEEP, r) == deepest(note, kid, at, to))
+    requires forall i in 0..MOST_KIDS: at <= i as i64 && (i as i64) < to implies
+        is_kid_of(shapes, noted(note, kid[i]), head(b))
+    ensures is_so_far(shapes, b, note, kid, pitch, lo, to, r + 1)
+{
+    two_lengths(note, kid, pitch, lo, at, to)
+    two_depths(note, kid, lo, at, to)
+}
+
+ghost fn a_group_adds_up<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    at: i64,
+    r: usize,
+    l: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        t.level[m] > 0 &&
+        r < t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m]
+    requires is_so_far(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo, at, r) &&
+        l as i64 == nth(t.store.batches[m], LINK, r) &&
+        l < t.store.batches.len &&
+        is_told_up(shapes, t.store, s, a, l) &&
+        at == s.base[l] &&
+        s.list[l] == s.list[m]
+    ensures is_so_far(
+        shapes,
+        t.store.batches[m],
+        a.note,
+        s.kid[id],
+        a.pitch[m],
+        lo,
+        at + s.size[l],
+        r + 1
+    )
+{
+    it_is_calm(font, shapes, t, s, a)
+    it_makes_sense(s, m)
+    it_makes_sense(s, l)
+    let b = t.store.batches[m]
+    let i = turn_of(b, r)
+    all_tells(t, s, no_gap(), m, r)
+    an_open_link(t, s, no_gap(), m, r)
+    a_link_leads_down(t, m, i)
+    assert told(b, SHAPE, i) == 0 && l > 0 && link_of(t.store, t.open, m, i) == l
+    what_an_entry_says(font, shapes, t, s, a, m, i, l)
+    let e = bare(seen(b, i))
+    let h = under(t.store, l)
+    a_group_says(spot(b, m), e, h)
+    a_cell_is_under(b, t.store.pool, i)
+    assert e.long == told(b, LONG, i) &&
+        told(b, LONG, i) == b.cell[LONG][i] &&
+        e.deep == nth(b, DEEP, r)
+    assert b.cell[LONG][i] == picked(b, r) by a_pick(b, r)
+    let to = at + s.size[l]
+    assert picked(b, r) == lengths(a.note, s.kid[id], a.pitch[m], at, to) &&
+        (b.row || b.known implies
+            nth(b, DEEP, r) == deepest(a.note, s.kid[id], at, to)) by what_is_told_up(
+                shapes,
+                t.store,
+                s,
+                a,
+                l,
+                id,
+                at,
+                to,
+                0
+            )
+    assert forall q in 0..MOST_KIDS: at <= q as i64 && (q as i64) < to implies
+        is_kid_of(shapes, noted(a.note, s.kid[id][q]), h) by what_is_told_up(
+            shapes,
+            t.store,
+            s,
+            a,
+            l,
+            id,
+            at,
+            to,
+            q
+        )
+    assert forall q in 0..MOST_KIDS: at <= q as i64 && (q as i64) < to implies
+        is_kid_of(shapes, noted(a.note, s.kid[id][q]), head(b)) by a_list_fits(
+            shapes,
+            a.note,
+            s.kid[id],
+            h,
+            head(b),
+            at,
+            to,
+            q
+        )
+    many_kids_more(shapes, b, a.note, s.kid[id], a.pitch[m], lo, at, to, r)
+}
+
+ghost fn what_is_so_far(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    r: usize
+)
+    requires r <= 64 && is_so_far(shapes, b, note, kid, pitch, lo, at, r)
+    ensures reached(b, r) + b.gap as i64 * r as i64 == lengths(note, kid, pitch, lo, at) &&
+        (b.row || b.known implies tops(b, r) == deepest(note, kid, lo, at))
+    ensures forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < at implies
+        is_kid_of(shapes, noted(note, kid[i]), head(b))
+{}
+
+ghost fn the_same_so_far(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    to: i64,
+    r: usize
+)
+    requires r <= 64 && at == to && is_so_far(shapes, b, note, kid, pitch, lo, at, r)
+    ensures is_so_far(shapes, b, note, kid, pitch, lo, to, r)
+{}
+
+pub ghost fn its_extent_is(store: Store, m: usize)
+    requires m < store.batches.len &&
+        store.batches[m].count > 0 &&
+        store.batches[m].count as usize <= LARGE
+    ensures head(store.batches[m]).extent ==
+        store.batches[m].sum + store.batches[m].gap as i64 * store.batches[m].count as i64
+{
+    it_is_measured(store, m, 0)
+    let x = its_extent(store.batches[m])
+}
+
+ghost fn nothing_so_far(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64
+)
+    requires 0 <= lo && lo <= ADDED as i64
+    ensures is_so_far(shapes, b, note, kid, pitch, lo, lo, 0)
+{}
+
+pub ghost fn start_at(b: Batch, s: Sense, m: usize, r: usize) -> i64
+    requires m < BATCHES && r <= 64
+{
+    if r == 0 { s.base[m] } else { end_of(s, nth(b, LINK, r - 1)) }
+}
+
+pub ghost fn the_leaf_adds_up<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        t.level[m] == 0 &&
+        r <= t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m]
+    ensures is_so_far(
+        shapes,
+        t.store.batches[m],
+        a.note,
+        s.kid[id],
+        a.pitch[m],
+        lo,
+        lo + r as i64,
+        r
+    )
+{
+    if r == 0 {
+        it_is_calm(font, shapes, t, s, a)
+        it_makes_sense(s, m)
+        nothing_so_far(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo)
+    } else {
+        the_leaf_adds_up(font, shapes, t, s, a, m, id, lo, r - 1)
+        a_leaf_goes_on(font, shapes, t, s, a, m, id, lo, r - 1)
+    }
+}
+
+pub ghost fn a_part_starts(t: Tree, s: Sense, m: usize, r: usize, l: usize)
+    requires all_hold(t, s, no_gap()) &&
+        m < t.store.batches.len &&
+        t.level[m] > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        r < t.store.batches[m].count as usize &&
+        l as i64 == nth(t.store.batches[m], LINK, r) &&
+        s.list[m] >= 0
+    ensures 0 < l &&
+        l < t.store.batches.len &&
+        l < BATCHES &&
+        t.store.batches[l].count > 0 &&
+        s.list[l] == s.list[m] &&
+        s.base[l] == start_at(t.store.batches[m], s, m, r)
+    ensures t.level[l] < t.level[m] && t.depth[l] == t.depth[m]
+    ensures r + 1 == t.store.batches[m].count as usize implies
+        s.base[l] + s.size[l] == s.base[m] + s.size[m]
+    ensures start_at(t.store.batches[m], s, m, r + 1) == s.base[l] + s.size[l]
+{
+    all_tells(t, s, no_gap(), m, r)
+    an_open_link(t, s, no_gap(), m, r)
+    a_held_one_is_not_empty(t, s, no_gap(), m, r)
+    a_link_is_lower(t, s, no_gap(), m, r)
+    a_place_is_a_rule(t.store, t.open, s, no_gap(), m, r)
+    let b = t.store.batches[m]
+    assert group_rule(
+        s,
+        no_gap(),
+        m,
+        b.count as i64,
+        r as i64,
+        nth(b, LINK, r),
+        if r == 0 { 0 } else { nth(b, LINK, r - 1) }
+    )
+    a_rule_says(s, m, b.count as i64, r as i64, l, if r == 0 { 0 } else { nth(b, LINK, r - 1) })
+}
+
+pub ghost fn a_run_of_lengths(
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    gap: i64,
+    lo: i64,
+    n: i64,
+    long: i64,
+    deep: i64
+)
+    requires 0 <= n &&
+        0 <= lo &&
+        lo <= n &&
+        n <= MOST_KIDS as i64 &&
+        0 <= deep &&
+        forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < n implies
+            noted(note, kid[i]).long == long && noted(note, kid[i]).deep == deep
+    ensures lengths(note, kid, gap, lo, n) == (long + gap) * (n - lo) &&
+        deepest(note, kid, lo, n) == if n > lo { deep } else { 0 }
+{
+    if 0 < n && lo < n {
+        a_run_of_lengths(note, kid, gap, lo, n - 1, long, deep)
+        assert (long + gap) * (n - lo) == (long + gap) * (n - 1 - lo) + long + gap
+    }
+}
+
+pub ghost fn one_of_a_run(
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    hi: i64,
+    i: usize
+)
+    requires all_hold(t, s, no_gap()) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        t.store.batches[m].count as usize > FULL &&
+        s.list[m] >= 0 &&
+        id == list_of(s, m) &&
+        lo == s.base[m] &&
+        hi == s.base[m] + s.size[m] &&
+        is_noted(t.store, s, a, m, 0)
+    ensures s.size[m] == t.store.batches[m].count as i64
+    ensures i < MOST_KIDS && lo <= i as i64 && (i as i64) < hi implies
+        identical(
+            noted(a.note, s.kid[id][i]),
+            renamed(seen(t.store.batches[m], 0), t.store.batches[m].name as i64 + i as i64 - lo)
+        )
+{
+    all_tells(t, s, no_gap(), m, 0)
+    the_run_is_known(t, s, no_gap(), m)
+    it_makes_sense(s, m)
+    if i < LONGEST { a_run_is_full(t.store.batches[m], s, m, i) }
+    a_run_is_full(t.store.batches[m], s, m, 0)
+    what_is_noted(t.store, s, a, m, 0)
+}
+
+ghost fn a_run_is_told_up<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Ledger, m: usize)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count as usize > FULL
+    ensures is_told_up(shapes, t.store, s, a, m)
+{
+    it_is_calm(font, shapes, t, s, a)
+    it_makes_sense(s, m)
+    let b = t.store.batches[m]
+    let id = list_of(s, m)
+    let (lo, hi) = (s.base[m], s.base[m] + s.size[m])
+    assert is_seat_of(t.store, m, 0)
+    a_link_leads_down(t, m, 0)
+    let l = link_of(t.store, t.open, m, 0)
+    what_is_calm(font, shapes, t, s, a, m, 0, l)
+    what_an_entry_says(font, shapes, t, s, a, m, 0, l)
+    the_run_is_known(t, s, no_gap(), m)
+    let e = seen(b, 0)
+    assert is_summed(b) &&
+        b.sum == b.long as i64 * b.count as i64 &&
+        e.long == b.long as i64 &&
+        e.deep == b.peak as i64 &&
+        e.low == b.low as i64 &&
+        e.high == sealed(b.high as i64)
+    assert e.shape != 0 by a_run_has_no_groups(t, m)
+    assert forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < hi implies
+        identical(
+            noted(a.note, s.kid[id][i]),
+            renamed(e, b.name as i64 + i as i64 - lo)
+        ) by one_of_a_run(t, s, a, m, id, lo, hi, i)
+    assert s.size[m] == b.count as i64 by one_of_a_run(t, s, a, m, id, lo, hi, 0)
+    a_run_of_lengths(a.note, s.kid[id], a.pitch[m], lo, hi, e.long, e.deep)
+    let c = b.count as i64
+    assert hi - lo == c && c > 0
+    assert (e.long + a.pitch[m]) * c == e.long * c + a.pitch[m] * c
+    assert lengths(a.note, s.kid[id], a.pitch[m], lo, hi) == (e.long + a.pitch[m]) * c
+    its_extent_is(t.store, m)
+    assert head(b).extent == b.sum + b.gap as i64 * c &&
+        b.gap as i64 == a.pitch[m] &&
+        b.sum == e.long * c
+    so_it_is_told_up(shapes, t.store, s, a, m, id, lo, hi)
+}
+
+pub ghost fn a_run_has_no_groups(t: Tree, m: usize)
+    requires is_seat_of(t.store, m, 0) && t.store.batches[m].count as usize > FULL
+    ensures told(t.store.batches[m], SHAPE, 0) != 0
+{
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, 0)
+}
+
+pub ghost fn the_group_adds_up<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        t.level[m] > 0 &&
+        r <= t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m]
+    requires forall l in 0..t.store.batches.len: l != 0 &&
+        t.store.batches[l].count > 0 &&
+        t.level[l] < t.level[m] implies is_told_up(shapes, t.store, s, a, l)
+    ensures is_so_far(
+        shapes,
+        t.store.batches[m],
+        a.note,
+        s.kid[id],
+        a.pitch[m],
+        lo,
+        start_at(t.store.batches[m], s, m, r),
+        r
+    )
+{
+    it_is_calm(font, shapes, t, s, a)
+    if r == 0 {
+        it_makes_sense(s, m)
+        nothing_so_far(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo)
+    } else {
+        the_group_adds_up(font, shapes, t, s, a, m, id, lo, r - 1)
+        an_open_link(t, s, no_gap(), m, r - 1)
+        let l = nth(t.store.batches[m], LINK, r - 1) as usize
+        a_part_starts(t, s, m, r - 1, l)
+        a_group_adds_up(font, shapes, t, s, a, m, id, lo, s.base[l], r - 1, l)
+    }
+}
+
+ghost fn one_is_told_up<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Ledger, m: usize)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0
+    requires forall l in 0..t.store.batches.len: l != 0 &&
+        t.store.batches[l].count > 0 &&
+        t.level[l] < t.level[m] implies is_told_up(shapes, t.store, s, a, l)
+    ensures is_told_up(shapes, t.store, s, a, m)
+{
+    if t.store.batches[m].count as usize > FULL {
+        a_run_is_told_up(font, shapes, t, s, a, m)
+    } else {
+        it_is_calm(font, shapes, t, s, a)
+        it_makes_sense(s, m)
+        let b = t.store.batches[m]
+        let id = list_of(s, m)
+        let (lo, hi) = (s.base[m], s.base[m] + s.size[m])
+        let c = b.count as usize
+        if t.level[m] > 0 {
+            the_group_adds_up(font, shapes, t, s, a, m, id, lo, c)
+            an_open_link(t, s, no_gap(), m, c - 1)
+            a_part_starts(t, s, m, c - 1, nth(b, LINK, c - 1) as usize)
+        } else {
+            the_leaf_adds_up(font, shapes, t, s, a, m, id, lo, c)
+            what_a_leaf_holds(t, s, m, 0)
+        }
+        let at = if t.level[m] > 0 { start_at(b, s, m, c) } else { lo + c as i64 }
+        assert at == hi
+        the_same_so_far(shapes, b, a.note, s.kid[id], a.pitch[m], lo, at, hi, c)
+        what_is_so_far(shapes, b, a.note, s.kid[id], a.pitch[m], lo, hi, c)
+        assert is_summed(b) && b.sum == reached(b, c)
+        its_extent_is(t.store, m)
+        assert head(b).extent == b.sum + b.gap as i64 * c as i64
+        the_peak_is_the_top(b, t.store.pool)
+        so_it_is_told_up(shapes, t.store, s, a, m, id, lo, hi)
+    }
+}
+
+pub ghost fn all_is_told_up<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    high: i64
+)
+    requires is_calm(font, shapes, t, s, a) && 0 <= high
+    ensures forall m in 0..t.store.batches.len: m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.level[m] <= high implies is_told_up(shapes, t.store, s, a, m)
+{
+    if high > 0 { all_is_told_up(font, shapes, t, s, a, high - 1) }
+    it_is_calm(font, shapes, t, s, a)
+    assert forall m in 0..t.store.batches.len: m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.level[m] <= high implies is_told_up(shapes, t.store, s, a, m) by if_it_is_low(
+            font,
+            shapes,
+            t,
+            s,
+            a,
+            high,
+            m
+        )
+}
+
+ghost fn if_it_is_low<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    high: i64,
+    m: usize
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        0 <= high &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        (high == 0 ||
+            forall l in 0..t.store.batches.len: l != 0 &&
+                    t.store.batches[l].count > 0 &&
+                    t.level[l] <= high - 1 implies is_told_up(shapes, t.store, s, a, l))
+    ensures m != 0 && t.store.batches[m].count > 0 && t.level[m] <= high implies
+        is_told_up(shapes, t.store, s, a, m)
+{
+    if m != 0 && t.store.batches[m].count > 0 && t.level[m] <= high {
+        one_is_told_up(font, shapes, t, s, a, m)
+    }
+}
+
+pub ghost fn begins_there(t: Tree, s: Sense, m: usize, r: usize) -> i64
+    requires m < t.store.batches.len && m < BATCHES
+{
+    if t.store.batches[m].count as usize > FULL || t.level[m] == 0 || r > 64 {
+        s.base[m] + r as i64
+    } else {
+        start_at(t.store.batches[m], s, m, r)
+    }
+}
+
+pub ghost fn what_it_reaches(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    r: usize
+)
+    requires r <= 64 && is_so_far(shapes, b, note, kid, pitch, lo, at, r)
+    ensures reached(b, r) + b.gap as i64 * r as i64 == lengths(note, kid, pitch, lo, at)
+{}

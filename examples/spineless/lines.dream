@@ -1,0 +1,65 @@
+use look.LIMIT
+
+pub const FAR: i64 = 0x1000_0000_0000_0000
+
+@derive(Eq)
+pub struct Line {
+    add: i64
+    least: i64
+    most: i64
+
+    invariant -FAR <= add && add <= FAR && -FAR <= least && least <= most && most <= FAR
+}
+
+impl Line {
+    @inline
+    pub fn of(self, x: i64) -> i64
+        requires -2 * FAR <= x && x <= 2 * FAR
+        ensures result == max(self.least, min(x + self.add, self.most)) &&
+            self.least <= result &&
+            result <= self.most
+    {
+        max(self.least, min(x + self.add, self.most))
+    }
+
+    pub fn then(self, next: Line) -> Line
+        requires -FAR <= self.add + next.add && self.add + next.add <= FAR
+        ensures result.add == self.add + next.add &&
+            result.least == next.of(self.least) &&
+            result.most == next.of(self.most)
+        ensures forall x in -2 * FAR..2 * FAR + 1: result.of(x) == next.of(self.of(x))
+    {
+        Line { add: self.add + next.add, least: next.of(self.least), most: next.of(self.most) }
+    }
+
+    pub fn back(self, low: i64, high: i64) -> (i64, i64)
+        requires -FAR <= low && high <= FAR && -FAR <= high && low <= FAR
+        ensures forall x in -FAR..FAR + 1: (result.0 <= x && x <= result.1) ==
+            (low <= self.of(x) && self.of(x) <= high)
+    {
+        let a = if self.of(-FAR) >= low {
+            -FAR
+        } else if self.of(FAR) < low {
+            FAR + 1
+        } else {
+            low - self.add
+        }
+        let b = if self.of(FAR) <= high {
+            FAR
+        } else if self.of(-FAR) > high {
+            -FAR - 1
+        } else {
+            high - self.add
+        }
+        (a, b)
+    }
+}
+
+pub fn always(v: i64) -> Line
+    requires -FAR <= v && v <= FAR
+    ensures forall x in -2 * FAR..2 * FAR + 1: result.of(x) == v
+{
+    Line { add: 0, least: v, most: v }
+}
+
+pub ghost fn on_line(l: Line, x: i64) -> i64 { max(l.least, min(x + l.add, l.most)) }

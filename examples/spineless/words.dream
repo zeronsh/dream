@@ -1,0 +1,205 @@
+use batch.{Batch, MOST, sealed}
+use lines.{FAR, Line, on_line}
+use look.{Holds, LIMIT, frame, within}
+use parts.{MUCH, all_sizes, is_natural}
+use reach.reach
+use rise.{Book, Size, as_seen, free, is_offered, is_risen, it_does_not_matter, line_for, own_width}
+use shape.{NO_PART, Shape, is_filled, it_is_steady, its_natural_height, its_natural_width}
+use thought.Thought
+use worth.{
+    Font, Head, Lines, Seen, Spot, allows, are_broad, broad, head, is_broad, is_high, is_meant,
+    is_offer, it_is_meant, its_height_is_right, its_width_is_right, its_widths_are_right,
+    needs_arrays, own_of, texts_are_right
+}
+
+ghost fn a_text_has_room(s: Shape, i: usize, v: i64)
+    requires s.open == NO_PART && i < s.holes.len && 0 <= v && v <= MUCH
+    ensures 0 <= on_line(s.holes[i].inner, v)
+{
+    assert s.holes[i].inner.of(v) ==
+        max(0, s.holes[i].own.of(v) - frame(s.parts[s.holes[i].part as usize].look))
+}
+
+ghost fn the_own_width(s: Shape, at: Spot, e: Seen, wide: [i64; 4096], natural: i64, w: i64)
+    requires (at.row || at.known || !at.root && s.w.pull == 0 implies natural == broad(s, wide)) &&
+        (at.row implies e.long == natural)
+    ensures own_of(s, at, e, wide, w) == own_width(s, at, natural, w)
+{}
+
+ghost fn the_text_stays<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    wide: [i64; 4096],
+    natural: i64,
+    l: Lines,
+    w: i64
+)
+    requires s.open == NO_PART &&
+        s.stiff &&
+        s.holes.len == 1 &&
+        (at.row || at.known || !at.root && s.w.pull == 0 implies natural == broad(s, wide)) &&
+        (at.row implies e.long == natural)
+    requires gh[s.holes[0].part as usize % 4096] == l.tall &&
+        0 <= l.low &&
+        l.high <= FAR &&
+        (forall r in 0..FAR + 1: l.low <= r && r <= l.high implies
+            font.tall_of(e.link, 0, r) == l.tall)
+    requires l.low <= on_line(s.holes[0].inner, own_width(s, at, natural, w)) &&
+        on_line(s.holes[0].inner, own_width(s, at, natural, w)) <= l.high
+    ensures texts_are_right(font, s, e, gh, gr, own_of(s, at, e, wide, w))
+{
+    the_own_width(s, at, e, wide, natural, w)
+}
+
+impl Book {
+    pub fn word<F: Font>(
+        mut self,
+        font: F,
+        s: Shape,
+        at: Spot,
+        link: u32,
+        h: Batch,
+        offered: i64
+    ) -> Size
+        requires s.open == NO_PART && s.stiff && s.holes.len == 1 && is_offered(at, offered)
+        ensures is_risen(
+            font,
+            s,
+            at,
+            as_seen(result, at, link as i64, 0, 0),
+            head(h),
+            self.held,
+            self
+        ) && self.held == old(self).held
+        ensures 0 <= result.natural &&
+            result.natural <= LIMIT &&
+            0 <= result.tall &&
+            result.tall <= LIMIT &&
+            allows(result.low as i64, sealed(result.high as i64), offered)
+    {
+        let fixed = !at.root && s.w.pull == 0
+        let need = !s.steady && (at.row || at.known || fixed)
+        let much = if need { font.wide(link, 0) } else { 0 }
+        self.wide.clear()
+        ghost self.wide.hole = s.holes[0].part as usize
+        ghost self.wide.much = much
+        self.wide.put()
+        self.wide.think(s.parts, true)
+        assert is_filled(s.parts, self.wide.given)
+        assert self.wide.size[0] == s.natural.of(much) by its_natural_width(
+            s,
+            self.wide.given,
+            self.wide.size
+        )
+        let natural = if s.steady { s.natural.least } else if need { s.natural.of(much) } else { 0 }
+        assert s.steady || need implies natural == broad(s, self.wide.size)
+        ghost let line = s.holes[0].inner
+        let room = if fixed { s.holes[0].inner.of(natural) } else { line_for(s, at).of(offered) }
+        assert room == on_line(line, own_width(s, at, natural, offered)) by it_does_not_matter(
+            s,
+            at,
+            natural,
+            offered
+        )
+        assert 0 <= room by a_text_has_room(s, 0, own_width(s, at, natural, offered))
+        let l = font.tall(link, 0, room)
+        let tall = s.tall.of(l.tall)
+        self.tall.clear()
+        ghost self.tall.hole = s.holes[0].part as usize
+        ghost self.tall.much = l.tall
+        self.tall.put()
+        self.tall.think(s.parts, false)
+        assert is_filled(s.parts, self.tall.given)
+        assert self.tall.size[0] == tall by its_natural_height(s, self.tall.given, self.tall.size)
+        let (low, high) = if fixed {
+            free()
+        } else {
+            reach(line_for(s, at), l.low, l.high, offered)
+        }
+        let z = Size { natural: natural, tall: tall, low: low, high: high }
+        ghost let f = head(h)
+        ghost let e = as_seen(z, at, link as i64, 0, 0)
+        if need {
+            assert are_broad(
+                font,
+                s,
+                e,
+                f,
+                self.wide.given,
+                self.wide.size
+            ) by its_widths_are_right(font, s, e, f, self.wide.given, self.wide.size)
+        }
+        assert is_broad(font, s, at, e, f, self.wide.given, self.wide.size) by its_width_is_right(
+            font,
+            s,
+            at,
+            e,
+            f,
+            self.wide.given,
+            self.wide.size
+        )
+        assert forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+            l.low <= on_line(line, own_width(s, at, natural, w)) &&
+                on_line(line, own_width(s, at, natural, w)) <= l.high by it_does_not_matter(
+                    s,
+                    at,
+                    natural,
+                    w
+                )
+        assert forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+            texts_are_right(
+                font,
+                s,
+                e,
+                self.tall.given,
+                self.grown,
+                own_of(s, at, e, self.wide.size, w)
+            ) by the_text_stays(
+                font,
+                s,
+                at,
+                e,
+                self.tall.given,
+                self.grown,
+                self.wide.size,
+                natural,
+                l,
+                w
+            )
+        assert is_high(
+            font,
+            s,
+            at,
+            e,
+            f,
+            self.wide.size,
+            self.tall.given,
+            self.tall.size,
+            self.grown
+        ) by its_height_is_right(
+            font,
+            s,
+            at,
+            e,
+            f,
+            self.wide.size,
+            self.tall.given,
+            self.tall.size,
+            self.grown
+        )
+        assert is_meant(s, at, e, f, self.held, self.wide.size, self.grown) by it_is_meant(
+            s,
+            at,
+            e,
+            f,
+            self.held,
+            self.wide.size,
+            self.grown
+        )
+        z
+    }
+}

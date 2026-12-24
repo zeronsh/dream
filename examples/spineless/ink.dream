@@ -1,0 +1,244 @@
+use lines.FAR
+use parts.MUCH
+use worth.{Font, Lines}
+
+pub const TALL: i64 = 18
+pub const SPACE: i64 = 4
+
+pub struct Ink {
+    words: Vec<Vec<i32>>
+
+    invariant forall t in 0..words.len: words[t].len < 1 << 20 &&
+        forall i in 0..words[t].len: 0 <= words[t][i]
+}
+
+ghost fn used_in(words: [i32], k: usize, room: i64) -> i64
+    requires k < words.len
+{
+    if k == 0 {
+        words[0] as i64
+    } else {
+        let next = used_in(words, k - 1, room) + SPACE + words[k] as i64
+        if next <= room { next } else { words[k] as i64 }
+    }
+}
+
+ghost fn lines_in(words: [i32], k: usize, room: i64) -> i64
+    requires k < words.len
+{
+    if k == 0 {
+        1
+    } else {
+        lines_in(words, k - 1, room) +
+            if used_in(words, k - 1, room) + SPACE + words[k] as i64 <= room { 0 } else { 1 }
+    }
+}
+
+ghost fn sum_of(words: [i32], k: usize) -> i64
+    requires k <= words.len
+{
+    if k == 0 { 0 } else { sum_of(words, k - 1) + words[k - 1] as i64 + SPACE }
+}
+
+ghost fn one_more(words: [i32], k: usize, r: i64, used: i64, lines: i64, more: bool)
+    requires 0 < k &&
+        k < words.len &&
+        used_in(words, k - 1, r) == used &&
+        lines_in(words, k - 1, r) == lines &&
+        more == (used + SPACE + words[k] as i64 <= r)
+    ensures used_in(words, k, r) ==
+        (if more { used + SPACE + words[k] as i64 } else { words[k] as i64 }) &&
+        lines_in(words, k, r) == (if more { lines } else { lines + 1 })
+{}
+
+fn wrap(words: [i32], room: i64) -> Lines
+    requires 0 < words.len &&
+        words.len < 1 << 20 &&
+        0 <= room &&
+        room <= FAR &&
+        forall i in 0..words.len: 0 <= words[i]
+    ensures 0 <= result.low &&
+        result.low <= room &&
+        room <= result.high &&
+        result.high <= FAR &&
+        0 <= result.tall &&
+        result.tall <= MUCH
+    ensures forall r in 0..FAR + 1: result.low <= r && r <= result.high implies
+        lines_in(words, words.len - 1, r) * TALL == result.tall
+{
+    var used = words[0] as i64
+    var lines = 1i64
+    var low = 0i64
+    var high = FAR
+    var k = 1usize
+    while k < words.len
+        invariant 1 <= k &&
+            k <= words.len &&
+            0 <= low &&
+            low <= room &&
+            room <= high &&
+            high <= FAR &&
+            1 <= lines &&
+            lines <= k as i64 &&
+            0 <= used &&
+            used <= (k as i64) << 32
+        invariant forall r in 0..FAR + 1: low <= r && r <= high implies
+            used_in(words, k - 1, r) == used && lines_in(words, k - 1, r) == lines
+    {
+        let next = used + SPACE + words[k] as i64
+        ghost let a = low
+        ghost let b = high
+        ghost let u = used
+        ghost let l = lines
+        let more = next <= room
+        if more {
+            used = next
+            low = max(low, next)
+        } else {
+            used = words[k] as i64
+            lines += 1
+            high = min(high, next - 1)
+        }
+        assert forall r in 0..FAR + 1: low <= r && r <= high implies
+            used_in(words, k, r) == used && lines_in(words, k, r) == lines by if_it_holds(
+                words,
+                k,
+                r,
+                u,
+                l,
+                more,
+                a,
+                b,
+                low,
+                high
+            )
+        k += 1
+    }
+    let last = words.len - 1
+    assert k == last + 1
+    assert forall r in 0..FAR + 1: low <= r && r <= high implies
+        used_in(words, last, r) == used && lines_in(words, last, r) == lines
+    assert forall r in 0..FAR + 1: low <= r && r <= high implies
+        lines_in(words, last, r) * TALL == lines * TALL
+    Lines { tall: lines * TALL, low: low, high: high }
+}
+
+ghost fn if_it_holds(
+    words: [i32],
+    k: usize,
+    r: i64,
+    used: i64,
+    lines: i64,
+    more: bool,
+    a: i64,
+    b: i64,
+    low: i64,
+    high: i64
+)
+    requires 0 < k &&
+        k < words.len &&
+        (a <= r && r <= b implies
+            used_in(words, k - 1, r) == used && lines_in(words, k - 1, r) == lines)
+    requires a <= low &&
+        high <= b &&
+        (if more {
+            used + SPACE + words[k] as i64 <= low
+        } else {
+            high < used + SPACE + words[k] as i64
+        })
+    ensures low <= r && r <= high implies
+        used_in(words, k, r) ==
+            (if more { used + SPACE + words[k] as i64 } else { words[k] as i64 }) &&
+            lines_in(words, k, r) == (if more { lines } else { lines + 1 })
+{
+    if low <= r && r <= high { one_more(words, k, r, used, lines, more) }
+}
+
+fn length(words: [i32]) -> i64
+    requires words.len < 1 << 20 && forall i in 0..words.len: 0 <= words[i]
+    ensures result == max(0, sum_of(words, words.len) - SPACE) && result <= MUCH
+{
+    var all = 0i64
+    var k = 0usize
+    while k < words.len
+        invariant k <= words.len && all == sum_of(words, k) && 0 <= all && all <= (k as i64) << 32
+    {
+        all += words[k] as i64 + SPACE
+        k += 1
+    }
+    max(0, all - SPACE)
+}
+
+impl Ink {
+    fn at(self, text: u32, hole: usize) -> usize
+        requires self.words.len > 0
+        ensures result < self.words.len && result == (text as usize + hole % 64) % self.words.len
+    {
+        (text as usize + hole % 64) % self.words.len
+    }
+}
+
+impl Font for Ink {
+    ghost fn wide_of(self, text: i64, hole: usize) -> i64 {
+        if self.words.len == 0 || text < 0 || text > 0xffff_ffff {
+            0
+        } else {
+            max(
+                0,
+                sum_of(
+                    self.words[(text as usize + hole % 64) % self.words.len],
+                    self.words[(text as usize + hole % 64) % self.words.len].len
+                ) - SPACE
+            )
+        }
+    }
+
+    ghost fn tall_of(self, text: i64, hole: usize, room: i64) -> i64 {
+        if self.words.len == 0 ||
+            text < 0 ||
+            text > 0xffff_ffff ||
+            self.words[(text as usize + hole % 64) % self.words.len].len == 0
+        {
+            0
+        } else {
+            lines_in(
+                self.words[(text as usize + hole % 64) % self.words.len],
+                self.words[(text as usize + hole % 64) % self.words.len].len - 1,
+                room
+            ) * TALL
+        }
+    }
+
+    fn wide(self, text: u32, hole: usize) -> i64 {
+        if self.words.len == 0 { return 0 }
+        length(self.words[self.at(text, hole)])
+    }
+
+    fn tall(self, text: u32, hole: usize, room: i64) -> Lines {
+        if self.words.len == 0 { return Lines { tall: 0, low: 0, high: FAR } }
+        let t = self.at(text, hole)
+        if self.words[t].len == 0 { return Lines { tall: 0, low: 0, high: FAR } }
+        wrap(self.words[t], room)
+    }
+}
+
+fn is_fine(words: [i32]) -> bool
+    ensures result implies words.len < 1 << 20 && forall i in 0..words.len: 0 <= words[i]
+{
+    for i in 0..words.len
+        invariant forall k in 0..i: 0 <= words[k]
+    {
+        if words[i] < 0 { return false }
+    }
+    words.len < 1 << 20
+}
+
+pub fn an_ink(move words: Vec<Vec<i32>>) -> Ink {
+    for t in 0..words.len
+        invariant forall u in 0..t: words[u].len < 1 << 20 &&
+            forall i in 0..words[u].len: 0 <= words[u][i]
+    {
+        if !is_fine(words[t]) { panic("words are wider than nothing and fewer than 1,048,576") }
+    }
+    Ink { words: move words }
+}

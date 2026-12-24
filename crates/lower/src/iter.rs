@@ -74,6 +74,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(cont);
     }
 
+    fn only_thinks(&self, e: ExprId) -> bool {
+        let ExprKind::Block { stmts, tail } = self.kind(e) else { return false };
+        tail.is_none()
+            && self.body().stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Ghost(_) | StmtKind::Let { .. }))
+            && self.body().stmts[stmts].iter().all(|s| match s.kind {
+                StmtKind::Ghost(_) => true,
+                StmtKind::Assert { cond, .. } => !self.cx.opts.check_facts && self.fact(cond, fact::HOLDS) || scan::only_states(self.cx.p, self.body(), cond),
+                StmtKind::Let { init, els, .. } => init.is_some() && els.is_none() && self.cx.is_ghost(self.body().exprs[init].ty),
+                _ => false,
+            })
+    }
+
     fn for_range(&mut self, c: Consumer, iter: ExprId) {
         let (lo, hi, inclusive, tl) = match self.kind(iter) {
             ExprKind::Range { lo, hi, inclusive } if lo.is_some() => {
@@ -92,7 +104,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 (v[0], v.get(1).copied(), inclusive, l.fields()[0].lay)
             }
         };
-        if self.b.dead() {
+        if self.b.dead() || hi.is_some() && self.only_thinks(c.body) {
             return;
         }
         let signed = matches!(tl.ty.kind(), TyKind::Int(i) if i.signed());

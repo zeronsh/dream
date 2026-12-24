@@ -1,0 +1,184 @@
+use add.{is_well, it_stays_well}
+use agree.{its_turn_is, rank_of}
+use batch.{FULL, LINK, NAME, SHAPE}
+use bent.its_level_tells
+use calm
+use change.told
+use clear
+use desk.{Desk, is_cured, is_no_sicker, kid}
+use find
+use find.{Place, is_at}
+use grow.nothing_happened
+use ledger.name_at
+use plan.{is_moved, what_is_moved}
+use press.{all_stay_whole, is_whole, it_is_fine}
+use prune
+use prune.is_bare
+use room.it_is_under
+use rooms.an_owner_is_there
+use sense.{no_gap, nth, turn_of}
+use settled.is_box
+use shape.NO_PART
+use sprout.is_heading
+use store.{BATCHES, Store, is_seat_of}
+use worth.Font
+
+struct Head { m: usize, r: usize, n: usize }
+
+ghost fn is_well_but<F: Font>(a: Desk<F>, b: Desk<F>, z: usize) -> bool {
+    is_whole(b.page.kids.tree) &&
+        identical(b.page.kids.gap, no_gap()) &&
+        identical(b.page.shapes, a.page.shapes) &&
+        identical(b.page.font, a.page.font) &&
+        b.width == a.width &&
+        b.height == a.height &&
+        (a.lost implies b.lost) &&
+        (b.lost || forall v in 0..0x7fff_fff0: b.sick[v] implies a.sick[v] || v == z)
+}
+
+ghost fn it_is_cured_now<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>, z: usize)
+    requires z < 0x7fff_fff0 &&
+        is_well_but(a, b, z) &&
+        is_cured(b, c, z) &&
+        is_moved(b.page, c.page)
+    ensures is_well(a, c)
+{
+    it_is_fine(b, c)
+    all_stay_whole(b, c)
+    what_is_moved(b.page, c.page)
+}
+
+ghost fn it_is_gone<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>, z: usize)
+    requires is_well_but(a, b, z) &&
+        is_well(b, c) &&
+        (c.lost || forall v in 0..0x7fff_fff0: c.sick[v] implies b.sick[v] && v != z)
+    ensures is_well(a, c)
+{}
+
+impl<F: Font> Desk<F> {
+    fn head_of(self, l: usize) -> Option<Head>
+        requires is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            0 < l &&
+            l < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[l].count > 0
+        ensures result is Some(h) implies is_heading(self.page.kids.tree, h.m, h.r, h.n)
+    {
+        var n = l
+        loop
+            invariant 0 < n &&
+                n < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[n].count > 0
+        {
+            if self.page.kids.tree.store.batches[n].count != 1 { return None }
+            let x = self.page.kids.tree.store.batches[n].owner as usize
+            let (m, j) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, j) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, j) == n by an_owner_is_there(self.page, n, x)
+            let r = self.page.kids.tree.store.rank(m, j)
+            if self.page.kids.tree.store.shape(m, j) != 0 {
+                assert is_heading(self.page.kids.tree, m, r, n) by it_is_under(self, n, m, j, r)
+                return Some(Head { m: m, r: r, n: n })
+            }
+            if m == 0 { return None }
+            n = m
+        }
+    }
+
+    fn empty(mut self, h: Head)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            is_heading(self.page.kids.tree, h.m, h.r, h.n)
+        ensures is_well(old(self), self)
+    {
+        ghost let before = self
+        let z =
+            self.page.kids.tree.store.name(h.m, self.page.kids.tree.store.slot(h.m, h.r)) as usize
+        assert z as i64 == nth(before.page.kids.tree.store.batches[h.m], NAME, h.r)
+        self.clear(h.m, h.r, h.n)
+        ghost let mid = self
+        assert is_well_but(before, self, z)
+        if self.find(z) is Some(p) && z < 0x7fff_fff0 {
+            assert is_at(self, p, z)
+            self.cure(p.m, p.j)
+            assert is_well(before, self) by it_is_cured_now(before, mid, self, z)
+        } else {
+            self.lost = true
+        }
+    }
+
+    fn take_off_list(mut self, p: Place, x: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && is_at(self, p, x) && p.m != 0
+        ensures is_well(old(self), self) &&
+            (self.lost ||
+                forall v in 0..0x7fff_fff0: self.sick[v] implies old(self).sick[v] && v != x)
+    {
+        ghost let before = self
+        let (m, r) = (p.m, p.r)
+        assert is_seat_of(self.page.kids.tree.store, m, p.j)
+        assert self.page.kids.tree.level[m] == 0 by its_level_tells(self.page.kids.tree, m, p.j)
+        assert turn_of(self.page.kids.tree.store.batches[m], r) == p.j by its_turn_is(
+            self.page.kids.tree.store,
+            m,
+            p.j
+        )
+        let s = self.page.kids.tree.store.shape(m, p.j) as usize
+        assert s < self.page.kids.tree.open.len
+        if self.page.kids.tree.store.link(m, p.j) != 0 && self.page.kids.tree.open[s] {
+            self.lost = true
+            return
+        }
+        assert is_bare(self.page.kids.tree, m, r) &&
+            x == name_at(self.page.kids.tree.store.batches[m], p.j)
+        if self.page.kids.tree.store.batches[m].count >= 2 {
+            self.pick(m, r)
+            return
+        }
+        assert r == 0
+        if !self.uproot(m) { self.lost = true }
+    }
+
+    pub fn remove(mut self, x: usize) -> bool
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
+        ensures is_well(old(self), self)
+    {
+        ghost let before = self
+        assert is_well(before, self) by nothing_happened(before, self)
+        let p = if self.find(x) is Some(p) { p } else { return false }
+        if p.m == 0 { return false }
+        assert is_at(self, p, x) && is_seat_of(self.page.kids.tree.store, p.m, p.j)
+        if self.head_of(p.m) is Some(h) {
+            self.empty(h)
+            return true
+        }
+        let link = self.page.kids.tree.store.link(p.m, p.j) as usize
+        let s = self.page.kids.tree.store.shape(p.m, p.j) as usize
+        assert s < self.page.kids.tree.open.len &&
+            self.page.kids.tree.level[p.m] == 0 by its_level_tells(self.page.kids.tree, p.m, p.j)
+        if link == 0 || !self.page.kids.tree.open[s] {
+            self.take_off_list(p, x)
+            return true
+        }
+        assert turn_of(self.page.kids.tree.store.batches[p.m], p.r) == p.j by its_turn_is(
+            self.page.kids.tree.store,
+            p.m,
+            p.j
+        )
+        assert x < 0x7fff_fff0 && nth(self.page.kids.tree.store.batches[p.m], NAME, p.r) == x as i64
+        self.clear(p.m, p.r, link)
+        ghost let mid = self
+        assert is_well_but(before, self, x)
+        if self.find(x) is Some(q) && q.m != 0 {
+            self.take_off_list(q, x)
+            assert is_well(before, self) by it_is_gone(before, mid, self, x)
+        } else {
+            self.lost = true
+        }
+        true
+    }
+}

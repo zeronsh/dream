@@ -1,0 +1,173 @@
+use ends.MOST_KIDS
+use grown.NARROW
+use look.{LIMIT, Span, within}
+use plain.{Doc, adds_at, along, first, is_its_level, pulls_to}
+use rows.{is_level, noted, stretch, taken, takes_up}
+use shape.Shape
+use worth.{Seen, lies_along}
+
+pub ghost fn is_fit(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x7fff_fff0],
+    size: [[i64; 4096]; 0x7fff_fff0],
+    x: i64
+) -> bool {
+    0 <= x &&
+        x < 0x7fff_fff0 &&
+        0 < noted(note, x).shape &&
+        noted(note, x).shape < shapes.len as i64 &&
+        d.shape[x as usize] == noted(note, x).shape &&
+        noted(note, x).long == first(size, x) &&
+        0 <= first(size, x) &&
+        first(size, x) <= LIMIT
+}
+
+pub ghost fn it_takes_alike(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x7fff_fff0],
+    size: [[i64; 4096]; 0x7fff_fff0],
+    wide: bool,
+    x: i64,
+    t: i64
+)
+    requires is_fit(shapes, d, note, size, x) && NARROW <= t && t <= LIMIT + 1
+    ensures takes_up(shapes, noted(note, x), wide, t) ==
+        pulls_to(first(size, x), along(shapes, d, x, wide), t)
+{
+    let s = along(shapes, d, x, wide)
+    assert 0 <= s.pull as i64 && s.pull as i64 <= 1000
+    assert 0 - 1000 * (LIMIT + 1) <= s.pull as i64 * t && s.pull as i64 * t <= 1000 * (LIMIT + 1)
+}
+
+ghost fn they_take_alike(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x7fff_fff0],
+    size: [[i64; 4096]; 0x7fff_fff0],
+    wide: bool,
+    kid: [i64; MOST_KIDS],
+    gap: i64,
+    t: i64,
+    n: i64
+)
+    requires n <= MOST_KIDS as i64 &&
+        NARROW <= t &&
+        t <= LIMIT + 1 &&
+        forall i in 0..MOST_KIDS: (i as i64) < n implies is_fit(shapes, d, note, size, kid[i])
+    ensures taken(shapes, kid, note, wide, gap, t, n) ==
+        adds_at(shapes, d, size, kid, wide, gap, t, n)
+{
+    if n > 0 {
+        they_take_alike(shapes, d, note, size, wide, kid, gap, t, n - 1)
+        it_takes_alike(shapes, d, note, size, wide, kid[n as usize - 1], t)
+    }
+}
+
+ghost fn a_pull_is_more(v: i64, s: Span, a: i64, b: i64)
+    requires 0 <= v && v <= LIMIT && NARROW <= a && a <= b && b <= LIMIT + 1
+    ensures pulls_to(v, s, a) <= pulls_to(v, s, b)
+{
+    assert s.pull as i64 * a <= s.pull as i64 * b
+    assert 0 - 1000 * (LIMIT + 1) <= s.pull as i64 * a && s.pull as i64 * b <= 1000 * (LIMIT + 1)
+}
+
+ghost fn more_is_more(
+    shapes: [Shape],
+    d: Doc,
+    size: [[i64; 4096]; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    wide: bool,
+    gap: i64,
+    a: i64,
+    b: i64,
+    n: i64
+)
+    requires n <= MOST_KIDS as i64 &&
+        NARROW <= a &&
+        a <= b &&
+        b <= LIMIT + 1 &&
+        forall i in 0..MOST_KIDS: (i as i64) < n implies
+            0 <= first(size, kid[i]) && first(size, kid[i]) <= LIMIT
+    ensures adds_at(shapes, d, size, kid, wide, gap, a, n) <=
+        adds_at(shapes, d, size, kid, wide, gap, b, n)
+{
+    if n > 0 {
+        more_is_more(shapes, d, size, kid, wide, gap, a, b, n - 1)
+        a_pull_is_more(
+            first(size, kid[n as usize - 1]),
+            along(shapes, d, kid[n as usize - 1], wide),
+            a,
+            b
+        )
+    }
+}
+
+pub ghost fn one_level(
+    shapes: [Shape],
+    d: Doc,
+    size: [[i64; 4096]; 0x7fff_fff0],
+    kid: [i64; MOST_KIDS],
+    wide: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    a: i64,
+    b: i64
+)
+    requires n <= MOST_KIDS as i64 &&
+        is_its_level(shapes, d, size, kid, wide, gap, n, room, a) &&
+        is_its_level(shapes, d, size, kid, wide, gap, n, room, b) &&
+        forall i in 0..MOST_KIDS: (i as i64) < n implies
+            0 <= first(size, kid[i]) && first(size, kid[i]) <= LIMIT
+    ensures a == b
+{
+    if a < b { more_is_more(shapes, d, size, kid, wide, gap, a + 1, b, n) }
+    if b < a { more_is_more(shapes, d, size, kid, wide, gap, b + 1, a, n) }
+}
+
+pub ghost fn it_is_that_level(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x7fff_fff0],
+    size: [[i64; 4096]; 0x7fff_fff0],
+    wide: bool,
+    kid: [i64; MOST_KIDS],
+    gap: i64,
+    n: i64,
+    room: i64,
+    a: i64,
+    b: i64
+)
+    requires n <= MOST_KIDS as i64 &&
+        is_level(shapes, kid, note, wide, gap, n, room, a) &&
+        is_its_level(shapes, d, size, kid, wide, gap, n, room, b) &&
+        forall i in 0..MOST_KIDS: (i as i64) < n implies is_fit(shapes, d, note, size, kid[i])
+    ensures a == b
+{
+    they_take_alike(shapes, d, note, size, wide, kid, gap, a, n)
+    they_take_alike(shapes, d, note, size, wide, kid, gap, a + 1, n)
+    assert forall i in 0..MOST_KIDS: (i as i64) < n implies
+        0 <= first(size, kid[i]) && first(size, kid[i]) <= LIMIT by a_fit_is_small(
+            shapes,
+            d,
+            note,
+            size,
+            kid[i],
+            (i as i64) < n
+        )
+    one_level(shapes, d, size, kid, wide, gap, n, room, a, b)
+}
+
+ghost fn a_fit_is_small(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x7fff_fff0],
+    size: [[i64; 4096]; 0x7fff_fff0],
+    x: i64,
+    so: bool
+)
+    requires so implies is_fit(shapes, d, note, size, x)
+    ensures so implies 0 <= first(size, x) && first(size, x) <= LIMIT
+{}

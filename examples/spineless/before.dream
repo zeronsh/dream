@@ -1,0 +1,166 @@
+use ends.MOST_KIDS
+use batch.{Batch, FULL}
+use change.told
+use ledger.{Ledger, link_of, list_of, renamed}
+use places.what_a_leaf_holds
+use rows.noted
+use sense.{Sense, it_makes_sense}
+use shape.Shape
+use sofar.long_before
+use store.{BATCHES, is_seat_of}
+use summed.{
+    a_run_has_no_groups, a_run_of_lengths, all_is_told_up, begins_there, is_calm, is_so_far,
+    it_is_calm, lengths, one_of_a_run, start_at, the_group_adds_up, the_leaf_adds_up,
+    what_an_entry_says, what_is_calm, what_it_reaches
+}
+use tally.reached
+use tree.Tree
+use worth.{Font, seen}
+use written.a_link_leads_down
+
+ghost fn a_leaf_begins<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize,
+    at: i64
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        t.level[m] == 0 &&
+        r <= t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m] &&
+        at == lo + r as i64
+    ensures reached(t.store.batches[m], r) + t.store.batches[m].gap as i64 * r as i64 ==
+        lengths(a.note, s.kid[id], a.pitch[m], lo, at)
+{
+    the_leaf_adds_up(font, shapes, t, s, a, m, id, lo, r)
+    assert is_so_far(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo, at, r)
+    what_it_reaches(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo, at, r)
+}
+
+ghost fn a_group_begins<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize,
+    at: i64
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        t.store.batches[m].count as usize <= FULL &&
+        t.level[m] > 0 &&
+        r <= t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m] &&
+        at == start_at(t.store.batches[m], s, m, r)
+    ensures reached(t.store.batches[m], r) + t.store.batches[m].gap as i64 * r as i64 ==
+        lengths(a.note, s.kid[id], a.pitch[m], lo, at)
+{
+    all_is_told_up(font, shapes, t, s, a, t.level[m])
+    the_group_adds_up(font, shapes, t, s, a, m, id, lo, r)
+    assert is_so_far(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo, at, r)
+    what_it_reaches(shapes, t.store.batches[m], a.note, s.kid[id], a.pitch[m], lo, at, r)
+}
+
+ghost fn a_run_begins<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize,
+    at: i64
+)
+    requires at == lo + r as i64 &&
+        is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count as usize > FULL &&
+        r <= t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m]
+    ensures t.store.batches[m].long as i64 * r as i64 + t.store.batches[m].gap as i64 * r as i64 ==
+        lengths(a.note, s.kid[id], a.pitch[m], lo, at) &&
+        s.size[m] == t.store.batches[m].count as i64
+{
+    it_is_calm(font, shapes, t, s, a)
+    it_makes_sense(s, m)
+    let b = t.store.batches[m]
+    assert is_seat_of(t.store, m, 0)
+    a_link_leads_down(t, m, 0)
+    let l = link_of(t.store, t.open, m, 0)
+    what_is_calm(font, shapes, t, s, a, m, 0, l)
+    what_an_entry_says(font, shapes, t, s, a, m, 0, l)
+    a_run_has_no_groups(t, m)
+    let e = seen(b, 0)
+    one_of_a_run(t, s, a, m, id, lo, lo + s.size[m], 0)
+    assert forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < at implies
+        identical(
+            noted(a.note, s.kid[id][i]),
+            renamed(e, b.name as i64 + i as i64 - lo)
+        ) by one_of_a_run(t, s, a, m, id, lo, lo + s.size[m], i)
+    a_run_of_lengths(a.note, s.kid[id], a.pitch[m], lo, at, e.long, e.deep)
+    assert e.long == b.long as i64 && b.gap as i64 == a.pitch[m]
+    let n = at - lo
+    assert n == r as i64
+    let v = e.long + a.pitch[m]
+    assert lengths(a.note, s.kid[id], a.pitch[m], lo, at) == v * n
+    assert v * n == e.long * n + a.pitch[m] * n
+    assert e.long * n == b.long as i64 * r as i64 && a.pitch[m] * n == b.gap as i64 * r as i64
+}
+
+pub ghost fn the_first_add_up<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    r: usize,
+    at: i64
+)
+    requires is_calm(font, shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        m != 0 &&
+        t.store.batches[m].count > 0 &&
+        r <= t.store.batches[m].count as usize &&
+        id == list_of(s, m) &&
+        lo == s.base[m] &&
+        at == begins_there(t, s, m, r)
+    ensures long_before(t.store.batches[m], r) + t.store.batches[m].gap as i64 * r as i64 ==
+        lengths(a.note, s.kid[id], a.pitch[m], lo, at)
+{
+    if t.store.batches[m].count as usize > FULL {
+        a_run_begins(font, shapes, t, s, a, m, id, lo, r, at)
+    } else if t.level[m] == 0 {
+        a_leaf_begins(font, shapes, t, s, a, m, id, lo, r, at)
+    } else {
+        a_group_begins(font, shapes, t, s, a, m, id, lo, r, at)
+    }
+}

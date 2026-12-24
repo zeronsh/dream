@@ -1,0 +1,411 @@
+use ends.MOST_LISTS
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use carried.{as_seen, is_carried, it_is_set_down, it_stays_carried, lead}
+use change.{is_seat, told}
+use insert.{Entry, entered, is_sound}
+use kids.{Kids, is_over}
+use landed.{a_new_name, is_in_line}
+use ledger.{Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at}
+use moves.is_twin
+use page.{Page, same_rest}
+use sense.{
+    ADDED, Gap, IDS, Sense, fits, is_put, is_sensible, is_started, it_is_sensible, it_is_within,
+    it_makes_sense
+}
+use shape.Shape
+use sizes.LARGE
+use steps.{
+    a_new_part_is_put, a_start_is_a_step, is_begun_in, is_same_sense, is_step, it_is_still_home,
+    it_moves
+}
+use store.{BATCHES, Store, first_cell, is_new_run, is_seat_of, only_owner}
+use tree.{GROUP, NONE, Tree, is_begun, is_open, same_names}
+use worth.{Font, Spot, head, seen, spot}
+
+ghost fn the_only_seat(b: Batch, e: Entry, i: usize)
+    requires is_new_run(b, e, 1) && i < 64
+    ensures is_seat(b, i) == (i == 0) && identical(as_seen(e), seen(b, 0))
+{
+    assert b.cell[8][i] == i as i64
+}
+
+pub ghost fn when_one_began<F: Font>(
+    font: F,
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    w: usize,
+    k: usize,
+    id: usize,
+    e: Entry,
+    z: usize,
+    home: i64,
+    l: usize,
+    at: Spot,
+    m: usize,
+    i: usize
+)
+    requires tr.store.batches.len > 0 &&
+        tr.store.batches[0].count > 0 &&
+        w < BATCHES &&
+        id < IDS &&
+        z < 0x7fff_fff0 &&
+        z == e.name as usize &&
+        -1 <= home &&
+        home < IDS as i64 &&
+        is_begun_in(x, y, w, id, z, z + 1, home) &&
+        is_begun(tr.store, b, w, k) &&
+        b.batches.len <= BATCHES &&
+        is_new_run(b.batches[w], e, 1) &&
+        is_same_sense(tr.store, s, t, id as i64) &&
+        is_sensible(s)
+    requires y.line[id] == x.line[id] ||
+        forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 implies
+            s.list[v] != id as i64
+    requires is_in_line(tr.store, s, x) &&
+        x.home[z] == -1 &&
+        home == home_of(b.batches[w], t, w) &&
+        t.list[w] == id as i64 &&
+        tr.out[z] &&
+        identical(y.note[z], as_seen(e))
+    requires m < b.batches.len && i < 64 && is_seat_of(b, m, i)
+    requires (e.shape as usize) < tr.open.len &&
+        l == lead(tr.open, e) &&
+        (l > 0 implies l < tr.store.batches.len && tr.store.batches[l].count > 0) &&
+        identical(at, spot(b.batches[w], w)) &&
+        is_carried(font, shapes, tr.store, s, x, at, y.pitch[w], b.batches[w].gap as i64, e, l) &&
+        y.stale[z] == x.stale[z] &&
+        identical(y.work[z], x.work[z])
+    requires m < tr.store.batches.len && is_seat_of(tr.store, m, i) implies
+        is_paid(font, shapes, tr.store, tr.open, s, x, m, i) &&
+            is_level_right(shapes, tr.store, tr.open, s, x, m, i) &&
+            is_noted(tr.store, s, x, m, i)
+    ensures is_paid(font, shapes, b, tr.open, t, y, m, i) &&
+        is_level_right(shapes, b, tr.open, t, y, m, i) &&
+        is_noted(b, t, y, m, i)
+{
+    a_start_is_a_step(tr.store, b, s, t, x, y, w, k, id, z, z + 1, home)
+    the_only_seat(b.batches[w], e, 0)
+    assert forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 &&
+        s.list[v] == id as i64 implies b.batches[v].row == y.line[id]
+    if m == w {
+        the_only_seat(b.batches[w], e, i)
+        it_stays_carried(
+            font,
+            shapes,
+            tr,
+            b,
+            s,
+            t,
+            x,
+            y,
+            w,
+            id as i64,
+            z as i64,
+            z as i64 + 1,
+            at,
+            y.pitch[w],
+            b.batches[w].gap as i64,
+            e,
+            l
+        )
+        it_is_set_down(
+            font,
+            shapes,
+            b,
+            tr.open,
+            t,
+            y,
+            m,
+            i,
+            e,
+            l,
+            at,
+            y.pitch[w],
+            b.batches[w].gap as i64
+        )
+    } else {
+        assert m < tr.store.batches.len && is_seat_of(tr.store, m, i)
+        a_new_name(tr, z, m, i)
+        it_is_still_home(tr.store, b, s, t, id as i64, m)
+        assert forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 implies
+            s.list[v] >= 0
+        it_moves(font, shapes, tr, b, s, t, x, y, w, id as i64, z as i64, z as i64 + 1, m, i, m, i)
+    }
+}
+
+pub ghost fn all_in_line(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    w: usize,
+    k: usize,
+    id: usize,
+    z: usize,
+    u: usize,
+    home: i64,
+    v: usize
+)
+    requires w < BATCHES &&
+        id < IDS &&
+        is_begun(a, b, w, k) &&
+        b.batches.len <= BATCHES &&
+        is_in_line(a, s, x) &&
+        is_begun_in(x, y, w, id, z, u, home) &&
+        is_same_sense(a, s, t, id as i64) &&
+        v < b.batches.len
+    requires t.list[w] == id as i64 &&
+        b.batches[w].row == y.line[id] &&
+        b.batches[w].count as usize <= LARGE &&
+        (y.line[id] == x.line[id] ||
+            forall v in 0..a.batches.len: a.batches[v].count > 0 implies s.list[v] != id as i64)
+    ensures b.batches[v].count > 0 implies
+        t.list[v] >= 0 &&
+            t.list[v] < IDS as i64 &&
+            b.batches[v].count as usize <= LARGE &&
+            b.batches[v].row == y.line[t.list[v] as usize]
+{
+    if v != w && b.batches[v].count > 0 { it_is_still_home(a, b, s, t, id as i64, v) }
+}
+
+impl<F: Font> Page<F> {
+    pub fn begin_here(
+        mut self,
+        n: usize,
+        e: Entry,
+        gap: i32,
+        row: bool,
+        known: bool,
+        bent: bool
+    ) -> usize
+        needs Alloc
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count > 0 &&
+            is_sound(e) &&
+            (e.shape as usize) < self.kids.tree.open.len &&
+            ((e.shape == GROUP) == (self.kids.tree.level[n] > 0) || is_over(e, n)) &&
+            row == self.kids.tree.store.batches[n].row
+        requires (e.name as usize) < 16 * self.kids.tree.names.dir.len &&
+            self.kids.tree.names.used[e.name as usize] &&
+            self.kids.tree.out[e.name as usize]
+        requires self.kids.tree.open[e.shape as usize] && e.link != NONE implies
+            (e.link as usize) < self.kids.tree.store.batches.len &&
+                self.kids.tree.store.batches[e.link as usize].count > 0 &&
+                self.kids.tree.loose[e.link as usize] &&
+                if e.shape == GROUP {
+                    (self.kids.tree.level[n] == self.kids.tree.level[e.link as usize] + 1 ||
+                            is_over(e, n)) &&
+                        self.kids.tree.depth[n] == self.kids.tree.depth[e.link as usize]
+                } else {
+                    self.kids.tree.depth[e.link as usize] > self.kids.tree.depth[n]
+                }
+        requires e.shape == GROUP implies e.link != NONE
+        requires 0 <= self.kids.count.at &&
+            0 <= self.kids.count.by &&
+            self.kids.count.at + self.kids.count.by <= self.kids.count.added as i64 &&
+            fits(
+                self.kids.tree.open,
+                self.kids.count.s,
+                e.shape as i64,
+                e.link as i64,
+                e.name as i64,
+                self.kids.count.s.list[n],
+                self.kids.count.at,
+                self.kids.count.by
+            ) &&
+            (self.kids.gap.m >= 0 implies
+                self.kids.gap.m < self.kids.tree.store.batches.len as i64 &&
+                    self.kids.tree.store.batches[self.kids.gap.m as usize].count > 0)
+        requires is_carried(
+            self.font,
+            self.shapes,
+            self.kids.tree.store,
+            self.kids.count.s,
+            self.a,
+            Spot { row: row, known: known, bent: bent, root: false },
+            self.a.pitch[n],
+            gap as i64,
+            e,
+            lead(self.kids.tree.open, e)
+        )
+        ensures identical(self.kids.gap, old(self).kids.gap) &&
+            is_put(
+                old(self).kids.count.s,
+                self.kids.count.s,
+                result,
+                old(self).kids.count.s.list[n],
+                self.kids.count.s.base[result],
+                self.kids.count.s.size[result]
+            ) &&
+            self.kids.count.s.base[result] == old(self).kids.count.at &&
+            self.kids.count.s.size[result] == old(self).kids.count.by
+        ensures self.kids.tree.clock == old(self).kids.tree.clock + 1 &&
+            self.kids.tree.open == old(self).kids.tree.open &&
+            self.kids.tree.level[result] ==
+                old(self).kids.tree.level[n] + (if is_over(e, n) { 1 } else { 0 }) &&
+            self.kids.tree.depth[result] == old(self).kids.tree.depth[n] &&
+            forall x in 0..0x01ff_0000: x != result implies
+                self.kids.tree.level[x] == old(self).kids.tree.level[x] &&
+                    self.kids.tree.depth[x] == old(self).kids.tree.depth[x]
+        ensures same_names(old(self).kids.tree.names, self.kids.tree.names) &&
+            self.kids.count.added == old(self).kids.count.added &&
+            self.kids.count.clock == old(self).kids.count.clock
+        ensures forall x in 0..0x7fff_fff0: self.kids.tree.out[x] ==
+            (old(self).kids.tree.out[x] && x != e.name as usize)
+        ensures forall x in 0..old(self).kids.tree.store.batches.len: x != result implies
+            self.kids.tree.loose[x] ==
+                (old(self).kids.tree.loose[x] &&
+                    !(self.kids.tree.open[e.shape as usize] &&
+                        e.link != NONE &&
+                        x == e.link as usize))
+        ensures self.kids.tree.store.batches[result].gap == gap &&
+            self.kids.tree.store.batches[result].row == row &&
+            self.kids.tree.store.batches[result].known == known &&
+            self.kids.tree.store.batches[result].bent == bent
+        ensures is_begun(
+            old(self).kids.tree.store,
+            self.kids.tree.store,
+            result,
+            if self.kids.tree.open[e.shape as usize] && e.link != NONE {
+                e.link as usize
+            } else {
+                result
+            }
+        ) && self.kids.tree.loose[result] && is_new_run(self.kids.tree.store.batches[result], e, 1)
+        ensures is_begun_in(
+            old(self).a,
+            self.a,
+            result,
+            list_of(old(self).kids.count.s, n),
+            e.name as usize,
+            e.name as usize + 1,
+            home_of(old(self).kids.tree.store.batches[n], old(self).kids.count.s, n)
+        ) && self.a.pitch[result] == old(self).a.pitch[n] && self.a.stale == old(self).a.stale
+        ensures same_rest(old(self), self)
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let s = self.kids.count.s
+        ghost let id = list_of(s, n)
+        ghost let z = e.name as usize
+        ghost let l = lead(self.kids.tree.open, e)
+        ghost let k = if self.kids.tree.open[e.shape as usize] && e.link != NONE {
+            e.link as usize
+        } else {
+            BATCHES
+        }
+        ghost let at = Spot { row: row, known: known, bent: bent, root: false }
+        ghost let home = home_of(was.batches[n], s, n)
+        assert is_sensible(s) by it_is_sensible(self.kids.count)
+        assert s.list[n] >= 0 && s.list[n] < IDS as i64 && -1 <= home && home < IDS as i64
+        let w = self.kids.begin_here(n, e, gap, row, known, bent)
+        ghost let t = self.kids.count.s
+        ghost let now = self.kids.tree.store
+        ghost let h = if k < BATCHES { k } else { w }
+        ghost self.a.owed[w] = true
+        ghost self.a.pitch[w] = before.a.pitch[n]
+        ghost self.a.askew[id] = before.a.askew[id] || before.a.line[id]
+        ghost self.a.home[z] = home
+        ghost self.a.note[z] = as_seen(e)
+        assert is_begun(was, now, w, h) && w != 0
+        assert l < BATCHES && (l > 0 implies l < was.batches.len && was.batches[l].count > 0)
+        assert identical(at, spot(now.batches[w], w))
+        assert now.batches[0].count == was.batches[0].count
+        assert is_same_sense(was, s, t, id as i64) by a_new_part_is_put(was, s, t, w, id)
+        assert is_begun_in(before.a, self.a, w, id, z, z + 1, home) by so_it_is_begun(
+            before.a,
+            self.a,
+            w,
+            id,
+            z,
+            z + 1,
+            home
+        )
+        assert is_in_line(was, s, before.a)
+        assert now.batches[w].row == row && t.list[w] == id as i64
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_one_began(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    s,
+                    t,
+                    before.a,
+                    self.a,
+                    w,
+                    h,
+                    id,
+                    e,
+                    z,
+                    home,
+                    l,
+                    at,
+                    v,
+                    i
+                )
+        assert forall v in 0..now.batches.len: now.batches[v].count > 0 implies
+            t.list[v] >= 0 &&
+                t.list[v] < IDS as i64 &&
+                now.batches[v].count as usize <= LARGE &&
+                now.batches[v].row == self.a.line[t.list[v] as usize] by all_in_line(
+                    was,
+                    now,
+                    s,
+                    t,
+                    before.a,
+                    self.a,
+                    w,
+                    h,
+                    id,
+                    z,
+                    z + 1,
+                    home,
+                    v
+                )
+        w
+    }
+}
+
+pub ghost fn so_it_is_begun(
+    x: Ledger,
+    y: Ledger,
+    w: usize,
+    id: usize,
+    z: usize,
+    u: usize,
+    home: i64
+)
+    requires w < BATCHES &&
+        id < IDS &&
+        z <= u &&
+        u <= 0x7fff_fff0 &&
+        -1 <= home &&
+        home < IDS as i64
+    requires y.held == x.held &&
+        y.level == x.level &&
+        y.owed[w] &&
+        y.askew[id] == (x.askew[id] || y.line[id])
+    requires forall v in 0..0x01ff_0000: v != w implies y.owed[v] == x.owed[v]
+    requires forall v in 0..0x01ff_0000: v != w implies y.pitch[v] == x.pitch[v]
+    requires forall d in 0..MOST_LISTS: d != id implies y.askew[d] == x.askew[d]
+    requires forall d in 0..MOST_LISTS: d != id implies y.line[d] == x.line[d]
+    requires forall v in 0..0x7fff_fff0: if v < z || v >= u {
+        y.home[v] == x.home[v]
+    } else {
+        y.home[v] == home
+    }
+    requires forall v in 0..0x7fff_fff0: v < z || v >= u implies y.stale[v] == x.stale[v]
+    requires forall v in 0..0x7fff_fff0: v < z || v >= u implies identical(y.note[v], x.note[v])
+    requires forall v in 0..0x7fff_fff0: v < z || v >= u implies identical(y.work[v], x.work[v])
+    ensures is_begun_in(x, y, w, id, z, u, home)
+{}

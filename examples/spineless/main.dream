@@ -1,176 +1,107 @@
+use ink.Ink
 use layout.Layout
-use one_page.{is_done, is_the_same_page, the_same_page_looks_the_same}
-use page.{Page, all_live_on}
-use print.Print
-use random.play
-use rules.{ANY, FILL, Kids, NOTHING, Place, Span, Style, fixed}
+use look.{ANY, FILL, Holds, Kids, Look, Part, Place, Span, fixed}
+use made.are_right
 
-fn show(page: Page<Print>, name: str, s: usize)
-    needs Out
-    requires s != 0 && page.layout.has(s)
+fn look(
+    width: Span,
+    height: Span,
+    kids: Kids,
+    margin: i32 = 0,
+    padding: i32 = 0,
+    gap: i32 = 0,
+    along: Place = Start,
+    across: Place = Start
+) -> Look
+    requires width.most <= ANY.most && height.most <= ANY.most
+    requires 0 <= margin &&
+        margin <= 1000 &&
+        0 <= padding &&
+        padding <= 1000 &&
+        0 <= gap &&
+        gap <= 1000
 {
-    let (w, h) = page.layout.size(s)
-    let (x, y) = page.layout.position(s)
-    Out.println("{name} {w} x {h} at {x}, {y}")
+    Look { width, height, margin, padding, gap, kids, along, across }
 }
 
-const PAGE: Style = Style {
-    width: Span { least: 400, most: 400, pull: 0 },
-    height: ANY,
-    words: NOTHING,
-    margin: 0,
-    padding: 10,
-    gap: 5,
-    kids: Column,
-    along: Start,
-    across: Start
+fn part(look: Look, up: u32, end: u32, holds: Holds = Nothing) -> Part {
+    Part { look, up, end, holds }
 }
 
-const HEAD: Style = Style {
-    width: FILL,
-    height: ANY,
-    words: NOTHING,
-    margin: 2,
-    padding: 4,
-    gap: 6,
-    kids: Row,
-    along: End,
-    across: Center
-}
-
-const TEXT: Style = Style {
-    width: FILL,
-    height: ANY,
-    words: NOTHING,
-    margin: 0,
-    padding: 0,
-    gap: 0,
-    kids: Row,
-    along: Start,
-    across: Start
-}
-
-fn icon(size: i32) -> Style
+fn icon(size: i32) -> Look
     requires 0 <= size && size <= 1000
 {
-    Style {
-        width: fixed(size),
-        height: fixed(size),
-        words: NOTHING,
-        margin: 0,
-        padding: 0,
-        gap: 0,
-        kids: Row,
-        along: Start,
-        across: Start
-    }
+    look(fixed(size), fixed(size), Row)
 }
 
-fn a_print() -> Print
+fn a_page() -> Vec<Part>
     needs Alloc
 {
-    Print {
-        words: [[60, 80], [30, 55, 20, 70, 45, 90, 15, 60, 35, 50, 80, 25]],
-        space: 5,
-        line: 16
-    }
+    [part(look(ANY, ANY, Column, padding: 10, gap: 5), 0, 1, List)]
 }
 
-struct Parts { head: usize, logo: usize, title: usize, body: usize }
-
-ghost fn holds(layout: Layout, parts: Parts) -> bool {
-    layout.has(parts.head) &&
-        layout.has(parts.logo) &&
-        layout.has(parts.title) &&
-        layout.has(parts.body) &&
-        parts.head != 0 &&
-        parts.logo != 0 &&
-        parts.title != 0 &&
-        parts.body != 0
-}
-
-ghost fn they_live_on(was: Layout, now: Layout, parts: Parts)
-    requires holds(was, parts) && all_live_on(was, now)
-    ensures holds(now, parts)
-{}
-
-fn show_all(mut page: Page<Print>, parts: Parts)
-    needs Out
-    requires holds(page.layout, parts)
-    ensures holds(page.layout, parts)
+fn a_head() -> Vec<Part>
+    needs Alloc
 {
-    page.relayout()
-    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
-    show(page, "head", parts.head)
-    show(page, "title", parts.title)
-    show(page, "body", parts.body)
+    [
+        part(look(FILL, ANY, Row, margin: 2, padding: 4, gap: 6, along: End, across: Center), 0, 3),
+        part(icon(16), 0, 2),
+        part(look(FILL, ANY, Row), 0, 3, Words)
+    ]
 }
 
-fn narrow(mut page: Page<Print>, parts: Parts)
-    needs Out
-    requires holds(page.layout, parts)
-    ensures holds(page.layout, parts)
+fn show(mut page: Layout<Ink>, what: str, name: usize, part: usize)
+    needs Alloc, Out
 {
-    Out.println("a narrow window")
-    page.resize(200, 1000)
-    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
-    show_all(mut page, parts)
+    let Some(r) = page.frame(name, part) else { panic("there is no {what}") }
+    Out.println("{what} {r.w} x {r.h} at {r.x}, {r.y}")
 }
 
-fn with_a_larger_logo(mut page: Page<Print>, parts: Parts)
-    needs Out
-    requires holds(page.layout, parts)
-    ensures holds(page.layout, parts)
+fn show_all(mut page: Layout<Ink>, head: usize, body: usize)
+    needs Alloc, Out
 {
-    Out.println("a larger logo")
-    page.style(parts.logo, icon(100))
-    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
-    show_all(mut page, parts)
-}
-
-fn with_the_logo_last(mut page: Page<Print>, parts: Parts)
-    needs Out, Alloc
-    requires holds(page.layout, parts)
-{
-    let (logo, title) = (parts.logo, parts.title)
-    if page.layout.parent(logo) != page.layout.parent(title) || logo == title { return }
-    Out.println("the logo last")
-    page.shift(logo, title)
-    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
-    show_all(mut page, parts)
-}
-
-ghost fn how_it_was_edited_leaves_no_trace(a: Page<Print>, b: Page<Print>, s: usize)
-    requires is_the_same_page(a, b) && is_done(a) && is_done(b) && a.layout.has(s)
-    ensures b.layout.has(s) &&
-        a.layout.width(s) == b.layout.width(s) &&
-        a.layout.height(s) == b.layout.height(s) &&
-        (s != 0 implies a.layout.left(s) == b.layout.left(s) && a.layout.top(s) == b.layout.top(s))
-{
-    the_same_page_looks_the_same(a, b, s)
+    show(mut page, "head", head, 0)
+    show(mut page, "logo", head, 1)
+    show(mut page, "title", head, 2)
+    show(mut page, "body", body, 0)
 }
 
 fn main()
-    needs Out, Alloc
+    needs Alloc, Out
 {
-    var page = Page.new(a_print(), PAGE)
-    let Some(head) = page.add(0, 0, HEAD) else { return }
-    let Some(logo) = page.add(head, 0, icon(16)) else { return }
-    let Some(title) = page.add(head, logo, TEXT) else { return }
-    assert page.layout.has(head) && page.layout.has(logo) && page.layout.has(title)
-    let Some(body) = page.add(0, head, TEXT) else { return }
-    let parts = Parts { head: head, logo: logo, title: title, body: body }
-    assert holds(page.layout, parts)
-    page.write(title, 0)
-    assert holds(page.layout, parts)
-    page.write(body, 1)
-    assert holds(page.layout, parts)
-    show_all(mut page, parts)
-    narrow(mut page, parts)
-    with_a_larger_logo(mut page, parts)
-    with_the_logo_last(mut page, parts)
-}
-
-test "a relayout gives what a layout from scratch gives" {
-    play()
+    let root = a_page()
+    if !are_right(root) { panic("the page is not right") }
+    let words = Ink { words: [[60, 80], [30, 55, 20, 70, 45, 90, 15, 60, 35, 50, 80, 25]] }
+    var page = Layout.new(move words, move root, 400, 1000)
+    let Some(of_head) = page.shape(a_head()) else { panic("the head is not right") }
+    let Some(of_text) = page.shape([part(look(FILL, ANY, Row), 0, 1, Words)]) else {
+        panic("the text is not right")
+    }
+    let Some(head) = page.push(0, of_head, 0) else { panic("no head") }
+    let Some(body) = page.push(0, of_text, 1) else { panic("no body") }
+    show_all(mut page, head, body)
+    Out.println("a narrow window")
+    page.resize(200, 1000)
+    show_all(mut page, head, body)
+    Out.println("a larger logo")
+    let large = page.look(icon(100))
+    page.style(head, 1, large)
+    show_all(mut page, head, body)
+    Out.println("a thousand rows")
+    let Some(of_row) = page.shape([part(look(FILL, fixed(20), Row), 0, 1)]) else {
+        panic("the row is not right")
+    }
+    let Some(list) = page.shape([part(look(FILL, ANY, Column, gap: 5), 0, 1, List)]) else {
+        panic("the list is not right")
+    }
+    let Some(rows) = page.push(0, list, 0) else { panic("no list") }
+    let Some(first) = page.push_many(rows, of_row, 1000) else { panic("no rows") }
+    show(mut page, "list", rows, 0)
+    show(mut page, "row", first + 700, 0)
+    page.resize(200, 30000)
+    if page.hit(100, 14450) is Some((name, _)) {
+        Out.println("under 100, 14450 is row {name - first}")
+    }
+    page.remove(first)
+    show(mut page, "row", first + 700, 0)
 }

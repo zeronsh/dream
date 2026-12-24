@@ -1,0 +1,313 @@
+use agenda.{
+    another_id, is_noticed, is_still_there, is_touched_at, it_is_noticed_as_before,
+    it_is_noticed_but_there, it_is_noticed_when_pushed
+}
+use agree.{its_turn_is, rank_of}
+use batch.{Batch, FULL, HIGH, LINK, LOW, MOST, NAME, SHAPE}
+use change.{is_seat, told}
+use desk.{Desk, is_cured, is_no_sicker, it_fits_as_before, kid}
+use fitting.is_fitting
+use ill.{is_ill, more_are_ill}
+use ledger.{Ledger, list_of, name_at}
+use lift
+use look.LIMIT
+use marked
+use marked.is_named_here
+use page.Page
+use plan.{
+    a_seat_is_kept, is_moved, is_plan_kept, it_is_moved_on, it_is_only_moved, nothing_is_moved,
+    what_is_moved
+}
+use raze.seat_in
+use sense.{IDS, is_sensible, it_is_sensible, no_gap, turn_of}
+use settled
+use settled.{DONE, Need, is_box}
+use steps.is_remarked_in
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use tree.is_right_seat
+use upright.{is_upright, what_is_upright}
+use bent.{it_is_upright, its_level_tells}
+use worth.Font
+use written.a_link_leads_down
+
+ghost fn is_sick_there(b: Batch, seat: i64, x: usize, was: bool) -> bool {
+    was || is_named_here(b, seat, x)
+}
+
+ghost fn is_well(b: Batch, sick: [bool; 0x7fff_fff0], q: usize) -> bool
+    requires q < 64
+{
+    !sick[name_at(b, turn_of(b, q))]
+}
+
+pub fn pick(low: u32, high: u32) -> i64
+    ensures 0 <= result && result <= LIMIT
+{
+    min(LIMIT, if low != 0 { low as i64 } else if high != MOST { high as i64 } else { 0 })
+}
+
+impl<F: Font> Desk<F> {
+    fn mark_known(mut self, n: usize)
+        needs Alloc
+        requires n != 0 &&
+            n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            self.page.kids.tree.store.batches[n].count as usize <= FULL
+        ensures is_moved(old(self).page, self.page) &&
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
+            self.page.kids.tree.store.batches[n].known
+        ensures forall x in 0..0x7fff_fff0: self.sick[x] ==
+            is_sick_there(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.names.seat[x],
+                x,
+                old(self).sick[x]
+            )
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = self.page.kids.count.s
+        ghost let id = list_of(s, n)
+        ghost let x = before.page.a
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        self.page.know(n)
+        ghost let now = self.page.kids.tree.store
+        ghost let y = self.page.a
+        ghost var sick = before.sick
+        for i in 0..0x7fff_fff0usize
+            invariant forall v in 0..0x7fff_fff0: sick[v] == if v < i {
+                is_sick_there(
+                    t.store.batches[n],
+                    self.page.kids.tree.names.seat[v],
+                    v,
+                    before.sick[v]
+                )
+            } else {
+                before.sick[v]
+            }
+        {
+            ghost sick[i] = is_sick_there(
+                t.store.batches[n],
+                self.page.kids.tree.names.seat[i],
+                i,
+                before.sick[i]
+            )
+        }
+        ghost self.sick = sick
+        assert is_ill(
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick
+        ) by more_are_ill(
+            before.page.a.stale,
+            t.names.used,
+            t.out,
+            before.sick,
+            self.page.a.stale,
+            self.sick
+        )
+        assert is_moved(before.page, self.page) by it_is_only_moved(before.page, self.page, n)
+        assert is_still_there(t.store, now, s, s) && is_touched_at(t.store, now, x, y, n, id)
+        ghost let f = self.agenda
+        assert forall m in 0..now.batches.len: is_noticed(
+            now,
+            s,
+            y,
+            f,
+            n,
+            id,
+            m
+        ) by it_is_noticed_but_there(t.store, now, s, s, x, y, f, n, id, m)
+        ghost self.agenda.id = id as i64
+        ghost let g = self.agenda
+        assert forall m in 0..now.batches.len: is_noticed(now, s, y, g, n, id, m) by another_id(
+            now,
+            s,
+            y,
+            f,
+            g,
+            n,
+            id,
+            m
+        )
+        self.agenda.push(n)
+        assert forall m in 0..now.batches.len: is_noticed(
+            now,
+            s,
+            y,
+            self.agenda,
+            0,
+            IDS,
+            m
+        ) by it_is_noticed_when_pushed(now, s, y, g, self.agenda, n, id, m)
+        assert forall m in 0..now.batches.len, i in 0..64: is_seat_of(now, m, i) implies
+            is_fitting(
+                self.page.shapes,
+                now,
+                self.page.kids.tree.open,
+                y,
+                m,
+                i
+            ) by it_fits_as_before(before.page, self.page, m, i)
+    }
+
+    pub fn know(mut self, n: usize)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            identical(self.page.kids.gap, no_gap())
+        ensures is_moved(old(self).page, self.page) && is_no_sicker(old(self), self)
+    {
+        ghost let before = self
+        assert is_moved(self.page, self.page) by nothing_is_moved(self.page)
+        let c = self.page.kids.tree.store.batches[n].count as usize
+        if n == 0 || c > FULL || self.page.kids.tree.store.batches[n].known {
+            self.lost = self.lost || !self.page.kids.tree.store.batches[n].known
+            return
+        }
+        self.mark_known(n)
+        ghost let mid = self
+        ghost let b = before.page.kids.tree.store.batches[n]
+        ghost let seat = before.page.kids.tree.names.seat
+        assert identical(self.page.kids.tree.names, before.page.kids.tree.names) &&
+            identical(self.page.kids.gap, no_gap()) by what_is_moved(before.page, self.page)
+        var r = 0usize
+        while r < c && !self.lost
+            invariant r <= c &&
+                c <= FULL &&
+                is_moved(before.page, self.page) &&
+                identical(self.page.kids.gap, no_gap())
+            invariant self.width == before.width &&
+                self.height == before.height &&
+                (before.lost implies self.lost) &&
+                (self.lost ||
+                    forall x in 0..0x7fff_fff0: self.sick[x] implies
+                        is_sick_there(b, seat[x], x, before.sick[x]))
+            invariant forall q in 0..64: self.lost || (q < r implies is_well(b, self.sick, q))
+        {
+            ghost let here = self
+            assert n < self.page.kids.tree.store.batches.len &&
+                is_plan_kept(b, self.page.kids.tree.store.batches[n]) by a_seat_is_kept(
+                    before.page,
+                    self.page,
+                    n,
+                    0
+                )
+            let j = self.page.kids.tree.store.slot(n, r)
+            ghost let z = name_at(self.page.kids.tree.store.batches[n], j)
+            assert is_seat_of(self.page.kids.tree.store, n, j) &&
+                turn_of(b, r) == j &&
+                z == name_at(b, j) by a_seat_is_kept(before.page, self.page, n, j)
+            self.rewrite(n, j)
+            assert is_moved(before.page, self.page) by it_is_moved_on(
+                before.page,
+                here.page,
+                self.page
+            )
+            assert identical(self.page.kids.gap, no_gap()) by what_is_moved(here.page, self.page)
+            assert forall q in 0..64: self.lost ||
+                (q < r + 1 implies is_well(b, self.sick, q)) by it_stays_well(
+                    b,
+                    here.sick,
+                    self.sick,
+                    z,
+                    r,
+                    q,
+                    self.lost
+                )
+            r += 1
+        }
+        if !self.lost {
+            assert r == c
+            assert forall x in 0..0x7fff_fff0: self.sick[x] implies
+                before.sick[x] by nobody_is_left(
+                    before.page.kids.tree.store,
+                    n,
+                    seat[x],
+                    x,
+                    before.sick[x],
+                    self.sick
+                )
+        }
+    }
+
+    fn rewrite(mut self, n: usize, j: usize)
+        needs Alloc
+        requires is_seat_of(self.page.kids.tree.store, n, j) &&
+            self.page.kids.tree.store.batches[n].count as usize <= FULL &&
+            identical(self.page.kids.gap, no_gap())
+        ensures is_moved(old(self).page, self.page) &&
+            is_cured(old(self), self, name_at(old(self).page.kids.tree.store.batches[n], j))
+    {
+        if self.page.kids.tree.store.shape(n, j) == 0 {
+            let l = self.page.kids.tree.store.link(n, j) as usize
+            assert l == kid(self.page, n, j) && l > 0 by a_group_has_a_kid(self, n, j)
+            self.lift(n, j, l)
+        } else {
+            let given =
+                pick(self.page.kids.tree.store.low(n, j), self.page.kids.tree.store.high(n, j))
+            let need = self.settle(n, j, given)
+            if need.what != DONE { self.lost = true }
+        }
+    }
+}
+
+ghost fn it_stays_well(
+    b: Batch,
+    was: [bool; 0x7fff_fff0],
+    now: [bool; 0x7fff_fff0],
+    z: usize,
+    r: usize,
+    q: usize,
+    lost: bool
+)
+    requires q < 64 &&
+        r < 64 &&
+        z < 0x7fff_fff0 &&
+        z == name_at(b, turn_of(b, r)) &&
+        (lost || !now[z] && (forall v in 0..0x7fff_fff0: v != z && now[v] implies was[v])) &&
+        (lost || (q < r implies is_well(b, was, q)))
+    ensures lost || (q < r + 1 implies is_well(b, now, q))
+{
+    if !lost && q < r { assert is_well(b, was, q) }
+}
+
+ghost fn nobody_is_left(
+    store: Store,
+    n: usize,
+    seat: i64,
+    x: usize,
+    was: bool,
+    sick: [bool; 0x7fff_fff0]
+)
+    requires n < store.batches.len &&
+        store.batches[n].count > 0 &&
+        store.batches[n].count as usize <= FULL &&
+        x < 0x7fff_fff0 &&
+        (sick[x] implies is_sick_there(store.batches[n], seat, x, was)) &&
+        forall q in 0..64: q < store.batches[n].count as usize implies
+            is_well(store.batches[n], sick, q)
+    ensures sick[x] implies was
+{
+    let b = store.batches[n]
+    if sick[x] && !was {
+        let i = seat_in(seat)
+        assert is_named_here(b, seat, x) && is_seat_of(store, n, i)
+        its_turn_is(store, n, i)
+        assert is_well(b, sick, rank_of(b, i))
+    }
+}
+
+pub ghost fn a_group_has_a_kid<F: Font>(d: Desk<F>, n: usize, j: usize)
+    requires is_seat_of(d.page.kids.tree.store, n, j) &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, j) == 0
+    ensures kid(d.page, n, j) > 0 &&
+        kid(d.page, n, j) as i64 == told(d.page.kids.tree.store.batches[n], LINK, j)
+{
+    let t = d.page.kids.tree
+    a_link_leads_down(t, n, j)
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, n, j)
+}

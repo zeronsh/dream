@@ -1,0 +1,472 @@
+use batch.{Batch, MOST, sealed}
+use fill.{broaden, heighten}
+use grown.{grown, is_grown, it_grows_the_same, it_is_a_copy}
+use lines.{FAR, Line, on_line}
+use look.{Holds, LIMIT, frame, within}
+use parts.{MUCH, all_sizes, is_natural, natural}
+use rise.{
+    Book, Size, as_seen, free, is_measured, is_modest, is_offered, is_risen, its_extent, own_width
+}
+use shape.{NO_PART, Shape, is_filled, it_is_steady}
+use thought.the_same_numbers
+use worth.{
+    is_stretched, Font, Head, Seen, Spot, allows, are_broad, broad, content, gap_of, head, is_broad,
+    is_free, is_high, is_meant, is_offer, it_is_meant, its_height_is_right, its_width_is_right,
+    its_widths_are_right, own_of, room_for, takes, texts_are_right
+}
+
+impl Book {
+    pub fn fit(mut self, n: usize)
+        needs Alloc
+        ensures n <= self.a.len &&
+            n <= self.b.len &&
+            n <= self.c.len &&
+            identical(self.wide, old(self).wide) &&
+            identical(self.tall, old(self).tall) &&
+            self.grown == old(self).grown &&
+            self.held == old(self).held
+    {
+        if self.a.len < n { self.a = [0; n] }
+        if self.b.len < n { self.b = [0; n] }
+        if self.c.len < n { self.c = [0; n] }
+    }
+}
+
+ghost fn an_offer_stays(s: Shape, at: Spot, natural: i64, offered: i64, low: i64, high: i64, w: i64)
+    requires is_offered(at, offered) &&
+        (!at.root && s.w.pull == 0 || low == max(0, offered) && high == max(0, offered) + 1) &&
+        is_offer(at, w) &&
+        allows(low, high, w)
+    ensures own_width(s, at, natural, w) == own_width(s, at, natural, offered)
+{}
+
+ghost fn the_own_width(s: Shape, at: Spot, e: Seen, wide: [i64; 4096], natural: i64, w: i64)
+    requires natural == broad(s, wide) && (at.row implies e.long == natural)
+    ensures own_of(s, at, e, wide, w) == own_width(s, at, natural, w)
+{}
+
+@folded
+ghost fn is_worked(
+    s: Shape,
+    gw: [i64],
+    wide: [i64],
+    gr: [i64],
+    gh: [i64],
+    tall: [i64],
+    own: i64
+) -> bool {
+    is_filled(s.parts, gw) &&
+        all_sizes(wide, s.parts.len) &&
+        is_natural(s.parts, true, gw, wide) &&
+        is_grown(s.parts, true, wide, own, gr) &&
+        is_filled(s.parts, gh) &&
+        all_sizes(tall, s.parts.len) &&
+        is_natural(s.parts, false, gh, tall)
+}
+
+ghost fn is_text<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    gw: [i64; 4096],
+    gr: [i64; 4096],
+    gh: [i64; 4096],
+    i: usize
+) -> bool
+    requires i < s.holes.len
+{
+    gw[s.holes[i].part as usize % 4096] == font.wide_of(link, i) &&
+        gh[s.holes[i].part as usize % 4096] ==
+            font.tall_of(
+                link,
+                i,
+                max(
+                    0,
+                    gr[s.holes[i].part as usize % 4096] -
+                        frame(s.parts[s.holes[i].part as usize].look)
+                )
+            )
+}
+
+ghost fn it_is_worked_out<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    gw: [i64; 4096],
+    wide: [i64; 4096],
+    gr: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    offered: i64
+)
+    requires !s.stiff &&
+        is_offered(at, offered) &&
+        is_worked(s, gw, wide, gr, gh, tall, own_width(s, at, wide[0], offered)) &&
+        0 <= own_width(s, at, wide[0], offered) &&
+        own_width(s, at, wide[0], offered) <= LIMIT
+    requires s.open == NO_PART implies
+        forall i in 0..s.holes.len: is_text(font, s, e.link, gw, gr, gh, i)
+    requires s.open < 4096 implies if e.link == 0 {
+        gw[s.open] == 0 && gh[s.open] == 0
+    } else {
+        (h.row || h.known) &&
+            gw[s.open] == content(h, gap_of(s), true) &&
+            gh[s.open] == content(h, gap_of(s), false)
+    }
+    requires e.long == (if at.row { wide[0] } else { tall[0] }) &&
+        e.deep == (if at.row { tall[0] } else if at.known { wide[0] } else { 0 }) &&
+        (!at.root && s.w.pull == 0 || e.low == max(0, offered) && e.high == max(0, offered) + 1)
+    requires s.open < 4096 && e.link != 0 && !is_free(h) implies
+        takes(h, held, gr[s.open] - frame(s.parts[s.open % 4096].look))
+    ensures is_broad(font, s, at, e, h, gw, wide) &&
+        is_high(font, s, at, e, h, wide, gh, tall, gr) &&
+        is_meant(s, at, e, h, held, wide, gr)
+{
+    let own = own_width(s, at, wide[0], offered)
+    assert forall i in 0..s.holes.len: s.open == NO_PART implies
+        gw[s.holes[i].part as usize % 4096] == font.wide_of(e.link, i) by what_a_text_says(
+            font,
+            s,
+            e.link,
+            gw,
+            gr,
+            gh,
+            i
+        )
+    assert forall i in 0..s.holes.len: s.open == NO_PART implies
+        gh[s.holes[i].part as usize % 4096] ==
+            font.tall_of(
+                e.link,
+                i,
+                max(
+                    0,
+                    gr[s.holes[i].part as usize % 4096] -
+                        frame(s.parts[s.holes[i].part as usize].look)
+                )
+            ) by what_a_text_says(font, s, e.link, gw, gr, gh, i)
+    if s.steady { it_is_steady(s, gw, wide) }
+    its_widths_are_right(font, s, e, h, gw, wide)
+    its_width_is_right(font, s, at, e, h, gw, wide)
+    assert forall w in 0 - FAR..FAR + 1: is_offer(at, w) && allows(e.low, e.high, w) implies
+        own_of(s, at, e, wide, w) == own by the_own_stays(s, at, e, wide, offered, w)
+    if s.open == NO_PART { they_are_right(font, s, e, gw, gh, gr, own) }
+    assert forall w in 0 - FAR..FAR + 1: s.open == NO_PART &&
+        is_offer(at, w) &&
+        allows(e.low, e.high, w) implies
+        texts_are_right(font, s, e, gh, gr, own_of(s, at, e, wide, w)) by they_stay_right(
+            font,
+            s,
+            at,
+            e,
+            wide,
+            gh,
+            gr,
+            own,
+            w
+        )
+    its_height_is_right(font, s, at, e, h, wide, gh, tall, gr)
+    it_is_meant(s, at, e, h, held, wide, gr)
+}
+
+ghost fn the_own_stays(s: Shape, at: Spot, e: Seen, wide: [i64; 4096], offered: i64, w: i64)
+    requires is_offered(at, offered) &&
+        wide[0] == broad(s, wide) &&
+        (at.row implies e.long == wide[0]) &&
+        (!at.root && s.w.pull == 0 || e.low == max(0, offered) && e.high == max(0, offered) + 1)
+    ensures is_offer(at, w) && allows(e.low, e.high, w) implies
+        own_of(s, at, e, wide, w) == own_width(s, at, wide[0], offered)
+{
+    if is_offer(at, w) && allows(e.low, e.high, w) {
+        an_offer_stays(s, at, wide[0], offered, e.low, e.high, w)
+        the_own_width(s, at, e, wide, wide[0], w)
+    }
+}
+
+ghost fn what_a_text_says<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    gw: [i64; 4096],
+    gr: [i64; 4096],
+    gh: [i64; 4096],
+    i: usize
+)
+    requires i < s.holes.len && (s.open == NO_PART implies is_text(font, s, link, gw, gr, gh, i))
+    ensures s.open == NO_PART implies
+        gw[s.holes[i].part as usize % 4096] == font.wide_of(link, i) &&
+            gh[s.holes[i].part as usize % 4096] ==
+                font.tall_of(
+                    link,
+                    i,
+                    max(
+                        0,
+                        gr[s.holes[i].part as usize % 4096] -
+                            frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )
+{}
+
+ghost fn they_stay_right<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64,
+    w: i64
+)
+    requires (s.open == NO_PART implies texts_are_right(font, s, e, gh, gr, own)) &&
+        (is_offer(at, w) && allows(e.low, e.high, w) implies own_of(s, at, e, wide, w) == own)
+    ensures s.open == NO_PART && is_offer(at, w) && allows(e.low, e.high, w) implies
+        texts_are_right(font, s, e, gh, gr, own_of(s, at, e, wide, w))
+{}
+
+fn exactly(offered: i64) -> (u32, u32)
+    requires offered <= LIMIT
+    ensures result.0 as i64 == max(0, offered) && sealed(result.1 as i64) == max(0, offered) + 1
+{
+    let v = max(0, offered) as u32;
+    (v, v)
+}
+
+impl Book {
+    @noinline
+    pub fn soft<F: Font>(
+        mut self,
+        font: F,
+        s: Shape,
+        at: Spot,
+        link: u32,
+        h: Batch,
+        offered: i64,
+        room: i64
+    ) -> Option<Size>
+        needs Alloc
+        requires !s.stiff &&
+            is_offered(at, offered) &&
+            (s.open != NO_PART && link != 0 implies
+                is_modest(h) &&
+                    is_measured(head(h), gap_of(s)) &&
+                    (h.row || h.known) &&
+                    (!is_free(head(h)) implies takes(head(h), self.held, room)))
+        ensures self.held == old(self).held
+        ensures result is Some(z) implies
+            is_risen(font, s, at, as_seen(z, at, link as i64, 0, 0), head(h), self.held, self) &&
+                0 <= z.natural &&
+                z.natural <= LIMIT &&
+                0 <= z.tall &&
+                z.tall <= LIMIT &&
+                allows(z.low as i64, sealed(z.high as i64), offered) &&
+                is_stretched(s, self.wide.size, self.grown)
+    {
+        let k = s.parts.len
+        self.fit(k)
+        let open = s.open != NO_PART && link != 0
+        let gap = if open { s.parts[s.open].look.gap as i64 } else { 0 }
+        ghost let extent = if open { its_extent(h) } else { 0 }
+        assert open implies
+            -(1 << 61) <= h.sum + h.gap as i64 * h.count as i64 &&
+                h.sum + h.gap as i64 * h.count as i64 <= 1 << 62
+        let long = if open { max(0, h.sum + h.gap as i64 * h.count as i64 - gap) } else { 0 }
+        let deep = if open { h.peak as i64 } else { 0 }
+        let (cw, ch) = if open && !h.row { (deep, long) } else { (long, deep) }
+        ghost let f = head(h)
+        assert open implies cw == content(f, gap_of(s), true) && ch == content(f, gap_of(s), false)
+        broaden(font, s, link, cw, mut self.a)
+        ghost let gw = self.a
+        natural(s.parts, true, mut self.a)
+        let wide = self.a[0]
+        let own = if at.root {
+            offered
+        } else if s.w.pull == 0 {
+            wide
+        } else if at.row {
+            offered
+        } else {
+            within(s.w.least as i64, s.w.most as i64, offered)
+        }
+        assert own == own_width(s, at, wide, offered) && 0 <= own && own <= LIMIT
+        grown(s.parts, true, self.a, own, mut self.b)
+        assert s.open != NO_PART implies
+            s.open < k && 0 <= self.b[s.open] && self.b[s.open] <= LIMIT
+        if open &&
+            !(h.low == 0 && h.high == MOST) &&
+            self.b[s.open] - frame(s.parts[s.open].look) != room
+        {
+            return None
+        }
+        heighten(font, s, link, ch, self.b, mut self.c)
+        ghost let gh = self.c
+        natural(s.parts, false, mut self.c)
+        let tall = self.c[0]
+        let (low, high) = if !at.root && s.w.pull == 0 { free() } else { exactly(offered) }
+        let z = Size { natural: wide, tall: tall, low: low, high: high }
+        ghost var g1 = self.wide.given
+        ghost var g2 = self.wide.size
+        ghost var g3 = self.grown
+        ghost var g4 = self.tall.given
+        ghost var g5 = self.tall.size
+        for i in 0..k
+            invariant forall q in 0..i: g1[q] == gw[q] &&
+                g2[q] == self.a[q] &&
+                g3[q] == self.b[q] &&
+                g4[q] == gh[q] &&
+                g5[q] == self.c[q]
+        {
+            ghost g1[i] = gw[i]
+            ghost g2[i] = self.a[i]
+            ghost g3[i] = self.b[i]
+            ghost g4[i] = gh[i]
+            ghost g5[i] = self.c[i]
+        }
+        ghost self.wide.given = g1
+        ghost self.wide.size = g2
+        ghost self.grown = g3
+        ghost self.tall.given = g4
+        ghost self.tall.size = g5
+        ghost let e = as_seen(z, at, link as i64, 0, 0)
+        assert is_worked(s, g1, g2, g3, g4, g5, own) by it_is_copied(
+            s,
+            gw,
+            self.a,
+            self.b,
+            gh,
+            self.c,
+            g1,
+            g2,
+            g3,
+            g4,
+            g5,
+            own
+        )
+        assert s.open == NO_PART implies
+            forall i in 0..s.holes.len: is_text(
+                font,
+                s,
+                link as i64,
+                g1,
+                g3,
+                g4,
+                i
+            ) by a_text_is_copied(font, s, link as i64, gw, self.b, gh, g1, g3, g4, i)
+        assert is_broad(font, s, at, e, f, g1, g2) &&
+            is_high(font, s, at, e, f, g2, g4, g5, g3) &&
+            is_meant(s, at, e, f, self.held, g2, g3) by it_is_worked_out(
+                font,
+                s,
+                at,
+                e,
+                f,
+                self.held,
+                g1,
+                g2,
+                g3,
+                g4,
+                g5,
+                offered
+            )
+        Some(z)
+    }
+}
+
+ghost fn they_are_right<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    gw: [i64; 4096],
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64
+)
+    requires !s.stiff &&
+        s.open == NO_PART &&
+        own == gr[0] &&
+        forall i in 0..s.holes.len: is_text(font, s, e.link, gw, gr, gh, i)
+    ensures texts_are_right(font, s, e, gh, gr, own)
+{
+    assert forall i in 0..s.holes.len: gh[s.holes[i].part as usize % 4096] ==
+        font.tall_of(
+            e.link,
+            i,
+            max(
+                0,
+                gr[s.holes[i].part as usize % 4096] - frame(s.parts[s.holes[i].part as usize].look)
+            )
+        ) by what_a_text_says(font, s, e.link, gw, gr, gh, i)
+}
+
+ghost fn it_is_copied(
+    s: Shape,
+    a: [i64],
+    b: [i64],
+    c: [i64],
+    d: [i64],
+    e: [i64],
+    g1: [i64; 4096],
+    g2: [i64; 4096],
+    g3: [i64; 4096],
+    g4: [i64; 4096],
+    g5: [i64; 4096],
+    own: i64
+)
+    requires is_filled(s.parts, a) &&
+        all_sizes(b, s.parts.len) &&
+        is_natural(s.parts, true, a, b) &&
+        is_grown(s.parts, true, b, own, c) &&
+        is_filled(s.parts, d) &&
+        all_sizes(e, s.parts.len) &&
+        is_natural(s.parts, false, d, e) &&
+        0 <= own &&
+        own <= LIMIT
+    requires s.parts.len <= c.len &&
+        s.parts.len <= d.len &&
+        forall q in 0..s.parts.len: g1[q] == a[q] &&
+            g2[q] == b[q] &&
+            g3[q] == c[q] &&
+            g4[q] == d[q] &&
+            g5[q] == e[q]
+    ensures is_worked(s, g1, g2, g3, g4, g5, own)
+{
+    the_same_numbers(s.parts, true, a, b, g1, g2)
+    the_same_numbers(s.parts, false, d, e, g4, g5)
+    it_grows_the_same(s.parts, true, g2, b, own, c)
+    it_is_a_copy(s.parts, true, g2, own, c, g3)
+}
+
+ghost fn a_text_is_copied<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    a: [i64],
+    c: [i64],
+    d: [i64],
+    g1: [i64; 4096],
+    g3: [i64; 4096],
+    g4: [i64; 4096],
+    i: usize
+)
+    requires i < s.holes.len &&
+        s.parts.len <= a.len &&
+        s.parts.len <= c.len &&
+        s.parts.len <= d.len &&
+        forall q in 0..s.parts.len: g1[q] == a[q] && g3[q] == c[q] && g4[q] == d[q]
+    requires s.open == NO_PART implies
+        a[s.holes[i].part as usize] == font.wide_of(link, i) &&
+            d[s.holes[i].part as usize] ==
+                font.tall_of(
+                    link,
+                    i,
+                    max(
+                        0,
+                        c[s.holes[i].part as usize] - frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )
+    ensures s.open == NO_PART implies is_text(font, s, link, g1, g3, g4, i)
+{
+    assert (s.holes[i].part as usize) < s.parts.len && s.parts.len <= 4096
+}

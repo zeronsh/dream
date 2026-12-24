@@ -1,0 +1,281 @@
+use ends.MOST_KIDS
+use agree.{all_is_in_a_case, is_noted_as, its_note_is, what_a_case_is}
+use batch.{DEEP, FULL, LONG, NAME, SHAPE}
+use bent.it_is_upright
+use change.told
+use desk.{Desk, kid}
+use grown.NARROW
+use hall.{Hall, is_hall, what_a_hall_is}
+use housed.{batch_of, is_named, is_seated_there, it_lives_there}
+use kidlaw.is_the_kid
+use ledger.list_of
+use look.LIMIT
+use meets.{is_true, what_is_true}
+use plain.{Doc, Plain, adds}
+use read.is_ready
+use places.{all_of_it_holds, the_run_is_known}
+use sense.{ADDED, a_run_is_full, it_is_sensible, it_makes_sense, no_gap, turn_of}
+use settled.is_box
+use starts.{a_side, is_entered, so_far_still, so_far_swept, what_is_entered}
+use store.{BATCHES, is_seat_of}
+use summed.{begins_there, is_calm, it_is_calm, lengths}
+use swept.swept
+use tall.{a_list_is_listed, about_a_kid}
+use trace.{is_there, is_traced, what_is_traced, where_it_begins}
+use upright.{a_leaf_is_upright, a_run_is_upright}
+use worth.{Font, seen}
+
+pub ghost fn is_turn<F: Font>(d: Desk<F>, n: usize, j: usize, r: usize, x: usize) -> bool {
+    x < 0x7fff_fff0 &&
+        n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        j < 64 &&
+        is_seat_of(d.page.kids.tree.store, n, j) &&
+        r < d.page.kids.tree.store.batches[n].count as usize &&
+        is_named(d.page.kids.tree.store.batches[n], j, x) &&
+        d.page.kids.tree.level[n] == 0 &&
+        if d.page.kids.tree.store.batches[n].count as usize > FULL {
+            j == 0 && x == d.page.kids.tree.store.batches[n].name as usize + r
+        } else {
+            j == turn_of(d.page.kids.tree.store.batches[n], r)
+        }
+}
+
+@folded
+pub ghost fn is_kid_here<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    j: usize,
+    r: usize,
+    x: usize,
+    top: usize,
+    at: i64
+) -> bool {
+    x < 0x7fff_fff0 &&
+        n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        top < BATCHES &&
+        top != 0 &&
+        top < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[top].count > 0 &&
+        d.page.kids.count.s.base[top] == 0 &&
+        j < 64 &&
+        is_seated_there(d.page.kids.tree, x, n, j) &&
+        d.page.kids.tree.level[n] == 0 &&
+        0 <= at &&
+        at < d.page.kids.count.s.size[top] &&
+        at < MOST_KIDS as i64 &&
+        at == begins_there(d.page.kids.tree, d.page.kids.count.s, n, r) &&
+        list_of(d.page.kids.count.s, n) == list_of(d.page.kids.count.s, top) &&
+        d.page.kids.count.s.kid[list_of(d.page.kids.count.s, n)][at as usize] == x as i64
+}
+
+ghost fn a_leaf_says<F: Font>(d: Desk<F>, n: usize, j: usize, r: usize, x: usize)
+    requires is_ready(d) &&
+        is_turn(d, n, j, r, x) &&
+        d.page.kids.tree.store.batches[n].count as usize <= FULL
+    ensures d.page.kids.count.s.base[n] >= 0 &&
+        d.page.kids.count.s.size[n] == d.page.kids.tree.store.batches[n].count as i64 &&
+        d.page.kids.count.s.base[n] + d.page.kids.count.s.size[n] <= ADDED as i64 &&
+        d.page.kids.count.s.kid[list_of(
+            d.page.kids.count.s,
+            n
+        )][d.page.kids.count.s.base[n] as usize + r] == x as i64
+{
+    it_is_upright(d)
+    a_leaf_is_upright(
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        n,
+        r,
+        list_of(d.page.kids.count.s, n)
+    )
+}
+
+ghost fn a_run_says<F: Font>(d: Desk<F>, n: usize, j: usize, r: usize, x: usize, i: usize)
+    requires is_ready(d) &&
+        is_turn(d, n, j, r, x) &&
+        d.page.kids.tree.store.batches[n].count as usize > FULL &&
+        i as i64 == d.page.kids.count.s.base[n] + r as i64
+    ensures d.page.kids.count.s.base[n] >= 0 &&
+        d.page.kids.count.s.size[n] == d.page.kids.tree.store.batches[n].count as i64 &&
+        d.page.kids.count.s.base[n] + d.page.kids.count.s.size[n] <= ADDED as i64 &&
+        d.page.kids.count.s.kid[list_of(d.page.kids.count.s, n)][i] == x as i64
+{
+    it_is_upright(d)
+    it_is_sensible(d.page.kids.count)
+    a_run_is_upright(
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        n,
+        list_of(d.page.kids.count.s, n),
+        i
+    )
+    it_makes_sense(d.page.kids.count.s, n)
+    all_of_it_holds(d.page.kids.tree, d.page.kids.count.s, no_gap())
+    the_run_is_known(d.page.kids.tree, d.page.kids.count.s, no_gap(), n)
+    a_run_is_full(d.page.kids.tree.store.batches[n], d.page.kids.count.s, n, i)
+}
+
+pub ghost fn it_is_a_kid<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    j: usize,
+    r: usize,
+    x: usize,
+    top: usize,
+    m: usize,
+    i: usize,
+    before: i64,
+    at: i64
+)
+    requires is_ready(d) &&
+        is_turn(d, n, j, r, x) &&
+        is_traced(d, n, r, top, m, i, before) &&
+        at == begins_there(d.page.kids.tree, d.page.kids.count.s, n, r)
+    ensures is_kid_here(d, n, j, r, x, top, at)
+{
+    let s = d.page.kids.count.s
+    what_is_traced(d, n, r, top, m, i, before)
+    where_it_begins(d, n, r)
+    it_is_sensible(d.page.kids.count)
+    it_lives_there(d.page.kids.tree, n, j, x)
+    assert at == s.base[n] + r as i64
+    if d.page.kids.tree.store.batches[n].count as usize > FULL {
+        a_run_says(d, n, j, r, x, at as usize)
+    } else {
+        a_leaf_says(d, n, j, r, x)
+    }
+}
+
+pub ghost fn what_a_kid_is<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    j: usize,
+    r: usize,
+    x: usize,
+    top: usize,
+    at: i64
+)
+    requires is_kid_here(d, n, j, r, x, top, at)
+    ensures x < 0x7fff_fff0 &&
+        n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        top < BATCHES &&
+        top != 0 &&
+        top < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[top].count > 0 &&
+        d.page.kids.count.s.base[top] == 0 &&
+        j < 64 &&
+        is_seated_there(d.page.kids.tree, x, n, j) &&
+        d.page.kids.tree.level[n] == 0 &&
+        0 <= at &&
+        at < d.page.kids.count.s.size[top] &&
+        at < MOST_KIDS as i64 &&
+        at == begins_there(d.page.kids.tree, d.page.kids.count.s, n, r) &&
+        list_of(d.page.kids.count.s, n) == list_of(d.page.kids.count.s, top) &&
+        d.page.kids.count.s.kid[list_of(d.page.kids.count.s, n)][at as usize] == x as i64
+{}
+
+pub ghost fn what_is_noted_of_it<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    n: usize,
+    j: usize,
+    r: usize,
+    x: usize,
+    top: usize,
+    at: i64
+)
+    requires is_true(d, c, p) && is_kid_here(d, n, j, r, x, top, at)
+    ensures n < d.page.kids.tree.store.batches.len &&
+        j < 64 &&
+        x < 0x7fff_fff0 &&
+        d.page.a.note[x].long == told(d.page.kids.tree.store.batches[n], LONG, j) &&
+        d.page.a.note[x].deep == told(d.page.kids.tree.store.batches[n], DEEP, j) &&
+        d.page.a.note[x].shape == told(d.page.kids.tree.store.batches[n], SHAPE, j)
+{
+    what_is_true(d, c, p)
+    what_a_case_is(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height
+    )
+    its_note_is(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        x,
+        n,
+        j
+    )
+}
+
+pub ghost fn they_lie_alike<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    n: usize,
+    j: usize,
+    r: usize,
+    x: usize,
+    top: usize,
+    at: i64
+)
+    requires is_true(d, c, p) && is_kid_here(d, n, j, r, x, top, at)
+    ensures n < d.page.kids.tree.store.batches.len &&
+        top < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[n].row == d.page.kids.tree.store.batches[top].row
+{
+    what_is_true(d, c, p)
+    what_a_case_is(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height
+    )
+    all_is_in_a_case(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height,
+        top
+    )
+    about_a_kid(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height,
+        top,
+        list_of(d.page.kids.count.s, top),
+        at as usize
+    )
+}

@@ -1,0 +1,2 @@
+pub const MOST_KIDS: usize = usize.MAX / if usize.MAX as u64 > 0xffff_ffff { 32 } else { 4 } + 1
+pub const MOST_LISTS: usize = usize.MAX / 4 + 1

@@ -1,0 +1,364 @@
+use ends.MOST_KIDS
+use batch.{FULL, HIGH, LINK, LONG, LOW, MOST, NAME, SHAPE, sealed}
+use bent
+use bent.{ALL, Handed, a_long_is_short, is_swept, it_is_upright, its_level_tells, stretched}
+use change.told
+use desk.Desk
+use grown.{NARROW, aim}
+use ledger.{Ledger, home_of, list_of, renamed}
+use look.{LIMIT, Span, within}
+use pool.FAR
+use rows.{
+    a_row_is_right, is_level, is_row_right, is_seated, it_is_seated, noted, stretch, taken, takes_up
+}
+use sense.{ADDED, Sense, is_sensible, it_is_sensible, it_makes_sense, no_gap, nth, turn_of}
+use shape.Shape
+use store.{BATCHES, Store, is_seat_of}
+use summed.start_at
+use swept.{it_is_all_taken, swept}
+use tree.Tree
+use upright.{a_group_is_upright, a_leaf_is_upright, a_run_is_upright, is_upright}
+use worth.{Font, Seen, allows, lies_along, seen}
+
+pub struct Leveled { level: i64, all: i64 }
+
+ghost fn so_it_is_taken(shapes: [Shape], s: Sense, a: Ledger, n: usize, row: bool, t: i64, sum: i64)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        s.base[n] == 0 &&
+        is_swept(shapes, s, a, n, row, t, sum)
+    ensures sum == taken(shapes, s.kid[list_of(s, n)], a.note, row, a.pitch[n], t, s.size[n])
+{
+    it_makes_sense(s, n)
+    it_is_all_taken(shapes, s.kid[list_of(s, n)], a.note, row, a.pitch[n], t, s.size[n])
+}
+
+@inline
+pub fn holds(low: u32, high: u32, v: i64) -> bool
+    ensures result == allows(low as i64, sealed(high as i64), v)
+{
+    (low == 0 || low as i64 <= v) && (high == MOST || v <= high as i64)
+}
+
+ghost fn one_of_a_leaf_sits(
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    r: usize,
+    id: usize,
+    v: i64
+)
+    requires is_upright(shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        t.level[m] == 0 &&
+        r < t.store.batches[m].count as usize &&
+        t.store.batches[m].count as usize <= FULL &&
+        id == list_of(s, m) &&
+        s.list[m] == id as i64 &&
+        t.store.batches[m].row
+    requires allows(
+        told(t.store.batches[m], LOW, turn_of(t.store.batches[m], r)),
+        told(t.store.batches[m], HIGH, turn_of(t.store.batches[m], r)),
+        takes_up(shapes, seen(t.store.batches[m], turn_of(t.store.batches[m], r)), true, v)
+    )
+    ensures s.base[m] >= 0 &&
+        is_seated(shapes, s.kid[id][s.base[m] as usize + r], a.note, a.home, id as i64, v)
+{
+    a_leaf_is_upright(shapes, t, s, a, m, r, id)
+    it_is_seated(
+        shapes,
+        s.kid[id][s.base[m] as usize + r],
+        a.note,
+        a.home,
+        id as i64,
+        v,
+        seen(t.store.batches[m], turn_of(t.store.batches[m], r))
+    )
+}
+
+ghost fn one_of_a_run_sits(
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    v: i64,
+    i: usize
+)
+    requires is_upright(shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        m < BATCHES &&
+        t.store.batches[m].count as usize > FULL &&
+        id == list_of(s, m) &&
+        s.list[m] == id as i64 &&
+        t.store.batches[m].row
+    requires allows(
+        told(t.store.batches[m], LOW, 0),
+        told(t.store.batches[m], HIGH, 0),
+        takes_up(shapes, seen(t.store.batches[m], 0), true, v)
+    )
+    ensures i < MOST_KIDS && s.base[m] <= i as i64 && (i as i64) < s.base[m] + s.size[m] implies
+        is_seated(shapes, s.kid[id][i], a.note, a.home, id as i64, v)
+{
+    a_run_is_upright(shapes, t, s, a, m, id, i)
+    if i < MOST_KIDS && s.base[m] <= i as i64 && (i as i64) < s.base[m] + s.size[m] {
+        it_is_seated(
+            shapes,
+            s.kid[id][i],
+            a.note,
+            a.home,
+            id as i64,
+            v,
+            seen(t.store.batches[m], 0)
+        )
+    }
+}
+
+impl<F: Font> Desk<F> {
+    pub fn level(self, top: usize, gap: i64, room: i64, row: bool) -> Option<Leveled>
+        requires top < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[top].count > 0 &&
+            identical(self.page.kids.gap, no_gap()) &&
+            self.page.kids.count.s.base[top] == 0
+        requires 0 - ALL / 4 <= room &&
+            room <= ALL / 4 &&
+            gap == self.page.a.pitch[top] &&
+            0 - ALL / 4 <= gap &&
+            gap <= ALL / 4
+        ensures result is Some(z) implies
+            is_level(
+                self.page.shapes,
+                self.page.kids.count.s.kid[list_of(self.page.kids.count.s, top)],
+                self.page.a.note,
+                row,
+                gap,
+                self.page.kids.count.s.size[top],
+                room,
+                z.level
+            ) &&
+                z.all ==
+                    taken(
+                        self.page.shapes,
+                        self.page.kids.count.s.kid[list_of(self.page.kids.count.s, top)],
+                        self.page.a.note,
+                        row,
+                        gap,
+                        z.level,
+                        self.page.kids.count.s.size[top]
+                    ) - gap
+    {
+        ghost let s = self.page.kids.count.s
+        ghost let kid = s.kid[list_of(s, top)]
+        ghost let note = self.page.a.note
+        ghost let shapes = self.page.shapes
+        ghost let n = s.size[top]
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        var (low, high) = (NARROW, LIMIT + 1)
+        var all = 0
+        var known = false
+        var next = 0
+        var turns = 0usize
+        while low + 1 < high
+            invariant NARROW <= low && low < high && high <= LIMIT + 1
+            invariant low + 1 < high implies low < next && next < high
+            invariant low == NARROW || taken(shapes, kid, note, row, gap, low, n) - gap <= room
+            invariant high == LIMIT + 1 || taken(shapes, kid, note, row, gap, high, n) - gap > room
+            invariant known implies all == taken(shapes, kid, note, row, gap, low, n) - gap
+        {
+            let g = self.handed(top, next, row)
+            if !g.ok { return None }
+            assert g.sum == taken(shapes, kid, note, row, gap, next, n) by so_it_is_taken(
+                shapes,
+                s,
+                self.page.a,
+                top,
+                row,
+                next,
+                g.sum
+            )
+            if g.sum - gap <= room {
+                low = next
+                all = g.sum - gap
+                known = true
+            } else {
+                high = next
+            }
+            if turns < 64 { turns += 1 }
+            if low + 1 < high {
+                next = if g.pulls == 0 {
+                    if known { high - 1 } else { low + 1 }
+                } else {
+                    aim(low, high, next, room - (g.sum - gap), g.slope, turns)
+                }
+            }
+        }
+        if !known {
+            let g = self.handed(top, low, row)
+            if !g.ok { return None }
+            assert g.sum == taken(shapes, kid, note, row, gap, low, n) by so_it_is_taken(
+                shapes,
+                s,
+                self.page.a,
+                top,
+                row,
+                low,
+                g.sum
+            )
+            all = g.sum - gap
+        }
+        Some(Leveled { level: low, all: all })
+    }
+
+    pub fn fits(self, n: usize, t: i64) -> bool
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            self.page.kids.tree.store.batches[n].row &&
+            identical(self.page.kids.gap, no_gap()) &&
+            NARROW <= t &&
+            t <= LIMIT + 1
+        ensures result implies
+            forall i in 0..MOST_KIDS: self.page.kids.count.s.base[n] <= i as i64 &&
+                (i as i64) < self.page.kids.count.s.base[n] + self.page.kids.count.s.size[n] implies
+                is_seated(
+                    self.page.shapes,
+                    self.page.kids.count.s.kid[list_of(self.page.kids.count.s, n)][i],
+                    self.page.a.note,
+                    self.page.a.home,
+                    list_of(self.page.kids.count.s, n) as i64,
+                    t
+                )
+    {
+        ghost let s = self.page.kids.count.s
+        ghost let shapes = self.page.shapes
+        ghost let id = list_of(s, n)
+        ghost let lo = s.base[n]
+        ghost let hi = s.base[n] + s.size[n]
+        ghost let kid = s.kid[id]
+        ghost let a = self.page.a
+        assert is_upright(shapes, self.page.kids.tree, s, a) by it_is_upright(self)
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        assert 0 <= lo && lo <= hi && hi <= ADDED as i64 by it_makes_sense(s, n)
+        let c = self.page.kids.tree.store.batches[n].count as usize
+        if c > FULL {
+            assert is_seat_of(self.page.kids.tree.store, n, 0) &&
+                told(self.page.kids.tree.store.batches[n], SHAPE, 0) > 0 &&
+                told(self.page.kids.tree.store.batches[n], SHAPE, 0) <
+                    shapes.len as i64 by a_run_is_upright(
+                        shapes,
+                        self.page.kids.tree,
+                        s,
+                        a,
+                        n,
+                        id,
+                        0
+                    )
+            let z = self.page.kids.tree.store.shape(n, 0) as usize
+            let w = stretched(self.page.kids.tree.store.long(n, 0), self.page.shapes[z].w, t)
+            let good =
+                holds(self.page.kids.tree.store.low(n, 0), self.page.kids.tree.store.high(n, 0), w)
+            assert good implies
+                forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < hi implies
+                    is_seated(shapes, kid[i], a.note, a.home, id as i64, t) by one_of_a_run_sits(
+                        shapes,
+                        self.page.kids.tree,
+                        s,
+                        a,
+                        n,
+                        id,
+                        t,
+                        i
+                    )
+            return good
+        }
+        ghost var at = lo
+        var r = 0usize
+        while r < c
+            invariant r <= c &&
+                c <= FULL &&
+                c == self.page.kids.tree.store.batches[n].count as usize &&
+                lo <= at &&
+                at <= ADDED as i64
+            invariant forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < at implies
+                is_seated(shapes, kid[i], a.note, a.home, id as i64, t)
+            invariant if self.page.kids.tree.level[n] > 0 {
+                at == start_at(self.page.kids.tree.store.batches[n], s, n, r)
+            } else {
+                at == lo + r as i64
+            }
+            invariant r == c && c > 0 implies at == hi
+        {
+            let j = self.page.kids.tree.store.slot(n, r)
+            assert turn_of(self.page.kids.tree.store.batches[n], r) == j &&
+                is_seat_of(self.page.kids.tree.store, n, j)
+            let z = self.page.kids.tree.store.shape(n, j) as usize
+            ghost let was = at
+            assert (z == 0) == (self.page.kids.tree.level[n] > 0) &&
+                z < shapes.len by its_level_tells(self.page.kids.tree, n, j)
+            if z == 0 {
+                let l = self.page.kids.tree.store.link(n, j) as usize
+                assert 0 < l &&
+                    l < self.page.kids.tree.store.batches.len &&
+                    l < BATCHES &&
+                    self.page.kids.tree.store.batches[l].count > 0 &&
+                    s.list[l] == s.list[n] &&
+                    s.base[l] == at &&
+                    start_at(self.page.kids.tree.store.batches[n], s, n, r + 1) ==
+                        s.base[l] + s.size[l] &&
+                    s.size[l] >= 0 &&
+                    s.base[l] + s.size[l] <= ADDED as i64 &&
+                    (r + 1 == c implies s.base[l] + s.size[l] == hi) by a_group_is_upright(
+                        shapes,
+                        self.page.kids.tree,
+                        s,
+                        a,
+                        n,
+                        r,
+                        l
+                    )
+                if !self.page.kids.tree.store.batches[l].row || !self.fits(l, t) { return false }
+                ghost at = s.base[l] + s.size[l]
+                assert list_of(s, l) == id
+                assert forall i in 0..MOST_KIDS: was <= i as i64 && (i as i64) < at implies
+                    is_seated(shapes, kid[i], a.note, a.home, id as i64, t)
+                assert at == start_at(self.page.kids.tree.store.batches[n], s, n, r + 1) &&
+                    (r + 1 == c implies at == hi)
+            } else {
+                assert 0 < z && s.size[n] == c as i64 && hi <= ADDED as i64 by a_leaf_is_upright(
+                    shapes,
+                    self.page.kids.tree,
+                    s,
+                    a,
+                    n,
+                    r,
+                    id
+                )
+                let v = self.page.kids.tree.store.long(n, j)
+                assert 0 <= v && v < FAR by a_long_is_short(self.page.kids.tree.store, n, j)
+                let w = stretched(v, self.page.shapes[z].w, t)
+                if !holds(
+                    self.page.kids.tree.store.low(n, j),
+                    self.page.kids.tree.store.high(n, j),
+                    w
+                ) {
+                    return false
+                }
+                assert is_seated(
+                    shapes,
+                    kid[was as usize],
+                    a.note,
+                    a.home,
+                    id as i64,
+                    t
+                ) by one_of_a_leaf_sits(shapes, self.page.kids.tree, s, a, n, r, id, t)
+                ghost at = was + 1
+                assert at == lo + r as i64 + 1 && (r + 1 == c implies at == hi)
+            }
+            r += 1
+        }
+        true
+    }
+}

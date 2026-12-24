@@ -273,17 +273,22 @@ impl<'p> Prover<'p> {
         }
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
-        let Exec { tree, mut loops, obligations, expected, .. } = x;
-        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
-        if self.engine.certify {
-            self.decide(def, &mut Proof::default());
+        let Exec { tree, mut loops, mut obligations, expected, .. } = x;
+        if self.ops.partly_lawless {
+            return true;
         }
-        let matters = |why: Why| match why {
+        obligations.retain(|o| match o.why {
             Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
             Why::Assert(e) => !report::checkable(sh, body, e),
             _ => false,
-        };
-        self.ops.partly_lawless || failures.iter().any(|f| matters(f.obligation.why))
+        });
+        self.engine.one_is_enough = true;
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        self.engine.one_is_enough = false;
+        if self.engine.certify {
+            self.decide(def, &mut Proof::default());
+        }
+        self.ops.partly_lawless || !failures.is_empty()
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {

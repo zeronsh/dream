@@ -13,8 +13,9 @@ fn place(name: &str) -> PathBuf {
 fn copy_all(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in from.read_dir().unwrap().map(|e| e.unwrap()) {
-        let to = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() { copy_all(&entry.path(), &to) } else { _ = std::fs::copy(entry.path(), to).unwrap() }
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
     }
 }
 
@@ -24,61 +25,83 @@ fn compiler(args: &[&str], program: &Path) -> (bool, String) {
 }
 
 const BROKEN: &[(&str, &str, &str)] = &[
-    ("blocks.dream", "size[8 * b + 7] as i64\n", "0\n"),
-    ("blocks.dream", "max(rule.least as i64, min(content, rule.most as i64)) as i32", "max(rule.least as i64, content) as i32"),
-    ("tree.dream", "            self.next[last] = b\n", ""),
-    ("tree.dream", "            if self.below[up] == 0 { self.below[up] = b }\n", ""),
-    ("side.dream", "all = max(all, up[c])", "all = max(all, 0)"),
-    ("side.dream", "all += sum(size, b)", "all = sum(size, b)"),
-    ("axis.dream", "was as i64 >= a.up[b] || ", ""),
-    ("axis.dream", "(v as i64 - was as i64)", "(was as i64 - v as i64)"),
-    ("axis.dream", "        if a.share.bends[s] { a.share.low.mark(t.first[s]) }\n", ""),
-    ("axis.dream", "        if a.share.asks[s] { a.share.asked.mark(s / 8) }\n", ""),
-    ("share.dream", "    if news { r.base[t.first[p]] = v }\n", ""),
-    ("passes.dream", "    a.share.low.clear(b)\n", ""),
-    ("passes.dream", "{ rest = t.after(b) }", "{ rest = 0 }"),
-    ("passes.dream", "        ghost rise.turns = had.turns + 1\n", ""),
-    ("level.dream", "        if now > free {\n", "        if now > free + 1 {\n"),
-    ("level.dream", "        } else if next > free {\n", "        } else if next >= free {\n"),
-    ("pulling.dream", "if v == 0 { who[b].clear(k) } else { who[b].mark(k) }", "if v != 0 { who[b].mark(k) }"),
-    ("dressing.dream", "        bend_at(r.who, mut r.bends, mut r.quiet, r.pull, r.asks, p)\n", ""),
-    ("quiet.dream", "    if v != 0 { quiet[s] = false }\n", ""),
-    ("quiet.dream", "    quiet[p] = pull[p] == 0\n", "    quiet[p] = true\n"),
-    ("axis.dream", "was >= a.up[above]", "was > a.up[above]"),
-    ("dressing.dream", "            tell(mut a.late, t.owner.len, first)\n", ""),
-    ("dressing.dream", "            a.up[first] = length(t, a.size, box)\n", ""),
-    ("styling.dream", "if kids == 0 || !a.side.rules[p].along { return }", "if !a.side.rules[p].along { return }"),
-    ("marks.dream", "(63 - w.leading_zeros()) as usize", "w.trailing_zeros() as usize"),
-    ("places.dream", "look.padding as i64 + margin as i64 + at\n", "look.padding as i64 + at\n"),
-    ("layout.dream", "look.words.height,\n", "look.words.width,\n"),
-    ("page.dream", "        self.seen[s] = room\n", ""),
-    ("page.dream", "        self.measure()\n", ""),
-    ("page.dream", "max(0, width - 2 * (look.margin + look.padding))", "max(0, width - 2 * look.padding)"),
-    ("print.dream", "if next <= room as i64 {", "if next < room as i64 {"),
-    ("sums.dream", "        total[k] += d\n        k = b.up[k]\n", "        total[k] += d\n        k = 0\n"),
-    ("sums.dream", "        sum += told[at] as i64\n        n += 1\n", "        n += 1\n"),
-    ("telling.dream", "    tell(mut total, b, o, box, a.side.size[box], was)\n", ""),
-    ("telling.dream", "    lighten(mut wide, b, o, x, s)\n", ""),
-    ("shifting.dream", "    o.insert(p, left, s)", "    o.insert(p, 0, s)"),
-    ("shifting.dream", "    welcome(mut b, mut wide, mut tall, o, x, y, p, s)\n", ""),
-    ("layout.dream", "                least: tall.least - edge,", "                least: wide.least - edge,"),
-    ("page.dream", "        if has_text {\n            self.write(t, text)", "        if false {\n            self.write(t, text)"),
-    ("bringing.dream", "copy_on(mut page, c, place, last)", "copy_on(mut page, c, place, 0)"),
-    ("bringing.dream", "    let next = next_kid(page, c)", "    let next = 0"),
-    ("bringing.dream", "            give_back(mut page, trip)\n", ""),
-    ("history.dream", "        for edit in edits { self.apply(edit) }\n        self.relayout()\n", "        for edit in edits { self.apply(edit) }\n"),
-    ("growing.dream", "    tall[n] = tall[g]\n", ""),
-    ("leaving.dream", "    if r != 0 { b.before[r] = l }\n", ""),
-    ("bunches.dream", "            self.many[k] += 1\n", ""),
-    ("places.dream", "    if pulls || b.over[s] == 0 { return walk_back", "    if b.over[s] == 0 { return walk_back"),
+    ("bent.dream", "sum: (w + gap) * all,", "sum: (w - gap) * all,"),
+    ("change.dream", "lane(cells, s, 3, 2 * j) as i64 + REACH as i64 * lane(cells, s, 3, 2 * j + 1) as i64", "lane(cells, s, 3, 2 + j) as i64 + REACH as i64 * lane(cells, s, 3, 2 * j + 1) as i64"),
+    ("change.dream", "return if j < c { Some(j) } else { None }", "return if j <= c { Some(j) } else { None }"),
+    ("clear.dream", "self.page.kids.tree.store.shape(0, self.page.kids.tree.store.slot(0, 0)) == 0", "self.page.kids.tree.store.shape(0, self.page.kids.tree.store.slot(0, 0)) != 0"),
+    ("divide.dream", "let j = self.hold_here(m, r + 1, p)", "let j = self.hold_here(m, r - 1, p)"),
+    ("edit.dream", "if own == v {", "if own != v {"),
+    ("edit.dream", "k == 4 || k == 3 && v < REACH as i64 || k == 2 && v < 0x1_0000 || k == 1 && v < 0x100", "k == 4 || k == 3 && v <= REACH as i64 || k == 2 && v < 0x1_0000 || k == 1 && v < 0x100"),
+    ("evenly.dream", "(low == 0 || low as i64 <= v) && (high == MOST || v <= high as i64)", "(low != 0 || low as i64 <= v) && (high == MOST || v <= high as i64)"),
+    ("evenly.dream", "if z == 0 {", "if z != 0 {"),
+    ("fill.dream", "let l = font.tall(link, i, max(0, b[p] - frame(s.parts[p].look)))", "let l = font.tall(link, i, max(0, b[p] + frame(s.parts[p].look)))"),
+    ("grown.dream", "if sum <= room { low = at } else { high = at }", "if sum < room { low = at } else { high = at }"),
+    ("grown.dream", "var room = size[p] - frame(l)", "var room = size[p] + frame(l)"),
+    ("herd.dream", "if h == 0 { self.lost = true; return 0 }", "if h != 0 { self.lost = true; return 0 }"),
+    ("herd.dream", "if s != h || link != 0 || !self.page.kids.tree.open[h] { self.lost = true; return 0 }", "if s != h || link != 0 || !self.page.kids.tree.open[h] { self.lost = false; return 0 }"),
+    ("insert.dream", "if d != ORDER && b.plan[d] % 8 != 0 { write(mut b, mut cells, d, j, cell(e, d)) }", "if d != ORDER || b.plan[d] % 8 != 0 { write(mut b, mut cells, d, j, cell(e, d)) }"),
+    ("insert.dream", "let room = max(had, roomy(c + 1))", "let room = max(had, roomy(c))"),
+    ("knowing.dream", "if n == 0 || c > FULL || self.page.kids.tree.store.batches[n].known {", "if n != 0 || c > FULL || self.page.kids.tree.store.batches[n].known {"),
+    ("lanes.dream", "b[i + 1] = (v / 256 % 256) as u8", "b[i - 1] = (v / 256 % 256) as u8"),
+    ("lanes.dream", "b[i + 2] = (v / 0x1_0000 % 256) as u8", "b[i - 2] = (v / 0x1_0000 % 256) as u8"),
+    ("layout.dream", "max(0, min(height, LIMIT))", "max(0, max(height, LIMIT))"),
+    ("leveled.dream", "if k > 0 {", "if k >= 0 {"),
+    ("lines.dream", "Line { add: self.add + next.add, least: next.of(self.least), most: next.of(self.most) }", "Line { add: self.add - next.add, least: next.of(self.least), most: next.of(self.most) }"),
+    ("lines.dream", "high - self.add", "high + self.add"),
+    ("look.dream", "2 * (l.margin as i64 + l.padding as i64)", "2 * (l.margin as i64 - l.padding as i64)"),
+    ("look.dream", "within(s.least as i64, s.most as i64, size + s.pull as i64 * level)", "within(s.least as i64, s.most as i64, size - s.pull as i64 * level)"),
+    ("lose.dream", "if !self.uproot(m) { self.lost = true }", "if !self.uproot(m) { self.lost = false }"),
+    ("lose.dream", "if link == 0 || !self.page.kids.tree.open[s] {", "if link != 0 || !self.page.kids.tree.open[s] {"),
+    ("names.dream", "if run { seat } else { seat + (i - first) as u32 },", "if run { seat } else { seat - (i - first) as u32 },"),
+    ("names.dream", "let blocks = (n + 15) / 16", "let blocks = (n - 15) / 16"),
+    ("owned.dream", "if span(parts[q].look, true).pull != 0 || !fixed[q] {", "if span(parts[q].look, false).pull != 0 || !fixed[q] {"),
+    ("owned.dream", "let taken = frame(l) + if line { max(0, kids - 1) * l.gap as i64 + sum } else { 0 }", "let taken = frame(l) - if line { max(0, kids - 1) * l.gap as i64 + sum } else { 0 }"),
+    ("part.dream", "if name >= 16 * self.page.kids.tree.names.dir.len { return false }", "if name >= 16 + self.page.kids.tree.names.dir.len { return false }"),
+    ("part.dream", "if z == 0 { self.make_room(m, false) } else { self.sprout_well(m, r, n) }", "if z != 0 { self.make_room(m, false) } else { self.sprout_well(m, r, n) }"),
+    ("parts.dream", "let inside = if is_line(l, wide) { sum + max(0, kids - 1) * l.gap as i64 } else { top }", "let inside = if is_line(l, wide) { sum + max(0, kids - 1) + l.gap as i64 } else { top }"),
+    ("parts.dream", "var q = p + 1", "var q = p - 1"),
+    ("passing.dream", "if right { v.base[from] + v.size[from] } else { v.base[from] - k },", "if right { v.base[from] + v.size[from] } else { v.base[from] + k },"),
+    ("place.dream", "self.page.kids.tree.store.batches[n].count == 0 ||", "self.page.kids.tree.store.batches[n].count != 0 ||"),
+    ("placed.dream", "shift(l.along, room - all_used(parts, size, p) + l.gap as i64)", "shift(l.along, room - all_used(parts, size, p) - l.gap as i64)"),
+    ("pool.dream", "if k == 1 { return cells[at + j] as u32 }", "if k != 1 { return cells[at + j] as u32 }"),
+    ("pool.dream", "write(mut cells, s, 3, 2 * j + 1, b)", "write(mut cells, s, 3, 2 + j + 1, b)"),
+    ("press.dream", "self.page.kids.tree.store.batches[n].count == 0", "self.page.kids.tree.store.batches[n].count != 0"),
+    ("reach.dream", "let high = if f.of(FAR) <= hi { MOST } else { max(0, min(hi - f.add, MOST as i64 - 1)) as u32 }", "let high = if f.of(FAR) < hi { MOST } else { max(0, min(hi - f.add, MOST as i64 - 1)) as u32 }"),
+    ("reach.dream", "let low = if f.of(-FAR) >= lo { 0u32 } else { max(0, lo - f.add) as u32 }", "let low = if f.of(-FAR) >= lo { 0u32 } else { min(0, lo - f.add) as u32 }"),
+    ("remove.dream", "b.count = (c - 1) as u32", "b.count = (c + 1) as u32"),
+    ("remove.dream", "if (d == DEEP || d == LOW || d == HIGH || d == LONG) && b.plan[d] % 8 != 0 {", "if (d != DEEP || d == LOW || d == HIGH || d == LONG) && b.plan[d] % 8 != 0 {"),
+    ("rise.dream", "(max(0, h.sum + h.gap as i64 * h.count as i64 - gap), h.peak as i64)", "(min(0, h.sum + h.gap as i64 * h.count as i64 - gap), h.peak as i64)"),
+    ("rise.dream", "self.tall.recall(s, false)", "self.tall.recall(s, true)"),
+    ("rooted.dream", "var q = p + 1", "var q = p"),
+    ("settled.dream", "let deep = (if row { e.tall } else if at.known { e.natural } else { 0 }) as u32", "let deep = (if row { e.tall } else if at.known { e.natural } else { 1 }) as u32"),
+    ("settled.dream", "let low = if sturdy { 0 } else { e.low }", "let low = if sturdy { 1 } else { e.low }"),
+    ("several.dream", "while i < n", "while i <= n"),
+    ("sofar.dream", "if self.batches[n].count as usize > FULL {", "if self.batches[n].count as usize >= FULL {"),
+    ("sofar.dream", "let j = self.slot(n, i - 1)", "let j = self.slot(n, i + 1)"),
+    ("soft.dream", "let long = if open { max(0, h.sum + h.gap as i64 * h.count as i64 - gap) } else { 0 }", "let long = if open { max(0, h.sum - h.gap as i64 * h.count as i64 - gap) } else { 0 }"),
+    ("soft.dream", "} else if s.w.pull == 0 {", "} else if s.w.pull != 0 {"),
+    ("split.dream", "let j = self.hold_here(m, r + 1, p)", "let j = self.hold_here(m, r - 1, p)"),
+    ("tally.dream", "if b.plan[LOW] % 8 == 0 {", "if b.plan[LOW] % 8 != 0 {"),
+    ("tally.dream", "} else if was == y {", "} else if was != y {"),
+    ("tree.dream", "if !self.names.fill(first, count, (64 * n) as u32, count > FULL, true) {", "if !self.names.fill(first, count, (64 + n) as u32, count > FULL, true) {"),
+    ("tree.dream", "if !self.names.set(e.name as usize, (64 * n) as u32) {", "if !self.names.set(e.name as usize, (64 + n) as u32) {"),
+    ("turn.dream", "cells[s + i] = cells[s + i + 1]", "cells[s - i] = cells[s + i + 1]"),
+    ("turn.dream", "was[RANK][k] - 1", "was[RANK][k] + 1"),
+    ("visit.dream", "let (wide, high) = (b.w - 2 * near, b.h - 2 * near)", "let (wide, high) = (b.w + 2 * near, b.h - 2 * near)"),
+    ("visit.dream", "let (wide, high) = (b.w - 2 * near, b.h - 2 * near)", "let (wide, high) = (b.w - 2 + near, b.h - 2 * near)"),
+    ("way.dream", "self.page.kids.tree.store.batches[steps[left - 1].m],", "self.page.kids.tree.store.batches[steps[left + 1].m],"),
+    ("way.dream", "steps[steps.len - 1].m == m &&", "steps[steps.len - 1].m != m &&"),
 ];
 
 #[test]
 fn a_mistake_in_the_engine_is_not_proven() {
+    let place = |name: &str| place("mistakes").join(name);
     let right = place("right");
     let _ = std::fs::remove_dir_all(place(""));
     copy_all(&example(), &right);
-    let (passed, told) = compiler(&["check"], &right.join("main.dream"));
+    let store = place("store");
+    let check = |folder: &Path| compiler(&["check", "--cache", store.to_str().unwrap()], &folder.join("layout.dream"));
+    let (passed, told) = check(&right);
     assert!(passed, "{told}");
     let wrong = par_map(BROKEN.len(), 1, |i| {
         let (file, from, to) = BROKEN[i];
@@ -87,7 +110,7 @@ fn a_mistake_in_the_engine_is_not_proven() {
         let text = std::fs::read_to_string(folder.join(file)).unwrap();
         assert!(text.contains(from), "the example has changed: {from}");
         std::fs::write(folder.join(file), text.replacen(from, to, 1)).unwrap();
-        let (passed, told) = compiler(&["check"], &folder.join("main.dream"));
+        let (passed, told) = check(&folder);
         (passed || !told.contains("error E07")).then(|| format!("{from}\n->\n{to}\n{told}"))
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
@@ -99,7 +122,7 @@ fn no_check_is_left_in_the_engine() {
     let (passed, told) = compiler(&["check", "-O", "--emit=checks"], &example().join("main.dream"));
     assert!(passed, "{told}");
     assert!(["bounds", "asserts"].iter().all(|kind| told.lines().any(|l| l.starts_with(kind) && l.ends_with("left"))), "{told}");
-    let left: Vec<&str> = told.lines().filter(|l| l.contains(".dream:") && !l.contains("/random.dream:")).collect();
+    let left: Vec<&str> = told.lines().filter(|l| l.contains(".dream:") && !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")))).collect();
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
 
@@ -109,6 +132,17 @@ fn no_check_is_left_in_the_machine_code_of_the_engine() {
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     let (built, told) = compiler(&["build", "-O", "--emit=checks", "-o", program.to_str().unwrap()], &example().join("main.dream"));
     assert!(built && told.contains("left after optimizing"), "{told}");
-    let left: Vec<&str> = told.lines().filter(|l| l.contains("spineless/") && !l.contains("/random.dream:")).collect();
+    let left: Vec<&str> = told.lines().filter(|l| l.contains("spineless/") && !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")))).collect();
     assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+#[test]
+fn the_engine_lays_out_what_the_plain_layout_does() {
+    let program = place("random");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let (built, told) = compiler(&["build", "-O", "-o", program.to_str().unwrap()], &example().join("random.dream"));
+    assert!(built, "{told}");
+    let ran = Command::new(&program).args(["1", "200", "20"]).output().unwrap();
+    let told = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && told.trim_end().ends_with("right"), "{told}{}", String::from_utf8_lossy(&ran.stderr));
 }

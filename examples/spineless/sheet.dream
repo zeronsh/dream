@@ -1,6 +1,8 @@
 use field.{Change, Field}
+use ink.Ink
 use layout.Layout
-use rules.{ANY, FILL, Kids, NOTHING, Span, Style, WIDEST, fixed}
+use look.{ANY, FILL, Holds, Kids, Look as Frame, Part, Span, WIDEST, fixed}
+use made.are_right
 use std.c.Foreign
 use std.fonts.{Font, Fonts, Line}
 use std.graphics.Gpu
@@ -93,123 +95,84 @@ fn heading(show: Show) -> str {
     }
 }
 
-const ROOT: usize = 0
 const SIDE_BOX: usize = 1
-const SPACE: usize = 2
 const SHOW: usize = 3
-const MAIN: usize = 6
-const TITLES: usize = 7
 const HEAD: usize = 8
 const BAR: usize = 9
 const FIELD_BOX: usize = 10
 const LIST: usize = 11
 const ROWS: usize = 12
 
-struct Boxes {
-    layout: Layout
-    all: Vec<usize>
+struct Boxes { layout: Layout<Ink>, rows: Vec<usize>, row: u32, areas: Vec<Area> }
 
-    invariant forall i in 0..all.len: layout.has(all[i])
-}
-
-fn box(width: Span, height: Span, padding: i32, gap: i32, kids: Kids) -> Style
-    requires width.most <= WIDEST && height.most <= WIDEST
-    requires 0 <= padding && padding <= WIDEST / 2 && 0 <= gap && gap <= WIDEST
+fn box(width: Span, height: Span, padding: i32, gap: i32, kids: Kids) -> Frame
+    requires width.most as i64 <= WIDEST && height.most as i64 <= WIDEST
+    requires 0 <= padding && padding <= 1000 && 0 <= gap && gap <= 1000
 {
-    Style {
-        width,
-        height,
-        words: NOTHING,
-        margin: 0,
-        padding,
-        gap,
-        kids,
-        along: Start,
-        across: Start
-    }
+    Frame { width, height, margin: 0, padding, gap, kids, along: Start, across: Start }
 }
 
-fn column(width: Span, height: Span, padding: i32 = 0, gap: i32 = 0) -> Style
-    requires width.most <= WIDEST && height.most <= WIDEST
-    requires 0 <= padding && padding <= WIDEST / 2 && 0 <= gap && gap <= WIDEST
+fn column(width: Span, height: Span, padding: i32 = 0, gap: i32 = 0) -> Frame
+    requires width.most as i64 <= WIDEST && height.most as i64 <= WIDEST
+    requires 0 <= padding && padding <= 1000 && 0 <= gap && gap <= 1000
 {
     box(width, height, padding, gap, Column)
+}
+
+fn part(look: Frame, up: u32, end: u32, holds: Holds = Nothing) -> Part {
+    Part { look, up, end, holds }
 }
 
 fn new_boxes() -> Boxes
     needs Alloc
 {
-    let layout = Layout.new(box(ANY, ANY, 0, 0, Row))
-    var b = Boxes { layout: move layout, all: [0] }
-    b.add(ROOT, ROOT, column(fixed(SIDE), FILL, 12, 4))
-    b.add(SIDE_BOX, ROOT, column(FILL, fixed(TOP - 4)))
-    for i in 0..3 { b.add(SIDE_BOX, SPACE + i, column(FILL, fixed(32))) }
-    b.add(ROOT, SIDE_BOX, column(FILL, FILL, EDGE, 18))
-    b.add(MAIN, ROOT, column(FILL, ANY, 0, 10))
-    b.add(TITLES, ROOT, column(FILL, fixed(44)))
-    b.add(TITLES, HEAD, column(FILL, fixed(6)))
-    b.add(MAIN, TITLES, column(FILL, fixed(FIELD)))
-    b.add(MAIN, FIELD_BOX, column(FILL, ANY))
-    b
-}
-
-fn place_of(l: Layout, box: usize) -> Place
-    requires l.has(box)
-{
-    if box == 0 { return Place {} }
-    let around = place_of(l, l.parent(box))
-    let (x, y) = l.position(box)
-    Place { x: around.x + x as f64, y: around.y + y as f64 }
+    let page: Vec<Part> = [
+        part(box(ANY, ANY, 0, 0, Row), 0, 12),
+        part(column(fixed(SIDE), FILL, 12, 4), 0, 6),
+        part(column(FILL, fixed(TOP - 4)), 1, 3),
+        part(column(FILL, fixed(32)), 1, 4),
+        part(column(FILL, fixed(32)), 1, 5),
+        part(column(FILL, fixed(32)), 1, 6),
+        part(column(FILL, FILL, EDGE, 18), 0, 12),
+        part(column(FILL, ANY, 0, 10), 6, 10),
+        part(column(FILL, fixed(44)), 7, 9),
+        part(column(FILL, fixed(6)), 7, 10),
+        part(column(FILL, fixed(FIELD)), 6, 11),
+        part(column(FILL, ANY), 6, 12, List)
+    ]
+    if !are_right(page) { panic("the parts of the page do not fit together") }
+    var layout = Layout.new(Ink { words: [] }, move page, 0, 0)
+    let Some(row) = layout.shape([part(column(FILL, fixed(ROW)), 0, 1)]) else {
+        panic("no shape for a row")
+    }
+    Boxes { layout: move layout, rows: [], row, areas: [] }
 }
 
 impl Boxes {
-    fn box(self, i: usize) -> usize
-        ensures self.layout.has(result)
-    {
-        if i >= self.all.len { panic("the page has no box {i}") }
-        self.all[i]
-    }
-    fn add(mut self, in_box: usize, after: usize, style: Style)
-        needs Alloc
-    {
-        let (p, left) = (self.box(in_box), self.box(after))
-        if left != 0 && self.layout.parent(left) != p { panic("box {after} is not in {in_box}") }
-        let Some(made) = self.layout.add(p, left, style) else { panic("the page is full") }
-        self.all.push(made)
-    }
-    fn style(mut self, i: usize, style: Style) {
-        let box = self.box(i)
-        self.layout.style(box, style)
-    }
-    fn area(self, i: usize) -> Area {
-        let box = self.box(i)
-        let (width, height) = self.layout.size(box)
-        Area {
-            at: place_of(self.layout, box),
-            size: Size { width: width as f64, height: height as f64 }
-        }
-    }
-    fn resize(mut self, width: i32, height: i32)
-        requires 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
-    {
-        self.layout.resize(width, height)
-    }
-    fn settle(mut self) { self.layout.relayout() }
+    fn area(self, i: usize) -> Area { self.areas[i] }
     fn arrange(mut self, size: Size, rows: usize)
         needs Alloc
     {
         let width = (size.width as i32).clamp(SIDE + 200, LARGEST)
         let height = (size.height as i32).clamp(200, LARGEST)
-        self.resize(width, height)
-        for i in ROWS..max(self.all.len, ROWS + rows) {
-            let style = column(FILL, fixed(if i < ROWS + rows { ROW } else { 0 }))
-            if i < self.all.len {
-                self.style(i, style)
-            } else {
-                self.add(LIST, if i == ROWS { ROOT } else { i - 1 }, style)
-            }
+        self.layout.resize(width as i64, height as i64)
+        while self.rows.len < rows {
+            let Some(made) = self.layout.push(0, self.row, 0) else { panic("the page is full") }
+            self.rows.push(made)
         }
-        self.settle()
+        while self.rows.len > rows {
+            if self.rows.pop() is Some(last) { self.layout.remove(last) }
+        }
+        self.layout.heard()
+        self.areas.clear()
+        for i in 0..ROWS + self.rows.len {
+            let (name, part) = if i < ROWS { (0, i) } else { (self.rows[i - ROWS], 0) }
+            let Some(r) = self.layout.frame(name, part) else { panic("the page has no box {i}") }
+            self.areas.push(Area {
+                at: Place { x: r.x as f64, y: r.y as f64 },
+                size: Size { width: r.w as f64, height: r.h as f64 }
+            })
+        }
     }
 }
 

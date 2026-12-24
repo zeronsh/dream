@@ -1,0 +1,303 @@
+use bent.its_level_tells
+use batch.{FULL, LINK, NAME, SHAPE}
+use change.told
+use desk.Desk
+use fitting.{is_fitting, it_fits_with_more}
+use kids.Kids
+use ledger.{
+    Ledger, is_level_right, is_noted, is_paid, is_entry_right, it_is_paid, it_is_right_with_more,
+    link_of, list_of, name_at, under, what_is_paid, held_of, pitch_of
+}
+use moves.{is_list_alike, it_stays_level}
+use names.Names
+use page.{Page, same_rest}
+use places.is_opened
+use pool.FAR
+use sense.{
+    Gap, Sense, holds, it_holds_with_more, is_sensible, it_is_sensible, it_makes_sense, nth, turn_of
+}
+use shape.{NO_PART, Shape}
+use store.{BATCHES, Store, is_seat_of}
+use tree.{Tree, is_held, is_open, is_right_seat}
+use upright.it_is_a_name
+use worth.{Font, seen, spot}
+use written.a_link_leads_down
+
+pub ghost fn is_more(a: [bool], b: [bool]) -> bool {
+    a.len <= b.len && forall s in 0..a.len: b[s] == a[s]
+}
+
+pub ghost fn are_more(a: [Shape], b: [Shape]) -> bool {
+    a.len <= b.len && forall s in 0..a.len: identical(b[s], a[s])
+}
+
+ghost fn it_is_still_held(
+    store: Store,
+    open: [bool],
+    now: [bool],
+    level: [i64; 0x01ff_0000],
+    depth: [i64; 0x01ff_0000],
+    loose: [bool; 0x01ff_0000],
+    n: usize
+)
+    requires store.batches.len <= BATCHES &&
+        n < store.batches.len &&
+        is_more(open, now) &&
+        is_held(store, open, loose, n)
+    ensures is_held(store, now, loose, n)
+{}
+
+impl Tree {
+    pub fn learn(mut self, o: bool)
+        needs Alloc
+        ensures identical(self.store, old(self).store) &&
+            identical(self.names, old(self).names) &&
+            self.clock == old(self).clock &&
+            self.level == old(self).level &&
+            self.depth == old(self).depth &&
+            self.loose == old(self).loose &&
+            self.out == old(self).out
+        ensures is_more(old(self).open, self.open) &&
+            self.open.len == old(self).open.len + 1 &&
+            self.open[old(self).open.len] == o
+    {
+        ghost let before = self
+        self.open.push(o)
+        assert is_more(before.open, self.open)
+        assert forall n in 0..self.store.batches.len, j in 0..64: is_seat_of(
+            self.store,
+            n,
+            j
+        ) implies
+            is_right_seat(
+                self.store,
+                self.open,
+                self.level,
+                self.depth,
+                self.loose,
+                n,
+                j
+            ) by it_is_right_with_it(before, self.open, n, j)
+        assert forall n in 0..self.store.batches.len: self.store.batches[n].count > 0 implies
+            is_held(self.store, self.open, self.loose, n) by it_is_held_with_it(
+                before,
+                self.open,
+                n
+            )
+    }
+}
+
+ghost fn it_is_right_with_it(t: Tree, now: [bool], n: usize, j: usize)
+    requires n < t.store.batches.len &&
+        t.store.batches.len <= BATCHES &&
+        j < 64 &&
+        is_more(t.open, now)
+    ensures is_seat_of(t.store, n, j) implies
+        is_right_seat(t.store, now, t.level, t.depth, t.loose, n, j)
+{
+    if is_seat_of(t.store, n, j) {
+        assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, n, j)
+    }
+}
+
+ghost fn it_is_held_with_it(t: Tree, now: [bool], n: usize)
+    requires n < t.store.batches.len && t.store.batches.len <= BATCHES && is_more(t.open, now)
+    ensures t.store.batches[n].count > 0 implies is_held(t.store, now, t.loose, n)
+{
+    if t.store.batches[n].count > 0 {
+        it_is_still_held(t.store, t.open, now, t.level, t.depth, t.loose, n)
+    }
+}
+
+ghost fn it_holds_with_it(k: Kids, now: [bool], m: usize, r: usize)
+    requires m < k.tree.store.batches.len &&
+        k.tree.store.batches.len <= BATCHES &&
+        r < 64 &&
+        is_more(k.tree.open, now)
+    ensures holds(k.tree.store, now, k.count.s, k.gap, m, r)
+{
+    let t = k.tree
+    if t.store.batches[m].count as usize <= FULL && r < t.store.batches[m].count as usize {
+        its_shape_is_known(t, m, r)
+    }
+    assert holds(t.store, t.open, k.count.s, k.gap, m, r)
+    it_holds_with_more(t.store, t.open, now, k.count.s, k.gap, m, r)
+}
+
+ghost fn its_shape_is_known(t: Tree, m: usize, r: usize)
+    requires m < t.store.batches.len &&
+        t.store.batches.len <= BATCHES &&
+        t.store.batches[m].count as usize <= FULL &&
+        r < t.store.batches[m].count as usize
+    ensures nth(t.store.batches[m], SHAPE, r) < t.open.len as i64
+{
+    it_is_a_name(t, m, r)
+    its_level_tells(t, m, turn_of(t.store.batches[m], r))
+}
+
+impl Kids {
+    pub fn learn(mut self, o: bool)
+        needs Alloc
+        ensures identical(self.tree.store, old(self).tree.store) &&
+            identical(self.tree.names, old(self).tree.names) &&
+            self.tree.clock == old(self).tree.clock &&
+            self.tree.level == old(self).tree.level &&
+            self.tree.depth == old(self).tree.depth &&
+            self.tree.loose == old(self).tree.loose &&
+            self.tree.out == old(self).tree.out &&
+            identical(self.count, old(self).count) &&
+            identical(self.gap, old(self).gap)
+        ensures is_more(old(self).tree.open, self.tree.open) &&
+            self.tree.open.len == old(self).tree.open.len + 1 &&
+            self.tree.open[old(self).tree.open.len] == o
+    {
+        ghost let before = self
+        self.tree.learn(o)
+        assert forall m in 0..self.tree.store.batches.len, r in 0..64: holds(
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            self.gap,
+            m,
+            r
+        ) by it_holds_with_it(before, self.tree.open, m, r)
+    }
+}
+
+ghost fn it_is_right_yet<F: Font>(p: Page<F>, now: [Shape], open: [bool], m: usize, i: usize)
+    requires is_seat_of(p.kids.tree.store, m, i) &&
+        are_more(p.shapes, now) &&
+        is_more(p.kids.tree.open, open)
+    ensures is_paid(p.font, now, p.kids.tree.store, open, p.kids.count.s, p.a, m, i) &&
+        is_level_right(now, p.kids.tree.store, open, p.kids.count.s, p.a, m, i)
+{
+    let t = p.kids.tree
+    let s = p.kids.count.s
+    let l = link_of(t.store, t.open, m, i)
+    let z = name_at(t.store.batches[m], i)
+    a_link_leads_down(t, m, i)
+    its_level_tells(t, m, i)
+    it_is_sensible(p.kids.count)
+    assert is_paid(p.font, p.shapes, t.store, t.open, s, p.a, m, i) &&
+        is_level_right(p.shapes, t.store, t.open, s, p.a, m, i)
+    assert link_of(t.store, open, m, i) == l
+    what_is_paid(p.font, p.shapes, t.store, t.open, s, p.a, m, i, l, z)
+    if !p.a.stale[z] && !(l > 0 && p.a.owed[l]) {
+        assert seen(t.store.batches[m], i).shape == told(t.store.batches[m], SHAPE, i)
+        it_is_right_with_more(
+            p.font,
+            p.shapes,
+            now,
+            spot(t.store.batches[m], m),
+            seen(t.store.batches[m], i),
+            under(t.store, l),
+            l > 0,
+            p.a.pitch[m],
+            t.store.batches[m].gap as i64,
+            pitch_of(p.a, l),
+            held_of(s, p.a, l),
+            p.a.work[z]
+        )
+    }
+    it_is_paid(p.font, now, t.store, open, s, p.a, m, i, l, z)
+    it_stays_level(p.shapes, now, t.store, t.store, t.open, open, s, s, p.a, p.a, m, i, m, i)
+}
+
+impl<F: Font> Page<F> {
+    pub fn learn(mut self, move z: Shape)
+        needs Alloc
+        ensures identical(self.kids.tree.store, old(self).kids.tree.store) &&
+            identical(self.kids.tree.names, old(self).kids.tree.names) &&
+            self.kids.tree.clock == old(self).kids.tree.clock &&
+            self.kids.tree.level == old(self).kids.tree.level &&
+            self.kids.tree.depth == old(self).kids.tree.depth &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            identical(self.kids.count, old(self).kids.count) &&
+            identical(self.kids.gap, old(self).kids.gap)
+        ensures is_more(old(self).kids.tree.open, self.kids.tree.open) &&
+            identical(self.a, old(self).a) &&
+            identical(self.font, old(self).font) &&
+            are_more(old(self).shapes, self.shapes) &&
+            self.shapes.len == old(self).shapes.len + 1 &&
+            identical(self.shapes[old(self).shapes.len], old(z))
+    {
+        ghost let before = self
+        let o = z.open != NO_PART
+        self.shapes.push(move z)
+        self.kids.learn(o)
+        assert are_more(before.shapes, self.shapes)
+        ghost let t = self.kids.tree
+        assert forall m in 0..t.store.batches.len, j in 0..64: is_seat_of(t.store, m, j) implies
+            is_paid(self.font, self.shapes, t.store, t.open, self.kids.count.s, self.a, m, j) &&
+                is_level_right(
+                    self.shapes,
+                    t.store,
+                    t.open,
+                    self.kids.count.s,
+                    self.a,
+                    m,
+                    j
+                ) by it_is_right_yet(before, self.shapes, t.open, m, j)
+    }
+}
+
+ghost fn it_fits_yet<F: Font>(p: Page<F>, now: [Shape], open: [bool], m: usize, i: usize)
+    requires is_seat_of(p.kids.tree.store, m, i) &&
+        are_more(p.shapes, now) &&
+        is_more(p.kids.tree.open, open) &&
+        is_fitting(p.shapes, p.kids.tree.store, p.kids.tree.open, p.a, m, i)
+    ensures is_fitting(now, p.kids.tree.store, open, p.a, m, i)
+{
+    its_level_tells(p.kids.tree, m, i)
+    assert told(p.kids.tree.store.batches[m], SHAPE, i) < p.shapes.len as i64
+    assert link_of(p.kids.tree.store, open, m, i) ==
+        link_of(p.kids.tree.store, p.kids.tree.open, m, i)
+    it_fits_with_more(p.shapes, now, p.kids.tree.store, p.kids.tree.open, open, p.a, m, i)
+}
+
+impl<F: Font> Desk<F> {
+    pub fn learn(mut self, move z: Shape)
+        needs Alloc
+        ensures identical(self.page.kids.tree.store, old(self).page.kids.tree.store) &&
+            identical(self.page.kids.tree.names, old(self).page.kids.tree.names) &&
+            self.page.kids.tree.loose == old(self).page.kids.tree.loose &&
+            identical(self.page.kids.count, old(self).page.kids.count) &&
+            identical(self.page.kids.gap, old(self).page.kids.gap)
+        ensures identical(self.page.a, old(self).page.a) &&
+            identical(self.page.font, old(self).page.font) &&
+            are_more(old(self).page.shapes, self.page.shapes) &&
+            self.page.shapes.len == old(self).page.shapes.len + 1 &&
+            identical(self.page.shapes[old(self).page.shapes.len], old(z))
+        ensures self.sick == old(self).sick &&
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
+            identical(self.agenda, old(self).agenda)
+    {
+        ghost let before = self
+        assert forall m in 0..self.page.kids.tree.store.batches.len, i in 0..64: is_seat_of(
+            self.page.kids.tree.store,
+            m,
+            i
+        ) implies
+            is_fitting(
+                self.page.shapes,
+                self.page.kids.tree.store,
+                self.page.kids.tree.open,
+                self.page.a,
+                m,
+                i
+            )
+        self.page.learn(move z)
+        ghost let t = self.page.kids.tree
+        assert forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+            is_fitting(self.page.shapes, t.store, t.open, self.page.a, m, i) by it_fits_yet(
+                before.page,
+                self.page.shapes,
+                t.open,
+                m,
+                i
+            )
+    }
+}

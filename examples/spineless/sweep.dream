@@ -1,0 +1,571 @@
+use ends.{MOST_KIDS, MOST_LISTS}
+use agree.its_turn_is
+use batch.{FULL, LINK, SHAPE}
+use bent
+use bent.{ALL, a_long_is_short, is_swept, it_is_upright, its_level_tells, stretched}
+use change.told
+use climb.a_group_is_there
+use desk.{Desk, kid}
+use grown.NARROW
+use knowing.a_group_has_a_kid
+use ledger.list_of
+use look.LIMIT
+use pool.FAR
+use read.is_ready
+use rooms.an_owner_is_there
+use rows.{noted, takes_up}
+use sense.{ADDED, it_is_sensible, it_makes_sense, no_gap, nth, turn_of}
+use sizes.LARGE
+use store.{BATCHES, is_seat_of}
+use summed.{begins_there, start_at}
+use swept.{a_run_is_swept, one_more_is_swept, swept, two_sweeps}
+use trace.{Step, is_there, is_traced, one_box_up, one_group_up, where_it_begins}
+use upright.{a_group_is_upright, a_leaf_is_upright, a_run_is_upright, is_upright}
+use worth.{Font, seen}
+
+const MOST_FAR: i64 = 1 << 60
+
+ghost fn is_swept_to<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    id: usize,
+    row: bool,
+    t: i64,
+    lo: i64,
+    hi: i64,
+    sum: i64
+) -> bool
+    requires n < BATCHES && id < MOST_LISTS
+{
+    sum ==
+        swept(
+            d.page.shapes,
+            d.page.kids.count.s.kid[id],
+            d.page.a.note,
+            row,
+            d.page.a.pitch[n],
+            t,
+            lo,
+            hi
+        )
+}
+
+ghost fn a_run_is_swept_to<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    id: usize,
+    row: bool,
+    t: i64,
+    lo: i64,
+    r: usize,
+    w: i64
+)
+    requires is_ready(d) &&
+        is_there(d, n, r) &&
+        d.page.kids.tree.store.batches[n].count as usize > FULL &&
+        id == list_of(d.page.kids.count.s, n) &&
+        lo == d.page.kids.count.s.base[n] &&
+        w == takes_up(d.page.shapes, seen(d.page.kids.tree.store.batches[n], 0), row, t)
+    ensures is_swept_to(
+        d,
+        n,
+        id,
+        row,
+        t,
+        lo,
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, r),
+        (w + d.page.kids.tree.store.batches[n].gap as i64) * r as i64
+    )
+{
+    let s = d.page.kids.count.s
+    let a = d.page.a
+    let b = d.page.kids.tree.store.batches[n]
+    it_is_upright(d)
+    a_run_is_upright(d.page.shapes, d.page.kids.tree, s, a, n, id, 0)
+    let e = seen(b, 0)
+    let at = begins_there(d.page.kids.tree, s, n, r)
+    where_it_begins(d, n, r)
+    assert at == lo + r as i64
+    assert forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < at implies
+        noted(a.note, s.kid[id][i]).shape == e.shape &&
+            noted(a.note, s.kid[id][i]).long == e.long by a_run_is_upright(
+                d.page.shapes,
+                d.page.kids.tree,
+                s,
+                a,
+                n,
+                id,
+                i
+            )
+    a_run_is_swept(d.page.shapes, s.kid[id], a.note, row, a.pitch[n], t, lo, at, e)
+    let n0 = at - lo
+    let v = w + a.pitch[n]
+    assert v * n0 == (w + b.gap as i64) * r as i64
+}
+
+ghost fn a_product_is_small(v: i64, r: i64)
+    requires 0 - (1 << 32) <= v && v <= 1 << 32 && 0 <= r && r <= LARGE as i64
+    ensures 0 - (1 << 59) <= v * r && v * r <= 1 << 59
+{
+    assert 0 - (1 << 32) * r <= v * r && v * r <= (1 << 32) * r
+}
+
+impl<F: Font> Desk<F> {
+    fn part_of_run(self, n: usize, r: usize, t: i64, row: bool) -> i64
+        requires is_ready(self) &&
+            is_there(self, n, r) &&
+            self.page.kids.tree.store.batches[n].count as usize > FULL &&
+            NARROW <= t &&
+            t <= LIMIT + 1
+        ensures is_swept_to(
+            self,
+            n,
+            list_of(self.page.kids.count.s, n),
+            row,
+            t,
+            self.page.kids.count.s.base[n],
+            begins_there(self.page.kids.tree, self.page.kids.count.s, n, r),
+            result
+        ) && 0 - (1 << 59) <= result && result <= 1 << 59
+    {
+        ghost let s = self.page.kids.count.s
+        ghost let id = list_of(s, n)
+        assert is_seat_of(self.page.kids.tree.store, n, 0) &&
+            told(self.page.kids.tree.store.batches[n], SHAPE, 0) > 0 &&
+            told(self.page.kids.tree.store.batches[n], SHAPE, 0) <
+                self.page.shapes.len as i64 by a_seat_of_that_run(self, n, id)
+        let z = self.page.kids.tree.store.shape(n, 0) as usize
+        let own = if row { self.page.shapes[z].w } else { self.page.shapes[z].h }
+        let w = stretched(self.page.kids.tree.store.long(n, 0), own, t)
+        let gap = self.page.kids.tree.store.batches[n].gap as i64
+        assert w ==
+            takes_up(self.page.shapes, seen(self.page.kids.tree.store.batches[n], 0), row, t)
+        assert self.page.kids.tree.store.batches[n].count as usize <= LARGE
+        assert 0 - (1 << 59) <= (w + gap) * r as i64 &&
+            (w + gap) * r as i64 <= 1 << 59 by a_product_is_small(w + gap, r as i64)
+        assert is_swept_to(
+            self,
+            n,
+            id,
+            row,
+            t,
+            s.base[n],
+            begins_there(self.page.kids.tree, s, n, r),
+            (w + gap) * r as i64
+        ) by a_run_is_swept_to(self, n, id, row, t, s.base[n], r, w)
+        (w + gap) * r as i64
+    }
+}
+
+ghost fn a_seat_of_that_run<F: Font>(d: Desk<F>, n: usize, id: usize)
+    requires is_ready(d) &&
+        is_there(d, n, 0) &&
+        d.page.kids.tree.store.batches[n].count as usize > FULL &&
+        id == list_of(d.page.kids.count.s, n)
+    ensures is_seat_of(d.page.kids.tree.store, n, 0) &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, 0) > 0 &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, 0) < d.page.shapes.len as i64
+{
+    it_is_upright(d)
+    a_run_is_upright(d.page.shapes, d.page.kids.tree, d.page.kids.count.s, d.page.a, n, id, 0)
+}
+
+ghost fn one_group_more<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    id: usize,
+    row: bool,
+    t: i64,
+    lo: i64,
+    r: usize,
+    l: usize,
+    sum: i64,
+    more: i64
+)
+    requires is_ready(d) &&
+        is_there(d, n, r) &&
+        d.page.kids.tree.store.batches[n].count as usize <= FULL &&
+        d.page.kids.tree.level[n] > 0 &&
+        r < d.page.kids.tree.store.batches[n].count as usize &&
+        id == list_of(d.page.kids.count.s, n) &&
+        lo == d.page.kids.count.s.base[n]
+    requires is_swept_to(
+        d,
+        n,
+        id,
+        row,
+        t,
+        lo,
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, r),
+        sum
+    ) &&
+        l as i64 == nth(d.page.kids.tree.store.batches[n], LINK, r) &&
+        l < d.page.kids.tree.store.batches.len &&
+        l < BATCHES &&
+        is_swept(d.page.shapes, d.page.kids.count.s, d.page.a, l, row, t, more)
+    ensures is_swept_to(
+        d,
+        n,
+        id,
+        row,
+        t,
+        lo,
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, r + 1),
+        sum + more
+    )
+{
+    let s = d.page.kids.count.s
+    it_is_upright(d)
+    a_group_is_upright(d.page.shapes, d.page.kids.tree, s, d.page.a, n, r, l)
+    where_it_begins(d, n, r)
+    where_it_begins(d, n, r + 1)
+    let at = begins_there(d.page.kids.tree, s, n, r)
+    let to = begins_there(d.page.kids.tree, s, n, r + 1)
+    assert at == s.base[l] && to == s.base[l] + s.size[l] && list_of(s, l) == id
+    two_sweeps(d.page.shapes, s.kid[id], d.page.a.note, row, d.page.a.pitch[n], t, lo, at, to)
+}
+
+ghost fn one_box_more<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    id: usize,
+    row: bool,
+    t: i64,
+    lo: i64,
+    r: usize,
+    sum: i64,
+    w: i64
+)
+    requires is_ready(d) &&
+        is_there(d, n, r) &&
+        d.page.kids.tree.store.batches[n].count as usize <= FULL &&
+        d.page.kids.tree.level[n] == 0 &&
+        r < d.page.kids.tree.store.batches[n].count as usize &&
+        id == list_of(d.page.kids.count.s, n) &&
+        lo == d.page.kids.count.s.base[n]
+    requires is_swept_to(
+        d,
+        n,
+        id,
+        row,
+        t,
+        lo,
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, r),
+        sum
+    ) &&
+        w ==
+            takes_up(
+                d.page.shapes,
+                seen(
+                    d.page.kids.tree.store.batches[n],
+                    turn_of(d.page.kids.tree.store.batches[n], r)
+                ),
+                row,
+                t
+            )
+    ensures is_swept_to(
+        d,
+        n,
+        id,
+        row,
+        t,
+        lo,
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, r + 1),
+        sum + w + d.page.kids.tree.store.batches[n].gap as i64
+    )
+{
+    let s = d.page.kids.count.s
+    let e = seen(d.page.kids.tree.store.batches[n], turn_of(d.page.kids.tree.store.batches[n], r))
+    it_is_upright(d)
+    a_leaf_is_upright(d.page.shapes, d.page.kids.tree, s, d.page.a, n, r, id)
+    where_it_begins(d, n, r)
+    let at = begins_there(d.page.kids.tree, s, n, r)
+    assert at == lo + r as i64 && begins_there(d.page.kids.tree, s, n, r + 1) == at + 1
+    one_more_is_swept(d.page.shapes, s.kid[id], d.page.a.note, row, d.page.a.pitch[n], t, lo, at, e)
+}
+
+ghost fn nothing_is_swept<F: Font>(d: Desk<F>, n: usize, id: usize, row: bool, t: i64, lo: i64)
+    requires is_there(d, n, 0) && id < MOST_LISTS && lo == d.page.kids.count.s.base[n]
+    ensures is_swept_to(
+        d,
+        n,
+        id,
+        row,
+        t,
+        lo,
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, 0),
+        0
+    )
+{}
+
+ghost fn that_link<F: Font>(d: Desk<F>, n: usize, j: usize, r: usize)
+    requires is_ready(d) &&
+        is_there(d, n, r) &&
+        r < 64 &&
+        j == turn_of(d.page.kids.tree.store.batches[n], r) &&
+        is_seat_of(d.page.kids.tree.store, n, j) &&
+        d.page.kids.tree.store.batches[n].count as usize <= FULL &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, j) == 0
+    ensures told(d.page.kids.tree.store.batches[n], LINK, j) ==
+        nth(d.page.kids.tree.store.batches[n], LINK, r) &&
+        0 < told(d.page.kids.tree.store.batches[n], LINK, j) &&
+        told(d.page.kids.tree.store.batches[n], LINK, j) <
+            d.page.kids.tree.store.batches.len as i64 &&
+        told(d.page.kids.tree.store.batches[n], LINK, j) < BATCHES as i64 &&
+        d.page.kids.tree.store.batches[told(
+            d.page.kids.tree.store.batches[n],
+            LINK,
+            j
+        ) as usize].count > 0
+{
+    a_group_is_there(d, n, j)
+    a_group_has_a_kid(d, n, j)
+}
+
+impl<F: Font> Desk<F> {
+    fn part_of(self, n: usize, c: usize, t: i64, row: bool) -> Option<i64>
+        requires is_ready(self) && is_there(self, n, c) && NARROW <= t && t <= LIMIT + 1
+        ensures result is Some(v) implies
+            is_swept_to(
+                self,
+                n,
+                list_of(self.page.kids.count.s, n),
+                row,
+                t,
+                self.page.kids.count.s.base[n],
+                begins_there(self.page.kids.tree, self.page.kids.count.s, n, c),
+                v
+            ) && 0 - (1 << 59) <= v && v <= 1 << 59
+    {
+        if self.page.kids.tree.store.batches[n].count as usize > FULL {
+            return Some(self.part_of_run(n, c, t, row))
+        }
+        ghost let s = self.page.kids.count.s
+        ghost let id = list_of(s, n)
+        ghost let lo = s.base[n]
+        let gap = self.page.kids.tree.store.batches[n].gap as i64
+        var sum = 0
+        assert is_swept_to(
+            self,
+            n,
+            id,
+            row,
+            t,
+            lo,
+            begins_there(self.page.kids.tree, s, n, 0),
+            0
+        ) by nothing_is_swept(self, n, id, row, t, lo)
+        var r = 0usize
+        while r < c
+            invariant r <= c &&
+                0 - (1 << 58) <= sum &&
+                sum <= 1 << 58 &&
+                is_swept_to(
+                    self,
+                    n,
+                    id,
+                    row,
+                    t,
+                    lo,
+                    begins_there(self.page.kids.tree, s, n, r),
+                    sum
+                )
+        {
+            let j = self.page.kids.tree.store.slot(n, r)
+            assert turn_of(self.page.kids.tree.store.batches[n], r) == j &&
+                is_seat_of(self.page.kids.tree.store, n, j)
+            let z = self.page.kids.tree.store.shape(n, j) as usize
+            ghost let was = sum
+            assert (z == 0) == (self.page.kids.tree.level[n] > 0) &&
+                self.page.kids.tree.level[n] >= 0 &&
+                z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
+            if z == 0 {
+                let l = self.page.kids.tree.store.link(n, j) as usize
+                assert l as i64 == nth(self.page.kids.tree.store.batches[n], LINK, r) &&
+                    0 < l &&
+                    l < self.page.kids.tree.store.batches.len &&
+                    l < BATCHES &&
+                    self.page.kids.tree.store.batches[l].count > 0 by that_link(self, n, j, r)
+                let g = self.handed(l, t, row)
+                if !g.ok ||
+                    g.sum > 1 << 57 ||
+                    g.sum < 0 - (1 << 57) ||
+                    sum > 1 << 57 ||
+                    sum < 0 - (1 << 57)
+                {
+                    return None
+                }
+                assert is_swept_to(
+                    self,
+                    n,
+                    id,
+                    row,
+                    t,
+                    lo,
+                    begins_there(self.page.kids.tree, s, n, r + 1),
+                    was + g.sum
+                ) by one_group_more(self, n, id, row, t, lo, r, l, was, g.sum)
+                sum += g.sum
+            } else {
+                let v = self.page.kids.tree.store.long(n, j)
+                assert 0 <= v && v < FAR by a_long_is_short(self.page.kids.tree.store, n, j)
+                let w =
+                    stretched(v, if row { self.page.shapes[z].w } else { self.page.shapes[z].h }, t)
+                if sum > 1 << 57 || sum < 0 - (1 << 57) { return None }
+                assert is_swept_to(
+                    self,
+                    n,
+                    id,
+                    row,
+                    t,
+                    lo,
+                    begins_there(self.page.kids.tree, s, n, r + 1),
+                    was + w + self.page.kids.tree.store.batches[n].gap as i64
+                ) by one_box_more(self, n, id, row, t, lo, r, was, w)
+                sum += w + gap
+            }
+            r += 1
+        }
+        Some(sum)
+    }
+}
+
+ghost fn it_is_swept_from<F: Font>(
+    d: Desk<F>,
+    at: usize,
+    i: usize,
+    n: usize,
+    id: usize,
+    row: bool,
+    t: i64,
+    end: i64,
+    sum: i64
+) -> bool {
+    n < BATCHES &&
+        is_there(d, at, i) &&
+        at != 0 &&
+        id == list_of(d.page.kids.count.s, at) &&
+        d.page.kids.count.s.list[at] == d.page.kids.count.s.list[n] &&
+        begins_there(d.page.kids.tree, d.page.kids.count.s, at, i) <= end &&
+        end <= ADDED as i64 &&
+        is_swept_to(
+            d,
+            at,
+            id,
+            row,
+            t,
+            begins_there(d.page.kids.tree, d.page.kids.count.s, at, i),
+            end,
+            sum
+        )
+}
+
+ghost fn both_are_swept<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    id: usize,
+    row: bool,
+    t: i64,
+    lo: i64,
+    m: i64,
+    hi: i64,
+    a: i64,
+    b: i64
+)
+    requires n < BATCHES &&
+        id < MOST_LISTS &&
+        0 <= lo &&
+        lo <= m &&
+        m <= hi &&
+        hi <= ADDED as i64 &&
+        is_swept_to(d, n, id, row, t, lo, m, a) &&
+        is_swept_to(d, n, id, row, t, m, hi, b)
+    ensures is_swept_to(d, n, id, row, t, lo, hi, a + b)
+{
+    two_sweeps(
+        d.page.shapes,
+        d.page.kids.count.s.kid[id],
+        d.page.a.note,
+        row,
+        d.page.a.pitch[n],
+        t,
+        lo,
+        m,
+        hi
+    )
+}
+
+impl<F: Font> Desk<F> {
+    pub fn sweep(self, n: usize, r: usize, t: i64, row: bool) -> Option<i64>
+        requires is_ready(self) && is_there(self, n, r) && n != 0 && NARROW <= t && t <= LIMIT + 1
+        ensures result is Some(v) implies
+            v ==
+                swept(
+                    self.page.shapes,
+                    self.page.kids.count.s.kid[list_of(self.page.kids.count.s, n)],
+                    self.page.a.note,
+                    row,
+                    self.page.a.pitch[n],
+                    t,
+                    0,
+                    begins_there(self.page.kids.tree, self.page.kids.count.s, n, r)
+                )
+    {
+        ghost let s = self.page.kids.count.s
+        ghost let tr = self.page.kids.tree
+        ghost let id = list_of(s, n)
+        ghost let end = begins_there(tr, s, n, r)
+        assert s.list[n] >= 0 &&
+            0 <= s.base[n] &&
+            s.base[n] <= end &&
+            end <= ADDED as i64 by where_it_begins(self, n, r)
+        var at = n
+        var i = r
+        var sum = 0
+        loop
+            invariant it_is_swept_from(self, at, i, n, id, row, t, end, sum) &&
+                self.page.a.pitch[at] == self.page.a.pitch[n]
+        {
+            let part = if self.part_of(at, i, t, row) is Some(v) { v } else { return None }
+            if sum > MOST_FAR || sum < 0 - MOST_FAR { return None }
+            assert 0 <= s.base[at] && s.base[at] <= begins_there(tr, s, at, i) by where_it_begins(
+                self,
+                at,
+                i
+            )
+            ghost let was = sum
+            assert is_swept_to(self, at, id, row, t, s.base[at], end, part + was) by both_are_swept(
+                self,
+                at,
+                id,
+                row,
+                t,
+                s.base[at],
+                begins_there(tr, s, at, i),
+                end,
+                part,
+                was
+            )
+            sum = part + sum
+            let x = self.page.kids.tree.store.batches[at].owner as usize
+            let (m, k) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, k) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count > 0 &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, k) == at by an_owner_is_there(self.page, at, x)
+            if self.page.kids.tree.store.shape(m, k) != 0 {
+                assert s.base[at] == 0 by one_box_up(self, m, k, at)
+                return Some(sum)
+            }
+            if m == 0 { return None }
+            let q = self.page.kids.tree.store.rank(m, k)
+            assert s.list[at] == s.list[m] &&
+                self.page.a.pitch[at] == self.page.a.pitch[m] &&
+                begins_there(tr, s, m, q) == s.base[at] &&
+                m < BATCHES by one_group_up(self, m, k, at, q)
+            i = q
+            at = m
+        }
+    }
+}

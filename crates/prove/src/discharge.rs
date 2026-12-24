@@ -58,6 +58,7 @@ pub struct Engine {
     certain: FxHashMap<T, Vec<u32>>,
     pub thorough: bool,
     pub asks: bool,
+    pub one_is_enough: bool,
     pub budget: Limits,
     pub testable: FxHashSet<ExprId>,
     alive: Vec<ExprId>,
@@ -119,7 +120,7 @@ impl Engine {
         let (mut tries, mut misses) = ([0; 2], [0; 2]);
         let open = self.first_pass(o, tree, loops, obligations, facts);
         wanted_places(&o.ar, loops, open.iter().map(|i| obligations[*i].goal));
-        for ob in open.into_iter().map(|i| &obligations[i]) {
+        'all: for ob in open.into_iter().map(|i| &obligations[i]) {
             let (raw, contract) = (matches!(ob.why, Why::Raw(_)), self.must_hold(ob.why));
             let assertion = matches!(ob.why, Why::Assert(_) | Why::Exists { .. });
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
@@ -173,6 +174,9 @@ impl Engine {
                 self.deny(ob.why, facts);
                 if contract {
                     failures.push(Failure { obligation: ob.clone(), part, model });
+                    if self.one_is_enough {
+                        break 'all;
+                    }
                 }
                 if !matches!(ob.why, Why::Law(_)) {
                     break;

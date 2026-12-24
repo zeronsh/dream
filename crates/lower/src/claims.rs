@@ -20,7 +20,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn ask(&mut self, clause: ExprId, code: TrapCode, broken: Option<&str>) {
         let (body, def) = (self.body(), self.frames[self.fr].def);
-        if self.b.dead() || !crate::scan::can_be_asked(self.cx.p, self.cx.bodies, body, clause, def) {
+        if self.b.dead() || !crate::scan::can_be_asked(self.cx.p, self.cx.bodies, body, clause, def) || code == TrapCode::Unreachable && self.never_ends(clause) {
             return;
         }
         let beyond = self.b.join(0);
@@ -29,6 +29,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].beyond = before;
         self.b.goto(beyond, &[]);
         self.b.seal(beyond);
+    }
+    pub fn never_ends(&self, fact: ExprId) -> bool {
+        self.goes_too_far(self.body(), fact, self.frames[self.fr].args, &mut vec![])
+    }
+    fn goes_too_far(&self, b: &Body, e: ExprId, args: Tys, called: &mut Vec<DefId>) -> bool {
+        const MOST_TURNS: i128 = 1 << 24;
+        let mut far = match b.exprs[e].kind {
+            ExprKind::Quant { lo, hi, .. } if lo.is_some() => {
+                let ends = self.cx.fold(b, lo, args, 0).zip(self.cx.fold(b, hi, args, 0));
+                ends.is_some_and(|(lo, hi)| hi - lo > MOST_TURNS)
+            }
+            ExprKind::Call { callee: Callee::Fn { def, args: given }, .. } if self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) && !called.contains(&def) => {
+                called.push(def);
+                let given = self.cx.mono_list(given, args);
+                self.cx.bodies.contract(def).filter(|b| b.value.0.is_some()).is_some_and(|of| self.goes_too_far(of, of.value.0, given, called))
+            }
+            _ => false,
+        };
+        crate::scan::children(b, e, &mut |x| far = far || self.goes_too_far(b, x, args, called));
+        far
     }
     pub fn ask_results(&mut self, def: DefId, args: Tys, ops: &[Operand], result: Place, lay: Lay) {
         if self.b.dead() || self.frames.get(self.fr).is_none_or(|f| f.states) || matches!(result, Place::Known(_)) {
