@@ -253,6 +253,7 @@ pub fn reloaded(t: &mut Text) {
     let step = t.r.range(0, 2) as i64;
     let [turns, step] = [turns, step].map(|k| t.i64(k));
     let x = t.v(format_args!("call @f(v0, {turns}, {step})"));
+    t.line(format_args!("store {turns}, v0 + 0 align 8"));
     t.end(&x);
 }
 

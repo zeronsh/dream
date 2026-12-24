@@ -23,6 +23,19 @@ pub fn mutate(m: &mut Module, r: &mut Rng, changes: usize) {
             }
         }
     }
+    keep_places_unseen(m);
+}
+
+fn keep_places_unseen(m: &mut Module) {
+    let numbers = |f: &Function| f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::PtrToInt | CastOp::Bitcast, _, v) if f.ty(v).is_ptr()));
+    if !m.bodies.iter().flatten().any(numbers) {
+        return;
+    }
+    for i in m.bodies.iter_mut().flatten().flat_map(|f| f.insts.iter_mut()) {
+        if let Inst::Load(.., m) | Inst::Store(.., m) | Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = &mut i.op {
+            m.flags &= !Mem::VOLATILE;
+        }
+    }
 }
 
 fn change(m: &mut Module, r: &mut Rng) -> bool {
