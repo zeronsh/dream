@@ -78,6 +78,7 @@ impl Reader {
                 });
                 let inside = self.choices();
                 assert!(self.eat(")"), "a group is not closed");
+                assert!(!matches!(kind, Some((false, _))) || inside.iter().flatten().all(|n| matches!(n, Node::One(..) | Node::Any)), "what stands before has one character for each part");
                 match kind {
                     Some((ahead, wanted)) => Node::Look { ahead, wanted, inside },
                     None => Node::Group(inside, number),
@@ -164,7 +165,7 @@ impl Matcher<'_> {
                 }
             }),
             Node::Look { ahead, wanted, inside } => {
-                let found = if *ahead { self.choice(inside, at, &mut |_, _| true) } else { at > 0 && self.choice(inside, at - 1, &mut |_, end| end == at) };
+                let found = if *ahead { self.choice(inside, at, &mut |_, _| true) } else { inside.iter().any(|c| c.len() <= at && self.all(c, at - c.len(), &mut |_, end| end == at)) };
                 found == *wanted && then(self, at)
             }
             Node::Repeat(inside, least, most) => {
@@ -219,6 +220,9 @@ fn patterns() {
     assert_eq!(first("(a|b)+c", "xabac").as_deref(), Some("abac a"));
     assert_eq!(first("\\b\\d[\\d_]*(?:\\.\\d+)?\\b", "a1 1_0.25").as_deref(), Some("1_0.25"));
     assert_eq!(first("(?<!\\.)\\bif\\b(?!x)", "a.if gif if").as_deref(), Some("if"));
+    assert_eq!(first("(?<![<=] |\\()by", "<= by (by by").as_deref(), Some("by"));
+    assert_eq!(first("(?<=[<=] |\\()by.", "by <= by1").as_deref(), Some("by1"));
+    assert_eq!(first("(?<![<=] |\\()by", "= by (by"), None);
     assert_eq!(first("(x)?y$", "zy\n").as_deref(), Some("y -"));
     assert_eq!(first("[^\\s\\w,]|\\b(?:fn|in)\\b", "a, in").as_deref(), Some("in"));
     assert_eq!(first("(?:a*)*b", "aaac"), None);
