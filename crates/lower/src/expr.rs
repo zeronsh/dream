@@ -1859,6 +1859,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.copy_for(id);
                     return self.owned_closure(id, l.ty);
                 }
+                if l.is_owned_fn() {
+                    let (p, held) = (self.eval(a, None), self.lay_of(a));
+                    return self.own_held_closure(p, held, l.ty);
+                }
                 self.eval(a, dst)
             }
         }

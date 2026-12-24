@@ -1080,8 +1080,39 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ty = self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))));
         let cl = self.lay(ty);
         let env = self.frames[self.fr].env;
-        if self.cx.lies_in_place(ty) {
-            return self.closure_in_place(id, env, cl, to);
+        self.own_closure_of(self.fr, id, env, cl, to)
+    }
+    pub fn own_held_closure(&mut self, p: Place, cl: Lay, to: Ty) -> Place {
+        if self.b.dead() {
+            return Place::Val(Vals::dead(2));
+        }
+        if let Place::Known(k) = p
+            && let Known::Closure { frame, id, env, .. } = self.known[k as usize].clone()
+        {
+            return self.own_closure_of(frame, id, env, cl, to);
+        }
+        let ptr = if self.cx.lies_in_place(cl.ty) {
+            let word = self.b.pointer();
+            let at = self.word_in_place();
+            let whole = self.pointer(at);
+            let none = self.b.iconst(word, 0);
+            self.b.store(none, whole, 0, Mem::natural(word));
+            self.put(at, p, cl);
+            self.b.load(word, whole, 0, Mem::natural(word))
+        } else if cl.zero() {
+            self.dangling(cl)
+        } else {
+            let ptr = self.allocate(cl);
+            if !self.b.dead() {
+                self.put(Addr::ptr(ptr), p, cl);
+            }
+            ptr
+        };
+        self.with_table(ptr, crate::behind::Content::Value(cl.ty), Some(to))
+    }
+    fn own_closure_of(&mut self, frame: usize, id: ClosureId, env: u32, cl: Lay, to: Ty) -> Place {
+        if self.cx.lies_in_place(cl.ty) {
+            return self.closure_in_place(frame, id, env, cl, to);
         }
         let ptr = if cl.zero() {
             self.dangling(cl)
@@ -1089,21 +1120,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.allocate(cl)
         };
         let start = self.writebacks.len();
-        self.build_closure(self.fr, id, env, cl, Some(Addr::ptr(ptr)));
+        self.build_closure(frame, id, env, cl, Some(Addr::ptr(ptr)));
         if self.writebacks.len() > start {
             self.writebacks.truncate(start);
             self.start_over_in_memory();
         }
-        self.with_table(ptr, crate::behind::Content::Value(ty), Some(to))
+        self.with_table(ptr, crate::behind::Content::Value(cl.ty), Some(to))
     }
-    fn closure_in_place(&mut self, id: ClosureId, env: u32, cl: Lay, to: Ty) -> Place {
+    fn closure_in_place(&mut self, frame: usize, id: ClosureId, env: u32, cl: Lay, to: Ty) -> Place {
         let word = self.b.pointer();
         let at = self.word_in_place();
         let whole = self.pointer(at);
         let none = self.b.iconst(word, 0);
         self.b.store(none, whole, 0, Mem::natural(word));
         let start = self.writebacks.len();
-        self.build_closure(self.fr, id, env, cl, Some(at));
+        self.build_closure(frame, id, env, cl, Some(at));
         if self.writebacks.len() > start {
             self.writebacks.truncate(start);
             self.start_over_in_memory();
