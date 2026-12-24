@@ -598,7 +598,9 @@ fn write_float_with(
 ) {
     let start = out.mark()
     let scientific = spec.kind() == b'e'
-    if spec.plus() && !negative { out.byte(b'+') }
+    if spec.plus() && !negative && !(exponent == format.infinite && fraction != 0) {
+        out.byte(b'+')
+    }
     if exponent == format.infinite || spec.precision().is_none && !scientific {
         write_float(mut out, negative, fraction, exponent, format, spec.kind() == b'?')
     } else {
@@ -1333,6 +1335,8 @@ test "floats survive a round trip" {
 
 test "floats with a width" {
     expect "[{1.5:8.2}] [{1.005:.1}]" == "[    1.50] [1.0]"
+    expect "[{f64.NAN:+}] [{-f64.NAN:+06.1}] [{f64.INFINITY:+}] [{-0.0:+05.1}]" ==
+        "[nan] [   nan] [+inf] [-00.0]"
 }
 
 test "the shortest digits of a number" {

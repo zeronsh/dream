@@ -308,7 +308,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             (false, None) => self.find_method(display, "fmt", l.ty).or_else(|| self.find_method(dbg, "debug", l.ty)),
             (false, Some(_)) => self.find_method(display, "fmt_with", l.ty),
             (true, None) => self.find_method(dbg, "debug", l.ty),
-            (true, Some(s)) if matches!(l.ty.kind(), TyKind::Int(_) | TyKind::Float(_)) => return self.show(w, p, l, false, Some(s & !KIND)),
+            (true, Some(s)) if matches!(l.ty.kind(), TyKind::Int(_) | TyKind::Float(_)) => return self.show(w, p, l, false, Some(s)),
             (true, Some(s)) if s & !ONLY_WHERE == 0 => return self.show_padded(w, p, l, s),
             (true, Some(_)) => None,
         };

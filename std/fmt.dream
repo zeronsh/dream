@@ -471,7 +471,9 @@ fn write_hex(mut out: Fmt, x: u64, least: usize, step: u16) {
 fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, spec: Spec) {
     let start = out.mark()
     let kind = spec.kind()
-    let digits = if kind == b'x' || kind == b'X' || kind == b'b' || kind == b'o' {
+    let in_bits = kind == b'x' || kind == b'X' || kind == b'b' || kind == b'o'
+    if negative && !in_bits { out.byte(b'-') } else if spec.plus() { out.byte(b'+') }
+    let digits = if in_bits {
         let digits = out.mark()
         match kind {
             b'x' => {
@@ -490,7 +492,6 @@ fn write_int_with(mut out: Fmt, magnitude: u64, wrapped: u64, negative: bool, sp
         }
         digits + if spec.alternate() { 2 } else { 0 }
     } else {
-        if negative { out.byte(b'-') } else if spec.plus() { out.byte(b'+') }
         let digits = out.mark()
         write_u64(mut out, magnitude)
         digits
@@ -529,7 +530,11 @@ fn write_int_spec<T: Int>(mut out: Fmt, x: T, spec: Spec) {
     let width = T.bit_width()
     let wrapped = if width == 64 { x.widen() } else { x.widen() & (1 << width) - 1 }
     let kind = spec.kind()
-    if (kind == b'x' || kind == b'X') && !spec.alternate() && (spec.zero() || spec.width() == 0) {
+    if (kind == b'x' || kind == b'X') &&
+        !spec.alternate() &&
+        !spec.plus() &&
+        (spec.zero() || spec.width() == 0)
+    {
         write_hex(mut out, wrapped, spec.width(), if kind == b'x' { 39 } else { 7 })
         return
     }
@@ -849,6 +854,8 @@ test "integer specs" {
     expect "[{42:5}] [{42:<5}] [{42:^5}] [{42:05}] [{-42:05}] [{42:+}]" ==
         "[   42] [42   ] [ 42  ] [00042] [-0042] [+42]"
     expect "{7:*>4}{7:-<4}" == "***77---"
+    expect "{255:+x} {5u8:+08b} {8:+#o} {-1i8:+X} {10:+#06x} [{7:+4x}]" ==
+        "+ff +0000101 +0o10 +FF +0x00a [  +7]"
 }
 
 test "hexadecimal numbers of every width" {
