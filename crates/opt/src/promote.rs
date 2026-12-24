@@ -469,7 +469,8 @@ impl Promoter<'_> {
         let cfg = self.cfg;
         let nb = self.f.blocks.len();
         let nv = self.var_types.len();
-        let words = nv.div_ceil(64);
+        let parts = self.parts_of_cells();
+        let words = parts.count.div_ceil(64);
         let mut uses = vec![0u64; nb * words];
         let mut defs = vec![0u64; nb * words];
         let mut def_blocks: Vec<Vec<Block>> = vec![vec![]; nv];
@@ -477,13 +478,16 @@ impl Promoter<'_> {
             let row = b.0 as usize * words;
             for k in 0..self.f.blocks[b].insts.len() {
                 let op = self.f.insts[self.f.blocks[b].insts[k]].op;
-                self.touched_cells(&op, |var, size_matches, write| {
-                    let (w, bit) = (row + var as usize / 64, 1u64 << (var % 64));
-                    if (!write || !size_matches) && defs[w] & bit == 0 {
-                        uses[w] |= bit;
+                self.touched_cells(&op, |var, bytes, write| {
+                    for (part, _) in parts.of(var).filter(|p| p.1 & bytes != 0) {
+                        let (w, bit) = (row + part / 64, 1u64 << (part % 64));
+                        if write {
+                            defs[w] |= bit;
+                        } else if defs[w] & bit == 0 {
+                            uses[w] |= bit;
+                        }
                     }
-                    if write && defs[w] & bit == 0 {
-                        defs[w] |= bit;
+                    if write && def_blocks[var as usize].last() != Some(&b) {
                         def_blocks[var as usize].push(b);
                     }
                 });
@@ -527,7 +531,7 @@ impl Promoter<'_> {
             let mut work = std::mem::take(&mut def_blocks[var]);
             while let Some(d) = work.pop() {
                 for &b in &frontier[d.0 as usize] {
-                    let live = live_in[b.0 as usize * words + var / 64] >> (var % 64) & 1 != 0;
+                    let live = parts.of(var as u32).any(|(part, _)| live_in[b.0 as usize * words + part / 64] >> (part % 64) & 1 != 0);
                     if placed[b.0 as usize] != var as u32 && live {
                         placed[b.0 as usize] = var as u32;
                         let v = self.f.add_param(b, self.var_types[var]);
@@ -567,11 +571,47 @@ impl Promoter<'_> {
         r.e.flush_leaves();
     }
 
-    fn touched_cells(&self, op: &Inst, mut f: impl FnMut(u32, bool, bool)) {
+    fn parts_of_cells(&self) -> Parts {
+        let nv = self.var_types.len();
+        let (mut written, mut cuts) = (vec![0u64; nv], vec![1u64; nv]);
+        for &b in &self.cfg.rpo {
+            for i in &self.f.blocks[b].insts {
+                self.touched_cells(&self.f.insts[*i].op, |var, bytes, write| {
+                    let past = bytes.trailing_zeros() + bytes.count_ones();
+                    cuts[var as usize] |= 1 << bytes.trailing_zeros() | 1u64.checked_shl(past).unwrap_or(0);
+                    if write {
+                        written[var as usize] |= bytes;
+                    }
+                });
+            }
+        }
+        let mut parts = Parts { starts: vec![], bytes: vec![], count: 0 };
+        for var in 0..nv {
+            parts.starts.push(parts.bytes.len());
+            let whole = first_bytes(self.var_types[var].bytes());
+            let mut left = cuts[var] & whole;
+            while left != 0 {
+                let from = left & left.wrapping_neg();
+                left &= left - 1;
+                let to = if left == 0 { whole } else { (left & left.wrapping_neg()) - 1 };
+                let part = to & !(from - 1);
+                if part & written[var] != 0 {
+                    parts.bytes.push(part);
+                }
+            }
+        }
+        parts.count = parts.bytes.len();
+        parts.starts.push(parts.count);
+        parts
+    }
+
+    fn touched_cells(&self, op: &Inst, mut f: impl FnMut(u32, u64, bool)) {
         let mut range = |p: Value, off: i64, len: u32, write: bool| {
             if let Origin::At(s, o) = self.at(p) {
-                for c in cells_in(&self.slots[s.0 as usize].cells, (o + off) as u32, len) {
-                    f(c.var, c.lo as i64 >= o + off && c.hi as i64 <= o + off + len as i64, write);
+                let lo = (o + off) as u32;
+                for c in cells_in(&self.slots[s.0 as usize].cells, lo, len) {
+                    let (from, to) = (lo.max(c.lo) - c.lo, lo.saturating_add(len).min(c.hi) - c.lo);
+                    f(c.var, first_bytes(to) & !first_bytes(from), write);
                 }
             }
         };
@@ -589,6 +629,20 @@ impl Promoter<'_> {
     }
 }
 
+struct Parts {
+    starts: Vec<usize>,
+    bytes: Vec<u64>,
+    count: usize,
+}
+impl Parts {
+    fn of(&self, var: u32) -> impl Iterator<Item = (usize, u64)> + '_ {
+        (self.starts[var as usize]..self.starts[var as usize + 1]).map(|k| (k, self.bytes[k]))
+    }
+}
+
+fn first_bytes(n: u32) -> u64 {
+    if n >= 64 { u64::MAX } else { (1 << n) - 1 }
+}
 fn bytes_like(t: Type) -> Type {
     if t.is_vector() { Type::I8.vec(t.bytes()) } else { Type::I8 }
 }
