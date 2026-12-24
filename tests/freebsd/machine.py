@@ -27,7 +27,7 @@ ALONE = {"budget", "cost", "waiting", "growth", "memory"}
 NEED_RUST = {"gpu"}
 LIMIT = 3600
 SURROUNDINGS = "ulimit -s 8192 && PATH=/usr/local/bin:$PATH DREAM_WAITS_FOR_STD=1"
-TOOLS = {"node": "node", "git": "git", "python3": "python3", "objdump": "binutils", "bash": "bash"}
+TOOLS = {"bin/node": "node", "bin/git": "git", "bin/python3": "python3", "bin/objdump": "binutils", "bin/bash": "bash", "lib/libvulkan.so.1": "vulkan-loader", "lib/libvulkan_lvp.so": "mesa-dri"}
 
 FIRST_START = """#!/bin/sh
 pw useradd -n {user} -u 1000 -m -d /home/{user} -s /bin/sh -G wheel
@@ -171,7 +171,7 @@ def send(programs):
 
 
 def bring_tools():
-    if there(" && ".join(f"test -x /usr/local/bin/{t}" for t in TOOLS), stdout=subprocess.DEVNULL).returncode != 0:
+    if there(" && ".join(f"test -e /usr/local/{t}" for t in TOOLS), stdout=subprocess.DEVNULL).returncode != 0:
         there(f"env ASSUME_ALWAYS_YES=yes PKG_RWHICH_DATABASE=no pkg install -y {' '.join(TOOLS.values())}", user="root", check=True, stdout=subprocess.DEVNULL)
 
 

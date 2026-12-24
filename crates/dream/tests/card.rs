@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 
 #[path = "common/foreign.rs"]
 mod shared;
