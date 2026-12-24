@@ -1864,8 +1864,13 @@ impl Fs for OsFs {
         if before.is_same_file(about) { return }
         let had = if before.kind is Regular { before.size } else { 0 }
         if on_macos() && had > 0 { self.cut(target, 0)? }
-        let most = if about.size == 0 { u64.MAX } else { about.size }
-        let copied = match try pour(source, target, most, true) {
+        let poured = if about.size == 0 && about.kind is Regular {
+            provide Fs = OsFs {}
+            try pour_in_blocks(source, target, u64.MAX)
+        } else {
+            try pour(source, target, if about.size == 0 { u64.MAX } else { about.size }, true)
+        }
+        let copied = match poured {
             Ok(n) => n
             Err(e) => {
                 if had > 0 { let _ = try self.cut(target, 0) }

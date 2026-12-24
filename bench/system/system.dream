@@ -84,6 +84,7 @@ fn files(what: str, reps: usize, folder: str) -> u64
             for _ in 0..reps { Fs.save(made, bytes)? }
         }
         "copy_small" => for _ in 0..reps { Fs.copy(small, made)? }
+        "copy_empty" => for _ in 0..reps { Fs.copy(below(folder, "many/file0"), made)? }
         "copy_large" => for _ in 0..reps { Fs.copy(large, made)? }
         "map_large" => for _ in 0..reps {
             let mapped = whole(large)?
