@@ -191,6 +191,8 @@ impl Machine for A64 {
     const MASKS: bool = false;
     const ONE_WAY_FIRST: bool = true;
     const PAIRS_ACCESSES: bool = true;
+    const COPIES_WAIT: bool = true;
+    const LOOKS_BACK: bool = true;
     const CASES_OF_A_TABLE: usize = 7;
     const TABLES_HAVE_ADDRESSES: bool = true;
     const FILLS: Option<i64> = Some(64);

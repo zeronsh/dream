@@ -4,6 +4,7 @@ use crate::machine::Bits;
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan, SELDOM};
 use crate::turns;
+use dream_cpu::Cpu;
 use std::ops::Range;
 
 const SHARES: [f32; 4] = [SELDOM / 64.0, SELDOM / 16.0, SELDOM / 4.0, SELDOM];
@@ -172,7 +173,7 @@ const SEARCH: u32 = 4096;
 const MOST_REGS: usize = Bits::BITS as usize;
 type Score = [f32; MOST_REGS];
 
-pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> {
+pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu) -> Option<Coloring> {
     let n = p.frags.len();
     let mut c = Colorer {
         f,
@@ -201,7 +202,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         c.mend()?;
     }
     c.out.pieces.sort_by_key(|p| (p.frag, p.start));
-    turns::fewer(f, p, &mut c.out, &c.links, &c.fixed, &c.halves_lost);
+    turns::fewer(f, p, &mut c.out, &c.links, &c.fixed, &c.halves_lost, cpu);
     Some(c.out)
 }
 

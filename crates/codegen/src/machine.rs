@@ -141,6 +141,8 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const MASKS: bool;
     const ONE_WAY_FIRST: bool = false;
     const PAIRS_ACCESSES: bool = false;
+    const COPIES_WAIT: bool = false;
+    const LOOKS_BACK: bool = false;
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
     const JUMPS_THROUGH_MEMORY: bool = false;

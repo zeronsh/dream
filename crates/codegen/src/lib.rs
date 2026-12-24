@@ -216,7 +216,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }
-        let Some(colors) = color::color(f, fl, &plan) else { continue };
+        let Some(colors) = color::color(f, fl, &plan, cx.cpu) else { continue };
         let a = resolve::resolve(f, live, &mut plan, &colors);
         if cx.check {
             check::check(f, fl, live, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;

@@ -1,6 +1,7 @@
-use crate::color::{Coloring, FixedUse, Groups, UNSET};
+use crate::color::{Coloring, FixedUse, Groups, Piece, SPLIT, UNSET};
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan};
+use dream_cpu::Cpu;
 
 const FARTHEST: usize = 48;
 const PATIENCE: usize = 12;
@@ -8,6 +9,7 @@ const ROUNDS: usize = 2;
 const EFFORT: usize = 256;
 const SHARE: f32 = 1e-3;
 const CLOSED: u32 = u32::MAX;
+const LINKS: usize = 96;
 
 fn all_at(regs: &[u8], wanted: u8, mut found: impl FnMut(usize)) {
     const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
@@ -57,11 +59,12 @@ struct Turn {
     from: u8,
 }
 
-pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Groups<(u32, f32)>, fixed: &[FixedUse], halves_lost: &[(u32, u128)]) {
+pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Groups<(u32, f32)>, fixed: &[FixedUse], halves_lost: &[(u32, u128)], cpu: &Cpu) {
     let n = p.frags.len();
     let mut again = vec![true; n];
     let mut wishing = wishes(p, &out.reg, links, &again);
-    if wishing.is_empty() {
+    let chains = if M::COPIES_WAIT { chains(f, p, cpu) } else { vec![] };
+    if wishing.is_empty() && chains.is_empty() {
         return;
     }
     let fixed_of = Groups::new(n, fixed.iter().enumerate().filter(|(_, x)| x.frag != MEM).map(|(k, x)| (x.frag, k as u32)));
@@ -75,7 +78,36 @@ pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Gro
         }
         wishing = wishes(p, &t.out.reg, links, &again);
     }
+    t.left = LINKS * chains.len() * EFFORT;
+    chains.into_iter().for_each(|(i, x, d)| t.go_on(i, x, d));
     t.settle();
+}
+
+fn chains<M: Machine>(f: &MFunc<M>, p: &Plan, cpu: &Cpu) -> Vec<(u32, u32, u32)> {
+    let mut all = vec![];
+    let mut after: Vec<u32> = vec![];
+    for d in f.blocks.iter().filter(|d| d.depth > 0) {
+        let changes = |i: &u32| {
+            let ops = f.opnds(&f.insts[*i as usize]);
+            ops.first().is_some_and(|o| o.con == Con::Tied && o.arg == 1 && f.class(o.v) == Class::Vec)
+        };
+        if d.insts.clone().filter(changes).nth(1).is_none() {
+            continue;
+        }
+        after.resize(p.frags.len(), 0);
+        let from = all.len();
+        for i in d.insts.clone().rev() {
+            let ins = &f.insts[i as usize];
+            let (defs, uses) = p.op_frag[ins.range()].split_at(ins.ndefs as usize);
+            let own = M::latency(ins, cpu) + defs.iter().filter(|x| **x != MEM).map(|x| after[*x as usize]).max().unwrap_or(0);
+            if changes(&i) && defs[0] != MEM && uses[0] != MEM && own >= after[uses[0] as usize] && after[uses[0] as usize] > 0 {
+                all.push((i, uses[0], defs[0]));
+            }
+            uses.iter().filter(|x| **x != MEM).for_each(|x| after[*x as usize] = after[*x as usize].max(own));
+        }
+        all[from..].reverse();
+    }
+    all
 }
 
 fn meet(p: &Plan, i: u32, j: u32) -> bool {
@@ -269,6 +301,51 @@ impl<M: Machine> Turner<'_, M> {
         pulled.clear();
         (self.trail, self.pulled) = (trail, pulled);
         best.1 > 0
+    }
+
+    fn go_on(&mut self, i: u32, x: u32, d: u32) {
+        let (at, whole) = (2 * i + 1, *self.frag(x));
+        let (a, b) = (self.reg(x), self.reg(d));
+        if self.left == 0 || !self.movable(x) || !self.movable(d) || a == b || whole.start >= at - 1 || whole.end <= at || !(at - 1..=at).contains(&self.frag(d).start) || !self.fixed_of.at(x).is_empty() {
+            return;
+        }
+        let known = self.open(whole.block);
+        let room = &self.rooms[known];
+        let leaves = |j: u32| self.p.exit[whole.block.0 as usize].iter().any(|e| e.1 == j);
+        let free = |q: u32| room.busy[(q - room.start) as usize] & (1 << a | 1 << b) == 0;
+        let mut moved = vec![(x, a, at, whole.end), (d, b, at, self.frag(d).end)];
+        let mut k = 0;
+        while let Some(&(j, own, start, end)) = moved.get(k) {
+            k += 1;
+            let other = a ^ b ^ own;
+            if leaves(j) || k > LINKS || j != x && (!self.movable(j) || j != d && self.frag(j).start < at || !self.fits(room, j, other)) {
+                return;
+            }
+            self.left = self.left.saturating_sub((room.last - room.first) as usize);
+            all_at(&self.out.reg[room.first as usize..room.last as usize], other, |k| {
+                let j = room.first + k as u32;
+                let y = self.frag(j);
+                if y.start < end && start < y.end && moved.iter().all(|m| m.0 != j) {
+                    moved.push((j, other, y.start, y.end));
+                }
+            });
+        }
+        let taken = (room.first..room.last).any(|j| j != d && self.reg(j) == b && self.movable(j) && (self.frag(j).start..self.frag(j).end).contains(&(at - 1)));
+        let lost = self.halves_lost.iter().any(|h| (at..whole.end).contains(&h.0) && h.1 >> b & 1 != 0);
+        if taken || lost || !(at - 1..whole.end).all(free) {
+            return;
+        }
+        for (j, own, ..) in &moved[1..] {
+            self.out.reg[*j as usize] = a ^ b ^ own;
+        }
+        self.out.reg[x as usize] = SPLIT;
+        let place = self.out.pieces.partition_point(|p| p.frag < x);
+        self.out.pieces.splice(place..place, [Piece { frag: x, start: whole.start, end: at, reg: Reg(a) }, Piece { frag: x, start: at, end: whole.end, reg: Reg(b) }]);
+        let room = &mut self.rooms[known];
+        for q in whole.start..whole.end {
+            room.busy[(q - room.start) as usize] |= 1 << if q < at { a } else { b };
+        }
+        room.busy[(at - 1 - room.start) as usize] |= 1 << b;
     }
 
     fn settle(&mut self) {

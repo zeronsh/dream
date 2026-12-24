@@ -119,7 +119,16 @@ pub fn resolve<M: Machine>(f: &MFunc<M>, live: &Live, p: &mut Plan, c: &Coloring
     r.operands();
     r.block_moves();
     r.edge_moves();
+    if M::LOOKS_BACK {
+        r.leave_what_is_there();
+    }
     r.out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Content {
+    Constant(u32, u8),
+    Other(u32),
 }
 
 pub fn slot_bytes(b: u8) -> u8 {
@@ -208,6 +217,59 @@ impl<M: Machine> Resolver<'_, M> {
                     Loc::Reg(self.c.at(frag, 2 * i as u32 + late as u32))
                 };
             }
+        }
+    }
+
+    fn leave_what_is_there(&mut self) {
+        let f = self.f;
+        let mut others = 0;
+        let mut fresh = || {
+            others += 1;
+            Content::Other(others)
+        };
+        let mut at = 0;
+        for d in f.blocks.iter() {
+            let end = at + self.out.before[at..].partition_point(|b| b.0 < d.insts.end);
+            if end - at < 2 {
+                at = end;
+                continue;
+            }
+            let mut held: [Content; Bits::BITS as usize] = std::array::from_fn(|_| fresh());
+            for i in d.insts.clone() {
+                while at < end && self.out.before[at].0 == i {
+                    let (_, from, to) = self.out.before[at];
+                    let mut kept = from;
+                    for k in from..to {
+                        let s = self.out.steps[k as usize];
+                        let brought = match (s.src, s.dst) {
+                            (Loc::Reg(r), Loc::Reg(d)) if s.swap => {
+                                held.swap(r.0 as usize, d.0 as usize);
+                                held[d.0 as usize]
+                            }
+                            (Loc::Reg(r), _) => held[r.0 as usize],
+                            (Loc::Remat(c), _) => Content::Constant(c, s.bytes),
+                            _ => fresh(),
+                        };
+                        if let (Loc::Reg(d), false) = (s.dst, s.swap) {
+                            if held[d.0 as usize] == brought {
+                                continue;
+                            }
+                            held[d.0 as usize] = brought;
+                        }
+                        self.out.steps[kept as usize] = s;
+                        kept += 1;
+                    }
+                    self.out.before[at].2 = kept;
+                    at += 1;
+                }
+                let ins = &f.insts[i as usize];
+                let locs = &self.out.loc[ins.range()];
+                let exchanged = (ins.ndefs > 0 && f.opnds(ins)[0].con == Con::Tied && locs[ins.ndefs as usize..].contains(&locs[0])).then_some(&locs[ins.ndefs as usize..]);
+                let written = locs[..ins.ndefs as usize].iter().chain(exchanged.into_iter().flatten());
+                let written = written.filter_map(|l| if let Loc::Reg(r) = l { Some(*r) } else { None });
+                written.chain(f.clobbers(ins).iter()).for_each(|r| held[r.0 as usize] = fresh());
+            }
+            at = end;
         }
     }
 

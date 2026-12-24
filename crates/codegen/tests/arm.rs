@@ -542,3 +542,42 @@ fn the_target_of_a_tail_call_outlives_the_frame() {
     assert!(at("mov x16, x") < at("ldp "), "{all:#?}");
     assert_eq!(all.last().unwrap(), "br x16", "{all:#?}");
 }
+#[test]
+fn what_changes_goes_on_in_its_register_and_who_reads_the_old_value_takes_the_copy() {
+    let step = |k: usize| format!("  v{} = sha.hash v{}, v{}, v10\n  v{} = sha.hashsecond v{}, v{}, v10\n", 22 + 2 * k, 20 + 2 * k, 21 + 2 * k, 23 + 2 * k, 21 + 2 * k, 20 + 2 * k);
+    let steps: String = (0..6).map(step).collect();
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: i64) -> i32x4 {{\nb0:\n  v2 = iconst.i64 0\n  v3 = iconst.i64 1\n  v4 = load.i32x4 v0 + 0\n  v5 = load.i32x4 v0 + 16\n  jump b1(v2, v4, v5)\nb1(v6: i64, v20: i32x4, v21: i32x4):\n  v9 = addr v0 + v6 * 8 + 32\n  v10 = load.i32x4 v9 + 0\n{steps}  v11 = add v20, v32\n  v12 = add v21, v33\n  v7 = add v6, v3\n  v8 = cmp.ne v7, v1\n  br v8, b1(v7, v11, v12), b2\nb2:\n  v13 = xor v11, v12\n  ret v13\n}}\n"));
+    let register = |l: &String| l.split([' ', ',', '.']).find(|w| w.len() > 1 && w[1..].parse::<u8>().is_ok()).map(|w| w[1..].to_string());
+    let mut copied = vec![];
+    let mut late = 0;
+    for l in &all {
+        if l.starts_with("mov v") {
+            copied.push(register(l));
+        } else if l.starts_with("sha256h ") {
+            late += copied.contains(&register(l)) as usize;
+            copied.clear();
+        }
+    }
+    assert!(late <= 1 && all.iter().filter(|l| l.starts_with("sha256h ")).count() == 6, "{late}: {all:#?}");
+}
+#[test]
+fn what_a_register_still_holds_is_not_brought_again() {
+    let table: String = (0..4).map(|k| format!("  v{} = vconst.i8x16 x{}\n", 10 + k, (0..16).map(|i| format!("{:02x}", (16 * k + i) ^ 0x5a)).collect::<String>())).collect();
+    let bytes = |b: u8| format!("{b:02x}").repeat(16);
+    let lookup = |n: usize| {
+        let at = |k: usize| 100 * n + k;
+        let parts: String = (0..4usize)
+            .map(|k| {
+                let place = if k == 0 { at(1) } else { at(10 + k) };
+                let moved = if k == 0 { String::new() } else { format!("  v{} = vconst.i8x16 x{}\n  v{} = add v{}, v{}\n", at(20 + k), bytes((16 * k as u8).wrapping_neg()), at(10 + k), at(1), at(20 + k)) };
+                let joined = if k == 0 { String::new() } else { format!("  v{} = or v{}, v{}\n", at(50 + k), if k == 1 { at(40) } else { at(49 + k) }, at(40 + k)) };
+                format!("{moved}  v{} = uaddsat v{place}, v9\n  v{} = shufbytes v{}, v{}\n{joined}", at(30 + k), at(40 + k), 10 + k, at(30 + k))
+            })
+            .collect();
+        format!("  v{} = load.i8x16 v1 + {}\n{parts}  store v{}, v1 + {}\n", at(1), 16 * n, at(53), 16 * n)
+    };
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr) {{\nb0:\n  v9 = vconst.i8x16 x{}\n{table}{}{}{}  ret\n}}\n", bytes(0x70), lookup(1), lookup(2), lookup(3)));
+    let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+    assert_eq!(count("tbl"), 3, "{all:#?}");
+    assert_eq!((count("ldr q"), count("mov v")), (5, 0), "{all:#?}");
+}
