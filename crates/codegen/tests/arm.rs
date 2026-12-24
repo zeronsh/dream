@@ -244,6 +244,24 @@ fn what_one_instruction_does_takes_one() {
 }
 
 #[test]
+fn a_checked_sum_of_words_is_not_extended_again() {
+    for (op, name) in [("ovf.sadd", "adds"), ("ovf.uadd", "adds"), ("ovf.ssub", "subs"), ("ovf.usub", "subs")] {
+        let all = names("apple-m1", &format!("func @main(v0: ptr, v1: i32, v2: i32) -> i64 {{\nb0:\n  v3, v4 = {op} v1, v2\n  br v4, b1, b2\nb1:\n  v5 = iconst.i64 0\n  ret v5\nb2:\n  v6 = zext.i64 v3\n  store v6, v0 + 0\n  ret v6\n}}\n"));
+        let at = all.iter().position(|l| l.starts_with(name)).unwrap_or_else(|| panic!("{all:#?}"));
+        let stored = all.iter().position(|l| l.starts_with("str ")).unwrap_or_else(|| panic!("{all:#?}"));
+        assert!(!all[at..stored].iter().any(|l| l.starts_with("mov") && !l.contains('#') || l.starts_with("uxtw") || l.starts_with("ubfx")), "{op}: {all:#?}");
+    }
+}
+
+#[test]
+fn a_product_that_overflowed_is_extended() {
+    let text = "func @main(v0: ptr) -> i64 {\nb0:\n  v1 = load.i32 v0 + 0\n  v2 = load.i32 v0 + 4\n  v3, v4 = ovf.umul v1, v2\n  v5 = zext.i64 v3\n  v6 = zext.i64 v4\n  store v6, v0 + 8\n  ret v5\n}\n";
+    let all = names("apple-m1", text);
+    let at = all.iter().position(|l| l.starts_with("umull")).unwrap_or_else(|| panic!("{all:#?}"));
+    assert!(all[at..].iter().any(|l| l.starts_with("mov w")), "{all:#?}");
+}
+
+#[test]
 fn a_carry_stays_in_the_flags_from_one_word_to_the_next() {
     let words = "v1 = load.i64 v0 + 0; v2 = load.i64 v0 + 8; v3 = load.i64 v0 + 16; ";
     let adds = "v4, v5 = ovf.uadd v1, v2; v6, v7 = carry.add v2, v3, v5; v8, v9 = carry.add v3, v1, v7; ";

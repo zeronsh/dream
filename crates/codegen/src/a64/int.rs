@@ -255,6 +255,7 @@ impl Isel<'_, A64> {
         if ty == Type::I32 {
             return match op {
                 Inst::Ck(o, ..) => o != CkOp::SMul,
+                Inst::Ovf(o, ..) => !matches!(o, CkOp::SMul | CkOp::UMul),
                 Inst::Bin(..) | Inst::Load(..) | Inst::Select(..) | Inst::Iconst(..) | Inst::Un(..) | Inst::Extract(..) => true,
                 Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::FpToSi | CastOp::FpToUi, ..) => true,
                 Inst::Cast(CastOp::Trunc, _, x) => self.ty(x) == Type::I64 && self.possible_bits(x) >> 32 == 0,
