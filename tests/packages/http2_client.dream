@@ -3,9 +3,7 @@ use std.time.seconds
 use std.address.Address
 use std.fakenet.{FakeNet, Weather}
 use http.hpack.{Table, write_field}
-use http.{
-    Call, ClientSettings, Connection, HttpError, Reply, Request, Response, Settings, serve
-}
+use http.{Call, ClientSettings, Connection, HttpError, Reply, Request, Response, Settings, serve}
 use std.net.{Net}
 use std.os.{FakeClock, IoError}
 use std.task.{Cancelled, Task, TaskIo}
@@ -230,4 +228,29 @@ test "a client believes no server that breaks the rules" {
     ])
     expect answered_by(short)? is None
     expect answered_by(short, Call { method: "HEAD" })?.unwrap().status == 200
+}
+
+test "an answer that was whole stays whole, whatever the server says about the rest" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let settings = frame(SETTINGS, 0, 0, [])
+    let much: Vec<u8> = [b'x'; 400_000]
+    let told =
+        |status: str| frame(HEADERS, 4, 1, fields([(":status", status), ("content-length", "2")]))
+    let early = joined([
+        settings.clone(),
+        told("413"),
+        frame(DATA, 1, 1, b"no"),
+        frame(RESET, 0, 1, [0, 0, 0, 0])
+    ])
+    let answer = answered_by(early, Call { method: "POST", body: much })?.unwrap()
+    expect answer.status == 413 && answer.text()? == "no"
+    let empty = joined([settings.clone(), told("200"), frame(DATA, 1, 1, [])])
+    expect answered_by(empty, Call { method: "HEAD" })?.unwrap().status == 200
+    expect answered_by(empty)? is None
+    let same = joined([settings.clone(), told("304"), frame(DATA, 1, 1, [])])
+    expect answered_by(same)?.unwrap().status == 304
+    let more = joined([settings.clone(), told("200"), frame(DATA, 1, 1, b"ok")])
+    expect answered_by(more, Call { method: "HEAD" })? is None
 }
