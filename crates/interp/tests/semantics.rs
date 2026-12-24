@@ -129,6 +129,38 @@ fn dangling_slot() {
     is_ub(run(src, &[]), "no longer live");
 }
 
+struct Freeing;
+impl Host for Freeing {
+    fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
+        if args[0] == 9 {
+            return Ok(mem.alloc(64, 8)? as i64);
+        }
+        mem.free(args[1] as u64)?;
+        Ok(0)
+    }
+}
+
+#[test]
+fn an_owner_gives_back_the_memory_it_was_handed() {
+    let freed = |flags: &str, before: &str| {
+        let src = format!(
+            "func @g(v0: ptr {flags}) {{\nb0:\n {before}\n v1 = iconst.i64 11\n v2 = ptrtoint.i64 v0\n v3 = syscall(v1, v2)\n ret\n}}\n\
+             func @f() {{\nb0:\n v0 = iconst.i64 9\n v1 = syscall(v0)\n v2 = inttoptr.ptr v1\n store v0, v2 + 0 align 8\n call @g(v2)\n ret\n}}\n"
+        );
+        let m = parse_module(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        verify::module(&m).unwrap();
+        Machine::with(&m, Limits::default(), Box::new(Freeing)).ok().unwrap().call(m.find("f").unwrap(), &[])
+    };
+    let written = "v4 = iconst.i64 5\n store v4, v0 + 0 align 8";
+    for before in ["", written] {
+        assert_eq!(freed("", before), Outcome::Returned(vec![]));
+        assert_eq!(freed("noalias nonnull", before), Outcome::Returned(vec![]));
+        is_ub(freed("noalias deref 8", before), "freeing");
+    }
+    is_ub(freed("readonly", ""), "freeing");
+    is_ub(freed("noalias readonly", ""), "freeing");
+}
+
 const ALIASED: &str = "func @g(v0: ptr noalias, v1: ptr) -> i64 {\nb0:\n v2 = iconst.i64 1\n store v2, v0 + 0 align 8\n v3 = load.i64 v1 + 0 align 8\n ret v3\n}\n";
 
 #[test]

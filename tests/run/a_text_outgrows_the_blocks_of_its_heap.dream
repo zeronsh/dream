@@ -1,0 +1,18 @@
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var s = String.new()
+    var v: Vec<u8> = []
+    for i in 0..30_000u32 {
+        s.push_str("0123456789")
+        s.push('x')
+        v.extend("abc".bytes())
+        if i % 10_000 == 0 { Out.println("{s.len} {v.len}") }
+    }
+    let end = s.len - 11
+    Out.println("{s.len} {v.len} {s[end..]}")
+    s.clear()
+    s.push_str("again")
+    Out.println("{s}")
+}
