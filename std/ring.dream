@@ -258,8 +258,8 @@ impl Ring {
     @cold
     @noinline
     fn hand_over(mut self) { self.enter(0, 0) }
-    pub fn cancel(mut self, owner: usize) {
-        self.submit(Request { code: CANCEL, fd: NO_FD, at: owner }, 0)
+    pub fn cancel(mut self, owner: usize, asker: usize) {
+        self.submit(Request { code: CANCEL, fd: NO_FD, at: owner }, asker)
     }
     @inline
     pub fn next(mut self) -> Option<Completion> {
@@ -492,7 +492,7 @@ test "operations come back with their owner and their result" {
         64
     )
     ring.exchange(0, 0)
-    ring.cancel(64)
+    ring.cancel(64, 0)
     var outcome = 0
     while outcome == 0 {
         ring.exchange(FOREVER, MANY)
