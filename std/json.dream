@@ -12,7 +12,7 @@ use std.mem.take
 use std.rand.Random
 use std.os.{File, IoError, place_for_test}
 use std.simd.scan
-use std.str.{fit_int, parse_int}
+use std.str.{broken_part, fit_int, parse_int}
 
 pub enum JsonError {
     UnexpectedEnd { at: usize }
@@ -515,7 +515,10 @@ impl Reader {
         let part = self.text[self.checked..max(self.checked, self.index.next)]
         let right = str.from_utf8_prefix(part).len
         self.checked += right
-        if right < part.len && (part.len - right > 3 || self.index.ended) { fail self.mistake() }
+        let rest = part[right..]
+        if rest.len > 0 && (broken_part(rest) < rest.len || self.index.ended) {
+            fail self.mistake()
+        }
     }
     @cold
     @noinline

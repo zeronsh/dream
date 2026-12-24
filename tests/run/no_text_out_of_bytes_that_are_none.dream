@@ -1,0 +1,49 @@
+use std.json.{Json, JsonError, Reader, Writer, parse_bytes}
+
+struct First {
+    size: usize
+}
+
+impl Json for First {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("[]")
+    }
+    fn read(mut from: Reader) -> First
+        needs Alloc
+        fails JsonError
+    {
+        from.begin_list()?
+        from.next_item()?
+        let text = from.string()?
+        if !text.bytes().is_utf8() { panic("{text.len} bytes were given as text and are none") }
+        while from.next_item()? { from.skip_value()? }
+        First { size: text.len }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let parts = [
+        b"\xff", b"\xc3", b"\xe2\x82", b"\xf0\x9f", b"\xf0\x9f\x90", b"\x80", b"\xed\xa0\x80",
+        b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9f\x90\x8e"
+    ]
+    for part in parts {
+        var (read, refused) = (0, 0)
+        for size in 4070..4110usize {
+            var text: Vec<u8> = b"[\"".to_vec()
+            while text.len < size { text.push(b'a') }
+            text.extend(part)
+            text.extend(b"\",123]")
+            for _ in 0..100 { text.push(b' ') }
+            match try parse_bytes<First>(text) {
+                Ok(first) => read += (first.size == size - 2 + part.len) as i64
+                Err(BadText { at }) => refused += (at == size) as i64
+                Err(e) => Out.println("{e}")
+            }
+        }
+        Out.println("{part:?} {read} {refused}")
+    }
+}
