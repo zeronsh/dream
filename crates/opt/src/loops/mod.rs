@@ -27,7 +27,12 @@ use dream_ir::{Function, Module};
 use known::Known;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
-pub const PART: Pass = Pass { name: "part-loops", run: |b| with_loops(b, |b, k| !b.cx.opts.small && part::run(&mut b.f, k, b.cx.m)) };
+pub const PART: Pass = Pass { name: "part-loops", run: |b| {
+        if b.cx.opts.small || b.f.attrs.small || !part::is_worth_it(b) {
+            return Change::None;
+        }
+        with_loops(b, |b, k| part::run(&mut b.f, k, b.cx.m))
+    } };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
         if b.cx.opts.small || b.f.attrs.small {
             return small(&mut b.f, k, b.cx.m);

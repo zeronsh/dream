@@ -2,9 +2,10 @@ use super::alias::*;
 use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
+use crate::pm::Body;
 use crate::ssa;
 use dream_base::{BitSet, FxHashMap};
-use dream_ir::cfg::{Cfg, LoopId};
+use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 
 const FEWEST_GAINS: usize = 2;
@@ -13,7 +14,13 @@ const MOST_MERGES: usize = 64;
 const ALWAYS_COPIED: usize = 48;
 const MOST_COPIED: usize = 1024;
 const MOST_LOOPS: usize = 8;
+const LONGEST_HEAD: usize = 8;
 const OFTEN: f32 = 0.5;
+
+pub fn is_worth_it(b: &mut Body) -> bool {
+    let loops = b.loops();
+    loops.loops.ids().any(|l| may_gain(&b.f, &loops, l))
+}
 
 pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut changed = super::canon::run(f, k);
@@ -42,10 +49,10 @@ struct Plan {
 
 fn plan(f: &Function, n: &Nest, alias: &mut Alias, l: LoopId) -> Option<Plan> {
     let shape = n.shape[l].as_ref().filter(|s| !n.cold.contains(s.header.0 as usize))?;
-    let blocks = &n.loops.loops[l].blocks;
-    if !blocks.iter().any(|b| disturbs(f, *b)) {
+    if !may_gain(f, &n.loops, l) {
         return None;
     }
+    let blocks = &n.loops.loops[l].blocks;
     alias.depth = n.loops.loops[l].depth;
     let unit = |b: Block| unit_of(n, l, b);
     let often = frequencies(f, n, l);
@@ -102,6 +109,24 @@ fn plan(f: &Function, n: &Nest, alias: &mut Alias, l: LoopId) -> Option<Plan> {
     }
     let cold = blocks.iter().filter(|b| spoils(**b) && clean.contains(b.0 as usize)).all(|b| n.cold.contains(b.0 as usize));
     Some(Plan { l, copied, leaving, cold })
+}
+
+fn may_gain(f: &Function, loops: &Loops, l: LoopId) -> bool {
+    let header = loops.loops[l].header;
+    let mut found = 0;
+    let mut at = Some(header);
+    for _ in 0..LONGEST_HEAD {
+        let Some(b) = at else { break };
+        found += f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Load(..) | Inst::Check(..) | Inst::Ck(..))).count();
+        let mut inside = vec![];
+        f.successors(b, |t| {
+            if t.block != header && loops.contains(l, t.block) && !inside.contains(&t.block) {
+                inside.push(t.block);
+            }
+        });
+        at = if let [t] = inside[..] { Some(t) } else { None };
+    }
+    found >= FEWEST_GAINS && loops.loops[l].blocks.iter().any(|b| disturbs(f, *b))
 }
 
 fn disturbs(f: &Function, b: Block) -> bool {
