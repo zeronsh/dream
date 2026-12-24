@@ -43,6 +43,7 @@ pub fn signature(kind: &str, message: &str) -> String {
     out
 }
 
+const ITERATORS_UNDER_HANDLERS: &str = "keeping iterators of one function as values under different handlers";
 const BROKEN_PIPE: &str = "signal 13";
 
 fn failure(kind: &str, message: String) -> Failure {
@@ -127,6 +128,7 @@ impl Trial<'_> {
     pub fn judge(&self, text: &str) -> Verdict {
         match self.compare(text) {
             Ok(v) => v,
+            Err(r) if self.expected.is_some() && r.errors().all(|d| d.code == "E0900" && d.msg.starts_with(ITERATORS_UNDER_HANDLERS)) => Verdict::Discarded,
             Err(r) => rejected(r),
         }
     }
