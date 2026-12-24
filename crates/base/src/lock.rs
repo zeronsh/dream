@@ -26,6 +26,9 @@ mod kind {
         pub fn lock(&self) -> Held<'_, T> {
             self.try_lock().unwrap_or_else(|| self.wait())
         }
+        pub fn get_mut(&mut self) -> &mut T {
+            self.value.get_mut()
+        }
         #[cold]
         fn wait(&self) -> Held<'_, T> {
             loop {
@@ -81,6 +84,9 @@ mod kind {
         pub fn lock(&self) -> MutexGuard<'_, T> {
             self.0.lock().unwrap_or_else(|e| e.into_inner())
         }
+        pub fn get_mut(&mut self) -> &mut T {
+            self.0.get_mut().unwrap_or_else(|e| e.into_inner())
+        }
     }
 }
 
@@ -91,6 +97,11 @@ impl<T: Default> Default for Lock<T> {
         Lock::new(T::default())
     }
 }
+impl<T: Clone> Clone for Lock<T> {
+    fn clone(&self) -> Lock<T> {
+        Lock::new(self.lock().clone())
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -99,7 +110,7 @@ mod tests {
     #[test]
     fn the_allocator_and_what_lies_in_images_have_only_locks_that_never_allocate() {
         let of_std = ["Mutex", "RwLock", "Condvar", "LazyLock", "Barrier", "mpsc", "thread::park", "thread::current"];
-        let files = [("alloc.rs", include_str!("alloc.rs")), ("image.rs", include_str!("image.rs")), ("slots.rs", include_str!("slots.rs")), ("symbol.rs", include_str!("symbol.rs")), ("ty.rs", include_str!("../../thir/src/ty.rs"))];
+        let files = [("alloc.rs", include_str!("alloc.rs")), ("image.rs", include_str!("image.rs")), ("slots.rs", include_str!("slots.rs")), ("symbol.rs", include_str!("symbol.rs")), ("ty.rs", include_str!("../../thir/src/ty.rs")), ("program.rs", include_str!("../../thir/src/program.rs"))];
         for (file, text) in files {
             let code = text.split("#[cfg(test)]").next().unwrap();
             let found: Vec<&str> = of_std.into_iter().filter(|name| code.contains(name)).collect();

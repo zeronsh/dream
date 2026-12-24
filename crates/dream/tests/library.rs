@@ -13,7 +13,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn intermediate(compiler: &Path, program: &Path, output: &Path, options: &[&str]) -> Output {
-    Command::new(compiler).args(["build", "--no-cache", "--emit=ir", "-o"]).arg(output).args(options).arg(program).output().unwrap()
+    Command::new(compiler).args(["build", "--no-cache", "--emit=ir", "-o"]).arg(output).args(options).arg(program).env("DREAM_WAITS_FOR_STD", "1").output().unwrap()
 }
 
 #[test]

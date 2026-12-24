@@ -3,7 +3,7 @@ use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId};
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index, sym};
-use std::sync::Mutex;
+use dream_base::lock::Lock;
 
 newtype_index!(pub struct DefId, "d");
 
@@ -130,48 +130,40 @@ impl<T> std::ops::Index<&DefId> for DefMap<T> {
 
 type ImplKey = (DefId, Ty, Tys);
 type ImplAnswer = Option<(DefId, Tys)>;
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ImplCache {
-    shards: [Mutex<FxHashMap<ImplKey, ImplAnswer>>; 16],
-    copyable: [Mutex<FxHashMap<Ty, bool>>; 16],
-    owned: [Mutex<FxHashMap<Ty, bool>>; 16],
-}
-fn copies<K: Clone, V: Clone>(shards: &[Mutex<FxHashMap<K, V>>; 16]) -> [Mutex<FxHashMap<K, V>>; 16] {
-    shards.each_ref().map(|s| Mutex::new(s.lock().unwrap().clone()))
-}
-impl Clone for ImplCache {
-    fn clone(&self) -> ImplCache {
-        ImplCache { shards: copies(&self.shards), copyable: copies(&self.copyable), owned: copies(&self.owned) }
-    }
+    shards: [Lock<FxHashMap<ImplKey, ImplAnswer>>; 16],
+    copyable: [Lock<FxHashMap<Ty, bool>>; 16],
+    owned: [Lock<FxHashMap<Ty, bool>>; 16],
 }
 impl ImplCache {
-    fn shard(&self, k: &ImplKey) -> &Mutex<FxHashMap<ImplKey, ImplAnswer>> {
+    fn shard(&self, k: &ImplKey) -> &Lock<FxHashMap<ImplKey, ImplAnswer>> {
         &self.shards[(k.0.0 ^ k.1.0) as usize % 16]
     }
     pub fn get(&self, k: &ImplKey) -> Option<ImplAnswer> {
-        self.shard(k).lock().unwrap().get(k).copied()
+        self.shard(k).lock().get(k).copied()
     }
     pub fn put(&self, k: ImplKey, v: ImplAnswer) {
-        self.shard(&k).lock().unwrap().insert(k, v);
+        self.shard(&k).lock().insert(k, v);
     }
     pub fn copyable(&self, t: Ty) -> Option<bool> {
-        self.copyable[t.0 as usize % 16].lock().unwrap().get(&t).copied()
+        self.copyable[t.0 as usize % 16].lock().get(&t).copied()
     }
     pub fn forget_failures(&mut self) {
-        self.shards.iter_mut().for_each(|s| s.get_mut().unwrap().retain(|_, answer| answer.is_some()));
-        self.copyable.iter_mut().chain(&mut self.owned).for_each(|s| s.get_mut().unwrap().retain(|_, holds| *holds));
+        self.shards.iter_mut().for_each(|s| s.get_mut().retain(|_, answer| answer.is_some()));
+        self.copyable.iter_mut().chain(&mut self.owned).for_each(|s| s.get_mut().retain(|_, holds| *holds));
     }
     pub fn forget_copyable(&mut self) {
-        self.copyable.iter_mut().for_each(|s| s.get_mut().unwrap().clear());
+        self.copyable.iter_mut().for_each(|s| s.get_mut().clear());
     }
     pub fn owned(&self, t: Ty) -> Option<bool> {
-        self.owned[t.0 as usize % 16].lock().unwrap().get(&t).copied()
+        self.owned[t.0 as usize % 16].lock().get(&t).copied()
     }
     pub fn set_owned(&self, t: Ty, v: bool) {
-        self.owned[t.0 as usize % 16].lock().unwrap().insert(t, v);
+        self.owned[t.0 as usize % 16].lock().insert(t, v);
     }
     pub fn set_copyable(&self, t: Ty, v: bool) {
-        self.copyable[t.0 as usize % 16].lock().unwrap().insert(t, v);
+        self.copyable[t.0 as usize % 16].lock().insert(t, v);
     }
 }
 
