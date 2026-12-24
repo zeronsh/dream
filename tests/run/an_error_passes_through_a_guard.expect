@@ -1,0 +1,14 @@
+0 0
+false Some(9) Some(6) 0
+1 0
+true None None 0
+bad 0
+true None None 0
+worse 3 0
+true None None 0
+other four 0
+false Some(9) Some(6) 0
+text 0
+false Some(9) Some(6) 0
+true Some(9)
+true 5

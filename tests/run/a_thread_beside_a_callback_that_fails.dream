@@ -1,0 +1,26 @@
+use std.lock.Lock
+use std.thread.threads
+
+enum Bad { Bad }
+
+fn beside_a_thread(n: u64, look: fn(u64) -> u64) -> u64
+    needs Alloc
+{
+    let xs: Vec<u64> = [n; 1000]
+    let sum = Lock.new(0u64)
+    let result = threads(|mut t| {
+        t.start(|| {
+            for _ in 0..50 { for x in xs { sum.change(|mut s| s += x) } }
+        })
+        look(n)
+    })
+    if sum.read(|s| s) != 50000 * n { return 0 }
+    result
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let r = try beside_a_thread(2, |x| { if x == 2 { fail Bad.Bad }; x })
+    Out.print("{r is Err(_)} {beside_a_thread(3, |x| x)}\n")
+}
