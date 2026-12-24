@@ -1,0 +1,91 @@
+@noinline
+fn one(a: [i16]) -> i64 {
+    var s = 0i64
+    for x in a { s += x as i64 }
+    s
+}
+
+@noinline
+fn one_above_zero(a: [u16]) -> u64 {
+    var s = 7u64
+    for x in a { s += x as u64 }
+    s
+}
+
+@noinline
+fn two_ways(a: [i16]) -> (i64, i64) {
+    var (l, r) = (0i64, 0i64)
+    for i in 0..a.len / 2 {
+        l += a[2 * i] as i64
+        r += a[2 * i + 1] as i64
+    }
+    (l, r)
+}
+
+@noinline
+fn two_ways_above_zero(a: [u16]) -> (u64, u64) {
+    var (l, r) = (0u64, 0u64)
+    for i in 0..a.len / 2 {
+        l += a[2 * i] as u64
+        r += a[2 * i + 1] as u64
+    }
+    (l, r)
+}
+
+@noinline
+fn two_lists(a: [i16], b: [u16]) -> i64 {
+    var s = 0i64
+    for i in 0..a.len.min(b.len) { s += a[i] as i64 + b[i] as i64 }
+    s
+}
+
+@noinline
+fn slowly(a: [i16], from: usize, step: usize) -> i64 {
+    var s = 0i64
+    var i = from
+    while i < a.len {
+        s += a[i] as i64
+        i += step
+    }
+    s
+}
+
+@noinline
+fn slowly_above_zero(a: [u16], from: usize, step: usize) -> i64 {
+    var s = 0i64
+    var i = from
+    while i < a.len {
+        s += a[i] as i64
+        i += step
+    }
+    s
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var state = 1u64
+    var (low, high, any): (Vec<i16>, Vec<i16>, Vec<i16>) = ([], [], [])
+    for _ in 0..3000 {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        low.push(-32768)
+        high.push(32767)
+        any.push((state >> 40) as i16)
+    }
+    var wrong = 0
+    for a in [low.clone(), high.clone(), any.clone()] {
+        let b: Vec<u16> = a.iter().map(|x| x as u16).collect()
+        for n in (0..300usize).iter().chain((2990..3001usize).iter()) {
+            let (a, b) = (a[..n], b[..n])
+            let whole = n / 2 * 2
+            let (even, odd) = (slowly(a[..whole], 0, 2), slowly(a[..whole], 1, 2))
+            let (even_up, odd_up) = (slowly_above_zero(b[..whole], 0, 2), slowly_above_zero(b[..whole], 1, 2))
+            if one(a) != slowly(a, 0, 1) { wrong += 1 }
+            if one_above_zero(b) as i64 != slowly_above_zero(b, 0, 1) + 7 { wrong += 1 }
+            if two_ways(a) != (even, odd) { wrong += 1 }
+            if two_ways_above_zero(b) != (even_up as u64, odd_up as u64) { wrong += 1 }
+            if two_lists(a, b) != slowly(a, 0, 1) + slowly_above_zero(b, 0, 1) { wrong += 1 }
+        }
+    }
+    Out.println("{wrong} wrong, {one(low)} {one(high)} {one(any)}")
+}

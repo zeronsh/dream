@@ -773,25 +773,7 @@ impl Gen<'_> {
             }
             Shape::Gather if self.p.grouped && m.stride != 0 && count == 1 => vec![self.load_in_steps(&m, ty, lanes, mem)],
             Shape::Strided { factor, member, group } => {
-                let mut raw = vec![];
-                for j in 0..count * factor {
-                    let x = match self.group_loads.get(&(group, j)) {
-                        Some(&x) => self.recast(x, vty),
-                        None => {
-                            let mask = self.left_mask(Lanes { bytes: m.ty.bytes(), count: lanes, from: j * lanes, factor, down: false });
-                            let end = lanes * count * factor - self.p.ends_sharp.get(&group).copied().unwrap_or(0);
-                            let beyond = ((j + 1) * lanes).saturating_sub(end);
-                            let at = self.part_addr(&m, ((j * lanes) as i64 - member as i64 - beyond as i64) * size);
-                            let mut x = self.load(vty, at, mem, mask);
-                            if beyond != 0 {
-                                x = self.emit(|e| e.shuffle(x, x, (0..lanes).map(|t| if t + beyond < lanes { t + beyond } else { 0 } as u8).collect()));
-                            }
-                            self.group_loads.insert((group, j), x);
-                            x
-                        }
-                    };
-                    raw.push(x);
-                }
+                let raw = self.whole_records(&m);
                 if let Some(parts) = self.taken_apart(&raw, factor, member, group) {
                     return parts.into_iter().map(|x| self.recast(x, vty)).collect();
                 }
@@ -812,6 +794,33 @@ impl Gen<'_> {
                 out
             }
         }
+    }
+    fn whole_records(&mut self, m: &MemOp) -> Parts {
+        let Shape::Strided { factor, member, group } = m.shape else { unreachable!("records are strided") };
+        let size = m.ty.bytes() as i64;
+        let (count, lanes) = self.split(m.ty.bytes());
+        let vty = if m.ty == Type::B1 { Type::I8 } else { m.ty }.vec(lanes);
+        let mem = self.mem_flags(m);
+        let mut raw = vec![];
+        for j in 0..count * factor {
+            let x = match self.group_loads.get(&(group, j)) {
+                Some(&x) => self.recast(x, vty),
+                None => {
+                    let mask = self.left_mask(Lanes { bytes: m.ty.bytes(), count: lanes, from: j * lanes, factor, down: false });
+                    let end = lanes * count * factor - self.p.ends_sharp.get(&group).copied().unwrap_or(0);
+                    let beyond = ((j + 1) * lanes).saturating_sub(end);
+                    let at = self.part_addr(m, ((j * lanes) as i64 - member as i64 - beyond as i64) * size);
+                    let mut x = self.load(vty, at, mem, mask);
+                    if beyond != 0 {
+                        x = self.emit(|e| e.shuffle(x, x, (0..lanes).map(|t| if t + beyond < lanes { t + beyond } else { 0 } as u8).collect()));
+                    }
+                    self.group_loads.insert((group, j), x);
+                    x
+                }
+            };
+            raw.push(x);
+        }
+        raw
     }
     fn load_in_steps(&mut self, m: &MemOp, ty: Type, lanes: u32, mem: Mem) -> Value {
         let each: Parts = (0..lanes)
@@ -1473,7 +1482,9 @@ impl Gen<'_> {
                 continue;
             }
             let phis = self.red_acc[k].phis.clone();
-            let mut next = if self.folds_masks(&r) {
+            let mut next = if let Some(next) = self.added_in_halves(&r, &phis) {
+                next
+            } else if self.folds_masks(&r) {
                 let op = if r.op == RedOp::Or { BinOp::Or } else { BinOp::And };
                 let each: Parts = r.terms.iter().flat_map(|(t, _)| self.vec(*t)).collect();
                 let each = self.paired(op, each);
@@ -1534,6 +1545,58 @@ impl Gen<'_> {
         }
     }
 
+    fn added_in_halves(&mut self, r: &Red, phis: &[Value]) -> Option<Parts> {
+        const MOST: u32 = 1 << 14;
+        let exact = matches!(r.overflow, Overflow::Impossible | Overflow::Bounded);
+        let plain = r.op == RedOp::Add && self.f.ty(r.param) == Type::I64 && r.chain.len() == r.terms.len() + 1;
+        if !plain || !exact || self.left.is_some() || phis.len() < 4 || self.p.vf * r.terms.len() as u32 > MOST {
+            return None;
+        }
+        let narrow = |t: &(Value, bool)| match self.f.def_inst(t.0)? {
+            Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), _, x) if !t.1 && self.f.ty(x) == Type::I16 && self.inside(x) && !self.p.cuts.contains_key(&t.0) => Some((x, o == CastOp::Sext)),
+            _ => None,
+        };
+        let terms = r.terms.iter().map(narrow).collect::<Option<Vec<_>>>()?;
+        let mut each = vec![];
+        for (x, signed) in terms {
+            match self.half_of_records(x, signed) {
+                Some(parts) => each.extend(parts),
+                None => {
+                    let parts = self.vec(x);
+                    each.extend(self.resize_int(parts, Type::I32, signed));
+                }
+            }
+        }
+        let sum = self.paired(BinOp::Add, each);
+        let wide = self.resize_int(vec![sum], Type::I64, true);
+        let mut next = phis.to_vec();
+        for (n, x) in next.iter_mut().zip(wide) {
+            *n = self.ins(Inst::Bin(BinOp::Add, *n, x));
+        }
+        Some(next)
+    }
+    fn half_of_records(&mut self, x: Value, signed: bool) -> Option<Parts> {
+        let Def::Inst(i, _) = self.f.values[x].def else { return None };
+        let m = *self.p.mem.get(&i)?;
+        let Shape::Strided { factor: 2, member, .. } = m.shape else { return None };
+        if self.p.grouped || !matches!(self.f.insts[i].op, Inst::Load(..)) {
+            return None;
+        }
+        let (_, lanes) = self.split(4);
+        let by = self.splat_const(Type::I32, lanes, 16);
+        let low = self.splat_const(Type::I32, lanes, 0xffff);
+        let down = if signed { BinOp::AShr } else { BinOp::LShr };
+        let raw = self.whole_records(&m);
+        let half = |g: &mut Self, x: Value| {
+            let x = g.recast(x, Type::I32.vec(lanes));
+            if member == 0 && !signed {
+                return g.ins(Inst::Bin(BinOp::And, x, low));
+            }
+            let x = if member == 0 { g.ins(Inst::Bin(BinOp::Shl, x, by)) } else { x };
+            g.ins(Inst::Bin(down, x, by))
+        };
+        Some(raw.into_iter().map(|x| half(self, x)).collect())
+    }
     fn doubled(&mut self, v: Value) -> Value {
         if let Some(&x) = self.scalar.get(&v) {
             return x;
