@@ -630,7 +630,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
+            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
             t.work(redone.stats.checks as usize, "checks");
             if let Some(unlawful) = redone.unlawful {
                 program.unlawful = unlawful;
@@ -703,7 +703,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             reads.push(Read::line(at));
         }
     }
-    let Some(lowered) = timings.phase("lower", || lowered.redo(program, sources, lower_options(o, program), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || lowered.redo(program, &dream_prove::OnDemand::new(program), sources, lower_options(o, program), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     for (f, body) in &functions {

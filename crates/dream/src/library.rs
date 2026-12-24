@@ -67,7 +67,7 @@ impl Library {
         checked.reserve();
         dream_base::symbol::settle();
         dream_thir::ty::settle();
-        let loaded = Loaded { sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };
+        let loaded = Loaded { std_is_built_in: self.loaded.std_is_built_in, sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };
         Library { loaded, names: self.names.clone(), checked, made: None }
     }
 
@@ -75,7 +75,7 @@ impl Library {
         let is_embedded = place.is_none();
         let mut loader = Loader::new(Path::new(""), place, Loaded::default());
         loader.load(&[], &all_of_std())?;
-        let Loaded { mut sources, mut asts, mut diags, stamps } = loader.loaded;
+        let Loaded { mut sources, mut asts, mut diags, stamps, std_is_built_in } = loader.loaded;
         diags.extend(dream_expand::expand(&mut asts, &mut sources));
         let options = dream_sema::Options { check_all: true, ..Default::default() };
         let (mut checked, found) = dream_sema::check_after(Default::default(), &asts, &sources, options);
@@ -96,7 +96,7 @@ impl Library {
             let files = asts.len();
             asts.iter_mut().filter(|a| !RUN_BY_COMPILERS.contains(&&*sources.file(a.file()).module)).for_each(|a| a.close(written(&sources, a.file()), files));
         }
-        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps }, names, checked, made: None })
+        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps, std_is_built_in }, names, checked, made: None })
     }
 }
 

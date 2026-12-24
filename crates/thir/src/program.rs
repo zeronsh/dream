@@ -490,6 +490,9 @@ pub trait Bodies: Sync {
         self.contract(d).is_some()
     }
     fn hidden(&self, d: DefId) -> Option<Ty>;
+    fn facts(&self, d: DefId) -> &[u8] {
+        self.contract(d).map_or(&[], |b| &b.facts)
+    }
 }
 impl Bodies for Program {
     fn body(&self, d: DefId) -> Option<&Body> {

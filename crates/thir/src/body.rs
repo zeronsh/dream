@@ -448,7 +448,7 @@ impl Body {
         self.exprs[e].ty
     }
     pub fn has_fact(&self, e: ExprId, f: u8) -> bool {
-        self.facts.get(e.0 as usize).is_some_and(|x| x & f == f)
+        holds(&self.facts, e, f)
     }
     pub fn add_fact(&mut self, e: ExprId, f: u8) {
         if self.facts.len() < self.exprs.len() {
@@ -456,4 +456,8 @@ impl Body {
         }
         self.facts[e.0 as usize] |= f;
     }
+}
+
+pub fn holds(facts: &[u8], e: ExprId, f: u8) -> bool {
+    facts.get(e.0 as usize).is_some_and(|x| x & f == f)
 }

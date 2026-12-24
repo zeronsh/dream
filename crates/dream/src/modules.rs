@@ -1,5 +1,5 @@
 use dream_base::Text;
-use dream_ast::{Ast, Sheet, ItemId, ItemKind, UseTree};
+use dream_ast::{Ast, FileIdOpt, Sheet, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
 use crate::packages::{self, Access};
@@ -57,6 +57,16 @@ pub struct Loaded {
     pub asts: Vec<Sheet>,
     pub diags: Vec<Diag>,
     pub stamps: Vec<Stamp>,
+    pub std_is_built_in: bool,
+}
+
+impl Loaded {
+    fn place_std(&mut self) {
+        for m in MODULES {
+            let file = self.sources.add(m.path, m.name, Text::lasting(m.text));
+            self.asts.push(Ast { file: FileIdOpt(file), ..Ast::default() }.into());
+        }
+    }
 }
 
 pub struct Loader {
@@ -81,8 +91,12 @@ enum Lookup {
     Absent,
 }
 
+fn index_of(module: &str) -> Option<usize> {
+    MODULES.binary_search_by_key(&module, |m| m.name).ok()
+}
+
 pub fn embedded(module: &str) -> Option<&'static Embedded> {
-    MODULES.binary_search_by_key(&module, |m| m.name).ok().map(|i| &MODULES[i])
+    index_of(module).map(|i| &MODULES[i])
 }
 
 fn split(module: &str) -> Vec<String> {
@@ -114,8 +128,13 @@ pub fn package_of(modules_root: &Path) -> &Path {
 }
 
 impl Loader {
-    pub fn new(root: &Path, std_override: Option<PathBuf>, loaded: Loaded) -> Loader {
-        Loader { root: root.into(), std_override, prebuilt: !loaded.asts.is_empty(), requested: Default::default(), texts: Texts::default(), access: None, whole_packages: false, loaded }
+    pub fn new(root: &Path, std_override: Option<PathBuf>, mut loaded: Loaded) -> Loader {
+        let prebuilt = !loaded.asts.is_empty();
+        loaded.std_is_built_in = std_override.is_none();
+        if !prebuilt && loaded.std_is_built_in {
+            loaded.place_std();
+        }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), access: None, whole_packages: false, loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -265,22 +284,24 @@ impl Loader {
     }
 
     fn parse(&mut self, found: Vec<(String, Found)>) -> Vec<Vec<String>> {
-        let first = self.loaded.sources.files.len();
-        for (module, f) in found {
-            self.loaded.sources.add(f.path, module, f.text);
-        }
+        let sources = &mut self.loaded.sources;
+        let is_placed = !self.prebuilt && self.loaded.std_is_built_in;
+        let place_of = |module: &str| index_of(module).filter(|_| is_placed).map(|i| FileId(i as u32));
+        let files: Vec<FileId> = found.into_iter().map(|(module, f)| place_of(&module).unwrap_or_else(|| sources.add(f.path, module, f.text))).collect();
         let sources = &self.loaded.sources;
-        let parsed = par_map_large(sources.files.len() - first, |i| {
-            let id = FileId((first + i) as u32);
-            let file = sources.file(id);
-            let (mut ast, diags) = dream_parse::parse_file(id, file);
+        let parsed = par_map_large(files.len(), |i| {
+            let file = sources.file(files[i]);
+            let (mut ast, diags) = dream_parse::parse_file(files[i], file);
             let paths = imports(&ast, &ast.root);
             ast.speaks_c &= !file.module.starts_with("std.");
             (ast, diags, reached(&sources.packages, &file.module, paths))
         });
         let mut all = vec![];
-        for (ast, diags, paths) in parsed {
-            self.loaded.asts.push(ast.into());
+        for (file, (ast, diags, paths)) in files.into_iter().zip(parsed) {
+            match self.loaded.asts.get_mut(file.0 as usize) {
+                Some(place) => *place = ast.into(),
+                None => self.loaded.asts.push(ast.into()),
+            }
             self.loaded.diags.extend(diags);
             all.extend(paths);
         }

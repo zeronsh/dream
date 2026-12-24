@@ -139,6 +139,7 @@ pub struct Frame<'a> {
     pub fail: usize,
     pub out: usize,
     pub proven: bool,
+    pub facts: std::cell::OnceCell<&'a [u8]>,
     pub states: bool,
     pub beyond: Option<JoinId>,
     pub site: dream_base::Span,
@@ -362,7 +363,8 @@ where
         self.body().exprs[e].kind
     }
     pub fn fact(&self, e: ExprId, f: u8) -> bool {
-        self.frames[self.fr].proven && self.body().has_fact(e, f)
+        let frame = &self.frames[self.fr];
+        frame.proven && dream_thir::holds(frame.facts.get_or_init(|| self.cx.bodies.facts(frame.def)), e, f)
     }
     pub fn guard(&mut self, e: ExprId, f: u8, code: TrapCode) -> Option<TrapCode> {
         match self.fact(e, f) {
