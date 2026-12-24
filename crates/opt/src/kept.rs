@@ -642,6 +642,7 @@ impl Kept {
     }
 
     pub fn redo(&mut self, m: &mut Module, opts: &Opts, lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {
+        crate::say_for_size(m, opts);
         self.versions.wake();
         let given = &self.records.lowered.given;
         let (ids, bodies): (Vec<FuncId>, Vec<Option<Function>>) = lowered.into_iter().map(|(id, f)| (id, Some(f))).unzip();

@@ -940,6 +940,20 @@ fn a_program_that_begins_and_ends_to_move_tasks_is_built_as_a_clean_one() {
 }
 
 #[test]
+fn what_std_asks_about_size_is_answered_after_an_edit_too() {
+    let dir = fresh("edits-size");
+    let main = |n: usize, sorts: &str| format!("fn times(n: u32) -> u32 {{ n * {n} }}\n\nfn main()\n    needs Out, Alloc\n{{\n    var c = [3u32, 1, times(2)]\n{sorts}    Out.println(\"{{c:?}}\")\n}}\n");
+    let how = MODES[1];
+    for (n, sorts) in [(1, ""), (2, "    c.sort_by(|a, b| b.cmp(a))\n"), (3, "    c.sort_by(|a, b| b.cmp(a))\n"), (4, "    c.sort()\n")] {
+        save(&dir, &vec![("main.dream".into(), main(n, sorts))]);
+        let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+        assert!(reused == clean && clean.code == Some(0), "{n}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        wait_for_new_states(&dir);
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-unlawful");
     let kinds = |eq: &str, inner: &str| {
