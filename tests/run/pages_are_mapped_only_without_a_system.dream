@@ -1,0 +1,10 @@
+use std.paging.Mapped
+
+fn main()
+    needs Out
+{
+    Out.print("before")
+    let pages = Mapped.new(1 << 38, 4096)
+    Out.print("{pages.bytes().len}")
+    pages.unmap()
+}

@@ -1,0 +1,10 @@
+use std.bare.Bell
+
+fn main()
+    needs Out, Alloc
+{
+    let bell = Bell.new()
+    Out.print("{bell.take()}")
+    bell.ring()
+    Out.print("rung")
+}
