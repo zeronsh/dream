@@ -1,0 +1,25 @@
+error[E0205]: `Named` is not copyable, and it is only borrowed here
+  --> tests/fail/a_variable_would_copy_a_given_place.dream:15:13
+   |
+15 |     var n = w.named()
+   |             ^^^^^^^^^
+   = use it in place, or `w.named().clone()` it to get a value of your own
+
+error[E0507]: `p.x` cannot be changed
+  --> tests/fail/a_variable_would_copy_a_given_place.dream:23:5
+   |
+22 |     let p = w.first()
+   |         - declared with `let`; write `var p` to make it mutable
+23 |     p.x = 5
+   |     ^^^
+   = try: var p = w.first()
+
+error[E0507]: `n.name` cannot be changed
+  --> tests/fail/a_variable_would_copy_a_given_place.dream:25:5
+   |
+24 |     let n = w.named()
+   |         - a read-only borrow; bind it with `mut n` over a `mut` value
+25 |     n.name = ""
+   |     ^^^^^^
+
+3 errors; `dream explain E0205` tells more

@@ -113,6 +113,22 @@ impl<'a> Fcx<'a> {
         let arms = self.body.arms.extend([Arm { pat: p, guard: ExprId::NONE, body }]);
         self.push(ExprKind::Match { scrut: v, mode: Mode::Mut, arms }, ty, s.span)
     }
+    fn copied_from_a_given_place(&mut self, pat: ast::PatId, init: ExprId, before: Span) -> ExprId {
+        let ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } = self.ast.pats[pat].kind else { return init };
+        let lent = self.lent_by_call(init);
+        let TyKind::MutRef(what) = self.shallow_ty(lent).kind() else { return init };
+        if self.is_place(lent) || matches!(self.s.infer.shallow(what).kind(), TyKind::Slice(_) | TyKind::Str) || what.is_lent_behind() {
+            return init;
+        }
+        let from = self.body.exprs[init].span;
+        let n = name.sym;
+        self.diags.push(
+            Diag::error("E0024", from, format!("this gives a place, of which `var {n}` would be a copy"))
+                .note(format!("`let {n} = mut ..` changes what lies there; for a copy that changes on its own write its type: `var {n}: ..`"))
+                .replace(before, format!("let {n} = mut ")),
+        );
+        self.error(from)
+    }
     fn stmt_diverges(&self, s: &Stmt) -> bool {
         match s.kind {
             StmtKind::Expr(e) => self.body.exprs[e].ty == Ty::NEVER,
@@ -171,6 +187,7 @@ impl<'a> Fcx<'a> {
                 } else {
                     self.expr_to(init, want)
                 };
+                let init = if mutable && (want == NO || matches!(want.kind(), TyKind::MutRef(_))) { self.copied_from_a_given_place(pat, init, Span::new(span.lo, self.ast.exprs[at].span.lo)) } else { init };
                 let borrows = !mutable && self.is_place(init) && !matches!(self.ast.exprs[at].kind, E::Move(_));
                 let by = if borrows { pat::By::Borrow } else { pat::By::Value };
                 if !borrows {

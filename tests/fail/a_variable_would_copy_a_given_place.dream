@@ -1,0 +1,41 @@
+struct Point { x: i64, y: i64 }
+
+struct Named { name: String }
+
+struct World { points: Vec<Point>, names: Vec<Named> }
+
+impl World {
+    fn first(mut self) -> mut Point { self.points[0] }
+    fn named(mut self) -> mut Named { self.names[0] }
+}
+
+fn moves(mut w: World) {
+    var p = w.first()
+    p.x = 5
+    var n = w.named()
+    n.name = ""
+    var q: mut Point = w.first()
+    q.y = 1
+}
+
+fn only_looks(mut w: World) {
+    let p = w.first()
+    p.x = 5
+    let n = w.named()
+    n.name = ""
+}
+
+fn right(mut w: World) -> i64 {
+    let p = mut w.first()
+    p.x = 5
+    var copy: Point = w.first()
+    copy.x += 1
+    copy.x + w.first().x
+}
+
+fn main() needs Out {
+    var w = World { points: [], names: [] }
+    moves(mut w)
+    only_looks(mut w)
+    Out.println("{right(mut w)}")
+}

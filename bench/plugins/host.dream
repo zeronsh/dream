@@ -39,7 +39,7 @@ foreign let registry: Registry = Registry {
 foreign let host: Host = Host { version: 3, user: None, add, ask }
 
 foreign fn add(user: ptr<Registry>, name: ptr<u8>, run: Run, state: ptr<u8>) -> i32 {
-    var r = user.place()
+    let r = mut user.place()
     if r.count == 64 { return -1 }
     r.commands[r.count] = Command {
         name: name.address(),

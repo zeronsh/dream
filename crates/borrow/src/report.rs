@@ -535,6 +535,19 @@ impl<'a> Checker<'a> {
             let l = &self.b.locals[LocalId(pl.root)];
             let n = l.name;
             let by_a_pattern = l.kind == LocalKind::Var && !self.b.stmts.raw.iter().any(|s| s.span.lo <= l.span.lo && l.span.hi <= s.span.hi && matches!(s.kind, StmtKind::Let { pat, .. } if self.b.pats[pat].span.lo <= l.span.lo && l.span.hi <= self.b.pats[pat].span.hi));
+            let root = LocalId(pl.root);
+            let declared = self.b.stmts.raw.iter().find(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, .. } if local == root)));
+            let given = declared.and_then(|s| match s.kind {
+                StmtKind::Let { init, .. } if init.is_some() => {
+                    let lent = if let ExprKind::Coerce(Coercion::Through, x) = self.b.exprs[init].kind { x } else { init };
+                    let gives = matches!(self.b.exprs[lent].ty.kind(), TyKind::MutRef(_)) && !matches!(self.b.exprs[lent].kind, ExprKind::Local(_));
+                    gives.then(|| self.span(init))
+                }
+                _ => None,
+            });
+            if let Some(at) = given {
+                return self.report(d.label(l.span, format!("only looks at the place it is given; `let {n} = mut ..` changes what lies there")).insert_before(at, "mut "));
+            }
             d = match l.kind {
                 LocalKind::Var if by_a_pattern => d.label(l.span, format!("bound by this pattern; write `mut {n}` in it to change it")).insert_before(l.span, "mut "),
                 LocalKind::Var => d.label(l.span, format!("declared with `let`; write `var {n}` to make it mutable")),
@@ -542,8 +555,6 @@ impl<'a> Checker<'a> {
                 LocalKind::Param(Mode::Move) => d.label(l.span, format!("bind it with `var {n} = move {n}` to change it")),
                 _ => d.label(l.span, format!("a read-only borrow; bind it with `mut {n}` over a `mut` value")),
             };
-            let root = LocalId(pl.root);
-            let declared = self.b.stmts.raw.iter().find(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, .. } if local == root)));
             d = match (l.kind, declared) {
                 (LocalKind::Var, Some(s)) if s.span.lo < l.span.lo => {
                     let ghost = self.b.locals[root].ty.as_adt().is_some_and(|x| self.p.lang.items.get(&dream_base::sym::GHOST) == Some(&x.0));

@@ -1482,7 +1482,7 @@ impl Worker {
             if !folder || step is Skip || depth >= walk.max_depth { continue }
             let child =
                 self.new_node(node.address(), slice_from_raw(name_at, len), depth, prefix + len + 1)
-            var c = child.place()
+            let c = mut child.place()
             c.id = id
             c.root = node.peek().root
             c.linked = linked
