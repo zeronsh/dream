@@ -1,0 +1,59 @@
+use std.collections.{MinHeap, Slab}
+
+enum Stopped { Early }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a long text with the number {n}"
+}
+
+fn pairs(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var v: Vec<String> = []
+    for i in 0..n { v.push(text(i / 2)) }
+    v
+}
+
+fn counted(mut left: usize)
+    fails Stopped
+{
+    if left == 0 { fail Early }
+    left -= 1
+}
+
+test "neighbours that are equal" {
+    provide Alloc = Heap {}
+    for n in 0..9usize {
+        var v = pairs(n)
+        v.dedup()
+        expect v.len == n.div_ceil(2) && v.iter().enumerate().all(|(i, x)| x == text(i))
+    }
+}
+
+test "neighbours with equal keys, also when the key is not given" {
+    provide Alloc = Heap {}
+    for limit in 0..20usize {
+        var v = pairs(9)
+        var left = limit
+        v.dedup_by_key(|x| { counted(mut left)?; x.bytes()[x.len - 1] }) catch { Early => {} }
+        expect v.len == 9 - min(limit / 2, 8).div_ceil(2) && v[0] == text(0) && v[v.len - 1] == text(4)
+    }
+}
+
+test "sets, heaps and slabs that are cleared" {
+    provide Alloc = Heap {}
+    var set = Set.from_iter(pairs(40).into_iter())
+    set.retain(|x| x != text(3) && x != text(5))
+    expect set.len() == 18 && !set.contains(text(3)) && set.contains(text(4))
+    var heap = MinHeap.from_vec(pairs(9))
+    heap.clear()
+    heap.push(text(1))
+    expect heap.len() == 1
+    var slab: Slab<String> = Slab.new()
+    for x in pairs(9).into_iter() { slab.insert(move x) }
+    slab.remove(3)
+    slab.clear()
+    expect slab.is_empty() && slab.insert(text(7)) == 0
+}

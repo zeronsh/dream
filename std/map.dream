@@ -977,6 +977,14 @@ pub fn set_remove_freeing<K: Hash + Eq>(mut s: Set<K>, key: view K) -> bool
     map_remove_freeing(mut s.map, key).is_some()
 }
 
+@lang("Set.retain_freeing")
+@internal
+pub fn set_retain_freeing<K: Hash + Eq>(mut s: Set<K>, keep: fn(K) -> bool)
+    needs Alloc
+{
+    map_retain_freeing(mut s.map, |k, _| keep(k))
+}
+
 @lang("Map.drop")
 @inline
 @internal
@@ -1058,6 +1066,7 @@ impl<K: Hash + Eq> Set<K> {
         let Set { map } = move self
         for (k, _) in map.into_iter() { yield k }
     }
+    @lang("Set.retain")
     pub fn retain(mut self, keep: fn(K) -> bool) {
         self.map.retain(|k, _| keep(k))
     }

@@ -5,7 +5,7 @@ use std.mem.{dangling, replace}
 use std.memory.{inside, owned, ready}
 use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
-use std.vec.Vec
+use std.vec.{Vec, vec_clear_freeing}
 
 @lang("Deque")
 @sealed
@@ -264,6 +264,7 @@ impl<T: Ord> MinHeap<T> {
     pub fn iter(self) -> Iter<view T> {
         for x in self.items { yield x }
     }
+    @lang("MinHeap.clear")
     pub fn clear(mut self) {
         self.items.clear()
     }
@@ -317,6 +318,14 @@ impl<T: Ord> MinHeap<T> {
         }
         p.add(i).store(move held)
     }
+}
+
+@lang("MinHeap.clear_freeing")
+@internal
+pub fn min_heap_clear_freeing<T>(mut h: MinHeap<T>)
+    needs Alloc
+{
+    vec_clear_freeing(mut h.items)
 }
 
 pub struct Reverse<T> {
@@ -466,6 +475,7 @@ impl<T> Slab<T> {
     pub fn contains(self, id: u32) -> bool {
         self.get(id) is Some(_)
     }
+    @lang("Slab.clear")
     pub fn clear(mut self) {
         self.entries.clear()
         self.free = NO_ENTRY
@@ -497,6 +507,15 @@ impl<T> Slab<T> {
             if self.entries[i] is Used(x) { yield (i as u32, x) }
         }
     }
+}
+
+@lang("Slab.clear_freeing")
+@internal
+pub fn slab_clear_freeing<T>(mut s: Slab<T>)
+    needs Alloc
+{
+    vec_clear_freeing(mut s.entries)
+    s.clear()
 }
 
 test "deque" {

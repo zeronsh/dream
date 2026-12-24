@@ -250,6 +250,7 @@ impl<T> Vec<T> {
             seen +%= 1
         }
     }
+    @lang("Vec.dedup")
     pub fn dedup(mut self)
         where T: Eq
     {
@@ -267,6 +268,7 @@ impl<T> Vec<T> {
         }
         self.len = kept
     }
+    @lang("Vec.dedup_by_key")
     pub fn dedup_by_key<K: Eq>(mut self, key: fn(T) -> K) {
         let (p, n) = (self.ptr, self.len)
         if n < 2 { return }
@@ -441,6 +443,56 @@ pub fn vec_retain_freeing<T>(mut v: Vec<T>, keep: fn(T) -> bool)
         invariant ready(p.add(seen), n -% seen)
     {
         if keep(p.add(seen).peek()) {
+            p.add(kept).move_from(p.add(seen), 1)
+            kept +%= 1
+        } else {
+            dispose(p.add(seen).peek())
+        }
+        seen +%= 1
+    }
+}
+
+@lang("Vec.dedup_freeing")
+@internal
+pub fn vec_dedup_freeing<T: Eq>(mut v: Vec<T>)
+    needs Alloc
+{
+    let (p, n) = (v.ptr, v.len)
+    if n < 2 { return }
+    var kept = 1usize
+    for i in 1..n
+        invariant 1 <= kept && kept <= i
+        invariant ready(p, kept)
+        invariant ready(p.add(i), n -% i)
+    {
+        if p.add(i).peek() != p.add(kept -% 1).peek() {
+            p.add(kept).move_from(p.add(i), 1)
+            kept +%= 1
+        } else {
+            dispose(p.add(i).peek())
+        }
+    }
+    v.len = kept
+}
+
+@lang("Vec.dedup_by_key_freeing")
+@internal
+pub fn vec_dedup_by_key_freeing<T, K: Eq>(mut v: Vec<T>, key: fn(T) -> K)
+    needs Alloc
+{
+    let (p, n) = (v.ptr, v.len)
+    if n < 2 { return }
+    var (kept, seen) = (1usize, 1usize)
+    defer {
+        p.add(kept).move_from(p.add(seen), n -% seen)
+        v.len = kept +% (n -% seen)
+    }
+    while seen < n
+        invariant 1 <= kept && kept <= seen && seen <= n
+        invariant ready(p, kept)
+        invariant ready(p.add(seen), n -% seen)
+    {
+        if key(p.add(seen).peek()) != key(p.add(kept -% 1).peek()) {
             p.add(kept).move_from(p.add(seen), 1)
             kept +%= 1
         } else {
