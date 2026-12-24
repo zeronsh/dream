@@ -39,7 +39,7 @@ fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, Str
     let here = path.with_extension("wasm.expect");
     let e = Expectation::parse(&std::fs::read_to_string(if here.exists() { here } else { path.with_extension("expect") }).unwrap());
     let output = scratch().join(format!("{}-{system}{mode}.wasm", relative.replace('/', "-")));
-    let built = compiler(&["build", relative, mode, &format!("--target=wasm32-{system}"), "--no-cache", "-o", output.to_str().unwrap()]);
+    let built = compiler(&["build", relative, mode, &format!("--target=wasm32-{system}"), "--no-cache", "--locked", "-o", output.to_str().unwrap()]);
     if built.exit != 0 {
         return lacking(&built.stderr).map(Some).ok_or(format!("{what}: does not compile\n{}{}", built.stdout, built.stderr));
     }

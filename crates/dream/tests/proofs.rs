@@ -94,3 +94,20 @@ fn a_package_brings_its_own_and_a_program_keeps_those_of_others() {
     assert!(p.built("app", &["--no-cache"]) == alone);
     assert_eq!(p.kept("app"), None, "what a package brings is not kept twice");
 }
+
+#[test]
+fn proofs_for_addresses_of_32_and_of_64_bits_stand_side_by_side() {
+    let p = Place::new("widths");
+    p.write("dream.toml", "");
+    p.write("src/main.dream", &(sums("first") + &calls("first", "")).replace("9223372036854775807", "usize.MAX / 2"));
+    let build = |more: &[&str]| p.succeeds(".", &[&["build", "src/main.dream", "--no-cache", "-o", "out"], more].concat());
+    build(&[]);
+    let wide = p.kept(".").expect("the proofs are kept");
+    assert!(!wide.contains(" 32 "), "{wide}");
+    build(&["--target=wasm32-wasi"]);
+    let both = p.kept(".").unwrap();
+    assert!(both.contains("main.first 32 ") && wide.lines().all(|l| both.lines().any(|b| b == l)), "{both}");
+    build(&[]);
+    build(&["--target=wasm32-wasi"]);
+    assert_eq!(p.kept("."), Some(both));
+}

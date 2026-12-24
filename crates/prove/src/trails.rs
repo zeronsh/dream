@@ -9,6 +9,7 @@ const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 const WORTH_KEEPING: u64 = 20_000;
 const WORTH_A_CHANGE: u64 = 1 << 24;
 const EACH_BYTE: u64 = 1 << 8;
+const NARROW: &str = " 32";
 
 fn write_digits(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len() * 4 / 3 + 3);
@@ -69,6 +70,7 @@ fn line_of<'t>(text: &'t str, name: &str) -> Option<&'t str> {
 }
 
 pub struct Trails {
+    pub is_narrow: bool,
     pub worth: u64,
     pub worth_a_change: u64,
     kept: Vec<Kept>,
@@ -78,7 +80,7 @@ pub struct Trails {
 
 impl Default for Trails {
     fn default() -> Trails {
-        Trails { worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, kept: vec![], found: Mutex::default(), present: Mutex::default() }
+        Trails { is_narrow: dream_base::word::bits() == 32, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, kept: vec![], found: Mutex::default(), present: Mutex::default() }
     }
 }
 
@@ -86,14 +88,19 @@ impl Trails {
     pub fn add(&mut self, module: &str, is_named: &str, text: impl FnOnce() -> Arc<str> + Send + 'static) {
         self.kept.push(Kept { text: LazyLock::new(Box::new(text)), module: module.into(), is_named: is_named.into() });
     }
+    fn name(&self, mut path: String) -> String {
+        path += if self.is_narrow { NARROW } else { "" };
+        path
+    }
     pub fn of(&self, path: &str) -> Trail {
-        self.kept.iter().find_map(|k| k.of(path)).unwrap_or_default()
+        let name = self.name(path.to_owned());
+        self.kept.iter().find_map(|k| k.of(&name)).unwrap_or_default()
     }
     pub(crate) fn found(&self, path: String, known: &Trail, (new, effort): (&Trail, u64), mark: u8) {
         let left = known.without(mark).and(new.clone());
         if left != *known {
             let news = effort / new.len().max(1) as u64 * left.not_in(known) as u64;
-            self.found.lock().unwrap().insert(path, (left, news));
+            self.found.lock().unwrap().insert(self.name(path), (left, news));
         }
     }
     pub(crate) fn note_what_is_there(&self, p: &Program) {
@@ -118,7 +125,7 @@ impl Trails {
         if news < least {
             return None;
         }
-        lines.retain(|at, _| present.contains(*at) || !module_of(at, &modules).is_some_and(|m| modules.contains(m)));
+        lines.retain(|at, _| present.contains(at.trim_end_matches(NARROW)) || !module_of(at, &modules).is_some_and(|m| modules.contains(m)));
         let mut out = String::new();
         lines.iter().for_each(|(at, digits)| writeln!(out, "{at} {digits}").unwrap());
         (out != before).then_some(out)

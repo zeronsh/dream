@@ -17,7 +17,7 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
     for mode in &modes(wanted) {
         let output = scratch().join(format!("{tag}{mode}"));
         let options: Vec<&str> = mode.split(' ').collect();
-        let built = compiler(&[command, &options, &[relative, "--no-cache", "-o", output.to_str().unwrap()]].concat());
+        let built = compiler(&[command, &options, &[relative, "--no-cache", "--locked", "-o", output.to_str().unwrap()]].concat());
         if built.stderr.contains(UNFINISHED) {
             pending = true;
             continue;
