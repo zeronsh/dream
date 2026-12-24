@@ -654,6 +654,7 @@ impl Line {
         if is_short && stream.head.length is Some(n) && n != 0 {
             return self.refuse(stream.id, WRONG_PROTOCOL)?
         }
+        if stream.head_only || stream.head.status == 304 { stream.head.length = Some(0) }
         if ends { stream.there_ended = true }
         Moved(at)
     }
@@ -689,6 +690,10 @@ impl Line {
         self.count_reset()?
         let Some(at) = self.place_of(id) else { return Nothing }
         if self.on[at].cut { return Nothing }
+        if !self.serves && self.on[at].there_ended {
+            self.on[at].here_ended = true
+            return Moved(at)
+        }
         self.on[at].refused = if body.read_be<u32>(0) == REFUSED { 503 } else { 0 }
         self.on[at].cut = true
         self.after_cut(at)
