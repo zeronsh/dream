@@ -138,7 +138,7 @@ pub struct Line {
     idle: u32 = 0
     own_resets: [u32; REMEMBERED] = [0; REMEMBERED]
     next_reset: usize = 0
-    table_limit: Option<usize> = None
+    table_limits: Option<(usize, usize)> = None
     is_over: bool = false
     has_failed: bool = false
     writer: usize = 0
@@ -702,11 +702,14 @@ impl Line {
         if body.len % 6 != 0 { fail Fault { code: WRONG_SIZE } }
         self.count_idle()?
         self.settled = true
-        var table: Option<usize> = None
         for i in 0..body.len / 6 {
             let value = body.read_be<u32>(i * 6 + 2)
             match body.read_be<u16>(i * 6) {
-                1 => table = Some(min(value as usize, 4096))
+                1 => {
+                    let last = min(value as usize, 4096)
+                    let least = if self.table_limits is Some((n, _)) { min(n, last) } else { last }
+                    self.table_limits = Some((least, last))
+                }
                 2 => if value > 1 || !self.serves && value != 0 {
                     fail Fault { code: WRONG_PROTOCOL }
                 }
@@ -731,7 +734,6 @@ impl Line {
             }
         }
         put_head(mut self.out, 0, SETTINGS, ANSWERS, 0)
-        if table is Some(most) { self.table_limit = Some(most) }
         Opened
     }
     fn take_ping(mut self, id: u32, flags: u8, body: [u8]) -> Event
@@ -799,9 +801,10 @@ impl Line {
     fn settle_table(mut self)
         needs Alloc
     {
-        if self.table_limit is Some(most) {
-            self.table_limit = None
-            write_limit(mut self.out, mut self.speaks, most)
+        if self.table_limits is Some((least, last)) {
+            self.table_limits = None
+            write_limit(mut self.out, mut self.speaks, least)
+            write_limit(mut self.out, mut self.speaks, last)
         }
     }
     pub fn answer(mut self, at: usize, status: u16, lines: [u8], length: Option<u64>, ends: bool)

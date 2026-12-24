@@ -452,3 +452,36 @@ test "who still sends a body when the answer has come is not taken for a flood" 
         expect talk(at, endless)?.ends_with(":11 ")
     })?
 }
+
+test "a table that was made small and large again is empty on both sides" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings {}, |at| {
+        let socket = Net.connect(at)?
+        defer Net.close(move socket)
+        let hear = |wanted: u8| {
+            var got: Vec<u8> = []
+            loop {
+                var head = [0u8; 9]
+                for i in 0..9usize { Net.read(socket, mut head[i..i + 1])? }
+                got.clear()
+                got.resize(head.read_be<u32>(0) as usize >> 8, 0)
+                for i in 0..got.len { Net.read(socket, mut got[i..i + 1])? }
+                if head[3] == wanted { break }
+            }
+            got
+        }
+        Net.write_all(socket, joined([PREFACE.to_vec(), frame(SETTINGS, 0, 0, []), get(1, "/")]))?
+        let first = hear(HEADERS)?
+        let sizes = [0u8, 1, 0, 0, 0, 0, 0, 1, 0, 0, 16, 0]
+        Net.write_all(socket, joined([frame(SETTINGS, 0, 0, sizes), get(3, "/")]))?
+        let second = hear(HEADERS)?
+        expect second[..4] == [0x20, 0x3f, 0xe1, 0x1f] && second[4..] == first[..]
+        for size in [0u8, 16] {
+            Net.write_all(socket, frame(SETTINGS, 0, 0, [0, 1, 0, 0, size, 0]))?
+        }
+        Net.write_all(socket, get(5, "/"))?
+        expect hear(HEADERS)? == second
+    })?
+}
