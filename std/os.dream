@@ -7,7 +7,7 @@ use std.intrinsics.{
 use std.map.Map
 use std.option.Option
 use std.path.{file_name, join, parent}
-use std.rand.Random
+use std.rand.{Random, system_seed}
 use std.ring.{
     ALLOCATE, AT_ITS_PLACE, A_FOLDER, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE, CLONE,
     AMONG_FILES, COPY, HERE_AS_LENGTH, OUT_OF_A_FILE, LIST, LIST_ATTRIBUTES, LONGEST, MAKE_HOLE,
@@ -1596,12 +1596,7 @@ impl Fs for OsFs {
     {
         open_file(path.bytes(), mode, false, permissions)?
     }
-    fn unguessable(self) -> u64 {
-        var number = [0u64]
-        let at = addr_of_mut(mut number).address()
-        while sys.random(at, 8) != 8 {}
-        number[0]
-    }
+    fn unguessable(self) -> u64 { system_seed() }
     fn create_temporary_file(self) -> File
         needs Alloc
         fails IoError
