@@ -193,4 +193,5 @@ def main():
                 print(f"{'':<99}{k}: {in_words(r[k]['calls'])}")
 
 
-main()
+if __name__ == "__main__":
+    main()
