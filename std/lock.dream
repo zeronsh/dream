@@ -473,6 +473,7 @@ struct Room<T> {
 
 @sealed
 @shared
+@moves
 pub struct Lock<T: Owned> {
     room: ptr<Room<T>>
     value: Passes<T> = Passes {}

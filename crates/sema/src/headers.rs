@@ -779,7 +779,7 @@ impl Cx<'_> {
                     _ => has(b),
                 },
                 _ => false,
-            });
+            }) || sig.params.iter().any(|q| self.hands_out(q.ty, i, &mut vec![]));
             if borrowed && !given && !called && !sig.generics.bounds.iter().any(|b| b.ty == me && crate::resolve::with_supers(&self.p, me, b.trait_).iter().any(|t| self.can_make(t.def))) {
                 sig.generics.bounds.push(Bound { ty: me, trait_: copy });
             }
@@ -817,6 +817,25 @@ impl Cx<'_> {
             TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, seen),
             _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
         }
+    }
+    fn hands_out(&self, t: Ty, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
+        let has = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j));
+        match t.kind() {
+            TyKind::Fn(f) => has(f.ret) || f.params.iter().any(|p| p.0 == Mode::Mut && has(p.1)),
+            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| has(*t) && (self.hands_out(*t, i, seen) || self.hands_out_argument(d, j as u32, seen))),
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.hands_out(*t, i, seen)),
+            TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.hands_out(t, i, seen),
+            _ => false,
+        }
+    }
+    fn hands_out_argument(&self, d: DefId, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
+        let Some(a) = self.p.adts.get(&d) else { return false };
+        if seen.contains(&(d, i)) {
+            return false;
+        }
+        seen.push((d, i));
+        let says_so = self.ast(d).attrs[self.item(d).attrs].iter().any(|x| x.name.sym == sym::MOVES);
+        says_so || a.variants.iter().flat_map(|v| &v.fields).any(|f| self.hands_out(f.ty, i, seen))
     }
     fn can_make(&self, t: DefId) -> bool {
         let ItemKind::Trait { items, .. } = self.item(t).kind else { return false };

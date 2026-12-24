@@ -1,0 +1,64 @@
+use std.lock.Lock
+
+struct Jobs<T: Owned> {
+    queue: Lock<Vec<T>>
+    extra: Channel<T>
+}
+
+struct Maker<T> { make: move fn(i64) -> T needs Alloc }
+
+fn next<T>(from: Channel<T>) -> T?
+    needs Io, Alloc
+{
+    from.receive() else { None }
+}
+
+fn newest<T: Owned>(list: Lock<Vec<T>>) -> T?
+    needs Alloc
+{
+    list.change(|mut v| v.pop())
+}
+
+fn either<T: Owned>(jobs: Jobs<T>) -> T?
+    needs Io, Alloc
+{
+    if newest(jobs.queue) is Some(x) { Some(move x) } else { next(jobs.extra) }
+}
+
+fn made<T>(f: move fn(i64) -> T, at: i64) -> T { f(at) }
+
+fn all<T>(makers: [Maker<T>], at: i64) -> Vec<T>
+    needs Alloc
+{
+    var out: Vec<T> = []
+    for m in makers { out.push((m.make)(at)) }
+    out
+}
+
+fn filled<T>(move start: T, fill: [move fn(mut T) needs Alloc]) -> T
+    needs Alloc
+{
+    var t = move start
+    for f in fill { f(mut t) }
+    t
+}
+
+fn last<T>(xs: [T]) -> T? { xs.last() }
+
+fn main()
+    needs Out, Alloc, Io
+{
+    let c: Channel<String> = Channel.new(4)
+    c.send("sent") else {}
+    Out.println("{next(c):?}")
+    let l: Lock<Vec<String>> = Lock.new(["a", "b"])
+    Out.println("{newest(l):?}")
+    let jobs: Jobs<Vec<u8>> = Jobs { queue: Lock.new([[1], [2, 3]]), extra: Channel.new(2) }
+    jobs.extra.send([4]) else {}
+    Out.println("{either(jobs):?} {either(jobs):?} {either(jobs):?}")
+    let many = made(move |n| -> Vec<i64> { [] }, 3)
+    Out.println("{many.len}")
+    let makers: Vec<Maker<String>> = [Maker { make: move |n| "<{n}>".to_string() }, Maker { make: move |n| "{n * 2}".to_string() }]
+    Out.println("{all(makers, 21):?}")
+    Out.println("{filled<String>("x", [move |mut s| s.push('y'), move |mut s| s.push_str(s.repeat(2))])} {last([1, 2]):?}")
+}

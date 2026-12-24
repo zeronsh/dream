@@ -2954,6 +2954,7 @@ struct ChannelState<T> {
 }
 
 @sealed
+@moves
 pub struct Channel<T> {
     state: ptr<ChannelState<T>>
     thread: OfTasks = OfTasks {}
