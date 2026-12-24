@@ -1,6 +1,7 @@
 mod behaviour;
 mod campaign;
 mod cases;
+mod corners;
 mod corpus;
 mod damage;
 mod dice;

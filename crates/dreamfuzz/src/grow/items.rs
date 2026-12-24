@@ -68,8 +68,9 @@ impl Grow {
 
     pub fn loops(&mut self) {
         for _ in 0..self.d.between(4, 9) {
-            let strides = known() + 3 * MADE + self.d.below(MADE);
-            self.p.helpers.push(strides);
+            let kind = if self.d.chance(60) { 3 } else { 4 };
+            let made = known() + kind * MADE + self.d.below(MADE);
+            self.p.helpers.push(made);
         }
         let main = self.main_function();
         self.p.functions.push(main);

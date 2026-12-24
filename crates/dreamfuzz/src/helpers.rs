@@ -64,7 +64,8 @@ pub fn helper(h: usize) -> Found {
         None if h - HELPERS.len() < MADE => Found::Made(Box::new(crate::vectors::helper((h - HELPERS.len()) as u64))),
         None if h - HELPERS.len() < 2 * MADE => Found::Made(Box::new(crate::grids::helper((h - HELPERS.len() - MADE) as u64))),
         None if h - HELPERS.len() < 3 * MADE => Found::Made(Box::new(crate::records::helper((h - HELPERS.len() - 2 * MADE) as u64))),
-        None => Found::Made(Box::new(crate::strides::helper((h - HELPERS.len() - 3 * MADE) as u64))),
+        None if h - HELPERS.len() < 4 * MADE => Found::Made(Box::new(crate::strides::helper((h - HELPERS.len() - 3 * MADE) as u64))),
+        None => Found::Made(Box::new(crate::corners::helper((h - HELPERS.len() - 4 * MADE) as u64))),
     }
 }
 pub fn known() -> usize {

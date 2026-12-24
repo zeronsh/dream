@@ -43,7 +43,7 @@ fn is_of_loops(seed: u64) -> bool {
 
 pub fn program(seed: u64) -> Program {
     let mut g = unrepaired(seed);
-    let keep_traps = is_of_loops(seed) || g.d.chance(15);
+    let keep_traps = g.d.chance(if is_of_loops(seed) { 25 } else { 15 });
     if !keep_traps {
         repair::without_traps(&mut g.p, &mut g.d);
     }
