@@ -1,4 +1,5 @@
 use super::tree::*;
+use super::walk::{names_only_numbers_beside, root};
 use super::value::{field_name, type_name, variant_name};
 use crate::helpers::helper;
 use std::fmt::Write;
@@ -531,7 +532,12 @@ impl Printer<'_> {
                 }
             }
             Stmt::Assign { place, op, value } => {
-                self.expr(place, POSTFIX);
+                self.asked += 1;
+                if self.asked.is_multiple_of(2) && matches!(place.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Tuple(_)) && names_only_numbers_beside(value, root(place)) {
+                    self.passed_on_place(place);
+                } else {
+                    self.expr(place, POSTFIX);
+                }
                 let _ = write!(self.out, " {}= ", op.map_or("", BinOp::text));
                 self.expr(value, 0);
             }
@@ -851,6 +857,11 @@ impl Printer<'_> {
         }
     }
 
+    fn passed_on_place(&mut self, place: &Expr) {
+        let _ = write!(self.out, "{}(mut ", PLACES[self.asked % PLACES.len()].0);
+        self.expr(place, POSTFIX);
+        self.out.push(')');
+    }
     fn args(&mut self, args: &[Arg]) {
         let trailing = args.last().and_then(|a| if let Arg::Lambda(l) = a { Some(l.clone()) } else { None }).filter(|l| !self.head && !l.body.stmts.is_empty());
         let inside = &args[..args.len() - trailing.is_some() as usize];
@@ -862,9 +873,8 @@ impl Printer<'_> {
                 }
                 if let (Arg::Mut(e), 1) = (a, passed_on.checked_shr(i as u32).unwrap_or(0) & 1) {
                     p.asked += 1;
-                    let _ = write!(p.out, "mut {}(mut ", PLACES[p.asked % PLACES.len()].0);
-                    p.expr(e, POSTFIX);
-                    p.out.push(')');
+                    p.out.push_str("mut ");
+                    p.passed_on_place(e);
                 } else {
                     p.arg(a);
                 }

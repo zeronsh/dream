@@ -303,6 +303,22 @@ impl Visit for Parts {
         self.0 |= matches!(e.kind, Kind::Index(..) | Kind::Slice(..) | Kind::Call(..) | Kind::Std(..) | Kind::Chain(..) | Kind::Binary(BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr, ..));
     }
 }
+pub fn names_only_numbers_beside(e: &Expr, whole: Option<usize>) -> bool {
+    let mut n = Numbers { whole, only: true };
+    expr(&mut e.clone(), &mut n);
+    n.only
+}
+struct Numbers {
+    whole: Option<usize>,
+    only: bool,
+}
+impl Visit for Numbers {
+    fn expr(&mut self, e: &mut Expr) {
+        if let Kind::Local(l) | Kind::Moved(l) = e.kind {
+            self.only &= Some(l) != self.whole && matches!(e.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single);
+        }
+    }
+}
 struct Temporary(bool);
 impl Visit for Temporary {
     fn expr(&mut self, e: &mut Expr) {
