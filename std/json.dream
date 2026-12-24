@@ -455,12 +455,14 @@ struct Number {
     end: usize
 }
 
+@sealed
 pub struct Opened {
     window: usize
     block: usize
     left: u64
 }
 
+@sealed
 pub struct Reader {
     text: [u8]
     index: Index = Index {}
@@ -502,23 +504,21 @@ impl Reader {
     fn fill(mut self)
         fails JsonError
     {
-        self.index.fill(self.text)
-        if self.checked != usize.MAX { self.check_text()? }
-        if self.index.wrong { fail self.mistake() }
         self.block = 0
+        if !self.index.is_shut() {
+            self.index.fill(self.text)
+            if self.checked != usize.MAX && !self.is_text() || self.index.wrong { self.index.shut() }
+        }
+        if self.index.is_shut() { fail self.mistake() }
         self.start = self.index.from
         self.left = self.index.tokens_of(0)
     }
-    fn check_text(mut self)
-        fails JsonError
-    {
+    fn is_text(mut self) -> bool {
         let part = self.text[self.checked..max(self.checked, self.index.next)]
         let right = str.from_utf8_prefix(part).len
         self.checked += right
         let rest = part[right..]
-        if rest.len > 0 && (broken_part(rest) < rest.len || self.index.ended) {
-            fail self.mistake()
-        }
+        rest.len == 0 || broken_part(rest) == rest.len && !self.index.ended
     }
     @cold
     @noinline
@@ -577,7 +577,8 @@ impl Reader {
     }
     @cold
     pub fn place(self) -> usize {
-        var k = self.block
+        if self.index.blocks == 0 { return self.index.from }
+        var k = min(self.block, self.index.blocks - 1)
         var passed = self.index.tokens_of(k) & ~self.left
         while passed == 0 && k > 0 {
             k -= 1
@@ -792,7 +793,7 @@ impl Reader {
     {
         self.depth -%= 1
         if opened.window == self.index.from {
-            let rank = self.index.rank(opened.block, opened.left & 0u64 -% opened.left)
+            let rank = self.index.rank(self.text, opened.block, opened.left & 0u64 -% opened.left)
             if rank >= LINKS { return self.walk_over(1)? }
             self.skip_to(self.index.partner(rank))?
         } else {
@@ -804,7 +805,7 @@ impl Reader {
         fails JsonError
     {
         let bit = self.left & 0u64 -% self.left
-        let rank = self.index.rank(self.block, bit)
+        let rank = self.index.rank(self.text, self.block, bit)
         if rank >= LINKS { return self.walk_over(0)? }
         self.skip_to(self.index.partner(rank))?
     }

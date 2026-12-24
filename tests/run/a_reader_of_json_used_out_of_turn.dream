@@ -1,0 +1,82 @@
+use std.json.{Json, JsonError, Reader, Value, Writer, parse}
+
+struct Early { at: usize }
+
+impl Json for Early {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("[]")
+    }
+    fn read(mut from: Reader) -> Early
+        needs Alloc
+        fails JsonError
+    {
+        let at = from.place()
+        from.skip_value()?
+        Early { at }
+    }
+}
+
+struct Deaf { items: usize }
+
+impl Json for Deaf {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("[]")
+    }
+    fn read(mut from: Reader) -> Deaf
+        needs Alloc
+        fails JsonError
+    {
+        var items = 0
+        for _ in 0..20 {
+            if try from.string() is Ok(s) {
+                items += 1
+                if s.len == 0 { panic("no name") }
+            }
+        }
+        while try from.skip_value() is Ok(_) { items += 1 }
+        Deaf { items }
+    }
+}
+
+struct Mixed { items: usize }
+
+impl Json for Mixed {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("[]")
+    }
+    fn read(mut from: Reader) -> Mixed
+        needs Alloc
+        fails JsonError
+    {
+        Value.read(mut from)?
+        var items = 1
+        for _ in 0..3 {
+            from.skip_value()?
+            items += 1
+        }
+        Mixed { items }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    match try parse<Early>("[1, 2]") {
+        Ok(early) => Out.println("{early.at}")
+        Err(e) => Out.println("{e}")
+    }
+    match try parse<Deaf>("nothing \\ of \"this\" is JSON") {
+        Ok(deaf) => Out.println("{deaf.items}")
+        Err(e) => Out.println("{e}")
+    }
+    match try parse<Mixed>("7 [8, [9]] \{\"a\": [10]\} [[], 11]") {
+        Ok(mixed) => Out.println("{mixed.items}")
+        Err(e) => Out.println("{e}")
+    }
+}

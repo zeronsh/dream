@@ -247,6 +247,8 @@ struct Masks {
     objects: Row = Table.new()
 }
 
+@internal
+@sealed
 pub struct Index {
     tokens: Row = Table.new()
     slashes: Row = Table.new()
@@ -963,7 +965,18 @@ impl Index {
     }
 
     @inline
-    pub fn rank(self, block: usize, bit: u64) -> usize {
+    pub fn is_shut(self) -> bool { self.blocks == 0 && self.ended }
+    pub fn shut(mut self) {
+        self.blocks = 0
+        self.ended = true
+    }
+
+    @inline
+    pub fn rank(self, b: [u8], block: usize, bit: u64) -> usize {
+        let at = self.from +% 64 *% block +% ctz(bit) as usize
+        if self.for_tree || block >= self.blocks || at >= b.len || b[at] | 32 != b'\{' {
+            return LINKS
+        }
         let k = block % BLOCKS
         self.ranks.get(k) as usize +% popcnt(self.brackets.get(k) & bit -% 1) as usize
     }
