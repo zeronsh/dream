@@ -1,8 +1,8 @@
-use std.gpu
-use std.gpu.{Buffer, FakeGpu, Gpu}
+use gpu.web as gpu
+use gpu.web.{Buffer, FakeGpu, Gpu}
 use std.shader
 use std.shader.{At, Corner, Placed}
-use std.web.Color
+use web.Color
 
 @ordered
 struct Star { place: [f32; 2], speed: [f32; 2] }

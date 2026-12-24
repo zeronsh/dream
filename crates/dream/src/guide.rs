@@ -364,14 +364,14 @@ On Linux and Windows menus are their shortcuts only and screen readers hear noth
     ]),
     topic!("shaders", "programs for the graphics card", "\
 A shader is a function of Dream with `@shader.kernel(N)`, `@shader.vertex` or `@shader.fragment` (`use std.shader`). It is started by its own name and checked like a call: `gpu.run(moved.with(mut stars, ..))` runs a kernel, `gpu.draw(drawn.with(..),
-glowing.with(..), 4, copies: n)` draws; the same functions are in `std.gpu` (the browser) and are methods of a pass in `std.vulkan` and `std.metal`.
+glowing.with(..), 4, copies: n)` draws. In the package `gpu` (`dream add gpu`) these are functions of `gpu.web`, for the browser, and methods of a card in `gpu.vulkan` and `gpu.metal`.
 Small arrays are the vectors: `+ - * /` go over them number by number, also with one number on a side; `v.x`, `v.xy`, `c.rgb` name parts, `[..v, 1.0]` puts one into another, `dot length normalized mix smoothstep cross reflected` are
 methods. `std.matrix` has matrices. They lie in buffers as on the processor.
 A kernel runs once for each element of its first parameter that is one element of a buffer (`star: Star`, or `mut star: Star` to change it). `[T]` is a whole buffer, `Atomics<T>` one that all runs may change, `Picture` a texture; other
 types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Indices may be any unsigned number.
 A vertex function gives `Placed { at, seen }`, its fragment function gets `seen` and gives `[f32; 4]`, `[f32; 3]` or an `Option`: None leaves the pixel.
 Overflow, bad indices and `panic` stop a kernel, and the program panics with the place. What a card cannot do (texts, services, allocation) is an error at compile time.", [
-        ("use std.gpu.{Buffer", "std.vulkan and std.metal have the same"),
+        ("use gpu.web as gpu", "gpu.vulkan and gpu.metal have the same as methods"),
         ("away.dot(away)", "a method of arrays"),
         ("stars[c.instance]", "a u32 is an index as it is"),
         ("[..at, 0.0, 1.0]", "four numbers"),

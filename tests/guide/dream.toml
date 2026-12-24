@@ -1,3 +1,5 @@
 [dependencies]
 ui = "0.1.0"
+gpu = "0.1.0"
+web = "0.1.0"
 actor = "0.1.0"
