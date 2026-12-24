@@ -155,7 +155,8 @@ impl Trial<'_> {
         }
         let baseline = Tuning::fast(pipeline::target().baseline());
         let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validated.is_some(), PROCESSOR_TIME);
-        let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time"));
+        let ends_in_assembly = |detail: &str| text.contains("asm ") && detail.matches("fatal: signal").count() == 2;
+        let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time") || ends_in_assembly(detail));
         if let End::Crash(why) = &debug.end {
             if by_chance(why) {
                 return Ok(Verdict::Endless);
@@ -183,7 +184,11 @@ impl Trial<'_> {
         let threads = self.expected.is_none() && ["par_", "spawn", "std.thread", "std.crew"].iter().any(|w| text.contains(w));
         let by_threads = |again: &dyn Fn() -> bool| threads && (0..RUNS_OF_THREADS).any(|_| again());
         let fuel = if self.expected.is_some() { FUEL } else { FUEL_OF_DAMAGED };
+        if self.expected.is_none() {
+            isolate::mark(isolate::MAY_BE_SLOW);
+        }
         let interpreted = pipeline::run_interpreted(&assumed, fuel);
+        isolate::mark(isolate::PROGRAM);
         match &interpreted.end {
             End::Undefined(why) => return Ok(Verdict::Failed(failure("undefined", why.clone()))),
             End::Crash(why) if why.contains("Unsupported") => {}
