@@ -100,6 +100,9 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     fn is_tail_call(self) -> bool {
         self == Self::TAIL_CALL || self == Self::TAIL_CALL_IND
     }
+    fn leaves(self) -> bool {
+        self == Self::RET || self.is_tail_call()
+    }
     fn enters_callee(self) -> bool {
         self.is_call() || self == Self::SWITCH_STACK || self == Self::MACHINE_ON_STACK
     }

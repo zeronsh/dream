@@ -91,6 +91,7 @@ pub fn relax(code: &Code, is_near: impl Fn(&Reloc) -> bool) -> Option<Code> {
         callees: code.callees.clone(),
         slots: code.slots.clone(),
         bytes,
+        endings: None,
         ..*code
     })
 }

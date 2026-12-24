@@ -25,9 +25,11 @@ pub trait Assembler: 'static {
     fn here(&self) -> u32;
     fn hold(&mut self) {}
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
+    fn wall(&mut self) {}
+    fn ends_here(&mut self) {}
 }
 
-const RARE: f32 = 0.5;
+const RARE: f32 = 0.05;
 
 pub struct Emitter<'a, M: Machine> {
     pub f: &'a MFunc<M>,
@@ -284,6 +286,13 @@ where
                 }
                 self.rest = i + 1..d.insts.end;
                 self.inst(ins);
+                if ins.op.leaves() {
+                    if self.small && ins.op == M::Op::RET || node.freq <= RARE {
+                        self.asm.ends_here();
+                    }
+                } else if ins.op.is_call() {
+                    self.asm.wall();
+                }
             }
         }
         if let Some(e) = node.leave {

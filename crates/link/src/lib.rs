@@ -4,6 +4,7 @@ mod debug;
 mod dylib;
 mod dynamic;
 mod elf;
+mod endings;
 mod image;
 mod lines;
 mod macho;

@@ -101,6 +101,24 @@ pub struct Code {
     pub makes_no_texts: bool,
     pub clobbers: u64,
     pub slots: Vec<Option<i32>>,
+    pub endings: Option<Box<Endings>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Endings {
+    pub jumps: Vec<Jump>,
+    pub ends: Vec<End>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Jump {
+    pub field: u32,
+    pub target: u32,
+    pub is_wide: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct End {
+    pub at: u32,
+    pub steps: Vec<u8>,
 }
 
 pub struct Tail {

@@ -8,7 +8,7 @@ const TARGETS: [&str; 6] = ["x86_64-linux", "aarch64-linux", "riscv64-linux", "a
 
 fn size(program: &str, target: &str, how: &str) -> Option<u64> {
     let output = scratch().join(format!("small-{}-{target}{how}", program.replace('/', "-")));
-    let built = compiler(&["build", how, "-j1", "--no-cache", &format!("--target={target}"), program, "-o", output.to_str().unwrap()]);
+    let built = compiler(&["build", how, "--strip", "-j1", "--no-cache", &format!("--target={target}"), program, "-o", output.to_str().unwrap()]);
     let size = (built.exit == 0).then(|| std::fs::metadata(&output).unwrap().len());
     _ = std::fs::remove_file(&output);
     size
@@ -66,4 +66,44 @@ fn a_released_program_does_not_say_where_it_was_made() {
     let tested = compiler(&["test", "-O", "--no-cache", source]);
     let said = tested.stdout + &tested.stderr;
     assert!(tested.exit != 0 && said.contains("shown.dream:10") && !said.contains("the-folder-of-a-person"), "{said}");
+}
+
+fn code_and_padding(program: &[u8]) -> (u64, u64) {
+    let word = |at: u64, n: usize| program[at as usize..][..n].iter().rev().fold(0, |v, b| v << 8 | *b as u64);
+    let sections: Vec<[u64; 4]> = (0..word(60, 2)).map(|i| word(40, 8) + 64 * i).map(|s| [word(s + 4, 4), word(s + 8, 8), word(s + 24, 8), word(s + 32, 8)]).collect();
+    let code = sections.iter().filter(|s| s[0] == 1 && s[1] & 4 != 0).map(|s| s[3]).sum();
+    let symbols = sections.iter().find(|s| s[0] == 2).expect("the program has names");
+    let functions: std::collections::BTreeSet<(u64, u64)> = (0..symbols[3] / 24).map(|i| symbols[2] + 24 * i).filter(|s| word(s + 4, 1) & 15 == 2).map(|s| (word(s + 8, 8), word(s + 16, 8))).collect();
+    (code, code - functions.iter().map(|f| f.1).sum::<u64>())
+}
+
+#[test]
+fn nothing_lies_between_the_functions_of_a_program_made_for_size() {
+    for target in ["x86_64-linux", "aarch64-linux"] {
+        let built = |how: &str| {
+            let output = scratch().join(format!("padding-{target}{how}"));
+            let built = compiler(&["build", how, "--no-cache", &format!("--target={target}"), "examples/threaded_vm.dream", "-o", output.to_str().unwrap()]);
+            assert_eq!(built.exit, 0, "{}", built.stderr);
+            let measured = code_and_padding(&std::fs::read(&output).unwrap());
+            _ = std::fs::remove_file(&output);
+            measured
+        };
+        let ((fast, _), (small, padding)) = (built("-O"), built("--small"));
+        assert!(small < fast && padding * 200 < small, "{target}: {padding} of {small} bytes are padding");
+    }
+}
+
+#[test]
+fn what_a_person_wants_laid_in_is_laid_in_with_small() {
+    let dir = scratch().join("laid-in");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "struct S { a: [i64; 8] }\n\nMARK\nfn mix(mut s: S, i: usize, k: i64) -> i64 {\n    var h = s.a[i & 7] +% k\n    h = (h ^ (h >> 31)) *% 0x7fb5d329728ea185\n    h = (h ^ (h >> 27)) *% 0x1db54a32d192ed03\n    s.a[(i +% 1) & 7] = h ^ (h >> 33)\n    h\n}\n\nfn main(args: [str])\n    needs Out\n{\n    var s = S { a: [1; 8] }\n    var t = 0i64\n    for i in 0..args.len * 1000 {\n        t = t +% mix(mut s, i, 1)\n        if t & 1 == 0 { t = t +% mix(mut s, i * 3, 7) }\n        if t & 6 == 0 { t = t ^ mix(mut s, i * 5, 9) }\n    }\n    Out.println(\"{t}\")\n}\n";
+    let calls = |mark: &str| {
+        let source = dir.join("mix.dream");
+        std::fs::write(&source, text.replace("MARK\n", mark)).unwrap();
+        let built = compiler(&["build", "--small", "--no-cache", "--emit=ir", source.to_str().unwrap(), "-o", dir.join("mix").to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        built.stdout.matches("call @mix.mix(").count()
+    };
+    assert_eq!((calls(""), calls("@inline\n")), (3, 0));
 }

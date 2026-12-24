@@ -1,6 +1,6 @@
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE};
-use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, macho, pe, relax, stack_needs};
+use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, endings, macho, pe, relax, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
@@ -339,6 +339,10 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     assert!(pieces.has_debug_info() || !options.debug_info);
     if options.relax && p.target.arch == Arch::Rv64 {
         return relax::link(p, pieces, options);
+    }
+    if options.relax && p.target.arch == Arch::X64 && let Some(code) = endings::shared(p, pieces, !options.debug_info)? {
+        let program = Program { code: &code, ..*p };
+        return link_pieces(&program, &Pieces::new(&program, options.debug_info), Options { relax: false, ..options });
     }
     match p.target.os {
         Os::Linux | Os::Android | Os::FreeBsd => elf::link(p, pieces, options),

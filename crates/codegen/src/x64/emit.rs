@@ -79,6 +79,12 @@ impl Assembler for Asm {
     fn join_tails(&mut self, tails: &mut Vec<Tail>) {
         self.join_tails(tails);
     }
+    fn wall(&mut self) {
+        self.wall();
+    }
+    fn ends_here(&mut self) {
+        self.ends_here();
+    }
     fn mark_prologue(&mut self) {
         let l = self.label();
         self.bind(l);

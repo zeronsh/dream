@@ -1,5 +1,6 @@
 use crate::abi::Reg;
 use crate::obj::{Arch, Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT, Target};
+use crate::obj::{End, Endings, Jump};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{FuncId, PrivilegedOp, Sym, TrapCode, Type};
@@ -564,6 +565,7 @@ const BRIEF: usize = 32;
 const PLACES: usize = 4;
 const READ_AT_ONCE: u8 = 12;
 const MOST_KEPT: usize = 8;
+const LONGEST_ENDING: u32 = 96;
 
 fn badly_placed(start: usize, size: usize) -> bool {
     let end = (start % LINE).saturating_add(size);
@@ -617,6 +619,8 @@ pub struct Asm {
     after_prefix: u32,
     fixed: u32,
     pub knows_starts: bool,
+    ends: Vec<Label>,
+    jumps: Vec<Jump>,
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -1746,6 +1750,34 @@ impl Asm {
         self.knows_starts = false;
         self.after_prefix = 0;
         self.fixed = 0;
+        self.ends.clear();
+        self.jumps.clear();
+    }
+
+    pub fn wall(&mut self) {
+        let l = self.label();
+        self.bind(l);
+    }
+    pub fn ends_here(&mut self) {
+        let l = self.label();
+        self.bind(l);
+        self.ends.push(l);
+    }
+    fn endings(&self) -> Option<Box<Endings>> {
+        if self.ends.is_empty() {
+            return None;
+        }
+        let own = |r: &&Reloc| matches!(r.target, RelocTarget::Rodata(_) | RelocTarget::Code(_));
+        let inside = self.jumps.iter().map(|j| j.field).chain(self.relocs.iter().filter(own).map(|r| r.offset)).chain(self.traps.iter().map(|t| t.0));
+        let mut walls: Vec<u32> = self.labels.iter().copied().filter(|l| *l != UNBOUND).chain(inside.map(|at| at + 1)).collect();
+        walls.sort_unstable();
+        let steps = |at: u32| {
+            let wall = walls[..walls.partition_point(|w| *w < at)].last().copied().unwrap_or(0).max(at.saturating_sub(LONGEST_ENDING));
+            let starts = &self.starts[self.starts.partition_point(|s| *s < wall)..self.starts.partition_point(|s| *s < at)];
+            starts.iter().rev().scan(at, |end, start| Some((std::mem::replace(end, *start) - start) as u8)).collect()
+        };
+        let ends = self.ends.iter().map(|l| self.labels[l.0 as usize]).map(|at| End { at, steps: steps(at) }).collect();
+        Some(Box::new(Endings { jumps: self.jumps.clone(), ends }))
     }
 
     fn plain_from(&self, end: u32) -> u32 {
@@ -1855,6 +1887,7 @@ impl Asm {
             relocs: self.relocs.as_slice().into(),
             traps: self.traps.as_slice().into(),
             lines: self.lines.as_slice().into(),
+            endings: self.endings(),
             ..Default::default()
         };
         self.clear();
@@ -2040,6 +2073,9 @@ impl Asm {
         for t in &mut self.lines {
             t.0 = moved(t.0);
         }
+        if !self.ends.is_empty() {
+            starts.iter_mut().for_each(|s| *s = moved(*s));
+        }
         for (i, f) in fixes.iter().enumerate() {
             if matches!(f.kind, FixKind::Align | FixKind::Cut) {
                 continue;
@@ -2056,6 +2092,9 @@ impl Asm {
                 _ => (at + 1, false, -1),
             };
             let v = to - field as i32 + addend;
+            if !self.ends.is_empty() {
+                self.jumps.push(Jump { field: field as u32, target: to as u32, is_wide: wide });
+            }
             if wide {
                 out[field..field + 4].copy_from_slice(&v.to_le_bytes());
             } else {

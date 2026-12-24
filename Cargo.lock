@@ -186,6 +186,7 @@ dependencies = [
  "dream-ir",
  "dream-obj",
  "dream-rv64",
+ "dream-x64",
 ]
 
 [[package]]

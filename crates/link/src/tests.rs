@@ -13,6 +13,8 @@ mod macos;
 #[cfg(all(target_arch = "riscv64", target_os = "linux"))]
 mod riscv;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+mod endings;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod x86_64;
 
 #[derive(Default)]
