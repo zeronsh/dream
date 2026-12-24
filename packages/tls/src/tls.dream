@@ -28,7 +28,7 @@ use std.room.Space
 use std.rt.keep_blame
 use std.seal.{Cipher, SealKey, is_equal_in_constant_time}
 use std.sync.{end_turn, take_turn}
-use std.task.{Cancelled, Io}
+use std.task.{Cancelled, Io, within_limit}
 use tls.tickets.{Saved, Terms, keep_ticket, take_ticket}
 use std.time.{Date, Duration, Time, millis, seconds}
 
@@ -72,6 +72,7 @@ const TAIL: usize = 17
 const IN_ROOM: usize = 2 * (HEAD + SEALED_MOST)
 const WHOLE_RECORD: usize = HEAD + PLAIN_MOST + TAIL
 const OUT_ROOM: usize = 2 * WHOLE_RECORD
+const LONGEST_PARTING: Duration = millis(500)
 const MOST_RECORDS: usize = 8
 const MESSAGE_MOST: usize = 262144
 const RECORDS_PER_KEY: u64 = 1 << 23
@@ -2314,7 +2315,10 @@ fn send_alert(at: usize, level: u8, alert: u8)
             7
         }
     })
-    Net.write_all(below(at), record[..min(size, record.len)]) else {}
+    try within_limit(
+        LONGEST_PARTING.nanos as u64,
+        || Net.write_all(below(at), record[..min(size, record.len)])?
+    )
 }
 
 fn is_plain(socket: Socket) -> bool { socket.session == 0 }

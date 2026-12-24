@@ -1834,9 +1834,14 @@ pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
     within_limit(limit, || wait_ready(fd, writing)?)?
 }
 
-fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
+@raw
+pub fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
     fails IoError
 {
+    if loop_here() == 0 {
+        wait()?
+        return true
+    }
     stop_if_cancelled()?
     if moves() {
         var outcome: Result<(), IoError> = Ok(())
