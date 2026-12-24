@@ -1,0 +1,225 @@
+use std.time.Instant
+
+const VOICES: usize = 64
+const SOUNDS: usize = 12
+const BLOCK: usize = 512
+const BLOCKS: usize = 8
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self, below: u32) -> u32 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as u32 % below
+    }
+    fn part(mut self) -> f32 { self.next(4096) as i32 as f32 / 4096.0 }
+}
+
+struct Filter {
+    b0: f32 = 1.0
+    b1: f32 = 0.0
+    b2: f32 = 0.0
+    a1: f32 = 0.0
+    a2: f32 = 0.0
+    z1: f32 = 0.0
+    z2: f32 = 0.0
+}
+
+impl Filter {
+    fn tune(mut self, cutoff: f32, sharpness: f32) {
+        let x = 3.1415927 * cutoff
+        let k = x + x * x * x / 3.0
+        let norm = 1.0 / (1.0 + k / sharpness + k * k)
+        self.b0 = k * k * norm
+        self.b1 = 2.0 * self.b0
+        self.b2 = self.b0
+        self.a1 = 2.0 * (k * k - 1.0) * norm
+        self.a2 = (1.0 - k / sharpness + k * k) * norm
+    }
+    fn run(mut self, mut xs: [f32]) {
+        let Filter { b0, b1, b2, a1, a2, .. } = self
+        var (z1, z2) = (self.z1, self.z2)
+        for mut x in mut xs {
+            let y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
+            x = y
+        }
+        self.z1 = z1
+        self.z2 = z2
+    }
+}
+
+struct Voice {
+    sound: usize
+    at: u64
+    step: u64
+    smooth: bool
+    left: f32
+    right: f32
+    filter: Filter
+}
+
+struct Mixer {
+    sounds: Vec<Vec<i16>>
+    voices: Vec<Voice>
+    dry: [f32; BLOCK]
+    left: [f32; BLOCK]
+    right: [f32; BLOCK]
+    out: [i16; 2 * BLOCK]
+    dice: Dice
+}
+
+fn part_of(at: u64) -> f32 { (at as u32 >> 1) as i32 as f32 * 0.0000000004656612873077393 }
+
+fn linear(sound: [i16], mut out: [f32], start: u64, step: u64) {
+    var at = start
+    for mut x in mut out {
+        let k = (at >> 32) as usize
+        let t = part_of(at)
+        let (a, b) = (sound[k + 1] as f32, sound[k + 2] as f32)
+        x = a + t * (b - a)
+        at = at +% step
+    }
+}
+
+fn cubic(sound: [i16], mut out: [f32], start: u64, step: u64) {
+    var at = start
+    for mut x in mut out {
+        let k = (at >> 32) as usize
+        let t = part_of(at)
+        let [a, b, c, d] = [
+            sound[k] as f32,
+            sound[k + 1] as f32,
+            sound[k + 2] as f32,
+            sound[k + 3] as f32
+        ]
+        let c1 = 0.5 * (c - a)
+        let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d
+        let c3 = 0.5 * (d - a) + 1.5 * (b - c)
+        x = ((c3 * t + c2) * t + c1) * t + b
+        at = at +% step
+    }
+}
+
+fn add_scaled(mut out: [f32], xs: [f32], from_gain: f32, to_gain: f32) {
+    let step = (to_gain - from_gain) / BLOCK as i32 as f32
+    let n = min(out.len, xs.len)
+    for i in 0..n { out[i] += xs[i] * (from_gain + step * i as i32 as f32) }
+}
+
+fn limit(x: f32) -> f32 {
+    let x = max(-3.0f32, min(3.0f32, x))
+    x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
+}
+
+impl Mixer {
+    fn new() -> Mixer
+        needs Alloc
+    {
+        var dice = Dice { state: 5 }
+        var sounds: Vec<Vec<i16>> = []
+        for _ in 0..SOUNDS {
+            let len = dice.next(40000) as usize + 3000
+            var sound: Vec<i16> = Vec.with_capacity(len + 3)
+            var level = 0i32
+            for _ in 0..len {
+                level = (level * 15 + (dice.next(65536) as i32 - 32768)) / 16
+                sound.push(level as i16)
+            }
+            for i in 0..3usize { sound.push(sound[i]) }
+            sounds.push(move sound)
+        }
+        var voices: Vec<Voice> = []
+        for i in 0..VOICES {
+            let sound = dice.next(SOUNDS as u32) as usize
+            let at = dice.next(3000) as u64 << 32
+            let step = (1u64 << 31) + (dice.next(1 << 20) as u64 << 13)
+            voices.push(Voice {
+                sound,
+                at,
+                step,
+                smooth: i % 2 == 1,
+                left: 0.0,
+                right: 0.0,
+                filter: Filter {}
+            })
+        }
+        Mixer {
+            move sounds,
+            move voices,
+            dry: [0.0; BLOCK],
+            left: [0.0; BLOCK],
+            right: [0.0; BLOCK],
+            out: [0; 2 * BLOCK],
+            dice
+        }
+    }
+    fn block(mut self) {
+        self.left.fill(0.0)
+        self.right.fill(0.0)
+        for mut voice in mut self.voices {
+            let volume = self.dice.part() * 0.00002
+            let pan = self.dice.part()
+            let cutoff = 0.01 + 0.2 * self.dice.part()
+            voice.filter.tune(cutoff, 0.7 + self.dice.part())
+            let sound = self.sounds[voice.sound].as_slice()
+            let end = (sound.len - 3) as u64 << 32
+            var done = 0
+            while done < BLOCK {
+                let left = (end - voice.at + voice.step - 1) / voice.step
+                let count = min(left as usize, BLOCK - done)
+                let part = mut self.dry[done..done + count]
+                if voice.smooth {
+                    cubic(sound, mut part, voice.at, voice.step)
+                } else {
+                    linear(sound, mut part, voice.at, voice.step)
+                }
+                voice.at += count as u64 * voice.step
+                if voice.at >= end { voice.at -= end }
+                done += count
+            }
+            voice.filter.run(mut self.dry)
+            let (left, right) = (volume * (1.0 - pan).sqrt(), volume * pan.sqrt())
+            add_scaled(mut self.left, self.dry, voice.left, left)
+            add_scaled(mut self.right, self.dry, voice.right, right)
+            voice.left = left
+            voice.right = right
+        }
+        for i in 0..BLOCK {
+            self.out[2 * i] = (limit(self.left[i]) * 32767.0) as i16
+            self.out[2 * i + 1] = (limit(self.right[i]) * 32767.0) as i16
+        }
+    }
+}
+
+fn digest(xs: [i16]) -> u32 {
+    var sum = 0u32
+    for i in 0..xs.len { sum = sum +% xs[i] as i32 as u32 *% (i as u32 | 1) }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Clock
+{
+    let frames = if args.at(1) is Some(a) { a.to_usize() else { 0 } } else { 30 }
+    var mixer = Mixer.new()
+    var (total, worst) = (0u64, 0u64)
+    var sum = 0u64
+    for frame in 0..frames {
+        let before = Clock.now()
+        for _ in 0..BLOCKS {
+            mixer.block()
+            sum = (sum ^ digest(mixer.out) as u64) *% 0x100000001b3
+        }
+        let spent = (Clock.now() - before).as_nanos() as u64
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    Out.println("{sum} {mixer.out[0]} {mixer.out[1023]}")
+    if args.len > 2 {
+        Err.println("frames {frames} mean {total / max(frames as u64 -| 1, 1)} worst {worst}")
+    }
+}
