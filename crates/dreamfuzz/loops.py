@@ -500,6 +500,10 @@ class Loop:
         self.kinds = []
         self.quick = True
         self.records = 0.35 if r.random() < 0.25 else 0
+        self.simple = r.random() < 0.6
+        self.bent = 0.4 if r.random() < 0.3 else 0
+        self.tables = []
+        self.tabled = 0.15 if r.random() < 0.12 else 0
         self.floats = r.random() < 0.25
         base = r.choice(FLOATS if self.floats else INTS)
         near = [t for t in INTS if SIZE[t] in (SIZE[base], SIZE[base] * 2, SIZE[base] // 2)]
@@ -541,20 +545,37 @@ class Loop:
             s.record = whole
             return place + f".x{self.r.choice([k for k, t in enumerate(whole.fields) if t == ty])}"
         r = self.r
+        i = "i"
+        if r.random() < self.bent:
+            k = r.choice([2, 2, 3, 4, 5, 8, 16, 64])
+            i = r.choice([f"i / {k}", f"i / {k}", f"(i + {r.randrange(k)}) / {k}", f"i >> {r.choice([1, 2, 3, 6])}", "n - 1 - i", f"i % {k}", f"i & {r.choice([1, 3, 6, 7, 12, 15, 31])}", f"i / {k} * {r.randrange(1, k + 1)}"])
         if s.stride == 1:
             k = r.choice([0] * 8 + [1, 1, 2, 3, 4, 7, 8, 16, 17]) if r.random() < 0.5 else 0
-            if k and r.random() < 0.5:
+            if k and r.random() < 0.5 and i == "i":
                 s.low = max(s.low, k)
                 self.low = max(self.low, k)
                 return f"{s.name}[i - {k}]"
             s.high = max(s.high, k)
-            return f"{s.name}[i + {k}]" if k else f"{s.name}[i]"
+            return f"{s.name}[{i} + {k}]" if k else f"{s.name}[{i}]"
         k = r.randrange(s.stride)
-        return f"{s.name}[i * {s.stride} + {k}]" if k else f"{s.name}[{s.stride} * i]"
+        i = i if i == "i" else f"({i})"
+        return f"{s.name}[{i} * {s.stride} + {k}]" if k else f"{s.name}[{s.stride} * {i}]"
+
+    def local(self, t):
+        r = self.r
+        old = [x for x in self.tables if x[1] == t]
+        if old and r.random() < 0.7:
+            n, _, size = r.choice(old)
+        else:
+            n, size = self.fresh("q"), r.choice([2, 3, 4, 7, 8, 8, 16, 16, 32, 64])
+            self.tables.append((n, t, size))
+        return f"{n}[{r.choice([f'i % {size}', f'i % {size}', str(r.randrange(size)), f'(i + {r.randrange(9)}) % {size}', f'i / 3 % {size}'])}]"
 
     def leaf(self, t):
         r = self.r
         k = r.random()
+        if r.random() < self.tabled:
+            return self.local(t)
         if k < 0.12:
             return self.number(t)
         if k < 0.25:
@@ -567,7 +588,7 @@ class Loop:
         named = [n for n, x in self.locals if x == t]
         if named and k < 0.5:
             return r.choice(named)
-        if k < 0.54 and t != "bool":
+        if k < (0.51 if self.simple else 0.54) and t != "bool":
             return f"(i as {t})"
         return self.at(self.slice(ty=t, fields=True), t)
 
@@ -596,10 +617,35 @@ class Loop:
             return f"{r.choice(['min', 'max'])}({a}, {r.choice([b, '0' + u, '1' + u, '255' + u, '127' + u])})"
         return f"(if {a} {r.choice(['<', '>', '==', '<=', '!='])} {b} {{ {self.widened(u, t, d - 1)} }} else {{ {self.widened(u, t, 0)} }})"
 
+    def easy(self, t, d):
+        r = self.r
+        a = self.leaf(t)
+        if t == "bool":
+            u = self.pick()
+            return a if u == t else f"({self.leaf(u)} {r.choice(['<', '>', '==', '!='])} {self.leaf(u)})"
+        k = r.random()
+        if k < 0.15:
+            u = self.pick()
+            return a if u in (t, "bool") else f"({self.leaf(u)} as {t})"
+        if k < 0.25:
+            u = self.pick()
+            how = f"{self.leaf(u)} {r.choice(['<', '>', '==', '!=', '<=', '>='])} {self.leaf(u)}" if u != "bool" else self.leaf(u)
+            return f"(if {how} {{ {a} }} else {{ {self.leaf(t)} }})"
+        b = self.leaf(t) if d < 2 or r.random() < 0.6 else self.easy(t, d - 1)
+        if t in FLOATS:
+            return f"({a} {r.choice('+-*')} {b})"
+        if k < 0.35:
+            return f"{r.choice(['min', 'max'])}({a}, {b})"
+        if k < 0.45:
+            return f"({a} {r.choice(['<<', '>>'])} {r.randrange(BITS[t])})"
+        return f"({a} {r.choice(['+%', '+%', '-%', '*%', '&', '|', '^', '+|', '-|'])} {b})"
+
     def expr(self, t, d):
         r = self.r
         if d <= 0 or r.random() < 0.15:
             return self.leaf(t)
+        if self.simple and r.random() < 0.9:
+            return self.easy(t, d)
         if t in INTS and r.random() < 0.12:
             narrow = [x for x in self.types if x in INTS and SIZE[x] < 8]
             if narrow:
@@ -643,6 +689,9 @@ class Loop:
 
     def cond(self, d):
         r = self.r
+        if self.simple and r.random() < 0.8:
+            t = self.pick()
+            return f"{self.leaf(t)} {r.choice(['<', '>', '<=', '>=', '==', '!='])} {self.leaf(t)}" if t != "bool" else self.leaf(t)
         k = r.random()
         if d > 0 and k < 0.2:
             return f"({self.cond(d - 1)} {r.choice(['&&', '||'])} {self.cond(d - 1)})"
@@ -660,7 +709,7 @@ class Loop:
         t = self.pick()
         if t == "bool":
             t = "u32"
-        d = r.choice([0, 1, 1, 2])
+        d = r.choice([0, 0, 1] if self.simple else [0, 1, 1, 2])
         n = self.fresh("s")
         self.kinds.append(f"reduction{k}")
         if k < 3:
@@ -712,6 +761,10 @@ class Loop:
 
     def store(self):
         r = self.r
+        if r.random() < self.tabled * 3:
+            self.kinds.append("local")
+            t = "bool" if r.random() < 0.15 else self.pick()
+            return [f"{self.local(t)} = {self.expr(t, 2)}"]
         s = self.slice(changes=True, fields=True)
         k = r.random()
         if s.record:
@@ -794,8 +847,8 @@ class Loop:
         self.shape = r.choices(["for", "while", "down", "reversed", "narrow", "step"], [50, 14, 10, 6, 12, 8])[0]
         self.plain = self.shape in ("for", "reversed", "narrow")
         body = []
-        for _ in range(r.choice([1, 1, 1, 2, 2, 3])):
-            k = r.random()
+        for _ in range(r.choice([1, 1, 1, 1, 2] if self.simple else [1, 1, 1, 2, 2, 3])):
+            k = r.random() * (4 if self.simple else 1)
             if k < 0.2:
                 t = self.pick()
                 e = self.expr(t, 2)
@@ -867,8 +920,10 @@ class Loop:
                 if s.stride == 1:
                     lines.append(f"    let {s.name} = {'mut ' if s.changes else ''}{s.name}[0..n + {s.high}]")
         lines += [f"    var {n}: {t} = {x}" for n, t, x in self.vars]
+        lines += [f"    var {n}: [{t}; {size}] = [{self.number(t)}; {size}]" for n, t, size in self.tables]
         lines += ["    " + l for l in head]
         lines.append("    var h = 1u64")
+        lines += [f"    h = fold_{t}({n}, h)" for n, t, _ in self.tables]
         lines += [f"    h = mix(h, {bits_of(t, n)})" for n, t in self.rets]
         lines += ["    h", "}", ""]
         return "\n".join(lines)
@@ -959,6 +1014,7 @@ class Abreast(Loop):
     def __init__(self, r, name):
         super().__init__(r, name, False)
         self.records = 0
+        self.tabled = 0
         self.shape = "abreast"
         self.lanes = r.choice([2, 2, 3, 4, 4, 4, 4, 8, 8, 16])
 
@@ -991,6 +1047,11 @@ class Abreast(Loop):
     def tree(self, t, d):
         r, n = self.r, self.lanes
         k = r.random()
+        if t == "bool" and d and k > 0.1:
+            u = r.choice([x for x in self.types if x != "bool"]) if k < 0.7 else t
+            a, b = self.tree(u, d - 1), self.tree(u, d - 1)
+            how = r.choice(["&&", "||", "!=", "=="] if u == t else ["<", ">=", "==", "!=", ">"])
+            return [f"({a[j]} {how} {b[j]})" for j in range(n)]
         if d == 0 or k < 0.1:
             if self.state and self.state[1] == t and r.random() < 0.4:
                 return [f"{self.state[0]}{j}" for j in self.order()]
@@ -1037,7 +1098,7 @@ class Abreast(Loop):
             ending = [f"    h = mix(h, {bits_of(t, f'{self.state[0]}{j}')})" for j in range(n)]
         body = []
         for _ in range(r.choice([1, 1, 2, 3])):
-            u = r.choice([t, t, *[x for x in self.types if x != "bool"]])
+            u = r.choice([t, t, *[x for x in self.types if x != "bool"]]) if r.random() < 0.9 else "bool"
             whole = self.tree(u, r.choice([1, 2, 2, 3]))
             if r.random() < 0.6:
                 x = self.fresh("x")
@@ -1066,6 +1127,7 @@ class Raw(Loop):
         super().__init__(r, name, False)
         self.floats = False
         self.records = 0
+        self.tabled = 0
         base = r.choice(INTS)
         self.types = [base] * 6 + ([r.choice(INTS)] if r.random() < 0.4 else [])
         self.known = False
@@ -1182,7 +1244,7 @@ def ran(target, out, args=()):
     if target.startswith("aarch64"):
         command = [QEMU, out]
     if target.startswith("wasm"):
-        command = [NODE, "--no-warnings", str(ROOT / "crates/dreamfuzz/wasi.mjs"), out]
+        command = [NODE, "--no-warnings", str(pathlib.Path(__file__).resolve().with_name("wasi.mjs")), out]
     try:
         x = subprocess.run([*command, *args], capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
