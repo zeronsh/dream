@@ -4,6 +4,7 @@ use dream_ir::*;
 const WORD: i64 = 1 << 32;
 const BACK: i64 = 4;
 const WORKER: &str = "worker";
+const CODE_OF_NEW_STACK: i32 = 24;
 
 fn cut(ty: &mut Type) {
     if *ty == Type::PTR {
@@ -170,8 +171,8 @@ fn stacks_in_short_words(m: &mut Module) {
                 let arg = before(f, i, insts, Inst::Cast(CastOp::Zext, Type::I64, half), Some(Type::I64));
                 f.insts[i].op = Inst::SwitchStack { save, to, arg, block: Value::NONE };
             }
-            Inst::Store(code, image, at, mem) if matches!(f.def_inst(code), Some(Inst::FuncAddr(w)) if on_stacks.contains(&w)) => {
-                f.insts[i].op = Inst::Store(code, image, at / 2, mem);
+            Inst::Store(code, image, ..) if matches!(f.def_inst(code), Some(Inst::FuncAddr(w)) if on_stacks.contains(&w)) => {
+                f.insts[i].op = Inst::Store(code, image, CODE_OF_NEW_STACK, Mem::natural(Type::PTR32));
             }
             _ => {}
         });
