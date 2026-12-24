@@ -1,6 +1,6 @@
 use std.fmt.{
-    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_digits, PAIRS, ten_to_the,
-    write_u64, zero_fill
+    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_digits, sixteen_places, PAIRS,
+    ten_to_the, write_u64, zero_fill
 }
 use std.intrinsics.{
     for_size, int_to_ptr, loose_cast, mul_wide, ptr_set, simd_load, simd_shuffle_bytes, simd_store,
@@ -235,20 +235,6 @@ fn strip_zeros(digits: u64, exponent: i32) -> Decimal {
     if d % 100 == 0 { d /= 100; e += 2 }
     while d % 10 == 0 { d /= 10; e += 1 }
     Decimal { digits: d, exponent: e }
-}
-
-const BACKWARDS: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
-
-@inline
-fn sixteen_places(high: u64, low: u64) -> Simd<u8, 16> {
-    let eights: Simd<u64, 2> = Simd.splat(low).with_lane(1, high)
-    let upper = (eights & Simd.splat(0xffff_ffff)) * Simd.splat(109951163) >> 40
-    let fours: Simd<u32, 4> = (eights + upper * Simd.splat((1 << 32) - 10000)).view_as()
-    let halves: Simd<u16, 8> = fours.view_as()
-    let hundreds: Simd<u32, 4> = halves.mul_high(Simd.splat(5243)).view_as()
-    let twos: Simd<u16, 8> = (fours + (hundreds >> 3) * Simd.splat((1 << 16) - 100)).view_as()
-    let ones = twos + twos.mul_high(Simd.splat(6554)) * Simd.splat((1 << 8) - 10)
-    simd_shuffle_bytes(ones.view_as(), Simd.load(BACKWARDS))
 }
 
 comptime fn places_around_a_point() -> [[u8; 16]; 17] {

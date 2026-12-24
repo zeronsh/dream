@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    int_to_ptr, loose_cast, on_wasm, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
-    thread_ptr
+    for_size, int_to_ptr, loose_cast, on_wasm, ptr_set, simd_shuffle_bytes, simd_store,
+    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
 }
 use std.memory.{inside, lasting, ready}
 use std.num.Int
@@ -362,11 +362,27 @@ pub fn put_pair(to: ptr<u8>, pair: u64)
 
 @inline
 pub fn eight_places(x: u64) -> u64 {
-    let fours = x / 10000 | (x % 10000) << 32
+    let upper = x *% 109951163 >> 40
+    let fours = (x <<% 32) -% upper *% ((10000 << 32) - 1)
     let hundreds = fours *% 10486 >> 20 & 0x0000_007f_0000_007f
-    let twos = hundreds | (fours -% hundreds *% 100) << 16
+    let twos = (fours <<% 16) -% hundreds *% ((100 << 16) - 1)
     let tens = twos *% 103 >> 10 & 0x000f_000f_000f_000f
-    tens | (twos -% tens *% 10) << 8
+    (twos <<% 8) -% tens *% ((10 << 8) - 1)
+}
+
+const BACKWARDS: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+
+@internal
+@inline
+pub fn sixteen_places(high: u64, low: u64) -> Simd<u8, 16> {
+    let eights: Simd<u64, 2> = Simd.splat(low).with_lane(1, high)
+    let upper = (eights & Simd.splat(0xffff_ffff)) * Simd.splat(109951163) >> 40
+    let fours: Simd<u32, 4> = (eights + upper * Simd.splat((1 << 32) - 10000)).view_as()
+    let halves: Simd<u16, 8> = fours.view_as()
+    let hundreds: Simd<u32, 4> = halves.mul_high(Simd.splat(5243)).view_as()
+    let twos: Simd<u16, 8> = (fours + (hundreds >> 3) * Simd.splat((1 << 16) - 100)).view_as()
+    let ones = twos + twos.mul_high(Simd.splat(6554)) * Simd.splat((1 << 8) - 10)
+    simd_shuffle_bytes(ones.view_as(), Simd.load(BACKWARDS))
 }
 
 pub fn put_all_digits(to: ptr<u8>, value: u64, count: usize)
@@ -416,12 +432,56 @@ pub fn put_digits(to: ptr<u8>, value: u64, count: usize)
     }
 }
 
+const TO_THE_LEFT: [u8; 32] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 128, 128, 128, 128, 128, 128, 128, 128,
+    128, 128, 128, 128, 128, 128, 128, 128
+]
+
+const TEN_TO_THE_EIGHTH: u64 = 100_000_000
+
+@inline
+fn put_few(to: ptr<u8>, x: u64) -> usize
+    requires inside(to, 8)
+    ensures result <= 8
+{
+    let places = eight_places(x)
+    let absent = (places | 1 << 56).trailing_zeros() & 56
+    loose_cast<u8, u64>(to).store((places | ZEROS) >> absent)
+    8 - (absent / 8) as usize
+}
+
+@noinline
+fn put_number(to: ptr<u8>, x: u64) -> usize
+    requires inside(to, 24)
+    ensures result <= 24
+{
+    if for_size() {
+        let n = digit_count(x)
+        put_digits(to, x, n)
+        return n
+    }
+    if x < TEN_TO_THE_EIGHTH { return put_few(to, x) }
+    let above = x / TEN_TO_THE_EIGHTH
+    let low = x -% above *% TEN_TO_THE_EIGHTH
+    if above < TEN_TO_THE_EIGHTH {
+        let places = sixteen_places(above, low)
+        let zeros = places.lanes_eq(Simd.splat(0)).mask()
+        let absent = min((zeros ^ 0xffff).trailing_zeros() as usize, 8)
+        let text = places | Simd.splat(b'0')
+        simd_store(to, simd_shuffle_bytes(text, Simd.load(TO_THE_LEFT[absent..])))
+        return 16 - absent
+    }
+    let top = above / TEN_TO_THE_EIGHTH
+    let n = put_few(to, top)
+    let places = sixteen_places(above -% top *% TEN_TO_THE_EIGHTH, low)
+    simd_store(to.add(n), places | Simd.splat(b'0'))
+    n + 16
+}
+
 @inline
 pub fn write_u64(mut out: Fmt, x: u64) {
     let to = out.tail()
-    let n = digit_count(x)
-    put_digits(to, x, n)
-    out.advance_to(to.add(n))
+    out.advance_to(to.add(put_number(to, x)))
 }
 
 fn write_radix(mut out: Fmt, x: u64, bits_per_digit: u32, letters: u8) {
@@ -525,8 +585,10 @@ pub fn zero_fill(mut out: Fmt, start: usize, digits: usize, width: usize)
 
 @inline
 fn write_int<T: Int>(mut out: Fmt, x: T) {
-    if x.is_negative() { out.byte(b'-') }
-    write_u64(mut out, x.magnitude())
+    let start = out.tail()
+    start.store(b'-')
+    let to = start.add(x.is_negative() as usize)
+    out.advance_to(to.add(put_number(to, x.magnitude())))
 }
 
 @inline
@@ -850,6 +912,28 @@ test "integers" {
     for n in 1..20usize {
         expect digit_count(power) == n && digit_count(power * 10 - 1) == n
         power *= 10
+    }
+}
+
+test "integers of every length digit by digit" {
+    var seed = 0x9e37_79b9_7f4a_7c15u64
+    var power = 1u64
+    for i in 0..4000u32 {
+        seed ^= seed <<% 13
+        seed ^= seed >>% 7
+        seed ^= seed <<% 17
+        if i % 20 == 0 { power = 1 } else { power *= 10 }
+        for x in [seed >> i % 64, power, power - 1, power +% seed % 100] {
+            var (digits, left) = ([0u8; 20], x)
+            var at = 20usize
+            loop {
+                at -= 1
+                digits[at] = b'0' + (left % 10) as u8
+                left /= 10
+                if left == 0 { break }
+            }
+            expect "{x}".bytes() == digits[at..]
+        }
     }
 }
 
