@@ -1,4 +1,5 @@
 == exit 101
-3
 == stderr panic: index out of bounds at
 == stderr an_index_beyond_32_bits.dream:1:
+== stdout
+3

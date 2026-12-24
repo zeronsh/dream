@@ -18,12 +18,13 @@ struct Consumer {
     invariants: dream_base::List<ExprId>,
     owned: bool,
     rest: Option<Var>,
+    lent: ExprId,
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn for_loop(&mut self, e: ExprId) {
         let ExprKind::For { id, pat, iter, source, mode, body, invariants } = self.kind(e) else { panic!("not a loop") };
-        let c = Consumer { id, pat, body, invariants, owned: mode != Mode::Mut, rest: None };
+        let c = Consumer { id, pat, body, invariants, owned: mode != Mode::Mut, rest: None, lent: if mode == Mode::Mut && matches!(source, IterSource::Slice | IterSource::Array) { iter } else { ExprId::NONE } };
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
@@ -83,12 +84,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn consume(&mut self, c: Consumer, item: Place, l: Lay, moved: bool, brk: Option<JoinId>, cont: JoinId) {
         self.bind(c.pat, item, l, moved, &[]);
+        let names = self.frames[self.fr].names.len();
+        if c.lent.is_some() {
+            self.name_a_place(c.pat, c.lent, true);
+        }
         self.drop_unbound(c.rest.is_some(), c.pat, item, l, &[]);
         self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
         self.push_scope(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
         let owned = self.dying(c.pat);
         self.with_scratch(c.body, |s| s.while_owned(owned, unit, None, |s, d| s.eval_turn(c.body, d)));
+        self.frames[self.fr].names.truncate(names);
         self.b.goto(cont, &[]);
         self.scopes.pop();
         self.b.seal(cont);
@@ -337,7 +343,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let here = (self.fr, self.b.span);
                 let old = std::mem::replace(&mut self.frames[frame].env, env);
                 self.go(frame);
-                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true, rest: None }, p, l, true, None, cont);
+                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true, rest: None, lent: ExprId::NONE }, p, l, true, None, cont);
                 self.frames[frame].env = old;
                 self.go(here.0);
                 self.b.span = here.1;

@@ -157,6 +157,8 @@ pub struct Checker<'a> {
     pub alloc_handlers: Vec<LocalId>,
     pub facts: Vec<crate::apart::Fact>,
     pub named: FxHashMap<u32, crate::apart::Named>,
+    pub names: BitSet,
+    pub disturbed: BitSet,
     pub touched: Touched,
     pub passed: ExprId,
     pub loops: Vec<Loop>,
@@ -258,6 +260,8 @@ impl<'a> Checker<'a> {
             alloc_handlers: vec![],
             facts: vec![],
             named: FxHashMap::default(),
+            names: BitSet::default(),
+            disturbed: BitSet::default(),
             touched: Touched::Unknown,
             passed: ExprId::NONE,
             loops: vec![],
@@ -614,6 +618,9 @@ impl<'a> Checker<'a> {
             if let Some(t) = memory.or_else(|| hit([c.val.top, c.val.deep], through)).filter(|_| !known || memory.is_some()) {
                 let poison = poison(t, &mut self.events, self.callee, memory.is_none());
                 s.state.set(h as usize, Cell { poison, ..c });
+                if !ends && self.names.contains(h as usize) {
+                    self.disturbed.insert(h as usize);
+                }
                 if !ends && self.alloc_handlers.contains(&LocalId(h)) {
                     handed.push(h);
                 }

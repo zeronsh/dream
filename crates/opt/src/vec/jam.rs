@@ -539,7 +539,7 @@ impl<'a> Jam<'a> {
         (0..self.vf)
             .map(|class| {
                 let f = &mut *self.f;
-                let alias = *self.apart.entry((class, mem.alias)).or_insert_with(|| f.alias.push(AliasClass { domain, class, depth, parent: mem.alias, owned: false }));
+                let alias = *self.apart.entry((class, mem.alias)).or_insert_with(|| f.alias.push(AliasClass { domain, class, depth, parent: mem.alias, owned: false, mapped: false }));
                 Mem { alias, ..mem }
             })
             .collect()

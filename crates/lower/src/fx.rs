@@ -23,16 +23,17 @@ pub struct Addr {
     pub header: bool,
     pub refilled: bool,
     pub loose: bool,
+    pub alias: AliasId,
 }
 impl Addr {
     pub fn ptr(v: Value) -> Addr {
-        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false, refilled: false, loose: false }
+        Addr { base: Base::Ptr(v), off: 0, temp: false, header: false, refilled: false, loose: false, alias: AliasId::NONE }
     }
     pub fn slot(s: Slot) -> Addr {
-        Addr { base: Base::Slot(s), off: 0, temp: true, header: false, refilled: false, loose: false }
+        Addr { base: Base::Slot(s), off: 0, temp: true, header: false, refilled: false, loose: false, alias: AliasId::NONE }
     }
     pub fn global(g: GlobalId) -> Addr {
-        Addr { base: Base::Global(g), off: 0, temp: false, header: false, refilled: false, loose: false }
+        Addr { base: Base::Global(g), off: 0, temp: false, header: false, refilled: false, loose: false, alias: AliasId::NONE }
     }
     pub fn add(self, off: u32) -> Addr {
         Addr { off: self.off + off as i32, ..self }
@@ -150,6 +151,7 @@ pub struct Frame<'a> {
     pub homes: Option<FxHashMap<LocalId, Slot>>,
     pub alive: FxHashMap<LocalId, Var>,
     pub parts: Vec<Kept>,
+    pub names: Vec<crate::names::Name>,
     pub awaited: Vec<LocalId>,
 }
 
@@ -267,6 +269,8 @@ pub struct Fx<'a, 'c> {
     pub keeps_homes: bool,
     pub found: Vec<crate::homes::Home>,
     pub visits: Vec<Visit>,
+    pub domains: u32,
+    pub places: FxHashMap<(AliasId, u32, Option<crate::names::Inside>), AliasId>,
 }
 
 pub const NO_ENV: u32 = u32::MAX;
@@ -307,6 +311,8 @@ where
             keeps_homes: cx.opts.homes,
             found: vec![],
             visits: vec![],
+            domains: 0,
+            places: FxHashMap::default(),
             apart: if abi.sig.params.iter().any(|p| p.has(Param::CTX)) { Mem::APART } else { 0 },
             in_memory: false,
             starts_over: false,
@@ -514,7 +520,7 @@ where
         let (p, off) = self.base_of(a);
         let header = if a.header || holds == Holds::Header { Mem::HEADER } else { 0 };
         let how = if a.loose { Mem::align(1) } else { Mem::natural(ty) };
-        self.b.load(ty, p, off, how.with(self.apart | header))
+        self.b.load(ty, p, off, how.with(self.apart | header).alias(a.alias))
     }
     pub fn store(&mut self, a: Addr, v: Value) {
         self.store_as(a, v, Holds::Anything);
@@ -527,7 +533,7 @@ where
         let (p, off) = self.base_of(a);
         let plain = if !a.header && holds == Holds::Plain { Mem::PLAIN } else { 0 };
         let how = if a.loose { Mem::align(1) } else { Mem::natural(ty) };
-        self.b.store(v, p, off, how.with(self.apart | plain));
+        self.b.store(v, p, off, how.with(self.apart | plain).alias(a.alias));
     }
     pub fn load_all(&mut self, a: Addr, l: Lay) -> Vals {
         l.comps.iter().map(|c| self.load_as(a.add(c.off), c.ty, c.holds)).collect()

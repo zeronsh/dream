@@ -9,6 +9,7 @@ use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
 const MAX_CELLS: usize = 4;
+const MAX_WHOLE: u32 = 16;
 const MAX_REGISTER_PARAMS: usize = 8;
 const MAX_REGISTER_RETS: usize = 6;
 
@@ -34,6 +35,15 @@ pub struct Cell {
     ty: Type,
     align_log2: u8,
     written: bool,
+    given: bool,
+}
+impl Cell {
+    fn bytes(&self) -> u64 {
+        bytes_at(self.off as i64, self.ty.bytes() as i64)
+    }
+}
+fn bytes_at(at: i64, len: i64) -> u64 {
+    if len <= 0 { 0 } else { (!0u64 >> (64 - len.min(64))).checked_shl(at as u32).unwrap_or(0) }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -127,6 +137,57 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
     out
 }
 
+fn words(p: &Param, written: bool) -> Vec<Cell> {
+    let mut cells = vec![];
+    let mut off = 0;
+    while off < p.deref {
+        let ty = Type::int_of_bytes(1 << (p.deref - off).ilog2().min(3));
+        let align_log2 = (p.align_log2 as u32).min(if off == 0 { 6 } else { off.trailing_zeros() }) as u8;
+        cells.push(Cell { off: off as i32, ty, align_log2, written, given: true });
+        off += ty.bytes();
+    }
+    cells
+}
+
+#[derive(Clone, Copy)]
+struct Use {
+    param: usize,
+    bytes: u64,
+    written: bool,
+}
+fn given(f: &Function, cfg: &Cfg, uses: &[Vec<Use>], param: usize) -> u64 {
+    let step = |b: Block, mut set: u64, mut read: Option<&mut u64>| {
+        for u in uses[b.0 as usize].iter().filter(|u| u.param == param) {
+            match (u.written, &mut read) {
+                (true, _) => set |= u.bytes,
+                (false, Some(read)) => **read |= u.bytes & !set,
+                _ => {}
+            }
+        }
+        set
+    };
+    let mut out = vec![!0u64; f.blocks.len()];
+    let before = |out: &[u64], b: Block| if b == Function::ENTRY { 0 } else { cfg.preds[b].iter().fold(!0, |all, p| all & out[p.0 as usize]) };
+    loop {
+        let mut changed = false;
+        for &b in &cfg.rpo {
+            let now = step(b, before(&out, b), None);
+            changed |= std::mem::replace(&mut out[b.0 as usize], now) != now;
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut read = 0;
+    for &b in &cfg.rpo {
+        step(b, before(&out, b), Some(&mut read));
+        if matches!(f.blocks[b].term, Term::Ret(_) | Term::Fail(_) | Term::TailCall(..)) {
+            read |= !out[b.0 as usize];
+        }
+    }
+    read
+}
+
 fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
     let wanted = |p: &Param| p.ty.is_ptr() && p.deref > 0 && p.flags & (Param::NOALIAS | Param::READONLY) != 0 && !p.has(Param::CTX);
     if !f.sig.params.iter().any(wanted) {
@@ -135,23 +196,39 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
     let cfg = Cfg::compute(f);
     let ptrs = Pointers::compute(f, &cfg, cx);
     let mut found: Vec<Option<Vec<Cell>>> = f.sig.params.iter().map(|p| wanted(p).then(Vec::new)).collect();
-    for bd in f.blocks.iter() {
+    let mut whole: Vec<Option<bool>> = f.sig.params.iter().map(|p| (wanted(p) && p.deref <= MAX_WHOLE).then_some(false)).collect();
+    let mut uses: Vec<Vec<Use>> = vec![vec![]; f.blocks.len()];
+    for (bd, uses) in f.blocks.iter().zip(&mut uses) {
         for &i in &bd.insts {
             let op = f.insts[i].op;
-            let mut deny = |v: Value| {
-                if let Root::Param(k) = ptrs.root(v) {
-                    found[k as usize] = None;
+            let mut seen = |v: Value, access: Option<(Value, bool)>| {
+                let Root::Param(k) = ptrs.root(v) else { return };
+                let (k, p) = (k as usize, &f.sig.params[k as usize]);
+                found[k] = None;
+                let inside = access.is_some_and(|(len, written)| (!written || p.has(Param::NOALIAS)) && ptrs.offset(v).zip(f.as_iconst(len)).is_some_and(|(at, len)| at >= 0 && len >= 0 && at + len <= p.deref as i64));
+                whole[k] = whole[k].filter(|_| inside).map(|w| w || access.is_some_and(|a| a.1));
+                if inside && let Some((len, written)) = access {
+                    uses.push(Use { param: k, bytes: bytes_at(ptrs.offset(v).unwrap(), f.as_iconst(len).unwrap()), written });
                 }
             };
             let (p, off, ty, m, written) = match op {
                 Inst::Load(ty, p, off, m) => (p, off, ty, m, false),
                 Inst::Store(v, p, off, m) => {
-                    deny(v);
+                    seen(v, None);
                     (p, off, f.ty(v), m, true)
                 }
-                Inst::Addr { index, .. } if index.is_none() => continue,
+                Inst::Addr { .. } => continue,
+                Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
+                    seen(s, Some((n, false)));
+                    seen(d, Some((n, true)));
+                    continue;
+                }
+                Inst::MemSet(d, _, n, _) => {
+                    seen(d, Some((n, true)));
+                    continue;
+                }
                 _ => {
-                    f.operands(&op, deny);
+                    f.operands(&op, |v| seen(v, None));
                     continue;
                 }
             };
@@ -159,6 +236,10 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
             let Root::Param(k) = ptrs.root(p) else { continue };
             let k = k as usize;
             let at = ptrs.offset(p).map(|o| o + off as i64);
+            whole[k] = whole[k].filter(|_| at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= f.sig.params[k].deref as i64) && !m.has(Mem::VOLATILE) && (!written || f.sig.params[k].has(Param::NOALIAS))).map(|w| w || written);
+            if let Some(at) = at.filter(|at| *at >= 0) {
+                uses.push(Use { param: k, bytes: bytes_at(at, ty.bytes() as i64), written });
+            }
             let Some(cells) = &mut found[k] else { continue };
             let sig = &f.sig.params[k];
             let fits = ty.bytes() <= Type::MAX_PASSED_BYTES && at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= sig.deref as i64) && !m.has(Mem::VOLATILE) && (!written || sig.has(Param::NOALIAS));
@@ -172,7 +253,7 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                 c.written |= written;
             } else if cells.len() < MAX_CELLS {
                 let align_log2 = (sig.align_log2 as u32).min(if off == 0 { 6 } else { off.trailing_zeros() }) as u8;
-                cells.push(Cell { off, ty, align_log2, written });
+                cells.push(Cell { off, ty, align_log2, written, given: true });
             } else {
                 found[k] = None;
             }
@@ -180,8 +261,24 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
         f.term_operands(&bd.term, |v| {
             if let Root::Param(k) = ptrs.root(v) {
                 found[k as usize] = None;
+                whole[k as usize] = None;
             }
         });
+    }
+    for ((cells, whole), p) in found.iter_mut().zip(&whole).zip(&f.sig.params) {
+        if cells.is_none()
+            && let Some(written) = *whole
+        {
+            *cells = Some(words(p, written));
+        }
+    }
+    for (k, cells) in found.iter_mut().enumerate() {
+        if let Some(cells) = cells.as_mut().filter(|cells| cells.iter().any(|c| c.written))
+            && f.sig.params[k].deref <= 64
+        {
+            let read = given(f, &cfg, &uses, k);
+            cells.iter_mut().for_each(|c| c.given = !c.written || c.bytes() & read != 0);
+        }
     }
     let sorted = |mut c: Vec<Cell>| {
         c.sort_by_key(|c| c.off);
@@ -280,10 +377,10 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
         let mut out_width = rets.iter().filter(|r| **r == Ret::Keep).count();
         for (k, cells) in &s.cells {
             let written = cells.iter().filter(|c| c.written).count();
-            if params[*k] != Fate::Keep || width + cells.len() - 1 > MAX_REGISTER_PARAMS || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && fixed {
+            if params[*k] != Fate::Keep || width + cells.iter().filter(|c| c.given).count() > MAX_REGISTER_PARAMS + 1 || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && fixed {
                 continue;
             }
-            width += cells.len() - 1;
+            width = width + cells.iter().filter(|c| c.given).count() - 1;
             out_width += written;
             outs.extend(cells.iter().filter(|c| c.written).map(|c| (*k, *c)));
             params[*k] = Fate::Cells(cells.clone());
@@ -299,7 +396,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
         for (p, fate) in old.params.iter().zip(&params) {
             match fate {
                 Fate::Keep => sig.params.push(*p),
-                Fate::Cells(c) => sig.params.extend(c.iter().map(|c| Param::new(c.ty))),
+                Fate::Cells(c) => sig.params.extend(c.iter().filter(|c| c.given).map(|c| Param::new(c.ty))),
                 Fate::Drop | Fate::Leaf(_) => {}
             }
         }
@@ -324,7 +421,7 @@ pub fn adjust(s: &Summary, c: &Change) -> Summary {
                     }
                     at += 1;
                 }
-                Fate::Cells(c) => at += c.len() as u32,
+                Fate::Cells(c) => at += c.iter().filter(|c| c.given).count() as u32,
                 _ => {}
             }
         }
@@ -387,7 +484,7 @@ impl Edit<'_> {
             match fate {
                 Fate::Keep => new.push(v),
                 Fate::Cells(cells) => {
-                    for cell in cells {
+                    for cell in cells.iter().filter(|c| c.given) {
                         let x = self.one(Inst::Load(cell.ty, v, cell.off, Self::mem(cell)), cell.ty, span, out);
                         new.push(x);
                     }
@@ -426,7 +523,7 @@ impl Edit<'_> {
                     slots[k] = Some(slot);
                     let at = self.leaf(Inst::SlotAddr(slot, 0));
                     self.repl.insert(p, at);
-                    for cell in cells {
+                    for cell in cells.iter().filter(|c| c.given) {
                         let v = self.f.add_param(entry, cell.ty);
                         inits.push(self.f.make_inst(Inst::Store(v, at, cell.off, Self::mem(cell)), &[], Span::NONE));
                     }

@@ -1,0 +1,11 @@
+== release loops names_and_small_structs.step
+has fadd
+lacks store
+== release loops names_and_small_structs.rows
+count 1 store
+== release ir names_and_small_structs.eight
+has v0: i64, v1: i64, v2: i16) -> i64, i64
+lacks load
+== release ir names_and_small_structs.bytes
+has v0: i64, v1: i64, v2: i8) -> i64, i64
+lacks load

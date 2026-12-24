@@ -706,7 +706,7 @@ impl Gen<'_> {
         let depth = self.n.loops.loops[self.p.l].depth - 1;
         for &(pair, side) in self.p.told_apart.get(&m.inst).into_iter().flatten() {
             let (f, domain) = (&mut *self.f, self.first_domain + pair);
-            class = *self.known_apart.entry((pair, side, class)).or_insert_with(|| f.alias.push(AliasClass { domain, class: side, depth, parent: class, owned: false }));
+            class = *self.known_apart.entry((pair, side, class)).or_insert_with(|| f.alias.push(AliasClass { domain, class: side, depth, parent: class, owned: false, mapped: false }));
         }
         class
     }

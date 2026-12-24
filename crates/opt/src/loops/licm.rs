@@ -297,9 +297,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
             }
             let addr = s.poly(ptr).plus(off as i64);
             if let Some(c) = cells.iter_mut().find(|c| c.addr == addr && c.ty == ty) {
-                if { c.mem.alias } != { mem.alias } {
-                    c.mem.alias = AliasId::NONE;
-                }
+                c.mem.alias = f.shared_alias(c.mem.alias, mem.alias);
                 if !mem.has(Mem::APART) {
                     c.mem.flags &= !Mem::APART;
                 }
@@ -459,7 +457,8 @@ impl Flow {
             Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
             Root::Param(_) if alias.exclusive(f, c.root) => guaranteed || readable || mapped.is_some_and(|p| alias.root[p] == c.root),
             _ => false,
-        };
+        } || guaranteed && alias.lent(f, c.mem.alias, alias.depth)
+            || readable && alias.may_be_written(f, c.mem.alias);
         if !guaranteed && mapped.is_none() && !readable && !c.mem.has(Mem::DEREF) {
             return None;
         }

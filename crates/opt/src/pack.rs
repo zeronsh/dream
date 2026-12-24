@@ -963,8 +963,7 @@ impl Emitter<'_> {
             let mut m = all.next().unwrap();
             for x in all {
                 m.flags &= x.flags;
-                let (a, b) = (m.alias, x.alias);
-                m.alias = if a == b { a } else { AliasId::NONE };
+                m.alias = f.shared_alias(m.alias, x.alias);
             }
             m
         };

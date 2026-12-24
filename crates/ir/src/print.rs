@@ -239,6 +239,9 @@ pub fn function(m: Option<&Module>, fname: &str, f: &Function) -> String {
         if d.owned {
             let _ = write!(o, " owned");
         }
+        if d.mapped {
+            let _ = write!(o, " mapped");
+        }
         if d.parent.is_some() {
             let _ = write!(o, " in {}", d.parent);
         }

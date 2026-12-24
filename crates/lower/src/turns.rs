@@ -1,6 +1,7 @@
 use crate::call::Operand;
 use crate::cx::{Cx, Returning};
 use crate::fx::*;
+use crate::names::{self, Undisturbed};
 use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
@@ -52,6 +53,7 @@ type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
+    fn undisturbed(&self, def: DefId) -> dream_base::BitSet;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
 }
@@ -72,6 +74,9 @@ impl Regions for Lazily<'_> {
     fn homes(&self, def: DefId) -> Option<Homes> {
         self.checker().homes(def)
     }
+    fn undisturbed(&self, def: DefId) -> dream_base::BitSet {
+        self.checker().undisturbed(def)
+    }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         self.checker().homes_within(def, block)
     }
@@ -90,6 +95,7 @@ pub struct Turns<'a> {
     tidy: Cached<(DefId, bool), bool>,
     habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
+    names: Kept<Undisturbed>,
     paths: Kept<Paths, Code>,
     waits: Cached<Code, bool>,
     owns: Cached<Ty, Owns>,
@@ -117,7 +123,7 @@ struct Habits {
 }
 impl<'a> Turns<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), owns: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), owns: Mutex::default() }
     }
 }
 
@@ -343,6 +349,12 @@ impl<'a> Cx<'a> {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)
     }
 
+    pub fn undisturbed(&self, d: DefId) -> Arc<Undisturbed> {
+        once_for(&self.turns.names, d, || match self.bodies.body(d).filter(|b| names::holds_names(b)) {
+            Some(b) => Undisturbed::of(b, self.turns.regions.undisturbed(d)),
+            None => Undisturbed::default(),
+        })
+    }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))
     }

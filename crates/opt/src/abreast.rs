@@ -350,12 +350,11 @@ fn emit(f: &mut Function, b: Block, stores: &[InstId], tuples: Vec<Tuple>, repea
     let span = f.spans[f.blocks[b].insts[at]];
     let mut made = vec![];
     let mut values: Vec<Value> = vec![];
-    let plain = |m: Mem, others: &mut dyn Iterator<Item = Mem>| {
+    let plain = |f: &Function, m: Mem, others: &mut dyn Iterator<Item = Mem>| {
         let mut all = m;
         for x in others {
             all.flags &= x.flags;
-            let (known, other) = (all.alias, x.alias);
-            all.alias = if known == other { known } else { AliasId::NONE };
+            all.alias = f.shared_alias(all.alias, x.alias);
         }
         all
     };
@@ -372,7 +371,7 @@ fn emit(f: &mut Function, b: Block, stores: &[InstId], tuples: Vec<Tuple>, repea
                     Some(Inst::Load(.., m)) => Some(m),
                     _ => None,
                 });
-                let m = if t.old.is_empty() { Mem { flags: 0, alias: AliasId::NONE, ..m } } else { plain(m, &mut others) };
+                let m = if t.old.is_empty() { Mem { flags: 0, alias: AliasId::NONE, ..m } } else { plain(f, m, &mut others) };
                 Inst::Load(t.ty, p, off, m)
             }
             From::Lanes(from, picks) => {
@@ -401,7 +400,7 @@ fn emit(f: &mut Function, b: Block, stores: &[InstId], tuples: Vec<Tuple>, repea
     }
     let Inst::Store(_, p, off, m) = f.insts[stores[0]].op else { unreachable!() };
     let all: Vec<Mem> = stores.iter().map(|i| if let Inst::Store(.., m) = f.insts[*i].op { m } else { m }).collect();
-    let whole = f.make_inst(Inst::Store(*values.last().unwrap(), p, off, plain(m, &mut all.into_iter())), &[], span);
+    let whole = f.make_inst(Inst::Store(*values.last().unwrap(), p, off, plain(f, m, &mut all.into_iter())), &[], span);
     made.push(whole);
     f.blocks[b].insts.splice(at..=at, made);
     f.blocks[b].insts.retain(|i| !stores.contains(i));

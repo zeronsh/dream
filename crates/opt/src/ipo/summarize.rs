@@ -342,7 +342,7 @@ pub fn classify(f: &mut Function, cfg: &Cfg, ptrs: &Pointers) {
                     for (domain, class) in [(fresh, owner), (fresh + 1, access), (fresh + 2, side)] {
                         if class != NONE {
                             let owned = domain == fresh && f.sig.params.get(class as usize).is_some_and(|p| !p.has(Param::READONLY));
-                            id = f.alias.push(AliasClass { domain, class, depth: 0, parent: id, owned });
+                            id = f.alias.push(AliasClass { domain, class, depth: 0, parent: id, owned, mapped: false });
                         }
                     }
                     made.push((key, id));

@@ -600,6 +600,9 @@ impl Ssa {
         }
     }
 
+    pub fn loops_around(&self) -> u32 {
+        self.loops.len() as u32
+    }
     pub fn loop_begin(&mut self) {
         debug_assert!(!self.dead());
         let entry = self.cur;

@@ -1,0 +1,81 @@
+struct Cell { sum: f64, count: u64 }
+struct Net { cells: Vec<Cell>, weights: Vec<f64> }
+
+@noinline
+fn step(mut net: Net, i: usize, x: [f64]) {
+    let cell = mut net.cells[i]
+    for k in 0..x.len {
+        if k < net.weights.len { cell.sum += net.weights[k] * x[k] }
+    }
+    cell.count += 1
+}
+
+@noinline
+fn rows(mut to: [f64], from: [f64], wide: usize) {
+    for i in 0..to.len {
+        let cell = mut to[i]
+        for k in 0..wide {
+            if i * wide + k < from.len { cell += from[i * wide + k] }
+        }
+    }
+}
+
+struct Eight { a: u16, b: u16, c: u16, d: u16, e: u16, f: u16, g: u16, h: u16 }
+struct Bytes { w: [u8; 16] }
+
+@noinline
+fn eight(p: Eight, k: u16) -> Eight { Eight { a: p.b, b: p.c, c: p.d, d: p.e, e: p.f, f: p.g, g: p.h, h: p.a +% k } }
+
+@noinline
+fn bytes(p: Bytes, k: u8) -> Bytes {
+    var r = p
+    r.w[3] = p.w[0] +% k
+    r.w[0] = p.w[5]
+    r
+}
+
+@noinline
+fn narrow_index(xs: [f64], n: u32) -> f64 {
+    var sum = 0.0
+    for i in 0..n {
+        if i as usize < xs.len { sum += xs[i] }
+    }
+    sum
+}
+
+@noinline
+fn whole_index(xs: [f64], n: usize) -> f64 {
+    var sum = 0.0
+    for i in 0..n {
+        if i < xs.len { sum += xs[i] }
+    }
+    sum
+}
+
+@noinline
+fn numbers(n: usize) -> Vec<f64>
+    needs Alloc
+{
+    var out: Vec<f64> = []
+    for i in 0..n { out.push(i as f64) }
+    out
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for n in 6..9 {
+        var net = Net { cells: [], weights: numbers(n) }
+        for i in 0..n { net.cells.push(Cell { sum: i as f64, count: 0 }) }
+        step(mut net, n - 2, numbers(n + 1))
+        var to = numbers(n / 2)
+        rows(mut to, net.weights, 2)
+        var e = Eight { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }
+        var b = Bytes { w: [7; 16] }
+        for i in 0..n {
+            e = eight(e, i as u16)
+            b = bytes(b, i as u8)
+        }
+        Out.println("{net.cells[n - 2].sum} {net.cells[n - 2].count} {to:?} {e.a} {e.h} {b.w[0]} {b.w[3]} {narrow_index(to, n as u32)} {whole_index(to, n)}")
+    }
+}

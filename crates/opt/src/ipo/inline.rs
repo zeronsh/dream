@@ -358,6 +358,7 @@ fn splice(f: &mut Function, g: &Function, s: &Site, claims_hold: bool) {
             class: a.class,
             depth: a.depth + s.depth,
             owned: a.owned,
+            mapped: a.mapped,
             parent: if a.parent.is_some() { AliasId(a.parent.0 + abase) } else { a.parent },
         }));
     }

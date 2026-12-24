@@ -249,7 +249,13 @@ impl<'a> Alias<'a> {
                 Root::Param(k) => f.sig.params[k as usize].has(Param::UNSHARED),
                 Root::Foreign => false,
             }
-            || f.alias_chain(mem.alias).any(|c| c.owned && c.depth < depth)
+            || self.lent(f, mem.alias, depth)
+    }
+    pub fn lent(&self, f: &Function, a: AliasId, depth: u32) -> bool {
+        f.alias_chain(a).any(|c| c.owned && c.depth < depth)
+    }
+    pub fn may_be_written(&self, f: &Function, a: AliasId) -> bool {
+        f.alias_chain(a).any(|c| c.owned && c.mapped && c.depth < self.depth)
     }
     pub fn roots_disjoint(&self, f: &Function, a: Root, b: Root) -> bool {
         if a == b {
@@ -353,6 +359,9 @@ impl<'a> Alias<'a> {
     }
     pub fn dereferenceable(&self, f: &Function, l: &Loc) -> bool {
         let Some(size) = l.size else { return false };
+        if f.alias_chain(l.alias).any(|c| c.mapped && c.depth < self.depth) {
+            return true;
+        }
         let limit = match l.root {
             Root::Param(k) => f.sig.params[k as usize].deref as u64,
             Root::Slot(s) => f.slots[s].size as u64,

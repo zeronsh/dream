@@ -360,7 +360,7 @@ impl Run<'_, '_> {
         if let Inst::MaskLoad(.., m) | Inst::MaskStore(.., m) = &mut shape {
             if m.alias.is_some() {
                 for c in self.s.f.alias_chain(m.alias) {
-                    a.extend([c.domain, c.class, c.depth, c.owned as u32].map(|x| self.t.int(Type::I64, x as u64)));
+                    a.extend([c.domain, c.class, c.depth, c.owned as u32 | (c.mapped as u32) << 1].map(|x| self.t.int(Type::I64, x as u64)));
                 }
             }
             m.alias = AliasId::NONE;
@@ -371,9 +371,10 @@ impl Run<'_, '_> {
         let mut claims: Vec<Claim> = [Mem::INVARIANT, Mem::APART, Mem::HEADER, Mem::PLAIN].into_iter().filter(|f| m.has(*f)).map(Claim::Flag).collect();
         let mut classes = vec![];
         if m.alias.is_some() {
-            for AliasClass { domain, class, depth, owned, .. } in self.s.f.alias_chain(m.alias) {
+            for AliasClass { domain, class, depth, owned, mapped, .. } in self.s.f.alias_chain(m.alias) {
                 claims.push(Claim::Class { domain, class, depth });
                 claims.extend(owned.then_some(Claim::Owned { domain, class }));
+                claims.extend(mapped.then_some(Claim::Mapped { domain, class, depth }));
                 if depth == 0 {
                     classes.push((domain, class));
                 }

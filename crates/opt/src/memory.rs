@@ -254,9 +254,7 @@ impl Memory<'_> {
             known.place.widen(&place);
             known.place.frozen &= place.frozen;
             known.place.apart &= place.apart;
-            if known.place.alias != place.alias {
-                known.place.alias = AliasId::NONE;
-            }
+            known.place.alias = self.f.shared_alias(known.place.alias, place.alias);
             return Some(l);
         }
         if self.locs.len() >= MAX_PLACES.min(MAX_TABLE * 64 / self.f.blocks.len().max(1)) {

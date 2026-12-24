@@ -475,6 +475,7 @@ impl P {
                     f.alias[a].depth = self.int()? as u32;
                 }
                 f.alias[a].owned = self.eat_id("owned");
+                f.alias[a].mapped = self.eat_id("mapped");
                 if self.eat_id("in") {
                     let p = self.id()?;
                     f.alias[a].parent = p.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;

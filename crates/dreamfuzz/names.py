@@ -149,7 +149,7 @@ class Run:
         mine = self.above(by)
         for x in self.names.values():
             if x not in mine and x.above is not None and (changes or not x.shared) and overlap(x, now):
-                x.dead = True
+                x.dead = "changed" if changes else x.dead or "read"
 
     def index(self, i):
         kind, *rest = i
@@ -213,7 +213,7 @@ class Run:
             _, path, _, size = self.place(e[1])
             for x in self.names.values():
                 if x.above is not None and not x.shared and x not in self.above(self.names[root(e[1])]) and x.path == path:
-                    x.dead = True
+                    x.dead = x.dead or "read"
             return len(self.get(path)) if size is None else size
         a, b = self.value(e[1]), self.value(e[2])
         return checked(a + b) if kind == "+" else mixed(a, b)
@@ -580,7 +580,11 @@ class Gen:
             run.put(path, mixed(run.get(path), v))
 
         def does(run, body):
+            held = [run.names[w] for w in words((p, e)) if w in run.names]
+            held = [x for x in held if not x.dead]
             run.block(body)
+            for x in held:
+                x.dead = x.dead != "read" and x.dead
             one(run)
         changed = shown_place(p)
         return Stmt(f"{{ let {f} = || {{ {changed} = mixed({changed}, {shown_value(e)}) }}", does, [p, e], [], [inner], [], [f"    {f}()", "}"])

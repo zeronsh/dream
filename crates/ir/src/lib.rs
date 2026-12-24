@@ -529,6 +529,7 @@ pub struct AliasClass {
     pub depth: u32,
     pub parent: AliasId,
     pub owned: bool,
+    pub mapped: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -806,10 +807,14 @@ impl Function {
     }
     pub fn add_alias(&mut self, domain: u32) -> AliasId {
         let class = self.alias.len() as u32;
-        self.alias.push(AliasClass { domain, class, depth: 0, parent: AliasId::NONE, owned: false })
+        self.alias.push(AliasClass { domain, class, depth: 0, parent: AliasId::NONE, owned: false, mapped: false })
     }
     pub fn alias_chain(&self, a: AliasId) -> impl Iterator<Item = AliasClass> + '_ {
         chain(&self.alias, a)
+    }
+    pub fn shared_alias(&self, a: AliasId, b: AliasId) -> AliasId {
+        let of_both = |x: AliasId| self.alias_chain(x).all(|c| self.alias_chain(b).any(|d| AliasClass { parent: AliasId::NONE, ..c } == AliasClass { parent: AliasId::NONE, ..d }));
+        if a == b { a } else { std::iter::successors(Some(a), |x| self.alias.get(*x).map(|c| c.parent)).find(|x| of_both(*x)).unwrap_or(AliasId::NONE) }
     }
     pub fn alias_disjoint(&self, a: AliasId, b: AliasId, loop_depth: u32) -> bool {
         classes_disjoint(&self.alias, a, b, loop_depth)

@@ -1,4 +1,5 @@
 use crate::check::{Checker, Place};
+use dream_base::BitSet;
 use dream_thir::*;
 
 const MOST_STEPS: u32 = 2000;
@@ -146,9 +147,16 @@ impl Checker<'_> {
         if rooted {
             let token = self.s.tokens.id(self.loan(pl, true));
             self.named.insert(l.0, Named { token, place: pl.expr, whole: false });
+            self.names.insert(l.0 as usize);
         } else {
             self.named.remove(&l.0);
+            self.disturbed.insert(l.0 as usize);
         }
+    }
+    pub fn undisturbed(&self) -> BitSet {
+        let mut left = BitSet::default();
+        (0..self.b.locals.len()).filter(|l| self.names.contains(*l) && !self.disturbed.contains(*l)).for_each(|l| _ = left.insert(l));
+        left
     }
     pub fn untouched(&self, mut name: Named, mut steps: Vec<PlaceStep>, touched: Touched, root: u32) -> Option<u32> {
         let (Touched::Place(e) | Touched::WhereElementsAre(e)) = touched else { return None };

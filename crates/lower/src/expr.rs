@@ -741,7 +741,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => self.eval(e, None),
         };
         self.b.span = old;
-        p
+        if let Place::Mem(a) = p { Place::Mem(self.known_place(e, a)) } else { p }
     }
     fn between_chars(&mut self, text: Value, len: Value, lo: Option<Value>, hi: Option<Value>) {
         let zero = self.b.size(0);
@@ -1113,7 +1113,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn block(&mut self, stmts: dream_base::List<Stmt>, tail: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let body = self.body();
-        let (depth, env) = (self.scopes.len(), self.frames[self.fr].env);
+        let (depth, env, names) = (self.scopes.len(), self.frames[self.fr].env, self.frames[self.fr].names.len());
         let deferred = body.stmts[stmts].iter().any(|s| match s.kind {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
@@ -1167,6 +1167,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.close_scopes(depth);
         }
         self.frames[self.fr].env = env;
+        self.frames[self.fr].names.truncate(names);
         if self.b.dead() { self.dead_place(l) } else { r }
     }
     pub fn forget_scopes(&mut self, depth: usize) {
@@ -1205,6 +1206,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (fr, e) = (self.fr, self.frames[frame].env);
         self.go(frame);
         self.frames[frame].env = env;
+        let names = std::mem::take(&mut self.frames[frame].names);
         match action {
             Action::Expr(x) => {
                 self.with_scratch(x, |s| s.eval(x, None));
@@ -1225,6 +1227,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::EndTurn { at, own, ty } => self.end_turn(at, own, ty),
         }
         self.frames[frame].env = e;
+        self.frames[frame].names = names;
         self.go(fr);
     }
     pub fn current_alloc(&self) -> Option<Ty> {
@@ -1371,6 +1374,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let ours = adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };
                             s.bind(pat, p, l, adopts, &[]);
+                            if mode == Mode::Mut {
+                                s.name_a_place(pat, init, false);
+                            }
                             s.drop_unbound(ours, pat, p, l, &[]);
                         }
                         return Self::unit();
