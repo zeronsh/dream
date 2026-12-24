@@ -1152,29 +1152,47 @@ const MANTISSA: u64 = 0x000f_ffff_ffff_ffff
 const HIDDEN: u64 = 0x0010_0000_0000_0000
 const INFINITE: u64 = 0x7ff0_0000_0000_0000
 
+@inline
+fn rest_of(a: f64, b: f64, quotient: f64) -> f64 {
+    let r = (-(quotient.trunc())).mul_add(b, a)
+    if r < 0.0 { r + b } else { r }
+}
+
 @lang("float.rem")
 fn remainder(x: f64, y: f64) -> f64 {
-    let sign = x.to_bits() & 1 << 63
-    let (a, b) = (x.to_bits() ^ sign, y.to_bits() & ~(1 << 63))
-    if b == 0 || a >= INFINITE || b > INFINITE { return f64.NAN }
+    let a = x.abs()
+    let b = y.abs()
     if a < b { return x }
-    let (high, low) = (max(a >> 52, 1), max(b >> 52, 1))
-    let divisor = b & MANTISSA | if b < HIDDEN { 0 } else { HIDDEN }
-    var rest = (a & MANTISSA | if a < HIDDEN { 0 } else { HIDDEN }) % divisor
-    var left = high - low
-    while left > 0 && rest != 0 {
-        let step = min(left, 11)
-        rest = (rest << step) % divisor
-        left -= step
-    }
-    if rest == 0 { return f64.from_bits(sign) }
-    let shift = (rest.leading_zeros() - 11) as u64
-    let bits = if shift < low {
-        rest << shift & MANTISSA | (low - shift) << 52
+    let quotient = a / b
+    let r = if quotient < 9007199254740992.0 {
+        rest_of(a, b, quotient)
     } else {
-        rest << low - 1
+        rest_of_many(a, b)
     }
-    f64.from_bits(sign | bits)
+    r.copysign(x)
+}
+
+fn exponent_of(x: f64) -> u64 {
+    if x < 2.2250738585072014e-308 {
+        (x * 18014398509481984.0).to_bits() >> 52
+    } else {
+        (x.to_bits() >> 52) + 54
+    }
+}
+
+@noinline
+fn rest_of_many(a: f64, b: f64) -> f64 {
+    if !(b > 0.0 && a < f64.INFINITY) { return f64.NAN }
+    var rest = a
+    while !(rest / b < 9007199254740992.0) {
+        let steps = exponent_of(rest) -% exponent_of(b) -% 51
+        let half = min(steps / 2, 1023)
+        let far = b *
+            f64.from_bits(half + 1023 << 52) *
+            f64.from_bits(min(steps -% half, 1023) + 1023 << 52)
+        rest = rest_of(rest, far, rest / far)
+    }
+    if rest < b { rest } else { rest_of(rest, b, rest / b) }
 }
 
 struct Slowly {
