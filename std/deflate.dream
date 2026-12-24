@@ -292,7 +292,9 @@ impl Links {
             for i in 0..n { self.exchange(from +% i, i) }
         } else {
             let most = self.long.len - 1
-            for i in 0..n {
+            for i in 0..n
+                invariant self.room == old(self.room)
+            {
                 let at = (from +% i) as u16
                 let mixed = self.long_mixed[i]
                 let slot = (mixed >> 16) as usize & most

@@ -40,6 +40,13 @@ fn a_module_of_std_is_checked_by_itself() {
 }
 
 #[test]
+fn all_of_std_is_proven_where_addresses_have_32_bits() {
+    let program = repository().join("tests/run/hello.dream");
+    let checked = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--all", "--target=wasm32-wasi"]).arg(&program).output().unwrap();
+    assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+}
+
+#[test]
 fn the_image_is_made_anew_when_it_does_not_fit() {
     let dir = scratch("image");
     let compiler = dir.join("dream");
