@@ -1,0 +1,60 @@
+fn changed(n: u32, f: fn(u32) -> u32) -> Iter<u32> {
+    for i in 0..n {
+        yield f(i)
+        yield f(i +% 7)
+    }
+    yield f(n)
+}
+
+fn main()
+    needs Out
+{
+    var calls = 0u32
+    var total = 1u32
+    for x in changed(4, |v| {
+        calls = calls +% 1
+        v +% calls
+    }) {
+        total = total.rotate_left(1) ^ (x *% 3 +% total)
+        total = total.rotate_left(2) ^ (x *% 5 +% total)
+        total = total.rotate_left(3) ^ (x *% 7 +% total)
+        total = total.rotate_left(4) ^ (x *% 9 +% total)
+        total = total.rotate_left(5) ^ (x *% 11 +% total)
+        total = total.rotate_left(6) ^ (x *% 13 +% total)
+        total = total.rotate_left(7) ^ (x *% 15 +% total)
+        total = total.rotate_left(8) ^ (x *% 17 +% total)
+        total = total.rotate_left(9) ^ (x *% 19 +% total)
+        total = total.rotate_left(10) ^ (x *% 21 +% total)
+        total = total.rotate_left(11) ^ (x *% 23 +% total)
+        total = total.rotate_left(12) ^ (x *% 25 +% total)
+        total = total.rotate_left(13) ^ (x *% 27 +% total)
+        total = total.rotate_left(14) ^ (x *% 29 +% total)
+        total = total.rotate_left(15) ^ (x *% 31 +% total)
+        total = total.rotate_left(16) ^ (x *% 33 +% total)
+        total = total.rotate_left(17) ^ (x *% 35 +% total)
+        total = total.rotate_left(18) ^ (x *% 37 +% total)
+        total = total.rotate_left(19) ^ (x *% 39 +% total)
+        total = total.rotate_left(20) ^ (x *% 41 +% total)
+        total = total.rotate_left(21) ^ (x *% 43 +% total)
+        total = total.rotate_left(22) ^ (x *% 45 +% total)
+        total = total.rotate_left(23) ^ (x *% 47 +% total)
+        total = total.rotate_left(24) ^ (x *% 49 +% total)
+        total = total.rotate_left(25) ^ (x *% 51 +% total)
+        total = total.rotate_left(26) ^ (x *% 53 +% total)
+        total = total.rotate_left(27) ^ (x *% 55 +% total)
+        total = total.rotate_left(28) ^ (x *% 57 +% total)
+        total = total.rotate_left(29) ^ (x *% 59 +% total)
+        total = total.rotate_left(30) ^ (x *% 61 +% total)
+        total = total.rotate_left(31) ^ (x *% 63 +% total)
+        total = total.rotate_left(1) ^ (x *% 65 +% total)
+        total = total.rotate_left(2) ^ (x *% 67 +% total)
+        total = total.rotate_left(3) ^ (x *% 69 +% total)
+        total = total.rotate_left(4) ^ (x *% 71 +% total)
+        total = total.rotate_left(5) ^ (x *% 73 +% total)
+        total = total.rotate_left(6) ^ (x *% 75 +% total)
+        total = total.rotate_left(7) ^ (x *% 77 +% total)
+        total = total.rotate_left(8) ^ (x *% 79 +% total)
+        total = total.rotate_left(9) ^ (x *% 81 +% total)
+    }
+    Out.println("{calls} {total}")
+}
