@@ -1,0 +1,7 @@
+== release asm room_from_the_end.make_room
+lacks shl
+lacks lea rcx
+has call
+== release asm room_from_the_end.clear_from_the_end
+lacks neg
+count 1 lea

@@ -216,13 +216,21 @@ fn replace(f: &mut Function, n: &Nest, x: &Form) {
     };
     if let Some((bulk, size, down, align)) = &x.bulk {
         let bytes = e.bini(BinOp::Mul, trip, *size as i64);
+        let turns = match &x.count {
+            Count::Trip(t) if t.den == 1 && t.clamp.is_none() => Some(t.num),
+            _ => None,
+        };
         let lowest = |e: &mut Emit, p: &Poly| {
-            let base = emit_ptr(e, p);
             if !*down {
-                return base;
+                return emit_ptr(e, p);
             }
+            let size = *size as i64;
+            if let Some(first) = turns.and_then(|n| p.add_scaled(&n, -size)).filter(|q| q.terms().len() <= p.terms().len()) {
+                return emit_ptr(e, &first.plus(size));
+            }
+            let base = emit_ptr(e, p);
             let back = e.bini(BinOp::Mul, bytes, -1);
-            e.ins(Inst::Addr { base, index: back, scale: 1, disp: *size as i32 })
+            e.ins(Inst::Addr { base, index: back, scale: 1, disp: size as i32 })
         };
         let op = match bulk {
             Bulk::Set { to, byte: v, ty } => {

@@ -1,0 +1,35 @@
+@noinline
+fn make_room(mut a: [i32], at: usize, x: i32)
+    requires at < a.len
+{
+    for i in (at + 1..a.len).rev() { a[i] = a[i - 1] }
+    a[at] = x
+}
+
+@noinline
+fn clear_from_the_end(mut a: [i32], at: usize)
+    requires at < a.len
+{
+    for i in (at..a.len).rev() { a[i] = 0 }
+}
+
+fn show(a: [i32])
+    needs Out
+{
+    for x in a { Out.print("{x} ") }
+    Out.println("")
+}
+
+fn main()
+    needs Out
+{
+    var a = [1, 2, 3, 4, 5, 6, 7]
+    make_room(mut a[..], 2, 9)
+    show(a[..])
+    make_room(mut a[..5], 4, 8)
+    show(a[..])
+    clear_from_the_end(mut a[..6], 4)
+    show(a[..])
+    clear_from_the_end(mut a[..], 2)
+    show(a[..])
+}
