@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::io::ErrorKind;
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 pub const COMPILER: &str = "DREAM_COMPILER";
@@ -21,6 +22,25 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 fn with_directory(program: &Path) -> PathBuf {
     if program.components().count() == 1 { Path::new(".").join(program) } else { program.into() }
+}
+
+static WHOLE_STATUS: AtomicI32 = AtomicI32::new(0);
+
+pub fn code_of(status: i32) -> ExitCode {
+    u8::try_from(status).map_or_else(
+        |_| {
+            WHOLE_STATUS.store(status, Ordering::Relaxed);
+            ExitCode::FAILURE
+        },
+        ExitCode::from,
+    )
+}
+
+pub fn number_of(code: ExitCode) -> i32 {
+    match WHOLE_STATUS.load(Ordering::Relaxed) {
+        whole if whole != 0 && code == ExitCode::FAILURE => whole,
+        _ => (0..=u8::MAX).find(|c| ExitCode::from(*c) == code).map_or(crate::EXIT_INTERNAL.into(), i32::from),
+    }
 }
 
 pub fn command(program: &Path, args: &[OsString]) -> Command {

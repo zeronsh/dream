@@ -32,7 +32,7 @@ pub trait Watcher {
 }
 
 pub enum End {
-    Exit(u8),
+    Exit(i32),
     #[cfg(unix)]
     Signal(i32),
 }
@@ -40,7 +40,7 @@ pub enum End {
 impl End {
     pub fn finish(self) -> std::process::ExitCode {
         match self {
-            End::Exit(code) => code.into(),
+            End::Exit(code) => crate::process::code_of(code),
             #[cfg(unix)]
             End::Signal(signal) => {
                 signals::die_of(signal);

@@ -432,7 +432,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 PROGRAM.store(0, Relaxed);
                 threads.into_iter().for_each(|id| watcher.leaving(id));
                 return Some(match status & 0x7f {
-                    0 => End::Exit((status >> 8) as u8),
+                    0 => End::Exit(status >> 8 & 0xff),
                     signal => End::Signal(signal),
                 });
             }

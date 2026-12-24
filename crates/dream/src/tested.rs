@@ -179,7 +179,7 @@ pub fn run(o: &Options, home: &Path, program: &Path) -> Result<ExitCode, String>
         debugger::run(o, program)?
     } else {
         let status = process::when_written(|| process::command(program, &o.program_args).status()).map_err(|e| format!("cannot run {}: {e}", program.display()))?;
-        ExitCode::from(status.code().unwrap_or(1) as u8)
+        process::code_of(status.code().unwrap_or(1))
     };
     results.keep(ended == ExitCode::SUCCESS)?;
     Ok(ended)
