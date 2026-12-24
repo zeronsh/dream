@@ -287,7 +287,7 @@ fn what_many_branches_left_is_looked_through_once() {
     let first = q.ar.fld(0, 0, value, K::int(IntTy::Usize));
     for _ in 0..100 {
         let c = q.var(K::BOOL, "c");
-        let changed = q.ar.upd(0, 1, value, field);
+        let changed = q.ar.upd(1, value, field);
         value = q.ar.ite(c, value, changed);
         let one = q.ar.lit(&[more], list);
         let longer = q.ar.cat(items, one);

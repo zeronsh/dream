@@ -1,0 +1,20 @@
+@derive(Eq)
+enum Shape { Round(i64, i64), Flat(usize, usize) }
+fn part(start: Shape, xs: [i64; 4]) -> i64 {
+    var x = start
+    var y = start
+    var was = 0
+    if x is Round(mut r, _) { was = r; r = 1 }
+    if y is Round(mut r, _) { r = 2 }
+    if start is Flat(n, m) {
+        assert x == start
+        assert y == start
+        assert x == y
+        return if n < 4 { xs[n] } else { m as i64 }
+    }
+    assert x is Round(1, _) && y is Round(2, _)
+    was
+}
+fn main() needs Out {
+    Out.println("{part(Flat(300000, 5), [1, 2, 3, 4])} {part(Flat(2, 5), [1, 2, 3, 4])} {part(Round(8, 9), [1, 2, 3, 4])}")
+}

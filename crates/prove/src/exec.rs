@@ -661,7 +661,8 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn within(&mut self, bare: Ty, step: Proj) -> Option<Ty> {
         Some(match (step, bare.kind()) {
-            (Proj::Field { variant, i, .. }, _) => self.o.field_ty(bare, variant, i),
+            (Proj::Field { i, .. }, _) => self.o.field_ty(bare, 0, i),
+            (Proj::Part { variant, i, .. }, _) => self.o.field_ty(bare, variant, i),
             (Proj::VecSeq(_), TyKind::Adt(_, args)) if !args.is_empty() => Ty::slice(args[0]),
             (Proj::Index(_), TyKind::Slice(x) | TyKind::Array(x, _)) => x,
             (Proj::Sub(..), _) => bare,
@@ -917,7 +918,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let to = self.o.bare(self.fr.ty(e));
                 Some(if dream_sema::any::widens(t, to) { p } else { p.then(Proj::Behind(t, to)) })
             }
-            ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { variant: 0, i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
+            ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
             _ => None,
         }
     }

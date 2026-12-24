@@ -401,7 +401,7 @@ impl<'p> Walk<'_, 'p> {
         match t.kind() {
             TyKind::Tuple(ts) => {
                 for (i, x) in ts.iter().enumerate() {
-                    let p = Proj::Field { variant: 0, i: i as u32, k: self.o.kind(*x) };
+                    let p = Proj::Field { i: i as u32, k: self.o.kind(*x) };
                     pieces.push((at.clone(), self.o.get(l.0, p), self.o.get(r.0, p), *x, format!(".{i}")));
                 }
             }

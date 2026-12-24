@@ -372,10 +372,10 @@ impl<'a> Model<'a> {
                 x => return self.anything(k, (x, payload)),
             },
             Op::Upd => match a[0] {
-                V::Mk(v, f) if *v as u64 == payload >> 32 => {
+                V::Mk(0, f) => {
                     let mut f = f.to_vec();
-                    f[payload as u32 as usize] = a[1].clone();
-                    V::Mk(*v, f.into())
+                    f[payload as usize] = a[1].clone();
+                    V::Mk(0, f.into())
                 }
                 _ => return None,
             },
