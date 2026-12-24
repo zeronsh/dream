@@ -3,6 +3,7 @@ address actor.journal.Batch.len by packages/actor/src/actor/journal.dream
 address actor.journal.Desk.leaving by packages/actor/src/actor/journal.dream
 address actor.logbook.Buffer.at by packages/actor/src/actor/logbook.dream
 address actor.logbook.Buffer.len by packages/actor/src/actor/logbook.dream
+address actor.logbook.Callers.at by packages/actor/src/actor/logbook.dream
 address actor.logbook.Logbook.segments by packages/actor/src/actor/logbook.dream
 address actor.roster.Alarms.at by packages/actor/src/actor/roster.dream
 address actor.roster.Den.chunk by packages/actor/src/actor/roster.dream
@@ -30,7 +31,6 @@ address std.appkit.Pane.desk by std/appkit.dream
 address std.bare.Layout.traps by std/bare.dream
 address std.bare.State.layout by std/bare.dream
 address std.btree.Node.at by std/btree.dream
-address std.c.CStr.place by tests/foreign/zlib.dream
 address std.c.Function.place by tests/foreign/conventions.dream
 address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
 address std.code.Code.place by tests/foreign/code_made_at_run_time.dream
@@ -348,6 +348,7 @@ sealed actor.Shard by packages/actor/src/actor.dream
 sealed actor.Turn by packages/actor/src/actor.dream
 sealed actor.journal.Journal by tests/packages/journal.dream
 sealed actor.logbook.Buffer by packages/actor/src/actor/logbook.dream
+sealed actor.logbook.Callers by packages/actor/src/actor/logbook.dream
 sealed actor.logbook.Head by packages/actor/src/actor/logbook.dream
 sealed actor.logbook.Logbook by packages/actor/src/actor/logbook.dream
 sealed actor.logbook.Spot by packages/actor/src/actor/logbook.dream
@@ -388,6 +389,7 @@ sealed std.c.CStr by tests/foreign/zlib.dream
 sealed std.c.Callback by tests/foreign/expat.dream
 sealed std.c.Function by tests/foreign/conventions.dream
 sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
+sealed std.c.WStr by tests/foreign/changed_by_c.dream
 sealed std.cells.Block by std/cells.dream
 sealed std.cells.Cell by std/cells.dream
 sealed std.code.Code by tests/foreign/code_made_at_run_time.dream
