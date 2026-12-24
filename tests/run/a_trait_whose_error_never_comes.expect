@@ -1,0 +1,7 @@
+10
+15
+Ok(3) Err(At(1))
+Err(TooMany) Err(Source(At(0))) Err(TooMany)
+1
+At(0)
+7

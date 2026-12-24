@@ -1,0 +1,7 @@
+error[E0903]: the result cannot be kept: a pointer that is known while compiling can only be the null pointer
+  --> tests/fail/constants_that_hide_an_address.dream:10:36
+   |
+10 | const BAD: [move fn() -> i64; 1] = [count(3)]
+   |                                    ^^^^^^^^^^
+
+1 error; `dream explain E0903` tells more

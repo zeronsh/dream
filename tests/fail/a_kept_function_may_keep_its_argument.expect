@@ -1,0 +1,15 @@
+error[E0504]: the callback's argument would keep a view of `world`, which only lives during this call of the closure
+  --> tests/fail/a_kept_function_may_keep_its_argument.dream:10:20
+   |
+10 |     move |world| f(A.fetch(world))
+   |                    ^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the callback's argument would keep a view of `world`, which only lives during this call of the closure
+  --> tests/fail/a_kept_function_may_keep_its_argument.dream:18:21
+   |
+18 |         f(mut mine, A.fetch(world))
+   |                     ^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+2 errors; `dream explain E0504` tells more
