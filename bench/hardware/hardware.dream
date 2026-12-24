@@ -1,0 +1,371 @@
+use std.aes.Aes
+use std.big.Natural
+use std.checksum.{adler32, crc32, crc32c, from_base64, from_hex, sha256, to_base64, to_hex}
+use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify, x25519, x25519_public}
+use std.digest.HashKind
+use std.gzip.{gunzip, gzip}
+use std.hash.hash_of
+use std.json.Value
+use tls.nist.NistCurve
+use tls.rsa.{Padding, RsaPublic, RsaSecret}
+use std.seal.{Cipher, SealKey}
+use std.str.is_utf8
+
+const LEAST_RUNS: usize = 7
+const LEAST_NANOS: i64 = 60_000_000
+
+const KEY: [str; 7] = [
+    "d9b15fe97fb930863ebd725453109248c2b65712f9bb90bdd3c16229b1662a15096eec1b38d675a5636af95028e6f2c867f00db922ea34797268bead918b933cc024e54055cd564090a6f4ff30d16fb1604cd3bb58c0d06c0c5df7a72a0483e8c3a22e92aeefbf9373a6c9ea82f3ab1870186dfd2e073fcbebf0155cc178cb89bcfdeeeaf234f88cf03d078450733d3167f312e9ab79a80a30a710f0dcbd466039f110015e9afbbe65c98f65b70d7c676971b781a92a57d11976efe47a86702569bc5c991d74f4a78dde30a9d9473cd0e310215252e1946bf63d0b5bac7264c7691f289866624c1c2451beda90289394d4b099f685fdb9bc57610be6b0dc5875",
+    "010001",
+    "f9ae66bb0126cfebf13f945a11399d0795a7e8b33624326bad9d5f2b3a630bc0c5073ce1fa4b6237c6c9eb8575901bcd7d61a6129222bcdee5d9f484095a2667dd4224ae53beb0f25cf46231df11fc05758d109d91839da874427721a367e2a08aaf16280ba639bfaf02f8abc4fb6e83abe53943607f7df00f42f45875caff7f",
+    "df33bb4da81df057e83ec85fe6d9a43bd4afef2e56d1db6d8f728e3d1026b9ec61520a4326dbb62ecd00440af1c0a7c43a408ef4751b5db89c555a6f333be6cf24825a8a8969ab1afedd06cacdb283c7c5607a5466805432044bfd0a019d569105fb417245fc66b6d503eaaf662d13f7667b53225c2ef677b74b22024f0ba20b",
+    "5f40837c9021e86c90aabac3e9925b2fcb8e351e396771bcd68d15037ed0ce690a418a9e834842fe185e6bf58c36200532f20fd341e0f2c0ee5b4a071d3241389a96633c0642d76a7ebfd4be45e5ac89c0a0c257fa6d85b600346312782e67aceb7b842e5ed35970a129b70880ab932bb4664c8441ca2197759b0b70bbef67ad",
+    "b77e99ff6fb49d4047c84586c20c2efe990dc23e8055aa6559c6bdb4e9b04cad4e1cda1ef6b52e032fb98636d124a747a4f42a1242ac2ad278839b034c4574acdac0e79a78f98c17776b52082c2f143389ca950709f57a425c51f446e3a8ebdff1e0eb9efc76522300e06571a93869efbc2aaadfd6952d3ea24b7c3c15abe49d",
+    "f30dd40efe6dc9d2643412a054859dbd2170057dc260e43b508f771d29ba9b5362c4567055dae6c4a305abbe1024ed3fd7fb82e3ff2b0ca6f9a786016da13de2d7cc5b981103fecb61f81dd264d03dcb498e896105e78c4056d5024b03c337136a55b13e332ff069863087747faf95027de4653c9a59ce5ed107b1b7f0339ad5"
+]
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state ^ self.state >> 29
+    }
+}
+
+struct Asked {
+    row: str
+    rounds: usize
+    size: usize
+}
+
+impl Asked {
+    fn wants(self, rows: str) -> bool {
+        rows.words().any(|name| if self.rounds > 0 {
+            name == self.row
+        } else {
+            name.contains(self.row)
+        })
+    }
+}
+
+@inline
+fn row(asked: Asked, name: str, unit: str, amount: usize, work: fn(usize) -> u64)
+    needs Clock, Out
+{
+    if asked.rounds > 0 {
+        if name != asked.row { return }
+        var sum = 0u64
+        for turn in 0..asked.rounds { sum = sum *% 31 +% work(turn) }
+        Out.println("{sum}")
+        return
+    }
+    if !name.contains(asked.row) { return }
+    var best = i64.MAX
+    var total = 0i64
+    var runs = 0usize
+    var sum = 0u64
+    while runs < LEAST_RUNS || total < LEAST_NANOS {
+        var turns = 1usize
+        var spent = 0i64
+        while true {
+            let start = Clock.now()
+            for turn in 0..turns { sum = sum *% 31 +% work(turn) }
+            spent = Clock.now().since(start).as_nanos()
+            if spent > 200_000 { break }
+            turns *= 2
+        }
+        best = min(best, spent * 1000 / turns as i64)
+        total += spent
+        runs += 1
+    }
+    let value = if unit == "GB/s" {
+        amount as f64 * 1000.0 / best as f64
+    } else {
+        best as f64 / 1000.0 / amount as f64
+    }
+    Out.println("{name:<16} {value:>12.3} {unit:<5} {sum % 10}")
+}
+
+fn letters(n: usize) -> String
+    needs Alloc
+{
+    let words = [
+        "the", "of", "connection", "request", "server", "a", "timeout", "after", "and", "error",
+        "value", "in", "warning", "retry", "is", "session"
+    ]
+    var dice = Dice { state: 3 }
+    var text = String.with_capacity(n + 16)
+    while text.len < n {
+        text.push_str(words[(dice.next() >> 7 & 15) as usize])
+        text.push_str(if dice.next() >> 9 & 7 == 0 { "\n" } else { " " })
+    }
+    text
+}
+
+fn mixture(n: usize) -> String
+    needs Alloc
+{
+    let words = ["the ", "größe ", "и так ", "日本語 ", "value ", "émoji 🙂 ", "naïve ", "αβγ "]
+    var dice = Dice { state: 5 }
+    var text = String.with_capacity(n + 32)
+    while text.len < n { text.push_str(words[(dice.next() >> 7 & 7) as usize]) }
+    text
+}
+
+fn document(n: usize) -> String
+    needs Alloc
+{
+    var dice = Dice { state: 9 }
+    var text = String.with_capacity(n + 256)
+    text.push_str("[")
+    while text.len < n {
+        let x = dice.next() >> 40
+        text.push_str("\{\"id\": {x}, \"name\": \"user {x & 1023} of the \\\"list\\\"\", ")
+        text.push_str("\"ratio\": {x & 255}.{x >> 8 & 255}, \"tags\": [\"a\", \"long one\"], ")
+        text.push_str("\"on\": true, \"about\": \"some words that say little about anybody\"\}, ")
+    }
+    text.push_str("null]")
+    text
+}
+
+fn bytes_and_sums(asked: Asked)
+    needs Alloc, Clock, Out
+{
+    if !asked.wants("crc32 crc32_small crc32c adler32 sha256 sha512 hash to_hex from_hex to_base64 from_base64") {
+        return
+    }
+    let n = asked.size
+    var dice = Dice { state: 1 }
+    let data: Vec<u8> = (0..n).map(|_| (dice.next() >> 33) as u8).collect()
+    row(asked, "crc32", "GB/s", n) |turn| { crc32(data[turn & 1..]) as u64 }
+    row(asked, "crc32_small", "ns", n / 64) |turn| {
+        var sum = 0u64
+        for piece in data.chunks(64) { sum = sum *% 3 +% crc32(piece) as u64 }
+        sum
+    }
+    row(asked, "crc32c", "GB/s", n) |turn| { crc32c(data[turn & 1..]) as u64 }
+    row(asked, "adler32", "GB/s", n) |turn| { adler32(data[turn & 1..]) as u64 }
+    row(asked, "sha256", "GB/s", n) |turn| { sha256(data[turn & 1..])[0] as u64 }
+    row(asked, "sha512", "GB/s", n) |turn| {
+        HashKind.Sha384.of(data[turn & 1..]).bytes()[0] as u64
+    }
+    row(asked, "hash", "GB/s", n) |turn| { hash_of(data[turn & 1..]) >> 1 }
+    row(asked, "to_hex", "GB/s", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        to_hex(data[turn & 1..]).len as u64
+    }
+    let hex = to_hex(data)
+    row(asked, "from_hex", "GB/s", hex.len) |turn| {
+        provide Alloc = Arena(1.mib)
+        from_hex(hex[(turn & 1) * 2..]).unwrap().len as u64
+    }
+    row(asked, "to_base64", "GB/s", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        to_base64(data[turn & 1..]).len as u64
+    }
+    let coded = to_base64(data)
+    row(asked, "from_base64", "GB/s", coded.len) |turn| {
+        provide Alloc = Arena(1.mib)
+        from_base64(coded[(turn & 1) * 4..]).unwrap().len as u64
+    }
+}
+
+fn sealed(asked: Asked)
+    needs Alloc, Clock, Out
+{
+    if !asked.wants("aes_gcm aes_gcm_open aes_gcm_small aes_ctr aes_key chacha20") { return }
+    let n = asked.size
+    var data: Vec<u8> = [7; n]
+    let gcm = SealKey.new(Cipher.AesGcm, [9u8; 16])
+    row(asked, "aes_gcm", "GB/s", n) |turn| { gcm.seal([1u8; 12], [], mut data)[0] as u64 }
+    row(asked, "aes_gcm_open", "GB/s", n) |turn| {
+        gcm.open([1u8; 12], [], mut data, [0u8; 16]) as u64
+    }
+    row(asked, "aes_gcm_small", "ns", 64) |turn| {
+        var sum = 0u64
+        for i in 0..64usize { sum += gcm.seal([i as u8; 12], [], mut data[..64])[0] as u64 }
+        sum
+    }
+    let aes = Aes.new([3u8; 16])
+    row(asked, "aes_ctr", "GB/s", n) |turn| {
+        aes.apply_counter([1u8; 16], mut data)
+        data[0] as u64
+    }
+    row(asked, "aes_key", "ns", 1) |turn| { Aes.new([data[1]; 16]).encrypt([1u8; 16])[0] as u64 }
+    let chacha = SealKey.new(Cipher.ChaCha20Poly1305, [9u8; 32])
+    row(asked, "chacha20", "GB/s", n) |turn| { chacha.seal([1u8; 12], [], mut data)[0] as u64 }
+}
+
+fn texts(asked: Asked)
+    needs Alloc, Clock, Out
+{
+    if !asked.wants("utf8_ascii utf8_mixed chars find_byte count_byte find_text count_text lines words to_upper json gzip gunzip") {
+        return
+    }
+    let text = letters(asked.size)
+    let mixed = mixture(asked.size)
+    let n = text.len
+    let start = mixed.find(' ').or(0)
+    row(asked, "utf8_ascii", "GB/s", n) |turn| { is_utf8(text.bytes()[turn & 1..]) as u64 }
+    row(asked, "utf8_mixed", "GB/s", mixed.len) |turn| { is_utf8(mixed.bytes()[turn & 1..]) as u64 }
+    row(asked, "chars", "GB/s", mixed.len) |turn| {
+        mixed[(turn & 1) * start..].char_count() as u64
+    }
+    row(asked, "find_byte", "GB/s", n) |turn| { text[turn & 1..].find('#').or(0) as u64 }
+    row(asked, "count_byte", "GB/s", n) |turn| { text[turn & 1..].count('\n') as u64 }
+    row(asked, "find_text", "GB/s", n) |turn| {
+        text[turn & 1..].find("connection refused").or(0) as u64
+    }
+    row(asked, "count_text", "GB/s", n) |turn| { text[turn & 1..].count("session") as u64 }
+    row(asked, "lines", "GB/s", n) |turn| {
+        var sum = 0u64
+        for line in text[turn & 1..].lines() { sum = sum *% 31 +% line.len as u64 }
+        sum
+    }
+    row(asked, "words", "GB/s", n) |turn| {
+        var sum = 0u64
+        for word in text[turn & 1..].words() { sum = sum *% 31 +% word.len as u64 }
+        sum
+    }
+    row(asked, "to_upper", "GB/s", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        text[turn & 1..].to_upper().len as u64
+    }
+    let json = document(asked.size)
+    row(asked, "json", "GB/s", json.len) |turn| {
+        provide Alloc = Arena(1.mib)
+        (try Value.parse(json) is Ok(List(_))) as u64
+    }
+    let packed = if asked.wants("gunzip") { gzip(text.bytes()) } else { [] }
+    row(asked, "gzip", "GB/s", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        gzip(text.bytes()).len as u64
+    }
+    row(asked, "gunzip", "GB/s", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        (gunzip(packed) catch { _ => [] }).len as u64
+    }
+}
+
+fn add_scaled(mut to: [f64], from: [f64], by: f64)
+    requires to.len == from.len
+{
+    for j in 0..to.len { to[j] += by * from[j] }
+}
+
+fn numbers(asked: Asked)
+    needs Alloc, Clock, Out
+{
+    if !asked.wants("sort_u64 sort_u32 sort_f64 sum_u32 max_f64 matrix limbs_32") { return }
+    let n = asked.size / 8
+    var dice = Dice { state: 1 }
+    let words: Vec<u64> = (0..n).map(|_| dice.next()).collect()
+    let halves: Vec<u32> = (0..n).map(|_| (dice.next() >> 32) as u32).collect()
+    let reals: Vec<f64> = words.iter().map(|x| (x >> 40) as f64 / 1e3).collect()
+    row(asked, "sort_u64", "ns", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        var all = words.clone()
+        all.sort_unstable()
+        all[n / 2]
+    }
+    row(asked, "sort_u32", "ns", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        var all = halves.clone()
+        all.sort_unstable()
+        all[n / 2] as u64
+    }
+    row(asked, "sort_f64", "ns", n) |turn| {
+        provide Alloc = Arena(1.mib)
+        var all = reals.clone()
+        all.sort_unstable_by(|a, b| a.total_cmp(b))
+        all[n / 2] as u64
+    }
+    row(asked, "sum_u32", "GB/s", n * 4) |turn| {
+        var sum = 0u32
+        for x in halves[turn & 1..] { sum +%= x }
+        sum as u64
+    }
+    row(asked, "max_f64", "GB/s", n * 8) |turn| {
+        var most = 0.0
+        for x in reals[turn & 1..] { most = most.max(x) }
+        most as u64
+    }
+    let side = 64usize
+    let cells: Vec<f64> =
+        (0..side * side + side).map(|_| (dice.next() >> 40) as f64 / 1e3).collect()
+    let (a, b) = (cells[..side * side], cells[side..])
+    var c: Vec<f64> = [0.0; side * side]
+    row(asked, "matrix", "ns", side * side * side) |turn| {
+        c.fill(0.0)
+        for i in 0..side {
+            for k in 0..side {
+                let f = a[i * side + k]
+                let from = b[k * side..k * side + side]
+                add_scaled(mut c[i * side..i * side + side], from, f)
+            }
+        }
+        c[side] as u64
+    }
+    let first = Natural.from_limbs(words[..32].to_vec())
+    let second = Natural.from_limbs(words[32..64].to_vec())
+    row(asked, "limbs_32", "ns", 1) |turn| {
+        provide Alloc = Arena(1.mib)
+        (first * second).wrapped()
+    }
+}
+
+fn keys(asked: Asked)
+    needs Alloc, Clock, Out
+{
+    if !asked.wants("rsa_sign rsa_verify p256_sign p256_verify x25519 ed25519_sign ed25519_verify") {
+        return
+    }
+    let part = |i: usize| from_hex(KEY[i]).unwrap()
+    let secret =
+        RsaSecret.new(part(0), part(1), part(2), part(3), part(4), part(5), part(6)).unwrap()
+    let public = RsaPublic.new(part(0), part(1)).unwrap()
+    let digest = HashKind.Sha256.of(b"sample")
+    var signature = [0u8; 256]
+    row(asked, "rsa_sign", "ns", 1) |turn| {
+        secret.sign(Padding.Pkcs1, HashKind.Sha256, digest.bytes(), [], mut signature) as u64
+    }
+    secret.sign(Padding.Pkcs1, HashKind.Sha256, digest.bytes(), [], mut signature)
+    row(asked, "rsa_verify", "ns", 1) |turn| {
+        public.verify(Padding.Pkcs1, HashKind.Sha256, digest.bytes(), signature) as u64
+    }
+    let own = [0x4bu8; 32]
+    var point = [0u8; 65]
+    NistCurve.P256.public_of(own, mut point)
+    var (r, s) = ([0u8; 32], [0u8; 32])
+    row(asked, "p256_sign", "ns", 1) |turn| {
+        NistCurve.P256.sign(own, digest.bytes(), HashKind.Sha256, mut r, mut s) as u64
+    }
+    NistCurve.P256.sign(own, digest.bytes(), HashKind.Sha256, mut r, mut s)
+    row(asked, "p256_verify", "ns", 1) |turn| {
+        NistCurve.P256.verify(point, digest.bytes(), r, s) as u64
+    }
+    let other = x25519_public([5u8; 32])
+    row(asked, "x25519", "ns", 1) |turn| { x25519([turn as u8; 32], other)[0] as u64 }
+    row(asked, "ed25519_sign", "ns", 1) |turn| {
+        ed25519_sign([turn as u8; 32], digest.bytes())[0] as u64
+    }
+    let (known, signed) = (ed25519_public(own), ed25519_sign(own, digest.bytes()))
+    row(asked, "ed25519_verify", "ns", 1) |turn| {
+        ed25519_verify(known, digest.bytes(), signed) as u64
+    }
+}
+
+fn main(args: [str])
+    needs Clock, Out
+{
+    provide Alloc = Arena(1.mib)
+    let rounds = args.at(2).or("").to_usize().or(0)
+    let size = args.at(3).or("").to_usize().or(1 << 20)
+    let asked = Asked { row: args.at(1).or(""), rounds, size }
+    bytes_and_sums(asked)
+    sealed(asked)
+    texts(asked)
+    numbers(asked)
+    keys(asked)
+}
