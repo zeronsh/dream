@@ -168,10 +168,6 @@ gpu.vulkan.look: ready(int_to_ptr(core), 1)
 gpu.vulkan.make_chunk: aligned(ptr_to_int(addr_of(at)))
 gpu.vulkan.put_bytes: apart(at, slice_ptr(items), items.len)
 gpu.vulkan.put_bytes: inside(at, items.len)
-gpu.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-gpu.vulkan.put_uploads: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-gpu.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
-gpu.vulkan.put_uploads: Vec keeps `owned(ptr, cap)` when passed
 gpu.vulkan.put_uploads: apart(at, slice_ptr(look(c).staged), bytes)
 gpu.vulkan.put_uploads: inside(at, bytes)
 gpu.vulkan.put_uploads: ready(slice_ptr(look(c).staged), bytes)
