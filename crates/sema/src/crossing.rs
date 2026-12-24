@@ -1,6 +1,6 @@
 use crate::cx::{Cx, def_span};
 use dream_ast::{ItemKind, TyKind as Written};
-use dream_base::{Diag, Span, sym};
+use dream_base::{Diag, FxHashSet, Span, sym};
 use dream_thir::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,16 +92,16 @@ impl Cx<'_> {
         }
     }
 
-    fn not_any_bytes(&self, t: Ty) -> Option<Ty> {
+    fn not_any_bytes(&self, t: Ty, seen: &mut FxHashSet<DefId>) -> Option<Ty> {
         match t.kind() {
             TyKind::Bool => Some(t),
-            TyKind::Array(x, _) => self.not_any_bytes(x),
+            TyKind::Array(x, _) => self.not_any_bytes(x, seen),
             TyKind::Adt(d, args) => {
-                let a = self.p.adts.get(&d).filter(|a| a.c.is_some())?;
+                let a = self.p.adts.get(&d).filter(|a| a.c.is_some() && seen.insert(d))?;
                 if a.invariant.is_some() {
                     return Some(t);
                 }
-                a.variants.iter().flat_map(|v| &v.fields).find_map(|f| self.not_any_bytes(f.ty.subst(args)))
+                a.variants.iter().flat_map(|v| &v.fields).find_map(|f| self.not_any_bytes(f.ty.subst(args), seen))
             }
             _ => None,
         }
@@ -121,7 +121,7 @@ impl Cx<'_> {
             } else {
                 for f in fields {
                     self.crosses(f.ty, At::Field, f.span, diags);
-                    match self.not_any_bytes(f.ty).filter(|_| x.c == Some(CKind::Union)).map(|t| t.kind()) {
+                    match self.not_any_bytes(f.ty, &mut FxHashSet::default()).filter(|_| x.c == Some(CKind::Union)).map(|t| t.kind()) {
                         Some(TyKind::Adt(t, _)) => diags.push(Diag::error("E0718", f.span, format!("the bytes of a union can be any number, and not every number keeps the `invariant` of `{}`", self.name(t))).note("declare the type without it, and check what is read")),
                         Some(_) => diags.push(Diag::error("E0718", f.span, "the bytes of a union can be any number, and a `bool` is only 0 or 1").note("write `u8` and compare it with 0")),
                         None => {}
