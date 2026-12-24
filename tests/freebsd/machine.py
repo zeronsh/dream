@@ -176,9 +176,8 @@ def bring_tools():
 
 
 def prepare_std(dream):
-    first = f"cd /tmp && echo 'fn main() {{}}' > first.dream && {shlex.quote(str(dream))} check first.dream"
-    ready = f"for i in $(jot 120); do test -s {shlex.quote(str(dream))}.std && exit; sleep 1; done; exit 1"
-    if there(f"{first} && ({ready})").returncode != 0:
+    first = f"cd /tmp && echo 'fn main() {{}}' > first.dream && DREAM_WAITS_FOR_STD=1 {shlex.quote(str(dream))} check first.dream && test -s {shlex.quote(str(dream))}.std"
+    if there(first).returncode != 0:
         sys.exit("the compiler does not lay std aside")
 
 

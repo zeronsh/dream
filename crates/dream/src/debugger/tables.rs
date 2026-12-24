@@ -77,11 +77,23 @@ pub struct Stop {
 }
 
 impl Tables {
-    pub fn compute(o: &Options, text: &[(String, u64, u64)]) -> Option<Tables> {
+    pub fn of(o: &Options, text: &[(String, u64, u64)]) -> Option<Tables> {
+        let now = Tables::compute(o, text, Library::std().ok()?)?;
+        if now.fits() {
+            return Some(now);
+        }
+        Tables::compute(o, text, Library::default()).filter(Tables::fits).or(Some(now))
+    }
+
+    fn fits(&self) -> bool {
+        self.placed.iter().all(|(_, len, f)| f.is_none_or(|f| self.code[f.0 as usize].as_ref().is_some_and(|c| c.0.bytes.len() as u64 == *len)))
+    }
+
+    fn compute(o: &Options, text: &[(String, u64, u64)], library: Library) -> Option<Tables> {
         let project = Project::locate(o).ok()?;
         let files = project.files(o).ok()?;
         let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
-        let library = if project.reads_std(o) { Library::default() } else { Library::std().ok()? };
+        let library = if project.reads_std(o) { Library::default() } else { library };
         let names = Box::leak(Box::new(library.names));
         let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded).with_packages(o.access());
         loader.load(&files, &[]).ok()?;

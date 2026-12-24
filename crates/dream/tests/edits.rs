@@ -1205,7 +1205,7 @@ fn another_compiler_takes_nothing_from_the_store() {
     let newer = dir.join("dream");
     assert!(Command::new("cp").arg(&*COMPILER).arg(&newer).status().unwrap().success());
     let checks = |compiler: &Path| {
-        let run = command(compiler, &dir, &["check", "main.dream", "--cache=store", "--time"]).output().unwrap();
+        let run = command(compiler, &dir, &["check", "main.dream", "--cache=store", "--time"]).env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
         let text = String::from_utf8(run.stderr).unwrap();
         assert!(run.status.success(), "{text}");
         text.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap())

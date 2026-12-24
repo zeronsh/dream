@@ -79,7 +79,7 @@ impl Observer<'_> {
     fn tables(&mut self) -> Option<&'static Tables> {
         let (o, program) = (self.o, &self.program);
         *self.tables.get_or_insert_with(|| {
-            let made = dream_base::crash::catch(|| Tables::compute(o, &symbols(program)?)).ok().flatten();
+            let made = dream_base::crash::catch(|| Tables::of(o, &symbols(program)?)).ok().flatten();
             made.map(|t| &*Box::leak(Box::new(t)))
         })
     }
