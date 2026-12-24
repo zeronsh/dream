@@ -1377,7 +1377,7 @@ fn sort_packed<R: Beside>(
 fn room_aside<R>(n: usize) -> usize { (n * ASIDE).div_ceil(size_of<Packed<R>>()) }
 
 fn scratch_for<R>(n: usize) -> usize {
-    MOST_COUNTS * size_of<u32>() / size_of<Packed<R>>() + min(n, PIECE)
+    (MOST_COUNTS * size_of<u32>()).div_ceil(size_of<Packed<R>>()) + min(n, PIECE)
 }
 
 fn unpack(start: usize, n: usize, words: usize) {
@@ -2277,6 +2277,25 @@ test "texts are sorted by eight bytes at a time" {
             all.sort()
             expect all == expected
             all.sort()
+            expect all == expected
+        }
+    }
+}
+
+test "a long text beside many whose first eight bytes differ at their end" {
+    for n in [1000usize, 8192] {
+        for by_key in [false, true] {
+            var all: Vec<String> = []
+            for i in 0..n {
+                let k = i as u32 *% 2654435761 >> 14
+                var word = "abcde".to_string()
+                for shift in [12u32, 6, 0] { word.push(((k >> shift & 63) as u8 + 32) as char) }
+                if i == 0 { for _ in 0..70000 { word.push('z') } }
+                all.push(move word)
+            }
+            var expected = all.clone()
+            expected.sort_by(|a, b| a.cmp(b).then(Equal))
+            if by_key { all.sort_by(|a, b| a.cmp(b)) } else { all.sort() }
             expect all == expected
         }
     }
