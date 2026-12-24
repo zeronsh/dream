@@ -191,6 +191,17 @@ impl Lin {
     }
 }
 
+fn common(c: &[i128]) -> i128 {
+    let mut g = 0;
+    for c in c {
+        if g == 1 || *c == 1 || *c == -1 {
+            return 1;
+        }
+        g = gcd(g, *c);
+    }
+    g
+}
+
 pub fn gcd(a: i128, b: i128) -> i128 {
     let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
     while b != 0 {
@@ -206,27 +217,121 @@ pub fn gcd(a: i128, b: i128) -> i128 {
     a as i128
 }
 
+#[derive(Default)]
 pub struct Arena {
     pub nodes: Vec<Node>,
-    lo: Vec<i128>,
-    hi: Vec<i128>,
+    ranges: Vec<(i128, i128)>,
     args: Vec<T>,
     coefs: Vec<i128>,
-    table: Vec<u64>,
+    table: Vec<Entry>,
     epoch: u32,
     syms: u32,
     pub hints: Vec<Symbol>,
     pub kinds: Vec<Kind>,
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
+    sum: Sum,
+    swaps: Swaps,
+    bound: FxHashMap<T, Vec<K>>,
+    pub patterns: FxHashMap<T, Patterns>,
     pub made: Option<FxHashSet<(Made, T)>>,
     pub hold_parts: Vec<u64>,
     through: FxHashMap<(Op, u64, K, T), T>,
 }
 
-impl Default for Arena {
-    fn default() -> Self {
-        Self::new()
+#[derive(Clone, Copy)]
+struct Entry {
+    epoch: u32,
+    hash: u32,
+    t: T,
+}
+const EMPTY: Entry = Entry { epoch: 0, hash: 0, t: T(0) };
+
+pub struct ByTerm {
+    round: u32,
+    of: Vec<(u32, u32)>,
+}
+impl Default for ByTerm {
+    fn default() -> ByTerm {
+        ByTerm { round: 1, of: vec![] }
+    }
+}
+impl ByTerm {
+    pub fn clear(&mut self) {
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            self.of.clear();
+            self.round = 1;
+        }
+    }
+    #[inline]
+    pub fn get(&self, t: &T) -> Option<&u32> {
+        self.of.get(t.0 as usize).filter(|x| x.0 == self.round).map(|x| &x.1)
+    }
+    #[inline]
+    pub fn contains_key(&self, t: &T) -> bool {
+        self.get(t).is_some()
+    }
+    pub fn insert(&mut self, t: T, to: u32) {
+        let i = t.0 as usize;
+        if self.of.len() <= i {
+            self.of.resize((i + 1).next_power_of_two(), (0, 0));
+        }
+        self.of[i] = (self.round, to);
+    }
+}
+impl std::ops::Index<&T> for ByTerm {
+    type Output = u32;
+    #[inline]
+    fn index(&self, t: &T) -> &u32 {
+        self.get(t).expect("a term that is known")
+    }
+}
+
+#[derive(Default)]
+pub struct Patterns {
+    pub sets: Vec<Vec<(T, bool)>>,
+    pub ground: Vec<T>,
+}
+
+#[derive(Default)]
+struct Sum {
+    t: Vec<T>,
+    c: Vec<i128>,
+}
+impl Sum {
+    fn to_lin(&self) -> Lin {
+        Lin { k: self.c[0], v: self.t.iter().copied().zip(self.c[1..].iter().copied()).collect() }
+    }
+}
+
+#[derive(Default)]
+struct Swaps {
+    round: u32,
+    of: Vec<(u32, T)>,
+}
+impl Swaps {
+    fn start(&mut self, terms: usize, map: &[(T, T)]) {
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            self.of.clear();
+            self.round = 1;
+        }
+        if self.of.len() < terms {
+            self.of.resize(terms.next_power_of_two(), (0, T(0)));
+        }
+        for &(from, to) in map {
+            self.put(from, to);
+        }
+    }
+    #[inline]
+    fn get(&self, t: T) -> Option<T> {
+        let (round, to) = self.of[t.0 as usize];
+        (round == self.round).then_some(to)
+    }
+    #[inline]
+    fn put(&mut self, from: T, to: T) {
+        self.of[from.0 as usize] = (self.round, to);
     }
 }
 
@@ -271,30 +376,13 @@ impl Arena {
     pub const FALSE: T = T(1);
 
     pub fn new() -> Arena {
-        let mut a = Arena {
-            nodes: vec![],
-            lo: vec![],
-            hi: vec![],
-            args: vec![],
-            coefs: vec![],
-            table: vec![0; 1024],
-            epoch: 0,
-            syms: 0,
-            hints: vec![],
-            kinds: builtin_kinds(),
-            shapes: vec![],
-            scratch: vec![],
-            made: None,
-            hold_parts: vec![],
-            through: FxHashMap::default(),
-        };
+        let mut a = Arena { table: vec![EMPTY; 1024], kinds: builtin_kinds(), ..Arena::default() };
         a.reset();
         a
     }
     pub fn reset(&mut self) {
         self.nodes.clear();
-        self.lo.clear();
-        self.hi.clear();
+        self.ranges.clear();
         self.args.clear();
         self.coefs.clear();
         self.hints.clear();
@@ -302,12 +390,14 @@ impl Arena {
         self.shapes.clear();
         self.through.clear();
         self.hold_parts.clear();
+        self.bound.clear();
+        self.patterns.clear();
         self.made.iter_mut().for_each(FxHashSet::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 || self.table.len() > 1 << 16 {
             self.table.clear();
-            self.table.resize(1024, 0);
+            self.table.resize(1024, EMPTY);
             self.epoch = 1;
         }
         self.intern(Op::True, K::BOOL, 0, &[], NEG_INF, INF);
@@ -346,7 +436,7 @@ impl Arena {
     }
     #[inline]
     pub fn range(&self, t: T) -> (i128, i128) {
-        (self.lo[t.0 as usize], self.hi[t.0 as usize])
+        self.ranges[t.0 as usize]
     }
     #[inline]
     pub fn lin_const(&self, t: T) -> i128 {
@@ -371,25 +461,20 @@ impl Arena {
 
     fn grow(&mut self) {
         let old = std::mem::take(&mut self.table);
-        self.table = vec![0; old.len() * 2];
+        self.table = vec![EMPTY; old.len() * 2];
         let m = self.table.len() - 1;
         for e in old {
-            if (e >> 32) as u32 == self.epoch {
-                let t = T(e as u32);
-                let mut h = self.hash_of(t) as usize & m;
-                while (self.table[h] >> 32) as u32 == self.epoch {
+            if e.epoch == self.epoch {
+                let mut h = e.hash as usize & m;
+                while self.table[h].epoch == self.epoch {
                     h = (h + 1) & m;
                 }
                 self.table[h] = e;
             }
         }
     }
-    fn hash_of(&self, t: T) -> u64 {
-        let n = self.nodes[t.0 as usize];
-        let co = if n.op == Op::Lin { &self.coefs[n.payload as usize..n.payload as usize + 1 + n.len as usize] } else { &[][..] };
-        Self::hash(n.op, n.k, if n.op == Op::Lin { 0 } else { n.payload }, self.args(t), co)
-    }
-    fn hash(op: Op, k: K, payload: u64, args: &[T], coefs: &[i128]) -> u64 {
+    #[inline]
+    fn hash(op: Op, k: K, payload: u64, args: &[T], coefs: &[i128]) -> u32 {
         let mut h = dream_base::hash::FxHasher::default();
         h.write_u64(op as u64 | (k.0 as u64) << 8 | (args.len() as u64) << 32);
         h.write_u64(payload);
@@ -399,7 +484,8 @@ impl Arena {
         for c in coefs {
             h.write_u64(*c as u64 ^ (*c >> 64) as u64);
         }
-        h.finish()
+        let h = h.finish();
+        (h ^ h >> 32) as u32
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -412,18 +498,20 @@ impl Arena {
             self.grow();
         }
         let m = self.table.len() - 1;
-        let mut h = Self::hash(op, k, payload, args, coefs) as usize & m;
+        let hash = Self::hash(op, k, payload, args, coefs);
+        let mut h = hash as usize & m;
         loop {
             let e = self.table[h];
-            if (e >> 32) as u32 != self.epoch {
+            if e.epoch != self.epoch {
                 break;
             }
-            let t = T(e as u32);
-            let n = &self.nodes[t.0 as usize];
-            if n.op == op && n.k == k && self.args(t) == args {
-                let same = if op == Op::Lin { &self.coefs[n.payload as usize..n.payload as usize + 1 + args.len()] == coefs } else { n.payload == payload };
-                if same {
-                    return t;
+            if e.hash == hash {
+                let n = &self.nodes[e.t.0 as usize];
+                if n.op == op && n.k == k && self.args(e.t) == args {
+                    let same = if op == Op::Lin { &self.coefs[n.payload as usize..n.payload as usize + 1 + args.len()] == coefs } else { n.payload == payload };
+                    if same {
+                        return e.t;
+                    }
                 }
             }
             h = (h + 1) & m;
@@ -458,10 +546,8 @@ impl Arena {
         let start = self.args.len() as u32;
         self.args.extend_from_slice(args);
         self.nodes.push(Node { op, sort: self.kinds[k.0 as usize].sort, k, height, free, loose, payload, start, len: args.len() as u32 });
-        let (lo, hi) = known((lo, hi));
-        self.lo.push(lo);
-        self.hi.push(hi);
-        self.table[h] = (self.epoch as u64) << 32 | id.0 as u64;
+        self.ranges.push(known((lo, hi)));
+        self.table[h] = Entry { epoch: self.epoch, hash, t: id };
         id
     }
 
@@ -557,48 +643,93 @@ impl Arena {
     pub fn int(&mut self, k: i128) -> T {
         self.intern_full(Op::Lin, K::MATH, 0, &[], &[k], k, k)
     }
-    fn left_over(&self, l: &Lin) -> Option<(i128, i128)> {
-        let (q, by) = *l.v.iter().find(|x| self.op(x.0) == Op::Div)?;
+    fn left_over(&self, t: &[T], c: &[i128]) -> Option<(i128, i128)> {
+        let at = t.iter().position(|x| self.op(*x) == Op::Div)?;
+        let (q, by) = (t[at], c[at + 1]);
         let (x, d) = (self.arg(q, 0), self.as_int(self.arg(q, 1))?);
         let side = if by == -d { 1 } else { -1 };
         if d <= 0 || by != -d * side {
             return None;
         }
-        let of = self.lin(x);
-        let others = l.v.iter().filter(|t| t.0 != q);
-        if of.v.len() + 1 != l.v.len() || !others.zip(&of.v).all(|(a, b)| a.0 == b.0 && a.1 == b.1 * side) {
+        let one = ([x], [0, 1]);
+        let (of, times) = if self.op(x) == Op::Lin { (self.args(x), self.lin_all(x)) } else { (&one.0[..], &one.1[..]) };
+        let mut others = t.iter().zip(&c[1..]).filter(|t| *t.0 != q);
+        if of.len() + 1 != t.len() || !others.by_ref().zip(of.iter().zip(&times[1..])).all(|(a, b)| a.0 == b.0 && *a.1 == *b.1 * side) {
             return None;
         }
         let (lo, hi) = self.range(x);
         let (lo, hi) = (if lo >= 0 { 0 } else { 1 - d }, if hi <= 0 { 0 } else { d - 1 });
-        let k = l.k.checked_sub(of.k.checked_mul(side)?)?;
+        let k = c[0].checked_sub(times[0].checked_mul(side)?)?;
         Some(if side == 1 { (k + lo, k + hi) } else { (k - hi, k - lo) })
     }
     pub fn mk_lin(&mut self, l: &Lin) -> T {
-        let r = self.mk_lin_of(l);
+        let mut sum = std::mem::take(&mut self.sum);
+        sum.t.clear();
+        sum.c.clear();
+        sum.t.extend(l.v.iter().map(|x| x.0));
+        sum.c.push(l.k);
+        sum.c.extend(l.v.iter().map(|x| x.1));
+        let r = self.mk_sum(&sum);
+        self.sum = sum;
+        r
+    }
+    fn mk_sum(&mut self, s: &Sum) -> T {
+        let r = self.mk_sum_of(&s.t, &s.c);
         if self.made.is_some() {
-            self.note(Made::Lin(l.clone()), r);
+            self.note(Made::Lin(s.to_lin()), r);
         }
         r
     }
-    fn mk_lin_of(&mut self, l: &Lin) -> T {
-        if l.v.len() == 1 && l.k == 0 && l.v[0].1 == 1 {
-            return l.v[0].0;
+    fn mk_sum_of(&mut self, t: &[T], c: &[i128]) -> T {
+        if t.len() == 1 && c[0] == 0 && c[1] == 1 {
+            return t[0];
         }
-        let (mut lo, mut hi) = (l.k, l.k);
-        for &(t, c) in &l.v {
+        let (mut lo, mut hi) = (c[0], c[0]);
+        for (&t, &c) in t.iter().zip(&c[1..]) {
             let (a, b) = times(self.range(t), c);
             lo = add_least(lo, a);
             hi = if hi == INF || b == INF { INF } else { hi.saturating_add(b) };
         }
-        if let Some((least, most)) = self.left_over(l) {
+        if let Some((least, most)) = self.left_over(t, c) {
             (lo, hi) = (lo.max(least), hi.min(most));
         }
-        let args: Vec<T> = l.v.iter().map(|x| x.0).collect();
-        let mut co = Vec::with_capacity(args.len() + 1);
-        co.push(l.k);
-        co.extend(l.v.iter().map(|x| x.1));
-        self.intern_full(Op::Lin, K::MATH, 0, &args, &co, lo, hi)
+        self.intern_full(Op::Lin, K::MATH, 0, t, c, lo, hi)
+    }
+    #[inline]
+    fn lin_all(&self, t: T) -> &[i128] {
+        let n = &self.nodes[t.0 as usize];
+        &self.coefs[n.payload as usize..n.payload as usize + 1 + n.len as usize]
+    }
+    fn sum_of(&self, a: T, by: i128, b: T, sum: &mut Sum) -> Option<()> {
+        sum.t.clear();
+        sum.c.clear();
+        let one = ([a], [0, 1], [b]);
+        let (at, ac) = if self.op(a) == Op::Lin { (self.args(a), self.lin_all(a)) } else { (&one.0[..], &one.1[..]) };
+        let (bt, bc) = if self.op(b) == Op::Lin { (self.args(b), self.lin_all(b)) } else { (&one.2[..], &one.1[..]) };
+        let k = ac[0].checked_add(bc[0].checked_mul(by)?)?;
+        sum.c.push(k);
+        let (mut i, mut j) = (0, 0);
+        while i < at.len() || j < bt.len() {
+            let x = at.get(i).map_or(u32::MAX, |x| x.0);
+            let y = bt.get(j).map_or(u32::MAX, |x| x.0);
+            let mut n = 0;
+            if x <= y {
+                i += 1;
+                n = ac[i];
+            }
+            if y <= x {
+                j += 1;
+                n = n.checked_add(bc[j].checked_mul(by)?)?;
+            }
+            if n != 0 {
+                if n.unsigned_abs() > COEF_LIMIT.unsigned_abs() {
+                    return None;
+                }
+                sum.t.push(T(x.min(y)));
+                sum.c.push(n);
+            }
+        }
+        (k.unsigned_abs() <= COEF_LIMIT.unsigned_abs() << 20).then_some(())
     }
     fn combine(&mut self, a: T, c: i128, b: T) -> T {
         let r = self.combine_of(a, c, b);
@@ -611,23 +742,23 @@ impl Arena {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
         let ((lo, hi), (x, y)) = (self.range(a), times(self.range(b), c));
         let (least, most) = (add_least(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
-        match self.lin(a).add_scaled(c, &self.lin(b)) {
-            Some(l) if l.v.len() <= MOST_TERMS => {
-                let t = self.mk_lin(&l);
-                self.within(t, least, most)
-            }
-            _ => {
-                let c = self.int(c);
-                self.intern(Op::Big, K::MATH, 0, &[a, c, b], least, most)
-            }
-        }
+        let mut sum = std::mem::take(&mut self.sum);
+        let r = if self.sum_of(a, c, b, &mut sum).is_some() && sum.t.len() <= MOST_TERMS {
+            let t = self.mk_sum(&sum);
+            self.within(t, least, most)
+        } else {
+            let c = self.int(c);
+            self.intern(Op::Big, K::MATH, 0, &[a, c, b], least, most)
+        };
+        self.sum = sum;
+        r
     }
     fn within(&mut self, t: T, lo: i128, hi: i128) -> T {
         let i = t.0 as usize;
         let (lo, hi) = known((lo, hi));
         if self.op(t) == Op::Lin && self.nodes[i].len > 0 {
-            self.lo[i] = self.lo[i].max(lo);
-            self.hi[i] = self.hi[i].min(hi);
+            let r = &mut self.ranges[i];
+            *r = (r.0.max(lo), r.1.min(hi));
         }
         t
     }
@@ -1109,22 +1240,33 @@ impl Arena {
     }
 
     pub fn le0(&mut self, l: &Lin) -> T {
-        let r = self.le0_of(l);
-        if self.made.is_some() {
-            self.note(Made::Below(l.clone()), r);
+        let mut sum = Sum { t: l.v.iter().map(|x| x.0).collect(), c: vec![l.k] };
+        sum.c.extend(l.v.iter().map(|x| x.1));
+        self.sum_le0(&mut sum)
+    }
+    fn sum_le0(&mut self, sum: &mut Sum) -> T {
+        let below = self.made.is_some().then(|| Made::Below(sum.to_lin()));
+        let r = self.sum_le0_of(sum);
+        if let Some(below) = below {
+            self.note(below, r);
         }
         r
     }
-    fn le0_of(&mut self, l: &Lin) -> T {
-        if l.v.is_empty() {
-            return Self::boolean(l.k <= 0);
+    fn sum_le0_of(&mut self, sum: &mut Sum) -> T {
+        if sum.t.is_empty() {
+            return Self::boolean(sum.c[0] <= 0);
         }
-        let g = l.v.iter().fold(0, |g, x| gcd(g, x.1));
-        let k = -(-l.k).div_euclid(g);
-        let neg = l.v[0].1 < 0;
-        let s = if neg { -g } else { g };
-        let n = Lin { k: if neg { 1 - k } else { k }, v: l.v.iter().map(|x| (x.0, x.1 / s)).collect() };
-        let t = self.mk_lin(&n);
+        let g = common(&sum.c[1..]);
+        let neg = sum.c[1] < 0;
+        if g != 1 {
+            sum.c[0] = -(-sum.c[0]).div_euclid(g);
+            sum.c[1..].iter_mut().for_each(|c| *c /= g);
+        }
+        if neg {
+            sum.c[0] = 1 - sum.c[0];
+            sum.c[1..].iter_mut().for_each(|c| *c = -*c);
+        }
+        let t = self.mk_sum(sum);
         let (lo, hi) = self.range(t);
         let r = if hi <= 0 {
             Self::TRUE
@@ -1165,13 +1307,15 @@ impl Arena {
         if ra.0 > rb.1 && ra.0 > NEG_INF && rb.1 < INF {
             return Self::FALSE;
         }
-        match self.lin(a).add_scaled(-1, &self.lin(b)) {
-            Some(l) => self.le0(&l),
-            None => {
-                let d = self.sub(a, b);
-                self.intern(Op::Le, K::BOOL, 0, &[d], NEG_INF, INF)
-            }
-        }
+        let mut sum = std::mem::take(&mut self.sum);
+        let r = if self.sum_of(a, -1, b, &mut sum).is_some() {
+            self.sum_le0(&mut sum)
+        } else {
+            let d = self.sub(a, b);
+            self.intern(Op::Le, K::BOOL, 0, &[d], NEG_INF, INF)
+        };
+        self.sum = sum;
+        r
     }
     pub fn lt(&mut self, a: T, b: T) -> T {
         let a = self.add_k(a, 1);
@@ -1215,8 +1359,8 @@ impl Arena {
                 if l.v.is_empty() {
                     return Self::boolean(l.k == 0);
                 }
-                let g = l.v.iter().fold(0, |g, x| gcd(g, x.1));
-                if l.k % g != 0 {
+                let g = common(&l.v.iter().map(|x| x.1).collect::<Vec<_>>());
+                if g != 1 && l.k % g != 0 {
                     return Self::FALSE;
                 }
                 let g = if l.v[0].1 < 0 { -g } else { g };
@@ -1294,8 +1438,11 @@ impl Arena {
         let (base, n) = self.forall_shape(f);
         debug_assert_eq!(n as usize, ts.len());
         let body = self.arg(f, 0);
-        let ks = self.bvar_kinds(f);
-        let map: Vec<(T, T)> = (0..n).map(|i| (self.bvar(base + i, ks[i as usize]), ts[i as usize])).collect();
+        if !self.bound.contains_key(&f) {
+            let kinds = self.bvar_kinds(f);
+            self.bound.insert(f, kinds);
+        }
+        let map: Vec<(T, T)> = (0..n).map(|i| (self.bvar(base + i, self.bound[&f][i as usize]), ts[i as usize])).collect();
         debug_assert!(ts.iter().all(|t| self.node(*t).free == 0));
         self.substitute(body, &map, Some(base as u8))
     }
@@ -1674,32 +1821,43 @@ impl Arena {
         self.substitute(t, map, None)
     }
     fn substitute(&mut self, t: T, map: &[(T, T)], bound: Option<u8>) -> T {
-        let mut memo = dream_base::FxHashMap::default();
-        memo.extend(map.iter().copied());
         let low = map.iter().map(|m| m.0).min().unwrap_or(T(u32::MAX));
-        self.rebuild(t, low, bound, &mut memo)
+        let mut swaps = std::mem::take(&mut self.swaps);
+        swaps.start(self.nodes.len(), map);
+        let r = self.rebuild(t, low, bound, &mut swaps);
+        if swaps.of.len() >= self.swaps.of.len() {
+            self.swaps = swaps;
+        }
+        r
     }
-    fn rebuild(&mut self, t: T, low: T, bound: Option<u8>, memo: &mut dream_base::FxHashMap<T, T>) -> T {
+    fn rebuild(&mut self, t: T, low: T, bound: Option<u8>, swaps: &mut Swaps) -> T {
         if t < low {
             return t;
         }
-        if let Some(r) = memo.get(&t) {
-            return *r;
+        if let Some(r) = swaps.get(t) {
+            return r;
         }
         let n = self.node(t);
         if n.len == 0 || bound.is_some_and(|b| n.free <= b) {
             return t;
         }
+        let mut few = [T(0); 4];
+        let mut many = vec![];
+        let (start, len) = (n.start as usize, n.len as usize);
+        let to = if len <= few.len() {
+            &mut few[..len]
+        } else {
+            many.resize(len, T(0));
+            &mut many[..]
+        };
         let mut changed = false;
-        let mut na = Vec::with_capacity(n.len as usize);
-        for i in 0..n.len as usize {
-            let a = self.arg(t, i);
-            let b = self.rebuild(a, low, bound, memo);
-            changed |= a != b;
-            na.push(b);
+        for (i, b) in to.iter_mut().enumerate() {
+            let a = self.args[start + i];
+            *b = self.rebuild(a, low, bound, swaps);
+            changed |= a != *b;
         }
-        let r = if changed { self.remake(t, &na) } else { t };
-        memo.insert(t, r);
+        let r = if changed { self.remake(t, to) } else { t };
+        swaps.put(t, r);
         r
     }
     pub fn again(&mut self, t: T) -> T {

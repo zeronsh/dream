@@ -1,4 +1,4 @@
-use crate::cli::Options;
+use crate::cli::{Options, Style};
 use crate::driver::{Built, Project};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
@@ -70,6 +70,7 @@ impl Trailed {
                 out.trails.add(&m.global, &m.name, text);
             }
         }
+        out.trails.around = if project.std.is_none() { crate::modules::DIGEST_OF_STD } else { 0 };
         if !out.is_std {
             out.files.extend(project.std.as_ref().map(|p| p.join(FILE)));
             add_std(&mut out.trails, project.std.as_deref());
@@ -86,7 +87,13 @@ impl Trailed {
         }
         let before = self.before.get_or_init(|| read(&path)).clone();
         match self.trails.render(&before, |at| self.is_std || !at.starts_with("std.")) {
-            Some(text) => crate::format::write_whole(&path, &text),
+            Some(text) => {
+                crate::format::write_whole(&path, &text)?;
+                if before.is_empty() && !text.is_empty() && !matches!(o.diagnostics, Some(Style::Json)) {
+                    eprintln!("note: `{FILE}` is new: it says how the proofs were found that took long, so that nobody has to look for them again; it belongs into version control");
+                }
+                Ok(())
+            }
             None => Ok(()),
         }
     }

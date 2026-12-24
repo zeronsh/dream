@@ -10,6 +10,7 @@ const MEMO: usize = 256;
 const MAX_ATOMS: usize = 5;
 
 const WIDTH: usize = 8;
+const PRESENT: usize = 32;
 
 #[derive(Clone, Copy)]
 struct Form {
@@ -161,6 +162,7 @@ struct Info {
 pub struct Quick {
     info: Vec<Info>,
     shapes: FxHashMap<u64, u32>,
+    present: [u64; PRESENT],
     bests: Vec<Best>,
     pub quantified: u32,
     posts: Vec<Post>,
@@ -191,8 +193,8 @@ fn times(a: i128, c: i128) -> i128 {
     }
 }
 
-fn without(r: &mut Form, l: &Form, t: T, c: i64, f: &Form) -> Option<()> {
-    let d = f.coef(t);
+#[inline]
+fn without(r: &mut Form, l: &Form, c: i64, f: &Form, d: i64) -> Option<()> {
     if d == 0 || (d > 0) != (c > 0) {
         return None;
     }
@@ -212,6 +214,7 @@ impl Quick {
     pub fn clear(&mut self) {
         self.info.clear();
         self.shapes.clear();
+        self.present = [0; PRESENT];
         self.bests.clear();
         self.quantified = 0;
         self.posts.clear();
@@ -263,13 +266,7 @@ impl Quick {
             _ => NEG_INF,
         }
     }
-    fn upper(&self, ar: &Arena, l: &Form, shape: u64) -> i128 {
-        if l.n > 1 {
-            let k = self.best(l, shape);
-            if k != NEG_INF && l.k <= k {
-                return l.k - k;
-            }
-        }
+    fn most_of(&self, ar: &Arena, l: &Form) -> i128 {
         let mut s = l.k;
         for (t, c) in l.items() {
             let (lo, hi) = self.range(ar, t);
@@ -280,6 +277,15 @@ impl Quick {
             }
         }
         s
+    }
+    fn upper(&self, ar: &Arena, l: &Form, shape: u64) -> i128 {
+        if l.n > 1 && self.may_have(shape) {
+            let k = self.best(l, shape);
+            if k != NEG_INF && l.k <= k {
+                return l.k - k;
+            }
+        }
+        self.most_of(ar, l)
     }
     fn within(&self, ar: &Arena, t: T, sign: i128) -> i128 {
         if ar.op(t) != Op::Lin {
@@ -427,6 +433,8 @@ impl Quick {
             let new = self.bests.len() as u32;
             let i = *self.shapes.entry(l.shape()).or_insert(new);
             if i == new {
+                let shape = l.shape();
+                self.present[(shape >> 52) as usize % PRESENT] |= 1 << (shape >> 46 & 63);
                 self.bests.push(Best { form: l, k: NEG_INF });
             }
             let b = &mut self.bests[i as usize];
@@ -594,8 +602,8 @@ impl Quick {
                     continue;
                 }
                 if self.fuel > 0
-                    && without(&mut r, l, t, c, &self.ineqs[post.ineq as usize]).is_some()
-                    && self.nonpositive(ar, &r, depth - 1)
+                    && without(&mut r, l, c, &self.ineqs[post.ineq as usize], post.c).is_some()
+                    && if depth == 1 { self.is_bounded(ar, &r) } else { self.nonpositive(ar, &r, depth - 1) }
                 {
                     return true;
                 }
@@ -603,9 +611,23 @@ impl Quick {
         }
         (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
     }
+    fn is_bounded(&self, ar: &Arena, l: &Form) -> bool {
+        let s = self.most_of(ar, l);
+        s <= 0 || l.n > 1 && {
+            let shape = l.shape();
+            self.may_have(shape) && {
+                let k = self.best(l, shape);
+                k != NEG_INF && l.k <= k
+            }
+        }
+    }
+    #[inline]
+    fn may_have(&self, shape: u64) -> bool {
+        self.present[(shape >> 52) as usize % PRESENT] >> (shape >> 46 & 63) & 1 == 1
+    }
     fn eliminate(&mut self, ar: &mut Arena, l: &Form, t: T, c: i64, f: &Form, depth: u32) -> bool {
         let mut r = Form::konst(0);
-        self.fuel > 0 && without(&mut r, l, t, c, f).is_some() && self.nonpositive(ar, &r, depth - 1)
+        self.fuel > 0 && without(&mut r, l, c, f, f.coef(t)).is_some() && self.nonpositive(ar, &r, depth - 1)
     }
     fn at_least(&mut self, ar: &mut Arena, t: T, k: i128, depth: u32) -> bool {
         Form::of(ar, t).and_then(|f| Form::konst(k).add(-1, &f)).is_some_and(|l| self.nonpositive(ar, &l, depth - 1))

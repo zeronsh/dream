@@ -15,6 +15,12 @@ impl<T> Slots<T> {
     pub fn new(len: usize) -> Slots<T> {
         Slots { chunks: (0..len.div_ceil(CHUNK)).map(|_| OnceLock::new()).collect() }
     }
+    pub fn len(&self) -> usize {
+        self.chunks.len() * CHUNK
+    }
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
     pub fn grow(&mut self, len: usize) {
         if len.div_ceil(CHUNK) > self.chunks.len() {
             self.chunks.resize_with(len.div_ceil(CHUNK), OnceLock::new);

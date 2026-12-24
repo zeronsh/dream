@@ -1,5 +1,5 @@
 use super::sat::Solver;
-use crate::term::{Arena, Op, Sort, T, int_bounds, int_ty_of};
+use crate::term::{Arena, Op, Patterns, Sort, T, int_bounds, int_ty_of};
 
 const MATCH_LIMIT: usize = 400;
 
@@ -144,7 +144,14 @@ fn feeds_itself(ar: &Arena, f: T, pat: T) -> bool {
     walk(ar, ar.arg(f, 0), pat, ar.forall_shape(f).0)
 }
 
-pub fn ground_parts(ar: &Arena, f: T) -> Vec<T> {
+pub fn patterns(ar: &mut Arena, f: T) -> Patterns {
+    ar.patterns.remove(&f).unwrap_or_else(|| {
+        let sets = triggers(ar, f);
+        let ground = ground_parts(ar, f, &sets);
+        Patterns { sets: sets.into_iter().map(|s| s.into_iter().map(|t| (t, feeds_itself(ar, f, t))).collect()).collect(), ground }
+    })
+}
+fn ground_parts(ar: &Arena, f: T, sets: &[Vec<T>]) -> Vec<T> {
     fn walk(ar: &Arena, t: T, base: u32, out: &mut Vec<T>) {
         if !has_vars(ar, t, base) {
             if !out.contains(&t) && ar.node(t).free == 0 {
@@ -158,8 +165,8 @@ pub fn ground_parts(ar: &Arena, f: T) -> Vec<T> {
     }
     let (base, _) = ar.forall_shape(f);
     let (mut out, mut body) = (vec![], vec![]);
-    for p in triggers(ar, f).into_iter().flatten() {
-        walk(ar, p, base, &mut out);
+    for p in sets.iter().flatten() {
+        walk(ar, *p, base, &mut out);
     }
     walk(ar, ar.arg(f, 0), base, &mut body);
     out.extend(body.into_iter().filter(|t| matches!(ar.op(*t), Op::Sel | Op::App | Op::Fld)));
@@ -278,8 +285,9 @@ impl Solver {
         let depth = self.limits.unwrap().depth + 3;
         let mut found: Vec<(Vec<T>, u8)> = vec![];
         let mut tried = 0;
-        let sets = triggers(ar, f);
-        if sets.is_empty() {
+        let patterns = patterns(ar, f);
+        if patterns.sets.is_empty() {
+            ar.patterns.insert(f, patterns);
             let kinds = ar.bvar_kinds(f);
             if n == 1 && ar.kind(kinds[0]).sort == Sort::Int {
                 for op in [Op::Choice, Op::Sym] {
@@ -293,10 +301,10 @@ impl Solver {
             }
             return (found, tried);
         }
-        for set in sets {
+        for set in &patterns.sets {
             let mut envs: Vec<(Binding, u8)> = vec![(vec![None; n as usize], 0)];
-            for pat in set {
-                let depth = if feeds_itself(ar, f, pat) { 1 } else { depth };
+            for &(pat, feeds_itself) in set {
+                let depth = if feeds_itself { 1 } else { depth };
                 let mut next = vec![];
                 for (env, g) in envs {
                     for &c in &self.eg.by_op[ar.op(pat) as usize] {
@@ -322,6 +330,7 @@ impl Solver {
                 }
             }
         }
+        ar.patterns.insert(f, patterns);
         found.sort_by_key(|x| x.1);
         (found, tried)
     }

@@ -126,6 +126,9 @@ fn main() {
         writeln!(table, "Embedded {{ name: {name:?}, path: {relative:?}, text: include_str!({file:?}) }},").unwrap();
     }
     table += "];\n";
+    let texts = modules.iter().flat_map(|(name, _, file)| [name.clone(), std::fs::read_to_string(file).unwrap().replace('\r', "")]);
+    let whole = sha256(texts.collect::<Vec<_>>().join("\0").as_bytes());
+    writeln!(table, "pub const DIGEST_OF_STD: u64 = {};", u64::from_le_bytes(whole[..8].try_into().unwrap())).unwrap();
     let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(directory.join("std_modules.rs"), table).unwrap();
     std::fs::write(directory.join("official.rs"), official(&root.join("packages"))).unwrap();

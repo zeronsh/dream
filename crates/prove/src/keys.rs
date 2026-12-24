@@ -1,10 +1,9 @@
 use crate::shared::{FnInfo, Several, Shared};
 use crate::visit::children;
-use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, StableHasher, Symbol, par::par_map};
-use dream_thir::reads::{Read, Reads, note, tracked};
+use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, Symbol, par::par_map};
+use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex};
 
 pub trait ProofCache: Sync {
     fn get(&self, key: Hash128) -> Option<Vec<u8>>;
@@ -33,8 +32,19 @@ impl Own {
 }
 #[derive(Default)]
 pub struct Closures {
-    own: FxHashMap<Node, (Own, Reads)>,
-    views: FxHashMap<(DefId, bool), u8>,
+    own: Vec<(Node, Own, Reads)>,
+    views: Vec<u8>,
+}
+impl Closures {
+    fn views_of(&self, d: DefId, is_deep: bool) -> u8 {
+        self.views.get(place(d) * 2 + is_deep as usize).copied().unwrap_or(0)
+    }
+}
+fn place(d: DefId) -> usize {
+    if d.is_none() { 0 } else { d.0 as usize + 1 }
+}
+fn place_of((d, view): Node) -> usize {
+    place(d) * 3 + view as usize
 }
 
 pub struct Key {
@@ -42,18 +52,20 @@ pub struct Key {
     pub mentions: Vec<DefId>,
     pub node: Node,
 }
-type Shape = Arc<(Hash128, Vec<DefId>)>;
+type Shape = (Hash128, Vec<DefId>);
 
 struct Keys<'a, 'p> {
     sh: &'a Shared<'p>,
     paths: Cow<'a, [Hash128]>,
-    types: [Mutex<FxHashMap<Ty, Shape>>; 16],
+    types: Slots<Shape>,
 }
+const LATELY: usize = 32;
 
 struct Digest<'a, 'p> {
     keys: &'a Keys<'a, 'p>,
     h: StableHasher,
     mentions: Vec<DefId>,
+    lately: [Ty; LATELY],
 }
 
 fn names_alone(p: &Program) -> FxHashMap<Symbol, Symbol> {
@@ -96,18 +108,15 @@ fn paths(p: &Program) -> Vec<Hash128> {
 
 impl<'a, 'p> Keys<'a, 'p> {
     fn digest(&'a self) -> Digest<'a, 'p> {
-        Digest { keys: self, h: StableHasher::default(), mentions: vec![] }
+        Digest { keys: self, h: StableHasher::default(), mentions: vec![], lately: [Ty::ERROR; LATELY] }
     }
-    fn shape(&'a self, t: Ty) -> Shape {
-        let shard = &self.types[t.0 as usize % 16];
-        if let Some(s) = shard.lock().unwrap().get(&t) {
-            return s.clone();
-        }
-        let mut d = self.digest();
-        d.kind(t.kind());
-        let s = Arc::new(d.done());
-        shard.lock().unwrap().insert(t, s.clone());
-        s
+    fn shape(&'a self, t: Ty) -> Cow<'a, Shape> {
+        let new = || {
+            let mut d = self.digest();
+            d.kind(t.kind());
+            d.done()
+        };
+        if t.place() < self.types.len() { Cow::Borrowed(self.types.get_or_init(t.place(), new)) } else { Cow::Owned(new()) }
     }
     fn of_users_for_std(&'a self) -> Own {
         let p = self.sh.p;
@@ -118,11 +127,9 @@ impl<'a, 'p> Keys<'a, 'p> {
         for t in users {
             note(Read::around(t));
             let all = p.impls_of_trait.get(&t).or_else(|| p.impls_of_service.get(&t));
-            for i in all.into_iter().flatten().filter(|i| !is_fixed(self.sh, **i)) {
-                crate::law::lawful_if_compared(self.sh, *i);
-                impls.push(*i);
-            }
+            impls.extend(all.into_iter().flatten().filter(|i| !is_fixed(self.sh, **i)));
         }
+        impls.iter().for_each(|i| _ = crate::law::lawful_if_compared(self.sh, *i));
         let (hash, mentions) = d.done();
         Own { hash, mentions, impls }
     }
@@ -242,80 +249,86 @@ fn root(sh: &Shared, def: DefId) -> Node {
     (def, if view(sh, def, View::Whole) == View::Deep { View::Deep } else { View::Whole })
 }
 
-fn close<'p>(sh: &'p Shared<'p>, paths: &[Hash128], own: &FxHashMap<Node, (Own, Reads)>, roots: &[Node]) -> FxHashMap<Node, Hash128> {
-    let own_hash = |n: &Node| {
+struct Within<'a, 'p> {
+    sh: &'a Shared<'p>,
+    met: Vec<u32>,
+    nodes: Vec<(Node, u32)>,
+    to: Vec<Vec<u32>>,
+}
+impl Within<'_, '_> {
+    fn number(&mut self, n: Node, later: &mut Vec<u32>) -> u32 {
+        let known = &mut self.met[place_of(n)];
+        if *known == 0 {
+            self.nodes.push((n, u32::MAX));
+            *known = self.nodes.len() as u32;
+            later.push(*known - 1);
+        }
+        *known - 1
+    }
+}
+
+fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(Node, u32)], to: &[Vec<u32>]) -> Vec<Hash128> {
+    struct Alone {
+        hash: Hash128,
+        met: Vec<Hash128>,
+    }
+    let alone: Vec<Alone> = par_map(nodes.len(), 64, |i| {
+        let (n, at) = nodes[i];
+        let Own { hash, impls, .. } = &own[at as usize].1;
+        let met = impls.iter().filter(|i| sh.meets(**i)).map(|i| StableHasher::default().hash(*hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
         if !sh.p.fns.contains_key(&n.0) || is_fixed(sh, n.0) {
-            return own[n].0.hash;
+            return Alone { hash: *hash, met };
         }
         let info = sh.info(n.0);
         let known = info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4 | (info.heavy as u32) << 5 | (info.folded as u32) << 6 | (info.still as u32) << 7 | (info.steps as u32) << 8;
-        StableHasher::default().hash(own[n].0.hash).u32(known).finish()
-    };
-    struct Visit {
-        node: Node,
-        next: usize,
-    }
-    let mut order: FxHashMap<Node, u32> = FxHashMap::default();
-    let mut low: FxHashMap<Node, u32> = FxHashMap::default();
-    let mut closed: FxHashMap<Node, Hash128> = FxHashMap::default();
-    let mut open: Vec<Node> = vec![];
-    for r in roots {
-        if order.contains_key(r) {
+        Alone { hash: StableHasher::default().hash(*hash).u32(known).finish(), met }
+    });
+    const CLOSED: u32 = u32::MAX;
+    let mut low = vec![0u32; nodes.len()];
+    let mut order = vec![0u32; nodes.len()];
+    let mut closed = vec![Hash128::default(); nodes.len()];
+    let (mut next, mut open, mut path, mut parts) = (0, vec![], vec![], vec![]);
+    for r in 0..nodes.len() as u32 {
+        if low[r as usize] != 0 {
             continue;
         }
-        let mut path = vec![Visit { node: *r, next: 0 }];
-        while let Some(v) = path.last_mut() {
-            let n = v.node;
-            if v.next == 0 {
-                let at = order.len() as u32;
-                order.insert(n, at);
-                low.insert(n, at);
-                open.push(n);
+        path.push((r, 0));
+        while let Some((n, step)) = path.last_mut() {
+            let i = *n as usize;
+            if *step == 0 {
+                next += 1;
+                (low[i], order[i]) = (next, next);
+                open.push(*n);
             }
-            let Own { mentions, impls, .. } = &own[&n].0;
-            let mut next = None;
-            while next.is_none() && v.next < mentions.len() + impls.len() {
-                next = mentions.get(v.next).copied().or_else(|| Some(impls[v.next - mentions.len()]).filter(|i| sh.meets(*i)));
-                v.next += 1;
-            }
-            if let Some(d) = next {
-                let m = (d, view(sh, d, n.1));
-                match order.get(&m) {
-                    None => path.push(Visit { node: m, next: 0 }),
-                    Some(at) if !closed.contains_key(&m) => {
-                        let l = low.get_mut(&n).unwrap();
-                        *l = (*l).min(*at);
-                    }
-                    _ => {}
+            if let Some(m) = to[i].get(*step) {
+                *step += 1;
+                match low[*m as usize] {
+                    0 => path.push((*m, 0)),
+                    CLOSED => {}
+                    _ => low[i] = low[i].min(order[*m as usize]),
                 }
                 continue;
             }
             path.pop();
-            let l = low[&n];
-            if let Some(up) = path.last() {
-                let u = low.get_mut(&up.node).unwrap();
-                *u = (*u).min(l);
+            if let Some((up, _)) = path.last() {
+                low[*up as usize] = low[*up as usize].min(low[i]);
             }
-            if l == order[&n] {
-                let at = open.iter().rposition(|x| *x == n).unwrap();
-                let group = open.split_off(at);
-                let mut parts: Vec<Hash128> = group.iter().map(own_hash).collect();
-                let inside: FxHashSet<Node> = group.iter().copied().collect();
-                for g in &group {
-                    let Own { mentions, impls, .. } = &own[g].0;
-                    let met = || impls.iter().filter(|i| sh.meets(**i));
-                    parts.extend(mentions.iter().copied().chain(met().copied()).map(|d| (d, view(sh, d, g.1))).filter(|m| !inside.contains(m)).map(|m| closed[&m]));
-                    parts.extend(met().map(|i| StableHasher::default().hash(own[g].0.hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()));
+            if low[i] == order[i] {
+                let group = open.split_off(open.iter().rposition(|x| *x as usize == i).unwrap());
+                parts.clear();
+                for g in group.iter().map(|g| *g as usize) {
+                    parts.push(alone[g].hash);
+                    parts.extend_from_slice(&alone[g].met);
+                    parts.extend(to[g].iter().filter(|m| low[**m as usize] == CLOSED).map(|m| closed[*m as usize]));
                 }
-                parts.sort();
+                parts.sort_unstable();
                 parts.dedup();
                 let mut h = StableHasher::default();
-                parts.iter().for_each(|p| {
-                    h.hash(*p);
-                });
+                parts.iter().for_each(|p| _ = h.hash(*p));
                 let all = h.finish();
-                for g in group {
-                    closed.insert(g, StableHasher::default().hash(all).hash(own_hash(&g)).finish());
+                for g in group.iter().map(|g| *g as usize) {
+                    low[g] = CLOSED;
+                    closed[g] = StableHasher::default().hash(all).hash(alone[g].hash).finish();
                 }
             }
         }
@@ -333,13 +346,13 @@ pub struct Settled {
 impl Settled {
     pub fn new(p: &Program, closures: Closures) -> Settled {
         let sh = Shared::new(p);
-        let k = Keys { sh: &sh, paths: Cow::Owned(paths(p)), types: Default::default() };
+        let k = Keys { sh: &sh, paths: Cow::Owned(paths(p)), types: Slots::new(Ty::known()) };
         let impls = k.impls();
         let (mut reads, mut above) = (vec![], vec![]);
-        for (n, (own, read)) in &closures.own {
+        for (n, own, read) in &closures.own {
             reads.extend(read.iter().map(|r| (*r, *n)));
             for d in own.all() {
-                let views = closures.views.get(&(d, n.1 == View::Deep)).copied().unwrap_or(0);
+                let views = closures.views_of(d, n.1 == View::Deep);
                 above.extend([View::Contract, View::Whole, View::Deep].into_iter().filter(|v| views >> *v as u8 & 1 != 0).map(|v| ((d, v), *n)));
             }
         }
@@ -365,88 +378,120 @@ impl Settled {
 
 pub fn rest_on(p: &Program, defs: impl Iterator<Item = DefId>, on: &FxHashSet<DefId>) -> FxHashSet<DefId> {
     let sh = Shared::new(p);
-    let k = unhashed(&sh);
-    let mut mentioned = FxHashMap::default();
-    defs.filter(|d| rests(&k, *d, on, &mut mentioned)).collect()
+    let known = Mentions::new(&sh);
+    defs.filter(|d| known.lead_to(*d, on)).collect()
 }
-fn unhashed<'a, 'p>(sh: &'a Shared<'p>) -> Keys<'a, 'p> {
-    Keys { sh, paths: Cow::Owned(vec![Hash128::default(); sh.p.defs.len()]), types: Default::default() }
+
+pub struct Mentions<'a, 'p> {
+    k: Keys<'a, 'p>,
+    of: Slots<(Vec<DefId>, Reads)>,
 }
-fn rests(k: &Keys, root: DefId, on: &FxHashSet<DefId>, mentioned: &mut FxHashMap<Node, Vec<DefId>>) -> bool {
-    let mut open = vec![self::root(k.sh, root)];
-    let mut seen: FxHashSet<Node> = open.iter().copied().collect();
-    while let Some(n) = open.pop() {
-        if on.contains(&n.0) {
-            return true;
+impl<'a, 'p> Mentions<'a, 'p> {
+    pub fn new(sh: &'a Shared<'p>) -> Mentions<'a, 'p> {
+        Mentions { k: Keys { sh, paths: Cow::Borrowed(&[]), types: Slots::new(Ty::known()) }, of: Slots::new((sh.p.defs.len() + 1) * 3) }
+    }
+    fn lead_to(&self, root: DefId, on: &FxHashSet<DefId>) -> bool {
+        let mut open = vec![self::root(self.k.sh, root)];
+        let mut seen: FxHashSet<Node> = open.iter().copied().collect();
+        while let Some(n) = open.pop() {
+            if on.contains(&n.0) {
+                return true;
+            }
+            let (mentions, reads) = self.of.get_or_init(place_of(n), || separately(|| self.k.own(n.0, n.1).all().collect()));
+            replay(reads);
+            open.extend(mentions.iter().map(|d| (*d, view(self.k.sh, *d, n.1))).filter(|m| seen.insert(*m)));
         }
-        let mentions = mentioned.entry(n).or_insert_with(|| k.own(n.0, n.1).all().collect());
-        open.extend(mentions.iter().map(|d| (*d, view(k.sh, *d, n.1))).filter(|m| seen.insert(*m)));
+        false
     }
-    false
-}
-pub fn rests_on_what_is_left_out(sh: &Shared, d: DefId) -> bool {
-    let left_out = &sh.p.left_out;
-    let does = !left_out.is_empty() && rests(&unhashed(sh), d, left_out, &mut FxHashMap::default());
-    if does {
-        left_out.iter().for_each(|l| sh.p.changeable.note(*l));
+    pub fn lead_to_what_is_left_out(&self, d: DefId) -> bool {
+        let p = self.k.sh.p;
+        let do_so = self.lead_to(d, &p.left_out);
+        if do_so {
+            p.left_out.iter().for_each(|l| p.changeable.note(*l));
+        }
+        do_so
     }
-    does
 }
 
 pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) -> (Vec<Key>, Closures) {
     let (wide, p) = (several.wide, several.wide.p);
-    let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Default::default() };
-    let roots: Vec<(u32, Node)> = work.iter().map(|d| several.number_of(*d)).zip(work).map(|(w, d)| (w, root(several.numbered(w), *d))).collect();
-    let mut found = Closures::default();
-    let mut seen: FxHashSet<(u32, Node)> = roots.iter().copied().collect();
-    let mut wave = roots.clone();
-    while !wave.is_empty() {
-        let new: FxHashSet<Node> = wave.iter().map(|n| n.1).filter(|n| !found.own.contains_key(n)).collect();
-        let new: Vec<Node> = new.into_iter().collect();
-        found.own.extend(new.iter().copied().zip(par_map(new.len(), 32, |i| tracked(|| k.own(new[i].0, new[i].1)))));
-        let next = par_map(wave.len(), 32, |i| {
-            let (w, n) = wave[i];
-            let sh = several.numbered(w);
-            let Own { mentions, impls, .. } = &found.own[&n].0;
-            mentions.iter().chain(impls.iter().filter(|i| sh.meets(**i))).map(|d| (*d, view(sh, *d, n.1))).collect::<Vec<_>>()
+    let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Slots::new(Ty::known()) };
+    let roots: Vec<Node> = par_map(work.len(), 16, |i| root(several.of(work[i]), work[i]));
+    let mut found = Closures { own: vec![], views: vec![0; (p.defs.len() + 1) * 2] };
+    let mut own_at = vec![0u32; (p.defs.len() + 1) * 3];
+    let mut worlds: Vec<Within> = vec![];
+    let mut numbers: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut wave: Vec<(u32, u32)> = vec![];
+    let mut later = vec![];
+    let (orders, mut orders_are_open) = ([wide.ids.eq, wide.ids.ord], true);
+    let starts: Vec<(u32, u32)> = roots.iter().zip(work).map(|(n, d)| {
+        let number = several.number_of(*d);
+        let w = *numbers.entry(number).or_insert_with(|| {
+            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 3], nodes: vec![], to: vec![] });
+            worlds.len() as u32 - 1
         });
-        let mut later = vec![];
-        for ((w, n), next) in wave.iter().zip(next) {
-            for m in next {
-                *found.views.entry((m.0, n.1 == View::Deep)).or_default() |= 1 << m.1 as u8;
-                if seen.insert((*w, m)) {
-                    later.push((*w, m));
-                }
+        let start = worlds[w as usize].number(*n, &mut later);
+        wave.extend(later.drain(..).map(|i| (w, i)));
+        (w, start)
+    }).collect();
+    while !wave.is_empty() {
+        let before = found.own.len();
+        let mut new: Vec<Node> = vec![];
+        for (w, i) in &wave {
+            let (n, at) = &mut worlds[*w as usize].nodes[*i as usize];
+            let known = &mut own_at[place_of(*n)];
+            if *known == 0 {
+                new.push(*n);
+                *known = (before + new.len()) as u32;
             }
+            *at = *known - 1;
         }
-        wave = later;
+        if orders_are_open && new.iter().any(|n| n.0 == OF_USERS_FOR_STD || orders.contains(&n.0)) {
+            orders_are_open = false;
+            let all: Vec<DefId> = orders.iter().filter_map(|t| p.impls_of_trait.get(t)).flatten().filter(|i| !is_fixed(wide, **i)).copied().collect();
+            par_map(all.len(), 1, |i| _ = separately(|| crate::law::lawful(wide, all[i])));
+        }
+        found.own.extend(par_map(new.len(), 16, |i| {
+            let (own, reads) = tracked(|| k.own(new[i].0, new[i].1));
+            (new[i], own, reads)
+        }));
+        let next = par_map(wave.len(), 32, |i| {
+            let world = &worlds[wave[i].0 as usize];
+            let (n, at) = world.nodes[wave[i].1 as usize];
+            let Own { mentions, impls, .. } = &found.own[at as usize].1;
+            mentions.iter().chain(impls.iter().filter(|i| world.sh.meets(**i))).map(|d| (*d, view(world.sh, *d, n.1))).collect::<Vec<_>>()
+        });
+        for ((w, i), next) in std::mem::take(&mut wave).into_iter().zip(next) {
+            let world = &mut worlds[w as usize];
+            let is_deep = world.nodes[i as usize].0.1 == View::Deep;
+            let to = next.into_iter().map(|m| {
+                found.views[place(m.0) * 2 + is_deep as usize] |= 1 << m.1 as u8;
+                world.number(m, &mut later)
+            }).collect();
+            world.to.resize_with(world.nodes.len(), Vec::new);
+            world.to[i as usize] = to;
+            wave.extend(later.drain(..).map(|i| (w, i)));
+        }
     }
     let impls = wide.settled().map_or_else(|| Cow::Owned(k.impls()), |s| Cow::Borrowed(&s.impls[..]));
     let homes: Vec<Option<u32>> = impls.iter().map(|i| p.home_of(i.0)).collect();
     let mut groups: FxHashMap<(u32, Option<u32>), Vec<usize>> = FxHashMap::default();
-    roots.iter().zip(work).enumerate().for_each(|(i, ((w, _), d))| groups.entry((*w, p.home_of(*d))).or_default().push(i));
-    let mut of_world: Vec<(u32, Vec<Node>)> = vec![];
-    groups.iter().for_each(|((w, _), all)| match of_world.iter_mut().find(|x| x.0 == *w) {
-        Some(x) => x.1.extend(all.iter().map(|i| roots[*i].1)),
-        None => of_world.push((*w, all.iter().map(|i| roots[*i].1).collect())),
-    });
-    let closed: FxHashMap<u32, FxHashMap<Node, Hash128>> = par_map(of_world.len(), 1, |i| {
-        let (w, all) = &of_world[i];
-        (*w, close(several.numbered(*w), &k.paths, &found.own, all))
-    }).into_iter().collect();
+    starts.iter().zip(work).enumerate().for_each(|(i, ((w, _), d))| groups.entry((*w, p.home_of(*d))).or_default().push(i));
+    let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].to));
     let mut hashes = vec![Hash128::default(); roots.len()];
     for ((w, home), all) in &groups {
-        let sh = several.numbered(*w);
+        let sh = worlds[*w as usize].sh;
         let settings = StableHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost as u64) << 2 | ((dream_base::word::bits() == 32) as u64) << 62).finish();
         let mut around = StableHasher::default();
         let is_around = |of: &Option<u32>| p.homes.is_empty() || of.is_none_or(|m| p.worlds.is_of_std(m) || home.is_none_or(|h| p.worlds.met_by(h as usize).contains(m as usize)));
         impls.iter().zip(&homes).filter(|(_, of)| is_around(of)).for_each(|(i, _)| _ = around.hash(i.1));
         let around = around.finish();
         for i in all {
-            hashes[*i] = StableHasher::default().hash(settings).hash(around).hash(closed[w][&roots[*i].1]).finish();
+            hashes[*i] = StableHasher::default().hash(settings).hash(around).hash(closed[*w as usize][starts[*i].1 as usize]).finish();
         }
     }
-    let keys = roots.iter().zip(hashes).map(|((_, r), hash)| Key { hash, mentions: found.own[r].0.mentions.clone(), node: *r }).collect();
+    let own_of = |(w, i): (u32, u32)| &found.own[worlds[w as usize].nodes[i as usize].1 as usize].1;
+    let keys = roots.iter().zip(&starts).zip(hashes).map(|((r, start), hash)| Key { hash, mentions: own_of(*start).mentions.clone(), node: *r }).collect();
     (keys, found)
 }
 
@@ -473,12 +518,14 @@ impl Digest<'_, '_> {
         self.mentions.push(d);
     }
     fn path(&mut self, d: DefId) {
-        self.h.hash(self.keys.paths[d.0 as usize]);
+        self.h.hash(self.keys.paths.get(d.0 as usize).copied().unwrap_or_default());
     }
     fn ty(&mut self, t: Ty) {
         let s = self.keys.shape(t);
         self.h.hash(s.0);
-        self.mentions.extend_from_slice(&s.1);
+        if std::mem::replace(&mut self.lately[t.place() % LATELY], t) != t {
+            self.mentions.extend_from_slice(&s.1);
+        }
     }
     fn tys(&mut self, ts: &[Ty]) {
         self.n(ts.len() as u32);

@@ -2,7 +2,7 @@ use super::egraph::{self, EGraph, Reason};
 use super::rules::{self, Rule};
 use super::simplex::{Bound, Failure, Farkas, Simplex, Source, Why};
 use crate::rat::Rat;
-use crate::term::{Arena, Lin, Op, Sort, T, gcd};
+use crate::term::{Arena, ByTerm, Lin, Op, Sort, T, gcd};
 use std::cell::Cell;
 use dream_base::{FxHashMap, FxHashSet};
 
@@ -204,16 +204,21 @@ pub(super) enum Stop {
     Exhausted,
 }
 
+#[inline]
+fn sooner(a: (f64, u32), b: (f64, u32)) -> bool {
+    a.0 > b.0 || a.0 == b.0 && a.1 < b.1
+}
+
 #[derive(Default)]
 pub struct Solver {
     pub(super) atoms: Vec<T>,
-    pub(super) var_of: FxHashMap<T, u32>,
+    pub(super) var_of: ByTerm,
     pub(super) val: Vec<i8>,
     level: Vec<u32>,
     reason: Vec<u32>,
     pub(super) phase: Vec<bool>,
     activity: Vec<f64>,
-    order: Vec<u32>,
+    order: Vec<(f64, u32)>,
     place: Vec<u32>,
     cuts: Vec<Cut>,
     bump: f64,
@@ -227,7 +232,7 @@ pub struct Solver {
     seen: Vec<bool>,
     pub(super) eg: EGraph,
     pub(super) sx: Simplex,
-    pub(super) avar: FxHashMap<T, u32>,
+    pub(super) avar: ByTerm,
     pub(super) aterm: Vec<T>,
     forms: FxHashMap<T, u32>,
     bounds_on: Vec<Vec<(u32, i128)>>,
@@ -377,7 +382,7 @@ impl Solver {
 
     fn model(&self, ar: &Arena) -> Model {
         let mut m = Model::default();
-        for (&t, &v) in &self.avar {
+        for (v, &t) in (0..).zip(&self.aterm).filter(|x| self.avar.get(x.1) == Some(&x.0)) {
             m.ints.insert(t, self.sx.value(v).floor().unwrap_or(i128::MAX));
         }
         for (i, &t) in self.atoms.iter().enumerate() {
@@ -523,7 +528,7 @@ impl Solver {
         self.activity.push(0.0);
         self.cuts.push(Cut::Unknown);
         self.place.push(self.order.len() as u32);
-        self.order.push(v);
+        self.order.push((0.0, v));
         self.sift_up(self.order.len() - 1);
         self.seen.push(false);
         let need = self.atoms.len() * 2;
@@ -547,9 +552,11 @@ impl Solver {
             }
             Op::Forall => {
                 self.foralls.push((t, self.cur_gen));
-                for g in super::ematch::ground_parts(ar, t) {
+                let patterns = super::ematch::patterns(ar, t);
+                for &g in &patterns.ground {
                     self.enode(ar, g);
                 }
+                ar.patterns.insert(t, patterns);
             }
             _ => {
                 self.enode(ar, t);
@@ -1017,7 +1024,7 @@ impl Solver {
             self.val[var(l)] = 0;
             if self.place[var(l)] == NONE {
                 self.place[var(l)] = self.order.len() as u32;
-                self.order.push(var(l) as u32);
+                self.order.push((self.activity[var(l)], var(l) as u32));
                 self.sift_up(self.order.len() - 1);
             }
         }
@@ -1029,12 +1036,12 @@ impl Solver {
     }
     fn decide(&mut self) -> bool {
         let v = loop {
-            let Some(&v) = self.order.first() else { return false };
+            let Some(&(_, v)) = self.order.first() else { return false };
             let last = self.order.pop().unwrap();
             self.place[v as usize] = NONE;
             if !self.order.is_empty() {
                 self.order[0] = last;
-                self.place[last as usize] = 0;
+                self.place[last.1 as usize] = 0;
                 self.sift_down(0);
             }
             if self.val[v as usize] == 0 {
@@ -1045,47 +1052,44 @@ impl Solver {
         self.enqueue(v as u32 * 2 + !self.phase[v] as u32, NONE);
         true
     }
-    #[inline]
-    fn sooner(&self, a: u32, b: u32) -> bool {
-        let (x, y) = (self.activity[a as usize], self.activity[b as usize]);
-        x > y || x == y && a < b
-    }
     fn sift_up(&mut self, mut i: usize) {
         let v = self.order[i];
-        while i > 0 && self.sooner(v, self.order[(i - 1) / 2]) {
+        while i > 0 && sooner(v, self.order[(i - 1) / 2]) {
             let p = self.order[(i - 1) / 2];
             self.order[i] = p;
-            self.place[p as usize] = i as u32;
+            self.place[p.1 as usize] = i as u32;
             i = (i - 1) / 2;
         }
         self.order[i] = v;
-        self.place[v as usize] = i as u32;
+        self.place[v.1 as usize] = i as u32;
     }
     fn sift_down(&mut self, mut i: usize) {
         let v = self.order[i];
         loop {
             let mut c = 2 * i + 1;
-            if c + 1 < self.order.len() && self.sooner(self.order[c + 1], self.order[c]) {
+            if c + 1 < self.order.len() && sooner(self.order[c + 1], self.order[c]) {
                 c += 1;
             }
-            if c >= self.order.len() || !self.sooner(self.order[c], v) {
+            if c >= self.order.len() || !sooner(self.order[c], v) {
                 break;
             }
             let w = self.order[c];
             self.order[i] = w;
-            self.place[w as usize] = i as u32;
+            self.place[w.1 as usize] = i as u32;
             i = c;
         }
         self.order[i] = v;
-        self.place[v as usize] = i as u32;
+        self.place[v.1 as usize] = i as u32;
     }
     fn touch(&mut self, v: usize) {
         self.activity[v] += self.bump;
         if self.activity[v] > 1e100 {
             self.activity.iter_mut().for_each(|a| *a *= 1e-100);
+            self.order.iter_mut().for_each(|x| x.0 = self.activity[x.1 as usize]);
             self.bump *= 1e-100;
         }
         if self.place[v] != NONE {
+            self.order[self.place[v] as usize].0 = self.activity[v];
             self.sift_up(self.place[v] as usize);
         }
     }

@@ -1,10 +1,11 @@
+use crate::course::Course;
 use crate::ctx::*;
 use crate::exec::{Believed, bit};
 use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
-use crate::recall::{Recall, SPLIT, WAYS, way};
+use crate::recall::{Recall, SPLIT, Use, WAYS, way};
 use crate::smt::{Limits, Model, Solver, Unfold, Verdict, check::check};
 use crate::term::{Arena, Made, Op, T};
 use dream_base::{FxHashMap, FxHashSet};
@@ -74,6 +75,23 @@ pub struct Engine {
     effort: u64,
     plan: Vec<u8>,
     winning: Vec<T>,
+    along: Along,
+}
+
+#[derive(Default)]
+struct Along {
+    is_noting: bool,
+    is_led: bool,
+    course: Course,
+    pools: Vec<Vec<T>>,
+    wasted: u64,
+    uses: Vec<Vec<Use>>,
+}
+#[derive(Clone, Copy)]
+struct Since {
+    spent: u64,
+    wasted: u64,
+    uses: usize,
 }
 
 pub struct Trusted {
@@ -106,6 +124,7 @@ const MOST_CASES: u32 = 5;
 const SPLIT_AFTER: u64 = 100_000;
 const SOLVER_MISSES: u32 = 12;
 const LITTLE: usize = 120;
+const EACH_STEP: u64 = 6;
 
 impl Engine {
     pub fn reset(&mut self) {
@@ -129,11 +148,14 @@ impl Engine {
         self.settles = SETTLES + SETTLES_PER_LOOP * loops.len();
         let mut failures = vec![];
         let (mut tries, mut misses) = ([0; 2], [0; 2]);
+        let first_run = self.recall.first_run();
+        self.along = Along { is_noting: first_run.as_ref().is_some_and(|r| !r.0), is_led: first_run.as_ref().is_some_and(|r| r.0), course: first_run.map_or_else(Course::default, |r| r.1), ..Along::default() };
         let open = self.first_pass(o, tree, loops, obligations, facts);
         wanted_places(&o.ar, loops, open.iter().map(|i| obligations[*i].goal));
         let matter = self.until_one_fails.take();
         for i in open {
             let ob = &obligations[i];
+            let since = self.since();
             if matter.as_ref().is_some_and(|m| !m[i] || !failures.is_empty()) {
                 continue;
             }
@@ -144,6 +166,11 @@ impl Engine {
                 continue;
             }
             let assertion = matches!(ob.why, Why::Assert(_) | Why::Exists { .. });
+            if self.along.is_led && self.along.course.open.binary_search(&(i as u32)).is_ok() {
+                self.stats.open += !matches!(ob.why, Why::Unreachable(_)) as u32;
+                self.deny(ob.why, facts);
+                continue;
+            }
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
             if let Why::Unreachable(e) = ob.why {
@@ -152,6 +179,7 @@ impl Engine {
                     self.claim(ob.node, ob.goal);
                 } else {
                     self.alive.push(e);
+                    self.no_answer(i, since);
                 }
                 continue;
             }
@@ -173,7 +201,7 @@ impl Engine {
                     shown.into_iter().for_each(|(at, part)| self.claim(at, part));
                     continue;
                 }
-                let attempt = contract || self.thorough && *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES && !matches!(ob.why, Why::Exact(_));
+                let attempt = contract || self.thorough && (self.along.is_led || *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES) && !matches!(ob.why, Why::Exact(_));
                 let verdict = if attempt {
                     *tries += !contract as u32;
                     self.prove(o, tree, loops, ob.node, part, if (contract || assertion) && !raw { self.budget } else { Limits::SHORT })
@@ -192,6 +220,7 @@ impl Engine {
                 };
                 self.stats.open += 1;
                 self.open.extend(place);
+                self.no_answer(i, since);
                 *misses += !contract as u32;
                 self.deny(ob.why, facts);
                 if contract {
@@ -204,7 +233,43 @@ impl Engine {
         }
         self.alive.drain(..).for_each(|e| facts[e.0 as usize] &= !fact::UNREACHABLE);
         self.recheck(o, tree, loops);
+        self.finish(loops);
         failures
+    }
+    fn spent(&self) -> u64 {
+        self.quick.steps * EACH_STEP + self.effort
+    }
+    fn since(&self) -> Since {
+        Since { spent: self.spent(), wasted: self.along.wasted, uses: self.recall.uses() }
+    }
+    fn forget_uses(&mut self, since: usize) -> Vec<Use> {
+        if self.along.is_noting { self.recall.forget_uses(since) } else { vec![] }
+    }
+    fn no_answer(&mut self, obligation: usize, since: Since) {
+        if self.along.is_led {
+            self.recall.stray();
+        }
+        if self.along.is_noting && self.along.course.open.last() != Some(&(obligation as u32)) {
+            self.along.course.open.push(obligation as u32);
+            self.along.wasted = since.wasted + self.spent() - since.spent;
+            self.forget_uses(since.uses);
+        }
+    }
+    fn finish(&mut self, loops: &[Loop]) {
+        let mut along = std::mem::take(&mut self.along);
+        if along.is_led {
+            self.recall.keep_course();
+        }
+        if !along.is_noting {
+            return;
+        }
+        along.uses.into_iter().zip(loops).filter(|x| x.1.settled).for_each(|(uses, _)| self.recall.used_too(uses));
+        let kept = |(l, all): (&Loop, &Vec<T>)| {
+            let list: FxHashSet<T> = l.pool.iter().flat_map(|p| &p.0).copied().collect();
+            (l.settled && !all.is_empty()).then(|| if list.is_empty() { vec![] } else { all.iter().map(|c| list.contains(c)).collect() })
+        };
+        along.course.loops = loops.iter().zip(&along.pools).map(kept).collect();
+        self.recall.note(&along.course, along.wasted);
     }
     fn claim(&mut self, node: u32, goal: T) {
         if self.certify {
@@ -275,20 +340,30 @@ impl Engine {
         let mut open = vec![];
         for (i, ob) in obligations.iter().enumerate() {
             self.stats.checks += 1;
+            let spent = self.spent();
+            let is_slow = self.along.is_led && self.along.course.slow.binary_search(&(i as u32)).is_ok();
             if !self.thorough && !self.must_hold(ob.why) && !matches!(ob.why, Why::Assert(_) | Why::Exists { .. }) {
                 self.stats.open += 1;
                 self.deny(ob.why, facts);
-            } else if self.goto(o, tree, loops, ob.node) || self.quickly(o, ob) {
+            } else if !is_slow && (self.goto(o, tree, loops, ob.node) || self.quickly(o, ob)) {
                 self.stats.quick += 1;
                 self.claim(ob.node, ob.goal);
                 if let Why::Unreachable(e) = ob.why {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
                 }
-            } else if self.thorough || self.must_hold(ob.why) {
-                open.push(i);
             } else {
-                self.stats.open += 1;
-                self.deny(ob.why, facts);
+                if self.along.is_noting {
+                    self.along.course.slow.push(i as u32);
+                    self.along.wasted += self.spent() - spent;
+                } else if self.along.is_led && !is_slow {
+                    self.recall.stray();
+                }
+                if self.thorough || self.must_hold(ob.why) {
+                    open.push(i);
+                } else {
+                    self.stats.open += 1;
+                    self.deny(ob.why, facts);
+                }
             }
         }
         self.hasty = false;
@@ -416,22 +491,53 @@ impl Engine {
     }
 
     fn settle(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], l: usize) {
+        if self.along.is_noting {
+            self.along.pools.resize(loops.len(), vec![]);
+            self.along.uses.resize(loops.len(), vec![]);
+        }
         if self.settles == 0 {
             loops[l].settled = true;
             loops[l].kept.clear();
+            if self.along.is_noting {
+                (loops[l].pool, self.along.pools[l]) = (None, vec![Arena::TRUE]);
+            }
             return;
         }
         self.settles -= 1;
+        let began = self.since();
+        let led = if self.along.is_led { self.along.course.loops.get(l).cloned().flatten() } else { None };
         let (mut list, wanted) = match loops[l].pool.take() {
             Some(p) => p,
-            None => candidates(o, tree, loops, l),
+            None if led.as_ref().is_some_and(Vec::is_empty) => Default::default(),
+            None => {
+                let (mut all, wanted) = candidates(o, tree, loops, l);
+                match &led {
+                    Some(kept) if kept.len() == all.len() => {
+                        let mut kept = kept.iter();
+                        all.retain(|_| *kept.next().unwrap());
+                    }
+                    Some(_) => self.recall.stray(),
+                    None => {}
+                }
+                if self.along.is_noting {
+                    self.along.pools[l] = all.clone();
+                }
+                (all, wanted)
+            }
         };
+        let whole = list.len();
         let entry: Vec<(T, T)> = pairs(&loops[l].heads, &loops[l].entry);
         let before = loops[l].before;
         list.retain(|c| {
             let at = o.ar.replace(*c, &entry);
-            self.holds(o, tree, loops, before, at, wanted.contains(c))
+            let uses = self.recall.uses();
+            let holds = self.holds(o, tree, loops, before, at, wanted.contains(c));
+            if !holds {
+                self.forget_uses(uses);
+            }
+            holds
         });
+        let entered = self.recall.uses();
         loops[l].settled = true;
         let inner = l + 1..loops[l].inner as usize;
         let backs = loops[l].backs.clone();
@@ -439,6 +545,8 @@ impl Engine {
             if round == ROUNDS {
                 list.clear();
             }
+            let round_began = self.since();
+            self.forget_uses(entered);
             loops[l].kept = list.clone();
             loops[l].pool = Some((list.clone(), wanted.clone()));
             for i in inner.clone() {
@@ -448,6 +556,8 @@ impl Engine {
             let depth = tree.nodes[loops[l].before as usize].depth as usize + 1;
             self.rewind(depth);
             if list.is_empty() {
+                self.forget_uses(began.uses);
+                self.settled_in(l, began, self.since(), whole);
                 return;
             }
             let before = list.len();
@@ -463,8 +573,20 @@ impl Engine {
             }
             if list.len() == before {
                 loops[l].kept = strongest(&o.ar, &list);
+                self.settled_in(l, began, round_began, whole - before);
                 return;
             }
+        }
+    }
+
+    fn settled_in(&mut self, l: usize, began: Since, last_round: Since, dropped: usize) {
+        if self.along.is_led && dropped > 0 {
+            self.recall.stray();
+        }
+        if self.along.is_noting {
+            let needed = self.spent() - last_round.spent - (self.along.wasted - last_round.wasted);
+            self.along.wasted = began.wasted + self.spent() - began.spent - needed;
+            self.along.uses[l] = self.forget_uses(began.uses);
         }
     }
 

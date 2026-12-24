@@ -323,6 +323,13 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
 }
 
 impl Ty {
+    pub fn known() -> usize {
+        INTERNER.get().next.load(Ordering::Acquire) as usize
+    }
+    #[inline]
+    pub fn place(self) -> usize {
+        self.0 as usize >> 1
+    }
     #[inline]
     pub fn new(k: TyKind) -> Ty {
         INTERNER.get().intern(k)

@@ -313,6 +313,15 @@ const MORE_OPTIONS: &str = "more options:
   --replay=FILE     for `test`: run a test with parameters only with the values in this file
   --no-run          for `test`: only build the program that runs the tests, also for another machine
 ";
+const FILES: &str = "files that a build writes; all but `.dream` belong into version control:
+  dream.lock        which version of every package was taken
+  dream.assume      what is believed without a proof (`--accept-assume`)
+  dream.proofs      how the proofs were found that took long to find, one line for each function: whoever builds the
+                    program next, on whatever machine, checks them instead of looking for them again; it is written
+                    next to a `dream.toml` or `dream.assume` when that saves about a second, nothing in it is believed,
+                    and without it a build is only slower
+  .dream            what was built before, only for this machine
+";
 const FUZZ_SECONDS: &str = "10";
 const EXIT_STATUS: &str = "exit status:
   0    success
@@ -406,7 +415,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     match &*first {
         "help" | "--help" | "-h" => {
             return Ok(Request::Print(match args.next() {
-                Some(name) if name == "options" => format!("{OPTIONS}\n{MORE_OPTIONS}"),
+                Some(name) if name == "options" => format!("{OPTIONS}\n{MORE_OPTIONS}\n{FILES}"),
                 Some(name) => help_for(command_named(&name.to_string_lossy())?),
                 None => usage(),
             }));

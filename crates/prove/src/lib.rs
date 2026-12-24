@@ -13,6 +13,7 @@ mod ops;
 mod on_demand;
 mod parts;
 mod quick;
+mod course;
 mod recall;
 pub mod rat;
 mod report;
@@ -33,7 +34,7 @@ use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}};
+use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, StableHasher, par::{par_map, par_map_large}};
 use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
 use exec::{Exec, model_of};
@@ -44,7 +45,7 @@ use memory::Asked;
 use ops::{Frame, Ops};
 pub use on_demand::OnDemand;
 pub use shared::{FnInfo, Shared};
-use recall::Trail;
+use recall::{Effort, Trail};
 use trails::Trails;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -192,7 +193,7 @@ impl<'p> Prover<'p> {
     pub fn prove(&mut self, def: DefId) -> Proof {
         self.owes_values = false;
         let mut out = self.reason(def);
-        if !out.diags.is_empty() && self.engine.recall.has_helped() {
+        if self.engine.recall.must_start_over(!out.diags.is_empty()) {
             self.engine.recall.be_careful();
             self.engine.judge.forget();
             out = self.reason(def);
@@ -209,20 +210,28 @@ impl<'p> Prover<'p> {
         }
         out
     }
-    fn prove_along(&mut self, def: DefId, trails: &Trails) -> Proof {
+    fn prove_along(&mut self, def: DefId, trails: &Trails, key: Hash128) -> Proof {
         let path = self.ops.sh.p.path(def);
         let known = trails.of(&path);
         self.engine.recall.is_on = true;
         self.engine.recall.worth = trails.worth;
         self.engine.recall.mark = 1 << self.engine.thorough as u8;
-        self.engine.recall.begin(known.clone());
+        let guard = StableHasher::default().hash(key).u64(recall::PROVER).u64(trails.around).finish();
+        self.engine.recall.begin(known.clone(), guard.0 as u32);
         let mut proof = self.prove(def);
+        if !proof.diags.is_empty() {
+            self.engine.recall.forget_course();
+        }
+        #[cfg(test)]
+        if self.engine.recall.was_led {
+            trails.led.lock().unwrap().push((path.clone(), self.engine.recall.has_strayed()));
+        }
         let (trail, effort) = self.engine.recall.end();
         if proof.diags.iter().any(Diag::is_error) {
             return proof;
         }
         if !trail.is_empty() {
-            proof.trail = effort.to_le_bytes().into_iter().chain(trail.encode()).collect();
+            proof.trail = [effort.searched, effort.wasted].into_iter().flat_map(u64::to_le_bytes).chain(trail.encode()).collect();
         }
         trails.found(path, &known, (&trail, effort), self.engine.recall.mark);
         proof
@@ -623,34 +632,41 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else { options.optimize || several.of(defs[i]).owes_proof(defs[i]) });
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
-    let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(several, &work, options.optimize as u64)).0);
+    let needs_keys = (cache.is_some() || trails.is_some()) && !work.is_empty();
+    let (keys, mut closures) = if needs_keys { separately(|| keys::keys(several, &work, options.optimize as u64)).0 } else { Default::default() };
+    if cache.is_none() {
+        closures = Default::default();
+    }
     let sizes: Vec<usize> = work.iter().map(|d| expected_work(p, *d)).collect();
     let mut of_world: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     work.iter().enumerate().for_each(|(i, d)| of_world.entry(several.number_of(*d)).or_default().push(i));
     let grouped = |(w, all): (u32, Vec<usize>)| large_first(&all.iter().map(|i| sizes[*i]).collect::<Vec<_>>()).into_iter().map(move |g| (w, g.into_iter().map(|i| all[i]).collect::<Vec<_>>())).collect::<Vec<_>>();
     let mut groups: Vec<(u32, Vec<usize>)> = of_world.into_iter().flat_map(grouped).collect();
     groups.sort_by_key(|g| std::cmp::Reverse(g.1.iter().map(|i| sizes[*i]).sum::<usize>()));
-    let search = |prover: &mut Prover<'p>, d: DefId| match trails {
-        Some(t) => prover.prove_along(d, t),
-        None => prover.prove(d),
+    let search = |prover: &mut Prover<'p>, i: usize| match trails {
+        Some(t) => prover.prove_along(work[i], t, keys[i].hash),
+        None => prover.prove(work[i]),
     };
+    let of_worlds: Vec<keys::Mentions> = if p.left_out.is_empty() { vec![] } else { several.all().map(keys::Mentions::new).collect() };
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
-        if keys::rests_on_what_is_left_out(several.of(d), d) {
+        if of_worlds.get(several.number_of(d) as usize).is_some_and(|m| m.lead_to_what_is_left_out(d)) {
             return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
         }
-        let Some(cache) = cache else { return (search(prover, d), None) };
+        let Some(cache) = cache else { return (search(prover, i), None) };
         let key = &keys[i];
         if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, p.body(d)?.exprs.len())) {
-            if let (Some(t), Some((effort, trail))) = (trails, proof.trail.split_first_chunk())
+            if let (Some(t), Some((effort, trail))) = (trails, proof.trail.split_first_chunk::<16>())
                 && let Some(trail) = Trail::decode(trail)
             {
+                let half = |i: usize| u64::from_le_bytes(effort[i..i + 8].try_into().unwrap());
+                let effort = Effort { searched: half(0), wasted: half(8) };
                 let path = p.path(d);
-                t.found(path.clone(), &t.of(&path), (&trail, u64::from_le_bytes(*effort)), 1 << options.optimize as u8);
+                t.found(path.clone(), &t.of(&path), (&trail, effort), 1 << options.optimize as u8);
             }
             return (proof, Some(key.node));
         }
-        let proof = search(prover, d);
+        let proof = search(prover, i);
         if let Some(data) = proof.encode(&key.mentions) {
             cache.put(key.hash, &data);
         }

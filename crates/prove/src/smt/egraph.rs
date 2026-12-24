@@ -1,4 +1,4 @@
-use crate::term::{Arena, Op, Sort, T};
+use crate::term::{Arena, ByTerm, Op, Sort, T};
 use dream_base::FxHashMap;
 
 pub const NONE: u32 = u32::MAX;
@@ -36,7 +36,7 @@ enum Undo {
 #[derive(Default)]
 pub struct EGraph {
     pub nodes: Vec<ENode>,
-    pub of: FxHashMap<T, u32>,
+    pub of: ByTerm,
     pub by_op: Vec<Vec<u32>>,
     args: Vec<u32>,
     sigs: FxHashMap<u64, u32>,

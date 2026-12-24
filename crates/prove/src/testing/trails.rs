@@ -1,6 +1,7 @@
 use super::cache::edits_of;
 use super::fuzz::Rand;
 use super::program::{describe, load, prove_only_the_program, root};
+use crate::course::Course;
 use crate::recall::{SPLIT, Trail, WAYS, Won};
 use crate::Options;
 use crate::trails::{Trails, read_digits, write_digits};
@@ -19,6 +20,7 @@ struct Tried {
     said: String,
     errors: Vec<String>,
     kept: Option<String>,
+    led: Vec<(String, bool)>,
 }
 
 fn told(diags: &[Diag]) -> Vec<String> {
@@ -37,8 +39,9 @@ fn along(name: &str, text: &str, kept: Option<&str>, options: Options) -> Tried 
     });
     let (diags, assumptions) = prove_only_the_program(&mut p, options, trails.as_ref());
     let said = describe(&p, &sm, &diags, &assumptions);
+    let led = trails.as_ref().map_or(vec![], |t| std::mem::take(&mut *t.led.lock().unwrap()));
     let kept = trails.map(|t| t.render(kept.unwrap(), |_| true).unwrap_or(kept.unwrap().to_owned()));
-    Tried { said, errors: told(&diags), kept }
+    Tried { said, errors: told(&diags), kept, led }
 }
 
 fn compare(options: Options) {
@@ -55,10 +58,12 @@ fn compare(options: Options) {
                 wrong.push(format!("{file}, {what}:\n{}got\n{now}", alone.said));
             }
         }
-        (wrong, kept.len())
+        let strayed = again.led.iter().filter(|l| l.1).map(|l| format!("{file}: {} strayed from its course", l.0));
+        wrong.extend(strayed);
+        (wrong, kept.len(), again.led.len())
     });
-    let kept: usize = each.iter().map(|e| e.1).sum();
-    assert!(kept > 5_000, "only {kept} bytes were kept");
+    let (kept, led): (usize, usize) = (each.iter().map(|e| e.1).sum(), each.iter().map(|e| e.2).sum());
+    assert!(kept > 5_000 && led > 200, "only {kept} bytes were kept, {led} functions followed a course");
     let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -114,6 +119,96 @@ fn a_damaged_file_hides_no_error() {
         }).collect::<Vec<_>>()
     }).concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_course_reads_back_as_it_was_written() {
+    let mut r = Rand(7);
+    for _ in 0..20_000 {
+        let mut course = Course::default();
+        for _ in 0..r.below(5) {
+            course.loops.push((r.below(3) > 0).then(|| (0..r.below(40)).map(|_| r.below(2) == 1).collect()));
+        }
+        while course.loops.last().is_some_and(Option::is_none) {
+            course.loops.pop();
+        }
+        let mut at = 0;
+        for _ in 0..r.below(20) {
+            at += r.below(300) as u32;
+            course.slow.push(at);
+            if r.below(3) == 0 {
+                course.open.push(at);
+            }
+            at += 1;
+        }
+        let data = course.encode();
+        assert_eq!(Course::decode(&data).as_ref(), Some(&course));
+        (0..data.len()).for_each(|n| _ = Course::decode(&data[..n]));
+    }
+}
+
+fn led_astray(kept: &str, r: &mut Rand) -> String {
+    let mut changed = |data: &[u8]| {
+        let mut c = Course::decode(data).unwrap();
+        for _ in 0..1 + r.below(4) {
+            let l = r.below(c.loops.len().max(1) as u64) as usize;
+            match (r.below(5), c.loops.get_mut(l)) {
+                (0 | 1, Some(Some(l))) if !l.is_empty() => {
+                    let i = r.below(l.len() as u64) as usize;
+                    l[i] = !l[i];
+                }
+                (2, Some(l)) => *l = (r.below(2) == 0).then(|| vec![r.below(2) == 0; r.below(30) as usize]),
+                (3, _) => c.open = c.slow.clone(),
+                _ => {
+                    let end = c.slow.last().map_or(10, |s| s + 10) as u64;
+                    c.slow = (0..end as u32).filter(|_| r.below(2) == 0).collect();
+                    c.open = c.slow.iter().copied().filter(|_| r.below(2) == 0).collect();
+                }
+            }
+        }
+        c.encode()
+    };
+    let line = |l: &str| {
+        let (at, trail) = l.rsplit_once(' ').unwrap();
+        let mut trail = Trail::decode(&read_digits(trail).unwrap()).unwrap();
+        trail.courses.iter_mut().for_each(|c| c.2 = changed(&c.2));
+        format!("{at} {}\n", write_digits(&trail.encode()))
+    };
+    kept.lines().map(line).collect()
+}
+
+#[test]
+fn a_wrong_course_hides_no_error() {
+    let options = Options { optimize: true, ..Options::default() };
+    let all = all_programs();
+    let each = par_map(all.len(), 1, |i| {
+        let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let mut r = Rand(i as u64 + 1);
+        let first = along(file, text, Some(""), options);
+        let kept = first.kept.unwrap();
+        let tried = |_| {
+            let kept = led_astray(&kept, &mut r);
+            let now = along(file, text, Some(&kept), options);
+            let wrong = (now.errors != first.errors).then(|| format!("{file}: {:?} became {:?} with\n{kept}", first.errors, now.errors));
+            (wrong, now.led.iter().filter(|l| l.1).count())
+        };
+        (0..3).map(tried).collect::<Vec<_>>()
+    }).concat();
+    let strayed: usize = each.iter().map(|e| e.1).sum();
+    assert!(strayed > 100, "only {strayed} functions strayed");
+    let wrong: Vec<String> = each.into_iter().filter_map(|e| e.0).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_course_is_followed_only_by_the_function_it_was_written_for() {
+    let text = |most: u32| format!("fn f(xs: [u32]) -> usize {{\n    var n: usize = 0\n    var i: usize = 0\n    var last: usize = 7\n    while i < xs.len {{\n        if xs[i] < {most} {{\n            last = n\n            n = i\n        }}\n        i += 1\n    }}\n    if last < xs.len && n < xs.len {{ xs[n] as usize }} else {{ last }}\n}}\nfn main() {{ let _ = f([1, 2]) }}\n");
+    let options = Options { optimize: true, ..Options::default() };
+    let first = along("main", &text(10), Some(""), options);
+    let kept = first.kept.unwrap();
+    let led = |text: &str| along("main", text, Some(&kept), options).led.iter().any(|l| l.0 == "main.f");
+    assert!(first.led.is_empty() && led(&text(10)), "{kept}");
+    assert!(!led(&text(11)));
 }
 
 #[test]

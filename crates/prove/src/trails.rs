@@ -1,4 +1,4 @@
-use crate::recall::Trail;
+use crate::recall::{Effort, Trail};
 use dream_base::FxHashSet;
 use dream_thir::Program;
 use std::collections::BTreeMap;
@@ -73,14 +73,17 @@ pub struct Trails {
     pub is_narrow: bool,
     pub worth: u64,
     pub worth_a_change: u64,
+    pub around: u64,
     kept: Vec<Kept>,
     found: Mutex<BTreeMap<String, (Trail, u64)>>,
     present: Mutex<(FxHashSet<String>, FxHashSet<String>)>,
+    #[cfg(test)]
+    pub led: Mutex<Vec<(String, bool)>>,
 }
 
 impl Default for Trails {
     fn default() -> Trails {
-        Trails { is_narrow: dream_base::word::bits() == 32, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, kept: vec![], found: Mutex::default(), present: Mutex::default() }
+        Trails { is_narrow: dream_base::word::bits() == 32, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, around: 0, kept: vec![], found: Mutex::default(), present: Mutex::default(), #[cfg(test)] led: Mutex::default() }
     }
 }
 
@@ -96,10 +99,11 @@ impl Trails {
         let name = self.name(path.to_owned());
         self.kept.iter().find_map(|k| k.of(&name)).unwrap_or_default()
     }
-    pub(crate) fn found(&self, path: String, known: &Trail, (new, effort): (&Trail, u64), mark: u8) {
+    pub(crate) fn found(&self, path: String, known: &Trail, (new, effort): (&Trail, Effort), mark: u8) {
         let left = known.without(mark).and(new.clone());
         if left != *known {
-            let news = effort / new.len().max(1) as u64 * left.not_in(known) as u64;
+            let answers = new.won.len() + new.lost.len();
+            let news = effort.searched / answers.max(1) as u64 * left.not_in(known) as u64 + if left.has_another_course(known) { effort.wasted } else { 0 };
             self.found.lock().unwrap().insert(self.name(path), (left, news));
         }
     }

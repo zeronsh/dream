@@ -1,3 +1,4 @@
+use crate::course::Course;
 use crate::ops::{Key, OWN_KEYS, Ops};
 use crate::smt::Limits;
 use crate::term::{Op, T};
@@ -5,10 +6,11 @@ use dream_base::{FxHashMap, FxHashSet, Symbol};
 
 pub const WAYS: [Limits; 10] = [Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, Limits::DEEP, Limits::NEAR, Limits::FULL, Limits::LITTLE, Limits::SHORT, Limits::PART];
 pub const SPLIT: u8 = 15;
-const PROVER: u64 = include!(concat!(env!("OUT_DIR"), "/prover.rs"));
+pub const PROVER: u64 = include!(concat!(env!("OUT_DIR"), "/prover.rs"));
 const MORE_TO_BE_ADDED: u64 = 4;
 const MOST_FACTS: usize = 63;
 const MOST_STEPS: usize = 255;
+const EACH_BYTE: u64 = 1 << 8;
 
 pub fn way(l: Limits) -> Option<u8> {
     WAYS.iter().position(|w| Limits { work: 0, ..*w } == Limits { work: 0, ..l }).map(|i| i as u8)
@@ -24,23 +26,25 @@ pub struct Won {
 pub struct Trail {
     pub won: Vec<(u8, Won)>,
     pub lost: Vec<(u8, u32)>,
+    pub courses: Vec<(u8, u32, Vec<u8>)>,
 }
+const A_COURSE: u8 = 128;
 
-fn word(out: &mut Vec<u8>, mut v: usize) {
+pub(crate) fn word(out: &mut Vec<u8>, mut v: usize) {
     while v > 127 {
         out.push(v as u8 | 128);
         v >>= 7;
     }
     out.push(v as u8);
 }
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub &'a [u8]);
 impl Reader<'_> {
-    fn byte(&mut self) -> Option<u8> {
+    pub fn byte(&mut self) -> Option<u8> {
         let (first, rest) = self.0.split_first()?;
         self.0 = rest;
         Some(*first)
     }
-    fn word(&mut self) -> Option<usize> {
+    pub fn word(&mut self) -> Option<usize> {
         let mut v = 0;
         for shift in [0, 7, 14, 21] {
             let b = self.byte()?;
@@ -60,10 +64,10 @@ impl Reader<'_> {
 
 impl Trail {
     pub fn is_empty(&self) -> bool {
-        self.won.is_empty() && self.lost.is_empty()
+        self.len() == 0
     }
     pub fn len(&self) -> usize {
-        self.won.len() + self.lost.len()
+        self.won.len() + self.lost.len() + self.courses.len()
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![];
@@ -82,6 +86,12 @@ impl Trail {
         for (marks, l) in &self.lost {
             out.push(*marks);
             out.extend(l.to_le_bytes());
+        }
+        for (marks, guard, course) in &self.courses {
+            out.push(marks | A_COURSE);
+            out.extend(guard.to_le_bytes());
+            word(&mut out, course.len());
+            out.extend(course);
         }
         out
     }
@@ -108,7 +118,15 @@ impl Trail {
             out.won.push((first >> 6, Won { goal, plan, facts }));
         }
         while !r.0.is_empty() {
-            out.lost.push((r.byte()?, u32::from_le_bytes(r.many()?)));
+            let (marks, hash) = (r.byte()?, u32::from_le_bytes(r.many()?));
+            if marks & A_COURSE == 0 {
+                out.lost.push((marks, hash));
+                continue;
+            }
+            let n = r.word()?;
+            let (course, rest) = r.0.split_at_checked(n)?;
+            out.courses.push((marks & !A_COURSE, hash, course.to_vec()));
+            r.0 = rest;
         }
         Some(out)
     }
@@ -117,10 +135,14 @@ impl Trail {
         let lost = |l: &&(u8, u32)| old.lost.binary_search_by_key(&l.1, |o| o.1).is_err();
         self.won.iter().filter(won).count() + self.lost.iter().filter(lost).count()
     }
+    pub fn has_another_course(&self, old: &Trail) -> bool {
+        self.courses.iter().any(|c| !old.courses.contains(c))
+    }
     pub fn without(&self, mark: u8) -> Trail {
         let won = self.won.iter().map(|w| (w.0 & !mark, w.1.clone())).filter(|w| w.0 != 0);
         let lost = self.lost.iter().map(|l| (l.0 & !mark, l.1)).filter(|l| l.0 != 0);
-        Trail { won: won.collect(), lost: lost.collect() }
+        let courses = self.courses.iter().filter(|c| c.0 & !mark != 0).cloned();
+        Trail { won: won.collect(), lost: lost.collect(), courses: courses.collect() }
     }
     fn arrange(&mut self) {
         self.won.sort_by(|a, b| (a.1.goal, &a.1.plan, &a.1.facts).cmp(&(b.1.goal, &b.1.plan, &b.1.facts)));
@@ -128,6 +150,7 @@ impl Trail {
             a.0 |= b.0;
             true
         });
+        self.courses.sort_unstable();
         self.lost.sort_unstable_by_key(|l| l.1);
         self.lost.dedup_by(|b, a| a.1 == b.1 && {
             a.0 |= b.0;
@@ -137,6 +160,7 @@ impl Trail {
     pub fn and(mut self, other: Trail) -> Trail {
         self.won.extend(other.won);
         self.lost.extend(other.lost);
+        self.courses.extend(other.courses);
         self.arrange();
         self
     }
@@ -225,6 +249,26 @@ pub struct Recall {
     was_followed: bool,
     is_careful: bool,
     hashes: Hashes,
+    guard: u32,
+    course: Option<Course>,
+    is_first: bool,
+    strayed: bool,
+    uses: Vec<Use>,
+    noted: Option<Vec<u8>>,
+    wasted: u64,
+    #[cfg(test)]
+    pub was_led: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Use {
+    Won(usize),
+    Lost(u32),
+}
+#[derive(Clone, Copy, Default)]
+pub struct Effort {
+    pub searched: u64,
+    pub wasted: u64,
 }
 
 pub struct Asked {
@@ -233,7 +277,13 @@ pub struct Asked {
 }
 
 impl Recall {
-    pub fn begin(&mut self, known: Trail) {
+    pub fn begin(&mut self, known: Trail, guard: u32) {
+        let own = known.courses.iter().find(|c| c.0 & self.mark != 0 && c.1 == guard);
+        self.course = own.and_then(|c| Course::decode(&c.2));
+        (self.guard, self.is_first, self.strayed, self.wasted, self.noted) = (guard, true, false, 0, None);
+        self.uses.clear();
+        #[cfg(test)]
+        (self.was_led = false);
         self.used = vec![false; known.won.len()];
         self.skipped = vec![false; known.lost.len()];
         self.known = known;
@@ -247,13 +297,64 @@ impl Recall {
     pub fn clear_terms(&mut self) {
         self.hashes.clear();
     }
-    pub fn has_helped(&self) -> bool {
-        (self.gave_up || self.was_followed) && !self.is_careful
+    pub fn must_start_over(&self, failed: bool) -> bool {
+        !self.is_careful && (self.strayed || failed && (self.gave_up || self.was_followed))
     }
-    pub fn end(&mut self) -> (Trail, u64) {
+    pub fn first_run(&mut self) -> Option<(bool, Course)> {
+        let is_first = self.is_on && std::mem::take(&mut self.is_first);
+        let known = self.course.take();
+        self.was_followed |= is_first && known.is_some();
+        #[cfg(test)]
+        (self.was_led |= is_first && known.is_some());
+        is_first.then(|| known.map_or_else(|| (false, Course::default()), |c| (true, c)))
+    }
+    #[cfg(test)]
+    pub fn has_strayed(&self) -> bool {
+        self.strayed
+    }
+    pub fn stray(&mut self) {
+        self.strayed = true;
+    }
+    pub fn uses(&self) -> usize {
+        self.uses.len()
+    }
+    pub fn forget_uses(&mut self, since: usize) -> Vec<Use> {
+        self.uses.split_off(since)
+    }
+    pub fn used_too(&mut self, uses: Vec<Use>) {
+        self.uses.extend(uses);
+    }
+    pub fn forget_course(&mut self) {
+        self.noted = None;
+    }
+    pub fn note(&mut self, course: &Course, wasted: u64) {
+        let data = course.encode();
+        if wasted >= self.worth.max(data.len() as u64 * EACH_BYTE.min(self.worth)) {
+            (self.noted, self.wasted) = (Some(data), wasted);
+        }
+    }
+    pub fn keep_course(&mut self) {
+        let own = self.known.courses.iter().find(|c| c.0 & self.mark != 0 && c.1 == self.guard);
+        self.noted = own.map(|c| c.2.clone());
+        self.wasted = self.noted.as_ref().map_or(0, |c| c.len() as u64 * EACH_BYTE * MORE_TO_BE_ADDED);
+    }
+    pub fn end(&mut self) -> (Trail, Effort) {
         let mut found = std::mem::take(&mut self.found);
+        if let Some(course) = self.noted.take() {
+            let needed: FxHashSet<Use> = self.uses.drain(..).collect();
+            let old = self.known.won.len();
+            let mut i = 0;
+            found.won.retain(|_| {
+                i += 1;
+                needed.contains(&Use::Won(old + i - 1))
+            });
+            found.lost.retain(|l| needed.contains(&Use::Lost(l.1)));
+            self.used.iter_mut().enumerate().for_each(|(i, u)| *u &= needed.contains(&Use::Won(i)));
+            self.skipped.iter_mut().zip(&self.known.lost).for_each(|(u, l)| *u &= needed.contains(&Use::Lost(l.1)));
+            found.courses.push((self.mark, self.guard, course));
+        }
         let known = self.used.iter().chain(&self.skipped).filter(|u| **u).count() as u64;
-        let effort = self.effort + known * self.worth * MORE_TO_BE_ADDED;
+        let effort = Effort { searched: self.effort + known * self.worth * MORE_TO_BE_ADDED, wasted: self.wasted };
         let used = self.known.won.iter().zip(&self.used).filter(|w| *w.1).map(|w| (self.mark, w.0.1.clone()));
         found.won.extend(used);
         let skipped = self.known.lost.iter().zip(&self.skipped).filter(|l| *l.1).map(|l| (self.mark, l.0.1));
@@ -263,6 +364,10 @@ impl Recall {
     }
     pub fn be_careful(&mut self) {
         self.is_careful = true;
+        self.is_first = true;
+        self.course = None;
+        self.uses.clear();
+        (self.noted, self.wasted) = (None, 0);
     }
 
     pub fn asked(&mut self, o: &Ops, facts: &[T], not_goal: T, limits: Limits) -> Asked {
@@ -303,8 +408,10 @@ impl Recall {
     pub fn holds(&mut self, o: &Ops, asked: &Asked, facts: &[T]) {
         self.was_followed = true;
         for i in self.candidates(asked) {
-            if self.used.get(i) == Some(&false) && self.needed(o, i, facts).is_some() {
-                self.used[i] = true;
+            let is_noted = self.used.get(i).is_some_and(|u| *u);
+            if is_noted || self.needed(o, i, facts).is_some() {
+                self.used.get_mut(i).into_iter().for_each(|u| *u = true);
+                self.uses.push(Use::Won(i));
             }
         }
     }
@@ -316,6 +423,9 @@ impl Recall {
         old.iter().for_each(|i| self.skipped[*i] = true);
         let is_lost = old.is_ok() || self.failed.contains(&asked.context);
         self.gave_up |= is_lost;
+        if is_lost {
+            self.uses.push(Use::Lost(asked.context));
+        }
         is_lost
     }
     pub fn is_worth_keeping(&mut self, effort: u64) -> bool {
@@ -334,11 +444,13 @@ impl Recall {
         facts.dedup();
         if facts.len() <= MOST_FACTS && plan.len() <= MOST_STEPS {
             self.fresh.entry(asked.goal).or_default().push(self.found.won.len());
+            self.uses.push(Use::Won(self.known.won.len() + self.found.won.len()));
             self.found.won.push((self.mark, Won { goal: asked.goal, plan, facts }));
         }
     }
     pub fn lost(&mut self, asked: &Asked) {
         self.failed.insert(asked.context);
+        self.uses.push(Use::Lost(asked.context));
         self.found.lost.push((self.mark, asked.context));
     }
 }
