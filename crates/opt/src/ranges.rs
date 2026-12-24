@@ -103,7 +103,6 @@ fn sweep(body: &mut Body, highest: &mut Option<Vec<u64>>) -> Change {
         heads: vec![NIL; n * 4],
         head_undo: vec![],
         budget: 0,
-        settled: true,
         disturbed: false,
         apply: true,
         repl: FxHashMap::default(),
@@ -176,7 +175,6 @@ struct Ranges<'a> {
     heads: Vec<u32>,
     head_undo: Vec<(u32, u32)>,
     budget: u32,
-    settled: bool,
     disturbed: bool,
     apply: bool,
     repl: FxHashMap<Value, Value>,
@@ -363,7 +361,6 @@ impl Ranges<'_> {
         let start = self.mark();
         let mut open = vec![];
         for pass in 0..GIVE_UP {
-            self.settled = true;
             self.disturbed = pass == 0;
             if pass == 1 {
                 self.steps = Steps::of(self.f, &blocks, &self.at);
@@ -377,7 +374,7 @@ impl Ranges<'_> {
             }
             self.rewind(start);
             open.clear();
-            let done = !self.disturbed && (self.settled || self.would_stay(&blocks, pass + 1));
+            let done = !self.disturbed && self.would_stay(&blocks, pass + 1);
             for &b in &blocks[1..] {
                 self.reached.remove(b.0 as usize);
                 for k in 0..self.f.blocks[b].params.len() {
@@ -437,10 +434,7 @@ impl Ranges<'_> {
                     } else if pass == 0 {
                         j.trend |= if ty.is_int() && ty.scalar_bits() >= 32 && j.init.is_some() && j.trend == 0 { FALLS | FALLS << 1 | RISES | RISES << 1 } else { 0 };
                     }
-                    if fact != old {
-                        self.settled = false;
-                        j.header = fact;
-                    }
+                    j.header = fact;
                 }
             }
             self.at[p.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
