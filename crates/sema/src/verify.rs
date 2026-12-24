@@ -597,7 +597,7 @@ impl Verifier<'_> {
                 self.expr(value);
                 let t = self.b.locals[handler].ty;
                 self.same(value, t, "a handler");
-                if !matches!(service.kind(), TyKind::Service(..)) || !t.has(flags::PARAM) && resolve::find_handler(self.p, service, t).is_none() {
+                if !matches!(service.kind(), TyKind::Service(..)) || resolve::find_handler(self.p, &self.generics.bounds, service, t).is_none() {
                     self.bad(s.span, "a `provide` without a handler");
                 }
             }

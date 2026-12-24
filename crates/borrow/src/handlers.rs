@@ -202,8 +202,7 @@ impl Checker<'_> {
         resolve::find_impl_in(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), trait_, t, args, 0)
     }
     fn handler_of(&self, service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
-        let TyKind::Service(s, args) = service.kind() else { return None };
-        self.impl_of(s, handler, args)
+        resolve::find_handler(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), service, handler)
     }
     pub fn captured_services(&self, service: Ty, handler: Ty) -> Vec<Ty> {
         let TyKind::Service(s, sargs) = service.kind() else { return vec![] };

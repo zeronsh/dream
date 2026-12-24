@@ -773,7 +773,7 @@ impl<'a> Cx<'a> {
         if !self.p.service_promises(service) {
             return true;
         }
-        let Some((im, args)) = resolve::find_handler(self.p, service, *handler) else { return true };
+        let Some((im, args)) = resolve::find_handler(self.p, &[], service, *handler) else { return true };
         depth < DEEPEST && self.is_impl_lawful(im, args, 0) && self.handler_needs(service, *handler).into_iter().zip(inner).all(|(s, r)| self.handles_lawfully(s, *r, depth + 1))
     }
     pub fn mono_inside(&self, d: DefId, t: Ty, args: Tys) -> Ty {
@@ -952,7 +952,7 @@ impl<'a> Cx<'a> {
     }
 
     pub fn handler_needs(&self, service: Ty, h: Ty) -> Vec<Ty> {
-        let Some((im, iargs)) = resolve::find_handler(self.p, service, h) else {
+        let Some((im, iargs)) = resolve::find_handler(self.p, &[], service, h) else {
             panic!("{} does not handle {}", self.p.ty_str(h), self.p.ty_str(service));
         };
         let mut out = vec![];
@@ -1029,7 +1029,7 @@ impl<'a> Cx<'a> {
 
     pub fn handler_changes(&self, service: Ty, record: Ty) -> bool {
         let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { unreachable!() };
-        let Some((im, _)) = resolve::find_handler(self.p, service, *handler) else { return false };
+        let Some((im, _)) = resolve::find_handler(self.p, &[], service, *handler) else { return false };
         self.p.impls[&im].methods.values().any(|m| self.p.fns.get(m).is_some_and(|s| s.has_self && s.params[0].mode == Mode::Mut))
     }
     pub fn handles_service(&self, t: Ty) -> bool {

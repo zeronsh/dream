@@ -291,9 +291,9 @@ fn member_of(p: &Program, im: DefId, iargs: Tys, method: DefId, args: Tys, n: us
         None => (method, args),
     }
 }
-pub fn find_handler(p: &Program, service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
+pub fn find_handler(p: &Program, env: &[Bound], service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
     match service.kind() {
-        TyKind::Service(d, args) => find_impl(p, d, handler, args),
+        TyKind::Service(d, args) => find_impl_in(p, env, d, handler, args, 0),
         _ => None,
     }
 }
