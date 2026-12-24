@@ -116,6 +116,7 @@ struct Slot<T> {
     value: T?
 }
 
+@sealed
 pub struct Slots<T> {
     slots: Vec<Slot<T>> = []
     free: u32 = NO_SLOT

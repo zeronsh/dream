@@ -1,0 +1,26 @@
+use std.collections.Slab
+use std.refs.Slots
+
+linear struct Door { number: u32 }
+
+fn close(move door: Door) -> u32 {
+    let Door { number } = move door
+    number
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var slots: Slots<Door> = Slots.new()
+    let first = slots.insert(Door { number: 1 })
+    slots.insert(Door { number: 2 })
+    if slots.remove(first) is Some(door) { close(move door) }
+    slots.free = 1
+    slots.insert(Door { number: 3 })
+    var doors = slots.into_values()
+    while doors.pop() is Some(door) { Out.println("{close(move door)}") }
+    var slab: Slab<String> = Slab.new()
+    let at = slab.insert("a")
+    slab.free = at
+    Out.println("{slab.len} {slab.insert("b")}")
+}
