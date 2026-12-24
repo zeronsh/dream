@@ -6,7 +6,7 @@ use std.rt.{ReleaseAtEnd, exit, map_memory, panic, unmap_memory, write_all, writ
 use std.room.Space
 use std.str.broken_part
 use std.string.String
-use std.memory.lasting
+use std.memory.{aligned, lasting}
 use std.sync.{end_turn, take_turn}
 use std.traits.{Eq, Release}
 use std.wasm
@@ -59,9 +59,15 @@ pub struct OsOut {
 }
 
 @inline
-fn count_before(buffer: usize) -> ptr<usize> { int_to_ptr<usize>(buffer -% 8) }
+fn count_before(buffer: usize) -> ptr<usize>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<usize>(buffer -% 8)
+}
 
-fn write_head(base: usize, next: usize, used: usize) {
+fn write_head(base: usize, next: usize, used: usize)
+    requires aligned<[usize; 4]>(base) && lasting(int_to_ptr<[usize; 4]>(base), 1)
+{
     int_to_ptr<[usize; 4]>(base).store([next, base +% 16, base +% HEAD, used])
 }
 
