@@ -581,3 +581,15 @@ fn what_a_register_still_holds_is_not_brought_again() {
     assert_eq!(count("tbl"), 3, "{all:#?}");
     assert_eq!((count("ldr q"), count("mov v")), (5, 0), "{all:#?}");
 }
+#[test]
+fn what_is_read_at_the_far_end_of_an_offset_stays_behind_the_write_before_it() {
+    let all = names("apple-m1", "func @main(v0: ptr, v1: i32) -> i64 {\nb0:\n  v2 = load.i64 v0 + 2147483632\n  store v1, v0 + 2147483644\n  v3 = load.i64 v0 + 2147483640\n  v4 = xor v2, v3\n  ret v4\n}\n");
+    let at = |what: &str| all.iter().position(|l| l.starts_with(what)).unwrap_or_else(|| panic!("no {what}: {all:#?}"));
+    assert!(at("ldr") < at("str") && at("str") < all.iter().rposition(|l| l.starts_with("ldr")).unwrap(), "{all:#?}");
+}
+#[test]
+fn a_row_at_the_far_end_of_an_offset_is_stored_in_one_place() {
+    let lanes: String = (1..4).map(|k| format!("  v{} = load.i32 v1 + {}\n  v{} = insert v{}, v{}, {k}\n", 2 * k + 2, 20 * k, 2 * k + 3, 2 * k + 1, 2 * k + 2)).collect();
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr) {{\nb0:\n  v2 = load.i32 v1 + 0\n  v3 = splat.i32x4 v2\n{lanes}  store v9, v0 + 2147483640 align 1\n  ret\n}}\n"));
+    assert!(all.iter().any(|l| l.contains("#0x7ffffff8")) && !all.iter().any(|l| l.contains("80000000")), "{all:#?}");
+}

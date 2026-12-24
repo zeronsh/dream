@@ -244,7 +244,7 @@ impl<M: Machine> Scheduler<M> {
         let meet = |a: &MInst<M>, b: &MInst<M>| {
             let (x, y) = (M::effects(a), M::effects(b));
             let (m, n) = (memory.touched(a, &x), memory.touched(b, &y));
-            let apart = || place(a).is_some_and(|p| place(b) == Some(p)) && (a.disp + a.size as i32 <= b.disp || b.disp + b.size as i32 <= a.disp);
+            let apart = || place(a).is_some_and(|p| place(b) == Some(p)) && !(-(b.size as i64) + 1..a.size as i64).contains(&(b.disp as i64 - a.disp as i64));
             let touch = (x.writes && (y.reads || y.writes) || x.reads && y.writes) && m.start < n.end && n.start < m.end && !apart();
             x.barrier || y.barrier || touch || defines(a, b) || defines(b, a)
         };

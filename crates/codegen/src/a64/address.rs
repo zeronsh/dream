@@ -229,6 +229,11 @@ impl Isel<'_, A64> {
     pub fn amode(&mut self, p: Value, off: i32, log2: u32) -> Am {
         let mut v = p;
         let mut disp = off as i64;
+        if !near_far(disp) {
+            let (b, t) = (self.reg(p), self.gpr());
+            self.add_imm(8, t, b, disp);
+            return Am::base(t, 0);
+        }
         loop {
             match self.def(v) {
                 Some(Inst::Addr { base, index, scale, disp: more }) if self.foldable.contains(v.0 as usize) && !self.needed(v) => {

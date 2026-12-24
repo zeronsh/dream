@@ -2698,7 +2698,7 @@ fn chosen(t: &mut Text) {
 fn strides(t: &mut Text) {
     let how = t.callee();
     t.func("f", &[("ptr", String::new()), ("i64", String::new())], "i64", how, "");
-    let far = t.r.pick(&[0, 0, 0, 0, i32::MIN as i64, i32::MIN as i64 + 8, i32::MAX as i64 - 63, -4096, 32760]);
+    let far = t.r.pick(&[0, 0, 0, 0, i32::MIN as i64, i32::MIN as i64 + 8, i32::MAX as i64 - 63, i32::MAX as i64 - 31, -4096, 32760]);
     let step = t.r.pick(&[1, 4, 8, 8, 16, 16, 32, 64]);
     let counts = t.r.chance(50);
     let base = t.v(format_args!("ptrtoint.i64 v0"));
