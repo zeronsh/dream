@@ -1,0 +1,51 @@
+@noinline
+fn short(x: u64) -> f32 { x as f32 }
+
+@noinline
+fn longer(x: u64, y: f32) -> f32 { x as f32 + y * (x >> 1) as f32 }
+
+@noinline
+fn row(xs: [u64], mut out: [f32]) {
+    for i in 0..min(xs.len, out.len) { out[i] = xs[i] as f32 }
+}
+
+fn nearest(x: u64) -> u32 {
+    if x == 0 { return 0 }
+    let zeros = x.leading_zeros()
+    let top = x << zeros
+    let kept = top >> 40
+    let rest = top & 0xff_ffff_ffff
+    let up = rest > 0x80_0000_0000 || rest == 0x80_0000_0000 && kept & 1 == 1
+    ((190 - zeros) << 23) + (kept & 0x7f_ffff) as u32 + up as u32
+}
+
+fn main()
+    needs Out
+{
+    var state = 0x9e37_79b9_7f4a_7c15u64
+    var xs = [0u64; 64]
+    var out = [0f32; 64]
+    var (wrong, sum) = (0, 0u64)
+    for turn in 0..4000 {
+        for i in 0..64usize {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            let low = i as u32
+            xs[i] = match turn % 4 {
+                0 => state
+                1 => state >> low
+                2 => 1 << low | (state & 1) << low / 2 | state >> 63
+                _ => (state | 1 << 63) & u64.MAX << 38 | 1 << 39 | state >> 5 & 1
+            }
+        }
+        row(xs, mut out)
+        for i in 0..64usize {
+            let due = nearest(xs[i])
+            if out[i].to_bits() != due || short(xs[i]).to_bits() != due { wrong += 1 }
+            sum = sum *% 31 +% longer(xs[i], 0.5).to_bits() as u64
+        }
+    }
+    Out.println("{wrong} {short(0)} {short(u64.MAX)} {short(1 << 63 | 1 << 39)} {short(1 << 63 | 1 << 39 | 1)}")
+    Out.println("{sum:x}")
+}

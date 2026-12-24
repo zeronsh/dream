@@ -1513,17 +1513,9 @@ impl Isel<'_, X64> {
             self.v2i(vop::VPERMILPD, 16, t[3], t[2], 1);
             return self.v3(vop::VADDSD, 16, d, t[3], t[2]);
         }
-        let (h, l, m, s) = (self.gpr(), self.gpr(), self.gpr(), self.gpr());
-        self.shift_imm(dream_x64::Shift::Shr, 8, h, x, 1);
-        self.alu_ri(Alu::And, 4, l, x, 1);
-        self.alu_rr(Alu::Or, 8, m, h, l);
-        self.push(MInst::new(Op::Test, 8), &[], &[Opnd::reg(x), Opnd::reg(x)]);
-        self.cmov(Cond::S as u8, 8, s, x, m);
-        let (f, g) = (self.vec(4), self.vec(4));
-        self.int_to_float(f, Src::R(s), 8, to);
-        self.v3(vop::VADDSS, 16, g, f, f);
-        self.push(MInst::new(Op::Test, 8), &[], &[Opnd::reg(x), Opnd::reg(x)]);
-        self.push(MInst { sub: Cond::S as u8, ..MInst::new(Op::VCmov, 16) }, &[Opnd::tied(d, 1)], &[Opnd::reg(f), Opnd::reg(g).late()]);
+        let (f, halves, odd) = (self.vec(4), self.gpr(), self.gpr());
+        self.int_to_float(f, Src::R(x), 8, to);
+        self.push(MInst::new(Op::TwiceTheHalf, 16), &[Opnd::tied(d, 1), Opnd::reg(halves).early(), Opnd::reg(odd).early()], &[Opnd::reg(f), Opnd::reg(x).late()]);
     }
     fn fconst(&mut self, ty: Type, v: f64) -> VReg {
         if ty == Type::F32 { self.rodata(&(v as f32).to_le_bytes()) } else { self.rodata(&v.to_le_bytes()) }

@@ -385,6 +385,21 @@ impl Emit<X64> for Emitter<'_> {
                 self.asm.vmov(vlen(self.f.vregs[ops[0].v].bytes), self.r(0), self.r(2));
                 self.asm.bind(skip);
             }
+            TwiceTheHalf => {
+                self.tied(i);
+                let (d, half, odd, x) = (self.r(0), self.r(1), self.r(2), self.r(4));
+                let done = self.asm.label();
+                self.asm.test(Sz::Q, x, x);
+                self.asm.jcc(Cond::Ns, done);
+                self.asm.mov(Sz::Q, half, x);
+                self.asm.shift_imm(Shift::Shr, Sz::Q, half, 1);
+                self.asm.mov(Sz::D, odd, x);
+                self.asm.alu_imm(asm::Alu::And, Sz::D, odd, 1);
+                self.asm.alu(asm::Alu::Or, Sz::Q, half, odd);
+                self.asm.v3(vop::VCVTSI2SS.wide(), L::X, d, d, half);
+                self.asm.v3(vop::VADDSS, L::X, d, d, d);
+                self.asm.bind(done);
+            }
             Fma => self.fma(i, l),
             Op::VShift => {
                 let s = asm::VShift::ALL.into_iter().find(|s| *s as u8 == i.sub).unwrap();

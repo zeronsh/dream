@@ -81,6 +81,7 @@ pub enum Op {
     V3,
     V4,
     VCmov,
+    TwiceTheHalf,
     Fma,
     VShift,
     VTernary,
@@ -271,7 +272,7 @@ impl Machine for X64 {
     fn writes_flags(i: &MInst) -> bool {
         use Op::*;
         match i.op {
-            Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
+            Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp | TwiceTheHalf => true,
             Call | CallInd | Syscall | Privileged | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence | Machine | MachineOnStack => true,
             Bmi3 => i.vop == vop::ANDN,
             ThreadPtr => i.sub == 1,

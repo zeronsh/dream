@@ -167,7 +167,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
         Op::V2 | Op::V3 if i.has(MInst::HAS_MEM) && matches!(i.vop, VMOVDQU8 | VMOVDQU16 | VMOVDQU32 | VMOVDQU64 | VMOVSS | VMOVSD | VMOVUPS | VMOVD | VMOVQ_GPR | VBROADCASTSS | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VMOVDDUP | VPBROADCASTD | VPBROADCASTQ) => return None,
         Op::VStore if i.ndefs == 0 && !i.has(MInst::HAS_IMM) => return None,
         Op::V2 | Op::V3 | Op::V4 | Op::VTernary | Op::VCmp | Op::Bmi3 | Op::BmiShift | Op::VStore => vector_kind(i.vop, i.size <= 16),
-        Op::VCmov => Kind::VMove,
+        Op::VCmov | Op::TwiceTheHalf => Kind::VMove,
         Op::Jcc | Op::TrapIf => Kind::Jcc,
         Op::Jmp => Kind::Jmp,
         _ => return None,
