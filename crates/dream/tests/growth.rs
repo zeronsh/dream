@@ -179,3 +179,15 @@ fn many_questions_about_the_parts_of_one_record() {
     std::fs::remove_dir_all(directory).unwrap();
     assert!(run.status.success(), "{run:?}");
 }
+
+#[test]
+fn a_value_that_hundreds_of_conditions_change() {
+    let mut body = String::from("    var p = Point { x: seed, y: seed +% 1, z: 3 }\n    var a = [seed; 8]\n    var e = A(seed)\n");
+    for k in 0..300 {
+        writeln!(body, "    if seed > {k} {{ p.x = p.y +% {k} }}\n    if seed != {k} {{ p = Point {{ x: p.y, y: p.z, z: p.x }} }}").unwrap();
+        writeln!(body, "    if seed > {k} {{ a[{}] = a[{}] +% {k} }}", k % 8, (k + 3) % 8).unwrap();
+        writeln!(body, "    if seed != {k} {{\n        e = match e {{\n            A(x) => B(x, {k})\n            B(x, y) => A(x +% y)\n        }}\n    }}").unwrap();
+    }
+    body.push_str("    let last = match e {\n        A(x) => x\n        B(x, y) => x ^ y\n    }\n    Out.println(\"{p.x} {p.y} {a[0]} {a[5]} {last}\")\n");
+    compiles_in_time("conditions", "struct Point { x: u32, y: u32, z: u32 }\nenum Either { A(u32), B(u32, u32) }\n", &body);
+}
