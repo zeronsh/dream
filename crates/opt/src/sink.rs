@@ -184,10 +184,10 @@ fn into_one(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
         for &i in f.blocks[b].insts.iter().rev() {
             let node = f.insts[i];
             if node.count == 1
-                && let Inst::Load(..) | Inst::Cast(..) = node.op
+                && (matches!(node.op, Inst::Load(..) | Inst::Cast(..)) || decides(f, b) && is_decoding(f, &node.op))
                 && let Place::In(to) = used[node.first.0 as usize]
                 && to != b
-                && (f.blocks[to].cold || matches!(node.op, Inst::Cast(..)) && decides(f, b))
+                && (f.blocks[to].cold || !matches!(node.op, Inst::Load(..)) && decides(f, b))
                 && loops.depth(to) <= loops.depth(b)
                 && could_move(&node.op, settled)
                 && (!matches!(node.op, Inst::Load(..)) || is_quiet_between(f, cfg, b, to))
