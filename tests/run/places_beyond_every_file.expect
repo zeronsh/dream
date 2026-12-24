@@ -1,0 +1,16 @@
+read_from fails
+write_to fails
+write_synced fails
+seek fails
+None [0, 0, 0, 0]
+read_from fails
+write_to fails
+write_synced fails
+seek fails
+None [0, 0, 0, 0]
+read_from fails
+write_to fails
+write_synced fails
+seek fails
+None [0, 0, 0, 0]
+JEllo world

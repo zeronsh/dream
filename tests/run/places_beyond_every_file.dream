@@ -1,0 +1,27 @@
+fn show(what: str, failed: bool)
+    needs Out
+{
+    Out.println("{what} {if failed { "fails" } else { "works" }}")
+}
+
+fn main()
+    needs Out, Fs, Alloc
+    fails IoError
+{
+    let dir = Fs.create_temporary_dir()?
+    defer Fs.remove_all(dir) else {}
+    let path = "{dir}/text"
+    Fs.write_text(path, "hello world")?
+    let file = Fs.open(path, ReadWrite)?
+    defer Fs.close(move file)
+    var into = [0u8; 4]
+    for place in [1u64 << 63, u64.MAX - 1, u64.MAX] {
+        show("read_from", (try Fs.read_from(file, place, mut into)) is Err(_))
+        show("write_to", (try Fs.write_to(file, place, b"XX")) is Err(_))
+        show("write_synced", (try Fs.write_synced(file, [b"YY"], position: Some(place))) is Err(_))
+        show("seek", (try Fs.seek(file, place)) is Err(_))
+        Out.println("{Fs.next_data(file, place)?:?} {into:?}")
+    }
+    Fs.write_synced(file, [b"J", b"E"])?
+    Out.println(Fs.read_text(path)?)
+}
