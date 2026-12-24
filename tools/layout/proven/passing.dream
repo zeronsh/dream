@@ -282,6 +282,7 @@ impl<F: Font> Desk<F> {
         assert identical(self.page.kids.gap, no_gap()) &&
             self.sick == before.sick &&
             self.lost == before.lost &&
-            self.width == before.width
+            self.width == before.width &&
+            self.height == before.height
     }
 }

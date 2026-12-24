@@ -269,12 +269,17 @@ pub ghost fn is_same_tree<F: Font>(a: Page<F>, b: Page<F>) -> bool {
 pub ghost fn is_cured<F: Font>(a: Desk<F>, b: Desk<F>, z: usize) -> bool
     requires z < 0x8000_0000
 {
-    (a.lost implies b.lost) &&
+    b.width == a.width &&
+        b.height == a.height &&
+        (a.lost implies b.lost) &&
         (b.lost || !b.sick[z] && forall v in 0..0x8000_0000: v != z && b.sick[v] implies a.sick[v])
 }
 
 pub ghost fn is_no_sicker<F: Font>(a: Desk<F>, b: Desk<F>) -> bool {
-    (a.lost implies b.lost) && (b.lost || forall v in 0..0x8000_0000: b.sick[v] implies a.sick[v])
+    b.width == a.width &&
+        b.height == a.height &&
+        (a.lost implies b.lost) &&
+        (b.lost || forall v in 0..0x8000_0000: b.sick[v] implies a.sick[v])
 }
 
 pub ghost fn is_out_of(b: Batch, s: Sense, a: Ledger, k: usize) -> bool {
@@ -657,6 +662,7 @@ impl<F: Font> Desk<F> {
                 old(self).page.kids.tree.store.batches[n].bent &&
             self.sick == old(self).sick &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             self.page.kids.tree.store.batches[n].known ==
                 old(self).page.kids.tree.store.batches[n].known &&
             self.page.kids.tree.store.batches[n].row ==

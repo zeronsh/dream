@@ -38,6 +38,7 @@ pub ghost fn is_regrouped<F: Font>(a: Desk<F>, b: Desk<F>) -> bool {
         identical(b.page.font, a.page.font) &&
         b.page.kids.count.s.kid == a.page.kids.count.s.kid &&
         b.width == a.width &&
+        b.height == a.height &&
         b.page.kids.tree.open == a.page.kids.tree.open
 }
 
@@ -360,6 +361,7 @@ impl<F: Font> Desk<F> {
         ensures self.sick == old(self).sick &&
             self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page) &&
             is_resized(
                 old(self).page.kids.count.s,

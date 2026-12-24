@@ -97,6 +97,7 @@ impl<F: Font> Desk<F> {
         ensures self.sick == old(self).sick &&
             self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
     {
         ghost let before = self
@@ -153,6 +154,7 @@ impl<F: Font> Desk<F> {
         ensures self.sick == old(self).sick &&
             self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
     {
         ghost let before = self
@@ -279,6 +281,7 @@ impl<F: Font> Desk<F> {
                     ))
         ensures self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
     {
         ghost let before = self
@@ -436,6 +439,7 @@ impl<F: Font> Desk<F> {
                     ))
         ensures self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page) &&
             self.page.a.pitch == old(self).page.a.pitch
     {
@@ -557,6 +561,7 @@ impl<F: Font> Desk<F> {
             (old(self).sick[v] || v == name_at(old(self).page.kids.tree.store.batches[n], j))
         ensures self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
     {
         ghost let before = self

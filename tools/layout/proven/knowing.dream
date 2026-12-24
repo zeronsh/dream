@@ -55,6 +55,8 @@ impl<F: Font> Desk<F> {
             self.page.kids.tree.store.batches[n].count as usize <= FULL
         ensures is_moved(old(self).page, self.page) &&
             self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
             self.page.kids.tree.store.batches[n].known
         ensures forall x in 0..0x8000_0000: self.sick[x] ==
             is_sick_there(
@@ -178,7 +180,9 @@ impl<F: Font> Desk<F> {
                 c <= FULL &&
                 is_moved(before.page, self.page) &&
                 identical(self.page.kids.gap, no_gap())
-            invariant (before.lost implies self.lost) &&
+            invariant self.width == before.width &&
+                self.height == before.height &&
+                (before.lost implies self.lost) &&
                 (self.lost ||
                     forall x in 0..0x8000_0000: self.sick[x] implies
                         is_sick_there(b, seat[x], x, before.sick[x]))

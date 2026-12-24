@@ -170,7 +170,7 @@ impl<F: Font> Desk<F> {
         assert is_fine(before, self) by it_stays_fine(before, mid, self)
     }
 
-    fn offer_of(mut self, m: usize, j: usize) -> i64
+    pub fn offer_of(mut self, m: usize, j: usize) -> i64
         needs Alloc
         requires is_whole(self.page.kids.tree) && is_box(self, m, j)
         ensures is_fine(old(self), self)

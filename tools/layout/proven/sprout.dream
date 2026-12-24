@@ -99,6 +99,7 @@ pub ghost fn is_topped<F: Font>(a: Desk<F>, b: Desk<F>, z: i64) -> bool {
         identical(b.page.font, a.page.font) &&
         b.page.kids.count.s.kid == a.page.kids.count.s.kid &&
         b.width == a.width &&
+        b.height == a.height &&
         b.page.kids.tree.open == a.page.kids.tree.open &&
         forall v in 0..0x8000_0000: b.sick[v] == (a.sick[v] || v as i64 == z)
 }
@@ -120,6 +121,7 @@ pub ghost fn is_lifted<F: Font>(a: Desk<F>, b: Desk<F>, m: usize, r: usize, n: u
         b.page.a.owed[n] &&
         b.lost == a.lost &&
         b.width == a.width &&
+        b.height == a.height &&
         identical(b.page.shapes, a.page.shapes) &&
         identical(b.page.font, a.page.font) &&
         u.loose[n] &&
@@ -209,7 +211,10 @@ impl<F: Font> Desk<F> {
         assert self.page.a.pitch == before.page.a.pitch &&
             identical(self.page.shapes, before.page.shapes) &&
             identical(self.page.font, before.page.font) by what_is_moved(mid.page, self.page)
-        assert self.page.a.owed[n] && self.lost == before.lost && self.width == before.width
+        assert self.page.a.owed[n] &&
+            self.lost == before.lost &&
+            self.width == before.width &&
+            self.height == before.height
         assert v.store.batches[n].count > 0 &&
             v.store.batches[n].row == t.store.batches[n].row &&
             v.store.batches[m].count == t.store.batches[m].count
@@ -255,6 +260,7 @@ impl<F: Font> Desk<F> {
         ensures self.sick == old(self).sick &&
             self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
     {
         ghost let one = self

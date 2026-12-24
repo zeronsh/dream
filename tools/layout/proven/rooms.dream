@@ -258,6 +258,8 @@ ghost fn it_only_thought<F: Font>(a: Desk<F>, b: Desk<F>)
         identical(b.page.font, a.page.font) &&
         identical(b.page.a, a.page.a) &&
         b.sick == a.sick &&
+        b.width == a.width &&
+        b.height == a.height &&
         b.lost == a.lost
     ensures is_fine(a, b)
 {

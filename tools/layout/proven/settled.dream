@@ -299,6 +299,16 @@ pub ghost fn is_even_now<F: Font>(p: Page<F>, k: usize, room: i64) -> bool
             ))
 }
 
+ghost fn it_is_cured_too<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>, z: usize)
+    requires z < 0x8000_0000 &&
+        is_cured(b, c, z) &&
+        b.lost == a.lost &&
+        b.width == a.width &&
+        b.height == a.height &&
+        forall v in 0..0x8000_0000: v != z implies b.sick[v] == a.sick[v]
+    ensures is_cured(a, c, z)
+{}
+
 impl<F: Font> Desk<F> {
     fn finish(
         mut self,
@@ -450,6 +460,8 @@ impl<F: Font> Desk<F> {
             )
             ghost let last = self
             assert last.lost == before.lost &&
+                last.width == before.width &&
+                last.height == before.height &&
                 forall v in 0..0x8000_0000: v != name implies last.sick[v] == before.sick[v]
             assert is_its_list(self.page, n, j, k, z)
             assert is_its_worth(
@@ -478,7 +490,7 @@ impl<F: Font> Desk<F> {
                 sealed(high as i64)
             )
             self.put(n, j, k, long, deep, low, high)
-            assert is_cured(before, self, name)
+            assert is_cured(before, self, name) by it_is_cured_too(before, last, self, name)
             assert is_moved(before.page, self.page) by it_is_moved_on(
                 before.page,
                 last.page,
@@ -504,7 +516,9 @@ impl<F: Font> Desk<F> {
             identical(self.page.shapes, old(self).page.shapes) &&
             identical(self.page.font, old(self).page.font) &&
             self.sick == old(self).sick &&
-            self.lost == old(self).lost
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height
         ensures result.what == KNOW || result.what == OFFER implies
             result.batch == k && k > 0 && self.page.kids.tree.store.batches[k].count > 0
         ensures result.what == DONE implies
@@ -681,7 +695,9 @@ impl<F: Font> Desk<F> {
             z < self.page.shapes.len
         ensures is_moved(old(self).page, self.page) &&
             is_no_sicker(old(self), self) &&
-            self.lost == old(self).lost
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height
         ensures n == 0 ||
             self.page.kids.tree.store.batches[n].bent ||
             lies_along(self.page.shapes[z], self.page.kids.tree.store.batches[n].row).pull == 0

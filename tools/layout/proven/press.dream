@@ -80,7 +80,11 @@ pub ghost fn it_stays_fine<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>)
 }
 
 pub ghost fn nothing_is_new<F: Font>(a: Desk<F>, b: Desk<F>)
-    requires identical(a.page, b.page) && b.sick == a.sick && (a.lost implies b.lost)
+    requires identical(a.page, b.page) &&
+        b.sick == a.sick &&
+        b.width == a.width &&
+        b.height == a.height &&
+        (a.lost implies b.lost)
     ensures is_fine(a, b)
 {
     nothing_is_moved(a.page)

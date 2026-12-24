@@ -214,6 +214,7 @@ impl<F: Font> Desk<F> {
         ) && self.page.a.pitch[result] == old(self).page.a.pitch[n]
         ensures self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
         ensures 0 < result && self.sick == old(self).sick
     {
@@ -384,6 +385,7 @@ impl<F: Font> Desk<F> {
             self.page.a.line[self.page.kids.count.clock as usize] == row
         ensures self.lost == old(self).lost &&
             self.width == old(self).width &&
+            self.height == old(self).height &&
             same_rest(old(self).page, self.page)
         ensures 0 < result &&
             forall v in 0..0x8000_0000: self.sick[v] == (old(self).sick[v] || v == e.name as usize)

@@ -4,7 +4,8 @@ use batch.{
     sealed, size
 }
 use change.{
-    deep_of, high_of, is_seat, link_of, long_of, low_of, name_of, rank_of, shape_of, slot_of, told
+    deep_of, high_of, is_seat, link_of, long_of, low_of, name_of, rank_of, seek_in, shape_of,
+    slot_of, told
 }
 use edit.{only_one_constant, only_this, put as put_in}
 use heap.{give, it_stays_away, others_stay_away, apart, is_apart_from_spare, is_spare, no_spare}
@@ -426,6 +427,20 @@ impl Store {
             result < self.batches[n].count as usize
     {
         rank_of(self.batches[n], self.pool, j)
+    }
+
+    @inline
+    pub fn seek(self, n: usize, j: usize) -> Option<usize>
+        requires n < self.batches.len &&
+            0 < self.batches[n].count &&
+            self.batches[n].count as usize <= FULL &&
+            j < 64
+        ensures result is Some(r) implies
+            is_seat_of(self, n, j) &&
+                r as i64 == self.batches[n].cell[RANK][j] &&
+                r < self.batches[n].count as usize
+    {
+        seek_in(self.batches[n], self.pool, j)
     }
 
     @inline

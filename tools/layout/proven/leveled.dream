@@ -51,6 +51,8 @@ impl<F: Font> Desk<F> {
                 self.page.level
             )
         ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
             forall v in 0..0x8000_0000: v !=
                 name_at(self.page.kids.tree.store.batches[n], j) implies
                 self.sick[v] == old(self).sick[v]
@@ -131,6 +133,8 @@ impl<F: Font> Desk<F> {
             held_of(self.page.kids.count.s, self.page.a, k) == self.page.room &&
                 !self.page.a.askew[list_of(self.page.kids.count.s, k)]
         ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
             forall v in 0..0x8000_0000: v !=
                 name_at(self.page.kids.tree.store.batches[n], j) implies
                 self.sick[v] == old(self).sick[v]

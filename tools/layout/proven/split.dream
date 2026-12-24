@@ -54,6 +54,11 @@ ghost fn none_is_loose(t: Tree, u: Tree, m: usize, r: usize, e: Entry, j: usize,
     if q != m && q != w { assert identical(u.store.batches[q], t.store.batches[q]) }
 }
 
+ghost fn it_is_put_beside(s: Sense, t: Sense, w: usize, id: i64, base: i64, size: i64, a: usize)
+    requires w < BATCHES && a < BATCHES && a != w && is_put(s, t, w, id, base, size)
+    ensures t.base[a] == s.base[a] && t.size[a] == s.size[a] && t.list[a] == s.list[a]
+{}
+
 impl<F: Font> Desk<F> {
     pub fn split(mut self, m: usize, r: usize, a: usize)
         needs Alloc
@@ -117,6 +122,17 @@ impl<F: Font> Desk<F> {
                 e,
                 q
             )
+        ghost let q = two.page.kids.count.s
+        assert a != w && q.base[w] == v.base[a] + v.size[a] && q.size[w] == mid.page.kids.gap.k
+        assert q.base[a] == v.base[a] && q.size[a] == v.size[a] by it_is_put_beside(
+            v,
+            q,
+            w,
+            v.list[a],
+            q.base[w],
+            q.size[w],
+            a
+        )
         let g = self.claim()
         self.trust(g)
         ghost let three = self
@@ -167,10 +183,8 @@ impl<F: Font> Desk<F> {
         assert self.page.kids.count.s.size[w] == self.page.kids.gap.k &&
             self.page.kids.gap.r == r as i64 + 1 &&
             self.page.kids.gap.m == m as i64
-        assert self.page.kids.count.s.base[w] == v.base[a] + v.size[a] &&
-            self.page.kids.count.s.base[a] == v.base[a] &&
-            self.page.kids.count.s.size[a] == v.size[a] &&
-            end_of(self.page.kids.count.s, a as i64) == v.base[a] + v.size[a]
+        assert identical(self.page.kids.count.s, q)
+        assert end_of(q, a as i64) == v.base[a] + v.size[a]
         assert self.page.kids.count.s.base[w] ==
             start_of(self.page.kids.count.s, m, r as i64 + 1, a as i64)
         assert lead(y.open, p) == w &&
@@ -205,6 +219,7 @@ impl<F: Font> Desk<F> {
         assert identical(self.page.kids.gap, no_gap()) &&
             self.sick == before.sick &&
             self.lost == before.lost &&
-            self.width == before.width
+            self.width == before.width &&
+            self.height == before.height
     }
 }
