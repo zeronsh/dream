@@ -1000,9 +1000,7 @@ impl Net for OsNet {
         }
         Io.start()
         let fd = socket.fd as usize
-        let waits = !works_alone()
-        if waits { checked(sys.never_block(fd, 2))? }
-        defer if waits { sys.block_again(fd) }
+        if !works_alone() { checked(sys.never_block(fd, 2))? }
         var sent = 0u64
         while sent < len
             invariant sent <= len

@@ -382,3 +382,37 @@ test "a socket of this machine gives what follows a file, and takes what it has 
     note_before_text()?
     read_before_there_is_room()?
 }
+
+test "a file that goes into a socket leaves the relay out of that socket waiting beside others" {
+    if on_windows() { return }
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    let (guest, near) = Net.pair()?
+    defer { Net.close(move guest); Net.close(move near) }
+    let (far, host) = Net.pair()?
+    defer { Net.close(move far); Net.close(move host) }
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_all(file, b"file")?
+    let much = [1u8].repeat(200_000)
+    var got: Vec<u8> = []
+    let (passed, _) = Io.both(
+        || {
+            let passed = Net.relay(near, far)?
+            Net.finish(far)?
+            passed
+        },
+        || Io.both(|| Net.read_to_end(host, mut got, 1_000_000)?, || {
+            Net.write_all(guest, much)?
+            Io.sleep(millis(5))?
+            expect Net.send_file(near, file, 0, 4)? == 4
+            for _ in 0..2 {
+                Net.write_all(guest, b"more")?
+                Io.sleep(millis(1))?
+            }
+            Net.finish(guest)?
+        })?
+    )?
+    expect passed == 200_008 && got.len == 200_008 && got[200_000..] == b"moremore"
+}
