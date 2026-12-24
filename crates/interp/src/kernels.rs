@@ -474,8 +474,10 @@ impl Kernel<'_> {
         let from = if self.r.chance(25) { self.r.pick(&[1i64, 2, 7, 8, 64]) } else { 0 };
         let from = self.b.i64(from);
         let turn = if self.r.chance(70) { self.i } else { self.b.bin(BinOp::Add, self.i, from) };
+        let mut most_apart = 1;
         let mut at = if self.r.chance(80) {
             let by = self.r.range(1, 7) as i64;
+            most_apart = if by > 1 && turn == self.i { 4 } else { 1 };
             let by = self.b.i64(by);
             self.b.bin(BinOp::LShr, turn, by)
         } else {
@@ -500,8 +502,10 @@ impl Kernel<'_> {
             let few = self.r.range(1, 5) as i64;
             let few = self.b.i64(few);
             at = self.b.bin(BinOp::Add, at, few);
+            most_apart = 1;
         }
-        self.b.addr(self.ptrs[k], at, self.tys[k].bytes(), 0)
+        let apart = self.r.range(1, most_apart) as u32;
+        self.b.addr(self.ptrs[k], at, self.tys[k].bytes() * apart, 0)
     }
     fn look_up(&mut self) {
         let wholes: Vec<usize> = (0..REGIONS).filter(|k| self.tys[*k].is_int() && self.tys[*k] != Type::B1).collect();

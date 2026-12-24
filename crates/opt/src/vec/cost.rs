@@ -619,8 +619,14 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.alu(joins as f64 * n);
             }
             Shape::Gather if let Some(k) = p.held_for(f, m) => {
-                r.vector(access, ((vf >> k) as f64).clamp(1.0, n));
-                r.shuffle(if vf as f64 / n > (1 << k) as f64 { 2.0 * n } else { 1.0 });
+                let takes_many = vf as f64 / n > (1 << k) as f64;
+                if takes_many && !matches!(f.def_inst(m.ptr), Some(Inst::Addr { scale, .. }) if scale == m.ty.bytes()) {
+                    r.scalar(Kind::Load, (vf >> k) as f64);
+                    r.shuffle(joints(vf * m.ty.bytes(), n));
+                } else {
+                    r.vector(access, ((vf >> k) as f64).clamp(1.0, n));
+                    r.shuffle(if takes_many { 2.0 * n } else { 1.0 });
+                }
             }
             Shape::Gather => {
                 r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);

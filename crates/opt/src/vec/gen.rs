@@ -838,6 +838,15 @@ impl Gen<'_> {
             let x = if each <= 1 {
                 let x = self.load(ty, at, mem, None);
                 self.ins(Inst::Splat(vty, x))
+            } else if scale != bytes {
+                let single: Parts = (0..each)
+                    .map(|n| {
+                        let at = self.part_addr(m, (from + n as i64) * scale as i64);
+                        self.load(ty, at, mem, None)
+                    })
+                    .collect();
+                let all: Parts = (0..lanes).map(|t| single[(t >> k) as usize]).collect();
+                self.emit(|e| widen::collect(e, &all))
             } else {
                 let quarter = 16 / bytes;
                 let x = if each >= quarter {
