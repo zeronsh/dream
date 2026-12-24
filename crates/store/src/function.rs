@@ -143,7 +143,7 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
 impl FunctionKey {
     pub fn new(module: &Module, f: &Function, configuration: u64, callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
         let Function { sig, attrs, blocks, insts, spans, values, vals, cases, consts, slots, alias } = f;
-        let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, grows: _, block: _, laws: _ } = *attrs;
+        let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near: _, grows: _, block: _, laws: _ } = *attrs;
         let mut d = Describe { module, callee_facts, out: Words(StableHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
         d.out.write_u64(configuration);
         sig.hash(&mut d.out);

@@ -1,5 +1,5 @@
 use dream_ir::cfg::reverse_postorder;
-use dream_ir::{BinOp, CastOp, Def, Function, GlobalId, Inst, Slot, Type, Value};
+use dream_ir::{CastOp, Def, Function, GlobalId, Inst, Slot, Value};
 use dream_base::IndexVec;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -26,27 +26,7 @@ pub struct Places {
 }
 
 fn whole_words(f: &Function, index: Value, scale: u32) -> bool {
-    if scale % 4 == 0 {
-        return true;
-    }
-    let zeros = |v: Value, most: u32| -> u32 { trailing_zeros(f, v, most) };
-    scale.trailing_zeros() + zeros(index, 4) >= 2
-}
-
-fn trailing_zeros(f: &Function, v: Value, most: u32) -> u32 {
-    if most == 0 {
-        return 0;
-    }
-    let below = |v: Value| trailing_zeros(f, v, most - 1);
-    match f.def_inst(v) {
-        Some(Inst::Iconst(_, c)) => c.trailing_zeros().min(32),
-        Some(Inst::Bin(BinOp::Mul, a, b)) => below(a) + below(b),
-        Some(Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::Or, a, b)) => below(a).min(below(b)),
-        Some(Inst::Bin(BinOp::And, a, b)) => below(a).max(below(b)),
-        Some(Inst::Bin(BinOp::Shl, a, b)) => below(a) + f.as_iconst(b).map_or(0, |k| (k & 31) as u32),
-        Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc | CastOp::Exact, _, a)) if f.ty(a) != Type::B1 => below(a),
-        _ => 0,
-    }
+    scale % 4 == 0 || f.as_iconst(index).is_some_and(|k| k.wrapping_mul(scale as i64) % 4 == 0)
 }
 
 impl Places {

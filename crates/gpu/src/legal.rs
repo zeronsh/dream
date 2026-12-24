@@ -72,7 +72,8 @@ pub fn legal(m: &Module, id: FuncId, troubles: &mut Vec<Trouble>) -> Answer<Modu
     for s in new.slots.iter_mut() {
         (s.size, s.align_log2) = (s.size.next_multiple_of(4), s.align_log2.max(2));
     }
-    let blocks = IndexVec::from_raw(f.blocks.ids().map(|_| new.add_block()).collect());
+    let blocks: IndexVec<Block, Block> = IndexVec::from_raw(f.blocks.ids().map(|_| new.add_block()).collect());
+    f.blocks.ids().for_each(|b| new.blocks[blocks[b]].cold = f.blocks[b].cold);
     let mut l = Legal {
         m,
         old: &f,
@@ -1145,7 +1146,7 @@ fn parts(ty: Type, values: &[Value]) -> Vec<Part> {
 pub fn declared(m: &mut Module, name: &str, params: &[Type], rets: &[Type], pure_: bool) -> FuncId {
     m.find(name).unwrap_or_else(|| {
         let sig = Sig { params: params.iter().map(|ty| Param::new(*ty)).collect(), rets: rets.to_vec(), ..Sig::default() };
-        m.declare(name, sig, FuncAttrs { pure_, ..FuncAttrs::default() })
+        m.declare(name, sig, FuncAttrs { pure_, cold: name == TROUBLE, ..FuncAttrs::default() })
     })
 }
 

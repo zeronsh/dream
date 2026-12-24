@@ -676,7 +676,7 @@ impl Ranges<'_> {
             }
             Inst::Ck(o, a, b) if self.apply => {
                 let ty = self.f.ty(a);
-                let safe = Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) == Some(false) || o == CkOp::USub && self.prove(b, a, 0, false);
+                let safe = Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) == Some(false) || o == CkOp::USub && self.prove(b, a, 0, false) || self.is_a_part_times_its_divisor(o, a, b);
                 if safe {
                     self.f.insts[i].op = Inst::Bin(o.wrapping(), a, b);
                     self.changed = true;
@@ -740,6 +740,15 @@ impl Ranges<'_> {
         };
         self.f.insts[i].op = new;
         self.changed = true;
+    }
+
+    fn is_a_part_times_its_divisor(&self, o: CkOp, a: Value, b: Value) -> bool {
+        let div = match o {
+            CkOp::UMul => BinOp::UDiv,
+            CkOp::SMul => BinOp::SDiv,
+            _ => return false,
+        };
+        [(a, b), (b, a)].iter().any(|(part, by)| matches!(self.f.def_inst(*part), Some(Inst::Bin(d, _, c)) if d == div && c == *by))
     }
 
     fn before_the_step(&mut self, x: Value, c: Value) -> Option<(Value, Value)> {

@@ -1,0 +1,16 @@
+func @row(v0: i32, v1: i32, v2: i32) -> i32, i32, i32 {
+b0:
+  v3 = udiv v0, v1
+  v4 = ck.umul v3, v1
+  v5 = ck.umul v1, v3
+  v6 = ck.umul v3, v2
+  ret v4, v5, v6
+}
+
+func @signed(v0: i64, v1: i64) -> i64, i64 {
+b0:
+  v2 = sdiv v0, v1
+  v3 = ck.smul v2, v1
+  v4 = ck.umul v2, v1
+  ret v3, v4
+}

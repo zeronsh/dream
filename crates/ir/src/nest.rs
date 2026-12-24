@@ -1,4 +1,4 @@
-use crate::cfg::{Cfg, Loops};
+use crate::cfg::{Cfg, LoopId, Loops};
 use crate::{Block, Function};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -28,7 +28,20 @@ pub fn nest<N: Nesting>(mut plan: Plan, to: &mut N, out: &mut N::Out) -> bool {
 
 impl<'a> Plan<'a> {
     pub fn new(cfg: &'a Cfg, loops: &Loops, labelled: impl Fn(Block) -> Vec<Block>) -> Plan<'a> {
+        Plan::leaving_inside(cfg, loops, labelled, |_| false)
+    }
+    pub fn leaving_inside(cfg: &'a Cfg, loops: &Loops, labelled: impl Fn(Block) -> Vec<Block>, passes_on: impl Fn(Block) -> bool) -> Plan<'a> {
         let n = cfg.order.len();
+        let mut home = loops.of.clone();
+        for &b in &cfg.rpo {
+            if let [from] = cfg.preds[b][..]
+                && passes_on(b)
+            {
+                home[b] = home[from];
+            }
+        }
+        let some = |l: LoopId| l.is_some().then_some(l);
+        let within = |l: LoopId, b: Block| std::iter::successors(some(home[b]), |l| some(loops.loops[*l].parent)).any(|x| x == l);
         let mut p = Plan { cfg, under: vec![vec![]; n], joins: vec![false; n], children: vec![vec![]; n] };
         for &b in &cfg.rpo {
             let forward = cfg.preds[b].iter().filter(|q| !p.is_back(**q, b)).count();
@@ -40,9 +53,9 @@ impl<'a> Plan<'a> {
         for &b in cfg.rpo.iter().skip(1) {
             let above = cfg.idom[b];
             let mut outermost = None;
-            let mut l = loops.of[above];
+            let mut l = home[above];
             while l.is_some() {
-                if !loops.contains(l, b) {
+                if !within(l, b) {
                     outermost = Some(l);
                 }
                 l = loops.loops[l].parent;

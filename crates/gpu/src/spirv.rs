@@ -196,7 +196,7 @@ pub struct Vulkan {
 }
 impl Default for Vulkan {
     fn default() -> Vulkan {
-        Vulkan { given_is_pushed: true, given_offset: 0, near: crate::text::NEAR, smooth: crate::text::SMOOTH, exact: false, keeps_nan: true }
+        Vulkan { given_is_pushed: true, given_offset: 0, near: crate::text::NEAR, smooth: crate::text::SMOOTH, exact: false, keeps_nan: false }
     }
 }
 
@@ -705,6 +705,11 @@ impl Writer<'_> {
                 let all: Vec<Id> = (0..4).map(|k| find(self, Output::Position(k), Type::F32)).collect();
                 let at = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
                 self.code(op::STORE, &[self.position, at]);
+                let is_lost = from.is_none_or(|b| s.f.blocks[b].insts.iter().any(|i| s.tells(*i)));
+                if is_lost {
+                    self.end(op::RETURN, &[]);
+                    return Ok(());
+                }
                 for (l, id) in self.seats_out.clone() {
                     let parts: Vec<Id> = (0..l.parts).map(|part| find(self, Output::Seen { location: l.location, part }, l.ty)).collect();
                     let ty = self.vector(l.ty, l.parts as u32);
@@ -1039,6 +1044,10 @@ impl Writer<'_> {
                 };
                 binary(self, o, a, b)?
             }
+            Inst::Fcmp(cc @ (Fcc::Eq | Fcc::Ne), a, b) if a == b && !self.v.keeps_nan => {
+                let x = self.value(a)?;
+                self.is_number(x, cc == Fcc::Eq, word, bit)
+            }
             Inst::Fcmp(cc, a, b) => {
                 let o = match cc {
                     Fcc::Eq => op::F_EQUAL,
@@ -1113,6 +1122,12 @@ impl Writer<'_> {
         })
     }
 
+    fn is_number(&mut self, x: Id, is: bool, word: Id, bit: Id) -> Id {
+        let bits = self.make(op::BITCAST, word, &[x]);
+        let (most, endless) = (self.word(0x7fff_ffff), self.word(0x7f80_0000));
+        let size = self.make(op::BITWISE_AND, word, &[bits, most]);
+        self.make(if is { op::U_LESS_EQUAL } else { op::U_GREATER }, bit, &[size, endless])
+    }
     fn whole(&mut self, x: Id, signed: bool, word: Id, bit: Id, real: Id) -> Id {
         let (low, high, limit, most) = if signed { (-2147483648.0f32, 2147483520.0f32, 2147483648.0f32, i32::MAX as u32) } else { (0.0, 4294967040.0, 4294967296.0, u32::MAX) };
         let (low, high, limit, most) = (self.real(low.to_bits()), self.real(high.to_bits()), self.real(limit.to_bits()), self.word(most));
@@ -1123,7 +1138,7 @@ impl Writer<'_> {
         if !signed {
             return r;
         }
-        let same = self.make(op::F_EQUAL, bit, &[x, x]);
+        let same = if self.v.keeps_nan { self.make(op::F_EQUAL, bit, &[x, x]) } else { self.is_number(x, true, word, bit) };
         let zero = self.word(0);
         self.make(op::SELECT, word, &[same, r, zero])
     }

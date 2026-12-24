@@ -112,7 +112,11 @@ pub fn tree(f: &Function) -> Tree {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let mut out = Out::default();
-    nest(Plan::new(&cfg, &loops, |_| vec![]), &mut Writer { f }, &mut out);
+    let passes_on = |b: Block| match f.blocks[b].term {
+        Term::Jump(_) => f.blocks[b].params.is_empty() && f.blocks[b].insts.iter().all(|i| f.insts[*i].op.is_const()),
+        _ => false,
+    };
+    nest(Plan::leaving_inside(&cfg, &loops, |_| vec![], passes_on), &mut Writer { f }, &mut out);
     let mut s = Shaper { ways: 0, inside: vec![] };
     let steps = flat(s.steps(out.items));
     Tree { steps, ways: s.ways }

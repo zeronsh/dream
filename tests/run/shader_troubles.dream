@@ -1,0 +1,32 @@
+use std.shader
+use std.shader.At
+use std.sync.Atomics
+
+fn third(x: u32) -> u32 {
+    if x == 3 { panic("three is too many") }
+    x / (x - 1)
+}
+
+@shader.kernel(64)
+fn divided(at: At, mut values: [u32]) {
+    values[at.index] = third(values[at.index])
+    assert values[at.index] < 7
+    let some = if values[at.index] == 1 { None } else { Some(4u32) }
+    values[at.index] = some.unwrap()
+}
+
+@shader.kernel(64)
+fn counted(at: At, values: [u32], counts: Atomics<u32>) {
+    counts.at((values[at.index] >> 24) as usize).add(1)
+}
+
+fn main()
+    needs Out
+{
+    for troubles in [divided.code().troubles, counted.code().troubles] {
+        for trouble in troubles.lines() {
+            if trouble.split_once(".dream:") is Some((_, said)) { Out.println(said) }
+        }
+        Out.println("")
+    }
+}

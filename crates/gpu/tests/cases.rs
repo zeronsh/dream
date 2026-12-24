@@ -150,3 +150,49 @@ b0:
         ));
     }
 }
+
+#[test]
+fn a_loop_with_two_ways_out_runs_its_last_round() {
+    agrees(
+        "func @main(v0: ptr) export {
+b0:
+  v1 = load.i8 v0 + 0 align 1
+  v2 = zext.i64 v1
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = fconst.f32 0x3f800000
+  jump b1(v2)
+b1(v6: i64):
+  v7 = sub v6, v4
+  v8 = addr v0 + v7 * 4 + 0
+  store v5, v8 + 0 align 4
+  v9 = cmp.ne v7, v4
+  br v9, b2, b3
+b2:
+  v10 = cmp.ne v7, v3
+  br v10, b1(v7), b3
+b3:
+  ret
+}
+",
+    );
+}
+
+#[test]
+fn bytes_back_and_words_forth_end_where_they_began() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8 v0 + 0 align 1
+  v2 = zext.i64 v1
+  v3 = iconst.i64 -1000
+  v4 = mul v2, v3
+  v5 = addr v0 + v2 * 1000 + 16
+  v6 = addr v5 + v4 * 1 + 0
+  v7 = load.i32 v6 + 0 align 4
+  v8 = zext.i64 v7
+  ret v8
+}
+",
+    );
+}

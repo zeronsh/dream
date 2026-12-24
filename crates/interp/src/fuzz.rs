@@ -2041,6 +2041,7 @@ impl Gen<'_> {
             scalar: self.r.chance(12),
             small: self.r.chance(15),
             narrow: self.f.attrs.narrow,
+            near: false,
             block: None,
             grows: 0,
             export: false,

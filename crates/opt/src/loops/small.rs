@@ -33,7 +33,7 @@ pub fn run(f: &mut Function, k: &mut Known) -> bool {
     for l in n.loops.loops.ids() {
         let parent = n.loops.loops[l].parent;
         let nested = n.loops.loops.iter().any(|x| x.parent == l);
-        if parent.is_some() && (taken.iter().any(|t| n.within(l, *t)) || !nested && !f.attrs.narrow) {
+        if parent.is_some() && (taken.iter().any(|t| n.within(l, *t)) || !nested && !f.counts_in_words()) {
             continue;
         }
         if let Some(w) = world(f, &n, l) {
@@ -138,7 +138,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
 }
 
 fn fitting(f: &Function, n: &Nest, top: LoopId, limit: i128, mut words: Vec<(LoopId, InstId, Value)>, others: &[(LoopId, Block, Value)]) -> Option<World> {
-    if !f.attrs.narrow || words.is_empty() {
+    if !f.counts_in_words() || words.is_empty() {
         return None;
     }
     let latch = |l: LoopId| n.shape[l].as_ref().unwrap().latch;

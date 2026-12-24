@@ -8,8 +8,8 @@ use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
-use dream_gpu::BEFORE;
-use dream_opt::{Opts, ipo::inline, optimize_with};
+use dream_gpu::simplified;
+use dream_opt::ipo::inline;
 
 pub const NAME: &str = "main";
 
@@ -304,7 +304,7 @@ pub fn prepared(c: &Module, entry: FuncId, way: Way) -> Result<Ready, String> {
     let mut m = wrapped(c, entry)?;
     let id = m.find("shader").unwrap();
     if way != Way::Plain {
-        optimize_with(&mut m, &Opts::default(), BEFORE);
+        simplified(&mut m);
     }
     if way == Way::Hidden {
         hide_constants(m.bodies[id].as_mut().unwrap());
@@ -336,7 +336,7 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
         Err(e) => return Native::Crashed(e),
     };
     let to = match which {
-        Engine::Vulkan => Target::Vulkan(Vulkan { exact: true, ..Vulkan::default() }),
+        Engine::Vulkan => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
         Engine::Chrome => Target::Text(Tongue::Wgsl),
     };
     let code = match ready.write(&interface(&ready), NAME, &to) {

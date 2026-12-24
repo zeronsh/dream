@@ -169,7 +169,7 @@ impl<'a> Body<'a> {
         if self.f.sig.conv == Conv::Interrupt {
             return false;
         }
-        if !self.f.attrs.narrow && crate::words::ONLY_NARROW.contains(&p.name) {
+        if !self.f.counts_in_words() && crate::words::ONLY_NARROW.contains(&p.name) {
             return false;
         }
         if self.ran.iter().any(|r| *r == (p.name, self.epoch)) || opts.skip.iter().any(|s| s == p.name) {

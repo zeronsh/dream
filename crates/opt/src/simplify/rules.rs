@@ -1213,7 +1213,7 @@ impl Simplifier<'_> {
             s -= 1;
         }
         let (m, bits) = (hi, n + s);
-        if self.f.attrs.narrow && n <= 32 && 128 - m.leading_zeros() + n > 64 {
+        if self.f.counts_in_words() && n <= 32 && 128 - m.leading_zeros() + n > 64 {
             let x = if w < 64 { self.cast(CastOp::Zext, Type::I64, a) } else { a };
             let shift = n + 63 - d.leading_zeros();
             let below = ((1u128 << shift) / d as u128) as u64;

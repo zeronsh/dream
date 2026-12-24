@@ -1,0 +1,10 @@
+12: index out of bounds
+6: three is too many
+7: integer overflow
+7: division by zero
+13: assertion failed
+15: unwrap of None
+
+19: index out of bounds
+19: `at` requires `index < self.len`
+

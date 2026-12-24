@@ -1,0 +1,465 @@
+use crate::places::{Places, Root};
+use dream_base::FxHashMap;
+use dream_ir::cfg::Cfg;
+use dream_ir::{BinOp, Block, Builder, Callee, Cc, Function, Hint, Inst, InstId, Module, Target, Term, Type, Value};
+
+#[derive(Clone, Copy)]
+struct Test {
+    cond: Value,
+    bad: bool,
+    fail: Block,
+    level: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Item {
+    Do(InstId, u32),
+    Ask(Test),
+}
+
+struct Atoms {
+    of: FxHashMap<Value, u64>,
+    known: FxHashMap<Atom, u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Atom {
+    Memory(Root),
+    Own(Value),
+}
+
+impl Atoms {
+    fn one(&mut self, a: Atom) -> u64 {
+        let n = self.known.len() as u32;
+        1 << (*self.known.entry(a).or_insert(n)).min(63)
+    }
+    fn of(&mut self, f: &Function, places: &Places, v: Value) -> u64 {
+        if let Some(k) = self.of.get(&v) {
+            return *k;
+        }
+        let mut all = 0;
+        match f.def_inst(v) {
+            _ if f.ty(v).is_ptr() && !matches!(f.def_inst(v), Some(Inst::Addr { .. })) => {}
+            Some(op) if op.is_const() => {}
+            Some(Inst::Load(_, p, ..)) if !places.of[p].roots.is_empty() => {
+                for r in &places.of[p].roots {
+                    all |= self.one(Atom::Memory(*r));
+                }
+            }
+            Some(op) if op.is_pure() => {
+                let mut from = vec![];
+                f.operands(&op, |x| from.push(x));
+                for x in from {
+                    all |= self.of(f, places, x);
+                }
+            }
+            _ => all = self.one(Atom::Own(v)),
+        }
+        self.of.insert(v, all);
+        all
+    }
+}
+
+pub fn twins(f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    let mut now: FxHashMap<Value, Value> = FxHashMap::default();
+    for &b in &cfg.rpo {
+        let params = f.blocks[b].params.clone();
+        if b == Function::ENTRY || params.len() < 2 {
+            continue;
+        }
+        let mut edges: Vec<Vec<Value>> = vec![];
+        for p in &cfg.preds[b] {
+            f.successors(*p, |t| {
+                if t.block == b {
+                    edges.push(f.vals[t.args].iter().map(|v| now.get(v).copied().unwrap_or(*v)).collect());
+                }
+            });
+        }
+        for k in 1..params.len() {
+            let twin = (0..k).find(|j| {
+                let own = [params[*j], params[k]];
+                f.ty(own[0]) == f.ty(own[1]) && !now.contains_key(&own[0]) && edges.iter().all(|args| args[*j] == args[k] || own.contains(&args[*j]) && own.contains(&args[k]))
+            });
+            if let Some(j) = twin {
+                now.insert(params[k], params[j]);
+            }
+        }
+    }
+    if now.is_empty() {
+        return;
+    }
+    let to = |v: Value| now.get(&v).copied().unwrap_or(v);
+    for &b in &cfg.rpo {
+        for i in f.blocks[b].insts.clone() {
+            f.map_operands(i, to);
+        }
+        f.map_term_operands(b, to);
+    }
+}
+
+const CHEAP: usize = 4;
+
+pub fn either(f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    for &b in cfg.rpo.iter().rev() {
+        while let Term::Br { cond, then, els, hint } = f.blocks[b].term {
+            let same = |f: &Function, x: Target, y: Target| x.block == y.block && f.vals[x.args] == f.vals[y.args];
+            let inner = |f: &Function, t: Target| {
+                let d = &f.blocks[t.block];
+                let is_own = t.block != b && t.args.is_empty() && d.params.is_empty() && !d.cold && cfg.preds[t.block].len() == 1;
+                let is_cheap = d.insts.iter().all(|i| f.insts[*i].op.is_pure() && !f.insts[*i].op.may_ub()) && d.insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() <= CHEAP;
+                if is_own && is_cheap { Some(d.term) } else { None }
+            };
+            let (next, op, first, then, els) = if let Some(Term::Br { cond: second, then: x, els: y, .. }) = inner(f, els)
+                && (same(f, x, then) || same(f, y, then))
+            {
+                let turned = !same(f, x, then);
+                (els.block, BinOp::Or, (second, turned), then, if turned { x } else { y })
+            } else if let Some(Term::Br { cond: second, then: x, els: y, .. }) = inner(f, then)
+                && (same(f, x, els) || same(f, y, els))
+            {
+                let turned = same(f, x, els);
+                (then.block, BinOp::And, (second, turned), if turned { y } else { x }, els)
+            } else {
+                break;
+            };
+            let insts = std::mem::take(&mut f.blocks[next].insts);
+            f.blocks[next].term = Term::Unreachable;
+            f.blocks[b].insts.extend(insts);
+            f.blocks[b].term = Term::None;
+            let mut to = Builder::at(f, b);
+            let (second, turned) = first;
+            let second = if turned {
+                let one = to.iconst(Type::B1, 1);
+                to.bin(BinOp::Xor, second, one)
+            } else {
+                second
+            };
+            let cond = to.bin(op, cond, second);
+            f.blocks[b].term = Term::Br { cond, then, els, hint };
+        }
+    }
+}
+
+fn told(f: &Function, b: Block) -> Option<(Callee, Value)> {
+    let mut found = None;
+    for i in &f.blocks[b].insts {
+        match f.insts[*i].op {
+            op if op.is_const() => {}
+            Inst::Call(to, args) if found.is_none() && f.insts[*i].count == 0 => found = Some((to, *f.vals[args].first()?)),
+            _ => return None,
+        }
+    }
+    found
+}
+
+fn is_fail(f: &Function, t: Target) -> bool {
+    let b = &f.blocks[t.block];
+    b.cold && t.args.is_empty() && b.params.is_empty() && matches!(b.term, Term::Ret(_)) && told(f, t.block).is_some()
+}
+
+fn combined(b: &mut Builder, op: BinOp, mut all: Vec<Value>) -> Value {
+    while all.len() > 1 {
+        all = all.chunks(2).map(|p| if let [x, y] = p { b.bin(op, *x, *y) } else { p[0] }).collect();
+    }
+    all[0]
+}
+
+struct Sum {
+    parts: [Value; 2],
+    is: Value,
+}
+
+fn sum_that_wraps(f: &Function, t: &Test) -> Option<Sum> {
+    let Some(Inst::Cmp(Cc::Ult, is, part)) = f.def_inst(t.cond) else { return None };
+    let Some(Inst::Bin(BinOp::Add, x, y)) = f.def_inst(is) else { return None };
+    (t.bad && f.ty(is) == Type::I32 && f.as_iconst(x).is_none() && f.as_iconst(y).is_none() && (part == x || part == y)).then_some(Sum { parts: [x, y], is })
+}
+
+fn index_too_large(f: &Function, t: &Test) -> Option<(Value, Value)> {
+    match f.def_inst(t.cond)? {
+        Inst::Cmp(Cc::Ult, i, n) if !t.bad && f.ty(i) == Type::I32 => Some((i, n)),
+        Inst::Cmp(Cc::Ule, n, i) if t.bad && f.ty(i) == Type::I32 => Some((i, n)),
+        _ => None,
+    }
+}
+
+fn any(f: &mut Function, at: Block, tests: &[Test]) -> Value {
+    let mut sums: Vec<Sum> = vec![];
+    let mut bounds: Vec<(Value, Vec<Value>)> = vec![];
+    let mut rest: Vec<Test> = vec![];
+    for t in tests {
+        if let Some(s) = sum_that_wraps(f, t) {
+            if sums.iter().all(|o| o.is != s.is) {
+                sums.push(s);
+            }
+        } else if let Some((i, n)) = index_too_large(f, t) {
+            match bounds.iter_mut().find(|b| b.0 == n) {
+                Some((_, all)) if all.contains(&i) => {}
+                Some((_, all)) => all.push(i),
+                None => bounds.push((n, vec![i])),
+            }
+        } else if rest.iter().all(|o| (o.cond, o.bad) != (t.cond, t.bad)) {
+            rest.push(*t);
+        }
+    }
+    let mut b = Builder::at(f, at);
+    let mut all: Vec<Value> = vec![];
+    for t in rest {
+        all.push(if t.bad {
+            t.cond
+        } else {
+            let one = b.iconst(Type::B1, 1);
+            b.bin(BinOp::Xor, t.cond, one)
+        });
+    }
+    let mut largest: FxHashMap<Vec<Value>, Value> = FxHashMap::default();
+    while !sums.is_empty() {
+        let times = |v: Value| sums.iter().filter(|s| s.parts.contains(&v)).count();
+        let shared = sums.iter().flat_map(|s| s.parts).fold(sums[0].parts[0], |best, v| if times(v) > times(best) { v } else { best });
+        let (own, others): (Vec<Sum>, Vec<Sum>) = sums.into_iter().partition(|s| s.parts.contains(&shared));
+        sums = others;
+        if let [s] = &own[..] {
+            all.push(b.cmp(Cc::Ult, s.is, s.parts[0]));
+            continue;
+        }
+        let parts: Vec<Value> = own.iter().map(|s| if s.parts[0] == shared { s.parts[1] } else { s.parts[0] }).collect();
+        let most = *largest.entry(parts).or_insert_with_key(|p| combined(&mut b, BinOp::UMax, p.clone()));
+        let sum = b.bin(BinOp::Add, most, shared);
+        all.push(b.cmp(Cc::Ult, sum, most));
+        for (_, indices) in &mut bounds {
+            if own.iter().all(|s| indices.contains(&s.is)) {
+                indices.retain(|i| own.iter().all(|s| s.is != *i));
+                indices.push(sum);
+            }
+        }
+    }
+    for (n, indices) in bounds {
+        let most = combined(&mut b, BinOp::UMax, indices);
+        all.push(b.cmp(Cc::Ule, n, most));
+    }
+    combined(&mut b, BinOp::Or, all)
+}
+
+fn tell(f: &mut Function, at: Block, tests: &[Test]) {
+    let numbers: Vec<(Callee, i64)> = tests.iter().map(|t| told(f, t.fail).map(|(to, k)| (to, f.as_iconst(k).unwrap())).unwrap()).collect();
+    let rets = f.sig.rets.clone();
+    let mut b = Builder::at(f, at);
+    let mut which = b.iconst(Type::I32, numbers[numbers.len() - 1].1);
+    for (t, (_, k)) in tests.iter().zip(&numbers).rev().skip(1) {
+        let k = b.iconst(Type::I32, *k);
+        let (yes, no) = if t.bad { (k, which) } else { (which, k) };
+        which = b.ins(Inst::Select(t.cond, yes, no));
+    }
+    b.call(numbers[0].0, &[], &[which]);
+    let nothing: Vec<Value> = rets.iter().map(|ty| if *ty == Type::F32 { b.f32(0.0) } else { b.iconst(*ty, 0) }).collect();
+    b.ret(&nothing);
+}
+
+fn chain(f: &Function, cfg: &Cfg, first: Block) -> (Vec<Item>, Vec<Block>) {
+    let (mut items, mut blocks) = (vec![], vec![first]);
+    let mut b = first;
+    loop {
+        items.extend(f.blocks[b].insts.iter().map(|i| Item::Do(*i, 0)));
+        let Term::Br { cond, then, els, .. } = f.blocks[b].term else { break };
+        let follows = |t: Target| t.args.is_empty() && f.blocks[t.block].params.is_empty() && cfg.preds[t.block].len() == 1 && t.block != first && !is_fail(f, t);
+        let (fail, next, bad) = if is_fail(f, then) && follows(els) {
+            (then.block, els.block, true)
+        } else if is_fail(f, els) && follows(then) {
+            (els.block, then.block, false)
+        } else {
+            break;
+        };
+        items.push(Item::Ask(Test { cond, bad, fail, level: 0 }));
+        blocks.push(next);
+        b = next;
+    }
+    (items, blocks)
+}
+
+pub fn together(m: &Module, f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    let places = Places::find(f);
+    let mut atoms = Atoms { of: FxHashMap::default(), known: FxHashMap::default() };
+    let mut taken = vec![false; f.blocks.len()];
+    let tells = |op: &Inst| matches!(op, Inst::Call(Callee::Func(g), _) if !m.decls[*g].attrs.pure_) || !matches!(op, Inst::Call(..)) && op.has_effect();
+    for &b in &cfg.rpo {
+        if taken[b.0 as usize] || f.blocks[b].cold {
+            continue;
+        }
+        let (items, blocks) = chain(f, &cfg, b);
+        blocks.iter().for_each(|b| taken[b.0 as usize] = true);
+        if blocks.len() < 3 {
+            continue;
+        }
+        let end = f.blocks[*blocks.last().unwrap()].term;
+        let end_span = f.blocks[*blocks.last().unwrap()].term_span;
+        for b in &blocks {
+            f.blocks[*b].insts.clear();
+            f.blocks[*b].term = Term::None;
+        }
+        let mut free = blocks[1..].iter().copied().collect::<std::collections::VecDeque<_>>();
+        let mut at = b;
+        let mut part = vec![];
+        for (k, item) in items.iter().enumerate() {
+            part.push(*item);
+            let is_told = matches!(item, Item::Do(i, _) if tells(&f.insts[*i].op));
+            if is_told || k + 1 == items.len() {
+                at = joined(f, &places, &mut atoms, std::mem::take(&mut part), is_told, at, &mut free);
+            }
+        }
+        f.blocks[at].term = end;
+        f.blocks[at].term_span = end_span;
+        free.into_iter().for_each(|b| f.blocks[b].term = Term::Unreachable);
+    }
+}
+
+fn joined(f: &mut Function, places: &Places, atoms: &mut Atoms, mut items: Vec<Item>, is_told: bool, mut at: Block, free: &mut std::collections::VecDeque<Block>) -> Block {
+    let mut levels: FxHashMap<Value, u32> = FxHashMap::default();
+    let mut asked: Vec<(u64, u32)> = vec![];
+    let mut most = 0;
+    let last = items.len() - 1;
+    let mut divided: Vec<InstId> = vec![];
+    for (n, item) in items.iter_mut().enumerate() {
+        match item {
+            Item::Do(i, level) => {
+                let node = f.insts[*i];
+                let mut from = vec![];
+                f.operands(&node.op, |v| from.push(v));
+                *level = from.iter().filter_map(|v| levels.get(v)).copied().max().unwrap_or(0);
+                let known_divisor = matches!(node.op, Inst::Bin(o, _, k) if o.is_div() && f.as_iconst(k).is_some_and(|k| k as i32 != 0 && k as i32 != -1));
+                if n == last && is_told {
+                    *level = asked.iter().map(|a| a.1 + 1).max().unwrap_or(0).max(most);
+                } else if node.op.may_ub() && !known_divisor {
+                    let mut near = from.iter().fold(0, |all, v| all | atoms.of(f, places, *v));
+                    let mut after = 0;
+                    loop {
+                        let old = near;
+                        for (with, level) in &asked {
+                            if with & near != 0 {
+                                near |= with;
+                                after = after.max(level + 1);
+                            }
+                        }
+                        if old == near {
+                            break;
+                        }
+                    }
+                    if after > *level {
+                        if matches!(node.op, Inst::Bin(BinOp::UDiv | BinOp::URem, ..)) {
+                            divided.push(*i);
+                        } else {
+                            *level = after;
+                        }
+                    }
+                }
+                most = most.max(*level);
+                for v in node.results() {
+                    levels.insert(v, *level);
+                }
+            }
+            Item::Ask(t) => {
+                t.level = levels.get(&t.cond).copied().unwrap_or(0);
+                most = most.max(t.level);
+                asked.push((atoms.of(f, places, t.cond), t.level));
+            }
+        }
+    }
+    let mut least: FxHashMap<Value, Value> = FxHashMap::default();
+    for i in divided {
+        let Inst::Bin(o, a, b) = f.insts[i].op else { unreachable!() };
+        let level = levels.get(&b).copied().unwrap_or(0);
+        let k = match least.get(&b) {
+            Some(k) => *k,
+            None => {
+                let one = f.make_inst(Inst::Iconst(Type::I32, 1), &[Type::I32], f.spans[i]);
+                let most = f.make_inst(Inst::Bin(BinOp::UMax, b, f.insts[one].first), &[Type::I32], f.spans[i]);
+                let here = items.iter().position(|x| matches!(x, Item::Do(x, _) if *x == i)).unwrap();
+                items.splice(here..here, [Item::Do(one, level), Item::Do(most, level)]);
+                f.insts[most].first
+            }
+        };
+        least.insert(b, k);
+        f.insts[i].op = Inst::Bin(o, a, k);
+    }
+    for level in 0..=most {
+        for x in &items {
+            if let Item::Do(i, l) = x
+                && *l == level
+            {
+                f.blocks[at].insts.push(*i);
+            }
+        }
+        let group: Vec<(usize, Test)> = items.iter().enumerate().filter_map(|(k, x)| if let Item::Ask(t) = x && t.level == level { Some((k, *t)) } else { None }).collect();
+        let Some(&(until, end)) = group.last() else { continue };
+        let earlier = items[..until].iter().any(|x| matches!(x, Item::Ask(t) if t.level >= level));
+        let next = free.pop_front().unwrap_or_else(|| f.add_block());
+        let (cond, bad, fail) = if !earlier {
+            (end.cond, end.bad, end.fail)
+        } else {
+            let fail = first_that_fails(f, &items[..=until], level);
+            let tests: Vec<Test> = group.iter().map(|g| g.1).collect();
+            let bad = any(f, at, &tests);
+            (bad, true, fail)
+        };
+        let (no, yes) = (Target { block: fail, args: Default::default() }, Target { block: next, args: Default::default() });
+        f.blocks[at].term = if bad { Term::Br { cond, then: no, els: yes, hint: Hint::None } } else { Term::Br { cond, then: yes, els: no, hint: Hint::None } };
+        at = next;
+    }
+    at
+}
+
+fn first_that_fails(f: &mut Function, items: &[Item], level: u32) -> Block {
+    let mut needed: Vec<Value> = items.iter().filter_map(|x| if let Item::Ask(t) = x && t.level > level { Some(t.cond) } else { None }).collect();
+    let mut again = vec![false; items.len()];
+    for (k, x) in items.iter().enumerate().rev() {
+        if let Item::Do(i, l) = x
+            && *l > level
+            && f.insts[*i].results().any(|v| needed.contains(&v))
+        {
+            again[k] = true;
+            f.operands(&f.insts[*i].op, |v| needed.push(v));
+        }
+    }
+    let cold = |f: &mut Function| {
+        let b = f.add_block();
+        f.blocks[b].cold = true;
+        b
+    };
+    let first = cold(f);
+    let mut at = first;
+    let mut now: FxHashMap<Value, Value> = FxHashMap::default();
+    let mut tests: Vec<Test> = vec![];
+    for (k, x) in items.iter().enumerate() {
+        match x {
+            Item::Do(i, _) if again[k] => {
+                let node = f.insts[*i];
+                if node.op.may_ub() && !tests.is_empty() {
+                    let (told, next) = (cold(f), cold(f));
+                    tell(f, told, &tests);
+                    let bad = any(f, at, &tests);
+                    Builder::at(f, at).br(bad, told, &[], next, &[]);
+                    tests.clear();
+                    at = next;
+                }
+                let tys: Vec<Type> = node.results().map(|v| f.ty(v)).collect();
+                let mut op = node.op;
+                if let Inst::Call(_, args) = &mut op {
+                    let own = f.vals[*args].to_vec();
+                    *args = f.vals.extend(own);
+                }
+                let new = f.make_inst(op, &tys, f.spans[*i]);
+                f.map_operands(new, |v| now.get(&v).copied().unwrap_or(v));
+                f.blocks[at].insts.push(new);
+                for (a, b) in node.results().zip(f.insts[new].results()) {
+                    now.insert(a, b);
+                }
+            }
+            Item::Ask(t) if t.level >= level => tests.push(Test { cond: now.get(&t.cond).copied().unwrap_or(t.cond), ..*t }),
+            _ => {}
+        }
+    }
+    tell(f, at, &tests);
+    first
+}

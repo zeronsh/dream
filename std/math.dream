@@ -3121,6 +3121,17 @@ fn small_ln_1p(x: f32) -> f32 {
     if y == 1.0 || y == f32.INFINITY { x } else { y.ln() * (x / (y - 1.0)) }
 }
 
+@inline
+fn card_product(x: f32, times: u32) -> f32 {
+    var product = 1.0f32
+    var base = x
+    for k in 0..7u32 {
+        if times >> k & 1 == 1 { product = product * base }
+        base = base * base
+    }
+    product
+}
+
 fn card_pow(x: f32, y: f32) -> f32 {
     if !(y.abs() < f32.INFINITY) {
         if x.abs() == 1.0 && (x == 1.0 || y == y) { return 1.0 }
@@ -3128,6 +3139,10 @@ fn card_pow(x: f32, y: f32) -> f32 {
         return if (x.abs() > 1.0) == (y > 0.0) { f32.INFINITY } else { 0.0 }
     }
     if y == 0.0 { return 1.0 }
+    if card_call<(f32,), bool>("gpu.known", (y,)) && y.trunc() == y && y.abs() <= 64.0 {
+        let product = card_product(x, y.abs() as u32)
+        return if y > 0.0 { product } else { 1.0 / product }
+    }
     if x > 0.0 { return card_call<(f32, f32), f32>("gpu.pow", (x, y)) }
     let size = x.abs()
     let is_whole = y.trunc() == y

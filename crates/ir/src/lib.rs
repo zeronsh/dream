@@ -569,6 +569,7 @@ pub struct FuncAttrs {
     pub small: bool,
     pub export: bool,
     pub narrow: bool,
+    pub near: bool,
     pub grows: u32,
     pub block: Option<BlockOp>,
     pub laws: Laws,
@@ -799,6 +800,9 @@ impl Function {
     }
     pub fn wrapped(&self, distance: i64) -> i64 {
         if self.attrs.narrow { distance as i32 as i64 } else { distance }
+    }
+    pub fn counts_in_words(&self) -> bool {
+        self.attrs.narrow || self.attrs.near
     }
     #[inline]
     pub fn ty(&self, v: Value) -> Type {

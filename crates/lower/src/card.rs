@@ -233,7 +233,10 @@ impl<'a> Cx<'a> {
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort);
         let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s))?;
-        let ready = dream_gpu::ready(&joined, shader)?;
+        let mut ready = dream_gpu::ready(&joined, shader)?;
+        if matches!(sort, Sort::Fragment) {
+            ready.leaves_early(0);
+        }
         let uses = ready.uses();
         let mut facts = vec![0, NOWHERE, NOWHERE, buffers as u8, pictures as u8];
         for (i, used) in inputs.iter_mut().zip(&uses) {
@@ -280,7 +283,7 @@ impl<'a> Cx<'a> {
             .iter()
             .map(|t| {
                 let place = self.place_of(self.sources.called(t.span));
-                let said = self.said_on_card.lock().unwrap().get(&t.span).map(|s| s.replace('\n', " "));
+                let said = self.said_on_card.lock().unwrap().get(&t.span).filter(|_| t.code == TrapCode::Panic).map(|s| s.replace('\n', " "));
                 let what = said.unwrap_or_else(|| told(t.code).to_string());
                 if place.is_empty() { what } else { format!("{place}: {what}") }
             })
