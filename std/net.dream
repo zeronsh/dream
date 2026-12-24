@@ -453,12 +453,6 @@ pub service Net {
     }
 }
 
-fn has_local_name(fd: usize) -> bool {
-    var words = [0u64; 16]
-    let at = addr_of_mut(mut words)
-    sys.name_of_socket(fd, false, at.address(), 128) >= 0 && sys.is_local_name(at.load()[0])
-}
-
 @raw
 pub fn read_part(file: File, from: u64, most: usize, mut room: [u8]) -> usize
     needs Fs
@@ -1046,7 +1040,7 @@ impl Net for OsNet {
         if !is_for_us || place >= min(count, MOST_INHERITED) { return None }
         let fd = 3 + place
         if !sys.listens(fd) || sys.take_inherited(fd) < 0 { return None }
-        Some(Listener { fd: fd as i32, local: has_local_name(fd) })
+        Some(Listener { fd: fd as i32 })
     }
     fn finish(self, socket: Socket)
         fails IoError

@@ -48,6 +48,8 @@ pub const WRITE_READY: u32 = sys.WRITABLE
 const REGISTERED: u32 = 4
 const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
+pub const COMES_IN_PIECES: u32 = sys.COMES_IN_PIECES
+pub const COMES_WHOLE: u32 = 64
 const LONGEST_STREAK: u32 = 32
 const MOST_EARS: u32 = 512
 const LARGEST_KEPT: usize = 1048576
@@ -1357,7 +1359,7 @@ impl Loop {
         if state.load() & REGISTERED == 0 {
             let result = sys.watch_file(self.events - 1, request.fd as usize)
             if result < 0 { return self.complete(f.address(), request.act()) }
-            state.store(state.load() | REGISTERED)
+            state.store(state.load() | REGISTERED | READ_READY | WRITE_READY)
         }
         let writing = request.code == WRITE
         state.store(state.load() & ~ready_marks(writing))
@@ -2207,7 +2209,7 @@ fn by_readiness(l: ptr<Loop>, request: Request) -> isize
             let result = request.attempt()
             if result == sys.in_progress() { return finish_connecting(l, request.fd) }
             if result != sys.again() {
-                if result > 0 && request.leaves_nothing(result as usize) {
+                if result > 0 && leaves_nothing(request, result as usize, state) {
                     state.store(state.load() & ~(marks & ~ENDED))
                 }
                 return result
@@ -2217,6 +2219,27 @@ fn by_readiness(l: ptr<Loop>, request: Request) -> isize
         let waited = wait_for_edge(l, request.fd, request.writes())
         if waited < 0 { return waited }
     }
+}
+
+fn leaves_nothing(request: Request, count: usize, state: ptr<u32>) -> bool
+    requires lent(state, 1)
+{
+    if !request.leaves_nothing(count) { return false }
+    if request.writes() { return true }
+    if state.load() & (COMES_IN_PIECES | COMES_WHOLE) == 0 {
+        state.store(state.load() | manner_of_coming(request.fd))
+    }
+    state.load() & COMES_IN_PIECES == 0
+}
+
+@internal
+pub fn manner_of_coming(fd: i32) -> u32 {
+    if sys.has_local_name(fd as usize) { COMES_IN_PIECES } else { COMES_WHOLE }
+}
+
+@internal
+pub fn registered_for(writing: bool) -> u32 {
+    if writing { REGISTERED } else { REGISTERED | WRITE_READY }
 }
 
 @internal
@@ -2244,7 +2267,7 @@ fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize
     if state.load() & REGISTERED == 0 {
         let result = sys.watch_file(l.peek().events - 1, fd as usize)
         if result < 0 { return result }
-        state.store(state.load() | REGISTERED)
+        state.store(state.load() | registered_for(writing))
     }
     while state.load() & ready_marks(writing) == 0 {
         if is_cancelled() { return sys.cancelled() }
