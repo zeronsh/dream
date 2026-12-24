@@ -694,6 +694,9 @@ impl<'a> Fcx<'a> {
                 }
             },
         };
+        if self.is_lang(t, self.cx.lang.range_from) && self.s.infer.kind(item) != Some(Kind::Int) {
+            self.require(item, TraitRef { def: self.cx.lang.int, args: &[] }, ispan);
+        }
         let mark = self.undo.len();
         let p = self.pattern(pat, item, by);
         self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "a `for` loop"), span: self.ast.pats[pat].span, ty: item });

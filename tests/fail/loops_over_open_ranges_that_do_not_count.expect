@@ -1,0 +1,33 @@
+error[E0240]: `Point` does not implement `Int`
+ --> tests/fail/loops_over_open_ranges_that_do_not_count.dream:6:14
+  |
+6 |     for _ in all {}
+  |              ^^^
+  = write `impl Int for Point`
+
+error[E0240]: `T` does not implement `Int`
+  --> tests/fail/loops_over_open_ranges_that_do_not_count.dream:10:14
+   |
+10 |     for _ in all {}
+   |              ^^^
+   = add the bound `T: Int`
+
+error[E0240]: `f64` does not implement `Int`
+  --> tests/fail/loops_over_open_ranges_that_do_not_count.dream:23:14
+   |
+23 |     for i in 0.0.. {
+   |              ^^^^^
+
+error[E0240]: `f64` does not implement `Int`
+  --> tests/fail/loops_over_open_ranges_that_do_not_count.dream:27:14
+   |
+27 |     for _ in from_a_half {
+   |              ^^^^^^^^^^^
+
+error[E0240]: `char` does not implement `Int`
+  --> tests/fail/loops_over_open_ranges_that_do_not_count.dream:30:14
+   |
+30 |     for c in 'a'.. {
+   |              ^^^^^
+
+5 errors; `dream explain E0240` tells more

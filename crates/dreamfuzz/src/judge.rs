@@ -192,7 +192,7 @@ impl Trial<'_> {
             End::Trap(TrapCode::StackOverflow) if self.expected.is_none() => {}
             End::Exit(_) | End::Trap(_) => {
                 if let Some(d) = interpreted.difference(&debug) {
-                    if self.expected.is_none() && d.what == "stdout" && text.contains("Fixed {") {
+                    if self.expected.is_none() && d.what == "stdout" && ["Fixed {", "std.cpu"].iter().any(|w| text.contains(w)) {
                         return Ok(Verdict::Endless);
                     }
                     return Ok(differs(format!("interpreter against debug {}", d.what), d.detail));

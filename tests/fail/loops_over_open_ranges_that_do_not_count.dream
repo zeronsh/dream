@@ -1,0 +1,39 @@
+struct Point {
+    x: i64
+}
+
+fn over_points(all: RangeFrom<Point>) {
+    for _ in all {}
+}
+
+fn over_anything<T: Copy>(all: RangeFrom<T>) {
+    for _ in all {}
+}
+
+fn first<T: Int>(from: T) -> T {
+    for i in from.. {
+        return i
+    }
+    from
+}
+
+fn main()
+    needs Out
+{
+    for i in 0.0.. {
+        Out.println("{i}")
+    }
+    let from_a_half = 0.5..
+    for _ in from_a_half {
+        break
+    }
+    for c in 'a'.. {
+        Out.println("{c}")
+    }
+    for i in 3u8.. {
+        if i == first(9u8) { break }
+    }
+    for i in 3.. {
+        if i == 6 { break }
+    }
+}
