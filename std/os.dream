@@ -1,8 +1,8 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_bsd,
-    on_freebsd, on_macos, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes,
-    thread_ptr
+    on_freebsd, on_macos, on_wasm, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr,
+    str_from_bytes, thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -2204,23 +2204,16 @@ impl Fs for OsFs {
         needs Alloc
         fails IoError
     {
-        let fd = open_listing(path.bytes())?
-        defer sys.close(fd)
-        var tour = Tour {}
+        let fd = open_listing(path.bytes())? as i32
+        var tour = Tour { descent: Descent { held: [Held { fd }] } }
         tour.path.extend(path.bytes())
         tour.path.push(b'/')
-        tour.visit(fd as i32, 1)?
+        let done = try tour.run()
+        tour.descent.close()
+        done?
         if !tour.listing.is_text { tour.files.sort() }
         move tour.files
     }
-}
-
-struct Level {
-    fd: i32
-    name: usize = 0
-    next: usize = 0
-    id: Option<(u64, u64)> = None
-    folders: Vec<u8> = []
 }
 
 const MOST_OPEN_LEVELS: usize = 64
@@ -2231,14 +2224,88 @@ fn folder_behind(fd: i32) -> (u64, u64)
 {
     var stat = [0u64; 18]
     let into = addr_of_mut(mut stat)
-    check(sys.describe_file(fd as usize, into.address()))?
+    retrying(|| sys.describe_file(fd as usize, into.address()))?
     let facts = sys.facts_in(into.load())
     (facts.device, facts.inode)
 }
 
+fn folder_above(fd: i32) -> i32
+    fails IoError
+{
+    let up = [b'.', b'.', 0]
+    retrying(|| sys.open_folder_inside(fd as usize, slice_ptr(up).address()))? as i32
+}
+
+struct Held {
+    fd: i32
+    id: Option<(u64, u64)> = None
+}
+
+struct Descent {
+    held: Vec<Held>
+    closed: usize = 0
+}
+
+impl Descent {
+    fn last(self) -> i32 { self.held[self.held.len - 1].fd }
+    fn close_farthest(mut self) -> bool
+        fails IoError
+    {
+        let far = self.closed
+        if on_wasm() || far + 1 >= self.held.len { return false }
+        let fd = self.held[far].fd
+        self.held[far] = Held { fd: -1, id: Some(folder_behind(fd)?) }
+        self.closed = far + 1
+        sys.close(fd as usize)
+        true
+    }
+    fn enter(mut self, name: usize) -> isize
+        needs Alloc
+        fails IoError
+    {
+        loop {
+            let fd = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd: self.last(), at: name })
+            if fd < 0 {
+                if IoError.from_errno(-fd as i32) is TooManyOpen && self.close_farthest()? {
+                    continue
+                }
+                return fd
+            }
+            self.held.push(Held { fd: fd as i32 })
+            if self.held.len - self.closed > MOST_OPEN_LEVELS { self.close_farthest()? }
+            return fd
+        }
+    }
+    fn leave(mut self)
+        fails IoError
+    {
+        let top = self.held.len - 1
+        let fd = self.held[top].fd
+        if self.held[top - 1].id is Some(id) {
+            let above = folder_above(fd)?
+            self.held[top - 1] = Held { fd: above }
+            self.closed = top - 1
+            if folder_behind(above)? != id { fail Busy }
+        }
+        sys.close(fd as usize)
+        self.held.pop()
+    }
+    fn close(self) {
+        for level in self.held { if level.fd >= 0 { sys.close(level.fd as usize) } }
+    }
+}
+
+struct Level {
+    name: usize = 0
+    next: usize = 0
+    folders: Vec<u8> = []
+}
+
 struct Removal {
-    levels: Vec<Level> = []
+    descent: Descent
+    levels: Vec<Level>
     refilled: usize = 0
+    missed: usize = 0
 }
 
 fn ignoring_missing(done: isize) -> bool
@@ -2252,58 +2319,59 @@ fn ignoring_missing(done: isize) -> bool
     }
 }
 
-fn remove_name(folder: i32, name: usize, flags: u32) -> bool
-    fails IoError
-{
-    let done = attempt_rarely(Request { code: REMOVE_INSIDE, fd: folder, at: name, flags })
-    ignoring_missing(done)?
-}
-
-fn folder_above(fd: i32) -> i32
-    fails IoError
-{
-    let up = [b'.', b'.', 0]
-    check(sys.open_folder_inside(fd as usize, slice_ptr(up).address()))? as i32
-}
-
 fn empty_folder(fd: i32, path: [u8], block: usize)
     needs Alloc
     fails IoError
 {
-    var removal = Removal { levels: [Level { fd }] }
+    var removal = Removal { descent: Descent { held: [Held { fd }] }, levels: [Level {}] }
     let done = try removal.run(block)
     if done is Err(e) { removal.blame(path, e) }
-    removal.close()
+    removal.descent.close()
     done?
 }
 
 impl Removal {
     fn top(self) -> usize { self.levels.len - 1 }
+    fn judge(mut self, name: usize, done: isize) -> bool
+        fails IoError
+    {
+        let gone = try ignoring_missing(done)
+        if gone is Err(_) { self.missed = name }
+        gone?
+    }
+    fn remove(mut self, name: usize, flags: u32) -> bool
+        fails IoError
+    {
+        let fd = self.descent.last()
+        self.judge(name, attempt_rarely(Request { code: REMOVE_INSIDE, fd, at: name, flags }))?
+    }
     fn descend(mut self, name: usize, place: usize) -> bool
         needs Alloc
         fails IoError
     {
-        let above = self.levels[self.top()].fd
-        let fd = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd: above, at: name })
-        if fd < 0 { return ignoring_missing(fd)? }
-        self.levels.push(Level { fd: fd as i32, name: place })
-        if self.levels.len > MOST_OPEN_LEVELS {
-            let far = self.levels.len - MOST_OPEN_LEVELS - 1
-            let left = self.levels[far].fd
-            self.levels[far].id = Some(folder_behind(left)?)
-            sys.close(left as usize)
-            self.levels[far].fd = -1
+        let done = self.descent.enter(name)?
+        if done >= 0 {
+            self.levels.push(Level { name: place })
+            return true
         }
-        true
+        if IoError.from_errno(-done as i32) is PermissionDenied {
+            let fd = self.descent.last()
+            let closed = Request { code: REMOVE_INSIDE, fd, at: name, flags: A_FOLDER }
+            if attempt_rarely(closed) >= 0 { return true }
+        }
+        self.judge(name, done)?
     }
     fn empty(mut self, block: usize)
         needs Alloc
         fails IoError
     {
         let top = self.top()
-        let fd = self.levels[top].fd
+        let fd = self.descent.last()
         loop {
-            let n = run(Request { code: LIST, fd, at: block, len: LISTING_BYTES })?
+            let n = run(Request { code: LIST, fd, at: block, len: LISTING_BYTES }) catch {
+                NotFound => return
+                e => fail e
+            }
             var at = block
             var entry = block
             while at < block + n {
@@ -2313,29 +2381,13 @@ impl Removal {
                 let place = sys.name_of_entry(entry)
                 let name = c_bytes(place)
                 if name == b"." || name == b".." { continue }
-                if sys.kind_of_entry(entry) == 4 || !remove_name(fd, place, 0)? {
+                if sys.kind_of_entry(entry) == 4 || !self.remove(place, 0)? {
                     self.levels[top].folders.extend(name)
                     self.levels[top].folders.push(0)
                 }
             }
             if n == 0 || sys.was_the_end(block, LISTING_BYTES, n, entry) { return }
         }
-    }
-    fn return_above(mut self) -> usize
-        needs Alloc
-        fails IoError
-    {
-        let top = self.top()
-        let (fd, name) = (self.levels[top].fd, self.levels[top].name)
-        if self.levels[top - 1].id is Some(id) {
-            let above = folder_above(fd)?
-            self.levels[top - 1].fd = above
-            self.levels[top - 1].id = None
-            if folder_behind(above)? != id { fail Busy }
-        }
-        sys.close(fd as usize)
-        if self.levels.pop() is Some(left) { left.folders.free() }
-        name
     }
     fn run(mut self, block: usize)
         needs Alloc
@@ -2350,17 +2402,23 @@ impl Removal {
                 self.levels[top].next += c_bytes(name).len + 1
                 if self.descend(name, next)? {
                     if self.top() > top { self.empty(block)? }
-                } else if !remove_name(self.levels[top].fd, name, 0)? {
+                } else if !self.remove(name, 0)? {
+                    self.missed = name
                     fail Busy
                 }
                 continue
             }
             if top == 0 { return }
-            let place = self.return_above()?
+            self.descent.leave()?
+            let place = self.levels[top].name
+            if self.levels.pop() is Some(left) { left.folders.free() }
             let name = slice_ptr(self.levels[top - 1].folders).address() + place
-            if !remove_name(self.levels[top - 1].fd, name, A_FOLDER)? {
+            if !self.remove(name, A_FOLDER)? {
                 self.refilled += 1
-                if self.refilled > MOST_REFILLED { fail NotEmpty }
+                if self.refilled > MOST_REFILLED {
+                    self.missed = name
+                    fail NotEmpty
+                }
                 self.levels[top - 1].next = place
             }
         }
@@ -2371,14 +2429,35 @@ impl Removal {
         defer whole.free()
         for i in 1..self.levels.len {
             whole.push(b'/')
-            let names = self.levels[i - 1].folders[self.levels[i].name..]
-            let end = names.find_bytes([0]) else { names.len }
-            whole.extend(names[..end])
+            whole.extend(c_bytes(
+                slice_ptr(self.levels[i - 1].folders).address() + self.levels[i].name
+            ))
+        }
+        if self.missed != 0 {
+            whole.push(b'/')
+            whole.extend(c_bytes(self.missed))
         }
         blame(whole, error)
     }
-    fn close(self) {
-        for level in self.levels { if level.fd >= 0 { sys.close(level.fd as usize) } }
+}
+
+fn remove_no_folder(whole: SystemPath, problem: isize)
+    fails IoError
+{
+    let is_closed = IoError.from_errno(-problem as i32) is PermissionDenied
+    if IoError.from_errno(-problem as i32) is NotFound ||
+        !is_closed && try ignoring_missing(problem) is Err(_)
+    {
+        fail failed_on(whole.address(), problem)
+    }
+    let done = attempt(Request {
+        code: REMOVE,
+        fd: HERE,
+        at: whole.address(),
+        flags: if is_closed { A_FOLDER } else { 0 }
+    })
+    if done < 0 && !(IoError.from_errno(-done as i32) is NotFound) {
+        fail failed_on(whole.address(), if is_closed { problem } else { done })
     }
 }
 
@@ -2390,13 +2469,8 @@ fn remove_tree(path: [u8])
     let whole = SystemPath.of(path)?
     var block: Blank<u64, 4096> = Blank.new()
     for i in 1..=TRIES {
-        let first = Request { code: OPEN_FOLDER_INSIDE, fd: HERE, at: whole.address() }
-        let fd = attempt_rarely(first)
-        if fd < 0 {
-            if ignoring_missing(fd)? { fail failure_of(first, fd) }
-            run_on(Request { code: REMOVE, fd: HERE, at: whole.address() })?
-            return
-        }
+        let fd = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd: HERE, at: whole.address() })
+        if fd < 0 { return remove_no_folder(whole, fd)? }
         empty_folder(fd as i32, path, block.start().address())?
         match try run_on(Request {
             code: REMOVE,
@@ -2404,7 +2478,7 @@ fn remove_tree(path: [u8])
             at: whole.address(),
             flags: A_FOLDER
         }) {
-            Ok(_) => return
+            Ok(_) | Err(NotFound) => return
             Err(NotEmpty) if i < TRIES => {}
             Err(e) => fail e
         }
@@ -2527,61 +2601,115 @@ fn listing_of(path: [u8]) -> Listing
     let fd = open_listing(path)?
     defer sys.close(fd)
     var all = Listing {}
-    all.read(fd as i32)?
+    all.read(fd as i32) catch {
+        e => {
+            blame(path, e)
+            fail e
+        }
+    }
     all
 }
 
+struct Visit {
+    first: usize
+    next: usize
+    names: usize
+    above: usize
+}
+
+fn path_of_file(above: [u8], name: [u8], is_text: bool) -> String
+    needs Alloc
+{
+    var whole: Vec<u8> = Vec.with_capacity(above.len + name.len)
+    whole.extend(above)
+    whole.extend(name)
+    if is_text { String { bytes: move whole } } else { String.from_utf8_lossy(move whole) }
+}
+
 struct Tour {
+    descent: Descent
+    visits: Vec<Visit> = []
     listing: Listing = Listing { for_paths: true }
     path: Vec<u8> = []
     files: Vec<String> = []
 }
 
 impl Tour {
-    fn visit(mut self, fd: i32, depth: usize)
+    fn begin(mut self)
         needs Alloc
         fails IoError
     {
-        let (first, start, above) = (self.listing.found.len, self.listing.names.len, self.path.len)
-        self.listing.read(fd)?
-        for i in first..self.listing.found.len {
-            let f = self.listing.found[i]
-            if f.kind != Directory {
-                let name = self.listing.name_of(f)
-                if self.listing.is_text {
-                    var whole: Vec<u8> = Vec.with_capacity(above + name.len)
-                    whole.extend(self.path)
-                    whole.extend(name)
-                    self.files.push(String { bytes: move whole })
-                } else {
-                    var whole = self.path.clone()
-                    whole.extend(name)
-                    self.files.push(String.from_utf8_lossy(move whole))
-                }
-                continue
+        let (first, names, above) = (self.listing.found.len, self.listing.names.len, self.path.len)
+        self.visits.push(Visit { first, next: first, names, above })
+        self.listing.read(self.descent.last()) catch {
+            NotFound if first > 0 => {
+                self.listing.found.truncate(first)
+                self.listing.names.truncate(names)
             }
-            let place = f.at as usize
-            let end = place + f.len as usize
-            self.path.extend(self.listing.names[place..end])
-            let inner = self.open_inside(fd, place, end - 1, depth)?
-            defer sys.close(inner as usize)
-            self.visit(inner, depth + 1)?
-            self.path.truncate(above)
+            e => {
+                blame(self.path[..above - 1], e)
+                fail e
+            }
         }
-        self.listing.found.truncate(first)
-        self.listing.names.truncate(start)
     }
-    fn open_inside(mut self, fd: i32, place: usize, end: usize, depth: usize) -> i32
+    fn enter(mut self, f: Found)
+        needs Alloc
         fails IoError
     {
-        if depth >= MOST_OPEN_LEVELS { return open_listing(self.path)? as i32 }
-        self.listing.names[end] = 0
-        let at = slice_ptr(self.listing.names).address() + place
-        let inner = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd, at })
-        if inner >= 0 { return inner as i32 }
-        let error = IoError.from_errno(-inner as i32)
-        blame(self.path[..self.path.len - 1], error)
-        fail error
+        let (above, place) = (self.path.len, f.at as usize)
+        let end = place + f.len as usize
+        self.path.extend(self.listing.names[place..end])
+        self.listing.names[end - 1] = 0
+        let done = try self.descent.enter(slice_ptr(self.listing.names).address() + place)
+        let error = match done {
+            Ok(fd) if fd >= 0 => return self.begin()?
+            Ok(problem) => IoError.from_errno(-problem as i32)
+            Err(e) => e
+        }
+        match error {
+            NotFound => {}
+            NotADirectory | TooManyLinks => {
+                let whole = self.path[..self.path.len - 1]
+                self.files.push(path_of_file(whole, [], self.listing.is_text))
+            }
+            e => {
+                blame(self.path[..self.path.len - 1], e)
+                fail e
+            }
+        }
+        self.path.truncate(above)
+    }
+    fn run(mut self)
+        needs Alloc
+        fails IoError
+    {
+        self.begin()?
+        loop {
+            let top = self.visits.len - 1
+            let Visit { first, next, names, above } = self.visits[top]
+            var i = next
+            while i < self.listing.found.len && !(self.listing.found[i].kind is Directory) {
+                let name = self.listing.name_of(self.listing.found[i])
+                self.files.push(path_of_file(self.path[..above], name, self.listing.is_text))
+                i += 1
+            }
+            if i < self.listing.found.len {
+                self.visits[top].next = i + 1
+                self.enter(self.listing.found[i])?
+                continue
+            }
+            if top == 0 { return }
+            self.listing.found.truncate(first)
+            self.listing.names.truncate(names)
+            self.visits.pop()
+            self.path.truncate(self.visits[top - 1].above)
+            self.descent.leave() catch {
+                e => {
+                    blame(self.path[..self.path.len - 1], e)
+                    fail e
+                }
+            }
+        }
     }
 }
 
@@ -3660,6 +3788,67 @@ test "a walk is in the order of the paths, and a listing in the order of the nam
     }
     Fs.save(deep, b"")?
     expect Fs.walk("{root}/deep")? == [deep.clone()]
+    Fs.remove_all("{root}/deep")?
+}
+
+fn exercise_deep_tree(root: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    const PIECES: usize = 6
+    for i in 0..PIECES {
+        let end: String = "{root}/{i}{"/a-name-of-a-folder".repeat(40)}"
+        Fs.create_dirs(end)?
+        Fs.save("{end}/file", b"")?
+        if i > 0 { Fs.rename("{root}/{i - 1}", "{end}/further")? }
+    }
+    let files = Fs.walk(root)?
+    expect files.len == PIECES && files[PIECES - 1].len > LONGEST_PATH && files.is_sorted()
+    Fs.remove_all(root)?
+    expect !Fs.exists(root)
+}
+
+test "a tree deeper than a path is long is walked and removed, with few open files too" {
+    if on_wasm() { return }
+    provide Fs = OsFs {}
+    let root = place_for_test("std-deep")
+    exercise_deep_tree(root)?
+    if on_windows() || on_bsd() { return }
+    let file = Fs.open("/dev/null")?
+    let few = file.number() as u64 + 4
+    Fs.close(move file)
+    var before = [0u64; 2]
+    let old = addr_of_mut(mut before).address()
+    expect sys.linux(302, 0, 7, 0, old, 0, 0) == 0
+    let limits = [few, before[1]]
+    let at = slice_ptr(limits).address()
+    expect sys.linux(302, 0, 7, at, 0, 0, 0) == 0
+    let done = try exercise_deep_tree(root)
+    expect sys.linux(302, 0, 7, old, 0, 0, 0) == 0
+    done?
+}
+
+test "a closed folder is removed when it is empty and named when it is not" {
+    provide Fs = OsFs {}
+    let root = place_for_test("std-closed")
+    let inner: String = "{root}/a/closed"
+    Fs.create_dirs(inner)?
+    let is_open = try Fs.set_mode(inner, 0) is Err(_) || try Fs.list(inner) is Ok(_)
+    Fs.remove_all(root)?
+    expect !Fs.exists(root)
+    if is_open { return }
+    Fs.create_dirs("{inner}/kept")?
+    Fs.set_mode(inner, 0)?
+    expect try Fs.remove_all(root) is Err(PermissionDenied) && Fs.failed_path() == inner
+    expect try Fs.walk(root) is Err(PermissionDenied) && Fs.failed_path() == inner
+    Fs.set_mode(inner, 0o500)?
+    expect try Fs.remove_all(root) is Err(PermissionDenied)
+    expect Fs.failed_path() == "{inner}/kept"
+    Fs.set_mode(inner, 0)?
+    expect try Fs.remove_all(inner) is Err(PermissionDenied) && Fs.failed_path() == inner
+    Fs.set_mode(inner, 0o700)?
+    Fs.remove_all(root)?
+    expect !Fs.exists(root)
 }
 
 fn exercise_buffers(path: str)
