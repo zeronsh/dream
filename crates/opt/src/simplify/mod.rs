@@ -837,13 +837,13 @@ impl<'a> Simplifier<'a> {
         let (mut p, mut k) = (p, k);
         let size = loop {
             match self.def(p) {
-                Inst::Addr { base, index: Value::NONE, disp, .. } => (p, k) = (base, k + disp as i64),
+                Inst::Addr { base, index: Value::NONE, disp, .. } => (p, k) = (base, k.wrapping_add(disp as i64)),
                 Inst::SlotAddr(s, d) => {
-                    k += d as i64;
+                    k = k.wrapping_add(d as i64);
                     break self.f.slots[s].size as u64;
                 }
                 Inst::GlobalAddr(g, d) => {
-                    k += d as i64;
+                    k = k.wrapping_add(d as i64);
                     break self.m.globals[g].data.len() as u64 + self.m.globals[g].zeroed;
                 }
                 _ => match self.f.values[p].def {
