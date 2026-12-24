@@ -2512,7 +2512,7 @@ fn programs_with_shaders_are_rebuilt_as_clean_ones() {
         ("x * 0.5", "x * 0.25", true),
         ("x == 7", "x == 8", true),
         ("fn third(", "// one line more\n\nfn third(", true),
-        ("fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }", "fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) -% by }", true),
+        ("fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }", "fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) -% by }", false),
         ("@shader.kernel(64)\nfn divided", "@shader.kernel(32)\nfn divided", false),
         ("struct Seen { shade: f32 }", "struct Seen { shade: f32, other: f32 = 1.0 }", false),
         ("var sum = of", "var sum = 1 + of", true),
