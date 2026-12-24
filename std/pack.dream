@@ -1,11 +1,13 @@
 use std.derive.{rebuild, variant_pattern}
-use std.intrinsics.is_copy
+use std.intrinsics.{is_copy, size_of}
 use std.macros.{Code, Field, Tokens, Type, Variant}
 use std.map.{Map, Set}
 use std.mem.Plain
 use std.time.{Duration, Time}
+use std.vec.vec_with_len
 
 const DEEPEST: usize = 1024
+const SPARE: usize = 65536
 
 pub enum PackError {
     TooShort { at: usize }
@@ -38,17 +40,33 @@ pub trait Pack {
     fn pack_all(values: [Self], mut out: Packer)
         needs Alloc
     {
-        for x in values { x.pack(mut out) }
+        for (i, x) in values.iter().enumerate() {
+            let start = out.bytes.len
+            x.pack(mut out)
+            if i == 0 && out.bytes.len == start && is_nothing<Self>() { return }
+        }
     }
     fn unpack_all(count: usize, mut from: Unpacker) -> Vec<Self>
         needs Alloc
         fails PackError
     {
-        var values: Vec<Self> = Vec.with_capacity(min(count, from.left()))
-        for _ in 0..count { values.push(unpack_as(mut from)?) }
+        let room = from.reserve(count, size_of<Self>())
+        var values: Vec<Self> = Vec.with_capacity(room)
+        for i in 0..count {
+            let start = from.at
+            values.push(unpack_as(mut from)?)
+            if from.at != start { continue }
+            if i == 0 && is_nothing<Self>() && count <= isize.MAX as usize {
+                return vec_with_len(count)
+            }
+            if from.reserve(1, max(size_of<Self>(), 1)) == 0 { fail from.no_such_value() }
+        }
+        from.release(room, size_of<Self>())
         values
     }
 }
+
+fn is_nothing<T>() -> bool { size_of<T>() == 0 && is_copy<T>() }
 
 pub fn unpack_as<T: Pack>(mut from: Unpacker) -> T
     needs Alloc
@@ -125,10 +143,19 @@ pub struct Unpacker {
     bytes: [u8]
     at: usize
     depth: usize = 0
+    spare: usize = SPARE
 }
 
 impl Unpacker {
-    pub fn of(bytes: [u8]) -> Unpacker { Unpacker { bytes, at: 0 } }
+    pub fn of(bytes: [u8]) -> Unpacker {
+        Unpacker { bytes, at: 0, spare: SPARE + min(bytes.len, usize.MAX / 16) * 8 }
+    }
+    fn reserve(mut self, count: usize, size: usize) -> usize {
+        let room = if size == 0 { 0 } else { min(count, self.spare / size) }
+        self.spare -= room * size
+        room
+    }
+    fn release(mut self, room: usize, size: usize) { self.spare += room * size }
     @inline
     pub fn left(self) -> usize { self.bytes.len -| self.at }
     @inline
@@ -483,11 +510,17 @@ impl<K: Pack + Hash + Eq, V: Pack> Pack for Map<K, V> {
         fails PackError
     {
         let count = from.count()?
-        var map: Map<K, V> = Map.with_capacity(min(count, from.left()))
+        let size = size_of<K>() + size_of<V>() + 1
+        let room = from.reserve(count, size)
+        var map: Map<K, V> = Map.with_capacity(room)
         for _ in 0..count {
+            let start = from.at
             let key: K = unpack_as(mut from)?
-            map.insert(move key, unpack_as(mut from)?)
+            if map.insert(move key, unpack_as(mut from)?) is Some(_) {
+                fail NoSuchValue { at: start }
+            }
         }
+        from.release(room, size)
         map
     }
     fn shape(mut out: Shape)
@@ -511,9 +544,8 @@ impl<K: Pack + Hash + Eq> Pack for Set<K> {
         needs Alloc
         fails PackError
     {
-        var set: Set<K> = Set.new()
-        for _ in 0..from.count()? { set.insert(unpack_as(mut from)?) }
-        set
+        let map: Map<K, ()> = unpack_as(mut from)?
+        Set { map: move map }
     }
     fn shape(mut out: Shape)
         needs Alloc
@@ -757,6 +789,33 @@ test "bytes that nest without an end are an error" {
     }
     let again: Tree = from_bytes(to_bytes(tree))?
     expect again == tree
+}
+
+@derive(Pack, Eq, Debug)
+struct Spot {}
+
+@derive(Pack, Debug)
+struct Wide { trees: Vec<Wide>, spots: Option<(Spot, ())> }
+
+test "a count that no bytes stand behind takes neither time nor memory" {
+    let most = [255u8, 255, 255, 255, 255, 255, 255, 255, 255]
+    let half = [255u8, 255, 255, 255, 255, 255, 255, 255, 127]
+    expect try from_bytes<Vec<Spot>>(most) is Err(NoSuchValue { .. })
+    let spots: Vec<(Spot, ())> = from_bytes(half)?
+    expect spots.len == isize.MAX as usize && to_bytes(spots) == half
+    expect try from_bytes<Set<()>>(half) is Err(NoSuchValue { at: 9 })
+    expect try from_bytes<Set<()>>([1]) is Ok(_)
+    var bytes: Vec<u8> = []
+    for _ in 0..400 { bytes.extend(half) }
+    for _ in 0..100000 { bytes.push(0) }
+    var memory: Vec<u8> = [0; 1 << 23]
+    provide Alloc = Fixed { buffer: mut memory }
+    expect try from_bytes<Wide>(bytes) is Err(TooShort { .. })
+}
+
+test "a key that comes twice is an error" {
+    expect try from_bytes<Set<u8>>([3, 7, 8, 7]) is Err(NoSuchValue { at: 3 })
+    expect try from_bytes<Map<u8, bool>>([2, 7, 0, 7, 0]) is Err(NoSuchValue { at: 3 })
 }
 
 test "a shape says what the bytes mean" {
