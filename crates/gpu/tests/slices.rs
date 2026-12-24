@@ -69,9 +69,57 @@ fn stays_inside(k: common::slices::Kernel) {
 }
 
 #[test]
-fn loops_whose_end_compares_nothing_stand_behind_a_choice() {
-    for seed in [731, 1789, 1890] {
-        stays_inside(generate(seed));
+fn a_loop_whose_end_compares_nothing_stands_behind_a_choice() {
+    use common::slices::{Use, kernel};
+    let text = "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b2
+b1:
+  v6 = load.i32 v1 + 8 align 4
+  v7 = zext.i64 v6
+  v8 = load.i32 v1 + 12 align 4
+  v9 = load.i32 v1 + 16 align 4
+  v10 = zext.i64 v0
+  v11 = addr v2 + v10 * 4 + 0
+  v12 = iconst.i32 0
+  v13 = iconst.i32 1
+  v14 = iconst.i32 2
+  jump b3(v12, v12)
+b2:
+  ret
+b3(v15: i32, v16: i32):
+  v17 = cmp.slt v15, v8
+  br v17, b4, b8
+b4:
+  v18 = cmp.sge v9, v14
+  br v18, b5(v12, v16), b7(v16)
+b5(v19: i32, v20: i32):
+  v21 = zext.i64 v9
+  v22 = cmp.ult v21, v7
+  check.bounds v22
+  v23 = addr v3 + v21 * 4 + 0
+  v24 = load.i32 v23 + 0 align 4
+  v25 = add v20, v24
+  v26 = add v19, v13
+  v27 = cmp.slt v26, v14
+  v28 = cmp.uge v25, v15
+  v29 = and v27, v28
+  br v29, b5(v26, v25), b7(v25)
+b7(v30: i32):
+  v31 = add v15, v13
+  jump b3(v31, v30)
+b8:
+  store v16, v11 + 0 align 4
+  ret
+}
+";
+    let (own, all) = ([0u8; 16], [3u8; 16]);
+    for turns in [0, 1, 3] {
+        for place in [0, 2, 3, 4, u32::MAX] {
+            stays_inside(kernel(text, 4, 4, &[(Use::Own, 4, &own), (Use::Read, 4, &all)], &[turns, place]));
+        }
     }
 }
 

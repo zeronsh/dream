@@ -78,6 +78,17 @@ struct Code<'a> {
     size: u32,
 }
 
+pub fn places(words: &[u32]) -> Vec<(u32, bool)> {
+    let code = Code::read(words).unwrap();
+    let buffers = code.vars.iter().filter(|v| matches!(v.2, 12 | 2));
+    buffers
+        .map(|&(id, ty, ..)| {
+            let Ty::Pointer(_, to) = code.types[ty as usize] else { unreachable!() };
+            (code.binding[&id], !code.locked.contains_key(&to))
+        })
+        .collect()
+}
+
 pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2]) -> Result<(), String> {
     let code = Code::read(words)?;
     let mut shared: HashMap<u32, Room> = HashMap::new();
@@ -676,6 +687,30 @@ impl<'a> Code<'a> {
                 5 => (x as i32).wrapping_abs() as u32,
                 8 => r.floor().to_bits(),
                 9 => r.ceil().to_bits(),
+                13 => plain(r.sin()),
+                14 => plain(r.cos()),
+                15 => plain(r.tan()),
+                16 => plain(r.asin()),
+                17 => plain(r.acos()),
+                18 => plain(r.atan()),
+                19 => plain(r.sinh()),
+                20 => plain(r.cosh()),
+                21 => plain(r.tanh()),
+                22 => plain(r.asinh()),
+                23 => plain(r.acosh()),
+                24 => plain(r.atanh()),
+                25 => {
+                    no |= r == 0.0 && s == 0.0;
+                    plain(r.atan2(s))
+                }
+                26 => {
+                    no |= r < 0.0 || r == 0.0 && s <= 0.0;
+                    plain(r.powf(s))
+                }
+                27 => plain(r.exp()),
+                28 => plain(r.ln()),
+                29 => plain(r.exp2()),
+                30 => plain(r.log2()),
                 31 => plain(r.sqrt()),
                 38 => x.min(y),
                 39 => (x as i32).min(y as i32) as u32,

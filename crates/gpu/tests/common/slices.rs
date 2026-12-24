@@ -53,6 +53,7 @@ struct Make<'a> {
     depth: u32,
     spans: u32,
     turns: u32,
+    counts: Vec<Value>,
 }
 
 pub fn generate(seed: u64) -> Kernel {
@@ -70,6 +71,10 @@ pub fn generate(seed: u64) -> Kernel {
         let kinds = [Type::I32, Type::I32, Type::I32, Type::I32, Type::F32, Type::I8, Type::I16, Type::I64];
         let fields: Vec<(Type, u32)> = match r.below(4) {
             _ if how == Use::Adds => vec![(Type::I32, 0)],
+            1 if r.chance(40) => {
+                let ty = r.pick(&[Type::I32, Type::F32]);
+                (0..r.range(2, 5) as u32).map(|k| (ty, k * 4)).collect()
+            }
             0 => {
                 let mut at = 0;
                 (0..r.range(2, 5))
@@ -130,7 +135,7 @@ pub fn generate(seed: u64) -> Kernel {
     let id = m.declare("shader", sig, FuncAttrs::default());
     let b = Builder::start(&mut f);
     let left = r.range(3, 22) as i32;
-    let mut x = Make { r, b, slices: slices.clone(), at: vec![], lens: vec![], vals: vec![], vars: vec![], homes: vec![], given: 0, outs: vec![], left, depth: 0, spans: 0, turns: 0 };
+    let mut x = Make { r, b, slices: slices.clone(), at: vec![], lens: vec![], vals: vec![], vars: vec![], homes: vec![], given: 0, outs: vec![], counts: vec![], left, depth: 0, spans: 0, turns: 0 };
     x.start();
     while x.left > 0 {
         x.step();
@@ -373,7 +378,7 @@ impl Make<'_> {
     }
     fn step(&mut self) {
         self.left -= 1;
-        match self.r.below(34) {
+        match self.r.below(48) {
             0..=5 => {
                 let all: Vec<usize> = (0..self.slices.len()).filter(|k| self.slices[*k].how != Use::Adds).collect();
                 let k = self.r.pick(&all);
@@ -387,7 +392,7 @@ impl Make<'_> {
                 let (p, ty, at) = self.place(k);
                 let v = self.of(ty);
                 if self.slices[k].how == Use::Adds {
-                    self.b.ins(Inst::AtomicRmw(RmwOp::Add, p, v, Order::Relaxed));
+                    self.shared(k, p, v);
                 } else {
                     self.b.store(v, p, at);
                 }
@@ -564,7 +569,212 @@ impl Make<'_> {
                 self.keep(ty, v);
             }
             32..=33 if self.depth < 3 => self.at_least_once(),
+            34..=35 => self.chosen_place(),
+            36..=37 => self.sum_of_many(),
+            38 => {
+                let (x, least, most) = (self.of(Type::I32), self.known(Type::I32), self.r.pick(&[127, 255, 255, 65535, 7]));
+                let most = self.b.iconst(Type::I32, most);
+                let (a, b) = if self.r.chance(50) { ((BinOp::SMax, least), (BinOp::SMin, most)) } else { ((BinOp::SMin, most), (BinOp::SMax, least)) };
+                let v = self.b.bin(a.0, x, a.1);
+                let v = if self.r.chance(70) { self.b.bin(b.0, v, b.1) } else { v };
+                let mask = self.r.pick(&[255, 255, 65535]);
+                let mask = self.b.iconst(Type::I32, mask);
+                let v = self.b.bin(BinOp::And, v, mask);
+                self.keep(Type::I32, v);
+            }
+            39..=40 => {
+                let x = self.of(Type::I32);
+                let d = match self.r.below(4) {
+                    0 => 1 << self.r.range(1, 31),
+                    1 => self.r.pick(&[3, 5, 6, 7, 10, 11, 255, 256, 257, 641, 1000, 65537]),
+                    _ => (self.r.int(32) as u32 >> self.r.below(31)).max(2),
+                };
+                let d = self.b.iconst(Type::I32, d as i32 as i64);
+                let op = self.r.pick(&[BinOp::UDiv, BinOp::URem, BinOp::SDiv, BinOp::SRem]);
+                let is_minus = self.b.f.as_iconst(d) == Some(-1);
+                let v = self.b.bin(if is_minus { BinOp::UDiv } else { op }, x, d);
+                self.keep(Type::I32, v);
+            }
+            41 => {
+                let (x, y) = (self.of(Type::I32), self.of(Type::I32));
+                let op = self.r.pick(&[BinOp::UMulHi, BinOp::SMulHi, BinOp::Rotl, BinOp::Rotr, BinOp::UAddSat, BinOp::USubSat, BinOp::SAddSat, BinOp::SSubSat]);
+                let v = self.b.bin(op, x, y);
+                self.keep(Type::I32, v);
+            }
+            42 => self.all_parts(),
+            43..=47 if self.depth < 4 => self.guarded(),
             _ => {}
+        }
+    }
+    fn shared(&mut self, k: usize, p: Value, v: Value) {
+        const ALL: [RmwOp; 6] = [RmwOp::Add, RmwOp::And, RmwOp::Or, RmwOp::Xor, RmwOp::Sub, RmwOp::Add];
+        let way = (self.slices[k].len + k as u32) as usize % ALL.len();
+        self.b.ins(Inst::AtomicRmw(ALL[way], p, v, Order::Relaxed));
+    }
+    fn chosen_place(&mut self) {
+        let writes = self.r.chance(25);
+        let fits = |s: &Slice| if writes { matches!(s.how, Use::Own | Use::Part) } else { s.how != Use::Adds };
+        let all: Vec<usize> = (0..self.slices.len()).filter(|k| fits(&self.slices[*k])).collect();
+        let k = self.r.pick(&all);
+        let same: Vec<usize> = all.into_iter().filter(|o| self.slices[*o].fields == self.slices[k].fields).collect();
+        let other = self.r.pick(&same);
+        let (p, ty, at) = self.place(k);
+        let c = self.condition();
+        let v = if self.r.chance(50) {
+            let (yes, end) = (self.b.block(), self.b.block());
+            let to = self.b.f.add_param(end, Type::PTR);
+            self.b.br(c, yes, &[], end, &[p]);
+            self.b.switch_to(yes);
+            let vals = self.vals.len();
+            let (q, ..) = self.place(other);
+            self.vals.truncate(vals);
+            self.b.jump(end, &[q]);
+            self.b.switch_to(end);
+            to
+        } else {
+            let (q, ..) = self.place(other);
+            if other == k && self.r.chance(40) {
+                let cc = self.r.pick(&[Cc::Eq, Cc::Ne, Cc::Ult, Cc::Uge]);
+                let v = self.b.cmp(cc, p, q);
+                let v = self.b.cast(CastOp::Zext, Type::I32, v);
+                self.keep(Type::I32, v);
+            }
+            self.b.ins(Inst::Select(c, p, q))
+        };
+        if writes {
+            let x = self.of(ty);
+            self.b.store(x, v, at);
+        } else {
+            let x = self.b.load(ty, v, at);
+            self.keep(ty, x);
+        }
+    }
+    fn asked_of(&mut self, v: Value) -> Value {
+        let ty = if self.r.chance(30) { Type::I64 } else { Type::I32 };
+        let widen = self.r.pick(&[CastOp::Zext, CastOp::Zext, CastOp::Sext]);
+        let x = if ty == Type::I64 { self.b.cast(widen, ty, v) } else { v };
+        let y = match self.r.below(4) {
+            0 => {
+                let k = self.r.pick(&self.lens.clone());
+                if ty == Type::I64 { k } else { self.b.cast(CastOp::Trunc, ty, k) }
+            }
+            1 => self.of(ty),
+            _ => {
+                let k = self.r.below(8) as i64;
+                self.b.iconst(ty, k)
+            }
+        };
+        let cc = self.r.pick(&[Cc::Ne, Cc::Ne, Cc::Eq, Cc::Ult, Cc::Ule, Cc::Ugt, Cc::Uge, Cc::Slt, Cc::Sle, Cc::Sgt, Cc::Sge]);
+        if self.r.chance(30) { self.b.cmp(cc.swap(), y, x) } else { self.b.cmp(cc, x, y) }
+    }
+    fn guarded(&mut self) {
+        let count = self.counts.last().copied().filter(|_| self.r.chance(65));
+        let mut v = count.unwrap_or_else(|| self.of(Type::I32));
+        if self.b.f.ty(v) != Type::I32 {
+            v = self.b.cast(CastOp::Trunc, Type::I32, v);
+        }
+        if self.r.chance(25) {
+            let k = self.r.below(5) as i64 - 2;
+            let k = self.b.iconst(Type::I32, k);
+            v = self.b.bin(BinOp::Add, v, k);
+        }
+        let mut c = self.asked_of(v);
+        if self.r.chance(35) {
+            let other = self.asked_of(v);
+            let op = self.r.pick(&[BinOp::And, BinOp::And, BinOp::Or]);
+            c = self.b.bin(op, c, other);
+        }
+        if self.r.chance(20) {
+            let one = self.b.iconst(Type::B1, 1);
+            c = self.b.bin(BinOp::Xor, c, one);
+        }
+        if self.r.chance(20) {
+            let other = self.known(Type::I32);
+            let (x, y) = if self.r.chance(70) { (v, other) } else { (other, v) };
+            let v = self.b.ins(Inst::Select(c, x, y));
+            return self.reached(v);
+        }
+        let (yes, no, end) = (self.b.block(), self.b.block(), self.b.block());
+        self.b.br(c, yes, &[], no, &[]);
+        self.b.switch_to(yes);
+        let vals = self.vals.len();
+        self.reached(v);
+        self.vals.truncate(vals);
+        self.b.jump(end, &[]);
+        self.b.switch_to(no);
+        if self.r.chance(35) {
+            self.reached(v);
+            self.vals.truncate(vals);
+        }
+        self.b.jump(end, &[]);
+        self.b.switch_to(end);
+    }
+    fn reached(&mut self, v: Value) {
+        let all: Vec<usize> = (0..self.slices.len()).filter(|k| matches!(self.slices[*k].how, Use::Read | Use::Part)).collect();
+        if all.is_empty() {
+            return;
+        }
+        let k = self.r.pick(&all);
+        let i = self.b.cast(CastOp::Zext, Type::I64, v);
+        let i = if self.r.chance(25) {
+            let by = self.r.pick(&[1, -1]);
+            let by = self.b.i64(by);
+            self.b.bin(BinOp::Add, i, by)
+        } else {
+            i
+        };
+        let c = self.b.cmp(Cc::Ult, i, self.lens[k]);
+        self.traps(Inst::Check(c, TrapCode::Bounds));
+        let (ty, at) = self.r.pick(&self.slices[k].fields.clone());
+        let p = self.b.addr(self.at[k], i, self.slices[k].size, 0);
+        let var = self.vars.iter().find(|x| x.0 == ty).map(|x| x.1);
+        if self.slices[k].how == Use::Part && self.r.chance(50) {
+            let v = self.of(ty);
+            self.b.store(v, p, at as i32);
+        } else {
+            let x = self.b.load(ty, p, at as i32);
+            match var {
+                Some(var) => self.b.store(x, var, 0),
+                None => self.keep(ty, x),
+            }
+        }
+    }
+    fn sum_of_many(&mut self) {
+        let mut sum = self.of(Type::I32);
+        let bits = self.r.pick(&[0xff_ffff, 0xffff, 0x7fff_ffff, -1]);
+        let bits = self.b.iconst(Type::I32, bits);
+        for _ in 0..self.r.range(2, 6) {
+            let v = self.of(Type::I32);
+            let v = if self.r.chance(70) { self.b.bin(BinOp::And, v, bits) } else { v };
+            sum = self.traps_with(Inst::Ck(CkOp::UAdd, sum, v));
+            if self.r.chance(20) {
+                self.keep(Type::I32, sum);
+            }
+        }
+        self.keep(Type::I32, sum);
+        let wide = self.b.cast(CastOp::Zext, Type::I64, sum);
+        self.keep(Type::I64, wide);
+    }
+    fn all_parts(&mut self) {
+        let all: Vec<usize> = (0..self.slices.len()).filter(|k| self.slices[*k].how != Use::Adds && self.slices[*k].fields.len() > 1).collect();
+        if all.is_empty() {
+            return;
+        }
+        let k = self.r.pick(&all);
+        let fields = self.slices[k].fields.clone();
+        let (p, ..) = self.place(k);
+        let mut read: Vec<Value> = fields.iter().map(|(ty, at)| self.b.load(*ty, p, *at as i32)).collect();
+        for (v, (ty, _)) in read.clone().into_iter().zip(&fields) {
+            self.keep(*ty, v);
+        }
+        if matches!(self.slices[k].how, Use::Own | Use::Part) {
+            if self.r.chance(50) {
+                read.rotate_left(1);
+            }
+            for (v, (ty, at)) in read.into_iter().zip(&fields) {
+                let v = if self.b.f.ty(v) == *ty && self.r.chance(70) { v } else { self.of(*ty) };
+                self.b.store(v, p, *at as i32);
+            }
         }
     }
     fn whole(&mut self) {
@@ -623,21 +833,33 @@ impl Make<'_> {
         let (body, next, end) = (self.b.block(), self.b.block(), self.b.block());
         let many = self.r.range(1, if self.depth == 0 { 12 } else { 4 }) as i64;
         let falls = self.r.chance(40);
-        let start = self.b.iconst(Type::I32, if falls { many } else { 0 });
+        let zero = self.b.iconst(Type::I32, 0);
+        let many = if self.r.chance(60) {
+            self.b.iconst(Type::I32, many)
+        } else {
+            let (v, few, one) = (self.of(Type::I32), self.b.iconst(Type::I32, 3), self.b.iconst(Type::I32, 1));
+            let v = self.b.bin(BinOp::And, v, few);
+            self.b.bin(BinOp::Add, v, one)
+        };
+        let start = if falls { many } else { zero };
         let i = self.b.f.add_param(body, Type::I32);
         self.b.jump(body, &[start]);
         self.b.switch_to(body);
         let vals = self.vals.len();
         self.keep(Type::I32, i);
         self.outs.push(if self.r.chance(50) { end } else { next });
+        self.counts.push(i);
         self.inside(6);
+        self.counts.pop();
         self.outs.pop();
         self.b.jump(next, &[]);
         self.b.switch_to(next);
         let one = self.b.iconst(Type::I32, if falls { -1 } else { 1 });
         let n = self.b.bin(BinOp::Add, i, one);
-        let last = self.b.iconst(Type::I32, if falls { 0 } else { many });
-        let mut c = self.b.cmp(if falls { Cc::Sgt } else { Cc::Slt }, n, last);
+        let last = if falls { zero } else { many };
+        let cc = if self.r.chance(30) { Cc::Ne } else if falls { self.r.pick(&[Cc::Sgt, Cc::Ugt]) } else { self.r.pick(&[Cc::Slt, Cc::Ult]) };
+        let asked = if self.r.chance(30) { i } else { n };
+        let mut c = self.b.cmp(cc, asked, last);
         if self.r.chance(50) {
             let other = self.condition();
             c = self.b.bin(BinOp::And, c, other);
@@ -686,13 +908,19 @@ impl Make<'_> {
             _ => self.of(ty),
         };
         let start = if self.r.chance(60) { self.b.iconst(ty, 0) } else { self.of(ty) };
-        let step = self.r.pick(&[1, 1, 1, 1, 2, 3]);
         let signed = self.r.chance(35);
         let many = self.b.iconst(ty, if self.depth == 0 { 14 } else { 5 });
         let far = self.b.bin(BinOp::Add, start, many);
         let caps = self.r.chance(55);
-        let limit = if caps { self.b.bin(if signed { BinOp::SMin } else { BinOp::UMin }, limit, far) } else { limit };
+        let is_met = self.r.chance(15);
+        let limit = if is_met {
+            let few = self.b.iconst(ty, 7);
+            let more = self.b.bin(BinOp::And, limit, few);
+            self.b.bin(BinOp::Add, start, more)
+        } else if caps { self.b.bin(if signed { BinOp::SMin } else { BinOp::UMin }, limit, far) } else { limit };
+        let step = if is_met { 1 } else { self.r.pick(&[1, 1, 1, 1, 2, 3]) };
         let cc = match (signed, self.r.chance(15)) {
+            _ if is_met => Cc::Ne,
             (true, false) => Cc::Slt,
             (true, true) => Cc::Sle,
             (false, false) => Cc::Ult,
@@ -711,7 +939,9 @@ impl Make<'_> {
         let vals = self.vals.len();
         self.keep(ty, i);
         self.outs.push(if self.r.chance(50) { end } else { next });
+        self.counts.push(i);
         self.inside(6);
+        self.counts.pop();
         self.outs.pop();
         self.b.jump(next, &[]);
         self.b.switch_to(next);
