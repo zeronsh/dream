@@ -1,0 +1,150 @@
+use std.time.Instant
+use std.traits.min
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state >> 20
+    }
+}
+
+const NAMES: [str; 10] = [
+    "build",
+    "hit in order",
+    "hit",
+    "hit, one by one",
+    "miss",
+    "iterate",
+    "change",
+    "remove and insert",
+    "remove all",
+    "build, room given"
+]
+
+struct Times { least: [u64; 10] }
+
+impl Times {
+    fn note(mut self, which: usize, since: Instant)
+        needs Clock
+        requires which < 10
+    {
+        self.least[which] = min(self.least[which], Clock.now().since(since).nanos as u64)
+    }
+}
+
+trait Key: Hash + Eq + Clone {
+    fn made(x: u64) -> Self needs Alloc
+    fn number(self) -> u64
+}
+
+impl Key for u64 {
+    fn made(x: u64) -> u64 needs Alloc { x }
+    fn number(self) -> u64 { self }
+}
+
+impl Key for String {
+    fn made(x: u64) -> String needs Alloc { "key {x}" }
+    fn number(self) -> u64 { self.len as u64 }
+}
+
+fn measure<K: Key>(count: usize, times: usize, mut all: Times) -> u64
+    needs Alloc, Clock
+{
+    var sum = 0u64
+    var dice = Dice { state: 1 }
+    var keys: Vec<K> = []
+    var others: Vec<K> = []
+    for _ in 0..count {
+        let x = dice.next()
+        keys.push(K.made(x))
+        others.push(K.made(x +% 1))
+    }
+    var order: Vec<u32> = []
+    for i in 0..count { order.push(i as u32) }
+    for i in 0..count { order.swap(i, dice.next() as usize % count) }
+    var mixed: Vec<K> = []
+    var mixed_others: Vec<K> = []
+    for i in order {
+        mixed.push(keys[i as usize].clone())
+        mixed_others.push(others[i as usize].clone())
+    }
+    for _ in 0..times {
+        let a = Clock.now()
+        var map: Map<K, u64> = Map.new()
+        for k in keys { map.insert(k.clone(), 1) }
+        all.note(0, a)
+        let b = Clock.now()
+        for k in keys { if map.get(k) is Some(v) { sum +%= v } }
+        all.note(1, b)
+        let c = Clock.now()
+        for k in mixed { if map.get(k) is Some(v) { sum +%= v } }
+        all.note(2, c)
+        let d = Clock.now()
+        var at = 0usize
+        for _ in 0..count {
+            let v = map.get(mixed[at]).or(0)
+            at = at + v as usize
+            sum +%= v
+        }
+        all.note(3, d)
+        let e = Clock.now()
+        for k in mixed_others { if map.get(k) is Some(v) { sum +%= v } }
+        all.note(4, e)
+        let f = Clock.now()
+        for (k, v) in map.iter() { sum +%= k.number() ^ v }
+        all.note(5, f)
+        let g = Clock.now()
+        for k in mixed { map.change(k) |mut v| { v += 1 } }
+        all.note(6, g)
+        let h = Clock.now()
+        for i in 0..count {
+            map.remove(mixed[i])
+            map.insert(mixed_others[i].clone(), 1)
+        }
+        all.note(7, h)
+        let j = Clock.now()
+        for k in mixed_others { if map.remove(k) is Some(v) { sum +%= v } }
+        all.note(8, j)
+        let l = Clock.now()
+        var given: Map<K, u64> = Map.with_capacity(count)
+        for k in keys { given.insert(k.clone(), 1) }
+        all.note(9, l)
+        sum +%= given.len as u64
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Out, Alloc, Clock
+{
+    let kind = args[1]
+    let count = args[2].to_usize() else { 1000 }
+    if kind == "peak text" {
+        var map: Map<String, u64> = Map.new()
+        var dice = Dice { state: 1 }
+        for i in 0..count { map.insert(String.made(dice.next()), i as u64) }
+        Out.println("{map.len}")
+        return
+    }
+    if kind == "peak" {
+        var map: Map<u64, u64> = Map.new()
+        var dice = Dice { state: 1 }
+        for i in 0..count { map.insert(dice.next(), i as u64) }
+        Out.println("{map.len}")
+        return
+    }
+    let times = args[3].to_usize() else { 10 }
+    var all = Times { least: [u64.MAX; 10] }
+    let sum = if kind == "text" {
+        measure<String>(count, times, mut all)
+    } else {
+        measure<u64>(count, times, mut all)
+    }
+    for i in 0..10usize {
+        let tenths = all.least[i] * 10 / count as u64
+        Out.println("{NAMES[i]}\t{tenths / 10}.{tenths % 10}")
+    }
+    Out.println("sum\t{sum}")
+}

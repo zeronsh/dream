@@ -1,0 +1,109 @@
+use std.hash.{Hash, Hasher}
+
+struct Near { n: u64 }
+
+impl Hash for Near {
+    fn hash(self, mut h: Hasher) { h.word(self.n / 40) }
+}
+
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { self.n == other.n }
+}
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        self.state % sides
+    }
+}
+
+fn numbers(count: u64, given: usize)
+    needs Alloc
+{
+    var d = Dice { state: count + 1 }
+    var map: Map<u64, (u64, u64)> = Map.with_capacity(given)
+    for i in 0..count {
+        map.insert(i *% 0x9e37_79b9, (i, ~i))
+        if d.roll(8) == 0 { map.remove(d.roll(i + 1) *% 0x9e37_79b9) }
+        if i & (i -% 1) == 0 { check(map, i) }
+    }
+    check(map, count)
+    let copy = map.clone()
+    check(copy, count)
+    assert copy == map
+}
+
+fn check(map: Map<u64, (u64, u64)>, last: u64) {
+    var found = 0usize
+    for i in 0..last + 1 {
+        if map.get(i *% 0x9e37_79b9) is Some(v) {
+            assert v.0 == i && v.1 == ~i
+            found += 1
+        }
+    }
+    assert found == map.len
+    var seen = 0usize
+    for (k, v) in map.iter() {
+        assert k == v.0 *% 0x9e37_79b9
+        seen += 1
+    }
+    assert seen == map.len
+}
+
+fn texts(count: usize)
+    needs Alloc
+{
+    var map: Map<String, usize> = Map.new()
+    for i in 0..count { map.insert("{i} of a text that is long enough {i % 7}", i) }
+    for i in 0..count {
+        let key = "{i} of a text that is long enough {i % 7}"
+        assert map.get(key) == Some(i)
+        if i % 3 == 0 {
+            let gone = map.remove(key)
+            assert gone == Some(i)
+        }
+    }
+    assert map.len == count - count.div_ceil(3)
+}
+
+fn crowds(count: u64)
+    needs Alloc
+{
+    var map: Map<Near, u64> = Map.new()
+    for i in 0..count { map.insert(Near { n: i }, i * 3) }
+    for i in 0..count { assert map.get(Near { n: i }) == Some(i * 3) }
+    for i in 0..count {
+        if i % 2 == 0 {
+            let gone = map.remove(Near { n: i })
+            assert gone == Some(i * 3)
+        }
+    }
+    for i in 0..count { assert map.contains(Near { n: i }) == (i % 2 == 1) }
+}
+
+fn again(rounds: usize) -> usize
+    needs Alloc
+{
+    var total = 0usize
+    for i in 0..rounds {
+        var map: Map<u64, u64> = Map.new()
+        for n in 0..20000u64 { map.insert(n *% 0x9e37_79b9, n + i as u64) }
+        total += map.len
+    }
+    total
+}
+
+fn main()
+    needs Alloc, Out
+{
+    numbers(150_000, 0)
+    numbers(5_000, 700)
+    numbers(17, 16)
+    texts(60_000)
+    crowds(20_000)
+    Out.println("{again(3)}")
+}
