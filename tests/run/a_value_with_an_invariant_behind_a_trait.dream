@@ -1,0 +1,48 @@
+use std.alloc.Heap
+
+struct Shown {
+    items: Vec<i64>
+    at: usize
+    invariant self.at < self.items.len
+}
+
+trait Now {
+    fn now(self) -> i64
+    fn next(mut self)
+}
+
+impl Now for Shown {
+    fn now(self) -> i64 { self.items[self.at] }
+    fn next(mut self) { self.at = if self.at + 1 < self.items.len { self.at + 1 } else { 0 } }
+}
+
+fn read(n: any Now) -> i64 { n.now() }
+fn turn(mut n: any Now) { n.next() }
+
+fn last(move items: Vec<i64>) -> any Now
+    needs Alloc
+    requires items.len > 0
+{
+    let at = items.len - 1
+    var s = Shown { move items, at }
+    s.at = 0
+    s.items.push(9)
+    s.at = s.items.len - 1
+    move s
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var n = last([4, 5, 6])
+    Out.println("{read(n)}")
+    turn(mut n)
+    Out.println("{n.now()}")
+    var s = Shown { items: [1, 2], at: 0 }
+    turn(mut s)
+    turn(mut s)
+    turn(mut s)
+    let many: Vec<any Now> = [move s, move n]
+    for m in many { Out.println("{m.now()}") }
+}

@@ -1,0 +1,101 @@
+use std.alloc.Heap
+
+struct Shown {
+    items: Vec<i64>
+    at: usize
+    invariant self.at < self.items.len
+}
+
+trait Now {
+    fn now(self) -> i64
+}
+
+impl Now for Shown {
+    fn now(self) -> i64 { self.items[self.at] }
+}
+
+struct Panel { top: any Now }
+
+fn shown() -> Shown
+    needs Alloc
+{
+    Shown { items: [1, 2, 3], at: 1 }
+}
+
+fn read(n: any Now) -> i64 { n.now() }
+
+fn made() -> any Now
+    needs Alloc
+{
+    var s = shown()
+    s.at = 90000000
+    s
+}
+
+fn all() -> Iter<any Now>
+    needs Alloc
+{
+    var s = shown()
+    s.at = 90000000
+    yield move s
+}
+
+fn right() -> i64
+    needs Alloc
+{
+    var s = shown()
+    s.items.push(4)
+    s.at = s.items.len - 1
+    let one = read(s)
+    let n: any Now = move s
+    one + n.now()
+}
+
+fn lent() -> i64
+    needs Alloc
+{
+    var s = shown()
+    s.at = 90000000
+    read(s)
+}
+
+fn emptied() -> i64
+    needs Alloc
+{
+    var s = shown()
+    s.items.clear()
+    let n: any Now = move s
+    n.now()
+}
+
+fn in_a_field() -> Panel
+    needs Alloc
+{
+    var s = shown()
+    s.at = 7
+    Panel { top: move s }
+}
+
+fn in_a_list() -> Vec<any Now>
+    needs Alloc
+{
+    var s = shown()
+    s.at = 7
+    [move s]
+}
+
+fn in_an_option() -> Option<any Now>
+    needs Alloc
+{
+    var s = shown()
+    s.at = 7
+    Some(move s)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{right()} {made().now()} {lent()} {emptied()} {in_a_field().top.now()} {in_a_list().len} {in_an_option() is None}")
+    for n in all() { Out.println("{n.now()}") }
+}

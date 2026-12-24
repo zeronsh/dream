@@ -1,0 +1,79 @@
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:32:5
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+32 |     s
+   |     ^
+   = missing: `self.at < self.items.len`
+   = counterexample, as far as is known here: self.at = 90000000, self.items.len = 1, s.items.len = 1
+
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:40:16
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+40 |     yield move s
+   |                ^
+   = missing: `self.at < self.items.len`
+   = counterexample, as far as is known here: self.at = 90000000, self.items.len = 1, s.items.len = 1
+
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:59:10
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+59 |     read(s)
+   |          ^
+   = missing: `self.at < self.items.len`
+   = counterexample, as far as is known here: self.at = 90000000, self.items.len = 1, s.items.len = 1
+
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:67:27
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+67 |     let n: any Now = move s
+   |                           ^
+   = missing: `self.at < self.items.len`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: self.items.len = 0
+
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:76:23
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+76 |     Panel { top: move s }
+   |                       ^
+   = missing: `self.at < self.items.len`
+   = counterexample, as far as is known here: self.at = 7, self.items.len = 1, s.items.len = 1
+
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:84:11
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+84 |     [move s]
+   |           ^
+   = missing: `self.at < self.items.len`
+   = counterexample, as far as is known here: self.at = 7, self.items.len = 1, s.items.len = 1
+
+error[E0710]: cannot prove the `invariant` of the `Shown` handed on here
+  --> tests/fail/an_invariant_holds_behind_a_trait.dream:92:15
+   |
+ 6 |     invariant self.at < self.items.len
+   |               ------------------------ this must hold
+...
+92 |     Some(move s)
+   |               ^
+   = missing: `self.at < self.items.len`
+   = counterexample, as far as is known here: self.at = 7, self.items.len = 1, s.items.len = 1
+
+7 errors; `dream explain E0710` tells more
