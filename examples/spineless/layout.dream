@@ -32,7 +32,7 @@ use part.is_healthy
 use new.{a_desk, is_new}
 use press.{all_stay_whole, is_fine, is_whole, it_stays_fine, what_is_fine}
 use sense.no_gap
-use shape.{Shape, a_shape, is_right}
+use shape.{Shape, a_shape, is_right, takes_no_share}
 use worth.Font
 
 @derive(Eq, Hash, Clone)
@@ -187,7 +187,7 @@ ghost fn the_plan_is_true<F: Font>(l: Layout<F>)
 impl<F: Font> Layout<F> {
     pub fn new(move font: F, move root: Vec<Part>, width: i64, height: i64) -> Layout<F>
         needs Alloc
-        requires is_right(root)
+        requires is_right(root) && takes_no_share(root)
     {
         var known: Map<Vec<Part>, u32> = Map.new()
         known.insert(root.clone(), 1)

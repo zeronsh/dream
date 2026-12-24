@@ -489,6 +489,29 @@ pub ghost fn what_is_meant(
             takes(h, held, room_for(s, gr, own_of(s, at, e, wide, w)))
 {}
 
+ghost fn its_text_is<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64,
+    i: usize
+)
+    requires !s.stiff && texts_at(font, s, link, gh, gr, own) && i < s.holes.len
+    ensures own == gr[0] &&
+        gh[s.holes[i].part as usize % 4096] ==
+            font.tall_of(
+                link,
+                i,
+                max(
+                    0,
+                    gr[s.holes[i].part as usize % 4096] -
+                        frame(s.parts[s.holes[i].part as usize].look)
+                )
+            )
+{}
+
 pub ghost fn what_a_text_is<F: Font>(
     font: F,
     s: Shape,
@@ -505,7 +528,19 @@ pub ghost fn what_a_text_is<F: Font>(
         q == s.holes[i].part as usize
     ensures own == gr[0] &&
         gh[q % 4096] == font.tall_of(e.link, i, max(0, gr[q % 4096] - frame(s.parts[q].look)))
-{}
+{
+    assert q % 4096 == s.holes[i].part as usize % 4096
+    its_text_is(font, s, e.link, gh, gr, own, i)
+    assert gh[s.holes[i].part as usize % 4096] ==
+        font.tall_of(
+            e.link,
+            i,
+            max(
+                0,
+                gr[s.holes[i].part as usize % 4096] - frame(s.parts[s.holes[i].part as usize].look)
+            )
+        )
+}
 
 pub ghost fn it_is_flagged(s: Shape, at: Spot, e: Seen, h: Head)
     requires at.root || at.bent || lies_along(s, at.row).pull == 0

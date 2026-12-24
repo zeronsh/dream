@@ -33,11 +33,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn never_ends(&self, fact: ExprId) -> bool {
         self.goes_too_far(self.body(), fact, self.frames[self.fr].args, &mut vec![])
     }
+    fn known_end(&self, b: &Body, e: ExprId, args: Tys) -> Option<i128> {
+        self.cx.fold(b, e, args, 0).or_else(|| match b.exprs[e].kind {
+            ExprKind::Const(d, a) => {
+                let ty = self.cx.mono(b.exprs[e].ty, args);
+                let TyKind::Int(int) = ty.kind() else { return None };
+                let bytes = crate::consts::bytes_of(self.cx, (d, self.cx.mono_list(a, args), crate::consts::WHOLE), ty).ok()?;
+                let below = int.signed() && bytes.last().is_some_and(|b| *b >= 0x80);
+                Some(bytes.iter().rev().fold(if below { -1 } else { 0 }, |v, b| v << 8 | *b as i128))
+            }
+            ExprKind::Binary(BinOp::Add, _, x, y) => Some(self.known_end(b, x, args)? + self.known_end(b, y, args)?),
+            ExprKind::Binary(BinOp::Sub, _, x, y) => Some(self.known_end(b, x, args)? - self.known_end(b, y, args)?),
+            _ => None,
+        })
+    }
     fn goes_too_far(&self, b: &Body, e: ExprId, args: Tys, called: &mut Vec<DefId>) -> bool {
         const MOST_TURNS: i128 = 1 << 24;
         let mut far = match b.exprs[e].kind {
             ExprKind::Quant { lo, hi, .. } if lo.is_some() => {
-                let ends = self.cx.fold(b, lo, args, 0).zip(self.cx.fold(b, hi, args, 0));
+                let ends = self.known_end(b, lo, args).zip(self.known_end(b, hi, args));
                 ends.is_some_and(|(lo, hi)| hi - lo > MOST_TURNS)
             }
             ExprKind::Call { callee: Callee::Fn { def, args: given }, .. } if self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost) && !called.contains(&def) => {

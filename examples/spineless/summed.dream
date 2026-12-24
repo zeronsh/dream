@@ -895,8 +895,22 @@ ghost fn a_run_is_told_up<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, 
     assert head(b).extent == b.sum + b.gap as i64 * c &&
         b.gap as i64 == a.pitch[m] &&
         b.sum == e.long * c
+    assert is_kid_of(shapes, e, head(b))
+    assert forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < hi implies
+        is_kid_of(shapes, noted(a.note, s.kid[id][i]), head(b)) by one_is_a_kid(
+            shapes,
+            e,
+            noted(a.note, s.kid[id][i]),
+            b.name as i64 + i as i64 - lo,
+            head(b)
+        )
     so_it_is_told_up(shapes, t.store, s, a, m, id, lo, hi)
 }
+
+ghost fn one_is_a_kid(shapes: [Shape], e: Seen, x: Seen, name: i64, b: Head)
+    ensures is_kid_of(shapes, e, b) && identical(x, renamed(e, name)) implies
+        is_kid_of(shapes, x, b)
+{}
 
 pub ghost fn a_run_has_no_groups(t: Tree, m: usize)
     requires is_seat_of(t.store, m, 0) && t.store.batches[m].count as usize > FULL

@@ -269,8 +269,24 @@ impl<F: Font> Desk<F> {
                 self.page.kids.tree.store.low(n, j),
                 self.page.kids.tree.store.high(n, j)
             )
-            if low == 0 && high == MOST { continue }
             let z = self.page.kids.tree.store.shape(n, j) as usize
+            if low == 0 && high == MOST {
+                if z != 0 || !row { continue }
+                let l = self.page.kids.tree.store.link(n, j) as usize
+                assert l == kid(self.page, n, j) && l > 0 by a_group_has_a_kid(self, n, j)
+                if l >= self.page.kids.tree.store.batches.len ||
+                    self.page.kids.tree.store.batches[l].low == 0 &&
+                        self.page.kids.tree.store.batches[l].high == MOST
+                {
+                    continue
+                }
+                self.lift(n, j, l)
+                ghost let mid = self
+                assert is_fine(before, mid) by it_is_fine(before, mid)
+                self.leave_task(r, false)
+                assert is_fine(before, self) by it_stays_fine(before, mid, self)
+                return
+            }
             assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
             if z == 0 && row {
                 self.go_down(n, j, r, room, level)

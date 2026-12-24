@@ -1,4 +1,5 @@
 const FAR: i64 = 1 << 40
+const MANY: usize = usize.MAX / if usize.MAX as u64 > 0xffff_ffff { 32 } else { 2 } + 1
 
 struct Line {
     of: i64
@@ -19,6 +20,7 @@ fn doubled(n: i64) -> i64
     requires 0 <= n && n < 1000
     ensures result == n * 2
     ensures forall v in 0..FAR: v * n >= 0
+    ensures forall v in 0..MANY - 1: v as i64 - 1 < v as i64
 {
     let line = Line { of: n }
     assert is_even_everywhere(n)

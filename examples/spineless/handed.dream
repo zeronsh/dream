@@ -404,8 +404,22 @@ impl<F: Font> Page<F> {
             e,
             l
         )
+        assert now.batches.len > 0 && now.batches[0].count > 0 by the_first_stays(
+            was,
+            now,
+            n,
+            at,
+            j
+        )
         e
     }
+}
+
+ghost fn the_first_stays(a: Store, b: Store, n: usize, r: usize, j: usize)
+    requires is_detached(a, b, n, r, j) && a.batches.len > 0 && a.batches[0].count > 0
+    ensures b.batches.len > 0 && b.batches[0].count > 0
+{
+    if n != 0 { assert identical(b.batches[0], a.batches[0]) }
 }
 
 ghost fn it_is_a_step(

@@ -345,15 +345,21 @@ impl Book {
             own
         )
         assert s.open == NO_PART implies
-            forall i in 0..s.holes.len: is_text(
+            forall i in 0..s.holes.len: is_text(font, s, e.link, g1, g3, g4, i) by a_text_is_copied(
                 font,
                 s,
                 link as i64,
+                gw,
+                self.b,
+                gh,
                 g1,
                 g3,
                 g4,
                 i
-            ) by a_text_is_copied(font, s, link as i64, gw, self.b, gh, g1, g3, g4, i)
+            )
+        assert e.link == link as i64
+        assert 0 < k && g2[0] == wide && g5[0] == tall
+        assert e.long == if at.row { g2[0] } else { g5[0] }
         assert is_broad(font, s, at, e, f, g1, g2) &&
             is_high(font, s, at, e, f, g2, g4, g5, g3) &&
             is_meant(s, at, e, f, self.held, g2, g3) by it_is_worked_out(
@@ -436,6 +442,10 @@ ghost fn it_is_copied(
     the_same_numbers(s.parts, false, d, e, g4, g5)
     it_grows_the_same(s.parts, true, g2, b, own, c)
     it_is_a_copy(s.parts, true, g2, own, c, g3)
+    assert all_sizes(g2, s.parts.len) && all_sizes(g5, s.parts.len)
+    assert is_filled(s.parts, g1) && is_filled(s.parts, g4)
+    assert is_natural(s.parts, true, g1, g2) && is_natural(s.parts, false, g4, g5)
+    assert is_grown(s.parts, true, g2, own, g3)
 }
 
 ghost fn a_text_is_copied<F: Font>(

@@ -1,6 +1,6 @@
 use ink.Ink
 use layout.Layout
-use look.{ANY, FILL, Holds, Kids, Look, Part, Place, Span, fixed}
+use look.{ANY, FILL, Holds, Kids, Look, Part, Place, Span, fixed, portion}
 use made.are_right
 
 fn look(
@@ -104,4 +104,15 @@ fn main()
     }
     page.remove(first)
     show(mut page, "row", first + 700, 0)
+    Out.println("three tenths and seven")
+    let Some(of_two) = page.shape([
+        part(look(FILL, fixed(40), Row, padding: 10), 0, 3),
+        part(look(portion(3000), FILL, Row), 0, 2),
+        part(look(portion(7000), FILL, Row), 0, 3)
+    ]) else {
+        panic("the two are not right")
+    }
+    let Some(two) = page.push(0, of_two, 0) else { panic("no two") }
+    show(mut page, "three", two, 1)
+    show(mut page, "seven", two, 2)
 }

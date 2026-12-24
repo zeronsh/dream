@@ -1,7 +1,9 @@
 use grown.is_grown
 use lines.{FAR, Line, always}
 use look.{Holds, Kids, LIMIT, Look, Part, Place, Span, WIDEST, frame, span}
-use owned.{all_firm, all_owned, firm, is_near, it_goes_down, it_never_moves, owned}
+use owned.{
+    is_free, is_unshared, all_firm, all_owned, firm, is_near, it_goes_down, it_never_moves, owned
+}
 use parts.{MUCH, PARTS, a_kid_is_later, all_sizes, are_given, is_kid, is_natural, is_tree, natural}
 use placed.one_natural
 use rooted.{STEP, is_rooted, rooted, the_root_is_a_line}
@@ -14,6 +16,10 @@ pub ghost fn is_right(parts: [Part]) -> bool {
             parts[p].end as usize == p + 1) &&
         forall p, q in 0..parts.len: parts[p].holds == List && parts[q].holds != Nothing implies
             p == q
+}
+
+pub ghost fn takes_no_share(parts: [Part]) -> bool {
+    0 < parts.len && 0 <= parts[0].look.width.pull && 0 <= parts[0].look.height.pull
 }
 
 pub ghost fn is_filled(parts: [Part], given: [i64]) -> bool {
@@ -48,6 +54,7 @@ pub struct Shape {
     ghost tops: Vec<Line>
 
     invariant is_right(parts) && w == span(parts[0].look, true) && h == span(parts[0].look, false)
+    invariant 0 <= w.pull && 0 <= h.pull
     invariant (forall i in 0..holes.len: (holes[i].part as usize) < parts.len &&
             parts[holes[i].part as usize].holds != Nothing) &&
         (forall p in 0..parts.len: parts[p].holds != Nothing implies
@@ -85,6 +92,7 @@ pub struct Shape {
     invariant steady implies if holes.len == 1 { natural.least == natural.most } else { fixed[0] }
     invariant forall i in 0..holes.len: -FAR / 2 <= holes[i].inner.add && holes[i].inner.add <= 0
     invariant holes.len == 0 implies stiff
+    invariant stiff && holes.len != 0 implies is_unshared(parts)
     invariant stiff implies forall i in 0..holes.len: exact[holes[i].part as usize]
     invariant forall i in 0..holes.len: identical(holes[i].own, own[holes[i].part as usize]) &&
         forall v in 0..MUCH + 1: holes[i].inner.of(v) == if parts[holes[i].part as usize].holds ==
@@ -260,7 +268,7 @@ fn a_hole(parts: [Part], p: usize, own: Line) -> Hole
 
 pub fn a_shape(move parts: Vec<Part>) -> Shape
     needs Alloc
-    requires is_right(parts)
+    requires is_right(parts) && takes_no_share(parts)
     ensures identical(result.parts, parts)
 {
     let n = parts.len
@@ -274,6 +282,7 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
     var holes: Vec<Hole> = []
     var open = NO_PART
     var stiff = true
+    let free = is_free(parts)
     for p in 0..n
         invariant holes.len <= p &&
             (open == NO_PART ||
@@ -285,6 +294,7 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
             parts[holes[i].part as usize].holds != Nothing &&
             (stiff implies exact[holes[i].part as usize])
         invariant holes.len == 0 implies stiff
+        invariant stiff && holes.len != 0 implies free
         invariant forall i in 0..holes.len: -FAR / 2 <= holes[i].inner.add &&
             holes[i].inner.add <= 0
         invariant forall q in 0..p: (parts[q].holds == List implies open == q) &&
@@ -301,7 +311,7 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
     {
         if parts[p].holds != Nothing {
             if parts[p].holds == List { open = p }
-            if !exact[p] { stiff = false }
+            if !exact[p] || !free { stiff = false }
             assert is_near(own[p], p)
             assert forall q in 0..p: parts[p].holds == List || parts[q].holds == List implies
                 parts[q].holds == Nothing by one_list_alone(parts, p, q)

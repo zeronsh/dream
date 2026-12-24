@@ -1,6 +1,6 @@
 use look.{Holds, Part}
 use parts.{PARTS, is_tree}
-use shape.is_right
+use shape.{is_right, takes_no_share}
 
 fn are_nested(parts: [Part]) -> bool
     ensures result implies is_tree(parts)
@@ -29,9 +29,10 @@ fn are_nested(parts: [Part]) -> bool
 }
 
 pub fn are_right(parts: [Part]) -> bool
-    ensures result implies is_right(parts)
+    ensures result implies is_right(parts) && takes_no_share(parts)
 {
     if !are_nested(parts) { return false }
+    if parts[0].look.width.pull < 0 || parts[0].look.height.pull < 0 { return false }
     let n = parts.len
     var list = n
     for p in 0..n

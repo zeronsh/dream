@@ -66,7 +66,7 @@ ghost fn they_take_alike(
 }
 
 ghost fn a_pull_is_more(v: i64, s: Span, a: i64, b: i64)
-    requires 0 <= v && v <= LIMIT && NARROW <= a && a <= b && b <= LIMIT + 1
+    requires 0 <= s.pull && 0 <= v && v <= LIMIT && NARROW <= a && a <= b && b <= LIMIT + 1
     ensures pulls_to(v, s, a) <= pulls_to(v, s, b)
 {
     assert s.pull as i64 * a <= s.pull as i64 * b

@@ -136,7 +136,7 @@ impl<F: Font> Desk<F> {
         } else {
             Rect { x: o.x +% c, y: o.y +% start, w: deep, h: long }
         }
-        if last > first && (!o.row || is_seen(r, from, to)) {
+        if last > first && (!o.row && step > 0 || is_seen(r, from, to)) {
             let i = eye.frames_of(self.page.font, self.page.shapes[z], z, b.link, r.w, r.h)
             out.run(
                 b.name as usize +% first as usize,

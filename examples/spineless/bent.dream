@@ -60,7 +60,7 @@ pub ghost fn is_swept(
 
 @inline
 pub fn stretched(v: i64, own: Span, t: i64) -> i64
-    requires 0 <= v && v < FAR && NARROW <= t && t <= LIMIT + 1
+    requires 0 <= own.pull && 0 <= v && v < FAR && NARROW <= t && t <= LIMIT + 1
     ensures result == stretch(v, own, t) && 0 <= result && result <= LIMIT
 {
     assert 0 - 1000 * (LIMIT + 1) <= own.pull as i64 * t &&

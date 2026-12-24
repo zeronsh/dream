@@ -107,6 +107,12 @@ impl<F: Font> Desk<F> {
                     self.page.shapes[z].steady ||
                     self.page.shapes[z].w.pull != 0
                 {
+                    if z < self.page.shapes.len && !self.page.shapes[z].stiff {
+                        let name = self.page.kids.tree.store.name(m, j)
+                        ghost let there = self
+                        self.tell(name, INSIDE)
+                        assert is_only_told(before, self) by it_goes_on(before, there, self)
+                    }
                     return
                 }
                 let name = self.page.kids.tree.store.name(m, j)
@@ -172,6 +178,7 @@ impl<F: Font> Desk<F> {
             (self.page.kids.tree.store.batches[k].row ||
                 self.page.kids.tree.store.batches[k].bent ||
                 !self.page.shapes[z].start ||
+                !self.page.shapes[z].stiff ||
                 !self.page.shapes[z].steady && self.page.shapes[z].w.pull == 0)
         let same = !moves && !inner && (grows || k != 0 && !self.page.shapes[z].single)
         if moves { self.tell(name, AFTER) }

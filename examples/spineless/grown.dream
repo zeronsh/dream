@@ -1,10 +1,10 @@
 use look.{
-    LIMIT, Look, PULL, Part, Place, Span, WIDEST, frame, is_line, less_is_less, pulled, shift, span,
-    within
+    LIMIT, Look, PULL, Part, Place, Span, WIDEST, frame, is_line, less_is_less, pulled, shared,
+    shared_is_between, shift, span, within
 }
 use parts.{
-    MUCH, PARTS, a_kid_is_done, a_kid_is_later, after_its_end, all_sizes, is_kid, is_tree,
-    it_is_small, many, no_kid_yet, the_next_is_a_kid, the_same_kids, total
+    it_ends_inside, MUCH, PARTS, a_kid_is_done, a_kid_is_later, after_its_end, all_sizes, is_kid,
+    is_tree, it_is_small, many, no_kid_yet, the_next_is_a_kid, the_same_kids, total
 }
 
 pub const NARROW: i64 = 0 - LIMIT
@@ -207,7 +207,7 @@ fn handed(parts: [Part], wide: bool, size: [i64], p: usize, t: i64) -> (i64, i64
         let s = span(parts[q].look, wide)
         let v = pulled(size[q], s, t)
         sum += v
-        if v == size[q] + s.pull as i64 * t { slope += s.pull as i64 }
+        if v == size[q] + max(0, s.pull as i64) * t { slope += max(0, s.pull as i64) }
         ghost o = q
         q = parts[q].end as usize
     }
@@ -257,11 +257,92 @@ fn leveled(parts: [Part], wide: bool, size: [i64], p: usize, room: i64) -> i64
     low
 }
 
-pub ghost fn room_in(parts: [Part], wide: bool, size: [i64], p: usize) -> i64
-    requires p < parts.len && parts.len <= size.len
+pub ghost fn extra(parts: [Part], wide: bool, natural: [i64], inner: i64, p: usize, q: usize) -> i64
+    requires q <= parts.len && all_sizes(natural, parts.len)
+{
+    if q == 0 {
+        0
+    } else {
+        extra(parts, wide, natural, inner, p, q - 1) + if is_kid(parts, p, q - 1) &&
+            span(parts[q - 1].look, wide).pull < 0
+        {
+            shared(inner, span(parts[q - 1].look, wide)) - natural[q - 1]
+        } else {
+            0
+        }
+    }
+}
+
+pub ghost fn no_extra(
+    parts: [Part],
+    wide: bool,
+    natural: [i64],
+    inner: i64,
+    p: usize,
+    a: usize,
+    b: usize
+)
+    requires a <= b && b <= parts.len && all_sizes(natural, parts.len)
+    requires forall x in a..b: is_kid(parts, p, x) implies span(parts[x].look, wide).pull >= 0
+    ensures extra(parts, wide, natural, inner, p, b) == extra(parts, wide, natural, inner, p, a)
+{
+    if a < b { no_extra(parts, wide, natural, inner, p, a, b - 1) }
+}
+
+ghost fn one_more_extra(
+    parts: [Part],
+    wide: bool,
+    natural: [i64],
+    inner: i64,
+    p: usize,
+    q: usize,
+    had: i64,
+    one: i64
+)
+    requires q < parts.len &&
+        all_sizes(natural, parts.len) &&
+        is_kid(parts, p, q) &&
+        had == extra(parts, wide, natural, inner, p, q)
+    requires one == if span(parts[q].look, wide).pull < 0 {
+        shared(inner, span(parts[q].look, wide)) - natural[q]
+    } else {
+        0
+    }
+    ensures extra(parts, wide, natural, inner, p, q + 1) == had + one
+{}
+
+ghost fn the_same_extra(
+    parts: [Part],
+    wide: bool,
+    x: [i64],
+    y: [i64],
+    inner: i64,
+    p: usize,
+    q: usize
+)
+    requires q <= parts.len &&
+        all_sizes(x, parts.len) &&
+        all_sizes(y, parts.len) &&
+        forall i in 0..parts.len: x[i] == y[i]
+    ensures extra(parts, wide, x, inner, p, q) == extra(parts, wide, y, inner, p, q)
+{
+    if q > 0 { the_same_extra(parts, wide, x, y, inner, p, q - 1) }
+}
+
+ghost fn extra_is_small(parts: [Part], wide: bool, natural: [i64], inner: i64, p: usize, q: usize)
+    requires q <= parts.len && parts.len <= PARTS && all_sizes(natural, parts.len)
+    ensures -(q as i64 * LIMIT) <= extra(parts, wide, natural, inner, p, q) &&
+        extra(parts, wide, natural, inner, p, q) <= q as i64 * LIMIT
+{
+    if q > 0 { extra_is_small(parts, wide, natural, inner, p, q - 1) }
+}
+
+pub ghost fn room_in(parts: [Part], wide: bool, natural: [i64], size: [i64], p: usize) -> i64
+    requires p < parts.len && parts.len <= size.len && all_sizes(natural, parts.len)
 {
     size[p] - frame(parts[p].look) - if is_line(parts[p].look, wide) {
-        max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64
+        max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64 +
+            extra(parts, wide, natural, size[p] - frame(parts[p].look), p, parts.len)
     } else {
         0
     }
@@ -278,16 +359,18 @@ pub ghost fn grown_at(parts: [Part], wide: bool, natural: [i64], size: [i64], q:
 {
     let p = parts[q].up as usize
     let s = span(parts[q].look, wide)
-    if s.pull == 0 {
+    if s.pull < 0 {
+        shared(size[p] - frame(parts[p].look), s)
+    } else if s.pull == 0 {
         natural[q]
     } else if is_line(parts[p].look, wide) {
         pulled(
             natural[q],
             s,
-            a_level(level_of(parts, wide, natural, p, room_in(parts, wide, size, p)))
+            a_level(level_of(parts, wide, natural, p, room_in(parts, wide, natural, size, p)))
         )
     } else {
-        within(s.least as i64, s.most as i64, room_in(parts, wide, size, p))
+        within(s.least as i64, s.most as i64, room_in(parts, wide, natural, size, p))
     }
 }
 
@@ -300,8 +383,11 @@ pub ghost fn is_grown(parts: [Part], wide: bool, natural: [i64], own: i64, size:
             size[q] == grown_at(parts, wide, natural, size, q)
 }
 
-fn kids_of(parts: [Part], wide: bool, p: usize) -> (i64, bool)
-    requires is_tree(parts) && p < parts.len
+fn kids_of(parts: [Part], wide: bool, natural: [i64], inner: i64, p: usize) -> (i64, bool, i64)
+    requires is_tree(parts) && p < parts.len && all_sizes(natural, parts.len)
+    ensures result.2 == extra(parts, wide, natural, inner, p, parts.len) &&
+        -(PARTS as i64 * LIMIT) <= result.2 &&
+        result.2 <= PARTS as i64 * LIMIT
     ensures result.0 == many(parts, p, parts.len) &&
         0 <= result.0 &&
         result.0 <= PARTS as i64 &&
@@ -309,13 +395,22 @@ fn kids_of(parts: [Part], wide: bool, p: usize) -> (i64, bool)
             forall x in 0..parts.len: is_kid(parts, p, x) implies
                 span(parts[x].look, wide).pull == 0)
 {
-    var (kids, pulls) = (0i64, false)
+    var (kids, pulls, more) = (0i64, false, 0i64)
     let end = parts[p].end as usize
     var q = p + 1
     ghost var o = p
     ghost let none: [i64; 4096] = [0; 4096]
     assert many(parts, p, p + 1) == 0 by no_kid_yet(parts, none, p)
     assert forall x in 0..p + 1: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    assert extra(parts, wide, natural, inner, p, p + 1) == 0 by no_extra(
+        parts,
+        wide,
+        natural,
+        inner,
+        p,
+        0,
+        p + 1
+    )
     while q < end
         invariant p < q &&
             q <= end &&
@@ -323,6 +418,9 @@ fn kids_of(parts: [Part], wide: bool, p: usize) -> (i64, bool)
             o < q &&
             if o == p { q == p + 1 } else { is_kid(parts, p, o) && parts[o].end as usize == q }
         invariant kids == many(parts, p, q) && 0 <= kids && kids <= q as i64
+        invariant more == extra(parts, wide, natural, inner, p, q) &&
+            -(q as i64 * LIMIT) <= more &&
+            more <= q as i64 * LIMIT
         invariant !pulls implies
             forall x in 0..q: is_kid(parts, p, x) implies span(parts[x].look, wide).pull == 0
         decreases end - q
@@ -336,13 +434,53 @@ fn kids_of(parts: [Part], wide: bool, p: usize) -> (i64, bool)
         )
         assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
         kids += 1
-        if span(parts[q].look, wide).pull != 0 { pulls = true }
+        let s = span(parts[q].look, wide)
+        if s.pull != 0 { pulls = true }
+        assert more == extra(parts, wide, natural, inner, p, q)
+        assert 0 <= natural[q] && natural[q] <= LIMIT && 0 <= s.least && s.most as i64 <= LIMIT
+        let one = if s.pull < 0 { shared(inner, s) - natural[q] } else { 0 }
+        ghost let had = more
+        more += one
+        assert more == had + one
+        assert more == extra(parts, wide, natural, inner, p, q + 1) by one_more_extra(
+            parts,
+            wide,
+            natural,
+            inner,
+            p,
+            q,
+            had,
+            one
+        )
+        assert q < parts[q].end as usize && parts[q].end as usize <= end by it_ends_inside(
+            parts,
+            p,
+            q
+        )
+        assert more == extra(parts, wide, natural, inner, p, parts[q].end as usize) by no_extra(
+            parts,
+            wide,
+            natural,
+            inner,
+            p,
+            q + 1,
+            parts[q].end as usize
+        )
         ghost o = q
         q = parts[q].end as usize
     }
     assert many(parts, p, parts.len) == kids by after_its_end(parts, none, p)
     assert forall x in end..parts.len: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
-    (kids, pulls)
+    assert more == extra(parts, wide, natural, inner, p, parts.len) by no_extra(
+        parts,
+        wide,
+        natural,
+        inner,
+        p,
+        end,
+        parts.len
+    )
+    (kids, pulls, more)
 }
 
 ghost fn this_is_it(
@@ -360,12 +498,14 @@ ghost fn this_is_it(
         is_kid(parts, p, q) &&
         all_sizes(natural, parts.len) &&
         parts.len <= was.len &&
-        room == room_in(parts, wide, was, p) &&
+        room == room_in(parts, wide, natural, was, p) &&
         NARROW <= low &&
         low <= LIMIT
     requires is_line(parts[p].look, wide) && span(parts[q].look, wide).pull != 0 implies
         low == a_level(level_of(parts, wide, natural, p, room))
-    requires v == if span(parts[q].look, wide).pull == 0 {
+    requires v == if span(parts[q].look, wide).pull < 0 {
+        shared(was[p] - frame(parts[p].look), span(parts[q].look, wide))
+    } else if span(parts[q].look, wide).pull == 0 {
         natural[q]
     } else if is_line(parts[p].look, wide) {
         pulled(natural[q], span(parts[q].look, wide), low)
@@ -398,11 +538,12 @@ pub fn grown(parts: [Part], wide: bool, natural: [i64], own: i64, mut size: [i64
         assert 0 <= size[p] && size[p] <= MUCH / 2
         if end > p + 1 {
             let l = parts[p].look
-            let (kids, pulls) = kids_of(parts, wide, p)
-            var room = size[p] - frame(l)
+            let inner = size[p] - frame(l)
+            let (kids, pulls, more) = kids_of(parts, wide, natural, inner, p)
+            var room = inner
             let line = is_line(l, wide)
-            if line { room -= max(0, kids - 1) * l.gap as i64 }
-            assert room == room_in(parts, wide, size, p)
+            if line { room -= max(0, kids - 1) * l.gap as i64 + more }
+            assert room == room_in(parts, wide, natural, size, p)
             let low = if line && pulls { leveled(parts, wide, natural, p, room) } else { 0 }
             assert line && pulls implies low == a_level(level_of(parts, wide, natural, p, room))
             var q = p + 1
@@ -426,7 +567,9 @@ pub fn grown(parts: [Part], wide: bool, natural: [i64], own: i64, mut size: [i64
                 assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
                 let s = span(parts[q].look, wide)
                 assert 0 <= natural[q] && natural[q] <= LIMIT && 0 <= s.least
-                size[q] = if s.pull == 0 {
+                size[q] = if s.pull < 0 {
+                    shared(inner, s)
+                } else if s.pull == 0 {
                     natural[q]
                 } else if line {
                     pulled(natural[q], s, low)
@@ -614,18 +757,19 @@ pub ghost fn it_grows_with_the_level(
         is_kid(parts, p, q) &&
         parts.len <= size.len &&
         all_sizes(natural, parts.len) &&
-        span(parts[q].look, wide).pull != 0 &&
+        span(parts[q].look, wide).pull > 0 &&
         is_line(parts[p].look, wide)
     ensures grown_at(parts, wide, natural, size, q) ==
         pulled(
             natural[q],
             span(parts[q].look, wide),
-            a_level(level_of(parts, wide, natural, p, room_in(parts, wide, size, p)))
+            a_level(level_of(parts, wide, natural, p, room_in(parts, wide, natural, size, p)))
         )
-    ensures room_in(parts, wide, size, p) ==
+    ensures room_in(parts, wide, natural, size, p) ==
         size[p] -
             frame(parts[p].look) -
-            max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64
+            max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64 -
+            extra(parts, wide, natural, size[p] - frame(parts[p].look), p, parts.len)
 {}
 
 ghost fn the_same_spread(parts: [Part], wide: bool, x: [i64], y: [i64], p: usize, t: i64, q: usize)
@@ -733,9 +877,35 @@ ghost fn it_grows_alike(parts: [Part], wide: bool, x: [i64], y: [i64], size: [i6
     let none: [i64; 4096] = [0; 4096]
     assert 0 <= many(parts, p, parts.len) &&
         many(parts, p, parts.len) <= PARTS as i64 by it_is_small(parts, none, p, parts.len)
-    let room = room_in(parts, wide, size, p)
+    let room = room_in(parts, wide, x, size, p)
+    let inner = size[p] - frame(parts[p].look)
+    the_same_extra(parts, wide, x, y, inner, p, parts.len)
+    extra_is_small(parts, wide, x, inner, p, parts.len)
+    assert room == room_in(parts, wide, y, size, p)
     the_same_level(parts, wide, x, y, p, room)
     assert x[q] == y[q] && level_of(parts, wide, x, p, room) == level_of(parts, wide, y, p, room)
+}
+
+ghost fn grown_is_small(parts: [Part], wide: bool, natural: [i64], size: [i64], q: usize)
+    requires 0 < q &&
+        q < parts.len &&
+        parts.len <= size.len &&
+        all_sizes(natural, parts.len) &&
+        (parts[q].up as usize) < parts.len &&
+        0 <= size[parts[q].up as usize] &&
+        size[parts[q].up as usize] <= LIMIT
+    ensures 0 <= grown_at(parts, wide, natural, size, q) &&
+        grown_at(parts, wide, natural, size, q) <= LIMIT
+{
+    let p = parts[q].up as usize
+    let s = span(parts[q].look, wide)
+    let v = grown_at(parts, wide, natural, size, q)
+    assert 0 <= s.least && s.most as i64 <= LIMIT && 0 <= natural[q] && natural[q] <= LIMIT
+    assert s.pull < 0 implies v == shared(size[p] - frame(parts[p].look), s)
+    assert s.pull == 0 implies v == natural[q]
+    assert s.pull > 0 implies s.least as i64 <= v && v <= s.most as i64
+    shared_is_between(v, size[p] - frame(parts[p].look), s)
+    assert s.pull < 0 implies s.least as i64 <= v && v <= s.most as i64
 }
 
 pub ghost fn it_is_in_range(parts: [Part], wide: bool, y: [i64], own: i64, size: [i64], q: usize)
@@ -744,6 +914,10 @@ pub ghost fn it_is_in_range(parts: [Part], wide: bool, y: [i64], own: i64, size:
 {
     if q > 0 {
         assert (parts[q].up as usize) < parts.len && size[q] == grown_at(parts, wide, y, size, q)
+        let p = parts[q].up as usize
+        if p < q { it_is_in_range(parts, wide, y, own, size, p) }
+        assert p < q
+        grown_is_small(parts, wide, y, size, q)
     }
 }
 

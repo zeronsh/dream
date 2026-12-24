@@ -26,17 +26,19 @@ fn compiler(args: &[&str], program: &Path) -> (bool, String) {
 
 const BROKEN: &[(&str, &str, &str)] = &[
     ("bent.dream", "sum: (w + gap) * all,", "sum: (w - gap) * all,"),
-    ("change.dream", "lane(cells, s, 3, 2 * j) as i64 + REACH as i64 * lane(cells, s, 3, 2 * j + 1) as i64", "lane(cells, s, 3, 2 + j) as i64 + REACH as i64 * lane(cells, s, 3, 2 * j + 1) as i64"),
+    ("change.dream", "lane(cells, s, 3, 2 * j) as i64 + HALF * lane(cells, s, 3, 2 * j + 1) as i64", "lane(cells, s, 3, 2 + j) as i64 + HALF * lane(cells, s, 3, 2 * j + 1) as i64"),
     ("change.dream", "return if j < c { Some(j) } else { None }", "return if j <= c { Some(j) } else { None }"),
     ("clear.dream", "self.page.kids.tree.store.shape(0, self.page.kids.tree.store.slot(0, 0)) == 0", "self.page.kids.tree.store.shape(0, self.page.kids.tree.store.slot(0, 0)) != 0"),
     ("divide.dream", "let j = self.hold_here(m, r + 1, p)", "let j = self.hold_here(m, r - 1, p)"),
     ("edit.dream", "if own == v {", "if own != v {"),
-    ("edit.dream", "k == 4 || k == 3 && v < REACH as i64 || k == 2 && v < 0x1_0000 || k == 1 && v < 0x100", "k == 4 || k == 3 && v <= REACH as i64 || k == 2 && v < 0x1_0000 || k == 1 && v < 0x100"),
+    ("edit.dream", "k == 4 || k == 3 && v < HALF || k == 2 && v < 0x1_0000 || k == 1 && v < 0x100", "k == 4 || k == 3 && v <= HALF || k == 2 && v < 0x1_0000 || k == 1 && v < 0x100"),
     ("evenly.dream", "(low == 0 || low as i64 <= v) && (high == MOST || v <= high as i64)", "(low != 0 || low as i64 <= v) && (high == MOST || v <= high as i64)"),
     ("evenly.dream", "if z == 0 {", "if z != 0 {"),
     ("fill.dream", "let l = font.tall(link, i, max(0, b[p] - frame(s.parts[p].look)))", "let l = font.tall(link, i, max(0, b[p] + frame(s.parts[p].look)))"),
     ("grown.dream", "if sum <= room { low = at } else { high = at }", "if sum < room { low = at } else { high = at }"),
     ("grown.dream", "var room = size[p] - frame(l)", "var room = size[p] + frame(l)"),
+    ("grown.dream", "if s.pull < 0 { shared(inner, s) - natural[q] } else { 0 }", "if s.pull < 0 { shared(inner, s) } else { 0 }"),
+    ("shape.dream", "if !exact[p] || !free { stiff = false }", "if !exact[p] { stiff = false }"),
     ("herd.dream", "if h == 0 { self.lost = true; return 0 }", "if h != 0 { self.lost = true; return 0 }"),
     ("herd.dream", "if s != h || link != 0 || !self.page.kids.tree.open[h] { self.lost = true; return 0 }", "if s != h || link != 0 || !self.page.kids.tree.open[h] { self.lost = false; return 0 }"),
     ("insert.dream", "if d != ORDER && b.plan[d] % 8 != 0 { write(mut b, mut cells, d, j, cell(e, d)) }", "if d != ORDER || b.plan[d] % 8 != 0 { write(mut b, mut cells, d, j, cell(e, d)) }"),
@@ -142,7 +144,9 @@ fn the_engine_lays_out_what_the_plain_layout_does() {
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     let (built, told) = compiler(&["build", "-O", "-o", program.to_str().unwrap()], &example().join("random.dream"));
     assert!(built, "{told}");
-    let ran = Command::new(&program).args(["1", "200", "20"]).output().unwrap();
-    let told = String::from_utf8_lossy(&ran.stdout);
-    assert!(ran.status.success() && told.trim_end().ends_with("right"), "{told}{}", String::from_utf8_lossy(&ran.stderr));
+    for (from, to, turns) in [("1", "200", "20"), ("22342", "22343", "30")] {
+        let ran = Command::new(&program).args([from, to, turns]).output().unwrap();
+        let told = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && told.trim_end().ends_with("right"), "{told}{}", String::from_utf8_lossy(&ran.stderr));
+    }
 }

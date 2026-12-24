@@ -26,6 +26,11 @@ fn pulled(v: i64, s: Span, t: i64) -> i64 {
     within(s.least as i64, s.most as i64, v + s.pull as i64 * t)
 }
 
+fn share(whole: i64, s: Span) -> i64 {
+    let v = if whole <= 0 { 0 } else { min(whole, LIMIT) * (0 - s.pull as i64) / 10000 }
+    within(s.least as i64, s.most as i64, v)
+}
+
 fn natural(p: Plain, b: usize, wide: bool, inside: i64) -> i64 {
     var (sum, peak) = (0i64, 0i64)
     for i in 0..p.all[b].kids.len {
@@ -62,6 +67,7 @@ fn down(mut p: Plain, b: usize, wide: bool) {
     let l = p.all[b].look
     let n = p.all[b].kids.len
     var room = (if wide { p.w[b] } else { p.h[b] }) - frame(l)
+    let whole = room
     var level = -LIMIT
     if is_line(l, wide) {
         room -= max(0, n as i64 - 1) * l.gap as i64
@@ -71,7 +77,12 @@ fn down(mut p: Plain, b: usize, wide: bool) {
             var all = 0i64
             for i in 0..n {
                 let k = p.all[b].kids[i]
-                all += pulled(if wide { p.nw[k] } else { p.nh[k] }, span(p.all[k].look, wide), mid)
+                let s = span(p.all[k].look, wide)
+                all += if s.pull < 0 {
+                    share(whole, s)
+                } else {
+                    pulled(if wide { p.nw[k] } else { p.nh[k] }, s, mid)
+                }
             }
             if all <= room { level = mid } else { high = mid }
         }
@@ -80,7 +91,9 @@ fn down(mut p: Plain, b: usize, wide: bool) {
         let k = p.all[b].kids[i]
         let s = span(p.all[k].look, wide)
         let own = if wide { p.nw[k] } else { p.nh[k] }
-        let v = if s.pull == 0 {
+        let v = if s.pull < 0 {
+            share(whole, s)
+        } else if s.pull == 0 {
             own
         } else if is_line(l, wide) {
             pulled(own, s, level)

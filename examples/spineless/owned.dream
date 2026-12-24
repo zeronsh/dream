@@ -1,6 +1,6 @@
 use grown.{
-    it_grows_with_the_level, NARROW, a_level, all_of_one, grown_at, is_grown, level_of, room_in,
-    spread
+    extra, it_grows_with_the_level, no_extra, NARROW, a_level, all_of_one, grown_at, is_grown,
+    level_of, room_in, spread
 }
 use lines.{FAR, Line, always}
 use look.{Holds, LIMIT, Look, Part, WIDEST, frame, is_line, pulled, span, within}
@@ -152,6 +152,11 @@ ghost fn it_stays_firm(parts: [Part], wide: bool, was: [bool], out: [bool], p: u
     }
 }
 
+@folded
+pub ghost fn is_unshared(parts: [Part]) -> bool {
+    forall x in 0..parts.len: span(parts[x].look, true).pull >= 0
+}
+
 pub ghost fn is_alone(parts: [Part], fixed: [bool], p: usize, q: usize) -> bool
     requires parts.len <= fixed.len
 {
@@ -229,6 +234,7 @@ ghost fn one_goes_down(
     w: i64,
     q: usize
 )
+    requires is_unshared(parts)
     requires all_owned(parts, zero, fixed, exact, own) &&
         0 < q &&
         q < parts.len &&
@@ -245,6 +251,7 @@ ghost fn one_goes_down(
 {
     let p = parts[q].up as usize
     let s = span(parts[q].look, true)
+    assert is_unshared(parts) && s.pull >= 0
     assert is_owned(parts, zero, fixed, exact, own, q)
     assert size[q] == grown_at(parts, true, natural, size, q)
     assert is_kid(parts, p, q)
@@ -345,6 +352,7 @@ ghost fn it_takes_the_rest(parts: [Part], natural: [i64], size: [i64], p: usize,
         size[p] <= FAR &&
         parts.len <= size.len &&
         is_kid(parts, p, q) &&
+        is_unshared(parts) &&
         all_sizes(natural, parts.len) &&
         span(parts[q].look, true).pull == 1 &&
         is_line(parts[p].look, true) &&
@@ -364,7 +372,9 @@ ghost fn it_takes_the_rest(parts: [Part], natural: [i64], size: [i64], p: usize,
                 natural[q]
         )
 {
-    let room = room_in(parts, true, size, p)
+    let room = room_in(parts, true, natural, size, p)
+    assert extra(parts, true, natural, size[p] - frame(parts[p].look), p, parts.len) ==
+        0 by no_extra(parts, true, natural, size[p] - frame(parts[p].look), p, 0, parts.len)
     it_is_small(parts, natural, p, parts.len)
     assert 0 <= gaps_in(parts, p) && gaps_in(parts, p) <= PARTS as i64 * LIMIT
     assert -2 * FAR <= room && room <= 2 * FAR
@@ -386,6 +396,7 @@ ghost fn it_takes_what_there_is(parts: [Part], natural: [i64], size: [i64], p: u
         is_kid(parts, p, q) &&
         parts.len <= size.len &&
         all_sizes(natural, parts.len) &&
+        is_unshared(parts) &&
         size[q] == grown_at(parts, true, natural, size, q)
     ensures span(parts[q].look, true).pull == 0 implies size[q] == natural[q]
     ensures span(parts[q].look, true).pull != 0 && !is_line(parts[p].look, true) implies
@@ -418,6 +429,7 @@ pub ghost fn it_goes_down(
     w: i64,
     q: usize
 )
+    requires is_unshared(parts)
     requires all_owned(parts, zero, fixed, exact, own) &&
         q < parts.len &&
         exact[q] &&
@@ -660,6 +672,20 @@ pub fn owned(parts: [Part], zero: [i64], fixed: [bool]) -> (Vec<bool>, Vec<Line>
             )
     }
     (move exact, move own)
+}
+
+pub fn is_free(parts: [Part]) -> bool
+    ensures result == is_unshared(parts)
+{
+    for x in 0..parts.len
+        invariant forall y in 0..x: span(parts[y].look, true).pull >= 0
+    {
+        if parts[x].look.width.pull < 0 {
+            assert span(parts[x].look, true).pull < 0
+            return false
+        }
+    }
+    true
 }
 
 ghost fn this_is_owned(
