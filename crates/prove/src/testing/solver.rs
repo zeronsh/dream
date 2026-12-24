@@ -75,6 +75,27 @@ fn congruence_with_arithmetic() {
 }
 
 #[test]
+fn what_is_not_true_is_false_as_an_argument() {
+    let mut q = Q::new();
+    let (x, y, z) = (q.usize("x"), q.usize("y"), q.usize("z"));
+    let smaller = q.ar.le(x, y);
+    let greater = q.ar.not(smaller);
+    q.given(greater);
+    let one = q.ar.app(1, &[Arena::TRUE, z], K::BOOL);
+    q.given(one);
+    let g = q.ar.app(1, &[greater, z], K::BOOL);
+    assert!(q.proves(g));
+    let g = q.ar.app(1, &[smaller, z], K::BOOL);
+    assert!(!q.proves(g));
+    let two = q.ar.app(2, &[Arena::FALSE, z], K::BOOL);
+    q.given(two);
+    let g = q.ar.app(2, &[smaller, z], K::BOOL);
+    assert!(q.proves(g));
+    let g = q.ar.app(2, &[greater, z], K::BOOL);
+    assert!(!q.proves(g));
+}
+
+#[test]
 fn swap_is_permutation() {
     let mut q = Q::new();
     let s = q.var(K::SEQ, "s");

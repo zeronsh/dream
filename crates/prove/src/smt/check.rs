@@ -255,6 +255,11 @@ fn congruence_refutes(ar: &Arena, atoms: &[T], clause: &[Lit]) -> bool {
                     changed = true;
                 }
             };
+            if nd.op == Op::Not
+                && let Some(&k) = konst.get(&roots[0])
+            {
+                join(&mut up, i, at[&Arena::boolean(k == Arena::FALSE)]);
+            }
             if nd.op == Op::Eq {
                 if roots[0] == roots[1] {
                     join(&mut up, i, at[&Arena::TRUE]);
