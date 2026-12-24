@@ -33,6 +33,7 @@ pub struct Body {
     pub facts: Vec<u8>,
     pub asks: Vec<Ask>,
     pub sinks: Vec<SinkAt>,
+    pub needs_at: Vec<(Ty, Span)>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct SinkAt {

@@ -81,6 +81,7 @@ pub fn rows() -> Vec<Row> {
         within("any_type", "", "any", Keyword),
         row("by", Contract),
         row("from", Keyword),
+        row("shared", Keyword),
         row("expect", Keyword),
         row("test", Keyword),
         row("linear", Keyword),

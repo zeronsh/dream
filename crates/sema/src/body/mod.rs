@@ -71,6 +71,7 @@ fn exact_body(w: &mut Body) -> Box<Body> {
     out.raw_ensures = std::mem::take(&mut w.raw_ensures);
     out.asks = std::mem::take(&mut w.asks);
     out.sinks = std::mem::take(&mut w.sinks);
+    out.needs_at = std::mem::take(&mut w.needs_at);
     out
 }
 
@@ -381,6 +382,10 @@ impl<'a> Fcx<'a> {
         self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from) }).collect();
         if d.ret.is_some() {
             self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });
+        }
+        let needed = &self.ast.ty_lists[d.needs];
+        if needed.len() == sig.needs.len() {
+            self.body.needs_at = sig.needs.iter().zip(needed).map(|(s, t)| (*s, self.ast.tys[*t].span)).collect();
         }
         let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
         let is_called = !self.cx.for_wasm && matches!(sig.c, Some(CFn::Called { .. })) && sig.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(s, _) if s == self.cx.lang.alloc));

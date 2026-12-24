@@ -632,6 +632,7 @@ impl<'a> Checker<'a> {
                     val.top = self.union(val.top, seen);
                 }
                 let known = self.diags.len();
+                self.check_captured_shared(service, self.ty(value), self.span(value));
                 self.check_provided_sharing(service, value, val);
                 if self.diags.len() == known {
                     self.check_provided_memory(service, value, val);

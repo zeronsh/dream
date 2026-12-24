@@ -90,6 +90,10 @@ impl Cx<'_> {
             A::Error | A::MacroCall { .. } => Ty::ERROR,
             A::Any(traits) => self.lower_any(a, env, traits, span, s),
             A::View(x) => Ty::view(self.inner_ty(a, env, x, s, depth)),
+            A::Shared(_) => {
+                s.diags.push(Diag::error("E0213", span, "`shared` stands before a service that a function needs, not before a type").note("`needs shared Alloc` asks for a handler that several threads may use at once"));
+                Ty::ERROR
+            }
             A::Infer => match &mut s.infer {
                 Some(i) => i.fresh(Kind::Any, span),
                 None => {
@@ -118,7 +122,12 @@ impl Cx<'_> {
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
                 let mut handed = vec![];
                 if matches!(kind, ast::FnTyKind::Owned) {
-                    handed = self.lower_needs(a, env, needs, s);
+                    let (needs, shared) = self.lower_needs(a, env, needs, s);
+                    handed = needs;
+                    if let Some(x) = shared.first() {
+                        let x = self.show(*x);
+                        s.diags.push(Diag::error("E0213", span, format!("the type of a callback cannot ask for a shared `{x}`")).note(format!("a callback that starts parallel work provides the `{x}` for it itself")));
+                    }
                     handed.sort_by_key(|t| if let TyKind::Service(d, _) = t.kind() { d.0 } else { 0 });
                 } else if let Some(n) = a.ty_lists[needs].first() {
                     let borrowed = "a callback uses the services of the function it is written in: leave `needs` out";
@@ -210,15 +219,18 @@ impl Cx<'_> {
         }
         Ty::adt(d, args)
     }
-    pub fn lower_needs(&self, a: &Ast, env: TyEnv, l: dream_base::List<ast::TyId>, s: &mut Sink) -> Vec<Ty> {
-        let mut needs = vec![];
+    pub fn lower_needs(&self, a: &Ast, env: TyEnv, l: dream_base::List<ast::TyId>, s: &mut Sink) -> (Vec<Ty>, Vec<Ty>) {
+        let (mut needs, mut shared) = (vec![], vec![]);
         for t in &a.ty_lists[l] {
-            let service = self.lower_service(a, env, *t, s);
-            if service != Ty::ERROR && !needs.contains(&service) {
-                needs.push(service);
+            let (named, by_threads) = if let A::Shared(x) = a.tys[*t].kind { (x, true) } else { (*t, false) };
+            let service = self.lower_service(a, env, named, s);
+            for l in [Some(&mut needs), by_threads.then_some(&mut shared)].into_iter().flatten() {
+                if service != Ty::ERROR && !l.contains(&service) {
+                    l.push(service);
+                }
             }
         }
-        needs
+        (needs, shared)
     }
     pub fn lower_service(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink) -> Ty {
         let span = a.tys[t].span;
@@ -236,7 +248,8 @@ impl Cx<'_> {
                 }
             };
         }
-        s.diags.push(Diag::error("E0213", span, "expected the name of a service"));
+        let d = Diag::error("E0213", span, "expected the name of a service");
+        s.diags.push(if let A::Shared(_) = a.tys[t].kind { d.note("`shared` stands only in the `needs` of a function") } else { d });
         Ty::ERROR
     }
     pub fn lower_fails(&self, a: &Ast, env: TyEnv, l: dream_base::List<ast::TyId>, s: &mut Sink) -> Vec<Ty> {

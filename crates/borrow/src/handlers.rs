@@ -2,7 +2,7 @@ use crate::call::Entered;
 use crate::check::{Checker, Run};
 use crate::flow;
 use crate::props;
-use dream_base::{FxHashMap, Span, Symbol, sym};
+use dream_base::{Diag, FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, note};
 use dream_thir::*;
@@ -131,26 +131,47 @@ impl Checker<'_> {
         }
         if callbacks == Callbacks::Parallel {
             if !self.serves_threads(service, at as usize) {
-                self.report_shared_service(service, span);
+                self.report_shared_service(service, at as usize, DefId::NONE, span);
             }
         } else if callbacks == Callbacks::Overlapping && self.pauses_midway(service, at as usize) {
             self.report_paused_service(service, span);
         }
     }
+    pub fn check_shared_need(&mut self, callee: DefId, service: Ty, span: Span) {
+        let at = self.provided_at(service) as usize;
+        if !self.serves_threads(service, at) {
+            self.report_shared_service(service, at, callee, span);
+        }
+    }
+    pub fn check_shared_roots(&mut self) {
+        let (Some(sig), true) = (self.sig, self.p.main == Some(self.def)) else { return };
+        for s in &sig.shared {
+            if Some(*s) != self.alloc_service() && !self.system_serves_threads(*s) {
+                let (s, span) = (self.p.ty_str(*s), self.p.defs[self.def].span);
+                self.report(Diag::error("E0514", span, format!("the system's `{s}` serves one thread")).note(format!("take it as `needs {s}` and use it outside of the parallel parts")));
+            }
+        }
+    }
+    fn alloc_service(&self) -> Option<Ty> {
+        self.p.lang.items.get(&sym::ALLOC).map(|d| Ty::new(TyKind::Service(*d, &[])))
+    }
+    fn system_serves_threads(&mut self, service: Ty) -> bool {
+        let Some(root) = service_of(service).and_then(|s| self.p.services[&s].root_handler) else { return false };
+        let ty = self.p.impls[&root].ty;
+        self.handler_serves_threads(service, 0, Some(root), ty)
+    }
     fn serves_threads(&mut self, service: Ty, provided: usize) -> bool {
-        let p = self.p;
-        let Some(s) = service_of(service) else { return false };
-        note(Read::around(s));
-        let (handler, ty) = if provided > 0 {
+        if provided > 0 {
             let ty = self.b.locals[self.provides[provided - 1].1].ty;
-            (self.handler_of(service, ty).map(|x| x.0), ty)
-        } else if p.main == Some(self.def) {
-            let root = p.services[&s].root_handler;
-            (root, root.map_or(Ty::ERROR, |i| p.impls[&i].ty))
-        } else {
-            return false;
-        };
-        let Some(handler) = handler else { return false };
+            let handler = self.handler_of(service, ty).map(|x| x.0);
+            return self.handler_serves_threads(service, provided, handler, ty);
+        }
+        self.sig.is_some_and(|s| s.shared.contains(&service)) || self.p.main == Some(self.def) && self.system_serves_threads(service)
+    }
+    fn handler_serves_threads(&mut self, service: Ty, provided: usize, handler: Option<DefId>, ty: Ty) -> bool {
+        let p = self.p;
+        let (Some(s), Some(handler)) = (service_of(service), handler) else { return false };
+        note(Read::around(s));
         if self.props(ty) & (props::EXCLUSIVE | props::CONFINED | props::GENERIC) != 0 {
             return false;
         }
@@ -203,6 +224,16 @@ impl Checker<'_> {
     }
     fn handler_of(&self, service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
         resolve::find_handler(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), service, handler)
+    }
+    pub fn check_captured_shared(&mut self, service: Ty, handler: Ty, span: Span) {
+        let p = self.p;
+        let Some((im, args)) = self.handler_of(service, handler) else { return };
+        let captured = self.captured_services(service, handler);
+        for m in p.impls[&im].methods.values() {
+            for s in p.fns.get(m).map_or(&[][..], |sig| &sig.shared).iter().map(|s| s.subst(args)).filter(|s| captured.contains(s)) {
+                self.check_shared_need(*m, s, span);
+            }
+        }
     }
     pub fn captured_services(&self, service: Ty, handler: Ty) -> Vec<Ty> {
         let TyKind::Service(s, sargs) = service.kind() else { return vec![] };

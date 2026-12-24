@@ -49,7 +49,7 @@ impl Bodies {
 
 macro_rules! each_part {
     ($do:ident) => {
-        $do! { locals pats exprs stmts expr_lists pat_lists args arms field_inits field_pats interp params requires ensures raw_requires raw_ensures result_local value closures asks sinks }
+        $do! { locals pats exprs stmts expr_lists pat_lists args arms field_inits field_pats interp params requires ensures raw_requires raw_ensures result_local value closures asks sinks needs_at }
     };
 }
 

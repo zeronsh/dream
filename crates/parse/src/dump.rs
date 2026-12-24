@@ -281,6 +281,7 @@ impl Dump<'_> {
             TyKind::Mut(_) => "mut type".into(),
             TyKind::View(_) => "view type".into(),
             TyKind::Any(_) => "any type".into(),
+            TyKind::Shared(_) => "shared service".into(),
             TyKind::Fn { kind, .. } => format!("fn type {kind:?}"),
             TyKind::MacroCall { .. } => "macro type".into(),
         };
@@ -288,7 +289,7 @@ impl Dump<'_> {
         self.inside(|d| match t.kind {
             TyKind::Error | TyKind::Infer => {}
             TyKind::Path(p) => d.path_args(p),
-            TyKind::Slice(t) | TyKind::Option(t) | TyKind::Mut(t) | TyKind::View(t) => d.ty(t),
+            TyKind::Slice(t) | TyKind::Option(t) | TyKind::Mut(t) | TyKind::View(t) | TyKind::Shared(t) => d.ty(t),
             TyKind::Array(t, n) => {
                 d.ty(t);
                 d.expr(n);

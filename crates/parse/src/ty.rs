@@ -39,6 +39,12 @@ impl Parser<'_> {
                 self.bump();
                 TyKind::Any(self.bounds()?)
             }
+            Ident if self.cur.val == word::SHARED.0 && self.nth(1).kind == Ident && !self.nth(1).nl => {
+                self.bump();
+                let s = self.span();
+                let kind = self.ty_kind()?;
+                TyKind::Shared(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
+            }
             Ident if self.cur.val == sym::FOREIGN.0 && self.nth(1).kind == KwFn => self.foreign_fn_ty()?,
             Ident if self.nth(1).kind == Bang && self.macro_ahead() => {
                 let path = self.path(false)?;

@@ -284,6 +284,7 @@ pub struct FnSig {
     pub ret: Ty,
     pub generator: Option<Ty>,
     pub needs: Box<[Ty]>,
+    pub shared: Box<[Ty]>,
     pub fails: Box<[Ty]>,
     pub from: Box<[Origin]>,
     pub inline: InlineHint,

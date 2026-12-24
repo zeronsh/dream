@@ -67,7 +67,7 @@ pub fn grammar() -> Json {
     let headed = |start: Vec<Json>| right(-3, seq(start.into_iter().chain([repeat(sym("_head")), optional(block())]).collect()));
     let named = |keyword: &str| headed(vec![text(keyword), field("name", name())]);
     let list = |open: &str, close: &str| seq(vec![text(open), repeat(sym("_element")), text(close)]);
-    let clause = |keyword: &str| right(1, seq(vec![text(keyword), repeat(choice(vec![sym("type_identifier"), text(",")]))]));
+    let listed = |keyword: &str, items: Vec<Json>| right(1, seq(vec![text(keyword), repeat(choice(items))]));
 
     let shared = [
         "string", "raw_string", "byte_string", "character", "number", "label", "parenthesized", "bracketed", "call", "constructed", "method_call", "member", "macro_name", "needs_clause", "fails_clause", "ensures_clause", "from_clause", "view_type", "any_type", "once_type", "static_type", "foreign_type", "jump", "like_clause", "_failure", "_name", "operator",
@@ -146,8 +146,9 @@ pub fn grammar() -> Json {
         ("view_type", prec(2, choice(vec![seq(vec![as_text(sym("_view"), "view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "parenthesized", "any_type"]))]), seq(vec![text("view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "any_type"]))])]))),
         ("_view", token(prec(1, pattern("view[ \\t]+")))),
         ("any_type", prec(2, seq(vec![text("any"), sym("type_identifier")]))),
-        ("needs_clause", clause("needs")),
-        ("fails_clause", clause("fails")),
+        ("needs_clause", listed("needs", vec![sym("type_identifier"), text(","), as_text(sym("_shared"), "shared")])),
+        ("_shared", token(prec(1, pattern("shared[ \\t]+")))),
+        ("fails_clause", listed("fails", vec![sym("type_identifier"), text(",")])),
         ("_decided", seq(vec![choice(one_of(&["match", "if"])), repeat(sym("_head")), sym("block")])),
         ("_otherwise", seq(vec![text("else"), choice(symbols(&["block", "_decided"]))])),
         ("_tested", right(1, seq(vec![text("is"), optional(choice(vec![sym("constructed"), seq(vec![sym("type_identifier"), optional(alias(sym("_fields"), "block"))])]))]))),

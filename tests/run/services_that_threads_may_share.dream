@@ -1,0 +1,66 @@
+trait Pass {
+    fn run(self, xs: [u64]) -> Vec<u64>
+        needs shared Alloc
+}
+
+struct A {}
+struct B {}
+
+impl Pass for A {
+    fn run(self, xs: [u64]) -> Vec<u64>
+        needs shared Alloc
+    {
+        xs.par_map(|x| "{x}".len() as u64)
+    }
+}
+
+impl Pass for B {
+    fn run(self, xs: [u64]) -> Vec<u64>
+        needs Alloc
+    {
+        xs.iter().map(|x| x + 1).collect()
+    }
+}
+
+service Names {
+    fn all(xs: [u64]) -> Vec<String>
+        needs shared Alloc
+    fn longest(xs: [u64]) -> usize
+}
+
+struct Kept {}
+
+impl Names for Kept {
+    fn all(self, xs: [u64]) -> Vec<String>
+        needs shared Alloc
+    {
+        xs.par_map(|x| "{x}")
+    }
+    fn longest(self, xs: [u64]) -> usize
+        needs shared Alloc
+    {
+        xs.par_map(|x| "{x}").iter().map(|s| s.len()).max() else { 0 }
+    }
+}
+
+fn through(ps: [Box<any Pass>]) -> usize
+    needs shared Alloc
+{
+    var n = 0
+    for p in ps { n += p.run([10, 200]).len() }
+    n
+}
+
+fn direct<P: Pass>(p: P) -> Vec<u64>
+    needs shared Alloc
+{
+    p.run([1000])
+}
+
+fn main()
+    needs Out, shared Alloc
+{
+    Out.println("{through([Box.new(A {}), Box.new(B {})])} {direct(A {}):?} {direct(B {}):?}")
+    provide Names = Kept {}
+    Out.println("{Names.all([4, 5]):?} {Names.longest([4, 500])}")
+}

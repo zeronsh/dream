@@ -594,7 +594,7 @@ impl Cx<'_> {
         let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
         let sink = &mut Sink { diags, infer: None };
         let mut ret = if f.ret.is_some() { self.lower_top_ty(a, env, f.ret, sink) } else { Ty::UNIT };
-        let mut needs = self.lower_needs(a, env, f.needs, sink);
+        let (mut needs, shared) = self.lower_needs(a, env, f.needs, sink);
         let alloc = Ty::new(TyKind::Service(self.lang.alloc, &[]));
         if f.flavor == ast::FnFlavor::Comptime && self.lang.alloc.is_some() && !needs.contains(&alloc) {
             needs.push(alloc);
@@ -646,6 +646,7 @@ impl Cx<'_> {
             ret,
             generator,
             needs: needs.into(),
+            shared: shared.into(),
             fails: fails.into(),
             from: from.into(),
             has_body: f.body.is_some() || !f.body_tokens.is_empty(),
@@ -719,6 +720,13 @@ impl Cx<'_> {
         let known_to_prover = sig.flavor == FnFlavor::Ghost && a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::LANG);
         if !sig.has_body && !native && sig.intrinsic.is_none() && !known_to_prover && !matches!(parent_kind, DefKind::Trait | DefKind::Service) {
             diags.push(Diag::error("E0231", it.name.span, format!("function `{}` has no body", it.name.sym)));
+        }
+        if let Some(x) = sig.shared.first()
+            && (sig.c.is_some() || sig.flavor != FnFlavor::Normal)
+        {
+            let x = self.show(*x);
+            let who = if sig.c.is_some() { "a function between Dream and C" } else { "a function that runs in the compiler" };
+            diags.push(Diag::error("E0213", it.name.span, format!("{who} cannot ask for a shared `{x}`")).note(format!("`provide` the `{x}` inside, where the parallel work starts")));
         }
         if has_self && parent_kind == DefKind::Service {
             diags.push(Diag::error("E0229", it.name.span, "service methods take no `self`; the handler's methods do"));
@@ -1429,6 +1437,13 @@ impl Cx<'_> {
                 return fail(diags, format!("`{name}` may fail with `{}`, which its declaration does not list", self.show(*e)));
             }
         }
+        let is_root = || matches!(self.p.impls[&self.p.defs[have].parent].of, ImplOf::Service(s, _) if self.p.services[&s].root_handler == Some(self.p.defs[have].parent));
+        for s in &h.shared {
+            let is_asked = w.needs.iter().any(|x| sub(*x) == norm(*s));
+            if !w.shared.iter().any(|x| sub(*x) == norm(*s)) && (is_asked || !is_service || is_root()) {
+                return fail(diags, format!("`{name}` needs a shared `{}`, which its declaration does not ask for", self.show(*s)));
+            }
+        }
         let releases = self.p.lang.get("Release") == Some(self.p.defs[want].parent);
         if !is_service && !releases && !crate::resolve::is_operator(&self.p, self.p.defs[want].parent) {
             for s in &h.needs {
@@ -1494,6 +1509,7 @@ pub fn plain_sig() -> FnSig {
         ret: Ty::UNIT,
         generator: None,
         needs: Box::default(),
+        shared: Box::default(),
         fails: Box::default(),
         from: Box::default(),
         inline: InlineHint::Auto,

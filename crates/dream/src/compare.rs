@@ -106,7 +106,7 @@ impl Reader<'_> {
         }
         out.add(Rule::Held, "result", self.ty(f.generator.unwrap_or(f.ret)));
         for n in &f.needs {
-            out.add(Rule::Asks, format!("`needs {}`", self.ty(*n)), "");
+            out.add(Rule::Asks, format!("`needs {}{}`", if f.shared.contains(n) { "shared " } else { "" }, self.ty(*n)), "");
         }
         for e in &f.fails {
             out.add(Rule::Held, format!("`fails {}`", self.ty(*e)), "");

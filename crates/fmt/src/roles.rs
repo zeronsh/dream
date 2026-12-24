@@ -103,7 +103,7 @@ impl<'a> Roles<'a> {
         }
         for t in &ast.tys.raw {
             match t.kind {
-                TyKind::View(_) | TyKind::Any(_) => r.set(t.span.lo, Role::Word),
+                TyKind::View(_) | TyKind::Any(_) | TyKind::Shared(_) => r.set(t.span.lo, Role::Word),
                 TyKind::Fn { needs, fails, .. } => {
                     for first in [needs, fails].iter().filter_map(|l| ast.ty_lists[*l].first()) {
                         let at = r.toks.from(ast.tys[*first].span.lo) - 1;

@@ -131,6 +131,7 @@ pub enum TyKind {
     Mut(TyId),
     View(TyId),
     Any(List<TyId>),
+    Shared(TyId),
     Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, from: List<Ident>, needs: List<TyId>, fails: List<TyId>, like: Option<Path> },
     MacroCall { path: Path, tokens: TokenRange },
 }

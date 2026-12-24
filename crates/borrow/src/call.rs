@@ -34,6 +34,14 @@ fn without_views(t: Ty, contents: &[Ty]) -> Ty {
     }
 }
 
+fn named(callee: Callee) -> DefId {
+    match callee {
+        Callee::Fn { def, .. } => def,
+        Callee::Trait { method, .. } | Callee::Service { method, .. } => method,
+        Callee::Value(_) => DefId::NONE,
+    }
+}
+
 type GivenClosure = (usize, ClosureId, bool, Option<Callback>);
 
 impl<'a> Checker<'a> {
@@ -167,6 +175,9 @@ impl<'a> Checker<'a> {
         {
             self.check_declared_needs(callee, sig, targs, self.span(e));
         }
+        for s in sig.map_or(&[][..], |s| &s.shared) {
+            self.check_shared_need(named(callee), s.subst(targs), self.span(e));
+        }
         if !self.runs.is_empty() {
             self.services_used(callee, sig, targs, self.span(e));
         }
@@ -273,11 +284,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.callee = match callee {
-            Callee::Fn { def, .. } => def,
-            Callee::Trait { method, .. } | Callee::Service { method, .. } => method,
-            Callee::Value(_) => DefId::NONE,
-        };
+        self.callee = named(callee);
         if let Some(sig) = sig {
             self.check_running_arguments(sig, targs, first);
         }

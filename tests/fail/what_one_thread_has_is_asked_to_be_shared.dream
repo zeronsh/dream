@@ -1,0 +1,110 @@
+fn squares(xs: [u64]) -> Vec<String>
+    needs shared Alloc
+{
+    xs.par_map(|x| "{x * x}")
+}
+
+fn plain(xs: [u64]) -> usize
+    needs Alloc
+{
+    squares(xs).len()
+}
+
+fn own(xs: [u64]) -> usize {
+    provide Alloc = Arena.new(4096)
+    squares(xs).len()
+}
+
+fn handed(f: move fn([u64]) -> usize needs Alloc) -> usize
+    needs Alloc
+{
+    f([1])
+}
+
+fn given() -> usize
+    needs Alloc
+{
+    handed(move |xs| squares(xs).len())
+}
+
+fn typed(f: move fn() needs shared Alloc) {}
+fn wrong(x: shared Alloc) {}
+
+trait Pass {
+    fn run(self) -> usize
+        needs Alloc
+}
+
+struct A {}
+
+impl Pass for A {
+    fn run(self) -> usize
+        needs shared Alloc
+    {
+        squares([1]).len()
+    }
+}
+
+service Names {
+    fn all(xs: [u64]) -> Vec<String>
+        needs Alloc
+    fn few() -> usize
+}
+
+struct Kept {}
+
+impl Names for Kept {
+    fn all(self, xs: [u64]) -> Vec<String>
+        needs shared Alloc
+    {
+        squares(xs)
+    }
+    fn few(self) -> usize { 1 }
+}
+
+service Count {
+    fn few() -> usize
+}
+
+struct Caught {}
+
+impl Count for Caught {
+    fn few(self) -> usize
+        needs shared Alloc
+    {
+        squares([1, 2]).len()
+    }
+}
+
+fn catches() -> usize
+    needs Alloc
+{
+    provide Count = Caught {}
+    Count.few()
+}
+
+struct Box2<T> { x: T }
+
+impl Release for Box2<u64> {
+    fn release(mut self)
+        needs shared Alloc
+    {
+        _ = squares([1]).len()
+    }
+}
+
+comptime fn early() -> usize
+    needs shared Alloc
+{
+    1
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{squares([1])[0]} {plain([])} {own([])} {given()} {catches()}")
+}
+
+test "t" {
+    expect squares([1]).len() == 1
+}

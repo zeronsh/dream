@@ -331,6 +331,12 @@ fn field_defaults(cx: &Cx, d: DefId) -> impl Iterator<Item = DefId> {
     cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter_map(|f| f.default)
 }
 
+fn shared_memory(cx: &Cx) -> impl Iterator<Item = DefId> {
+    let arena = cx.p.lang.get("SharedArena");
+    let methods = arena.into_iter().flat_map(|d| cx.p.impls_of_service.values().flatten().map(|i| &cx.p.impls[i]).filter(move |i| i.ty == Ty::adt(d, &[]))).flat_map(|i| i.methods.values().copied());
+    arena.into_iter().flat_map(|d| field_defaults(cx, d)).chain(methods)
+}
+
 fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Vec<DefId>) {
     let mut roots: Vec<DefId> = vec![];
     while let Some(s) = wanted.pop() {
@@ -405,6 +411,9 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         let mut wanted = cx.p.main.map_or(vec![], |m| cx.p.fns[&m].needs.to_vec());
         wanted.extend(cx.p.lang.get("Alloc").map(|a| Ty::new(TyKind::Service(a, &[]))));
         start_handlers(cx, wanted, &mut seen, &mut work);
+        if cx.p.main.is_some_and(|m| !cx.p.fns[&m].shared.is_empty()) {
+            work.extend(shared_memory(cx).filter(|f| seen.insert(f.0 as usize)));
+        }
         let heap = cx.p.lang.get("Heap");
         work.extend(heap.into_iter().flat_map(|d| field_defaults(cx, d)).filter(|f| seen.insert(f.0 as usize)));
         let releases = ["Release", "ReleaseAtEnd"].into_iter().filter_map(|name| cx.p.impls_of_trait.get(&cx.p.lang.get(name)?));

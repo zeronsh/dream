@@ -78,6 +78,7 @@ fn name(before: &[Token], t: Token, after: &[Token]) -> Mark {
     let previous = before.last().map_or(Eof, |t| t.kind);
     let guess = shape(t.sym());
     let is_quoted = matches!((t.sym(), kind(0)), (sym::ONCE | sym::STATIC, KwFn) | (sym::VIEW | sym::BECOME | word::ANY | sym::COMES_FROM, Ident)) && !after[0].nl;
+    let is_quoted = is_quoted || t.sym() == sym::SHARED && kind(0) == Ident && !after[0].nl && in_clause(before) == Some(Class::Effect);
     let is_clause = t.sym() == sym::COMES_FROM && kind(0) == LParen && after[0].ws && !after[0].nl;
     if is_quoted || is_clause || is_word_of_c(before, t.sym(), after) {
         return Class::Keyword.into();

@@ -292,7 +292,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(im) = self.cx.p.services.get(&d).and_then(|s| s.root_handler) else {
             return self.unsupported(&format!("a default handler for `{}`", self.cx.p.ty_str(service)));
         };
-        let h = self.cx.p.impls[&im].ty;
+        self.start_handler(service, self.cx.p.impls[&im].ty);
+    }
+    fn start_handler(&mut self, service: Ty, h: Ty) {
         for n in self.cx.handler_needs(service, h) {
             self.root_handler(n);
         }
@@ -320,6 +322,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn call_guarded(&mut self, key: DefId, ops: Vec<Operand>, report: impl FnOnce(&mut Self, Place, Lay)) {
         let needs = self.cx.needs(key, &[]);
+        let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        if self.cx.p.fns.get(&key).is_some_and(|s| s.shared.contains(&alloc)) {
+            self.start_handler(alloc, Ty::adt(self.cx.lang.shared_arena, &[]));
+        }
         for n in &needs {
             self.root_handler(*n);
         }

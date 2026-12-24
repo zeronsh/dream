@@ -644,14 +644,31 @@ impl<'a> Checker<'a> {
         let note = if certain { format!("`{ty}` may hold something that only its own thread can use, like a `Channel` or an owned callback") } else { format!("`{ty}` could be a type that only one thread can use: mark this function `@parallel` so that its callers are checked") };
         self.report(Diag::error("E0518", span, format!("{what} cannot be shared by several threads")).note(note));
     }
-    pub fn report_shared_service(&mut self, service: Ty, span: Span) {
+    pub fn report_shared_service(&mut self, service: Ty, provided: usize, callee: DefId, span: Span) {
         let name = self.p.ty_str(service);
-        let d = Diag::error("E0514", span, format!("`{name}` cannot be used here: this closure runs on several threads at once"));
-        self.report(d.note(if name == "Alloc" {
-            "give each run its own memory with `provide Alloc = Arena.new(4096)` inside the closure, or write `provide Alloc = SharedArena.new()` before the parallel part when the results need memory".into()
+        let is_alloc = name == "Alloc";
+        let d = Diag::error("E0514", span, if callee.is_none() {
+            format!("`{name}` cannot be used here: this closure runs on several threads at once, and this `{name}` serves one")
         } else {
-            format!("only a handler known in this function whose methods all take plain `self` can serve several threads: provide one, or return what is needed and use `{name}` after the parallel part")
-        }));
+            format!("`{}` needs {} `{name}` that several threads may use, and this one serves one thread", self.p.defs[callee].name, if is_alloc { "an" } else { "a" })
+        });
+        let is_main = self.p.main == Some(self.def);
+        let asked = self.b.needs_at.iter().find(|n| n.0 == service).map(|n| n.1).filter(|_| provided == 0 && (is_alloc || !is_main));
+        let d = match asked {
+            Some(at) => {
+                let d = d.insert_before(at, "shared ");
+                if is_main { d } else { d.note(format!("`needs shared {name}` asks the callers for one that several threads may use")) }
+            }
+            None if provided > 0 => d.label(self.b.locals[self.provides[provided - 1].1].span, format!("the current `{name}`")),
+            None => d,
+        };
+        self.report(match (is_alloc, callee.is_none(), asked) {
+            (true, true, Some(_)) => d.note("or give each run memory of its own with `provide Alloc = Arena.new(4096)` inside the closure"),
+            (true, true, None) => d.note("give each run its own memory with `provide Alloc = Arena.new(4096)` inside the closure, or write `provide Alloc = SharedArena.new()` before the parallel part when the results need memory"),
+            (true, false, None) => d.note("`provide Alloc = SharedArena.new()` before this call makes one"),
+            (true, false, Some(_)) => d,
+            (false, ..) => d.note(format!("a handler serves several threads when all its methods take plain `self`: provide one, or return what is needed and use `{name}` after the parallel part")),
+        });
     }
     fn origin_of_memory(&self, t: u32) -> &'static str {
         match self.s.tokens.all[t as usize] {

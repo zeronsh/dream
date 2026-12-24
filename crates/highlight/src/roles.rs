@@ -131,6 +131,7 @@ impl<'a> Roles<'a> {
                 TyKind::MacroCall { path, .. } => self.macro_call(path),
                 TyKind::View(_) => self.word_at(self.at(t.span.lo), &[word::VIEW], Class::Keyword),
                 TyKind::Any(_) => self.word_at(self.at(t.span.lo), &[word::ANY], Class::Keyword),
+                TyKind::Shared(_) => self.word_at(self.at(t.span.lo), &[word::SHARED], Class::Keyword),
                 TyKind::Fn { needs, fails, like, .. } => {
                     self.word_at(self.at(t.span.lo), &[word::ONCE, word::STATIC], Class::Keyword);
                     self.word_before(t.span.lo, word::ONCE, Class::Keyword);

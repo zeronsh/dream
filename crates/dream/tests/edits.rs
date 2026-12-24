@@ -187,7 +187,12 @@ fn edit_signature(r: &mut Rng, text: &str) -> String {
     let (name, open) = (words[i], words[i + 1].0);
     let Some(brace) = text[open..].find('{').map(|n| open + n) else { return edit(r, text) };
     let word = &text[name.0..name.1];
-    match r.below(8) {
+    match r.below(9) {
+        8 if text[open..brace].contains(" Alloc") => {
+            let head = &text[open..brace];
+            let new = if head.contains("shared Alloc") { head.replacen("shared Alloc", "Alloc", 1) } else { head.replacen(" Alloc", " shared Alloc", 1) };
+            format!("{}{new}{}", &text[..open], &text[brace..])
+        }
         0 => format!("{}\n    ensures {}\n{}", &text[..brace], ["true", "result == result", "false"][r.below(3)], &text[brace..]),
         1 => format!("{}\n    requires {}\n{}", &text[..brace], ["true", "1 < 2", "false"][r.below(3)], &text[brace..]),
         2 | 3 if !text[open..brace].contains("self") => {

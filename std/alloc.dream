@@ -833,7 +833,7 @@ const SHARED_LARGEST_STEP: usize = 4194304
 @lang("SharedArena")
 @sealed
 pub struct SharedArena {
-    table: ptr<Table>
+    table: ptr<Table> = int_to_ptr<Table>(map_memory(SHARED_BYTES))
     invariant lasting(table, 1)
 }
 
@@ -855,7 +855,7 @@ struct Table {
 
 impl SharedArena {
     pub fn new() -> SharedArena {
-        SharedArena { table: int_to_ptr<Table>(map_memory(SHARED_BYTES)) }
+        SharedArena {}
     }
     fn slot(self) -> ptr<Slot>
         ensures lasting(result, 1)

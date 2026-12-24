@@ -206,6 +206,7 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
         c.declare(*l, cell);
     }
     c.check_generator_params();
+    c.check_shared_roots();
     let value = b.value.0;
     b.requires.iter().for_each(|r| c.learn(*r, true));
     if value.is_some() {
