@@ -2,6 +2,7 @@ use super::X64;
 use super::memory::{INLINE_COPY, INLINE_EQ};
 use super::places::scaled_first;
 use super::timing::feature;
+use super::vector::converts_directly;
 use super::wide::has_masks;
 use crate::expand::{b1_op, expand_ops, splat_bits};
 use dream_base::FxHashSet;
@@ -14,8 +15,79 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
     let wide = has_masks(cpu) && (masked || f.has_wide_or_masked());
     let placed = scaled_first(f);
     let each = expand_each(placed.as_ref().unwrap_or(f), cpu, wide).or(placed);
-    let together = check_conversions_together(each.as_ref().unwrap_or(f), wide);
-    together.or(each)
+    let together = check_conversions_together(each.as_ref().unwrap_or(f), wide).or(each);
+    let checked = check_single_conversions(together.as_ref().unwrap_or(f));
+    checked.or(together)
+}
+
+fn wants_check(f: &Function, i: InstId) -> bool {
+    let Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), to @ (Type::I32 | Type::I64), x) = f.insts[i].op else { return false };
+    !f.ty(x).is_vector() && !converts_directly(f, x, to, o == CastOp::FpToSi)
+}
+
+fn check_single_conversions(f: &Function) -> Option<Function> {
+    if f.attrs.is_small() || f.attrs.cold {
+        return None;
+    }
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().any(|i| wants_check(f, *i))).map(|b| b.0).collect();
+    if work.is_empty() {
+        return None;
+    }
+    let mut f = f.clone();
+    for b in work {
+        let all = std::mem::take(&mut f.blocks[b].insts);
+        let (term, span) = (std::mem::replace(&mut f.blocks[b].term, Term::None), f.blocks[b].term_span);
+        let mut cur = b;
+        for i in all {
+            if wants_check(&f, i) {
+                cur = check_single(&mut f, cur, i);
+            } else {
+                f.blocks[cur].insts.push(i);
+            }
+        }
+        f.blocks[cur].term = term;
+        f.blocks[cur].term_span = span;
+    }
+    Some(f)
+}
+
+fn check_single(f: &mut Function, b: Block, i: InstId) -> Block {
+    let (op, result) = (f.insts[i].op, f.insts[i].first);
+    let Inst::Cast(o, to, v) = op else { unreachable!() };
+    let (repair, join) = (f.blocks.push(BlockData::default()), f.blocks.push(BlockData::default()));
+    f.blocks[repair].cold = true;
+    let mut x = Builder::at(f, b);
+    let signed = o == CastOp::FpToSi;
+    let wide = if signed { to } else { Type::I64 };
+    let from = x.f.ty(v);
+    let power = 2f64.powi(wide.scalar_bits() as i32 - 1);
+    let limit = x.ins(Inst::Fconst(from, if from == Type::F32 { (power as f32).to_bits() as u64 } else { power.to_bits() }));
+    let worst = x.iconst(wide, if wide == Type::I32 { i32::MIN as i64 } else { i64::MIN });
+    let fits = x.ins(Inst::Fcmp(Fcc::Lt, v, limit));
+    let whole = x.cast(CastOp::FpToSi, wide, v);
+    let raw = x.ins(Inst::Select(fits, whole, worst));
+    let missed = match (signed, to) {
+        (true, _) => x.cmp(Cc::Eq, raw, worst),
+        (false, Type::I64) => {
+            let zero = x.iconst(wide, 0);
+            x.cmp(Cc::Slt, raw, zero)
+        }
+        _ => {
+            let most = x.iconst(wide, u32::MAX as i64);
+            x.cmp(Cc::Ugt, raw, most)
+        }
+    };
+    let found = if wide == to { raw } else { x.cast(CastOp::Trunc, to, raw) };
+    x.br(missed, repair, &[], join, &[found]);
+    if let Term::Br { hint, .. } = &mut x.f.blocks[b].term {
+        *hint = Hint::Unlikely;
+    }
+    x.switch_to(repair);
+    let right = x.ins(op);
+    x.jump(join, &[right]);
+    x.f.values[result].def = Def::Param(join, 0);
+    x.f.blocks[join].params.push(result);
+    join
 }
 
 const MOST_TOGETHER: u32 = 8;

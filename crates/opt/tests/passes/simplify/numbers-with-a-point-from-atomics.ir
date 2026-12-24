@@ -1,0 +1,12 @@
+func @f(v0: ptr) -> f32, f64, i32 export {
+b0:
+  v1 = aload.i32 v0 relaxed
+  v2 = bitcast.f32 v1
+  v3 = aload.i64 v0 seqcst
+  v4 = bitcast.f64 v3
+  v5 = aload.i32 v0 relaxed
+  v6 = bitcast.f32 v5
+  v7 = fptosi.i32 v6
+  v8 = add v5, v7
+  ret v2, v4, v8
+}

@@ -66,6 +66,11 @@ fn logic(o: BinOp, a: u8, b: u8) -> Option<u8> {
     })
 }
 
+pub fn converts_directly(f: &Function, x: Value, to: Type, signed: bool) -> bool {
+    let (known, bits) = (floats::span(f, x), to.scalar_bits());
+    if signed { known.holds(true, bits) || bits >= 32 && known.below(bits) } else { known.holds(false, bits.min(63)) }
+}
+
 impl Isel<'_, X64> {
     pub fn has(&self, v: Vop) -> bool {
         let have = self.cx.cpu.features;
@@ -1028,6 +1033,21 @@ impl Isel<'_, X64> {
         let known = to.is_vector() && to.scalar() == Type::I32 && splat_bits(self.f, top) == Some(limit) && splat_bits(self.f, least) == Some(1 << 31);
         (known && x == y).then_some(x)
     }
+    pub fn converted_or_least_number(&self, fits: Value, whole: Value, least: Value) -> Option<Value> {
+        let Some(Inst::Cast(CastOp::FpToSi, to @ (Type::I32 | Type::I64), x)) = self.def(whole) else { return None };
+        let Some(Inst::Fcmp(Fcc::Lt, y, top)) = self.def(fits) else { return None };
+        let Some(Inst::Fconst(from, limit)) = self.def(top) else { return None };
+        let power = 2f64.powi(to.scalar_bits() as i32 - 1);
+        let wanted = if from == Type::F32 { (power as f32).to_bits() as u64 } else { power.to_bits() };
+        let known = limit == wanted && self.f.as_iconst(least) == Some(if to == Type::I32 { i32::MIN as i64 } else { i64::MIN });
+        (known && x == y).then_some(x)
+    }
+    pub fn convert_or_least_number(&mut self, r: Value, x: Value) {
+        let (from, to) = (self.ty(x), self.ty(r));
+        let (d, x) = (self.reg(r), self.reg(x));
+        let op = if from == Type::F64 { vop::VCVTTSD2SI } else { vop::VCVTTSS2SI };
+        self.v2(op.wide_if(to == Type::I64), 16, d, x);
+    }
     pub fn convert_or_least(&mut self, r: Value, x: Value) {
         let (from, to) = (self.ty(x), self.ty(r));
         if from.scalar() == Type::F64 {
@@ -1527,8 +1547,7 @@ impl Isel<'_, X64> {
         let mut x = self.reg(a);
         let mut from = from;
         let bits = to.scalar_bits();
-        let known = floats::span(self.f, a);
-        let direct = if signed { known.holds(true, bits) || bits >= 32 && known.below(bits) } else { known.holds(false, bits.min(63)) };
+        let direct = converts_directly(self.f, a, to, signed);
         if from == Type::F32 && bits == 32 && !direct {
             let t = self.vec(8);
             self.v3(vop::VCVTSS2SD, 16, t, x, x);

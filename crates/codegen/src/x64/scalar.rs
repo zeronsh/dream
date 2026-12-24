@@ -210,6 +210,8 @@ impl Isel<'_, X64> {
             Select(k, a, b) => {
                 if let Some(x) = self.converted_or_least(k, a, b) {
                     self.convert_or_least(r, x);
+                } else if let Some(x) = self.converted_or_least_number(k, a, b) {
+                    self.convert_or_least_number(r, x);
                 } else if self.ty(k).is_vector() {
                     self.vec_select(r, k, a, b);
                 } else {

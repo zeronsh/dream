@@ -7,3 +7,10 @@ has vpackuswb
 == release asm conversions.samples
 has vcvttps2dq
 has vpackssdw
+== release asm conversions.cell
+count 2 js 
+count 6 vcvttss2si
+== release asm conversions.step
+count 1 vcvttss2si
+count 1 vcvttsd2si
+has cmp

@@ -13,6 +13,12 @@ fn samples(a: [f32], mut b: [i16]) {
     for i in 0..a.len.min(b.len) { b[i] = (a[i] * 32767.0) as i16 }
 }
 
+@noinline
+fn cell(x: f32, y: f32, rows: [u32]) -> u32 { rows[y as usize * 64 + x as usize] }
+
+@noinline
+fn step(x: f32) -> i32 { x as i32 }
+
 fn main(args: [str])
     needs Out
 {
@@ -25,5 +31,7 @@ fn main(args: [str])
     whole(a[..n], mut b[..])
     shades(a[..n], mut c[..])
     samples(a[..n], mut d[..])
+    let rows = [7u32; 4096]
+    Out.println("{cell(a[n - 1], a[n / 2], rows)} {step(a[n - 1])}")
     Out.println("{b[999]} {c[500]} {d[250]}")
 }

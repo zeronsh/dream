@@ -409,6 +409,15 @@ impl<'a> Simplifier<'a> {
 
     fn loaded_as(&mut self, a: Value, to: Type) -> bool {
         let Def::Inst(i, _) = self.f.values[a].def else { return false };
+        if let Inst::AtomicLoad(from, p, order) = self.f.insts[i].op {
+            let same = self.uses[a.0 as usize] == 1 && matches!((from, to), (Type::I32, Type::F32) | (Type::I64, Type::F64));
+            if same {
+                self.f.insts[i].op = Inst::AtomicLoad(to, p, order);
+                self.f.values[a].ty = to;
+                self.changed = true;
+            }
+            return same;
+        }
         let Inst::Load(from, p, off, mem) = self.f.insts[i].op else { return false };
         if self.uses[a.0 as usize] != 1 || mem.has(Mem::VOLATILE) || !(to.is_float() && numbers(from, to) || from.is_vector() && to.is_int()) {
             return false;
