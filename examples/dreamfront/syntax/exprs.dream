@@ -624,7 +624,11 @@ impl Parser {
         if self.exprs.len == from + 1 && !self.after_comma() {
             let one = self.exprs.pop().unwrap()
             if self.ast.exprs.at(one).kind is Place(_) {
-                self.report(Diag.error(24, self.ast.exprs.at(one).span, "one place in parentheses is no tuple".to_string()))
+                self.report(Diag.error(
+                    24,
+                    self.ast.exprs.at(one).span,
+                    "one place in parentheses is no tuple".to_string()
+                ))
             }
             return Paren(one)
         }

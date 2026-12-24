@@ -127,6 +127,7 @@ pub enum TypeKind {
     Mut(TypeId)
     View(TypeId)
     Any(List<TypeId>)
+    Shared(TypeId)
     Function {
         calls: Calls,
         params: List<FnTypeParam>,
@@ -204,6 +205,7 @@ pub struct Function {
     origins: List<Name>
     services: List<TypeId>
     errors: List<TypeId>
+    errors_from: List<Name>
     conditions: List<ExprId>
     promises: List<ExprId>
     body: ExprId

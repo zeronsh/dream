@@ -3,7 +3,8 @@ use syntax.assembly
 use diag.{Diag, Report}
 use source.{Source, Span}
 use symbol.{
-    ANY, ASM, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, SMALL, Symbol, TEST, TRUSTED
+    ANY, ASM, COMES_FROM, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, SMALL, Symbol,
+    TEST, TRUSTED
 }
 use syntax.exprs
 use syntax.foreign
@@ -540,6 +541,7 @@ impl Parser {
             origins: List.empty(),
             services: List.empty(),
             errors: List.empty(),
+            errors_from: List.empty(),
             conditions: List.empty(),
             promises: List.empty(),
             body: ExprId.none()
@@ -561,6 +563,7 @@ impl Parser {
                     self.bump()
                     let more = self.type_list()?
                     f.errors = self.join(f.errors, more)
+                    if self.at_word(COMES_FROM) { f.errors_from = self.origins()? }
                 }
                 KwRequires => {
                     self.bump()

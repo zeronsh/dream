@@ -270,6 +270,7 @@ impl Tree {
                 self.origins(f.origins)
                 self.types("needs", f.services)
                 self.types("fails", f.errors)
+                self.origins(f.errors_from)
                 for e in self.ast.expr_lists.of(f.conditions) { self.optional_expr("requires", e) }
                 for e in self.ast.expr_lists.of(f.promises) { self.optional_expr("ensures", e) }
                 self.optional_expr("body", f.body)
@@ -346,6 +347,7 @@ impl Tree {
             Mut(_) => "mut type".to_string()
             View(_) => "view type".to_string()
             Any(_) => "any type".to_string()
+            Shared(_) => "shared service".to_string()
             Function { calls, .. } => "fn type {calls:?}"
             MacroCall { .. } => "macro type".to_string()
         }
@@ -353,7 +355,8 @@ impl Tree {
         match t.kind {
             Infer => {}
             Named(path) => self.path_args(path)
-            Slice(inner) | Optional(inner) | Mut(inner) | View(inner) => self.type_node(inner)
+            Slice(inner) | Optional(inner) | Mut(inner) | View(inner) | Shared(inner) =>
+                self.type_node(inner)
             Array(inner, count) => {
                 self.type_node(inner)
                 self.expr(count)

@@ -354,6 +354,7 @@
           "match": "(?<![-+*/%<>=&|^] )\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)",
           "name": "keyword.other.contract.dream"
         },
+        { "match": "\\bshared\\b(?=\\s+[A-Z])", "name": "keyword.control.dream" },
         {
           "match": "\\bfrom\\b(?=\\s+[a-z_(])(?!\\s+(?:as|else|implies|in|is)\\b)",
           "name": "keyword.control.dream"

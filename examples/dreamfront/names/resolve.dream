@@ -305,7 +305,7 @@ impl Resolver {
         if id.is_none() { return }
         match self.tree.types.at(id).kind {
             Named(path) => self.type_path(path)
-            Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) => self.type_node(t)
+            Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) | Shared(t) => self.type_node(t)
             Tuple(all) | Any(all) => self.types(all)
             Function { params, result, services, errors, like, .. } => {
                 for p in self.tree.fn_type_params.of(params) { self.type_node(p.kind) }
@@ -576,8 +576,8 @@ impl Resolver {
             Named(path) => {
                 self.value_path(path, false)
             }
-            Unary(_, a) | Paren(a) | Move(a) | Place(a) | Return(a) | Become(a) | Fail(a) | Yield(a) |
-                Propagate(a) | ToResult(a) | Comptime(a) => self.expr(a)
+            Unary(_, a) | Paren(a) | Move(a) | Place(a) | Return(a) | Become(a) | Fail(a) |
+                Yield(a) | Propagate(a) | ToResult(a) | Comptime(a) => self.expr(a)
             Binary(op, a, b) => {
                 if op == And || op == Implies {
                     self.condition(id)

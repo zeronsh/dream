@@ -340,6 +340,7 @@ impl Parser {
             origins: List.empty(),
             services: List.empty(),
             errors: List.empty(),
+            errors_from: List.empty(),
             conditions: List.empty(),
             promises: List.empty(),
             body: ExprId.none()

@@ -1,7 +1,9 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{ANY, COMES_FROM, EMPTY, FOREIGN, LIKE, Names, ONCE, PTR, STATIC, UNDERSCORE, VIEW}
+use symbol.{
+    ANY, COMES_FROM, EMPTY, FOREIGN, LIKE, Names, ONCE, PTR, SHARED, STATIC, UNDERSCORE, VIEW
+}
 use syntax.ast.{
     Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
 }
@@ -56,6 +58,12 @@ impl Parser {
                 if name == ANY && next == Ident {
                     self.bump()
                     return Any(self.bounds()?)
+                }
+                if name == SHARED && next == Ident {
+                    self.bump()
+                    let start = self.cur.span()
+                    let kind = self.type_kind()?
+                    return Shared(self.ast.types.push(TypeNode { kind, span: self.from(start) }))
                 }
                 if next == Bang && self.macro_ahead() {
                     let path = self.path(false)?
@@ -302,7 +310,8 @@ impl Parser {
                 self.generic_args.len > from &&
                 self.generic_args[self.generic_args.len - 1] is Is(_, _)
             {
-                let message = "the arguments of a trait come before what its associated types are: `Bag<u8, Item = usize>`"
+                let message =
+                    "the arguments of a trait come before what its associated types are: `Bag<u8, Item = usize>`"
                 self.report(Diag.error(11, self.prev, message.to_string()))
             }
             self.generic_args.push(arg)

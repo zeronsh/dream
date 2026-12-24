@@ -25,7 +25,7 @@ fn has_pointer(tree: Ast, id: TypeId) -> bool
                         .any(|a| a is Type(t) && has_pointer(tree, t))
             })
         }
-        Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) => has_pointer(tree, t)
+        Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) | Shared(t) => has_pointer(tree, t)
         Tuple(all) => tree.type_lists.of(all).iter().any(|t| has_pointer(tree, t))
         _ => false
     }

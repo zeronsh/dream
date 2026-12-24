@@ -8,7 +8,7 @@ pub struct Symbol {
 
 pub const KEYWORD_COUNT: u32 = 50
 
-const KNOWN: [str; 114] = [
+const KNOWN: [str; 115] = [
     "as", "assert", "assume", "break", "catch", "comptime", "const", "continue", "defer", "else",
     "ensures", "enum", "fail", "fails", "false", "fn", "for", "ghost", "if", "impl", "implies",
     "in", "invariant", "is", "let", "loop", "match", "move", "mut", "needs", "provide", "pub",
@@ -19,7 +19,7 @@ const KNOWN: [str; 114] = [
     "str", "never", "std", "prelude", "main", "len", "old", "derive", "lang", "intrinsic", "Simd",
     "Iter", "new", "next", "sorted", "permutation", "native", "trusted", "foreign", "union", "user",
     "out", "when", "Io", "from", "static", "become", "like", "Thrown", "has_thrown#std.c", "asm",
-    "pure", "reads", "changes", "stack", "small"
+    "pure", "reads", "changes", "stack", "small", "shared"
 ]
 
 fn known(text: str) -> Symbol {
@@ -48,6 +48,7 @@ pub const STACK: Symbol = comptime known("stack")
 pub const VIEW: Symbol = comptime known("view")
 pub const COMES_FROM: Symbol = comptime known("from")
 pub const ANY: Symbol = comptime known("any")
+pub const SHARED: Symbol = comptime known("shared")
 pub const BY: Symbol = comptime known("by")
 pub const EXPECT: Symbol = comptime known("expect")
 pub const PTR: Symbol = comptime known("ptr")

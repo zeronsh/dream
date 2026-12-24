@@ -11,6 +11,7 @@ error[E0240]: `T` does not implement `Int`
 10 |     for _ in all {}
    |              ^^^
    = add the bound `T: Int`
+   = try: fn over_anything<T: Copy + Int>(all: RangeFrom<T>) {
 
 error[E0240]: `f64` does not implement `Int`
   --> tests/fail/loops_over_open_ranges_that_do_not_count.dream:23:14
