@@ -378,7 +378,9 @@ fn whole_pages(at: usize, bytes: usize) -> (usize, usize) {
     (first, ((at + bytes) & ~(page - 1)) -| first)
 }
 
-const BROKEN_PIPE_IS_IGNORED_WORD: usize = 212
+pub const SETTLED_SIGNALS_WORD: usize = 212
+const BROKEN_PIPES_ARE_IGNORED: usize = 1
+const CHILDREN_ARE_KEPT: usize = 2
 const AS_USUAL: usize = 0
 const IGNORED: usize = 1
 
@@ -396,10 +398,10 @@ fn quietly(act: fn() -> isize) -> isize {
     const BROKEN_PIPE_BIT: u64 = 1 << 12
     if on_macos() || on_windows() || on_wasm() { return act() }
     if !on_libc() {
-        let is_ignored = thread_ptr().add(BROKEN_PIPE_IS_IGNORED_WORD)
-        if is_ignored.load() == 0 {
+        let settled = thread_ptr().add(SETTLED_SIGNALS_WORD)
+        if settled.load() & BROKEN_PIPES_ARE_IGNORED == 0 {
             answer_broken_pipes(IGNORED, 0)
-            is_ignored.store(1)
+            settled.store(settled.load() | BROKEN_PIPES_ARE_IGNORED)
         }
         return act()
     }
@@ -3139,6 +3141,22 @@ fn part(launch: ptr<Launch>, stack: usize) -> isize {
     child
 }
 
+fn keep_ended_children() {
+    if on_libc() { return }
+    let settled = thread_ptr().add(SETTLED_SIGNALS_WORD)
+    if settled.load() & CHILDREN_ARE_KEPT != 0 { return }
+    settled.store(settled.load() | CHILDREN_ARE_KEPT)
+    let as_usual = [AS_USUAL, 0, 0, 0]
+    let answer = slice_ptr(as_usual).address()
+    if on_freebsd() {
+        c_call("sigaction", 20, answer, 0, 0, 0, 0)
+    } else if on_macos() {
+        c_call("signal", 20, AS_USUAL, 0, 0, 0, 0)
+    } else {
+        linux(13, 17, answer, 0, 8, 0, 0)
+    }
+}
+
 fn launch_beside(launch: ptr<Launch>) -> isize {
     var room: Space<usize, LAUNCH_WORDS> = Space.new()
     let top = room.start().address() + LAUNCH_WORDS * 8 - 256
@@ -3437,6 +3455,7 @@ pub fn launch(plan: ptr<Launch>) -> isize
     requires lent(plan, 1)
 {
     if on_windows() { return launch_on_windows(plan) }
+    keep_ended_children()
     if !on_macos() { return launch_beside(plan) }
     if plan.peek().screen != 0 {
         launch_on_screen_of_macos(plan)
