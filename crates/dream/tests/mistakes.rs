@@ -351,8 +351,8 @@ const MISTAKES: &[Mistake] = &[
     },
     Mistake {
         name: "actor: an asker that was given the actor takes it once more",
-        file: "std/actor.dream",
-        tests: "tests/std/actors_on_simulated_cores.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_on_simulated_cores.dream",
         seeds: 1000,
         changes: &[("        if a.peek().is_free && !a.peek().called {", "        if a.peek().is_free {")],
     },
