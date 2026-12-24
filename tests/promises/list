@@ -52,6 +52,7 @@ address std.cores.Floor.watches by std/cores.dream
 address std.cores.Mover.fiber by std/cores.dream
 address std.cores.Offer.slot by std/cores.dream
 address std.crew.Errand.request by std/crew.dream
+address std.crowd.Fall.text by std/crowd.dream
 address std.dice.State.next by std/dice.dream
 address std.fakenet.Kept.address by std/fakenet.dream
 address std.fuzz.Coverage.at by std/fuzz.dream
@@ -163,6 +164,7 @@ callback std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
 callback std.thread.outside by tests/std/threads_and_locks.dream
 callback std.thread.par_ranges by std/thread.dream
 callback std.thread.par_workers by packages/walk/src/walk.dream
+callback std.thread.run_as_part by std/thread.dream
 checked gpu.web.Buffer<T>.read by tests/web/card.dream
 checked gpu.web.Buffer<T>.set by packages/gpu/src/gpu/web.dream
 checked gpu.web.Buffer<T>.write by tests/web/card.dream
@@ -344,6 +346,7 @@ never_loses std.lock.Lock<T>.new T by tests/run/promises/linear_values_in_collec
 never_loses std.lock.Lock<T>.read T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.lock.Lock<T>.try_change T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.lock.during R by std/lock.dream
+never_loses std.lock.make_or_leave T by std/lock.dream
 never_loses std.map.Map<K, V>.change V by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.map.Map<K, V>.each_mut V by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.map.Map<K, V>.get_mut V by tests/run/promises/linear_values_in_collections_come_out_once.dream
@@ -530,6 +533,7 @@ sealed std.cores.ReadyList by tests/std/cores.dream
 sealed std.crew.Errand by std/crew.dream
 sealed std.crew.Inbox by std/crew.dream
 sealed std.crew.Slip by std/crew.dream
+sealed std.crowd.Fall by std/crowd.dream
 sealed std.dice.Dice by std/cores.dream
 sealed std.fakedisk.FakeDisk by tests/std/sim.dream
 sealed std.fakedisk.FakeFiles by std/fakedisk.dream
