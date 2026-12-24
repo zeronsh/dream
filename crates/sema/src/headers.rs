@@ -892,7 +892,7 @@ impl Cx<'_> {
             let impls = self.p.impls_of_trait.get(&target).or_else(|| self.p.impls_of_service.get(&target)).unwrap();
             self.check_overlap(impls, &mut found);
         }
-        found.sort_by_key(|d| d.1.span);
+        found.sort_by_key(|d| (d.1.span, d.1.labels.first().map(|l| l.0)));
         diags.extend(found);
     }
     fn check_overlap(&self, impls: &[DefId], diags: &mut Vec<Owned>) {

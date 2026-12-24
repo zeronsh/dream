@@ -1,0 +1,17 @@
+trait Big { fn area(self) -> i64 }
+
+struct Circle { r: i64 }
+
+struct Square { a: i64 }
+
+struct Line { a: i64 }
+
+impl Big for Circle { fn area(self) -> i64 { self.r } }
+
+impl Big for Square { fn area(self) -> i64 { self.a } }
+
+impl Big for Line { fn area(self) -> i64 { self.a } }
+
+impl<T> Big for T { fn area(self) -> i64 { 0 } }
+
+fn main() {}

@@ -1,0 +1,10 @@
+error[E0232]: `Big` is implemented twice for `T`
+  --> tests/fail/an_impl_for_all_beside_two_for_one.dream:15:9
+   |
+ 9 | impl Big for Circle { fn area(self) -> i64 { self.r } }
+   |      -------------- first implemented here
+...
+15 | impl<T> Big for T { fn area(self) -> i64 { 0 } }
+   |         ^^^^^^^^^
+
+1 error; `dream explain E0232` tells more
