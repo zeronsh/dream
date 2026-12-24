@@ -63,33 +63,61 @@ pub struct Tests {
 
 const TESTS_WORD: usize = 248
 const TEST_WORD: usize = 9
+const NEXT: usize = 0
+const STATUS: usize = 1
+const PASSED: usize = 2
+const FAILED: usize = 3
+const REFUSED: usize = 4
+const CASE: usize = 5
 
-fn kept_tests() -> ptr<Tests> { thread_ptr().add(TESTS_WORD).cast<Tests>() }
+fn told(which: usize) -> usize
+    requires which <= CASE
+{
+    thread_ptr().add(TESTS_WORD + which).load_volatile()
+}
 
-@internal
-pub fn place_of_tests() -> usize { kept_tests().address() }
-
-@internal
-pub fn tests() -> Tests { kept_tests().load() }
-
-@internal
-pub fn keep_tests(now: Tests) { kept_tests().store(now) }
-
-@internal
-pub fn tell_case(case: usize) {
-    var now = tests()
-    now.case = case
-    keep_tests(now)
+fn keep(which: usize, value: usize)
+    requires which <= CASE
+{
+    thread_ptr().add(TESTS_WORD + which).store_volatile(value)
 }
 
 @internal
-pub fn tell_state(state: u8) { addr_of(kept_tests().place().status).store(state as usize) }
+pub fn place_of_tests() -> usize { thread_ptr().add(TESTS_WORD).address() }
+
+@internal
+pub fn tests() -> Tests {
+    Tests {
+        next: told(NEXT),
+        status: told(STATUS),
+        passed: told(PASSED),
+        failed: told(FAILED),
+        refused: told(REFUSED),
+        case: told(CASE)
+    }
+}
+
+@internal
+pub fn keep_tests(now: Tests) {
+    keep(NEXT, now.next)
+    keep(STATUS, now.status)
+    keep(PASSED, now.passed)
+    keep(FAILED, now.failed)
+    keep(REFUSED, now.refused)
+    keep(CASE, now.case)
+}
+
+@internal
+pub fn tell_case(case: usize) { keep(CASE, case) }
+
+@internal
+pub fn tell_state(state: u8) { keep(STATUS, state as usize) }
 
 @internal
 pub fn begin_test(next: usize, state: u8) {
-    addr_of(kept_tests().place().next).store(next)
+    keep(NEXT, next)
     tell_state(state)
-    thread_ptr().add(TEST_WORD).store(addr_of(kept_tests().place().status).address())
+    thread_ptr().add(TEST_WORD).store(thread_ptr().add(TESTS_WORD + STATUS).address())
 }
 
 struct Run {

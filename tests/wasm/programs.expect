@@ -6,12 +6,14 @@ wasi tests/guide/assembly.dream: instructions of another processor
 wasi tests/guide/files.dream: Proc
 wasi tests/guide/foreign.dream: functions of C
 wasi tests/guide/program.dream: Proc
+wasi tests/run/a_crowd_at_one_lock.dream: threads
 wasi tests/run/child_after_closed_input.dream: Proc
 wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
 wasi tests/run/environment_by_name.dream: Proc
 wasi tests/run/exit_writes_what_is_pending.dream: Proc
 wasi tests/run/locks_in_a_ring.dream: threads
+wasi tests/run/locks_in_a_ring_of_readers.dream: threads
 wasi tests/run/packages/actors_in_short.dream: tasks that move between cores
 wasi tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores
 wasi tests/run/packages/two_programs_and_one_folder.dream: tasks that move between cores
@@ -38,6 +40,7 @@ web tests/guide/foreign.dream: functions of C
 web tests/guide/program.dream: In, Proc
 web tests/programs/adapter_array.dream: In
 web tests/programs/anagrams.dream: In
+web tests/run/a_crowd_at_one_lock.dream: threads
 web tests/run/an_arena_of_tasks_with_files_nobody_announces.dream: what a page cannot do
 web tests/run/child_after_closed_input.dream: Fs, Proc
 web tests/run/children_and_kept_files.dream: Fs, Proc
@@ -48,6 +51,7 @@ web tests/run/exit_writes_what_is_pending.dream: Proc
 web tests/run/files_on_every_system.dream: Fs
 web tests/run/first_line.dream: In
 web tests/run/locks_in_a_ring.dream: threads
+web tests/run/locks_in_a_ring_of_readers.dream: threads
 web tests/run/opened_in_a_condition.dream: Fs
 web tests/run/packages/actors_in_short.dream: tasks that move between cores
 web tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores

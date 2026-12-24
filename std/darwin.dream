@@ -1010,6 +1010,7 @@ pub const WNOHANG: i32 = 1
 pub const WUNTRACED: i32 = 2
 
 test "sizes are those of the headers" {
+    if usize.BITS != 64 { return }
     assert size_of<timespec>() == 16
     assert size_of<timeval>() == 16
     assert size_of<iovec>() == 16

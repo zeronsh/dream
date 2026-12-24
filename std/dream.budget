@@ -72,7 +72,7 @@ std.vdso 6
 std.vec 8
 std.vulkan 32
 std.wasi 61
-std.wasm 87
+std.wasm 83
 std.watch 31
 std.win32 1
 std.windows 566

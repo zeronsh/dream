@@ -144,6 +144,21 @@ fn a_made_up_case_that_fails_is_shown() {
 }
 
 #[test]
+fn every_test_that_dies_is_counted() {
+    let folder = scratch().join("tests-that-die");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("dying.dream");
+    std::fs::write(&source, "test \"first\" { assert 1 + 1 == 3 }\ntest \"second\" { assert 1 + 1 == 2 }\ntest \"third\" { assert 1 + 1 == 3 }\ntest \"fourth\" { assert 1 + 1 == 2 }\n\nfn main() {}\n").unwrap();
+    for system in ["web", "wasi"] {
+        for mode in ["--debug", "--release", "--small"] {
+            let ran = compiler(&["test", source.to_str().unwrap(), mode, &format!("--target=wasm32-{system}")]);
+            let dead: Vec<&str> = ran.stderr.lines().filter_map(|l| l.strip_prefix("FAILED ")).collect();
+            assert!(ran.exit == 1 && dead == ["first", "third"] && ran.stderr.ends_with("2 passed, 2 failed\n"), "{system} {mode}: {} {}", ran.exit, ran.stderr);
+        }
+    }
+}
+
+#[test]
 fn many_pauses_with_many_values_stay_small() {
     let (values, pauses) = (60, 120);
     let mut text = String::from("use std.task.{Cancelled, TaskIo}\nuse std.time.millis\n\nfn main(args: [str])\n    needs Out, Io\n    fails Cancelled\n{\n    provide Io = TaskIo.with_fake_time()\n");

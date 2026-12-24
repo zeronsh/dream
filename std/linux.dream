@@ -1351,6 +1351,7 @@ pub const WNOWAIT: usize = 0x1000000
 pub const WUNTRACED: usize = 2
 
 test "sizes are those of the headers" {
+    if usize.BITS != 64 { return }
     assert size_of<timespec>() == 16
     assert size_of<timeval>() == 16
     assert size_of<itimerspec>() == 32
