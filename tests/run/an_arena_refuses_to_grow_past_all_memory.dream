@@ -1,0 +1,17 @@
+@trusted
+
+use std.memory.{inside, owned}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena.sparse()
+    Alloc.alloc(8, 8)
+    let old = 3_000_000usize
+    let p = Alloc.alloc(old, 8)
+    p.store(1)
+    Out.println("{p.load()}")
+    let grown = Alloc.grow(p, old, usize.MAX - 65535, 8)
+    grown.add(usize.MAX - 65536).store(2)
+    Out.println("{grown.address() != 0}")
+}
