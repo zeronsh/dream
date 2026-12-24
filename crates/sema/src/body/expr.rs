@@ -98,6 +98,7 @@ impl<'a> Fcx<'a> {
             E::Bool(b) => self.push(ExprKind::Bool(b), Ty::BOOL, span),
             E::Char(c) => self.push(ExprKind::Char(c), Ty::CHAR, span),
             E::Byte(b) => self.push(ExprKind::Int(b as i128), Ty::U8, span),
+            E::Str(s) if s.as_str().is_empty() && want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string) => self.empty_string(span),
             E::Str(s) if want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string) => {
                 self.need_alloc(span, "a `String`");
                 let parts = self.body.interp.extend([InterpPart::Lit(s)]);
@@ -1202,6 +1203,11 @@ impl<'a> Fcx<'a> {
             return self.push(ExprKind::VecLit(l), ty, span);
         }
         self.push(ExprKind::Array(l), Ty::array(el, n), span)
+    }
+    fn empty_string(&mut self, span: Span) -> ExprId {
+        let value = self.push(ExprKind::VecLit(List::EMPTY), Ty::adt(self.cx.lang.vec, &[Ty::U8]), span);
+        let fields = self.body.field_inits.extend([FieldInit { field: 0, mode: Mode::Move, value }]);
+        self.push(ExprKind::Adt { variant: 0, fields, base: ExprId::NONE }, Ty::adt(self.cx.lang.string, &[]), span)
     }
     fn repeat(&mut self, v: ast::ExprId, n: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let hint = self.hint_kind(want);
