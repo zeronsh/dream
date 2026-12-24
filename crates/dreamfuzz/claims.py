@@ -426,6 +426,10 @@ class Grow:
             elif r.random() < 0.6:
                 self.say("} else {")
                 self.block(scope, r.randrange(1, 3), depth - 1)
+                if r.random() < 0.3:
+                    self.deep += 1
+                    self.say("return")
+                    self.deep -= 1
             self.say("}")
         elif k < 19 and depth:
             i = self.name("i")

@@ -1,0 +1,41 @@
+fn after_a_branch(c: u8) -> i64 {
+    var n = 0i64
+    if c == 1 { n = 1 } else { return 5 }
+    assert n == 0
+    n
+}
+
+fn after_an_arm(c: u8) -> i64 {
+    var n = 0i64
+    match c { 1 => n = 1, _ => { return 5 } }
+    assert n == 0
+    n
+}
+
+fn after_a_break() -> i64 {
+    var n = 0i64
+    loop { n += 1; break }
+    assert n == 0
+    n
+}
+
+fn it_did_change(c: u8) -> i64 {
+    var n = 0i64
+    if c == 1 { n = 1 } else { return 5 }
+    assert n == 1
+    n
+}
+
+fn numbered_after_a_filter(v: [i64]) {
+    for (i, x) in v.iter().filter(|x| x > 1).enumerate() {
+        if i < v.len { assert v[i] == x }
+    }
+}
+
+fn paired_after_a_filter(v: [i64]) {
+    for (x, y) in v.iter().filter(|x| x > 1).zip(v.iter()) { assert x == y }
+}
+
+fn numbered(v: [i64]) {
+    for (i, x) in v.iter().enumerate() { assert v[i] == x }
+}

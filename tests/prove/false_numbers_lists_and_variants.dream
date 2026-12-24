@@ -1,0 +1,48 @@
+@derive(Eq)
+enum Kind { Near(u8), Far(u8, u8) }
+
+fn a_square_of_nothing(a: i16) {
+    let x = a as i64
+    assert x * x >= 1
+}
+
+fn all_but_the_lowest_bits(a: u32) {
+    let b = a & 12
+    assert b == a / 4 * 4
+}
+
+fn two_lists(x: i64, y: i64) {
+    let (a, b) = ([x, y], [y, x])
+    assert a != b
+}
+
+fn less_than_nothing(x: i64, d: i64)
+    requires x < 0 && d > 0
+{
+    let rest = x % d
+    assert rest == x
+}
+
+fn of_every_kind(k: Kind, x: u8) {
+    let far = if k is Far(a, b) && a < b { a } else { x }
+    if k is Near(n) { assert far < n }
+}
+
+fn the_same_part(k: Kind, l: Kind)
+    requires k is Far(_, 3) && l is Far(_, 3)
+{
+    assert k == l
+}
+
+fn changed_by_a_loop_under_a_name(o: Option<i64>) {
+    var e = o
+    for i in 0..2 {
+        if e is Some(mut n) { n = 5 }
+    }
+    assert e == o
+}
+
+fn always_nothing(o: Option<i64>) {
+    if o is Some(0) { return }
+    assert o == None
+}
