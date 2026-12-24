@@ -509,7 +509,7 @@ impl Digest<'_, '_> {
     }
 
     fn contracts(&mut self, b: &Body) {
-        self.n(b.requires.len() as u32);
+        self.n(b.requires.len() as u32 * 2 | !b.raw_requires.is_empty() as u32);
         let mut stack: Vec<ExprId> = b.requires.iter().chain(&b.ensures).copied().collect();
         let mut seen = FxHashSet::default();
         while let Some(e) = stack.pop() {

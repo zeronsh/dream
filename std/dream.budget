@@ -1,4 +1,4 @@
-std.alloc 181
+std.alloc 184
 std.android 2
 std.androidscreen 156
 std.appkit 203
@@ -12,7 +12,7 @@ std.code 5
 std.collections 20
 std.com 5
 std.context 11
-std.cores 197
+std.cores 202
 std.cpu 2
 std.crew 13
 std.dice 22
@@ -28,17 +28,17 @@ std.io 26
 std.jni 58
 std.json 5
 std.jsonindex 9
-std.line 1
+std.line 2
 std.linuxscreen 17
 std.lock 28
-std.map 28
+std.map 29
 std.mem 3
 std.memory 1
 std.metal 25
 std.net 5
 std.objc 38
 std.oledrop 39
-std.orders 471
+std.orders 475
 std.os 27
 std.paging 17
 std.pixels 8
@@ -64,7 +64,7 @@ std.string 3
 std.sync 5
 std.sys 191
 std.tape 23
-std.task 197
+std.task 200
 std.thread 79
 std.users 3
 std.variables 15
@@ -76,5 +76,5 @@ std.wasm 83
 std.watch 31
 std.win32 1
 std.windows 566
-std.winscreen 65
+std.winscreen 66
 std.wire 7

@@ -1,0 +1,61 @@
+@trusted
+use std.memory.{ready, owned, inside, lasting, standing, lent}
+pub struct O { p: ptr<u64>, n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, 1)
+}
+struct Boxed { at: ptr<O>, invariant lasting(at, 1) }
+struct Row { at: ptr<O>, n: usize, invariant lasting(at, n) }
+struct Maybe { at: ptr<Option<O>>, invariant lasting(at, 1) }
+struct Out { b: Boxed }
+fn drop_one(p: ptr<u64>)
+    needs Alloc
+    requires owned(p, 8) && inside(p, 1)
+{ Alloc.free(p.cast<u8>(), 64, 8) }
+fn eat(move o: O) needs Alloc { drop_one(o.p) }
+fn out(p: ptr<O>) -> O
+    requires ready(p, 1) && inside(p, 1)
+{ p.load() }
+fn change(p: ptr<O>, move o: O) -> O
+    requires lent(p, 1)
+{ let was = p.load(); p.store(move o); was }
+fn see(b: Boxed) -> u64 { b.at.peek().p.load() }
+fn bad1(b: Boxed) needs Alloc { eat(b.at.load()) }
+fn bad2(b: Boxed) needs Alloc { eat(out(b.at)) }
+fn bad3(r: Row, i: usize) needs Alloc { if i < r.n { eat(r.at.add(i).load()) } }
+fn bad4(r: Row) needs Alloc { for i in 0..r.n { eat(out(r.at.add(i))) } }
+fn bad5(m: Maybe) needs Alloc { if m.at.load() is Some(o) { eat(move o) } }
+fn bad6(b: Boxed, move o: O) needs Alloc { eat(b.at.load()); let z = see(b); b.at.store(move o) }
+fn bad7(b: Boxed) needs Alloc { drop_one(b.at.peek().p) }
+fn bad8(o: Out) needs Alloc { eat(out(o.b.at)) }
+fn bad9(b: Boxed, move o: O) needs Alloc { eat(out(b.at)); let z = see(b); b.at.store(move o) }
+fn bad10(b: Boxed, q: ptr<O>)
+    needs Alloc
+    requires inside(q, 1)
+{ q.copy_from(b.at, 1); eat(q.load()) }
+fn bad11(p: ptr<O>)
+    needs Alloc
+    requires standing(p, 1) && ready(p, 1)
+{ eat(p.load()) }
+fn bad12(p: ptr<O>)
+    needs Alloc
+    requires standing(p, 1) && ready(p, 1)
+{ eat(out(p)) }
+fn bad13(p: ptr<O>)
+    needs Alloc
+    requires lent(p, 1) && ready(p, 1) && inside(p, 1)
+{ eat(p.load()) }
+fn bad14(b: Boxed) needs Alloc { let c = Boxed { at: b.at }; eat(c.at.load()) }
+fn good1(b: Boxed, move o: O) needs Alloc { eat(change(b.at, move o)); let z = see(b) }
+fn main() {}
+struct Holder { p: ptr<O>, invariant ready(p, 1) && inside(p, 1) }
+fn emptied(move h: Holder) -> O { h.p.load() }
+fn bad15(b: Boxed) needs Alloc { eat(emptied(Holder { p: b.at })) }
+fn both<T>(p: ptr<T>) -> T
+    requires ready(p, 1) && inside(p, 1)
+{ p.load() }
+fn bad17(b: Boxed) needs Alloc { eat(both(b.at)) }
+fn bad18(b: Boxed) needs Alloc { let f = out; eat(f(b.at)) }
+fn bad19(r: Row, q: ptr<O>)
+    needs Alloc
+    requires inside(q, 1)
+{ if r.n > 2 { q.copy_from(r.at.add(1), 1); eat(q.load()) } }

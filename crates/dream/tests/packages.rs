@@ -224,6 +224,73 @@ fn a_package_cannot_do_more_than_was_accepted() {
     }
 }
 
+#[test]
+fn what_a_trusted_module_asks_of_memory_is_not_owed_by_others() {
+    let p = Place::new("raw");
+    let raw = "@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{aligned, ready}
+
+pub struct Spot {
+    pub at: usize
+    invariant aligned<u64>(at) && ready(int_to_ptr<u64>(at), 1)
+}
+
+impl Spot {
+    pub fn see(self) -> u64 { int_to_ptr<u64>(self.at).load() }
+}
+
+pub fn read(at: usize) -> u64
+    requires aligned<u64>(at) && ready(int_to_ptr<u64>(at), 1)
+{
+    int_to_ptr<u64>(at).load()
+}
+
+pub trait Where {
+    fn at(self) -> usize
+        ensures aligned<u64>(result) && ready(int_to_ptr<u64>(result), 1)
+}
+
+pub fn through<T: Where>(x: T) -> u64 { int_to_ptr<u64>(x.at()).load() }
+
+pub service Places {
+    fn place() -> usize
+        ensures aligned<u64>(result) && ready(int_to_ptr<u64>(result), 1)
+}
+
+pub fn served() -> u64
+    needs Places
+{
+    int_to_ptr<u64>(Places.place()).load()
+}
+";
+    let asks = "requires something of raw memory";
+    let promises = "promises something of raw memory";
+    let cases = [
+        ("a call", "use raw.read\n\nfn f() -> u64 { read(16) }\n", asks),
+        ("a function as a value", "use raw.read\n\nfn f() -> u64 {\n    let g = read\n    g(16)\n}\n", asks),
+        ("a function that is passed on", "use raw.read\n\nfn f(all: [usize]) -> u64 { all.iter().map(read).sum() }\n", asks),
+        ("a type like it", "use raw.read\n\nfn f(g: static fn(usize) -> u64 like read) -> u64 { g(16) }\n", asks),
+        ("a trait", "use raw.{Where, through}\n\nstruct Mine {}\n\nimpl Where for Mine { fn at(self) -> usize { 16 } }\n\nfn f() -> u64 { through(Mine {}) }\n", promises),
+        ("a handler", "use raw.{Places, served}\n\nstruct Mine {}\n\nimpl Places for Mine { fn place(self) -> usize { 16 } }\n\nfn f() -> u64 {\n    provide Places = Mine {}\n    served()\n}\n", promises),
+        ("a value", "use raw.Spot\n\nfn f() -> u64 { Spot { at: 16 }.see() }\n", "can build `Spot`"),
+        ("a field", "use raw.Spot\n\nfn f(mut s: Spot) { s.at = 16 }\n", "can change the fields"),
+        ("bytes", "use raw.Spot\n\nfn f(b: [u8]) -> u64 { if b.len >= 8 { b.read<Spot>(0).see() } else { 0 } }\n", "Plain"),
+    ];
+    p.write("app/dream.toml", "");
+    p.write("app/src/raw.dream", raw);
+    p.write("app/src/main.dream", "use raw.{Spot, Where, through, Places, served}\n\nfn f(s: Spot) -> u64 { s.see() + s.at as u64 }\n\nfn g<T: Where>(x: T) -> u64 { through(x) }\n\nfn h() -> u64\n    needs Places\n{\n    served()\n}\n\nfn main() {}\n");
+    let o = p.dream("app", &["check"]);
+    assert!(o.status.success(), "{}", said(&o));
+    for (what, program, wanted) in cases {
+        p.write("app/src/main.dream", &format!("{program}\nfn main() {{}}\n"));
+        let o = p.dream("app", &["check"]);
+        let text = said(&o);
+        assert!(!o.status.success() && text.contains(wanted), "{what} is not refused: {text}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_does_not_lead_out_of_a_package() {

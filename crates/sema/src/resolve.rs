@@ -200,7 +200,7 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     false
 }
 
-pub const PLAIN_RULE: &str = "numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment";
+pub const PLAIN_RULE: &str = "numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment";
 
 pub fn is_plain(p: &Program, t: Ty) -> bool {
     is_plain_in(p, &[], t)
@@ -235,7 +235,7 @@ fn plain(p: &Program, env: &[Bound], t: Ty, depth: u32) -> Option<Extent> {
             if p.lang.items.get(&sym::LOOSE) == Some(&d) {
                 return plain(p, env, args[0], depth + 1).map(|x| Extent { align: 1, ..x });
             }
-            if a.linear || a.is_enum || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
+            if a.linear || a.is_enum || a.invariant.is_some() || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
                 return None;
             }
             let all = joined(fields.iter().map(|f| plain(p, env, f.ty.subst(args), depth + 1)))?;

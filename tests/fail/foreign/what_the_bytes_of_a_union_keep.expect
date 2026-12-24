@@ -1,0 +1,29 @@
+error[E0718]: the bytes of a union can be any number, and not every number keeps the `invariant` of `Small`
+  --> tests/fail/foreign/what_the_bytes_of_a_union_keep.dream:10:19
+   |
+10 | foreign union A { small: Small, n: u32 }
+   |                   ^^^^^
+   = declare the type without it, and check what is read
+
+error[E0718]: the bytes of a union can be any number, and a `bool` is only 0 or 1
+  --> tests/fail/foreign/what_the_bytes_of_a_union_keep.dream:12:19
+   |
+12 | foreign union B { flag: Flag, n: u32 }
+   |                   ^^^^
+   = write `u8` and compare it with 0
+
+error[E0718]: the bytes of a union can be any number, and a `bool` is only 0 or 1
+  --> tests/fail/foreign/what_the_bytes_of_a_union_keep.dream:14:19
+   |
+14 | foreign union C { flags: [bool; 4], n: u32 }
+   |                   ^^^^^
+   = write `u8` and compare it with 0
+
+error[E0718]: the bytes of a union can be any number, and not every number keeps the `invariant` of `Small`
+  --> tests/fail/foreign/what_the_bytes_of_a_union_keep.dream:16:19
+   |
+16 | foreign union D { small: [Small; 2], n: u64 }
+   |                   ^^^^^
+   = declare the type without it, and check what is read
+
+4 errors; `dream explain E0718` tells more

@@ -1,0 +1,140 @@
+@trusted
+use std.memory.{ready, owned, inside, lent}
+use std.intrinsics.{addr_of, slice_ptr}
+pub struct O { p: ptr<u64>, n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, 1)
+}
+pub enum M { None0, One(O) }
+fn drop_one(p: ptr<u64>)
+    needs Alloc
+    requires owned(p, 8) && inside(p, 1)
+{ Alloc.free(p.cast<u8>(), 64, 8) }
+fn eat(move o: O) needs Alloc { drop_one(o.p) }
+fn see(p: ptr<O>) -> u64
+    requires ready(p, 1)
+{ p.peek().p.load() }
+fn look(p: ptr<O>) -> u64
+    requires lent(p, 1)
+{ p.peek().p.load() }
+fn away(p: ptr<O>)
+    needs Alloc
+    requires ready(p, 1) && inside(p, 1)
+{ eat(p.load()) }
+fn change(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); p.store(move o) }
+fn bad1(p: ptr<O>)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()) }
+fn bad2(p: ptr<O>)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); eat(p.load()) }
+fn bad3(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); let z = p.peek().p.load(); p.store(move o) }
+fn bad4(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); let z = look(p); p.store(move o) }
+fn bad5(p: ptr<O>, move o: O, b: bool)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); if b { p.store(move o) } else { eat(move o) } }
+fn bad6(p: ptr<O>, move o: O, b: bool)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); if b { eat(move o); return }
+  p.store(move o) }
+fn bad7(p: ptr<O>, n: usize)
+    needs Alloc
+    requires lent(p, 1)
+{ for i in 0..n { eat(p.load()) } }
+fn bad8(p: ptr<O>)
+    needs Alloc
+    requires lent(p, 1)
+{ away(p) }
+fn bad9(p: ptr<O>)
+    needs Alloc
+    requires lent(p, 1)
+{ away(p); let z = look(p) }
+fn bad10(p: ptr<O>, q: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1) && lent(q, 1)
+{ eat(p.load()); let z = q.peek().p.load(); p.store(move o) }
+fn bad11(p: ptr<O>, n: usize, move o: O)
+    needs Alloc
+    requires lent(p, n)
+{ if n > 3 { eat(p.add(1).load()); p.add(2).store(move o) } else { eat(move o) } }
+fn bad12(p: ptr<O>, n: usize)
+    needs Alloc
+    requires lent(p, n)
+{ for i in 0..n { eat(p.add(i).load()) } }
+fn bad13(p: ptr<(O, O)>)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(addr_of(p.place().0).load()) }
+fn bad14(p: ptr<(O, O)>)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(addr_of(p.place().0).load()); let z = p.peek().0.p.load() }
+fn bad15(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ let f = |move x: O| eat(p.load()); f(move o) }
+fn bad16(p: ptr<O>, move o: O, b: bool)
+    needs Alloc
+    requires lent(p, 1)
+{ if b { eat(p.load()) }
+  let z = p.peek().p.load()
+  if b { p.store(move o) } else { eat(move o) } }
+fn bad17(p: ptr<O>, q: ptr<O>, n: usize)
+    needs Alloc
+    requires lent(p, 1) && ready(q, n) && inside(q, n)
+{ var i = 0 as usize
+  while i < n { eat(p.load())
+    if i == 3 { break }
+    p.store(q.add(i).load()); i += 1 } }
+fn bad18(p: ptr<O>, move o: O, t: u8) -> Result<(), u8>
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); defer eat(move o); if t == 7 { return Err(1) }
+  Ok(()) }
+fn bad19(mut xs: [O])
+    needs Alloc
+{ if xs.len > 0 { away(slice_ptr(xs)) } }
+fn good1(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); p.store(move o) }
+fn good2(p: ptr<O>, move o: O, b: bool)
+    needs Alloc
+    requires lent(p, 1)
+{ if b { eat(p.load()); p.store(move o) } else { eat(move o) }
+  let z = p.peek().p.load() + look(p) }
+fn good3(p: ptr<O>, move o: O, n: usize)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); p.store(move o)
+  var s = 0 as u64
+  for i in 0..n
+      invariant lent(p, 1)
+  { s = s ^ look(p) } }
+fn good4(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ change(p, move o); let z = look(p) }
+fn good5(p: ptr<O>, move o: O)
+    needs Alloc
+    requires lent(p, 1)
+{ away(p); p.store(move o); let z = look(p) }
+fn good6(p: ptr<O>, move o: O, n: usize)
+    needs Alloc
+    requires lent(p, 1)
+{ eat(p.load()); p.store(move o)
+  var s = 0 as u64
+  for i in 0..n { s = s ^ p.peek().p.load() } }
+fn main() {}

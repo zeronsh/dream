@@ -1704,6 +1704,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 }
                 self.fr.math = true;
                 let c = self.state(cond, cond);
+                self.asserts_of_memory(c, cond);
                 if !self.o.sh.effect(b, cond).varies && !crate::shared::Shared::asserts_within(b, cond) {
                     self.expected.push((cond, fact::HOLDS));
                     self.oblige_own(c, Why::Assert(cond), cond);
@@ -1798,6 +1799,9 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn any_call(&mut self, def: DefId, targs: Tys, call: Span, like: DefId) {
         let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
         let targs = intern_tys(&targs);
+        if self.o.memory.on && like != def {
+            self.any_call_of_memory(def, targs, call, like);
+        }
         let own = self.o.sh.contracts(def, targs);
         let model = if like.is_some() && like != def { self.o.sh.contracts(like, &[]) } else { vec![] };
         if own.iter().all(|s| s.body.requires.is_empty()) && model.iter().all(|s| s.body.ensures.is_empty()) || like == def {
@@ -2121,7 +2125,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let old = vals.clone();
         let (mut into, mut kept): (Vec<T>, Vec<T>) = (vec![], vec![]);
-        let stated = if self.o.memory.on { target.map_or(vec![], |(d, a)| self.o.sh.raw_contracts(d, a)) } else { vec![] };
+        let stated = if self.o.memory.on { promised.map_or(vec![], |(d, a)| self.o.sh.raw_contracts(d, a)) } else { vec![] };
         if self.o.memory.on {
             let mut given: Vec<ExprId> = args.iter().map(|a| a.value).collect();
             if let Callee::Value(f) = callee {
@@ -2190,7 +2194,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.flush();
         let from = if self.o.memory.on && self.o.may_keep_what_it_is_shown(ty) { &into } else { &kept };
         self.o.takes_over(result, ty, from);
-        self.told_after(&stated, &vals, result);
+        if target.is_some() {
+            self.told_after(&stated, &vals, result);
+        }
         self.trust(result, ty);
         if let Some((def, targs)) = promised
             && self.trusted(def, targs)
@@ -2914,6 +2920,6 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
 }
 
-fn model_of(t: Ty) -> DefId {
+pub fn model_of(t: Ty) -> DefId {
     if let TyKind::Fn(f) = t.kind() { f.like } else { DefId::NONE }
 }

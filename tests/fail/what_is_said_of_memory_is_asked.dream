@@ -1,0 +1,20 @@
+@trusted
+use std.memory.{ready, inside}
+fn told(p: ptr<u64>) -> usize
+    ensures ready(p, 1)
+{ 1 }
+fn told_by_cases(p: ptr<u64>) -> usize
+    ensures if 1 == 1 { ready(p, 1) } else { true }
+{ 1 }
+fn bad1(p: ptr<u64>) -> u64 { assert ready(p, 1)
+  p.load() }
+fn by_cases(p: ptr<u64>, b: bool) -> u64
+    requires if b { ready(p, 1) } else { true }
+{ if b { p.load() } else { 0 } }
+fn bad2(p: ptr<u64>) -> u64 { by_cases(p, true) }
+fn good1(p: ptr<u64>) -> u64 { by_cases(p, false) }
+fn good2(p: ptr<u64>) -> u64
+    requires ready(p, 1)
+{ assert ready(p, 1)
+  by_cases(p, true) }
+fn main() {}

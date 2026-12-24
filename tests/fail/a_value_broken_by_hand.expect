@@ -68,20 +68,22 @@ error[E0714]: `a_value_broken_by_hand.bad7` needs `O keeps `owned(p, 8) && insid
    = `owned(...)` says that the memory was allocated with this size and is not freed yet
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-error[E0714]: `a_value_broken_by_hand.bad8` needs `inside(p, 1)`, which is not proven
+error[E0714]: `a_value_broken_by_hand.bad8` needs `ready(p, 1) && inside(p, 1)`, which is not proven
    --> tests/fail/a_value_broken_by_hand.dream:100:9
     |
 100 |     eat(p.load());
     |         ^^^^^^^^
     = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-error[E0714]: `a_value_broken_by_hand.bad8` needs `inside(p, 1)`, which is not proven
+error[E0714]: `a_value_broken_by_hand.bad8` needs `ready(p, 1) && inside(p, 1)`, which is not proven
    --> tests/fail/a_value_broken_by_hand.dream:101:9
     |
 101 |     eat(p.load())
     |         ^^^^^^^^
     = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `a_value_broken_by_hand.bad8` needs `ready(p, 1)`, which is not proven

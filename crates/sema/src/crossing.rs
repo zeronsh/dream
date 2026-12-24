@@ -92,6 +92,21 @@ impl Cx<'_> {
         }
     }
 
+    fn not_any_bytes(&self, t: Ty) -> Option<Ty> {
+        match t.kind() {
+            TyKind::Bool => Some(t),
+            TyKind::Array(x, _) => self.not_any_bytes(x),
+            TyKind::Adt(d, args) => {
+                let a = self.p.adts.get(&d).filter(|a| a.c.is_some())?;
+                if a.invariant.is_some() {
+                    return Some(t);
+                }
+                a.variants.iter().flat_map(|v| &v.fields).find_map(|f| self.not_any_bytes(f.ty.subst(args)))
+            }
+            _ => None,
+        }
+    }
+
     pub fn check_c_types(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
         let diags = &mut vec![];
         for (d, x) in self.p.adts.iter_from(self.old.adts).filter(|(_, x)| x.c.is_some()) {
@@ -106,8 +121,10 @@ impl Cx<'_> {
             } else {
                 for f in fields {
                     self.crosses(f.ty, At::Field, f.span, diags);
-                    if x.c == Some(CKind::Union) && matches!(f.ty.kind(), TyKind::Bool) {
-                        diags.push(Diag::error("E0718", f.span, "the bytes of a union can be any number, and a `bool` is only 0 or 1").note("write `u8` and compare it with 0"));
+                    match self.not_any_bytes(f.ty).filter(|_| x.c == Some(CKind::Union)).map(|t| t.kind()) {
+                        Some(TyKind::Adt(t, _)) => diags.push(Diag::error("E0718", f.span, format!("the bytes of a union can be any number, and not every number keeps the `invariant` of `{}`", self.name(t))).note("declare the type without it, and check what is read")),
+                        Some(_) => diags.push(Diag::error("E0718", f.span, "the bytes of a union can be any number, and a `bool` is only 0 or 1").note("write `u8` and compare it with 0")),
+                        None => {}
                     }
                 }
             }

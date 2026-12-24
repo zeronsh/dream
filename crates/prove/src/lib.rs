@@ -30,10 +30,10 @@ use ctx::Why;
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, par::par_map};
+use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::par_map};
 use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
-use exec::Exec;
+use exec::{Exec, model_of};
 use std::collections::BTreeMap;
 use memory::Asked;
 use ops::{Frame, Ops};
@@ -115,6 +115,59 @@ fn acting(sh: &Shared, def: DefId, b: &Body) -> Vec<Diag> {
     found.into_iter().map(|e| Diag::error("E0305", b.exprs[e].span, what).note(why)).collect()
 }
 
+fn relying(sh: &Shared, def: DefId, b: &Body) -> Vec<Diag> {
+    if sh.speaks_for_memory(def) {
+        return vec![];
+    }
+    let mut found: Vec<(Span, DefId)> = vec![];
+    called(b, &mut |d, at| {
+        if sh.relies_on_memory(d) {
+            found.push((at, d));
+        }
+    });
+    found.sort_unstable_by_key(|x| (x.0.lo, x.1));
+    found.dedup();
+    let note = "what a function requires of raw memory can only be shown in a module that begins with `@trusted`; call it there, behind a function that everybody may call";
+    let promised = sh.promises_about_memory(def).map(|d| {
+        let said = format!("`{}` promises something of raw memory, and only a module that begins with `@trusted` can show it", sh.p.defs[def].name);
+        Diag::error("E0103", sh.p.defs[def].span, said).label(sh.p.defs[d].span, "promised here").note("a trusted module relies on this promise; take what it offers, or write this `impl` in a trusted module")
+    });
+    promised.into_iter().chain(found.into_iter().map(|(at, d)| Diag::error("E0103", at, format!("`{}` requires something of raw memory that nobody checks here", sh.p.defs[d].name)).label(sh.p.defs[d].span, "defined here").note(note))).collect()
+}
+fn called(b: &Body, each: &mut dyn FnMut(DefId, Span)) {
+    let of = |c: Callee| match c {
+        Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => def,
+        Callee::Value(f) => model_of(b.exprs[f].ty),
+    };
+    let mut each = |d: DefId, at: Span| if d.is_some() { each(d, at) };
+    for x in &b.exprs.raw {
+        match x.kind {
+            ExprKind::Call { callee, .. } => each(of(callee), x.span),
+            ExprKind::FnItem(d, _) | ExprKind::For { source: IterSource::Next { method: d, .. }, .. } => each(d, x.span),
+            ExprKind::Propagate { map: ErrorMap::From { def, .. }, .. } | ExprKind::PropagateResult { map: ErrorMap::From { def, .. }, .. } => each(def, x.span),
+            ExprKind::Interp { parts, .. } => {
+                for p in &b.interp[parts] {
+                    if let InterpPart::Expr { method, .. } = p {
+                        each(of(*method), x.span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for p in &b.pats.raw {
+        if let PatKind::IterSeq { next, .. } = p.kind {
+            each(of(next), p.span);
+        }
+    }
+}
+
+pub(crate) fn calls_any(b: &Body, mut is: impl FnMut(DefId) -> bool) -> bool {
+    let mut any = false;
+    called(b, &mut |d, _| any = any || is(d));
+    any
+}
+
 impl<'p> Prover<'p> {
     pub fn new(sh: &'p Shared<'p>, options: Options) -> Prover<'p> {
         let mut engine = Engine::default();
@@ -154,9 +207,9 @@ impl<'p> Prover<'p> {
     fn reason(&mut self, def: DefId) -> Proof {
         let sh = self.ops.sh;
         let Some(body) = sh.p.body(def) else { return Proof::default() };
-        let acting = acting(sh, def, body);
-        if !acting.is_empty() {
-            return Proof { facts: vec![0; body.exprs.len()], diags: acting, ..Proof::default() };
+        let wrong = [acting(sh, def, body), relying(sh, def, body)].concat();
+        if !wrong.is_empty() {
+            return Proof { facts: vec![0; body.exprs.len()], diags: wrong, ..Proof::default() };
         }
         self.ops.reset(bounds_of(sh.p, def), (sh.is_std(def) || sh.p.is_trusted(def)) && uses_pointers(body));
         self.ops.home = Some(sh.p.module_of(def));
@@ -409,7 +462,7 @@ pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
     let sh = Shared::new(p);
     let work: Vec<DefId> = p.with_bodies().filter(|d| of(*d) && p.contract(*d).is_some_and(|b| b.value.0.is_some())).collect();
     let normal = |d: &DefId| p.fns.get(d).is_none_or(|s| s.flavor == FnFlavor::Normal) && matches!(p.defs[*d].kind, DefKind::Fn);
-    let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(p.body(*d).unwrap())).collect();
+    let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(*d, p.body(*d).unwrap())).collect();
     let parts = par_map(work.len(), 1, |i| {
         let mut prover = Prover::new(&sh, Options { optimize: true, ..Options::default() });
         let mut out = Conditions::default();

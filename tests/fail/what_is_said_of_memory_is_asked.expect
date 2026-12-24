@@ -1,0 +1,33 @@
+error[E0714]: `what_is_said_of_memory_is_asked.told` needs `ensures ready(p, 1)`, which is not proven
+ --> tests/fail/what_is_said_of_memory_is_asked.dream:5:1
+  |
+5 | { 1 }
+  | ^^^^^
+  = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_said_of_memory_is_asked.told_by_cases` needs `ensures if 1 == 1 { ready(p, 1) } else { true }`, which is not proven
+ --> tests/fail/what_is_said_of_memory_is_asked.dream:8:1
+  |
+8 | { 1 }
+  | ^^^^^
+  = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_said_of_memory_is_asked.bad1` needs `assert ready(p, 1)`, which is not proven
+ --> tests/fail/what_is_said_of_memory_is_asked.dream:9:38
+  |
+9 | fn bad1(p: ptr<u64>) -> u64 { assert ready(p, 1)
+  |                                      ^^^^^^^^^^^
+  = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_said_of_memory_is_asked.bad2` needs `if true { ready(p, 1) } else { true }`, which is not proven
+  --> tests/fail/what_is_said_of_memory_is_asked.dream:14:31
+   |
+14 | fn bad2(p: ptr<u64>) -> u64 { by_cases(p, true) }
+   |                               ^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+4 errors; `dream explain E0714` tells more

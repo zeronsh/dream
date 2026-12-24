@@ -1,0 +1,36 @@
+error[E0305]: what is said of raw memory can neither be denied nor compared, nor decide something
+ --> tests/fail/what_is_said_of_memory_stands_alone.dream:4:14
+  |
+4 |     requires ready(p, 1) == true
+  |              ^^^^^^^^^^^
+  = such a condition stands alone, beside `&&` and `||`, after `implies`, in `forall` or in the branches of an `if`
+
+error[E0305]: what is said of raw memory can neither be denied nor compared, nor decide something
+ --> tests/fail/what_is_said_of_memory_stands_alone.dream:7:15
+  |
+7 |     requires !ready(p, 1)
+  |               ^^^^^^^^^^^
+  = such a condition stands alone, beside `&&` and `||`, after `implies`, in `forall` or in the branches of an `if`
+
+error[E0305]: what is said of raw memory can neither be denied nor compared, nor decide something
+  --> tests/fail/what_is_said_of_memory_stands_alone.dream:10:17
+   |
+10 |     requires if ready(p, 1) { true } else { false }
+   |                 ^^^^^^^^^^^
+   = such a condition stands alone, beside `&&` and `||`, after `implies`, in `forall` or in the branches of an `if`
+
+error[E0305]: what is said of raw memory can neither be denied nor compared, nor decide something
+  --> tests/fail/what_is_said_of_memory_stands_alone.dream:13:14
+   |
+13 |     requires ready(p, 1) implies n > 0
+   |              ^^^^^^^^^^^
+   = such a condition stands alone, beside `&&` and `||`, after `implies`, in `forall` or in the branches of an `if`
+
+error[E0305]: what is said of raw memory can neither be denied nor compared, nor decide something
+  --> tests/fail/what_is_said_of_memory_stands_alone.dream:14:11
+   |
+14 | { assert !ready(p, 1) }
+   |           ^^^^^^^^^^^
+   = such a condition stands alone, beside `&&` and `||`, after `implies`, in `forall` or in the branches of an `if`
+
+5 errors; `dream explain E0305` tells more

@@ -1,3 +1,4 @@
+use crate::calls_any;
 use crate::keys::Settled;
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
@@ -304,6 +305,7 @@ impl<'p> Shared<'p> {
                 _ => false,
             })
             || promises()
+            || !self.speaks_for_memory(d) && (self.promises_about_memory(d).is_some() || calls_any(b, |d| self.relies_on_memory(d)))
             || self.touches_invariants(b)
     }
     pub fn touches_invariants(&self, b: &Body) -> bool {

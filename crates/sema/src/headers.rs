@@ -78,7 +78,7 @@ impl Cx<'_> {
                 Head::None => {}
                 Head::Adt(a) => {
                     let fields = || a.variants.iter().flat_map(|v| &v.fields);
-                    if self.trusts(d) && fields().any(|f| self.p.holds_memory(f.ty)) {
+                    if self.trusts(d) && (fields().any(|f| self.p.holds_memory(f.ty)) || self.promises_memory(d)) {
                         self.p.defs[d].sealed = true;
                     }
                     self.p.adts.insert(d, a);
@@ -112,6 +112,24 @@ impl Cx<'_> {
         }
     }
 
+    fn promises_memory(&self, d: DefId) -> bool {
+        let (a, scope) = (self.ast(d), self.src[d].scope);
+        let ItemKind::Struct { invariants, .. } = self.item(d).kind else { return false };
+        let within: Vec<Span> = a.expr_lists[invariants].iter().map(|e| a.exprs[*e].span).collect();
+        !within.is_empty()
+            && a.exprs.iter().any(|x| {
+                let of_states = |name: ast::Ident| MEMORY_STATES.contains(&name.sym.as_str());
+                within.iter().any(|w| w.lo <= x.span.lo && x.span.hi <= w.hi)
+                    && match x.kind {
+                        ExprKind::Method { name, .. } => of_states(name),
+                        ExprKind::Call { callee, .. } if let ExprKind::Path(p) = a.exprs[callee].kind => match &a.segs[p.segs] {
+                            [one] => Some(self.lookup(scope, one.name.sym, VAL).val).is_some_and(|d| d.is_some() && self.p.states_of_memory(d)),
+                            more => more.last().is_some_and(|s| of_states(s.name)),
+                        },
+                        _ => false,
+                    }
+            })
+    }
     pub fn header(&self, d: DefId, diags: &mut Vec<Diag>) -> Head {
         let a = self.ast(d);
         let it = self.item(d);

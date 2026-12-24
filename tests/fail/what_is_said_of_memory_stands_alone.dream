@@ -1,0 +1,15 @@
+@trusted
+use std.memory.ready
+fn compared(p: ptr<u64>) -> u64
+    requires ready(p, 1) == true
+{ p.load() }
+fn denied(p: ptr<u64>) -> u64
+    requires !ready(p, 1)
+{ 0 }
+fn decides(p: ptr<u64>) -> u64
+    requires if ready(p, 1) { true } else { false }
+{ p.load() }
+fn before(p: ptr<u64>, n: usize)
+    requires ready(p, 1) implies n > 0
+{ assert !ready(p, 1) }
+fn main() {}

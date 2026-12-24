@@ -1,0 +1,64 @@
+error[E0714]: `what_the_address_of_a_function_asks.bad1` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+ --> tests/fail/what_the_address_of_a_function_asks.dream:9:39
+  |
+9 | fn bad1(p: ptr<u64>) -> u64 { let f = out; f(p) }
+  |                                       ^^^
+  = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+  = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+  = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_the_address_of_a_function_asks.bad5` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_the_address_of_a_function_asks.dream:10:40
+   |
+10 | fn bad5(p: ptr<u64>) -> u64 { let f = (out, 1); (f.0)(p) }
+   |                                        ^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_the_address_of_a_function_asks.bad6` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_the_address_of_a_function_asks.dream:11:60
+   |
+11 | fn bad6(p: ptr<u64>) -> u64 { let f: fn(ptr<u64>) -> u64 = out; f(p) }
+   |                                                            ^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_the_address_of_a_function_asks.bad7` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_the_address_of_a_function_asks.dream:12:40
+   |
+12 | fn bad7(p: ptr<u64>) -> u64 { let f = [out]; f[0](p) }
+   |                                        ^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_the_address_of_a_function_asks.bad9` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_the_address_of_a_function_asks.dream:13:81
+   |
+13 | fn bad9(p: ptr<u64>) -> u64 { let f: static fn(ptr<u64>) -> u64 like out = out; f(p) }
+   |                                                                                 ^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_the_address_of_a_function_asks.bad10` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_the_address_of_a_function_asks.dream:14:72
+   |
+14 | fn bad10(f: static fn(ptr<u64>) -> u64 like out, p: ptr<u64>) -> u64 { f(p) }
+   |                                                                        ^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_the_address_of_a_function_asks.bad11` needs `ready(p, 2) && inside(p, 2)`, which is not proven
+  --> tests/fail/what_the_address_of_a_function_asks.dream:17:48
+   |
+17 | { let f: static fn(ptr<u64>) -> u64 like out = two; f(p) }
+   |                                                ^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+7 errors; `dream explain E0714` tells more
