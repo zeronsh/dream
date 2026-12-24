@@ -1,0 +1,19 @@
+service Ear { fn press() }
+struct Names { all: mut Vec<view str> }
+impl Ear for Names {
+    fn press(mut self) needs Alloc {
+        let s = "name {self.all.len} of the list".to_string()
+        self.all.push(s.leak())
+    }
+}
+fn named(mut all: Vec<view str>) needs Alloc {
+    provide Ear = Names { all: mut all }
+    Ear.press()
+    Ear.press()
+}
+fn main() needs Alloc, Out {
+    provide Alloc = Arena.new(4096)
+    var all: Vec<view str> = []
+    named(mut all)
+    Out.println("{all[0]}, {all[1]}")
+}

@@ -1,0 +1,20 @@
+service Ear { fn press() }
+struct Names { all: mut [view str] }
+impl Ear for Names {
+    fn press(mut self) needs Alloc { 
+        let s = "abc{self.all.len}defghijklmnopqrstuvwxyz".to_string()
+        self.all[0] = s.leak()
+    }
+}
+fn named(mut all: [view str]) needs Alloc {
+    provide Ear = Names { all: mut all }
+    Ear.press()
+}
+fn main() needs Alloc, Out {
+    var all = ["a"]
+    {
+        provide Alloc = Arena.new(4096)
+        named(mut all)
+    }
+    Out.println("{all[0]}")
+}
