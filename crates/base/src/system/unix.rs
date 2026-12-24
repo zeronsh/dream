@@ -5,7 +5,7 @@ use std::io::{Error, Result};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
 pub use std::os::unix::fs::FileExt as Positioned;
@@ -123,6 +123,9 @@ pub fn folder_of_libraries() -> Option<std::path::PathBuf> {
 
 pub fn whole(path: &Path) -> Result<std::path::PathBuf> {
     path.canonicalize()
+}
+pub fn to_start(program: PathBuf) -> PathBuf {
+    program
 }
 pub fn shown(path: &Path) -> &Path {
     path

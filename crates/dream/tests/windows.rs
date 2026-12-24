@@ -180,3 +180,23 @@ fn a_library_for_windows_may_lie_anywhere() {
         assert!(std::fs::read(out.with_extension("lib")).unwrap().starts_with(b"!<arch>\n"));
     });
 }
+
+#[cfg(windows)]
+#[test]
+fn programs_are_made_and_run_wherever_a_folder_lies() {
+    let start = Path::new(env!("CARGO_TARGET_TMPDIR")).join("odd places");
+    let _ = std::fs::remove_dir_all(&start);
+    std::fs::create_dir_all(&start).unwrap();
+    let start = start.canonicalize().unwrap();
+    for place in ["two words".into(), "ünï 日本 🎨".into(), "100% & ^x (1)".into(), ["a folder with a long name"; 12].join("\\")] {
+        let folder = start.join(&place).join("app");
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::write(folder.join("src/main.dream"), "fn main() needs Out { Out.println(\"here\") }\n\ntest \"one\" { expect 1 + 1 == 2 }\n").unwrap();
+        let shown = dream_base::system::whole(&folder).unwrap();
+        for (command, out, err) in [(&["run"][..], "here\n", ""), (&["run", "-O"], "here\n", ""), (&["test"], "", "1 passed, 0 failed\n")] {
+            let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(command).arg(&shown).current_dir(&start).output().unwrap();
+            assert!(ran.status.success() && ran.stdout == out.as_bytes() && ran.stderr == err.as_bytes(), "{command:?} in {place}: {ran:?}");
+        }
+    }
+    std::fs::remove_dir_all(&start).unwrap();
+}
