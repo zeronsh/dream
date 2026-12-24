@@ -1,0 +1,30 @@
+@trusted
+
+use std.memory.{inside, lasting, owned, ready}
+
+struct Known {
+    at: ptr<u8>
+    invariant lasting(at, 16)
+}
+
+fn made() -> ptr<u8>
+    needs Alloc
+    ensures owned(result, 16) && inside(result, 16) && ready(result, 16)
+{
+    let at = Alloc.alloc(16, 8)
+    for i in 0..16
+        invariant ready(at, i)
+    {
+        at.add(i).store(7)
+    }
+    at
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let at = made()
+    let k = Known { at }
+    Alloc.free(at, 16, 8)
+    Out.println("{k.at.load()}")
+}

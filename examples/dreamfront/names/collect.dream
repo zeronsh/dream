@@ -6,10 +6,30 @@ use names.world.{
 }
 use source.{Source, Span}
 use symbol.{DERIVE, Names, SMALL, Symbol, TRUSTED}
-use syntax.ast.{Ast, Attribute, ExprId, Flavor, Item, ItemId, Name, UseTree}
+use syntax.ast.{Ast, Attribute, ExprId, Flavor, Item, ItemId, Name, TypeId, UseTree}
 use syntax.items.{ATTRIBUTES, STD_ATTRIBUTES, TRUSTED_ATTRIBUTES}
 
 const DERIVES: [str; 8] = ["Clone", "Debug", "Default", "Display", "Eq", "Hash", "Ord", "Json"]
+
+fn has_pointer(tree: Ast, id: TypeId) -> bool
+    needs Names
+{
+    if id.is_none() { return false }
+    match tree.types.at(id).kind {
+        Named(path) => {
+            tree.segments.of(path.segments).iter().any(|s| {
+                Names.text(s.name.symbol) == "ptr" ||
+                    tree.generic_args
+                        .of(s.args)
+                        .iter()
+                        .any(|a| a is Type(t) && has_pointer(tree, t))
+            })
+        }
+        Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) => has_pointer(tree, t)
+        Tuple(all) => tree.type_lists.of(all).iter().any(|t| has_pointer(tree, t))
+        _ => false
+    }
+}
 
 struct Block {
     span: Span
@@ -131,7 +151,12 @@ impl World {
                 return
             }
         }
-        let for_whom = self.attributes(file, it, scope)
+        let marked = self.attributes(file, it, scope)
+        let for_whom = if binds && self.is_for_the_trusted(file, it, module) {
+            Audience.Trusted
+        } else {
+            marked
+        }
         if binds {
             let d = self.defs.push(Def {
                 kind,
@@ -171,6 +196,16 @@ impl World {
         }
     }
 
+    fn is_for_the_trusted(self, file: usize, it: Item, module: ModuleId) -> bool
+        needs Names
+    {
+        let Function(f) = it.kind else { return false }
+        let tree: view Ast = self.trees[file]
+        it.is_pub &&
+            self.modules.at(module).in_std &&
+            (has_pointer(tree, f.result) ||
+                tree.params.of(f.params).iter().any(|p| has_pointer(tree, p.declared)))
+    }
     fn attributes(mut self, file: usize, it: Item, scope: ScopeId) -> Audience
         needs Alloc, Names, Report
     {

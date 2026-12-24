@@ -7,7 +7,7 @@ use std.clips.{PNG, FILES, has_kind, kinds_in, put_into, text_kind}
 use std.desktop.{Desktop, Request, Stroke, Told}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_ptr}
 use std.link.Link
-use std.memory.lasting
+use std.memory.{aligned, lasting}
 use std.os.OsEnv
 use std.pane.{Pane, Rank, Shortcut, shortcuts_in}
 use std.alloc.in_heap
@@ -123,7 +123,9 @@ fn place_of_link(d: Hub) -> ptr<Line>
     held.link
 }
 
-fn waiting_in(d: Hub, number: u32) -> usize {
+fn waiting_in(d: Hub, number: u32) -> usize
+    ensures aligned<Waiting>(result) && lasting(int_to_ptr<Waiting>(result), 1)
+{
     asked(d, |w| addr_of(w.pane(number).waiting).address())
 }
 

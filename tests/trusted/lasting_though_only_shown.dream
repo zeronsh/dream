@@ -1,0 +1,45 @@
+@trusted
+
+use std.memory.{inside, lasting, owned, ready}
+
+struct Block {
+    at: ptr<u8>
+    invariant owned(at, 16) && inside(at, 16) && ready(at, 16)
+}
+
+@shared
+struct Known {
+    at: ptr<u8>
+    invariant lasting(at, 16)
+}
+
+fn make() -> Block
+    needs Alloc
+{
+    let at = Alloc.alloc(16, 8)
+    for i in 0..16
+        invariant ready(at, i)
+    {
+        at.add(i).store(7)
+    }
+    Block { at }
+}
+
+fn end(move b: Block)
+    needs Alloc
+{
+    Alloc.free(b.at, 16, 8)
+}
+
+fn known(b: Block) -> Known {
+    Known { at: b.at }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let b = make()
+    let k = known(b)
+    end(move b)
+    Out.println("{k.at.load()}")
+}

@@ -1,3 +1,4 @@
+use std.memory.{aligned, apart, lasting, lent, ready}
 use std.intrinsics.{addr_of, addr_of_mut, host_call, int_to_ptr, size_of, slice_ptr, thread_ptr}
 use std.rt.{c_bytes}
 use std.traits.{max, min}
@@ -60,6 +61,8 @@ struct Known {
     first: [u8; 12288]
     second: [u8; 12288]
     room: [u8; 32768]
+    invariant aligned<Opened>(opened) && lasting(int_to_ptr<Opened>(opened), count)
+    invariant aligned<Listed>(listed) && lasting(int_to_ptr<Listed>(listed), slots)
 }
 
 struct Spot {
@@ -81,17 +84,25 @@ struct About {
     changed: u64
 }
 
-fn known() -> ptr<Known> {
+fn known() -> ptr<Known>
+    ensures lasting(result, 1)
+{
     let word = thread_ptr().add(KNOWN_WORD)
     if word.load() == 0 { find_out() }
     int_to_ptr<Known>(word.load())
 }
 
-fn copy(to: usize, from: usize, len: usize) {
+fn copy(to: usize, from: usize, len: usize)
+    requires lent(int_to_ptr<u8>(to), len) &&
+        ready(int_to_ptr<u8>(from), len) &&
+        apart(int_to_ptr<u8>(to), int_to_ptr<u8>(from), len)
+{
     int_to_ptr<u8>(to).copy_from(int_to_ptr<u8>(from), len)
 }
 
-fn move_up(to: usize, from: usize, len: usize) {
+fn move_up(to: usize, from: usize, len: usize)
+    requires lent(int_to_ptr<u8>(to), len) && ready(int_to_ptr<u8>(from), len)
+{
     var left = len
     while left > 0 {
         left -= 1
@@ -116,7 +127,9 @@ fn start_folder() -> [u8] {
     UNKNOWN_FOLDER
 }
 
-fn is_unknown(k: ptr<Known>) -> bool {
+fn is_unknown(k: ptr<Known>) -> bool
+    requires lasting(k, 1)
+{
     wasm.bytes_at(addr_of(k.place().here).address(), addr_of(k.place().here_len).load()) ==
         UNKNOWN_FOLDER
 }
@@ -380,7 +393,16 @@ fn mode_of(kind: u8) -> u32 {
 
 const SECOND: u64 = 1_000_000_000
 
-fn put_stat(result: Result<About, isize>, into: usize) -> isize {
+fn put_time(at: ptr<u64>, time: u64)
+    requires lent(at, 2)
+{
+    at.store(time / SECOND)
+    at.add(1).store(time % SECOND)
+}
+
+fn put_stat(result: Result<About, isize>, into: usize) -> isize
+    requires aligned<u64>(into) && lent(int_to_ptr<u64>(into), 18)
+{
     match result {
         Err(problem) => problem
         Ok(a) => {
@@ -393,16 +415,17 @@ fn put_stat(result: Result<About, isize>, into: usize) -> isize {
             words.add(6).store(a.size)
             words.add(7).store(4096)
             words.add(8).store((a.size + 511) / 512)
-            for (i, time) in [(9usize, a.read), (11, a.written), (13, a.changed)] {
-                words.add(i).store(time / SECOND)
-                words.add(i + 1).store(time % SECOND)
-            }
+            put_time(words.add(9), a.read)
+            put_time(words.add(11), a.written)
+            put_time(words.add(13), a.changed)
             0
         }
     }
 }
 
-fn put_all_facts(result: Result<About, isize>, into: usize) -> isize {
+fn put_all_facts(result: Result<About, isize>, into: usize) -> isize
+    requires aligned<u64>(into) && lent(int_to_ptr<u64>(into), 32)
+{
     const BASIC: u64 = 0x7ff
     match result {
         Err(problem) => problem
@@ -415,10 +438,9 @@ fn put_all_facts(result: Result<About, isize>, into: usize) -> isize {
             words.add(4).store(a.number)
             words.add(5).store(a.size)
             words.add(6).store((a.size + 511) / 512)
-            for (i, time) in [(8usize, a.read), (12, a.changed), (14, a.written)] {
-                words.add(i).store(time / SECOND)
-                words.add(i + 1).store(time % SECOND)
-            }
+            put_time(words.add(8), a.read)
+            put_time(words.add(12), a.changed)
+            put_time(words.add(14), a.written)
             words.add(17).store(a.device >> 32 | a.device << 32)
             0
         }
@@ -547,10 +569,11 @@ fn sync_data(fd: usize) -> isize {
     as_on_linux(host_call<(usize,), u32>("fd_datasync@wasi_snapshot_preview1", (fd,)))
 }
 
-fn listing_of(fd: usize) -> usize {
-    let word = thread_ptr().add(KNOWN_WORD)
-    if word.load() == 0 { return 0 }
-    let k = int_to_ptr<Known>(word.load())
+fn listing_of(fd: usize) -> usize
+    ensures result == 0 || aligned<Listed>(result) && lasting(int_to_ptr<Listed>(result), 1)
+{
+    if thread_ptr().add(KNOWN_WORD).load() == 0 { return 0 }
+    let k = known()
     if addr_of(k.place().listing).load() == 0 { return 0 }
     let list = int_to_ptr<Listed>(addr_of(k.place().listed).load())
     for i in 0..addr_of(k.place().slots).load() {
@@ -560,7 +583,9 @@ fn listing_of(fd: usize) -> usize {
     0
 }
 
-fn new_listing(fd: usize) -> usize {
+fn new_listing(fd: usize) -> usize
+    ensures aligned<Listed>(result) && lasting(int_to_ptr<Listed>(result), 1)
+{
     const FEW: usize = 64
     let k = known()
     let slots = addr_of(k.place().slots).load()

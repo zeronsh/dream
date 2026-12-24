@@ -506,7 +506,7 @@ impl Bodies for Program {
     }
 }
 
-pub const MEMORY_STATES: [&str; 17] = ["power_of_two", "aligned_to", "lasting", "standing", "lent", "room", "mine", "within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
+pub const MEMORY_STATES: [&str; 23] = ["guards", "parts", "parted", "guarded", "held", "fixed", "power_of_two", "aligned_to", "lasting", "standing", "lent", "room", "mine", "within", "inside", "ready", "owned", "carried", "apart", "alone", "aligned", "is_text", "agreed"];
 
 impl Program {
     pub fn export(&self, d: DefId) -> Option<Symbol> {

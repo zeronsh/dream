@@ -1,0 +1,33 @@
+@trusted
+
+use std.intrinsics.{addr_of, slice_ptr}
+use std.memory.ready
+
+struct Pair {
+    first: u64
+    second: u64
+}
+
+fn promise(at: ptr<u64>)
+    ensures ready(at, 1)
+{}
+
+fn asserted(at: ptr<u64>) {
+    assert ready(at, 1)
+}
+
+fn stays_bad(p: ptr<Pair>, q: ptr<u64>) -> u64 {
+    let second = addr_of(p.place().second)
+    second.store(1)
+    q.load()
+}
+
+fn main()
+    needs Out
+{
+    let x = [1u64, 2]
+    let p = slice_ptr(x)
+    promise(p)
+    asserted(p)
+    Out.println("{p.load()}")
+}

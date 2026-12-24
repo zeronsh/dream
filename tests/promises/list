@@ -22,7 +22,6 @@ address std.alloc.Hole.from by std/alloc.dream
 address std.alloc.Large.at by std/alloc.dream
 address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
-address std.alloc.Rest.at by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
 address std.androidscreen.Activity.inside by std/androidscreen.dream
@@ -106,7 +105,7 @@ address std.task.Loop.watches by std/task.dream
 address std.task.TaskIo.at by std/task.dream
 address std.thread.Post.body by std/thread.dream
 address std.thread.Room.at by std/thread.dream
-address std.thread.Share.body by std/thread.dream
+address std.thread.Share.held by std/thread.dream
 address std.thread.Share.shares by std/thread.dream
 address std.thread.Start.group by std/thread.dream
 address std.vec.Vec.len by std/vec.dream
@@ -344,7 +343,6 @@ parallel walk.Walk.run by packages/walk/src/walk.dream
 sealed actor.Actors by tests/packages/actors.dream
 sealed actor.Door by packages/actor/src/actor.dream
 sealed actor.One by tests/packages/actors.dream
-sealed actor.Shard by packages/actor/src/actor.dream
 sealed actor.Turn by packages/actor/src/actor.dream
 sealed actor.journal.Journal by tests/packages/journal.dream
 sealed actor.logbook.Buffer by packages/actor/src/actor/logbook.dream
@@ -448,7 +446,6 @@ sealed std.linuxscreen.Hub by std/linuxscreen.dream
 sealed std.lock.Lock by std/lock.dream
 sealed std.lock.Once by std/lock.dream
 sealed std.map.Beside by std/map.dream
-sealed std.map.Index by std/map.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
 sealed std.metal.Buffer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream

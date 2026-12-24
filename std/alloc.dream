@@ -4,7 +4,7 @@ use std.intrinsics.{
 }
 use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{
-    aligned, aligned_to, carried, inside, lasting, mine, owned, power_of_two, ready, within
+    aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready, within
 }
 use std.rt.panic
 use std.sys
@@ -584,7 +584,8 @@ fn edge_for(size: usize, align: usize) -> usize {
 }
 
 fn chunk_size_for(size: usize) -> usize
-    ensures aligned<usize>(result) && result >= size && result >= FIRST_CHUNK
+    ensures aligned<usize>(result) &&
+        (size > 2 * LARGEST || result >= size && result >= FIRST_CHUNK)
 {
     if size <= FIRST_CHUNK { FIRST_CHUNK } else { size.next_power_of_two() }
 }
@@ -798,13 +799,23 @@ pub fn empty_cache() {
 }
 
 @raw
-pub fn take_bytes(size: usize) -> usize {
+pub fn take_bytes(size: usize) -> usize
+    ensures aligned_to(result, CHUNK_HEADER)
+    ensures result != 0 &&
+        chunk_size_for(size) >= size &&
+        mine(int_to_ptr<u8>(result), chunk_size_for(size))
+{
+    if size > LARGEST { out_of_memory(size) }
     let (chunk, _) = take_chunk(chunk_size_for(size), size, false)
     chunk
 }
 
 @raw
-pub fn give_bytes(at: usize, size: usize) {
+pub fn give_bytes(at: usize, size: usize)
+    requires at != 0 &&
+        aligned_to(at, CHUNK_HEADER) &&
+        mine(int_to_ptr<u8>(at), chunk_size_for(size))
+{
     give_chunk(at, chunk_size_for(size))
 }
 
@@ -1828,7 +1839,9 @@ test "blocks of a sparse arena never overlap" {
     exercise_blocks(2000, 24, 5, 3000000, 1021)
 }
 
-fn filled(arena: ptr<Arena>, size: usize, with: u8) -> ptr<u8> {
+fn filled(arena: ptr<Arena>, size: usize, with: u8) -> ptr<u8>
+    requires lent(arena, 1)
+{
     let p = arena.change(|mut a| a.alloc(size, 8))
     ptr_set(p, with, size)
     p
@@ -1839,7 +1852,9 @@ fn holds(p: ptr<u8>, size: usize, what: u8) -> bool {
     true
 }
 
-fn chunks_of(arena: ptr<Arena>) -> (usize, usize) {
+fn chunks_of(arena: ptr<Arena>) -> (usize, usize)
+    requires lent(arena, 1)
+{
     var (count, sum) = (0usize, 0usize)
     var chunk = arena.peek().chunk
     while chunk.at != 0 {

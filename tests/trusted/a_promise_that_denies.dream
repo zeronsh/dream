@@ -1,0 +1,17 @@
+@trusted
+
+use std.memory.lasting
+
+fn denied(p: ptr<u64>, q: ptr<u64>)
+    ensures p == q && lasting(p, 1) implies false
+{
+}
+
+fn takes_from_denied(p: ptr<u64>)
+    requires lasting(p, 1)
+{
+    denied(p, p)
+    p.add(100).store(1)
+}
+
+fn main() {}

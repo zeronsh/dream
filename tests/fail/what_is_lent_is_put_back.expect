@@ -43,6 +43,13 @@ error[E0714]: `what_is_lent_is_put_back.bad5` needs `what was moved out of a pla
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
+error[E0714]: `what_is_lent_is_put_back.bad5` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_lent_is_put_back.dream:46:50
+   |
+46 | { eat(p.load()); if b { p.store(move o) } else { eat(move o) } }
+   |                                                  ^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
 error[E0714]: `what_is_lent_is_put_back.bad5` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
   --> tests/fail/what_is_lent_is_put_back.dream:46:59
    |
@@ -51,6 +58,13 @@ error[E0714]: `what_is_lent_is_put_back.bad5` needs `O keeps `owned(p, 8) && ins
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_lent_is_put_back.bad6` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_lent_is_put_back.dream:50:25
+   |
+50 | { eat(p.load()); if b { eat(move o); return }
+   |                         ^^^^^^^^^^^
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_lent_is_put_back.bad6` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
@@ -107,6 +121,13 @@ error[E0714]: `what_is_lent_is_put_back.bad11` needs `what was moved out of a pl
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
+error[E0714]: `what_is_lent_is_put_back.bad11` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_lent_is_put_back.dream:71:68
+   |
+71 | { if n > 3 { eat(p.add(1).load()); p.add(2).store(move o) } else { eat(move o) } }
+   |                                                                    ^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
 error[E0714]: `what_is_lent_is_put_back.bad12` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
   --> tests/fail/what_is_lent_is_put_back.dream:75:1
    |
@@ -126,6 +147,20 @@ error[E0714]: `what_is_lent_is_put_back.bad13` needs `what was moved out of a pl
    |
 79 | { eat(addr_of(p.place().0).load()) }
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_lent_is_put_back.bad13` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_lent_is_put_back.dream:79:3
+   |
+79 | { eat(addr_of(p.place().0).load()) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_lent_is_put_back.bad14` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+  --> tests/fail/what_is_lent_is_put_back.dream:83:3
+   |
+83 | { eat(addr_of(p.place().0).load()); let z = p.peek().0.p.load() }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_lent_is_put_back.bad14` needs `ready(p, 1)`, which is not proven
@@ -204,6 +239,13 @@ error[E0714]: `what_is_lent_is_put_back.bad18` needs `what was moved out of a pl
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
+error[E0714]: `what_is_lent_is_put_back.bad18` needs `what was moved out of a place that is only `lent` is put back before a call`, which is not proven
+   --> tests/fail/what_is_lent_is_put_back.dream:104:24
+    |
+104 | { eat(p.load()); defer eat(move o); if t == 7 { return Err(1) }
+    |                        ^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
 error[E0714]: `what_is_lent_is_put_back.bad18` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
    --> tests/fail/what_is_lent_is_put_back.dream:104:33
     |
@@ -228,4 +270,4 @@ error[E0714]: `what_is_lent_is_put_back.bad19` needs `the elements of a slice ar
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-30 errors; `dream explain E0714` tells more
+36 errors; `dream explain E0714` tells more

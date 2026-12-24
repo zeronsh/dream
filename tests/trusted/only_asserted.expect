@@ -1,0 +1,3 @@
+== check E0714 8
+== debug panic: reading 1 bytes past the end of their object at main.dream:9:5
+== interp panic: reading 1 bytes past the end of their object at main.dream:9:5

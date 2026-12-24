@@ -1,0 +1,21 @@
+use std.sync.Atomic
+use std.thread.{Threads, threads}
+
+@noinline
+@parallel
+fn start_three<E>(mut t: Threads<E> from sum, sum: Atomic<u64>) {
+    for i in 1..4u32 {
+        t.start(|| { sum.add(i as u64) })
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let sum = Atomic.new(0u64)
+    threads(|mut t| {
+        start_three(mut t, sum)
+        start_three(mut t, sum)
+    })
+    Out.println("{sum.load()}")
+}

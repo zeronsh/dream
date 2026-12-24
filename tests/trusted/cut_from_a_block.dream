@@ -1,0 +1,55 @@
+@trusted
+
+use std.memory.{mine, ready}
+
+struct Part {
+    at: ptr<u8>
+    room: usize
+    invariant mine(at, room) && ready(at, room)
+}
+
+fn filled() -> ptr<u8>
+    needs Alloc
+    ensures mine(result, 16) && ready(result, 16)
+{
+    let at = Alloc.alloc(16, 8)
+    for i in 0..16
+        invariant ready(at, i)
+    {
+        at.add(i).store(i as u8)
+    }
+    at
+}
+
+fn halves() -> (Part, Part)
+    needs Alloc
+{
+    let at = filled()
+    (Part { at, room: 8 }, Part { at: at.add(8), room: 8 })
+}
+
+fn one_byte_twice() -> (Part, Part)
+    needs Alloc
+{
+    let at = filled()
+    (Part { at, room: 9 }, Part { at: at.add(8), room: 8 })
+}
+
+fn cut_and_freed() -> Part
+    needs Alloc
+{
+    let at = Alloc.alloc(16, 8)
+    at.store(1)
+    let part = Part { at, room: 1 }
+    Alloc.free(at, 16, 8)
+    part
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let (a, b) = halves()
+    let (c, d) = one_byte_twice()
+    Out.println("{a.at.add(7).load()} {b.at.load()} {c.at.load()} {d.at.load()}")
+    Out.println("{cut_and_freed().at.load()}")
+}

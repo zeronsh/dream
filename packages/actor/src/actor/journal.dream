@@ -40,12 +40,14 @@ pub linear struct Journal {
     file: File
     desk: ptr<Desk>
     thread: Confined = Confined {}
+    invariant lasting(desk, 1)
 }
 
 fn waiter_at(at: usize) -> ptr<Waiter> { int_to_ptr<Waiter>(at) }
 
 fn line_up(d: ptr<Desk>, at: usize)
     requires lent(d, 1)
+    requires lent(waiter_at(at), 1)
 {
     let last = d.peek().last
     addr_of(waiter_at(at).place().previous).store(last)
@@ -59,6 +61,7 @@ fn line_up(d: ptr<Desk>, at: usize)
 
 fn step_out(d: ptr<Desk>, at: usize)
     requires lent(waiter_at(at), 1)
+    requires lent(d, 1)
 {
     let (next, previous) = (waiter_at(at).peek().next, waiter_at(at).peek().previous)
     if previous == 0 {
@@ -73,7 +76,9 @@ fn step_out(d: ptr<Desk>, at: usize)
     }
 }
 
-fn call(d: ptr<Desk>, at: usize) {
+fn call(d: ptr<Desk>, at: usize)
+    requires lent(d, 1)
+{
     step_out(d, at)
     addr_of(waiter_at(at).place().called).store(true)
     call_back(waiter_at(at).peek().task)

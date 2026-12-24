@@ -1,0 +1,37 @@
+@trusted
+
+use std.intrinsics.{fn_addr, int_to_ptr}
+use std.memory.{aligned, lasting}
+
+type Reader = static fn(usize) -> usize like read
+
+fn read(at: usize) -> usize
+    requires aligned<usize>(at) && lasting(int_to_ptr<usize>(at), 1)
+{
+    int_to_ptr<usize>(at).load()
+}
+
+fn asks_for_two(at: usize) -> usize
+    requires aligned<usize>(at) && lasting(int_to_ptr<usize>(at), 2)
+{
+    int_to_ptr<usize>(at).add(1).load()
+}
+
+fn asks_nothing(at: usize) -> usize { at }
+
+pub fn under_a_name() -> usize {
+    let run = read
+    run(1)
+}
+
+pub fn as_a_number() -> usize { fn_addr(read) }
+
+pub fn keeps_the_type() -> Reader { read }
+
+pub fn asks_less() -> Reader { asks_nothing }
+
+pub fn asks_more() -> Reader { asks_for_two }
+
+pub fn calls_it(run: Reader) -> usize { run(1) }
+
+fn main() {}

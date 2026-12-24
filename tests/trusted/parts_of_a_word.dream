@@ -1,0 +1,165 @@
+@trusted
+
+use std.intrinsics.{addr_of, align_of, atomic_cas, atomic_put, atomic_sub, size_of}
+use std.memory.{guards, parted, parts}
+
+const ALL: u32 = 0xffff
+
+struct Gate {
+    state: u32
+    value: u64
+}
+
+struct Door {
+    gate: ptr<Gate>
+    invariant guards(
+        addr_of(gate.place().state),
+        |v| parts(addr_of(gate.place().state), ALL as usize - (v & ALL) as usize, ALL as usize)
+    )
+    invariant parted(addr_of(gate.place().value), 1, addr_of(gate.place().state), ALL as usize)
+}
+
+impl Copy for Door {}
+
+struct Boxes {
+    gate: ptr<(u32, Vec<u8>)>
+    invariant guards(
+        addr_of(gate.place().0),
+        |v| parts(addr_of(gate.place().0), 2 - (v & 1) as usize, 2)
+    )
+    invariant parted(addr_of(gate.place().1), 1, addr_of(gate.place().0), 2)
+}
+
+struct OtherWhole {
+    gate: ptr<Gate>
+    invariant guards(
+        addr_of(gate.place().state),
+        |v| v != 0 || parts(addr_of(gate.place().state), 3, 3)
+    )
+    invariant parted(addr_of(gate.place().value), 1, addr_of(gate.place().state), 2)
+}
+
+struct MoreThanAll {
+    gate: ptr<Gate>
+    invariant guards(
+        addr_of(gate.place().state),
+        |v| v != 0 || parts(addr_of(gate.place().state), 5, 3)
+    )
+}
+
+fn state_of(d: Door) -> ptr<u32> { addr_of(d.gate.place().state) }
+
+fn enter(d: Door) -> bool
+    ensures !result || parts(state_of(d), ALL as usize, ALL as usize)
+{
+    atomic_cas(state_of(d), 0u32, ALL).1
+}
+
+fn leave(d: Door)
+    requires parts(state_of(d), ALL as usize, ALL as usize)
+{
+    atomic_sub(state_of(d), ALL)
+}
+
+fn enter_with_others(d: Door) -> bool
+    ensures !result || parts(state_of(d), 1, ALL as usize)
+{
+    atomic_cas(state_of(d), 5u32, 6u32).1
+}
+
+fn leave_the_others(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_sub(state_of(d), 1u32)
+}
+
+fn bump(mut x: u64) { x += 1 }
+
+fn run(f: once fn()) { f() }
+
+fn right(d: Door) {
+    if enter(d) {
+        bump(mut d.gate.place().value)
+        leave(d)
+    }
+    if enter_with_others(d) {
+        let seen = d.gate.peek().value
+        leave_the_others(d)
+    }
+}
+
+fn made() -> Door
+    needs Alloc
+{
+    let gate = Alloc.alloc(size_of<Gate>(), align_of<Gate>()).cast<Gate>()
+    gate.store(Gate { state: 0, value: 1 })
+    Door { gate }
+}
+
+fn after_leaving(d: Door) {
+    if !enter(d) { return }
+    leave(d)
+    bump(mut d.gate.place().value)
+}
+
+fn changes_beside_others(d: Door) {
+    if !enter_with_others(d) { return }
+    bump(mut d.gate.place().value)
+    leave_the_others(d)
+}
+
+fn leaves_twice(d: Door) {
+    if !enter(d) { return }
+    leave(d)
+    leave(d)
+}
+
+fn without_looking(d: Door) -> u64 {
+    enter(d)
+    d.gate.peek().value
+}
+
+fn leaves_in_each_turn(d: Door) {
+    if !enter_with_others(d) { return }
+    for _ in 0..2 { leave_the_others(d) }
+}
+
+fn within_a_closure(d: Door) {
+    if !enter(d) { return }
+    run(|| bump(mut d.gate.place().value))
+    leave(d)
+}
+
+fn by_the_other_door(d: Door, e: Door) {
+    if !enter(d) { return }
+    bump(mut e.gate.place().value)
+    leave(d)
+}
+
+fn leaves_unseen(d: Door) {
+    if !enter(d) { return }
+    atomic_put(state_of(d), 0u32)
+}
+
+fn takes_out(b: Boxes) -> Vec<u8> {
+    if !atomic_cas(addr_of(b.gate.place().0), 0u32, 1u32).1 { return [] }
+    addr_of(b.gate.place().1).load()
+}
+
+fn counts_otherwise() -> OtherWhole
+    needs Alloc
+{
+    let gate = Alloc.alloc(size_of<Gate>(), align_of<Gate>()).cast<Gate>()
+    gate.store(Gate { state: 0, value: 1 })
+    OtherWhole { gate }
+}
+
+fn hands_out_too_much() -> MoreThanAll
+    needs Alloc
+{
+    let gate = Alloc.alloc(size_of<Gate>(), align_of<Gate>()).cast<Gate>()
+    gate.store(Gate { state: 0, value: 1 })
+    MoreThanAll { gate }
+}
+
+fn main() {}

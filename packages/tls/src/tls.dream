@@ -16,7 +16,7 @@ use std.hash.hash_with
 use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, on_cores, size_of, slice_from_raw}
 use tls.kem.{KemSecret, PUBLIC, SEALED, seal_with}
 use std.mem.replace
-use std.memory.lasting
+use std.memory.{aligned, guards, lasting, parted, parts}
 use std.net.{
     Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
     forget_socket, read_part, say_secure, socket_of_session
@@ -392,7 +392,9 @@ fn socket_at(at: usize) -> ptr<Socket>
 
 @inline
 fn turn_at(at: usize) -> ptr<u32>
-    ensures lasting(result, 1)
+    ensures aligned<Session>(at) &&
+        guards(result, |v| v != 0 || parts(result, 1, 1)) &&
+        parted(int_to_ptr<Session>(at), 1, result, 1)
 {
     int_to_ptr<u32>(at + TURN)
 }
@@ -402,7 +404,7 @@ fn begin(move socket: Socket, serves: bool, host: str) -> Socket {
     let at = take_bytes(WHOLE)
     let (host_at, host_len) = keep(host.bytes())
     session_at(at).store(Session { serves, host_at, host_len })
-    turn_at(at).store(0)
+    int_to_ptr<u32>(at + TURN).store(0)
     socket_at(at).store(move socket)
     socket_of_session(at)
 }
@@ -455,7 +457,7 @@ fn change<R>(at: usize, f: once fn(mut Session) -> R) -> R {
     let turn = turn_at(at)
     take_turn(turn)
     defer end_turn(turn)
-    session_at(at).change(f)
+    int_to_ptr<Session>(at).change(f)
 }
 
 @inline

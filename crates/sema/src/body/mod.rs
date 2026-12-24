@@ -508,7 +508,8 @@ impl<'a> Fcx<'a> {
     }
     fn states_of_memory(&self, e: ExprId) -> usize {
         match self.body.exprs[e].kind {
-            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.cx.p.states_of_memory(def) as usize,
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.cx.p.states_of_memory(def) => 1 + self.body.args[args].iter().map(|a| self.states_of_memory(a.value)).sum::<usize>(),
+            ExprKind::Closure(c) => self.states_of_memory(self.body.closures[c].body),
             ExprKind::Logic(LogicOp::Implies, _, y) => self.states_of_memory(y),
             ExprKind::Logic(_, x, y) => self.states_of_memory(x) + self.states_of_memory(y),
             ExprKind::If { then, els, .. } => [then, els].into_iter().filter(|e| e.is_some()).map(|e| self.states_of_memory(e)).sum(),

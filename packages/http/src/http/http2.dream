@@ -1,4 +1,5 @@
 @trusted
+
 use std.alloc.{Heap, give_bytes, take_bytes}
 
 use http.hall
@@ -15,7 +16,7 @@ use std.os.IoError
 use std.alloc.{InHeap, in_heap}
 use std.str.find_byte
 use std.sync.{end_turn, take_turn}
-use std.task.{Cancelled, call_back, cancel_run, is_cancelled, rest, task_here}
+use std.task.{Cancelled, call_back, cancel_run, fiber_at, is_cancelled, rest, task_here}
 use std.time.Duration
 
 pub const PREFACE: [u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -1186,16 +1187,23 @@ pub fn ask<R>(at: usize, f: once fn(Line) -> R) -> R { change(at, |mut l| f(l)) 
 pub fn change<R>(at: usize, f: once fn(mut Line) -> R) -> R { in_turn(at, || on_line(at, f)) }
 
 @inline
+fn chosen(at: usize, choose: once fn(mut Line) -> usize) -> usize
+    ensures result == 0 || lasting(fiber_at(result), 1)
+{
+    on_line(at, choose)
+}
+
+@inline
 fn call_one(at: usize, choose: once fn(mut Line) -> usize) {
     in_turn(at, || {
-        call(on_line(at, choose))
+        call(chosen(at, choose))
     })
 }
 
 @inline
 fn cancel_one(at: usize, choose: once fn(mut Line) -> usize) {
     in_turn(at, || {
-        stop(on_line(at, choose))
+        stop(chosen(at, choose))
     })
 }
 
@@ -1204,9 +1212,17 @@ pub fn place_at(at: usize, place: usize) -> view Stream {
     addr_of(place).peek()
 }
 
-fn call(task: usize) { if task != 0 { call_back(task) } }
+fn call(task: usize)
+    requires task == 0 || lasting(fiber_at(task), 1)
+{
+    if task != 0 { call_back(task) }
+}
 
-fn stop(task: usize) { if task != 0 { cancel_run(task, 0) } }
+fn stop(task: usize)
+    requires task == 0 || lasting(fiber_at(task), 1)
+{
+    if task != 0 { cancel_run(task, 0) }
+}
 
 pub fn stir(at: usize) {
     call_one(at, |mut l| if l.out.len > 0 || l.is_done() { l.writer } else { 0 })

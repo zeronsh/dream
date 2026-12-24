@@ -1,0 +1,3 @@
+== check E0714 28
+== debug panic: reading 1 bytes that were freed at main.dream:29:19
+== interp panic: reading 1 bytes that were freed at main.dream:29:19

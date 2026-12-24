@@ -1,6 +1,7 @@
 @trusted
 @small
 
+use std.memory.{lasting, lent}
 use std.alloc.{Arena, Heap}
 use std.c.{Foreign, Outside}
 use std.intrinsics.{
@@ -477,7 +478,9 @@ fn is_system_dark() -> bool
     result == 0 && is_light == 0
 }
 
-fn window_thread(at: usize) -> usize {
+fn window_thread(at: usize) -> usize
+    requires lasting(desk_at(at), 1)
+{
     mark_as_beside()
     provide Foreign = Outside {}
     let d = desk_at(at)
@@ -617,7 +620,9 @@ fn style_of(wish: Wish) -> u32 {
 
 fn pixels(v: f64, scale: f64) -> i32 { (v * scale).round() as i32 }
 
-fn open_there(at: usize) -> usize {
+fn open_there(at: usize) -> usize
+    requires lasting(int_to_ptr<Opening>(at), 1)
+{
     provide Foreign = Outside {}
     let o = int_to_ptr<Opening>(at)
     let d = desk_at(o.peek().desk)
@@ -1444,7 +1449,9 @@ fn new_drag(s: ptr<Sheet>, clip: usize) -> usize
     })
 }
 
-fn drag_there(at: usize) -> usize {
+fn drag_there(at: usize) -> usize
+    requires lasting(int_to_ptr<Dragging>(at), 1)
+{
     provide Foreign = Outside {}
     let g = int_to_ptr<Dragging>(at).peek()
     let s = sheet_at(g.sheet)
@@ -1462,7 +1469,9 @@ struct PopUp {
     count: usize
 }
 
-fn pop_up_there(at: usize) -> usize {
+fn pop_up_there(at: usize) -> usize
+    requires lasting(int_to_ptr<PopUp>(at), 1)
+{
     provide Foreign = Outside {}
     provide Alloc = Arena {}
     let p = int_to_ptr<PopUp>(at).peek()
@@ -1523,7 +1532,9 @@ struct Question {
     result: i32 = 0
 }
 
-fn ask_there(at: usize) -> usize {
+fn ask_there(at: usize) -> usize
+    requires lasting(int_to_ptr<Question>(at), 1)
+{
     provide Foreign = Outside {}
     let q = int_to_ptr<Question>(at)
     let given = q.peek()
@@ -1558,7 +1569,9 @@ struct Picking {
     is_good: bool = false
 }
 
-fn pick_there(at: usize) -> usize {
+fn pick_there(at: usize) -> usize
+    requires lasting(int_to_ptr<Picking>(at), 1)
+{
     provide Foreign = Outside {}
     let g = int_to_ptr<Picking>(at)
     let p = g.peek()

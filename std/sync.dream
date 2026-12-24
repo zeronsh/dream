@@ -4,7 +4,7 @@ use std.intrinsics.{
     atomic_xchg, fence_of, pause, publish, size_of
 }
 use std.mem.Apart
-use std.memory.{inside, lasting, lent, ready}
+use std.memory.{guards, inside, lasting, parts, ready}
 use std.rt.patience
 use std.sys
 use std.thread.{most_workers, par_workers}
@@ -21,7 +21,8 @@ pub fn futex_wake(at: ptr<u32>, count: usize) {
 
 @internal
 pub fn take_turn(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1) || guards(at, |v| v != 0 || parts(at, 1, 1))
+    ensures lasting(at, 1) || parts(at, 1, 1)
 {
     if !atomic_replace<u32, 1>(at, 0, 1).1 { wait_for_turn(at) }
 }
@@ -29,7 +30,8 @@ pub fn take_turn(at: ptr<u32>)
 @cold
 @noinline
 fn wait_for_turn(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1) || guards(at, |v| v != 0 || parts(at, 1, 1))
+    ensures lasting(at, 1) || parts(at, 1, 1)
 {
     let tries = patience(TRIES)
     var spins = 0u32
@@ -45,14 +47,14 @@ fn wait_for_turn(at: ptr<u32>)
 
 @internal
 pub fn end_turn(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1) || guards(at, |v| v != 0 || parts(at, 1, 1)) && parts(at, 1, 1)
 {
     if atomic_change<u32, SWAP, 2>(at, 0) == 2 { futex_wake(at, 1) }
 }
 
 @internal
 pub fn end_turn_and_look(at: ptr<u32>)
-    requires lent(at, 1)
+    requires lasting(at, 1) || guards(at, |v| v != 0 || parts(at, 1, 1)) && parts(at, 1, 1)
 {
     if atomic_change<u32, SWAP, 3>(at, 0) == 2 { futex_wake(at, 1) }
 }

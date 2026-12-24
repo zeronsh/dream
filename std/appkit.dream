@@ -2,6 +2,7 @@
 
 @small
 
+use std.memory.lasting
 use std.c.{CStr, Foreign}
 use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of, slice_from_raw}
 use std.objc.{NSString, Object, Own, Selector, code_at, objc, seen_as}
@@ -1089,6 +1090,7 @@ fn texts(list: [str]) -> Own<NSMutableArray>
 
 fn give_screen_a_program(p: ptr<Pane>, d: ptr<Desk>)
     needs Foreign
+    requires lasting(d, 1)
 {
     let app = NSApplication.sharedApplication()
     if d.peek().is_shown { return }
@@ -1175,6 +1177,7 @@ foreign "objc" {
 
 fn leave_desk(p: ptr<Pane>, d: ptr<Desk>)
     needs Foreign
+    requires lasting(p, 1)
 {
     if d.peek().first == p.address() {
         d.change(|mut d| d.first = p.peek().next)
@@ -1197,6 +1200,7 @@ fn leave_desk(p: ptr<Pane>, d: ptr<Desk>)
 @internal
 pub fn close(at: usize)
     needs Foreign
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     if p.peek().asker != 0 {
@@ -1328,6 +1332,7 @@ pub fn set_cursor(at: usize, cursor: Cursor)
 @internal
 pub fn take_text(at: usize, caret: Area?)
     needs Foreign
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     let context = p.peek().view.peek().inputContext()
@@ -1476,6 +1481,7 @@ foreign fn chosen(me: view View, name: ptr<Selector>, item: view NSMenuItem)
 @internal
 pub fn pop_up(at: usize, place: Place, choices: [Choice])
     needs Foreign
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     if p.peek().is_hidden || p.peek().menu is Some(_) { return }
@@ -1698,6 +1704,7 @@ foreign fn copies(
 @internal
 pub fn drag(at: usize, clip: Clip)
     needs Foreign
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     if p.peek().is_hidden { return }
@@ -1751,6 +1758,7 @@ fn wait_for_answer(at: usize) -> isize
 pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
     needs Foreign
     fails Cancelled
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     if p.peek().is_hidden { return 0 }
@@ -1776,6 +1784,7 @@ pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
 pub fn pick_files(at: usize, pick: Pick) -> Vec<String>
     needs Foreign, Alloc
     fails Cancelled
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     if p.peek().is_hidden { return [] }
@@ -1810,6 +1819,7 @@ pub fn pick_files(at: usize, pick: Pick) -> Vec<String>
 pub fn pick_place(at: usize, name: str) -> String?
     needs Foreign, Alloc
     fails Cancelled
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     if p.peek().is_hidden { return None }
@@ -1827,7 +1837,9 @@ pub fn pick_place(at: usize, name: str) -> String?
 }
 
 @internal
-pub fn surface(at: usize) -> ptr<u8> { pane_at(at).peek().view.cast<u8>() }
+pub fn surface(at: usize) -> ptr<u8> {
+    pane_at(at).peek().view.cast<u8>()
+}
 
 @ordered
 struct Spot {
@@ -2024,7 +2036,9 @@ foreign fn node_children(node: ptr<Object>, name: ptr<Selector>) -> ptr<Object>?
     Some(below(p, p.peek().told[i].id))
 }
 
-fn is_read(p: ptr<Pane>) {
+fn is_read(p: ptr<Pane>)
+    requires lasting(p, 1)
+{
     if p.peek().asked_to_read { return }
     p.change(|mut p| p.asked_to_read = true)
     tell(p, Read)
@@ -2085,6 +2099,7 @@ fn new_node(view: ptr<View>, id: u32) -> ptr<View>
 @internal
 pub fn describe(at: usize, nodes: [Node])
     needs Foreign
+    requires lasting(pane_at(at), 1)
 {
     let p = pane_at(at)
     var is_new_tree = nodes.len != p.peek().told.len

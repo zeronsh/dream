@@ -1,0 +1,92 @@
+@trusted
+
+use std.memory.parts
+
+struct Word { at: ptr<u32> }
+
+impl Copy for Word {}
+
+struct Kept {
+    w: Word
+    invariant parts(w.at, 1, 2)
+}
+
+fn uses(w: Word)
+    requires parts(w.at, 1, 2)
+{
+}
+
+fn eats(move k: Kept) {}
+
+fn right_two(w: Word)
+    requires parts(w.at, 2, 2)
+{
+    let a = Kept { w: w }
+    let b = Kept { w: w }
+    eats(move a)
+    eats(move b)
+}
+
+fn makes_two(w: Word)
+    requires parts(w.at, 1, 2)
+{
+    let a = Kept { w: w }
+    let b = Kept { w: w }
+    eats(move a)
+    eats(move b)
+}
+
+fn makes_and_has(w: Word)
+    requires parts(w.at, 1, 2)
+{
+    let a = Kept { w: w }
+    uses(w)
+    eats(move a)
+}
+
+fn makes_and_returns_both(w: Word) -> Kept
+    requires parts(w.at, 1, 2)
+    ensures parts(w.at, 1, 2)
+{
+    Kept { w: w }
+}
+
+fn gives_and_has(move k: Kept)
+    ensures parts(k.w.at, 1, 2)
+{
+    let w = k.w
+    eats(move k)
+    uses(w)
+}
+
+fn takes_two_from_one(move k: Kept)
+{
+    uses(k.w)
+    uses(k.w)
+}
+
+fn takes_and_gives(move k: Kept)
+{
+    uses(k.w)
+    eats(move k)
+}
+
+fn makes_in_a_loop(w: Word, n: usize)
+    requires parts(w.at, 1, 2)
+{
+    for i in 0..n {
+        eats(Kept { w: w })
+    }
+}
+
+fn puts_in_a_list(w: Word) -> Vec<Kept>
+    needs Alloc
+    requires parts(w.at, 1, 2)
+{
+    var all: Vec<Kept> = Vec()
+    all.push(Kept { w: w })
+    all.push(Kept { w: w })
+    all
+}
+
+fn main() {}

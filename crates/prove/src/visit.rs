@@ -137,6 +137,26 @@ fn pat_exprs(b: &Body, p: PatId, f: &mut dyn FnMut(ExprId)) {
     });
 }
 
+pub fn bound_within(b: &Body, e: ExprId) -> Vec<LocalId> {
+    let (mut open, mut all) = (vec![e], vec![]);
+    while let Some(e) = open.pop() {
+        let pats: Vec<PatId> = match b.exprs[e].kind {
+            ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().filter_map(|s| if let StmtKind::Let { pat, .. } = s.kind { Some(pat) } else { None }).collect(),
+            ExprKind::Match { arms, .. } => b.arms[arms].iter().map(|a| a.pat).collect(),
+            ExprKind::For { pat, .. } => vec![pat],
+            _ => vec![],
+        };
+        for p in pats {
+            pat_nodes(b, p, &mut |q| {
+                if let PatKind::Bind { local, .. } = b.pats[q].kind {
+                    all.push(local);
+                }
+            });
+        }
+        children(b, e, &mut |x| open.push(x));
+    }
+    all
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Change {
     Whole,

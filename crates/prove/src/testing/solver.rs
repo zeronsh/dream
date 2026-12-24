@@ -258,6 +258,27 @@ fn sums_of_wrapped_values_stay_small() {
 }
 
 #[test]
+fn what_many_branches_left_is_looked_through_once() {
+    let mut q = Q::new();
+    let list = q.ar.seq_kind(K::int(IntTy::I32));
+    let (mut value, mut items) = (q.var(K::VAL, "value"), q.var(list, "items"));
+    let (field, more) = (q.usize("field"), q.var(K::int(IntTy::I32), "more"));
+    let first = q.ar.fld(0, 0, value, K::int(IntTy::Usize));
+    for _ in 0..100 {
+        let c = q.var(K::BOOL, "c");
+        let changed = q.ar.upd(0, 1, value, field);
+        value = q.ar.ite(c, value, changed);
+        let one = q.ar.lit(&[more], list);
+        let longer = q.ar.cat(items, one);
+        items = q.ar.ite(c, items, longer);
+    }
+    assert!(q.ar.fld(0, 0, value, K::int(IntTy::Usize)) == first);
+    let (n, zero, tag) = (q.ar.seq_len(items), q.ar.int(0), q.ar.tag(value, 3));
+    let (not_below, known) = (q.ar.le(zero, n), q.ar.le(zero, tag));
+    assert!(not_below == Arena::TRUE && known == Arena::TRUE);
+}
+
+#[test]
 fn a_known_element_is_a_witness() {
     let mut q = Q::new();
     let k = q.ar.seq_kind(K::int(IntTy::I32));

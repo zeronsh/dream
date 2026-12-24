@@ -1,0 +1,45 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{mine, ready}
+
+struct Block {
+    at: ptr<u8>
+    invariant mine(at, 16) && ready(at, 16)
+}
+
+fn make() -> Block
+    needs Alloc
+{
+    let at = Alloc.alloc(16, 8)
+    for i in 0..16
+        invariant ready(at, i)
+    {
+        at.add(i).store(7)
+    }
+    Block { at }
+}
+
+fn end(at: usize)
+    needs Alloc
+    requires mine(int_to_ptr<u8>(at), 16)
+{
+    Alloc.free(int_to_ptr<u8>(at), 16, 8)
+}
+
+fn gone(move b: Block, at: usize) -> u8
+    needs Alloc
+{
+    let p = b.at
+    if at != p.address() { return 0 }
+    end(at)
+    p.load()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let b = make()
+    let at = b.at.address()
+    Out.println("{gone(move b, at)}")
+}

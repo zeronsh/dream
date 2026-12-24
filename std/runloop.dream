@@ -3,7 +3,7 @@
 
 use std.c.{Foreign, Function, Outside}
 use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of}
-use std.memory.agreed
+use std.memory.{agreed, lasting, lent}
 use std.rt.panic
 use std.task.{give_turns, given_to_guest, has_guest, invite}
 
@@ -114,11 +114,17 @@ fn beside_tasks(unused: usize) -> usize {
     loop { run.call(()) }
 }
 
+fn loop_at(at: ptr<u8>) -> ptr<Loop>
+    ensures lasting(result, 1)
+{
+    at.cast<Loop>()
+}
+
 foreign fn before_sleep(observer: ptr<Observer>, moment: usize, given: ptr<u8>?)
     needs Foreign
 {
     let Some(at) = given else { return }
-    let l = at.cast<Loop>()
+    let l = loop_at(at)
     let came = l.load().came
     addr_of(l.place().came).store(false)
     let rest = give_turns(came)
@@ -135,6 +141,7 @@ foreign fn before_sleep(observer: ptr<Observer>, moment: usize, given: ptr<u8>?)
 
 fn watch(l: ptr<Loop>, events: isize)
     needs Foreign
+    requires lasting(l, 1)
 {
     if events < 0 { return }
     if l.load().watched != events {
@@ -154,12 +161,12 @@ fn watch(l: ptr<Loop>, events: isize)
 
 foreign fn events_came(descriptor: ptr<Descriptor>, kinds: usize, given: ptr<u8>?) {
     let Some(at) = given else { return }
-    let l = at.cast<Loop>()
+    let l = loop_at(at)
     addr_of(l.place().came).store(true)
     addr_of(l.place().is_armed).store(false)
 }
 
 foreign fn time_came(timer: ptr<Timer>, given: ptr<u8>?) {
     let Some(at) = given else { return }
-    addr_of(at.cast<Loop>().place().fires_at).store(NEVER)
+    addr_of(loop_at(at).place().fires_at).store(NEVER)
 }

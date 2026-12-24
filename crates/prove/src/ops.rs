@@ -127,6 +127,7 @@ pub struct Ops<'p> {
     pub watch: Option<Watch>,
     pub family: Vec<DefId>,
     pub memory: crate::memory::Memory,
+    pub words: Vec<crate::memory::guard::Word<'p>>,
 }
 
 #[derive(Default)]
@@ -177,6 +178,7 @@ impl<'p> Ops<'p> {
             watch: None,
             family: vec![],
             memory: Default::default(),
+            words: vec![],
         }
     }
     pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
@@ -203,6 +205,7 @@ impl<'p> Ops<'p> {
         self.proving = None;
         self.family.clear();
         self.memory = Default::default();
+        self.words.clear();
     }
 
     pub fn bare(&self, mut t: Ty) -> Ty {
@@ -436,7 +439,7 @@ impl<'p> Ops<'p> {
         }
     }
     pub fn element(&mut self, s: T, i: T) -> T {
-        if self.raw {
+        if self.raw && !self.memory.speaks_of_each() {
             let k = self.ar.elem_kind(s);
             let x = self.ar.sym(k, sym::EMPTY);
             self.seen_in(x, s);

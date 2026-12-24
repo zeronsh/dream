@@ -96,7 +96,9 @@ fn stack_for(room: usize) -> usize {
     min(room / 32 & ~65535, STACK_BYTES)
 }
 
-fn enter_thread(arg: usize) -> usize {
+fn enter_thread(arg: usize) -> usize
+    requires lasting(int_to_ptr<usize>(arg), 2)
+{
     let block = thread_ptr()
     if on_windows() {
         let prepared = int_to_ptr<usize>(arg - GIVEN_WORD * 8)
@@ -184,7 +186,9 @@ pub fn end_later(nanos: u64, signal: usize) -> usize {
     place.address()
 }
 
-fn wait_for_end(at: usize) -> usize {
+fn wait_for_end(at: usize) -> usize
+    requires lasting(int_to_ptr<End>(at), 1)
+{
     let end = int_to_ptr<End>(at)
     let is_off = addr_of(end.place().is_off)
     while atomic_load(is_off) == 0 {
@@ -452,6 +456,7 @@ pub struct Threads<E> {
     at: usize
     last: Room
     group: ptr<Group<E>>
+    stays_in_memory: [usize; 4] = [0; 4]
     borrows: [move fn(); 0]
 }
 
@@ -735,9 +740,10 @@ struct Share {
     range: u64
     shares: usize
     count: usize
-    body: usize
+    held: usize
     grain: u32
     padding: [u32; 7]
+    invariant lasting(int_to_ptr<Share>(shares), count) && lasting(int_to_ptr<usize>(held), 2)
 }
 
 fn take_front(range: ptr<u64>, grain: u32) -> Option<(usize, usize)>
@@ -754,7 +760,9 @@ fn take_front(range: ptr<u64>, grain: u32) -> Option<(usize, usize)>
     }
 }
 
-fn steal(me: view Share, index: usize) -> bool {
+fn steal(me: view Share, index: usize) -> bool
+    requires lent(int_to_ptr<Share>(me.shares).add(index), 1)
+{
     let shares = int_to_ptr<Share>(me.shares)
     for step in 1..me.count {
         let victim = (index + step) % me.count
@@ -776,10 +784,12 @@ fn steal(me: view Share, index: usize) -> bool {
     false
 }
 
-fn run_share(at: usize) -> usize {
+fn run_share(at: usize) -> usize
+    requires lasting(int_to_ptr<Share>(at), 1)
+{
     let me = int_to_ptr<Share>(at)
     let index = (at - me.peek().shares) / 64
-    let body = int_to_ptr<usize>(me.peek().body)
+    let body = int_to_ptr<usize>(me.peek().held)
     loop {
         while take_front(addr_of(me.place().range), me.peek().grain) is Some((start, end)) {
             let piece = [start, end]
@@ -816,7 +826,7 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
             range: (end as u64) << 32 | start as u64,
             shares: shares.address(),
             count: workers,
-            body: slice_ptr(held).address(),
+            held: slice_ptr(held).address(),
             grain: max(grain, 1) as u32,
             padding: [0; 7]
         })
@@ -829,9 +839,12 @@ struct Post {
     body: usize
     limit: usize
     padding: [u64; 5]
+    invariant lasting(int_to_ptr<usize>(body), 2)
 }
 
-fn run_post(at: usize) -> usize {
+fn run_post(at: usize) -> usize
+    requires lasting(int_to_ptr<Post>(at), 1)
+{
     let me = int_to_ptr<Post>(at)
     let index = (at - me.peek().base) / 64
     if index >= me.peek().limit { return 0 }
@@ -946,7 +959,9 @@ test "a thread runs and ends" {
     expect atomic_load(place) == 42
 }
 
-fn bump(at: usize) -> usize {
+fn bump(at: usize) -> usize
+    requires lasting(int_to_ptr<u32>(at), 2)
+{
     let p = int_to_ptr<u32>(at)
     p.store(42)
     atomic_store(p.add(1), 0u32)
@@ -1014,7 +1029,9 @@ struct Mailbox {
     rounds: usize
 }
 
-fn answer(at: usize) -> usize {
+fn answer(at: usize) -> usize
+    requires lasting(int_to_ptr<Mailbox>(at), 1)
+{
     let box = int_to_ptr<Mailbox>(at)
     let turn = addr_of(box.place().turn)
     let letters = addr_of(box.place().letters).cast<u64>()

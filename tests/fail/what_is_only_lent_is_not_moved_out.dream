@@ -52,6 +52,18 @@ fn in_a_loop(cs: [Cell]) -> String {
     String.new()
 }
 
+fn of_an_iterator(cs: [Cell]) -> String {
+    if cs.iter().next() is Some(c) { return c.p.load() }
+    String.new()
+}
+
+fn in_a_numbered_loop(cs: Vec<Cell>) -> String {
+    for (i, c) in cs.iter().enumerate() {
+        if i == 3 { return c.p.load() }
+    }
+    String.new()
+}
+
 fn in_a_callback(c: Cell) -> String { calls(|| c.p.load()) }
 fn given_to_a_callback(c: Cell) -> String { calls_with(c, |x| x.p.load()) }
 

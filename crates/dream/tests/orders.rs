@@ -133,7 +133,7 @@ const MISTAKES: [(&str, &str, &str, &str); 19] = [
     ),
     (
         "std/lock",
-        "let left = released(state, CHANGED_BY_ONE)\n",
+        "let left = atomic_change<u32, SUBTRACT, RELEASE>(state, CHANGED_BY_ONE) - CHANGED_BY_ONE\n",
         "let left = state.load() - CHANGED_BY_ONE\n        state.store(left)\n",
         "nothing orders the two",
     ),

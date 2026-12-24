@@ -26,7 +26,7 @@ error[E0235]: `Actor` requires `Pack`, which `Unwritten` does not implement
    |
 26 | @actor
    | ^^^^^^
-   = in the code made by `@actor` (actor@0.1.0/src/actor.dream:2007:9):
+   = in the code made by `@actor` (actor@0.1.0/src/actor.dream:2064:9):
    |     impl Actor for Unwritten {
    |     ^^^^^^^^^^
 
@@ -35,9 +35,9 @@ error[E0235]: `Actor` asks `type Event: Pack`, which `Told` does not implement
     |
  39 |     fn apply(mut self, event: Told) { self.total += 1 }
     |                               ^^^^
-   --> actor@0.1.0/src/actor.dream:142:11
+   --> actor@0.1.0/src/actor.dream:143:11
     |
-142 | pub trait Actor: Pack + Owned {
+143 | pub trait Actor: Pack + Owned {
     |           ----- declared here
 
 error[E0311]: two messages are called `total`: each needs a name of its own

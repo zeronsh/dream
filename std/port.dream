@@ -1,3 +1,4 @@
+use std.memory.lent
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_ptr, windows_call, windows_call_at}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.sys
@@ -26,7 +27,9 @@ pub struct Operation {
 }
 
 @inline
-fn soon(result: isize, op: ptr<Operation>) -> isize {
+fn soon(result: isize, op: ptr<Operation>) -> isize
+    requires lent(op, 1)
+{
     if result as i32 == 0 { return op.peek().count as isize }
     problem()
 }
@@ -38,7 +41,9 @@ fn problem() -> isize {
 }
 
 @internal
-pub fn start(port: usize, number: u32, request: Request, op: ptr<Operation>) -> isize {
+pub fn start(port: usize, number: u32, request: Request, op: ptr<Operation>) -> isize
+    requires lent(op, 1)
+{
     let fd = request.fd as usize
     let joined = windows.join_port(fd, port, number)
     if joined < 0 { return joined }
@@ -109,7 +114,9 @@ pub fn length_of_message(at: usize) -> usize {
     int_to_ptr<[usize; 2]>(message[2]).load()[1]
 }
 
-fn start_accepting(fd: usize, op: ptr<Operation>) -> isize {
+fn start_accepting(fd: usize, op: ptr<Operation>) -> isize
+    requires lent(op, 1)
+{
     let is_local = windows.is_local(fd)
     let socket = if is_local {
         sys.create_local_socket(1)
@@ -138,7 +145,9 @@ fn start_accepting(fd: usize, op: ptr<Operation>) -> isize {
     accepted(fd, op, if ok as i32 != 0 { 0 } else { problem() })
 }
 
-fn accepted(fd: usize, op: ptr<Operation>, result: isize) -> isize {
+fn accepted(fd: usize, op: ptr<Operation>, result: isize) -> isize
+    requires lent(op, 1)
+{
     const TAKES_AFTER_LISTENER: usize = 0x700b
     const GONE_ALREADY: isize = -104
     if result == STARTED { return result }
@@ -177,7 +186,9 @@ fn connected(fd: usize, result: isize) -> isize {
     result
 }
 
-fn taken(request: Request, op: ptr<Operation>, result: isize) -> isize {
+fn taken(request: Request, op: ptr<Operation>, result: isize) -> isize
+    requires lent(op, 1)
+{
     const TOO_LONG: isize = -90
     if result != TOO_LONG { return result }
     let marks = int_to_ptr<usize>(request.at).add(6)
@@ -186,7 +197,9 @@ fn taken(request: Request, op: ptr<Operation>, result: isize) -> isize {
 }
 
 @internal
-pub fn finish(request: Request, op: ptr<Operation>) -> isize {
+pub fn finish(request: Request, op: ptr<Operation>) -> isize
+    requires lent(op, 1)
+{
     let status = op.peek().status as u32
     let result = if status as i32 >= 0 {
         op.peek().count as isize

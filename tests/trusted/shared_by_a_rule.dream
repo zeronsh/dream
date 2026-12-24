@@ -1,0 +1,38 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{Passes, guards, mine, ready}
+
+@sealed
+@shared
+struct Named<T: Owned> {
+    turn: ptr<u32>
+    value: ptr<T>
+    holds: Passes<T> = Passes {}
+    invariant guards(turn, |v| v != 0 || mine(value, 1) && ready(value, 1))
+}
+
+@sealed
+@shared
+struct Unnamed<T> {
+    turn: ptr<u32>
+    value: usize
+    invariant guards(turn, |v| v != 0 || mine(int_to_ptr<T>(value), 1) && ready(int_to_ptr<T>(value), 1))
+}
+
+@sealed
+@shared
+struct Beside {
+    turn: ptr<u32>
+    value: ptr<u64>
+    invariant guards(turn, |_| true)
+    invariant mine(value, 1)
+}
+
+@sealed
+@shared
+struct Without {
+    turn: ptr<u32>
+}
+
+fn main() {}

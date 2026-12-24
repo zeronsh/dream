@@ -29,6 +29,29 @@ pub fn ways<'b>(b: &Body, arms: &'b [Arm]) -> Vec<(&'b Arm, Way)> {
 
 impl<'p> Ops<'p> {
     pub fn eval(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {
+        let hides = match fr.body.exprs[e].kind {
+            ExprKind::Logic(..) | ExprKind::Quant { .. } | ExprKind::If { .. } | ExprKind::Block { .. } | ExprKind::Coerce(..) => false,
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => !self.sh.p.states_of_memory(def),
+            _ => true,
+        };
+        let hidden = self.memory.hidden;
+        self.memory.hidden |= hides;
+        let v = self.eval_here(fr, e);
+        self.memory.hidden = hidden;
+        v
+    }
+    fn on_a_way(&mut self, fr: &mut Frame<'p>, given: T, e: ExprId) -> T {
+        self.path.push(given);
+        let before = self.memory.provided;
+        if self.memory.on {
+            self.memory.provided = self.ar.and(&[before, given]);
+        }
+        let v = self.eval(fr, e);
+        self.memory.provided = before;
+        self.path.pop();
+        v
+    }
+    fn eval_here(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {
         let b = fr.body;
         let x = b.exprs[e];
         let ty = fr.subst(x.ty);
@@ -70,16 +93,9 @@ impl<'p> Ops<'p> {
                 self.binary(op, ov, u, v, operand, ty, fr.math)
             }
             ExprKind::Logic(op, p, q) => {
-                let u = self.eval(fr, p);
+                let u = if op == LogicOp::Implies { self.the_other_way(|s| s.eval(fr, p)) } else { self.eval(fr, p) };
                 let given = if op == LogicOp::Or { self.ar.not(u) } else { u };
-                self.path.push(given);
-                let before = self.memory.provided;
-                if self.memory.on {
-                    self.memory.provided = self.ar.and(&[before, given]);
-                }
-                let v = self.eval(fr, q);
-                self.memory.provided = before;
-                self.path.pop();
+                let v = self.on_a_way(fr, given, q);
                 match op {
                     LogicOp::And => self.ar.and(&[u, v]),
                     LogicOp::Or => self.ar.or(&[u, v]),
@@ -161,6 +177,7 @@ impl<'p> Ops<'p> {
                 let v: Vec<T> = [lo, hi].into_iter().filter(|e| e.is_some()).map(|e| self.element_of(fr, e)).collect();
                 self.ar.mk(0, 1, &v)
             }
+            ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } if self.memory.on && self.is_guard(def) => self.guards(fr, &b.args[args], fr.subst(targs[0])),
             ExprKind::Call { callee, args, .. } => {
                 let v: Vec<T> = b.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
                 if ty == Ty::NEVER {
@@ -187,9 +204,15 @@ impl<'p> Ops<'p> {
                     _ => self.fresh(ty, sym::EMPTY),
                 }
             }
+            ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } if let Some(p) = self.place_stated(fr, b.expr_lists[args][0]) => p,
             ExprKind::Intrinsic { op, targs, args } => {
                 let v: Vec<T> = b.expr_lists[args].iter().map(|a| self.eval(fr, *a)).collect();
                 let targs = if fr.targs.is_empty() { targs } else { subst_tys(targs, fr.targs) };
+                if matches!(op, Intrinsic::PtrPeek | Intrinsic::PtrLoad)
+                    && let Some(r) = self.seen_by_a_rule(v[0], targs[0])
+                {
+                    return r;
+                }
                 match self.on_pointers(op, targs, &v).or_else(|| self.intrinsic(op, targs, &v, ty)) {
                     Some(r) => r,
                     None if op == Intrinsic::RefPlace || crate::shared::reads_contents(op) => self.fresh(ty, sym::EMPTY),
@@ -216,17 +239,15 @@ impl<'p> Ops<'p> {
                 if tail.is_some() { self.eval(fr, tail) } else { self.unit() }
             }
             ExprKind::If { cond, then, els } => {
+                let hidden = std::mem::replace(&mut self.memory.hidden, true);
                 let c = self.eval(fr, cond);
-                self.path.push(c);
-                let a = self.eval(fr, then);
-                self.path.pop();
+                self.memory.hidden = hidden;
+                let a = self.on_a_way(fr, c, then);
                 if els.is_none() {
                     return self.unit();
                 }
                 let n = self.ar.not(c);
-                self.path.push(n);
-                let z = self.eval(fr, els);
-                self.path.pop();
+                let z = self.on_a_way(fr, n, els);
                 self.choose(c, a, z)
             }
             ExprKind::Match { scrut, arms, .. } => {

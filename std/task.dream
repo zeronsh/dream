@@ -19,6 +19,7 @@ use std.crew.{
 use std.line.{Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line}
 use std.port
 use std.port.Operation
+use std.ptr.place_until_called
 use std.ring.{
     AT_ITS_PLACE, CALL, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
     WRITE, WRITE_PARTS, READ
@@ -327,12 +328,6 @@ fn unlink(at: usize)
 @inline
 pub fn timer_at(at: usize) -> ptr<Timer> {
     int_to_ptr<Timer>(at)
-}
-
-fn until_it_rings(mut timer: Timer) -> usize
-    ensures result != 0 && lasting(timer_at(result), 1)
-{
-    addr_of_mut(mut timer).address()
 }
 
 @internal
@@ -684,7 +679,7 @@ impl Loop {
                 }
                 continue
             }
-            let at = done.owner & ~1
+            let at = asker_of(done.owner)
             let f = fiber_at(at)
             if done.owner == at {
                 addr_of(f.place().result).store(done.result)
@@ -1224,7 +1219,7 @@ pub fn wait_for(request: Request) -> isize {
     if moves() { return cores.wait_for(request) }
     var errand = Errand { slip: Slip { owner: 0 }, request: request.again() }
     let given = addr_of_mut(mut errand)
-    let me = current()
+    let me = this_task()
     let f = pausing(me)
     var written = 0isize
     loop {
@@ -1544,7 +1539,7 @@ fn enter_task(at: usize) -> usize
     call_code(code, env)
     let l = active_loop()
     if group_at != 0 {
-        let group = int_to_ptr<Group>(group_at)
+        let group = group_of(group_at)
         let (next, previous) = (f.peek().group_next, f.peek().group_previous)
         if previous == 0 {
             addr_of(group.place().first).store(next)
@@ -1567,10 +1562,18 @@ fn enter_task(at: usize) -> usize
     go_to_desk(f, l)
 }
 
-fn until_it_ends(mut group: Group) -> ptr<Group>
+@inline
+fn asker_of(owner: usize) -> usize
+    ensures result != 0 && lasting(fiber_at(result), 1)
+{
+    owner & ~1
+}
+
+@inline
+fn group_of(at: usize) -> ptr<Group>
     ensures lasting(result, 1)
 {
-    addr_of_mut(mut group)
+    int_to_ptr<Group>(at)
 }
 
 fn finish_group(group: ptr<Group>)
@@ -1845,7 +1848,7 @@ fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
     let depth = enter_scope()
     let deadline = l.peek().now() +| max(limit, 1)
     var timer = Timer { deadline, fiber: this_task(), depth }
-    let at = until_it_rings(mut timer)
+    let at = place_until_called(mut timer).address()
     work_on(l, |mut s| add_timer(mut s, at))
     let outcome = try wait()
     work_on(l, |mut s| s.drop_timer(at))
@@ -1926,7 +1929,7 @@ pub fn pause(wait: u64)
         return stop_if_cancelled()?
     }
     var timer = Timer { deadline: l.peek().now() +| max(wait, 1), fiber: this_task() }
-    let at = until_it_rings(mut timer)
+    let at = place_until_called(mut timer).address()
     work_on(l, |mut s| add_timer(mut s, at))
     while timer_at(at).peek().deadline != 0 && !is_cancelled() { suspend() }
     work_on(l, |mut s| s.drop_timer(at))
@@ -2310,7 +2313,7 @@ pub service Io {
             return cores.both(a, b)?
         }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = until_it_ends(mut group)
+        let g = place_until_called(mut group)
         let me = this_task()
         let depth = enter_scope()
         var first: Option<Result<A, E>> = None
@@ -2345,7 +2348,7 @@ pub service Io {
             return cores.race(a, b)?
         }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = until_it_ends(mut group)
+        let g = place_until_called(mut group)
         let me = this_task()
         let depth = enter_scope()
         var first: Option<Result<T, E>> = None
@@ -2382,7 +2385,7 @@ pub service Io {
             return cores.race_each(items, body)?
         }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = until_it_ends(mut group)
+        let g = place_until_called(mut group)
         var first: Option<Result<U, E>> = None
         let slot = addr_of_mut(mut first)
         var whole = false
@@ -2444,7 +2447,7 @@ pub service Io {
         let Task { fiber: at, borrows } = move task
         let f = fiber_at(at)
         var passed_on = false
-        addr_of(f.place().waiter).store(current())
+        addr_of(f.place().waiter).store(this_task())
         while f.peek().finished == 0 {
             if is_cancelled() && !passed_on {
                 passed_on = true
@@ -2466,7 +2469,7 @@ pub service Io {
         Io.start()
         if by_cores() { return cores.scope(body)? }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = until_it_ends(mut group)
+        let g = place_until_called(mut group)
         var problem: Option<E> = None
         let slot = addr_of_mut(mut problem)
         let depth = enter_scope()
@@ -2508,7 +2511,7 @@ pub service Io {
             fiber: this_task(),
             depth
         }
-        let at = until_it_rings(mut timer)
+        let at = place_until_called(mut timer).address()
         work_on(l, |mut s| add_timer(mut s, at))
         let outcome = try body()
         work_on(l, |mut s| s.drop_timer(at))
@@ -2534,7 +2537,7 @@ pub service Io {
             return cores.each(move items, limit, body)?
         }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
-        let g = until_it_ends(mut group)
+        let g = place_until_called(mut group)
         var problem: Option<E> = None
         let slot = addr_of_mut(mut problem)
         var whole = false
@@ -2578,6 +2581,7 @@ pub service Io {
 pub linear struct Task<T, E> {
     fiber: usize
     borrows: [move fn(); 0]
+    invariant fiber != 0 && lasting(fiber_at(fiber), 1)
 }
 
 @sealed

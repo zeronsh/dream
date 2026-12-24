@@ -58,18 +58,60 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.of_a_variant` needs `Cell keep
    = `owned(...)` says that the memory was allocated with this size and is not freed yet
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_loop` needs `ready(c.p, 1)`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:51:26
+error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_loop` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:50:36
+   |
+50 | fn in_a_loop(cs: [Cell]) -> String {
+   |                                    ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_loop` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:51:19
    |
 51 |     for c in cs { return c.p.load() }
-   |                          ^^^^^^^^^^
+   |                   ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_only_lent_is_not_moved_out.of_an_iterator` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:56:38
+   |
+56 |     if cs.iter().next() is Some(c) { return c.p.load() }
+   |                                      ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_numbered_loop` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:60:48
+   |
+60 | fn in_a_numbered_loop(cs: Vec<Cell>) -> String {
+   |                                                ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_numbered_loop` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:62:21
+   |
+62 |         if i == 3 { return c.p.load() }
+   |                     ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_callback` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:55:48
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:67:48
    |
-55 | fn in_a_callback(c: Cell) -> String { calls(|| c.p.load()) }
+67 | fn in_a_callback(c: Cell) -> String { calls(|| c.p.load()) }
    |                                                ^^^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -77,17 +119,17 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_callback` needs `Cell kee
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.in_a_callback` needs `ready(c.p, 1)`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:55:48
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:67:48
    |
-55 | fn in_a_callback(c: Cell) -> String { calls(|| c.p.load()) }
+67 | fn in_a_callback(c: Cell) -> String { calls(|| c.p.load()) }
    |                                                ^^^^^^^^^^
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.given_to_a_callback` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:56:63
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:68:63
    |
-56 | fn given_to_a_callback(c: Cell) -> String { calls_with(c, |x| x.p.load()) }
+68 | fn given_to_a_callback(c: Cell) -> String { calls_with(c, |x| x.p.load()) }
    |                                                               ^^^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -95,9 +137,9 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.given_to_a_callback` needs `Ce
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.by_a_copy` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:60:1
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:72:1
    |
-60 | {
+72 | {
    | ^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -105,17 +147,17 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.by_a_copy` needs `Cell keeps `
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.by_a_copy` needs `apart(to, c.p, 1)`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:61:5
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:73:5
    |
-61 |     to.copy_from(c.p, 1)
+73 |     to.copy_from(c.p, 1)
    |     ^^^^^^^^^^^^^^^^^^^^
    = `apart(...)` says that the two parts of memory have no place in common
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.after_is` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:64:40
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:76:40
    |
-64 | fn after_is(k: Option<Cell>) -> String { if k is Some(c) { c.p.load() } else { String.new() } }
+76 | fn after_is(k: Option<Cell>) -> String { if k is Some(c) { c.p.load() } else { String.new() } }
    |                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -123,9 +165,9 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.after_is` needs `Cell keeps `o
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.of_an_array` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:65:41
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:77:41
    |
-65 | fn of_an_array(cs: [Cell; 2]) -> String { cs[1].p.load() }
+77 | fn of_an_array(cs: [Cell; 2]) -> String { cs[1].p.load() }
    |                                         ^^^^^^^^^^^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -133,9 +175,9 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.of_an_array` needs `Cell keeps
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.of_a_pair` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:66:42
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:78:42
    |
-66 | fn of_a_pair(c: (Cell, usize)) -> String { c.0.p.load() }
+78 | fn of_a_pair(c: (Cell, usize)) -> String { c.0.p.load() }
    |                                          ^^^^^^^^^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -143,9 +185,9 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.of_a_pair` needs `Cell keeps `
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.behind_an_index` needs `Buf keeps `owned(p, len) && inside(p, len) && ready(p, len)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:68:56
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:80:56
    |
-68 | fn behind_an_index(b: Buf<String>, i: usize) -> String {
+80 | fn behind_an_index(b: Buf<String>, i: usize) -> String {
    |                                                        ^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -153,16 +195,16 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.behind_an_index` needs `Buf ke
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.from_a_slice` needs `the elements of a slice are `ready` again when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:72:41
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:84:41
    |
-72 | fn from_a_slice(ss: [String]) -> String {
+84 | fn from_a_slice(ss: [String]) -> String {
    |                                         ^
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.of_what_may_change` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:76:46
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:88:46
    |
-76 | fn of_what_may_change(mut c: Cell) -> String { c.p.load() }
+88 | fn of_what_may_change(mut c: Cell) -> String { c.p.load() }
    |                                              ^^^^^^^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -170,17 +212,17 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.of_what_may_change` needs `Cel
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.of_a_pattern` needs `ready(c.p, 1)`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:77:60
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:89:60
    |
-77 | fn of_a_pattern(cs: [Cell]) -> String { if cs is [c, ..] { c.p.load() } else { String.new() } }
+89 | fn of_a_pattern(cs: [Cell]) -> String { if cs is [c, ..] { c.p.load() } else { String.new() } }
    |                                                            ^^^^^^^^^^
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.on_one_way` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
-  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:81:21
+  --> tests/fail/what_is_only_lent_is_not_moved_out.dream:93:21
    |
-81 |     if s.len == 7 { return s }
+93 |     if s.len == 7 { return s }
    |                     ^^^^^^^^
    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
@@ -188,27 +230,27 @@ error[E0714]: `what_is_only_lent_is_not_moved_out.on_one_way` needs `Cell keeps 
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.as_bytes` needs `ensures ready(to, 1)`, which is not proven
-   --> tests/fail/what_is_only_lent_is_not_moved_out.dream:107:1
+   --> tests/fail/what_is_only_lent_is_not_moved_out.dream:119:1
     |
-107 | {
+119 | {
     | ^
     = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.as_bytes` needs `apart(ptr_cast(to), ptr_cast(c.p), size_of())`, which is not proven
-   --> tests/fail/what_is_only_lent_is_not_moved_out.dream:108:5
+   --> tests/fail/what_is_only_lent_is_not_moved_out.dream:120:5
     |
-108 |     to.cast<u8>().copy_from(c.p.cast<u8>(), size_of<String>())
+120 |     to.cast<u8>().copy_from(c.p.cast<u8>(), size_of<String>())
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = `apart(...)` says that the two parts of memory have no place in common
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
 error[E0714]: `what_is_only_lent_is_not_moved_out.as_bytes` needs `inside(ptr_cast(to), size_of())`, which is not proven
-   --> tests/fail/what_is_only_lent_is_not_moved_out.dream:108:5
+   --> tests/fail/what_is_only_lent_is_not_moved_out.dream:120:5
     |
-108 |     to.cast<u8>().copy_from(c.p.cast<u8>(), size_of<String>())
+120 |     to.cast<u8>().copy_from(c.p.cast<u8>(), size_of<String>())
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-23 errors; `dream explain E0714` tells more
+27 errors; `dream explain E0714` tells more

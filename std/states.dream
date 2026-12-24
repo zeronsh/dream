@@ -1,7 +1,7 @@
 @trusted
 
 @raw
-use std.memory.lent
+use std.memory.{aligned, lasting, lent}
 
 use std.dice.{MOST_STEPS, Step, taken_at}
 use std.fuzz.reaches_new_code
@@ -44,6 +44,8 @@ pub struct Seen {
     depth: u32 = 0
     kinds: [u64; 16] = [0; 16]
     numbers: [[u64; 6]; 16] = [[0; 6]; 16]
+    invariant archive == 0 ||
+        aligned<u64>(archive) && lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES)
 }
 
 pub const MOST_NUMBERS: usize = 6
@@ -63,16 +65,22 @@ fn place(archive: usize, i: usize) -> ptr<Place> { int_to_ptr<Place>(archive + P
 fn visits(archive: usize, i: usize) -> ptr<u32> { int_to_ptr<u32>(archive + VISITS_AT).add(i) }
 
 @internal
-pub fn count_places(archive: usize) -> usize {
+pub fn count_places(archive: usize) -> usize
+    requires aligned<u64>(archive) && lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES)
+{
     min(atomic_load(addr_of(head(archive).place().places)), MOST_PLACES)
 }
 
 @internal
-pub fn count_states(archive: usize) -> usize {
+pub fn count_states(archive: usize) -> usize
+    requires aligned<u64>(archive) && lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES)
+{
     atomic_load(addr_of(head(archive).place().states))
 }
 
-fn enter_state(archive: usize, hash: u64) -> (usize, bool) {
+fn enter_state(archive: usize, hash: u64) -> (usize, bool)
+    requires aligned<u64>(archive) && lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES)
+{
     let keys = int_to_ptr<u64>(archive + KEYS_AT)
     let hash = if hash == 0 { 1 } else { hash }
     var i = (hash >> 20) as usize % MOST_STATES
@@ -185,7 +193,11 @@ pub fn look_at_code(seen: usize, chance: u64) {
     if taken > from + 1 { keep_place(seen, state, from + 1 + chance % (taken - from - 1)) }
 }
 
-fn score(archive: usize, i: usize) -> u64 {
+fn score(archive: usize, i: usize) -> u64
+    requires aligned<u64>(archive) &&
+        lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES) &&
+        i < MOST_PLACES
+{
     let p = place(archive, i)
     if atomic_load(addr_of(p.place().until)) == 0 { return u64.MAX }
     let visits = atomic_load(visits(archive, p.peek().state as usize)) as u64
@@ -193,7 +205,9 @@ fn score(archive: usize, i: usize) -> u64 {
 }
 
 @internal
-pub fn choose_place(archive: usize, mut random: Random) -> u32 {
+pub fn choose_place(archive: usize, mut random: Random) -> u32
+    requires aligned<u64>(archive) && lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES)
+{
     let count = count_places(archive)
     if count == 0 { return NOWHERE }
     var (best, lowest) = (NOWHERE, u64.MAX)
@@ -208,7 +222,9 @@ pub fn choose_place(archive: usize, mut random: Random) -> u32 {
 }
 
 @internal
-pub fn steps_to(archive: usize, from: u32, seed: u64, steps: usize, seen: usize) -> usize {
+pub fn steps_to(archive: usize, from: u32, seed: u64, steps: usize, seen: usize) -> usize
+    requires aligned<u64>(archive) && lasting(int_to_ptr<u8>(archive), ARCHIVE_BYTES)
+{
     let s = int_to_ptr<Seen>(seen)
     let depth = if from == NOWHERE { 0 } else { place(archive, from as usize).peek().depth }
     let until = if from == NOWHERE { 0 } else { place(archive, from as usize).peek().until }

@@ -1,0 +1,37 @@
+@trusted
+
+use std.memory.lasting
+
+ghost fn same(x: bool) -> bool { x }
+
+fn compared(p: ptr<u64>)
+    ensures lasting(p, 1) == true
+{
+}
+
+fn handed_on(p: ptr<u64>)
+    ensures same(lasting(p, 1))
+{
+}
+
+fn chosen(p: ptr<u64>)
+    ensures if lasting(p, 1) { true } else { false }
+{
+}
+
+fn takes_from_compared(p: ptr<u64>) {
+    compared(p)
+    p.store(1)
+}
+
+fn takes_from_handed_on(p: ptr<u64>) {
+    handed_on(p)
+    p.store(1)
+}
+
+fn takes_from_chosen(p: ptr<u64>) {
+    chosen(p)
+    p.store(1)
+}
+
+fn main() {}

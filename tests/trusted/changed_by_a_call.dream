@@ -1,0 +1,30 @@
+@trusted
+
+use std.memory.ready
+
+struct Rows {
+    at: ptr<u8>
+    ends: Vec<usize>
+    invariant forall i in 0..ends.len: ends[i] <= 4
+    invariant ready(at, ends.len)
+}
+
+fn add(mut r: Rows)
+    needs Alloc
+{
+    r.ends.push(1)
+}
+
+fn last(r: Rows) -> u8
+    requires r.ends.len > 0
+{
+    r.at.add(r.ends.len - 1).load()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var r = Rows { at: Alloc.alloc(1, 1), ends: [] }
+    add(mut r)
+    if r.ends.len > 0 { Out.println("{last(r)}") }
+}

@@ -1,0 +1,16 @@
+@trusted
+
+use std.memory.fixed
+
+pub struct Kept {
+    at: ptr<Vec<u8>>
+    invariant fixed(at, 1)
+}
+
+pub fn sees(k: Kept) -> usize { k.at.peek().len }
+
+pub fn takes(k: Kept) -> Vec<u8> { k.at.load() }
+
+pub fn moves(k: Kept, to: ptr<Vec<u8>>) { to.move_from(k.at, 1) }
+
+fn main() {}

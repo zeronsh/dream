@@ -2260,6 +2260,7 @@ impl Removal {
     fn blame(self, path: [u8], error: IoError) {
         provide Alloc = Heap {}
         var whole = path.to_vec()
+        defer whole.free()
         for i in 1..self.levels.len {
             whole.push(b'/')
             let names = slice_ptr(self.levels[i - 1].folders).address()

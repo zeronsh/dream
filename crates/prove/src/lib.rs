@@ -450,7 +450,7 @@ pub fn conditions_of_std(p: &Program) -> Conditions {
     all
 }
 fn believe_marked(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions) {
-    let marks = |d: DefId| [(p.defs[d].shared, "several threads may use it at once"), (p.defs[d].exclusive, "it changes only through mut")];
+    let marks = |d: DefId| [(p.defs[d].shared && !memory::guard::shares_by_rules(p, d), "several threads may use it at once"), (p.defs[d].exclusive, "it changes only through mut")];
     let mut marked: Vec<DefId> = p.adts.keys().copied().filter(|d| marks(*d).iter().any(|m| m.0) && own(*d)).collect();
     marked.sort();
     for owner in marked {

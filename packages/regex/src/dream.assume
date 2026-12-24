@@ -11,12 +11,9 @@ regex.pattern.Matcher.run_backward: ready(ptr_add(text, i - 1), 1)
 regex.pattern.Matcher.run_backward: within(classes, ptr_load(ptr_add(text, i - 1)) as usize)
 regex.pattern.Matcher.run_backward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize)
 regex.pattern.Matcher.run_backward: within(text, i - 1)
-regex.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
 regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
 regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-regex.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-regex.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
 regex.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
 regex.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
 regex.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)

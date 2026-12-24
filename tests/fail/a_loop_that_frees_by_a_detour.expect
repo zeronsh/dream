@@ -1,10 +1,3 @@
-error[E0714]: `a_loop_that_frees_by_a_detour.by_a_local` needs `what a turn of this loop gives away is owned again in the next`, which is not proven
-  --> tests/fail/a_loop_that_frees_by_a_detour.dream:44:5
-   |
-44 |     for i in 0..n {
-   |     ^^^^^^^^^^^^^^^
-   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
-
 error[E0714]: `a_loop_that_frees_by_a_detour.by_a_local` needs `inside(q, 1) && owned(q, 1)`, which is not proven
   --> tests/fail/a_loop_that_frees_by_a_detour.dream:46:21
    |
@@ -82,13 +75,6 @@ error[E0714]: `a_loop_that_frees_by_a_detour.by_a_closure` needs `inside(o.p, 1)
    = `owned(...)` says that the memory was allocated with this size and is not freed yet
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-error[E0714]: `a_loop_that_frees_by_a_detour.by_a_closure` needs `what a run of this closure gives away is owned again in the next`, which is not proven
-  --> tests/fail/a_loop_that_frees_by_a_detour.dream:76:16
-   |
-76 |         run(|| drops(o.p))
-   |                ^^^^^^^^^^
-   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
-
 error[E0714]: `a_loop_that_frees_by_a_detour.by_a_closure` needs `ready(o.p, 1)`, which is not proven
   --> tests/fail/a_loop_that_frees_by_a_detour.dream:78:5
    |
@@ -162,4 +148,4 @@ error[E0714]: `a_loop_that_frees_by_a_detour.known_when_left` needs `ready(r.0, 
     = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-20 errors; `dream explain E0714` tells more
+18 errors; `dream explain E0714` tells more

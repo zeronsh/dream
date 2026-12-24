@@ -1,0 +1,143 @@
+@trusted
+
+use std.intrinsics.{addr_of, atomic_change, atomic_replace}
+use std.memory.{guards, parted, parts}
+
+const ALL: u32 = 0xffff
+const NEITHER: usize = 0
+const ACQUIRE: usize = 1
+const RELEASE: usize = 2
+const ADD: usize = 0
+const SUBTRACT: usize = 1
+const SWAP: usize = 5
+
+struct Gate {
+    state: u32
+    value: u64
+}
+
+struct Door {
+    gate: ptr<Gate>
+    invariant guards(
+        addr_of(gate.place().state),
+        |v| parts(addr_of(gate.place().state), ALL as usize - (v & ALL) as usize, ALL as usize)
+    )
+    invariant parted(addr_of(gate.place().value), 1, addr_of(gate.place().state), ALL as usize)
+}
+
+impl Copy for Door {}
+
+fn state_of(d: Door) -> ptr<u32> { addr_of(d.gate.place().state) }
+
+fn enter(d: Door) -> bool
+    ensures !result || parts(state_of(d), ALL as usize, ALL as usize)
+{
+    atomic_replace<u32, ACQUIRE>(state_of(d), 0, ALL).1
+}
+
+fn leave(d: Door)
+    requires parts(state_of(d), ALL as usize, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), ALL)
+}
+
+fn enter_with_others(d: Door) -> bool
+    ensures !result || parts(state_of(d), 1, ALL as usize)
+{
+    atomic_replace<u32, ACQUIRE>(state_of(d), 5, 6).1
+}
+
+fn leave_the_others(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), 1)
+}
+
+fn bump(mut x: u64) { x += 1 }
+
+fn right(d: Door) {
+    if enter(d) {
+        bump(mut d.gate.place().value)
+        leave(d)
+    }
+    if enter_with_others(d) {
+        let seen = d.gate.peek().value
+        leave_the_others(d)
+    }
+    atomic_replace<u32, NEITHER>(state_of(d), 5, 6)
+}
+
+fn enters_unseen(d: Door) -> bool
+    ensures !result || parts(state_of(d), ALL as usize, ALL as usize)
+{
+    atomic_replace<u32, NEITHER>(state_of(d), 0, ALL).1
+}
+
+fn enters_by_a_release(d: Door) -> bool
+    ensures !result || parts(state_of(d), ALL as usize, ALL as usize)
+{
+    atomic_replace<u32, RELEASE>(state_of(d), 0, ALL).1
+}
+
+fn takes_more_than_leaves(d: Door) -> bool
+    ensures !result || parts(state_of(d), 2, ALL as usize)
+{
+    atomic_replace<u32, ACQUIRE>(state_of(d), 5, 6).1
+}
+
+fn leaves_unseen(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, NEITHER>(state_of(d), 1)
+}
+
+fn leaves_by_an_acquire(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, ACQUIRE>(state_of(d), 1)
+}
+
+fn leaves_for_two(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), 2)
+}
+
+fn leaves_without_having_come(d: Door) {
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), 1)
+}
+
+fn opens_for_all(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SWAP, RELEASE>(state_of(d), 0)
+}
+
+fn leaves_twice(d: Door)
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), 1)
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), 1)
+}
+
+fn looks_after_leaving(d: Door) -> u64
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state_of(d), 1)
+    d.gate.peek().value
+}
+
+fn looks_after_a_release(d: Door) -> u64 {
+    if !atomic_replace<u32, RELEASE>(state_of(d), 5, 6).1 { return 0 }
+    d.gate.peek().value
+}
+
+fn keeps_a_part_that_was_added(d: Door) -> u64
+    requires parts(state_of(d), 1, ALL as usize)
+{
+    atomic_change<u32, ADD, RELEASE>(state_of(d), 1)
+    leave_the_others(d)
+    d.gate.peek().value
+}
+
+fn main() {}

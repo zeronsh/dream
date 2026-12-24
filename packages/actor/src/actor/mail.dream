@@ -15,7 +15,7 @@ use std.line.{
 }
 use std.macros.{Code, Field, Type}
 use std.mem.Apart
-use std.memory.{Passes, lasting, lent}
+use std.memory.{Passes, inside, lasting, lent, standing}
 use std.os.IoError
 use std.rt.{cpu_count, patience}
 use std.sync.{Atomic, end_turn, end_turn_and_look, take_turn}
@@ -23,6 +23,7 @@ use std.orders
 pub use std.traits.Letter
 use std.thread.{runs_beside_others, threads}
 use std.time.millis
+use std.ptr.place_until_called
 use std.task.{
     Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, has_others_ready,
     home_of_cells, inbox_of_loop, is_cancelled, loop_here, rest, task_here
@@ -56,6 +57,7 @@ impl From<Cancelled> for Unanswered {
 pub linear struct Answer<T: Owned> {
     cell: usize
     value: Passes<T> = Passes {}
+    invariant lasting(cell_at(cell), 1) && lasting(block_of(cell), 1)
 }
 
 impl<T: Owned> Answer<T> {
@@ -86,7 +88,10 @@ impl<T: Owned> Answer<T> {
 @inline
 fn is_of_this_loop(home: usize) -> bool { !moves() && home == loop_here() }
 
-fn settle(cell: usize, fill: once fn(usize)) -> bool {
+fn settle(cell: usize, fill: once fn(usize)) -> bool
+    requires lent(cell_at(cell), 1)
+    requires lent(block_of(cell), 1)
+{
     let c = cell_at(cell)
     let state = addr_of(c.place().state)
     if is_of_this_loop(block_of(cell).peek().home) && atomic_load(state) == OPEN {
@@ -105,12 +110,16 @@ fn settle(cell: usize, fill: once fn(usize)) -> bool {
     true
 }
 
-fn is_settled(c: ptr<Cell>) -> bool {
+fn is_settled(c: ptr<Cell>) -> bool
+    requires lent(c, 1)
+{
     let state = atomic_load(addr_of(c.place().state))
     state == SETTLED || state == ON_ITS_WAY && c.peek().slip.owner == 0
 }
 
-fn wait_until_settled(c: ptr<Cell>) {
+fn wait_until_settled(c: ptr<Cell>)
+    requires lent(c, 1)
+{
     while !is_settled(c) { rest() }
 }
 
@@ -186,6 +195,7 @@ struct Office<M> {
     receivers: Side
     capacity: usize
     items: ptr<M>
+    invariant standing(items, capacity)
 }
 
 fn first_out(side: ptr<Side>) -> usize
@@ -296,7 +306,7 @@ pub fn bell_at(at: usize) -> ptr<Bell> { int_to_ptr<Bell>(at) }
 pub fn at_bell(mut bell: Bell) -> usize
     ensures result != 0 && lasting(bell_at(result), 1)
 {
-    addr_of_mut(mut bell).address()
+    place_until_called(mut bell).address()
 }
 
 @internal
@@ -319,7 +329,7 @@ pub fn ring_bell(at: usize)
 
 @internal
 pub fn rest_on(at: usize, turn: ptr<u32>)
-    requires lent(turn, 1) && at != 0 && lasting(bell_at(at), 1)
+    requires lasting(turn, 1) && at != 0 && lasting(bell_at(at), 1)
 {
     if bell_at(at).peek().is_rung { return quiet_bell(at, turn) }
     pass_turn(turn)
@@ -331,7 +341,7 @@ pub fn rest_on(at: usize, turn: ptr<u32>)
 @internal
 @inline
 pub fn quiet_bell(at: usize, turn: ptr<u32>)
-    requires lent(turn, 1) && at != 0 && lasting(bell_at(at), 1)
+    requires lasting(turn, 1) && at != 0 && lasting(bell_at(at), 1)
 {
     if bell_at(at).peek().is_rung { wait_for_the_slip(at, turn) }
 }
@@ -339,7 +349,7 @@ pub fn quiet_bell(at: usize, turn: ptr<u32>)
 @cold
 @noinline
 fn wait_for_the_slip(at: usize, turn: ptr<u32>)
-    requires lent(turn, 1) && at != 0 && lasting(bell_at(at), 1)
+    requires lasting(turn, 1) && at != 0 && lasting(bell_at(at), 1)
 {
     let b = bell_at(at)
     let owner = addr_of(b.place().slip.owner)
@@ -348,6 +358,14 @@ fn wait_for_the_slip(at: usize, turn: ptr<u32>)
     hold_turn(turn)
     owner.store(b.peek().task | 1)
     addr_of(b.place().is_rung).store(false)
+}
+
+@inline
+fn slot_of<M>(o: ptr<Office<M>>, side: ptr<Side>) -> ptr<M>
+    requires lasting(o, 1) && lasting(side, 1)
+    ensures inside(result, 1)
+{
+    o.peek().items.add(side.peek().at)
 }
 
 impl<M: Letter> Mailbox<M> {
@@ -456,7 +474,7 @@ impl<M: Letter> Mailbox<M> {
                 fail SendError.Cancelled
             }
         }
-        o.peek().items.add(here.peek().at).store(move letter)
+        slot_of(o, here).store(move letter)
         advance(here, o.peek().capacity)
         leave_and_look(here)
         call_next(there)
@@ -469,7 +487,7 @@ impl<M: Letter> Mailbox<M> {
             addr_of(here.place().seen).store(atomic_observe(addr_of(self.senders().place().done)))
             if here.peek().done == here.peek().seen { return None }
         }
-        let letter = o.peek().items.add(here.peek().at).load()
+        let letter = slot_of(o, here).load()
         advance(here, o.peek().capacity)
         Some(move letter)
     }

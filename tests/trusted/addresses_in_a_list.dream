@@ -1,0 +1,75 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, size_of}
+use std.memory.{aligned, lasting}
+
+struct Node {
+    next: usize = 0
+    value: u64 = 0
+    invariant next == 0 || aligned<Node>(next) && lasting(node_at(next), 1)
+}
+
+struct Row {
+    all: Vec<usize>
+    invariant forall i in 0..all.len: aligned<Node>(all[i]) && lasting(node_at(all[i]), 1)
+}
+
+@inline
+fn node_at(at: usize) -> ptr<Node>
+    requires aligned<Node>(at)
+{
+    int_to_ptr<Node>(at)
+}
+
+fn one(r: Row, i: usize) -> u64
+    requires i < r.all.len
+{
+    node_at(r.all[i]).load().value
+}
+
+fn sum(r: Row) -> u64 {
+    var sum = 0u64
+    for i in 0..r.all.len { sum = sum +% node_at(r.all[i]).load().value }
+    sum
+}
+
+fn put(mut r: Row, at: ptr<Node>)
+    needs Alloc
+    requires lasting(at, 1)
+{
+    r.all.push(at.address())
+}
+
+fn put_unknown(mut r: Row, at: ptr<Node>)
+    needs Alloc
+{
+    r.all.push(at.address())
+}
+
+fn one_further(r: Row, i: usize) -> u64
+    requires i < r.all.len
+{
+    node_at(r.all[i]).add(1).load().value
+}
+
+fn second(r: Row, i: usize) -> u64
+    requires i < r.all.len
+{
+    let n = node_at(r.all[i]).load()
+    if n.next == 0 { 0 } else { node_at(n.next).load().value }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a = Alloc.alloc(size_of<Node>(), 8).cast<Node>()
+    a.store(Node { value: 3 })
+    var r = Row { all: [] }
+    put(mut r, a)
+    if r.all.len > 0 { Out.println("{one(r, 0) + sum(r) + second(r, 0)}") }
+    let b = Alloc.alloc(size_of<Node>(), 8).cast<Node>()
+    b.store(Node { value: 4 })
+    put_unknown(mut r, b)
+    Alloc.free(b.cast<u8>(), size_of<Node>(), 8)
+    if r.all.len > 1 { Out.println("{one(r, 1)} {one_further(r, 0)}") }
+}
