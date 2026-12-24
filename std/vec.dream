@@ -385,7 +385,7 @@ pub fn vec_drop<T>(v: Vec<T>)
 pub fn vec_clear_freeing<T>(mut v: Vec<T>)
     needs Alloc
 {
-    dispose_each(v)
+    dispose_each(mut v)
     v.clear()
 }
 
@@ -395,7 +395,7 @@ pub fn vec_truncate_freeing<T>(mut v: Vec<T>, len: usize)
     needs Alloc
 {
     if len >= v.len { return }
-    dispose_each(v[len..])
+    dispose_each(mut v[len..])
     v.truncate(len)
 }
 
@@ -405,7 +405,7 @@ pub fn vec_drain_front_freeing<T>(mut v: Vec<T>, count: usize)
     needs Alloc
     requires count <= v.len
 {
-    dispose_each(v[..count])
+    dispose_each(mut v[..count])
     v.drain_front(count)
 }
 
@@ -429,16 +429,17 @@ pub fn vec_retain_freeing<T>(mut v: Vec<T>, keep: fn(T) -> bool)
 pub fn vec_dispose<T>(move v: Vec<T>)
     needs Alloc
 {
-    dispose_each(v)
+    var v = move v
+    dispose_each(mut v)
     vec_drop(v)
 }
 
 @lang("Slice.dispose")
 @internal
-pub fn dispose_each<T>(xs: [T])
+pub fn dispose_each<T>(mut xs: [T])
     needs Alloc
 {
-    for x in xs { dispose(x) }
+    for mut x in mut xs { dispose(x) }
 }
 
 @lang("dispose_apart")
