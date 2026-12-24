@@ -58,6 +58,16 @@ impl Zone {
     }
 }
 
+#[cfg(target_os = "freebsd")]
+pub(crate) fn zones_are_free() -> bool {
+    let (start, len) = (Zone::Library.start() - ZONE, (ZONES + 1) * ZONE);
+    let is_free = system::map(start, len, None).is_ok();
+    if is_free {
+        unsafe { system::unmap_shared(start as *const u8, len) };
+    }
+    is_free
+}
+
 static ENDS: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 pub(crate) static IS_LOADED: AtomicBool = AtomicBool::new(false);
 static IS_SETTLING: AtomicBool = AtomicBool::new(false);

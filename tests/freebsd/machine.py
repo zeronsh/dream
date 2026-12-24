@@ -25,7 +25,7 @@ USER = "user"
 SHARED = ["crates", "std", "tests", "examples", "apps", "packages", "bench", "editors", "Cargo.toml", "Cargo.lock", "install.sh"]
 ALONE = {"budget", "cost", "waiting", "growth", "memory"}
 NEED_RUST = {"gpu"}
-LIMIT = 1500
+LIMIT = 3600
 SURROUNDINGS = "ulimit -s 8192 && PATH=/usr/local/bin:$PATH"
 TOOLS = {"node": "node", "git": "git", "python3": "python3", "objdump": "binutils", "bash": "bash"}
 

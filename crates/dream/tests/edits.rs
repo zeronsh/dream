@@ -976,7 +976,7 @@ fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() 
                 assert!(reused == clean, "{how:?} of {body} with {eq} and {inner}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
                 let is_refused = eq == odd && i > 2;
                 assert!(clean.code == Some(is_refused as i32), "{how:?} of {body} with {eq} and {inner}\n{}", clean.describe());
-                if is_refused {
+                if is_refused || how.contains(&"--target=x86_64-linux") && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
                     continue;
                 }
                 let ran = Command::new(dir.join("program")).output().unwrap();

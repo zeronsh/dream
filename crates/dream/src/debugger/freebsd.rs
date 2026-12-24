@@ -303,6 +303,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         }
         if flags & IS_NEW != 0 {
             children.push(pid);
+            notice(pid, NOTICE_EXEC | NOTICE_FORK);
         }
         if let Some(crash) = crashed.iter_mut().find(|c| c.pid == pid) {
             if flags & AT_CALL != 0 && call as u64 == EXIT && crash.held.is_none() {

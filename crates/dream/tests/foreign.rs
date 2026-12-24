@@ -46,6 +46,9 @@ const IS_MACOS: bool = cfg!(target_os = "macos");
 const SHARED: &str = if IS_MACOS { "dylib" } else { "so" };
 const BESIDE_IT: &str = if IS_MACOS { "-Wl,-rpath,@loader_path" } else { "-Wl,-rpath,$ORIGIN" };
 
+const NOT_FOUND: &str = "libnothing.so.9: cannot open shared object file: No such file or directory";
+const NOT_FOUND_ON_FREEBSD: &str = "Shared object \"libnothing.so.9\" not found, required by \"program\"";
+
 #[test]
 fn programs_use_libraries_of_c() {
     let root = repository();
@@ -79,6 +82,7 @@ fn programs_use_libraries_of_c() {
         if is_skipped(name, &said) {
             return false;
         }
+        let said = said.replace(NOT_FOUND_ON_FREEBSD, NOT_FOUND);
         assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", ALL_MODES[i % 3]);
         true
     });
@@ -187,7 +191,7 @@ fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
         return;
     }
     const LIBRARY: &str = "@trusted\n\nforeign let state: i32 = 1\n\n@at_unload\nforeign fn finish()\n    needs Out\n{\n    Out.println(\"goes with {state().load()}\")\n}\n\n@thread\nforeign let calls: i32 = 6\n\npub foreign fn call() -> i32 {\n    state().store(2)\n    calls().store(calls().load() + 1)\n    calls().load()\n}\n";
-    const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic long pages(void) { long n = 0; FILE *f = fopen(\"/proc/self/statm\", \"r\"); if (fscanf(f, \"%ld\", &n) != 1) abort(); fclose(f); return n; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7 || ((int (*)(void))f)() != 8) abort(); return 0; }\nstatic void *go(void *calls) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    for (int i = 0; calls && i < 3; i++) {\n        pthread_t t[6];\n        for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n        for (int k = 0; k < 6; k++) pthread_join(t[k], 0);\n    }\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n    fflush(stdout);\n    return 0;\n}\nint main() {\n    pthread_t t;\n    pthread_create(&t, 0, go, 0);\n    pthread_join(t, 0);\n    go(0);\n    go(\"\");\n    long before = pages();\n    for (int i = 0; i < 5; i++) go(\"\");\n    if (pages() - before > 100000) abort();\n}\n";
+    const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\nstatic long pages(void) { long n = 0; char asked[64]; sprintf(asked, \"ps -o vsz= -p %d\", (int)getpid()); FILE *f = popen(asked, \"r\"); if (!f || fscanf(f, \"%ld\", &n) != 1) abort(); pclose(f); return n / 4; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7 || ((int (*)(void))f)() != 8) abort(); return 0; }\nstatic void *go(void *calls) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    for (int i = 0; calls && i < 3; i++) {\n        pthread_t t[6];\n        for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n        for (int k = 0; k < 6; k++) pthread_join(t[k], 0);\n    }\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n    fflush(stdout);\n    return 0;\n}\nint main() {\n    pthread_t t;\n    pthread_create(&t, 0, go, 0);\n    pthread_join(t, 0);\n    go(0);\n    go(\"\");\n    long before = pages();\n    for (int i = 0; i < 5; i++) go(\"\");\n    if (pages() - before > 100000) abort();\n}\n";
     par_map(2, 1, |i| {
         let dir = folder(&format!("unload-{i}"), &repository().join("tests/foreign/library"));
         std::fs::write(dir.join("u.dream"), LIBRARY).unwrap();

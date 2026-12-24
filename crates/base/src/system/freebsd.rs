@@ -2,13 +2,17 @@ use std::ffi::{CStr, c_char, c_int};
 use std::fs::File;
 use std::io::{Error, Result};
 use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::ptr::null;
 
 pub(crate) use super::compared::Original;
 pub(crate) use super::without_faults::{Faults, allow, watch};
 
 pub const PAGE: usize = 4096;
+const STARTED_AGAIN: &str = "DREAM_STARTED_AGAIN";
+const MOST_STARTS: u32 = 8;
 pub(crate) const ANONYMOUS: i32 = 0x1000;
 pub(crate) const NORESERVE: i32 = 0;
 pub(crate) const POPULATE: i32 = 0x4_0000;
@@ -40,7 +44,17 @@ pub fn own_executable() -> Result<PathBuf> {
 pub fn has_fixed_addresses() -> bool {
     true
 }
-pub fn start_again_at_fixed_addresses() {}
+pub fn start_again_at_fixed_addresses() {
+    let before = std::env::var(STARTED_AGAIN).map_or(0, |v| v.parse().unwrap_or(MOST_STARTS));
+    unsafe { std::env::remove_var(STARTED_AGAIN) };
+    if before >= MOST_STARTS || crate::image::zones_are_free() {
+        return;
+    }
+    let mut args = std::env::args_os();
+    if let (Ok(program), Some(name)) = (own_executable(), args.next()) {
+        let _ = Command::new(program).arg0(name).args(args).env(STARTED_AGAIN, (before + 1).to_string()).exec();
+    }
+}
 
 pub(crate) fn boot() -> Vec<u8> {
     let mut started = vec![0; 16];
