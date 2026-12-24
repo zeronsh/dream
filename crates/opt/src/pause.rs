@@ -182,6 +182,11 @@ fn refer_to(m: &mut Module, renamed: &FxHashMap<FuncId, FuncId>) {
             *f = *to;
         }
     };
+    for (_, s, _) in m.globals.iter_mut().flat_map(|g| &mut g.relocs) {
+        if let Sym::Func(g) = s {
+            turn(g);
+        }
+    }
     for f in m.bodies.iter_mut().flatten() {
         for i in f.insts.iter_mut() {
             if let Inst::Call(Callee::Func(g), _) | Inst::FuncAddr(g) = &mut i.op {
