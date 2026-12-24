@@ -67,7 +67,7 @@ pub const ALL: &[Pass] = &[
 
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
 
-const SCALAR: &[Pass] = &[
+pub(crate) const SCALAR: &[Pass] = &[
     promote::PROMOTE,
     words::WIDEN_WORDS,
     simplify::SIMPLIFY,

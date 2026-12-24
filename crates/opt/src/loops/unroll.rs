@@ -158,6 +158,21 @@ pub fn full(f: &mut Function, k: &mut Known, done: &FxHashSet<Block>) -> bool {
     full_within(f, k, |_| true, |h| !done.contains(&h), FULL_SIZE)
 }
 
+pub fn size(f: &Function) -> usize {
+    let is_gone = |b: &&BlockData| b.insts.is_empty() && matches!(b.term, Term::Unreachable);
+    f.blocks.iter().filter(|b| !is_gone(b)).map(|b| 1 + b.insts.iter().map(|i| weight(f, *i)).sum::<usize>()).sum()
+}
+
+pub fn has_known_turns(f: &Function, known: &mut Known) -> bool {
+    let n = known.nest(f);
+    let mut s = Scev::new(f, &n);
+    n.loops.loops.ids().any(|l| {
+        let Some(shape) = n.shape[l].as_ref().filter(|x| x.innermost) else { return false };
+        s.focus(l);
+        shape.exits.iter().any(|e| s.exit_trip(l, e.0).and_then(|t| t.known).is_some_and(|k| (1..=MAX_COPIES).contains(&k)))
+    })
+}
+
 pub fn full_where(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool) -> bool {
     full_within(f, known, wanted, |_| false, FULL_SIZE)
 }

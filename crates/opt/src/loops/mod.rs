@@ -35,12 +35,24 @@ pub const PART: Pass = Pass { name: "part-loops", run: |b| {
     } };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
         if b.is_small() {
-            return small(&mut b.f, k, b.cx.m);
+            return small(b, k);
         }
         let cpu = b.cpu();
         main(&mut b.f, k, b.cx.m, cpu)
     }) };
 pub const WRITE_OUT: Pass = Pass { name: "write-out-loops", run: |b| with_loops(b, |b, k| write_out(&mut b.f, k, b.cx.m)) };
+fn folds_away(b: &mut Body) -> bool {
+    let mut tried = Body::new(b.cx, b.id, b.f.clone());
+    let unrolled = with_loops(&mut tried, |b, k| canon::run(&mut b.f, k) | unroll::full_where(&mut b.f, k, |_| true));
+    tried.invalidate(unrolled);
+    tried.run_all(crate::pipeline::SCALAR);
+    if unrolled == Change::None || unroll::size(&tried.f) >= unroll::size(&b.f) {
+        return false;
+    }
+    b.f = tried.f;
+    b.invalidate(Change::Cfg);
+    true
+}
 
 fn write_out(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut c = early(f, k, m);
@@ -63,7 +75,7 @@ fn write_out(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     c
 }
 
-fn with_loops(b: &mut Body, run: impl Fn(&mut Body, &mut Known) -> bool) -> Change {
+fn with_loops(b: &mut Body, mut run: impl FnMut(&mut Body, &mut Known) -> bool) -> Change {
     if b.loops().loops.is_empty() {
         return Change::None;
     }
@@ -80,9 +92,19 @@ pub fn early(f: &mut Function, k: &mut Known, m: &Module) -> bool {
 
 const CHECKS_IN_A_ROW: usize = 4;
 const LEVELS_UNROLLED: usize = 3;
+const MOST_TRIED: usize = 600;
 
-fn small(f: &mut Function, k: &mut Known, m: &Module) -> bool {
-    let mut c = canon::run(f, k);
+fn small(b: &mut Body, k: &mut Known) -> bool {
+    let mut c = canon::run(&mut b.f, k);
+    for _ in 0..LEVELS_UNROLLED {
+        if b.f.live_insts() > MOST_TRIED || !(unroll::has_known_turns(&b.f, k) && folds_away(b)) {
+            break;
+        }
+        c = true;
+        k.blocks();
+        canon::run(&mut b.f, k);
+    }
+    let (f, m) = (&mut b.f, b.cx.m);
     c |= licm::run(f, k, m);
     c |= forms::run(f, k, m);
     c | canon::simplify(f, k)
