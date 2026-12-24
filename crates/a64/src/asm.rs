@@ -47,6 +47,7 @@ pub struct Asm {
     limit: usize,
     deadline: usize,
     labels: Vec<u32>,
+    returns: Vec<u16>,
     fixes: Vec<Fix>,
     literals: Vec<Literal>,
     pool: usize,
@@ -83,6 +84,7 @@ impl Asm {
         self.deadline = NEVER;
         self.limit = self.buf.capacity();
         self.labels.clear();
+        self.returns.clear();
         self.fixes.clear();
         self.literals.clear();
         self.pool = 0;
@@ -145,6 +147,16 @@ impl Asm {
             self.limit = self.limit.min(deadline);
         }
     }
+    fn tell_apart(&mut self, l: Label) {
+        let l = l.0 as usize;
+        if l >= self.returns.len() {
+            self.returns.resize(self.labels.len(), 0);
+        }
+        if self.returns[l] >> (self.buf.len() % 16) & 1 != 0 {
+            self.nop();
+        }
+        self.returns[l] |= 1 << (self.buf.len() % 16);
+    }
     #[inline]
     fn branch(&mut self, w: u32, l: Label, reach: Reach) {
         self.room(4);
@@ -152,6 +164,9 @@ impl Asm {
         if to == UNBOUND {
             self.refer(l, reach);
             return self.word(w);
+        }
+        if w >> 31 == 0 || reach != Reach::Whole {
+            self.tell_apart(l);
         }
         let distance = to as i64 - self.buf.len() as i64;
         let span = match reach {
