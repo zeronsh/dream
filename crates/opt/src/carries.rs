@@ -133,7 +133,8 @@ fn apply(body: &mut Body, joins: impl Fn(&Function, InstId, &[InstId], &[u32]) -
             if repl.contains_key(&j.sum) {
                 continue;
             }
-            let Some(at) = near.iter().position(|n| f.insts[*n].results().any(|v| v == j.sum)) else { continue };
+            let place = |v: Value| near.iter().position(|n| f.insts[*n].results().any(|r| r == v));
+            let Some(at) = [Some(j.sum), j.flag].into_iter().flatten().map(place).min().flatten() else { continue };
             let made = f.make_inst(j.op, &[Type::I64, Type::B1], f.spans[i]);
             f.blocks[b].insts.insert(at, made);
             k += 1;

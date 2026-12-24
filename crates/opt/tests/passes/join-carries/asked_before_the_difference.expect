@@ -1,0 +1,35 @@
+
+func @asked_in_another_block(v0: i64, v1: i64, v2: i64, v3: i64) -> i64, i64, b1 export {
+b0:
+  v4 = cmp.ult v0, v1
+  br v4, b1, b2
+b1:
+  v5 = iconst.i64 0
+  ret v5, v5, v4
+b2:
+  v6 = sub v0, v1
+  v7 = sub v2, v3
+  v8 = cmp.ult v2, v3
+  v9 = zext.i64 v4
+  v10, v11 = carry.sub v2, v3, v4
+  v12 = sub v7, v9
+  v13 = cmp.ult v7, v9
+  v14 = or v8, v13
+  ret v6, v10, v11
+}
+
+func @asked_before_in_the_same_block(v0: i64, v1: i64, v2: i64, v3: i64) -> i64, i64, b1, i64 export {
+b0:
+  v4, v5 = ovf.usub v0, v1
+  v6 = cmp.ult v0, v1
+  v7 = select v5, v2, v3
+  v8 = sub v0, v1
+  v9 = sub v2, v3
+  v10 = cmp.ult v2, v3
+  v11 = zext.i64 v5
+  v12, v13 = carry.sub v2, v3, v5
+  v14 = sub v9, v11
+  v15 = cmp.ult v9, v11
+  v16 = or v10, v15
+  ret v4, v12, v13, v7
+}

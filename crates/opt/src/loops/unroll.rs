@@ -106,6 +106,21 @@ pub fn forget_local(f: &mut Function, blocks: &[Block], depth: u32) {
     }
 }
 
+fn forget_turn(f: &mut Function, of: Block, copy: Block) {
+    let read = |f: &Function, i: InstId| match f.insts[i].op {
+        Inst::Load(_, p, _, m) | Inst::MaskLoad(_, _, p, _, m) if m.has(Mem::DEREF) => Some(p),
+        _ => None,
+    };
+    for k in 0..f.blocks[of].insts.len() {
+        let (old, new) = (f.blocks[of].insts[k], f.blocks[copy].insts[k]);
+        if read(f, old) != read(f, new)
+            && let Some(m) = mem_of(&mut f.insts[new].op)
+        {
+            m.flags &= !Mem::DEREF;
+        }
+    }
+}
+
 pub fn replicate(f: &mut Function, blocks: &[Block], header: Block, latch: Block, copies: usize, depth: u32) -> Vec<Cloner> {
     let mut used: Vec<AliasId> = vec![];
     for b in blocks {
@@ -123,6 +138,7 @@ pub fn replicate(f: &mut Function, blocks: &[Block], header: Block, latch: Block
         c.region(f, blocks);
         let cloned: Vec<Block> = blocks.iter().map(|b| c.block(*b)).collect();
         renewal.renew(f, &cloned, copies);
+        blocks.iter().zip(&cloned).for_each(|(of, copy)| forget_turn(f, *of, *copy));
         out.push(c);
     }
     let ends: Vec<(Block, Block)> = std::iter::once((header, latch)).chain(out.iter().map(|c| (c.block(header), c.block(latch)))).collect();

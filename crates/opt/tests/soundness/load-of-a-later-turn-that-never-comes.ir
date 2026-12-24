@@ -1,0 +1,44 @@
+global $t0 align 32 x0102030405060708090a0b0c0d0e0f100102030405060708090a0b0c0d0e0f10
+
+func @f(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  v2 = global $t0+0
+  v3 = iconst.i64 0
+  v4 = iconst.i64 3
+  v5 = iconst.i64 -1
+  v6 = iconst.i64 1
+  v7 = lshr v1, v1
+  jump b1(v3, v3)
+b1(v8: i64, v9: i64):
+  v10 = cmp.ult v8, v1
+  br v10, b2, b6
+b2:
+  v11 = and v7, v4
+  jump b3(v11, v9)
+b3(v12: i64, v13: i64):
+  v14 = cmp.ne v12, v3
+  br v14, b4, b5
+b4:
+  v15 = addr v2 + v12 * 1 + 0
+  v16 = load.i8 v15 + 0 align 1 deref
+  v17 = zext.i64 v16
+  v18 = add v13, v17
+  store v18, v0 + 0 align 8
+  v19 = add v12, v5
+  jump b3(v19, v18)
+b5:
+  v20 = add v8, v6
+  jump b1(v20, v13)
+b6:
+  ret v9
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 1
+  v2 = call @f(v0, v1)
+  v3 = iconst.i64 2
+  v4 = call @f(v0, v3)
+  v5 = add v2, v4
+  ret v5
+}

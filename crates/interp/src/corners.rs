@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 34] = [
+pub const KINDS: [(&str, fn(&mut Text)); 35] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -42,6 +42,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 34] = [
     ("small slots", small_slots),
     ("forks", forks),
     ("limits", limits),
+    ("borrows", borrows),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -2508,6 +2509,71 @@ fn limits(t: &mut Text) {
         let asked = t.i64(asked);
         let (n, asked) = (t.hidden(n, 90), t.hidden(asked, 90));
         let r = t.v(format_args!("call @f(v0, {n}, {asked})"));
+        all = t.v(format_args!("mul {all}, {three}"));
+        all = t.add(&all, &r);
+    }
+    t.end(&all);
+}
+
+fn borrows(t: &mut Text) {
+    let how = t.callee();
+    t.func("f", &[("ptr", String::new()), ("ptr", String::new())], "i64", how, "");
+    let words = t.r.range(2, 5);
+    let read = |t: &mut Text, p: &str| -> Vec<String> { (0..words).map(|k| t.v(format_args!("load.i64 {p} + {} align 8", 8 * k))).collect() };
+    let (a, b) = (read(t, "v0"), read(t, "v1"));
+    let mut sum = t.i64(0);
+    let three = t.i64(3);
+    let mut carry: Option<String> = None;
+    let less = t.r.chance(65);
+    let [out] = t.labels();
+    let asked = |t: &mut Text, x: &str, y: &str| if t.r.chance(70) { t.v(format_args!("cmp.ult {x}, {y}")) } else { t.v(format_args!("cmp.ugt {y}, {x}")) };
+    for k in 0..words {
+        let is_early = less && t.r.chance(50);
+        let mut flag = if is_early { asked(t, &a[k], &b[k]) } else { String::new() };
+        for _ in 0..t.r.range(0, 3) {
+            let seen = if is_early && t.r.chance(70) { Some(flag.clone()) } else { carry.clone() };
+            let Some(seen) = seen else { continue };
+            if t.r.chance(50) {
+                let [next] = t.labels();
+                let way = if t.r.chance(50) { format!("br {seen}, {next}, {out}({sum})") } else { format!("br {seen}, {out}({sum}), {next}") };
+                t.line(way);
+                t.open(&next);
+            } else {
+                let v = t.v(format_args!("select {seen}, {three}, {}", a[k]));
+                sum = t.v(format_args!("xor {sum}, {v}"));
+            }
+        }
+        let op = if less { "sub" } else { "add" };
+        let part = t.v(format_args!("{op} {}, {}", a[k], b[k]));
+        if !is_early {
+            flag = if less { asked(t, &a[k], &b[k]) } else { asked(t, &part, &a[k]) };
+        }
+        let mut word = part.clone();
+        if let Some(c) = &carry {
+            let one = t.v(format_args!("zext.i64 {c}"));
+            word = t.v(format_args!("{op} {part}, {one}"));
+            let more = if less { asked(t, &part, &one) } else { asked(t, &word, &one) };
+            flag = if t.r.chance(50) { t.v(format_args!("or {flag}, {more}")) } else { t.v(format_args!("or {more}, {flag}")) };
+        }
+        carry = Some(flag);
+        let v = t.v(format_args!("mul {sum}, {three}"));
+        sum = t.v(format_args!("xor {v}, {word}"));
+    }
+    let last = t.v(format_args!("zext.i64 {}", carry.unwrap()));
+    let last = t.add(&sum, &last);
+    t.line(format_args!("jump {out}({last})"));
+    let [got] = t.names();
+    t.open_with(&out, &[(&got, "i64")]);
+    t.end(&got);
+    t.main("");
+    let mut all = t.i64(0);
+    let three = t.i64(3);
+    for _ in 0..t.r.range(2, 6) {
+        let [p, q] = [0, 1].map(|_| {
+            let at = t.r.below(64) * 8;
+            t.v(format_args!("addr v0 + {at}"))
+        });
+        let r = t.v(format_args!("call @f({p}, {q})"));
         all = t.v(format_args!("mul {all}, {three}"));
         all = t.add(&all, &r);
     }

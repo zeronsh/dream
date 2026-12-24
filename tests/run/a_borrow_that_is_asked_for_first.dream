@@ -1,0 +1,22 @@
+@noinline
+fn note(x: u64) -> u64 { x * 3 + 1 }
+
+@noinline
+fn less(a: [u64; 2], b: [u64; 2], k: u64) -> (u64, u64, bool, u64) {
+    var seen = k
+    let borrow = a[0] < b[0]
+    if borrow { seen = note(seen) }
+    if seen == 77 { return (0, 0, false, 0) }
+    let low = a[0] -% b[0]
+    let part = a[1] -% b[1]
+    let one = borrow as u64
+    let high = part -% one
+    let under = (a[1] < b[1]) | (part < one)
+    (low, high, under, seen)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{less([3, 9], [5, 2], 5):?} {less([7, 9], [5, 2], 6):?} {less([7, 9], [8, 9], 7):?}")
+}
