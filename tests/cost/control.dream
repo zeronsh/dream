@@ -396,3 +396,49 @@ fn first_arm_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     h
 }
+
+service Tell {
+    fn put(x: i64)
+}
+
+service Shift {
+    fn by(x: i64) -> i64
+}
+
+struct Mixed { into: mut i64 }
+impl Tell for Mixed { fn put(mut self, x: i64) { self.into = self.into *% 31 +% x } }
+
+struct Added { k: i64 }
+impl Shift for Added { fn by(self, x: i64) -> i64 { x +% self.k } }
+
+@noinline
+fn descend(n: i64) -> i64
+    needs Tell, Shift
+{
+    if n == 0 { return 0 }
+    Tell.put(n)
+    let r = descend(n - 1)
+    r +% Shift.by(n)
+}
+
+fn recursive_handlers_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var into = k
+    let r = {
+        provide Tell = Mixed { into: mut into }
+        provide Shift = Added { k: k }
+        descend(xs.len as i64)
+    }
+    r ^ into
+}
+
+fn recursive_handlers_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var into = k
+    var r = 0
+    var n = xs.len as i64
+    while n != 0 {
+        into = into *% 31 +% n
+        r = r +% n +% k
+        n -= 1
+    }
+    r ^ into
+}

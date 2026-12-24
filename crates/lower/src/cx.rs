@@ -136,6 +136,7 @@ pub struct Shared {
     pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     lazy: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     handlers: BitSet,
+    changing_handlers: BitSet,
     pub(crate) companions: BitSet,
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
@@ -257,19 +258,34 @@ fn companions(p: &Program) -> BitSet {
     named
 }
 
-fn handlers(p: &Program) -> BitSet {
-    let mut handlers = BitSet::default();
+fn only_borrows(p: &Program, d: DefId) -> bool {
+    p.adts.get(&d).is_some_and(|a| !a.is_enum && a.variants.iter().flat_map(|v| &v.fields).all(|f| matches!(f.ty.kind(), TyKind::MutRef(_))))
+}
+fn handlers(p: &Program) -> (BitSet, BitSet) {
+    let (mut handlers, mut changing) = (BitSet::default(), BitSet::default());
+    let changes = |m: &DefId| p.fns.get(m).is_some_and(|s| s.has_self && s.params[0].mode == Mode::Mut);
+    let mut any_type_changes = false;
     for i in p.impls_of_service.values().flatten().map(|i| &p.impls[i]) {
-        if let (ImplOf::Service(..), TyKind::Adt(d, _)) = (i.of, i.ty.kind()) {
-            handlers.insert(d.0 as usize);
+        let is_changed = i.methods.values().any(changes);
+        match i.ty.kind() {
+            TyKind::Adt(d, _) => {
+                handlers.insert(d.0 as usize);
+                if is_changed && !only_borrows(p, d) {
+                    changing.insert(d.0 as usize);
+                }
+            }
+            _ => any_type_changes |= is_changed,
         }
     }
-    handlers
+    if any_type_changes {
+        changing = handlers.clone();
+    }
+    (handlers, changing)
 }
 
 impl Shared {
     pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts) -> Vec<DefId> {
-        self.handlers = handlers(p);
+        (self.handlers, self.changing_handlers) = handlers(p);
         self.companions = companions(p);
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
@@ -307,10 +323,12 @@ impl<'a> Cx<'a> {
         }
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
+        let (handlers, changing_handlers) = handlers(p);
         let shared = Shared {
             layouts: Default::default(),
             lazy: Default::default(),
-            handlers: handlers(p),
+            handlers,
+            changing_handlers,
             companions: companions(p),
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
@@ -1065,6 +1083,12 @@ impl<'a> Cx<'a> {
         let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { unreachable!() };
         let Some((im, _)) = resolve::find_handler(self.p, &[], service, *handler) else { return false };
         self.p.impls[&im].methods.values().any(|m| self.p.fns.get(m).is_some_and(|s| s.has_self && s.params[0].mode == Mode::Mut))
+    }
+    pub fn stays_when_changed(&self, handler: Ty) -> bool {
+        matches!(handler.kind(), TyKind::Adt(d, _) if only_borrows(self.p, d))
+    }
+    pub fn stays_as_provided(&self, handler: Ty) -> bool {
+        matches!(handler.kind(), TyKind::Adt(d, _) if self.shared.handlers.contains(d.0 as usize) && !self.shared.changing_handlers.contains(d.0 as usize))
     }
     pub fn handles_service(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if self.shared.handlers.contains(d.0 as usize))

@@ -1,0 +1,53 @@
+declare @seen(i64)
+
+func @several_terms(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = cmp.eq v0, v2
+  br v3, b2(v2), b1
+b1:
+  call @seen(v0)
+  v4 = iconst.i64 -1
+  v5 = add v0, v4
+  v6 = call @several_terms(v5, v1)
+  v7 = add v6, v0
+  v8 = add v1, v7
+  v9 = iconst.i64 3
+  v10 = add v8, v9
+  jump b2(v10)
+b2(v11: i64):
+  ret v11
+}
+
+func @a_part_used_twice(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = cmp.eq v0, v2
+  br v3, b2(v2), b1
+b1:
+  v4 = iconst.i64 -1
+  v5 = add v0, v4
+  v6 = call @a_part_used_twice(v5, v1)
+  v7 = add v6, v0
+  v8 = mul v7, v1
+  v9 = add v7, v8
+  jump b2(v9)
+b2(v10: i64):
+  ret v10
+}
+
+func @two_kinds_of_sums(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = cmp.eq v0, v2
+  br v3, b2(v2), b1
+b1:
+  v4 = iconst.i64 -1
+  v5 = add v0, v4
+  v6 = call @two_kinds_of_sums(v5, v1)
+  v7 = xor v6, v0
+  v8 = add v7, v1
+  jump b2(v8)
+b2(v9: i64):
+  ret v9
+}

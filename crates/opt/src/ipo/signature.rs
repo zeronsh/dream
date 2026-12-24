@@ -9,6 +9,7 @@ use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
 const MAX_CELLS: usize = 4;
+const MAX_CELLS_OF_CONTEXT: usize = 2;
 const MAX_WHOLE: u32 = 16;
 const MAX_REGISTER_PARAMS: usize = 8;
 const MAX_REGISTER_RETS: usize = 6;
@@ -133,7 +134,7 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
             _ => {}
         }
     }
-    out.cells = promotable(cx, f);
+    out.cells = promotable(cx, id, f);
     out
 }
 
@@ -188,8 +189,8 @@ fn given(f: &Function, cfg: &Cfg, uses: &[Vec<Use>], param: usize) -> u64 {
     read
 }
 
-fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
-    let wanted = |p: &Param| p.ty.is_ptr() && p.deref > 0 && p.flags & (Param::NOALIAS | Param::READONLY) != 0 && !p.has(Param::CTX);
+fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
+    let wanted = |p: &Param| p.ty.is_ptr() && p.deref > 0 && p.flags & (Param::NOALIAS | Param::READONLY) != 0 && (!p.has(Param::CTX) || p.has(Param::READONLY));
     if !f.sig.params.iter().any(wanted) {
         return vec![];
     }
@@ -198,6 +199,11 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
     let mut found: Vec<Option<Vec<Cell>>> = f.sig.params.iter().map(|p| wanted(p).then(Vec::new)).collect();
     let mut whole: Vec<Option<bool>> = f.sig.params.iter().map(|p| (wanted(p) && p.deref <= MAX_WHOLE).then_some(false)).collect();
     let mut uses: Vec<Vec<Use>> = vec![vec![]; f.blocks.len()];
+    let entry = &f.blocks[Function::ENTRY].params;
+    let handed_on = |args: List<Value>| {
+        let same = |(k, v): (usize, &Value)| entry[k] != *v || !f.sig.params[k].has(Param::READONLY);
+        f.vals[args].iter().copied().enumerate().filter(move |(k, v)| same((*k, v))).map(|(_, v)| v)
+    };
     for (bd, uses) in f.blocks.iter().zip(&mut uses) {
         for &i in &bd.insts {
             let op = f.insts[i].op;
@@ -225,6 +231,10 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                 }
                 Inst::MemSet(d, _, n, _) => {
                     seen(d, Some((n, true)));
+                    continue;
+                }
+                Inst::Call(Callee::Func(g), args) if g == id => {
+                    handed_on(args).for_each(|v| seen(v, None));
                     continue;
                 }
                 _ => {
@@ -258,12 +268,20 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                 found[k] = None;
             }
         }
-        f.term_operands(&bd.term, |v| {
+        let mut leaves = |v: Value| {
             if let Root::Param(k) = ptrs.root(v) {
                 found[k as usize] = None;
                 whole[k as usize] = None;
             }
-        });
+        };
+        match bd.term {
+            Term::Invoke { callee: Callee::Func(g), args, ok, err } if g == id => {
+                handed_on(args).for_each(&mut leaves);
+                [ok, err].into_iter().for_each(|t| f.vals[t.args].iter().copied().for_each(&mut leaves));
+            }
+            Term::TailCall(Callee::Func(g), args) if g == id => handed_on(args).for_each(leaves),
+            _ => f.term_operands(&bd.term, leaves),
+        }
     }
     for ((cells, whole), p) in found.iter_mut().zip(&whole).zip(&f.sig.params) {
         if cells.is_none()
@@ -377,7 +395,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
         let mut out_width = rets.iter().filter(|r| **r == Ret::Keep).count();
         for (k, cells) in &s.cells {
             let written = cells.iter().filter(|c| c.written).count();
-            if params[*k] != Fate::Keep || width + cells.iter().filter(|c| c.given).count() > MAX_REGISTER_PARAMS + 1 || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && fixed {
+            if old.params[*k].has(Param::CTX) && cells.len() > MAX_CELLS_OF_CONTEXT || params[*k] != Fate::Keep || width + cells.iter().filter(|c| c.given).count() > MAX_REGISTER_PARAMS + 1 || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && fixed {
                 continue;
             }
             width = width + cells.iter().filter(|c| c.given).count() - 1;

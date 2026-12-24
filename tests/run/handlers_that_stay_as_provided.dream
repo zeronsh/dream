@@ -1,0 +1,212 @@
+service Log {
+    fn put(x: i64)
+}
+
+service Ask {
+    fn get(i: i64) -> i64
+}
+
+struct Sum { into: mut i64 }
+impl Log for Sum { fn put(mut self, x: i64) { self.into = self.into *% 31 +% x } }
+
+struct Twice { first: mut i64
+    second: mut Vec<i64>
+}
+impl Log for Twice {
+    fn put(mut self, x: i64) {
+        self.first += x
+        if self.second.len < 5 { self.second[0] += x }
+    }
+}
+
+struct Counted { into: mut i64
+    n: i64
+}
+impl Log for Counted {
+    fn put(mut self, x: i64) {
+        self.n += 1
+        self.into = self.into *% 7 +% x *% self.n
+    }
+}
+
+struct Plus { k: i64 }
+impl Ask for Plus { fn get(self, i: i64) -> i64 { i +% self.k } }
+
+struct Wide { a: i64
+    b: i64
+    c: i64
+    d: i64
+}
+impl Ask for Wide { fn get(self, i: i64) -> i64 { if i & 1 == 0 { i +% self.a *% self.b } else { self.c -% self.d } } }
+
+struct Loud { bias: i64 }
+impl Ask for Loud {
+    fn get(self, i: i64) -> i64
+        needs Log
+    {
+        Log.put(i)
+        i +% self.bias
+    }
+}
+
+@noinline
+fn walk(n: i64) -> i64
+    needs Log, Ask
+{
+    if n == 0 { return 0 }
+    Log.put(n)
+    let r = walk(n - 1)
+    r +% Ask.get(n)
+}
+
+@noinline
+fn before(n: i64) -> i64
+    needs Log, Ask
+{
+    if n <= 0 { return Ask.get(n) }
+    let r = before(n - 1)
+    Log.put(n)
+    r +% Ask.get(n)
+}
+
+@noinline
+fn even(n: i64) -> i64
+    needs Log, Ask
+{
+    if n == 0 { return Ask.get(7) }
+    Log.put(n)
+    odd(n - 1) *% 3
+}
+
+@noinline
+fn odd(n: i64) -> i64
+    needs Log, Ask
+{
+    if n == 0 { return Ask.get(8) }
+    even(n - 1) +% Ask.get(n)
+}
+
+@noinline
+fn told(xs: [i64]) -> Iter<i64>
+    needs Ask
+{
+    for x in xs { yield Ask.get(x) }
+}
+
+@noinline
+fn begun(xs: [i64]) -> Iter<i64>
+    needs Ask
+{
+    told(xs)
+}
+
+@noinline
+fn each(n: i64, f: fn(i64)) {
+    for i in 0..n { f(i) }
+}
+
+@noinline
+fn asks_inside(n: i64) -> i64
+    needs Log, Ask
+{
+    var h = 0
+    each(n) |i| {
+        Log.put(i)
+        h = h +% Ask.get(i)
+        each(2) |j| { Log.put(Ask.get(j)) }
+    }
+    h
+}
+
+@noinline
+fn other_inside(n: i64) -> i64
+    needs Log, Ask
+{
+    if n == 0 { return Ask.get(0) }
+    var x = n
+    let r = {
+        provide Ask = Plus { k: n }
+        provide Log = Sum { into: mut x }
+        Log.put(Ask.get(n))
+        walk(2) +% Ask.get(1)
+    }
+    Log.put(x)
+    other_inside(n - 1) +% r
+}
+
+@noinline
+fn all(n: i64) -> i64
+    needs Log, Ask
+{
+    var h = walk(n) *% 3 +% before(n) *% 5 +% even(n) *% 7 +% asks_inside(n) *% 11 +% other_inside(n) *% 13
+    var it = begun([1, 2, 3])
+    while it.next() is Some(x) { h = h *% 17 +% x }
+    h
+}
+
+@noinline
+fn asked(n: i64) -> i64
+    needs Log
+{
+    var h = 0
+    {
+        provide Ask = Plus { k: n }
+        h = h +% all(n)
+    }
+    {
+        provide Ask = Wide { a: n, b: 3, c: 4, d: n }
+        h = h *% 3 +% all(n)
+    }
+    {
+        provide Ask = Loud { bias: n }
+        h = h *% 5 +% all(n)
+    }
+    h
+}
+
+struct Closing { k: i64
+    last: mut i64
+}
+impl Ask for Closing { fn get(self, i: i64) -> i64 { i ^ self.k } }
+impl Release for Closing {
+    fn release(mut self) {
+        self.k = self.k *% 3
+        self.last = self.k +% 1
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for n in 0..6 {
+        var a = 1
+        {
+            provide Log = Sum { into: mut a }
+            let h = asked(n)
+            Out.println("{h}")
+        }
+        var b = 1
+        var v: Vec<i64> = [5, 6]
+        {
+            provide Log = Twice { first: mut b, second: mut v }
+            let h = asked(n)
+            Out.println("{h}")
+        }
+        var c = 1
+        {
+            provide Log = Counted { into: mut c, n: 0 }
+            let h = asked(n)
+            Out.println("{h}")
+        }
+        Out.println("{a} {b} {c} {v:?}")
+        var d = 0
+        {
+            var e = 0
+            provide Log = Sum { into: mut e }
+            provide Ask = Closing { k: n +% 5, last: mut d }
+            let h = all(n)
+            Out.println("{h}")
+        }
+        Out.println("{d}")
+    }
+}

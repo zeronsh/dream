@@ -18,10 +18,11 @@ enum Sum {
     Checked(Span),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Pending {
     sum: Sum,
-    other: Value,
+    others: Vec<Value>,
+    adds: Vec<InstId>,
 }
 
 struct Site {
@@ -82,33 +83,46 @@ fn site(f: &Function, m: &Module, b: Block) -> Option<Site> {
 
 fn combined(f: &Function, b: Block) -> Option<Site> {
     let (last, before) = f.blocks[b].insts.split_last()?;
-    let node = f.insts[*last];
+    let sum = match f.insts[*last].op {
+        Inst::Bin(op, ..) if op.associative() && op.commutative() => Sum::Plain(op),
+        Inst::Ck(CkOp::UAdd, ..) => Sum::Checked(f.spans[*last]),
+        _ => return None,
+    };
     let at = before.iter().rposition(|i| matches!(f.insts[*i].op, Inst::Call(..)))?;
     let call = f.insts[before[at]];
     let Inst::Call(callee, args) = call.op else { return None };
-    let (sum, x, y) = match node.op {
-        Inst::Bin(op, x, y) if op.associative() && op.commutative() => (Sum::Plain(op), x, y),
-        Inst::Ck(CkOp::UAdd, x, y) => (Sum::Checked(f.spans[*last]), x, y),
-        _ => return None,
-    };
-    let r = call.first;
-    let other = if x == r { y } else { x };
-    let mut uses_result = other == r || call.count != 1 || (x != r && y != r) || !f.ty(r).is_gpr() || f.ty(r).is_ptr();
-    for i in &before[at + 1..] {
-        let op = &f.insts[*i].op;
-        uses_result |= !op.is_pure() || op.may_ub();
-        f.operands(op, |v| uses_result |= v == r);
+    let mut total = call.first;
+    if call.count != 1 || !f.ty(total).is_gpr() || f.ty(total).is_ptr() {
+        return None;
     }
-    let mut results = FxHashMap::from_iter([(node.first, 0)]);
-    (!uses_result && hands_back(f, b, &mut results, 1, false, MAX_HOPS)).then_some(Site { block: b, callee, args, pending: Some(Pending { sum, other }) })
+    let mut pending = Pending { sum, others: vec![], adds: vec![] };
+    for i in &f.blocks[b].insts[at + 1..] {
+        let node = f.insts[*i];
+        let mut uses = 0;
+        f.operands(&node.op, |v| uses += (v == total) as usize);
+        let (is_next, x, y) = match node.op {
+            Inst::Bin(op, x, y) => (sum == Sum::Plain(op), x, y),
+            Inst::Ck(CkOp::UAdd, x, y) => (i == last && matches!(sum, Sum::Checked(_)), x, y),
+            _ => (false, total, total),
+        };
+        if uses == 1 && is_next {
+            pending.others.push(if x == total { y } else { x });
+            pending.adds.push(*i);
+            total = node.first;
+        } else if uses != 0 || !node.op.is_pure() || node.op.may_ub() {
+            return None;
+        }
+    }
+    let mut results = FxHashMap::from_iter([(total, 0)]);
+    (pending.adds.last() == Some(last) && hands_back(f, b, &mut results, 1, false, MAX_HOPS)).then_some(Site { block: b, callee, args, pending: Some(pending) })
 }
 
 fn sites(body: &mut Body, wanted: impl Fn(&Site) -> bool) -> Vec<Site> {
     let cfg = body.cfg();
     let mut found: Vec<Site> = cfg.rpo.iter().filter_map(|b| site(&body.f, body.cx.m, *b)).filter(wanted).collect();
-    if let Some(sum) = found.iter().find_map(|s| s.pending).map(|p| p.sum) {
+    if let Some(sum) = found.iter().find_map(|s| s.pending.as_ref()).map(|p| p.sum) {
         let leaves = cfg.rpo.iter().any(|b| matches!(body.f.blocks[*b].term, Term::TailCall(c, _) if c != Callee::Func(body.id)));
-        found.retain(|s| s.pending.is_none_or(|p| p.sum == sum && !leaves));
+        found.retain(|s| s.pending.as_ref().is_none_or(|p| p.sum == sum && !leaves));
     }
     if !found.is_empty() && !body.f.slots.is_empty() {
         let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
@@ -120,11 +134,11 @@ fn sites(body: &mut Body, wanted: impl Fn(&Site) -> bool) -> Vec<Site> {
     found
 }
 
-fn leave(f: &mut Function, s: &Site, term: Term) {
-    let bd = &mut f.blocks[s.block];
+fn leave(f: &mut Function, block: Block, s: &Site, term: Term) {
+    let bd = &mut f.blocks[block];
     if matches!(bd.term, Term::Ret(_) | Term::Jump(_)) {
-        if s.pending.is_some() {
-            bd.insts.pop();
+        if let Some(p) = &s.pending {
+            bd.insts.retain(|i| !p.adds.contains(i));
         }
         let at = bd.insts.iter().rposition(|i| matches!(f.insts[*i].op, Inst::Call(..))).unwrap();
         bd.term_span = f.spans[bd.insts.remove(at)];
@@ -138,7 +152,7 @@ fn form(body: &mut Body) -> Change {
     }
     let found: Vec<Site> = sites(body, |s| s.pending.is_none()).into_iter().filter(|s| !matches!(body.f.blocks[s.block].term, Term::TailCall(..))).collect();
     for s in &found {
-        leave(&mut body.f, s, Term::TailCall(s.callee, s.args));
+        leave(&mut body.f, s.block, s, Term::TailCall(s.callee, s.args));
     }
     Change::cfg(!found.is_empty())
 }
@@ -185,12 +199,12 @@ fn loop_back(body: &mut Body) -> Change {
         }
         f.map_term_operands(b, renamed);
     }
-    let sum = found.iter().find_map(|s| s.pending).map(|p| Total::new(f, header, p.sum));
+    let sum = found.iter().find_map(|s| s.pending.as_ref()).map(|p| Total::new(f, header, p.sum));
     for s in &found {
         let block = if s.block == Function::ENTRY { header } else { s.block };
-        leave(f, &Site { block, ..*s }, Term::Jump(Target { block: header, args: s.args }));
+        leave(f, block, s, Term::Jump(Target { block: header, args: s.args }));
         if let Some(t) = &sum {
-            let more = s.pending.map_or_else(|| t.at.clone(), |p| t.add(f, block, renamed(p.other)));
+            let more = s.pending.as_ref().map_or_else(|| t.at.clone(), |p| t.add(f, block, p.others.iter().map(|v| renamed(*v))));
             let args = f.vals.extend(f.vals[s.args].to_vec().into_iter().chain(more));
             f.blocks[block].term = Term::Jump(Target { block: header, args });
         }
@@ -257,22 +271,24 @@ impl Total {
         f.blocks[b].insts.extend(leaves.into_iter().chain(out));
         made
     }
-    fn add(&self, f: &mut Function, b: Block, v: Value) -> Vec<Value> {
-        self.append(f, b, |e| match self.sum {
-            Sum::Plain(op) => vec![e.bin(op, self.at[0], v)],
-            Sum::Checked(_) if self.fits_twice() => {
-                let v = e.cast(CastOp::Zext, Type::I64, v);
-                vec![e.bin(BinOp::UAddSat, self.at[0], v)]
-            }
-            Sum::Checked(_) => {
-                let sum = e.emit(Inst::Ovf(CkOp::UAdd, self.at[0], v));
-                vec![sum, e.bin(BinOp::Or, self.at[1], Value(sum.0 + 1))]
-            }
+    fn add(&self, f: &mut Function, b: Block, others: impl Iterator<Item = Value>) -> Vec<Value> {
+        self.append(f, b, |e| {
+            others.fold(self.at.clone(), |at, v| match self.sum {
+                Sum::Plain(op) => vec![e.bin(op, at[0], v)],
+                Sum::Checked(_) if self.fits_twice() => {
+                    let v = e.cast(CastOp::Zext, Type::I64, v);
+                    vec![e.bin(BinOp::UAddSat, at[0], v)]
+                }
+                Sum::Checked(_) => {
+                    let sum = e.emit(Inst::Ovf(CkOp::UAdd, at[0], v));
+                    vec![sum, e.bin(BinOp::Or, at[1], Value(sum.0 + 1))]
+                }
+            })
         })
     }
     fn close(&self, f: &mut Function, b: Block, v: Value) -> Value {
         if matches!(self.sum, Sum::Plain(_)) {
-            return self.add(f, b, v)[0];
+            return self.add(f, b, [v].into_iter())[0];
         }
         self.append(f, b, |e| {
             if self.fits_twice() {

@@ -80,8 +80,15 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
         let l = cx.layout(*h);
         let at = (!l.zero()).then(|| {
             let pinned = if ctx == Some(i) && conv == Conv::Dream { Param::CTX } else { 0 };
-            let unshared = if cx.handler_changes(*service, *h) { Param::UNSHARED } else { 0 };
-            sig.params.push(Param { flags: Param::NONNULL | pinned | unshared, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(cx.pointer()) });
+            let TyKind::Closure(_, _, [handler, ..]) = h.kind() else { unreachable!() };
+            let known = if cx.stays_as_provided(*handler) && !holds_used_up(cx, *handler) {
+                Param::READONLY
+            } else if cx.handler_changes(*service, *h) {
+                Param::UNSHARED
+            } else {
+                0
+            };
+            sig.params.push(Param { flags: Param::NONNULL | pinned | known, deref: l.size as u32, align_log2: l.align.trailing_zeros() as u8, ..Param::new(cx.pointer()) });
             sig.params.len() as u32 - 1
         });
         handlers.push(HandlerAbi { service: *service, ty: *h, at });
@@ -115,6 +122,8 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
         };
         if pass == Pass::Pointer {
             let known = match mode {
+                Mode::Mut if handler && cx.stays_when_changed(ty) => Param::READONLY,
+                Mode::Read if handler && cx.stays_as_provided(ty) && !holds_used_up(cx, ty) => Param::READONLY,
                 Mode::Mut if handler => Param::UNSHARED,
                 _ if handler => 0,
                 Mode::Read if holds_used_up(cx, ty) => 0,
