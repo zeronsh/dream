@@ -471,7 +471,8 @@ fn run(body: &mut Body) -> Change {
         let inside = |b: &Block| region.contains(b);
         let skipped = |r: &&Block| [yes, no].iter().any(|e| **r != e.block && cfg.dominates(**r, e.block));
         let left: Vec<Value> = w.region.iter().filter(skipped).flat_map(|r| defined_in(f, *r)).filter(|v| users.get(v).is_some_and(|u| !u.iter().all(inside))).collect();
-        if !left.iter().all(|v| !renamed.contains_key(v) && w.stands(*v, &Path::default(), MAX_DEPTH) && home.get(v).is_some_and(|r| cfg.dominates(b, *r))) {
+        let is_entered_past_it = || entered.iter().any(|e| *e != b && cfg.dominates(b, *e));
+        if !left.is_empty() && is_entered_past_it() || !left.iter().all(|v| !renamed.contains_key(v) && w.stands(*v, &Path::default(), MAX_DEPTH) && home.get(v).is_some_and(|r| cfg.dominates(b, *r))) {
             continue;
         }
         let span = f.blocks[b].term_span;
