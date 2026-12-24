@@ -1,4 +1,4 @@
-use crate::alias::{Pointers, Root};
+use crate::alias::{Pointers, Root, meet};
 use crate::pm::{Body, Change, Pass};
 use crate::summary::Touch;
 use dream_base::{FxHashMap, List};
@@ -33,13 +33,20 @@ struct Use {
     by: Reader,
 }
 
+#[derive(Clone, Copy)]
+struct Given {
+    to: FuncId,
+    args: List<Value>,
+    as_param: usize,
+}
+
 #[derive(Default)]
 struct Held {
     copied: Option<Copied>,
     uses: Vec<Use>,
     reach: u64,
     align_log2: u8,
-    alone: Vec<List<Value>>,
+    calls: Vec<Given>,
     is_lost: bool,
 }
 impl Held {
@@ -74,7 +81,7 @@ fn once(body: &mut Body) -> bool {
     for (s, held) in slots.iter_mut().enumerate() {
         let Some(copied) = held.copied.filter(|_| !held.is_lost && !held.uses.is_empty()) else { continue };
         let whole = copied.size >= f.slots[Slot(s as u32)].size as u64;
-        if (whole || held.reach <= copied.size) && held.align_log2 <= copied.align_log2 && stands_alone(f, &pointers, &copied, &held.alone) && lasts(f, &cfg, &pointers, &copied, &held.uses) {
+        if (whole || held.reach <= copied.size) && held.align_log2 <= copied.align_log2 && keeps_promises(f, &pointers, &copied, &held.calls, &chosen) && lasts(f, &cfg, &pointers, &copied, &held.uses) {
             chosen.insert(Slot(s as u32), copied);
         }
     }
@@ -208,9 +215,7 @@ fn given(f: &Function, pointers: &Pointers, c: Callee, args: List<Value>, owner:
             Callee::Func(g) if only_read(g) => {
                 let p = pointers.cx.m.decls[g].sig.params[k];
                 held.align_log2 = held.align_log2.max(p.align_log2);
-                if is_alone(p.flags) {
-                    held.alone.push(args);
-                }
+                held.calls.push(Given { to: g, args, as_param: k });
                 let (block, pos, by, _) = at(s);
                 held.reads(block, pos, by, None, None);
             }
@@ -223,17 +228,29 @@ fn is_alone(flags: u8) -> bool {
     flags & Param::NOALIAS != 0 && flags & Param::READONLY == 0
 }
 
-fn stands_alone(f: &Function, pointers: &Pointers, copied: &Copied, calls: &[List<Value>]) -> bool {
-    if calls.is_empty() {
-        return true;
-    }
+fn keeps_promises(f: &Function, pointers: &Pointers, copied: &Copied, calls: &[Given], chosen: &FxHashMap<Slot, Copied>) -> bool {
     let root = pointers.root(copied.from);
-    let may_change = match root {
+    let source = pointers.anywhere(f, copied.from);
+    let given_with = |flag: u8| matches!(root, Root::Param(k) if f.sig.params[k as usize].has(flag));
+    let is_ours = match root {
         Root::Slot(_) => pointers.private(root),
-        Root::Param(k) => is_alone(f.sig.params[k as usize].flags) && pointers.private(root) && !pointers.place(f, copied.from, 0, copied.size, Mem::align(1)).frozen,
+        Root::Param(k) => is_alone(f.sig.params[k as usize].flags) && pointers.private(root),
         _ => false,
     };
-    may_change && calls.iter().all(|args| f.vals[*args].iter().all(|v| !f.ty(*v).is_ptr() || !matches!(pointers.root(*v), r if r == root || r == Root::Unknown)))
+    calls.iter().all(|c| {
+        let params = &pointers.cx.m.decls[c.to].sig.params;
+        let own = params[c.as_param];
+        let wants_all = |p: &Param| is_alone(p.flags) || p.has(Param::CTX);
+        let unmet = is_alone(own.flags) && !is_ours || own.has(Param::UNSHARED) && !own.has(Param::READONLY) && !is_ours && !given_with(Param::UNSHARED);
+        !unmet
+            && f.vals[c.args].iter().zip(params).enumerate().all(|(k, (v, p))| {
+                if k == c.as_param || !f.ty(*v).is_ptr() || !wants_all(&own) && !wants_all(p) {
+                    return true;
+                }
+                let read_from = slot_of(f, *v).and_then(|s| chosen.get(&s)).map_or(*v, |c| c.from);
+                !meet(f, &source, &pointers.anywhere(f, read_from))
+            })
+    })
 }
 
 fn lasts(f: &Function, cfg: &Cfg, pointers: &Pointers, copied: &Copied, uses: &[Use]) -> bool {
