@@ -288,6 +288,8 @@ impl Table {
     }
 }
 
+const MOST_BEYOND: usize = 4
+
 pub enum Trouble {
     Malformed
 }
@@ -361,6 +363,7 @@ pub fn read_fields(
 {
     var from = Reading { bytes: block }
     var begun = false
+    var beyond = 0usize
     while from.at < block.len {
         let b = block[from.at]
         if b & 0xe0 == 0x20 {
@@ -374,6 +377,7 @@ pub fn read_fields(
         var split = 0usize
         if b & 0x80 != 0 {
             let (name, value) = table.get(from.number(7)?) else { fail Malformed }
+            if into.is_cut { continue }
             into.bytes.extend(name)
             split = into.bytes.len
             into.bytes.extend(value)
@@ -391,6 +395,8 @@ pub fn read_fields(
             if is_kept { table.add(into.bytes[start..split], into.bytes[split..]) }
         }
         if into.is_cut || into.bytes.len > most_bytes || into.fields.len >= most_fields {
+            beyond += into.bytes.len - start
+            if beyond > max(most_bytes, 16384) * MOST_BEYOND { fail Malformed }
             into.is_cut = true
             into.bytes.truncate(start)
             continue
@@ -588,4 +594,27 @@ test "whatever comes is read or refused"(first: [u8], second: [u8]) {
         if try read_fields(block, mut table, mut into) is Err(_) { return }
         expect table.size <= table.most && into.bytes.len <= 16384 && into.fields.len <= 100
     }
+}
+
+test "a head that is too large is not unpacked to its end" {
+    var table = Table {}
+    var first: Vec<u8> = [0x40, 1, b'a', 0x7f, 0xa1, 30]
+    first.resize(4006, b'x')
+    var into = Fields {}
+    read_fields(first, mut table, mut into)?
+    let again = [0xbeu8].repeat(32000)
+    into.clear()
+    read_fields(again, mut table, mut into)?
+    expect into.is_cut && into.fields.len == 4 && into.bytes.len <= 16384
+    var long: Vec<u8> = [0x40, 0x7f, 0xa1, 30]
+    long.resize(4004, b'n')
+    long.push(0)
+    into.clear()
+    read_fields(long, mut table, mut into)?
+    let kept = [0x7eu8, 0].repeat(16000)
+    into.clear()
+    expect try read_fields(kept, mut table, mut into) is Err(Malformed)
+    into.clear()
+    read_fields(kept[..20], mut table, mut into)?
+    expect into.is_cut && table.len() == 1
 }
