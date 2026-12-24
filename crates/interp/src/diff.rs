@@ -2,7 +2,7 @@ use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
 use crate::{corners, edges, kernels, lawful};
 use crate::machine::{Event, Host, Machine, NoHost};
-use crate::memory::{HostMem, INPUT_BASE, Kind};
+use crate::memory::{HostMem, Kind};
 use crate::mutate::mutate;
 use crate::narrow::narrowed;
 use crate::reduce::reduce;
@@ -10,13 +10,17 @@ use crate::rng::Rng;
 use crate::val::*;
 use dream_base::par;
 use dream_ir::parse::parse_module;
-use dream_ir::{FuncId, Inst, Module, TrapCode, Type, verify};
+use dream_ir::{BinOp, CastOp, FuncId, Inst, Module, TrapCode, Type, verify};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const FUZZ_LIMITS: Limits = Limits { fuel: 2_000_000, memory: 64 << 20, depth: 200, stack: 1 << 16 };
 const WILD_LIMITS: Limits = Limits { fuel: 50_000, ..FUZZ_LIMITS };
+
+const BEFORE_THE_SLOTS: u32 = 1_000_003;
+const BETWEEN: u32 = 500_000;
+const OTHER_ALIGN_LOG2: u8 = 10;
 
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -48,8 +52,8 @@ fn run_with(m: &Module, f: FuncId, mem: &[u8], limits: Limits, input_is_last: bo
         Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false },
     };
     let p = if input_is_last {
-        k.mem.leave_out(1_000_003);
-        let p = k.mem.allocate_as(INPUT_BASE - 1, Kind::Host, mem.len() as u64, MEM_ALIGN.trailing_zeros() as u8, true).unwrap();
+        k.mem.leave_out(BEFORE_THE_SLOTS);
+        let p = k.mem.allocate_as(BEFORE_THE_SLOTS + BETWEEN, Kind::Host, mem.len() as u64, OTHER_ALIGN_LOG2, true).unwrap();
         k.mem.poke(p.w[0], mem).unwrap();
         p
     } else {
@@ -170,6 +174,28 @@ pub fn check_natives_after(c: &Case, f: &dyn Fn(&mut Module), execs: &[Execute])
     let mut c = c.clone();
     guarded("the transformation", || f(&mut c.module))?;
     check_natives(&c, execs)
+}
+pub fn sees_addresses(m: &Module) -> bool {
+    m.bodies.iter().flatten().any(|f| {
+        let mut numbers = vec![false; f.values.len()];
+        let mut seen = false;
+        for _ in 0..2 {
+            for b in f.blocks.iter() {
+                for i in &b.insts {
+                    let node = &f.insts[*i];
+                    let mut from = 0;
+                    f.operands(&node.op, |v| from += numbers[v.0 as usize] as u32);
+                    let moves = matches!(node.op, Inst::Bin(BinOp::Add | BinOp::Sub, ..)) && from == 1;
+                    seen |= from > 0 && !moves && !matches!(node.op, Inst::Cast(CastOp::IntToPtr, ..));
+                    if moves || matches!(node.op, Inst::Cast(CastOp::PtrToInt, ..)) {
+                        numbers[node.first.0 as usize] = true;
+                    }
+                }
+                f.term_operands(&b.term, |v| seen |= numbers[v.0 as usize]);
+            }
+        }
+        seen
+    })
 }
 fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     let mut buf = vec![0u8; c.mem.len() + MEM_ALIGN as usize];
