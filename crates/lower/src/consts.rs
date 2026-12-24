@@ -14,6 +14,7 @@ use dream_thir::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 pub const WHOLE: u32 = u32::MAX;
 const STATIC_BYTES: u64 = 1 << 26;
@@ -219,7 +220,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
     let bodies = crate::run_queue(&child);
     bodies.iter().for_each(|b| replay(&b.1.reads));
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
-    if !failed.is_empty() {
+    if !failed.is_empty() || child.lacks_a_constant.load(Ordering::Relaxed) {
         cx.diags.lock().unwrap().extend(failed);
         return Err(Failure::plain(String::new()));
     }
@@ -301,6 +302,9 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
             cx.shared.images.lock().unwrap().entry(key).or_insert((r, Arc::new(reads))).clone()
         }
     };
+    if image.is_none() {
+        cx.lacks_a_constant.store(true, Ordering::Relaxed);
+    }
     let (id, more) = tracked(|| image.map(|i| import(cx, &i)));
     let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
     cx.store_const(key, id, reads)
