@@ -1251,12 +1251,21 @@ pub fn parse_f64(b: [u8]) -> Option<f64> {
     Some(to_double(b, n))
 }
 
+fn f32_from_decimal(digits: u64, exponent: i64, negative: bool) -> f32 {
+    if digits <= 1 << 53 && exponent >= -22 && exponent <= 22 {
+        let near = f64_from_decimal(digits, exponent, negative)
+        if near.to_bits() & 0x1fff_ffff != 0x1000_0000 { return near as f32 }
+    }
+    f32.from_bits(nearest(digits, exponent, SINGLE).bits(SINGLE) as u32 | negative as u32 << 31)
+}
+
 pub fn parse_f32(b: [u8]) -> Option<f32> {
     let Some(n) = scan_number(b, 0) else {
         let x = special(b)?
         return Some(x as f32)
     }
     if n.end != b.len { return None }
+    if !n.truncated { return Some(f32_from_decimal(n.digits, n.exponent, n.negative)) }
     Some(f32.from_bits(assemble(b, n, SINGLE) as u32 | n.negative as u32 << 31))
 }
 
