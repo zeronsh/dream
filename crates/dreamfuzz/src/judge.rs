@@ -102,7 +102,7 @@ pub fn probed(std: &Std, text: &str, seed: u64) -> Verdict {
     let run = || -> Result<Verdict, Rejected> {
         let mut checked = pipeline::check_with(std, text, Some(seed))?;
         checked.prove(true)?;
-        isolate::mark(isolate::CONSTANTS);
+        isolate::mark(isolate::MAY_BE_SLOW);
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
         let tested = checked.lower(true, false, false)?;
@@ -137,7 +137,7 @@ impl Trial<'_> {
             return Ok(Verdict::Discarded);
         }
         checked.prove(false)?;
-        isolate::mark(isolate::CONSTANTS);
+        isolate::mark(isolate::MAY_BE_SLOW);
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
         let plain = checked.lower(false, true, false)?;
@@ -265,7 +265,7 @@ pub fn alone(work: impl FnOnce() -> Verdict) -> Verdict {
         Ending::Done(text) => Verdict::decode(&text),
         Ending::Panicked(message) => Verdict::Failed(failure("panic", message)),
         Ending::Crashed(message) => Verdict::Failed(failure("crash", message)),
-        Ending::LongConstants => Verdict::Endless,
+        Ending::Slow => Verdict::Endless,
         Ending::Hung => Verdict::Failed(failure("hang", "the compiler does not come to an end".into())),
     }
 }

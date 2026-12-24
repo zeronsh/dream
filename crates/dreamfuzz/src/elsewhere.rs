@@ -16,10 +16,10 @@ pub enum Ending {
     Panicked(String),
     Crashed(String),
     Hung,
-    LongConstants,
+    Slow,
 }
 
-pub const CONSTANTS: u8 = b'C';
+pub const MAY_BE_SLOW: u8 = b'C';
 pub const PROGRAM: u8 = b'c';
 
 fn refuse() -> ! {

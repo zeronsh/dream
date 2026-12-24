@@ -70,10 +70,10 @@ pub enum Ending {
     Panicked(String),
     Crashed(String),
     Hung,
-    LongConstants,
+    Slow,
 }
 
-pub const CONSTANTS: u8 = b'C';
+pub const MAY_BE_SLOW: u8 = b'C';
 pub const PROGRAM: u8 = b'c';
 
 static REPORT: AtomicI32 = AtomicI32::new(-1);
@@ -165,8 +165,8 @@ pub fn run(work: impl FnOnce() -> String) -> Ending {
     }
     let mut status = 0;
     unsafe { waitpid(child, &mut status, 0) };
-    let marks = report.iter().take_while(|b| matches!(**b, CONSTANTS | PROGRAM)).count();
-    let hung = if marks > 0 && report[marks - 1] == CONSTANTS { Ending::LongConstants } else { Ending::Hung };
+    let marks = report.iter().take_while(|b| matches!(**b, MAY_BE_SLOW | PROGRAM)).count();
+    let hung = if marks > 0 && report[marks - 1] == MAY_BE_SLOW { Ending::Slow } else { Ending::Hung };
     let report = report.split_off(marks);
     if !finished {
         return hung;
