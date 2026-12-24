@@ -1,0 +1,83 @@
+use fill.{broaden, heighten}
+use grown.{grown, is_grown}
+use look.{LIMIT, frame, within}
+use parts.{MUCH, all_sizes, natural}
+use placed.placed
+use shape.{NO_PART, Shape}
+use worth.Font
+
+pub struct Frames { w: Vec<i64>, h: Vec<i64>, x: Vec<i64>, y: Vec<i64> }
+
+pub struct Eye { a: Vec<i64>, f: Frames, z: usize, w: i64, h: i64 }
+
+pub fn new_eye() -> Eye {
+    Eye {
+        a: Vec.new(),
+        f: Frames { w: Vec.new(), h: Vec.new(), x: Vec.new(), y: Vec.new() },
+        z: 0,
+        w: 0,
+        h: 0
+    }
+}
+
+pub ghost fn is_drawn(s: Shape, f: Frames) -> bool {
+    s.parts.len <= f.w.len &&
+        s.parts.len <= f.h.len &&
+        s.parts.len <= f.x.len &&
+        s.parts.len <= f.y.len &&
+        forall q in 0..s.parts.len: 0 <= f.w[q] && f.w[q] <= LIMIT && 0 <= f.h[q] && f.h[q] <= LIMIT
+}
+
+impl Eye {
+    pub fn fit(mut self, n: usize)
+        needs Alloc
+        ensures n <= self.a.len &&
+            n <= self.f.w.len &&
+            n <= self.f.h.len &&
+            n <= self.f.x.len &&
+            n <= self.f.y.len
+    {
+        if self.a.len < n { self.a = [0; n] }
+        if self.f.w.len < n { self.f.w = [0; n] }
+        if self.f.h.len < n { self.f.h = [0; n] }
+        if self.f.x.len < n { self.f.x = [0; n] }
+        if self.f.y.len < n { self.f.y = [0; n] }
+    }
+
+    pub fn natural_width<F: Font>(mut self, font: F, s: Shape, link: u32, cw: i64) -> i64
+        needs Alloc
+        requires 0 <= cw && cw <= MUCH
+        ensures 0 <= result && result <= LIMIT
+    {
+        self.fit(s.parts.len)
+        broaden(font, s, link, cw, mut self.a)
+        natural(s.parts, true, mut self.a)
+        self.a[0]
+    }
+
+    pub fn solve<F: Font>(mut self, font: F, s: Shape, link: u32, cw: i64, ch: i64, w: i64, h: i64)
+        needs Alloc
+        requires 0 <= cw &&
+            cw <= MUCH &&
+            0 <= ch &&
+            ch <= MUCH &&
+            0 <= w &&
+            w <= LIMIT &&
+            0 <= h &&
+            h <= LIMIT
+        ensures is_drawn(s, self.f)
+    {
+        self.fit(s.parts.len)
+        self.z = 0
+        broaden(font, s, link, cw, mut self.a)
+        natural(s.parts, true, mut self.a)
+        grown(s.parts, true, self.a, w, mut self.f.w)
+        assert forall q in 0..s.parts.len: 0 <= self.f.w[q] && self.f.w[q] <= LIMIT
+        heighten(font, s, link, ch, self.f.w, mut self.a)
+        natural(s.parts, false, mut self.a)
+        grown(s.parts, false, self.a, h, mut self.f.h)
+        assert forall q in 0..s.parts.len: 0 <= self.f.h[q] && self.f.h[q] <= LIMIT
+        placed(s.parts, true, self.f.w, mut self.f.x)
+        placed(s.parts, false, self.f.h, mut self.f.y)
+    }
+}

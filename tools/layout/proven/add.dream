@@ -64,7 +64,7 @@ ghost fn it_is_all_held(t: Tree, u: Tree, n: usize, r: usize, e: Entry, j: usize
 {}
 
 impl<F: Font> Desk<F> {
-    pub fn enter(mut self, n: usize, r: usize, z: u32) -> usize
+    pub fn enter(mut self, n: usize, r: usize, z: u32, text: u32) -> usize
         needs Alloc
         requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
         requires 0 < n &&
@@ -79,7 +79,15 @@ impl<F: Font> Desk<F> {
     {
         ghost let before = self
         let x = self.claim()
-        let e = Entry { shape: z, name: x as u32, link: NONE, deep: 0, low: 0, high: MOST, long: 0 }
+        let e = Entry {
+            shape: z,
+            name: x as u32,
+            link: if self.page.kids.tree.open[z as usize] { NONE } else { text },
+            deep: 0,
+            low: 0,
+            high: MOST,
+            long: 0
+        }
         ghost let one = self
         let j = self.join(n, r, e)
         ghost let two = self

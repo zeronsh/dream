@@ -92,7 +92,15 @@ ghost fn it_is_whole_still(t: Tree, u: Tree)
 {}
 
 impl<F: Font> Desk<F> {
-    fn begin_under(mut self, m: usize, j: usize, r: usize, s: usize, z: u32) -> (usize, usize)
+    fn begin_under(
+        mut self,
+        m: usize,
+        j: usize,
+        r: usize,
+        s: usize,
+        z: u32,
+        text: u32
+    ) -> (usize, usize)
         needs Alloc
         requires is_whole(self.page.kids.tree) &&
             is_box(self, m, j) &&
@@ -126,7 +134,15 @@ impl<F: Font> Desk<F> {
         let gap = self.page.shapes[s].parts[q].look.gap
         let x = self.claim()
         ghost let one = self
-        let e = Entry { shape: z, name: x as u32, link: NONE, deep: 0, low: 0, high: MOST, long: 0 }
+        let e = Entry {
+            shape: z,
+            name: x as u32,
+            link: if self.page.kids.tree.open[z as usize] { NONE } else { text },
+            deep: 0,
+            low: 0,
+            high: MOST,
+            long: 0
+        }
         ghost self.page.kids.count.at = up as i64
         let l = self.begin_list(e, gap, row, row, false)
         ghost let two = self
@@ -138,6 +154,9 @@ impl<F: Font> Desk<F> {
             x,
             z
         )
+        assert nth(two.page.kids.tree.store.batches[m], NAME, r) == up as i64
+        assert two.page.kids.count.s.list[l] >= 0 &&
+            two.page.kids.count.s.holder[two.page.kids.count.s.list[l] as usize] == up as i64
         self.hang(m, r, l)
         assert is_begun(t.store, two.page.kids.tree.store, l, l)
         assert is_whole(one.page.kids.tree) by it_is_whole_still(t, one.page.kids.tree)
@@ -171,7 +190,7 @@ impl<F: Font> Desk<F> {
         (x, l)
     }
 
-    pub fn begin(mut self, p: Place, s: usize, z: u32) -> usize
+    pub fn begin(mut self, p: Place, s: usize, z: u32, text: u32) -> usize
         needs Alloc
         requires is_whole(self.page.kids.tree) &&
             is_box(self, p.m, p.j) &&
@@ -186,7 +205,7 @@ impl<F: Font> Desk<F> {
     {
         ghost let before = self
         ghost let up = name_at(before.page.kids.tree.store.batches[p.m], p.j)
-        let (x, l) = self.begin_under(p.m, p.j, p.r, s, z)
+        let (x, l) = self.begin_under(p.m, p.j, p.r, s, z, text)
         ghost let one = self
         self.cure(l, 0)
         assert is_well_but(before, self, up, up) && is_fine(one, self) by one_is_cured(

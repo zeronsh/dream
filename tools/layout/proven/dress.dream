@@ -1,3 +1,4 @@
+use page.Page
 use add.is_well
 use agree.its_turn_is
 use batch.{FULL, LINK, NAME, SHAPE}
@@ -20,6 +21,12 @@ use sprout.{a_heading_heads, a_heading_is_there, is_heading}
 use store.{BATCHES, Store, is_seat_of, only_batch}
 use tree.{GROUP, Tree, is_open}
 use worth.{Font, gap_of}
+
+fn is_holder(a: Shape) -> bool
+    ensures result == (a.open != NO_PART)
+{
+    a.open != NO_PART
+}
 
 pub fn is_alike(a: Shape, b: Shape) -> bool
     ensures result implies
@@ -75,6 +82,22 @@ ghost fn it_counts_the_same(a: Store, b: Store, m: usize, v: usize)
     if v != m { assert identical(b.batches[v], a.batches[v]) }
 }
 
+ghost fn it_holds_no_list<F: Font>(p: Page<F>, m: usize, j: usize, s: usize, z: usize)
+    requires is_seat_of(p.kids.tree.store, m, j) &&
+        0 < s &&
+        s < p.shapes.len &&
+        s as i64 == told(p.kids.tree.store.batches[m], SHAPE, j) &&
+        0 < z &&
+        z < p.shapes.len &&
+        p.shapes[s].open == NO_PART &&
+        p.shapes[z].open == NO_PART
+    ensures !p.kids.tree.open[z] &&
+        !is_open(p.kids.tree.open, p.kids.tree.store.batches[m], j) &&
+        kid(p, m, j) == 0
+{
+    assert !p.kids.tree.open[s] && !p.kids.tree.open[z]
+}
+
 impl<F: Font> Desk<F> {
     fn wear(mut self, m: usize, j: usize, z: u32)
         needs Alloc
@@ -83,7 +106,7 @@ impl<F: Font> Desk<F> {
             0 < z &&
             (z as usize) < self.page.shapes.len
         requires told(self.page.kids.tree.store.batches[m], LINK, j) == 0 ||
-            is_open(self.page.kids.tree.open, self.page.kids.tree.store.batches[m], j) &&
+            is_open(self.page.kids.tree.open, self.page.kids.tree.store.batches[m], j) ==
                 self.page.kids.tree.open[z as usize]
         requires kid(self.page, m, j) > 0 implies
             is_meant_for(
@@ -119,6 +142,20 @@ impl<F: Font> Desk<F> {
         if s == z as usize { return true }
         if link == 0 {
             assert kid(self.page, p.m, p.j) == 0
+            self.wear(p.m, p.j, z)
+            return true
+        }
+        if !is_holder(self.page.shapes[s]) {
+            if is_holder(self.page.shapes[z as usize]) { return false }
+            assert !t.open[z as usize] &&
+                !is_open(t.open, t.store.batches[p.m], p.j) &&
+                kid(self.page, p.m, p.j) == 0 by it_holds_no_list(
+                    self.page,
+                    p.m,
+                    p.j,
+                    s,
+                    z as usize
+                )
             self.wear(p.m, p.j, z)
             return true
         }

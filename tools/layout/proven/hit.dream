@@ -1,0 +1,261 @@
+use batch.{FULL, LINK, SHAPE}
+use bent.{ALL, a_long_is_short, its_level_tells, stretched}
+use change.told
+use climb.a_group_is_there
+use desk.{Desk, kid}
+use eye.Eye
+use look.{LIMIT, Part, shift}
+use paint
+use paint.it_stands
+use press.{is_fine, is_whole, it_stays_fine, nothing_is_new}
+use read
+use read.{Rect, Room, is_list, is_ready}
+use sense.no_gap
+use settled.{is_box, it_is_its_list}
+use shape.NO_PART
+use store.{BATCHES, is_seat_of}
+use worth.Font
+
+struct Found { n: usize, j: usize, at: i64 }
+
+fn is_in(r: Rect, x: i64, y: i64) -> bool {
+    x >= r.x && y >= r.y && x -% r.x < r.w && y -% r.y < r.h
+}
+
+impl Eye {
+    fn part_at(self, parts: [Part], r: Rect, x: i64, y: i64) -> usize {
+        var part = 0usize
+        var p = 1usize
+        while p < parts.len &&
+            p < self.f.x.len &&
+            p < self.f.y.len &&
+            p < self.f.w.len &&
+            p < self.f.h.len &&
+            part < parts.len &&
+            p < parts[part].end as usize
+        {
+            let (a, b) = (x -% r.x -% self.f.x[p], y -% r.y -% self.f.y[p])
+            if a >= 0 && b >= 0 && a < self.f.w[p] && b < self.f.h[p] {
+                part = p
+                p += 1
+            } else {
+                p = max(p + 1, parts[p].end as usize)
+            }
+        }
+        part
+    }
+}
+
+impl<F: Font> Desk<F> {
+    fn long_in(self, n: usize, j: usize, o: Room) -> i64
+        requires is_ready(self) &&
+            is_seat_of(self.page.kids.tree.store, n, j) &&
+            self.page.kids.tree.store.batches[n].count as usize <= FULL
+    {
+        let z = self.page.kids.tree.store.shape(n, j) as usize
+        assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
+        let v = self.page.kids.tree.store.long(n, j)
+        assert 0 <= v by a_long_is_short(self.page.kids.tree.store, n, j)
+        if z == 0 {
+            if !o.bent { return v }
+            let l = self.page.kids.tree.store.link(n, j) as usize
+            assert l < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[l].count > 0 by a_group_is_there(self, n, j)
+            return self.handed(l, o.level, o.row).sum
+        }
+        o.gap +% if o.bent {
+            stretched(v, if o.row { self.page.shapes[z].w } else { self.page.shapes[z].h }, o.level)
+        } else {
+            v
+        }
+    }
+
+    fn find_in(self, mut eye: Eye, top: usize, o: Room, seek: i64) -> Option<Found>
+        needs Alloc
+        requires is_ready(self) &&
+            top < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[top].count > 0
+        ensures result is Some(f) implies
+            f.n < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[f.n].count > 0 &&
+                (self.page.kids.tree.store.batches[f.n].count as usize <= FULL implies
+                    is_box(self, f.n, f.j))
+    {
+        var n = top
+        var at = 0i64
+        loop
+            invariant n < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[n].count > 0
+        {
+            let c = self.page.kids.tree.store.batches[n].count as usize
+            if c > FULL {
+                let z = self.page.kids.tree.store.batches[n].shape as usize
+                if z >= self.page.shapes.len { return None }
+                let step = self.run_size(mut eye, o, n, z).0 +% o.gap
+                let i = if step > 0 {
+                    max(0, min((seek -% at).div_floor(step), c as i64 - 1))
+                } else {
+                    0
+                }
+                return Some(Found { n: n, j: i as usize, at: at +% i *% step })
+            }
+            var r = 0usize
+            var j = self.page.kids.tree.store.slot(n, 0)
+            while r + 1 < c
+                invariant r < c &&
+                    c == self.page.kids.tree.store.batches[n].count as usize &&
+                    is_seat_of(self.page.kids.tree.store, n, j)
+            {
+                let v = self.long_in(n, j, o)
+                if seek -% at < v { break }
+                at = at +% v
+                r += 1
+                j = self.page.kids.tree.store.slot(n, r)
+            }
+            if self.page.kids.tree.store.shape(n, j) != 0 {
+                return Some(Found { n: n, j: j, at: at })
+            }
+            let l = self.page.kids.tree.store.link(n, j) as usize
+            assert l < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[l].count > 0 by a_group_is_there(self, n, j)
+            n = l
+        }
+    }
+
+    pub fn hit(mut self, mut eye: Eye, x: i64, y: i64) -> Option<(usize, usize)>
+        needs Alloc
+        requires is_ready(self) &&
+            0 <= self.width &&
+            self.width <= LIMIT &&
+            0 <= self.height &&
+            self.height <= LIMIT
+        ensures is_fine(old(self), self) && is_ready(self)
+    {
+        ghost let before = self
+        assert is_fine(before, self) by nothing_is_new(before, self)
+        if x < 0 || y < 0 || x >= self.width || y >= self.height { return None }
+        var z = if self.root_shape() is Some(z) { z } else { return None }
+        var (n, j) = (0usize, 0usize)
+        var r = Rect { x: 0, y: 0, w: self.width, h: self.height }
+        loop
+            invariant is_fine(before, self) &&
+                is_ready(self) &&
+                is_box(self, n, j) &&
+                z < self.page.shapes.len &&
+                z as i64 == told(self.page.kids.tree.store.batches[n], SHAPE, j)
+        {
+            ghost let here = self
+            let name = self.page.kids.tree.store.name(n, j) as usize
+            let link = self.page.kids.tree.store.link(n, j) as usize
+            var part = 0usize
+            assert is_fine(here, self) by nothing_is_new(here, self)
+            if self.page.shapes[z].parts.len > 1 {
+                self.draw(mut eye, n, j, z, r)
+                assert z < self.page.shapes.len by it_stands(here, self, n, j)
+                part = eye.part_at(self.page.shapes[z].parts, r, x, y)
+            }
+            assert is_box(self, n, j) &&
+                z < self.page.shapes.len &&
+                z as i64 == told(self.page.kids.tree.store.batches[n], SHAPE, j) &&
+                link as i64 == told(self.page.kids.tree.store.batches[n], LINK, j) by it_stands(
+                    here,
+                    self,
+                    n,
+                    j
+                )
+            assert is_fine(before, self) by it_stays_fine(before, here, self)
+            if link == 0 ||
+                self.page.shapes[z].open == NO_PART ||
+                self.page.shapes[z].open != part
+            {
+                return Some((name, part))
+            }
+            assert link == kid(self.page, n, j) && link > 0 by it_is_its_list(
+                self,
+                n,
+                j,
+                kid(self.page, n, j),
+                z
+            )
+            assert is_list(self, n, j, z, link) &&
+                link < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[link].count > 0 by it_is_its_list(
+                    self,
+                    n,
+                    j,
+                    kid(self.page, n, j),
+                    z
+                )
+            ghost let mid = self
+            let o = self.enter_list(mut eye, n, j, z, link, r)
+            assert link < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[link].count > 0 by it_leads_on(
+                    mid,
+                    self,
+                    n,
+                    j,
+                    link
+                )
+            assert is_fine(before, self) by it_stays_fine(before, mid, self)
+            let seek = (if o.row { x -% o.x } else { y -% o.y }) -% o.at
+            if seek < 0 { return Some((name, part)) }
+            let f = if self.find_in(mut eye, link, o, seek) is Some(f) {
+                f
+            } else {
+                return Some((name, part))
+            }
+            if self.page.kids.tree.store.batches[f.n].count as usize > FULL {
+                let s = self.page.kids.tree.store.batches[f.n].shape as usize
+                if s >= self.page.shapes.len { return Some((name, part)) }
+                let (long, deep) = self.run_size(mut eye, o, f.n, s)
+                let c = shift(o.across, o.deep - deep)
+                let q = if o.row {
+                    Rect { x: o.x +% o.at +% f.at, y: o.y +% c, w: long, h: deep }
+                } else {
+                    Rect { x: o.x +% c, y: o.y +% o.at +% f.at, w: deep, h: long }
+                }
+                if !is_in(q, x, y) { return Some((name, part)) }
+                var inside = 0usize
+                if self.page.shapes[s].parts.len > 1 {
+                    eye.solve(
+                        self.page.font,
+                        self.page.shapes[s],
+                        self.page.kids.tree.store.batches[f.n].link,
+                        0,
+                        0,
+                        q.w,
+                        q.h
+                    )
+                    inside = eye.part_at(self.page.shapes[s].parts, q, x, y)
+                }
+                return Some((self.page.kids.tree.store.batches[f.n].name as usize +% f.j, inside))
+            }
+            let s = self.page.kids.tree.store.shape(f.n, f.j) as usize
+            assert s < self.page.shapes.len by its_level_tells(self.page.kids.tree, f.n, f.j)
+            ghost let last = self
+            let q = self.rect_of(mut eye, o, f.n, f.j, s, o.at +% f.at)
+            assert is_box(self, f.n, f.j) &&
+                s < self.page.shapes.len &&
+                s as i64 == told(self.page.kids.tree.store.batches[f.n], SHAPE, f.j) by it_stands(
+                    last,
+                    self,
+                    f.n,
+                    f.j
+                )
+            assert is_fine(before, self) by it_stays_fine(before, last, self)
+            if !is_in(q, x, y) { return Some((name, part)) }
+            r = q
+            n = f.n
+            j = f.j
+            z = s
+        }
+    }
+}
+
+ghost fn it_leads_on<F: Font>(a: Desk<F>, b: Desk<F>, n: usize, j: usize, k: usize)
+    requires is_fine(a, b) && is_box(a, n, j) && k == kid(a.page, n, j) && k > 0
+    ensures k < b.page.kids.tree.store.batches.len && b.page.kids.tree.store.batches[k].count > 0
+{
+    it_stands(a, b, n, j)
+    it_is_its_list(b, n, j, k, told(b.page.kids.tree.store.batches[n], SHAPE, j) as usize)
+}

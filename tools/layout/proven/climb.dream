@@ -1,0 +1,238 @@
+use batch.{FULL, LINK, SHAPE}
+use bent.{ALL, a_long_is_short, its_level_tells, stretched}
+use change.told
+use desk.{Desk, kid}
+use eye.Eye
+use find
+use find.{Place as Spotted, is_at}
+use grown.NARROW
+use knowing.a_group_has_a_kid
+use look.{LIMIT, Span}
+use page.Page
+use plan.{a_seat_is_kept, is_plan_kept}
+use press.{
+    all_stay_whole, is_fine, is_whole, it_is_still_a_box, it_stays_fine, nothing_is_new,
+    what_is_fine
+}
+use read.{Rect, Room, is_list, is_ready, it_is_still_its_list, what_stays}
+use read
+use rooms.an_owner_is_there
+use sense.no_gap
+use settled.{is_box, it_is_its_list}
+use sofar
+use store.{BATCHES, is_seat_of}
+use worth.Font
+
+pub struct Step { n: usize, j: usize, r: usize, top: usize, m: usize, i: usize, before: i64 }
+
+pub ghost fn is_step<F: Font>(d: Desk<F>, s: Step) -> bool {
+    is_box(d, s.n, s.j) &&
+        s.r <= d.page.kids.tree.store.batches[s.n].count as usize &&
+        is_box(d, s.m, s.i) &&
+        s.top == kid(d.page, s.m, s.i) &&
+        s.top > 0 &&
+        s.top < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[s.top].count > 0
+}
+
+ghost fn a_step_stays<F: Font>(a: Desk<F>, b: Desk<F>, s: Step)
+    requires is_fine(a, b) && is_step(a, s)
+    ensures is_step(b, s)
+{
+    what_is_fine(a, b)
+    a_seat_is_kept(a.page, b.page, s.n, s.j)
+    assert is_plan_kept(a.page.kids.tree.store.batches[s.n], b.page.kids.tree.store.batches[s.n])
+    it_is_still_a_box(a, b, s.n, s.j)
+    assert b.page.kids.tree.store.batches[s.n].count == a.page.kids.tree.store.batches[s.n].count
+    it_is_still_a_box(a, b, s.m, s.i)
+    it_is_still_its_kid(a, b, s.m, s.i, s.top)
+}
+
+impl<F: Font> Desk<F> {
+    fn step_up(self, n: usize, j: usize, r: usize) -> Step
+        requires is_ready(self) &&
+            is_box(self, n, j) &&
+            n != 0 &&
+            r <= self.page.kids.tree.store.batches[n].count as usize
+        ensures is_step(self, result) && result.n == n && result.j == j
+    {
+        var at = n
+        var i = r
+        var before = 0
+        loop
+            invariant 0 < at &&
+                at < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[at].count > 0 &&
+                self.page.kids.tree.store.batches[at].count as usize <= FULL &&
+                i <= self.page.kids.tree.store.batches[at].count as usize
+        {
+            before = before +%
+                self.page.kids.tree.store.before(at, i) +%
+                self.page.kids.tree.store.batches[at].gap as i64 * i as i64
+            let x = self.page.kids.tree.store.batches[at].owner as usize
+            let (m, k) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, k) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count > 0 &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, k) == at by an_owner_is_there(self.page, at, x)
+            if self.page.kids.tree.store.shape(m, k) != 0 || m == 0 {
+                if self.page.kids.tree.store.shape(m, k) == 0 {
+                    panic("a layout begins with a box")
+                }
+                return Step { n: n, j: j, r: r, top: at, m: m, i: k, before: before }
+            }
+            i = self.page.kids.tree.store.rank(m, k)
+            at = m
+        }
+    }
+
+    fn handed_to(self, n: usize, r: usize, t: i64, row: bool) -> i64
+        requires is_ready(self) &&
+            n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            self.page.kids.tree.store.batches[n].count as usize <= FULL &&
+            r <= self.page.kids.tree.store.batches[n].count as usize &&
+            NARROW <= t &&
+            t <= LIMIT
+    {
+        var sum = 0i64
+        let gap = self.page.kids.tree.store.batches[n].gap as i64
+        for i in 0..r {
+            let j = self.page.kids.tree.store.slot(n, i)
+            let z = self.page.kids.tree.store.shape(n, j) as usize
+            assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
+            if z == 0 {
+                let l = self.page.kids.tree.store.link(n, j) as usize
+                assert l < self.page.kids.tree.store.batches.len &&
+                    self.page.kids.tree.store.batches[l].count > 0 by a_group_is_there(self, n, j)
+                sum = sum +% self.handed(l, t, row).sum
+            } else {
+                let v = self.page.kids.tree.store.long(n, j)
+                assert 0 <= v by a_long_is_short(self.page.kids.tree.store, n, j)
+                sum = sum +%
+                    gap +%
+                    stretched(v, if row { self.page.shapes[z].w } else { self.page.shapes[z].h }, t)
+            }
+        }
+        sum
+    }
+
+    fn start_of(self, s: Step, t: i64, row: bool) -> i64
+        requires is_ready(self) && is_step(self, s) && NARROW <= t && t <= LIMIT
+    {
+        var at = s.n
+        var i = s.r
+        var before = 0
+        loop
+            invariant at < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[at].count > 0 &&
+                self.page.kids.tree.store.batches[at].count as usize <= FULL &&
+                i <= self.page.kids.tree.store.batches[at].count as usize
+        {
+            before = before +% self.handed_to(at, i, t, row)
+            if at == s.top || at == 0 { return before }
+            let x = self.page.kids.tree.store.batches[at].owner as usize
+            let (m, k) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, k) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count > 0 &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, k) == at by an_owner_is_there(self.page, at, x)
+            i = self.page.kids.tree.store.rank(m, k)
+            at = m
+        }
+    }
+
+    fn step_down(mut self, mut eye: Eye, s: Step, r: Rect) -> Rect
+        needs Alloc
+        requires is_ready(self) && is_step(self, s)
+        ensures is_fine(old(self), self) && is_ready(self)
+    {
+        ghost let before = self
+        let p = self.page.kids.tree.store.shape(s.m, s.i) as usize
+        assert p < self.page.shapes.len && p != 0 by its_level_tells(self.page.kids.tree, s.m, s.i)
+        let o = self.enter_list(mut eye, s.m, s.i, p, s.top, r)
+        assert is_step(self, s) by a_step_stays(before, self, s)
+        ghost let mid = self
+        let at = if o.bent { self.start_of(s, o.level, o.row) } else { s.before }
+        let z = self.page.kids.tree.store.shape(s.n, s.j) as usize
+        assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, s.n, s.j)
+        let v = self.rect_of(mut eye, o, s.n, s.j, z, o.at +% at)
+        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+        v
+    }
+
+    pub fn place(mut self, mut eye: Eye, x: usize) -> Option<Rect>
+        needs Alloc
+        requires is_ready(self) &&
+            0 <= self.width &&
+            self.width <= LIMIT &&
+            0 <= self.height &&
+            self.height <= LIMIT
+        ensures is_fine(old(self), self) && is_ready(self)
+    {
+        ghost let before = self
+        assert is_fine(before, self) by nothing_is_new(before, self)
+        let p = if self.find(x) is Some(p) { p } else { return None }
+        assert is_at(self, p, x)
+        var steps: Vec<Step> = Vec.new()
+        var (n, j, r) = (p.m, p.j, p.r)
+        while n != 0
+            invariant is_box(self, n, j) &&
+                r <= self.page.kids.tree.store.batches[n].count as usize &&
+                forall q in 0..steps.len: is_step(self, steps[q])
+        {
+            let s = self.step_up(n, j, r)
+            steps.push(s)
+            n = s.m
+            j = s.i
+            r = self.page.kids.tree.store.rank(n, j)
+        }
+        var o = Rect { x: 0, y: 0, w: self.width, h: self.height }
+        var left = steps.len
+        while left > 0
+            invariant left <= steps.len &&
+                is_fine(before, self) &&
+                is_ready(self) &&
+                forall q in 0..steps.len: is_step(self, steps[q])
+        {
+            left -= 1
+            ghost let here = self
+            o = self.step_down(mut eye, steps[left], o)
+            assert forall q in 0..steps.len: is_step(self, steps[q]) by a_step_stays(
+                here,
+                self,
+                steps[q]
+            )
+            assert is_fine(before, self) by it_stays_fine(before, here, self)
+        }
+        Some(o)
+    }
+}
+
+pub ghost fn a_group_is_there<F: Font>(d: Desk<F>, n: usize, j: usize)
+    requires is_ready(d) &&
+        is_seat_of(d.page.kids.tree.store, n, j) &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, j) == 0
+    ensures told(d.page.kids.tree.store.batches[n], LINK, j) <
+        d.page.kids.tree.store.batches.len as i64 &&
+        d.page.kids.tree.store.batches[told(
+            d.page.kids.tree.store.batches[n],
+            LINK,
+            j
+        ) as usize].count > 0
+{
+    a_group_has_a_kid(d, n, j)
+}
+
+ghost fn it_is_still_its_kid<F: Font>(a: Desk<F>, b: Desk<F>, m: usize, i: usize, k: usize)
+    requires is_fine(a, b) && is_box(a, m, i) && k == kid(a.page, m, i) && k > 0
+    ensures k == kid(b.page, m, i) &&
+        k < b.page.kids.tree.store.batches.len &&
+        b.page.kids.tree.store.batches[k].count > 0
+{
+    it_is_still_its_list(a, b, m, i, told(a.page.kids.tree.store.batches[m], SHAPE, i) as usize, k)
+    it_is_still_a_box(a, b, m, i)
+    it_is_its_list(b, m, i, k, told(b.page.kids.tree.store.batches[m], SHAPE, i) as usize)
+}

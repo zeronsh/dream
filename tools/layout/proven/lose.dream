@@ -13,6 +13,7 @@ use ledger.name_at
 use plan.{is_moved, what_is_moved}
 use press.{all_stay_whole, is_whole, it_is_fine}
 use prune
+use prune.is_bare
 use room.it_is_under
 use rooms.an_owner_is_there
 use sense.{no_gap, nth, turn_of}
@@ -125,11 +126,13 @@ impl<F: Font> Desk<F> {
             m,
             p.j
         )
-        if self.page.kids.tree.store.link(m, p.j) != 0 {
+        let s = self.page.kids.tree.store.shape(m, p.j) as usize
+        assert s < self.page.kids.tree.open.len
+        if self.page.kids.tree.store.link(m, p.j) != 0 && self.page.kids.tree.open[s] {
             self.lost = true
             return
         }
-        assert nth(self.page.kids.tree.store.batches[m], LINK, r) == 0 &&
+        assert is_bare(self.page.kids.tree, m, r) &&
             x == name_at(self.page.kids.tree.store.batches[m], p.j)
         if self.page.kids.tree.store.batches[m].count >= 2 {
             self.pick(m, r)

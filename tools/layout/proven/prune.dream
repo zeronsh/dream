@@ -312,7 +312,8 @@ ghost fn nothing_hangs_loose(t: Tree, u: Tree, n: usize, v: usize)
     requires is_dropped(t.store, u.store, n) &&
         v < u.store.batches.len &&
         t.store.batches[n].count == 1 &&
-        nth(t.store.batches[n], LINK, 0) == 0 &&
+        is_bare(t, n, 0) &&
+        u.open == t.open &&
         u.loose[v] ==
             (t.loose[v] ||
                 is_open(u.open, t.store.batches[n], turn_of(t.store.batches[n], 0)) &&
@@ -321,6 +322,13 @@ ghost fn nothing_hangs_loose(t: Tree, u: Tree, n: usize, v: usize)
     ensures v != 0 && v < BATCHES && u.store.batches[v].count > 0 implies !u.loose[v]
 {
     if v != n { assert identical(u.store.batches[v], t.store.batches[v]) }
+}
+
+pub ghost fn is_bare(t: Tree, m: usize, r: usize) -> bool
+    requires m < t.store.batches.len && r < 64
+{
+    nth(t.store.batches[m], LINK, r) == 0 ||
+        !is_open(t.open, t.store.batches[m], turn_of(t.store.batches[m], r))
 }
 
 impl<F: Font> Desk<F> {
@@ -334,7 +342,7 @@ impl<F: Font> Desk<F> {
             2 <= self.page.kids.tree.store.batches[m].count &&
             self.page.kids.tree.store.batches[m].count as usize <= FULL &&
             r < self.page.kids.tree.store.batches[m].count as usize &&
-            nth(self.page.kids.tree.store.batches[m], LINK, r) == 0
+            is_bare(self.page.kids.tree, m, r)
         ensures is_well(old(self), self) &&
             0 <= nth(old(self).page.kids.tree.store.batches[m], NAME, r) &&
             nth(old(self).page.kids.tree.store.batches[m], NAME, r) < 0x8000_0000
@@ -464,7 +472,7 @@ impl<F: Font> Desk<F> {
             n < self.page.kids.tree.store.batches.len &&
             self.page.kids.tree.store.batches[n].count == 1 &&
             self.page.kids.tree.loose[n] &&
-            nth(self.page.kids.tree.store.batches[n], LINK, 0) == 0 &&
+            is_bare(self.page.kids.tree, n, 0) &&
             nth(self.page.kids.tree.store.batches[n], NAME, 0) >= 0
         requires self.page.kids.tree.store.batches[g].count > 0 &&
             self.page.kids.tree.store.batches[g].count as usize <= FULL &&
@@ -537,7 +545,7 @@ impl<F: Font> Desk<F> {
             n < self.page.kids.tree.store.batches.len &&
             self.page.kids.tree.store.batches[n].count == 1 &&
             self.page.kids.tree.level[n] == 0 &&
-            nth(self.page.kids.tree.store.batches[n], LINK, 0) == 0
+            is_bare(self.page.kids.tree, n, 0)
         ensures is_well(old(self), self) &&
             0 <= nth(old(self).page.kids.tree.store.batches[n], NAME, 0)
         ensures result implies

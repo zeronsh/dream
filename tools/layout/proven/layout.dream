@@ -1,0 +1,374 @@
+use add.{is_well}
+use calm.{a_cure_is_fine, is_ruled, nobody_is_sick}
+use desk.{Desk, is_cured, is_no_sicker}
+use dress
+use find
+use grow
+use learn
+use look.{ANY, LIMIT, Holds, Kids, Look, Part, Place}
+use made.are_right
+use climb
+use hit
+use paint
+use paint.{Paint, it_stands}
+use read
+use read.{Rect, is_ready}
+use eye.{Eye, new_eye}
+use ledger.name_at
+use bent.its_level_tells
+use store.is_seat_of
+use lose
+use new.{a_desk, is_new}
+use press.{all_stay_whole, is_fine, is_whole, it_stays_fine, what_is_fine}
+use sense.no_gap
+use shape.{Shape, a_shape, is_right}
+use worth.Font
+
+@derive(Eq, Hash, Clone)
+struct Edit { shape: u32, part: u32, look: u32 }
+
+@derive(Clone)
+struct Recent { edit: Edit, to: u32 }
+
+const RECENT: usize = 1024
+const SHAPES: usize = 1 << 28
+
+pub struct Layout<F: Font> {
+    desk: Desk<F>
+    eye: Eye
+    known: Map<Vec<Part>, u32>
+    looks: Vec<Look>
+    known_looks: Map<Look, u32>
+    edits: Map<Edit, u32>
+    recent: Vec<Recent>
+
+    invariant recent.len == RECENT &&
+        0 <= desk.width &&
+        desk.width <= LIMIT &&
+        0 <= desk.height &&
+        desk.height <= LIMIT
+    invariant is_whole(desk.page.kids.tree) && identical(desk.page.kids.gap, no_gap())
+    invariant desk.lost || is_at_rest(desk)
+}
+
+pub ghost fn is_at_rest<F: Font>(d: Desk<F>) -> bool {
+    nobody_is_sick(d) && d.agenda.dirty.len == 0 && is_ruled(d, d.width)
+}
+
+ghost fn it_is_at_rest<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_no_sicker(a, b) &&
+        (a.lost || nobody_is_sick(a)) &&
+        (b.lost || b.agenda.dirty.len == 0 && is_ruled(b, b.width))
+    ensures b.lost || is_at_rest(b)
+{
+    if !b.lost { assert forall z in 0..0x8000_0000: !b.sick[z] }
+}
+
+ghost fn it_rests_as_before<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires (a.lost || is_at_rest(a)) &&
+        identical(a.page.kids.tree.store, b.page.kids.tree.store) &&
+        b.sick == a.sick &&
+        b.lost == a.lost &&
+        b.width == a.width &&
+        identical(a.agenda, b.agenda)
+    ensures b.lost || is_at_rest(b)
+{}
+
+ghost fn it_is_still_well<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_fine(a, b) && (a.lost || nobody_is_sick(a))
+    ensures (b.lost || nobody_is_sick(b)) && b.width == a.width && b.height == a.height
+{
+    what_is_fine(a, b)
+    if !b.lost { assert forall z in 0..0x8000_0000: !b.sick[z] }
+}
+
+ghost fn nobody_is_left<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_new(a) && is_cured(a, b, name_at(a.page.kids.tree.store.batches[0], 0))
+    ensures b.lost || nobody_is_sick(b)
+{}
+
+impl<F: Font> Desk<F> {
+    fn begin_with_root(mut self)
+        needs Alloc
+        requires is_new(self)
+        ensures is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            (self.lost || is_at_rest(self)) &&
+            self.width == old(self).width &&
+            self.height == old(self).height
+    {
+        ghost let before = self
+        if self.root_shape() is Some(z) {
+            self.cure(0, 0)
+            assert is_fine(before, self) by a_cure_is_fine(
+                before,
+                self,
+                name_at(before.page.kids.tree.store.batches[0], 0)
+            )
+            assert is_whole(self.page.kids.tree) by all_stay_whole(before, self)
+            assert identical(self.page.kids.gap, no_gap()) by what_is_fine(before, self)
+            assert self.lost || nobody_is_sick(self) by nobody_is_left(before, self)
+            self.calm()
+        } else {
+            self.lost = true
+        }
+    }
+
+    fn shape_of(self, name: usize) -> Option<usize>
+        requires identical(self.page.kids.gap, no_gap())
+    {
+        if self.find(name) is Some(p) {
+            Some(self.page.kids.tree.store.shape(p.m, p.j) as usize)
+        } else {
+            None
+        }
+    }
+
+    fn frame(mut self, mut eye: Eye, name: usize, part: usize) -> Option<Rect>
+        needs Alloc
+        requires is_ready(self) &&
+            0 <= self.width &&
+            self.width <= LIMIT &&
+            0 <= self.height &&
+            self.height <= LIMIT
+        ensures is_fine(old(self), self) && is_ready(self)
+    {
+        ghost let before = self
+        let r = if self.place(mut eye, name) is Some(r) { r } else { return None }
+        if part == 0 { return Some(r) }
+        let p = if self.find(name) is Some(p) { p } else { return None }
+        let z = self.page.kids.tree.store.shape(p.m, p.j) as usize
+        assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, p.m, p.j)
+        ghost let mid = self
+        self.draw(mut eye, p.m, p.j, z, r)
+        assert z < self.page.shapes.len by it_stands(mid, self, p.m, p.j)
+        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+        if part >= eye.f.w.len ||
+            part >= eye.f.h.len ||
+            part >= eye.f.x.len ||
+            part >= eye.f.y.len ||
+            part >= self.page.shapes[z].parts.len
+        {
+            return None
+        }
+        let (w, h) = (eye.f.w[part], eye.f.h[part])
+        if w < 0 || h < 0 || w > LIMIT || h > LIMIT { return None }
+        Some(Rect { x: r.x +% eye.f.x[part], y: r.y +% eye.f.y[part], w: w, h: h })
+    }
+
+    fn calm(mut self)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            (self.lost || nobody_is_sick(self))
+        ensures is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            (self.lost || is_at_rest(self)) &&
+            self.width == old(self).width &&
+            self.height == old(self).height
+    {
+        ghost let before = self
+        self.rest()
+        assert is_whole(self.page.kids.tree) by all_stay_whole(before, self)
+        assert identical(self.page.kids.gap, no_gap()) &&
+            is_no_sicker(before, self) by what_is_fine(before, self)
+        assert self.lost || is_at_rest(self) by it_is_at_rest(before, self)
+    }
+}
+
+fn plain_look() -> Look {
+    Look {
+        width: ANY,
+        height: ANY,
+        margin: 0,
+        padding: 0,
+        gap: 0,
+        kids: Column,
+        along: Start,
+        across: Start
+    }
+}
+
+fn a_leaf() -> Shape
+    needs Alloc
+{
+    let parts: Vec<Part> = [Part { look: plain_look(), up: 0, end: 1, holds: Nothing }]
+    assert is_right(parts)
+    a_shape(move parts)
+}
+
+impl<F: Font> Layout<F> {
+    pub fn new(move font: F, move root: Vec<Part>, width: i64, height: i64) -> Layout<F>
+        needs Alloc
+        requires is_right(root)
+    {
+        var known: Map<Vec<Part>, u32> = Map.new()
+        known.insert(root.clone(), 1)
+        let first = a_shape(move root)
+        var desk = a_desk(
+            move font,
+            a_leaf(),
+            move first,
+            max(0, min(width, LIMIT)),
+            max(0, min(height, LIMIT))
+        )
+        desk.begin_with_root()
+        Layout {
+            desk: move desk,
+            eye: new_eye(),
+            known: move known,
+            looks: Vec.new(),
+            known_looks: Map.new(),
+            edits: Map.new(),
+            recent: [Recent { edit: Edit { shape: 0, part: 0, look: 0 }, to: 0 }; RECENT]
+        }
+    }
+
+    pub fn lost(self) -> bool { self.desk.lost }
+
+    pub fn insert(mut self, beside: usize, after: bool, shape: u32, text: u32) -> Option<usize>
+        needs Alloc
+    {
+        let x = self.desk.insert(beside, after, shape, text)
+        self.desk.calm()
+        x
+    }
+
+    pub fn push(mut self, parent: usize, shape: u32, text: u32) -> Option<usize>
+        needs Alloc
+    {
+        let x = self.desk.push(parent, shape, text)
+        self.desk.calm()
+        x
+    }
+
+    pub fn remove(mut self, name: usize) -> bool
+        needs Alloc
+    {
+        let done = self.desk.remove(name)
+        self.desk.calm()
+        done
+    }
+
+    pub fn dress(mut self, name: usize, shape: u32) -> bool
+        needs Alloc
+    {
+        let done = self.desk.dress(name, shape)
+        self.desk.calm()
+        done
+    }
+
+    pub fn resize(mut self, width: i64, height: i64)
+        needs Alloc
+        requires 0 <= width && width <= LIMIT && 0 <= height && height <= LIMIT
+    {
+        self.desk.width = width
+        self.desk.height = height
+        self.desk.calm()
+    }
+
+    pub fn shape(mut self, parts: [Part]) -> Option<u32>
+        needs Alloc
+    {
+        let key = parts.to_vec()
+        if self.known.get(key) is Some(s) { return Some(s) }
+        let n = self.desk.page.shapes.len
+        let own = parts.to_vec()
+        if n >= SHAPES || !are_right(own) { return None }
+        ghost let before = self.desk
+        self.desk.learn(a_shape(move own))
+        assert self.desk.lost || is_at_rest(self.desk) by it_rests_as_before(before, self.desk)
+        self.known.insert(move key, n as u32)
+        Some(n as u32)
+    }
+
+    pub fn look(mut self, l: Look) -> u32
+        needs Alloc
+    {
+        if self.known_looks.get(l) is Some(i) { return i }
+        let i = self.looks.len as u32
+        self.looks.push(l)
+        self.known_looks.insert(l, i)
+        i
+    }
+
+    @noinline
+    fn learn(mut self, e: Edit) -> Option<u32>
+        needs Alloc
+    {
+        if self.edits.get(e) is Some(t) { return Some(t) }
+        let s = e.shape as usize
+        if s >= self.desk.page.shapes.len ||
+            e.look as usize >= self.looks.len ||
+            e.part as usize >= self.desk.page.shapes[s].parts.len
+        {
+            return None
+        }
+        var parts: Vec<Part> = self.desk.page.shapes[s].parts.clone()
+        if e.part as usize >= parts.len { return None }
+        parts[e.part as usize].look = self.looks[e.look as usize]
+        let t = if self.shape(parts) is Some(t) { t } else { return None }
+        self.edits.insert(e, t)
+        Some(t)
+    }
+
+    pub fn style(mut self, name: usize, part: usize, look: u32) -> bool
+        needs Alloc
+    {
+        let was = if self.desk.shape_of(name) is Some(z) { z as u32 } else { return false }
+        let e = Edit { shape: was, part: part as u32, look: look }
+        let at = ((was *% 7 +% part as u32) *% 31 +% look) as usize & 1023
+        if self.recent[at].edit != e {
+            let t = if self.learn(e) is Some(t) { t } else { return false }
+            self.recent[at] = Recent { edit: e, to: t }
+        }
+        self.dress(name, self.recent[at].to)
+    }
+
+    pub fn place(mut self, name: usize) -> Option<Rect>
+        needs Alloc
+    {
+        ghost let before = self.desk
+        let r = self.desk.place(mut self.eye, name)
+        assert (self.desk.lost || nobody_is_sick(self.desk)) &&
+            self.desk.width == before.width &&
+            self.desk.height == before.height by it_is_still_well(before, self.desk)
+        self.desk.calm()
+        r
+    }
+
+    pub fn frame(mut self, name: usize, part: usize) -> Option<Rect>
+        needs Alloc
+    {
+        ghost let before = self.desk
+        let r = self.desk.frame(mut self.eye, name, part)
+        assert (self.desk.lost || nobody_is_sick(self.desk)) &&
+            self.desk.width == before.width &&
+            self.desk.height == before.height by it_is_still_well(before, self.desk)
+        self.desk.calm()
+        r
+    }
+
+    pub fn paint<P: Paint>(mut self, from: i64, to: i64, mut out: P)
+        needs Alloc
+    {
+        ghost let before = self.desk
+        self.desk.paint(mut self.eye, from, to, mut out)
+        assert (self.desk.lost || nobody_is_sick(self.desk)) &&
+            self.desk.width == before.width &&
+            self.desk.height == before.height by it_is_still_well(before, self.desk)
+        self.desk.calm()
+    }
+
+    pub fn hit(mut self, x: i64, y: i64) -> Option<(usize, usize)>
+        needs Alloc
+    {
+        ghost let before = self.desk
+        let r = self.desk.hit(mut self.eye, x, y)
+        assert (self.desk.lost || nobody_is_sick(self.desk)) &&
+            self.desk.width == before.width &&
+            self.desk.height == before.height by it_is_still_well(before, self.desk)
+        self.desk.calm()
+        r
+    }
+}
