@@ -32,7 +32,7 @@ std.leaks 36
 std.line 2
 std.linuxscreen 17
 std.lock 33
-std.map 29
+std.map 20
 std.mem 3
 std.memory 1
 std.metal 25
