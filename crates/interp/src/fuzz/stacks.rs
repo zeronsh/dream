@@ -1,13 +1,13 @@
 use super::*;
 
 const STACK: u64 = 1 << 17;
-const IMAGE: (u64, u64) = if cfg!(target_arch = "aarch64") {
-    (160, 8)
-} else if cfg!(target_arch = "riscv64") {
-    (192, 8)
-} else {
-    (64, 48)
-};
+fn image() -> (u64, u64) {
+    match machine().family {
+        Family::A64 => (160, 8),
+        Family::Rv64 => (192, 8),
+        Family::X64 => (64, 48),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Worker {
@@ -107,7 +107,7 @@ impl Gen<'_> {
     }
     pub(super) fn prepare_stack(&mut self) {
         let Some(w) = self.stacks else { return };
-        let (size, entry) = IMAGE;
+        let (size, entry) = image();
         let image = self.raw(Inst::GlobalAddr(w.stack, (STACK - size) as i32));
         let code = self.raw(Inst::FuncAddr(w.id));
         self.eff(Inst::Store(code, image, entry as i32, Mem::natural(Type::PTR)));

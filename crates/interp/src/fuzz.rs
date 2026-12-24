@@ -7,6 +7,7 @@ mod stacks;
 use crate::rng::Rng;
 use dream_base::{FxHashMap, Span};
 use dream_ir::*;
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -35,60 +36,69 @@ pub struct Config {
     pub stacks: bool,
     pub rare: bool,
 }
-#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    X64,
+    A64,
+    Rv64,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Machine {
+    pub family: Family,
+    pub digests: bool,
+    pub newer: bool,
+    pub sha512: bool,
+}
+impl Machine {
+    #[cfg(target_arch = "x86_64")]
+    fn here() -> Machine {
+        use std::arch::is_x86_feature_detected as has;
+        let digests = has!("sha") && has!("aes") && has!("vaes") && has!("pclmulqdq") && has!("vpclmulqdq") && has!("sse4.2");
+        let first = has!("avx512f") && has!("avx512dq") && has!("avx512cd") && has!("avx512bw") && has!("avx512vl");
+        let newer = first && has!("avx512ifma") && has!("avx512vbmi") && has!("avx512vbmi2") && has!("avx512vnni") && has!("avx512bitalg") && has!("avx512vpopcntdq") && has!("gfni") && digests;
+        Machine { family: Family::X64, digests, newer, sha512: false }
+    }
+    #[cfg(target_arch = "aarch64")]
+    fn here() -> Machine {
+        use std::arch::is_aarch64_feature_detected as has;
+        Machine { family: Family::A64, digests: has!("pmull") && has!("crc") && has!("aes") && has!("sha2"), newer: true, sha512: has!("sha3") }
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    fn here() -> Machine {
+        Machine { family: Family::Rv64, digests: false, newer: false, sha512: false }
+    }
+}
+static MACHINE: OnceLock<Machine> = OnceLock::new();
+pub fn generate_for(machine: Machine) {
+    MACHINE.set(machine).expect("the machine is chosen before the first program");
+}
+fn machine() -> Machine {
+    *MACHINE.get_or_init(Machine::here)
+}
+fn is(family: Family) -> bool {
+    machine().family == family
+}
 pub fn machine_digests() -> bool {
-    use std::arch::is_x86_feature_detected as has;
-    has!("sha") && has!("aes") && has!("vaes") && has!("pclmulqdq") && has!("vpclmulqdq") && has!("sse4.2")
-}
-#[cfg(target_arch = "aarch64")]
-pub fn machine_digests() -> bool {
-    use std::arch::is_aarch64_feature_detected as has;
-    has!("pmull") && has!("crc") && has!("aes") && has!("sha2")
-}
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-pub fn machine_digests() -> bool {
-    false
-}
-#[cfg(target_arch = "x86_64")]
-fn machine_is_newer() -> bool {
-    use std::arch::is_x86_feature_detected as has;
-    let first = has!("avx512f") && has!("avx512dq") && has!("avx512cd") && has!("avx512bw") && has!("avx512vl");
-    first && has!("avx512ifma") && has!("avx512vbmi") && has!("avx512vbmi2") && has!("avx512vnni") && has!("avx512bitalg") && has!("avx512vpopcntdq") && has!("gfni") && machine_digests()
-}
-#[cfg(target_arch = "aarch64")]
-fn machine_is_newer() -> bool {
-    true
-}
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-fn machine_is_newer() -> bool {
-    false
+    machine().digests
 }
 pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
     use DigestOp::*;
     let known = match op {
-        _ if cfg!(target_arch = "riscv64") => false,
+        _ if is(Family::Rv64) => false,
         ClmulLow | ClmulHigh | Crc32c | ShaMsg1 => true,
-        AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => cfg!(target_arch = "aarch64"),
-        ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => cfg!(target_arch = "x86_64"),
-        MulLow52 | MulHigh52 => cfg!(target_arch = "x86_64") && machine_is_newer(),
+        AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => is(Family::A64),
+        ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => is(Family::X64),
+        MulLow52 | MulHigh52 => is(Family::X64) && machine().newer,
         Sha512Msg1 => machine_hashes().contains(&ShaOp::Hash512),
     };
-    known && op.takes(ty) && (cfg!(target_arch = "x86_64") || ty.bytes() <= 16)
+    known && op.takes(ty) && (is(Family::X64) || ty.bytes() <= 16)
 }
 pub fn machine_hashes() -> &'static [ShaOp] {
     match () {
-        _ if cfg!(not(target_arch = "aarch64")) => &[ShaOp::Rounds],
-        _ if machine_has_sha512() => &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule, ShaOp::Hash512, ShaOp::HashSecond512, ShaOp::Schedule512],
+        _ if !is(Family::A64) => &[ShaOp::Rounds],
+        _ if machine().sha512 => &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule, ShaOp::Hash512, ShaOp::HashSecond512, ShaOp::Schedule512],
         _ => &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule],
     }
-}
-#[cfg(target_arch = "aarch64")]
-fn machine_has_sha512() -> bool {
-    std::arch::is_aarch64_feature_detected!("sha3")
-}
-#[cfg(not(target_arch = "aarch64"))]
-fn machine_has_sha512() -> bool {
-    false
 }
 impl Default for Config {
     fn default() -> Self {
@@ -114,7 +124,7 @@ impl Default for Config {
             wide_vectors: false,
             masks: false,
             digests: machine_digests(),
-            newer: machine_is_newer(),
+            newer: machine().newer,
             stacks: false,
             rare: false,
         }
@@ -1883,7 +1893,7 @@ impl Gen<'_> {
             }
         }
         let split = || Sig { params: [&sig.params[..], &[Param::new(Type::PTR)]].concat(), ..Sig::default() }.without_vectors().params;
-        let has_room = Conv::chains(&sig.params) && (cfg!(not(target_arch = "riscv64")) || Conv::chains(&split()));
+        let has_room = Conv::chains(&sig.params) && (!is(Family::Rv64) || Conv::chains(&split()));
         if long.as_ref().map_or(chained, |l| l.conv == Conv::Chain) && !sig.params.iter().any(|p| p.has(Param::CTX)) && has_room {
             sig.conv = Conv::Chain;
         }
@@ -2147,5 +2157,5 @@ pub fn mutate(seed: u64, m: &mut Module) {
 fn of_c(sig: &Sig) -> bool {
     let words = sig.rets.iter().filter(|t| t.is_gpr()).count();
     let fits = words <= 2 && sig.rets.len() - words <= 2;
-    cfg!(target_arch = "x86_64") && sig.conv == Conv::Dream && sig.errs.is_none() && fits && !sig.params.iter().any(|p| p.has(Param::CTX))
+    is(Family::X64) && sig.conv == Conv::Dream && sig.errs.is_none() && fits && !sig.params.iter().any(|p| p.has(Param::CTX))
 }
