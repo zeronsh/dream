@@ -7,6 +7,7 @@ use dream_thir::*;
 const TABLE: usize = 1100;
 
 const MOST_WAYS: usize = 64;
+const MOST_NESTED: usize = 24;
 
 #[derive(Clone, PartialEq)]
 pub enum Way {
@@ -289,6 +290,7 @@ impl<'p> Ops<'p> {
                 }
                 if forall { self.ar.and(&all) } else { self.ar.or(&all) }
             }
+            ExprKind::Quant { .. } if self.bound.len() >= MOST_NESTED => self.fresh(ty, sym::EMPTY),
             ExprKind::Quant { forall, var, lo, hi, body } => {
                 let (lo, hi) = (self.eval(fr, lo), self.eval(fr, hi));
                 let i = self.ar.sym(K::MATH, b.locals[var].name);

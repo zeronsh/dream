@@ -1,22 +1,328 @@
 fn few(xs: [u32], n: usize) -> u32
     requires n <= xs.len
-    ensures forall i in 0..n, i in 0..n: xs[i] >= 0
+    ensures forall i0 in 0..n, i1 in 0..n: xs[i0] as u64 + xs[i1] as u64 >= 0
 {
     1
 }
 
-fn as_many_as_are_counted(xs: [u32], n: usize) -> u32
+fn as_many_as_are_looked_at(xs: [u32], n: usize) -> u32
     requires n <= xs.len
-    ensures forall i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n: xs[i] >
-        5
+    ensures forall i0 in 0..n, i1 in 0..n, i2 in 0..n, i3 in 0..n, i4 in 0..n, i5 in 0..n, i6 in 0..n, i7 in 0..n, i8 in 0..n, i9 in 0..n, i10 in 0..n, i11 in 0..n, i12 in 0..n, i13 in 0..n, i14 in 0..n, i15 in 0..n, i16 in 0..n, i17 in 0..n, i18 in 0..n, i19 in 0..n, i20 in 0..n, i21 in 0..n, i22 in 0..n, i23 in 0..n: xs[i23] >=
+        0
 {
     1
 }
 
 fn more(xs: [u32], n: usize) -> u32
     requires n <= xs.len
-    ensures forall i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n, i in 0..n: xs[i] >
-        5
+    ensures forall i0 in 0..n, i1 in 0..n, i2 in 0..n, i3 in 0..n, i4 in 0..n, i5 in 0..n, i6 in 0..n, i7 in 0..n, i8 in 0..n, i9 in 0..n, i10 in 0..n, i11 in 0..n, i12 in 0..n, i13 in 0..n, i14 in 0..n, i15 in 0..n, i16 in 0..n, i17 in 0..n, i18 in 0..n, i19 in 0..n, i20 in 0..n, i21 in 0..n, i22 in 0..n, i23 in 0..n, i24 in 0..n: xs[i24] >=
+        0
+{
+    1
+}
+
+fn very_many(xs: [u32], n: usize) -> u32
+    requires n <= xs.len
+    ensures forall i0 in 0..n, i1 in 0..n, i2 in 0..n, i3 in 0..n, i4 in 0..n, i5 in 0..n, i6 in 0..n, i7 in 0..n, i8 in 0..n, i9 in 0..n, i10 in 0..n, i11 in 0..n, i12 in 0..n, i13 in 0..n, i14 in 0..n, i15 in 0..n, i16 in 0..n, i17 in 0..n, i18 in 0..n, i19 in 0..n, i20 in 0..n, i21 in 0..n, i22 in 0..n, i23 in 0..n, i24 in 0..n, i25 in 0..n, i26 in 0..n, i27 in 0..n, i28 in 0..n, i29 in 0..n, i30 in 0..n, i31 in 0..n, i32 in 0..n, i33 in 0..n, i34 in 0..n, i35 in 0..n, i36 in 0..n, i37 in 0..n, i38 in 0..n, i39 in 0..n, i40 in 0..n, i41 in 0..n, i42 in 0..n, i43 in 0..n, i44 in 0..n, i45 in 0..n, i46 in 0..n, i47 in 0..n, i48 in 0..n, i49 in 0..n, i50 in 0..n, i51 in 0..n, i52 in 0..n, i53 in 0..n, i54 in 0..n, i55 in 0..n, i56 in 0..n, i57 in 0..n, i58 in 0..n, i59 in 0..n, i60 in 0..n, i61 in 0..n, i62 in 0..n, i63 in 0..n, i64 in 0..n, i65 in 0..n, i66 in 0..n, i67 in 0..n, i68 in 0..n, i69 in 0..n, i70 in 0..n, i71 in 0..n, i72 in 0..n, i73 in 0..n, i74 in 0..n, i75 in 0..n, i76 in 0..n, i77 in 0..n, i78 in 0..n, i79 in 0..n, i80 in 0..n, i81 in 0..n, i82 in 0..n, i83 in 0..n, i84 in 0..n, i85 in 0..n, i86 in 0..n, i87 in 0..n, i88 in 0..n, i89 in 0..n, i90 in 0..n, i91 in 0..n, i92 in 0..n, i93 in 0..n, i94 in 0..n, i95 in 0..n, i96 in 0..n, i97 in 0..n, i98 in 0..n, i99 in 0..n, i100 in 0..n, i101 in 0..n, i102 in 0..n, i103 in 0..n, i104 in 0..n, i105 in 0..n, i106 in 0..n, i107 in 0..n, i108 in 0..n, i109 in 0..n, i110 in 0..n, i111 in 0..n, i112 in 0..n, i113 in 0..n, i114 in 0..n, i115 in 0..n, i116 in 0..n, i117 in 0..n, i118 in 0..n, i119 in 0..n, i120 in 0..n, i121 in 0..n, i122 in 0..n, i123 in 0..n, i124 in 0..n, i125 in 0..n, i126 in 0..n, i127 in 0..n, i128 in 0..n, i129 in 0..n, i130 in 0..n, i131 in 0..n, i132 in 0..n, i133 in 0..n, i134 in 0..n, i135 in 0..n, i136 in 0..n, i137 in 0..n, i138 in 0..n, i139 in 0..n, i140 in 0..n, i141 in 0..n, i142 in 0..n, i143 in 0..n, i144 in 0..n, i145 in 0..n, i146 in 0..n, i147 in 0..n, i148 in 0..n, i149 in 0..n, i150 in 0..n, i151 in 0..n, i152 in 0..n, i153 in 0..n, i154 in 0..n, i155 in 0..n, i156 in 0..n, i157 in 0..n, i158 in 0..n, i159 in 0..n, i160 in 0..n, i161 in 0..n, i162 in 0..n, i163 in 0..n, i164 in 0..n, i165 in 0..n, i166 in 0..n, i167 in 0..n, i168 in 0..n, i169 in 0..n, i170 in 0..n, i171 in 0..n, i172 in 0..n, i173 in 0..n, i174 in 0..n, i175 in 0..n, i176 in 0..n, i177 in 0..n, i178 in 0..n, i179 in 0..n, i180 in 0..n, i181 in 0..n, i182 in 0..n, i183 in 0..n, i184 in 0..n, i185 in 0..n, i186 in 0..n, i187 in 0..n, i188 in 0..n, i189 in 0..n, i190 in 0..n, i191 in 0..n, i192 in 0..n, i193 in 0..n, i194 in 0..n, i195 in 0..n, i196 in 0..n, i197 in 0..n, i198 in 0..n, i199 in 0..n, i200 in 0..n, i201 in 0..n, i202 in 0..n, i203 in 0..n, i204 in 0..n, i205 in 0..n, i206 in 0..n, i207 in 0..n, i208 in 0..n, i209 in 0..n, i210 in 0..n, i211 in 0..n, i212 in 0..n, i213 in 0..n, i214 in 0..n, i215 in 0..n, i216 in 0..n, i217 in 0..n, i218 in 0..n, i219 in 0..n, i220 in 0..n, i221 in 0..n, i222 in 0..n, i223 in 0..n, i224 in 0..n, i225 in 0..n, i226 in 0..n, i227 in 0..n, i228 in 0..n, i229 in 0..n, i230 in 0..n, i231 in 0..n, i232 in 0..n, i233 in 0..n, i234 in 0..n, i235 in 0..n, i236 in 0..n, i237 in 0..n, i238 in 0..n, i239 in 0..n, i240 in 0..n, i241 in 0..n, i242 in 0..n, i243 in 0..n, i244 in 0..n, i245 in 0..n, i246 in 0..n, i247 in 0..n, i248 in 0..n, i249 in 0..n, i250 in 0..n, i251 in 0..n, i252 in 0..n, i253 in 0..n, i254 in 0..n, i255 in 0..n, i256 in 0..n, i257 in 0..n, i258 in 0..n, i259 in 0..n, i260 in 0..n, i261 in 0..n, i262 in 0..n, i263 in 0..n, i264 in 0..n, i265 in 0..n, i266 in 0..n, i267 in 0..n, i268 in 0..n, i269 in 0..n, i270 in 0..n, i271 in 0..n, i272 in 0..n, i273 in 0..n, i274 in 0..n, i275 in 0..n, i276 in 0..n, i277 in 0..n, i278 in 0..n, i279 in 0..n, i280 in 0..n, i281 in 0..n, i282 in 0..n, i283 in 0..n, i284 in 0..n, i285 in 0..n, i286 in 0..n, i287 in 0..n, i288 in 0..n, i289 in 0..n, i290 in 0..n, i291 in 0..n, i292 in 0..n, i293 in 0..n, i294 in 0..n, i295 in 0..n, i296 in 0..n, i297 in 0..n, i298 in 0..n, i299 in 0..n: xs[i0] as u64 +
+        xs[i1] as u64 +
+        xs[i2] as u64 +
+        xs[i3] as u64 +
+        xs[i4] as u64 +
+        xs[i5] as u64 +
+        xs[i6] as u64 +
+        xs[i7] as u64 +
+        xs[i8] as u64 +
+        xs[i9] as u64 +
+        xs[i10] as u64 +
+        xs[i11] as u64 +
+        xs[i12] as u64 +
+        xs[i13] as u64 +
+        xs[i14] as u64 +
+        xs[i15] as u64 +
+        xs[i16] as u64 +
+        xs[i17] as u64 +
+        xs[i18] as u64 +
+        xs[i19] as u64 +
+        xs[i20] as u64 +
+        xs[i21] as u64 +
+        xs[i22] as u64 +
+        xs[i23] as u64 +
+        xs[i24] as u64 +
+        xs[i25] as u64 +
+        xs[i26] as u64 +
+        xs[i27] as u64 +
+        xs[i28] as u64 +
+        xs[i29] as u64 +
+        xs[i30] as u64 +
+        xs[i31] as u64 +
+        xs[i32] as u64 +
+        xs[i33] as u64 +
+        xs[i34] as u64 +
+        xs[i35] as u64 +
+        xs[i36] as u64 +
+        xs[i37] as u64 +
+        xs[i38] as u64 +
+        xs[i39] as u64 +
+        xs[i40] as u64 +
+        xs[i41] as u64 +
+        xs[i42] as u64 +
+        xs[i43] as u64 +
+        xs[i44] as u64 +
+        xs[i45] as u64 +
+        xs[i46] as u64 +
+        xs[i47] as u64 +
+        xs[i48] as u64 +
+        xs[i49] as u64 +
+        xs[i50] as u64 +
+        xs[i51] as u64 +
+        xs[i52] as u64 +
+        xs[i53] as u64 +
+        xs[i54] as u64 +
+        xs[i55] as u64 +
+        xs[i56] as u64 +
+        xs[i57] as u64 +
+        xs[i58] as u64 +
+        xs[i59] as u64 +
+        xs[i60] as u64 +
+        xs[i61] as u64 +
+        xs[i62] as u64 +
+        xs[i63] as u64 +
+        xs[i64] as u64 +
+        xs[i65] as u64 +
+        xs[i66] as u64 +
+        xs[i67] as u64 +
+        xs[i68] as u64 +
+        xs[i69] as u64 +
+        xs[i70] as u64 +
+        xs[i71] as u64 +
+        xs[i72] as u64 +
+        xs[i73] as u64 +
+        xs[i74] as u64 +
+        xs[i75] as u64 +
+        xs[i76] as u64 +
+        xs[i77] as u64 +
+        xs[i78] as u64 +
+        xs[i79] as u64 +
+        xs[i80] as u64 +
+        xs[i81] as u64 +
+        xs[i82] as u64 +
+        xs[i83] as u64 +
+        xs[i84] as u64 +
+        xs[i85] as u64 +
+        xs[i86] as u64 +
+        xs[i87] as u64 +
+        xs[i88] as u64 +
+        xs[i89] as u64 +
+        xs[i90] as u64 +
+        xs[i91] as u64 +
+        xs[i92] as u64 +
+        xs[i93] as u64 +
+        xs[i94] as u64 +
+        xs[i95] as u64 +
+        xs[i96] as u64 +
+        xs[i97] as u64 +
+        xs[i98] as u64 +
+        xs[i99] as u64 +
+        xs[i100] as u64 +
+        xs[i101] as u64 +
+        xs[i102] as u64 +
+        xs[i103] as u64 +
+        xs[i104] as u64 +
+        xs[i105] as u64 +
+        xs[i106] as u64 +
+        xs[i107] as u64 +
+        xs[i108] as u64 +
+        xs[i109] as u64 +
+        xs[i110] as u64 +
+        xs[i111] as u64 +
+        xs[i112] as u64 +
+        xs[i113] as u64 +
+        xs[i114] as u64 +
+        xs[i115] as u64 +
+        xs[i116] as u64 +
+        xs[i117] as u64 +
+        xs[i118] as u64 +
+        xs[i119] as u64 +
+        xs[i120] as u64 +
+        xs[i121] as u64 +
+        xs[i122] as u64 +
+        xs[i123] as u64 +
+        xs[i124] as u64 +
+        xs[i125] as u64 +
+        xs[i126] as u64 +
+        xs[i127] as u64 +
+        xs[i128] as u64 +
+        xs[i129] as u64 +
+        xs[i130] as u64 +
+        xs[i131] as u64 +
+        xs[i132] as u64 +
+        xs[i133] as u64 +
+        xs[i134] as u64 +
+        xs[i135] as u64 +
+        xs[i136] as u64 +
+        xs[i137] as u64 +
+        xs[i138] as u64 +
+        xs[i139] as u64 +
+        xs[i140] as u64 +
+        xs[i141] as u64 +
+        xs[i142] as u64 +
+        xs[i143] as u64 +
+        xs[i144] as u64 +
+        xs[i145] as u64 +
+        xs[i146] as u64 +
+        xs[i147] as u64 +
+        xs[i148] as u64 +
+        xs[i149] as u64 +
+        xs[i150] as u64 +
+        xs[i151] as u64 +
+        xs[i152] as u64 +
+        xs[i153] as u64 +
+        xs[i154] as u64 +
+        xs[i155] as u64 +
+        xs[i156] as u64 +
+        xs[i157] as u64 +
+        xs[i158] as u64 +
+        xs[i159] as u64 +
+        xs[i160] as u64 +
+        xs[i161] as u64 +
+        xs[i162] as u64 +
+        xs[i163] as u64 +
+        xs[i164] as u64 +
+        xs[i165] as u64 +
+        xs[i166] as u64 +
+        xs[i167] as u64 +
+        xs[i168] as u64 +
+        xs[i169] as u64 +
+        xs[i170] as u64 +
+        xs[i171] as u64 +
+        xs[i172] as u64 +
+        xs[i173] as u64 +
+        xs[i174] as u64 +
+        xs[i175] as u64 +
+        xs[i176] as u64 +
+        xs[i177] as u64 +
+        xs[i178] as u64 +
+        xs[i179] as u64 +
+        xs[i180] as u64 +
+        xs[i181] as u64 +
+        xs[i182] as u64 +
+        xs[i183] as u64 +
+        xs[i184] as u64 +
+        xs[i185] as u64 +
+        xs[i186] as u64 +
+        xs[i187] as u64 +
+        xs[i188] as u64 +
+        xs[i189] as u64 +
+        xs[i190] as u64 +
+        xs[i191] as u64 +
+        xs[i192] as u64 +
+        xs[i193] as u64 +
+        xs[i194] as u64 +
+        xs[i195] as u64 +
+        xs[i196] as u64 +
+        xs[i197] as u64 +
+        xs[i198] as u64 +
+        xs[i199] as u64 +
+        xs[i200] as u64 +
+        xs[i201] as u64 +
+        xs[i202] as u64 +
+        xs[i203] as u64 +
+        xs[i204] as u64 +
+        xs[i205] as u64 +
+        xs[i206] as u64 +
+        xs[i207] as u64 +
+        xs[i208] as u64 +
+        xs[i209] as u64 +
+        xs[i210] as u64 +
+        xs[i211] as u64 +
+        xs[i212] as u64 +
+        xs[i213] as u64 +
+        xs[i214] as u64 +
+        xs[i215] as u64 +
+        xs[i216] as u64 +
+        xs[i217] as u64 +
+        xs[i218] as u64 +
+        xs[i219] as u64 +
+        xs[i220] as u64 +
+        xs[i221] as u64 +
+        xs[i222] as u64 +
+        xs[i223] as u64 +
+        xs[i224] as u64 +
+        xs[i225] as u64 +
+        xs[i226] as u64 +
+        xs[i227] as u64 +
+        xs[i228] as u64 +
+        xs[i229] as u64 +
+        xs[i230] as u64 +
+        xs[i231] as u64 +
+        xs[i232] as u64 +
+        xs[i233] as u64 +
+        xs[i234] as u64 +
+        xs[i235] as u64 +
+        xs[i236] as u64 +
+        xs[i237] as u64 +
+        xs[i238] as u64 +
+        xs[i239] as u64 +
+        xs[i240] as u64 +
+        xs[i241] as u64 +
+        xs[i242] as u64 +
+        xs[i243] as u64 +
+        xs[i244] as u64 +
+        xs[i245] as u64 +
+        xs[i246] as u64 +
+        xs[i247] as u64 +
+        xs[i248] as u64 +
+        xs[i249] as u64 +
+        xs[i250] as u64 +
+        xs[i251] as u64 +
+        xs[i252] as u64 +
+        xs[i253] as u64 +
+        xs[i254] as u64 +
+        xs[i255] as u64 +
+        xs[i256] as u64 +
+        xs[i257] as u64 +
+        xs[i258] as u64 +
+        xs[i259] as u64 +
+        xs[i260] as u64 +
+        xs[i261] as u64 +
+        xs[i262] as u64 +
+        xs[i263] as u64 +
+        xs[i264] as u64 +
+        xs[i265] as u64 +
+        xs[i266] as u64 +
+        xs[i267] as u64 +
+        xs[i268] as u64 +
+        xs[i269] as u64 +
+        xs[i270] as u64 +
+        xs[i271] as u64 +
+        xs[i272] as u64 +
+        xs[i273] as u64 +
+        xs[i274] as u64 +
+        xs[i275] as u64 +
+        xs[i276] as u64 +
+        xs[i277] as u64 +
+        xs[i278] as u64 +
+        xs[i279] as u64 +
+        xs[i280] as u64 +
+        xs[i281] as u64 +
+        xs[i282] as u64 +
+        xs[i283] as u64 +
+        xs[i284] as u64 +
+        xs[i285] as u64 +
+        xs[i286] as u64 +
+        xs[i287] as u64 +
+        xs[i288] as u64 +
+        xs[i289] as u64 +
+        xs[i290] as u64 +
+        xs[i291] as u64 +
+        xs[i292] as u64 +
+        xs[i293] as u64 +
+        xs[i294] as u64 +
+        xs[i295] as u64 +
+        xs[i296] as u64 +
+        xs[i297] as u64 +
+        xs[i298] as u64 +
+        xs[i299] as u64 >= 0
 {
     1
 }
