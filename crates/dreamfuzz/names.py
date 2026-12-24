@@ -17,6 +17,10 @@ FIELDS = {
 }
 ELEMENT = {"Vec<Cell>": "Cell", "Vec<i64>": "i64", "Rows": "Four", "Four": "i64", "[i64]": "i64", "[Cell]": "Cell"}
 SPELLED = {"Rows": "[[i64; 4]; 5]", "Four": "[i64; 4]"}
+GIVEN = {
+    "World": [("cell_of", ("cells", None), "Cell"), ("one_of", ("one",), "Cell")],
+    "Cell": [("item_of", ("items", None), "i64"), ("pair_of", ("inner",), "Pair"), ("four_of", ("four",), "Four"), ("items_of", ("items",), "Vec<i64>")],
+}
 SLICED = {"Vec<Cell>": "[Cell]", "Vec<i64>": "[i64]", "[i64]": "[i64]", "[Cell]": "[Cell]", "Four": "[i64]"}
 
 PRELUDE = """struct Pair { a: i64, b: i64 }
@@ -65,6 +69,15 @@ fn turn(mut c: Cell, n: i64) {
     c.n = mixed(c.n, n)
     c.inner.b += c.n
     for mut x in mut c.items { x = mixed(x, n) }
+}
+fn cell_of(mut w: World, i: usize) -> mut Cell { w.cells[i] }
+fn one_of(mut w: World) -> mut Cell { w.one }
+fn item_of(mut c: Cell, i: usize) -> mut i64 { c.items[i] }
+fn pair_of(mut c: Cell) -> mut Pair { c.inner }
+fn four_of(mut c: Cell) -> mut [i64; 4] { c.four }
+fn items_of(mut c: Cell) -> mut Vec<i64> {
+    c.n = mixed(c.n, 1)
+    c.items
 }
 fn meet(mut c: Cell, mut d: Cell) {
     c.n = mixed(c.n, d.n)
@@ -182,6 +195,15 @@ class Run:
             if name.dead:
                 raise Broken(p[1])
             return name, name.path, name.begins, name.size
+        if kind == "given":
+            at = self.index(p[4]) if p[4] else None
+            name, path, _, _ = self.touches(p[1], True)
+            if p[2] == "items_of":
+                self.put(path + ("n",), mixed(self.get(path + ("n",)), 1))
+            path = path + tuple(at if step is None else step for step in p[3])
+            if at is not None and at >= len(self.get(path[:-1])):
+                raise Stopped
+            return name, path, 0, None
         name, path, begins, size = self.place(p[1])
         if kind == "field":
             return name, path + (p[2],), 0, None
@@ -264,6 +286,8 @@ def shown_place(p):
         return p[1]
     if p[0] == "field":
         return f"{shown_place(p[1])}.{p[2]}"
+    if p[0] == "given":
+        return f"{p[2]}(mut {shown_place(p[1])}{', ' + shown_index(p[4]) if p[4] else ''})"
     if p[0] == "index":
         return f"{shown_place(p[1])}[{shown_index(p[2])}]"
     return f"{shown_place(p[1])}[{shown_index(p[2]) if p[2] else ''}..{shown_index(p[3]) if p[3] else ''}]"
@@ -346,8 +370,11 @@ class Gen:
             return ("n", r.randrange(min(most, 6)))
         return ("v", r.choice(self.numbers)) if r.random() < 0.85 else ("+", r.choice(self.numbers), 1)
 
-    def grown(self, p, t):
+    def grown(self, p, t, changes):
         r = self.r
+        if changes and t in GIVEN and r.random() < 0.15:
+            by, steps, of = r.choice(GIVEN[t])
+            return ("given", p, by, steps, self.index(6) if None in steps else ()), of
         if t in FIELDS:
             f = r.choice([f for f in FIELDS[t] if f != "maybe"] if t == "World" else list(FIELDS[t]))
             if t == "World" and r.random() < 0.5:
@@ -369,7 +396,7 @@ class Gen:
             while True:
                 if t == want or want is None and p[0] != "root" and r.random() < 0.45 and t != "World":
                     return p, t
-                more = self.grown(p, t)
+                more = self.grown(p, t, changes)
                 if more is None:
                     break
                 p, t = more
@@ -575,9 +602,9 @@ class Gen:
         inner = self.inside(size)
 
         def one(run):
-            v = run.value(e)
+            v = run.value(("mix", ("read", p), e))
             _, path, _, _ = run.touches(p, True)
-            run.put(path, mixed(run.get(path), v))
+            run.put(path, v)
 
         def does(run, body):
             held = [run.names[w] for w in words((p, e)) if w in run.names]

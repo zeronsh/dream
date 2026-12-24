@@ -820,7 +820,7 @@ impl<'a> Fcx<'a> {
     pub fn is_place(&self, e: ExprId) -> bool {
         match self.body.exprs[e].kind {
             ExprKind::Local(_) => true,
-            ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.body.exprs[b].ty.kind(), TyKind::Slice(_) | TyKind::Str),
+            ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.shallow_ty(b).kind(), TyKind::Slice(_) | TyKind::Str | TyKind::MutRef(_)),
             ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::Behind, b) => self.is_place(b),
             ExprKind::Const(..) | ExprKind::Coerce(Coercion::Through, _) => true,
             _ => false,

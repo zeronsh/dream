@@ -959,6 +959,9 @@ impl<'a> Fcx<'a> {
     pub fn names_a_place(&self, mut e: ExprId) -> bool {
         while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } | ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) = self.body.exprs[e].kind {
             e = b;
+            if let TyKind::MutRef(_) = self.shallow_ty(e).kind() {
+                return true;
+            }
         }
         matches!(self.body.exprs[e].kind, ExprKind::Local(_) | ExprKind::Coerce(Coercion::Through, _) | ExprKind::Intrinsic { .. })
     }

@@ -1,0 +1,34 @@
+struct Pair { a: i64, b: i64 }
+
+struct Cell { inner: Pair, all: Vec<Pair>, last: Option<Pair> }
+
+struct World { cells: Vec<Cell> }
+
+fn cell_of(mut w: World, i: usize) -> mut Cell { w.cells[i] }
+
+fn main()
+    needs Out, Alloc
+{
+    let one = Cell {
+        inner: Pair { a: 1, b: 2 },
+        all: [Pair { a: 3, b: 4 }],
+        last: Some(Pair { a: 5, b: 6 })
+    }
+    var w = World { cells: [move one] }
+    let pair = mut cell_of(mut w, 0).inner
+    pair.a = 10
+    let Pair { a, b } = mut cell_of(mut w, 0).all[0]
+    a = 30
+    b += a
+    match cell_of(mut w, 0).inner { Pair { mut b, .. } => b = 20 }
+    match cell_of(mut w, 0).last {
+        Some(mut p) => p.a = 50
+        None => {}
+    }
+    if cell_of(mut w, 0).last is Some(mut p) { p.b = 60 }
+    let Some(mut p) = cell_of(mut w, 0).last else { return }
+    p.a += 1
+    let (x, y) = (p.a, p.b)
+    let c = w.cells[0]
+    Out.println("{c.inner.a} {c.inner.b} {c.all[0].a} {c.all[0].b} {x} {y}")
+}

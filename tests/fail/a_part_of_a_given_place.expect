@@ -1,0 +1,132 @@
+error[E0507]: `this value` cannot be changed
+ --> tests/fail/a_part_of_a_given_place.dream:7:30
+  |
+7 | fn one(w: World) { match mut see(w, 0).inner { Pair { a, b } => { a = 7; b = 8 } } }
+  |                              ^^^^^^^^^^^^^^^
+  = it is a read-only view of something else
+
+error[E0507]: `inner.a` cannot be changed
+ --> tests/fail/a_part_of_a_given_place.dream:8:66
+  |
+8 | fn two(w: World) { match mut see(w, 0) { Cell { inner, .. } => { inner.a = 7 } } }
+  |                                                 -----            ^^^^^^^
+  |                                                 |
+  |                                                 bound by this pattern; write `mut inner` in it to change it
+  = try: fn two(w: World) { match mut see(w, 0) { Cell { mut inner, .. } => { inner.a = 7 } } }
+
+error[E0502]: the collection changes while a `for` loop is running over it
+  --> tests/fail/a_part_of_a_given_place.dream:13:46
+   |
+13 |     for mut p in mut cell_of(mut w, 0).all { w.cells.clear(); p.a = 1 }
+   |                      ---------------------   ^^^^^^^ `clear` may change `w` here
+   |                      |           |
+   |                      |           the collection borrows `w` exclusively here
+   |                      the loop reads it here before every iteration
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `p` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:13:63
+   |
+13 |     for mut p in mut cell_of(mut w, 0).all { w.cells.clear(); p.a = 1 }
+   |                                  -           -------          ^^^^^^^
+   |                                  |           |
+   |                                  |           `clear` may change `w` here
+   |                                  `p` borrows `w` exclusively here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `p` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:19:62
+   |
+19 |     if cell_of(mut w, 0).m is Some(mut p) { w.cells.clear(); p.a = 1 }
+   |                    -                        -------          ^^^^^^^
+   |                    |                        |
+   |                    |                        `clear` may change `w` here
+   |                    `p` borrows `w` exclusively here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `e` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:27:5
+   |
+25 |     let e = mut elements(mut w, 0)[1];
+   |                              - `e` borrows `w` exclusively here
+26 |     w.cells.clear();
+   |     ------- `clear` may change `w` here
+27 |     e.a = 1
+   |     ^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:33:75
+   |
+33 |     match mut elements(mut w, 0)[1] { Pair { a, b } => { w.cells.clear(); a = 1 } }
+   |                            -                             -------          ^^^^^
+   |                            |                             |
+   |                            |                             `clear` may change `w` here
+   |                            `a` borrows `w` exclusively here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:39:78
+   |
+39 |     match mut cell_of(mut w, 0).all[1] { Pair { a, b } => { w.cells.clear(); a = 1 } }
+   |                           -                                 -------          ^^^^^
+   |                           |                                 |
+   |                           |                                 `clear` may change `w` here
+   |                           `a` borrows `w` exclusively here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:46:51
+   |
+45 |     match mut cell_of(mut w, 0).all[1..] {
+   |                           - `a` borrows `w` exclusively here
+46 |         [Pair { a, b }, ..] => { w.cells.clear(); a = 1 },
+   |                                  -------          ^^^^^
+   |                                  |
+   |                                  `clear` may change `w` here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:56:5
+   |
+54 |     let Pair { a, b } = mut cell_of(mut w, 0).all[1];
+   |                                         - `a` borrows `w` exclusively here
+55 |     w.cells.clear();
+   |     ------- `clear` may change `w` here
+56 |     a = 1
+   |     ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:64:5
+   |
+62 |     let Some(mut a) = cell_of(mut w, 0).m else { return };
+   |                                   - `a` borrows `w` exclusively here
+63 |     w.cells.clear();
+   |     ------- `clear` may change `w` here
+64 |     a.a = 1
+   |     ^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:70:77
+   |
+70 |     match cell_of(mut w, 0).inner { Pair { mut a, b } => { w.cells.clear(); a = 1 } }
+   |                       -                                    -------          ^^^^^
+   |                       |                                    |
+   |                       |                                    `clear` may change `w` here
+   |                       `a` borrows `w` exclusively here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `p` points into something that has changed
+  --> tests/fail/a_part_of_a_given_place.dream:84:5
+   |
+82 |     let p: view Vec<Pair> = cell_of(mut w, 0).all;
+   |                                         - `p` borrows `w` exclusively here
+83 |     w.cells.clear();
+   |     ------- `clear` may change `w` here
+84 |     p.len
+   |     ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+13 errors; `dream explain E0507` tells more

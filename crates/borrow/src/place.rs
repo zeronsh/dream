@@ -13,12 +13,15 @@ impl<'a> Checker<'a> {
         match self.b.exprs[e].kind {
             ExprKind::Local(_) => true,
             ExprKind::Const(..) => !self.is_copy(self.ty(e)),
-            ExprKind::Field(b, _) => self.is_place(b),
-            ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.ty(b).kind(), TyKind::Slice(_) | TyKind::Str),
+            ExprKind::Field(b, _) => self.is_place(b) || self.gives_a_place(b) || is_view(self.ty(b)),
+            ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || self.gives_a_place(b) || matches!(self.ty(b).kind(), TyKind::Slice(_) | TyKind::Str | TyKind::View(_)),
             ExprKind::Coerce(Coercion::Through, _) => true,
             ExprKind::Coerce(c, b) => self.reborrows(c, e, b) && self.is_place(b),
             _ => false,
         }
+    }
+    fn gives_a_place(&self, e: ExprId) -> bool {
+        matches!(self.ty(e).kind(), TyKind::MutRef(t) if !matches!(t.kind(), TyKind::Slice(_))) && !matches!(self.b.exprs[e].kind, ExprKind::Intrinsic { op: Intrinsic::RefPlace, .. })
     }
     pub fn reborrows(&self, c: Coercion, e: ExprId, b: ExprId) -> bool {
         !matches!(c, Coercion::StrToString | Coercion::SliceToVec) && self.lends_place(c, e, b)
@@ -160,7 +163,7 @@ impl<'a> Checker<'a> {
         {
             let pointer = self.read(self.b.expr_lists[args][0]);
             Place { reach: Reach::Exclusive, ..self.pointee(pointer, self.ty(e), e) }
-        } else if matches!(self.ty(e).kind(), TyKind::MutRef(t) if !matches!(t.kind(), TyKind::Slice(_))) && !matches!(self.b.exprs[e].kind, ExprKind::Intrinsic { op: Intrinsic::RefPlace, .. }) {
+        } else if self.gives_a_place(e) {
             self.given_place(e)
         } else {
             self.temp(e)

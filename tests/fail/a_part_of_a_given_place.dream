@@ -1,0 +1,87 @@
+struct Pair { a: i64, b: i64 }
+struct Cell { inner: Pair, all: Vec<Pair>, m: Option<Pair> }
+struct World { cells: Vec<Cell> }
+fn see(w: World, i: usize) -> view Cell { w.cells[i] }
+fn cell_of(mut w: World, i: usize) -> mut Cell { w.cells[i] }
+fn elements(mut w: World, i: usize) -> mut [Pair] { w.cells[i].all }
+fn one(w: World) { match mut see(w, 0).inner { Pair { a, b } => { a = 7; b = 8 } } }
+fn two(w: World) { match mut see(w, 0) { Cell { inner, .. } => { inner.a = 7 } } }
+
+fn four(mut w: World)
+    needs Alloc
+{
+    for mut p in mut cell_of(mut w, 0).all { w.cells.clear(); p.a = 1 }
+}
+
+fn five(mut w: World)
+    needs Alloc
+{
+    if cell_of(mut w, 0).m is Some(mut p) { w.cells.clear(); p.a = 1 }
+}
+
+fn six(mut w: World)
+    needs Alloc
+{
+    let e = mut elements(mut w, 0)[1];
+    w.cells.clear();
+    e.a = 1
+}
+
+fn seven(mut w: World)
+    needs Alloc
+{
+    match mut elements(mut w, 0)[1] { Pair { a, b } => { w.cells.clear(); a = 1 } }
+}
+
+fn eight(mut w: World)
+    needs Alloc
+{
+    match mut cell_of(mut w, 0).all[1] { Pair { a, b } => { w.cells.clear(); a = 1 } }
+}
+
+fn nine(mut w: World)
+    needs Alloc
+{
+    match mut cell_of(mut w, 0).all[1..] {
+        [Pair { a, b }, ..] => { w.cells.clear(); a = 1 },
+        _ => {}
+    }
+}
+
+fn ten(mut w: World)
+    needs Alloc
+{
+    let Pair { a, b } = mut cell_of(mut w, 0).all[1];
+    w.cells.clear();
+    a = 1
+}
+
+fn eleven(mut w: World)
+    needs Alloc
+{
+    let Some(mut a) = cell_of(mut w, 0).m else { return };
+    w.cells.clear();
+    a.a = 1
+}
+
+fn twelve(mut w: World)
+    needs Alloc
+{
+    match cell_of(mut w, 0).inner { Pair { mut a, b } => { w.cells.clear(); a = 1 } }
+}
+
+fn read_one(mut w: World) -> i64
+    needs Alloc
+{
+    match cell_of(mut w, 0).m { Some(p) => { w.cells.clear(); p.a }, None => 0 }
+}
+
+fn read_two(mut w: World) -> usize
+    needs Alloc
+{
+    let p: view Vec<Pair> = cell_of(mut w, 0).all;
+    w.cells.clear();
+    p.len
+}
+
+fn main() {}
