@@ -37,7 +37,7 @@ impl<'a> Fcx<'a> {
                     self.mark(place, Mode::Mut, &mut marks);
                     consume(value, &mut marks);
                 }
-                ExprKind::AssignOp { place, .. } | ExprKind::Is(place, Mode::Mut, _) => self.mark(place, Mode::Mut, &mut marks),
+                ExprKind::AssignOp { place, .. } | ExprKind::Is(place, Mode::Mut, _) | ExprKind::Coerce(Coercion::ToMut, place) => self.mark(place, Mode::Mut, &mut marks),
                 ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode != Mode::Read).for_each(|a| self.mark(a.value, a.mode, &mut marks)),
                 ExprKind::Adt { fields, base, .. } => {
                     b.field_inits[fields].iter().for_each(|a| self.mark(a.value, a.mode, &mut marks));

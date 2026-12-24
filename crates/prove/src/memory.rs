@@ -570,7 +570,8 @@ impl<'p> Shared<'p> {
             ExprKind::Intrinsic { op, .. } => self.condition_of(op, e.ty).is_some(),
             ExprKind::Call { args, .. } if b.args[args].iter().any(|a| a.mode == Mode::Mut && self.changes_a_part(b, a.value)) => true,
             ExprKind::FnItem(..) if model_of(e.ty).is_some_and(&stated) => true,
-            ExprKind::Adt { .. } => self.promises_memory(e.ty),
+            ExprKind::Adt { fields, .. } => self.promises_memory(e.ty) || b.field_inits[fields].iter().any(|x| x.mode == Mode::Mut && self.changes_a_part(b, x.value)),
+            ExprKind::Coerce(Coercion::ToMut, place) => self.changes_a_part(b, place),
             ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => self.changes_a_part(b, place),
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => self.changes_a_part(b, scrut) || b.arms[arms].iter().any(|a| self.opens_a_part(b, a.pat)),
             ExprKind::Is(scrut, Mode::Mut, pat) => self.changes_a_part(b, scrut) || self.opens_a_part(b, pat),
@@ -3721,7 +3722,9 @@ impl<'p> Exec<'_, 'p> {
             match e.kind {
                 ExprKind::Intrinsic { op, args, .. } => b.expr_lists[args].iter().filter(|a| op.is_address() || !is_a_number(**a)).for_each(|a| note(*a)),
                 ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Mut || !is_a_number(a.value)).for_each(|a| note(a.value)),
+                ExprKind::Coerce(Coercion::ToMut, base) => note(base),
                 ExprKind::Slice { base, .. } | ExprKind::Coerce(_, base) if !is_a_number(base) => note(base),
+                ExprKind::Adt { fields, .. } => b.field_inits[fields].iter().filter(|x| x.mode == Mode::Mut).for_each(|x| note(x.value)),
                 _ => {}
             }
         }

@@ -300,6 +300,7 @@ impl Changes {
                     }
                 }
             }
+            ExprKind::Coerce(Coercion::ToMut, x) => self.note(b, x, fixed_length(b.ty(x))),
             ExprKind::Adt { fields, .. } => {
                 for x in &b.field_inits[fields] {
                     if x.mode == Mode::Mut {
