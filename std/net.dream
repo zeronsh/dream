@@ -721,6 +721,10 @@ fn whole_seconds(time: Duration) -> i32 {
     max(min((time.nanos +| 999_999_999) / 1_000_000_000, 32767), 1) as i32
 }
 
+fn answer_limit(time: Duration) -> i32 {
+    max(min(time.nanos / sys.unit_of_answer_limit(), 0x7fff_ffff), 1) as i32
+}
+
 fn apply(fd: usize, setting: Setting)
     fails IoError
 {
@@ -735,7 +739,7 @@ fn apply(fd: usize, setting: Setting)
             tune(fd, KeepsAlive, 1)?
         }
         AnswerWithin(limit) => {
-            tune(fd, AnswerLimit, max(limit.nanos / sys.unit_of_answer_limit(), 1) as i32)?
+            tune(fd, AnswerLimit, answer_limit(limit))?
         }
         LingerFor(limit) => {
             let given = [

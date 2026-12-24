@@ -1,0 +1,38 @@
+use std.address.{Address, Ip}
+use std.time.{Duration, millis}
+
+const SENT: usize = 200_000
+
+fn work(limit: Duration) -> usize
+    needs Net, Clock
+    fails IoError
+{
+    let door = Net.listen(Address { ip: Ip.LOCAL, port: 0 })?
+    defer Net.unlisten(move door)
+    let near = Net.connect(Net.listens_at(door)?)?
+    defer Net.close(move near)
+    let far = Net.accept(door)?
+    defer Net.close(move far)
+    Net.set(Stream(far), ReceiveRoom(4096))?
+    Net.set(Stream(near), SendRoom(4 * SENT))?
+    Net.set(Stream(near), AnswerWithin(limit))?
+    let bytes = [7u8; SENT]
+    Net.write_all(near, bytes)?
+    Clock.pause(millis(700))
+    var into = [0u8; 65536]
+    var got = 0usize
+    while got < SENT {
+        let n = Net.read(far, mut into)?
+        if n == 0 { break }
+        got += n
+    }
+    got
+}
+
+fn main()
+    needs Out, Net, Clock
+{
+    for limit in [millis(4_294_967_297), Duration.MAX] {
+        Out.println("{try work(limit):?}")
+    }
+}
