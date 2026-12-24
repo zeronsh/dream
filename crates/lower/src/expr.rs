@@ -841,7 +841,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !(3..=MOST_COMPARED_WHOLE).contains(&l.size) || self.b.dead() {
             return;
         }
-        let (p, one) = (self.pointer(at), self.b.size(1));
+        let (p, one) = (self.pointer(at), self.b.iconst(Type::I64, 1));
         self.b.emit(dream_ir::Inst::Valid(p, one, l.size as u32));
     }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
