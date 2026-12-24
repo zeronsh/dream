@@ -497,6 +497,50 @@ test "a body that is read as it comes" {
     })?
 }
 
+test "a body that stops coming ends the wait of who reads it" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings { streams: true, body_time: seconds(7) }, |at, seen| {
+        let socket = Net.connect(at)?
+        defer Net.close(move socket)
+        let start = Io.now().nanos
+        Net.write_all(socket, "POST /upload {H}Content-Length: 9\r\n\r\nabc".bytes())?
+        var all: Vec<u8> = []
+        let done = Io.within(seconds(60), || Net.read_to_end(socket, mut all, 1000)?)?
+        expect done is Some(_) && all.starts_with(b"HTTP/1.1 408 ")
+        expect Io.now().nanos - start < seconds(8).nanos as u64
+    })?
+    expect net.open_sockets() == 0
+}
+
+test "a connection on which a request could not be sent whole is not used again" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    Io.both(
+        || {
+            let socket = Net.accept(listener)?
+            defer Net.close(move socket)
+            var block = [0u8; 1000]
+            expect Net.read(socket, mut block)? > 0
+            Net.write_all(socket, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")?
+            Io.sleep(seconds(1))?
+        },
+        || {
+            var c = Connection.open("127.0.0.1", at.port)?
+            defer c.close()
+            net.fail_at(Step.Writing, 1, IoError.Other(105))
+            let answer = c.exchange(Call { method: "POST", body: b"x".repeat(50000) })?
+            net.stop_failing()
+            expect answer.body == b"ok" && !c.can_be_used()
+        }
+    )?
+}
+
 test "failures of the network end one connection, not the server" {
     for round in 0..300u32 {
         provide Io = TaskIo.with_fake_time()

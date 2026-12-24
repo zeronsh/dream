@@ -1,5 +1,5 @@
 use std.address.Address
-use std.fakenet.FakeNet
+use std.fakenet.{FakeNet, Weather}
 use http.hpack.{Keep, Table, write_field}
 use http.{HttpError, Reply, Request, Settings, serve}
 use std.net.Net
@@ -17,6 +17,11 @@ fn answer(request: Request, mut reply: Reply)
         reply.flush()?
         Io.sleep(seconds(2))?
         reply.write(b"two")?
+        return
+    }
+    if request.path == "/long" {
+        for _ in 0..4000usize { reply.write(b"x")? }
+        reply.write(b"end")?
         return
     }
     reply.text("done")?
@@ -119,6 +124,29 @@ test "who is served when a server stops gets the whole answer, who only waits is
     expect slow.millis - start >= 2500 && slow.millis - start < 2600
     expect halves.text.contains("one ") && halves.text.ends_with("two\r\n0\r\n\r\n")
     expect took >= 2500 && took < 3100
+}
+
+fn read_late(at: Address) -> Vec<u8>
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let socket = Net.connect(at)?
+    defer Net.close(move socket)
+    Net.write_all(socket, b"GET /long HTTP/1.1\r\nHost: a\r\n\r\n")?
+    try Io.sleep(seconds(2))
+    var all: Vec<u8> = []
+    Net.read_to_end(socket, mut all, 100_000)?
+    all
+}
+
+test "who reads slowly gets the whole answer though the server stops" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { room: 1000 })
+    provide Net = net.handler()
+    let (heard, took) = stopped_after_a_second(Settings {}, |at| try read_late(at))?
+    let all = heard?
+    expect all.ends_with(b"end") && all.len > 4000
+    expect took >= 2000 && took < 3000
 }
 
 test "a server that stops waits only so long" {
