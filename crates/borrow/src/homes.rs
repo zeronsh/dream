@@ -4,7 +4,7 @@ use crate::props;
 use crate::sets::Set;
 use crate::state::{Cell, Val};
 use crate::token::{NOWHERE, Token};
-use dream_base::sym;
+use dream_base::{Span, sym};
 use dream_thir::*;
 
 impl<'a> Checker<'a> {
@@ -21,6 +21,9 @@ impl<'a> Checker<'a> {
         }
         let stored = crate::shared::storable(self.p, self.props_for(t), t);
         self.props(stored) & props::GROWS != 0
+    }
+    fn hands_grown(&mut self, t: Ty) -> bool {
+        self.props(t) & props::HANDS != 0 || self.shares_grown(t)
     }
     fn home_of(&mut self, op: &Operand) -> Set {
         if op.mode != Mode::Read || !self.shares_grown(op.ty) {
@@ -71,9 +74,24 @@ impl<'a> Checker<'a> {
         sig.is_some_and(|s| Builder { p: self.p, props: &mut self.s.props }.needs_alloc(s))
     }
 
-    pub fn hands_alloc(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
+    fn is_handed_over(&self, needs: &[Ty]) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
-        self.needs_alloc(sig) || matches!(callee, Callee::Value(_)) && self.handed_over(callee, sig).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+        needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+    }
+    pub fn hands_alloc(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
+        self.needs_alloc(sig) || matches!(callee, Callee::Value(_)) && self.is_handed_over(self.handed_over(callee, sig))
+    }
+    fn handed_region(&mut self) -> Option<Set> {
+        let run = self.runs.last()?;
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        let handler = self.b.closures[run.closure].given.iter().find(|g| matches!(g.0.kind(), TyKind::Service(d, _) if Some(d) == alloc))?.1;
+        Some(self.token(Token::Region { handler }))
+    }
+    pub fn check_made_with_handed(&mut self, home: Set, span: Span) {
+        let Some(here) = self.handed_region() else { return };
+        if let Some(foreign) = self.outside(home, here) {
+            self.report_made_with_own(foreign, span);
+        }
     }
 
     pub fn param_home(&mut self, l: LocalId, mode: Mode) -> Set {
@@ -81,7 +99,7 @@ impl<'a> Checker<'a> {
             return self.alloc_region();
         }
         let is_callback = self.is_callback(self.b.locals[l].ty);
-        if mode == Mode::Read && !is_callback && !self.shares_grown(self.b.locals[l].ty) {
+        if mode == Mode::Read && !is_callback && !self.hands_grown(self.b.locals[l].ty) {
             return Set::EMPTY;
         }
         let (contract, is_handler) = Flows::contract(self.p, self.def);
@@ -102,7 +120,7 @@ impl<'a> Checker<'a> {
         }
         let Some(declared) = sig.params.get(at) else { return true };
         let mut told = self.s.props.within(sig.generics.bounds.clone());
-        told.of(self.p, declared.ty) & props::SHARED != 0
+        told.of(self.p, declared.ty) & (props::SHARED | props::HANDS) != 0
     }
 
     fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
@@ -122,6 +140,7 @@ impl<'a> Checker<'a> {
             return self.grows(c.ret, Mode::Read) || c.fails.iter().any(|t| self.grows(*t, Mode::Read)) || self.changes_grown(t);
         }
         match flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
+            Some(ft) if ft.kind == FnKind::Owned && self.is_handed_over(ft.needs) => false,
             Some(ft) => self.grows(ft.ret, Mode::Read) || ft.fails.iter().any(|t| self.grows(*t, Mode::Read)) || self.changes_grown(t),
             None => false,
         }
@@ -169,7 +188,7 @@ impl<'a> Checker<'a> {
         homes
     }
     fn hands_on(&mut self, t: Ty, mode: Mode) -> bool {
-        if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
+        if mode == Mode::Read { self.hands_grown(t) } else { self.grows(t, mode) }
     }
     pub fn is_callback_operand(&self, op: &Operand) -> bool {
         let t = if let TyKind::View(x) = op.ty.kind() { x } else { op.ty };
@@ -184,7 +203,8 @@ impl<'a> Checker<'a> {
             let here = self.alloc_region();
             homes = self.union(homes, here);
         }
-        let from = first - matches!(callee, Callee::Value(_)) as usize;
+        let handed_over = matches!(callee, Callee::Value(_)) && self.hands_alloc(callee, sig);
+        let from = first - (matches!(callee, Callee::Value(_)) && !handed_over) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
             if !op.val.home.is_empty() && (i < first || self.is_callback_operand(&op)) && self.callback_reaches(op.ty) {
@@ -315,7 +335,7 @@ impl<'a> Checker<'a> {
             return t.args.iter().any(|a| self.may_grow(*a, g));
         }
         let Some(tr) = self.p.traits.get(&t.def) else { return true };
-        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
+        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || self.s.props.trait_hands_its_own(self.p, t.def, depth) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
     }
 
     pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {
