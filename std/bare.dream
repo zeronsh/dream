@@ -5,7 +5,8 @@ use std.intrinsics.{
     fn_addr, int_to_ptr, interrupt_addr, on_arm, on_bare, privileged, size_of, slice_from_raw,
     str_from_bytes, thread_ptr
 }
-use std.memory.{Passes, lasting}
+use std.memory.{Passes, aligned, lasting}
+use std.ptr.place_until_called
 use std.paging
 use std.paging.Access
 use std.rt.panic
@@ -650,6 +651,7 @@ pub struct Lines {
     at: usize
     handlers: usize
     borrows: [move fn(); 0]
+    invariant aligned<Handlers>(handlers) && lasting(int_to_ptr<Handlers>(handlers), 1)
 }
 
 fn environment_of_line() -> usize {
@@ -708,7 +710,7 @@ pub fn interrupts<T, E>(body: once fn(mut Lines) -> T fails E) -> T
 {
     let came = hold_back()
     var handlers = Handlers {}
-    let held = addr_of_mut(mut handlers)
+    let held = place_until_called(mut handlers)
     var lines = Lines { at: 0, handlers: held.address(), borrows: [] }
     lines.at = addr_of(lines).address()
     let before = [line_now(1), line_now(2)]
