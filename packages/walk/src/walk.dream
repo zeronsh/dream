@@ -23,6 +23,7 @@ use std.time.Time
 use std.vec.Vec
 
 const BLOCK_BYTES: usize = 32768
+const MOST_OF_A_REST: usize = BLOCK_BYTES - size_of<Rest>()
 const LONGEST_NAME: usize = 256
 const LONGEST_PLACE: usize = 4096
 const ALONE: usize = 48
@@ -1292,8 +1293,8 @@ impl Worker {
             var filled = 0usize
             var ended = false
             var problem = 0isize
-            while BLOCK_BYTES - filled >= 4096 {
-                let (into, room) = (self.block + filled, BLOCK_BYTES - filled)
+            while MOST_OF_A_REST - filled >= 4096 {
+                let (into, room) = (self.block + filled, MOST_OF_A_REST - filled)
                 let n = if on_macos() && walk.wants_facts {
                     sys.read_folder_fully(fd as usize, into, room)
                 } else {
@@ -2522,6 +2523,29 @@ test "rules above the root, many roots, wide folders" {
         let (folders, files, failures, _) =
             count_all(Walk { roots: [wide, inner, wide, "/no/such"] }, threads)
         expect folders == 3 && files == 2 * (5000 - ones) + 1 && failures == 1
+    }
+}
+
+test "a whole block that another worker takes over" {
+    provide Fs = OsFs {}
+    let root = place_for_test("std-walk-handed")
+    if no_shell() { return }
+    shell("mkdir -p {root}; cd {root}; seq 3000 | xargs touch")?
+    defer shell("rm -rf {root}") else {}
+    for slow in 80usize..100 {
+        for files_stay in [false, true] {
+            provide Alloc = Arena {}
+            var counts = [0usize; 4]
+            Walk { roots: [root], files_stay }.run(mut counts, |mut n, f| {}) |mut n, entry| {
+                n += 1
+                if n == slow * 15 {
+                    let until = steady_nanos() + 3 * ALONE_NANOS
+                    while steady_nanos() < until {}
+                }
+                Continue
+            }
+            expect counts.iter().sum() == 3001
+        }
     }
 }
 
