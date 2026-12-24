@@ -1,0 +1,22 @@
+
+func @ways(v0: i64, v1: b1) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2, v2, v2)
+b1(v4: i64, v5: i64, v6: i64, v7: i64):
+  v8 = add v4, v3
+  br v1, b2, b3
+b2:
+  jump b4(v8, v5, v5)
+b3:
+  jump b4(v8, v8, v5)
+b4(v9: i64, v10: i64, v11: i64):
+  v12 = cmp.ult v8, v0
+  br v12, b1(v9, v10, v11, v7), b5
+b5:
+  v13 = add v9, v10
+  v14 = add v11, v7
+  v15 = add v13, v14
+  ret v15
+}
