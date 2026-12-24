@@ -2,8 +2,8 @@
 
 use std.memory.lasting
 use std.intrinsics.{
-    addr_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, on_freebsd, pause,
-    size_of, unlikely
+    addr_of, align_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, on_freebsd,
+    pause, size_of, unlikely
 }
 use std.lock.{during, holds, refuse_second_time}
 use std.mem.Plain
@@ -35,7 +35,8 @@ struct Head {
     state: u32 = 0
     changes: u32 = 0
     watched: u32 = 0
-    unused: [u32; 9] = [0; 9]
+    gap: u32 = 0
+    unused: [u32; 8] = [0; 8]
 }
 
 @derive(Eq, Debug)
@@ -63,26 +64,34 @@ pub linear struct Shared<T: Plain> {
     invariant lasting(head, 1) && lasting(value, 1)
 }
 
-fn is_head_of(head: Head, size: usize) -> bool { head.mark == MARK && head.size == size as u64 }
+fn gap_before<T>() -> usize { max(align_of<T>(), HEAD) - HEAD }
+
+fn head_of<T>() -> Head { Head { size: size_of<T>() as u64, gap: gap_before<T>() as u32 } }
+
+fn is_head_of<T>(head: Head) -> bool {
+    let own = head_of<T>()
+    head.mark == own.mark && head.size == own.size && head.gap == own.gap
+}
 
 fn prepare<T: Plain>(file: File, start: T)
     needs Fs
     fails IoError, SharedError
 {
-    let whole = (HEAD + size_of<T>()) as u64
+    let whole = (HEAD + gap_before<T>() + size_of<T>()) as u64
     if Fs.size(file)? == whole { return }
     let fd = file.fd as usize
     retrying(|| sys.wait_for_seat(fd, FIRST_SEAT))?
     defer sys.leave_seat(fd, FIRST_SEAT)
     let size = Fs.size(file)?
     if size == whole { return }
-    let head = Head { size: size_of<T>() as u64 }
+    let head = head_of<T>()
     if size > 0 {
         var found = [0u8; HEAD]
         let n = Fs.read_from(file, 0, mut found)?
         if size > whole || found[..n] != [head].as_bytes()[..n] { fail OtherShape }
     }
     Fs.write_all(file, [head].as_bytes())?
+    Fs.write_all(file, [0u8; 4096][..gap_before<T>()])?
     Fs.write_all(file, [start].as_bytes())?
 }
 
@@ -113,7 +122,7 @@ impl<T: Plain> Shared<T> {
         }
         let File { fd } = move file
         let head = int_to_ptr<Head>(at)
-        let shared = Shared { head, value: int_to_ptr<T>(at + HEAD), seat, fd }
+        let shared = Shared { head, value: int_to_ptr<T>(at + HEAD + gap_before<T>()), seat, fd }
         let state = shared.state()
         let now = atomic_load(state)
         if now & SEATS == seat { atomic_cas(state, now, now & AWAITED | ABANDONED) }
@@ -124,9 +133,9 @@ impl<T: Plain> Shared<T> {
         fails IoError, SharedError
     {
         prepare(file, start)?
-        let whole = HEAD + size_of<T>()
+        let whole = HEAD + gap_before<T>() + size_of<T>()
         let at = check(sys.map_writable_file(file.fd as usize, whole))?
-        if !is_head_of(int_to_ptr<Head>(at).peek(), size_of<T>()) {
+        if !is_head_of<T>(int_to_ptr<Head>(at).peek()) {
             sys.unmap_file(at, whole)
             fail OtherShape
         }
@@ -140,7 +149,7 @@ impl<T: Plain> Shared<T> {
     }
     pub fn close(move self) {
         let Shared { head, value, seat, fd } = move self
-        sys.unmap_file(head.address(), HEAD + size_of<T>())
+        sys.unmap_file(head.address(), HEAD + gap_before<T>() + size_of<T>())
         close_file(fd)
     }
 
@@ -374,4 +383,35 @@ fn lose_a_holder(folder: str)
 test "a holder that ended is noticed" {
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|folder| lose_a_holder(folder)?)?
+}
+
+@align(4096)
+@ordered
+struct Sheet { words: [u64; 512] = [7; 512] }
+
+@ordered
+struct Words { words: [u64; 512] = [7; 512] }
+
+fn share_aligned(folder: str)
+    needs Alloc, Fs
+    fails IoError, SharedError
+{
+    let path: String = "{folder}/sheet"
+    let sheet = Shared.open(path, Sheet {})?
+    defer sheet.close()
+    expect sheet.value.address() % align_of<Sheet>() == 0
+    sheet.change(|mut s| s.words[511] = 9)?
+    let again = Shared.open(path, Sheet {})?
+    defer again.close()
+    expect again.read(|s| s.words[0] + s.words[511])? == 16
+    expect try Shared.open(path, Words {}) is Err(OtherShape)
+    let words = Shared.open("{folder}/words", Words {})?
+    defer words.close()
+    expect try Shared.open("{folder}/words", Sheet {}) is Err(OtherShape)
+    expect words.read(|w| w.words[511])? == 7
+}
+
+test "a shared value lies where its type asks" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|folder| share_aligned(folder)?)?
 }
