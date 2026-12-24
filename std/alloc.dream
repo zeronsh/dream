@@ -855,7 +855,7 @@ const SHARED_LARGEST_STEP: usize = 4194304
 @sealed
 pub struct SharedArena {
     table: ptr<Table> = int_to_ptr<Table>(map_memory(SHARED_BYTES))
-    invariant lasting(table, 1)
+    invariant table.address() == 0 || lasting(table, 1)
 }
 
 struct Slot {
@@ -881,6 +881,7 @@ impl SharedArena {
     fn slot(self) -> ptr<Slot>
         ensures lasting(result, 1)
     {
+        if self.table.address() == 0 { panic("this arena was released before") }
         let worker = if on_cores() { thread_ptr().add(WORKER_WORD).load() } else { 0 }
         let me = if worker != 0 { worker } else { thread_ptr().address() }
         var i = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
@@ -1021,9 +1022,11 @@ fn unmap_chunks(first: Chunk) {
 
 impl Release for SharedArena {
     fn release(mut self) {
+        if self.table.address() == 0 { return }
         unmap_chunks(self.table.peek().first)
         if self.table.peek().has_dedicated != 0 { self.release_dedicated() }
         unmap_memory(self.table.address(), SHARED_BYTES)
+        self.table = int_to_ptr<Table>(0)
     }
 }
 
