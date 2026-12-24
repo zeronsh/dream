@@ -27,6 +27,7 @@ struct Work {
     header: Block,
     pre: Block,
     switches: Vec<Block>,
+    forks: Vec<Block>,
     fields: Vec<Field>,
 }
 
@@ -39,6 +40,9 @@ pub fn spread(f: &mut Function, known: &mut Known, m: &Module, cpu: &Cpu) -> boo
         let words: Vec<(Value, Value)> = w.fields.iter().filter_map(|x| read_whole(&mut trial, w.pre, x)).collect();
         if !w.switches.iter().all(|b| ask_in_turn(&mut trial, w.pre, *b, &words)) {
             continue;
+        }
+        for b in &w.forks {
+            choose_at(&mut trial, *b);
         }
         let Some(cycles) = Costs::new(&trial, Known::default().nest(&trial), m).cycles(cpu, w.header) else { continue };
         if w.switches.is_empty() && Costs::new(f, Known::default().nest(f), m).cycles(cpu, w.header).is_some_and(|before| before <= cycles) {
@@ -61,6 +65,7 @@ fn candidates(f: &Function, n: &Nest, m: &Module) -> Vec<Work> {
         let Some(shape) = n.shape[l].as_ref().filter(|x| x.innermost && !n.cold.contains(x.header.0 as usize)) else { continue };
         let blocks = &n.loops.loops[l].blocks;
         let switches: Vec<Block> = blocks.iter().copied().filter(|b| matches!(f.blocks[*b].term, Term::Switch { .. })).collect();
+        let forks: Vec<Block> = blocks.iter().copied().filter(|b| matches!(f.blocks[*b].term, Term::Br { then, els, .. } if then.block == els.block)).collect();
         let narrow = blocks.iter().flat_map(|b| &f.blocks[*b].insts).any(|i| matches!(f.insts[*i].op, Inst::Load(Type::I8 | Type::I16, ..)));
         if switches.iter().any(|b| matches!(f.blocks[*b].term, Term::Switch { val, .. } if waits_for_the_last_turn(&mut s, l, shape.header, val))) {
             continue;
@@ -72,8 +77,8 @@ fn candidates(f: &Function, n: &Nest, m: &Module) -> Vec<Work> {
             s.focus(l);
             fields = fields_of_words(&mut s, alias, l);
         }
-        if !switches.is_empty() || !fields.is_empty() {
-            out.push(Work { header: shape.header, pre: shape.pre, switches, fields });
+        if !switches.is_empty() || !forks.is_empty() || !fields.is_empty() {
+            out.push(Work { header: shape.header, pre: shape.pre, switches, forks, fields });
         }
     }
     out
@@ -191,6 +196,17 @@ fn ask_in_turn(f: &mut Function, pre: Block, b: Block, words: &[(Value, Value)])
         at = els.block;
     }
     true
+}
+
+fn choose_at(f: &mut Function, b: Block) {
+    let Term::Br { cond, then, els, .. } = f.blocks[b].term else { unreachable!() };
+    let pairs: Vec<(Value, Value)> = f.vals[then.args].iter().copied().zip(f.vals[els.args].iter().copied()).collect();
+    let span = f.blocks[b].term_span;
+    let mut e = Emit::new(f, span);
+    let args: Vec<Value> = pairs.into_iter().map(|(x, y)| if x == y { x } else { e.select(cond, x, y) }).collect();
+    e.append_to(b);
+    let args = f.vals.extend(args);
+    f.blocks[b].term = Term::Jump(Target { block: then.block, args });
 }
 
 fn passing(f: &mut Function, to: Target, span: Span) -> Block {
