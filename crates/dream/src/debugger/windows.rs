@@ -53,6 +53,7 @@ unsafe extern "system" {
     fn ContinueDebugEvent(process: u32, thread: u32, how: u32) -> Bool;
     fn GetThreadContext(thread: Handle, into: *mut Context) -> Bool;
     fn SetThreadContext(thread: Handle, from: *const Context) -> Bool;
+    fn VirtualQueryEx(process: Handle, at: u64, into: *mut Pages, len: usize) -> usize;
     fn ReadProcessMemory(process: Handle, at: u64, into: *mut u8, len: usize, done: *mut usize) -> Bool;
     fn WriteProcessMemory(process: Handle, at: u64, from: *const u8, len: usize, done: *mut usize) -> Bool;
     fn FlushInstructionCache(process: Handle, at: u64, len: usize) -> Bool;
@@ -76,7 +77,8 @@ const NOT_HANDLED: u32 = 0x8001_0001;
 const LATER: u32 = 0x4001_0001;
 const BREAKPOINT: u32 = 0x8000_0003;
 const STEPPED: u32 = 0x8000_0004;
-const CRASHES: [u32; 6] = [0xc000_0005, 0xc000_0006, 0xc000_001d, 0xc000_0094, 0xc000_0095, 0xc000_00fd];
+const BAD_ACCESS: u32 = 0xc000_0005;
+const CRASHES: [u32; 6] = [BAD_ACCESS, 0xc000_0006, 0xc000_001d, 0xc000_0094, 0xc000_0095, 0xc000_00fd];
 pub const TRAP: i32 = BREAKPOINT as i32;
 const FOREVER: u32 = u32::MAX;
 const WITH_ITS_CHILDREN: u32 = 1;
@@ -85,6 +87,21 @@ struct Thread {
     process: usize,
     thread: usize,
     number: u32,
+    block: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Pages {
+    at: u64,
+    first: u64,
+    allowed_first: u32,
+    partition: u32,
+    len: u64,
+    state: u32,
+    allowed: u32,
+    kind: u32,
+    rest: u32,
 }
 static THREADS: Mutex<Option<HashMap<i32, Thread>>> = Mutex::new(None);
 static SLIDE: AtomicU64 = AtomicU64::new(0);
@@ -178,14 +195,39 @@ fn note(event: &Event) {
     match event.kind {
         PROCESS_BEGAN => {
             unsafe { CloseHandle(event.about[0] as Handle) };
-            threads.insert(event.thread as i32, Thread { process: event.about[1] as usize, thread: event.about[2] as usize, number: event.process });
+            threads.insert(event.thread as i32, Thread { process: event.about[1] as usize, thread: event.about[2] as usize, number: event.process, block: event.about[5] });
         }
         THREAD_BEGAN => {
             let process = threads.values().find(|t| t.number == event.process).map_or(0, |t| t.process);
-            threads.insert(event.thread as i32, Thread { process, thread: event.about[0] as usize, number: event.process });
+            threads.insert(event.thread as i32, Thread { process, thread: event.about[0] as usize, number: event.process, block: event.about[1] });
         }
         LIBRARY_LOADED => _ = unsafe { CloseHandle(event.about[0] as Handle) },
         _ => {}
+    }
+}
+
+fn is_first_touch(event: &Event) -> bool {
+    const HOW: usize = 4;
+    const ADDRESS: usize = 5;
+    const EXECUTED: u64 = 8;
+    const STACK_OF_THREAD: u64 = 0x1478;
+    const RESERVED: u32 = 0x2000;
+    const COMMITTED: u32 = 0x1000;
+    const READ_WRITE: u32 = 4;
+    if event.code() != BAD_ACCESS || event.about[HOW] == EXECUTED {
+        return false;
+    }
+    let threads = THREADS.lock().unwrap();
+    let Some(t) = threads.as_ref().and_then(|t| t.get(&(event.thread as i32))) else { return false };
+    let process = t.process as Handle;
+    let mut pages = Pages::default();
+    if unsafe { VirtualQueryEx(process, event.about[ADDRESS], &mut pages, size_of::<Pages>()) } == 0 {
+        return false;
+    }
+    match pages.state {
+        COMMITTED => pages.allowed == READ_WRITE,
+        RESERVED => pages.allowed_first == READ_WRITE && Memory { process }.word(t.block + STACK_OF_THREAD).is_some_and(|own| own != pages.first),
+        _ => false,
     }
 }
 
@@ -257,7 +299,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 None => how = NOT_HANDLED,
             },
             EXCEPTION => {
-                if CRASHES.contains(&event.code()) {
+                if CRASHES.contains(&event.code()) && !is_first_touch(&event) {
                     watcher.crashed(id, event.code() as i32);
                 }
                 how = NOT_HANDLED;
