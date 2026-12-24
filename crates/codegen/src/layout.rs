@@ -61,7 +61,7 @@ const LONGEST_TESTS: usize = 12;
 const SMALL_CHANCE: f32 = 0.2;
 const REPEAT_FREQUENCY: f32 = 1.0;
 
-pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
+pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs, small: bool) -> Layout {
     let nb = f.blocks.len();
     let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq: d.freq }).collect();
     let mut target: Vec<u32> = f.succs.raw.iter().map(|s| s.block.0).collect();
@@ -122,8 +122,10 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         };
     }
     place_frame(f, fl, &mut nodes, &mut target, needs);
-    repeat_dispatch(f, fl, &mut nodes, &target);
-    repeat_tests(f, fl, &mut nodes, &target);
+    if !small {
+        repeat_dispatch(f, fl, &mut nodes, &target);
+        repeat_tests(f, fl, &mut nodes, &target);
+    }
     let mut edges: Vec<(f32, u32, u32)> = vec![];
     for (b, d) in f.blocks.iter_enumerated() {
         let last = &f.insts[d.insts.end as usize - 1];

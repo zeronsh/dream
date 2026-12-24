@@ -80,7 +80,7 @@ where
 {
     let (written, halves_lost, needs) = frame::demands(f, a);
     let frame = Frame::plan(f, a, written);
-    let lay = layout(f, fl, a, &needs);
+    let lay = layout(f, fl, a, &needs, small);
     asm.clear();
     let blocks = asm.labels(lay.nodes.len());
     let mut e = Emitter {
