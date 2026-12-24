@@ -1,0 +1,32 @@
+use std.os.{Mapped, MemFs}
+
+fn first() -> u8
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open("letters")?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    mapped.bytes()[50_000]
+}
+
+fn main()
+    needs Out, Fs, Alloc
+    fails IoError
+{
+    var files = MemFs {}
+    files.add("letters", "m".repeat(100_000))
+    {
+        provide Fs = move files
+        Out.println("{try first():?}")
+    }
+    let dir = Fs.create_temporary_dir()?
+    defer Fs.remove_all(dir) else {}
+    Fs.write_text("{dir}/letters", "m".repeat(100_000))?
+    let file = Fs.open("{dir}/letters")?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    Out.println("{mapped.bytes()[50_000]} {mapped.text()?.len}")
+}
