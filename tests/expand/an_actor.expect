@@ -1,9 +1,9 @@
 tests/expand/an_actor.dream:4: @derive(Pack)
-impl<> Pack for Account {
+impl Pack for Account {
     fn pack(self, mut out: Packer)
     needs Alloc
     {
-        self.balance.pack(mut out)
+        pack_as(self.balance, mut out)
     }
     fn unpack(mut from: Unpacker) -> Account
     needs Alloc
@@ -15,21 +15,24 @@ impl<> Pack for Account {
     fn shape(mut out: Shape)
     needs Alloc
     {
-        if !out.enter("an_actor.Account") { return }
+        if !out.enter("{"an_actor"}.{type_name<Account>()}") { return }
         out.write("\{")
         out.write("balance:")
         shape_as<u64>(mut out)
         out.write("\}")
         out.leave()
     }
+    fn image() -> Image<Account> {
+        image_of(true && has_image<u64>(), 0usize + size_of<u64>(), 0usize +| width_of<u64>())
+    }
 }
 
 tests/expand/an_actor.dream:7: @derive(Pack)
-impl<> Pack for Paid {
+impl Pack for Paid {
     fn pack(self, mut out: Packer)
     needs Alloc
     {
-        self.amount.pack(mut out)
+        pack_as(self.amount, mut out)
     }
     fn unpack(mut from: Unpacker) -> Paid
     needs Alloc
@@ -41,12 +44,15 @@ impl<> Pack for Paid {
     fn shape(mut out: Shape)
     needs Alloc
     {
-        if !out.enter("an_actor.Paid") { return }
+        if !out.enter("{"an_actor"}.{type_name<Paid>()}") { return }
         out.write("\{")
         out.write("amount:")
         shape_as<u64>(mut out)
         out.write("\}")
         out.leave()
+    }
+    fn image() -> Image<Paid> {
+        image_of(true && has_image<u64>(), 0usize + size_of<u64>(), 0usize +| width_of<u64>())
     }
 }
 
