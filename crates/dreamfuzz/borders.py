@@ -1,5 +1,7 @@
 import collections, concurrent.futures, json, math, os, pathlib, random, shutil, subprocess, sys, tempfile
 
+from on_wasm import RAISED, raise_heap
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM_FOR_WASM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-borders-"))
@@ -195,6 +197,8 @@ def judge(seed):
         b = subprocess.run([DREAM, "build", "-j", "1", "--no-cache", "--accept-assume", "--target=wasm32-web", *way, "-o", "made.wasm", "made.dream"], cwd=folder, capture_output=True, text=True, timeout=200)
         if b.returncode:
             return seed, f"{folder}: not built {way}: {b.stderr[:900]}"
+        if random.Random(f"{seed}{way}").random() < RAISED:
+            raise_heap(folder / "made.wasm")
         try:
             ran = subprocess.run(["node", "--no-warnings", "test.mjs"], cwd=folder, capture_output=True, text=True, timeout=100)
         except subprocess.TimeoutExpired:

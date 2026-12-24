@@ -758,7 +758,7 @@ pub fn needed(bytes: usize) -> usize
     ensures mine(int_to_ptr<u8>(result), bytes) && ready(int_to_ptr<u8>(result), bytes)
 {
     let at = map(bytes, true)
-    if at < 0 { out_of_memory(bytes) }
+    if at < 0 && at > -4096 { out_of_memory(bytes) }
     at as usize
 }
 

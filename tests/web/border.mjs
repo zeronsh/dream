@@ -35,6 +35,15 @@ const before = app.memory.buffer.byteLength
 for (let i = 0; i < 3000; i++) app.greet("y".repeat(i * 30))
 assert.equal(app.memory.buffer.byteLength, before)
 
+app.memory.grow(32768)
+const long = "ö".repeat(4000000)
+assert.equal(app.same(long), long)
+for (const text of ["", "x", "Zoë", "a".repeat(300), "😀".repeat(50)]) assert.equal(app.greet(text), "hello " + text)
+const halves = [2, 4]
+app.soften(halves)
+assert.deepEqual(halves, [1, 2])
+assert.deepEqual(app.squares([1, 2]), new Float32Array([1, 4]))
+
 assert.throws(() => app.first(""), Panic)
 assert.throws(() => app.twice(1), Panic)
 

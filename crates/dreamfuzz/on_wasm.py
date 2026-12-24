@@ -13,6 +13,9 @@ ENGINES = ["node", "wasmtime"] if WASMTIME else ["node"]
 WAYS = {"debug": ("--debug", []), "fast": ("--release", []), "small": ("--release", ["--small"])}
 LEVELS = [[], [], [], ["--cpu=wasm-relaxed"]]
 BATCH = 100
+MEMORY_SECTION = 5
+PAGES_BELOW_THE_HEAP = 32768
+RAISED = 0.35
 USAGE = """on_wasm.py valid FIRST_SEED COUNT [JOBS]
 on_wasm.py files FILES
 on_wasm.py stand_ins FOLDER"""
@@ -38,6 +41,36 @@ def finished(command, limit=100):
     said = x.stderr.decode(errors="replace")
     head = next((l for l in said.split("\n") if l.strip()), "") if x.returncode else ""
     return 101 if head.startswith("panic: ") else x.returncode, x.stdout.decode(errors="replace"), head
+
+
+def number(bytes, at):
+    n = shift = 0
+    while True:
+        b = bytes[at]
+        n, shift, at = n | (b & 127) << shift, shift + 7, at + 1
+        if b < 128:
+            return n, at
+
+
+def spelled(n):
+    out = bytearray()
+    while n > 127:
+        out.append(n & 127 | 128)
+        n >>= 7
+    return bytes(out + bytes([n]))
+
+
+def raise_heap(module):
+    old = pathlib.Path(module).read_bytes()
+    out, at = [old[:8]], 8
+    while at < len(old):
+        kind = old[at]
+        size, start = number(old, at + 1)
+        body, at = old[start : start + size], start + size
+        if kind == MEMORY_SECTION and body[:2] == b"\x01\x00":
+            body = body[:2] + spelled(max(number(body, 2)[0], PAGES_BELOW_THE_HEAP))
+        out += [bytes([kind]), spelled(len(body)), body]
+    pathlib.Path(module).write_bytes(b"".join(out))
 
 
 def build(source, out, flags):
@@ -66,10 +99,13 @@ def compared(source, wanted=None):
             if b.returncode:
                 kind = "rejected" if "error" in b.stderr and "E0999" not in b.stderr and "panicked" not in b.stderr else "failed"
                 return f"{kind}, wasm {way}: {b.stderr[:400]}"
+            raised = random.Random(f"{way}{source}").random() < RAISED
+            if raised:
+                raise_heap(f"{folder}/{way}.wasm")
             for engine in ENGINES:
                 code, out, head = finished(command(engine, f"{folder}/{way}.wasm"))
                 seen[way, engine] = code, out, head.replace(str(source), pathlib.Path(source).name)
-                counted(f"{way} {engine}")
+                counted(f"{way} {engine}{' raised' * raised}")
         first = seen["fast", "node"]
         for (way, engine), got in seen.items():
             if got[:2] != first[:2]:
@@ -109,6 +145,7 @@ def compiler(args):
     release = any(a in args for a in ["-O", "--release"])
     small = ["--small"] * (release and random.random() < 0.3)
     cpu = random.choice(LEVELS) if release else []
+    raised = random.random() < RAISED
     way = "small" if small else "fast" if release else "debug"
     if args[0] == "build":
         at = args.index("-o") + 1
@@ -116,9 +153,11 @@ def compiler(args):
         args[at] = out + ".wasm"
         done = subprocess.run([DREAM, *args, TARGET, *small, *cpu])
         if done.returncode == 0:
+            if raised:
+                raise_heap(out + ".wasm")
             pathlib.Path(out).write_text("#!/bin/sh\nexec " + " ".join(f"'{c}'" for c in command(engine, out + ".wasm")) + ' "$@"\n')
             os.chmod(out, 0o755)
-            counted(f"{way} {engine}")
+            counted(f"{way} {engine}{' raised' * raised}")
         sys.exit(done.returncode)
     if "-o" in args:
         at = args.index("-o")
@@ -127,7 +166,9 @@ def compiler(args):
         done = subprocess.run([DREAM, "build", *args[1:], TARGET, *small, *cpu, "-o", f"{folder}/x.wasm"])
         if done.returncode:
             sys.exit(done.returncode)
-        counted(f"{way} {engine}")
+        if raised:
+            raise_heap(f"{folder}/x.wasm")
+        counted(f"{way} {engine}{' raised' * raised}")
         ran = subprocess.run(command(engine, f"{folder}/x.wasm"), stderr=subprocess.PIPE, text=True, errors="replace")
         sys.stderr.write(ran.stderr)
         if ran.returncode:

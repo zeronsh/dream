@@ -12,6 +12,7 @@ export class Failure extends Error {
 const lists = { 1: Uint8Array, 2: Int8Array, 3: Uint16Array, 4: Int16Array, 5: Uint32Array, 6: Int32Array, 7: BigUint64Array, 8: BigInt64Array, 9: Float32Array, 10: Float64Array }
 const encoder = new TextEncoder()
 const PAGE = 65536
+const MOST_MEMORY = 65535 * PAGE
 
 class Program {
   objects = [null]
@@ -96,9 +97,10 @@ class Program {
     return object
   }
   lend(bytes) {
-    let at = this.used + 15 & -16
+    let at = Math.ceil(this.used / 16) * 16
     if (at + bytes > this.room_end) {
       const pages = Math.ceil(Math.max(bytes, 2 * (this.room_end - this.room), PAGE) / PAGE)
+      if (this.see().u8.byteLength + pages * PAGE > MOST_MEMORY) throw new RangeError("the memory of the program is full")
       this.room = at = this.memory.grow(pages) * PAGE
       this.room_end = at + pages * PAGE
     }
