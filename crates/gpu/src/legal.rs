@@ -58,6 +58,7 @@ struct Legal<'a> {
     troubles: &'a mut Vec<Trouble>,
     fails: FxHashMap<Trouble, Block>,
     puts_bytes: bool,
+    split: Vec<Root>,
     span: Span,
 }
 
@@ -107,6 +108,7 @@ pub fn legal(m: &Module, id: FuncId, puts_bytes: bool, troubles: &mut Vec<Troubl
         troubles,
         fails: FxHashMap::default(),
         puts_bytes,
+        split,
         span: Span::NONE,
     };
     l.run()?;
@@ -580,14 +582,14 @@ impl Legal<'_> {
             AtomicLoad(ty, p, _) => {
                 self.is_atomic(ty)?;
                 let at = self.word_at(p);
-                let v = self.at_place(p, at, &[Type::I32], |s, root, own| vec![if own { s.b.load(Type::I32, root, 0) } else { s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED)) }])?;
+                let v = self.at_place(p, at, &[Type::I32], |s, root, r| vec![if r.is_own() { s.b.load(Type::I32, root, 0) } else { s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED)) }])?;
                 self.set_one(r, ty, v[0]);
             }
             AtomicStore(v, p, _) => {
                 self.is_atomic(self.old.ty(v))?;
                 let (at, v) = (self.word_at(p), self.low(v));
-                self.at_place(p, at, &[], |s, root, own| {
-                    if own {
+                self.at_place(p, at, &[], |s, root, r| {
+                    if r.is_own() {
                         s.b.store(v, root, 0);
                     } else {
                         s.b.emit(Inst::AtomicStore(v, root, RELAXED));
@@ -598,8 +600,8 @@ impl Legal<'_> {
             AtomicRmw(o, p, v, _) => {
                 self.is_atomic(ty)?;
                 let (at, v) = (self.word_at(p), self.low(v));
-                let old = self.at_place(p, at, &[Type::I32], |s, root, own| {
-                    if !own {
+                let old = self.at_place(p, at, &[Type::I32], |s, root, r| {
+                    if !r.is_own() {
                         return vec![s.b.ins(Inst::AtomicRmw(o, root, v, RELAXED))];
                     }
                     let old = s.b.load(Type::I32, root, 0);
@@ -619,8 +621,8 @@ impl Legal<'_> {
             CmpXchg(p, e, x, _) => {
                 self.is_atomic(ty)?;
                 let (at, e, x) = (self.word_at(p), self.low(e), self.low(x));
-                let old = self.at_place(p, at, &[Type::I32, Type::B1], |s, root, own| {
-                    if !own {
+                let old = self.at_place(p, at, &[Type::I32, Type::B1], |s, root, r| {
+                    if !r.is_own() {
                         let (v, hit) = s.b.ins2(Inst::CmpXchg(root, e, x, RELAXED));
                         return vec![v, hit];
                     }
@@ -826,7 +828,7 @@ impl Legal<'_> {
             Root::Global(g) => self.s.b.ins(Inst::GlobalAddr(g, 0)),
         }
     }
-    fn at_place(&mut self, p: Value, spot: Spot, gives: &[Type], mut f: impl FnMut(&mut Words, Value, bool) -> Vec<Value>) -> Answer<Vec<Value>> {
+    fn at_place(&mut self, p: Value, spot: Spot, gives: &[Type], mut f: impl FnMut(&mut Words, Value, Root) -> Vec<Value>) -> Answer<Vec<Value>> {
         if self.places.lost[p] {
             return self.refuse("reaches memory through an address that comes out of memory");
         }
@@ -853,7 +855,7 @@ impl Legal<'_> {
             }
             let root = self.root(*r);
             let at = self.spotted(p, root, spot);
-            let values = f(&mut self.s, at, matches!(r, Root::Slot(_)));
+            let values = f(&mut self.s, at, *r);
             let Some((end, _)) = &end else { return Ok(values) };
             self.s.b.jump(*end, &values);
             if next.is_some() {
@@ -879,7 +881,7 @@ impl Legal<'_> {
     fn word(&mut self, p: Value, at: Spot, ty: Type, what: Access) -> Answer<Value> {
         let m = Mem::align(4);
         let gives = [ty];
-        let split = self.split.clone();
+        let split = if self.puts_bytes { vec![] } else { self.split.clone() };
         let r = self.at_place(p, at, if let Access::Load = what { &gives } else { &[] }, |s, root, r| match what {
             Access::Load if split.contains(&r) => {
                 let v = s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED));
@@ -978,10 +980,21 @@ impl Legal<'_> {
         self.merge(p, index, own, put)
     }
     fn merge(&mut self, p: Value, index: Value, own: Value, put: Value) -> Answer<()> {
-        let old = self.word(p, Spot::Word(index), Type::I32, Access::Load)?;
-        let kept = self.s.bin(BinOp::AndNot, old, own);
-        let new = self.s.or(kept, put);
-        self.word(p, Spot::Word(index), Type::I32, Access::Store(new))?;
+        let split = self.split.clone();
+        self.at_place(p, Spot::Word(index), &[], |s, root, r| {
+            if split.contains(&r) {
+                let old = s.b.ins(Inst::AtomicLoad(Type::I32, root, RELAXED));
+                let other = s.xor(old, put);
+                let turned = s.and(other, own);
+                s.b.ins(Inst::AtomicRmw(RmwOp::Xor, root, turned, RELAXED));
+                return vec![];
+            }
+            let old = s.b.load(Type::I32, root, 0);
+            let kept = s.bin(BinOp::AndNot, old, own);
+            let new = s.or(kept, put);
+            s.b.store(new, root, 0);
+            vec![]
+        })?;
         Ok(())
     }
 

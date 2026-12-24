@@ -1,6 +1,6 @@
 use std.c.Foreign
 use std.shader
-use std.shader.At
+use std.shader.{At, Scatter}
 use gpu.vulkan.Gpu
 
 const MANY: usize = 1003
@@ -14,14 +14,14 @@ struct Five { all: [u8; 5] }
 struct Six { first: u16, others: [u16; 2] }
 
 @shader.kernel(64)
-fn letters(at: At, mut here: u8, from: [u8]) { here = from[at.index as usize] +% 3 }
+fn letters(at: At, mut here: u8, from: [u8]) { here = from[at.index] +% 3 }
 
 @shader.kernel(64)
-fn halves(at: At, mut here: u16, from: [u8]) { here = from[at.index as usize] as u16 * 257 }
+fn halves(at: At, mut here: u16, from: [u8]) { here = from[at.index] as u16 * 257 }
 
 @shader.kernel(64)
 fn fives(at: At, mut here: Five) {
-    here.all[at.index as usize % 5] +%= at.index as u8
+    here.all[at.index % 5] +%= at.index as u8
     here.all[4] ^= 255
 }
 
@@ -36,13 +36,8 @@ fn parts(at: At, mut here: [u8]) {
     for i in 0..here.len { here[i] = here[i] *% 3 +% (at.index as usize + i) as u8 }
 }
 
-fn run<G>(gpu: Gpu, what: shader.Run<G>)
-    needs Foreign
-{
-    var work = gpu.begin().compute()
-    work.run(what)
-    work.end().send()
-}
+@shader.kernel(64)
+fn turned(at: At, from: [u8], to: Scatter<u8>) { to.put(from.len as u32 - 1 - at.index, from[at.index]) }
 
 fn main()
     needs Foreign, Out, Alloc
@@ -59,23 +54,29 @@ fn main()
     defer some.close()
     var got = [0u8; MANY]
     var right = 0
-    run(gpu, Letters.with(MANY, mut some, from))
+    gpu.run(letters.with(mut some, from))
     gpu.read(some, mut got)
     for i in 0..MANY { right += (got[i] == from[i] +% 3) as usize }
     Out.println("letters {right}")
 
     right = 0
-    run(gpu, Parts.with(MANY / 17, mut some))
+    gpu.run(parts.times(MANY / 17, mut some))
     let before = got
     gpu.read(some, mut got)
     for i in 0..MANY { right += (got[i] == before[i] *% 3 +% (i / 17 + i % 17) as u8) as usize }
     Out.println("parts {right}")
 
+    right = 0
+    gpu.run(turned.times(MANY, from, mut some))
+    gpu.read(some, mut got)
+    for i in 0..MANY { right += (got[MANY - 1 - i] == from[i]) as usize }
+    Out.println("turned {right}")
+
     var some = gpu.buffer([0u16; MANY])
     defer some.close()
     var got = [0u16; MANY]
     right = 0
-    run(gpu, Halves.with(MANY, mut some, from))
+    gpu.run(halves.with(mut some, from))
     gpu.read(some, mut got)
     for i in 0..MANY { right += (got[i] == from[i] as u16 * 257) as usize }
     Out.println("halves {right}")
@@ -85,7 +86,7 @@ fn main()
     defer some.close()
     var got = wanted
     right = 0
-    run(gpu, Fives.with(MANY, mut some))
+    gpu.run(fives.with(mut some))
     gpu.read(some, mut got)
     for i in 0..MANY {
         fives(At { index: i as u32, count: MANY as u32 }, mut wanted[i])
@@ -98,7 +99,7 @@ fn main()
     defer some.close()
     var got = wanted
     right = 0
-    run(gpu, Sixes.with(MANY, mut some))
+    gpu.run(sixes.with(mut some))
     gpu.read(some, mut got)
     for i in 0..MANY {
         sixes(At { index: i as u32, count: MANY as u32 }, mut wanted[i])
