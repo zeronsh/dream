@@ -834,7 +834,8 @@ impl Automaton {
         self.probing = false
         var stops = ByteSet {}
         for b in 0..256usize {
-            if self.table[state as usize + classes[b] as usize] != own { stops.add(b as u8) }
+            let moves = self.table[state as usize + classes[b] as usize] != own
+            if moves || b >= 128 && program.wide_looks { stops.add(b as u8) }
         }
         put(mut self.skips, Skip { state, stretch: Stretch.until(stops) })
         self.skip(program, classes, samples, state, longest, rests)
@@ -934,12 +935,17 @@ impl Matcher {
                 }
             }
             var state = entry & PLACE
-            if i < bytes.len && !wide {
+            let stop = if wide {
+                min(i + ascii_after(bytes, i), bytes.len)
+            } else {
+                min(i + CHUNK, bytes.len)
+            }
+            if i < stop {
                 let table = slice_ptr(cache.forward.table)
                 let classes = slice_ptr(cache.classes)
                 let text = slice_ptr(bytes)
                 let begun = state
-                let stop = min(i + CHUNK, bytes.len)
+                let is_whole = stop - i == CHUNK
                 if last is Some(before) {
                     var end = before
                     while i < stop {
@@ -985,7 +991,7 @@ impl Matcher {
                     continue
                 }
                 if i < bytes.len {
-                    if state != begun { continue }
+                    if state != begun || !is_whole { continue }
                     let Some(k) = cache.forward.skip(
                         program,
                         cache.classes,
@@ -1036,12 +1042,19 @@ impl Matcher {
             if entry & MATCHED != 0 { first = Some(i + 1) }
             if entry & DEAD != 0 { return first }
             var state = entry & PLACE
-            if i > to && !program.wide_looks {
+            let stop = if program.wide_looks {
+                i - ascii_before(bytes, to, i)
+            } else if i - to > CHUNK {
+                i - CHUNK
+            } else {
+                to
+            }
+            if i > stop {
                 let table = slice_ptr(cache.backward.table)
                 let classes = slice_ptr(cache.classes)
                 let text = slice_ptr(bytes)
                 let begun = state
-                let stop = if i - to > CHUNK { i - CHUNK } else { to }
+                let is_whole = i - stop == CHUNK
                 var start = first.or(usize.MAX)
                 while i > stop {
                     entry = table
@@ -1066,7 +1079,7 @@ impl Matcher {
                     continue
                 }
                 if i > to {
-                    if state != begun { continue }
+                    if state != begun || !is_whole { continue }
                     let Some(k) = cache.backward.skip(
                         program,
                         cache.classes,
@@ -1427,6 +1440,37 @@ impl Matcher {
         }
         (start, end)
     }
+}
+
+@inline
+fn ascii_after(bytes: [u8], from: usize) -> usize
+    ensures result <= CHUNK
+{
+    if from >= bytes.len { return 0 }
+    if bytes.len - from >= CHUNK {
+        let block: Simd<u8, 32> = simd_load(slice_ptr(bytes).add(from))
+        let high = block.lanes_gt(simd_splat(127)).mask()
+        return min(high.trailing_zeros() as usize, CHUNK)
+    }
+    var n = 0usize
+    while n < bytes.len - from && bytes[from + n] < 128 { n += 1 }
+    n
+}
+
+@inline
+fn ascii_before(bytes: [u8], floor: usize, to: usize) -> usize
+    ensures result <= CHUNK
+    ensures result <= to
+{
+    if to <= floor || to > bytes.len { return 0 }
+    if to - floor >= CHUNK {
+        let block: Simd<u8, 32> = simd_load(slice_ptr(bytes).add(to - CHUNK))
+        let high = block.lanes_gt(simd_splat(127)).mask()
+        return min(high.leading_zeros() as usize, CHUNK)
+    }
+    var n = 0usize
+    while n < to - floor && bytes[to - n - 1] < 128 { n += 1 }
+    n
 }
 
 fn last_byte(bytes: [u8], from: usize, to: usize, wanted: u8) -> Option<usize> {

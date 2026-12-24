@@ -7,7 +7,7 @@ use kinds.{Kinds, TypeProblem}
 use link.{Link, encoded, link_of}
 use printer.{Look, Printer, Styles}
 use decode.form_of
-use search.{FIRST_BLOCK, Job, PARTS_EACH, SHARE, Task, Worker}
+use search.{FIRST_BLOCK, Job, WINDOW, Worker, holds_zero}
 use std.collections.Deque
 use regex.glob.GlobError
 use walk.ignore.{Rules, git_excludes_file}
@@ -23,6 +23,7 @@ use std.time.Time
 use walk.{Entry, Kind, Stat, Step, usual_workers, Walk}
 
 const HUGE: u64 = 64 << 20
+const SHARED: usize = 4 * WINDOW
 const GROUP: usize = 16
 
 struct Runner {
@@ -355,15 +356,8 @@ fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, expli
     !(plan.quits && runner.worker.found)
 }
 
-fn search_big(
-    plan: Plan,
-    mut runner: Runner,
-    path: [u8],
-    explicit: bool,
-    mut helpers: Vec<Worker>,
-    each: fn(mut Vec<Worker>, [u8], File, Task)
-) -> bool
-    needs Alloc, Fs, Err, Clock, Out
+fn search_big(plan: Plan, mut runner: Runner, path: [u8], explicit: bool) -> bool
+    needs shared Alloc, shared Fs, Err, shared Clock, shared Out
 {
     var place = path.to_vec()
     place.push(0)
@@ -375,38 +369,15 @@ fn search_big(
     }
     defer Fs.close(move file)
     let size = (Fs.size(file) else { 0 }) as usize
-    if size < 4 * SHARE { return false }
-    var first: Vec<u8> = [0; FIRST_BLOCK]
-    let n = Fs.read_from(file, 0, mut first) else { return false }
-    if n < first.len || !(form_of(first, plan.job.coding) is Plain { skip: 0 }) { return false }
+    if size < SHARED { return false }
+    let first = runner.worker.read_first(file) else { return false }
+    if !(form_of(first, plan.job.coding) is Plain { skip: 0 }) { return false }
+    if !explicit && !(plan.found is Text) && holds_zero(file, size, plan.helpers) { return false }
     let look = plan.job.look
-    let shown = shown_path(plan, path)
-    let parts = plan.helpers * PARTS_EACH
-    while helpers.len < parts { helpers.push(Worker {}) }
-    var binary = plan.explicit
-    if !explicit {
-        if !(plan.found is Text) {
-            var i = 0usize
-            for mut helper in mut helpers {
-                let part = size / parts
-                helper.assign(part * i, if i + 1 == parts { size } else { part * (i + 1) })
-                i += 1
-            }
-            each(mut helpers, shown, file, Zeros)
-            if helpers.iter().any(|h| h.binary_at is Some(_)) { return false }
-        }
-        binary = Text
-    }
     runner.worker.printer.target = target_of(!look.link.is_none(), path)
-    let trouble = runner.worker.search_shared(
-        plan.job,
-        shown,
-        first,
-        size,
-        binary,
-        mut helpers,
-        |mut helpers, task| each(mut helpers, shown, file, task)
-    )
+    let binary = if explicit { plan.explicit } else { Text }
+    let shown = shown_path(plan, path)
+    let trouble = runner.worker.search_shared(plan.job, shown, file, size, binary, plan.helpers)
     if trouble is Some(e) { complain(plan, mut runner, path, "{e}") }
     if runner.worker.gave_up() {
         complain(plan, mut runner, path, "the pattern takes too long, a line was given up")
@@ -799,18 +770,9 @@ fn main(args: [str])
                 search_input(plan, mut runners[0])
             }
         }
-        var helpers: Vec<Worker> = []
         var done = false
-        if one_file && plan.helpers > 1 && roots.len == 1 && !flags.unzip {
-            done = search_big(
-                plan,
-                mut runners[0],
-                roots[0],
-                true,
-                mut helpers
-            ) |mut helpers, path, file, task| {
-                helpers.par_change(|mut helper| helper.do_share(plan.job, path, file, task))
-            }
+        if one_file && shares && roots.len == 1 && !flags.unzip {
+            done = search_big(plan, mut runners[0], roots[0], true)
         }
         let is_wanted = !done && roots.len > 0 && !(plan.quits && runners[0].worker.found)
         if is_wanted && in_turn {
@@ -872,15 +834,7 @@ fn main(args: [str])
         large.sort_by(|a, b| b.size.cmp(a.size))
         var first = 0usize
         while first < large.len && large[first].size >= HUGE {
-            let shared = search_big(
-                plan,
-                mut runners[0],
-                large[first].path,
-                false,
-                mut helpers
-            ) |mut helpers, path, file, task| {
-                helpers.par_change(|mut helper| helper.do_share(plan.job, path, file, task))
-            }
+            let shared = search_big(plan, mut runners[0], large[first].path, false)
             if !shared { search_named(plan, mut runners[0], large[first].path, false) }
             first += 1
         }

@@ -95,6 +95,15 @@ struct Held {
     wants_gap: bool
 }
 
+pub struct Shown {
+    out: Vec<u8> = []
+    rows: u64 = 0
+    lines: u64 = 0
+    matches: u64 = 0
+    counted: u64 = 0
+    unseen: usize = 0
+}
+
 pub struct Printer {
     counted: u64 = 0
     unseen: usize = 0
@@ -253,17 +262,38 @@ impl Printer {
         }
     }
 
-    pub fn join(mut self, look: Look, path: [u8], other: Printer)
+    pub fn show_to(self, mut into: Shown)
+        needs Alloc
+    {
+        into.out.clear()
+        into.out.extend(self.out)
+        into.rows = self.rows
+        into.lines = self.lines
+        into.matches = self.matches
+        into.counted = self.counted
+        into.unseen = self.unseen
+    }
+
+    pub fn join(mut self, look: Look, path: [u8], other: Shown)
         needs Alloc, Out, Clock
     {
         if other.rows > 0 && look.names && look.heading { self.head(look, path) }
-        self.out.extend(other.out)
         self.rows += other.rows
         self.lines += other.lines
         self.matches += other.matches
         self.counted += other.counted
         self.unseen += other.unseen
-        self.passes_on(look)
+        if look.alone && !self.holds && other.out.len >= FULL {
+            self.sent += self.out.len - self.mark + other.out.len
+            self.mark = 0
+            self.flush(look)
+            Out.write(other.out)
+            self.opened = true
+            self.wrote = true
+        } else {
+            self.out.extend(other.out)
+            self.passes_on(look)
+        }
     }
 
     pub fn copy(mut self, look: Look, lines: [u8], count: u64)

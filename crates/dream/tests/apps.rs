@@ -441,8 +441,12 @@ fn dgrep_shares_a_large_file_among_threads() {
     par_for(cases.len(), 1, |i| {
         for file in [&whole, &binary, &early, &long] {
             let ran = |threads: &str| Command::new(&dgrep).arg(threads).args(cases[i].split(' ')).arg(file).output().unwrap();
-            let (one, many) = (ran("-j1"), ran("-j5"));
-            assert!(one.status == many.status && one.stdout == many.stdout, "{} {}", cases[i], file.display());
+            let (mapped, read) = (ran("-j1"), ran("--no-mmap"));
+            let wanted = if file == &binary { &mapped } else { &read };
+            for threads in ["-j1", "-j5"] {
+                let got = ran(threads);
+                assert!(got.status == wanted.status && got.stdout == wanted.stdout, "{threads} {} {}", cases[i], file.display());
+            }
         }
     });
 }

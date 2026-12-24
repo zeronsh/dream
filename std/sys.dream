@@ -654,6 +654,18 @@ pub fn forget_pages(at: usize, bytes: usize) {
     }
 }
 
+@inline
+pub fn forget_file(at: usize, bytes: usize) {
+    if on_wasm() || on_bare() || on_windows() { return }
+    let (at, bytes) = whole_pages(at, bytes)
+    if bytes == 0 { return }
+    if on_bsd() {
+        c_call("madvise", at, bytes, 4, 0, 0, 0)
+    } else {
+        linux(28, at, bytes, 4, 0, 0, 0)
+    }
+}
+
 pub fn end_of_hardly_used(first: usize, at: usize) -> usize {
     const SHORT_FACTS: i32 = 12
     const HARDLY: u32 = 16

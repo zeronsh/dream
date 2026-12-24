@@ -2503,6 +2503,7 @@ pub struct Mapped {
 }
 
 impl Mapped {
+    pub fn none() -> Mapped { Mapped {} }
     pub fn open(file: File, whole: bool = false) -> Mapped
         needs Fs
         fails IoError
@@ -2527,6 +2528,11 @@ impl Mapped {
         fails IoError
     {
         str.from_utf8(self.bytes()) else { fail NotText }
+    }
+    pub fn forget(self, from: usize, count: usize) {
+        if from < self.len {
+            sys.forget_file(self.at.address() + from, min(count, self.len - from))
+        }
     }
     pub fn close(move self) {
         if self.len > 0 { sys.unmap_file(self.at.address(), self.len) }

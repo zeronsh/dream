@@ -5,18 +5,23 @@ use json.Counts
 use packed.Packing
 use std.gzip.Gunzip
 use std.zstd.Unzstd
-use printer.{Line, Look, Printer, end_of}
-use std.os.{File, IoError}
+use printer.{Line, Look, Printer, Shown, end_of}
+use std.lock.Lock
+use std.os.{File, IoError, Mapped}
 use regex.pattern.{Cache, Matcher}
 use std.str.{count_byte, find_byte}
+use std.sync.Atomic
+use std.thread
 use std.time.{Instant, micros}
 
 pub const FIRST_BLOCK: usize = 65536
-pub const SHARE: usize = 1 << 20
+pub const WINDOW: usize = 1 << 17
 const LARGE: u64 = 2 << 20
 const USUAL_LINE: usize = 4096
-pub const PARTS_EACH: usize = 4
-const ROUNDS: usize = 8
+const SLOTS_EACH: usize = 3
+const PROBE: u64 = 300_000
+const WORTH_A_THREAD: u64 = 2_000_000
+const MEMORY_SPEED: u64 = 32
 
 pub struct Job {
     matcher: Matcher
@@ -36,10 +41,116 @@ pub struct Job {
     copies: bool = false
 }
 
-pub enum Task {
-    Zeros
-    Lines
-    Search
+struct Lines {
+    window: usize = 0
+    before: u64 = 1
+}
+
+struct Found {
+    shown: Shown = Shown {}
+    binary_at: Option<u64> = None
+    searched: u64 = 0
+    gave_up: bool = false
+    trouble: Option<IoError> = None
+}
+
+struct Slot {
+    found: Found = Found {}
+    is_full: bool = false
+    is_closed: bool = false
+}
+
+struct Ledger {
+    text: [u8]
+    size: usize
+    binary: Binary
+    binary_at: Option<u64>
+    target: Vec<u8>
+    windows: usize
+    next: Atomic<usize>
+    lines: Lock<Lines>
+    slots: Vec<Lock<Slot>>
+}
+
+impl Ledger {
+    fn count(self, window: usize, lines: u64) -> u64 {
+        self.lines.change_when(|l| l.window == window, |mut l| {
+            l.window += 1
+            l.before += lines
+            l.before - lines
+        })
+    }
+
+    fn take(self) -> Option<usize> {
+        let window = self.next.add(1)
+        if window < self.windows { Some(window) } else { None }
+    }
+
+    fn give(self, window: usize, worker: Worker)
+        needs Alloc
+    {
+        self.slots[window % self.slots.len].change_when(|s| !s.is_full || s.is_closed, |mut s| {
+            worker.report(mut s.found)
+            s.is_full = true
+        })
+    }
+
+    fn look_at(self, window: usize, waits: bool, body: once fn(Found) -> bool) -> Option<bool> {
+        self.slots[window % self.slots.len].change_when(|s| s.is_full || !waits, |mut s| {
+            if !replace(mut s.is_full, false) { return None }
+            Some(body(s.found))
+        })
+    }
+
+    fn close(self) {
+        self.next.store(self.windows)
+        for slot in self.slots { slot.change(|mut s| s.is_closed = true) }
+    }
+}
+
+fn window_of(text: [u8], window: usize, end: u8) -> (usize, usize) {
+    let (first, next) = (window * WINDOW, (window + 1) * WINDOW)
+    let from = if first == 0 {
+        0
+    } else {
+        match text[first - 1..min(next - 1, text.len)].find(end) {
+            Some(i) => first + i
+            None => return (0, 0)
+        }
+    }
+    if next > text.len { return (from, text.len) }
+    match text[next - 1..].find(end) {
+        Some(i) => (from, next + i)
+        None => (from, text.len)
+    }
+}
+
+fn helpers_worth(spent: u64, ledger: Ledger, most: usize) -> usize {
+    let done = max(min(ledger.next.load(), ledger.windows), 1)
+    let by_time = spent * (ledger.windows - done) as u64 / done as u64 / WORTH_A_THREAD
+    let by_memory = MEMORY_SPEED * spent / (done * WINDOW) as u64
+    min(min(by_time, by_memory), most as u64 - 1) as usize
+}
+
+pub fn holds_zero(file: File, size: usize, most: usize) -> bool
+    needs shared Fs, shared Alloc
+{
+    let next = Atomic.new(0usize)
+    let found = Atomic.new(0u32)
+    thread.threads(|mut t| {
+        for _ in 0..most {
+            t.start(|| {
+                var block: Vec<u8> = [0; WINDOW]
+                loop {
+                    let from = next.add(WINDOW)
+                    if from >= size || found.load() != 0 { return }
+                    let n = Fs.read_from(file, from as u64, mut block) else { return }
+                    if block[..n].find(0) is Some(_) { found.store(1) }
+                }
+            })
+        }
+    })
+    found.load() != 0
 }
 
 pub struct Worker {
@@ -64,13 +175,8 @@ pub struct Worker {
     binary_at: Option<u64> = None
     whole: bool = false
     far: usize = 0
-    begins: usize = 0
-    end: usize = 0
-    region: Vec<u8> = []
-    filled: usize = 0
-    fetched: bool = false
-    trouble: Option<IoError> = None
     lost: bool = false
+    trouble: Option<IoError> = None
     pub puts_off: bool = false
     put_off: bool = false
     size: u64 = 0
@@ -548,153 +654,204 @@ impl Worker {
 
     pub fn gave_up(mut self) -> bool { replace(mut self.lost, false) || self.cache.gave_up() }
 
-    pub fn assign(mut self, from: usize, to: usize) {
-        self.begins = from
-        self.end = to
-        self.fetched = false
-        self.binary_at = None
-    }
+    pub fn was_put_off(mut self) -> bool { replace(mut self.put_off, false) }
 
-    fn fetch(mut self, file: File, end: u8)
+    pub fn read_first(mut self, file: File) -> [u8]
         needs Alloc, Fs
         fails IoError
     {
-        let start = self.begins -| 1
-        var wanted = self.end - start + USUAL_LINE
+        if self.block.len < FIRST_BLOCK { self.block.resize(FIRST_BLOCK, 0) }
+        let n = Fs.read_from(file, 0, mut self.block)?
+        self.block.truncate(n)
+        self.block
+    }
+
+    fn read_window(mut self, file: File, window: usize, size: usize, end: u8) -> (usize, usize)
+        needs Alloc, Fs
+        fails IoError
+    {
+        let start = window * WINDOW -| 1
+        let whole = min((window + 1) * WINDOW, size) - start
+        var wanted = min(whole + USUAL_LINE, size - start)
         var filled = 0usize
-        self.region.reserve(wanted + FIRST_BLOCK -| self.region.len)
+        var from = 0usize
+        self.base = start as u64
         loop {
-            if self.region.len < wanted { self.region.resize(wanted, 0) }
+            if self.block.len < wanted { self.block.resize(wanted, 0) }
             while filled < wanted {
-                let n =
-                    Fs.read_from(file, (start + filled) as u64, mut self.region[filled..wanted])?
+                let n = Fs.read_from(file, (start + filled) as u64, mut self.block[filled..wanted])?
                 if n == 0 { break }
                 filled += n
             }
-            if filled < self.end - start { break }
-            if self.region[self.end - start - 1..filled].find(end) is Some(i) {
-                filled = self.end - start + i
-                break
+            if window > 0 && from == 0 {
+                let Some(i) = self.block[..min(filled, whole - 1)].find(end) else { return (0, 0) }
+                from = i + 1
             }
-            if filled < wanted { break }
-            wanted += FIRST_BLOCK
-        }
-        self.filled = filled
-        self.at = if self.begins == 0 {
-            0
-        } else {
-            match self.region[..filled].find(end) {
-                Some(i) => i + 1
-                None => filled
-            }
-        }
-        self.base = start as u64
-        self.shown = self.at
-        self.counted = self.at
-        self.fetched = true
-    }
-
-    fn seek_zero(mut self, file: File)
-        needs Alloc, Fs
-        fails IoError
-    {
-        if self.region.len < SHARE / 4 { self.region.resize(SHARE / 4, 0) }
-        var place = self.begins
-        while place < self.end {
-            let most = min(self.region.len, self.end - place)
-            let n = Fs.read_from(file, place as u64, mut self.region[..most])?
-            if n == 0 { return }
-            if self.region[..n].find(0) is Some(i) {
-                self.binary_at = Some((place + i) as u64)
-                return
-            }
-            place += n
+            if filled < whole { return (from, filled) }
+            if self.block[whole - 1..filled].find(end) is Some(i) { return (from, whole + i) }
+            if filled < wanted || start + filled == size { return (from, filled) }
+            wanted = min(filled + max(filled, FIRST_BLOCK), size - start)
         }
     }
 
-    pub fn do_share(mut self, job: Job, path: [u8], file: File, task: Task)
+    fn search_window(
+        mut self,
+        job: Job,
+        path: [u8],
+        file: File,
+        is_mapped: bool,
+        window: usize,
+        ledger: Ledger
+    )
         needs Alloc, Fs, Out, Clock
     {
-        if task is Zeros {
-            self.seek_zero(file) catch { e => self.trouble = Some(e) }
-            return
-        }
-        if !self.fetched {
-            self.fetch(file, job.look.end) catch {
+        self.start(job, ledger.binary, true)
+        self.printer.hold(ledger.target)
+        self.binary_at = ledger.binary_at
+        let (from, to) = if is_mapped {
+            window_of(ledger.text, window, job.look.end)
+        } else {
+            self.read_window(file, window, ledger.size, job.look.end) catch {
                 e => {
                     self.trouble = Some(e)
-                    self.filled = 0
-                    self.at = 0
-                    self.counted = 0
-                    self.fetched = true
+                    (0, 0)
                 }
             }
         }
-        if task is Lines {
-            self.number = count_byte(self.region[self.at..self.filled], job.look.end) as u64
-        } else if self.at < self.filled {
-            self.warm(job)
-            let region = take(mut self.region)
-            self.scan(job, path, region[..self.filled])
-            self.region = move region
+        let block = take(mut self.block)
+        let text = if is_mapped { ledger.text } else { block[..] }
+        if job.counts_lines {
+            self.number = ledger.count(window, count_byte(text[from..to], job.look.end) as u64)
         }
+        if from < to {
+            self.at = from
+            self.shown = from
+            self.counted = from
+            self.scan(job, path, text[..to])
+            self.lost = self.lost || self.cache.gave_up()
+        }
+        self.block = move block
     }
 
-    pub fn was_put_off(mut self) -> bool { replace(mut self.put_off, false) }
+    fn report(self, mut into: Found)
+        needs Alloc
+    {
+        self.printer.show_to(mut into.shown)
+        into.binary_at = self.binary_at
+        into.searched = self.base + max(self.at, self.far) as u64
+        into.gave_up = self.lost
+        into.trouble = self.trouble
+    }
+
+    fn take_in(mut self, job: Job, path: [u8], found: Found) -> bool
+        needs Alloc, Out, Clock
+    {
+        self.lost = self.lost || found.gave_up
+        self.base = max(self.base, found.searched)
+        if found.trouble is Some(e) { self.trouble = Some(e) }
+        if self.binary_at is None { self.binary_at = found.binary_at }
+        self.printer.join(job.look, path, found.shown)
+        let stops = self.is_noted(job) && self.printer.lines > 0
+        !stops && !(self.binary is Skip && self.binary_at is Some(_))
+    }
+
+    fn search_windows(
+        mut self,
+        job: Job,
+        path: [u8],
+        file: File,
+        mapped: Mapped,
+        size: usize,
+        most: usize
+    )
+        needs shared Alloc, shared Fs, shared Out, shared Clock
+    {
+        var slots: Vec<Lock<Slot>> = []
+        for _ in 0..most * SLOTS_EACH { slots.push(Lock.new(Slot {})) }
+        let ledger = Ledger {
+            text: mapped.bytes()
+            size: mapped.len
+            binary: self.binary
+            binary_at: self.binary_at
+            target: self.printer.target.clone()
+            windows: (size + WINDOW - 1) / WINDOW
+            next: Atomic.new(0)
+            lines: Lock.new(Lines {})
+            slots: move slots
+        }
+        let began = Clock.now()
+        thread.threads(|mut t| {
+            var worker = Worker {}
+            var own = Found {}
+            var (next, is_alone, is_mapped) = (0usize, most > 1, mapped.len == size)
+            while next < ledger.windows {
+                var own_window = ledger.take()
+                let needed = match own_window {
+                    Some(i) => {
+                        worker.search_window(job, path, file, is_mapped, i, ledger)
+                        if is_mapped { mapped.forget(i * WINDOW, WINDOW) }
+                        (i + 1) -| ledger.slots.len
+                    }
+                    None => ledger.windows
+                }
+                while next < ledger.windows {
+                    let goes_on = if own_window == Some(next) {
+                        own_window = None
+                        worker.report(mut own)
+                        Some(self.take_in(job, path, own))
+                    } else {
+                        ledger.look_at(next, next < needed, |found| self.take_in(job, path, found))
+                    }
+                    match goes_on {
+                        Some(true) => next += 1
+                        Some(false) => return ledger.close()
+                        None => break
+                    }
+                }
+                if own_window is Some(i) { ledger.give(i, worker) }
+                if !is_alone { continue }
+                let spent = Clock.now().since(began).as_nanos() as u64
+                if spent < PROBE { continue }
+                is_alone = false
+                let helpers = helpers_worth(spent, ledger, most)
+                is_mapped = is_mapped && helpers == 0
+                for _ in 0..helpers {
+                    t.start(|| {
+                        var worker = Worker {}
+                        while ledger.take() is Some(window) {
+                            worker.search_window(job, path, file, false, window, ledger)
+                            ledger.give(window, worker)
+                        }
+                    })
+                }
+            }
+        })
+    }
 
     pub fn search_shared(
         mut self,
         job: Job,
         path: [u8],
-        first: [u8],
+        file: File,
         size: usize,
         binary: Binary,
-        mut helpers: Vec<Worker>,
-        each: fn(mut Vec<Worker>, Task)
+        most: usize
     ) -> Option<IoError>
-        needs Alloc, Out, Clock
+        needs shared Alloc, shared Fs, shared Out, shared Clock
     {
         let began = if job.look.stats { Clock.now() } else { Instant { nanos: 0 } }
         self.start(job, binary, true)
-        let share = min(max(size / ROUNDS / helpers.len + 1, FIRST_BLOCK), SHARE / PARTS_EACH)
-        var trouble: Option<IoError> = None
-        var next = 0usize
-        if self.detects(first, 0, first.len) { next = size }
-        while next < size {
-            for mut helper in mut helpers {
-                helper.begin(binary, true)
-                helper.printer.hold(self.printer.target)
-                let to = min(next + share, size)
-                helper.assign(next, to)
-                helper.binary_at = self.binary_at
-                next = to
-            }
-            if job.counts_lines {
-                each(mut helpers, Lines)
-                for mut helper in mut helpers {
-                    self.number += replace(mut helper.number, self.number)
-                }
-            }
-            each(mut helpers, Search)
-            for mut helper in mut helpers {
-                self.lost = self.lost || helper.gave_up()
-                if helper.trouble is Some(_) { trouble = replace(mut helper.trouble, None) }
-                if helper.begins < helper.end {
-                    self.base = helper.base
-                    self.at = helper.at
-                    self.far = helper.far
-                }
-                if self.binary_at is None { self.binary_at = helper.binary_at }
-                self.printer.join(job.look, path, helper.printer)
-                let stops = self.is_noted(job) && self.printer.lines > 0
-                if stops || self.binary is Skip && self.binary_at is Some(_) {
-                    next = size
-                    break
-                }
-            }
+        self.trouble = None
+        let first = take(mut self.block)
+        let stops = self.detects(first, 0, min(first.len, FIRST_BLOCK))
+        self.block = move first
+        if !stops {
+            let mapped = Mapped.open(file) else { Mapped.none() }
+            self.search_windows(job, path, file, mapped, size, most)
+            mapped.close()
         }
         self.finish(job, path, began)
-        trouble
+        self.trouble
     }
 
     pub fn search_packed(
