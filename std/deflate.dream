@@ -406,6 +406,8 @@ struct Planner {
     depth: usize
     each: u32 = 64
     sample: Sample = Sample {}
+    recent: Counts = Counts {}
+    back: usize = 1
     barren: u32 = 0
     costs: Vec<u64>
     steps: Vec<u32>
@@ -645,6 +647,64 @@ impl Planner {
             (next, found) = block.take(self.steps, first, n)
         }
         (max(next, n), found)
+    }
+
+    fn repeat(mut self, text: [u8], from: usize, at: usize, end: usize, mut block: Block) -> usize
+        ensures self.links.room == old(self.links.room)
+        ensures result >= at && result <= text.len
+        requires 8 <= text.len && from <= text.len - 8 && at <= end && end <= text.len
+    {
+        let count = min((end - at) / LONGEST, block.steps.len -| block.count)
+        block.repeat(count, self.back)
+        var part = Counts {}
+        part.first[285] = count as u32
+        part.far[distance_symbol(self.back).0 & 31] = count as u32
+        let next = at + count * LONGEST
+        block.push(part, next, false)
+        self.pass(text, from, max(min(next, text.len - 8), from))
+        next
+    }
+
+    fn take(mut self, text: [u8], from: usize, at: usize, n: usize, mut block: Block) -> usize
+        ensures self.links.room == old(self.links.room)
+        ensures result >= from + n && result >= at && result <= text.len
+        requires n <= self.room() &&
+            8 <= text.len &&
+            from <= text.len - 8 &&
+            n <= text.len - 8 - from
+        requires LEAD <= from && from <= at && at <= text.len
+    {
+        let is_plain = self.look(text, from, n)
+        if at >= from + n { return at }
+        if !is_plain { return self.search(text, from, at, n, mut block) }
+        let is_raw = self.sample.each > 7.72
+        var part = Counts {}
+        if !is_raw {
+            part = count_bytes(text[at..from + n])
+            block.spell(text[at..from + n])
+            self.recent.fade(part)
+        }
+        block.push(part, from + n, is_raw)
+        from + n
+    }
+
+    fn search(mut self, text: [u8], from: usize, at: usize, n: usize, mut block: Block) -> usize
+        ensures self.links.room == old(self.links.room)
+        ensures result >= from + n && result <= text.len
+        requires n <= self.room() &&
+            8 <= text.len &&
+            from <= text.len - 8 &&
+            n <= text.len - 8 - from
+        requires LEAD <= from && from <= at && at < from + n
+    {
+        let held = block.count
+        let (next, part) = self.steps_of(text, from, at - from, n, self.recent, mut block)
+        let end = min(from + next, text.len)
+        self.back = block.last_back()
+        self.learn(part, block.count -| held, end - at)
+        self.recent.fade(part)
+        block.push(part, end, false)
+        end
     }
 
     @inline
@@ -1942,6 +2002,14 @@ fn count_bytes(text: [u8]) -> Counts {
     counts
 }
 
+fn first_counts(text: [u8]) -> Counts {
+    var counts = count_bytes(text)
+    for i in 0..256usize { counts.first[i] = (counts.first[i] + 3) / 4 }
+    for i in 257..286usize { counts.first[i] = 160 / (1 + (i as u32 - 257) / 4) }
+    for i in 0..30usize { counts.far[i] = 4 + i as u32 / 2 }
+    counts
+}
+
 fn squeeze(text: [u8], level: u32, mut bits: Bits, mut out: Vec<u8>, grow: fn(mut Vec<u8>, usize)) {
     provide Alloc = Arena {}
     let effort = effort_of(level)
@@ -1973,51 +2041,24 @@ fn squeeze(text: [u8], level: u32, mut bits: Bits, mut out: Vec<u8>, grow: fn(mu
         costs: [0; room + REACH],
         steps: [0; room]
     }
-    var recent = count_bytes(text[..min(text.len, PART)])
-    for i in 0..256usize { recent.first[i] = (recent.first[i] + 3) / 4 }
-    for i in 257..286usize { recent.first[i] = 160 / (1 + (i as u32 - 257) / 4) }
-    for i in 0..30usize { recent.far[i] = 4 + i as u32 / 2 }
+    planner.recent = first_counts(text[..min(text.len, PART)])
     planner.pass(text, 0, LEAD)
     var (from, at) = (LEAD, LEAD)
-    var back = 1usize
     while from < end
         invariant LEAD <= from && from <= end && from <= at && at <= text.len
         invariant end + 8 == text.len && planner.links.room == room
     {
         let n = min(end - from, room)
         if n == 0 { break }
+        let back = planner.back
         let run = if back <= from { alike(text, from - back, from, text.len - from) } else { 0 }
-        let is_same = run >= RUN && from + run >= at + LONGEST
-        let is_plain = !is_same && planner.look(text, from, n)
-        if at >= from + n {
-            from += n
-            continue
-        }
-        let before = at
-        let is_raw = is_plain && planner.sample.each > 7.72
-        let held = block.count
-        var part = Counts {}
-        if is_raw {
-            at = from + n
-        } else if is_plain {
-            part = count_bytes(text[before..from + n])
-            block.spell(text[before..from + n])
-            at = from + n
-        } else if is_same {
-            let count = min((from + run - before) / LONGEST, block.steps.len -| held)
-            block.repeat(count, back)
-            part.first[285] = count as u32
-            part.far[distance_symbol(back).0 & 31] = count as u32
-            at = min(before + count * LONGEST, text.len)
+        if run >= RUN && from + run >= at + LONGEST {
+            at = planner.repeat(text, from, at, from + run, mut block)
+            from = max(min(at, end), from)
         } else {
-            let (next, found) = planner.steps_of(text, from, before - from, n, recent, mut block)
-            at = min(from + next, text.len)
-            part = found
-            back = block.last_back()
-            planner.learn(part, block.count - held, at - before)
+            at = planner.take(text, from, at, n, mut block)
+            from += n
         }
-        if !is_same && !is_raw { recent.fade(part) }
-        block.push(part, at, is_raw)
         if block.is_full() {
             block.merge()
             let done = if block.count >= MOST_STEPS { block.many } else { block.many -| 1 }
@@ -2027,13 +2068,6 @@ fn squeeze(text: [u8], level: u32, mut bits: Bits, mut out: Vec<u8>, grow: fn(mu
                 block.write(k, shape, text, false, mut bits, mut out)
             }
             if done > 0 { block.drop_first(done) }
-        }
-        if is_same {
-            let next = max(min(at, end), from)
-            planner.pass(text, from, next)
-            from = next
-        } else {
-            from += n
         }
     }
     block.spell(text[at..])
