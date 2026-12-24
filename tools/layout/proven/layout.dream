@@ -9,7 +9,11 @@ use grow
 use learn
 use look.{ANY, LIMIT, Holds, Kids, Look, Part, Place}
 use made.are_right
-use climb
+use agree.shows
+use meets.{is_true, it_is_true}
+use near.{is_part_rect, is_rect}
+use place
+use plain.is_plain
 use hit
 use paint
 use paint.{Paint, it_stands}
@@ -119,57 +123,6 @@ impl<F: Font> Desk<F> {
         }
     }
 
-    fn frame(mut self, mut eye: Eye, name: usize, part: usize) -> Option<Rect>
-        needs Alloc
-        requires is_ready(self) &&
-            0 <= self.width &&
-            self.width <= LIMIT &&
-            0 <= self.height &&
-            self.height <= LIMIT
-        ensures is_fine(old(self), self) && is_ready(self)
-    {
-        ghost let before = self
-        let r = if self.place(mut eye, name) is Some(r) { r } else { return None }
-        if part == 0 { return Some(r) }
-        let p = if self.find(name) is Some(p) {
-            p
-        } else {
-            return self.part_in_run(mut eye, name, part, r)
-        }
-        let z = self.page.kids.tree.store.shape(p.m, p.j) as usize
-        assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, p.m, p.j)
-        ghost let mid = self
-        self.draw(mut eye, p.m, p.j, z, r)
-        assert z < self.page.shapes.len by it_stands(mid, self, p.m, p.j)
-        assert is_fine(before, self) by it_stays_fine(before, mid, self)
-        eye.part_of(part, r, self.page.shapes[z].parts.len)
-    }
-
-    fn part_in_run(self, mut eye: Eye, name: usize, part: usize, r: Rect) -> Option<Rect>
-        needs Alloc
-        requires is_ready(self)
-    {
-        if name >= 16 * self.page.kids.tree.names.dir.len { return None }
-        let n = self.page.kids.tree.names.at(name) as usize / 64
-        if n >= self.page.kids.tree.store.batches.len ||
-            self.page.kids.tree.store.batches[n].count as usize <= FULL
-        {
-            return None
-        }
-        let z = self.page.kids.tree.store.batches[n].shape as usize
-        if z >= self.page.shapes.len { return None }
-        eye.solve(
-            self.page.font,
-            self.page.shapes[z],
-            self.page.kids.tree.store.batches[n].link,
-            0,
-            0,
-            r.w,
-            r.h
-        )
-        eye.part_of(part, r, self.page.shapes[z].parts.len)
-    }
-
     fn calm(mut self)
         needs Alloc
         requires is_whole(self.page.kids.tree) &&
@@ -187,22 +140,6 @@ impl<F: Font> Desk<F> {
         assert identical(self.page.kids.gap, no_gap()) &&
             is_no_sicker(before, self) by what_is_fine(before, self)
         assert self.lost || is_at_rest(self) by it_is_at_rest(before, self)
-    }
-}
-
-impl Eye {
-    fn part_of(self, part: usize, r: Rect, parts: usize) -> Option<Rect> {
-        if part >= self.f.w.len ||
-            part >= self.f.h.len ||
-            part >= self.f.x.len ||
-            part >= self.f.y.len ||
-            part >= parts
-        {
-            return None
-        }
-        let (w, h) = (self.f.w[part], self.f.h[part])
-        if w < 0 || h < 0 || w > LIMIT || h > LIMIT { return None }
-        Some(Rect { x: r.x +% self.f.x[part], y: r.y +% self.f.y[part], w: w, h: h })
     }
 }
 
@@ -225,6 +162,24 @@ fn a_leaf() -> Shape
     let parts: Vec<Part> = [Part { look: plain_look(), up: 0, end: 1, holds: Nothing }]
     assert is_right(parts)
     a_shape(move parts)
+}
+
+pub ghost fn is_the_plan<F: Font>(l: Layout<F>) -> bool {
+    shows(l.desk.page.shapes, l.desk.page.kids.tree, l.desk.page.kids.count.s, l.eye.doc) &&
+        is_plain(
+            l.desk.page.font,
+            l.desk.page.shapes,
+            l.eye.doc,
+            l.eye.plain,
+            l.desk.width,
+            l.desk.height
+        )
+}
+
+ghost fn the_plan_is_true<F: Font>(l: Layout<F>)
+    ensures l.desk.lost || (is_the_plan(l) implies is_true(l.desk, l.eye.doc, l.eye.plain))
+{
+    if !l.desk.lost && is_the_plan(l) { it_is_true(l.desk, l.eye.doc, l.eye.plain) }
 }
 
 impl<F: Font> Layout<F> {
@@ -387,25 +342,37 @@ impl<F: Font> Layout<F> {
 
     pub fn place(mut self, name: usize) -> Option<Rect>
         needs Alloc
+        ensures result is Some(r) implies
+            self.desk.lost || (is_the_plan(self) implies is_rect(self.eye.plain, name, r))
     {
-        ghost let before = self.desk
-        let r = self.desk.place(mut self.eye, name)
-        assert (self.desk.lost || nobody_is_sick(self.desk)) &&
-            self.desk.width == before.width &&
-            self.desk.height == before.height by it_is_still_well(before, self.desk)
-        self.desk.calm()
-        r
+        self.frame(name, 0)
     }
 
     pub fn frame(mut self, name: usize, part: usize) -> Option<Rect>
         needs Alloc
+        ensures result is Some(r) implies
+            self.desk.lost ||
+                (is_the_plan(self) implies
+                    is_part_rect(self.eye.plain, name, part, r) &&
+                        (part == 0 implies is_rect(self.eye.plain, name, r)))
     {
+        if self.desk.frame(mut self.eye, name, part) is Some(r) {
+            assert self.desk.lost ||
+                (is_the_plan(self) implies
+                    is_true(self.desk, self.eye.doc, self.eye.plain)) by the_plan_is_true(self)
+            return Some(r)
+        }
         ghost let before = self.desk
-        let r = self.desk.frame(mut self.eye, name, part)
+        let new = self.desk.learn_way(name)
         assert (self.desk.lost || nobody_is_sick(self.desk)) &&
             self.desk.width == before.width &&
             self.desk.height == before.height by it_is_still_well(before, self.desk)
         self.desk.calm()
+        if !new { return None }
+        let r = self.desk.frame(mut self.eye, name, part)
+        assert self.desk.lost ||
+            (is_the_plan(self) implies
+                is_true(self.desk, self.eye.doc, self.eye.plain)) by the_plan_is_true(self)
         r
     }
 

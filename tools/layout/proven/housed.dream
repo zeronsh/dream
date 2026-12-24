@@ -87,7 +87,7 @@ pub ghost fn what_is_housed(t: Tree, s: Sense, x: i64, m: usize, n: usize, i: us
         (t.store.batches[m].known implies t.store.batches[n].known || t.store.batches[m].row)
 {}
 
-ghost fn it_lives_there(t: Tree, m: usize, i: usize, z: usize)
+pub ghost fn it_lives_there(t: Tree, m: usize, i: usize, z: usize)
     requires is_seat_of(t.store, m, i) &&
         is_named(t.store.batches[m], i, z) &&
         t.store.batches.len <= BATCHES

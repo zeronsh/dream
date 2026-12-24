@@ -71,7 +71,7 @@ pub ghost fn is_list<F: Font>(d: Desk<F>, m: usize, i: usize, z: usize, k: usize
         z as i64 == told(d.page.kids.tree.store.batches[m], SHAPE, i)
 }
 
-fn content_of(b: Batch, gap: i64) -> (i64, i64)
+pub fn content_of(b: Batch, gap: i64) -> (i64, i64)
     requires is_modest(b) && is_measured(head(b), gap) && 0 <= gap && gap <= LIMIT
     ensures 0 <= result.0 &&
         result.0 <= MUCH &&

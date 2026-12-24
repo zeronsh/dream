@@ -1,0 +1,451 @@
+use grown.{is_grown, it_grows_the_same}
+use look.{Holds, LIMIT, Part, frame, is_line}
+use parts.{all_sizes, is_kid, is_natural, is_tree, many, the_same_kids, total}
+use placed.{is_laid, one_growth, one_natural, placed_at}
+use plain.{
+    Doc, Plain, Side, holds_in, how_it_is_set, is_set, is_shared, is_tall, is_wide, what_is_shared,
+    what_a_wide_hole_is, what_is_tall, what_is_wide
+}
+use shape.{NO_PART, Shape, is_filled}
+use framed.{
+    a_tall_text, a_wide_text, are_tall_texts, are_the_frames, are_wide_texts, is_boxed,
+    is_broadened, is_sized, is_width_of, it_is_that_wide, they_are_the_frames, what_is_boxed,
+    what_is_broadened, what_is_sized
+}
+use worth.Font
+
+ghost fn one_laying(parts: [Part], wide: bool, v: [i64], w: [i64], a: [i64], b: [i64], n: usize)
+    requires 1 <= n &&
+        n <= parts.len &&
+        is_laid(parts, wide, v, a) &&
+        is_laid(parts, wide, w, b) &&
+        forall q in 0..parts.len: v[q] == w[q]
+    ensures forall q in 0..n: a[q] == b[q]
+{
+    if n > 1 {
+        one_laying(parts, wide, v, w, a, b, n - 1)
+        let q = n - 1
+        let p = parts[q].up as usize
+        assert p < q
+        the_same_kids(parts, v, w, p, parts.len)
+        the_same_kids(parts, v, w, p, q)
+        assert placed_at(parts, wide, v, a, q) == placed_at(parts, wide, w, b, q)
+    }
+}
+
+ghost fn it_is_natural_too(parts: [Part], wide: bool, b: [i64], a: [i64], y: [i64])
+    requires is_natural(parts, wide, b, y) &&
+        parts.len <= a.len &&
+        parts.len <= b.len &&
+        forall q in 0..parts.len: a[q] == b[q]
+    ensures is_natural(parts, wide, a, y)
+{}
+
+ghost fn one_way(
+    s: Shape,
+    wide: bool,
+    ga: [i64],
+    gb: [i64],
+    na: [i64],
+    nb: [i64],
+    own: i64,
+    a: [i64],
+    b: [i64]
+)
+    requires is_filled(s.parts, ga) &&
+        is_filled(s.parts, gb) &&
+        is_natural(s.parts, wide, ga, na) &&
+        is_natural(s.parts, wide, gb, nb) &&
+        all_sizes(na, s.parts.len) &&
+        all_sizes(nb, s.parts.len) &&
+        0 <= own &&
+        own <= LIMIT &&
+        is_grown(s.parts, wide, na, own, a) &&
+        is_grown(s.parts, wide, nb, own, b)
+    requires forall q in 0..s.parts.len: ga[q] == gb[q]
+    ensures forall q in 0..s.parts.len: a[q] == b[q]
+{
+    it_is_natural_too(s.parts, wide, gb, ga, nb)
+    one_natural(s.parts, wide, ga, na, nb, 0)
+    it_grows_the_same(s.parts, wide, na, nb, own, b)
+    one_growth(s.parts, wide, na, own, a, b, s.parts.len)
+}
+
+ghost fn the_given_is(s: Shape, a: [i64], b: [i64], q: usize)
+    requires is_filled(s.parts, a) &&
+        is_filled(s.parts, b) &&
+        forall i in 0..s.holes.len: a[s.holes[i].part as usize] == b[s.holes[i].part as usize]
+    ensures q < s.parts.len implies a[q] == b[q]
+{
+    if q < s.parts.len && s.parts[q].holds != Nothing {
+        assert exists i in 0..s.holes.len: s.holes[i].part as usize == q
+    }
+}
+
+ghost fn a_wide_hole_is<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    gw: [i64],
+    i: usize
+)
+    requires z < 0x8000_0000 &&
+        is_broadened(font, s, d, p, z, link, cw) &&
+        are_wide_texts(font, s, link, cw, gw)
+    ensures i < s.holes.len implies
+        s.holes[i].part as usize < 4096 &&
+            (s.holes[i].part as usize) < gw.len &&
+            gw[s.holes[i].part as usize] == p.w.given[z][s.holes[i].part as usize]
+{
+    if i < s.holes.len {
+        let q = s.holes[i].part as usize
+        assert q < s.parts.len && s.parts.len <= 4096
+        what_is_broadened(font, s, d, p, z, link, cw)
+        a_wide_text(font, s, link, cw, gw, i, q)
+        if s.open == NO_PART { what_a_wide_hole_is(font, s, d, p, z, i, q) }
+    }
+}
+
+ghost fn what_a_tall_hole_is<F: Font>(
+    font: F,
+    s: Shape,
+    text: i64,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    i: usize,
+    q: usize
+)
+    requires forall x in 0..s.holes.len: gh[s.holes[x].part as usize % 4096] ==
+        font.tall_of(
+            text,
+            x,
+            max(
+                0,
+                gr[s.holes[x].part as usize % 4096] - frame(s.parts[s.holes[x].part as usize].look)
+            )
+        )
+    requires i < s.holes.len && q == s.holes[i].part as usize && q < 4096 && q < s.parts.len
+    ensures gh[q] == font.tall_of(text, i, max(0, gr[q] - frame(s.parts[q].look)))
+{
+    assert q % 4096 == q
+}
+
+ghost fn a_tall_text_is<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    gh: [i64],
+    fw: [i64],
+    i: usize,
+    q: usize
+)
+    requires z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        are_tall_texts(font, s, link, ch, gh, fw) &&
+        i < s.holes.len &&
+        q == s.holes[i].part as usize &&
+        s.open == NO_PART &&
+        q < 4096 &&
+        q < s.parts.len &&
+        q < fw.len &&
+        fw[q] == p.w.grown[z][q]
+    ensures q < gh.len && gh[q] == p.h.given[z][q]
+{
+    what_is_boxed(font, s, d, p, z, link, cw, ch)
+    what_is_broadened(font, s, d, p, z, link, cw)
+    what_is_tall(font, s, d, p, z)
+    a_tall_text(font, s, link, ch, gh, fw, i, q)
+    what_a_tall_hole_is(font, s, d.text[z], p.h.given[z], p.w.grown[z], i, q)
+    let v = max(0, fw[q] - frame(s.parts[q].look))
+    assert gh[q] == font.tall_of(link, i, v)
+    assert p.h.given[z][q] == font.tall_of(link, i, v)
+}
+
+ghost fn a_tall_hole_is<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    gh: [i64],
+    fw: [i64],
+    i: usize
+)
+    requires z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        are_tall_texts(font, s, link, ch, gh, fw) &&
+        s.parts.len <= gh.len
+    requires s.parts.len <= 4096 &&
+        s.parts.len <= fw.len &&
+        forall x in 0..s.parts.len: fw[x] == p.w.grown[z][x]
+    ensures i < s.holes.len implies
+        s.holes[i].part as usize < 4096 &&
+            gh[s.holes[i].part as usize] == p.h.given[z][s.holes[i].part as usize]
+{
+    if i < s.holes.len {
+        let q = s.holes[i].part as usize
+        assert q < s.parts.len && fw[q] == p.w.grown[z][q]
+        if s.open == NO_PART {
+            a_tall_text_is(font, s, d, p, z, link, cw, ch, gh, fw, i, q)
+        } else {
+            what_is_boxed(font, s, d, p, z, link, cw, ch)
+            a_tall_text(font, s, link, ch, gh, fw, i, q)
+        }
+    }
+}
+
+ghost fn all_are_given<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    gw: [i64]
+)
+    requires z < 0x8000_0000 &&
+        is_broadened(font, s, d, p, z, link, cw) &&
+        are_wide_texts(font, s, link, cw, gw) &&
+        is_filled(s.parts, gw)
+    ensures s.parts.len <= 4096 && forall q in 0..s.parts.len: gw[q] == p.w.given[z][q]
+{
+    what_is_broadened(font, s, d, p, z, link, cw)
+    what_is_wide(font, s, d, p, z)
+    assert forall i in 0..s.holes.len: s.holes[i].part as usize < 4096 &&
+        (s.holes[i].part as usize) < gw.len &&
+        gw[s.holes[i].part as usize] == p.w.given[z][s.holes[i].part as usize] by a_wide_hole_is(
+            font,
+            s,
+            d,
+            p,
+            z,
+            link,
+            cw,
+            gw,
+            i
+        )
+    assert forall q in 0..s.parts.len: gw[q] == p.w.given[z][q] by the_given_is(
+        s,
+        gw,
+        p.w.given[z],
+        q
+    )
+}
+
+ghost fn all_heights_are_given<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    gh: [i64],
+    fw: [i64]
+)
+    requires z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        are_tall_texts(font, s, link, ch, gh, fw) &&
+        is_filled(s.parts, gh)
+    requires s.parts.len <= 4096 &&
+        s.parts.len <= fw.len &&
+        forall x in 0..s.parts.len: fw[x] == p.w.grown[z][x]
+    ensures forall q in 0..s.parts.len: gh[q] == p.h.given[z][q]
+{
+    what_is_boxed(font, s, d, p, z, link, cw, ch)
+    what_is_tall(font, s, d, p, z)
+    assert forall i in 0..s.holes.len: s.holes[i].part as usize < 4096 &&
+        (s.holes[i].part as usize) < gh.len &&
+        gh[s.holes[i].part as usize] == p.h.given[z][s.holes[i].part as usize] by a_tall_hole_is(
+            font,
+            s,
+            d,
+            p,
+            z,
+            link,
+            cw,
+            ch,
+            gh,
+            fw,
+            i
+        )
+    assert forall q in 0..s.parts.len: gh[q] == p.h.given[z][q] by the_given_is(
+        s,
+        gh,
+        p.h.given[z],
+        q
+    )
+}
+
+pub ghost fn the_width_comes<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    gw: [i64],
+    nw: [i64]
+)
+    requires are_wide_texts(font, s, link, cw, gw) &&
+        is_filled(s.parts, gw) &&
+        all_sizes(nw, s.parts.len) &&
+        is_natural(s.parts, true, gw, nw)
+    ensures z < 0x8000_0000 && is_broadened(font, s, d, p, z, link, cw) implies
+        is_width_of(p, z, nw[0])
+{
+    if z < 0x8000_0000 && is_broadened(font, s, d, p, z, link, cw) {
+        all_are_given(font, s, d, p, z, link, cw, gw)
+        what_is_broadened(font, s, d, p, z, link, cw)
+        what_is_wide(font, s, d, p, z)
+        it_is_natural_too(s.parts, true, p.w.given[z], gw, p.w.size[z])
+        one_natural(s.parts, true, gw, nw, p.w.size[z], 0)
+        it_is_that_wide(p, z, nw[0])
+    }
+}
+
+pub ghost fn the_widths_are<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    w: i64,
+    h: i64,
+    gw: [i64],
+    nw: [i64],
+    fw: [i64],
+    fx: [i64]
+)
+    requires are_wide_texts(font, s, link, cw, gw) &&
+        is_filled(s.parts, gw) &&
+        all_sizes(nw, s.parts.len) &&
+        is_natural(s.parts, true, gw, nw) &&
+        is_grown(s.parts, true, nw, w, fw) &&
+        is_laid(s.parts, true, fw, fx)
+    ensures z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        is_sized(p, z, w, h) implies
+        s.parts.len <= 4096 &&
+            (forall q in 0..s.parts.len: fw[q] == p.w.grown[z][q]) &&
+            forall q in 0..s.parts.len: fx[q] == p.w.at[z][q]
+{
+    if z < 0x8000_0000 && is_boxed(font, s, d, p, z, link, cw, ch) && is_sized(p, z, w, h) {
+        what_is_sized(p, z, w, h)
+        what_is_boxed(font, s, d, p, z, link, cw, ch)
+        what_is_broadened(font, s, d, p, z, link, cw)
+        what_is_wide(font, s, d, p, z)
+        all_are_given(font, s, d, p, z, link, cw, gw)
+        one_way(s, true, gw, p.w.given[z], nw, p.w.size[z], w, fw, p.w.grown[z])
+        one_laying(s.parts, true, fw, p.w.grown[z], fx, p.w.at[z], s.parts.len)
+    }
+}
+
+pub ghost fn the_heights_are<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    w: i64,
+    h: i64,
+    gh: [i64],
+    nh: [i64],
+    fw: [i64],
+    fh: [i64],
+    fy: [i64]
+)
+    requires are_tall_texts(font, s, link, ch, gh, fw) &&
+        s.parts.len <= fw.len &&
+        is_filled(s.parts, gh) &&
+        all_sizes(nh, s.parts.len) &&
+        is_natural(s.parts, false, gh, nh) &&
+        is_grown(s.parts, false, nh, h, fh) &&
+        is_laid(s.parts, false, fh, fy)
+    requires z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        is_sized(p, z, w, h) implies
+        s.parts.len <= 4096 && forall q in 0..s.parts.len: fw[q] == p.w.grown[z][q]
+    ensures z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        is_sized(p, z, w, h) implies
+        (forall q in 0..s.parts.len: fh[q] == p.h.grown[z][q]) &&
+            forall q in 0..s.parts.len: fy[q] == p.h.at[z][q]
+{
+    if z < 0x8000_0000 && is_boxed(font, s, d, p, z, link, cw, ch) && is_sized(p, z, w, h) {
+        what_is_sized(p, z, w, h)
+        what_is_boxed(font, s, d, p, z, link, cw, ch)
+        what_is_tall(font, s, d, p, z)
+        all_heights_are_given(font, s, d, p, z, link, cw, ch, gh, fw)
+        one_way(s, false, gh, p.h.given[z], nh, p.h.size[z], h, fh, p.h.grown[z])
+        one_laying(s.parts, false, fh, p.h.grown[z], fy, p.h.at[z], s.parts.len)
+    }
+}
+
+pub ghost fn the_frames_are<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    w: i64,
+    h: i64,
+    gw: [i64],
+    nw: [i64],
+    gh: [i64],
+    nh: [i64],
+    fw: [i64],
+    fh: [i64],
+    fx: [i64],
+    fy: [i64]
+)
+    requires s.parts.len <= fw.len &&
+        s.parts.len <= fh.len &&
+        s.parts.len <= fx.len &&
+        s.parts.len <= fy.len
+    requires are_wide_texts(font, s, link, cw, gw) &&
+        is_filled(s.parts, gw) &&
+        all_sizes(nw, s.parts.len) &&
+        is_natural(s.parts, true, gw, nw) &&
+        is_grown(s.parts, true, nw, w, fw) &&
+        is_laid(s.parts, true, fw, fx)
+    requires are_tall_texts(font, s, link, ch, gh, fw) &&
+        is_filled(s.parts, gh) &&
+        all_sizes(nh, s.parts.len) &&
+        is_natural(s.parts, false, gh, nh) &&
+        is_grown(s.parts, false, nh, h, fh) &&
+        is_laid(s.parts, false, fh, fy)
+    ensures z < 0x8000_0000 &&
+        is_boxed(font, s, d, p, z, link, cw, ch) &&
+        is_sized(p, z, w, h) implies are_the_frames(s, p, z, fw, fh, fx, fy)
+{
+    the_widths_are(font, s, d, p, z, link, cw, ch, w, h, gw, nw, fw, fx)
+    the_heights_are(font, s, d, p, z, link, cw, ch, w, h, gh, nh, fw, fh, fy)
+    if z < 0x8000_0000 && is_boxed(font, s, d, p, z, link, cw, ch) && is_sized(p, z, w, h) {
+        they_are_the_frames(s, p, z, fw, fh, fx, fy)
+    }
+}

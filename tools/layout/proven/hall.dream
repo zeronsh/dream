@@ -1,0 +1,155 @@
+use agree.{about_the_list, what_a_case_is}
+use batch.FULL
+use change.told
+use desk.{Desk, kid}
+use grown.NARROW
+use ledger.{link_of, list_of}
+use look.{LIMIT, Place, frame, shift}
+use meets.{is_apt, is_true, what_is_true}
+use plain.{Doc, Plain, Side, a_box_is_plain, adds, is_set, is_shared, room_inside}
+use shape.Shape
+use starts.{a_side, is_entered}
+use store.BATCHES
+use summed.it_is_calm
+use worth.Font
+
+pub struct Hall {
+    x: i64
+    y: i64
+    long: i64
+    deep: i64
+    at: i64
+    gap: i64
+    level: i64
+    row: bool
+    bent: bool
+    across: Place
+    ghost z: usize
+    ghost l: usize
+    ghost k: usize
+
+    invariant 0 - WIDE <= long &&
+        long <= WIDE &&
+        0 - WIDE <= deep &&
+        deep <= WIDE &&
+        NARROW <= level &&
+        level <= LIMIT &&
+        0 <= gap &&
+        gap <= LIMIT &&
+        0 <= z &&
+        0 <= l &&
+        0 <= k
+    invariant 0 - OFF <= x &&
+        x <= OFF &&
+        0 - OFF <= y &&
+        y <= OFF &&
+        0 - 2 * OFF <= at &&
+        at <= 2 * OFF
+}
+
+pub const WIDE: i64 = 1 << 32
+pub const OFF: i64 = 1 << 61
+
+@folded
+pub ghost fn is_hall<F: Font>(d: Desk<F>, c: Doc, p: Plain, o: Hall, id: usize, n: i64) -> bool {
+    o.k < d.page.shapes.len &&
+        d.page.shapes[o.k].open < d.page.shapes[o.k].parts.len &&
+        d.page.shapes[o.k].open < 4096 &&
+        o.z < 0x8000_0000 &&
+        o.l < d.page.kids.tree.store.batches.len &&
+        id < 0x4000_0000_0000_0000 &&
+        is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long) &&
+        o.bent == d.page.kids.tree.store.batches[o.l].bent &&
+        o.deep == room_inside(d.page.shapes[o.k], a_side(p, !o.row), o.z) &&
+        o.across == d.page.shapes[o.k].parts[d.page.shapes[o.k].open].look.across &&
+        o.at ==
+            shift(
+                d.page.shapes[o.k].parts[d.page.shapes[o.k].open].look.along,
+                o.long - (adds(a_side(p, o.row).grown, c.kid[id], o.gap, n) - o.gap)
+            ) &&
+        o.x ==
+            p.w.from[o.z] +
+                p.w.at[o.z][d.page.shapes[o.k].open] +
+                frame(d.page.shapes[o.k].parts[d.page.shapes[o.k].open].look) / 2 &&
+        o.y ==
+            p.h.from[o.z] +
+                p.h.at[o.z][d.page.shapes[o.k].open] +
+                frame(d.page.shapes[o.k].parts[d.page.shapes[o.k].open].look) / 2 &&
+        (o.bent implies o.level == a_side(p, o.row).level[id]) &&
+        is_shared(d.page.shapes, d.page.shapes[o.k], c, a_side(p, !o.row), o.z, !o.row) &&
+        is_set(d.page.shapes, d.page.shapes[o.k], c, p.w, o.z, true) &&
+        is_set(d.page.shapes, d.page.shapes[o.k], c, p.h, o.z, false)
+}
+
+pub ghost fn it_is_a_hall<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    n: i64,
+    q: usize
+)
+    requires o.k < d.page.shapes.len &&
+        q == d.page.shapes[o.k].open &&
+        q < d.page.shapes[o.k].parts.len &&
+        q < 4096 &&
+        o.z < 0x8000_0000 &&
+        is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long) &&
+        o.l < d.page.kids.tree.store.batches.len &&
+        id < 0x4000_0000_0000_0000 &&
+        o.bent == d.page.kids.tree.store.batches[o.l].bent &&
+        o.deep == room_inside(d.page.shapes[o.k], a_side(p, !o.row), o.z) &&
+        o.across == d.page.shapes[o.k].parts[q].look.across
+    requires o.at ==
+        shift(
+            d.page.shapes[o.k].parts[q].look.along,
+            o.long - (adds(a_side(p, o.row).grown, c.kid[id], o.gap, n) - o.gap)
+        )
+    requires o.x == p.w.from[o.z] + p.w.at[o.z][q] + frame(d.page.shapes[o.k].parts[q].look) / 2 &&
+        o.y == p.h.from[o.z] + p.h.at[o.z][q] + frame(d.page.shapes[o.k].parts[q].look) / 2 &&
+        (o.bent implies o.level == a_side(p, o.row).level[id])
+    requires is_shared(d.page.shapes, d.page.shapes[o.k], c, a_side(p, !o.row), o.z, !o.row) &&
+        is_set(d.page.shapes, d.page.shapes[o.k], c, p.w, o.z, true) &&
+        is_set(d.page.shapes, d.page.shapes[o.k], c, p.h, o.z, false)
+    ensures is_hall(d, c, p, o, id, n)
+{}
+
+pub ghost fn what_a_hall_is<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    n: i64,
+    q: usize
+)
+    requires is_hall(d, c, p, o, id, n) && o.k < d.page.shapes.len && q == d.page.shapes[o.k].open
+    ensures q < d.page.shapes[o.k].parts.len &&
+        q < 4096 &&
+        o.z < 0x8000_0000 &&
+        is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long) &&
+        o.l < d.page.kids.tree.store.batches.len &&
+        id < 0x4000_0000_0000_0000 &&
+        o.bent == d.page.kids.tree.store.batches[o.l].bent &&
+        o.deep == room_inside(d.page.shapes[o.k], a_side(p, !o.row), o.z) &&
+        o.across == d.page.shapes[o.k].parts[q].look.across
+    ensures o.at ==
+        shift(
+            d.page.shapes[o.k].parts[q].look.along,
+            o.long - (adds(a_side(p, o.row).grown, c.kid[id], o.gap, n) - o.gap)
+        )
+    ensures o.x == p.w.from[o.z] + p.w.at[o.z][q] + frame(d.page.shapes[o.k].parts[q].look) / 2 &&
+        o.y == p.h.from[o.z] + p.h.at[o.z][q] + frame(d.page.shapes[o.k].parts[q].look) / 2 &&
+        (o.bent implies o.level == a_side(p, o.row).level[id])
+    ensures is_shared(d.page.shapes, d.page.shapes[o.k], c, a_side(p, !o.row), o.z, !o.row) &&
+        is_set(d.page.shapes, d.page.shapes[o.k], c, p.w, o.z, true) &&
+        is_set(d.page.shapes, d.page.shapes[o.k], c, p.h, o.z, false)
+{}
+
+pub ghost fn it_is_open<F: Font>(d: Desk<F>, c: Doc, p: Plain, o: Hall, id: usize, n: i64)
+    requires is_hall(d, c, p, o, id, n)
+    ensures o.k < d.page.shapes.len &&
+        d.page.shapes[o.k].open < d.page.shapes[o.k].parts.len &&
+        o.l < d.page.kids.tree.store.batches.len
+{}

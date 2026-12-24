@@ -1,0 +1,206 @@
+use batch.{FULL, NAME, SHAPE}
+use bent.its_level_tells
+use change.told
+use desk.{Desk, kid}
+use eye.{Eye, it_sees_the_same}
+use grown.NARROW
+use hall.{Hall, OFF, is_hall, it_is_open, what_a_hall_is}
+use herekid.{is_kid_here, is_turn, it_is_a_kid, what_a_kid_is}
+use holds.is_here
+use housed.{is_named, is_seated_there, it_lives_there}
+use kidat
+use kidat.{is_a_case_of, is_box_or_run, is_set_off}
+use ledger.{link_of, list_of, name_at}
+use look.LIMIT
+use meets.{a_kid_is_apt, is_apt, is_true, what_is_true}
+use near.{is_rect, is_seen}
+use agree.what_a_case_is
+use plain.{Doc, Plain, adds}
+use read.{Rect, is_list, is_ready}
+use sense.ADDED
+use settled.{is_box, it_is_its_list}
+use starts.{a_side, is_entered, so_far_still, so_far_swept, what_is_entered}
+use store.{BATCHES, is_seat_of}
+use summed.{begins_there, it_is_calm, lengths}
+use sweep
+use swept.swept
+use trace.{Step, is_there, is_traced, what_is_traced, where_it_begins}
+use visit
+use worth.Font
+
+pub ghost fn name_there<F: Font>(d: Desk<F>, n: usize, j: usize, r: usize) -> usize
+    requires n < d.page.kids.tree.store.batches.len && j < 64
+{
+    if d.page.kids.tree.store.batches[n].count as usize > FULL {
+        d.page.kids.tree.store.batches[n].name as usize + r
+    } else {
+        name_at(d.page.kids.tree.store.batches[n], j)
+    }
+}
+
+pub ghost fn it_is_set_off<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    o: Hall,
+    n: usize,
+    r: usize,
+    m: usize,
+    i: usize,
+    before: i64,
+    idx: i64,
+    at: i64,
+    x: usize,
+    j: usize
+)
+    requires is_there(d, n, r) &&
+        o.l < BATCHES &&
+        is_traced(d, n, r, o.l, m, i, before) &&
+        idx == begins_there(d.page.kids.tree, d.page.kids.count.s, n, r) &&
+        0 <= idx &&
+        idx <= ADDED as i64 &&
+        is_kid_here(d, n, j, r, x, o.l, idx)
+    requires if o.bent {
+        at ==
+            swept(
+                d.page.shapes,
+                d.page.kids.count.s.kid[list_of(d.page.kids.count.s, n)],
+                d.page.a.note,
+                o.row,
+                d.page.a.pitch[n],
+                o.level,
+                0,
+                idx
+            )
+    } else {
+        at == before
+    }
+    ensures is_true(d, e.doc, e.plain) &&
+        is_hall(
+            d,
+            e.doc,
+            e.plain,
+            o,
+            list_of(d.page.kids.count.s, o.l),
+            d.page.kids.count.s.size[o.l]
+        ) implies is_set_off(d, e.doc, e.plain, o, list_of(d.page.kids.count.s, o.l), idx, at)
+{
+    let c = e.doc
+    let p = e.plain
+    let id = list_of(d.page.kids.count.s, o.l)
+    let size = d.page.kids.count.s.size[o.l]
+    if is_true(d, c, p) && is_hall(d, c, p, o, id, size) {
+        what_is_traced(d, n, r, o.l, m, i, before)
+        what_a_kid_is(d, n, j, r, x, o.l, idx)
+        what_is_true(d, c, p)
+        what_a_case_is(
+            d.page.font,
+            d.page.shapes,
+            d.page.kids.tree,
+            d.page.kids.count.s,
+            d.page.a,
+            c,
+            p,
+            d.width,
+            d.height
+        )
+        it_is_open(d, c, p, o, id, size)
+        what_a_hall_is(d, c, p, o, id, size, d.page.shapes[o.k].open)
+        what_is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, size, o.long)
+        if o.bent {
+            so_far_swept(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, size, o.long, o.level, idx)
+        } else {
+            so_far_still(
+                d,
+                c,
+                p,
+                o.z,
+                o.l,
+                id,
+                o.k,
+                o.row,
+                o.gap,
+                size,
+                o.long,
+                a_side(p, o.row).level[id],
+                idx
+            )
+        }
+    }
+}
+
+pub ghost fn is_led<F: Font>(d: Desk<F>, s: Step) -> bool {
+    is_there(d, s.n, s.r) &&
+        s.j < 64 &&
+        is_traced(d, s.n, s.r, s.top, s.m, s.i, s.before) &&
+        is_box_or_run(d, s.n, s.j) &&
+        is_turn(d, s.n, s.j, s.r, name_there(d, s.n, s.j, s.r)) &&
+        is_box(d, s.m, s.i) &&
+        s.m < d.page.kids.tree.store.batches.len &&
+        s.i < 64
+}
+
+pub ghost fn is_right_there<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    x: usize,
+    n: usize,
+    j: usize,
+    r: Rect
+) -> bool {
+    n < d.page.kids.tree.store.batches.len &&
+        j < 64 &&
+        is_apt(d, e.plain, x, n, j) &&
+        is_rect(e.plain, x, r)
+}
+
+pub ghost fn it_is_in_the_hall<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    s: Step,
+    k: usize,
+    z: usize,
+    x: usize,
+    idx: i64,
+    r: Rect,
+    o: Hall
+)
+    requires is_ready(d) &&
+        is_led(d, s) &&
+        s.top < BATCHES &&
+        s.n < BATCHES &&
+        z == name_at(d.page.kids.tree.store.batches[s.m], s.i) &&
+        x == name_there(d, s.n, s.j, s.r) &&
+        idx == begins_there(d.page.kids.tree, d.page.kids.count.s, s.n, s.r) &&
+        k as i64 == told(d.page.kids.tree.store.batches[s.m], SHAPE, s.i) &&
+        k < d.page.shapes.len &&
+        o.l == s.top
+    ensures is_kid_here(d, s.n, s.j, s.r, x, s.top, idx) &&
+        z < 0x8000_0000 &&
+        is_here(d, z, s.m, s.i, kid(d.page, s.m, s.i), k)
+    ensures is_true(d, e.doc, e.plain) && is_apt(d, e.plain, z, s.m, s.i) implies
+        is_apt(d, e.plain, x, s.n, s.j)
+{
+    let l = s.top
+    let id = list_of(d.page.kids.count.s, l)
+    what_is_traced(d, s.n, s.r, l, s.m, s.i, s.before)
+    where_it_begins(d, s.n, s.r)
+    it_is_a_kid(d, s.n, s.j, s.r, x, l, s.m, s.i, s.before, idx)
+    what_a_kid_is(d, s.n, s.j, s.r, x, l, idx)
+    its_level_tells(d.page.kids.tree, s.m, s.i)
+    its_name_is(d, s.m, s.i, z)
+    if is_true(d, e.doc, e.plain) && is_apt(d, e.plain, z, s.m, s.i) {
+        a_kid_is_apt(d, e.doc, e.plain, z, s.m, s.i, l, id, k, idx as usize, x, s.n, s.j)
+    }
+}
+
+ghost fn its_name_is<F: Font>(d: Desk<F>, m: usize, i: usize, z: usize)
+    requires is_ready(d) &&
+        is_box(d, m, i) &&
+        m < d.page.kids.tree.store.batches.len &&
+        i < 64 &&
+        z == name_at(d.page.kids.tree.store.batches[m], i)
+    ensures is_seated_there(d.page.kids.tree, z, m, i) && d.page.kids.tree.level[m] == 0
+{
+    its_level_tells(d.page.kids.tree, m, i)
+    it_lives_there(d.page.kids.tree, m, i, z)
+}

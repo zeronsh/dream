@@ -75,7 +75,7 @@ pub ghost fn is_kid_of(shapes: [Shape], e: Seen, b: Head) -> bool {
         (b.bent || lies_along(shapes[e.shape as usize], b.row).pull == 0)
 }
 
-ghost fn two_lengths(
+pub ghost fn two_lengths(
     note: [Seen; 0x8000_0000],
     kid: [i64; 0x0800_0000_0000_0000],
     gap: i64,
@@ -402,7 +402,7 @@ ghost fn a_pick(b: Batch, r: usize)
 }
 
 @folded
-ghost fn is_so_far(
+pub ghost fn is_so_far(
     shapes: [Shape],
     b: Batch,
     note: [Seen; 0x8000_0000],
@@ -730,7 +730,7 @@ pub ghost fn start_at(b: Batch, s: Sense, m: usize, r: usize) -> i64
     if r == 0 { s.base[m] } else { end_of(s, nth(b, LINK, r - 1)) }
 }
 
-ghost fn the_leaf_adds_up<F: Font>(
+pub ghost fn the_leaf_adds_up<F: Font>(
     font: F,
     shapes: [Shape],
     t: Tree,
@@ -809,7 +809,7 @@ pub ghost fn a_part_starts(t: Tree, s: Sense, m: usize, r: usize, l: usize)
     a_rule_says(s, m, b.count as i64, r as i64, l, if r == 0 { 0 } else { nth(b, LINK, r - 1) })
 }
 
-ghost fn a_run_of_lengths(
+pub ghost fn a_run_of_lengths(
     note: [Seen; 0x8000_0000],
     kid: [i64; 0x0800_0000_0000_0000],
     gap: i64,
@@ -834,7 +834,16 @@ ghost fn a_run_of_lengths(
     }
 }
 
-ghost fn one_of_a_run(t: Tree, s: Sense, a: Ledger, m: usize, id: usize, lo: i64, hi: i64, i: usize)
+pub ghost fn one_of_a_run(
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    lo: i64,
+    hi: i64,
+    i: usize
+)
     requires all_hold(t, s, no_gap()) &&
         m < t.store.batches.len &&
         m < BATCHES &&
@@ -904,14 +913,14 @@ ghost fn a_run_is_told_up<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, 
     so_it_is_told_up(shapes, t.store, s, a, m, id, lo, hi)
 }
 
-ghost fn a_run_has_no_groups(t: Tree, m: usize)
+pub ghost fn a_run_has_no_groups(t: Tree, m: usize)
     requires is_seat_of(t.store, m, 0) && t.store.batches[m].count as usize > FULL
     ensures told(t.store.batches[m], SHAPE, 0) != 0
 {
     assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, 0)
 }
 
-ghost fn the_group_adds_up<F: Font>(
+pub ghost fn the_group_adds_up<F: Font>(
     font: F,
     shapes: [Shape],
     t: Tree,
@@ -1051,3 +1060,27 @@ ghost fn if_it_is_low<F: Font>(
         one_is_told_up(font, shapes, t, s, a, m)
     }
 }
+
+pub ghost fn begins_there(t: Tree, s: Sense, m: usize, r: usize) -> i64
+    requires m < t.store.batches.len && m < BATCHES
+{
+    if t.store.batches[m].count as usize > FULL || t.level[m] == 0 || r > 64 {
+        s.base[m] + r as i64
+    } else {
+        start_at(t.store.batches[m], s, m, r)
+    }
+}
+
+pub ghost fn what_it_reaches(
+    shapes: [Shape],
+    b: Batch,
+    note: [Seen; 0x8000_0000],
+    kid: [i64; 0x0800_0000_0000_0000],
+    pitch: i64,
+    lo: i64,
+    at: i64,
+    r: usize
+)
+    requires r <= 64 && is_so_far(shapes, b, note, kid, pitch, lo, at, r)
+    ensures reached(b, r) + b.gap as i64 * r as i64 == lengths(note, kid, pitch, lo, at)
+{}

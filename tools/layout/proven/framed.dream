@@ -1,0 +1,364 @@
+use grown.{is_grown, it_grows_the_same}
+use look.{Holds, LIMIT, Part, frame, is_line}
+use parts.{all_sizes, is_kid, is_natural, is_tree, many, the_same_kids, total}
+use placed.{is_laid, one_growth, one_natural, placed_at}
+use plain.{
+    Doc, Plain, Side, holds_in, how_it_is_set, is_set, is_shared, is_tall, is_wide, what_is_shared,
+    what_is_tall, what_is_wide
+}
+use shape.{NO_PART, Shape, is_filled}
+use worth.Font
+
+@folded
+pub ghost fn is_broadened<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64
+) -> bool
+    requires z < 0x8000_0000
+{
+    is_wide(font, s, d, p, z) &&
+        (s.open == NO_PART implies d.text[z] == link) &&
+        (s.open != NO_PART implies
+            s.open < s.parts.len && cw == holds_in(d, p.w, z, s.parts[s.open].look, true))
+}
+
+@folded
+pub ghost fn is_boxed<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64
+) -> bool
+    requires z < 0x8000_0000
+{
+    is_broadened(font, s, d, p, z, link, cw) &&
+        is_tall(font, s, d, p, z) &&
+        is_grown(s.parts, true, p.w.size[z], p.w.grown[z][0], p.w.grown[z]) &&
+        is_grown(s.parts, false, p.h.size[z], p.h.grown[z][0], p.h.grown[z]) &&
+        0 <= p.w.grown[z][0] &&
+        p.w.grown[z][0] <= LIMIT &&
+        0 <= p.h.grown[z][0] &&
+        p.h.grown[z][0] <= LIMIT &&
+        is_laid(s.parts, true, p.w.grown[z], p.w.at[z]) &&
+        is_laid(s.parts, false, p.h.grown[z], p.h.at[z]) &&
+        (s.open != NO_PART implies
+            s.open < s.parts.len && ch == holds_in(d, p.h, z, s.parts[s.open].look, false))
+}
+
+@folded
+pub ghost fn are_the_frames(
+    s: Shape,
+    p: Plain,
+    z: usize,
+    w: [i64],
+    h: [i64],
+    x: [i64],
+    y: [i64]
+) -> bool
+    requires z < 0x8000_0000
+{
+    s.parts.len <= 4096 &&
+        s.parts.len <= w.len &&
+        s.parts.len <= h.len &&
+        s.parts.len <= x.len &&
+        s.parts.len <= y.len &&
+        forall q in 0..s.parts.len: w[q] == p.w.grown[z][q] &&
+            h[q] == p.h.grown[z][q] &&
+            x[q] == p.w.at[z][q] &&
+            y[q] == p.h.at[z][q]
+}
+
+pub ghost fn one_frame_is(
+    s: Shape,
+    p: Plain,
+    z: usize,
+    w: [i64],
+    h: [i64],
+    x: [i64],
+    y: [i64],
+    q: usize
+)
+    requires z < 0x8000_0000 && are_the_frames(s, p, z, w, h, x, y) && q < s.parts.len
+    ensures q < 4096 &&
+        q < w.len &&
+        q < h.len &&
+        q < x.len &&
+        q < y.len &&
+        w[q] == p.w.grown[z][q] &&
+        h[q] == p.h.grown[z][q] &&
+        x[q] == p.w.at[z][q] &&
+        y[q] == p.h.at[z][q]
+{}
+
+pub ghost fn it_is_broadened<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64
+)
+    requires z < 0x8000_0000 &&
+        is_wide(font, s, d, p, z) &&
+        (s.open == NO_PART implies d.text[z] == link) &&
+        (s.open != NO_PART implies
+            s.open < s.parts.len && cw == holds_in(d, p.w, z, s.parts[s.open].look, true))
+    ensures is_broadened(font, s, d, p, z, link, cw)
+{}
+
+pub ghost fn it_is_boxed<F: Font>(
+    font: F,
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64
+)
+    requires z < 0x8000_0000 &&
+        is_wide(font, s, d, p, z) &&
+        is_tall(font, s, d, p, z) &&
+        is_shared(shapes, s, d, p.w, z, true) &&
+        is_shared(shapes, s, d, p.h, z, false) &&
+        is_set(shapes, s, d, p.w, z, true) &&
+        is_set(shapes, s, d, p.h, z, false)
+    requires (s.open == NO_PART implies d.text[z] == link) &&
+        (s.open != NO_PART implies
+            s.open < s.parts.len &&
+                cw == holds_in(d, p.w, z, s.parts[s.open].look, true) &&
+                ch == holds_in(d, p.h, z, s.parts[s.open].look, false))
+    ensures is_boxed(font, s, d, p, z, link, cw, ch)
+{
+    what_is_shared(shapes, s, d, p.w, z, true)
+    what_is_shared(shapes, s, d, p.h, z, false)
+    how_it_is_set(shapes, s, d, p.w, z, true)
+    how_it_is_set(shapes, s, d, p.h, z, false)
+}
+
+@folded
+pub ghost fn is_width_of(p: Plain, z: usize, v: i64) -> bool {
+    z < 0x8000_0000 && v == p.w.size[z][0]
+}
+
+@folded
+pub ghost fn is_sized(p: Plain, z: usize, w: i64, h: i64) -> bool {
+    z < 0x8000_0000 && w == p.w.grown[z][0] && h == p.h.grown[z][0]
+}
+
+pub ghost fn what_is_boxed<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64,
+    ch: i64
+)
+    requires z < 0x8000_0000 && is_boxed(font, s, d, p, z, link, cw, ch)
+    ensures is_broadened(font, s, d, p, z, link, cw) &&
+        is_tall(font, s, d, p, z) &&
+        is_grown(s.parts, true, p.w.size[z], p.w.grown[z][0], p.w.grown[z]) &&
+        is_grown(s.parts, false, p.h.size[z], p.h.grown[z][0], p.h.grown[z]) &&
+        0 <= p.w.grown[z][0] &&
+        p.w.grown[z][0] <= LIMIT &&
+        0 <= p.h.grown[z][0] &&
+        p.h.grown[z][0] <= LIMIT &&
+        is_laid(s.parts, true, p.w.grown[z], p.w.at[z]) &&
+        is_laid(s.parts, false, p.h.grown[z], p.h.at[z])
+    ensures s.open != NO_PART implies
+        s.open < s.parts.len && s.open < 4096 && ch == p.h.given[z][s.open]
+{
+    what_is_tall(font, s, d, p, z)
+}
+
+pub ghost fn what_is_broadened<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    link: i64,
+    cw: i64
+)
+    requires z < 0x8000_0000 && is_broadened(font, s, d, p, z, link, cw)
+    ensures is_wide(font, s, d, p, z) && (s.open == NO_PART implies d.text[z] == link)
+    ensures s.open != NO_PART implies
+        s.open < s.parts.len && s.open < 4096 && cw == p.w.given[z][s.open]
+{
+    what_is_wide(font, s, d, p, z)
+}
+
+pub ghost fn they_are_the_frames(
+    s: Shape,
+    p: Plain,
+    z: usize,
+    w: [i64],
+    h: [i64],
+    x: [i64],
+    y: [i64]
+)
+    requires z < 0x8000_0000 &&
+        s.parts.len <= 4096 &&
+        s.parts.len <= w.len &&
+        s.parts.len <= h.len &&
+        s.parts.len <= x.len &&
+        s.parts.len <= y.len
+    requires (forall q in 0..s.parts.len: w[q] == p.w.grown[z][q]) &&
+        (forall q in 0..s.parts.len: h[q] == p.h.grown[z][q]) &&
+        (forall q in 0..s.parts.len: x[q] == p.w.at[z][q]) &&
+        (forall q in 0..s.parts.len: y[q] == p.h.at[z][q])
+    ensures are_the_frames(s, p, z, w, h, x, y)
+{}
+
+@folded
+pub ghost fn are_wide_texts<F: Font>(font: F, s: Shape, link: i64, cw: i64, gw: [i64]) -> bool {
+    is_filled(s.parts, gw) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: gw[s.holes[i].part as usize] == font.wide_of(link, i)) &&
+        (s.open != NO_PART implies gw[s.open] == cw)
+}
+
+@folded
+pub ghost fn are_tall_texts<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    ch: i64,
+    gh: [i64],
+    fw: [i64]
+) -> bool {
+    is_filled(s.parts, gh) &&
+        s.parts.len <= fw.len &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: gh[s.holes[i].part as usize] ==
+                font.tall_of(
+                    link,
+                    i,
+                    max(
+                        0,
+                        fw[s.holes[i].part as usize] - frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )) &&
+        (s.open != NO_PART implies gh[s.open] == ch)
+}
+
+pub ghost fn they_are_wide_texts<F: Font>(font: F, s: Shape, link: i64, cw: i64, gw: [i64])
+    requires is_filled(s.parts, gw) &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: gw[s.holes[i].part as usize] == font.wide_of(link, i)) &&
+        (s.open != NO_PART implies gw[s.open] == cw)
+    ensures are_wide_texts(font, s, link, cw, gw)
+{}
+
+pub ghost fn they_are_tall_texts<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    ch: i64,
+    gh: [i64],
+    fw: [i64]
+)
+    requires is_filled(s.parts, gh) &&
+        s.parts.len <= fw.len &&
+        (s.open == NO_PART implies
+            forall i in 0..s.holes.len: gh[s.holes[i].part as usize] ==
+                font.tall_of(
+                    link,
+                    i,
+                    max(
+                        0,
+                        fw[s.holes[i].part as usize] - frame(s.parts[s.holes[i].part as usize].look)
+                    )
+                )) &&
+        (s.open != NO_PART implies gh[s.open] == ch)
+    ensures are_tall_texts(font, s, link, ch, gh, fw)
+{}
+
+pub ghost fn a_wide_text<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    cw: i64,
+    gw: [i64],
+    i: usize,
+    q: usize
+)
+    requires are_wide_texts(font, s, link, cw, gw) &&
+        i < s.holes.len &&
+        q == s.holes[i].part as usize
+    ensures is_filled(s.parts, gw) &&
+        q < s.parts.len &&
+        gw[q] == if s.open == NO_PART { font.wide_of(link, i) } else { cw } &&
+        (s.open != NO_PART implies q == s.open)
+{}
+
+pub ghost fn a_tall_text<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    ch: i64,
+    gh: [i64],
+    fw: [i64],
+    i: usize,
+    q: usize
+)
+    requires are_tall_texts(font, s, link, ch, gh, fw) &&
+        i < s.holes.len &&
+        q == s.holes[i].part as usize
+    ensures is_filled(s.parts, gh) &&
+        s.parts.len <= fw.len &&
+        q < s.parts.len &&
+        gh[q] == if s.open == NO_PART {
+            font.tall_of(link, i, max(0, fw[q] - frame(s.parts[q].look)))
+        } else {
+            ch
+        } &&
+        (s.open != NO_PART implies q == s.open)
+{}
+
+pub ghost fn they_are_filled<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    cw: i64,
+    ch: i64,
+    gw: [i64],
+    gh: [i64],
+    fw: [i64]
+)
+    requires are_wide_texts(font, s, link, cw, gw) && are_tall_texts(font, s, link, ch, gh, fw)
+    ensures is_filled(s.parts, gw) && is_filled(s.parts, gh)
+{}
+
+pub ghost fn what_is_sized(p: Plain, z: usize, w: i64, h: i64)
+    requires is_sized(p, z, w, h)
+    ensures z < 0x8000_0000 && w == p.w.grown[z][0] && h == p.h.grown[z][0]
+{}
+
+pub ghost fn it_is_sized(p: Plain, z: usize, w: i64, h: i64)
+    requires z < 0x8000_0000 && w == p.w.grown[z][0] && h == p.h.grown[z][0]
+    ensures is_sized(p, z, w, h)
+{}
+
+pub ghost fn it_is_that_wide(p: Plain, z: usize, v: i64)
+    requires z < 0x8000_0000 && v == p.w.size[z][0]
+    ensures is_width_of(p, z, v)
+{}
+
+pub ghost fn how_wide_it_is(p: Plain, z: usize, v: i64)
+    requires is_width_of(p, z, v)
+    ensures z < 0x8000_0000 && v == p.w.size[z][0]
+{}

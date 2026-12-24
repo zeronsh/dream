@@ -416,3 +416,65 @@ pub ghost fn what_it_holds(
         most(p.size, d.kid[id], n)
     }
 {}
+
+pub ghost fn what_the_root_is<F: Font>(
+    font: F,
+    shapes: [Shape],
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64
+)
+    requires is_plain(font, shapes, d, p, width, height)
+    ensures p.w.grown[0][0] == width &&
+        p.h.grown[0][0] == height &&
+        p.w.from[0] == 0 &&
+        p.h.from[0] == 0
+{}
+
+pub ghost fn how_it_is_set(shapes: [Shape], s: Shape, d: Doc, p: Side, z: usize, wide: bool)
+    requires z < 0x8000_0000 && is_set(shapes, s, d, p, z, wide)
+    ensures is_laid(s.parts, wide, p.grown[z], p.at[z])
+{}
+
+pub ghost fn where_a_kid_is(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Side,
+    z: usize,
+    wide: bool,
+    i: usize
+)
+    requires z < 0x8000_0000 &&
+        is_set(shapes, s, d, p, z, wide) &&
+        s.open < 4096 &&
+        s.open < s.parts.len &&
+        0 <= d.list[z] &&
+        i < 0x0800_0000_0000_0000 &&
+        (i as i64) < count_of(d, z) &&
+        0 <= d.kid[kids_of(d, z)][i] &&
+        d.kid[kids_of(d, z)][i] < 0x8000_0000
+    ensures p.from[d.kid[kids_of(d, z)][i] as usize] ==
+        p.from[z] +
+            p.at[z][s.open] +
+            begins_at(d, p, s.parts[s.open].look, wide, room_inside(s, p, z), z, i)
+{}
+
+pub ghost fn what_a_wide_hole_is<F: Font>(
+    font: F,
+    s: Shape,
+    d: Doc,
+    p: Plain,
+    z: usize,
+    i: usize,
+    q: usize
+)
+    requires z < 0x8000_0000 &&
+        is_wide(font, s, d, p, z) &&
+        i < s.holes.len &&
+        q == s.holes[i].part as usize &&
+        s.open == NO_PART &&
+        q < 4096
+    ensures p.w.given[z][q] == font.wide_of(d.text[z], i)
+{}

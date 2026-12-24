@@ -15,8 +15,8 @@ use offers.{is_fit, it_is_that_level, it_takes_alike}
 use parts.all_sizes
 use plain.{
     Doc, Plain, Side, a_box_is_plain, adds, along, count_of, first, handed_to, holds_in,
-    is_its_level, kids_of, most, pulls_to, room_inside, what_a_kid_gets, what_is_shared,
-    what_is_wide, what_it_holds
+    is_its_level, is_plain, kids_of, most, pulls_to, room_inside, what_a_kid_gets, what_is_shared,
+    what_is_tall, what_is_wide, what_it_holds
 }
 use rows.{is_level, is_row_right, is_seated, noted, takes_up, what_a_row_is}
 use sense.{ADDED, Sense, is_sensible, it_makes_sense}
@@ -28,7 +28,7 @@ use summed.{
 use tree.Tree
 use truth.{
     a_list_is_tall, it_is_deeper, is_below, is_tall_true, is_wide_true, it_is_tall_true,
-    its_list_is_wide, what_is_wide_true
+    its_list_is_wide, what_is_tall_true, what_is_wide_true
 }
 use worth.{
     Font, Head, Seen, Spot, allows, content, gap_of, head, is_free, is_offer, lies_along, seen,
@@ -96,7 +96,7 @@ pub ghost fn what_is_offered(
         allows(note[x].low, note[x].high, w)
 {}
 
-ghost fn so_it_is_tall(
+pub ghost fn so_it_is_tall(
     shapes: [Shape],
     t: Tree,
     note: [Seen; 0x8000_0000],
@@ -279,7 +279,7 @@ pub ghost fn is_list_of(
         s.size[l] <= ADDED as i64
 }
 
-ghost fn a_list_is_listed<F: Font>(
+pub ghost fn a_list_is_listed<F: Font>(
     font: F,
     shapes: [Shape],
     t: Tree,
@@ -311,7 +311,7 @@ ghost fn a_list_is_listed<F: Font>(
     it_makes_sense(s, l)
 }
 
-ghost fn a_kid_is_fit<F: Font>(
+pub ghost fn a_kid_is_fit<F: Font>(
     font: F,
     shapes: [Shape],
     t: Tree,
@@ -423,6 +423,7 @@ ghost fn the_level_agrees<F: Font>(
         d,
         a.note,
         p.w.size,
+        true,
         s.kid[id],
         a.pitch[l],
         s.size[l],
@@ -506,7 +507,7 @@ pub ghost fn a_kid_is_offered<F: Font>(
     if h.row && !is_free(h) {
         the_level_agrees(font, shapes, t, s, a, d, p, width, height, z, n, i, l, id, k, j)
         a_kid_is_fit(font, shapes, t, s, a, d, p, width, height, z, n, i, l, id, k, j)
-        it_takes_alike(shapes, d, a.note, p.w.size, y as i64, g)
+        it_takes_alike(shapes, d, a.note, p.w.size, true, y as i64, g)
     }
     an_offer_fits(shapes[q], spot(t.store.batches[m], m), a.note[y], h, a.held[id], p.w, y, room, g)
 }
@@ -539,7 +540,7 @@ pub ghost fn its_room_is<F: Font>(
     it_has_room(shapes, shapes[k], d, p, z)
 }
 
-ghost fn a_kid_stands<F: Font>(
+pub ghost fn a_kid_stands<F: Font>(
     font: F,
     shapes: [Shape],
     t: Tree,
@@ -822,5 +823,97 @@ pub ghost fn all_are_tall<F: Font>(
                 t.clock as i64 + 1 - rest,
                 x
             )
+    }
+}
+
+pub ghost fn it_is_offered(
+    shapes: [Shape],
+    t: Tree,
+    note: [Seen; 0x8000_0000],
+    p: Plain,
+    x: usize,
+    n: usize,
+    k: usize,
+    w: i64
+)
+    requires x < 0x8000_0000 &&
+        n < t.store.batches.len &&
+        0 < k &&
+        k < shapes.len &&
+        is_given(shapes[k], spot(t.store.batches[n], n), p.w, x, w) &&
+        allows(note[x].low, note[x].high, w)
+    ensures is_offered(shapes, t, note, p, x, n, k, w)
+{}
+
+pub ghost fn it_keeps_to_its_span<F: Font>(
+    font: F,
+    shapes: [Shape],
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64,
+    x: i64,
+    wide: bool
+)
+    requires is_plain(font, shapes, d, p, width, height) &&
+        0 <= x &&
+        x < 0x8000_0000 &&
+        0 < d.shape[x as usize] &&
+        d.shape[x as usize] < shapes.len as i64
+    ensures along(shapes, d, x, wide).least as i64 <=
+        first((if wide { p.w } else { p.h }).size, x) &&
+        first((if wide { p.w } else { p.h }).size, x) <= along(shapes, d, x, wide).most as i64
+{
+    let z = x as usize
+    let s = shapes[d.shape[z] as usize]
+    a_box_is_plain(font, shapes, d, p, width, height, z)
+    what_is_wide(font, s, d, p, z)
+    what_is_tall(font, s, d, p, z)
+}
+
+pub ghost fn a_kid_is_high<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64,
+    z: usize,
+    n: usize,
+    i: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    j: usize
+)
+    requires is_case(font, shapes, t, s, a, d, p, width, height) &&
+        z < 0x8000_0000 &&
+        is_list_of(shapes, t, s, a, d, z, n, i, l, id, k) &&
+        takes(head(t.store.batches[l]), a.held[id], room_inside(shapes[k], p.w, z)) &&
+        t.depth[l] > t.depth[n] &&
+        !t.store.batches[l].row
+    requires forall x in 0..0x8000_0000: is_below(t, x as i64, 0) implies
+        is_wide_true(t, a.note, p.w.size, x as i64)
+    requires forall x in 0..0x8000_0000: is_below(t, x as i64, t.depth[n] + 1) implies
+        is_tall_when(shapes, t, a.note, p, x as i64)
+    ensures j < 0x0800_0000_0000_0000 && (j as i64) < s.size[l] implies
+        is_fit(shapes, d, a.note, p.h.size, s.kid[id][j])
+{
+    if j < 0x0800_0000_0000_0000 && (j as i64) < s.size[l] {
+        about_a_kid(font, shapes, t, s, a, d, p, width, height, l, id, j)
+        a_kid_stands(font, shapes, t, s, a, d, p, width, height, z, n, i, l, id, k, j)
+        what_a_case_is(font, shapes, t, s, a, d, p, width, height)
+        let y = s.kid[id][j] as usize
+        assert is_tall_true(t, a.note, p.h.size, y as i64)
+        what_is_tall_true(t, a.note, p.h.size, y)
+        assert a.note[y].long == p.h.size[y][0]
+        it_keeps_to_its_span(font, shapes, d, p, width, height, y as i64, false)
+        let v = along(shapes, d, y as i64, false)
+        assert 0 <= v.least as i64 && v.most as i64 <= LIMIT
+        assert 0 <= p.h.size[y][0] && p.h.size[y][0] <= LIMIT
+        assert noted(a.note, y as i64).long == first(p.h.size, y as i64)
     }
 }

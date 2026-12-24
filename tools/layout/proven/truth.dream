@@ -56,7 +56,7 @@ pub ghost fn is_below(t: Tree, x: i64, deep: i64) -> bool {
         t.depth[batch_of(t, x as usize)] >= deep
 }
 
-ghost fn they_add_up(
+pub ghost fn they_add_up(
     note: [Seen; 0x8000_0000],
     size: [[i64; 4096]; 0x8000_0000],
     kid: [i64; 0x0800_0000_0000_0000],

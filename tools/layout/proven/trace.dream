@@ -1,0 +1,487 @@
+use agree.{a_list_begins, its_turn_is}
+use batch.{FULL, LINK, NAME, RANK, SHAPE}
+use before.the_first_add_up
+use bent.{it_is_upright, its_level_tells}
+use change.told
+use desk.{Desk, kid}
+use eye.Eye
+use look.LIMIT
+use ledger.{Ledger, list_of}
+use places.{all_hold, all_of_it_holds, an_open_link}
+use read.is_ready
+use rooms.an_owner_is_there
+use sense.{ADDED, Sense, is_sensible, it_is_sensible, it_makes_sense, no_gap, nth, turn_of}
+use settled.{is_box, it_is_its_list}
+use shape.Shape
+use sofar
+use sofar.long_before
+use sizes.LARGE
+use store.{BATCHES, is_seat_of}
+use summed.{a_part_starts, begins_there, is_calm, lengths, start_at, two_lengths}
+use tree.Tree
+use upright.{a_group_is_upright, a_leaf_is_upright, a_run_is_upright}
+use worth.Font
+
+pub struct Step { n: usize, j: usize, r: usize, top: usize, m: usize, i: usize, before: i64 }
+
+pub ghost fn is_there<F: Font>(d: Desk<F>, n: usize, r: usize) -> bool {
+    n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        d.page.kids.tree.store.batches[n].count > 0 &&
+        r <= d.page.kids.tree.store.batches[n].count as usize
+}
+
+ghost fn calm_there<F: Font>(d: Desk<F>) -> bool {
+    is_calm(d.page.font, d.page.shapes, d.page.kids.tree, d.page.kids.count.s, d.page.a)
+}
+
+ghost fn is_far(note: Ledger, s: Sense, id: usize, pitch: i64, lo: i64, hi: i64, sum: i64) -> bool
+    requires id < 0x4000_0000_0000_0000
+{
+    sum == lengths(note.note, s.kid[id], pitch, lo, hi)
+}
+
+@folded
+pub ghost fn is_traced<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    r: usize,
+    top: usize,
+    m: usize,
+    i: usize,
+    before: i64
+) -> bool {
+    let t = d.page.kids.tree
+    let s = d.page.kids.count.s
+    is_there(d, n, r) &&
+        n != 0 &&
+        is_box(d, m, i) &&
+        top == kid(d.page, m, i) &&
+        top > 0 &&
+        top < t.store.batches.len &&
+        top < BATCHES &&
+        t.store.batches[top].count > 0 &&
+        s.base[top] == 0 &&
+        s.list[top] >= 0 &&
+        s.list[top] == s.list[n] &&
+        d.page.a.pitch[top] == d.page.a.pitch[n] &&
+        s.base[n] + s.size[n] <= s.size[top] &&
+        (calm_there(d) implies
+            before ==
+                lengths(
+                    d.page.a.note,
+                    s.kid[list_of(s, n)],
+                    d.page.a.pitch[top],
+                    0,
+                    begins_there(t, s, n, r)
+                ))
+}
+
+ghost fn what_goes_before<F: Font>(
+    d: Desk<F>,
+    at: usize,
+    i: usize,
+    id: usize,
+    pitch: i64,
+    lo: i64,
+    here: i64,
+    end: i64,
+    sum: i64,
+    part: i64
+)
+    requires is_there(d, at, i) &&
+        at != 0 &&
+        id == list_of(d.page.kids.count.s, at) &&
+        pitch == d.page.a.pitch[at] &&
+        lo == d.page.kids.count.s.base[at] &&
+        here == begins_there(d.page.kids.tree, d.page.kids.count.s, at, i) &&
+        0 <= lo &&
+        lo <= here &&
+        here <= end &&
+        end <= ADDED as i64
+    requires part ==
+        long_before(d.page.kids.tree.store.batches[at], i) +
+            d.page.kids.tree.store.batches[at].gap as i64 * i as i64 &&
+        (calm_there(d) implies
+            sum == lengths(d.page.a.note, d.page.kids.count.s.kid[id], pitch, here, end))
+    ensures calm_there(d) implies
+        part + sum == lengths(d.page.a.note, d.page.kids.count.s.kid[id], pitch, lo, end)
+{
+    if calm_there(d) {
+        the_first_add_up(
+            d.page.font,
+            d.page.shapes,
+            d.page.kids.tree,
+            d.page.kids.count.s,
+            d.page.a,
+            at,
+            id,
+            lo,
+            i,
+            here
+        )
+        two_lengths(d.page.a.note, d.page.kids.count.s.kid[id], pitch, lo, here, end)
+    }
+}
+
+ghost fn one_part(t: Tree, s: Sense, n: usize, r: usize)
+    requires all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        n < t.store.batches.len &&
+        n < BATCHES &&
+        t.level[n] > 0 &&
+        t.store.batches[n].count as usize <= FULL &&
+        r < t.store.batches[n].count as usize &&
+        s.list[n] >= 0
+    ensures start_at(t.store.batches[n], s, n, r) <= start_at(t.store.batches[n], s, n, r + 1) &&
+        (r + 1 == t.store.batches[n].count as usize implies
+            start_at(t.store.batches[n], s, n, r + 1) == s.base[n] + s.size[n])
+{
+    an_open_link(t, s, no_gap(), n, r)
+    let l = nth(t.store.batches[n], LINK, r) as usize
+    a_part_starts(t, s, n, r, l)
+    it_makes_sense(s, l)
+}
+
+ghost fn it_begins_later(t: Tree, s: Sense, n: usize, r: usize)
+    requires all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        n < t.store.batches.len &&
+        n < BATCHES &&
+        t.level[n] > 0 &&
+        t.store.batches[n].count as usize <= FULL &&
+        r <= t.store.batches[n].count as usize &&
+        s.list[n] >= 0
+    ensures s.base[n] <= start_at(t.store.batches[n], s, n, r)
+{
+    if r > 0 {
+        assert s.base[n] <= start_at(t.store.batches[n], s, n, r - 1) by it_begins_later(
+            t,
+            s,
+            n,
+            r - 1
+        )
+        one_part(t, s, n, r - 1)
+    }
+}
+
+ghost fn it_ends_earlier(t: Tree, s: Sense, n: usize, r: usize, left: usize)
+    requires all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        n < t.store.batches.len &&
+        n < BATCHES &&
+        t.level[n] > 0 &&
+        t.store.batches[n].count > 0 &&
+        t.store.batches[n].count as usize <= FULL &&
+        r + left == t.store.batches[n].count as usize &&
+        s.list[n] >= 0
+    ensures start_at(t.store.batches[n], s, n, r) <= s.base[n] + s.size[n]
+{
+    if left > 0 {
+        one_part(t, s, n, r)
+        if left > 1 {
+            assert start_at(t.store.batches[n], s, n, r + 1) <=
+                s.base[n] + s.size[n] by it_ends_earlier(t, s, n, r + 1, left - 1)
+        }
+    } else {
+        one_part(t, s, n, r - 1)
+    }
+}
+
+ghost fn it_is_inside(t: Tree, s: Sense, n: usize, r: usize) -> bool
+    requires n < t.store.batches.len && n < BATCHES
+{
+    s.base[n] <= begins_there(t, s, n, r) && begins_there(t, s, n, r) <= s.base[n] + s.size[n]
+}
+
+ghost fn a_run_is_inside<F: Font>(d: Desk<F>, n: usize, r: usize)
+    requires is_ready(d) && is_there(d, n, r)
+    ensures d.page.kids.tree.store.batches[n].count as usize > FULL implies
+        it_is_inside(d.page.kids.tree, d.page.kids.count.s, n, r)
+{
+    it_is_upright(d)
+    if d.page.kids.tree.store.batches[n].count as usize > FULL {
+        a_run_is_upright(
+            d.page.shapes,
+            d.page.kids.tree,
+            d.page.kids.count.s,
+            d.page.a,
+            n,
+            list_of(d.page.kids.count.s, n),
+            0
+        )
+    }
+}
+
+ghost fn a_group_is_inside<F: Font>(d: Desk<F>, n: usize, r: usize)
+    requires is_ready(d) && is_there(d, n, r)
+    ensures d.page.kids.tree.store.batches[n].count as usize <= FULL &&
+        d.page.kids.tree.level[n] > 0 implies
+        it_is_inside(d.page.kids.tree, d.page.kids.count.s, n, r)
+{
+    let t = d.page.kids.tree
+    let s = d.page.kids.count.s
+    it_is_sensible(d.page.kids.count)
+    all_of_it_holds(t, s, no_gap())
+    if t.store.batches[n].count as usize <= FULL && t.level[n] > 0 {
+        it_begins_later(t, s, n, r)
+        it_ends_earlier(t, s, n, r, t.store.batches[n].count as usize - r)
+    }
+}
+
+ghost fn a_leaf_is_inside<F: Font>(d: Desk<F>, n: usize, r: usize)
+    requires is_ready(d) && is_there(d, n, r)
+    ensures d.page.kids.tree.store.batches[n].count as usize <= FULL &&
+        d.page.kids.tree.level[n] == 0 implies
+        it_is_inside(d.page.kids.tree, d.page.kids.count.s, n, r)
+{
+    it_is_upright(d)
+    if d.page.kids.tree.store.batches[n].count as usize <= FULL && d.page.kids.tree.level[n] == 0 {
+        a_leaf_is_upright(
+            d.page.shapes,
+            d.page.kids.tree,
+            d.page.kids.count.s,
+            d.page.a,
+            n,
+            0,
+            list_of(d.page.kids.count.s, n)
+        )
+    }
+}
+
+pub ghost fn where_it_begins<F: Font>(d: Desk<F>, n: usize, r: usize)
+    requires is_ready(d) && is_there(d, n, r)
+    ensures d.page.kids.count.s.list[n] >= 0 &&
+        0 <= d.page.kids.count.s.base[n] &&
+        d.page.kids.count.s.base[n] <= begins_there(d.page.kids.tree, d.page.kids.count.s, n, r) &&
+        begins_there(d.page.kids.tree, d.page.kids.count.s, n, r) <=
+            d.page.kids.count.s.base[n] + d.page.kids.count.s.size[n] &&
+        d.page.kids.count.s.base[n] + d.page.kids.count.s.size[n] <= ADDED as i64
+{
+    it_is_sensible(d.page.kids.count)
+    it_makes_sense(d.page.kids.count.s, n)
+    assert is_seat_of(d.page.kids.tree.store, n, 0) ||
+        d.page.kids.tree.store.batches[n].count as usize <= FULL
+    assert d.page.kids.tree.level[n] >= 0
+    a_run_is_inside(d, n, r)
+    a_group_is_inside(d, n, r)
+    a_leaf_is_inside(d, n, r)
+}
+
+ghost fn it_is_kept<F: Font>(
+    d: Desk<F>,
+    at: usize,
+    i: usize,
+    n: usize,
+    id: usize,
+    end: i64,
+    sum: i64
+) -> bool {
+    n < BATCHES &&
+        is_there(d, at, i) &&
+        at != 0 &&
+        id == list_of(d.page.kids.count.s, at) &&
+        d.page.kids.count.s.list[at] == d.page.kids.count.s.list[n] &&
+        begins_there(d.page.kids.tree, d.page.kids.count.s, at, i) <= end &&
+        end <= ADDED as i64 &&
+        d.page.kids.count.s.base[n] + d.page.kids.count.s.size[n] <=
+            d.page.kids.count.s.base[at] + d.page.kids.count.s.size[at] &&
+        (calm_there(d) implies
+            sum ==
+                lengths(
+                    d.page.a.note,
+                    d.page.kids.count.s.kid[id],
+                    d.page.a.pitch[at],
+                    begins_there(d.page.kids.tree, d.page.kids.count.s, at, i),
+                    end
+                ))
+}
+
+pub ghost fn one_group_up<F: Font>(d: Desk<F>, m: usize, k: usize, at: usize, i: usize)
+    requires is_ready(d) &&
+        is_seat_of(d.page.kids.tree.store, m, k) &&
+        m < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[m].count as usize <= FULL &&
+        kid(d.page, m, k) == at &&
+        at > 0 &&
+        told(d.page.kids.tree.store.batches[m], SHAPE, k) == 0 &&
+        i < d.page.kids.tree.store.batches[m].count as usize &&
+        i as i64 == d.page.kids.tree.store.batches[m].cell[RANK][k]
+    ensures d.page.kids.count.s.list[at] == d.page.kids.count.s.list[m] &&
+        d.page.a.pitch[at] == d.page.a.pitch[m] &&
+        begins_there(d.page.kids.tree, d.page.kids.count.s, m, i) == d.page.kids.count.s.base[at] &&
+        m < BATCHES &&
+        d.page.kids.count.s.base[at] + d.page.kids.count.s.size[at] <=
+            d.page.kids.count.s.base[m] + d.page.kids.count.s.size[m]
+{
+    it_is_upright(d)
+    its_level_tells(d.page.kids.tree, m, k)
+    its_turn_is(d.page.kids.tree.store, m, k)
+    a_group_is_upright(d.page.shapes, d.page.kids.tree, d.page.kids.count.s, d.page.a, m, i, at)
+    where_it_begins(d, m, i + 1)
+    where_it_begins(d, m, i)
+}
+
+pub ghost fn one_box_up<F: Font>(d: Desk<F>, m: usize, k: usize, at: usize)
+    requires is_ready(d) &&
+        is_seat_of(d.page.kids.tree.store, m, k) &&
+        m < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[m].count as usize <= FULL &&
+        kid(d.page, m, k) == at &&
+        at > 0 &&
+        told(d.page.kids.tree.store.batches[m], SHAPE, k) != 0
+    ensures d.page.kids.count.s.base[at] == 0 &&
+        d.page.kids.count.s.list[at] >= 0 &&
+        at < BATCHES &&
+        at < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.store.batches[at].count > 0
+{
+    it_is_sensible(d.page.kids.count)
+    all_of_it_holds(d.page.kids.tree, d.page.kids.count.s, no_gap())
+    a_list_begins(d.page.kids.tree, d.page.kids.count.s, d.page.a, m, k, at)
+    it_is_its_list(d, m, k, at, told(d.page.kids.tree.store.batches[m], SHAPE, k) as usize)
+}
+
+ghost fn a_gap_is_small(g: i64, r: i64)
+    requires 0 - (1 << 31) <= g && g <= 1 << 31 && 0 <= r && r <= LARGE as i64
+    ensures 0 - (1 << 59) <= g * r && g * r <= 1 << 59
+{
+    assert 0 - (1 << 31) * r <= g * r && g * r <= (1 << 31) * r
+}
+
+const MOST_FAR: i64 = 1 << 60
+
+impl<F: Font> Desk<F> {
+    pub fn trace(self, n: usize, j: usize, r: usize) -> Option<Step>
+        requires is_ready(self) && is_there(self, n, r) && n != 0
+        ensures result is Some(s) implies
+            s.n == n && s.j == j && s.r == r && is_traced(self, n, r, s.top, s.m, s.i, s.before)
+    {
+        ghost let s = self.page.kids.count.s
+        ghost let t = self.page.kids.tree
+        ghost let id = list_of(s, n)
+        ghost let end = begins_there(t, s, n, r)
+        assert s.list[n] >= 0 &&
+            0 <= s.base[n] &&
+            s.base[n] <= end &&
+            end <= ADDED as i64 by where_it_begins(self, n, r)
+        var at = n
+        var i = r
+        var before = 0
+        loop
+            invariant it_is_kept(self, at, i, n, id, end, before) &&
+                self.page.a.pitch[at] == self.page.a.pitch[n]
+        {
+            assert self.page.kids.tree.store.batches[at].count as usize <= LARGE
+            assert 0 - (1 << 59) <= self.page.kids.tree.store.batches[at].gap as i64 * i as i64 &&
+                self.page.kids.tree.store.batches[at].gap as i64 * i as i64 <=
+                    1 << 59 by a_gap_is_small(
+                        self.page.kids.tree.store.batches[at].gap as i64,
+                        i as i64
+                    )
+            let part = self.page.kids.tree.store.before(at, i) +
+                self.page.kids.tree.store.batches[at].gap as i64 * i as i64
+            if part > MOST_FAR ||
+                part < 0 - MOST_FAR ||
+                before > MOST_FAR ||
+                before < 0 - MOST_FAR
+            {
+                return None
+            }
+            assert 0 <= s.base[at] && s.base[at] <= begins_there(t, s, at, i) by where_it_begins(
+                self,
+                at,
+                i
+            )
+            ghost let was = before
+            assert calm_there(self) implies
+                part + was ==
+                    lengths(
+                        self.page.a.note,
+                        s.kid[id],
+                        self.page.a.pitch[at],
+                        s.base[at],
+                        end
+                    ) by what_goes_before(
+                        self,
+                        at,
+                        i,
+                        id,
+                        self.page.a.pitch[at],
+                        s.base[at],
+                        begins_there(t, s, at, i),
+                        end,
+                        was,
+                        part
+                    )
+            before = part + before
+            let x = self.page.kids.tree.store.batches[at].owner as usize
+            let (m, k) = (x / 64, x % 64)
+            assert is_seat_of(self.page.kids.tree.store, m, k) &&
+                m < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[m].count > 0 &&
+                self.page.kids.tree.store.batches[m].count as usize <= FULL &&
+                kid(self.page, m, k) == at by an_owner_is_there(self.page, at, x)
+            if self.page.kids.tree.store.shape(m, k) != 0 {
+                assert s.base[at] == 0 && s.list[at] >= 0 && at < BATCHES by one_box_up(
+                    self,
+                    m,
+                    k,
+                    at
+                )
+                assert is_box(self, m, k)
+                assert is_traced(self, n, r, at, m, k, before)
+                return Some(Step { n: n, j: j, r: r, top: at, m: m, i: k, before: before })
+            }
+            if m == 0 { return None }
+            let q = self.page.kids.tree.store.rank(m, k)
+            assert s.list[at] == s.list[m] &&
+                self.page.a.pitch[at] == self.page.a.pitch[m] &&
+                begins_there(t, s, m, q) == s.base[at] &&
+                m < BATCHES &&
+                s.base[at] + s.size[at] <= s.base[m] + s.size[m] by one_group_up(self, m, k, at, q)
+            i = q
+            at = m
+        }
+    }
+}
+
+pub ghost fn what_is_traced<F: Font>(
+    d: Desk<F>,
+    n: usize,
+    r: usize,
+    top: usize,
+    m: usize,
+    i: usize,
+    before: i64
+)
+    requires is_traced(d, n, r, top, m, i, before)
+    ensures is_there(d, n, r) &&
+        n != 0 &&
+        is_box(d, m, i) &&
+        top == kid(d.page, m, i) &&
+        top > 0 &&
+        top < d.page.kids.tree.store.batches.len &&
+        top < BATCHES &&
+        d.page.kids.tree.store.batches[top].count > 0 &&
+        d.page.kids.count.s.base[top] == 0 &&
+        d.page.kids.count.s.list[top] >= 0 &&
+        d.page.kids.count.s.list[top] == d.page.kids.count.s.list[n] &&
+        d.page.kids.count.s.base[n] + d.page.kids.count.s.size[n] <= d.page.kids.count.s.size[top]
+    ensures d.page.a.pitch[top] == d.page.a.pitch[n]
+    ensures is_calm(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a
+    ) implies
+        before ==
+            lengths(
+                d.page.a.note,
+                d.page.kids.count.s.kid[list_of(d.page.kids.count.s, n)],
+                d.page.a.pitch[top],
+                0,
+                begins_there(d.page.kids.tree, d.page.kids.count.s, n, r)
+            )
+{}

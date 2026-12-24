@@ -1,0 +1,200 @@
+use batch.{FULL, LINK, NAME, SHAPE}
+use bent.{it_is_upright, its_level_tells}
+use change.told
+use descend.{is_right_there, name_there}
+use desk.{Desk, kid}
+use eye.{Eye, it_sees_the_same}
+use find
+use find.{Place, is_at}
+use herekid.is_turn
+use housed.{is_named, it_lives_there}
+use kidat.is_box_or_run
+use ledger.{list_of, name_at}
+use look.LIMIT
+use meets.{is_apt, is_true}
+use names
+use near
+use near.{is_part_rect, is_rect, is_seen, the_first_part_is}
+use holds.is_here
+use housed.is_seated_there
+use places.{all_of_it_holds, the_run_is_known}
+use plain.{Doc, Plain}
+use press.{all_stay_whole, is_fine, is_whole, it_stays_fine, nothing_is_new, what_is_fine}
+use read
+use read.{Rect, is_ready}
+use sense.{it_is_sensible, no_gap, turn_of}
+use settled.{is_box, it_is_its_list}
+use shape.NO_PART
+use store.{BATCHES, is_seat_of}
+use trace.{is_there, is_traced, what_is_traced}
+use upright.a_run_is_upright
+use way
+use way.{a_box_is_asked, a_seat_is_asked, is_asked}
+use worth.Font
+use written.a_link_leads_down
+
+ghost fn a_run_is_asked<F: Font>(d: Desk<F>, n: usize, r: usize, x: usize)
+    requires is_ready(d) &&
+        n < d.page.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        d.page.kids.tree.store.batches[n].count as usize > FULL &&
+        r < d.page.kids.tree.store.batches[n].count as usize &&
+        x == d.page.kids.tree.store.batches[n].name as usize + r &&
+        x < 0x8000_0000
+    ensures is_asked(d, n, 0, r) && name_there(d, n, 0, r) == x
+{
+    it_is_upright(d)
+    it_is_sensible(d.page.kids.count)
+    all_of_it_holds(d.page.kids.tree, d.page.kids.count.s, no_gap())
+    the_run_is_known(d.page.kids.tree, d.page.kids.count.s, no_gap(), n)
+    a_run_is_upright(
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        n,
+        list_of(d.page.kids.count.s, n),
+        0
+    )
+}
+
+ghost fn it_is_seen<F: Font>(d: Desk<F>, e: Eye, m: usize, i: usize, r: usize, k: usize, x: usize)
+    requires is_ready(d) &&
+        is_asked(d, m, i, r) &&
+        name_there(d, m, i, r) == x &&
+        e.here == x &&
+        x < 0x8000_0000 &&
+        k as i64 == told(d.page.kids.tree.store.batches[m], SHAPE, i) &&
+        k < d.page.shapes.len
+    ensures is_true(d, e.doc, e.plain) implies is_seen(d, e, m, i, k)
+{
+    it_lives_there(d.page.kids.tree, m, i, x)
+    a_link_leads_down(d.page.kids.tree, m, i)
+}
+
+impl<F: Font> Desk<F> {
+    fn seat_of(self, name: usize) -> Option<Place>
+        requires is_ready(self)
+        ensures result is Some(p) implies
+            is_asked(self, p.m, p.j, p.r) && name_there(self, p.m, p.j, p.r) == name
+    {
+        if self.find(name) is Some(p) {
+            assert is_asked(self, p.m, p.j, p.r) &&
+                name_there(self, p.m, p.j, p.r) == name by a_seat_is_asked(self, p, name)
+            return Some(p)
+        }
+        if name >= 0x8000_0000 || name >= 16 * self.page.kids.tree.names.dir.len { return None }
+        let n = self.page.kids.tree.names.at(name) as usize / 64
+        if n == 0 || n >= self.page.kids.tree.store.batches.len { return None }
+        let (first, count) = (
+            self.page.kids.tree.store.batches[n].name as usize,
+            self.page.kids.tree.store.batches[n].count as usize
+        )
+        if count <= FULL || name < first || name - first >= count { return None }
+        assert is_asked(self, n, 0, name - first) &&
+            name_there(self, n, 0, name - first) == name by a_run_is_asked(
+                self,
+                n,
+                name - first,
+                name
+            )
+        Some(Place { m: n, j: 0, r: name - first })
+    }
+
+    pub fn place_it(self, mut eye: Eye, name: usize) -> Option<Rect>
+        needs Alloc
+        requires is_ready(self) &&
+            0 <= self.width &&
+            self.width <= LIMIT &&
+            0 <= self.height &&
+            self.height <= LIMIT
+        ensures identical(eye.doc, old(eye).doc) && identical(eye.plain, old(eye).plain)
+        ensures result is Some(v) implies
+            (is_true(self, eye.doc, eye.plain) implies is_rect(eye.plain, name, v))
+    {
+        let p = if self.seat_of(name) is Some(p) { p } else { return None }
+        self.reach_box(mut eye, p.m, p.j, p.r, 32)
+    }
+
+    pub fn frame(self, mut eye: Eye, name: usize, part: usize) -> Option<Rect>
+        needs Alloc
+        requires is_ready(self) &&
+            0 <= self.width &&
+            self.width <= LIMIT &&
+            0 <= self.height &&
+            self.height <= LIMIT
+        ensures identical(eye.doc, old(eye).doc) && identical(eye.plain, old(eye).plain)
+        ensures result is Some(v) implies
+            (is_true(self, eye.doc, eye.plain) implies
+                is_part_rect(eye.plain, name, part, v) &&
+                    (part == 0 implies is_rect(eye.plain, name, v)))
+    {
+        let p = if self.seat_of(name) is Some(p) { p } else { return None }
+        let r = if self.reach_box(mut eye, p.m, p.j, p.r, 32) is Some(r) { r } else { return None }
+        let k = self.page.kids.tree.store.shape(p.m, p.j) as usize
+        assert is_true(self, eye.doc, eye.plain) implies
+            is_right_there(self, eye, name, p.m, p.j, r)
+        if k >= self.page.shapes.len || name >= 0x8000_0000 { return None }
+        ghost eye.here = name
+        assert is_true(self, eye.doc, eye.plain) implies
+            is_seen(self, eye, p.m, p.j, k) by it_is_seen(self, eye, p.m, p.j, p.r, k, name)
+        if part == 0 {
+            assert is_true(self, eye.doc, eye.plain) implies
+                is_part_rect(eye.plain, name, 0, r) by the_first_part_is(self, eye, p.m, p.j, k, r)
+            return Some(r)
+        }
+        if self.page.kids.tree.store.batches[p.m].count as usize <= FULL {
+            return self.part_at(mut eye, p.m, p.j, k, r, part)
+        }
+        self.part_in_run(mut eye, p.m, p.j, k, r, part)
+    }
+
+    pub fn learn_way(mut self, name: usize) -> bool
+        needs Alloc
+        requires is_ready(self)
+        ensures is_fine(old(self), self) && is_ready(self)
+    {
+        ghost let before = self
+        assert is_fine(before, self) by nothing_is_new(before, self)
+        let p = if self.seat_of(name) is Some(p) { p } else { return false }
+        var (n, j, r) = (p.m, p.j, p.r)
+        var new = false
+        loop
+            invariant is_fine(before, self) && is_ready(self) && is_asked(self, n, j, r)
+        {
+            let c = self.page.kids.tree.store.batches[n].count as usize
+            let s = self.page.kids.tree.store.shape(n, j) as usize
+            let link = self.page.kids.tree.store.link(n, j) as usize
+            let near = n != 0 && !self.page.kids.tree.store.batches[n].row
+            if c <= FULL &&
+                link != 0 &&
+                s < self.page.shapes.len &&
+                self.page.shapes[s].open != NO_PART &&
+                link < self.page.kids.tree.store.batches.len &&
+                self.page.kids.tree.store.batches[link].count > 0 &&
+                !self.page.kids.tree.store.batches[link].row &&
+                !self.page.kids.tree.store.batches[link].known &&
+                (self.page.shapes[s].open != 0 ||
+                    near && !self.page.shapes[s].steady && self.page.shapes[s].w.pull == 0)
+            {
+                ghost let here = self
+                self.know_it(link)
+                assert is_fine(before, self) by it_stays_fine(before, here, self)
+                new = true
+            }
+            if n == 0 ||
+                n >= self.page.kids.tree.store.batches.len ||
+                self.page.kids.tree.store.batches[n].count == 0 ||
+                r > self.page.kids.tree.store.batches[n].count as usize
+            {
+                return new
+            }
+            let t = if self.trace(n, j, r) is Some(t) { t } else { return new }
+            assert is_box(self, t.m, t.i) by what_is_traced(self, n, r, t.top, t.m, t.i, t.before)
+            n = t.m
+            j = t.i
+            r = self.page.kids.tree.store.rank(n, j)
+            assert is_asked(self, n, j, r) by a_box_is_asked(self, n, j, r)
+        }
+    }
+}

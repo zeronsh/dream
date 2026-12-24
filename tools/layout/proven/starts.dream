@@ -1,0 +1,836 @@
+use agree.{about_the_list, is_case, it_is_a_case, what_a_case_is}
+use batch.SHAPE
+use calm.is_ruled
+use change.told
+use desk.Desk
+use grown.NARROW
+use housed.is_seated_there
+use ledger.{Ledger, an_entry_is_flagged, bare, held_of, name_at, pitch_of, link_of, list_of, under}
+use look.{Holds, Kids, LIMIT, Look, is_line, within}
+use meets.{all_so_wide, is_apt, is_true, one_so_wide, what_is_apt, what_is_true}
+use offers.{is_fit, it_is_that_level, it_takes_alike}
+use plain.{
+    Doc, Plain, Side, a_box_is_plain, adds, along, count_of, first, handed_to, is_plain, is_shared,
+    is_tall, is_wide, kids_of, pulls_to, room_inside, what_a_kid_gets, what_is_shared, what_is_tall,
+    what_is_wide
+}
+use rows.{is_level, noted, takes_up}
+use sense.{ADDED, Sense, is_sensible, it_makes_sense}
+use shape.Shape
+use store.BATCHES
+use summed.{is_calm, is_told_up, it_is_calm, lengths, what_is_calm, what_is_told_up}
+use swept.swept
+use tall.{
+    a_kid_is_fit, a_kid_stands, a_kid_is_high, a_list_is_listed, is_list_of, is_tall_when,
+    it_keeps_to_its_span
+}
+use tree.Tree
+use truth.{is_below, is_tall_true, is_wide_true, they_add_up, what_is_tall_true}
+use worth.{Font, Seen, head, is_free, lies_along, seen, spot, takes, what_is_flagged}
+
+pub ghost fn a_side(p: Plain, wide: bool) -> Side { if wide { p.w } else { p.h } }
+
+@folded
+pub ghost fn all_fit(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    size: [[i64; 4096]; 0x8000_0000],
+    kid: [i64; 0x0800_0000_0000_0000],
+    n: i64
+) -> bool {
+    0 <= n &&
+        n <= ADDED as i64 &&
+        forall i in 0..0x0800_0000_0000_0000: (i as i64) < n implies
+            is_fit(shapes, d, note, size, kid[i])
+}
+
+pub ghost fn all_so_fit<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    id: usize,
+    k: usize
+)
+    requires is_true(d, c, p) &&
+        is_apt(d, p, z, m, i) &&
+        m < d.page.kids.tree.store.batches.len &&
+        m < BATCHES &&
+        i < 64 &&
+        l == link_of(d.page.kids.tree.store, d.page.kids.tree.open, m, i) &&
+        l > 0 &&
+        id == list_of(d.page.kids.count.s, l) &&
+        k as i64 == told(d.page.kids.tree.store.batches[m], SHAPE, i)
+    ensures all_fit(
+        d.page.shapes,
+        c,
+        d.page.a.note,
+        a_side(p, d.page.kids.tree.store.batches[l].row).size,
+        d.page.kids.count.s.kid[id],
+        d.page.kids.count.s.size[l]
+    )
+{
+    let t = d.page.kids.tree
+    let s = d.page.kids.count.s
+    let a = d.page.a
+    let f = d.page.font
+    let g = d.page.shapes
+    what_is_true(d, c, p)
+    what_a_case_is(f, g, t, s, a, c, p, d.width, d.height)
+    it_is_calm(f, g, t, s, a)
+    what_is_apt(d, p, z, m, i, l, k)
+    a_list_is_listed(f, g, t, s, a, c, p, d.width, d.height, z, m, i, l, id, k)
+    about_the_list(f, g, t, s, a, c, p, d.width, d.height, z, m, i, l)
+    it_makes_sense(s, l)
+    all_so_wide(d, c, p, 0)
+    if t.store.batches[l].row {
+        assert forall q in 0..0x0800_0000_0000_0000: (q as i64) < s.size[l] implies
+            is_fit(g, c, a.note, p.w.size, s.kid[id][q]) by a_kid_is_fit(
+                f,
+                g,
+                t,
+                s,
+                a,
+                c,
+                p,
+                d.width,
+                d.height,
+                z,
+                m,
+                i,
+                l,
+                id,
+                k,
+                q
+            )
+        assert all_fit(g, c, a.note, p.w.size, s.kid[id], s.size[l])
+    } else {
+        all_so_tall(d, c, p, t.depth[m] + 1)
+        assert forall q in 0..0x0800_0000_0000_0000: (q as i64) < s.size[l] implies
+            is_fit(g, c, a.note, p.h.size, s.kid[id][q]) by a_kid_is_high(
+                f,
+                g,
+                t,
+                s,
+                a,
+                c,
+                p,
+                d.width,
+                d.height,
+                z,
+                m,
+                i,
+                l,
+                id,
+                k,
+                q
+            )
+        assert all_fit(g, c, a.note, p.h.size, s.kid[id], s.size[l])
+    }
+}
+
+pub ghost fn all_so_tall<F: Font>(d: Desk<F>, c: Doc, p: Plain, deep: i64)
+    requires is_true(d, c, p) && 0 <= deep
+    ensures forall x in 0..0x8000_0000: is_below(d.page.kids.tree, x as i64, deep) implies
+        is_tall_when(d.page.shapes, d.page.kids.tree, d.page.a.note, p, x as i64)
+{
+    assert forall x in 0..0x8000_0000: is_below(d.page.kids.tree, x as i64, deep) implies
+        is_tall_when(d.page.shapes, d.page.kids.tree, d.page.a.note, p, x as i64) by one_so_wide(
+            d,
+            c,
+            p,
+            deep,
+            x
+        )
+}
+
+pub ghost fn is_shared_out(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    p: Side,
+    z: usize,
+    wide: bool,
+    id: usize,
+    n: i64,
+    gap: i64,
+    room: i64
+) -> bool {
+    z < 0x8000_0000 &&
+        id < 0x4000_0000_0000_0000 &&
+        is_shared(shapes, s, d, p, z, wide) &&
+        s.open < 4096 &&
+        s.open < s.parts.len &&
+        0 <= d.list[z] &&
+        id == kids_of(d, z) &&
+        n == count_of(d, z) &&
+        gap == s.parts[s.open].look.gap as i64 &&
+        room == room_inside(s, p, z) &&
+        is_line(s.parts[s.open].look, wide)
+}
+
+pub ghost fn one_takes(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Side,
+    l: Look,
+    wide: bool,
+    room: i64,
+    t: i64,
+    x: i64
+)
+    requires is_fit(shapes, d, note, p.size, x) &&
+        is_line(l, wide) &&
+        NARROW <= t &&
+        t <= LIMIT &&
+        first(p.grown, x) == handed_to(shapes, d, p, l, wide, room, t, x) &&
+        is_spanned(shapes, d, p.size, wide, x)
+    ensures takes_up(shapes, noted(note, x), wide, t) == first(p.grown, x)
+{
+    it_takes_alike(shapes, d, note, p.size, wide, x, t)
+}
+
+pub ghost fn one_stands(
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Side,
+    l: Look,
+    wide: bool,
+    room: i64,
+    t: i64,
+    x: i64
+)
+    requires is_fit(shapes, d, note, p.size, x) &&
+        first(p.grown, x) == handed_to(shapes, d, p, l, wide, room, t, x) &&
+        along(shapes, d, x, wide).pull == 0
+    ensures noted(note, x).long == first(p.grown, x)
+{}
+
+ghost fn a_kid_takes(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Side,
+    z: usize,
+    wide: bool,
+    id: usize,
+    n: i64,
+    gap: i64,
+    room: i64,
+    t: i64,
+    i: usize
+)
+    requires is_shared_out(shapes, s, d, p, z, wide, id, n, gap, room) &&
+        all_fit(shapes, d, note, p.size, d.kid[id], n) &&
+        t == p.level[id] &&
+        NARROW <= t &&
+        t <= LIMIT &&
+        i < 0x0800_0000_0000_0000 &&
+        (i as i64) < n
+    requires along(shapes, d, d.kid[id][i], wide).least as i64 <= first(p.size, d.kid[id][i]) &&
+        first(p.size, d.kid[id][i]) <= along(shapes, d, d.kid[id][i], wide).most as i64
+    ensures takes_up(shapes, noted(note, d.kid[id][i]), wide, t) == first(p.grown, d.kid[id][i])
+{
+    let x = d.kid[id][i]
+    let l = s.parts[s.open].look
+    what_a_kid_gets(shapes, s, d, p, z, wide, i)
+    assert is_fit(shapes, d, note, p.size, x)
+    one_takes(shapes, d, note, p, l, wide, room, t, x)
+}
+
+ghost fn a_still_kid_takes(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Side,
+    z: usize,
+    wide: bool,
+    id: usize,
+    n: i64,
+    gap: i64,
+    room: i64,
+    t: i64,
+    i: usize
+)
+    requires is_shared_out(shapes, s, d, p, z, wide, id, n, gap, room) &&
+        all_fit(shapes, d, note, p.size, d.kid[id], n)
+    requires t == p.level[id] &&
+        (i < 0x0800_0000_0000_0000 && (i as i64) < n implies
+            along(shapes, d, d.kid[id][i], wide).pull == 0)
+    ensures i < 0x0800_0000_0000_0000 && (i as i64) < n implies
+        noted(note, d.kid[id][i]).long == first(p.grown, d.kid[id][i])
+{
+    if i < 0x0800_0000_0000_0000 && (i as i64) < n {
+        let x = d.kid[id][i]
+        let l = s.parts[s.open].look
+        what_a_kid_gets(shapes, s, d, p, z, wide, i)
+        assert is_fit(shapes, d, note, p.size, x)
+        one_stands(shapes, d, note, p, l, wide, room, t, x)
+    }
+}
+
+pub ghost fn is_spanned(
+    shapes: [Shape],
+    d: Doc,
+    size: [[i64; 4096]; 0x8000_0000],
+    wide: bool,
+    x: i64
+) -> bool {
+    along(shapes, d, x, wide).least as i64 <= first(size, x) &&
+        first(size, x) <= along(shapes, d, x, wide).most as i64
+}
+
+ghost fn they_are_swept(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Side,
+    z: usize,
+    wide: bool,
+    id: usize,
+    n: i64,
+    gap: i64,
+    room: i64,
+    t: i64,
+    r: i64
+)
+    requires is_shared_out(shapes, s, d, p, z, wide, id, n, gap, room) &&
+        all_fit(shapes, d, note, p.size, d.kid[id], n) &&
+        t == p.level[id] &&
+        NARROW <= t &&
+        t <= LIMIT &&
+        0 <= r &&
+        r <= n &&
+        n <= ADDED as i64
+    requires forall i in 0..0x0800_0000_0000_0000: (i as i64) < n implies
+        is_spanned(shapes, d, p.size, wide, d.kid[id][i])
+    ensures swept(shapes, d.kid[id], note, wide, gap, t, 0, r) == adds(p.grown, d.kid[id], gap, r)
+{
+    if r > 0 {
+        they_are_swept(shapes, s, d, note, p, z, wide, id, n, gap, room, t, r - 1)
+        let i = r as usize - 1
+        assert is_spanned(shapes, d, p.size, wide, d.kid[id][i])
+        a_kid_takes(shapes, s, d, note, p, z, wide, id, n, gap, room, t, i)
+    }
+}
+
+ghost fn they_stand_still(
+    shapes: [Shape],
+    s: Shape,
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Side,
+    z: usize,
+    wide: bool,
+    id: usize,
+    n: i64,
+    gap: i64,
+    room: i64,
+    t: i64,
+    r: i64
+)
+    requires is_shared_out(shapes, s, d, p, z, wide, id, n, gap, room) &&
+        t == p.level[id] &&
+        all_fit(shapes, d, note, p.size, d.kid[id], n) &&
+        0 <= r &&
+        r <= n &&
+        n <= ADDED as i64
+    requires forall i in 0..0x0800_0000_0000_0000: (i as i64) < n implies
+        along(shapes, d, d.kid[id][i], wide).pull == 0
+    ensures lengths(note, d.kid[id], gap, 0, r) == adds(p.grown, d.kid[id], gap, r)
+{
+    assert forall i in 0..0x0800_0000_0000_0000: (i as i64) < r implies
+        noted(note, d.kid[id][i]).long == first(p.grown, d.kid[id][i]) by a_still_kid_takes(
+            shapes,
+            s,
+            d,
+            note,
+            p,
+            z,
+            wide,
+            id,
+            n,
+            gap,
+            room,
+            t,
+            i
+        )
+    they_add_up(note, p.grown, d.kid[id], gap, r)
+}
+
+ghost fn its_kids_are_spanned<F: Font>(
+    font: F,
+    shapes: [Shape],
+    d: Doc,
+    note: [Seen; 0x8000_0000],
+    p: Plain,
+    width: i64,
+    height: i64,
+    wide: bool,
+    id: usize,
+    n: i64,
+    i: usize
+)
+    requires is_plain(font, shapes, d, p, width, height) &&
+        id < 0x4000_0000_0000_0000 &&
+        all_fit(shapes, d, note, a_side(p, wide).size, d.kid[id], n)
+    ensures i < 0x0800_0000_0000_0000 && (i as i64) < n implies
+        is_spanned(shapes, d, a_side(p, wide).size, wide, d.kid[id][i])
+{
+    if i < 0x0800_0000_0000_0000 && (i as i64) < n {
+        assert is_fit(shapes, d, note, a_side(p, wide).size, d.kid[id][i])
+        it_keeps_to_its_span(font, shapes, d, p, width, height, d.kid[id][i], wide)
+    }
+}
+
+@folded
+pub ghost fn is_entered<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64
+) -> bool {
+    l < d.page.kids.tree.store.batches.len &&
+        l < BATCHES &&
+        id == list_of(d.page.kids.count.s, l) &&
+        id < 0x4000_0000_0000_0000 &&
+        k < d.page.shapes.len &&
+        row == d.page.kids.tree.store.batches[l].row &&
+        gap == d.page.a.pitch[l] &&
+        n == d.page.kids.count.s.size[l] &&
+        d.page.kids.count.s.base[l] == 0 &&
+        c.kid[id] == d.page.kids.count.s.kid[id] &&
+        0 <= n &&
+        n <= ADDED as i64 &&
+        0 <= gap &&
+        gap <= LIMIT &&
+        is_shared_out(
+            d.page.shapes,
+            d.page.shapes[k],
+            c,
+            a_side(p, row),
+            z,
+            row,
+            id,
+            n,
+            gap,
+            room
+        ) &&
+        all_fit(d.page.shapes, c, d.page.a.note, a_side(p, row).size, c.kid[id], n) &&
+        is_told_up(d.page.shapes, d.page.kids.tree.store, d.page.kids.count.s, d.page.a, l) &&
+        is_sensible(d.page.kids.count.s) &&
+        forall i in 0..0x0800_0000_0000_0000: (i as i64) < n implies
+            is_spanned(d.page.shapes, c, a_side(p, row).size, row, c.kid[id][i])
+}
+
+pub ghost fn it_is_entered<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    room: i64
+)
+    requires is_true(d, c, p) &&
+        is_apt(d, p, z, m, i) &&
+        m < d.page.kids.tree.store.batches.len &&
+        m < BATCHES &&
+        i < 64 &&
+        z < 0x8000_0000 &&
+        l == link_of(d.page.kids.tree.store, d.page.kids.tree.open, m, i) &&
+        l > 0 &&
+        l < d.page.kids.tree.store.batches.len &&
+        l < BATCHES &&
+        id == list_of(d.page.kids.count.s, l) &&
+        k as i64 == told(d.page.kids.tree.store.batches[m], SHAPE, i) &&
+        k < d.page.shapes.len &&
+        row == d.page.kids.tree.store.batches[l].row &&
+        room == room_inside(d.page.shapes[k], a_side(p, row), z)
+    ensures is_entered(
+        d,
+        c,
+        p,
+        z,
+        l,
+        id,
+        k,
+        row,
+        d.page.a.pitch[l],
+        d.page.kids.count.s.size[l],
+        room
+    )
+{
+    let t = d.page.kids.tree
+    let s = d.page.kids.count.s
+    let a = d.page.a
+    let f = d.page.font
+    let g = d.page.shapes
+    let n = s.size[l]
+    what_is_true(d, c, p)
+    what_is_apt(d, p, z, m, i, l, k)
+    what_a_case_is(f, g, t, s, a, c, p, d.width, d.height)
+    it_is_calm(f, g, t, s, a)
+    all_so_fit(d, c, p, z, m, i, l, id, k)
+    about_the_list(f, g, t, s, a, c, p, d.width, d.height, z, m, i, l)
+    it_makes_sense(s, l)
+    a_box_is_plain(f, g, c, p, d.width, d.height, z)
+    its_way_is(d, c, p, z, m, i, l, k)
+    let look = g[k].parts[g[k].open].look
+    assert a.pitch[l] == look.gap as i64 && 0 <= look.gap as i64 && look.gap as i64 <= LIMIT
+    assert id < 0x4000_0000_0000_0000 &&
+        s.base[l] == 0 &&
+        c.kid[id] == s.kid[id] &&
+        0 <= n &&
+        n <= ADDED as i64 &&
+        is_sensible(s)
+    assert is_shared(g, g[k], c, a_side(p, row), z, row)
+    assert is_shared_out(g, g[k], c, a_side(p, row), z, row, id, n, a.pitch[l], room)
+    assert forall q in 0..0x0800_0000_0000_0000: (q as i64) < n implies
+        is_spanned(g, c, a_side(p, row).size, row, c.kid[id][q]) by its_kids_are_spanned(
+            f,
+            g,
+            c,
+            a.note,
+            p,
+            d.width,
+            d.height,
+            row,
+            id,
+            n,
+            q
+        )
+}
+
+pub ghost fn its_way_is<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize
+)
+    requires is_true(d, c, p) &&
+        is_seated_there(d.page.kids.tree, z, m, i) &&
+        d.page.kids.tree.level[m] == 0 &&
+        l == link_of(d.page.kids.tree.store, d.page.kids.tree.open, m, i) &&
+        l > 0 &&
+        l < d.page.kids.tree.store.batches.len &&
+        k as i64 == told(d.page.kids.tree.store.batches[m], SHAPE, i) &&
+        k < d.page.shapes.len
+    ensures d.page.shapes[k].open < d.page.shapes[k].parts.len &&
+        d.page.shapes[k].open < 4096 &&
+        d.page.kids.tree.store.batches[l].row ==
+            is_line(d.page.shapes[k].parts[d.page.shapes[k].open].look, true) &&
+        d.page.kids.tree.store.batches[l].row ==
+            (d.page.shapes[k].parts[d.page.shapes[k].open].look.kids == Row)
+{
+    let t = d.page.kids.tree
+    let s = d.page.kids.count.s
+    let a = d.page.a
+    let f = d.page.font
+    let g = d.page.shapes
+    let b = t.store.batches[m]
+    what_is_true(d, c, p)
+    what_a_case_is(f, g, t, s, a, c, p, d.width, d.height)
+    it_is_calm(f, g, t, s, a)
+    about_the_list(f, g, t, s, a, c, p, d.width, d.height, z, m, i, l)
+    what_is_calm(f, g, t, s, a, m, i, l)
+    an_entry_is_flagged(
+        f,
+        g,
+        spot(b, m),
+        seen(b, i),
+        under(t.store, l),
+        l > 0,
+        a.pitch[m],
+        b.gap as i64,
+        pitch_of(a, l),
+        held_of(s, a, l),
+        a.work[name_at(b, i)]
+    )
+    what_is_flagged(g[k], spot(b, m), bare(seen(b, i)), under(t.store, l))
+}
+
+pub ghost fn its_level_is<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    v: i64
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room) &&
+        is_level(d.page.shapes, d.page.kids.count.s.kid[id], d.page.a.note, row, gap, n, room, v)
+    ensures v == a_side(p, row).level[id]
+{
+    what_is_shared(d.page.shapes, d.page.shapes[k], c, a_side(p, row), z, row)
+    it_is_that_level(
+        d.page.shapes,
+        c,
+        d.page.a.note,
+        a_side(p, row).size,
+        row,
+        c.kid[id],
+        gap,
+        n,
+        room,
+        v,
+        a_side(p, row).level[id]
+    )
+}
+
+pub ghost fn so_far_swept<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    v: i64,
+    r: i64
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room) &&
+        v == a_side(p, row).level[id] &&
+        NARROW <= v &&
+        v <= LIMIT &&
+        0 <= r &&
+        r <= n
+    ensures swept(d.page.shapes, d.page.kids.count.s.kid[id], d.page.a.note, row, gap, v, 0, r) ==
+        adds(a_side(p, row).grown, c.kid[id], gap, r)
+{
+    they_are_swept(
+        d.page.shapes,
+        d.page.shapes[k],
+        c,
+        d.page.a.note,
+        a_side(p, row),
+        z,
+        row,
+        id,
+        n,
+        gap,
+        room,
+        v,
+        r
+    )
+}
+
+pub ghost fn so_far_still<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    v: i64,
+    r: i64
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room) &&
+        v == a_side(p, row).level[id] &&
+        0 <= r &&
+        r <= n &&
+        !d.page.kids.tree.store.batches[l].bent
+    ensures lengths(d.page.a.note, d.page.kids.count.s.kid[id], gap, 0, r) ==
+        adds(a_side(p, row).grown, c.kid[id], gap, r)
+{
+    assert forall i in 0..0x0800_0000_0000_0000: (i as i64) < n implies
+        along(d.page.shapes, c, c.kid[id][i], row).pull == 0 by it_has_no_pull(
+            d,
+            c,
+            p,
+            z,
+            l,
+            id,
+            k,
+            row,
+            gap,
+            n,
+            room,
+            i
+        )
+    they_stand_still(
+        d.page.shapes,
+        d.page.shapes[k],
+        c,
+        d.page.a.note,
+        a_side(p, row),
+        z,
+        row,
+        id,
+        n,
+        gap,
+        room,
+        v,
+        r
+    )
+}
+
+pub ghost fn it_has_no_pull<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    i: usize
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room) &&
+        !d.page.kids.tree.store.batches[l].bent
+    ensures i < 0x0800_0000_0000_0000 && (i as i64) < n implies
+        along(d.page.shapes, c, c.kid[id][i], row).pull == 0
+{
+    if i < 0x0800_0000_0000_0000 && (i as i64) < n {
+        what_is_told_up(
+            d.page.shapes,
+            d.page.kids.tree.store,
+            d.page.kids.count.s,
+            d.page.a,
+            l,
+            id,
+            0,
+            n,
+            i
+        )
+        assert is_fit(d.page.shapes, c, d.page.a.note, a_side(p, row).size, c.kid[id][i])
+    }
+}
+
+pub ghost fn what_is_entered<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room)
+    ensures z < 0x8000_0000 &&
+        l < d.page.kids.tree.store.batches.len &&
+        l < BATCHES &&
+        id == list_of(d.page.kids.count.s, l) &&
+        id < 0x4000_0000_0000_0000 &&
+        k < d.page.shapes.len &&
+        row == d.page.kids.tree.store.batches[l].row &&
+        gap == d.page.a.pitch[l] &&
+        n == d.page.kids.count.s.size[l] &&
+        d.page.kids.count.s.base[l] == 0 &&
+        c.kid[id] == d.page.kids.count.s.kid[id] &&
+        0 <= n &&
+        n <= ADDED as i64 &&
+        0 <= gap &&
+        gap <= LIMIT &&
+        is_shared_out(d.page.shapes, d.page.shapes[k], c, a_side(p, row), z, row, id, n, gap, room)
+{}
+
+pub ghost fn it_adds_up_to<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room) &&
+        l < d.page.kids.tree.store.batches.len &&
+        id < 0x4000_0000_0000_0000
+    ensures head(d.page.kids.tree.store.batches[l]).extent ==
+        lengths(d.page.a.note, d.page.kids.count.s.kid[id], gap, 0, n)
+{
+    what_is_told_up(
+        d.page.shapes,
+        d.page.kids.tree.store,
+        d.page.kids.count.s,
+        d.page.a,
+        l,
+        id,
+        0,
+        n,
+        0
+    )
+}
+
+pub ghost fn what_it_fits<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    l: usize,
+    id: usize,
+    k: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    i: usize,
+    x: usize
+)
+    requires is_entered(d, c, p, z, l, id, k, row, gap, n, room) &&
+        id < 0x4000_0000_0000_0000 &&
+        i < 0x0800_0000_0000_0000 &&
+        (i as i64) < n &&
+        x < 0x8000_0000 &&
+        d.page.kids.count.s.kid[id][i] == x as i64
+    ensures is_fit(d.page.shapes, c, d.page.a.note, a_side(p, row).size, x as i64) &&
+        is_spanned(d.page.shapes, c, a_side(p, row).size, row, x as i64) &&
+        c.kid[id][i] == x as i64 &&
+        c.shape[x] == d.page.a.note[x].shape
+    ensures l < d.page.kids.tree.store.batches.len &&
+        (d.page.kids.tree.store.batches[l].bent implies
+            NARROW <= a_side(p, row).level[id] && a_side(p, row).level[id] <= LIMIT)
+{
+    what_is_shared(d.page.shapes, d.page.shapes[k], c, a_side(p, row), z, row)
+}

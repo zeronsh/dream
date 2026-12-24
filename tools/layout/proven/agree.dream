@@ -281,3 +281,22 @@ pub ghost fn what_a_case_is<F: Font>(
     requires is_case(font, shapes, t, s, a, d, p, width, height)
     ensures is_calm(font, shapes, t, s, a) && is_plain(font, shapes, d, p, width, height)
 {}
+
+pub ghost fn all_is_in_a_case<F: Font>(
+    font: F,
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    d: Doc,
+    p: Plain,
+    width: i64,
+    height: i64,
+    m: usize
+)
+    requires is_case(font, shapes, t, s, a, d, p, width, height) &&
+        m != 0 &&
+        m < t.store.batches.len &&
+        t.store.batches[m].count > 0
+    ensures m < BATCHES && is_told_up(shapes, t.store, s, a, m) && is_all_housed(t, s, m)
+{}

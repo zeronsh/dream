@@ -1,0 +1,354 @@
+use agree.{about_the_list, is_case, its_note_is, what_a_case_is}
+use alike.is_shown
+use batch.{LINK, SHAPE}
+use change.told
+use desk.Desk
+use framed.{is_boxed, is_broadened, it_is_boxed, it_is_broadened}
+use housed.is_seated_there
+use ledger.{link_of, list_of, under}
+use look.{Kids, is_line}
+use meets.{all_so_wide, is_apt, is_true, what_is_apt, what_is_true}
+use plain.{Doc, Plain, a_box_is_plain, holds_in, what_it_holds}
+use shape.NO_PART
+use starts.{all_so_tall, its_way_is}
+use store.BATCHES
+use summed.it_is_calm
+use tall.{a_kid_stands, a_list_is_listed}
+use truth.{a_list_is_tall, is_tall_true, its_list_is_wide}
+use worth.{Font, content, gap_of, head}
+
+pub ghost fn is_here<F: Font>(
+    d: Desk<F>,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize
+) -> bool {
+    m < d.page.kids.tree.store.batches.len &&
+        m < BATCHES &&
+        i < 64 &&
+        is_seated_there(d.page.kids.tree, z, m, i) &&
+        d.page.kids.tree.level[m] == 0 &&
+        l == link_of(d.page.kids.tree.store, d.page.kids.tree.open, m, i) &&
+        k as i64 == told(d.page.kids.tree.store.batches[m], SHAPE, i) &&
+        k < d.page.shapes.len &&
+        l < d.page.kids.tree.store.batches.len
+}
+
+pub ghost fn it_holds_nothing<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize
+)
+    requires is_true(d, c, p) && is_here(d, z, m, i, l, k)
+    ensures c.shape[z] == k as i64 &&
+        0 < k &&
+        (d.page.shapes[k].open == NO_PART implies
+            c.text[z] == told(d.page.kids.tree.store.batches[m], LINK, i)) &&
+        (l > 0) ==
+            (d.page.shapes[k].open != NO_PART &&
+                told(d.page.kids.tree.store.batches[m], LINK, i) != 0) &&
+        (d.page.shapes[k].open != NO_PART && l == 0 implies c.list[z] < 0)
+{
+    what_is_true(d, c, p)
+    about_the_list(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height,
+        z,
+        m,
+        i,
+        l
+    )
+}
+
+ghost fn it_holds_that_much<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize
+)
+    requires is_true(d, c, p) &&
+        is_here(d, z, m, i, l, k) &&
+        l > 0 &&
+        (d.page.kids.tree.store.batches[l].row || d.page.kids.tree.store.batches[l].known)
+    ensures d.page.shapes[k].open < d.page.shapes[k].parts.len &&
+        content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), true) ==
+            holds_in(c, p.w, z, d.page.shapes[k].parts[d.page.shapes[k].open].look, true)
+{
+    it_holds_nothing(d, c, p, z, m, i, l, k)
+    what_is_true(d, c, p)
+    all_so_wide(d, c, p, d.page.kids.tree.depth[m] + 1)
+    its_list_is_wide(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height,
+        z,
+        m,
+        i,
+        l,
+        k
+    )
+}
+
+ghost fn it_holds_that_high<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize
+)
+    requires is_true(d, c, p) && is_apt(d, p, z, m, i) && is_here(d, z, m, i, l, k) && l > 0
+    ensures d.page.shapes[k].open < d.page.shapes[k].parts.len &&
+        content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), false) ==
+            holds_in(c, p.h, z, d.page.shapes[k].parts[d.page.shapes[k].open].look, false)
+{
+    let t = d.page.kids.tree
+    let s = d.page.kids.count.s
+    let a = d.page.a
+    let f = d.page.font
+    let g = d.page.shapes
+    let id = list_of(s, l)
+    what_is_true(d, c, p)
+    what_a_case_is(f, g, t, s, a, c, p, d.width, d.height)
+    it_is_calm(f, g, t, s, a)
+    what_is_apt(d, p, z, m, i, l, k)
+    its_way_is(d, c, p, z, m, i, l, k)
+    about_the_list(f, g, t, s, a, c, p, d.width, d.height, z, m, i, l)
+    a_list_is_listed(f, g, t, s, a, c, p, d.width, d.height, z, m, i, l, id, k)
+    all_so_wide(d, c, p, 0)
+    all_so_tall(d, c, p, t.depth[m] + 1)
+    assert forall j in 0..0x0800_0000_0000_0000: (j as i64) < s.size[l] implies
+        is_tall_true(t, a.note, p.h.size, s.kid[id][j]) by a_kid_stands(
+            f,
+            g,
+            t,
+            s,
+            a,
+            c,
+            p,
+            d.width,
+            d.height,
+            z,
+            m,
+            i,
+            l,
+            id,
+            k,
+            j
+        )
+    a_list_is_tall(g, t, s, a, p.h.size, l, id)
+    what_it_holds(
+        c,
+        p.h,
+        z,
+        g[k].parts[g[k].open].look,
+        false,
+        id,
+        s.size[l],
+        t.store.batches[l].row
+    )
+}
+
+ghost fn so_wide_inside<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize,
+    cw: i64
+)
+    requires is_true(d, c, p) &&
+        is_here(d, z, m, i, l, k) &&
+        (l > 0 implies
+            d.page.kids.tree.store.batches[l].row || d.page.kids.tree.store.batches[l].known) &&
+        cw == if l > 0 {
+            content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), true)
+        } else {
+            0
+        }
+    ensures d.page.shapes[k].open != NO_PART implies
+        d.page.shapes[k].open < d.page.shapes[k].parts.len &&
+            cw == holds_in(c, p.w, z, d.page.shapes[k].parts[d.page.shapes[k].open].look, true)
+{
+    it_holds_nothing(d, c, p, z, m, i, l, k)
+    if l > 0 { it_holds_that_much(d, c, p, z, m, i, l, k) }
+}
+
+ghost fn so_high_inside<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize,
+    ch: i64
+)
+    requires is_true(d, c, p) &&
+        is_apt(d, p, z, m, i) &&
+        is_here(d, z, m, i, l, k) &&
+        ch == if l > 0 {
+            content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), false)
+        } else {
+            0
+        }
+    ensures d.page.shapes[k].open != NO_PART implies
+        d.page.shapes[k].open < d.page.shapes[k].parts.len &&
+            ch == holds_in(c, p.h, z, d.page.shapes[k].parts[d.page.shapes[k].open].look, false)
+{
+    it_holds_nothing(d, c, p, z, m, i, l, k)
+    if l > 0 { it_holds_that_high(d, c, p, z, m, i, l, k) }
+}
+
+pub ghost fn so_it_is_broadened<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize,
+    cw: i64
+)
+    requires is_true(d, c, p) &&
+        is_here(d, z, m, i, l, k) &&
+        (l > 0 implies
+            d.page.kids.tree.store.batches[l].row || d.page.kids.tree.store.batches[l].known) &&
+        cw == if l > 0 {
+            content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), true)
+        } else {
+            0
+        }
+    ensures is_broadened(
+        d.page.font,
+        d.page.shapes[k],
+        c,
+        p,
+        z,
+        told(d.page.kids.tree.store.batches[m], LINK, i),
+        cw
+    )
+{
+    what_is_true(d, c, p)
+    what_a_case_is(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height
+    )
+    it_holds_nothing(d, c, p, z, m, i, l, k)
+    a_box_is_plain(d.page.font, d.page.shapes, c, p, d.width, d.height, z)
+    so_wide_inside(d, c, p, z, m, i, l, k, cw)
+    it_is_broadened(
+        d.page.font,
+        d.page.shapes[k],
+        c,
+        p,
+        z,
+        told(d.page.kids.tree.store.batches[m], LINK, i),
+        cw
+    )
+}
+
+pub ghost fn so_it_is_boxed<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    z: usize,
+    m: usize,
+    i: usize,
+    l: usize,
+    k: usize,
+    cw: i64,
+    ch: i64
+)
+    requires is_true(d, c, p) &&
+        is_apt(d, p, z, m, i) &&
+        is_here(d, z, m, i, l, k) &&
+        (l > 0 implies
+            d.page.kids.tree.store.batches[l].row || d.page.kids.tree.store.batches[l].known) &&
+        cw == if l > 0 {
+            content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), true)
+        } else {
+            0
+        }
+    requires ch == if l > 0 {
+        content(head(d.page.kids.tree.store.batches[l]), gap_of(d.page.shapes[k]), false)
+    } else {
+        0
+    }
+    ensures is_boxed(
+        d.page.font,
+        d.page.shapes[k],
+        c,
+        p,
+        z,
+        told(d.page.kids.tree.store.batches[m], LINK, i),
+        cw,
+        ch
+    )
+{
+    what_is_true(d, c, p)
+    what_a_case_is(
+        d.page.font,
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        c,
+        p,
+        d.width,
+        d.height
+    )
+    it_holds_nothing(d, c, p, z, m, i, l, k)
+    a_box_is_plain(d.page.font, d.page.shapes, c, p, d.width, d.height, z)
+    so_wide_inside(d, c, p, z, m, i, l, k, cw)
+    so_high_inside(d, c, p, z, m, i, l, k, ch)
+    it_is_boxed(
+        d.page.font,
+        d.page.shapes,
+        d.page.shapes[k],
+        c,
+        p,
+        z,
+        told(d.page.kids.tree.store.batches[m], LINK, i),
+        cw,
+        ch
+    )
+}
