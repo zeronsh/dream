@@ -640,6 +640,7 @@ impl str {
     pub fn repeat(self, count: usize) -> String
         needs Alloc
     {
+        if self.len == 0 { return String.new() }
         var s = String.with_capacity(self.len * count)
         for _ in 0..count { s.push_str(self) }
         s
@@ -1462,6 +1463,10 @@ test "validation looks at every sequence" {
         for i in 0..size { text[i] = mark[i % mark.len] }
         for end in 0..=100usize { expect is_utf8(text[..end]) == (utf8_prefix(text[..end]) == end) }
     }
+}
+
+test "nothing is repeated at once" {
+    expect "".repeat(usize.MAX) == "" && "ab".repeat(0) == "" && "ab".repeat(3) == "ababab"
 }
 
 test "counting" {
