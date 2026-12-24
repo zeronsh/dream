@@ -177,7 +177,7 @@ fn a_program_that_ran_without_a_cache_leaves_nothing_behind() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ends-while-stepped");
     std::fs::create_dir_all(&dir).unwrap();
@@ -201,7 +201,7 @@ fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(unix)]
 fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-std");
     let _ = std::fs::remove_dir_all(&dir);

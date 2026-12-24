@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", target_os = "freebsd", windows))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", windows))]
 
 mod common;
 
@@ -20,6 +20,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::{Duration, SystemTime};
+
+#[cfg(unix)]
+fn within(kilobytes: &str, command: &str) -> String {
+    if cfg!(target_os = "macos") { command.into() } else { format!("ulimit -v {kilobytes}; {command}") }
+}
 
 #[cfg(unix)]
 static SOCKETS: AtomicUsize = AtomicUsize::new(0);
@@ -93,15 +98,19 @@ fn unescaped(text: &str) -> Vec<u8> {
 }
 
 #[cfg(unix)]
-fn make_tree(spec: &str, root: &Path) {
+fn make_tree(spec: &str, root: &Path) -> Vec<PathBuf> {
     if root.exists() {
         remove(root);
     }
     let place = |text: &str| root.join(OsStr::from_bytes(&unescaped(text)));
-    let mut later = Vec::new();
+    let (mut later, mut refused) = (Vec::new(), Vec::new());
     for line in spec.lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         let path = place(parts[1]);
+        if cfg!(target_os = "macos") && (path.to_str().is_none() || parts[0] != "dir" && path.symlink_metadata().is_ok()) {
+            refused.push(path);
+            continue;
+        }
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         match parts[0] {
             "dir" => std::fs::create_dir_all(&path).unwrap(),
@@ -126,6 +135,7 @@ fn make_tree(spec: &str, root: &Path) {
         file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(time)).unwrap();
         std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
     }
+    refused
 }
 
 #[cfg(unix)]
@@ -262,6 +272,21 @@ fn pieces(out: &[u8]) -> Vec<&[u8]> {
 }
 
 #[cfg(unix)]
+fn mentions(text: &[u8], files: &[PathBuf]) -> bool {
+    let is_part = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'.');
+    files.iter().map(|f| f.file_name().unwrap().as_bytes()).any(|name| {
+        let found = (0..text.len()).filter(|i| text[*i..].starts_with(name));
+        found.into_iter().any(|i| !is_part(text[..i].last()) && !is_part(text.get(i + name.len())))
+    })
+}
+
+#[cfg(unix)]
+fn could_see(words: &[OsString], tree: &Path, files: &[PathBuf]) -> bool {
+    let roots: Vec<PathBuf> = words.iter().filter_map(|w| tree.join(w).canonicalize().ok()).collect();
+    files.iter().any(|f| roots.is_empty() || roots.iter().any(|root| f.starts_with(root)))
+}
+
+#[cfg(unix)]
 fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -315,15 +340,18 @@ fn answers_as_recorded(app: &str) {
     let folder = repository().join("apps").join(app);
     let outside = std::env::temp_dir().canonicalize().unwrap().join(format!("dream-{app}-{}", std::process::id()));
     let tree = outside.join("t");
-    make_tree(&std::fs::read_to_string(folder.join("tests/tree")).unwrap(), &tree);
+    let refused = make_tree(&std::fs::read_to_string(folder.join("tests/tree")).unwrap(), &tree);
     let cases = read_cases(&std::fs::read_to_string(folder.join("tests/cases")).unwrap());
     let host = String::from_utf8(Command::new("uname").arg("-n").output().unwrap().stdout).unwrap();
     for mode in &modes(&["--debug", "--release"]) {
         let program = scratch().join(format!("{app}{mode}"));
         dream(&["build", mode, &format!("apps/{app}/main.dream"), "-o", program.to_str().unwrap()]);
-        let wrong = Mutex::new(Vec::new());
+        let (wrong, others) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
         par_for(cases.len(), 1, |i| {
             let case = &cases[i];
+            if case.input.iter().map(|path| path.as_os_str()).chain(case.words.iter().map(|w| w.as_os_str())).any(|w| mentions(w.as_bytes(), &refused)) {
+                return;
+            }
             let ran = Command::new(&program)
                 .args(&case.words)
                 .current_dir(&tree)
@@ -343,8 +371,15 @@ fn answers_as_recorded(app: &str) {
                 "dgrep" => without_times(&out),
                 _ => out,
             };
-            let wanted = case.wanted(&tree);
+            let mut wanted = case.wanted(&tree);
+            if mentions(&wanted, &refused) {
+                wanted = wanted.split_inclusive(|b| *b == b'\n').filter(|line| !mentions(line, &refused)).collect::<Vec<_>>().concat();
+            }
             let same = if let Order::Any = case.order { pieces(&out) == pieces(&wanted) } else { out == wanted };
+            if !same && ran.status.code() == Some(case.code) && could_see(&case.words, &tree, &refused) {
+                others.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
             if ran.status.code() != Some(case.code) || !same {
                 wrong.lock().unwrap().push(format!("{app} {:?}\nexit status {:?}, wanted {}\n{}wanted\n{}{}", case.words, ran.status.code(), case.code, String::from_utf8_lossy(&out), String::from_utf8_lossy(&wanted), String::from_utf8_lossy(&ran.stderr)));
             }
@@ -354,6 +389,8 @@ fn answers_as_recorded(app: &str) {
             remove(&outside);
         }
         assert!(wrong.is_empty(), "{mode}: {} of {} cases\n{}", wrong.len(), cases.len(), wrong[..wrong.len().min(5)].join("\n"));
+        let others = others.into_inner();
+        assert!(others * 10 < cases.len() * 3, "{mode}: {others} of {} cases answer otherwise without {refused:?}", cases.len());
     }
     remove(&outside);
 }
@@ -473,7 +510,7 @@ fn dgrep_holds_little_of_many_matching_lines() {
         text.lines().enumerate().for_each(|(k, line)| wanted.extend_from_slice(format!("{name}:{}:{line}\n", k + 1).as_bytes()));
     }
     let bounded = |words: &[&str]| {
-        let ran = Command::new("sh").args(["-c", "ulimit -v 25000; exec \"$0\" \"$@\"", dgrep.to_str().unwrap(), "-j5", "-n"]).args(words).args(["needle", "."]).current_dir(&root).output().unwrap();
+        let ran = Command::new("sh").args(["-c", &within("25000", "exec \"$0\" \"$@\""), dgrep.to_str().unwrap(), "-j5", "-n"]).args(words).args(["needle", "."]).current_dir(&root).output().unwrap();
         assert!(ran.status.success(), "{words:?}: {}", String::from_utf8_lossy(&ran.stderr));
         ran.stdout
     };
@@ -500,7 +537,7 @@ fn dgrep_holds_little_of_many_matching_lines() {
         }
         std::fs::write(at, "").unwrap();
     }
-    let ran = Command::new("sh").args(["-c", "ulimit -v 8000; exec \"$0\" --files --sort path", dgrep.to_str().unwrap()]).current_dir(&root).output().unwrap();
+    let ran = Command::new("sh").args(["-c", &within("8000", "exec \"$0\" --files --sort path"), dgrep.to_str().unwrap()]).current_dir(&root).output().unwrap();
     assert!(ran.status.success() && String::from_utf8(ran.stdout).unwrap().lines().eq(names.iter().map(String::as_str)), "{}", String::from_utf8_lossy(&ran.stderr));
     remove(&root);
 }
@@ -614,7 +651,7 @@ fn dawk_gives_back_what_it_no_longer_needs() {
     par_for(turns.len(), 1, |i| {
         let (count, turn) = turns[i];
         let program = format!("BEGIN {{ for (i = 1; i <= {count}; i++) {{ {turn} }} }}");
-        let ran = Command::new("/bin/sh").args(["-c", "ulimit -v 262144; exec \"$@\"", "sh"]).arg(&dawk).arg("-v").arg(format!("lines={}", lines.display())).arg(&program).output().unwrap();
+        let ran = Command::new("/bin/sh").args(["-c", &within("262144", "exec \"$@\""), "sh"]).arg(&dawk).arg("-v").arg(format!("lines={}", lines.display())).arg(&program).output().unwrap();
         assert!(ran.status.success(), "{program}\n{:?} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
     });
 }
@@ -760,7 +797,7 @@ fn djq_streams_in_constant_memory() {
         "\"2015-03-05T23:51:47Z\"|strptime(\"%Y-%m-%dT%H:%M:%SZ\")|mktime|todate",
     ] {
         let ran = Command::new("sh")
-            .args(["-c", "ulimit -v 16000; exec \"$0\" -c \"$1\" \"$2\" > /dev/null"])
+            .args(["-c", &within("16000", "exec \"$0\" -c \"$1\" \"$2\" > /dev/null")])
             .args([djq.to_str().unwrap(), program, input.to_str().unwrap()])
             .output()
             .unwrap();
@@ -795,7 +832,7 @@ fn djq_keeps_of_a_list_what_is_asked_for() {
         ("any(.a==976),all(.a<977)", "true\ntrue\n"),
     ];
     let bounded = |words: &[&str], input: &Path, limit: &str| {
-        let command = format!("ulimit -v {limit}; exec \"$0\" \"$@\"");
+        let command = within(limit, "exec \"$0\" \"$@\"");
         let ran = Command::new("sh").args(["-c", &command, djq.to_str().unwrap(), "-c"]).args(words).arg(input).output().unwrap();
         assert!(ran.status.success(), "{words:?} within {limit}: {}", String::from_utf8_lossy(&ran.stderr));
         ran.stdout

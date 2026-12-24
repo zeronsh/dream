@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", target_os = "freebsd"))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -22,6 +22,7 @@ fn a_reader_that_leaves_early_is_no_error() {
 }
 
 #[test]
+#[cfg(not(target_os = "macos"))]
 fn an_output_that_is_full_is_said() {
     let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     let done = command().stdout(full).output().unwrap();

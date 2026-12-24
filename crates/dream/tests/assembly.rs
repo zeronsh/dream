@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 mod common;
 
@@ -52,7 +52,7 @@ fn assembly_of_x64_does_what_it_says() {
 #[test]
 fn assembly_of_arm_does_what_it_says() {
     if cfg!(target_arch = "aarch64") || Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        agree("arm64", "--target=aarch64-linux");
+        agree("arm64", if cfg!(target_os = "macos") { "--target=aarch64-macos" } else { "--target=aarch64-linux" });
     }
 }
 

@@ -733,10 +733,21 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
     fresh
 }
 
+@noinline
+fn fork_on_macos() -> isize {
+    var stack = [0usize; 3]
+    let at = addr_of_mut(mut stack).address()
+    c_call("sigaltstack", 0, at, 0, 0, 0, 0)
+    let child = short(c_call("fork", 0, 0, 0, 0, 0, 0))
+    if child == 0 { c_call("sigaltstack", at, 0, 0, 0, 0, 0) }
+    child
+}
+
 @inline
 pub fn fork() -> isize {
     if on_wasm() { return NOT_SUPPORTED }
     if on_windows() { return NOT_SUPPORTED }
+    if on_macos() { return fork_on_macos() }
     if on_bsd() || on_libc() {
         short(c_call("fork", 0, 0, 0, 0, 0, 0))
     } else if on_x64() {

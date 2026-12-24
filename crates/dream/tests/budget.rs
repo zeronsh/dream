@@ -139,7 +139,7 @@ fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
     assert!(instructions.is_none_or(|n| n < ALLOWED), "a check of apps/dgrep takes {instructions:?} instructions, more than {ALLOWED}");
 }
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(unix)]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {
         fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32;
@@ -152,7 +152,7 @@ fn pages_touched(compiler: &mut Command) -> u64 {
     usage[FAULTS] as u64
 }
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(unix)]
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-keep");

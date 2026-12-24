@@ -448,6 +448,17 @@ fn a_test_that_fails_and_then_panics_shows_both() {
 }
 
 #[test]
+fn a_test_that_calls_itself_without_end_says_so() {
+    let dir = fresh("tests-deep");
+    std::fs::write(dir.join("main.dream"), "fn deep(n: u64) -> u64 { if n == 0 { 0 } else { deep(n - 1) *% 3 +% deep(n / 2) } }\ntest \"deep\" { expect deep(1 << 40) == 7 }\nfn main() {}\n").unwrap();
+    for mode in modes(&["--debug", "--release"]) {
+        let run = dream(&dir, &["test", "main.dream", &mode]);
+        let shown = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success() && shown.contains("panic: stack overflow") && shown.contains("0 passed, 1 failed"), "{mode}: {shown}");
+    }
+}
+
+#[test]
 fn a_file_of_a_program_is_looked_at_as_a_part_of_it() {
     let dir = fresh("part");
     let write = |name: &str, text: &str| {
