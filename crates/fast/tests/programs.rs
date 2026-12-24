@@ -3201,3 +3201,45 @@ fn members_of_records_in_one_wide_vector() {
         }
     }
 }
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn assembly_that_changes_a_vector_register_changes_all_of_it() {
+    for (changes, text) in [("v8", "movi v8.16b, #54"), ("v9,g19,v15", "movi v9.16b, #1 ; mov x19, #7 ; movi v15.16b, #2"), ("v8,v9,v10,v11,v12,v13,v14,v15", "movi v8.2d, #0 ; movi v9.2d, #0 ; movi v10.2d, #0 ; movi v11.2d, #0 ; movi v12.2d, #0 ; movi v13.2d, #0 ; movi v14.2d, #0 ; movi v15.2d, #0")] {
+        let name = format!("\"asm.n.arm64.0.x`g8`-`i,q`g8`-`o0|{changes}||add q, x, x ; {text}\"");
+        agrees(&format!(
+            "func @{name}(v0: i64) -> i64 noinline {{
+b0:
+  v1 = add v0, v0
+  ret v1
+}}
+func @other(v0: f64) -> f64 noinline {{
+b0:
+  v1 = fadd v0, v0
+  ret v1
+}}
+func @alone(v0: i64) -> i64 noinline {{
+b0:
+  v1 = call @{name}(v0)
+  ret v1
+}}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0
+  v2 = sitofp.f64 v1
+  v3 = load.i64 v0 + 8
+  v4 = sitofp.f64 v3
+  v5 = call @other(v2)
+  v6 = call @{name}(v1)
+  v7 = call @alone(v6)
+  v8 = call @other(v4)
+  v9 = fadd v5, v2
+  v10 = fadd v8, v4
+  store v9, v0 + 256
+  store v10, v0 + 264
+  ret v7
+}}
+"
+        ));
+    }
+}
