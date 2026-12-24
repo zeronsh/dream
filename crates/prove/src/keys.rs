@@ -139,6 +139,8 @@ impl<'a, 'p> Keys<'a, 'p> {
         let mut impls = vec![];
         d.def(def);
         d.def(p.defs[def].parent);
+        let marks = &p.defs[def];
+        d.n(p.is_trusted(def) as u32 | (marks.raw as u32) << 1 | (marks.sealed as u32) << 2);
         if let Some(t) = p.consts.get(&def) {
             d.ty(*t);
         }
@@ -150,6 +152,7 @@ impl<'a, 'p> Keys<'a, 'p> {
         if let Some(a) = p.adts.get(&def) {
             d.generics(&a.generics);
             d.n(a.linear as u32 | (a.is_enum as u32) << 1 | (a.ordered as u32) << 2 | a.align << 3);
+            d.n(a.c.map_or(0, |c| c as u32 + 1));
             d.n(a.variants.len() as u32);
             d.n(a.invariant.is_some() as u32);
             if p.is_trusted(def) && !p.is_std(def) {
@@ -169,6 +172,11 @@ impl<'a, 'p> Keys<'a, 'p> {
             t.promises.iter().for_each(|b| {
                 d.sym(b.0);
                 d.bound(&b.1);
+            });
+            d.n(t.equal.len() as u32);
+            t.equal.iter().for_each(|b| {
+                d.ty(b.ty);
+                d.bound(&b.trait_);
             });
             d.methods(&t.methods);
             d.methods(&t.consts);

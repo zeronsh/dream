@@ -111,3 +111,16 @@ fn proofs_for_addresses_of_32_and_of_64_bits_stand_side_by_side() {
     build(&["--target=wasm32-wasi"]);
     assert_eq!(p.kept("."), Some(both));
 }
+
+#[test]
+fn a_module_that_is_no_longer_trusted_is_asked_again() {
+    let p = Place::new("trust");
+    p.write("dream.toml", "");
+    p.write("src/lib.dream", "@trusted\n\nuse std.intrinsics.int_to_ptr\nuse std.memory.ready\n\npub fn first_at(at: usize) -> u8\n    requires ready(int_to_ptr<u8>(at), 1)\n{\n    int_to_ptr<u8>(at).load()\n}\n");
+    let main = "use lib.first_at\n\nfn of(at: usize) -> u8 { first_at(at) }\nfn main()\n    needs Out\n{\n    Out.println(\"{of(12345)}\")\n}\n";
+    p.write("src/main.dream", &format!("@trusted\n\n{main}"));
+    p.succeeds(".", &["build", "src/main.dream", "--release", "--accept-assume", "-o", "out"]);
+    p.write("src/main.dream", main);
+    let (is_good, said) = p.dream(".", &["build", "src/main.dream", "--release", "-o", "out"]);
+    assert!(!is_good && said.contains("E0103"), "{said}");
+}
