@@ -13,6 +13,7 @@ use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
 use dream_obj::{Code, Target};
 use dream_validate::Report;
+use std::cell::OnceCell;
 use std::sync::{Barrier, LazyLock};
 use std::time::Duration;
 
@@ -107,9 +108,10 @@ pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
 }
 
 fn run_mixed(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8], debug: &dyn Fn(FuncId) -> bool) -> Native {
-    let size = size(m);
-    let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
-    run_code(m, &compile_mixed(m, cpu, withheld(m), debug), f, mem, edge)
+    run_code(m, &compile_mixed(m, cpu, withheld(m), debug), f, mem, edge(m, mem))
+}
+fn edge(m: &Module, mem: &[u8]) -> Edge {
+    if size(m).is_multiple_of(4) || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End }
 }
 pub fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
     let jit = Jit::link(m, code);
@@ -148,13 +150,25 @@ fn run_on_threads(jit: &Jit, m: &Module, f: FuncId, threads: usize, shared: &mut
 }
 
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
-    let c = Case { module, entry, mem };
-    let every = runnable().into_iter().try_for_each(|cpu| check_native(&c, &|m, f, mem| execute_on(cpu, m, f, mem)).map_err(|e| format!("{}: {e}", cpu.name)));
-    if let Err(e) = every {
-        let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
-        panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+    agree_on(module, entry, [mem])
+}
+
+pub fn agree_on(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Result<(), String> {
+    let compiled: Vec<(&Cpu, OnceCell<Vec<Option<Code>>>)> = runnable().into_iter().map(|cpu| (cpu, OnceCell::new())).collect();
+    let mut c = Case { module, entry, mem: vec![] };
+    for mem in memories {
+        c.mem = mem;
+        let on = |(cpu, code): &(&Cpu, OnceCell<Vec<Option<Code>>>)| {
+            let run = |m: &Module, f: FuncId, mem: &mut [u8]| run_code(m, code.get_or_init(|| compile_all(m, cpu, withheld(m))), f, mem, edge(m, mem));
+            check_native(&c, &run).map_err(|e| format!("{}: {e}", cpu.name))
+        };
+        if let Err(e) = compiled.iter().try_for_each(on) {
+            let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
+            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+        }
+        well_defined(&c)?;
     }
-    well_defined(&c).map(|_| ())
+    Ok(())
 }
 
 pub fn valid(m: &Module) {

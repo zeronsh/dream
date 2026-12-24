@@ -10,6 +10,7 @@ use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
 use dream_obj::{Code, Target};
 use dream_validate::Report;
+use std::cell::OnceCell;
 use std::sync::Barrier;
 use std::time::Duration;
 
@@ -33,14 +34,18 @@ pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     check_debug_code(m, &compile_all(m), report)
 }
 
-pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+fn edge(m: &Module, mem: &[u8]) -> Edge {
     let size: usize = m.bodies.iter().flatten().map(|b| b.insts.len()).sum();
-    let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
-    execute_at(m, f, mem, edge)
+    if size.is_multiple_of(4) || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End }
 }
-
+pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
+    execute_at(m, f, mem, edge(m, mem))
+}
 pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
-    let jit = Jit::link(m, &compile_all(m));
+    run_code(m, &compile_all(m), f, mem, edge)
+}
+fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
+    let jit = Jit::link(m, code);
     match between_guard_pages(mem, edge, |p| unsafe { jit.call(m, f, &[[p as u64, 0, 0, 0]], Some(LIMIT)) }) {
         Exit::Returned(v) => Native::Returned(v.first().map_or(0, |v| v[0] as i64)),
         Exit::Failed(_) => Native::Crashed("the entry point failed".into()),
@@ -74,12 +79,21 @@ pub fn run_on_threads(jit: &Jit, m: &Module, f: FuncId, threads: usize, shared: 
 }
 
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
-    let c = Case { module, entry, mem };
-    if let Err(e) = check_native(&c, &execute) {
-        let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
-        panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+    agree_on(module, entry, [mem])
+}
+
+pub fn agree_on(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Result<(), String> {
+    let compiled: OnceCell<Vec<Option<Code>>> = OnceCell::new();
+    let mut c = Case { module, entry, mem: vec![] };
+    for mem in memories {
+        c.mem = mem;
+        if let Err(e) = check_native(&c, &|m, f, mem| run_code(m, compiled.get_or_init(|| compile_all(m)), f, mem, edge(m, mem))) {
+            let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
+            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+        }
+        well_defined(&c)?;
     }
-    well_defined(&c).map(|_| ())
+    Ok(())
 }
 
 pub fn valid(m: &Module) {

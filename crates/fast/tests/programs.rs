@@ -1,7 +1,7 @@
 #![cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
-use common::{GETPID, GUARDED, LEFT_BEHIND, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, frame_sizes, is_trap, on_threads, valid};
+use common::{GETPID, GUARDED, LEFT_BEHIND, RESUME, SWITCH, UNMAPPED, agree, agree_on, execute, execute_at, frame_sizes, is_trap, on_threads, valid};
 use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
@@ -21,9 +21,7 @@ fn memory(seed: u64) -> Vec<u8> {
 fn agrees(text: &str) {
     let (m, main) = module(text);
     valid(&m);
-    for seed in 0..8 {
-        agree(m.clone(), main, memory(seed)).unwrap();
-    }
+    agree_on(m, main, (0..8).map(memory)).unwrap();
 }
 fn native(text: &str) -> Native {
     let (m, main) = module(text);
