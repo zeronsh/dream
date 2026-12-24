@@ -5,6 +5,7 @@ use super::timing::feature;
 use super::vector::converts_directly;
 use super::wide::has_masks;
 use crate::expand::{b1_op, expand_ops, splat_bits};
+use crate::walks::{Reach, walked};
 use dream_base::FxHashSet;
 use dream_cpu::{Cpu, Feature};
 use dream_ir::build::Builder;
@@ -13,7 +14,8 @@ use dream_x64::asm::vop;
 
 pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
     let wide = has_masks(cpu) && (masked || f.has_wide_or_masked());
-    let placed = scaled_first(f);
+    let walks = walked(f, REACH);
+    let placed = scaled_first(walks.as_ref().unwrap_or(f)).or(walks);
     let each = expand_each(placed.as_ref().unwrap_or(f), cpu, wide).or(placed);
     let together = check_conversions_together(each.as_ref().unwrap_or(f), wide).or(each);
     let checked = check_single_conversions(together.as_ref().unwrap_or(f));
@@ -90,6 +92,7 @@ fn check_single(f: &mut Function, b: Block, i: InstId) -> Block {
     join
 }
 
+const REACH: Reach = Reach { scales: true, folds: true, farthest: i32::MAX as i64 };
 const MOST_TOGETHER: u32 = 8;
 
 fn converts(f: &Function, i: InstId) -> Option<(Type, Type)> {

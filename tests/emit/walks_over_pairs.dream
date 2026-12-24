@@ -1,0 +1,22 @@
+struct Pair { key: u64, to: u64 }
+
+@noinline
+fn followed(pairs: [Pair], keys: [u64]) -> u64 {
+    var sum = 0u64
+    for p in pairs {
+        if p.to < keys.len as u64 { sum = sum *% 31 +% keys[p.to as usize] +% p.key }
+    }
+    sum
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var pairs: Vec<Pair> = []
+    var keys: Vec<u64> = []
+    for i in 0..9u64 {
+        pairs.push(Pair { key: i, to: i * 5 % 11 })
+        keys.push(i * i)
+    }
+    Out.println("{followed(pairs, keys)} {followed(pairs[2..], keys[..5])}")
+}

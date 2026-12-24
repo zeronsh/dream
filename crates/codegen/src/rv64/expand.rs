@@ -23,7 +23,7 @@ pub fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
     let first = fitting(f);
     let expanded = expand_ops::<Rv64>(first.as_ref().unwrap_or(f), cpu, way > 0);
     let expanded = expanded.map(|f| fitting(&f).unwrap_or(f)).or(first);
-    walked(expanded.as_ref().unwrap_or(f), Reach { scales: cpu.features.has(Feature::Zba), farthest: 2047 }).or(expanded)
+    walked(expanded.as_ref().unwrap_or(f), Reach { scales: cpu.features.has(Feature::Zba), folds: false, farthest: 2047 }).or(expanded)
 }
 
 pub fn needed(f: &Function, cpu: &Cpu, op: &Inst) -> bool {

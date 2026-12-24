@@ -8,6 +8,7 @@ const MOST_BITS_A_STEP: u32 = 10;
 
 pub struct Reach {
     pub scales: bool,
+    pub folds: bool,
     pub farthest: i64,
 }
 
@@ -280,6 +281,7 @@ impl Walks {
     fn cost(&self, inst: InstId) -> f32 {
         match self.f.insts[inst].op {
             Inst::Addr { index, .. } if index.is_none() => 0.0,
+            Inst::Addr { scale: 1 | 2 | 4 | 8, .. } if self.reach.folds => 0.0,
             Inst::Addr { scale: 1, .. } => 1.0,
             Inst::Addr { scale: 2 | 4 | 8, .. } if self.reach.scales => 1.0,
             Inst::Addr { scale, .. } if scale.is_power_of_two() => 2.0,
@@ -324,8 +326,9 @@ impl Walks {
         let gain = |w: &Walk| w.saved - 1.0;
         let mut worth = dying.len() as f32 + walks.iter().map(gain).sum::<f32>();
         let is_kept = |c: Option<Value>| dying.iter().any(|k| Some(counters[*k].value) == c);
-        if walks.iter().any(|w| !is_kept(w.form.counter) && gain(w) <= 0.0) {
-            walks.retain(|w| is_kept(w.form.counter) || gain(w) > 0.0);
+        let pays = |w: &Walk| is_kept(w.form.counter) || !self.reach.folds && gain(w) > 0.0;
+        if !walks.iter().all(pays) {
+            walks.retain(pays);
             worth = dying.len() as f32 + walks.iter().map(gain).sum::<f32>();
         }
         if walks.is_empty() || walks.len() > MOST_WALKS || worth < 0.75 {
@@ -364,7 +367,8 @@ impl Walks {
         let farthest = self.reach.farthest;
         for k in order {
             let p = &places[k];
-            let saved = p.often * (self.cost(p.inst) + p.form.steps as f32);
+            let steps = if self.reach.folds { 0 } else { p.form.steps };
+            let saved = p.often * (self.cost(p.inst) + steps as f32);
             let same = |w: &&mut Walk| w.base == p.base && w.form.by == p.form.by && w.form.counter == p.form.counter && w.form.factor == p.form.factor && w.form.terms == p.form.terms && (0..=farthest / 2).contains(&p.form.more.wrapping_sub(w.form.more));
             match walks.iter_mut().find(same) {
                 Some(w) => {
