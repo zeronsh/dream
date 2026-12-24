@@ -8,7 +8,7 @@ const TARGETS: [&str; 6] = ["x86_64-linux", "aarch64-linux", "riscv64-linux", "a
 
 fn size(program: &str, target: &str, how: &str) -> Option<u64> {
     let output = scratch().join(format!("small-{}-{target}{how}", program.replace('/', "-")));
-    let built = compiler(&["build", how, "--strip", "-j1", "--no-cache", &format!("--target={target}"), program, "-o", output.to_str().unwrap()]);
+    let built = compiler(&["build", how, "--strip", "-j1", "--no-cache", "--locked", &format!("--target={target}"), program, "-o", output.to_str().unwrap()]);
     let size = (built.exit == 0).then(|| std::fs::metadata(&output).unwrap().len());
     _ = std::fs::remove_file(&output);
     size
@@ -55,7 +55,7 @@ fn a_released_program_does_not_say_where_it_was_made() {
     for target in TARGETS.into_iter().chain(["x86_64-windows", "x86_64-freebsd", "x86_64-android"]) {
         for how in ["-O", "--small"] {
             let output = scratch().join(format!("shown-{target}{how}"));
-            let built = compiler(&["build", how, "--no-cache", &format!("--target={target}"), source, "-o", output.to_str().unwrap()]);
+            let built = compiler(&["build", how, "--no-cache", "--locked", &format!("--target={target}"), source, "-o", output.to_str().unwrap()]);
             assert_eq!(built.exit, 0, "{target}: {}", built.stderr);
             let bytes = std::fs::read(&output).unwrap();
             _ = std::fs::remove_file(&output);
