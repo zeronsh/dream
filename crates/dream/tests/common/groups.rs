@@ -246,6 +246,10 @@ impl Maker<'_> {
                 if self.dice.one_in(2) {
                     put = format!("{{ {put} if {} {{ out.put(k.index * 2 + {}, {}) }} }}", self.condition(1, true, ""), 1 - at, self.value(2, true, "")).replace(") if", ")\n        if");
                 }
+                if self.dice.one_in(6) {
+                    let (one, place, times) = (self.dice.below(n), self.dice.below(2 * n), 1 + self.dice.below(4));
+                    put = format!("for i in 0u32..{times} {{ if k.index == {one} {{ out.put({place}, {} ^ i) }} }}", self.value(2, true, ""));
+                }
                 self.line(&format!("let {name} = group.deal<u32, {}>(|k, out| {put})", 2 * n));
                 self.keep().rooms.push(Room { name, len: 2 * n, changes: false });
             }
