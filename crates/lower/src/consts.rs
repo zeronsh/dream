@@ -111,9 +111,14 @@ impl Host for Sandbox<'_> {
         const MUNMAP: i64 = 11;
         const MREMAP: i64 = 25;
         const MADVISE: i64 = 28;
+        const LIMITS: i64 = 302;
         match a[0] {
             MMAP => Ok(mem.alloc(a[2] as u64, 4096)? as i64),
             MUNMAP | MADVISE => Ok(0),
+            LIMITS if a[3] == 0 && a[4] != 0 => {
+                mem.write(a[4] as u64, &[0xff; 16])?;
+                Ok(0)
+            }
             MREMAP => {
                 let (at, old, new) = (a[1] as u64, a[2] as u64, a[3] as u64);
                 let p = mem.alloc(new, 4096)?;
