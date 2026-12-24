@@ -415,6 +415,11 @@ fn generated_code_is_validated_on_request() {
         let counts: Vec<&str> = report.lines().find(|l| l.starts_with(backend)).unwrap_or_else(|| panic!("no counts for {backend}: {report}")).split_whitespace().collect();
         assert!(counts[1].parse::<u32>().unwrap() > 0 && counts[4] == "0", "{report}");
     }
+    std::fs::copy(repository().join("tests/emit/assembly.dream"), dir.join("main.dream")).unwrap();
+    for options in [&[][..], &["-O"][..]] {
+        let out = dream(&dir, &[&["build"], options, &["--validate", "main.dream"]].concat());
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 #[test]

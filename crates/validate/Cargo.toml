@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 [dependencies]
+dream-asm.workspace = true
 dream-base.workspace = true
 dream-ir.workspace = true
 dream-x64.workspace = true

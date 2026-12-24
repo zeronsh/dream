@@ -331,6 +331,10 @@ fn test_with_garbage(t: &Target, sites: &Sites, why: String) -> Verdict {
     Verdict::Tested(if runs == u32::MAX { 0 } else { runs }, why)
 }
 
+fn instructions_of_the_program() -> Verdict {
+    Verdict::Inconclusive("instructions written in the program".into())
+}
+
 fn check_with(t: &Target, sites: &Sites) -> Verdict {
     if too_wide(t.f) {
         return Verdict::Inconclusive("vectors wider than the machine's".into());
@@ -355,13 +359,18 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
         lift_with(t, sites, &marks)
     });
     let strays = lift::strays(t.f);
+    let written = t.f.blocks.raw.iter().flat_map(|b| &b.insts).any(|i| matches!(t.f.insts[*i].op, Inst::Call(Callee::Func(g), ..) if dream_asm::Template::is_name(&t.m.decls[g].name)));
     let Lifted { f: after, guessed, .. } = match result {
         Ok(l) => Lifted { guessed: l.guessed || strays, ..l },
         Err(Stop::Bad(why)) if strays => return Verdict::Inconclusive(why),
         Err(Stop::Bad(why)) => return Verdict::Failed(why),
+        Err(Stop::PartlyDefined(_)) if written => return instructions_of_the_program(),
         Err(Stop::PartlyDefined(why)) => return test_with_garbage(t, sites, why),
         Err(Stop::Unsupported(why)) => return Verdict::Inconclusive(why),
     };
+    if written {
+        return instructions_of_the_program();
+    }
     if marked {
         if fits && passes::prove_same_slots(t.m, &before, &after).is_ok() {
             return Verdict::Proven;

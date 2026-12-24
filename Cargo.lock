@@ -294,6 +294,7 @@ dependencies = [
 name = "dream-validate"
 version = "0.1.0"
 dependencies = [
+ "dream-asm",
  "dream-base",
  "dream-codegen",
  "dream-cpu",
