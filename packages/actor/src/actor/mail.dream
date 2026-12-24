@@ -18,7 +18,7 @@ use std.mem.Apart
 use std.memory.{Passes, lasting, lent}
 use std.os.IoError
 use std.rt.{cpu_count, patience}
-use std.sync.{Atomic, end_turn, take_turn}
+use std.sync.{Atomic, end_turn, end_turn_and_look, take_turn}
 use std.orders
 pub use std.traits.Letter
 use std.thread.{runs_beside_others, threads}
@@ -219,6 +219,13 @@ fn leave(side: ptr<Side>)
     requires lasting(side, 1)
 {
     if runs_beside_others() { end_turn(addr_of(side.place().turn)) }
+}
+
+@inline
+fn leave_and_look(side: ptr<Side>)
+    requires lasting(side, 1)
+{
+    if runs_beside_others() { end_turn_and_look(addr_of(side.place().turn)) }
 }
 
 fn meet(side: ptr<Side>)
@@ -451,7 +458,7 @@ impl<M: Letter> Mailbox<M> {
         }
         o.peek().items.add(here.peek().at).store(move letter)
         advance(here, o.peek().capacity)
-        leave(here)
+        leave_and_look(here)
         call_next(there)
     }
     @moves
@@ -486,7 +493,7 @@ impl<M: Letter> Mailbox<M> {
             if !self.waits_at(here, self.senders(), || self.has_letter()) { fail Cancelled }
         }
         let letter = self.take_first()
-        leave(here)
+        leave_and_look(here)
         if letter is Some(_) { call_next(self.senders()) }
         move letter
     }
