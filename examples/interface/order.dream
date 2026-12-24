@@ -89,39 +89,37 @@ impl Order {
     }
 
     pub fn shown(self) -> usize {
-        let root: view Branch = self.branches[self.root as usize]
+        let root: view Branch = self.branches[self.root]
         root.ends[(root.len as usize - 1) % FAN] as usize
     }
 
     fn set_up(mut self, height: u32, kid: u32, up: u32) {
         if height == 0 {
-            self.leaves[kid as usize].up = up
+            self.leaves[kid].up = up
         } else {
-            self.branches[kid as usize].up = up
+            self.branches[kid].up = up
         }
     }
 
     pub fn count_again(mut self) { let _ = self.count_below(self.depth, self.root) }
 
     fn count_below(mut self, height: u32, id: u32) -> u32 {
-        if height == 0 { return self.leaves[id as usize].shown.count_ones() }
+        if height == 0 { return self.leaves[id].shown.count_ones() }
         var sum = 0u32
-        for i in 0..self.branches[id as usize].len as usize {
-            sum += self.count_below(height - 1, self.branches[id as usize].kids[i])
-            self.branches[id as usize].ends[i] = sum
+        for i in 0..self.branches[id].len {
+            sum += self.count_below(height - 1, self.branches[id].kids[i])
+            self.branches[id].ends[i] = sum
         }
         sum
     }
 
     fn change_counts(mut self, leaf: u32, by: i32) {
-        var (kid, up) = (leaf, self.leaves[leaf as usize].up)
+        var (kid, up) = (leaf, self.leaves[leaf].up)
         while up != NONE {
             let from = self.seat_in(up, kid)
-            for i in from..FAN {
-                self.branches[up as usize].ends[i] = self.branches[up as usize].ends[i] +% by as u32
-            }
-            kid = up
-            up = self.branches[up as usize].up
+            let branch = mut self.branches[up]
+            for mut end in mut branch.ends[from..] { end = end +% by as u32 }
+            (kid, up) = (up, branch.up)
         }
     }
 
@@ -129,7 +127,7 @@ impl Order {
         if place >= self.shown() { return None }
         var (id, left) = (self.root, place as u32)
         for _ in 0..self.depth {
-            let branch: view Branch = self.branches[id as usize]
+            let branch: view Branch = self.branches[id]
             var i = 0usize
             for k in 0..FAN { i += (k < branch.len as usize && branch.ends[k] <= left) as usize }
             if i > 0 { left -= branch.ends[(i - 1) % FAN] }
@@ -137,35 +135,32 @@ impl Order {
         }
         Some(Seat {
             leaf: id,
-            at: (1u64 << left).deposit_bits(self.leaves[id as usize].shown).trailing_zeros()
+            at: (1u64 << left).deposit_bits(self.leaves[id].shown).trailing_zeros()
         })
     }
 
     pub fn key(self, seat: Seat) -> u32 {
-        self.leaves[seat.leaf as usize].keys[seat.at as usize % FAN]
+        self.leaves[seat.leaf].keys[seat.at as usize % FAN]
     }
 
     pub fn after(self, seat: Seat) -> Seat? {
-        let left = self.leaves[seat.leaf as usize].shown & ~low(seat.at + 1)
+        let left = self.leaves[seat.leaf].shown & ~low(seat.at + 1)
         if left != 0 { return Some(Seat { leaf: seat.leaf, at: left.trailing_zeros() }) }
-        self.seat(
-            self.before_leaf(seat.leaf) +
-                self.leaves[seat.leaf as usize].shown.count_ones() as usize
-        )
+        self.seat(self.before_leaf(seat.leaf) + self.leaves[seat.leaf].shown.count_ones() as usize)
     }
 
     fn seat_in(self, up: u32, kid: u32) -> usize {
-        find(self.branches[up as usize].kids, self.branches[up as usize].len, kid)
+        find(self.branches[up].kids, self.branches[up].len, kid)
     }
 
     fn up_of(self, height: u32, kid: u32) -> u32 {
-        if height == 0 { self.leaves[kid as usize].up } else { self.branches[kid as usize].up }
+        if height == 0 { self.leaves[kid].up } else { self.branches[kid].up }
     }
 
     fn before_leaf(self, leaf: u32) -> usize {
-        var (kid, up, sum) = (leaf, self.leaves[leaf as usize].up, 0usize)
+        var (kid, up, sum) = (leaf, self.leaves[leaf].up, 0usize)
         while up != NONE {
-            let branch: view Branch = self.branches[up as usize]
+            let branch: view Branch = self.branches[up]
             let i = self.seat_in(up, kid)
             if i > 0 { sum += branch.ends[(i - 1) % FAN] as usize }
             kid = up
@@ -175,20 +170,20 @@ impl Order {
     }
 
     pub fn seat_of(self, key: u32) -> Seat {
-        let leaf = self.home[key as usize]
-        let at: view Leaf = self.leaves[leaf as usize]
+        let leaf = self.home[key]
+        let at: view Leaf = self.leaves[leaf]
         Seat { leaf, at: find(at.keys, at.len, key) as u32 }
     }
 
     pub fn is_shown(self, key: u32) -> bool {
         let seat = self.seat_of(key)
-        self.leaves[seat.leaf as usize].shown >> seat.at & 1 != 0
+        self.leaves[seat.leaf].shown >> seat.at & 1 != 0
     }
 
     pub fn place(self, key: u32) -> usize {
         let seat = self.seat_of(key)
         self.before_leaf(seat.leaf) +
-            (self.leaves[seat.leaf as usize].shown & low(seat.at)).count_ones() as usize
+            (self.leaves[seat.leaf].shown & low(seat.at)).count_ones() as usize
     }
 
     pub fn insert(mut self, key: u32, mark: u32, before: Seat, is_shown: bool)
@@ -196,20 +191,19 @@ impl Order {
     {
         if key as usize == self.home.len { self.home.push(NONE) }
         var (leaf, at) = (before.leaf, before.at)
-        if self.leaves[leaf as usize].len == FAN as u32 {
+        if self.leaves[leaf].len == FAN as u32 {
             let right = self.split(leaf)
             if at > FAN as u32 / 2 { (leaf, at) = (right, at - FAN as u32 / 2) }
         }
-        let i = leaf as usize
-        let (from, to) = (at as usize, self.leaves[i].len as usize)
-        self.leaves[i].keys.copy_within(from, to - from, from + 1)
-        self.leaves[i].keys[from] = key
-        self.leaves[i].marks.copy_within(from, to - from, from + 1)
-        self.leaves[i].marks[from] = mark
-        let old = self.leaves[i].shown
-        self.leaves[i].shown = old & low(at) | (old & ~low(at)) << 1 | (is_shown as u64) << at
-        self.leaves[i].len += 1
-        self.home[key as usize] = leaf
+        let into = mut self.leaves[leaf]
+        let (from, to) = (at as usize, into.len as usize)
+        into.keys.copy_within(from..to, from + 1)
+        into.keys[from] = key
+        into.marks.copy_within(from..to, from + 1)
+        into.marks[from] = mark
+        into.shown = into.shown & low(at) | (into.shown & ~low(at)) << 1 | (is_shown as u64) << at
+        into.len += 1
+        self.home[key] = leaf
         if is_shown { self.change_counts(leaf, 1) }
     }
 
@@ -217,67 +211,71 @@ impl Order {
         needs Alloc
     {
         let seat = self.seat_of(key)
-        let i = seat.leaf as usize
-        let old = self.leaves[i].shown
+        let leaf = mut self.leaves[seat.leaf]
+        let old = leaf.shown
         let was_shown = old >> seat.at & 1 != 0
-        let (at, to) = (seat.at as usize, self.leaves[i].len as usize)
-        let mark = self.leaves[i].marks[at]
-        self.leaves[i].keys.copy_within(at + 1, to - at - 1, at)
-        self.leaves[i].marks.copy_within(at + 1, to - at - 1, at)
-        self.leaves[i].shown = old & low(seat.at) | (old >> 1) & ~low(seat.at)
-        self.leaves[i].len -= 1
-        self.home[key as usize] = NONE
+        let (at, to) = (seat.at as usize, leaf.len as usize)
+        let mark = leaf.marks[at]
+        leaf.keys.copy_within(at + 1..to, at)
+        leaf.marks.copy_within(at + 1..to, at)
+        leaf.shown = old & low(seat.at) | (old >> 1) & ~low(seat.at)
+        leaf.len -= 1
+        let is_empty = leaf.len == 0
+        self.home[key] = NONE
         if was_shown { self.change_counts(seat.leaf, -1) }
-        if self.leaves[i].len == 0 { self.drop_kid(0, seat.leaf) }
+        if is_empty { self.drop_kid(0, seat.leaf) }
         Gone { was_shown, mark }
     }
 
     fn split(mut self, leaf: u32) -> u32
         needs Alloc
     {
-        let (i, half) = (leaf as usize, FAN / 2)
-        var right = Leaf { len: half as u32, shown: self.leaves[i].shown >> half as u32 }
-        right.keys[0..half].copy_from(self.leaves[i].keys[half..])
-        right.marks[0..half].copy_from(self.leaves[i].marks[half..])
-        self.leaves[i].shown &= low(half as u32)
-        self.leaves[i].len = half as u32
+        let half = FAN / 2
+        let left = mut self.leaves[leaf]
+        var right = Leaf { len: half as u32, shown: left.shown >> half as u32 }
+        right.keys[0..half].copy_from(left.keys[half..])
+        right.marks[0..half].copy_from(left.marks[half..])
+        left.shown &= low(half as u32)
+        left.len = half as u32
+        let kept = left.shown.count_ones()
         let id = if self.spare_leaves.pop() is Some(id) { id } else { self.leaves.len as u32 }
-        for k in right.keys[0..half] { self.home[k as usize] = id }
+        for k in right.keys[0..half] { self.home[k] = id }
         if id as usize == self.leaves.len {
             self.leaves.push(move right)
         } else {
-            self.leaves[id as usize] = move right
+            self.leaves[id] = move right
         }
-        self.add_kid(0, leaf, id, self.leaves[i].shown.count_ones())
+        self.add_kid(0, leaf, id, kept)
         id
     }
 
     fn split_branch(mut self, height: u32, id: u32)
         needs Alloc
     {
-        let (i, half) = (id as usize, FAN / 2)
-        let kept = self.branches[i].ends[half - 1]
+        let half = FAN / 2
+        let left = mut self.branches[id]
+        let kept = left.ends[half - 1]
         var right = Branch { len: half as u32 }
         for k in 0..half {
-            right.kids[k] = self.branches[i].kids[half + k]
-            right.ends[k] = self.branches[i].ends[half + k] - kept
+            right.kids[k] = left.kids[half + k]
+            right.ends[k] = left.ends[half + k] - kept
         }
-        self.branches[i].len = half as u32
+        left.len = half as u32
         let new = if self.spare_branches.pop() is Some(id) { id } else { self.branches.len as u32 }
         for k in right.kids[0..half] { self.set_up(height - 1, k, new) }
         let sum = kept + right.ends[half - 1]
         if new as usize == self.branches.len {
             self.branches.push(move right)
         } else {
-            self.branches[new as usize] = move right
+            self.branches[new] = move right
         }
-        if self.branches[i].up == NONE {
+        if self.branches[id].up == NONE {
             var root = Branch { len: 1 }
             root.kids[0] = id
             root.ends[0] = sum
             self.root = self.branches.len as u32
             self.depth += 1
-            self.branches[i].up = self.root
+            self.branches[id].up = self.root
             self.branches.push(move root)
         }
         self.add_kid(height, id, new, kept)
@@ -290,14 +288,15 @@ impl Order {
             self.split_branch(height + 1, self.up_of(height, left))
         }
         let up = self.up_of(height, left)
-        let (i, at) = (up as usize, self.seat_in(up, left))
-        let len = self.branches[i].len as usize
-        let start = if at == 0 { 0 } else { self.branches[i].ends[at - 1] }
-        self.branches[i].kids.copy_within(at + 1, len - at - 1, at + 2)
-        self.branches[i].ends.copy_within(at, len - at, at + 1)
-        self.branches[i].kids[at + 1] = right
-        self.branches[i].ends[at] = start + kept
-        self.branches[i].len += 1
+        let at = self.seat_in(up, left)
+        let branch = mut self.branches[up]
+        let len = branch.len as usize
+        let start = if at == 0 { 0 } else { branch.ends[at - 1] }
+        branch.kids.copy_within(at + 1..len, at + 2)
+        branch.ends.copy_within(at..len, at + 1)
+        branch.kids[at + 1] = right
+        branch.ends[at] = start + kept
+        branch.len += 1
         self.set_up(height, right, up)
     }
 
@@ -306,15 +305,16 @@ impl Order {
     {
         let up = self.up_of(height, kid)
         if up == NONE { return }
-        let (i, len) = (up as usize, self.branches[up as usize].len as usize)
-        if len == 1 {
-            if self.branches[i].up == NONE { return }
-            self.drop_kid(height + 1, up)
+        let at = self.seat_in(up, kid)
+        let branch = mut self.branches[up]
+        let len = branch.len as usize
+        if len > 1 {
+            branch.kids.copy_within(at + 1..len, at)
+            branch.ends.copy_within(at + 1..len, at)
+            branch.len -= 1
         } else {
-            let at = self.seat_in(up, kid)
-            self.branches[i].kids.copy_within(at + 1, len - at - 1, at)
-            self.branches[i].ends.copy_within(at + 1, len - at - 1, at)
-            self.branches[i].len -= 1
+            if branch.up == NONE { return }
+            self.drop_kid(height + 1, up)
         }
         if height == 0 { self.spare_leaves.push(kid) } else { self.spare_branches.push(kid) }
     }
@@ -322,15 +322,15 @@ impl Order {
     pub fn end_seat(self) -> Seat {
         var id = self.root
         for _ in 0..self.depth {
-            let branch: view Branch = self.branches[id as usize]
+            let branch: view Branch = self.branches[id]
             id = branch.kids[(branch.len as usize - 1) % FAN]
         }
-        Seat { leaf: id, at: self.leaves[id as usize].len }
+        Seat { leaf: id, at: self.leaves[id].len }
     }
 
     pub fn first_seat(self) -> Seat {
         var id = self.root
-        for _ in 0..self.depth { id = self.branches[id as usize].kids[0] }
+        for _ in 0..self.depth { id = self.branches[id].kids[0] }
         Seat { leaf: id, at: 0 }
     }
 }
