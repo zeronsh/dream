@@ -1,0 +1,14 @@
+@trusted
+
+struct Nothing {}
+
+asm x64 fn empty(a: u64) -> Nothing {
+    crc32 a, a
+}
+
+fn main()
+    needs Out
+{
+    let _ = empty(3)
+    Out.println("done")
+}

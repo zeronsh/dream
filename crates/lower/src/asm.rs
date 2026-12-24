@@ -87,7 +87,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let outputs: Vec<usize> = t.outputs().collect();
         let parts: Vec<Lay> = match &l.kind {
-            Kind::Struct(_) if l.zero() => vec![],
+            Kind::Struct(_) if l.zero() && outputs.iter().all(|k| t.operands[*k].input) => vec![],
+            Kind::Struct(_) if l.zero() => vec![l],
             _ if !matches!(l.ty.kind(), TyKind::Tuple(_)) => vec![l],
             Kind::Struct(fields) => fields.iter().map(|f| f.lay).collect(),
             _ => vec![],
