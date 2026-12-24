@@ -9,6 +9,7 @@ pub const JOIN_PIECES: Pass = Pass { name: "join-pieces", run: |b| run(b, false)
 pub const JOIN_CONSTANTS: Pass = Pass { name: "join-constants", run: |b| run(b, true) };
 
 const DEEPEST: usize = 8;
+const FAR: i64 = 1 << 62;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Byte {
@@ -53,7 +54,7 @@ fn run(body: &mut Body, constants: bool) -> Change {
         for i in &f.blocks[b].insts {
             let op = &f.insts[*i].op;
             match *op {
-                Inst::Store(value, p, off, ref m) if stored(f, *i) && !special(m) => {
+                Inst::Store(value, p, off, ref m) if stored(f, *i) && !special(m) && (-FAR..FAR).contains(&place(f, p, off).at()) => {
                     let place = place(f, p, off);
                     let same = run.first().is_none_or(|s| s.place == place.beyond(s.at - place.at()));
                     let (at, bytes) = (place.at(), f.ty(value).bytes());
