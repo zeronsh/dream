@@ -580,10 +580,32 @@ class Loop:
         top = (1 << (BITS[t] - (t[0] == "i"))) - 1
         return f"{r.choice([0, 1, 1, 2, 3, 5, 7, 10, 15, 16, 31, 63, 64, 100, 127, top, top - 1, top // 2, r.randrange(top)])}{t}"
 
+    def widened(self, u, t, d):
+        r = self.r
+        k = r.random()
+        if d <= 0 or k < 0.1:
+            return f"({self.leaf(t)} as {u})" if r.random() < 0.8 else f"{r.choice([1, 2, 3, 7, 8, 16, 77, 100, 127, 128, 255])}{u}"
+        a, b = self.widened(u, t, d - 1), self.widened(u, t, d - 1)
+        if k < 0.6:
+            return f"({a} {r.choice(['+%', '+%', '-%', '*%', '*%', '&', '|', '^'])} {b})"
+        if k < 0.75:
+            return f"({a} >> {r.choice([1, 1, 2, 4, 7, 8, BITS[u] // 2, BITS[u] - 1])})"
+        if k < 0.82:
+            return f"({a} {r.choice(['/', '%'])} {r.choice([2, 3, 5, 9, 10, 100, 255])})"
+        if k < 0.9:
+            return f"{r.choice(['min', 'max'])}({a}, {r.choice([b, '0' + u, '1' + u, '255' + u, '127' + u])})"
+        return f"(if {a} {r.choice(['<', '>', '==', '<=', '!='])} {b} {{ {self.widened(u, t, d - 1)} }} else {{ {self.widened(u, t, 0)} }})"
+
     def expr(self, t, d):
         r = self.r
         if d <= 0 or r.random() < 0.15:
             return self.leaf(t)
+        if t in INTS and r.random() < 0.12:
+            narrow = [x for x in self.types if x in INTS and SIZE[x] < 8]
+            if narrow:
+                n = r.choice(narrow)
+                u = r.choice([x for x in INTS if SIZE[x] > SIZE[n]])
+                return f"({self.widened(u, n, d)} as {t})"
         if t == "bool":
             return self.cond(d)
         k = r.random()
