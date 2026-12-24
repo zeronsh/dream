@@ -919,6 +919,9 @@ fn begin_child(
         second.theirs,
         if err is WithOut { second.theirs } else { third.theirs }
     ]
+    for (i, stream) in [input, out, err].iter().enumerate() {
+        if stream is Shared { plan.shared |= 1 << i as u32 }
+    }
     let at = addr_of_mut(mut plan)
     let number = sys.launch(at)
     for ends in [first, second, third] {
@@ -1637,6 +1640,28 @@ test "a child is given a file that stands where one of its streams will be" {
     expect Proc.wait(move child)? == Code(0)
     Fs.seek(file, 0)?
     expect said? == "one\n" && Fs.read_all(file)? == "three\n"
+}
+
+test "a file of the program that stands where a closed stream was is not shared with a child" {
+    if on_windows() { return }
+    provide Proc = OsProc {}
+    provide Fs = OsFs {}
+    let ours = sys.duplicate_above(0, 3) as usize
+    defer {
+        sys.put_in_place_of(0, ours)
+        sys.stays_open(0)
+        sys.close(ours)
+    }
+    let file = Fs.open("/dev/null")?
+    defer Fs.close(move file)
+    sys.put_in_place_of(0, file.fd as usize)
+    let script = "cat 2>&- && echo open; :"
+    let child = Proc.start(["sh", "-c", script], out: Piped)?
+    let said = try Fs.read_all(child.out())
+    expect Proc.wait(move child)? == Code(0) && said? == ""
+    let child = Proc.start(["sh", "-c", script], input: Given(file), out: Piped)?
+    let said = try Fs.read_all(child.out())
+    expect Proc.wait(move child)? == Code(0) && said? == "open\n"
 }
 
 test "a child has the files it is given and no other" {

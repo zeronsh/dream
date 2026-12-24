@@ -2917,6 +2917,7 @@ pub struct Launch {
     screen: usize = 0
     files: usize = 0
     count: usize = 0
+    shared: usize = 0
     error: isize = 0
     step: Step = Preparing
     parent_stack: usize = 0
@@ -2942,7 +2943,7 @@ fn put_at(fd: usize, place: usize) -> isize {
     }
 }
 
-fn set_up_streams(streams: [usize; 3]) -> isize {
+fn set_up_streams(streams: [usize; 3], shared: usize) -> isize {
     var from = streams
     for to in 0..3usize {
         if from[to] >= 3 || from[to] == to { continue }
@@ -2954,6 +2955,7 @@ fn set_up_streams(streams: [usize; 3]) -> isize {
         from[to] = kept as usize
     }
     for to in 0..3usize {
+        if shared >> to as u32 & 1 != 0 { continue }
         let result = if from[to] == to {
             stays_open(to)
         } else {
@@ -3091,7 +3093,7 @@ fn prepare_child(launch: ptr<Launch>) -> isize
     let files = int_to_ptr<usize>(plan.files)
     let raised = raise_files(files, plan.count)
     if raised < 0 { return raised }
-    let connected = set_up_streams(plan.streams)
+    let connected = set_up_streams(plan.streams, plan.shared)
     if connected < 0 { return connected }
     if plan.screen != 0 {
         let taken = take_screen()
@@ -3202,7 +3204,9 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
         }
     }
     for to in 0..3usize {
-        if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
+        let flags = c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32
+        let is_of_program = flags & 1 != 0 && plan.shared >> to as u32 & 1 != 0
+        if flags != -1 && !is_of_program {
             c_call("posix_spawn_file_actions_adddup2", doing, from[to], to, 0, 0, 0)
         }
     }
