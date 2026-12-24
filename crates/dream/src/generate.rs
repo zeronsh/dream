@@ -1,4 +1,4 @@
-use crate::{apk, backend, bundle, engine};
+use crate::{apk, backend, bundle, engine, web};
 use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::{FileState, Stamp};
@@ -11,7 +11,7 @@ use dream_opt::Kept;
 use dream_link::{Pieces, Program};
 use dream_store::Store;
 use dream_x64::obj::Code;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn check_target(o: &Options) -> Result<(), String> {
     let target = o.target;
@@ -131,8 +131,23 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     Ok((stamp, code, pieces))
 }
 
+fn place_of_map(o: &Options, output: &Path) -> Option<PathBuf> {
+    has_debug_info(o).then(|| output.with_added_extension("map"))
+}
+
+pub fn made_with(o: &Options, program: &Path) -> Vec<Stamp> {
+    let mut all = bundle::made_around(o, program);
+    if o.target.is_wasm() {
+        all.extend(place_of_map(o, program));
+    }
+    if o.target.os == Os::Web {
+        all.extend(web::places_beside(program));
+    }
+    all.iter().map(|p| Stamp::of(p)).collect()
+}
+
 pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
-    let map = has_debug_info(o).then(|| output.with_added_extension("map"));
+    let map = place_of_map(o, output);
     let written = web_module(o, module, sources, map.as_deref(), timings)?;
     let stamp = write_image(output, &written.module, timings)?;
     if let (Some(path), Some(map)) = (map, written.map) {

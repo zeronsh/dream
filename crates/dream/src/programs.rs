@@ -83,6 +83,16 @@ struct Job {
     size: usize,
 }
 
+impl Job {
+    fn made(&self) -> Vec<Stamp> {
+        [Stamp::of(&self.output)].into_iter().chain(crate::generate::made_with(&self.o, &self.output)).collect()
+    }
+}
+
+fn bytes_of(stamps: &[Stamp]) -> Vec<u8> {
+    stamps.iter().flat_map(fingerprint::bytes_of).collect()
+}
+
 pub struct Programs<'a> {
     pub o: &'a Options,
     pub merged: &'a Merged,
@@ -99,7 +109,7 @@ impl Programs<'_> {
         let store = || Some(Store::open(cache_of(self.o, &self.merged.space.root)?.join("store"), dream_store::compiler_identity()?));
         let known = store();
         let recorded = |j: &Job| known.as_ref()?.get(j.key?).map(<[u8]>::to_vec);
-        let is_current = |j: &Job| j.output.is_file() && recorded(j) == Some(fingerprint::bytes_of(&Stamp::of(&j.output)));
+        let is_current = |j: &Job| j.output.is_file() && recorded(j) == Some(bytes_of(&j.made()));
         let (current, mut stale): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(is_current);
         stale.sort_by_key(|j| std::cmp::Reverse(j.size));
         for folder in stale.iter().filter_map(|j| j.output.parent()).collect::<BTreeSet<_>>() {
@@ -110,14 +120,14 @@ impl Programs<'_> {
         }
         let failed = timings.phase("programs", || self.each(&stale, program, sources, &asts))?;
         timings.work(stale.len(), "programs");
-        let mut written: Vec<Stamp> = current.iter().map(|j| Stamp::of(&j.output)).collect();
+        let mut written: Vec<Stamp> = current.iter().flat_map(Job::made).collect();
         if let Some(store) = store() {
             for j in stale.iter().zip(&failed).filter(|x| !x.1).map(|x| x.0) {
-                let stamp = Stamp::of(&j.output);
+                let made = j.made();
                 if let Some(key) = j.key {
-                    store.put(key, &fingerprint::bytes_of(&stamp));
+                    store.put(key, &bytes_of(&made));
                 }
-                written.push(stamp);
+                written.extend(made);
             }
             store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
         }

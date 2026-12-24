@@ -529,7 +529,7 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps:
         diagnostics::release();
     }
     let result = match &built {
-        Built::Program(program) => Some((vec![program.clone()], false)),
+        Built::Program(program) => Some(([program.clone()].into_iter().chain(generate::made_with(o, &program.path)).collect(), false)),
         Built::Library(files) => Some((files.clone(), false)),
         Built::Printed => Some((vec![], false)),
         Built::Programs(files) => Some((files.clone(), false)),

@@ -48,6 +48,10 @@ pub fn is_for(o: &Options) -> bool {
     o.target.os == Os::Web && o.engine != Engine::Interpreter
 }
 
+pub fn places_beside(output: &Path) -> [PathBuf; 2] {
+    ["js", "d.ts"].map(|end| output.with_extension(end))
+}
+
 pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuName) -> Result<(), String> {
     let asked: BTreeSet<(&str, &str)> = module.decls.iter().filter_map(|d| extern_of(&d.name)).map(|(name, of)| (of.unwrap_or(OWN_MODULE), name)).collect();
     let glue = Glue::of(program, |of, name| asked.contains(&(of, name)))?;
@@ -56,8 +60,7 @@ pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuN
     if let Some(folder) = output.parent().filter(|f| !f.as_os_str().is_empty()) {
         std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
-    for (end, text) in [("js", loader::write(&name, &own, &glue, cpu)), ("d.ts", glue.types())] {
-        let path = output.with_extension(end);
+    for (path, text) in places_beside(output).into_iter().zip([loader::write(&name, &own, &glue, cpu), glue.types()]) {
         std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     Ok(())

@@ -107,3 +107,35 @@ fn a_changed_ledger_or_proof_option_is_never_answered_by_an_earlier_build() {
     assert!(build(&[]).0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_is_there() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache-questions");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| {
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(&dir).env("DREAM_WAITS_FOR_STD", "1").env("NO_COLOR", "1").output().unwrap();
+        assert!(run.status.success(), "{args:?}\n{}", String::from_utf8_lossy(&run.stderr));
+        String::from_utf8(run.stderr).unwrap()
+    };
+    let write = |text: &str| {
+        std::fs::write(dir.join("main.dream"), text).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    write("fn emptied(mut v: Vec<String>) { v.clear() }\n\nfn main() {\n    provide Alloc = Heap {}\n    var names = Vec.new()\n    names.push(\"a\".to_string())\n    emptied(mut names)\n}\n");
+    for _ in 0..2 {
+        assert!(!run(&["check", "main.dream"]).contains("W0526"));
+        assert!(run(&["check", "main.dream", "--leaks"]).contains("W0526"));
+    }
+    write("fn main() needs Out { Out.println(\"page\") }\n");
+    let made = ["page.wasm", "page.js", "page.d.ts", "page.wasm.map"].map(|f| dir.join(f));
+    let build = || _ = run(&["build", "main.dream", "--target=wasm32-web", "-o", "page.wasm"]);
+    build();
+    let first = made.each_ref().map(|f| std::fs::read(f).unwrap());
+    for f in &made {
+        std::fs::remove_file(f).unwrap();
+        build();
+        assert!(made.each_ref().map(|f| std::fs::read(f).ok()) == first.each_ref().map(|f| Some(f.clone())), "{}", f.display());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

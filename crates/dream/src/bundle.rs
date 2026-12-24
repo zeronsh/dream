@@ -47,10 +47,15 @@ fn bundle_around(o: &Options, program: &Path) -> Option<PathBuf> {
 }
 
 pub fn stamps(o: &Options) -> Vec<Stamp> {
-    let Some(bundle) = o.output.as_deref().filter(|f| o.target.os.is_ios() && is_bundle(f)) else { return vec![] };
-    let given = Project::locate(o).map(|p| [DESCRIPTION, ICON].map(|f| p.modules_root.join(f)));
-    let made = [bundle.join(DESCRIPTION), bundle.join(ICON_IN_BUNDLE), bundle.join(SEAL_FOLDER).join(SEAL)];
-    given.into_iter().flatten().chain(made).map(|f| Stamp::of(&f)).collect()
+    if !o.output.as_deref().is_some_and(|f| o.target.os.is_ios() && is_bundle(f)) {
+        return vec![];
+    }
+    Project::locate(o).into_iter().flat_map(|p| [DESCRIPTION, ICON].map(|f| p.modules_root.join(f))).map(|f| Stamp::of(&f)).collect()
+}
+
+pub fn made_around(o: &Options, program: &Path) -> Vec<PathBuf> {
+    let made = |bundle: PathBuf| vec![bundle.join(DESCRIPTION), bundle.join(ICON_IN_BUNDLE), bundle.join(SEAL_FOLDER).join(SEAL)];
+    bundle_around(o, program).map_or(vec![], made)
 }
 
 fn without_comments(text: &str) -> String {
