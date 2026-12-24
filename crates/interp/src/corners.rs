@@ -4,10 +4,12 @@ use crate::rng::Rng;
 use dream_ir::parse::parse_module;
 use std::fmt::Write;
 
+mod reused;
+
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 38] = [
+pub const KINDS: [(&str, fn(&mut Text)); 43] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -46,6 +48,11 @@ pub const KINDS: [(&str, fn(&mut Text)); 38] = [
     ("chosen", chosen),
     ("strides", strides),
     ("alike", alike),
+    ("masked", reused::masked),
+    ("handed", reused::handed),
+    ("handed again", reused::handed),
+    ("handed once more", reused::handed),
+    ("copied", reused::copied),
 ];
 
 pub fn generate(seed: u64) -> Case {
