@@ -1,0 +1,85 @@
+use std.iter.from_fn
+
+struct Holds<I> { inner: I }
+
+fn hold<I>(move it: I) -> Holds<I> { Holds { inner: move it } }
+fn pair<I>(move it: I) -> (I, u32) { (move it, 1) }
+fn some<I>(move it: I) -> Option<I> { Some(move it) }
+
+fn put<I>(mut place: Option<I>, move it: I) { place = Some(move it) }
+
+fn twice(f: fn()) {
+    f()
+    f()
+}
+
+fn up(f: fn()) -> Iter<u32> {
+    f()
+    yield 1
+    f()
+    yield 2
+}
+
+fn counted(mut n: u32) -> Iter<u32> {
+    loop {
+        n += 1
+        yield n
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a = 0u32
+    let h = hold(|| { a += 1 })
+    twice(h.inner)
+    (h.inner)()
+    Out.println("a closure in a struct {a}")
+    var b = 0u32
+    var it = hold(up(|| { b += 1 }))
+    it.inner.next()
+    it.inner.next()
+    Out.println("a generator in a struct {b}")
+    var c = 0u32
+    let (first, _) = pair(up(|| { c += 1 }))
+    var x = move first
+    x.next()
+    x.next()
+    Out.println("in a tuple {c}")
+    var d = 0u32
+    if some(up(|| { d += 1 })) is Some(y) { Out.println("{y.count()}") }
+    Out.println("in an option {d}")
+    var e = 5u32
+    var seen = hold(up(|| {
+        Out.println("sees {e}")
+        e += 1
+    }))
+    seen.inner.next()
+    seen.inner.next()
+    Out.println("sees what it changed {e}")
+    var list: Vec<u32> = []
+    var filled = hold(up(|| { list.push(3) }))
+    filled.inner.next()
+    filled.inner.next()
+    Out.println("a list {list:?}")
+    var n = 0u32
+    var counts = hold(counted(mut n))
+    counts.inner.next()
+    counts.inner.next()
+    Out.println("a parameter of a generator {n}")
+    var looked = 0u32
+    let all = (1..6i64).iter().inspect(|x| { looked += 1 }).peekable().collect()
+    Out.println("{all:?} {looked}")
+    var calls = 0u32
+    var few = from_fn(|| {
+        calls += 1
+        if calls > 2 { None } else { Some(calls) }
+    }).peekable()
+    while few.peek() is Some(_) { few.next() }
+    Out.println("{calls}")
+    var put_away = 0u32
+    var place = None
+    put(mut place, || { put_away += 1 })
+    if place is Some(f) { twice(f) }
+    Out.println("put into a place {put_away}")
+}

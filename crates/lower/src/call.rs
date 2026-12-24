@@ -860,6 +860,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         let backs = self.writebacks.split_off(first_back);
+        if !backs.is_empty() && !self.in_memory && (l.ty.has(flags::CLOSURE | flags::OPAQUE) || self.puts_away(ops)) {
+            self.start_over_in_memory();
+            return self.dead_place(l);
+        }
         let n = abi::ret_types(abi.ret).len();
         let results = match (&abi.sig.errs, abi.errs) {
             (Some(errs), Some(el)) => {
@@ -891,6 +895,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match ret_at {
             Some(a) => Place::Mem(a),
             None => Place::Val(Vals::of(&results[..n])),
+        }
+    }
+    fn puts_away(&self, ops: &[Operand]) -> bool {
+        let given: Vec<Ty> = ops.iter().filter_map(|o| if let Place::Known(k) = o.place { Some(self.type_of_known(k)) } else { None }).collect();
+        ops.iter().any(|o| o.mode == Mode::Mut && !matches!(o.place, Place::Known(_)) && o.lay.ty.has(flags::CLOSURE | flags::OPAQUE) && o.lay.ty.any(&mut |t| given.contains(&t)))
+    }
+    fn type_of_known(&self, k: u32) -> Ty {
+        match &self.known[k as usize] {
+            Known::Closure { ty, .. } => *ty,
+            Known::Iter { def, args, .. } => Ty::new(TyKind::Opaque(*def, args)),
         }
     }
     fn write_outs(&mut self, outs: &[(Place, Lay)], mut v: &[Value]) {
