@@ -43,8 +43,6 @@ pub struct Alias<'a> {
     pub depth: u32,
     captured_params: BitSet,
     captured_slots: BitSet,
-    handed: BitSet,
-    params: usize,
     callees: Rc<Callees>,
 }
 
@@ -79,8 +77,6 @@ impl<'a> Alias<'a> {
             depth: 0,
             captured_params: BitSet::new(f.sig.params.len()),
             captured_slots: BitSet::new(f.slots.len()),
-            handed: BitSet::new(f.slots.len() + f.sig.params.len()),
-            params: f.sig.params.len(),
             callees: n.callees.clone(),
         };
         a.find_roots(f, n);
@@ -99,18 +95,12 @@ impl<'a> Alias<'a> {
                     }
                     Inst::Splat(_, v) | Inst::Insert(_, v, _) => a.capture(v),
                     Inst::Call(c, l) => a.capture_args(f, c, l),
-                    Inst::SwitchStack { save, to, block, .. } => {
-                        a.capture(save);
-                        a.capture(to);
-                        if block.is_some() {
-                            a.capture(block);
-                        }
-                    }
+                    Inst::SwitchStack { save, to, arg, block } => [save, to, arg, block].into_iter().filter(|v| v.is_some()).for_each(|v| a.capture(v)),
                     Inst::Privileged(_, _, x, y) => {
                         a.capture(x);
                         a.capture(y);
                     }
-                    Inst::Syscall(_) => {}
+                    Inst::Syscall(l) => f.vals[l].iter().for_each(|v| a.capture(*v)),
                     _ => {}
                 }
             }
@@ -197,25 +187,11 @@ impl<'a> Alias<'a> {
         self.callees.get(&g)
     }
     fn capture_args(&mut self, f: &Function, c: Callee, l: dream_base::List<Value>) {
-        let sig = self.m.callee_sig(c);
-        let returns = sig.rets.iter().chain(sig.errs.iter().flatten()).any(|t| t.is_ptr());
-        let keepers = sig.params.iter().filter(|p| p.ty.is_ptr() && !p.has(Param::CTX) && !p.has(Param::READONLY)).count();
         let kept = self.callee(c).map_or(u64::MAX, |s| s.captures);
         for (k, &v) in f.vals[l].iter().enumerate() {
-            if let Some(h) = self.hand(self.root[v]) {
-                self.handed.insert(h);
-            }
-            let own = sig.params[k].ty.is_ptr() && !sig.params[k].has(Param::CTX) && !sig.params[k].has(Param::READONLY);
-            if (k >= 64 || kept >> k & 1 != 0) && (returns || keepers > own as usize) {
+            if k >= 64 || kept >> k & 1 != 0 {
                 self.capture(v);
             }
-        }
-    }
-    fn hand(&self, r: Root) -> Option<usize> {
-        match r {
-            Root::Param(k) => Some(k as usize),
-            Root::Slot(s) => Some(self.params + s.0 as usize),
-            _ => None,
         }
     }
     pub fn is_captured(&self, r: Root) -> bool {
@@ -310,7 +286,7 @@ impl<'a> Alias<'a> {
                 (passed || self.reachable(f, l), (passed || self.reachable(f, l)) && !l.frozen)
             }
             Inst::Fence(_) => {
-                let touched = self.reachable(f, l) || self.hand(l.root).is_some_and(|h| self.handed.contains(h));
+                let touched = self.reachable(f, l);
                 (touched || matches!(l.root, Root::Param(_)), touched && !l.frozen)
             }
             _ => {
