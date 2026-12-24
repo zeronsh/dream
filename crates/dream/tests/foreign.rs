@@ -41,6 +41,7 @@ fn is_here(source: &str) -> bool {
 }
 
 const MODES: [&[&str]; 2] = [&[], &["-O"]];
+const ALL_MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
 const IS_MACOS: bool = cfg!(target_os = "macos");
 const SHARED: &str = if IS_MACOS { "dylib" } else { "so" };
 const BESIDE_IT: &str = if IS_MACOS { "-Wl,-rpath,@loader_path" } else { "-Wl,-rpath,$ORIGIN" };
@@ -60,25 +61,25 @@ fn programs_use_libraries_of_c() {
     }
     let example = root.join("examples/sqlite");
     all.push(("sqlite".into(), example.clone(), "main.dream".into(), example.join("main.output")));
-    let ran = par_map(all.len() * 2, 1, |i| {
-        let (name, from, file, expected) = &all[i / 2];
+    let ran = par_map(all.len() * 3, 1, |i| {
+        let (name, from, file, expected) = &all[i / 3];
         let wrapper = if name == "sqlite" { "sqlite.dream" } else { file };
         if !is_here(&std::fs::read_to_string(from.join(wrapper)).unwrap()) {
             return false;
         }
-        let dir = folder(&format!("{name}-{}", i % 2), from);
+        let dir = folder(&format!("{name}-{}", i % 3), from);
         let mut args = vec!["build"];
         if name != "sqlite" {
             args.push("--accept-assume");
         }
-        args.extend(MODES[i % 2]);
+        args.extend(ALL_MODES[i % 3]);
         args.extend([file.as_str(), "-o", "program"]);
         good(dream(&dir, &args), file);
         let said = good(run("./program", &[], &dir), name);
         if is_skipped(name, &said) {
             return false;
         }
-        assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", MODES[i % 2]);
+        assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", ALL_MODES[i % 3]);
         true
     });
     assert!(ran.iter().filter(|r| **r).count() >= if IS_MACOS { 16 } else { 10 });
