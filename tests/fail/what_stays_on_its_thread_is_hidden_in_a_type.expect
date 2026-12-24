@@ -1,0 +1,64 @@
+error[E0518]: a value of type `T.Out` cannot be shared by several threads
+  --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:93:5
+   |
+93 |     at_once(m, xs)
+   |     ^^^^^^^^^^^^^^
+   = `T.Out` could be a type that only one thread can use: mark this function `@parallel` so that its callers are checked
+
+error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:103:5
+    |
+103 |     one_further(Outer {}, xs)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:104:5
+    |
+104 |     one_further(Counts {}, xs)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: a value of type `Ref<u64>` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:105:5
+    |
+105 |     at_once(Counts {}, xs)
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: a value of type `Chain<u8>` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:106:5
+    |
+106 |     without_end(Chain { item: [0u8; 0] }, xs)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Chain<u8>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: `seen` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:112:5
+    |
+112 |     xs.par_each(|x| (pair.0)(x))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: `seen` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:113:5
+    |
+113 |     xs.par_each(pair.0)
+    |     ^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: `seen` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:115:5
+    |
+115 |     xs.par_each(|x| (holder.run)())
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0518]: `seen` cannot be shared by several threads
+   --> tests/fail/what_stays_on_its_thread_is_hidden_in_a_type.dream:117:5
+    |
+117 |     xs.par_each(|x| { if perhaps is Some(f) { f(x) } })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Ref<u64>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+9 errors; `dream explain E0518` tells more
