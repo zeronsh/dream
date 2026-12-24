@@ -177,7 +177,7 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     }
     @inline
     fn is_power_of_two(self) -> bool {
-        popcnt(self) == 1
+        popcnt(self) == 1 && !self.is_negative()
     }
     @inline
     fn kib(self) -> usize {
@@ -847,7 +847,10 @@ test "bits of integers" {
         5u8.next_power_of_two() == 8 &&
         128u8.next_power_of_two() == 128 &&
         64usize.is_power_of_two() &&
-        !0u8.is_power_of_two()
+        !0u8.is_power_of_two() &&
+        64i8.is_power_of_two() &&
+        !i8.MIN.is_power_of_two() &&
+        !i64.MIN.is_power_of_two()
     expect 4.kib() == 4096 &&
         2.mib() == 2097152 &&
         1.gib() == 1 << 30 &&
