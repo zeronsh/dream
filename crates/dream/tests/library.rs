@@ -238,3 +238,14 @@ fn a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere() {
     }
     assert!(!at.image().exists() && !at.dir.join("cache/dream").exists());
 }
+
+#[test]
+fn the_first_run_of_the_tests_of_a_program_leaves_out_those_of_std() {
+    let at = Installed::new("first-tests");
+    std::fs::write(at.new_image(), []).unwrap();
+    std::fs::write(at.dir.join("one.dream"), "use std.lock.Lock\nuse std.task.TaskIo\n\ntest \"one\" { expect 1 + 1 == 2 }\n").unwrap();
+    let run = Command::new(at.dir.join("bin/dream")).args(["test", "--no-cache", "one.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).output().unwrap();
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success() && said.contains("1 passed, 0 failed"), "{said}");
+    assert!(!at.image().exists());
+}

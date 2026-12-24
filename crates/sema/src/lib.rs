@@ -36,6 +36,7 @@ use dream_thir::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     pub check_all: bool,
+    pub first_tested: usize,
     pub tested_files: usize,
     pub all_of_tested: bool,
     pub hashes: bool,
@@ -396,14 +397,15 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
     seen.fill_below(cx.old.defs);
     let mut work: Vec<DefId> = vec![];
     let std = cx.std_root();
-    let whole = cx.old.asts..cx.old.asts + if opts.all_of_tested { opts.tested_files } else { 0 };
+    let first_tested = cx.old.asts.max(opts.first_tested);
+    let whole = first_tested..first_tested + if opts.all_of_tested { opts.tested_files } else { 0 };
     for d in cx.new_defs() {
         let has_code = matches!(cx.p.defs[d].kind, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test);
         if has_code && (opts.check_all || cx.package_of(d) != std || whole.contains(&(cx.src[d].ast as usize))) && seen.insert(d.0 as usize) {
             work.push(d);
         }
     }
-    for (ast, defs) in asts.iter().zip(&cx.item_defs).skip(cx.old.asts).take(opts.tested_files) {
+    for (ast, defs) in asts.iter().zip(&cx.item_defs).skip(first_tested).take(opts.tested_files) {
         let tests = ast.root.iter().filter(|i| matches!(ast.items[**i].kind, dream_ast::ItemKind::Test { .. }));
         work.extend(tests.map(|i| defs[i]).filter(|d| seen.insert(d.0 as usize)));
     }

@@ -360,7 +360,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let read = Stamp::of(&ledger);
     let mut results = None;
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
-    let whole = Whole { o, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some(), shows_at_once: true };
+    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some(), shows_at_once: true };
     let built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
     let Some(store) = store else { return built };
     if refresh.as_ref().is_some_and(|wanted| wanted == SUCCESS && matches!(built, Err(_) | Ok(Built::Nothing))) {
@@ -533,6 +533,7 @@ pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower:
 
 pub struct Whole<'a> {
     pub o: &'a Options,
+    pub first_file: usize,
     pub tested: usize,
     pub loaded: &'a Loaded,
     pub store: Option<&'a Store>,
@@ -544,11 +545,11 @@ pub struct Whole<'a> {
 impl Whole<'_> {
     #[allow(clippy::too_many_arguments)]
     pub fn build(&self, ledger: Option<Recorded>, library: dream_sema::Known, mut judge: Judge, timings: &mut Timings, mut found: Found, results: &mut Option<Results>, listener: &Listener) -> Result<Built, String> {
-        let Whole { o, tested, loaded, store, keep, .. } = *self;
+        let Whole { o, first_file, tested, loaded, store, keep, .. } = *self;
         let sources = &loaded.sources;
         let first = judge.first;
         let looks_at_files = matches!(o.command, Command::Test | Command::Check | Command::Fix);
-        let options = dream_sema::Options { check_all: o.check_all, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), lacks: if o.command == Command::Test { &[] } else { o.target.lacks() }, system: if o.command == Command::Test { "" } else { o.target.os.name() }, ..Default::default() };
+        let options = dream_sema::Options { check_all: o.check_all, first_tested: first_file, tested_files: if looks_at_files { tested } else { 0 }, all_of_tested: o.command != Command::Test, for_wasm: o.target.is_wasm(), lacks: if o.command == Command::Test { &[] } else { o.target.lacks() }, system: if o.command == Command::Test { "" } else { o.target.os.name() }, ..Default::default() };
         let (checked, noted) = timings.phase("check", || dream_sema::check_noting(library, &loaded.asts, sources, options, listener.uses));
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);

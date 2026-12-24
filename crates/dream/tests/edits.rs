@@ -506,7 +506,7 @@ static COMPILER: LazyLock<PathBuf> = LazyLock::new(|| std::env::var_os("DREAM_FU
 
 fn command(compiler: &Path, dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(compiler);
-    c.args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").stdin(Stdio::null());
+    c.args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("DREAM_WAITS_FOR_STD", "1").stdin(Stdio::null());
     c
 }
 
