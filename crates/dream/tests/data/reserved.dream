@@ -2,7 +2,9 @@
 
 const ROOM: usize = 1 << 30
 
-fn main() needs Out, Fs, Alloc {
+fn main()
+    needs Out, Fs, Proc, Alloc
+{
     for i in 0..60usize {
         provide Alloc = Heap {}
         let room = Alloc.alloc(ROOM, 16)
@@ -12,8 +14,13 @@ fn main() needs Out, Fs, Alloc {
         }
         Alloc.free(room, ROOM, 16)
     }
-    let status = Fs.read_text("/proc/self/status") else { "" }
+    let status = Fs.read_text("/proc/self/status") else {
+        Out.println("{Proc.usage().peak_memory / 1024}")
+        return
+    }
     for line in status.lines() {
-        if line.starts_with("VmHWM:") { Out.println(line["VmHWM:".len..line.len - " kB".len].trim()) }
+        if line.starts_with("VmHWM:") {
+            Out.println(line["VmHWM:".len..line.len - " kB".len].trim())
+        }
     }
 }
