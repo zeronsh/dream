@@ -29,6 +29,8 @@ use settled.is_box
 use store.{BATCHES, Store, is_seat_of}
 use summed.{is_calm, is_even_there, so_it_is_calm}
 use landed.is_in_line
+use told
+use told.{it_is_fine_told, it_stays_whole_told}
 use tree.{Tree, is_right_name}
 use written.a_link_leads_down
 use worth.{Font, allows}
@@ -168,6 +170,10 @@ impl<F: Font> Desk<F> {
         assert is_seat_of(mid.page.kids.tree.store, m, j)
         assert is_fine(mid, self) by a_press_is_fine(mid, self, m, j)
         assert is_fine(before, self) by it_stays_fine(before, mid, self)
+        ghost let end = self
+        assert is_whole(self.page.kids.tree) by it_stays_whole_told(before, self)
+        self.widen_from(m)
+        assert is_fine(before, self) by it_is_fine_told(before, end, self)
     }
 
     pub fn offer_of(mut self, m: usize, j: usize) -> i64

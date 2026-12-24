@@ -318,7 +318,10 @@ impl Paint for Screen {
 }
 
 fn hear(mut w: World) -> usize {
-    return 0
+    var all = 0usize
+    for c in w.layout.told() { all = all +% c.name as usize +% c.what as usize }
+    w.layout.heard()
+    all
 }
 
 fn bytes_of(l: Layout<Ink>) -> (usize, usize, usize) {

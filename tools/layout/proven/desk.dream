@@ -21,6 +21,7 @@ use sense.{
 }
 use shape.Shape
 use steps.is_remarked_in
+use told.Change
 use store.{BATCHES, Store, is_seat_of, only_batch}
 use tree.{Tree, is_right_seat, same_frame}
 use values.only_values
@@ -34,6 +35,7 @@ pub struct Desk<F: Font> {
     agenda: Agenda
     tasks: Vec<Task>
     dig: Vec<u32>
+    told: Vec<Change>
     width: i64
     height: i64
     lost: bool

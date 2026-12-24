@@ -1,3 +1,4 @@
+use told.{AFTER, INSIDE, LIST}
 use layout.Layout
 use eye.Frames
 use paint.Paint
@@ -281,12 +282,28 @@ fn under(p: Plain, x: i64, y: i64) -> usize {
     }
 }
 
-fn compare(mut w: World, mut d: Dice, seed: u64, turn: usize)
+fn compare(mut w: World, mut d: Dice, seed: u64, turn: usize, turns: usize)
     needs Alloc, Out
 {
     let (width, height) = (w.layout.desk.width, w.layout.desk.height)
+    let old = w.plain.all.len.min(w.plain.x.len)
+    let (x, y, wide, tall) = (
+        w.plain.x.clone(),
+        w.plain.y.clone(),
+        w.plain.w.clone(),
+        w.plain.h.clone()
+    )
     lay(mut w.plain, w.layout.desk.page.font, width, height)
     let all = alive(w)
+    if seed % 3 != 0 || turn == turns - 1 { read(mut w, mut d, all, seed, turn) }
+    if turn > 0 { heard(w, all, old, x, y, wide, tall) }
+    w.layout.heard()
+}
+
+fn read(mut w: World, mut d: Dice, all: [usize], seed: u64, turn: usize)
+    needs Alloc, Out
+{
+    let (width, height) = (w.layout.desk.width, w.layout.desk.height)
     for b in all {
         let (name, part) = (w.plain.all[b].name, w.plain.all[b].part)
         let r = w.layout.frame(name, part) else {
@@ -336,6 +353,60 @@ fn compare(mut w: World, mut d: Dice, seed: u64, turn: usize)
             }
         } else if inside {
             panic("nothing under {hx} {hy}")
+        }
+    }
+}
+
+fn heard(w: World, all: [usize], old: usize, x: [i64], y: [i64], wide: [i64], tall: [i64])
+    needs Alloc
+{
+    let p = w.plain
+    var told: Vec<u32> = [0; p.all.len]
+    var at: Map<usize, usize> = Map.new()
+    for b in all { if p.all[b].part == 0 { at.insert(p.all[b].name, b) } }
+    for c in w.layout.told() { if at.get(c.name as usize) is Some(b) { told[b] |= 1 << c.what } }
+    var below: Vec<bool> = [false; p.all.len]
+    var self_told: Vec<bool> = [false; p.all.len]
+    for b in all {
+        let q = p.all[b]
+        if q.part == 0 {
+            self_told[b] = told[b] != 0
+            below[b] = told[b] >> INSIDE & 1 != 0 || b != 0 && below[q.up]
+        } else {
+            below[b] = below[q.up]
+            self_told[b] = self_told[q.up]
+        }
+    }
+    for b in all {
+        var after = false
+        for k in p.all[b].kids {
+            if p.all[k].part != 0 { continue }
+            var e = b
+            while p.all[e].part != 0 { e = p.all[e].up }
+            let covered = after || below[k] || self_told[k] || told[e] >> LIST & 1 != 0
+            if told[k] >> AFTER & 1 != 0 { after = true }
+            if k < old &&
+                !covered &&
+                (p.x[k] - p.x[b] != x[k] - x[b] ||
+                    p.y[k] - p.y[b] != y[k] - y[b] ||
+                    p.w[k] != wide[k] ||
+                    p.h[k] != tall[k])
+            {
+                panic("nobody told of {k} name {p.all[k].name} in {b} name {p.all[b].name}: was {x[k] - x[b]} {y[k] - y[b]} {wide[k]} {tall[k]}, is {p.x[k] - p.x[b]} {p.y[k] - p.y[b]} {p.w[k]} {p.h[k]}")
+            }
+        }
+        if p.all[b].part != 0 && b < old {
+            var e = b
+            while p.all[e].part != 0 { e = p.all[e].up }
+            if !below[b] &&
+                !self_told[b] &&
+                (p.x[b] - p.x[e] != x[b] - x[e] ||
+                    p.y[b] - p.y[e] != y[b] - y[e] ||
+                    p.w[b] != wide[b] ||
+                    p.h[b] != tall[b])
+            {
+                panic("nobody told of part {b} name {p.all[b].name}.{p.all[b].part}")
+            }
         }
     }
 }
@@ -395,7 +466,7 @@ fn play(seed: u64, turns: usize, loud: bool, probe: usize)
         }
         if loud { Out.println("turn {turn}") }
         if w.layout.lost() { panic("seed {seed} turn {turn}: lost") }
-        compare(mut w, mut d, seed, turn)
+        compare(mut w, mut d, seed, turn, turns)
     }
 }
 

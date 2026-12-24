@@ -32,6 +32,8 @@ pub struct Shape {
     texts: usize
     stiff: bool
     steady: bool
+    start: bool
+    single: bool
     w: Span
     h: Span
     natural: Line
@@ -410,6 +412,8 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
         open: open,
         stiff: stiff,
         steady: if one { nat.least == nat.most } else { fixed[0] },
+        start: open < parts.len && parts[open].look.along == Start,
+        single: parts.len == 1,
         w: span(l, true),
         h: span(l, false),
         natural: nat,

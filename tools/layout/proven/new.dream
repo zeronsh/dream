@@ -309,6 +309,7 @@ pub fn a_desk<F: Font>(
         agenda: move g,
         tasks: Vec.new(),
         dig: Vec.new(),
+        told: Vec.new(),
         width: width,
         height: height,
         lost: false,

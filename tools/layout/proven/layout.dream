@@ -1,5 +1,5 @@
 use batch.FULL
-use add.{is_well}
+use add.is_well
 use calm.{a_cure_is_fine, is_ruled, nobody_is_sick}
 use desk.{Desk, is_cured, is_no_sicker}
 use dress
@@ -24,6 +24,8 @@ use ledger.name_at
 use bent.its_level_tells
 use store.is_seat_of
 use lose
+use told
+use told.{Change, INSIDE, it_is_well_told}
 use herd
 use part
 use part.is_healthy
@@ -211,11 +213,20 @@ impl<F: Font> Layout<F> {
 
     pub fn lost(self) -> bool { self.desk.lost }
 
+    pub fn told(self) -> [Change] { self.desk.told[0..] }
+
+    pub fn heard(mut self) { self.desk.heard() }
+
     pub fn insert(mut self, beside: usize, after: bool, shape: u32, text: u32) -> Option<usize>
         needs Alloc
     {
         self.desk.part(beside)
+        ghost let before = self.desk
         let x = self.desk.insert(beside, after, shape, text)
+        ghost let mid = self.desk
+        self.desk.tell_new(x)
+        assert is_well(before, self.desk) by it_is_well_told(before, mid, self.desk)
+        assert self.desk.width == before.width && self.desk.height == before.height
         self.desk.calm()
         x
     }
@@ -225,7 +236,12 @@ impl<F: Font> Layout<F> {
     {
         self.desk.part(parent)
         if self.desk.end_of(parent) is Some(y) { self.desk.part(y) }
+        ghost let before = self.desk
         let x = self.desk.push(parent, shape, text)
+        ghost let mid = self.desk
+        self.desk.tell_new(x)
+        assert is_well(before, self.desk) by it_is_well_told(before, mid, self.desk)
+        assert self.desk.width == before.width && self.desk.height == before.height
         self.desk.calm()
         x
     }
@@ -234,7 +250,12 @@ impl<F: Font> Layout<F> {
         needs Alloc
     {
         self.desk.part(parent)
+        ghost let before = self.desk
         let x = self.desk.push_many(parent, shape, count)
+        ghost let mid = self.desk
+        self.desk.tell_new(x)
+        assert is_well(before, self.desk) by it_is_well_told(before, mid, self.desk)
+        assert self.desk.width == before.width && self.desk.height == before.height
         self.desk.calm()
         x
     }
@@ -243,6 +264,7 @@ impl<F: Font> Layout<F> {
         needs Alloc
     {
         self.desk.part(name)
+        self.desk.tell_removal(name)
         let done = self.desk.remove(name)
         self.desk.calm()
         done
@@ -252,7 +274,11 @@ impl<F: Font> Layout<F> {
         needs Alloc
     {
         self.desk.part(name)
+        ghost let before = self.desk
         let done = self.desk.dress(name, shape)
+        ghost let mid = self.desk
+        if done && self.desk.find(name) is Some(p) { self.desk.tell_dress(p.m, name) }
+        assert is_well(before, self.desk) by it_is_well_told(before, mid, self.desk)
         self.desk.calm()
         done
     }
@@ -261,6 +287,7 @@ impl<F: Font> Layout<F> {
         needs Alloc
         requires 0 <= width && width <= LIMIT && 0 <= height && height <= LIMIT
     {
+        if width != self.desk.width || height != self.desk.height { self.desk.tell(0, INSIDE) }
         self.desk.width = width
         self.desk.height = height
         self.desk.calm()
@@ -316,7 +343,11 @@ impl<F: Font> Layout<F> {
         needs Alloc
         requires is_at(self.desk, p, name)
     {
+        ghost let before = self.desk
         let done = self.desk.dress_at(p, name, shape)
+        ghost let mid = self.desk
+        if done { self.desk.tell_dress(p.m, name) }
+        assert is_well(before, self.desk) by it_is_well_told(before, mid, self.desk)
         self.desk.calm()
         done
     }

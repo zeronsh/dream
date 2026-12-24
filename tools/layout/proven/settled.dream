@@ -29,6 +29,8 @@ use sense.{Sense, is_sensible, it_is_sensible, no_gap}
 use shape.{NO_PART, Shape}
 use sizes.{LARGE, it_is_measured}
 use store.{BATCHES, Store, is_seat_of}
+use told
+use told.is_only_told
 use tree.{Tree, is_open, is_right_seat}
 use upright.{is_upright, what_is_upright}
 use worth.{
@@ -299,6 +301,11 @@ pub ghost fn is_even_now<F: Font>(p: Page<F>, k: usize, room: i64) -> bool
             ))
 }
 
+pub ghost fn it_is_told_too<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>, z: usize)
+    requires z < 0x8000_0000 && is_cured(a, b, z) && is_only_told(b, c) && is_moved(a.page, b.page)
+    ensures is_cured(a, c, z) && is_moved(a.page, c.page)
+{}
+
 ghost fn it_is_cured_too<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>, z: usize)
     requires z < 0x8000_0000 &&
         is_cured(b, c, z) &&
@@ -489,8 +496,20 @@ impl<F: Font> Desk<F> {
                 low as i64,
                 sealed(high as i64)
             )
+            let known = self.page.kids.tree.store.name(n, j)
+            let moves = self.page.kids.tree.store.long(n, j) != long
+            let grows = self.page.kids.tree.store.deep(n, j) != deep
             self.put(n, j, k, long, deep, low, high)
             assert is_cured(before, self, name) by it_is_cured_too(before, last, self, name)
+            assert is_moved(before.page, self.page) by it_is_moved_on(
+                before.page,
+                last.page,
+                self.page
+            )
+            ghost let end = self
+            self.tell_of(k, z, known, moves, grows)
+            assert is_cured(before, self, name) &&
+                is_moved(before.page, self.page) by it_is_told_too(before, end, self, name)
             assert is_moved(before.page, self.page) by it_is_moved_on(
                 before.page,
                 last.page,
