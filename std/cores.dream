@@ -2230,6 +2230,12 @@ fn begin(
     let (w, f) = (worker(), floor())
     let (room, below) = ((kept_bytes + 15) & ~15, (env_bytes + 15) & ~15)
     let left = (outcome_bytes + 15) & ~15
+    if p.address() != 0 &&
+        free_of(w, kind_of_record(room + left + below)).load() == 0 &&
+        atomic_load(addr_of(p.place().done)) & DONE_MASK != 0
+    {
+        reap(p)
+    }
     let at = take_record(w, f, room + left + below)
     let base = at - room - left - below
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_bytes)
