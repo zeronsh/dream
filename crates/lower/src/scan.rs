@@ -414,8 +414,8 @@ impl Scan<'_> {
             return;
         }
         let mut parts: Vec<(LocalId, LocalId)> = vec![];
-        let mut hold = |whole: ExprId, pat: PatId| {
-            let Some(whole) = root_local(b, whole) else { return };
+        let mut hold = |whole: Option<LocalId>, pat: PatId| {
+            let Some(whole) = whole else { return };
             pat_nodes(b, pat, &mut |p| {
                 if let PatKind::Bind { local, .. } = b.pats[p].kind
                     && b.locals[local].kind == LocalKind::MutBorrow
@@ -426,16 +426,17 @@ impl Scan<'_> {
         };
         for x in &b.exprs.raw {
             match x.kind {
-                ExprKind::Match { scrut, arms, .. } => b.arms[arms].iter().for_each(|a| hold(scrut, a.pat)),
-                ExprKind::Is(x, _, pat) | ExprKind::For { iter: x, pat, .. } => hold(x, pat),
+                ExprKind::Match { scrut, arms, .. } => b.arms[arms].iter().for_each(|a| hold(root_local(b, scrut), a.pat)),
+                ExprKind::Is(x, _, pat) | ExprKind::For { iter: x, pat, .. } => hold(root_local(b, x), pat),
                 ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| {
                     if let StmtKind::Let { pat, init, .. } = s.kind {
-                        hold(init, pat);
+                        hold(root_local(b, init), pat);
                     }
                 }),
                 _ => {}
             }
         }
+        b.closures.iter().flat_map(|c| &c.params).for_each(|p| hold(Some(p.local), p.pat));
         while let Some(i) = parts.iter().position(|(whole, part)| self.info.pinned.contains(part.0 as usize) && !self.info.pinned.contains(whole.0 as usize)) {
             self.info.pinned.insert(parts.swap_remove(i).0.0 as usize);
         }

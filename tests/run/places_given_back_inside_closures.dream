@@ -1,0 +1,65 @@
+fn same<T>(mut x: T) -> mut T { x }
+
+@inline
+fn twice(run: fn(mut i64, i64) -> i64) -> i64 {
+    var s = 8i64
+    let a = run(mut s, 3)
+    let b = run(mut s, 4)
+    a * 1000 + b * 10 + s
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let v3 = 16i64
+    let v = (0..4i64)
+        .iter()
+        .scan(8i64, |mut s, x| {
+            same(mut s) += x | v3
+            Some(s)
+        })
+        .sum()
+    Out.println("{v}")
+    let r = twice(|mut s, x| {
+        same(mut s) += x
+        s
+    })
+    Out.println("{r}")
+    var t = 5i64
+    var g = |x: i64| { same(mut t) += x }
+    g(3)
+    g(4)
+    Out.println("{t}")
+    more()
+}
+
+struct Odd { by: i64 }
+
+@inline
+fn tried(run: fn(mut i64, i64) -> i64 fails Odd) -> i64 {
+    var s = 8i64
+    let a = run(mut s, 3) catch { _ => 1 }
+    let b = run(mut s, 4) catch { _ => 2 }
+    a * 1000 + b * 10 + s
+}
+
+fn split(run: fn(mut (i64, i64), i64)) -> i64 {
+    var s = (1i64, 2i64)
+    run(mut s, 3)
+    s.0 * 100 + s.1
+}
+
+fn more()
+    needs Out
+{
+    let r = tried(|mut s, x| {
+        same(mut s) += x
+        if x == 4 { fail Odd { by: x } }
+        s
+    })
+    let q = split(|(mut a, mut b), x| {
+        same(mut a) += x
+        same(mut b) += x * 2
+    })
+    Out.println("{r} {q}")
+}

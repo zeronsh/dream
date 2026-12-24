@@ -627,14 +627,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let body = self.body();
         let mut backs = vec![];
         for (p, o) in body.params.iter().zip(ops) {
-            let mut place = o.place;
-            if self.needs_home(self.fr, *p, o) {
-                let home = self.temp(o.lay).kept();
-                self.put(home, place, o.lay);
-                backs.push(Writeback { from: home, to: place, lay: o.lay });
-                place = Place::Mem(home);
+            let mut o = *o;
+            if self.needs_home(self.fr, *p, &o) {
+                backs.push(self.give_home(&mut o));
             }
-            self.marked(Mark::Enters, |s| s.declare(*p, place, o.lay, o.mode == Mode::Move));
+            self.marked(Mark::Enters, |s| s.declare(*p, o.place, o.lay, o.mode == Mode::Move));
         }
         let r = self.eval_body(d);
         self.keep_result(r, l, Mark::Returns);
@@ -651,6 +648,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn needs_home(&self, frame: usize, p: LocalId, o: &Operand) -> bool {
         o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..)) && self.frames[frame].info.pinned.contains(p.0 as usize)
+    }
+    fn give_home(&mut self, o: &mut Operand) -> Writeback {
+        let (home, to) = (self.temp(o.lay).kept(), o.place);
+        self.put(home, to, o.lay);
+        o.place = Place::Mem(home);
+        Writeback { from: home, to, lay: o.lay }
     }
     pub fn eval_body(&mut self, d: Option<Addr>) -> Place {
         let v = self.body().value.0;
@@ -730,8 +733,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         SigId(self.sigs.len() as u32 - 1)
     }
 
-    fn splice_closure(&mut self, frame: usize, id: ClosureId, env: u32, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    fn splice_closure(&mut self, frame: usize, id: ClosureId, env: u32, mut ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         self.splices += 1;
+        let c = &self.frames[frame].body.closures[id];
+        let mut backs = vec![];
+        for (p, o) in c.params.iter().zip(&mut ops) {
+            if !self.needs_home(frame, p.local, o) {
+                continue;
+            }
+            if !c.fails.is_empty() && !self.in_memory {
+                self.start_over_in_memory();
+                return self.dead_place(l);
+            }
+            backs.push(self.give_home(o));
+        }
         let d = self.error_dst(l, dst);
         let join = self.b.join(Self::merge_args(l));
         self.push_scope(Scope::Body { join: Some(join), dst: d, lay: l });
@@ -751,7 +766,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(caller);
         self.b.span = span;
         self.scopes.pop();
-        self.finish_splice(join, r, l, d)
+        let r = self.finish_splice(join, r, l, d);
+        if !self.b.dead() {
+            self.write_back(&backs);
+        }
+        r
     }
     fn copy_frame(&mut self, frame: usize) -> usize {
         let copy = self.frames[frame].clone();
