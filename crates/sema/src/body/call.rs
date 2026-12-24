@@ -756,14 +756,10 @@ impl<'a> Fcx<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn finish_call(&mut self, def: DefId, trait_: bool, sig: &'a FnSig, inst: Vec<Ty>, ids: &[ExprId], hidden: Vec<Ty>, span: Span, name_span: Span) -> ExprId {
         self.require_bounds(sig, &inst, name_span);
-        if self.spec && sig.flavor == FnFlavor::Comptime {
-            self.diags.push(Diag::error("E0305", name_span, "compile-time functions cannot be used in contracts"));
-        }
-        if !self.spec && self.runs_too_late(def, name_span) {
+        if self.runs_too_late(def, name_span) {
             return self.error(span);
         }
-        let misplaced = self.spec && sig.flavor == FnFlavor::Comptime;
-        for s in sig.needs.iter().filter(|_| !misplaced) {
+        for s in &sig.needs {
             let s = s.subst(&inst);
             self.use_service(s, name_span, Some(def));
         }

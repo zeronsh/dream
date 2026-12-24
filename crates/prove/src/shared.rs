@@ -303,13 +303,25 @@ impl<'p> Shared<'p> {
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && !doing.unsteady;
-        let inline = deterministic && d != self.ids.boxed[0] && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
+        let inline = deterministic && self.shows_what_is_made_early(d, b) && d != self.ids.boxed[0] && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
         let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = doing.acts || doing.shared && doing.writes;
         let steps = inline && sig.flavor != FnFlavor::Ghost && b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
         FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
+    }
+    fn shows_what_is_made_early(&self, d: DefId, b: &Body) -> bool {
+        let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };
+        for e in done_while_compiling(b) {
+            match b.exprs[e].kind {
+                ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => reach.visit(def),
+                ExprKind::Call { .. } => return false,
+                ExprKind::Intrinsic { op, .. } => reach.doing.touch(op),
+                _ => {}
+            }
+        }
+        !reach.doing.unsteady
     }
     fn cost(&self, b: &Body) -> usize {
         let called = |e: &Expr| match e.kind {
@@ -364,6 +376,7 @@ impl<'p> Shared<'p> {
     }
     fn effects(&self, b: &Body, e: ExprId, out: &mut Effect) {
         match b.exprs[e].kind {
+            ExprKind::Comptime(_) => return,
             ExprKind::Call { callee, args, .. } => {
                 match callee {
                     Callee::Fn { def, .. } => out.note(e, self.info(def).acts, self.info(def).varies),
@@ -778,7 +791,11 @@ impl Own {
         let (mut next, mut seen, mut asked) = (vec![], FxHashSet::default(), FxHashSet::default());
         let mut implicit = FxHashSet::default();
         let formed = only_formed(b);
+        let early = done_while_compiling(b);
         for (i, e) in b.exprs.raw.iter().enumerate() {
+            if early.contains(&ExprId(i as u32)) {
+                continue;
+            }
             doing.stirs = doing.stirs || stirs_alone(sh.p, b, ExprId(i as u32));
             match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.states_of_memory(def) => doing.unsteady = true,
@@ -893,6 +910,21 @@ impl Reach<'_, '_> {
     }
 }
 
+fn done_while_compiling(b: &Body) -> FxHashSet<ExprId> {
+    fn add(b: &Body, e: ExprId, all: &mut FxHashSet<ExprId>) {
+        if e.is_some() && all.insert(e) {
+            children(b, e, &mut |c| add(b, c, all));
+        }
+    }
+    let mut all = FxHashSet::default();
+    for e in &b.exprs.raw {
+        if let ExprKind::Comptime(inside) = e.kind {
+            add(b, inside, &mut all);
+        }
+    }
+    all
+}
+
 fn only_formed(b: &Body) -> FxHashSet<ExprId> {
     let whole = |mut e: ExprId| {
         while let ExprKind::Field(x, _) = b.exprs[e].kind {
@@ -906,10 +938,14 @@ fn only_formed(b: &Body) -> FxHashSet<ExprId> {
 
 pub fn deeds(p: &Program, b: &Body) -> Hash128 {
     let mut h = StableHasher::default();
+    let early = done_while_compiling(b);
     let stirs = (0..b.exprs.len()).any(|i| stirs_alone(p, b, ExprId(i as u32)));
     h.u32(stirs as u32);
     let formed = only_formed(b);
     for (i, e) in b.exprs.iter_enumerated() {
+        if early.contains(&i) {
+            h.u32(9).u32(i.0);
+        }
         match e.kind {
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => _ = h.u32(1).u32(def.0),
             ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } => {

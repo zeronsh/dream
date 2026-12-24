@@ -1,0 +1,59 @@
+macro near(input: Tokens) -> Code { quote { comptime Package.text("./near.txt") } }
+macro there(input: Tokens) -> Code { quote { comptime Package.has("./near.txt") } }
+macro pages(input: Tokens) -> Code { quote { comptime Package.list("pages") } }
+
+trait Named {
+    fn name(self) -> str
+}
+
+struct Page {
+    size: usize = 0
+}
+
+impl Named for Page {
+    fn name(self) -> str { near! {} }
+}
+
+comptime fn squares() -> Vec<u64> { (0..4u64).iter().map(|x| x * x).collect() }
+
+fn note() -> str { file_text! { "./near.txt" } }
+fn raw() -> [u8] { file_bytes! { "./near.txt" } }
+fn found() -> bool { there! {} }
+fn count() -> usize { pages! {}.len }
+fn table() -> [u64] { comptime squares() }
+fn same<T: Named>(a: T, b: T) -> bool { a.name() == b.name() }
+
+fn copied() -> str
+    ensures result == note()
+{
+    note()
+}
+
+fn shown(text: str) -> usize
+    requires text == note()
+{
+    text.len
+}
+
+law a_file_stays_the_same {
+    any n: u32
+    note() == note()
+    raw().len == raw().len
+    count() == count()
+}
+
+fn main()
+    needs Out
+{
+    assert note().bytes() == raw()
+    assert note() == file_text! { "./near.txt" }
+    assert file_bytes! { "./near.txt" }.len == raw().len
+    assert found()
+    assert there! {}
+    assert count() == pages! {}.len
+    assert table().len == 4 && table()[3] == 9
+    assert (comptime squares()).len == 4
+    assert Page {}.name() == note()
+    assert same(Page {}, Page {})
+    Out.println("{note().trim()} {shown(copied())} {raw().len} {found()} {count()} {table():?}")
+}

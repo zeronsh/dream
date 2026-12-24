@@ -1,0 +1,35 @@
+use std.sync.Atomic
+
+comptime fn three() -> i64 {
+    var n = 0
+    for i in 0..3 { n += i }
+    n
+}
+
+fn counted(a: Atomic<u64>) -> i64 {
+    a.add(1)
+    comptime three()
+}
+
+fn made() -> i64
+    ensures result == 4
+{
+    comptime three()
+}
+
+fn takes(x: i64)
+    requires x == three()
+{}
+
+law wrong {
+    any n: u32
+    (comptime three()) == 4
+}
+
+fn main()
+    needs Alloc
+{
+    let a = Atomic.new(0u64)
+    assert counted(a) == 3
+    assert made() == 3
+}

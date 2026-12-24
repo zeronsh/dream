@@ -252,7 +252,9 @@ impl<'a> Fcx<'a> {
                 self.frames.push(Frame { closure: ClosureId::NONE, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: 0, loops_base: loops, defer: None });
                 self.run_early();
                 self.early = Some(self.body.locals.len());
+                let asserting = std::mem::replace(&mut self.asserting, true);
                 let v = self.expr(x, want);
+                self.asserting = asserting;
                 self.frames.pop();
                 self.services = services;
                 self.early = early;
