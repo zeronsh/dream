@@ -1,0 +1,63 @@
+const COUNT: u64 = 20_000
+
+fn next(from: u64) -> u64 {
+    let x = from ^ from << 13
+    let y = x ^ x >> 7
+    y ^ y << 17
+}
+
+fn sparse(r: u64, bits: u32) -> u64 {
+    let ones = (1u64 << bits) - 1
+    match r % 5 {
+        0 => 1 << (r >> 8 & 63) % bits as u64,
+        1 => ones - (1 << (r >> 8 & 63) % bits as u64),
+        2 => 1 << (r >> 8 & 63) % bits as u64 | 1 << (r >> 16 & 63) % bits as u64,
+        3 => 0,
+        _ => r >> 16 & ones,
+    }
+}
+
+fn single(r: u64, exponent: u64) -> f32 {
+    f32.from_bits((r >> 63 << 31 | (exponent & 255) << 23 | sparse(r, 23)) as u32)
+}
+
+fn double(r: u64, exponent: u64) -> f64 {
+    f64.from_bits(r >> 63 << 63 | (exponent & 2047) << 52 | sparse(r, 52))
+}
+
+@noinline
+fn fused(a: f32, b: f32, c: f32) -> f32 { a.mul_add(b, c) }
+
+fn main()
+    needs Out
+{
+    var state = 88172645463325252u64
+    var singles = 0u64
+    var doubles = 0u64
+    for i in 0..COUNT {
+        let a = next(state)
+        let b = next(a)
+        let c = next(b)
+        let e = next(c)
+        state = e
+        let low = e % 3 == 0
+        let ea = if low { 20 + (e >> 8) % 90 } else { e >> 8 & 255 }
+        let eb = if low { 127 - ea + (e >> 16) % 40 } else { e >> 16 & 255 }
+        let ec = if low { (e >> 24) % 20 } else { ea + eb + (e >> 24) % 60 }
+        let x = single(a, ea).mul_add(single(b, eb), single(c, ec))
+        singles = singles.rotate_left(5) ^ (if x != x { 7 } else { x.to_bits() as u64 }) + i
+        let ea = if low { 100 + (e >> 8) % 800 } else { e >> 8 & 2047 }
+        let eb = if low { 1023 - ea + (e >> 20) % 90 } else { e >> 20 & 2047 }
+        let ec = if low { (e >> 32) % 40 } else { ea + eb + 1030 + (e >> 32) % 120 }
+        let y = double(a, ea).mul_add(double(b, eb), double(c, ec))
+        doubles = doubles.rotate_left(5) ^ (if y != y { 7 } else { y.to_bits() }) + i
+    }
+    let a = f32.from_bits(0x1a000800)
+    let b = f32.from_bits(0x19fff001)
+    for c in [0x0040_0000u32, 0x8040_0000, 0x0040_0001, 1, 0, 0x8000_0001] {
+        Out.println("{fused(a, b, f32.from_bits(c)).to_bits()}")
+        Out.println("{fused(-a, b, f32.from_bits(c)).to_bits()}")
+    }
+    Out.println("{singles}")
+    Out.println("{doubles}")
+}

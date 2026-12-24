@@ -21,7 +21,8 @@ pub const TRAPPED: &str = "std.rt.trapped";
 pub const START: &str = "start";
 pub const COMMAND: &str = "_start";
 const PAGE: u32 = 1 << 16;
-const FIRST_ADDRESS: u32 = 4096;
+const FIRST_ADDRESS: u32 = 1 << 16;
+const FIRST_ADDRESS_OF_SMALL: u32 = 1 << 12;
 const LEAST_STACK: u32 = 1 << 16;
 const ZEROED_BESIDE_DATA: u64 = 1 << 16;
 const STACK_LIMIT_WORD: u32 = 5;
@@ -52,6 +53,11 @@ pub struct Options<'a> {
 impl Default for Options<'_> {
     fn default() -> Self {
         Options { names: true, stack: 1 << 20, is_command: false, small: false, features: Features::NONE, starts_with_a_check: false, map: None }
+    }
+}
+impl Options<'_> {
+    pub fn first_address(&self) -> u32 {
+        if self.small { FIRST_ADDRESS_OF_SMALL } else { FIRST_ADDRESS }
     }
 }
 
@@ -94,7 +100,7 @@ fn compile(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Resul
     if let Some(op) = unknown_to_engines(f) {
         return Err(format!("{op} has no instruction in WebAssembly"));
     }
-    let f = prepare(f, options.features);
+    let f = prepare(f, options);
     let mut body = select(m, &f, options, is_entry)?;
     let (cfg, loops) = loops(&f);
     let mut locals = locals::assign(&mut body, &cfg, &loops);
@@ -320,7 +326,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     }
     places.sigs = m.sigs.iter().zip(&used_sigs).map(|(s, used)| if *used { types.index(Shape::of(s).signature()) } else { 0 }).collect();
 
-    let mut data = Data { base: FIRST_ADDRESS, bytes: vec![] };
+    let mut data = Data { base: options.first_address(), bytes: vec![] };
     if uses_thread {
         places.thread = data.place(&[0; THREAD_BLOCK_WORDS * 8], 64);
         data.write(places.thread, &places.thread.to_le_bytes());
