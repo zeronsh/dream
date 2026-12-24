@@ -1533,6 +1533,34 @@ fn masks_leave_the_function_or_meet_masks_of_another_shape() {
 }
 
 #[test]
+fn a_mask_handed_to_a_block_is_turned_around_there() {
+    for ty in ["i64x2", "i32x2", "i16x4", "i8x8", "i8x16"] {
+        for (set, value) in [(2, 2), (2, 0), (3, 1), (3, 3)] {
+            for fewer in ["", "  v3 = iconst.i32 -1\n  v4 = add v2, v3\n  v5 = and v2, v4\n"] {
+                let handed = if fewer.is_empty() { "v2" } else { "v5" };
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.{ty} v0 + 0 align 8
+  v2 = movemask v1
+{fewer}  jump b1({handed})
+b1(v6: i32):
+  v7 = not v6
+  v8 = iconst.i32 {set}
+  v9 = and v7, v8
+  v10 = iconst.i32 {value}
+  v11 = cmp.eq v9, v10
+  v12 = zext.i64 v11
+  ret v12
+}}
+"
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn what_lies_above_a_narrow_value_never_counts() {
     for (narrow, how) in [("i8", "zext"), ("i8", "sext"), ("i16", "zext"), ("i16", "sext"), ("i32", "zext"), ("i32", "sext")] {
         for last in ["v8 = blackbox v7", "v8 = add v7, v1", "v8 = sub v1, v7"] {

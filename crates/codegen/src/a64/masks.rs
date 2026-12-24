@@ -357,6 +357,7 @@ impl<'a> Nonzero<'a> {
 }
 
 fn rewrite(f: &mut Function, masks: &FxHashMap<Value, Mask>) {
+    masks.keys().for_each(|v| f.values[*v].ty = Type::I64);
     for b in f.blocks.ids().collect::<Vec<_>>() {
         let insts = std::mem::take(&mut f.blocks[b].insts);
         let term = std::mem::replace(&mut f.blocks[b].term, Term::None);
@@ -380,11 +381,7 @@ fn rewrite(f: &mut Function, masks: &FxHashMap<Value, Mask>) {
                     let n = x.bin(BinOp::LShr, n, by);
                     Some(Inst::Cast(CastOp::Trunc, Type::I32, n))
                 }
-                _ if let Some(m) = masks.get(&first) => {
-                    let new = x.lower(*m);
-                    x.f.values[first].ty = Type::I64;
-                    new
-                }
+                _ if let Some(m) = masks.get(&first) => x.lower(*m),
                 _ => None,
             };
             if let Some(new) = new {
@@ -393,11 +390,6 @@ fn rewrite(f: &mut Function, masks: &FxHashMap<Value, Mask>) {
             x.f.blocks[b].insts.push(i);
         }
         f.blocks[b].term = term;
-    }
-    for (v, m) in masks {
-        if m.role == Role::Joined {
-            f.values[*v].ty = Type::I64;
-        }
     }
 }
 
