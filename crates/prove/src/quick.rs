@@ -4,6 +4,7 @@ use std::hash::Hasher;
 
 const NONE: u32 = u32::MAX;
 const DEPTH: u32 = 5;
+const NEAR: u32 = 2;
 const FUEL: u32 = 160;
 const CANDIDATE_FUEL: u32 = 96;
 const MEMO: usize = 256;
@@ -486,16 +487,16 @@ impl Quick {
         }) && (l.n > 0 || l.k <= 0)
     }
     pub fn proves(&mut self, ar: &mut Arena, goal: T) -> bool {
-        self.search(ar, goal, FUEL)
+        self.search(ar, goal, DEPTH, FUEL)
     }
     pub fn supports(&mut self, ar: &mut Arena, goal: T) -> bool {
-        self.search(ar, goal, CANDIDATE_FUEL)
+        self.search(ar, goal, NEAR, CANDIDATE_FUEL) || self.search(ar, goal, DEPTH, CANDIDATE_FUEL)
     }
-    fn search(&mut self, ar: &mut Arena, goal: T, fuel: u32) -> bool {
+    fn search(&mut self, ar: &mut Arena, goal: T, depth: u32, fuel: u32) -> bool {
         self.fuel = fuel;
         self.context = self.context.wrapping_add(1);
         let m = self.mark();
-        let r = self.goal(ar, goal, true, DEPTH);
+        let r = self.goal(ar, goal, true, depth);
         self.pop(&m);
         self.steps += (fuel - self.fuel) as u64;
         r

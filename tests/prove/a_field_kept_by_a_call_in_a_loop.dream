@@ -1,0 +1,33 @@
+struct Row {
+    room: usize
+    cells: Vec<u32>
+}
+impl Row {
+    fn put(mut self, i: usize)
+        ensures self.room == old(self.room)
+    {
+        if i < self.cells.len { self.cells[i] = 1 }
+    }
+    fn resize(mut self)
+        ensures self.room <= old(self.room)
+    {
+        self.room /= 2
+    }
+    fn put_from(mut self, from: usize, n: usize)
+        ensures self.room == old(self.room)
+        requires n <= self.room && from < 100
+    {
+        for i in 0..n { self.put(from + i) }
+    }
+    fn resize_from(mut self, from: usize, n: usize)
+        ensures self.room == old(self.room)
+        requires n <= self.room && from < 100
+    {
+        for i in 0..n {
+            self.put(from + i)
+            self.resize()
+        }
+    }
+}
+
+fn main() {}
