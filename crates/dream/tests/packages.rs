@@ -417,6 +417,19 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
 }
 
 #[test]
+fn a_folder_of_packages_is_used_though_what_the_compiler_holds_was_kept_before() {
+    let p = Place::new("stand-in");
+    p.write("app/src/main.dream", "use walk.greeting\n\nfn main() needs Out { Out.println(greeting()) }\n");
+    p.write("app/dream.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwalk = \"0.1.0\"\n");
+    p.fails("app", &["check"], &["greeting"]);
+    p.write("others/walk/src/walk.dream", "pub fn greeting() -> str { \"from the folder\" }\n");
+    p.write("others/walk/dream.toml", "[package]\nname = \"walk\"\nversion = \"0.1.0\"\n");
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages-cache");
+    let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("run").current_dir(p.folder.join("app")).env("XDG_CACHE_HOME", cache).env("DREAM_PACKAGES", p.folder.join("others")).output().unwrap();
+    assert!(said(&run).contains("from the folder"), "{}", said(&run));
+}
+
+#[test]
 fn what_left_std_names_the_package_that_has_it() {
     let p = Place::new("left");
     let main = "\nfn main() {}\n";

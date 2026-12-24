@@ -66,6 +66,7 @@ impl Fetcher {
                     }
                 }
                 if held.is_none()
+                    && o.stand_in().is_none()
                     && let Some(kept) = self.store().open(o.digest)?
                 {
                     return Ok(Content::Kept(Arc::new(kept)));

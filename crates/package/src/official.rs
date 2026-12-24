@@ -1,7 +1,7 @@
 use crate::Version;
 use dream_base::sha256::Digest;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Official {
     pub name: &'static str,
@@ -16,8 +16,11 @@ impl Official {
     pub fn version(&self) -> Version {
         Version::parse(self.version).expect("the packages of the compiler have versions")
     }
+    pub fn stand_in(&self) -> Option<PathBuf> {
+        std::env::var_os("DREAM_PACKAGES").map(|d| Path::new(&d).join(self.name)).filter(|d| d.is_dir())
+    }
     pub fn content(&self) -> BTreeMap<String, Vec<u8>> {
-        if let Some(folder) = std::env::var_os("DREAM_PACKAGES").map(|d| Path::new(&d).join(self.name)).filter(|d| d.is_dir()) {
+        if let Some(folder) = self.stand_in() {
             let mut found = BTreeMap::new();
             read_below(&folder, "", &mut found);
             return found;
