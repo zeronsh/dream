@@ -205,11 +205,11 @@ fn a_library_holds_what_stands_with_the_functions_it_exports() {
 fn only_std_and_what_comes_with_the_compiler_leaves_calls_out() {
     let main = "use wander\n\nfn main() needs Out { Out.println(\"{wander.sum()}\") }\n";
     let dir = fresh("another", &[("dream.toml", OF_ANOTHER), ("src/wander.dream", WALK), ("src/main.dream", main), ("src/one.dream", "@only_with(main)\nfn one() {}\n\nfn main() { one() }\n")]);
-    for (file, refused) in [("src/main.dream", 7), ("src/wander.dream", 7), ("src/one.dream", 1)] {
+    for (file, refused) in [("src/main.dream", 6), ("src/wander.dream", 6), ("src/one.dream", 1)] {
         let o = dream(&dir, &["check", file]);
         let said = String::from_utf8_lossy(&o.stderr).into_owned();
         assert!(o.status.code() == Some(1) && said.contains("`@only_with` can only be used inside std") && said.contains(&format!("\n{refused} error")), "{file}: {said}");
-        assert_eq!(said.contains("`@small` can only be used inside std"), refused > 1, "{file}: {said}");
+        assert!(!said.contains("@small"), "{file}: {said}");
     }
 }
 

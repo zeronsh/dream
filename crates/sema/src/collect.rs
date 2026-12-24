@@ -59,11 +59,7 @@ fn is_marked_raw(a: &Ast, first: &ast::Item) -> bool {
 
 fn only_for_std(name: Symbol, at: Span) -> Diag {
     let d = Diag::error("E0104", at, format!("`@{name}` can only be used inside std"));
-    match name {
-        sym::SMALL => d.note("`--small` makes the whole program for size, and `@cold` a function that seldom runs"),
-        sym::ONLY_WITH => d.note("whoever reads a call must see that it may do nothing: ask for it with a parameter or a field"),
-        _ => d,
-    }
+    if name == sym::ONLY_WITH { d.note("whoever reads a call must see that it may do nothing: ask for it with a parameter or a field") } else { d }
 }
 
 impl<'a> Collector<'a> {
@@ -89,7 +85,7 @@ impl<'a> Collector<'a> {
                 let is_vouched_for = self.cx.is_vouched_for(m);
                 self.cx.known.p.trust(m, true, is_vouched_for);
             }
-            self.mark_small(ast, m, proof);
+            self.cx.known.p.defs[m].small |= ast.small.is_some() && !proof;
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
             if proof {
                 self.only_proofs(ast, &ast.root);
@@ -185,13 +181,6 @@ impl<'a> Collector<'a> {
         }
         let State { proof_scopes, scopes, .. } = &mut self.cx.known;
         *proof_scopes.entry(module).or_insert_with(|| scopes.push(Scope { parent: scope, module, names: FxHashMap::default() }))
-    }
-    pub(crate) fn mark_small(&mut self, ast: &Ast, m: DefId, proof: bool) {
-        let Some(at) = ast.small else { return };
-        if !self.cx.comes_with_the_compiler(m) {
-            self.complain(DefId::NONE, only_for_std(sym::SMALL, at));
-        }
-        self.cx.known.p.defs[m].small |= !proof;
     }
     fn complain(&mut self, owner: DefId, d: Diag) {
         self.diags.push((owner, d));

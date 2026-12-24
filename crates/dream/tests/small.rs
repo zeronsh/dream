@@ -126,6 +126,31 @@ fn every_way_of_a_handler_has_its_own_jump_to_the_next() {
 }
 
 #[test]
+fn a_module_marked_small_is_made_for_size_and_the_rest_for_speed() {
+    let dir = scratch().join("marked");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sums = |name: &str, by: u32| format!("@noinline\npub fn {name}(xs: [i32]) -> i64 {{\n    var t = 0i64\n    for x in xs {{ t = t +% (x as i64 *% {by}) }}\n    t\n}}\n");
+    std::fs::write(dir.join("main.dream"), format!("use menu\nuse menu.total\n\n{}\nfn main(args: [str])\n    needs Out, Alloc\n{{\n    var xs: Vec<i32> = []\n    for i in 0..1000 {{ xs.push(i as i32 *% args.len as i32) }}\n    Out.println(\"{{sum(xs)}} {{total(xs)}} {{menu.holds(xs, 999)}}\")\n}}\n", sums("sum", 3))).unwrap();
+    let menu = sums("total", 5) + "\n@noinline\npub fn holds(xs: [i32], x: i32) -> bool { xs.contains(x) }\n";
+    let measured = |mark: &str, how: &str| {
+        std::fs::write(dir.join("menu.dream"), format!("{mark}{menu}")).unwrap();
+        let output = dir.join("marked");
+        let built = compiler(&["build", how, "--no-cache", "--target=x86_64-linux", dir.join("main.dream").to_str().unwrap(), "-o", output.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        let program = std::fs::read(&output).unwrap();
+        let sizes = ["main.sum", "menu.total", "menu.holds"].map(|f| code_of(&program, f).len());
+        if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            let ran = std::process::Command::new(&output).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), "1498500 2497500 true\n", "{mark} {how}");
+        }
+        sizes
+    };
+    let (fast, marked, small) = (measured("", "-O"), measured("@small\n\n", "-O"), measured("", "--small"));
+    assert_eq!((marked[0], fast[0]), (fast[0], fast[1]), "the code of the other module stays as it is");
+    assert!(marked[1..] == small[1..] && (1..3).all(|k| marked[k] * 2 < fast[k]), "{fast:?} {marked:?} {small:?}");
+}
+
+#[test]
 fn what_a_person_wants_laid_in_is_laid_in_with_small() {
     let dir = scratch().join("laid-in");
     std::fs::create_dir_all(&dir).unwrap();

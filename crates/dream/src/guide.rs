@@ -259,10 +259,12 @@ Modules that begin with `@trusted` may use raw pointers: `dream guide raw`.", [
         ("Room.new()", "nothing is written yet"),
     ]),
     topic!("size", "small programs, and what the compiler leaves out of one", "\
-A program holds only what `main` can reach; `--strip` leaves out names and lines too. `--small` prefers short code to fast code in the whole program,
-`@cold` above a function does it for what seldom runs: help, reports, preparation. It is then not laid into its callers and its loops stay as they are written, so a function that works for long does not carry it.
+A program holds only what `main` can reach; `--strip` leaves out names and lines too. `--small` prefers short code to fast code in the whole program, `@small` on the first line of a module
+(after `@trusted`) only in that module: for menus, settings, reports and all that seldom runs, while the rest stays as fast as `-O` makes it. Functions of other modules that are spliced into it follow it. It never changes what a program does.
+`@cold` above a function does the same for that function, which is then not laid into its callers, so a function that works for long does not carry it.
 A handler that answers everything keeps everything alive that its answers use; a program with a smaller handler is smaller. A generic function is there once for every type it is used with, unless the code is the same.
 In a program that is still too large, `--emit=asm` lists the functions with their code.", [
+        ("@small", "on the first line, for the whole module"),
         ("@cold", "seldom called, never in a loop"),
     ]),
     topic!("raw", "raw pointers in modules marked `@trusted`", "\

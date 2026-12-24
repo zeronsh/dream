@@ -1,3 +1,5 @@
+@small
+
 struct Editor {
     text: String
     undone: Vec<String>

@@ -271,7 +271,9 @@ pub fn complete(files: &[PathBuf], texts: Texts, at: usize, snippets: bool, keep
         let mut own = own_attributes(seen.known.program());
         own.sort_unstable();
         own.dedup();
-        return Ok(plain(ATTRIBUTES.iter().copied().chain(own), 14));
+        let above = text[..word.start].trim_end().trim_end_matches('@').trim();
+        let begins = matches!(above, "" | "@trusted").then_some("small");
+        return Ok(plain(ATTRIBUTES.iter().copied().chain(begins).chain(own), 14));
     }
     if spot == Spot::Name && !named {
         return Ok(Json::List(vec![]));
