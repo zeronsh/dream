@@ -139,8 +139,8 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
     let held = images.clone().map(|image| image.with_added_extension("new"));
     held.iter().for_each(|h| std::fs::write(h, []).unwrap());
     std::fs::create_dir_all(at.dir.join("own/shapes")).unwrap();
-    std::fs::write(at.dir.join("own/main.dream"), "use shapes.round.area\nuse std.fs.read\n\nfn main(args: [str])\n    needs Out, Fs, Alloc\n{\n    let text = read(args[0]) else { \"\" }\n    Out.println(\"{area(text.len as f64)} {args[text.len]}\")\n}\n").unwrap();
-    std::fs::write(at.dir.join("own/shapes/round.dream"), "use std.math\n\npub fn area(r: f64) -> f64 { r * r * math.PI }\n").unwrap();
+    std::fs::write(at.dir.join("own/main.dream"), "use shapes.round.area\n\nfn main(args: [str])\n    needs Out, Fs, Alloc\n{\n    let text = Fs.read_text(args[0]) else { \"\".to_string() }\n    Out.println(\"{area(text.len as f64)} {args[text.len]}\")\n}\n").unwrap();
+    std::fs::write(at.dir.join("own/shapes/round.dream"), "pub fn area(r: f64) -> f64 { (r * r * 3.14).sqrt() }\n").unwrap();
     let programs = ["tests/run/hello.dream", "tests/run/derives.dream", "bench/programs/json.dream"].map(|p| repository().join(p)).into_iter().chain([at.dir.join("own/main.dream")]);
     let programs: Vec<PathBuf> = programs.collect();
     let build = |program: &Path, options: &[&str], waits: bool| {

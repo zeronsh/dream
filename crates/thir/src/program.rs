@@ -440,6 +440,7 @@ pub struct Program {
     pub trusting: FxHashSet<DefId>,
     pub vouched_for: FxHashSet<DefId>,
     pub unlawful: FxHashSet<DefId>,
+    pub std_is_built_in: bool,
     pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
 }

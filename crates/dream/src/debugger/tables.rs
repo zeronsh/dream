@@ -94,6 +94,7 @@ impl Tables {
         let (checked, _) = dream_sema::check_by_owner(library.checked, &loaded.asts, sources, options);
         let checked = Box::leak(Box::new(checked));
         let program = checked.program_mut();
+        program.std_is_built_in = loaded.std_is_built_in;
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         dream_borrow::check_tracked(program, &users);
         let proofs = store.as_ref().map(Proofs);

@@ -552,6 +552,7 @@ impl Whole<'_> {
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         let mut checked = ManuallyDrop::new(checked);
         let program = checked.program_mut();
+        program.std_is_built_in = loaded.std_is_built_in;
         if keep {
             program.changeable.first = DefId(first as u32);
         }
