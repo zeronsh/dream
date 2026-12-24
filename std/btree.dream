@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Fmt}
-use std.intrinsics.{addr_of, align_of, dispose, int_to_ptr, likely, loose_cast, size_of}
+use std.intrinsics.{addr_of, align_of, dispose, int_to_ptr, likely, loose_cast, size_of, unlikely}
 use std.memory.{aligned, inside, ready}
 use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering, max, min}
@@ -521,17 +521,18 @@ impl<K: Ord, V> BTree<K, V> {
         if !self.has_root() {
             self.set_root(Node<K, V>.padded_leaf(FIRST_ROOM).at)
         }
-        let (Seat { leaf, index }, is_there) = self.seek(key)
+        let (Seat { leaf, index: found }, is_there) = self.seek(key)
         let Head { count, room } = leaf.head()
         let n = count as usize
         if is_there {
-            let p = leaf.value(index, room as usize)
+            let p = leaf.value(found, room as usize)
             let old = p.load()
             p.store(move value)
             dispose(key)
             return Some(move old)
         }
         self.len += 1
+        let index = max(found, (leaf.prev() != 0) as usize)
         if likely(count < room) {
             assume index <= n
             leaf.put(index, n, move key, move value)
@@ -540,7 +541,7 @@ impl<K: Ord, V> BTree<K, V> {
         }
         None
     }
-    fn path_to(self, key: view K) -> Path {
+    fn path_to(self, leaf: Node<K, V>, key: view K) -> Path {
         var path = Path { steps: [Step { at: 0, index: 0 }; 24] }
         var node = self.root()
         for d in 0..min(self.height, DEEPEST) {
@@ -548,7 +549,18 @@ impl<K: Ord, V> BTree<K, V> {
             path.steps[d] = Step { at: node.at, index }
             node = node.below(index)
         }
+        if unlikely(node.at != leaf.at) { Self.look_for(leaf, self.root(), 0, self.height, mut path) }
         path
+    }
+    @cold
+    @noinline
+    fn look_for(leaf: Node<K, V>, node: Node<K, V>, depth: usize, height: usize, mut path: Path) -> bool {
+        if depth >= min(height, DEEPEST) { return node.at == leaf.at }
+        for index in 0..node.count() + 1 {
+            path.steps[depth] = Step { at: node.at, index }
+            if Self.look_for(leaf, node.below(index), depth + 1, height, mut path) { return true }
+        }
+        false
     }
     @noinline
     fn insert_far(mut self, leaf: Node<K, V>, index: usize, move key: K, move value: V)
@@ -565,7 +577,7 @@ impl<K: Ord, V> BTree<K, V> {
             self.set_root(wide.at)
             return
         }
-        let path = self.path_to(key)
+        let path = self.path_to(leaf, key)
         if self.height != 0 {
             let Step { at, index: way } = path.steps[self.height - 1]
             let above = Node<K, V> { at }
@@ -801,7 +813,7 @@ impl<K: Ord, V> BTree<K, V> {
         let (Seat { leaf, index }, is_there) = self.seek(key)
         if !is_there { return None }
         let path = if self.height != 0 && (index == 0 || leaf.count() <= leaf_room<K, V>() / 4) {
-            Some(self.path_to(key))
+            Some(self.path_to(leaf, key))
         } else {
             None
         }
