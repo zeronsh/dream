@@ -1,0 +1,44 @@
+@align(256)
+struct Wide {
+    key: u32
+    name: String
+}
+
+@align(4096)
+struct Page {
+    key: u32
+    name: String
+}
+
+fn next(mut x: u32) -> u32 {
+    x = x *% 1103515245 +% 12345
+    x >> 8
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var x = 7u32
+    for n in [2usize, 7, 20, 33, 60, 100, 300] {
+        var wide: Vec<Wide> = []
+        for _ in 0..n {
+            let key = next(mut x) % 1000
+            wide.push(Wide { key, name: "{key}" })
+        }
+        wide.sort_by(|a, b| a.name.cmp(b.name))
+        wide.sort_by(|a, b| a.key.cmp(b.key))
+        wide.sort_by_key(|a| a.key % 10)
+        wide.sort_unstable_by(|a, b| (b.key % 100).cmp(a.key % 100))
+        let few = wide.partition(|a| a.key < 500)
+        let all = wide.iter().all(|a| a.name == "{a.key}")
+        Out.println("{n} {all} {wide[..few].iter().all(|a| a.key < 500)}")
+    }
+    var pages: Vec<Page> = []
+    for _ in 0..40u32 {
+        let key = next(mut x) % 1000
+        pages.push(Page { key, name: "{key}" })
+    }
+    pages.sort_by(|a, b| (a.key % 10).cmp(b.key % 10))
+    pages.sort_by_key(|a| a.key)
+    Out.println("{pages.iter().all(|a| a.name == "{a.key}")}")
+}

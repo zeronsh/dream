@@ -70,7 +70,8 @@ fn borrow_space<T>(p: ptr<Held<T>>, n: usize, count: usize, may_leave: bool) -> 
     let size = kept + count + SPARE
     let thread = thread_ptr()
     var before = thread.add(1).load()
-    var at = (before + 63) & ~63
+    let edge = max(align_of<T>(), 64)
+    var at = (before + edge - 1) & ~(edge - 1)
     let bytes = size * size_of<T>()
     let middle = thread.add(MIDDLE_WORD).load()
     let end = if at < middle { middle - EDGE } else { thread.add(END_WORD).load() }
