@@ -298,7 +298,7 @@ impl Isel<'_, Rv64> {
                 self.by(SLLI, t, x, m.leading_zeros());
                 return branch(k, t, zero);
             }
-            if m >> m.trailing_zeros() == u64::MAX >> (64 - bits) >> m.trailing_zeros() && !fits12(self.word_of(m as i64, bits)) {
+            if m != 0 && m >> m.trailing_zeros() == u64::MAX >> (64 - bits) >> m.trailing_zeros() && !fits12(self.word_of(m as i64, bits)) {
                 let (at, t) = (m.trailing_zeros(), self.gpr());
                 let x = self.ext(x, false);
                 self.by(if bits == 32 { SRLIW } else { SRLI }, t, x, at);

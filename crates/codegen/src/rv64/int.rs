@@ -1116,7 +1116,7 @@ impl Isel<'_, Rv64> {
             let n = k.trailing_zeros();
             if rem {
                 let x = self.reg(a);
-                return self.and_constant(d, x, k as i64 - 1, 64);
+                return self.and_constant(d, x, (k - 1) as i64, 64);
             }
             let x = self.ext(a, false);
             return if n == 0 { self.copy(d, x) } else { self.by(if bits == 32 { SRLIW } else { SRLI }, d, x, n) };
