@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 7] = ["shaders", "shader_math", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_lists"];
+const PROGRAMS: [&str; 9] = ["shaders", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_lists"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -38,7 +38,7 @@ fn functions_run_on_a_card() {
         assert_eq!(said, std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap(), "{name}");
         let wrong = String::from_utf8_lossy(&o.stderr);
         match std::fs::read_to_string(dir.join(format!("{name}.panic"))) {
-            Ok(panic) => assert!(!o.status.success() && wrong.lines().any(|l| l.ends_with(panic.trim())), "{name}: {wrong}"),
+            Ok(panic) => assert!(!o.status.success() && wrong.lines().any(|l| l.contains(panic.trim())), "{name}: {wrong}"),
             Err(_) => assert!(o.status.success(), "{name}: {wrong}"),
         }
     });

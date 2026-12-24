@@ -1,0 +1,28 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics}
+use gpu.vulkan.Gpu
+
+@shader.kernel(1)
+fn seventh(at: At, sums: Atomics<u32>) { if at.index == 7 { sums.at(0).add(1) } }
+
+@shader.kernel(256)
+fn every(at: At, sums: Atomics<u32>) { if at.index % 65536 == 7 { sums.at(1).add(1) } }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var sums = gpu.buffer([0u32; 2])
+    defer sums.close()
+    gpu.run(seventh.times(65535 * 3 + 8, mut sums))
+    gpu.run(every.times(65535 * 256 * 2 + 9, mut sums))
+    var got = [0u32; 2]
+    gpu.read(sums, mut got)
+    Out.println("{got:?}")
+    gpu.run(every.times(4294967295, mut sums))
+}

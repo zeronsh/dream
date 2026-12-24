@@ -37,7 +37,6 @@ const FOR_VALUES: usize = 256
 const VALUES: u32 = 16
 const PICTURES: u32 = 18
 const WATCHED: usize = 128
-const MOST_GROUPS: usize = 65535
 const FOR_TARGETS: i32 = 4
 const FOR_WORK: i32 = 8
 const GIVEN: i32 = 0xc0
@@ -2131,6 +2130,7 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
+        let (across, down) = what.rows()
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let kernel = kernel_for(c, what.shader)
         if !self.given.is_ours {
@@ -2141,9 +2141,7 @@ impl Work {
         var given = Given {}
         give_all(c, slot, mut given, what.shader, what.places, what.given, 0, true)
         if what.shader.facts[4] > 0 { bind(c, slot, mut given, true, PICTURES) }
-        let groups = what.count.div_ceil(what.shader.group as usize)
-        let wide = min(groups, MOST_GROUPS)
-        dx.graphics_command_list_dispatch(list, wide as u32, groups.div_ceil(wide) as u32, 1)
+        dx.graphics_command_list_dispatch(list, across, down, 1)
     }
     fn by_hand(mut self)
         needs Foreign

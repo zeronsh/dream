@@ -606,6 +606,23 @@ pub struct Run<G> {
     given: G
 }
 
+const MOST_GROUPS: usize = 65535
+const MOST_RUNS: u64 = 4294967296
+
+impl<G> Run<G> {
+    @raw
+    pub fn rows(self) -> (u32, u32) {
+        let each = self.shader.group as usize
+        let groups = self.count.div_ceil(each)
+        let across = min(groups, MOST_GROUPS)
+        let down = groups.div_ceil(across)
+        if down > MOST_GROUPS || (across * each) as u64 * down as u64 > MOST_RUNS {
+            panic("{self.count} runs are more than a graphics card counts")
+        }
+        (across as u32, down as u32)
+    }
+}
+
 @sealed
 pub struct Points<S, G> {
     shader: Shader

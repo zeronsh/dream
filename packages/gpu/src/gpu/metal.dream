@@ -1267,6 +1267,7 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
+        let (_, _) = what.rows()
         let facts = what.shader.facts
         if self.set.takes_shaders(what.shader.key(), 0, Replace) {
             let state = kernel_of(self.commands.gpu, what.shader)

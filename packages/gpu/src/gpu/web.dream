@@ -370,7 +370,6 @@ impl Shown for Texture {
 }
 
 const ASKED: usize = 32
-const MOST_GROUPS: usize = 65535
 
 fn ask(mut all: [u32; ASKED], shader: Shader, places: [Place; 8], given: usize, bytes: usize) {
     all[0] = slice_ptr(shader.code).address() as u32
@@ -831,11 +830,10 @@ impl ComputePass {
     {
         if what.count == 0 { return }
         self.has_pipeline = false
-        let groups = what.count.div_ceil(what.shader.group as usize)
-        let across = min(groups, MOST_GROUPS)
+        let (across, down) = what.rows()
         ask(mut self.what, what.shader, what.places, addr_of(what.given).address(), size_of<G>())
-        self.what[ASKED - 1] = (what.count % what.shader.group as usize == 0 && groups <= MOST_GROUPS) as u32
-        Gpu.run(self.what, across as u32, groups.div_ceil(across) as u32)
+        self.what[ASKED - 1] = (what.count % what.shader.group as usize == 0 && down == 1) as u32
+        Gpu.run(self.what, across, down)
     }
     @checked
     pub fn dispatch(self, x: u32, y: u32 = 1, z: u32 = 1)
