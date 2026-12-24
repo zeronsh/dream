@@ -1,0 +1,19 @@
+error[E0301]: this callback is kept as `move fn(i64) -> i64 fails A, B` here and as `move fn(i64) -> i64 fails A` elsewhere
+  --> tests/fail/a_callback_kept_as_two_types.dream:22:58
+   |
+22 |     Out.println("{if args.len == 0 { one(g) } else { two(g) }}")
+   |                                          -               ^
+   |                                          |
+   |                                          kept with the other type here
+   = one closure has one list of errors and services: write one closure for each type, or let both places take the same type
+
+error[E0301]: this callback is kept as `move fn(i64) -> String` here and as `move fn(i64) -> String needs Alloc` elsewhere
+  --> tests/fail/a_callback_kept_as_two_types.dream:26:66
+   |
+26 |     Out.println("{if args.len == 0 { handed(text) } else { plain(text) }}")
+   |                                             ----                 ^^^^
+   |                                             |
+   |                                             kept with the other type here
+   = one closure has one list of errors and services: write one closure for each type, or let both places take the same type
+
+2 errors; `dream explain E0301` tells more

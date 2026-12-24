@@ -1396,7 +1396,22 @@ impl<'a> Fcx<'a> {
         }
         self.body.closures[id].fails.extend_from_slice(f.fails);
         self.owns_what_it_uses(id, to, span);
-        self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
+        let kept = self.push(ExprKind::Coerce(Coercion::Closure, e), to, span);
+        self.kept.push((id, kept));
+        kept
+    }
+    pub fn check_kept_as_one_type(&mut self) {
+        let kept = std::mem::take(&mut self.kept);
+        for (k, (id, e)) in kept.iter().enumerate() {
+            let Some((_, first)) = kept[..k].iter().find(|x| x.0 == *id) else { continue };
+            let (a, b) = (&self.body.exprs[*first], &self.body.exprs[*e]);
+            let (TyKind::Fn(f), TyKind::Fn(g)) = (a.ty.kind(), b.ty.kind()) else { continue };
+            if f.needs == g.needs && Ty::error_set(f.fails) == Ty::error_set(g.fails) {
+                continue;
+            }
+            let (one, other, at, before) = (self.show(a.ty), self.show(b.ty), b.span, a.span);
+            self.diags.push(Diag::error("E0301", at, format!("this callback is kept as `{other}` here and as `{one}` elsewhere")).label(before, "kept with the other type here").note("one closure has one list of errors and services: write one closure for each type, or let both places take the same type"));
+        }
     }
     fn is_handed_its_services(&mut self, e: ExprId, id: ClosureId, f: &'static FnTy) -> bool {
         let is_named = match self.body.exprs[e].kind {
