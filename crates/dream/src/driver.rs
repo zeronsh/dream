@@ -459,7 +459,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     let all = [assumptions, &raw].concat();
     let is_own = |a: &&dream_thir::Assumption| packages.is_alone() || packages.number_of(&program.path(a.owner)).is_none();
     let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
-    let is_whole = !of_std || o.inputs.iter().any(|i| i.is_dir());
+    let is_whole = if of_std { o.inputs.iter().any(|i| i.is_dir()) } else { o.target.plain() == Target::host() };
     let mut diags = ledger.update(program, &own, o.accept_assume, is_whole, |module| {
         let is_a_file = !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file();
         is_a_file.then(|| sources.files.iter().any(|f| f.module == module))
