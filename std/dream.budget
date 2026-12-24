@@ -5,7 +5,7 @@ std.appkit 165
 std.attached 31
 std.bare 54
 std.box 1
-std.btree 95
+std.btree 94
 std.bytes 7
 std.c 16
 std.cells 9

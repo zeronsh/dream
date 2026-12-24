@@ -1,0 +1,25 @@
+error[E0700]: cannot prove what `crc32c_word` requires
+  --> tests/fail/crc32c_without_asking_the_processor.dream:5:44
+   |
+ 5 | fn not_asked(crc: u32, word: u64) -> u32 { crc32c_word(crc, word) }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^
+  --> std/cpu.dream:75:14
+   |
+75 |     requires on_cpu_with(CRC32C)
+   |              ------------------- required here
+   = missing: `on_cpu_with(CRC32C)`
+   = counterexample, as far as is known here: on_cpu_with(CRC32C) = false
+
+error[E0700]: cannot prove what `crc32c_word` requires
+  --> tests/fail/crc32c_without_asking_the_processor.dream:8:20
+   |
+ 8 |     if has_aes() { crc32c_word(crc, word) } else { 0 }
+   |                    ^^^^^^^^^^^^^^^^^^^^^^
+  --> std/cpu.dream:75:14
+   |
+75 |     requires on_cpu_with(CRC32C)
+   |              ------------------- required here
+   = missing: `on_cpu_with(CRC32C)`
+   = counterexample, as far as is known here: on_cpu_with(CRC32C) = false
+
+2 errors; `dream explain E0700` tells more

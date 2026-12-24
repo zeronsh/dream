@@ -1,0 +1,15 @@
+error[E0200]: a `let` with a pattern takes one value, and no further condition
+ --> tests/fail/let_else_with_a_condition.dream:4:26
+  |
+4 |     let Some(y) = half(x) && ok else { return 0 }
+  |                          ^^^^^^
+  = write `let y = match half(x) { Some(y) if ok => y, _ => return .. }`, or test `ok` in an `if` of its own after the `let`
+
+error[E0200]: a `let` with a pattern takes one value, and no further condition
+  --> tests/fail/let_else_with_a_condition.dream:13:37
+   |
+13 |     let Some(Two { a, b }) = both(x) && ok && x != 7 else { return 0 }
+   |                                     ^^^^^^^^^^^^^^^^
+   = write `let Some(Two { a, b }) = both(x) else { .. }` and test `ok && x != 7` in an `if` of its own after it
+
+2 errors; `dream explain E0200` tells more
