@@ -9,7 +9,7 @@ use std.option.Option
 use std.orders
 use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
-use std.crew.{Slip, drop_in}
+use std.crew.{Slip, drop_in, is_let_go}
 use std.os.{IoError, check}
 use std.sys
 use std.task.{inbox_of_loop, rest, task_here}
@@ -538,7 +538,7 @@ pub fn outside<T, E>(body: once fn() -> T fails E) -> T
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() + 1)
     let room = launch(given, fn_addr(run), addr_of_mut(mut places).address())
-    while ended.peek().owner != 0 { rest() }
+    while !is_let_go(ended) { rest() }
     beside.store(beside.load() - 1)
     join_thread(room)
     into.load().unwrap()?

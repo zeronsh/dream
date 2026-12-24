@@ -1,7 +1,7 @@
 @trusted
 
-use std.crew.{Slip, drop_in}
-use std.intrinsics.{addr_of, atomic_load, int_to_ptr}
+use std.crew.{Slip, drop_in, is_let_go}
+use std.intrinsics.{addr_of, atomic_observe, atomic_publish, int_to_ptr}
 use std.memory.{lasting, lent}
 use std.ptr.place_until_called
 use std.sync.{end_turn, take_turn}
@@ -26,7 +26,7 @@ pub struct Waiter {
     line: usize = 0
     home: usize
     inbox: usize
-    called: bool = false
+    called: u32 = 0
     invariant next == 0 || lasting(waiter_at(next), 1)
     invariant previous == 0 || lasting(waiter_at(previous), 1)
     invariant slip.owner != 1 && lasting(fiber_at(slip.owner -% 1), 1)
@@ -140,7 +140,7 @@ pub fn call(at: usize)
     let w = waiter_at(at)
     if w.peek().home == loop_here() {
         let task = w.peek().slip.owner -% 1
-        addr_of(w.place().called).store(true)
+        atomic_publish(addr_of(w.place().called), 1u32)
         call_back(task)
     } else {
         drop_in(w.peek().inbox, addr_of(w.place().slip).address())
@@ -165,7 +165,7 @@ pub fn call_all(first: usize)
 pub fn is_called(w: ptr<Waiter>) -> bool
     requires lent(w, 1)
 {
-    w.peek().called || w.peek().slip.owner == 0
+    atomic_observe(addr_of(w.place().called)) != 0 || is_let_go(addr_of(w.place().slip))
 }
 
 @raw

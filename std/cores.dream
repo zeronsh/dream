@@ -8,6 +8,7 @@ use std.intrinsics.{
     cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, prefetch,
     publish, size_of, stack_need, switch_task, thread_ptr
 }
+use std.line.{Line, call, first_in, is_called, line_up, waiting_here}
 use std.memory.{lasting, lent, ready}
 use std.orders
 use std.port
@@ -4120,5 +4121,36 @@ test "all orders of an owner that waits while the last of its group end" {
         for i in 0..2 { thread_ptr().add(words[i]).store(before[i]) }
         expect p.peek().live == 0 && p.peek().first == 0 && p.peek().done == 0
         m.close(4)
+    })
+}
+
+fn stand_in_model(m: Model, w: ptr<Worker>, task: usize) {
+    stand_at(w)
+    thread_ptr().add(LOOP_WORD).store(m.floor.address())
+    thread_ptr().add(CURRENT_WORD).store(task)
+}
+
+test "all orders of a task that is called out of a line and leaves its place there" {
+    orders.every_order(|| {
+        let m = model(2, 2)
+        let words = [WORKER_WORD, LOOP_WORD, CURRENT_WORD]
+        var before = [0usize; 3]
+        for i in 0..3 { before[i] = thread_ptr().add(words[i]).load() }
+        stand_in_model(m, m.worker(0), m.task(0))
+        var ends = [0usize; 2]
+        let line = addr_of_mut(mut ends).cast<Line>()
+        var waiter = waiting_here()
+        let at = place_until_called(mut waiter)
+        line_up(line, at.address())
+        threads(|t| {
+            t.start(|| {
+                stand_in_model(m, m.worker(1), m.task(1))
+                call(first_in(line))
+            })
+            while !is_called(at) { sys.give_way() }
+            at.store(waiting_here())
+        })
+        for i in 0..3 { thread_ptr().add(words[i]).store(before[i]) }
+        m.close(2)
     })
 }

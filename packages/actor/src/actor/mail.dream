@@ -2,7 +2,7 @@
 
 use std.cells.{Cell, block_of, cell_at, give_up, leave_cell, put_back_from, take_cell}
 use std.cores.moves
-use std.crew.{Slip, drop_in}
+use std.crew.{Slip, drop_in, is_let_go}
 use std.derive.{variant_ignored, variant_pattern}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_observe,
@@ -114,7 +114,7 @@ fn is_settled(c: ptr<Cell>) -> bool
     requires lent(c, 1)
 {
     let state = atomic_load(addr_of(c.place().state))
-    state == SETTLED || state == ON_ITS_WAY && c.peek().slip.owner == 0
+    state == SETTLED || state == ON_ITS_WAY && is_let_go(addr_of(c.place().slip))
 }
 
 fn wait_until_settled(c: ptr<Cell>)
