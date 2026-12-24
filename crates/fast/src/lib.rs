@@ -115,6 +115,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     makes_calls: bool,
     indirect: bool,
     asks_system: bool,
+    looks_outside: bool,
     machine_stack: u32,
     keeps_flags: bool,
     packs_args: bool,
@@ -175,6 +176,7 @@ where
             makes_calls: false,
             indirect: false,
             asks_system: false,
+            looks_outside: false,
             machine_stack: 0,
             keeps_flags: false,
             packs_args: false,
@@ -212,6 +214,7 @@ where
         self.makes_calls = false;
         self.indirect = false;
         self.asks_system = false;
+        self.looks_outside = false;
         self.machine_stack = 0;
         self.keeps_flags = self.f.sig.errs.is_some();
         self.shares_epilogue = false;
@@ -261,6 +264,7 @@ where
         code.callees = self.callees.as_slice().into();
         code.has_indirect_calls = self.indirect;
         code.asks_system = self.asks_system;
+        code.looks_outside = self.looks_outside;
         code.clobbers = M::clobbers(self.f.sig.conv);
         code.slots = self.slot_at.iter().map(|at| Some(at - frame.below)).collect();
         code
@@ -410,11 +414,20 @@ where
                 self.cmpxchg(v, p, e, x, o, fused);
             }
             Fence(o) => self.fence(o),
-            Syscall(l) => self.syscall(l, v),
-            Privileged(op, n, a, b) => self.privileged(op, n, [a, b], v),
+            Syscall(l) => {
+                self.looks_outside = true;
+                self.syscall(l, v);
+            }
+            Privileged(op, n, a, b) => {
+                self.looks_outside = true;
+                self.privileged(op, n, [a, b], v);
+            }
             Prefetch(p) => self.prefetch(p),
             Pause => self.pause(),
-            CycleCount => self.cycle_count(v),
+            CycleCount => {
+                self.looks_outside = true;
+                self.cycle_count(v);
+            }
             BlackBox(a) => {
                 let r = self.take(a, v);
                 self.define(v, r);

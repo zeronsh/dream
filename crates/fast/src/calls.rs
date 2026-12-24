@@ -221,7 +221,7 @@ where
                     self.callees.push(g);
                 }
             }
-            None if sig.conv == Conv::System => self.asks_system = true,
+            None if sig.conv == Conv::System => (self.asks_system, self.looks_outside) = (true, true),
             None => self.indirect = true,
         }
         for (r, slot) in kept.into_iter().flatten() {
@@ -236,6 +236,7 @@ where
     fn machine(&mut self, t: &Template, args: List<Value>, n: &InstNode) {
         let f = self.f;
         let regs = t.some_registers();
+        self.looks_outside = true;
         let place = |r: dream_asm::Reg| M::Reg::new(r.n + M::FILES[r.file as usize]);
         self.makes_calls = true;
         self.machine_stack = self.machine_stack.max(t.stack);

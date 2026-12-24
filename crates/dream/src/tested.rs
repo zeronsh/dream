@@ -5,7 +5,7 @@ use crate::{debugger, fingerprint, process};
 use dream_base::{BitSet, FxHashMap, Hash128, StableHasher, par::par_map};
 use dream_ir::{FuncId, GlobalId, Module, Sym};
 use dream_lower::Test;
-use dream_obj::{Code, RelocTarget};
+use dream_obj::{Code, EXTERN_PREFIX, RelocTarget};
 use dream_store::{Kind, Store, key};
 use dream_thir::{Program, TyKind};
 use std::io::{Read as _, Seek as _};
@@ -59,8 +59,8 @@ fn touching(module: &Module, code: &[Option<Code>]) -> BitSet {
     let mut from: Vec<Vec<u32>> = vec![vec![]; functions + module.globals.len()];
     for (f, c) in code.iter().enumerate().filter_map(|(f, c)| Some((f, c.as_ref()?))) {
         let all = targets(c);
-        let leaves = of_std(f).is_none() && all.iter().any(|s| matches!(s, Sym::Func(g) if !is_made(g.0 as usize)));
-        if !is_quiet(f) && (c.asks_system || leaves || is_a_way_out(f)) {
+        let leaves = |s: &Sym| matches!(s, Sym::Func(g) if !is_made(g.0 as usize) && (of_std(f).is_none() || module.decls[*g].name.starts_with(EXTERN_PREFIX)));
+        if !is_quiet(f) && (c.looks_outside || is_a_way_out(f) || all.iter().any(leaves)) {
             found.insert(f);
         }
         all.into_iter().filter(|s| !is_quiet(f) || matches!(s, Sym::Global(_)) || matches!(s, Sym::Func(g) if of_std(g.0 as usize).is_none())).for_each(|s| from[number(s)].push(f as u32));
