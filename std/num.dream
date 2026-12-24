@@ -239,7 +239,8 @@ pub trait Float: Num + Neg {
     @inline
     fn div_euclid(self, other: Self) -> Self {
         let q = prim_trunc(self / other)
-        if !(self % other < Self.from_int(0)) { return q }
+        let rest = if q == Self.from_int(0) { self } else { prim_fma(-q, other, self) }
+        if !(rest < Self.from_int(0)) { return q }
         if other > Self.from_int(0) { q - Self.from_int(1) } else { q + Self.from_int(1) }
     }
     @inline

@@ -1173,3 +1173,11 @@ test "neighbours and remainders" {
         3.0.remainder(f64.INFINITY) == 3.0 &&
         f64.NAN.remainder(1.0).is_nan()
 }
+
+test "a quotient rounded up to a whole number" {
+    expect 1.0.div_euclid(0.1) == 9.0 && (-1.0).div_euclid(0.1) == -10.0
+    expect 1.0.div_euclid(-0.1) == -9.0 && (-1.0).div_euclid(-0.1) == 10.0
+    expect 3.0f32.div_euclid(0.1) == 29.0 && 6.0.div_euclid(3.0) == 2.0
+    expect (-1.0).div_euclid(f64.INFINITY) == -1.0 && 1.0.div_euclid(-f64.INFINITY) == 0.0
+    expect 1e308.div_euclid(1e-10) == f64.INFINITY && 1.0.div_euclid(0.0) == f64.INFINITY
+}
