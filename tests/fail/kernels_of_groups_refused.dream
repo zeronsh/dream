@@ -1,0 +1,36 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(64)
+fn uneven(group: Group<32>, out: Scatter<u32>) { group.run(|k| out.put(k.run, 1)) }
+
+@shader.kernel(64)
+fn own(group: Group<64>, mut here: u32) { here = group.index }
+
+@shader.kernel(64)
+fn racing(group: Group<64>, out: Scatter<u32>) {
+    var sum = 0u32
+    group.run(|k| sum += k.index)
+    group.run(|k| out.put(k.run, sum))
+}
+
+@shader.kernel(64)
+fn alone(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.each(|k| values[k.index])
+    out.put(group.index, all.at(group.own.all))
+}
+
+@shader.kernel(64)
+fn beside(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.each(|k| values[k.index])
+    out.put(group.index, all.of.all[3])
+}
+
+@shader.kernel(64)
+fn kept(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.each(|k| values[k.index])
+    let lanes = group.share(|k| k)
+    out.put(group.index, all.at(lanes.at(5)))
+}
+
+fn main() {}

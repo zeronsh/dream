@@ -1,0 +1,15 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.sync.Atomics
+
+@shader.kernel(64)
+fn numbered(group: Group<64>, turns: Atomics<u32>, out: Scatter<u32>) {
+    let turn = turns.at(0).add(1)
+    group.run(|k| out.put(k.run, turn))
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{numbered.code().code.len}")
+}

@@ -31,6 +31,7 @@ struct Ahead<'a> {
     n: &'a Nest,
     inside: &'a [bool],
     same: Option<&'a [bool]>,
+    limits: &'a [(u32, i64)],
     facts: Vec<Fact>,
     looks: usize,
     ranges: FxHashMap<(Value, bool), Option<Range>>,
@@ -283,6 +284,7 @@ impl Ahead<'_> {
         let op = match op {
             Inst::Iconst(..) => op,
             Inst::Bin(o, x, y) if !o.is_div() && !matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr) => Inst::Bin(o, of(self, x)?, of(self, y)?),
+            Inst::Bin(o @ (BinOp::Shl | BinOp::LShr), x, y) if self.known(y).is_some_and(|k| (0..32).contains(&k)) => Inst::Bin(o, of(self, x)?, of(self, y)?),
             Inst::Cmp(cc, x, y) => Inst::Cmp(cc, of(self, x)?, of(self, y)?),
             Inst::Select(c, x, y) => Inst::Select(of(self, c)?, of(self, x)?, of(self, y)?),
             _ => return None,
@@ -329,6 +331,7 @@ impl Ahead<'_> {
             });
         }
         let i = match self.e.f.values[v].def {
+            Def::Param(Function::ENTRY, k) if let Some((_, most)) = self.limits.iter().find(|l| l.0 == k) => return Some(Range { lo: self.int(0), hi: self.int(*most), needs: vec![] }),
             Def::Param(b, k) if self.is_inside(v) => return self.counted(b, k as usize, signed),
             Def::Inst(i, 0) => i,
             _ => return None,
@@ -661,7 +664,7 @@ fn plan(f: &mut Function, n: &Nest, l: LoopId) -> Option<Plan> {
         if is_sure { surely.extend(own) } else { perhaps.extend(own) }
     }
     let inside = marked(f, blocks);
-    let mut a = Ahead { e: Emit::new(f, Span::NONE), n, inside: &inside, same: None, facts: vec![], looks: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
+    let mut a = Ahead { e: Emit::new(f, Span::NONE), n, inside: &inside, same: None, limits: &[], facts: vec![], looks: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
     let mut out = Plan { gone: vec![], needs: vec![], emitted: vec![] };
     for i in surely {
         if let Some(needs) = asked(&mut a, i) {
@@ -778,7 +781,20 @@ fn start(f: &Function, n: &Nest) -> (Block, usize) {
     }
 }
 
-pub fn ask_for_all(f: &mut Function) {
+pub type Limits = Vec<(u32, i64)>;
+
+pub fn limits(f: &Function) -> Limits {
+    let all = f.blocks[Function::ENTRY].insts.iter();
+    all.filter_map(|i| {
+        let Inst::Assume(c) = f.insts[*i].op else { return None };
+        let Some(Inst::Cmp(Cc::Ult, x, y)) = f.def_inst(c) else { return None };
+        let Def::Param(Function::ENTRY, k) = f.values[x].def else { return None };
+        f.as_iconst(y).filter(|end| *end > 0).map(|end| (k, end - 1))
+    })
+    .collect()
+}
+
+pub fn ask_for_all(f: &mut Function, limits: &Limits) {
     let mut k = Known::default();
     canon::run(f, &mut k);
     let n = k.take(f);
@@ -803,7 +819,7 @@ pub fn ask_for_all(f: &mut Function) {
         f.successors(*b, |t| leaves |= !inside[t.block.0 as usize]);
         leaves
     }).collect();
-    let mut a = Ahead { e: Emit::new(f, Span::NONE), n: &n, inside: &inside, same: Some(&same), facts: vec![], looks: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
+    let mut a = Ahead { e: Emit::new(f, Span::NONE), n: &n, inside: &inside, same: Some(&same), limits, facts: vec![], looks: 0, ranges: FxHashMap::default(), made: FxHashMap::default() };
     a.facts = a.facts_on_the_way(first, Function::ENTRY);
     let (mut gone, mut needs): (Vec<InstId>, Needs) = (vec![], vec![]);
     let mut is_certain = true;

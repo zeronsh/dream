@@ -1,0 +1,305 @@
+use std::fmt::Write;
+
+pub struct Dice(pub u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let x = (self.0 ^ self.0 >> 30).wrapping_mul(0xbf58476d1ce4e5b9);
+        let x = (x ^ x >> 27).wrapping_mul(0x94d049bb133111eb);
+        x ^ x >> 31
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+    fn of<'a, T>(&mut self, all: &'a [T]) -> &'a T {
+        &all[self.below(all.len())]
+    }
+}
+
+struct Room {
+    name: String,
+    len: usize,
+    changes: bool,
+}
+
+#[derive(Default)]
+struct Known {
+    numbers: Vec<String>,
+    kept: Vec<String>,
+    lanes: Vec<(String, bool)>,
+    rooms: Vec<Room>,
+}
+
+struct Maker<'d> {
+    dice: &'d mut Dice,
+    n: usize,
+    text: String,
+    depth: usize,
+    names: usize,
+    known: Vec<Known>,
+    room_left: usize,
+    loops: usize,
+}
+
+const JOINS: [&str; 6] = ["a +% b", "a ^ b", "a.max(b)", "a.min(b)", "a", "b"];
+const FIRSTS: [&str; 6] = ["0", "0", "0", "u32.MAX", "7", "7"];
+
+impl Maker<'_> {
+    fn name(&mut self, kind: &str) -> String {
+        self.names += 1;
+        format!("{kind}{}", self.names)
+    }
+    fn line(&mut self, text: &str) {
+        _ = writeln!(self.text, "{}{text}", "    ".repeat(self.depth));
+    }
+    fn number(&mut self) -> String {
+        match self.dice.below(4) {
+            0 => format!("{}u32", self.dice.below(4)),
+            1 => format!("{}u32", self.dice.below(300)),
+            _ => format!("{}u32", self.dice.next() as u32),
+        }
+    }
+    fn all(&self, of: impl Fn(&Known) -> Vec<String>) -> Vec<String> {
+        self.known.iter().flat_map(of).collect()
+    }
+    fn place(&mut self, len: usize, depth: usize, in_lane: bool, not: &str) -> String {
+        if in_lane && len >= self.n && self.dice.one_in(3) {
+            return if len >= 2 * self.n && self.dice.one_in(2) { format!("k.index * 2 + {}", self.dice.below(2)) } else { "k.index".into() };
+        }
+        if self.dice.one_in(4) {
+            return format!("{}", self.dice.below(len));
+        }
+        format!("{} % {len}", self.value(depth, in_lane, not))
+    }
+    fn value(&mut self, depth: usize, in_lane: bool, not: &str) -> String {
+        if depth == 0 || self.dice.one_in(4) {
+            let numbers = self.all(|k| k.numbers.iter().chain(&k.kept).cloned().collect());
+            let lanes = self.all(|k| k.lanes.iter().map(|l| l.0.clone()).collect());
+            loop {
+                match self.dice.below(7) {
+                    0 => return self.number(),
+                    1 => return "group.index".into(),
+                    2 | 3 if in_lane => return if self.dice.one_in(3) { "k.run" } else { "k.index" }.into(),
+                    4 | 5 if in_lane && !lanes.is_empty() => return format!("{}.at(k)", self.dice.of(&lanes)),
+                    6 | 3 if !numbers.is_empty() => return self.dice.of(&numbers).clone(),
+                    _ => {}
+                }
+            }
+        }
+        let rooms: Vec<(String, usize)> = self.known.iter().flat_map(|k| k.rooms.iter().map(|r| (r.name.clone(), r.len))).filter(|r| r.0 != not).collect();
+        let depth = depth - 1;
+        match self.dice.below(9) {
+            0 | 1 if !rooms.is_empty() => {
+                let (name, len) = self.dice.of(&rooms).clone();
+                format!("{name}.at({})", self.place(len, depth, in_lane, not))
+            }
+            2 => format!("values[{}]", self.place(256, depth, in_lane, not)),
+            3 => {
+                let (c, a, b) = (self.condition(depth, in_lane, not), self.value(depth, in_lane, not), self.value(depth, in_lane, not));
+                format!("either({c}, {a}, {b})")
+            }
+            4 => format!("({} >> {})", self.value(depth, in_lane, not), self.dice.below(32)),
+            5 => format!("({} / {})", self.value(depth, in_lane, not), 1 + self.dice.below(9)),
+            _ => {
+                let op = *self.dice.of(&["+%", "-%", "*%", "^", "&", "|"]);
+                format!("({} {op} {})", self.value(depth, in_lane, not), self.value(depth, in_lane, not))
+            }
+        }
+    }
+    fn condition(&mut self, depth: usize, in_lane: bool, not: &str) -> String {
+        let (a, b) = (self.value(depth, in_lane, not), self.value(depth.min(1), in_lane, not));
+        match self.dice.below(4) {
+            0 => format!("{a} & {} != 0", 1 << self.dice.below(5)),
+            1 => format!("{a} % 3 == {}", self.dice.below(3)),
+            _ => format!("{a} {} {b}", self.dice.of(&["<", ">=", "!="])),
+        }
+    }
+    fn takes(&mut self, len: usize) -> bool {
+        let fits = self.room_left >= len;
+        if fits {
+            self.room_left -= len;
+        }
+        fits
+    }
+    fn joined(&mut self) -> (&'static str, &'static str) {
+        let k = self.dice.below(JOINS.len());
+        (JOINS[k], FIRSTS[k])
+    }
+    fn lanes(&mut self) -> String {
+        let all = self.all(|k| k.lanes.iter().map(|l| l.0.clone()).collect());
+        if !all.is_empty() && self.dice.one_in(3) { self.dice.of(&all).clone() } else { format!("group.each(|k| {})", self.value(3, true, "")) }
+    }
+    fn found(&self) -> Option<String> {
+        let k = self.known.last().unwrap();
+        let lanes = k.lanes.iter().map(|l| format!("{}.at(k)", l.0));
+        let rooms = k.rooms.iter().map(|r| format!("{}.at((k.index +% {}) % {})", r.name, r.len / 2, r.len));
+        let all: Vec<String> = k.numbers.iter().chain(&k.kept).cloned().chain(lanes).chain(rooms).collect();
+        (!all.is_empty()).then(|| all.join(" ^ "))
+    }
+    fn block(&mut self, statements: usize) {
+        self.known.push(Known::default());
+        self.depth += 1;
+        for _ in 0..statements {
+            self.statement();
+        }
+        if let Some(all) = self.found() {
+            self.line(&format!("seen = group.each(|k| seen.at(k) *% 31 +% ({all}))"));
+        }
+        self.depth -= 1;
+        self.known.pop();
+    }
+    fn keep(&mut self) -> &mut Known {
+        self.known.last_mut().unwrap()
+    }
+    fn statement(&mut self) {
+        let n = self.n;
+        match self.dice.below(16) {
+            0 | 1 => {
+                let changes = self.dice.one_in(2);
+                let (name, value) = (self.name("l"), self.value(3, true, ""));
+                self.line(&format!("{} {name} = group.each(|k| {value})", if changes { "var" } else { "let" }));
+                self.keep().lanes.push((name, changes));
+            }
+            2 => {
+                let all = self.all(|k| k.lanes.iter().filter(|l| l.1).map(|l| l.0.clone()).collect());
+                if !all.is_empty() {
+                    let (name, value) = (self.dice.of(&all).clone(), self.value(3, true, ""));
+                    self.line(&format!("{name} = group.each(|k| {value})"));
+                }
+            }
+            3 | 4 if self.takes(n) => {
+                let (name, value) = (self.name("r"), self.value(3, true, ""));
+                self.line(&format!("var {name} = group.share(|k| {value})"));
+                self.keep().rooms.push(Room { name, len: n, changes: true });
+            }
+            5 | 6 | 7 => {
+                let all = self.all(|k| k.rooms.iter().filter(|r| r.changes).map(|r| r.name.clone()).collect());
+                if !all.is_empty() {
+                    let name = self.dice.of(&all).clone();
+                    let value = self.value(3, true, &name);
+                    let how = *self.dice.of(&["x = x +% ", "x = x ^ ", "x = "]);
+                    if self.dice.one_in(3) {
+                        let when = self.condition(1, true, &name);
+                        self.line(&format!("group.change(mut {name}, |k, mut x| if {when} {{ {how}{value} }})"));
+                    } else {
+                        self.line(&format!("group.change(mut {name}, |k, mut x| {how}{value})"));
+                    }
+                }
+            }
+            8 if self.takes(n) => {
+                let (name, lanes, (join, _)) = (self.name("u"), self.lanes(), self.joined());
+                self.line(&format!("var {name} = group.fold({lanes}, |a, b| {join})"));
+                self.keep().numbers.push(name);
+            }
+            9 if self.takes(n) => {
+                let (name, whole, lanes, (join, first)) = (self.name("l"), self.name("u"), self.lanes(), self.joined());
+                self.line(&format!("let ({name}, {whole}) = group.scan({lanes}, {first}, |a, b| {join})"));
+                let k = self.keep();
+                k.lanes.push((name, false));
+                k.kept.push(whole);
+            }
+            10 => {
+                let len = 1 + self.dice.below(2 * n + 3);
+                if self.takes(len) {
+                    let (name, at, by) = (self.name("t"), self.value(2, true, ""), self.value(2, true, ""));
+                    let add = format!("tally.add({at} % {len}, {by})");
+                    let add = match self.dice.below(3) {
+                        0 => format!("if {} {{ {add} }}", self.condition(1, true, "")),
+                        1 => format!("for i in 0u32..{} {{ tally.add(({at} +% i) % {len}, {by} ^ i) }}", 1 + self.dice.below(5)),
+                        _ => add,
+                    };
+                    self.line(&format!("let {name} = group.tally<{len}>(|k, tally| {add})"));
+                    self.keep().rooms.push(Room { name, len, changes: false });
+                }
+            }
+            11 if self.takes(2 * n) => {
+                let (name, at) = (self.name("d"), self.dice.below(2));
+                let mut put = format!("out.put(k.index * 2 + {at}, {})", self.value(2, true, ""));
+                if self.dice.one_in(2) {
+                    put = format!("{{ {put} if {} {{ out.put(k.index * 2 + {}, {}) }} }}", self.condition(1, true, ""), 1 - at, self.value(2, true, "")).replace(") if", ")\n        if");
+                }
+                self.line(&format!("let {name} = group.deal<u32, {}>(|k, out| {put})", 2 * n));
+                self.keep().rooms.push(Room { name, len: 2 * n, changes: false });
+            }
+            12 => {
+                let all = self.all(|k| k.numbers.clone());
+                let value = self.value(3, false, "");
+                if !all.is_empty() && self.dice.one_in(2) {
+                    let name = self.dice.of(&all).clone();
+                    self.line(&format!("{name} = {name} +% {value}"));
+                } else {
+                    let name = self.name("u");
+                    self.line(&format!("var {name}: u32 = {value}"));
+                    self.keep().numbers.push(name);
+                }
+            }
+            13 if self.loops < 2 => {
+                self.loops += 1;
+                let (name, times) = (self.name("i"), 1 + self.dice.below(4));
+                if self.dice.one_in(2) {
+                    self.line(&format!("for {name} in 0u32..{times} {{"));
+                    self.known.push(Known { kept: vec![name], ..Known::default() });
+                } else {
+                    self.line(&format!("var {name} = 0u32"));
+                    self.keep().kept.push(name.clone());
+                    let more = self.condition(2, false, "");
+                    self.line(&format!("while {name} < {times} && {more} {{"));
+                    self.known.push(Known::default());
+                    self.depth += 1;
+                    self.line(&format!("{name} += 1"));
+                    self.depth -= 1;
+                }
+                let statements = 1 + self.dice.below(4);
+                self.block(statements);
+                self.known.pop();
+                self.line("}");
+                self.loops -= 1;
+            }
+            14 | 15 if self.depth < 4 => {
+                let when = self.condition(2, false, "");
+                self.line(&format!("if {when} {{"));
+                let statements = 1 + self.dice.below(3);
+                self.block(statements);
+                if self.dice.one_in(2) {
+                    self.line("} else {");
+                    let statements = 1 + self.dice.below(3);
+                    self.block(statements);
+                }
+                self.line("}");
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn kernel(seed: u64) -> (String, usize) {
+    let mut dice = Dice(seed.wrapping_mul(0x1234_5678_9abc_def1));
+    let n = *dice.of(&[1, 2, 5, 8, 16, 64]);
+    let count = 2 + dice.below(12);
+    let mut m = Maker { dice: &mut dice, n, text: String::new(), depth: 1, names: 0, known: vec![Known::default()], room_left: 3000, loops: 0 };
+    m.line("var seen = group.each(|k| k.run)");
+    for _ in 0..count {
+        m.statement();
+    }
+    let (last, all) = (m.value(4, true, ""), m.found().unwrap_or("0u32".into()));
+    m.line(&format!("group.run(|k| out.put(k.run, seen.at(k) *% 31 +% ({all}) ^ {last}))"));
+    (format!("@shader.kernel({n})\nfn made{seed}(group: Group<{n}>, values: [u32], out: Scatter<u32>) {{\n{}}}\n", m.text), n)
+}
+
+pub fn program(first: u64, count: u64) -> String {
+    let mut text = String::from("use std.c.Foreign\nuse std.shader\nuse std.shader.{Group, Scatter}\nuse gpu.vulkan.Gpu\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
+    let mut runs = String::new();
+    for seed in first..first + count {
+        let (kernel, n) = kernel(seed);
+        text += &kernel;
+        text += "\n";
+        let all = n * 3;
+        _ = write!(runs, "    gpu.write(mut there, [0u32; 256])\n    gpu.run(made{seed}.times({all}, from, mut there))\n    gpu.read(there, mut card)\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
+    }
+    text += &format!("fn main()\n    needs Foreign, Out, Alloc\n{{\n    let gpu = Gpu.open() else {{\n        Out.println(\"skipped: this machine has no GPU\")\n        return\n    }}\n    defer gpu.close()\n    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {{\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }}\n    let from = gpu.buffer(values)\n    defer from.close()\n    var there = gpu.buffer(values)\n    defer there.close()\n    var card = [0u32; 256]\n{runs}}}\n");
+    text
+}

@@ -1,0 +1,14 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(64)
+fn nested(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| values[k.index])
+    group.run(|k| if own.at(k) > 3 { out.put(k.run, group.sum(own)) })
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{nested.code().code.len}")
+}

@@ -1,0 +1,14 @@
+#version 450
+layout(local_size_x=256) in;
+layout(set=0,binding=3,std430) readonly buffer P { uint shift, groups, count; } p;
+layout(set=0,binding=0,std430) readonly buffer A { uint keys[]; };
+layout(set=0,binding=1,std430) writeonly buffer B { uint counts[]; };
+shared uint found[16];
+void main() {
+    uint l = gl_LocalInvocationIndex, first = gl_GlobalInvocationID.x * 4u, last = min(first + 4u, p.count);
+    if (l < 16u) found[l] = 0u;
+    barrier();
+    for (uint i = first; i < last; i++) atomicAdd(found[(keys[i] >> p.shift) & 15u], 1u);
+    barrier();
+    if (l < 16u) counts[l * p.groups + gl_WorkGroupID.x] = found[l];
+}

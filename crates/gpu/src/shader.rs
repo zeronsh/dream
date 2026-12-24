@@ -14,9 +14,12 @@ pub enum Stage {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Input {
     Buffer { place: u32, access: Access, size: u32 },
+    Shared { place: u32, access: Access, size: u32 },
     Given,
     Picture { place: u32 },
     Index,
+    Group,
+    Lane,
     Vertex,
     Instance,
     Pixel(u8),
@@ -64,6 +67,7 @@ pub enum How {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub enum Home {
     Buffer(u32),
+    Shared(u32),
     Given,
     Slot(Slot),
     Global(GlobalId),
@@ -125,6 +129,7 @@ impl<'a> Shader<'a> {
             Some(_) => None,
             None => match self.input(p) {
                 Some(Input::Buffer { place, .. }) => Some(At::start(Home::Buffer(place), 0)),
+                Some(Input::Shared { place, .. }) => Some(At::start(Home::Shared(place), 0)),
                 Some(Input::Given) => Some(At::start(Home::Given, 0)),
                 _ => None,
             },
@@ -191,7 +196,11 @@ impl<'a> Shader<'a> {
         Some((*k, &self.wholes[*k], self.wholes[*k].shown_at == i))
     }
     pub fn is_shared(&self, h: Home) -> bool {
-        matches!(h, Home::Buffer(own) if self.face.inputs.iter().any(|i| matches!(i, Input::Buffer { place, access: Access::Shares, .. } if *place == own)))
+        self.face.inputs.iter().any(|i| match i {
+            Input::Buffer { place, access: Access::Shares, .. } => h == Home::Buffer(*place),
+            Input::Shared { place, access: Access::Shares, .. } => h == Home::Shared(*place),
+            _ => false,
+        })
     }
     fn is_plain(&self, h: Home) -> bool {
         let Home::Global(g) = h else { return true };
@@ -414,6 +423,12 @@ impl<'a> Shader<'a> {
         let mut found = self.at[v].is_some_and(|a| a.terms().any(|t| self.reads(t.0, wanted)));
         self.f.operands(&self.f.insts[i].op, |x| found |= self.reads(x, wanted));
         found
+    }
+    pub fn meets(&self, op: &Inst) -> bool {
+        self.called(op) == Some("meet")
+    }
+    pub fn shared_words(&self, place: u32) -> u32 {
+        self.face.inputs.iter().find_map(|i| if let Input::Shared { place: own, size, .. } = i { (*own == place).then_some(size.div_ceil(4).max(1)) } else { None }).unwrap()
     }
     pub fn tells(&self, i: InstId) -> bool {
         matches!(self.f.insts[i].op, Inst::Call(Callee::Func(g), _) if self.m.decls[g].name == TROUBLE)

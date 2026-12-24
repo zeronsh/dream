@@ -12,7 +12,7 @@ const FULL_VECTOR_SIZE: usize = 256;
 const FULL_CALL_SIZE: usize = 48;
 const FULL_NEST_SIZE: usize = 480;
 const MAX_COPIES: u64 = 64;
-const MOST_LEFT_EARLY: usize = 16;
+const MOST_LEFT_EARLY: usize = 4;
 const MOST_TURNS: u64 = 16;
 const MOST_TURNS_SIZE: usize = 112;
 const LOOP_WEIGHT: usize = 2;
@@ -265,7 +265,7 @@ fn is_plain(f: &Function, blocks: &[Block]) -> bool {
 }
 
 pub fn full_up_to(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, size: usize) -> bool {
-    full_within(f, known, wanted, |_| false, size)
+    full_within(f, known, wanted, |_| false, size, usize::MAX)
 }
 
 pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
@@ -301,7 +301,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             let trips = shape.exits.iter().filter_map(|e| Some((e.0, s.exit_trip(l, e.0)?.known?)));
             let Some((at, k)) = trips.min_by_key(|t| t.1) else {
                 if may_be_short(shape.header) && !is_rare {
-                    work.extend(few_turns(f, &n, &mut s, l).map(|(at, k)| (l, at, k, false)));
+                    work.extend(few_turns(f, &n, &mut s, l).filter(|(_, k)| *k <= most_left).map(|(at, k)| (l, at, k, false)));
                 }
                 continue;
             };

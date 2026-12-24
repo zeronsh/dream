@@ -53,6 +53,7 @@ objc! {
     protocol MTLRenderPipelineState {}
     protocol MTLComputePipelineState {
         fn threadExecutionWidth(self) -> usize
+        fn maxTotalThreadsPerThreadgroup(self) -> usize
     }
     protocol MTLBuffer {
         fn contents(self) -> ptr<u8>
@@ -1258,7 +1259,7 @@ impl Work {
         if self.set.takes_shaders(what.shader.key(), 0, Replace) {
             let state = kernel_of(self.commands.gpu, what.shader)
             self.encoder.setComputePipelineState(state)
-            self.set.width = state.threadExecutionWidth()
+            self.set.width = min(what.shader.group as usize, state.maxTotalThreadsPerThreadgroup())
         }
         let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
         for i in 0..buffers {

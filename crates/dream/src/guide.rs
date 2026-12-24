@@ -370,6 +370,9 @@ methods. `std.matrix` has matrices. They lie in buffers as on the processor.
 A kernel runs once for each element of its first parameter that is one element of a buffer (`star: Star`, or `mut star: Star` to change it). `[T]` is a whole buffer, `Atomics<T>` one that all runs may change, `Picture` a texture; other
 types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Indices may be any unsigned number.
 A vertex function gives `Placed { at, seen }`, its fragment function gets `seen` and gives `[f32; 4]`, `[f32; 3]` or an `Option`: None leaves the pixel.
+Runs that work together take `group: Group<N>` first. `group.each(|k| ..)` lets every lane `k` do its part (`k.index` counts in the group, `k.run` over all, `k.part_of(values, 4)` are its values) and goes on when all are done.
+`sum`, `fold` and `scan` join what `each` gave; `share`, `tally` and `deal` make memory that the whole group reads after that step. Results go to computed places of a `Scatter<T>`: `out.put(i, x)`. No step sees half of another, and
+`Group.of(i, n)` runs the same kernel on the processor.
 Overflow, bad indices and `panic` stop a kernel, and the program panics with the place. What a card cannot do (texts, services, allocation) is an error at compile time.", [
         ("use gpu.web as gpu", "gpu.vulkan and gpu.metal have the same as methods"),
         ("away.dot(away)", "a method of arrays"),

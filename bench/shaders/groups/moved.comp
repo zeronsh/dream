@@ -1,0 +1,55 @@
+#version 450
+layout(local_size_x=256) in;
+layout(set=0,binding=3,std430) readonly buffer P { uint shift, groups, count; } p;
+layout(set=0,binding=0,std430) readonly buffer A { uint keys[]; };
+layout(set=0,binding=1,std430) readonly buffer B { uint starts[]; };
+layout(set=0,binding=2,std430) writeonly buffer C { uint outs[]; };
+shared uvec2 part[256];
+shared uint dealt[1024];
+shared uint firsts[16];
+shared uint places[16];
+uvec2 one(uint d) { uint by = 1u << ((d & 1u) * 16u); return d < 2u ? uvec2(by, 0u) : uvec2(0u, by); }
+uint of(uvec2 a, uint d) { return ((d < 2u ? a.x : a.y) >> ((d & 1u) * 16u)) & 0xffffu; }
+void main() {
+    uint l = gl_LocalInvocationIndex, first = gl_GlobalInvocationID.x * 4u;
+    uint own[4];
+    for (uint i = 0u; i < 4u; i++) own[i] = first + i < p.count ? keys[first + i] : 0xffffffffu;
+    for (uint turn = 0u; turn < 2u; turn++) {
+        uint at = p.shift + turn * 2u;
+        uvec2 all_ = uvec2(0u);
+        for (uint i = 0u; i < 4u; i++) all_ += one((own[i] >> at) & 3u);
+        part[l] = all_;
+        barrier();
+        for (uint step_ = 1u; step_ < 256u; step_ <<= 1) {
+            if ((l & step_) != 0u) part[l] += part[(l | (step_ - 1u)) - step_];
+            barrier();
+        }
+        uvec2 next = l == 0u ? uvec2(0u) : part[l - 1u];
+        uvec2 total = part[255];
+        uint a = total.x & 0xffffu, b = a + (total.x >> 16), c = b + (total.y & 0xffffu);
+        uvec4 below = uvec4(0u, a, b, c);
+        barrier();
+        for (uint i = 0u; i < 4u; i++) {
+            uint d = (own[i] >> at) & 3u;
+            dealt[below[d] + of(next, d)] = own[i];
+            next += one(d);
+        }
+        barrier();
+        for (uint i = 0u; i < 4u; i++) own[i] = dealt[l * 4u + i];
+        barrier();
+    }
+    if (l < 16u) firsts[l] = 0u;
+    barrier();
+    for (uint i = 0u; i < 4u; i++) atomicAdd(firsts[(own[i] >> p.shift) & 15u], 1u);
+    barrier();
+    if (l < 16u) {
+        uint sum = 0u;
+        for (uint d = 0u; d < l; d++) sum += firsts[d];
+        places[l] = starts[l * p.groups + gl_WorkGroupID.x] - sum;
+    }
+    barrier();
+    for (uint i = 0u; i < 4u; i++) {
+        uint here = l * 4u + i;
+        if (first + i < p.count) outs[places[(own[i] >> p.shift) & 15u] + here] = own[i];
+    }
+}

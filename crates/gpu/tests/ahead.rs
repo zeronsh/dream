@@ -1,11 +1,12 @@
-use dream_gpu::{done_early, simplified};
+use dream_gpu::{choose_among_few, done_early, simplified};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
 use dream_ir::*;
 
 const GIVEN: usize = 8;
 const INPUTS: u64 = 16;
-const LIMITS: Limits = Limits { fuel: 200_000, memory: 1 << 20, depth: 8, stack: 1 << 16 };
+const FUEL: u64 = 200_000;
+const LIMITS: Limits = Limits { fuel: FUEL, memory: 1 << 20, depth: 8, stack: 1 << 16 };
 
 struct Made<'a, 'f> {
     r: &'a mut Rng,
@@ -15,6 +16,8 @@ struct Made<'a, 'f> {
     data: Value,
     out: Value,
     sum: Slot,
+    few: Slot,
+    words: u32,
     left: u32,
 }
 
@@ -127,6 +130,14 @@ impl Made<'_, '_> {
         let p = self.place(self.data, self.given[0], x);
         self.b.load(Type::I32, p, 0)
     }
+    fn among_few(&mut self) -> Value {
+        let x = self.leaf();
+        let words = self.int(self.words as i64);
+        let x = self.b.bin(BinOp::URem, x, words);
+        let base = self.b.ins(Inst::SlotAddr(self.few, 0));
+        let wide = self.b.cast(CastOp::Zext, Type::I64, x);
+        self.b.addr(base, wide, 4, 0)
+    }
     fn block(&mut self, depth: u32) {
         let mark = self.pool.len();
         for _ in 0..1 + self.r.below(3) {
@@ -171,7 +182,7 @@ impl Made<'_, '_> {
             return;
         }
         self.left -= 1;
-        match self.r.below(if depth == 0 { 5 } else { 10 }) {
+        match self.r.below(if depth == 0 { 7 } else { 12 }) {
             0..=2 => {
                 let x = self.expr(2);
                 let p = self.b.ins(Inst::SlotAddr(self.sum, 0));
@@ -188,7 +199,17 @@ impl Made<'_, '_> {
                 let v = self.expr(3);
                 self.pool.push(v);
             }
-            5 | 6 => {
+            5 => {
+                let v = self.leaf();
+                let p = self.among_few();
+                self.b.store(v, p, 0);
+            }
+            6 => {
+                let p = self.among_few();
+                let v = self.b.load(Type::I32, p, 0);
+                self.pool.push(v);
+            }
+            7 | 8 => {
                 let c = self.cond();
                 let (yes, no, end) = (self.b.block(), self.b.block(), self.b.block());
                 let v = self.b.f.add_param(end, Type::I32);
@@ -219,7 +240,14 @@ fn program(seed: u64) -> Module {
     let mut f = Function { sig, ..Function::default() };
     let mut b = Builder::start(&mut f);
     let (from, data, out, index) = (b.param(0), b.param(1), b.param(2), b.param(3));
-    let sum = b.slot(4, 4);
+    let mut r = Rng::new(seed);
+    let words = 2 + r.below(4) as u32;
+    let (sum, few) = (b.slot(4, 4), b.slot(words * 4, 4));
+    if r.below(2) == 0 {
+        let end = b.iconst(Type::I32, 65);
+        let is_near = b.cmp(Cc::Ult, index, end);
+        b.emit(Inst::Assume(is_near));
+    }
     let given: Vec<Value> = (0..GIVEN).map(|k| b.load(Type::I32, from, k as i32 * 4)).collect();
     let (left, start) = (b.block(), b.block());
     let is_past = b.cmp(Cc::Uge, index, given[4]);
@@ -230,8 +258,9 @@ fn program(seed: u64) -> Module {
     let p = b.ins(Inst::SlotAddr(sum, 0));
     let zero = b.iconst(Type::I32, 0);
     b.store(zero, p, 0);
-    let mut r = Rng::new(seed);
-    let mut x = Made { r: &mut r, b, pool: vec![index, given[2], given[3]], given, data, out, sum, left: 9 };
+    let first = b.ins(Inst::SlotAddr(few, 0));
+    (0..words).for_each(|k| b.store(given[k as usize], first, k as i32 * 4));
+    let mut x = Made { r: &mut r, b, pool: vec![index, given[2], given[3]], given, data, out, sum, few, words, left: 11 };
     if x.chance(2) {
         let own = x.int(1);
         let by = x.b.bin(BinOp::UMax, x.given[2], own);
@@ -296,9 +325,9 @@ fn worked_out(early: &Module, given: &[u32]) -> Vec<u32> {
     k.read(block, all.len() as u64 * 4).unwrap().0.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect()
 }
 
-fn run(m: &Module, given: &[u32], data: &[u32], index: u32) -> (Outcome, Vec<u8>) {
+fn run(m: &Module, given: &[u32], data: &[u32], index: u32, fuel: u64) -> (Outcome, Vec<u8>) {
     let bytes = |all: &[u32]| all.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
-    let mut k = Machine::with(m, LIMITS, Box::new(NoHost)).unwrap();
+    let mut k = Machine::with(m, Limits { fuel, ..LIMITS }, Box::new(NoHost)).unwrap();
     let (a, b, c) = (k.buffer(&bytes(given), 16).unwrap(), k.buffer(&bytes(data), 16).unwrap(), k.buffer(&bytes(&vec![7; data.len()]), 16).unwrap());
     let out = k.call(m.find("shader").unwrap(), &[a, b, c, Val::i32(index as i32)]);
     (out, k.read(c, data.len() as u64 * 4).unwrap().0)
@@ -310,6 +339,9 @@ fn check(seed: u64) -> Result<u32, String> {
     let mut after = before.clone();
     simplified(&mut after);
     let shader = after.find("shader").unwrap();
+    let mut chosen = before.clone();
+    choose_among_few(chosen.bodies[shader].as_mut().unwrap());
+    verify::module(&chosen).unwrap();
     let mut later = after.clone();
     let early = done_early(later.bodies[shader].as_mut().unwrap(), 0, GIVEN as u32 * 4, EARLY, false).map(|(f, _)| {
         let mut m = Module::default();
@@ -325,13 +357,13 @@ fn check(seed: u64) -> Result<u32, String> {
         let given = values(&mut r);
         let data: Vec<u32> = (0..given[0]).map(|_| if r.below(8) == 0 { r.next() as u32 } else { r.below(12) as u32 }).collect();
         let index = r.below(1 + given[4].min(64) as usize) as u32;
-        let (want, all) = run(&before, &given, &data, index);
+        let (want, all) = run(&before, &given, &data, index, FUEL);
         if want.is_inconclusive() || want.is_ub() {
             continue;
         }
         looked += 1;
-        for (after, given) in [(&after, given.to_vec())].into_iter().chain(early.iter().map(|e| (&later, worked_out(e, &given)))) {
-            let (got, own) = run(after, &given, &data, index);
+        for (after, given) in [(&after, given.to_vec()), (&chosen, given.to_vec())].into_iter().chain(early.iter().map(|e| (&later, worked_out(e, &given)))) {
+            let (got, own) = run(after, &given, &data, index, FUEL * 8);
             let same = match (&want, &got) {
                 (Outcome::Trapped(x, _), Outcome::Trapped(y, _)) => x == y,
                 (Outcome::Returned(_), Outcome::Returned(_)) => true,

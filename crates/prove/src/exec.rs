@@ -2257,7 +2257,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
 
     fn intrinsic(&mut self, op: Intrinsic, targs: Tys, v: &[T], ty: Ty) -> T {
-        if matches!(op, Intrinsic::Trap | Intrinsic::Unreachable) {
+        if matches!(op, Intrinsic::Trap | Intrinsic::TrapElsewhere | Intrinsic::Unreachable) {
             self.dead = true;
             return JUNK;
         }

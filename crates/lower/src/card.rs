@@ -4,7 +4,7 @@ use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, Span, Symbol};
 use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, Tongue, Vulkan};
-use dream_ir::{Builder, Callee, CastOp, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
+use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::{DefId, Ty, TyKind};
 use std::sync::Arc;
@@ -181,6 +181,10 @@ impl<'a> Cx<'a> {
                     });
                     sig.params.push(Param::new(Type::I32));
                 }
+                "lane" | "group" => {
+                    inputs.push(if name == "lane" { Input::Lane } else { Input::Group });
+                    sig.params.push(Param::new(Type::I32));
+                }
                 "x" | "y" => {
                     inputs.push(Input::Pixel((name == "y") as u8));
                     sig.params.push(Param::new(Type::F32));
@@ -242,8 +246,10 @@ impl<'a> Cx<'a> {
                 sig.rets.insert(0, Type::B1);
             }
         }
-        let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort);
+        let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
         let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s))?;
+        let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
+        inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
         let mut ready = dream_gpu::ready(&joined, shader, tongue == Some(Tongue::Metal))?;
         if matches!(sort, Sort::Fragment) {
             ready.leaves_early(0);
@@ -271,7 +277,12 @@ impl<'a> Cx<'a> {
                         Some(Access::Shares) => 3,
                     });
                 }
+                if let Input::Shared { access, .. } = i {
+                    *access = used.unwrap_or(Access::Reads);
+                }
             }
+            let settled = ready.settled(&inputs)?;
+            let ready = settled.as_ref().unwrap_or(ready);
             let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
             let stops = matches!(sort, Sort::Kernel) && ready.stops() > 0;
             facts[0] = pushed as u8;
@@ -313,7 +324,7 @@ impl<'a> Cx<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn entry(&self, module: &mut Module, own: FuncId, sig: Sig, params: &[dream_thir::Param], seen: &[Leaf], to: Option<Lay>, made: &[Leaf], sort: Sort) -> FuncId {
+    fn entry(&self, module: &mut Module, own: FuncId, sig: Sig, params: &[dream_thir::Param], seen: &[Leaf], to: Option<Lay>, made: &[Leaf], sort: Sort, group: u32) -> FuncId {
         let id = module.declare("shader", sig.clone(), FuncAttrs::default());
         let narrow = module.narrow;
         let rets = module.decls[own].sig.rets.clone();
@@ -341,8 +352,14 @@ impl<'a> Cx<'a> {
                     result = room(&mut b, to.unwrap());
                     args.push(result);
                 }
-                _ => {
-                    args.push(b.param(at));
+                name => {
+                    let v = b.param(at);
+                    if name == "lane" {
+                        let n = b.iconst(Type::I32, group as i64);
+                        let c = b.ins(Inst::Cmp(Cc::Ult, v, n));
+                        b.emit(Inst::Assume(c));
+                    }
+                    args.push(v);
                     at += 1;
                 }
             }

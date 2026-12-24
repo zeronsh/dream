@@ -1,11 +1,13 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, addr_of_mut, card_call, card_early, card_made, int_to_ptr, mut_slice_from_raw, on_card, size_of, slice_from_raw, slice_ptr, str_bytes, str_from_bytes
+    addr_of, addr_of_mut, atomic_change, blank, card_call, card_early, card_made, int_to_ptr, mut_slice_from_raw, on_card, size_of, slice_from_raw,
+    slice_ptr, str_bytes, str_from_bytes, trap_elsewhere
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
-use std.mem.Plain
-use std.rt.panic
+use std.mem.{Plain, dangling}
+use std.num.Num
+use std.rt.{panic, report}
 pub use std.sync.Atomics
 use std.sync.{Cells, atomics_at}
 use std.vec.Vec
@@ -107,6 +109,311 @@ pub fn own_corner(vertex: u32, instance: u32) -> Corner { Corner { vertex, insta
 @internal
 @inline
 pub fn own_pixel(x: f32, y: f32, is_front: bool) -> Pixel { Pixel { x, y, is_front } }
+
+@sealed
+pub struct Lane<const N: usize> {
+    pub index: u32
+    pub run: u32
+    invariant index as usize < N
+}
+
+impl<const N: usize> Copy for Lane<N> {}
+
+@sealed
+pub struct Group<const N: usize> {
+    index: u32
+    count: u32
+    own: Own<Lane<N>>
+}
+
+@sealed
+struct Own<T> { all: T }
+
+impl<T: Copy> Copy for Own<T> {}
+
+@sealed
+pub struct Lanes<T, const N: usize> { of: Own<[T; N]> }
+
+@sealed
+@shared
+pub struct Shared<T, const N: usize> { first: ptr<T>, of: Own<[T; N]> }
+
+@sealed
+@shared
+pub struct Tally<const N: usize> {
+    places: Own<[u32]>
+    invariant places.all.len == N
+}
+
+@internal
+@inline
+pub fn own_group<const N: usize>(index: u32, count: u32, lane: u32) -> Group<N>
+    requires lane as usize < N
+{
+    Group { index, count, own: Own { all: Lane { index: lane, run: index *% (N as u32) +% lane } } }
+}
+
+@internal
+@inline
+fn start() { card_call<(), ()>("gpu.start", ()) }
+
+@internal
+@inline
+fn meet() { card_call<(), ()>("gpu.meet", ()) }
+
+@internal
+@inline
+fn room<T, const N: usize>() -> ptr<T> {
+    card_call<(usize, usize), ptr<T>>("gpu.room", (N * size_of<T>(), size_of<T>()))
+}
+
+impl<const N: usize> Lane<N> {
+    @inline
+    pub fn part_of<T>(self, values: [T], each: u32) -> [T] from values
+        requires each > 0
+    {
+        let len = values.len as u32
+        let first = if self.run > len / each { len } else { self.run *% each }
+        slice_from_raw(slice_ptr(values).add(first as usize), (len - first).min(each) as usize)
+    }
+}
+
+impl<const N: usize> Group<N> {
+    pub fn of(index: u32, count: usize) -> Group<N>
+        requires N > 0
+    {
+        own_group<N>(index, length(count), 0)
+    }
+    @inline
+    fn lane_at(self, k: usize) -> Lane<N>
+        requires k < N
+    {
+        Lane { index: k as u32, run: self.index *% (N as u32) +% (k as u32) }
+    }
+    @inline
+    @parallel
+    pub fn each<T: Plain>(self, run: fn(Lane<N>) -> T) -> Lanes<T, N> {
+        var all: [T; N] = blank()
+        if on_card() {
+            start()
+            let own = run(self.own.all)
+            meet()
+            addr_of_mut(mut all).cast<T>().store(own)
+        } else {
+            for k in 0..N { all[k] = run(self.lane_at(k)) }
+        }
+        Lanes { of: Own { all } }
+    }
+    @inline
+    @parallel
+    pub fn share<T: Plain>(self, run: fn(Lane<N>) -> T) -> Shared<T, N> {
+        if on_card() {
+            let first = room<T, N>()
+            start()
+            let own = run(self.own.all)
+            meet()
+            start()
+            first.add(self.own.all.index as usize).store(own)
+            meet()
+            return Shared { first, of: Own { all: blank() } }
+        }
+        Shared { first: dangling(), of: self.each(run).of }
+    }
+    @inline
+    @parallel
+    pub fn change<T: Plain>(self, mut shared: Shared<T, N>, run: fn(Lane<N>, mut T)) {
+        if on_card() {
+            meet()
+            start()
+            run(self.own.all, mut shared.first.add(self.own.all.index as usize).place())
+            meet()
+        } else {
+            for k in 0..N { run(self.lane_at(k), mut shared.of.all[k]) }
+        }
+    }
+    @inline
+    @parallel
+    pub fn run(self, run: fn(Lane<N>)) {
+        if on_card() {
+            start()
+            run(self.own.all)
+            meet()
+        } else {
+            for k in 0..N { run(self.lane_at(k)) }
+        }
+    }
+    @inline
+    @parallel
+    pub fn tally<const M: usize>(self, run: fn(Lane<N>, Tally<M>)) -> Shared<u32, M> {
+        if on_card() {
+            let first = room<u32, M>()
+            var k = self.own.all.index as usize
+            meet()
+            start()
+            while k < M {
+                first.add(k).store(0)
+                k += N
+            }
+            meet()
+            start()
+            run(self.own.all, Tally { places: Own { all: slice_from_raw(first, M) } })
+            meet()
+            return Shared { first, of: Own { all: blank() } }
+        }
+        var all = [0u32; M]
+        for k in 0..N { run(self.lane_at(k), Tally<M> { places: Own { all } }) }
+        Shared { first: dangling(), of: Own { all } }
+    }
+}
+
+impl<const N: usize> Group<N> {
+    @inline
+    @parallel
+    pub fn fold<T: Plain>(self, parts: Lanes<T, N>, join: fn(T, T) -> T) -> T
+        requires N > 0
+    {
+        if on_card() {
+            let first = room<T, N>()
+            let me = self.own.all.index as usize
+            meet()
+            start()
+            first.add(me).store(parts.at(self.own.all))
+            meet()
+            var step = 1usize
+            while step < N {
+                start()
+                if me & (step * 2 -% 1) == 0 && (N & N -% 1 == 0 || me + step < N) {
+                    first.add(me).store(join(first.add(me).load(), first.add(me + step).load()))
+                }
+                meet()
+                step *= 2
+            }
+            return first.load()
+        }
+        var all = parts.of.all[0]
+        for k in 1..N { all = join(all, parts.of.all[k]) }
+        all
+    }
+    @inline
+    @parallel
+    pub fn scan<T: Plain>(self, parts: Lanes<T, N>, first: T, join: fn(T, T) -> T) -> (Lanes<T, N>, T)
+        requires N > 0
+    {
+        var all: [T; N] = blank()
+        var sum = first
+        if on_card() {
+            let place = room<T, N>()
+            let me = self.own.all.index as usize
+            meet()
+            start()
+            place.add(me).store(parts.at(self.own.all))
+            meet()
+            var step = 1usize
+            while step < N {
+                start()
+                if me & step != 0 { place.add(me).store(join(place.add((me | step -% 1) -% step).load(), place.add(me).load())) }
+                meet()
+                step *= 2
+            }
+            addr_of_mut(mut all).cast<T>().store(if me == 0 { first } else { join(first, place.add(me -% 1).load()) })
+            sum = join(first, place.add(N - 1).load())
+        } else {
+            for k in 0..N {
+                all[k] = sum
+                sum = join(sum, parts.of.all[k])
+            }
+        }
+        (Lanes { of: Own { all } }, sum)
+    }
+    @inline
+    @parallel
+    pub fn sum<T: Plain + Num>(self, parts: Lanes<T, N>) -> T
+        requires N > 0
+    {
+        self.fold(parts, |a, b| a + b)
+    }
+    @inline
+    @parallel
+    pub fn sums_before<T: Plain + Num>(self, parts: Lanes<T, N>) -> (Lanes<T, N>, T)
+        requires N > 0
+    {
+        self.scan(parts, T.from_int(0), |a, b| a + b)
+    }
+    @inline
+    @parallel
+    pub fn deal<T: Plain + Default, const M: usize>(self, run: fn(Lane<N>, Scatter<T>)) -> Shared<T, M> {
+        if on_card() {
+            let first = room<T, M>()
+            var k = self.own.all.index as usize
+            meet()
+            start()
+            while k < M {
+                first.add(k).store(T.default())
+                k += N
+            }
+            meet()
+            start()
+            run(self.own.all, Scatter { places: Own { all: slice_from_raw(first, M) } })
+            meet()
+            return Shared { first, of: Own { all: blank() } }
+        }
+        var all = [T.default(); M]
+        for k in 0..N { run(self.lane_at(k), Scatter { places: Own { all } }) }
+        Shared { first: dangling(), of: Own { all } }
+    }
+}
+
+impl<T: Plain, const N: usize> Lanes<T, N> {
+    @inline
+    pub fn at(self, lane: Lane<N>) -> T {
+        if on_card() { addr_of(self.of.all).cast<T>().load() } else { self.of.all[lane.index] }
+    }
+}
+
+impl<T: Plain, const N: usize> Shared<T, N> {
+    @inline
+    @checked
+    pub fn at(self, index: u32) -> T
+        requires index as usize < N
+    {
+        if on_card() { self.first.add(index as usize).load() } else { self.of.all[index] }
+    }
+}
+
+impl<const N: usize> Tally<N> {
+    @inline
+    @checked
+    pub fn add(self, index: u32, by: u32)
+        requires index as usize < N
+    {
+        atomic_change<u32, 0, 0>(slice_ptr(self.places.all).add(index as usize), by)
+    }
+}
+
+@sealed
+@shared
+pub struct Scatter<T> { places: Own<[T]> }
+
+@internal
+@inline
+pub fn scattered<T>(room: Room<T>, len: u32) -> Scatter<T> from room {
+    Scatter { places: Own { all: all_of(room, len) } }
+}
+
+impl<T: Plain> Scatter<T> {
+    pub fn into(mut values: [T]) -> Scatter<T> from values {
+        Scatter { places: Own { all: slice_from_raw(slice_ptr(values), values.len) } }
+    }
+    @inline
+    pub fn len(self) -> u32 { self.places.all.len as u32 }
+    @inline
+    @checked
+    pub fn put(self, index: u32, value: T)
+        requires index as usize < self.places.all.len
+    {
+        slice_ptr(self.places.all).add(index as usize).store(value)
+    }
+}
 
 @derive(Eq)
 pub enum Shape {
@@ -217,7 +524,8 @@ pub fn put_word(address: usize, word: u32) { int_to_ptr<u32>(address).store(word
 @raw
 pub fn trouble_of(troubles: str, number: u32) -> never {
     let line = troubles.lines().nth(number as usize - 1) else { "a panic" }
-    panic("{line}, on the graphics card")
+    report("{line}, on the graphics card")
+    trap_elsewhere()
 }
 
 impl Shader {
@@ -422,6 +730,26 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     if p.mode is Mut && !is_kernel {
         fail wrong("only a `@shader.kernel` changes what lies in buffers", p.span)
     }
+    if is_ours(ty, "Scatter") {
+        if !(p.mode is Read) {
+            fail wrong("a `Scatter` is changed through its method `put`: take it without `mut`", p.span)
+        }
+        if !is_kernel { fail wrong("only a `@shader.kernel` changes what lies in buffers", p.span) }
+        let of = ty.args[0]
+        return Part {
+            room: quote { $room: OwnRoom<$of>, },
+            passed: quote { scattered($room, g.$len) },
+            field: quote { $len: u32, },
+            value: quote { $len: length(count_in<$of, $holds>($name)), },
+            generic: quote { $holds: Kept<$of> },
+            param: quote { mut $name: $holds, },
+            again: quote { mut $name },
+            place: quote { changed_by<$of, $holds>(mut $name) },
+            is_picture: false,
+            from: name,
+            has: nothing
+        }
+    }
     if is_slice(ty) {
         let of = ty.args[0]
         if p.mode is Mut {
@@ -565,10 +893,31 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     let (thing, given, glue) = names(item)
     var parts: Vec<Part> = []
     var passed: Vec<Code> = []
+    let is_grouped = item.params.iter().any(|p| is_ours(p.ty.unwrap(), "Group"))
+    let first = if is_grouped { quote { lane: u32, group: u32 } } else { quote { index: u32 } }
+    let unused = if is_grouped { quote {
+        if lane >= $(Code.int(group as i64)) { return }
+        if group >= g.count / $(Code.int(group as i64)) + min(g.count % $(Code.int(group as i64)), 1) { return }
+    } } else { quote { if index >= g.count { return } } }
+    let whole_groups = if is_grouped {
+        quote { count.div_ceil($(Code.int(group as i64))) * $(Code.int(group as i64)) }
+    } else {
+        quote { count }
+    }
     for (i, p) in item.params.iter().enumerate() {
         if is_ours(p.ty.unwrap(), "At") {
             passed.push(quote { own_at(index, g.count) })
             continue
+        }
+        if is_ours(p.ty.unwrap(), "Group") {
+            if p.ty.unwrap().args[0].text != size.text {
+                fail wrong("`@shader.kernel({size.text})` starts {size.text} runs together, and this is a group of {p.ty.unwrap().args[0].text}", p.span)
+            }
+            passed.push(quote { own_group<$(Code.int(group as i64))>(group, g.count, lane) })
+            continue
+        }
+        if is_grouped && p.mode is Mut {
+            fail wrong("the runs of a `Group` go through a kernel together, so none has places of its own: take `Scatter<T>` and say where each value goes", p.span)
         }
         let part = part_of(p, i, true)?
         passed.push(part.passed)
@@ -589,9 +938,9 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     let beside = quote {
         @ordered
         pub struct $given { count: u32, $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
-        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) index: u32) {
+        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) $first) {
             let g = whole(given)
-            if index >= g.count { return }
+            $unused
             $(Code.ident(item.name))($(passed.join(", ")))
         }
         pub struct $thing {}
@@ -606,7 +955,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                 } else {
                     $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
                 }
-                OwnRun { shader: move shader, count, places: $(places(parts)), given: move given }
+                OwnRun { shader: move shader, count: $whole_groups, places: $(places(parts)), given: move given }
             }
         }
     }

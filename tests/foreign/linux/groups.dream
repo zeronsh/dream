@@ -1,0 +1,240 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+use gpu.vulkan.{Buffer, Gpu}
+
+const LANES: u32 = 256
+const EACH: u32 = 4
+const PART: u32 = LANES * EACH
+const MANY: u32 = 16
+
+@inline
+fn sum_of(values: [u32]) -> u32 {
+    var sum = 0u32
+    for x in values { sum +%= x }
+    sum
+}
+
+@shader.kernel(256)
+fn summed(group: Group<256>, values: [u32], sums: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, MANY)))
+    let all = group.fold(own, |a, b| a +% b)
+    group.run(|k| if k.index == 0 { sums.put(group.index, all) })
+}
+
+@shader.kernel(256)
+fn spread(group: Group<256>, values: [u32], before: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, MANY)))
+    let (starts, _) = group.scan(own, before[group.index], |a, b| a +% b)
+    group.run(|k| {
+        var sum = starts.at(k)
+        for (i, x) in k.part_of(values, MANY).iter().enumerate() {
+            sum +%= x
+            out.put(k.run *% MANY +% i as u32, sum)
+        }
+    })
+}
+
+@inline
+fn one(digit: u32) -> [u32; 2] {
+    let by = 1u32 << (digit & 1) * 16
+    if digit < 2 { [by, 0] } else { [0, by] }
+}
+
+@inline
+fn of(all: [u32; 2], digit: u32) -> u32 { all[digit >> 1 & 1] >> (digit & 1) * 16 & 0xffff }
+
+@inline
+fn below(all: [u32; 2], digit: u32) -> u32 {
+    let sums = [0, of(all, 0), of(all, 0) +% of(all, 1), of(all, 0) +% of(all, 1) +% of(all, 2)]
+    sums[digit & 3]
+}
+
+@inline
+fn digit(key: u32, shift: u32) -> u32 { key >> (shift & 31) & 15 }
+
+@shader.kernel(256)
+fn counted(group: Group<256>, shift: u32, groups: u32, keys: [u32], counts: Scatter<u32>) {
+    let found = group.tally<16>(|k, tally| {
+        for key in k.part_of(keys, EACH) { tally.add(digit(key, shift), 1) }
+    })
+    group.run(|k| if k.index < 16 { counts.put(k.index * groups + group.index, found.at(k.index)) })
+}
+
+@shader.kernel(256)
+fn moved(group: Group<256>, shift: u32, groups: u32, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    var own = group.each(|k| {
+        var own = [u32.MAX; 4]
+        for (i, key) in k.part_of(keys, EACH).iter().enumerate() { own[i] = key }
+        own
+    })
+    for turn in 0u32..2 {
+        let at = shift + turn * 2
+        let found = group.each(|k| {
+            var all = [0u32; 2]
+            for key in own.at(k) { all = all +% one(key >> (at & 31) & 3) }
+            all
+        })
+        let (before, all) = group.scan(found, [0u32; 2], |a, b| a +% b)
+        let dealt = group.deal<u32, 1024>(|k, out| {
+            var next = before.at(k)
+            for key in own.at(k) {
+                let two = key >> (at & 31) & 3
+                out.put(below(all, two) +% of(next, two), key)
+                next = next +% one(two)
+            }
+        })
+        own = group.each(|k| {
+            var own = [0u32; 4]
+            for i in 0u32..4 { own[i] = dealt.at(k.index * 4 + i) }
+            own
+        })
+    }
+    let firsts = group.tally<16>(|k, tally| for key in own.at(k) { tally.add(digit(key, shift), 1) })
+    let (before, _) = group.scan(group.each(|k| if k.index < 16 { firsts.at(k.index) } else { 0 }), 0, |a, b| a +% b)
+    let places = group.share(|k| if k.index < 16 { starts[k.index * groups + group.index] -% before.at(k) } else { 0 })
+    group.run(|k| {
+        let mine = own.at(k)
+        for i in 0u32..4 {
+            let here = k.index * 4 + i
+            if group.index * PART + here < keys.len as u32 { out.put(places.at(digit(mine[i], shift)) +% here, mine[i]) }
+        }
+    })
+}
+
+@shader.kernel(64)
+fn mixed(group: Group<64>, from: [u32], out: Scatter<u32>) {
+    var room = group.share(|k| from[k.run])
+    for turn in 1u32..4 {
+        let seen = group.each(|k| room.at((k.index + turn) % 64))
+        group.change(mut room, |k, mut x| x = x *% 3 +% seen.at(k))
+    }
+    let odd = group.tally<5>(|k, tally| if room.at(k.index) & 1 != 0 { tally.add(k.index % 5, k.index) })
+    let most = group.fold(group.each(|k| room.at(k.index)), |a, b| a.max(b))
+    let small = group.sum(group.each(|k| k.index & 3))
+    let (before, all) = group.sums_before(group.each(|k| k.index))
+    group.run(|k| out.put(k.run, match k.index {
+        0 => most
+        1 => small
+        2 => all
+        3..8 => odd.at(k.index - 3)
+        _ => room.at(k.index) ^ before.at(k)
+    }))
+}
+
+@shader.kernel(64)
+fn halved(group: Group<64>, from: [u32], out: Scatter<u32>) {
+    var room = group.share(|k| from[k.run])
+    var turns = 0u32
+    while group.fold(group.each(|k| room.at(k.index)), |a, b| a.max(b)) > 1000 && turns < 40 {
+        group.change(mut room, |k, mut x| x = x / 2 +% k.index)
+        turns += 1
+    }
+    if room.at(5) & 1 != 0 { group.change(mut room, |k, mut x| x += 1) }
+    group.run(|k| out.put(k.run, room.at(k.index) *% 64 +% turns))
+}
+
+fn pass(gpu: Gpu, shift: u32, count: usize, from: Buffer<u32>, mut counts: Buffer<u32>, mut into: Buffer<u32>)
+    needs Foreign, Alloc
+{
+    let groups = count.div_ceil(PART as usize)
+    var work = gpu.begin().compute()
+    work.run(counted.times(groups * 256, shift, groups as u32, from, mut counts))
+    work.end().send()
+    var back = [0u32; 512]
+    gpu.read(counts, mut back)
+    starts_of(mut back)
+    var work = gpu.begin().compute()
+    work.run(moved.times(groups * 256, shift, groups as u32, from, back[..(groups * 16).min(512)], mut into))
+    work.end().send()
+}
+
+fn starts_of(mut counts: [u32]) {
+    var at = 0u32
+    for c in mut counts {
+        let n = c
+        c = at
+        at +%= n
+    }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let count = 20003
+    var values: Vec<u32> = []
+    var x = 1u32
+    for _ in 0..count {
+        x = x *% 1664525 +% 1013904223
+        values.push(x ^ x >> 13)
+    }
+    let there = gpu.buffer(values)
+    defer there.close()
+
+    var wanted = values.clone()
+    var sum = 0u32
+    for x in mut wanted {
+        sum +%= x
+        x = sum
+    }
+    let groups = count.div_ceil((LANES * MANY) as usize)
+    var sums = gpu.buffer([0u32; 8])
+    defer sums.close()
+    var out = gpu.buffer(values)
+    defer out.close()
+    gpu.run(summed.times(groups * 256, there, mut sums))
+    var parts = [0u32; 8]
+    gpu.read(sums, mut parts)
+    var here = [0u32; 8]
+    for i in 0..groups { summed(Group.of(i as u32, count), values, Scatter.into(mut here)) }
+    Out.println("sums are the same: {parts == here}")
+    starts_of(mut parts)
+    gpu.run(spread.times(groups * 256, there, parts, mut out))
+    var got = values.clone()
+    gpu.read(out, mut got)
+    Out.println("prefix sums on the card: {got == wanted}")
+    got.fill(0)
+    for i in 0..groups { spread(Group.of(i as u32, count), values, parts, Scatter.into(mut got)) }
+    Out.println("prefix sums on the processor: {got == wanted}")
+
+    wanted = values.clone()
+    wanted.sort()
+    var counts = gpu.buffer([0u32; 512])
+    defer counts.close()
+    var a = gpu.buffer(values)
+    defer a.close()
+    var b = gpu.buffer(values)
+    defer b.close()
+    for turn in 0u32..8 {
+        if turn & 1 == 0 { pass(gpu, turn * 4, count, a, mut counts, mut b) } else { pass(gpu, turn * 4, count, b, mut counts, mut a) }
+    }
+    gpu.read(a, mut got)
+    Out.println("sorted on the card: {got == wanted}")
+    let blocks = count.div_ceil(PART as usize)
+    var (from, to) = (values.clone(), values.clone())
+    for turn in 0u32..8 {
+        var held = [0u32; 512]
+        for i in 0..blocks { counted(Group.of(i as u32, count), turn * 4, blocks as u32, from, Scatter.into(mut held)) }
+        starts_of(mut held)
+        for i in 0..blocks { moved(Group.of(i as u32, count), turn * 4, blocks as u32, from, held, Scatter.into(mut to)) }
+        swap(mut from, mut to)
+    }
+    Out.println("sorted on the processor: {from == wanted}")
+
+    var few = gpu.buffer([0u32; 256])
+    defer few.close()
+    gpu.run(mixed.times(256, there, mut few))
+    var (card, own) = ([0u32; 256], [0u32; 256])
+    gpu.read(few, mut card)
+    for i in 0u32..4 { mixed(Group.of(i, 256), values, Scatter.into(mut own)) }
+    Out.println("mixed are the same: {card == own} {own[..8]:?}")
+    gpu.run(halved.times(256, there, mut few))
+    gpu.read(few, mut card)
+    for i in 0u32..4 { halved(Group.of(i, 256), values, Scatter.into(mut own)) }
+    Out.println("halved are the same: {card == own} {own[..4]:?}")
+}

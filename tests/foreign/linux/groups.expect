@@ -1,0 +1,7 @@
+sums are the same: true
+prefix sums on the card: true
+prefix sums on the processor: true
+sorted on the card: true
+sorted on the processor: true
+mixed are the same: true [4213917082, 96, 2016, 185, 227, 108, 271, 199]
+halved are the same: true [7831, 12311, 16855, 23511]

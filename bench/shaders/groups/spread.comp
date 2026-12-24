@@ -1,0 +1,19 @@
+#version 450
+layout(local_size_x=256) in;
+layout(set=0,binding=3,std430) readonly buffer P { uint count; } p;
+layout(set=0,binding=0,std430) readonly buffer A { uint values[]; };
+layout(set=0,binding=1,std430) readonly buffer B { uint before[]; };
+layout(set=0,binding=2,std430) writeonly buffer C { uint outs[]; };
+shared uint part[256];
+void main() {
+    uint l = gl_LocalInvocationIndex, first = gl_GlobalInvocationID.x * 16u, many = min(p.count - min(first, p.count), 16u), sum = 0u;
+    for (uint i = 0u; i < many; i++) sum += values[first + i];
+    part[l] = sum;
+    barrier();
+    for (uint step_ = 1u; step_ < 256u; step_ <<= 1) {
+        if ((l & step_) != 0u) part[l] += part[(l | (step_ - 1u)) - step_];
+        barrier();
+    }
+    sum = before[gl_WorkGroupID.x] + (l == 0u ? 0u : part[l - 1u]);
+    for (uint i = 0u; i < many; i++) { sum += values[first + i]; outs[first + i] = sum; }
+}

@@ -4,7 +4,8 @@ use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
 use crate::rounds::{Round, rounds};
 use crate::shapes::{At, Shape};
 use crate::tree::{Cond, Step};
-use dream_base::FxHashMap;
+use crate::meet::read_by_all;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Inst, InstId, RmwOp, Type, UnOp, Value};
 use std::fmt::Write;
 
@@ -32,6 +33,7 @@ struct Writer<'a> {
     counted: Vec<Value>,
     alike: Alike,
     reads_anew: bool,
+    read_by_all: FxHashSet<InstId>,
 }
 
 pub const NEAR: u32 = 16;
@@ -52,7 +54,7 @@ pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
             next += 1;
         }
     }
-    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: if to == Metal { alike(s) } else { Default::default() }, reads_anew: false };
+    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: if to == Metal { alike(s) } else { Default::default() }, reads_anew: false, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
     w.body()?;
     let body = std::mem::take(&mut w.out);
     w.head(name);
@@ -100,6 +102,7 @@ impl Writer<'_> {
         match h {
             Home::Buffer(p) if self.reads_anew => format!("((device volatile {}*)b{p})", self.element_name(p)),
             Home::Buffer(p) => format!("b{p}"),
+            Home::Shared(p) => format!("w{p}"),
             Home::Given => "g".into(),
             Home::Slot(s) => format!("s{}", s.0),
             Home::Global(g) => format!("t{}", g.0),
@@ -184,6 +187,7 @@ impl Writer<'_> {
             }
         }
         let mut entry: Vec<String> = vec![];
+        let mut shared = vec![];
         let group = s.face.group;
         let mut pictures = vec![];
         for i in &s.face.inputs {
@@ -203,6 +207,15 @@ impl Writer<'_> {
                             Access::Writes => format!("device {ty}* b{place} [[buffer({place})]]"),
                             Access::Shares => format!("device atomic_uint* b{place} [[buffer({place})]]"),
                         });
+                    }
+                }
+                Input::Shared { place, access, .. } => {
+                    let Some(shape) = s.shape(Home::Shared(*place)) else { continue };
+                    let (n, plain) = (s.shared_words(*place), self.ty(shape.parts[0].ty));
+                    if to == Wgsl {
+                        _ = writeln!(o, "var<workgroup> w{place}: array<{}, {n}>;", if *access == Access::Shares { "atomic<u32>" } else { plain });
+                    } else {
+                        shared.push(format!("  threadgroup {} w{place}[{n}];\n", if *access == Access::Shares { "atomic_uint" } else { plain }));
                     }
                 }
                 Input::Picture { place } => {
@@ -270,6 +283,10 @@ impl Writer<'_> {
         if has(Input::Index) || is_told && matches!(s.face.stage, Stage::Kernel(_)) {
             entry.push(if to == Wgsl { "@builtin(global_invocation_id) id: vec3<u32>".into() } else { "uint index [[thread_position_in_grid]]".into() });
         }
+        if has(Input::Group) {
+            entry.push(if to == Wgsl { "@builtin(workgroup_id) group_id: vec3<u32>".into() } else { "uint group [[threadgroup_position_in_grid]]".into() });
+        }
+        builtin(Input::Lane, "@builtin(local_invocation_index) lane: u32", "uint lane [[thread_index_in_threadgroup]]", &mut entry);
         let entry = entry.join(", ");
         match (to, s.face.stage) {
             (Wgsl, Stage::Kernel(n)) => {
@@ -279,12 +296,21 @@ impl Writer<'_> {
                     _ = writeln!(o, "  let index = id.x + id.y * {}u;", n * MOST_GROUPS);
                 }
             }
-            (Metal, Stage::Kernel(_)) => _ = writeln!(o, "kernel void {name_of}({entry}) {{"),
+            (Metal, Stage::Kernel(n)) => {
+                if s.face.inputs.contains(&Input::Lane) {
+                    _ = writeln!(o, "[[max_total_threads_per_threadgroup({n})]]");
+                }
+                _ = writeln!(o, "kernel void {name_of}({entry}) {{");
+            }
             (Wgsl, Stage::Vertex) => _ = writeln!(o, "@vertex\nfn {name_of}({entry}) -> Out {{"),
             (Metal, Stage::Vertex) => _ = writeln!(o, "vertex Out {name_of}({entry}) {{"),
             (Wgsl, Stage::Fragment) => _ = writeln!(o, "@fragment\nfn {name_of}({entry}) -> @location(0) vec4<f32> {{"),
             (Metal, Stage::Fragment) => _ = writeln!(o, "fragment half4 {name_of}({entry}) {{"),
         }
+        if to == Wgsl && has(Input::Group) {
+            _ = writeln!(o, "  let group = group_id.x + group_id.y * {MOST_GROUPS}u;");
+        }
+        shared.iter().for_each(|x| o.push_str(x));
         for (h, shape) in &s.homes {
             let ty = &shape.parts[0].ty;
             if let Home::Slot(slot) = h {
@@ -522,6 +548,8 @@ impl Writer<'_> {
                 let Def::Param(_, k) = self.s.f.values[v].def else { unreachable!() };
                 Ok(match self.s.face.inputs[k as usize] {
                     Input::Index => "index".into(),
+                    Input::Group => "group".into(),
+                    Input::Lane => "lane".into(),
                     Input::Vertex => if self.to == Wgsl { "vertex".into() } else { "vertex_".into() },
                     Input::Instance => "instance".into(),
                     Input::Pixel(k) => format!("seen.at.{}", letters(k as usize)),
@@ -531,7 +559,7 @@ impl Writer<'_> {
                         if l.parts == 1 { format!("seen.l{location}") } else { format!("seen.l{location}.{}", letters(part as usize)) }
                     }
                     Input::Picture { place } => format!("p{place}"),
-                    Input::Buffer { .. } | Input::Given => return Err(no_such(&Inst::Nop)),
+                    Input::Buffer { .. } | Input::Shared { .. } | Input::Given => return Err(no_such(&Inst::Nop)),
                 })
             }
             How::Inline => {
@@ -630,6 +658,10 @@ impl Writer<'_> {
                 });
                 return Ok(());
             }
+            Inst::Call(..) if s.meets(&node.op) => {
+                self.line(if self.to == Wgsl { "workgroupBarrier();" } else { "threadgroup_barrier(mem_flags::mem_threadgroup);" });
+                return Ok(());
+            }
             Inst::Call(..) if node.count != 1 => {
                 if node.results().all(|r| s.how[r] == How::Unused) {
                     return Ok(());
@@ -716,11 +748,20 @@ impl Writer<'_> {
         }
         Ok(if above == TIGHT { format!("({out})") } else { out })
     }
+    fn is_read_by_all(&self, i: InstId) -> bool {
+        let of = &self.s.whole_of;
+        self.read_by_all.contains(&i) || of.get(&i).is_some_and(|(k, _)| self.read_by_all.iter().any(|j| of.get(j).is_some_and(|x| x.0 == *k)))
+    }
     fn read(&mut self, i: InstId, place: impl FnOnce(&mut Self) -> Result<String, Refusal>) -> Result<String, Refusal> {
         let was = std::mem::replace(&mut self.reads_anew, self.alike.read_anew.contains(&i));
         let place = place(self);
         self.reads_anew = was;
-        place
+        if !self.is_read_by_all(i) {
+            return place;
+        }
+        let place = place?;
+        let (whole, part) = place.split_at(place.len() - if [".x", ".y", ".z", ".w"].iter().any(|p| place.ends_with(p)) { 2 } else { 0 });
+        Ok(format!("workgroupUniformLoad(&{whole}){part}"))
     }
     fn part(&mut self, at: &At) -> Result<String, Refusal> {
         let s = self.s;
@@ -888,7 +929,7 @@ impl Writer<'_> {
                     Some((k, lane)) => format!("w{k}.{}", letters(*lane as usize)),
                     None => self.read(i, |w| w.place(p))?,
                 };
-                if s.is_shared(at.home) {
+                if s.is_shared(at.home) && !self.is_read_by_all(i) {
                     place = self.atomic_load(&place);
                 }
                 let kind = s.kind(&at);

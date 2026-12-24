@@ -763,6 +763,9 @@ pub fn stack_need<F>(f: F) -> usize
 @intrinsic("trap")
 pub fn trap() -> never
 
+@intrinsic("trap_elsewhere")
+pub fn trap_elsewhere() -> never
+
 @intrinsic("unreachable")
 pub fn unreachable() -> never
     requires false

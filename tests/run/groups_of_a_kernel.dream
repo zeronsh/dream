@@ -1,0 +1,64 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+@inline
+fn sum_of(values: [u32]) -> u32 {
+    var sum = 0u32
+    for x in values { sum +%= x }
+    sum
+}
+
+@shader.kernel(16)
+fn spread(group: Group<16>, values: [u32], before: [u32], out: Scatter<u32>) {
+    let own = group.each(|k| sum_of(k.part_of(values, 3)))
+    let (starts, _) = group.scan(own, before[group.index], |a, b| a +% b)
+    group.run(|k| {
+        var sum = starts.at(k)
+        for (i, x) in k.part_of(values, 3).iter().enumerate() {
+            sum +%= x
+            out.put(k.run * 3 + i as u32, sum)
+        }
+    })
+}
+
+@shader.kernel(16)
+fn sorted(group: Group<16>, from: [u32], out: Scatter<u32>) {
+    var room = group.share(|k| if k.run < from.len as u32 { from[k.run] } else { u32.MAX })
+    for turn in 0u32..16 {
+        let seen = group.each(|k| {
+            let other = if (k.index ^ turn) & 1 == 0 { k.index + 1 } else { k.index -% 1 }
+            if other >= 16 { room.at(k.index) } else if other > k.index { room.at(k.index).min(room.at(other)) } else { room.at(k.index).max(room.at(other)) }
+        })
+        group.change(mut room, |k, mut x| x = seen.at(k))
+    }
+    group.run(|k| if k.run < out.len() { out.put(k.run, room.at(k.index)) })
+}
+
+@shader.kernel(16)
+fn counted(group: Group<16>, values: [u32], out: Scatter<u32>) {
+    let counts = group.tally<4>(|k, tally| for x in k.part_of(values, 2) { tally.add(x % 4, 1) })
+    let most = group.fold(group.each(|k| if k.run < values.len as u32 { values[k.run] } else { 0 }), |a, b| a.max(b))
+    let spots = group.deal<u32, 32>(|k, spots| spots.put(k.index * 2 + 1, k.index))
+    let all = group.sum(group.each(|k| spots.at(k.index * 2) + spots.at(k.index * 2 + 1)))
+    group.run(|k| match k.index {
+        0..4 => out.put(k.index, counts.at(k.index))
+        4 => out.put(4, most)
+        5 => out.put(5, all)
+        _ => {}
+    })
+}
+
+fn main()
+    needs Out
+{
+    let values: [u32] = [5, 9, 1, 7, 7, 3, 12, 40, 8, 8, 2, 31, 6, 0, 19, 4, 11, 23, 90]
+    var sums = [0u32; 19]
+    spread(Group.of(0, 16), values, [100], Scatter.into(mut sums))
+    Out.println("{sums:?}")
+    var order = [0u32; 19]
+    for i in 0u32..2 { sorted(Group.of(i, 32), values, Scatter.into(mut order)) }
+    Out.println("{order:?}")
+    var found = [0u32; 6]
+    counted(Group.of(0, 16), values, Scatter.into(mut found))
+    Out.println("{found:?}")
+}

@@ -760,8 +760,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let f = self.b.cast(CastOp::IntToPtr, Type::PTR, v[0]);
                 self.b.call(dream_ir::Callee::Indirect(f, sig), &v[1..3], &[Type::I64])[0]
             }
-            I::Trap => {
+            I::Trap | I::TrapElsewhere => {
+                let here = self.b.span;
+                if op == I::TrapElsewhere {
+                    self.b.span = dream_base::Span::NONE;
+                }
                 self.b.trap(TrapCode::Panic);
+                self.b.span = here;
                 return self.dead_place(l);
             }
             I::Unreachable => {
@@ -1113,7 +1118,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         let mut parts = vec![];
-        if crate::card::leaves(l, 0, &mut parts).is_err() {
+        if matches!(l.kind, Kind::Scalar) && l.n() == 1 && l.comps[0].ty.is_ptr() {
+            parts.push(crate::card::Leaf { ty: l.comps[0].ty, at: 0 });
+        } else if crate::card::leaves(l, 0, &mut parts).is_err() {
             self.unsupported("a function of the graphics card that returns something else than numbers");
             return self.dead_place(l);
         }

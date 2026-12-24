@@ -1,8 +1,12 @@
 mod ahead;
 mod alike;
 mod checks;
+mod brief;
 mod early;
+mod few;
+mod later;
 mod legal;
+mod meet;
 mod lent;
 mod numbers;
 mod places;
@@ -15,9 +19,11 @@ mod text;
 mod top;
 mod tree;
 mod turn;
+mod whole;
 mod words;
 
 pub use early::{Early, done_early};
+pub use few::choose_among_few;
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use shader::{Access, Input, Interface, Output, Stage};
 pub use spirv::Vulkan;
@@ -39,12 +45,14 @@ const BEFORE: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
 ];
-const MIDDLE: &[Pass] = &[
+const CHOOSING: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::IF_CONVERT,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
+];
+const MIDDLE: &[Pass] = &[
     dream_opt::loops::WRITE_OUT,
     control::CLEAN_CFG,
     promote::PROMOTE,
@@ -64,6 +72,17 @@ const AFTER: &[Pass] = &[
     ranges::RANGES,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
+    control::IF_CONVERT,
+    simplify::SIMPLIFY,
+    dce::DCE,
+    control::CLEAN_CFG,
+];
+
+const MENDED: &[Pass] = &[
+    simplify::SIMPLIFY,
+    control::CLEAN_CFG,
+    memory::MEMORY,
+    simplify::SIMPLIFY,
     control::IF_CONVERT,
     simplify::SIMPLIFY,
     dce::DCE,
@@ -98,8 +117,18 @@ pub struct Ready {
 pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Module, Refusal> {
     let whole = inline::joined(m, id, tells).map_err(|endless| Refusal { message: format!("calls `{}`, which calls itself", m.decls[endless.0].name), span: m.decls[endless.0].span })?;
     let mut out = Module { narrow: m.narrow, globals: m.globals.clone(), decls: m.decls.clone(), sigs: m.sigs.clone(), ..Module::default() };
+    let mut whole = whole;
+    let shares = meet::takes_rooms(m, &whole) || meet::meets(m, &whole);
+    if shares {
+        meet::let_phases_be_skipped(&mut out, &mut whole)?;
+    }
     out.bodies = dream_base::IndexVec::from_raw(m.bodies.iter().map(|_| None).collect());
     out.bodies[id] = Some(whole);
+    if shares {
+        optimize_with(&mut out, &Opts::default(), BEFORE);
+        brief::copy_what_is_read(out.bodies[id].as_mut().unwrap());
+        meet::give_rooms(&mut out, id)?;
+    }
     simplified(&mut out);
     Ok(out)
 }
@@ -107,6 +136,7 @@ pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Mo
 pub fn simplified(m: &mut Module) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     optimize_with(m, &Opts::default(), BEFORE);
+    let limits: Vec<ahead::Limits> = m.bodies.iter().flatten().map(ahead::limits).collect();
     let known: Vec<bool> = m.decls.iter().map(|d| d.name == KNOWN).collect();
     for f in m.bodies.iter_mut().flatten() {
         for i in 0..f.insts.len() {
@@ -120,14 +150,17 @@ pub fn simplified(m: &mut Module) {
         }
     }
     m.bodies.iter_mut().flatten().for_each(lent::read_in_place);
+    optimize_with(m, &Opts::default(), CHOOSING);
+    m.bodies.iter_mut().flatten().for_each(whole::parts_at_once);
     optimize_with(m, &Opts::default(), MIDDLE);
-    m.bodies.iter_mut().flatten().for_each(ahead::ask_for_all);
+    m.bodies.iter_mut().flatten().zip(&limits).for_each(|(f, l)| ahead::ask_for_all(f, l));
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     for _ in 0..ahead::LEVELS_WRITTEN_OUT {
         optimize_with(m, &Opts::default(), &[WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]);
     }
     m.bodies.iter_mut().flatten().for_each(ahead::ask_before_loops);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
+    m.bodies.iter_mut().flatten().for_each(later::store_after_checks);
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
@@ -136,6 +169,7 @@ pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal>
     let mut troubles = vec![];
     let mut module = legal::legal(m, id, puts_bytes, &mut troubles)?;
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
+    few::choose_among_few(f);
     checks::twins(f);
     checks::either(f);
     optimize_with(&mut module, &Opts::default(), AFTER);
@@ -152,7 +186,15 @@ pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal>
         }
     });
     numbers::take_no_more_than_there_is(&mut f);
+    let shares = meet::meets(&module, &f);
+    if shares {
+        meet::skip_what_failed(&module, &mut f);
+    }
     module.bodies[FuncId(0)] = Some(f);
+    if shares {
+        optimize_with(&mut module, &Opts::default(), MENDED);
+        module = legal::legal(&module, FuncId(0), puts_bytes, &mut troubles)?;
+    }
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     numbers::carry_as_numbers(f);
@@ -162,6 +204,16 @@ pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal>
 }
 
 impl Ready {
+    pub fn settled(&self, inputs: &[Input]) -> Result<Option<Ready>, Refusal> {
+        if !meet::meets(&self.module, self.function()) {
+            return Ok(None);
+        }
+        let mut module = self.module.clone();
+        let mut f = module.bodies[FuncId(0)].take().unwrap();
+        meet::settle(&module, &mut f, inputs)?;
+        module.bodies[FuncId(0)] = Some(f);
+        Ok(Some(Ready { module, troubles: self.troubles.clone() }))
+    }
     pub fn leaves_early(&mut self, kept: usize) {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();
         while f.blocks.ids().collect::<Vec<_>>().into_iter().any(|b| leaves_at_once(f, b, kept)) {}
@@ -201,15 +253,9 @@ impl Ready {
         let f = self.function();
         let mut read = 0;
         for i in f.blocks.iter().flat_map(|b| &b.insts) {
-            let mut end = 0u64;
+            let Inst::Load(ty, mut p, off, _) = f.insts[*i].op else { continue };
+            let mut end = ty.bytes() as u64 + off as u64;
             let mut is_known = true;
-            let mut p = match f.insts[*i].op {
-                Inst::Load(ty, p, off, _) => {
-                    end = ty.bytes() as u64 + off as u64;
-                    p
-                }
-                _ => continue,
-            };
             while let Some(Inst::Addr { base, index, disp, .. }) = f.def_inst(p) {
                 is_known &= index.is_none() && disp >= 0;
                 end += disp.max(0) as u64;

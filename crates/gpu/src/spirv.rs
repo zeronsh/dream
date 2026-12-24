@@ -100,6 +100,7 @@ mod op {
     pub const BIT_COUNT: u16 = 205;
     pub const DPDX: u16 = 207;
     pub const DPDY: u16 = 208;
+    pub const CONTROL_BARRIER: u16 = 224;
     pub const ATOMIC_LOAD: u16 = 227;
     pub const ATOMIC_STORE: u16 = 228;
     pub const ATOMIC_EXCHANGE: u16 = 229;
@@ -162,6 +163,7 @@ const CLASS_UNIFORM_CONSTANT: u32 = 0;
 const CLASS_INPUT: u32 = 1;
 const CLASS_UNIFORM: u32 = 2;
 const CLASS_OUTPUT: u32 = 3;
+const CLASS_WORKGROUP: u32 = 4;
 const CLASS_PRIVATE: u32 = 6;
 const CLASS_FUNCTION: u32 = 7;
 const CLASS_PUSH: u32 = 9;
@@ -170,7 +172,9 @@ const CLASS_STORAGE: u32 = 12;
 const BUILTIN_POSITION: u32 = 0;
 const BUILTIN_FRAG_COORD: u32 = 15;
 const BUILTIN_FRONT: u32 = 17;
+const BUILTIN_GROUP: u32 = 26;
 const BUILTIN_GLOBAL: u32 = 28;
+const BUILTIN_LANE: u32 = 29;
 const BUILTIN_VERTEX: u32 = 42;
 const BUILTIN_INSTANCE: u32 = 43;
 
@@ -463,6 +467,15 @@ impl Writer<'_> {
                     self.bound(id, place);
                     self.homes.insert(h, (id, CLASS_STORAGE));
                 }
+                Input::Shared { place, .. } => {
+                    let h = Home::Shared(place);
+                    let Some(shape) = s.shape(h) else { continue };
+                    let one = self.ty(shape.parts[0].ty);
+                    let n = self.word(s.shared_words(place));
+                    let list = self.global(op::TYPE_ARRAY, &[one, n]);
+                    let id = self.variable(CLASS_WORKGROUP, list);
+                    self.homes.insert(h, (id, CLASS_WORKGROUP));
+                }
                 Input::Given if s.homes.iter().any(|x| x.0 == Home::Given) => {
                     let one = self.ty(Type::I32);
                     let words = s.face.given.div_ceil(4);
@@ -587,6 +600,15 @@ impl Writer<'_> {
                     }
                     self.index
                 }
+                Input::Lane => self.builtin(BUILTIN_LANE, Type::I32, 1),
+                Input::Group => {
+                    let id = self.builtin(BUILTIN_GROUP, Type::I32, 3);
+                    let x = self.make(op::COMPOSITE_EXTRACT, word, &[id, 0]);
+                    let y = self.make(op::COMPOSITE_EXTRACT, word, &[id, 1]);
+                    let row = self.word(crate::text::MOST_GROUPS);
+                    let down = self.make(op::I_MUL, word, &[y, row]);
+                    self.make(op::I_ADD, word, &[x, down])
+                }
                 Input::Vertex => self.builtin(BUILTIN_VERTEX, Type::I32, 1),
                 Input::Instance => self.builtin(BUILTIN_INSTANCE, Type::I32, 1),
                 Input::Front => self.builtin(BUILTIN_FRONT, Type::B1, 1),
@@ -608,7 +630,7 @@ impl Writer<'_> {
                         self.make(op::LOAD, ty, &[at])
                     }
                 }
-                Input::Buffer { .. } | Input::Given | Input::Picture { .. } => 0,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } => 0,
             };
             self.ids[v.0 as usize] = id;
         }
@@ -928,6 +950,11 @@ impl Writer<'_> {
                     let at = self.make(op::ACCESS_CHAIN, to, &[self.trouble, relaxed, relaxed]);
                     self.code(op::ATOMIC_STORE, &[at, scope, relaxed, k]);
                 }
+                return Ok(());
+            }
+            Inst::Call(..) if s.meets(&node.op) => {
+                let (group, how) = (self.word(2), self.word(0x108));
+                self.code(op::CONTROL_BARRIER, &[group, group, how]);
                 return Ok(());
             }
             Inst::Call(..) if node.count != 1 => return self.many(i),
