@@ -262,6 +262,7 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
     while cx.pair_up() {
         all.extend(run_all(cx));
     }
+    crossing::check_hidden(cx);
     let dispatched = cx.fill_tables();
     if !dispatched.is_empty() {
         dispatched.into_iter().for_each(|f| cx.queue.push(f));

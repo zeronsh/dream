@@ -1,0 +1,49 @@
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.refs.Ref
+use std.sync.Atomic
+
+trait Count {
+    fn up(self) -> i64
+}
+trait Total {
+    fn total(self) -> i64
+}
+struct Local {
+    n: Ref<i64>
+}
+struct Safe {
+    n: Atomic<i64>
+}
+
+impl Count for Local {
+    fn up(self) -> i64 {
+        self.n.set(self.n.get() + 1)
+        self.n.get()
+    }
+}
+impl Total for Local {
+    fn total(self) -> i64 { self.n.get() }
+}
+impl Count for Safe {
+    fn up(self) -> i64 { self.n.add(1) }
+}
+
+fn main()
+    needs Out
+    fails Cancelled
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    let n = Atomic.new(0)
+    let many: Vec<any Count> = [Safe { n: Atomic.new(0) }, Safe { n: Atomic.new(100) }]
+    Io.each((0..100).iter(), 8, |i| {
+        _ = many[i % 2].up()
+        Io.yield()?
+        let own: any Total = Local { n: Ref.new(3) }
+        _ = n.add(own.total())
+    })?
+    Out.println("{n.load()} {many[0].up()} {many[1].up()}")
+    let here: any Total = Local { n: Ref.new(5) }
+    Out.println("{here.total()}")
+}

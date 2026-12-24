@@ -173,6 +173,7 @@ impl Checked {
         let changed = with_summaries(&mut self.shared, p, target, reads)?;
         let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, self.lang.again(p), self.shared, self.t);
         let old = cx.inst_count();
+        cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
         cx.t.instances_of(headers).iter().for_each(|f| _ = gone.insert(f.0 as usize));
         let mut constants = vec![];
@@ -203,7 +204,7 @@ impl Checked {
         crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
         run_queue(&cx);
-        let is_clean = cx.diags.lock().unwrap().is_empty();
+        let is_clean = cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
         std::mem::forget(cx);
         is_clean.then_some(())
     }
@@ -316,6 +317,8 @@ impl Kept {
         let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
         let headers = &[headers, &lawful].concat();
         let known_behind = self.t.behind.get_mut().unwrap().count();
+        let shown = self.t.behind.get_mut().unwrap().count_shown();
+        self.t.crossings.get_mut().unwrap().go_on(shown);
         if !headers.is_empty() && known_behind != (0, 0) {
             return None;
         }
@@ -399,7 +402,7 @@ impl Kept {
             }
             wave.iter().for_each(|f| cx.queue.push(*f));
             made.extend(run_queue(&cx));
-            if !cx.diags.get_mut().unwrap().is_empty() || cx.t.behind.get_mut().unwrap().count() != known_behind {
+            if !cx.diags.get_mut().unwrap().is_empty() || cx.t.behind.get_mut().unwrap().count() != known_behind || cx.t.crossings.get_mut().unwrap().miss(cx.t.behind.get_mut().unwrap().count_shown()) {
                 return None;
             }
             for f in &wave {

@@ -1,0 +1,84 @@
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.refs.Ref
+use std.sync.Atomic
+
+trait Count {
+    fn up(self) -> i64
+}
+trait Total {
+    fn total(self) -> i64
+}
+service Counter {
+    fn next() -> i64
+}
+struct Shared {
+    n: Ref<i64>
+}
+struct Safe {
+    n: Atomic<i64>
+}
+struct Inner {
+    of: Vec<any Count>
+}
+struct ByCount {
+    of: any Total
+}
+
+impl Count for Shared {
+    fn up(self) -> i64 {
+        self.n.set(self.n.get() + 1)
+        self.n.get()
+    }
+}
+impl Count for Safe {
+    fn up(self) -> i64 { self.n.add(1) }
+}
+impl Total for Inner {
+    fn total(self) -> i64 { self.of.iter().map(|c| c.up()).sum() }
+}
+impl Counter for ByCount {
+    fn next(self) -> i64 { self.of.total() }
+}
+
+fn of_any(c: any Count)
+    needs Io
+    fails Cancelled
+{
+    Io.each((0..8).iter(), 4, |i| {
+        Io.yield()?
+        _ = c.up()
+    })?
+}
+
+fn of_type<T: Count>(c: T)
+    needs Io
+    fails Cancelled
+{
+    Io.each((0..8).iter(), 4, |i| {
+        Io.yield()?
+        _ = c.up()
+    })?
+}
+
+fn main()
+    needs Out
+    fails Cancelled
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    let shared = Ref.new(0)
+    of_any(Shared { n: shared })?
+    let hidden: any Count = Shared { n: shared }
+    of_type(hidden)?
+    let many: Vec<any Count> = [Safe { n: Atomic.new(0) }, Shared { n: shared }]
+    _ = Io.both(|| many[1].up(), || many[1].up())
+    let deep: any Total = Inner { of: [Shared { n: shared }] }
+    _ = Io.race(|| deep.total(), || deep.total())
+    provide Counter = ByCount { of: Inner { of: [Shared { n: shared }] } }
+    Io.scope |mut tasks| {
+        tasks.spawn || { _ = Counter.next() }
+        _ = Counter.next()
+    }
+    Out.println("{shared.get()}")
+}

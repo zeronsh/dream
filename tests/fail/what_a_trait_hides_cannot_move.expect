@@ -1,0 +1,46 @@
+error[E0525]: `c` cannot move to another core with this task
+  --> tests/fail/what_a_trait_hides_cannot_move.dream:48:35
+   |
+44 | fn of_any(c: any Count)
+   |           - held from here
+...
+48 |     Io.each((0..8).iter(), 4, |i| {
+   |                                   ^
+   = the program puts a `Shared`, which holds a `Ref<i64>`, behind `any Count`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `c` cannot move to another core with this task
+  --> tests/fail/what_a_trait_hides_cannot_move.dream:58:35
+   |
+54 | fn of_type<T: Count>(c: T)
+   |                      - held from here
+...
+58 |     Io.each((0..8).iter(), 4, |i| {
+   |                                   ^
+   = the program puts a `Shared`, which holds a `Ref<i64>`, behind `any Count`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `many` cannot move to another core with this task
+  --> tests/fail/what_a_trait_hides_cannot_move.dream:75:20
+   |
+74 |     let many: Vec<any Count> = [Safe { n: Atomic.new(0) }, Shared { n: shared }]
+   |         ---- held from here
+75 |     _ = Io.both(|| many[1].up(), || many[1].up())
+   |                    ^^^^^^^^^^^^
+   = the program puts a `Shared`, which holds a `Ref<i64>`, behind `any Count`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `deep` cannot move to another core with this task
+  --> tests/fail/what_a_trait_hides_cannot_move.dream:77:20
+   |
+76 |     let deep: any Total = Inner { of: [Shared { n: shared }] }
+   |         ---- held from here
+77 |     _ = Io.race(|| deep.total(), || deep.total())
+   |                    ^^^^^^^^^^^^
+   = the program puts a `Shared`, which holds a `Ref<i64>`, behind `any Count`, and only the thread that made that may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `Counter` cannot be used by a task that may move to another core
+  --> tests/fail/what_a_trait_hides_cannot_move.dream:80:24
+   |
+80 |         tasks.spawn || { _ = Counter.next() }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^
+   = its handler `ByCount` belongs to one thread, and the tasks of `Cores` run on several: write `provide Counter = ..` inside of the task, or take a handler whose methods all take plain `self`
+
+5 errors; `dream explain E0525` tells more

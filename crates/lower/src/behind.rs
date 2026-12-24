@@ -4,7 +4,7 @@ use crate::cx::{Cx, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::Vals;
-use dream_base::{FxHashMap, Hash128, StableHasher};
+use dream_base::{FxHashMap, FxHashSet, Hash128, StableHasher};
 use dream_ir::{Callee as Target, Cc, FuncId, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
 use dream_sema::any;
 use dream_thir::*;
@@ -31,6 +31,7 @@ fn family(key: &InstKey) -> Option<Ty> {
 pub struct Behind {
     tables: Vec<Table>,
     calls: Vec<FuncId>,
+    shown_as: FxHashSet<(Ty, Ty)>,
     paired: (usize, usize),
     built: (usize, usize),
     adapters: FxHashMap<(FuncId, GlobalId), FuncId>,
@@ -38,6 +39,12 @@ pub struct Behind {
 impl Behind {
     pub fn count(&self) -> (usize, usize) {
         (self.tables.len(), self.calls.len())
+    }
+    pub fn shown(&self) -> Vec<(Ty, Ty)> {
+        self.shown_as.iter().copied().collect()
+    }
+    pub fn count_shown(&self) -> usize {
+        self.shown_as.len()
     }
     pub fn is_empty(&self) -> bool {
         self.tables.is_empty() && self.calls.is_empty()
@@ -88,6 +95,9 @@ impl Cx<'_> {
     }
     pub fn called_behind(&self, f: FuncId) {
         self.t.behind.lock().unwrap().calls.push(f);
+    }
+    pub fn show_as(&self, of: Ty, to: Ty) {
+        self.t.behind.lock().unwrap().shown_as.insert((of, to));
     }
     pub fn table_of(&self, of: Content, handed_as: Option<Ty>) -> GlobalId {
         let mut b = self.t.behind.lock().unwrap();
@@ -287,6 +297,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if any::widens(l.ty, to) {
             return self.eval(a, dst);
         }
+        self.cx.show_as(l.ty, to);
         if l.ssa {
             let p = self.eval(a, None);
             let v = self.read(p, l);
@@ -307,6 +318,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if any::widens(l.ty, to) {
             return Place::Val(self.read(p, l));
         }
+        self.cx.show_as(l.ty, to);
         let ptr = match p {
             _ if l.zero() => self.dangling(l),
             Place::Mem(at) if !at.loose => self.pointer(at),
