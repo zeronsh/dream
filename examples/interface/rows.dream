@@ -1,7 +1,9 @@
-use order.{Leaf, Order, Seat, low}
+use order.{FAN, Leaf, Order, Seat, low}
 use std.rand.Random
 
 const MANY: usize = 1 << 11
+const BEYOND: usize = 32
+const LOST: usize = 1 << 12
 
 @derive(Eq, Debug)
 pub struct Row {
@@ -11,9 +13,10 @@ pub struct Row {
 
 pub struct Names {
     bytes: Vec<u8> = []
+    used: usize = 0
+    lost: usize = 0
     start: Vec<u32> = []
     len: Vec<u8> = []
-    letters: Vec<u32> = []
 }
 
 pub struct Rows {
@@ -43,16 +46,61 @@ fn letters(text: str) -> u32 {
 
 fn is_one_letter(text: str) -> bool { text.len == 1 && text.bytes()[0].is_alpha() }
 
-fn small(b: u8) -> u8 { if b >= b'A' && b <= b'Z' { b | 0x20 } else { b } }
+type Bytes = Simd<u8, 32>
 
-fn has(name: [u8], query: [u8]) -> bool {
-    if query.len > name.len { return false }
-    for at in 0..name.len - query.len + 1 {
-        var i = 0usize
-        while i < query.len && small(name[at + i]) == small(query[i]) { i += 1 }
-        if i == query.len { return true }
+fn small(b: Bytes) -> Bytes {
+    b | b.lanes_ge(Simd.splat(b'A')) & b.lanes_le(Simd.splat(b'Z')) & Simd.splat(0x20)
+}
+
+struct Wanted {
+    query: view str
+    letters: u32
+    is_exact: bool
+    first: Bytes
+    last: Bytes
+}
+
+impl Wanted {
+    fn may_be_in(self, marks: [u32; FAN]) -> u64 {
+        let all: Simd<u32, 8> = Simd.splat(self.letters)
+        var found = 0u64
+        for i in 0..FAN / 8 {
+            found |= ((Simd.load(marks[i * 8..]) & all).lanes_eq(all).mask() as u64) << i * 8
+        }
+        found
     }
-    false
+    fn new(query: view str) -> Wanted {
+        let all = if query.is_empty() { b" " } else { query.bytes() }
+        let (first, last) = (small(Simd.splat(all[0])), small(Simd.splat(all[all.len - 1])))
+        Wanted {
+            query,
+            letters: letters(query),
+            is_exact: is_one_letter(query) || query.is_empty(),
+            first,
+            last
+        }
+    }
+    fn is_in(self, name: [u8], len: usize) -> bool
+        requires name.len >= BEYOND && len <= name.len - BEYOND
+    {
+        let query = self.query.bytes()
+        if query.is_empty() { return true }
+        var at = 0usize
+        while at < len && query.len <= len - at {
+            let starts = small(Simd.load(name[at..])).lanes_eq(self.first) &
+                small(Simd.load(name[at + query.len - 1..])).lanes_eq(self.last)
+            var found = starts.mask() & low(min(len - query.len - at + 1, 32) as u32) as u32
+            while found != 0 {
+                let from = at + found.trailing_zeros() as usize
+                if query.len <= 2 || name[from..from + query.len].eq_ignore_case(query) {
+                    return true
+                }
+                found &= found - 1
+            }
+            at += 32
+        }
+        false
+    }
 }
 
 impl Names {
@@ -60,30 +108,47 @@ impl Names {
         let from = self.start[key as usize] as usize
         str.from_utf8(self.bytes[from..from + self.len[key as usize] as usize]) else { "" }
     }
-    fn room(self, key: u32) -> usize {
-        let from = self.start[key as usize] as usize
-        let to = if key as usize + 1 == self.start.len { self.bytes.len } else { self.start[key as usize + 1] as usize }
-        to - from
+    fn put(mut self, name: str) -> (u32, u8)
+        needs Alloc
+    {
+        let at = self.used
+        self.bytes.resize(at + name.len + BEYOND, 0)
+        self.bytes[at..at + name.len].copy_from(name.bytes())
+        self.used += name.len
+        (at as u32, name.len as u8)
     }
     fn add(mut self, name: str) -> u32
         needs Alloc
     {
-        let name = shortened(name)
-        self.start.push(self.bytes.len as u32)
-        self.len.push(name.len as u8)
-        self.letters.push(letters(name))
-        self.bytes.extend(name.bytes())
+        let (start, len) = self.put(shortened(name))
+        self.start.push(start)
+        self.len.push(len)
         self.start.len as u32 - 1
     }
-    fn set(mut self, key: u32, name: str) {
-        let name = shortened(name)
-        let from = self.start[key as usize] as usize
-        self.bytes[from..from + name.len].copy_from(name.bytes())
-        self.len[key as usize] = name.len as u8
-        self.letters[key as usize] = letters(name)
+    fn set(mut self, key: u32, name: str)
+        needs Alloc
+    {
+        self.lost += self.len[key as usize] as usize
+        let (start, len) = self.put(shortened(name))
+        self.start[key as usize] = start
+        self.len[key as usize] = len
+        if self.lost > self.used / 2 && self.lost > LOST { self.close_up() }
     }
-    fn matches(self, key: u32, wanted: u32, query: str, is_exact: bool) -> bool {
-        self.letters[key as usize] & wanted == wanted && (is_exact || has(self.get(key).bytes(), query.bytes()))
+    fn close_up(mut self)
+        needs Alloc
+    {
+        let old = replace(mut self.bytes, Vec.with_capacity(self.used - self.lost + BEYOND))
+        self.used = 0
+        self.lost = 0
+        for key in 0..self.start.len {
+            let from = self.start[key] as usize
+            self.start[key] =
+                self.put(str.from_utf8(old[from..from + self.len[key] as usize]) else { "" }).0
+        }
+    }
+    fn matches(self, key: u32, wanted: Wanted) -> bool {
+        let (from, len) = (self.start[key as usize] as usize, self.len[key as usize] as usize)
+        wanted.is_in(self.bytes[from..from + len + BEYOND], len)
     }
 }
 
@@ -97,11 +162,10 @@ impl Rows {
     pub fn load(names: [String]) -> Rows
         needs Alloc
     {
-        var rows = Rows { order: Order.new(names.len) }
+        var rows = Rows { order: Order.new(names.iter().map(|name| letters(name)).collect()) }
         rows.names.bytes.reserve(names.len * 20)
         rows.names.start.reserve(names.len)
         rows.names.len.reserve(names.len)
-        rows.names.letters.reserve(names.len)
         rows.rows.reserve(names.len)
         for (i, name) in names.iter().enumerate() {
             let _ = rows.names.add(name)
@@ -118,9 +182,15 @@ impl Rows {
     pub fn seat(self, place: usize) -> Seat? { self.order.seat(place) }
     pub fn after(self, seat: Seat) -> Seat? { self.order.after(seat) }
     pub fn key(self, seat: Seat) -> u32 { self.order.key(seat) }
-    pub fn at(self, place: usize) -> u32? { self.order.seat(place).map(|seat| self.order.key(seat)) }
-    pub fn first(self) -> u32? { if self.len == 0 { None } else { Some(self.order.key(self.order.first_seat())) } }
-    pub fn place(self, key: u32) -> usize? { if self.order.is_shown(key) { Some(self.order.place(key)) } else { None } }
+    pub fn at(self, place: usize) -> u32? {
+        self.order.seat(place).map(|seat| self.order.key(seat))
+    }
+    pub fn first(self) -> u32? {
+        if self.len == 0 { None } else { Some(self.order.key(self.order.first_seat())) }
+    }
+    pub fn place(self, key: u32) -> usize? {
+        if self.order.is_shown(key) { Some(self.order.place(key)) } else { None }
+    }
     pub fn query(self) -> str from self { self.query }
 
     pub fn change<R>(mut self, key: u32, body: once fn(mut Row) -> R) -> R
@@ -136,7 +206,7 @@ impl Rows {
     pub fn insert(mut self, name: str, row: Row, before: u32?) -> u32
         needs Alloc
     {
-        let key = if self.spare.pop() is Some(key) && self.names.room(key) >= min(name.len, 255) {
+        let key = if self.spare.pop() is Some(key) {
             self.names.set(key, name)
             self.rows[key as usize] = row
             key
@@ -144,8 +214,17 @@ impl Rows {
             self.rows.push(row)
             self.names.add(name)
         }
-        let seat = if before is Some(other) { self.order.seat_of(other) } else { self.order.end_seat() }
-        self.order.insert(key, seat, self.matches(key))
+        let seat = if before is Some(other) {
+            self.order.seat_of(other)
+        } else {
+            self.order.end_seat()
+        }
+        self.order.insert(
+            key,
+            letters(self.names.get(key)),
+            seat,
+            self.names.matches(key, Wanted.new(self.query))
+        )
         self.total += row.count as u64
         self.len += 1
         self.turn += 1
@@ -166,13 +245,15 @@ impl Rows {
         needs Alloc
     {
         if before == Some(key) { return }
-        let is_shown = self.order.remove(key)
-        let seat = if before is Some(other) { self.order.seat_of(other) } else { self.order.end_seat() }
-        self.order.insert(key, seat, is_shown)
+        let row = self.order.remove(key)
+        let seat = if before is Some(other) {
+            self.order.seat_of(other)
+        } else {
+            self.order.end_seat()
+        }
+        self.order.insert(key, row.mark, seat, row.was_shown)
         self.turn += 1
     }
-
-    fn matches(self, key: u32) -> bool { self.names.matches(key, letters(self.query), self.query, is_one_letter(self.query)) }
 
     pub fn filter(mut self, query: str)
         needs Alloc
@@ -181,25 +262,26 @@ impl Rows {
         self.query.clear()
         self.query.push_str(query)
         self.turn += 1
-        let (wanted, is_exact) = (letters(query), is_one_letter(query) || query.is_empty())
+        let wanted = Wanted.new(query)
         let names: view Names = self.names
         let look = |mut leaf: Leaf| {
-            var left = if narrows { leaf.shown } else { low(leaf.len) }
-            if is_exact {
-                var all = 0u64
-                for i in 0..leaf.len as usize { all |= ((names.letters[leaf.keys[i] as usize] & wanted == wanted) as u64) << i }
-                leaf.shown = left & all
+            var left =
+                wanted.may_be_in(leaf.marks) & if narrows { leaf.shown } else { low(leaf.len) }
+            if wanted.is_exact {
+                leaf.shown = left
                 return
             }
             var found = 0u64
             while left != 0 {
                 let i = left.trailing_zeros()
                 left &= left - 1
-                found |= (names.matches(leaf.keys[i as usize], wanted, query, false) as u64) << i
+                found |= (names.matches(leaf.keys[i as usize], wanted) as u64) << i
             }
             leaf.shown = found
         }
-        if self.order.leaves.len >= MANY { self.order.leaves.par_change(look) } else {
+        if self.order.leaves.len >= MANY {
+            self.order.leaves.par_change(look)
+        } else {
             for mut leaf in mut self.order.leaves { look(mut leaf) }
         }
         self.order.count_again()
@@ -209,16 +291,24 @@ impl Rows {
 test "rows are found, changed, moved and removed as in a plain list" {
     provide Rand = Random.new(11)
     let words = ["ash", "Birch", "cedar", "Dogwood 12", "elm", "fir 7", "ginkgo", "holly"]
-    let names: Vec<String> = (0..500).iter().map(|i| { let text: String = "{words[i % 8]} {words[i / 8 % 8]} {i}"; move text }).collect()
+    let names: Vec<String> = (0..500)
+        .iter()
+        .map(|i| { let text: String = "{words[i % 8]} {words[i / 8 % 8]} {i}"; move text })
+        .collect()
     var rows = Rows.load(names)
-    var plain: Vec<(u32, String, u32)> = names.iter().enumerate().map(|(i, name)| (i as u32, name.clone(), i as u32 % 100)).collect()
+    var plain: Vec<(u32, String, u32)> =
+        names.iter().enumerate().map(|(i, name)| (i as u32, name.clone(), i as u32 % 100)).collect()
     var query: String = ""
     for step in 0..4000 {
         let at = if plain.len == 0 { 0 } else { Rand.below(plain.len as u64) as usize }
         match Rand.below(6) {
             0 | 1 => {
                 let name: String = "{words[at % 8]} new {step}"
-                let key = rows.insert(name, Row { count: 5, icon: 1 }, if at < plain.len { Some(plain[at].0) } else { None })
+                let key = rows.insert(
+                    name,
+                    Row { count: 5, icon: 1 },
+                    if at < plain.len { Some(plain[at].0) } else { None }
+                )
                 plain.insert(at, (key, move name, 5))
             }
             2 => if plain.len > 0 {
@@ -242,9 +332,12 @@ test "rows are found, changed, moved and removed as in a plain list" {
         }
         if step % 20 != 0 { continue }
         expect rows.len == plain.len && rows.total == plain.iter().map(|x| x.2 as u64).sum()
-        let shown: Vec<u32> = plain.iter().filter(|x| x.1.to_lower().contains(query.as_str())).map(|x| x.0).collect()
+        let shown: Vec<u32> =
+            plain.iter().filter(|x| x.1.to_lower().contains(query.as_str())).map(|x| x.0).collect()
         expect rows.shown() == shown.len
         for (i, key) in shown.iter().enumerate() { expect rows.at(i) == Some(key) }
-        for (key, name, count) in plain { expect rows.names.get(key) == name && rows.get(key).count == count }
+        for (key, name, count) in plain {
+            expect rows.names.get(key) == name && rows.get(key).count == count
+        }
     }
 }

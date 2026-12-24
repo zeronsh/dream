@@ -23,7 +23,10 @@ macro view(input: Tokens) -> Code
         }
         var names = Code.empty
         for other in params.parts(",") {
-            if other[0].text != field { names = names + quote { let $(Code.ident(other[0].text)) = self.$(Code.ident(other[0].text)); } }
+            if other[0].text != field {
+                names = names +
+                    quote { let $(Code.ident(other[0].text)) = self.$(Code.ident(other[0].text)); }
+            }
         }
         setters = setters + quote {
             pub fn $(Code.ident("set_{field}"))(mut self, $(Code.ident(field)): $ty, mut on: Sheet)
@@ -37,7 +40,10 @@ macro view(input: Tokens) -> Code
         }
     }
     var names = Code.empty
-    for other in params.parts(",") { names = names + quote { let $(Code.ident(other[0].text)) = self.$(Code.ident(other[0].text)); } }
+    for other in params.parts(",") {
+        names =
+            names + quote { let $(Code.ident(other[0].text)) = self.$(Code.ident(other[0].text)); }
+    }
     quote {
         struct $(Code.ident(name.text)) {
             at: usize
@@ -60,8 +66,13 @@ struct Sheet {
     changed: Vec<u32> = []
 }
 
-fn fill(x: i16, y: i16, w: i16, h: i16, tint: Tint) -> Shape { Shape { at: Box { x, y, w, h }, words: Nothing, tint } }
-fn text(x: i16, y: i16, w: i16, h: i16, words: Words, tint: Tint) -> Shape { Shape { at: Box { x, y, w, h }, words, tint } }
+fn fill(x: i16, y: i16, w: i16, h: i16, tint: Tint) -> Shape {
+    Shape { at: Box { x, y, w, h }, words: Nothing, tint }
+}
+
+fn text(x: i16, y: i16, w: i16, h: i16, words: Words, tint: Tint) -> Shape {
+    Shape { at: Box { x, y, w, h }, words, tint }
+}
 
 view! {
     RowView(id: u32, y: i16, count: u32, step: u32, icon: u8, is_chosen: bool) (
@@ -85,7 +96,15 @@ fn build(app: App) -> Screen
     var y = TOP
     for (i, it) in app.rows.iter().enumerate() {
         if y >= TALL { break }
-        let view = RowView { at: screen.sheet.shapes.len, id: i as u32, y, count: it.count, step: app.step, icon: it.icon, is_chosen: false }
+        let view = RowView {
+            at: screen.sheet.shapes.len,
+            id: i as u32,
+            y,
+            count: it.count,
+            step: app.step,
+            icon: it.icon,
+            is_chosen: false
+        }
         screen.sheet.shapes.extend(view.shapes())
         screen.rows.push(view)
         y += ROW
@@ -106,7 +125,9 @@ fn update(mut app: App, mut screen: Screen, event: Event)
                 app.rows[id as usize].count +%= app.step
                 screen.rows[slot].set_count(app.rows[id as usize].count, mut screen.sheet)
             } else {
-                for i in 0..screen.rows.len { screen.rows[i].set_is_chosen(i == slot, mut screen.sheet) }
+                for i in 0..screen.rows.len {
+                    screen.rows[i].set_is_chosen(i == slot, mut screen.sheet)
+                }
                 app.chosen = id
             }
         }

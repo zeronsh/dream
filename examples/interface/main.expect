@@ -1,0 +1,1131 @@
+place 4 0 0
+draw 4.0 0 0 800 28 ffffff 0 0 
+draw 4.1 6 6 16 16 d6455d 4 0 
+draw 4.2 752 4 44 20 3557d6 5 0 
+draw 4.3 760 6 28 16 ffffff 0 14 +1
+draw 4.4 696 6 48 16 7a8296 0 14 0
+draw 4.5 32 6 656 16 1d2330 0 14 amber falcon 0
+place 5 0 28
+draw 5.0 0 0 800 28 ffffff 0 0 
+draw 5.1 6 6 16 16 3a9d5d 4 0 
+draw 5.2 752 4 44 20 3557d6 5 0 
+draw 5.3 760 6 28 16 ffffff 0 14 +1
+draw 5.4 696 6 48 16 7a8296 0 14 1
+draw 5.5 32 6 656 16 1d2330 0 14 brisk falcon 1
+place 6 0 56
+draw 6.0 0 0 800 28 ffffff 0 0 
+draw 6.1 6 6 16 16 e0a526 4 0 
+draw 6.2 752 4 44 20 3557d6 5 0 
+draw 6.3 760 6 28 16 ffffff 0 14 +1
+draw 6.4 696 6 48 16 7a8296 0 14 2
+draw 6.5 32 6 656 16 1d2330 0 14 calm falcon 2
+place 7 0 84
+draw 7.0 0 0 800 28 ffffff 0 0 
+draw 7.1 6 6 16 16 3557d6 4 0 
+draw 7.2 752 4 44 20 3557d6 5 0 
+draw 7.3 760 6 28 16 ffffff 0 14 +1
+draw 7.4 696 6 48 16 7a8296 0 14 3
+draw 7.5 32 6 656 16 1d2330 0 14 dusty falcon 3
+place 8 0 112
+draw 8.0 0 0 800 28 ffffff 0 0 
+draw 8.1 6 6 16 16 8b5cd6 4 0 
+draw 8.2 752 4 44 20 3557d6 5 0 
+draw 8.3 760 6 28 16 ffffff 0 14 +1
+draw 8.4 696 6 48 16 7a8296 0 14 4
+draw 8.5 32 6 656 16 1d2330 0 14 eager falcon 4
+place 9 0 140
+draw 9.0 0 0 800 28 ffffff 0 0 
+draw 9.1 6 6 16 16 d6455d 4 0 
+draw 9.2 752 4 44 20 3557d6 5 0 
+draw 9.3 760 6 28 16 ffffff 0 14 +1
+draw 9.4 696 6 48 16 7a8296 0 14 5
+draw 9.5 32 6 656 16 1d2330 0 14 faint falcon 5
+place 10 0 168
+draw 10.0 0 0 800 28 ffffff 0 0 
+draw 10.1 6 6 16 16 3a9d5d 4 0 
+draw 10.2 752 4 44 20 3557d6 5 0 
+draw 10.3 760 6 28 16 ffffff 0 14 +1
+draw 10.4 696 6 48 16 7a8296 0 14 6
+draw 10.5 32 6 656 16 1d2330 0 14 grand falcon 6
+place 11 0 196
+draw 11.0 0 0 800 28 ffffff 0 0 
+draw 11.1 6 6 16 16 e0a526 4 0 
+draw 11.2 752 4 44 20 3557d6 5 0 
+draw 11.3 760 6 28 16 ffffff 0 14 +1
+draw 11.4 696 6 48 16 7a8296 0 14 7
+draw 11.5 32 6 656 16 1d2330 0 14 humble falcon 7
+place 12 0 224
+draw 12.0 0 0 800 28 ffffff 0 0 
+draw 12.1 6 6 16 16 3557d6 4 0 
+draw 12.2 752 4 44 20 3557d6 5 0 
+draw 12.3 760 6 28 16 ffffff 0 14 +1
+draw 12.4 696 6 48 16 7a8296 0 14 8
+draw 12.5 32 6 656 16 1d2330 0 14 amber garden 8
+place 13 0 252
+draw 13.0 0 0 800 28 ffffff 0 0 
+draw 13.1 6 6 16 16 8b5cd6 4 0 
+draw 13.2 752 4 44 20 3557d6 5 0 
+draw 13.3 760 6 28 16 ffffff 0 14 +1
+draw 13.4 696 6 48 16 7a8296 0 14 9
+draw 13.5 32 6 656 16 1d2330 0 14 brisk garden 9
+place 14 0 280
+draw 14.0 0 0 800 28 ffffff 0 0 
+draw 14.1 6 6 16 16 d6455d 4 0 
+draw 14.2 752 4 44 20 3557d6 5 0 
+draw 14.3 760 6 28 16 ffffff 0 14 +1
+draw 14.4 696 6 48 16 7a8296 0 14 10
+draw 14.5 32 6 656 16 1d2330 0 14 calm garden 10
+place 15 0 308
+draw 15.0 0 0 800 28 ffffff 0 0 
+draw 15.1 6 6 16 16 3a9d5d 4 0 
+draw 15.2 752 4 44 20 3557d6 5 0 
+draw 15.3 760 6 28 16 ffffff 0 14 +1
+draw 15.4 696 6 48 16 7a8296 0 14 11
+draw 15.5 32 6 656 16 1d2330 0 14 dusty garden 11
+place 16 0 336
+draw 16.0 0 0 800 28 ffffff 0 0 
+draw 16.1 6 6 16 16 e0a526 4 0 
+draw 16.2 752 4 44 20 3557d6 5 0 
+draw 16.3 760 6 28 16 ffffff 0 14 +1
+draw 16.4 696 6 48 16 7a8296 0 14 12
+draw 16.5 32 6 656 16 1d2330 0 14 eager garden 12
+place 17 0 364
+draw 17.0 0 0 800 28 ffffff 0 0 
+draw 17.1 6 6 16 16 3557d6 4 0 
+draw 17.2 752 4 44 20 3557d6 5 0 
+draw 17.3 760 6 28 16 ffffff 0 14 +1
+draw 17.4 696 6 48 16 7a8296 0 14 13
+draw 17.5 32 6 656 16 1d2330 0 14 faint garden 13
+place 18 0 392
+draw 18.0 0 0 800 28 ffffff 0 0 
+draw 18.1 6 6 16 16 8b5cd6 4 0 
+draw 18.2 752 4 44 20 3557d6 5 0 
+draw 18.3 760 6 28 16 ffffff 0 14 +1
+draw 18.4 696 6 48 16 7a8296 0 14 14
+draw 18.5 32 6 656 16 1d2330 0 14 grand garden 14
+place 19 0 420
+draw 19.0 0 0 800 28 ffffff 0 0 
+draw 19.1 6 6 16 16 d6455d 4 0 
+draw 19.2 752 4 44 20 3557d6 5 0 
+draw 19.3 760 6 28 16 ffffff 0 14 +1
+draw 19.4 696 6 48 16 7a8296 0 14 15
+draw 19.5 32 6 656 16 1d2330 0 14 humble garden 15
+place 20 0 448
+draw 20.0 0 0 800 28 ffffff 0 0 
+draw 20.1 6 6 16 16 3a9d5d 4 0 
+draw 20.2 752 4 44 20 3557d6 5 0 
+draw 20.3 760 6 28 16 ffffff 0 14 +1
+draw 20.4 696 6 48 16 7a8296 0 14 16
+draw 20.5 32 6 656 16 1d2330 0 14 amber harbor 16
+place 21 0 476
+draw 21.0 0 0 800 28 ffffff 0 0 
+draw 21.1 6 6 16 16 e0a526 4 0 
+draw 21.2 752 4 44 20 3557d6 5 0 
+draw 21.3 760 6 28 16 ffffff 0 14 +1
+draw 21.4 696 6 48 16 7a8296 0 14 17
+draw 21.5 32 6 656 16 1d2330 0 14 brisk harbor 17
+place 22 0 504
+draw 22.0 0 0 800 28 ffffff 0 0 
+draw 22.1 6 6 16 16 3557d6 4 0 
+draw 22.2 752 4 44 20 3557d6 5 0 
+draw 22.3 760 6 28 16 ffffff 0 14 +1
+draw 22.4 696 6 48 16 7a8296 0 14 18
+draw 22.5 32 6 656 16 1d2330 0 14 calm harbor 18
+place 23 0 532
+draw 23.0 0 0 800 28 ffffff 0 0 
+draw 23.1 6 6 16 16 8b5cd6 4 0 
+draw 23.2 752 4 44 20 3557d6 5 0 
+draw 23.3 760 6 28 16 ffffff 0 14 +1
+draw 23.4 696 6 48 16 7a8296 0 14 19
+draw 23.5 32 6 656 16 1d2330 0 14 dusty harbor 19
+place 24 0 560
+draw 24.0 0 0 800 28 ffffff 0 0 
+draw 24.1 6 6 16 16 d6455d 4 0 
+draw 24.2 752 4 44 20 3557d6 5 0 
+draw 24.3 760 6 28 16 ffffff 0 14 +1
+draw 24.4 696 6 48 16 7a8296 0 14 20
+draw 24.5 32 6 656 16 1d2330 0 14 eager harbor 20
+place 25 0 588
+draw 25.0 0 0 800 28 ffffff 0 0 
+draw 25.1 6 6 16 16 3a9d5d 4 0 
+draw 25.2 752 4 44 20 3557d6 5 0 
+draw 25.3 760 6 28 16 ffffff 0 14 +1
+draw 25.4 696 6 48 16 7a8296 0 14 21
+draw 25.5 32 6 656 16 1d2330 0 14 faint harbor 21
+place 0 0 0
+draw 0.0 0 0 800 44 eef0f4 0 0 
+draw 0.1 706 8 88 28 ffffff 5 0 
+draw 0.2 716 14 68 16 1d2330 0 14 Open
+draw 0.3 606 8 88 28 ffffff 5 0 
+draw 0.4 616 14 68 16 1d2330 0 14 Step 1
+draw 0.5 526 8 68 28 ffffff 5 0 
+draw 0.6 536 14 48 16 1d2330 0 14 Add
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 200 of 200
+place 1 0 44
+draw 1.0 0 0 800 40 eef0f4 0 0 
+draw 1.1 10 6 780 28 7a8296 5 0 
+draw 1.2 11 7 778 26 ffffff 4 0 
+draw 1.3 18 12 764 16 7a8296 0 14 Filter
+place 2 0 696
+draw 2.0 0 0 800 24 eef0f4 0 0 
+draw 2.1 688 5 104 14 7a8296 0 12 Step 1
+draw 2.2 448 5 224 14 7a8296 0 12 Total 9900
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 200
+== nothing
+== bump
+draw 11.4 696 6 48 16 7a8296 0 14 8
+draw 2.2 448 5 224 14 7a8296 0 12 Total 9901
+== choose
+draw 11.0 0 0 800 28 dce4ff 0 0 
+draw 11.0 0 0 800 28 ffffff 0 0 
+draw 12.0 0 0 800 28 dce4ff 0 0 
+== down
+draw 11.0 0 0 800 28 ffffff 0 0 
+draw 12.0 0 0 800 28 dce4ff 0 0 
+draw 12.0 0 0 800 28 ffffff 0 0 
+draw 11.0 0 0 800 28 dce4ff 0 0 
+== scroll_pixels
+scroll 2803
+scroll 2800
+== scroll_row
+scroll 4960
+place 25 0 4956
+draw 25.1 6 6 16 16 e0a526 4 0 
+draw 25.4 696 6 48 16 7a8296 0 14 77
+draw 25.5 32 6 656 16 1d2330 0 14 brisk lantern 177
+draw 2.3 12 5 416 14 7a8296 0 12 From 177 of 200
+== scroll_far
+scroll 4988
+place 25 0 5572
+draw 25.1 6 6 16 16 8b5cd6 4 0 
+draw 25.4 696 6 48 16 7a8296 0 14 99
+draw 25.5 32 6 656 16 1d2330 0 14 humble falcon 199
+draw 2.3 12 5 416 14 7a8296 0 12 From 178 of 200
+scroll 3588
+place 4 0 3584
+draw 4.4 696 6 48 16 7a8296 0 14 28
+draw 4.5 32 6 656 16 1d2330 0 14 amber falcon 128
+place 5 0 3612
+draw 5.4 696 6 48 16 7a8296 0 14 29
+draw 5.5 32 6 656 16 1d2330 0 14 brisk falcon 129
+place 6 0 3640
+draw 6.4 696 6 48 16 7a8296 0 14 30
+draw 6.5 32 6 656 16 1d2330 0 14 calm falcon 130
+place 7 0 3668
+draw 7.4 696 6 48 16 7a8296 0 14 31
+draw 7.5 32 6 656 16 1d2330 0 14 dusty falcon 131
+place 8 0 3696
+draw 8.4 696 6 48 16 7a8296 0 14 32
+draw 8.5 32 6 656 16 1d2330 0 14 eager falcon 132
+place 9 0 3724
+draw 9.4 696 6 48 16 7a8296 0 14 33
+draw 9.5 32 6 656 16 1d2330 0 14 faint falcon 133
+place 10 0 3752
+draw 10.4 696 6 48 16 7a8296 0 14 34
+draw 10.5 32 6 656 16 1d2330 0 14 grand falcon 134
+place 11 0 3780
+draw 11.4 696 6 48 16 7a8296 0 14 35
+draw 11.5 32 6 656 16 1d2330 0 14 humble falcon 135
+place 12 0 3808
+draw 12.4 696 6 48 16 7a8296 0 14 36
+draw 12.5 32 6 656 16 1d2330 0 14 amber garden 136
+place 13 0 3836
+draw 13.4 696 6 48 16 7a8296 0 14 37
+draw 13.5 32 6 656 16 1d2330 0 14 brisk garden 137
+place 14 0 3864
+draw 14.4 696 6 48 16 7a8296 0 14 38
+draw 14.5 32 6 656 16 1d2330 0 14 calm garden 138
+place 15 0 3892
+draw 15.4 696 6 48 16 7a8296 0 14 39
+draw 15.5 32 6 656 16 1d2330 0 14 dusty garden 139
+place 16 0 3920
+draw 16.4 696 6 48 16 7a8296 0 14 40
+draw 16.5 32 6 656 16 1d2330 0 14 eager garden 140
+place 17 0 3948
+draw 17.4 696 6 48 16 7a8296 0 14 41
+draw 17.5 32 6 656 16 1d2330 0 14 faint garden 141
+place 18 0 3976
+draw 18.4 696 6 48 16 7a8296 0 14 42
+draw 18.5 32 6 656 16 1d2330 0 14 grand garden 142
+place 19 0 4004
+draw 19.4 696 6 48 16 7a8296 0 14 43
+draw 19.5 32 6 656 16 1d2330 0 14 humble garden 143
+place 20 0 4032
+draw 20.4 696 6 48 16 7a8296 0 14 44
+draw 20.5 32 6 656 16 1d2330 0 14 amber harbor 144
+place 21 0 4060
+draw 21.4 696 6 48 16 7a8296 0 14 45
+draw 21.5 32 6 656 16 1d2330 0 14 brisk harbor 145
+place 22 0 4088
+draw 22.4 696 6 48 16 7a8296 0 14 46
+draw 22.5 32 6 656 16 1d2330 0 14 calm harbor 146
+place 23 0 4116
+draw 23.4 696 6 48 16 7a8296 0 14 47
+draw 23.5 32 6 656 16 1d2330 0 14 dusty harbor 147
+place 24 0 4144
+draw 24.4 696 6 48 16 7a8296 0 14 48
+draw 24.5 32 6 656 16 1d2330 0 14 eager harbor 148
+place 25 0 4172
+draw 25.4 696 6 48 16 7a8296 0 14 49
+draw 25.5 32 6 656 16 1d2330 0 14 faint harbor 149
+draw 2.3 12 5 416 14 7a8296 0 12 From 128 of 200
+== step
+draw 4.3 760 6 28 16 ffffff 0 14 +2
+draw 5.3 760 6 28 16 ffffff 0 14 +2
+draw 6.3 760 6 28 16 ffffff 0 14 +2
+draw 7.3 760 6 28 16 ffffff 0 14 +2
+draw 8.3 760 6 28 16 ffffff 0 14 +2
+draw 9.3 760 6 28 16 ffffff 0 14 +2
+draw 10.3 760 6 28 16 ffffff 0 14 +2
+draw 11.3 760 6 28 16 ffffff 0 14 +2
+draw 12.3 760 6 28 16 ffffff 0 14 +2
+draw 13.3 760 6 28 16 ffffff 0 14 +2
+draw 14.3 760 6 28 16 ffffff 0 14 +2
+draw 15.3 760 6 28 16 ffffff 0 14 +2
+draw 16.3 760 6 28 16 ffffff 0 14 +2
+draw 17.3 760 6 28 16 ffffff 0 14 +2
+draw 18.3 760 6 28 16 ffffff 0 14 +2
+draw 19.3 760 6 28 16 ffffff 0 14 +2
+draw 20.3 760 6 28 16 ffffff 0 14 +2
+draw 21.3 760 6 28 16 ffffff 0 14 +2
+draw 22.3 760 6 28 16 ffffff 0 14 +2
+draw 23.3 760 6 28 16 ffffff 0 14 +2
+draw 24.3 760 6 28 16 ffffff 0 14 +2
+draw 25.3 760 6 28 16 ffffff 0 14 +2
+draw 0.4 616 14 68 16 1d2330 0 14 Step 2
+draw 2.1 688 5 104 14 7a8296 0 12 Step 2
+== panel
+draw 4.0 0 0 580 28 ffffff 0 0 
+draw 4.2 532 4 44 20 3557d6 5 0 
+draw 4.3 540 6 28 16 ffffff 0 14 +2
+draw 4.4 476 6 48 16 7a8296 0 14 28
+draw 4.5 32 6 436 16 1d2330 0 14 amber falcon 128
+draw 5.0 0 0 580 28 ffffff 0 0 
+draw 5.2 532 4 44 20 3557d6 5 0 
+draw 5.3 540 6 28 16 ffffff 0 14 +2
+draw 5.4 476 6 48 16 7a8296 0 14 29
+draw 5.5 32 6 436 16 1d2330 0 14 brisk falcon 129
+draw 6.0 0 0 580 28 ffffff 0 0 
+draw 6.2 532 4 44 20 3557d6 5 0 
+draw 6.3 540 6 28 16 ffffff 0 14 +2
+draw 6.4 476 6 48 16 7a8296 0 14 30
+draw 6.5 32 6 436 16 1d2330 0 14 calm falcon 130
+draw 7.0 0 0 580 28 ffffff 0 0 
+draw 7.2 532 4 44 20 3557d6 5 0 
+draw 7.3 540 6 28 16 ffffff 0 14 +2
+draw 7.4 476 6 48 16 7a8296 0 14 31
+draw 7.5 32 6 436 16 1d2330 0 14 dusty falcon 131
+draw 8.0 0 0 580 28 ffffff 0 0 
+draw 8.2 532 4 44 20 3557d6 5 0 
+draw 8.3 540 6 28 16 ffffff 0 14 +2
+draw 8.4 476 6 48 16 7a8296 0 14 32
+draw 8.5 32 6 436 16 1d2330 0 14 eager falcon 132
+draw 9.0 0 0 580 28 ffffff 0 0 
+draw 9.2 532 4 44 20 3557d6 5 0 
+draw 9.3 540 6 28 16 ffffff 0 14 +2
+draw 9.4 476 6 48 16 7a8296 0 14 33
+draw 9.5 32 6 436 16 1d2330 0 14 faint falcon 133
+draw 10.0 0 0 580 28 ffffff 0 0 
+draw 10.2 532 4 44 20 3557d6 5 0 
+draw 10.3 540 6 28 16 ffffff 0 14 +2
+draw 10.4 476 6 48 16 7a8296 0 14 34
+draw 10.5 32 6 436 16 1d2330 0 14 grand falcon 134
+draw 11.0 0 0 580 28 dce4ff 0 0 
+draw 11.2 532 4 44 20 3557d6 5 0 
+draw 11.3 540 6 28 16 ffffff 0 14 +2
+draw 11.4 476 6 48 16 7a8296 0 14 35
+draw 11.5 32 6 436 16 1d2330 0 14 humble falcon 135
+draw 12.0 0 0 580 28 ffffff 0 0 
+draw 12.2 532 4 44 20 3557d6 5 0 
+draw 12.3 540 6 28 16 ffffff 0 14 +2
+draw 12.4 476 6 48 16 7a8296 0 14 36
+draw 12.5 32 6 436 16 1d2330 0 14 amber garden 136
+draw 13.0 0 0 580 28 ffffff 0 0 
+draw 13.2 532 4 44 20 3557d6 5 0 
+draw 13.3 540 6 28 16 ffffff 0 14 +2
+draw 13.4 476 6 48 16 7a8296 0 14 37
+draw 13.5 32 6 436 16 1d2330 0 14 brisk garden 137
+draw 14.0 0 0 580 28 ffffff 0 0 
+draw 14.2 532 4 44 20 3557d6 5 0 
+draw 14.3 540 6 28 16 ffffff 0 14 +2
+draw 14.4 476 6 48 16 7a8296 0 14 38
+draw 14.5 32 6 436 16 1d2330 0 14 calm garden 138
+draw 15.0 0 0 580 28 ffffff 0 0 
+draw 15.2 532 4 44 20 3557d6 5 0 
+draw 15.3 540 6 28 16 ffffff 0 14 +2
+draw 15.4 476 6 48 16 7a8296 0 14 39
+draw 15.5 32 6 436 16 1d2330 0 14 dusty garden 139
+draw 16.0 0 0 580 28 ffffff 0 0 
+draw 16.2 532 4 44 20 3557d6 5 0 
+draw 16.3 540 6 28 16 ffffff 0 14 +2
+draw 16.4 476 6 48 16 7a8296 0 14 40
+draw 16.5 32 6 436 16 1d2330 0 14 eager garden 140
+draw 17.0 0 0 580 28 ffffff 0 0 
+draw 17.2 532 4 44 20 3557d6 5 0 
+draw 17.3 540 6 28 16 ffffff 0 14 +2
+draw 17.4 476 6 48 16 7a8296 0 14 41
+draw 17.5 32 6 436 16 1d2330 0 14 faint garden 141
+draw 18.0 0 0 580 28 ffffff 0 0 
+draw 18.2 532 4 44 20 3557d6 5 0 
+draw 18.3 540 6 28 16 ffffff 0 14 +2
+draw 18.4 476 6 48 16 7a8296 0 14 42
+draw 18.5 32 6 436 16 1d2330 0 14 grand garden 142
+draw 19.0 0 0 580 28 ffffff 0 0 
+draw 19.2 532 4 44 20 3557d6 5 0 
+draw 19.3 540 6 28 16 ffffff 0 14 +2
+draw 19.4 476 6 48 16 7a8296 0 14 43
+draw 19.5 32 6 436 16 1d2330 0 14 humble garden 143
+draw 20.0 0 0 580 28 ffffff 0 0 
+draw 20.2 532 4 44 20 3557d6 5 0 
+draw 20.3 540 6 28 16 ffffff 0 14 +2
+draw 20.4 476 6 48 16 7a8296 0 14 44
+draw 20.5 32 6 436 16 1d2330 0 14 amber harbor 144
+draw 21.0 0 0 580 28 ffffff 0 0 
+draw 21.2 532 4 44 20 3557d6 5 0 
+draw 21.3 540 6 28 16 ffffff 0 14 +2
+draw 21.4 476 6 48 16 7a8296 0 14 45
+draw 21.5 32 6 436 16 1d2330 0 14 brisk harbor 145
+draw 22.0 0 0 580 28 ffffff 0 0 
+draw 22.2 532 4 44 20 3557d6 5 0 
+draw 22.3 540 6 28 16 ffffff 0 14 +2
+draw 22.4 476 6 48 16 7a8296 0 14 46
+draw 22.5 32 6 436 16 1d2330 0 14 calm harbor 146
+draw 23.0 0 0 580 28 ffffff 0 0 
+draw 23.2 532 4 44 20 3557d6 5 0 
+draw 23.3 540 6 28 16 ffffff 0 14 +2
+draw 23.4 476 6 48 16 7a8296 0 14 47
+draw 23.5 32 6 436 16 1d2330 0 14 dusty harbor 147
+draw 24.0 0 0 580 28 ffffff 0 0 
+draw 24.2 532 4 44 20 3557d6 5 0 
+draw 24.3 540 6 28 16 ffffff 0 14 +2
+draw 24.4 476 6 48 16 7a8296 0 14 48
+draw 24.5 32 6 436 16 1d2330 0 14 eager harbor 148
+draw 25.0 0 0 580 28 ffffff 0 0 
+draw 25.2 532 4 44 20 3557d6 5 0 
+draw 25.3 540 6 28 16 ffffff 0 14 +2
+draw 25.4 476 6 48 16 7a8296 0 14 49
+draw 25.5 32 6 436 16 1d2330 0 14 faint harbor 149
+draw 0.2 716 14 68 16 1d2330 0 14 Close
+draw 1.0 0 0 580 40 eef0f4 0 0 
+draw 1.1 10 6 560 28 7a8296 5 0 
+draw 1.2 11 7 558 26 ffffff 4 0 
+draw 1.3 18 12 544 16 7a8296 0 14 Filter
+place 3 580 44
+draw 3.0 0 0 220 652 eef0f4 0 0 
+draw 3.1 12 12 196 16 1d2330 0 14 humble falcon 135
+draw 3.2 12 46 196 16 7a8296 0 14 35 of 9901
+draw 3.3 12 72 196 28 ffffff 5 0 
+draw 3.4 22 78 176 16 1d2330 0 14 Add 2
+draw 3.5 12 108 196 28 ffffff 5 0 
+draw 3.6 22 114 176 16 1d2330 0 14 Up
+draw 3.7 12 144 196 28 ffffff 5 0 
+draw 3.8 22 150 176 16 1d2330 0 14 Down
+draw 3.9 12 180 196 28 ffffff 5 0 
+draw 3.10 22 186 176 16 1d2330 0 14 Remove
+== add_remove
+place 24 0 3780
+draw 24.1 6 6 16 16 d6455d 4 0 
+draw 24.4 476 6 48 16 7a8296 0 14 0
+draw 24.5 32 6 436 16 1d2330 0 14 new row 2
+place 25 0 3808
+place 11 0 3836
+place 12 0 3864
+place 13 0 3892
+place 14 0 3920
+place 15 0 3948
+place 16 0 3976
+place 17 0 4004
+place 18 0 4032
+place 19 0 4060
+place 20 0 4088
+place 21 0 4116
+place 22 0 4144
+place 23 0 4172
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 202 of 202
+draw 2.3 12 5 416 14 7a8296 0 12 From 128 of 202
+draw 25.0 0 0 580 28 ffffff 0 0 
+draw 24.0 0 0 580 28 dce4ff 0 0 
+draw 3.1 12 12 196 16 1d2330 0 14 new row 2
+place 25 0 3780
+place 11 0 3808
+place 12 0 3836
+place 13 0 3864
+place 14 0 3892
+place 15 0 3920
+place 16 0 3948
+place 17 0 3976
+place 18 0 4004
+place 19 0 4032
+place 20 0 4060
+place 21 0 4088
+place 22 0 4116
+place 23 0 4144
+place 24 0 4172
+draw 24.0 0 0 580 28 ffffff 0 0 
+draw 24.1 6 6 16 16 3557d6 4 0 
+draw 24.4 476 6 48 16 7a8296 0 14 48
+draw 24.5 32 6 436 16 1d2330 0 14 eager harbor 148
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 201 of 201
+draw 2.3 12 5 416 14 7a8296 0 12 From 128 of 201
+draw 3.1 12 12 196 16 7a8296 0 14 Nothing chosen
+hide 3 2
+scroll 0
+place 4 0 0
+draw 4.0 0 0 580 28 dce4ff 0 0 
+draw 4.1 6 6 16 16 d6455d 4 0 
+draw 4.4 476 6 48 16 7a8296 0 14 0
+draw 4.5 32 6 436 16 1d2330 0 14 amber falcon 0
+place 5 0 28
+draw 5.1 6 6 16 16 3a9d5d 4 0 
+draw 5.4 476 6 48 16 7a8296 0 14 1
+draw 5.5 32 6 436 16 1d2330 0 14 brisk falcon 1
+place 6 0 56
+draw 6.1 6 6 16 16 e0a526 4 0 
+draw 6.4 476 6 48 16 7a8296 0 14 2
+draw 6.5 32 6 436 16 1d2330 0 14 calm falcon 2
+place 7 0 84
+draw 7.1 6 6 16 16 3557d6 4 0 
+draw 7.4 476 6 48 16 7a8296 0 14 3
+draw 7.5 32 6 436 16 1d2330 0 14 dusty falcon 3
+place 8 0 112
+draw 8.1 6 6 16 16 8b5cd6 4 0 
+draw 8.4 476 6 48 16 7a8296 0 14 4
+draw 8.5 32 6 436 16 1d2330 0 14 eager falcon 4
+place 9 0 140
+draw 9.1 6 6 16 16 d6455d 4 0 
+draw 9.4 476 6 48 16 7a8296 0 14 5
+draw 9.5 32 6 436 16 1d2330 0 14 faint falcon 5
+place 10 0 168
+draw 10.1 6 6 16 16 3a9d5d 4 0 
+draw 10.4 476 6 48 16 7a8296 0 14 6
+draw 10.5 32 6 436 16 1d2330 0 14 grand falcon 6
+place 11 0 196
+draw 11.1 6 6 16 16 e0a526 4 0 
+draw 11.4 476 6 48 16 7a8296 0 14 8
+draw 11.5 32 6 436 16 1d2330 0 14 humble falcon 7
+place 12 0 224
+draw 12.1 6 6 16 16 3557d6 4 0 
+draw 12.4 476 6 48 16 7a8296 0 14 8
+draw 12.5 32 6 436 16 1d2330 0 14 amber garden 8
+place 13 0 252
+draw 13.1 6 6 16 16 8b5cd6 4 0 
+draw 13.4 476 6 48 16 7a8296 0 14 9
+draw 13.5 32 6 436 16 1d2330 0 14 brisk garden 9
+place 14 0 280
+draw 14.1 6 6 16 16 d6455d 4 0 
+draw 14.4 476 6 48 16 7a8296 0 14 10
+draw 14.5 32 6 436 16 1d2330 0 14 calm garden 10
+place 15 0 308
+draw 15.1 6 6 16 16 3a9d5d 4 0 
+draw 15.4 476 6 48 16 7a8296 0 14 11
+draw 15.5 32 6 436 16 1d2330 0 14 dusty garden 11
+place 16 0 336
+draw 16.1 6 6 16 16 e0a526 4 0 
+draw 16.4 476 6 48 16 7a8296 0 14 12
+draw 16.5 32 6 436 16 1d2330 0 14 eager garden 12
+place 17 0 364
+draw 17.1 6 6 16 16 3557d6 4 0 
+draw 17.4 476 6 48 16 7a8296 0 14 13
+draw 17.5 32 6 436 16 1d2330 0 14 faint garden 13
+place 18 0 392
+draw 18.1 6 6 16 16 8b5cd6 4 0 
+draw 18.4 476 6 48 16 7a8296 0 14 14
+draw 18.5 32 6 436 16 1d2330 0 14 grand garden 14
+place 19 0 420
+draw 19.1 6 6 16 16 d6455d 4 0 
+draw 19.4 476 6 48 16 7a8296 0 14 15
+draw 19.5 32 6 436 16 1d2330 0 14 humble garden 15
+place 20 0 448
+draw 20.1 6 6 16 16 3a9d5d 4 0 
+draw 20.4 476 6 48 16 7a8296 0 14 16
+draw 20.5 32 6 436 16 1d2330 0 14 amber harbor 16
+place 21 0 476
+draw 21.1 6 6 16 16 e0a526 4 0 
+draw 21.4 476 6 48 16 7a8296 0 14 17
+draw 21.5 32 6 436 16 1d2330 0 14 brisk harbor 17
+place 22 0 504
+draw 22.1 6 6 16 16 3557d6 4 0 
+draw 22.4 476 6 48 16 7a8296 0 14 18
+draw 22.5 32 6 436 16 1d2330 0 14 calm harbor 18
+place 23 0 532
+draw 23.1 6 6 16 16 8b5cd6 4 0 
+draw 23.4 476 6 48 16 7a8296 0 14 19
+draw 23.5 32 6 436 16 1d2330 0 14 dusty harbor 19
+place 24 0 560
+draw 24.1 6 6 16 16 d6455d 4 0 
+draw 24.4 476 6 48 16 7a8296 0 14 20
+draw 24.5 32 6 436 16 1d2330 0 14 eager harbor 20
+place 25 0 588
+draw 25.1 6 6 16 16 3a9d5d 4 0 
+draw 25.4 476 6 48 16 7a8296 0 14 21
+draw 25.5 32 6 436 16 1d2330 0 14 faint harbor 21
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 201
+draw 3.1 12 12 196 16 1d2330 0 14 amber falcon 0
+draw 3.2 12 46 196 16 7a8296 0 14 0 of 9901
+draw 3.3 12 72 196 28 ffffff 5 0 
+draw 3.4 22 78 176 16 1d2330 0 14 Add 2
+draw 3.5 12 108 196 28 ffffff 5 0 
+draw 3.6 22 114 176 16 1d2330 0 14 Up
+draw 3.7 12 144 196 28 ffffff 5 0 
+draw 3.8 22 150 176 16 1d2330 0 14 Down
+draw 3.9 12 180 196 28 ffffff 5 0 
+draw 3.10 22 186 176 16 1d2330 0 14 Remove
+== move
+place 12 0 196
+place 11 0 224
+place 11 0 196
+place 12 0 224
+== first
+place 25 0 0
+draw 25.1 6 6 16 16 d6455d 4 0 
+draw 25.4 476 6 48 16 7a8296 0 14 90
+draw 25.5 32 6 436 16 1d2330 0 14 calm island 90
+place 4 0 28
+place 5 0 56
+place 6 0 84
+place 7 0 112
+place 8 0 140
+place 9 0 168
+place 10 0 196
+place 11 0 224
+place 12 0 252
+place 13 0 280
+place 14 0 308
+place 15 0 336
+place 16 0 364
+place 17 0 392
+place 18 0 420
+place 19 0 448
+place 20 0 476
+place 21 0 504
+place 22 0 532
+place 23 0 560
+place 24 0 588
+place 24 0 0
+draw 24.4 476 6 48 16 7a8296 0 14 70
+draw 24.5 32 6 436 16 1d2330 0 14 grand falcon 70
+place 25 0 28
+place 4 0 56
+place 5 0 84
+place 6 0 112
+place 7 0 140
+place 8 0 168
+place 9 0 196
+place 10 0 224
+place 11 0 252
+place 12 0 280
+place 13 0 308
+place 14 0 336
+place 15 0 364
+place 16 0 392
+place 17 0 420
+place 18 0 448
+place 19 0 476
+place 20 0 504
+place 21 0 532
+place 22 0 560
+place 23 0 588
+== type_a
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 182 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 a
+draw 1.4 26 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 182
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 201 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 
+draw 1.4 18 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 201
+== type_falcon
+place 4 0 28
+place 5 0 56
+place 6 0 84
+place 7 0 112
+place 8 0 140
+place 9 0 168
+place 10 0 196
+place 11 0 224
+place 17 0 252
+draw 12.1 6 6 16 16 3a9d5d 4 0 
+draw 12.4 476 6 48 16 7a8296 0 14 21
+draw 12.5 32 6 436 16 1d2330 0 14 faint harbor 21
+draw 13.4 476 6 48 16 7a8296 0 14 29
+draw 13.5 32 6 436 16 1d2330 0 14 faint island 29
+draw 14.1 6 6 16 16 e0a526 4 0 
+draw 14.4 476 6 48 16 7a8296 0 14 37
+draw 14.5 32 6 436 16 1d2330 0 14 faint jungle 37
+draw 15.1 6 6 16 16 d6455d 4 0 
+draw 15.4 476 6 48 16 7a8296 0 14 45
+draw 15.5 32 6 436 16 1d2330 0 14 faint kettle 45
+draw 16.1 6 6 16 16 3557d6 4 0 
+draw 16.4 476 6 48 16 7a8296 0 14 53
+draw 16.5 32 6 436 16 1d2330 0 14 faint lantern 53
+place 18 0 420
+draw 18.1 6 6 16 16 3a9d5d 4 0 
+draw 18.4 476 6 48 16 7a8296 0 14 61
+draw 18.5 32 6 436 16 1d2330 0 14 faint meadow 61
+place 19 0 448
+draw 19.1 6 6 16 16 8b5cd6 4 0 
+draw 19.4 476 6 48 16 7a8296 0 14 64
+draw 19.5 32 6 436 16 1d2330 0 14 amber falcon 64
+place 20 0 476
+draw 20.1 6 6 16 16 d6455d 4 0 
+draw 20.4 476 6 48 16 7a8296 0 14 65
+draw 20.5 32 6 436 16 1d2330 0 14 brisk falcon 65
+place 21 0 504
+draw 21.1 6 6 16 16 3a9d5d 4 0 
+draw 21.4 476 6 48 16 7a8296 0 14 66
+draw 21.5 32 6 436 16 1d2330 0 14 calm falcon 66
+place 22 0 532
+draw 22.1 6 6 16 16 e0a526 4 0 
+draw 22.4 476 6 48 16 7a8296 0 14 67
+draw 22.5 32 6 436 16 1d2330 0 14 dusty falcon 67
+place 23 0 560
+draw 23.1 6 6 16 16 3557d6 4 0 
+draw 23.4 476 6 48 16 7a8296 0 14 68
+draw 23.5 32 6 436 16 1d2330 0 14 eager falcon 68
+place 25 0 588
+draw 25.1 6 6 16 16 8b5cd6 4 0 
+draw 25.4 476 6 48 16 7a8296 0 14 69
+draw 25.5 32 6 436 16 1d2330 0 14 faint falcon 69
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 53 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 f
+draw 1.4 26 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 53
+draw 1.3 18 12 544 16 1d2330 0 14 fa
+draw 1.4 34 12 2 16 1d2330 0 0 
+place 19 0 252
+place 20 0 280
+place 21 0 308
+place 22 0 336
+place 23 0 364
+place 25 0 392
+place 12 0 420
+draw 12.4 476 6 48 16 7a8296 0 14 71
+draw 12.5 32 6 436 16 1d2330 0 14 humble falcon 71
+place 13 0 448
+draw 13.1 6 6 16 16 3557d6 4 0 
+draw 13.4 476 6 48 16 7a8296 0 14 28
+draw 13.5 32 6 436 16 1d2330 0 14 amber falcon 128
+place 14 0 476
+draw 14.1 6 6 16 16 8b5cd6 4 0 
+draw 14.4 476 6 48 16 7a8296 0 14 29
+draw 14.5 32 6 436 16 1d2330 0 14 brisk falcon 129
+place 15 0 504
+draw 15.4 476 6 48 16 7a8296 0 14 30
+draw 15.5 32 6 436 16 1d2330 0 14 calm falcon 130
+place 16 0 532
+draw 16.1 6 6 16 16 3a9d5d 4 0 
+draw 16.4 476 6 48 16 7a8296 0 14 31
+draw 16.5 32 6 436 16 1d2330 0 14 dusty falcon 131
+place 17 0 560
+draw 17.1 6 6 16 16 e0a526 4 0 
+draw 17.4 476 6 48 16 7a8296 0 14 32
+draw 17.5 32 6 436 16 1d2330 0 14 eager falcon 132
+place 18 0 588
+draw 18.1 6 6 16 16 3557d6 4 0 
+draw 18.4 476 6 48 16 7a8296 0 14 33
+draw 18.5 32 6 436 16 1d2330 0 14 faint falcon 133
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 32 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 fal
+draw 1.4 42 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 32
+draw 1.3 18 12 544 16 1d2330 0 14 falc
+draw 1.4 50 12 2 16 1d2330 0 0 
+draw 1.3 18 12 544 16 1d2330 0 14 falco
+draw 1.4 58 12 2 16 1d2330 0 0 
+draw 1.3 18 12 544 16 1d2330 0 14 falcon
+draw 1.4 66 12 2 16 1d2330 0 0 
+place 12 0 28
+draw 12.1 6 6 16 16 d6455d 4 0 
+draw 12.4 476 6 48 16 7a8296 0 14 90
+draw 12.5 32 6 436 16 1d2330 0 14 calm island 90
+place 4 0 56
+place 5 0 84
+place 6 0 112
+place 7 0 140
+place 8 0 168
+place 9 0 196
+place 10 0 224
+place 11 0 252
+place 13 0 280
+draw 13.4 476 6 48 16 7a8296 0 14 8
+draw 13.5 32 6 436 16 1d2330 0 14 amber garden 8
+place 14 0 308
+draw 14.4 476 6 48 16 7a8296 0 14 9
+draw 14.5 32 6 436 16 1d2330 0 14 brisk garden 9
+place 15 0 336
+draw 15.4 476 6 48 16 7a8296 0 14 10
+draw 15.5 32 6 436 16 1d2330 0 14 calm garden 10
+place 16 0 364
+draw 16.4 476 6 48 16 7a8296 0 14 11
+draw 16.5 32 6 436 16 1d2330 0 14 dusty garden 11
+place 17 0 392
+draw 17.4 476 6 48 16 7a8296 0 14 12
+draw 17.5 32 6 436 16 1d2330 0 14 eager garden 12
+place 18 0 420
+draw 18.4 476 6 48 16 7a8296 0 14 13
+draw 18.5 32 6 436 16 1d2330 0 14 faint garden 13
+place 19 0 448
+draw 19.4 476 6 48 16 7a8296 0 14 14
+draw 19.5 32 6 436 16 1d2330 0 14 grand garden 14
+place 20 0 476
+draw 20.4 476 6 48 16 7a8296 0 14 15
+draw 20.5 32 6 436 16 1d2330 0 14 humble garden 15
+place 21 0 504
+draw 21.4 476 6 48 16 7a8296 0 14 16
+draw 21.5 32 6 436 16 1d2330 0 14 amber harbor 16
+place 22 0 532
+draw 22.4 476 6 48 16 7a8296 0 14 17
+draw 22.5 32 6 436 16 1d2330 0 14 brisk harbor 17
+place 23 0 560
+draw 23.4 476 6 48 16 7a8296 0 14 18
+draw 23.5 32 6 436 16 1d2330 0 14 calm harbor 18
+place 25 0 588
+draw 25.4 476 6 48 16 7a8296 0 14 19
+draw 25.5 32 6 436 16 1d2330 0 14 dusty harbor 19
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 201 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 
+draw 1.4 18 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 201
+== type_digits
+place 12 0 0
+place 14 0 28
+place 25 0 56
+place 4 0 84
+draw 4.1 6 6 16 16 8b5cd6 4 0 
+draw 4.4 476 6 48 16 7a8296 0 14 29
+draw 4.5 32 6 436 16 1d2330 0 14 faint island 29
+place 5 0 112
+draw 5.1 6 6 16 16 8b5cd6 4 0 
+draw 5.4 476 6 48 16 7a8296 0 14 39
+draw 5.5 32 6 436 16 1d2330 0 14 humble jungle 39
+place 6 0 140
+draw 6.1 6 6 16 16 8b5cd6 4 0 
+draw 6.4 476 6 48 16 7a8296 0 14 49
+draw 6.5 32 6 436 16 1d2330 0 14 brisk lantern 49
+place 7 0 168
+draw 7.1 6 6 16 16 8b5cd6 4 0 
+draw 7.4 476 6 48 16 7a8296 0 14 59
+draw 7.5 32 6 436 16 1d2330 0 14 dusty meadow 59
+place 8 0 196
+draw 8.4 476 6 48 16 7a8296 0 14 69
+draw 8.5 32 6 436 16 1d2330 0 14 faint falcon 69
+place 9 0 224
+draw 9.1 6 6 16 16 8b5cd6 4 0 
+draw 9.4 476 6 48 16 7a8296 0 14 79
+draw 9.5 32 6 436 16 1d2330 0 14 humble garden 79
+place 10 0 252
+draw 10.1 6 6 16 16 8b5cd6 4 0 
+draw 10.4 476 6 48 16 7a8296 0 14 89
+draw 10.5 32 6 436 16 1d2330 0 14 brisk island 89
+place 11 0 280
+draw 11.0 0 0 580 28 ffffff 0 0 
+draw 11.1 6 6 16 16 3a9d5d 4 0 
+draw 11.4 476 6 48 16 7a8296 0 14 91
+draw 11.5 32 6 436 16 1d2330 0 14 dusty island 91
+place 13 0 308
+draw 13.1 6 6 16 16 e0a526 4 0 
+draw 13.4 476 6 48 16 7a8296 0 14 92
+draw 13.5 32 6 436 16 1d2330 0 14 eager island 92
+draw 15.1 6 6 16 16 3557d6 4 0 
+draw 15.4 476 6 48 16 7a8296 0 14 93
+draw 15.5 32 6 436 16 1d2330 0 14 faint island 93
+draw 16.1 6 6 16 16 8b5cd6 4 0 
+draw 16.4 476 6 48 16 7a8296 0 14 94
+draw 16.5 32 6 436 16 1d2330 0 14 grand island 94
+draw 17.1 6 6 16 16 d6455d 4 0 
+draw 17.4 476 6 48 16 7a8296 0 14 95
+draw 17.5 32 6 436 16 1d2330 0 14 humble island 95
+draw 18.1 6 6 16 16 3a9d5d 4 0 
+draw 18.4 476 6 48 16 7a8296 0 14 96
+draw 18.5 32 6 436 16 1d2330 0 14 amber jungle 96
+draw 19.1 6 6 16 16 e0a526 4 0 
+draw 19.4 476 6 48 16 7a8296 0 14 97
+draw 19.5 32 6 436 16 1d2330 0 14 brisk jungle 97
+draw 20.1 6 6 16 16 3557d6 4 0 
+draw 20.4 476 6 48 16 7a8296 0 14 98
+draw 20.5 32 6 436 16 1d2330 0 14 calm jungle 98
+draw 21.1 6 6 16 16 8b5cd6 4 0 
+draw 21.4 476 6 48 16 7a8296 0 14 99
+draw 21.5 32 6 436 16 1d2330 0 14 dusty jungle 99
+draw 22.1 6 6 16 16 8b5cd6 4 0 
+draw 22.4 476 6 48 16 7a8296 0 14 9
+draw 22.5 32 6 436 16 1d2330 0 14 faint kettle 109
+draw 23.1 6 6 16 16 8b5cd6 4 0 
+draw 23.4 476 6 48 16 7a8296 0 14 19
+draw 23.5 32 6 436 16 1d2330 0 14 humble lantern 119
+place 24 0 588
+draw 24.1 6 6 16 16 8b5cd6 4 0 
+draw 24.4 476 6 48 16 7a8296 0 14 29
+draw 24.5 32 6 436 16 1d2330 0 14 brisk falcon 129
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 38 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 9
+draw 1.4 26 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 38
+place 21 0 0
+place 4 0 28
+draw 4.4 476 6 48 16 7a8296 0 14 99
+draw 4.5 32 6 436 16 1d2330 0 14 humble falcon 199
+hide 5 0
+hide 6 0
+hide 7 0
+hide 8 0
+hide 9 0
+hide 10 0
+hide 11 0
+hide 12 0
+hide 13 0
+hide 14 0
+hide 15 0
+hide 16 0
+hide 17 0
+hide 18 0
+hide 19 0
+hide 20 0
+hide 22 0
+hide 23 0
+hide 24 0
+hide 25 0
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 2 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 99
+draw 1.4 34 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 2
+place 4 0 0
+draw 4.1 6 6 16 16 d6455d 4 0 
+draw 4.4 476 6 48 16 7a8296 0 14 90
+draw 4.5 32 6 436 16 1d2330 0 14 calm island 90
+place 5 0 28
+draw 5.0 0 0 580 28 ffffff 0 0 
+draw 5.1 6 6 16 16 8b5cd6 4 0 
+draw 5.2 532 4 44 20 3557d6 5 0 
+draw 5.3 540 6 28 16 ffffff 0 14 +2
+draw 5.4 476 6 48 16 7a8296 0 14 9
+draw 5.5 32 6 436 16 1d2330 0 14 brisk garden 9
+place 6 0 56
+draw 6.0 0 0 580 28 ffffff 0 0 
+draw 6.1 6 6 16 16 8b5cd6 4 0 
+draw 6.2 532 4 44 20 3557d6 5 0 
+draw 6.3 540 6 28 16 ffffff 0 14 +2
+draw 6.4 476 6 48 16 7a8296 0 14 19
+draw 6.5 32 6 436 16 1d2330 0 14 dusty harbor 19
+place 7 0 84
+draw 7.0 0 0 580 28 ffffff 0 0 
+draw 7.1 6 6 16 16 8b5cd6 4 0 
+draw 7.2 532 4 44 20 3557d6 5 0 
+draw 7.3 540 6 28 16 ffffff 0 14 +2
+draw 7.4 476 6 48 16 7a8296 0 14 29
+draw 7.5 32 6 436 16 1d2330 0 14 faint island 29
+place 8 0 112
+draw 8.0 0 0 580 28 ffffff 0 0 
+draw 8.1 6 6 16 16 8b5cd6 4 0 
+draw 8.2 532 4 44 20 3557d6 5 0 
+draw 8.3 540 6 28 16 ffffff 0 14 +2
+draw 8.4 476 6 48 16 7a8296 0 14 39
+draw 8.5 32 6 436 16 1d2330 0 14 humble jungle 39
+place 9 0 140
+draw 9.0 0 0 580 28 ffffff 0 0 
+draw 9.1 6 6 16 16 8b5cd6 4 0 
+draw 9.2 532 4 44 20 3557d6 5 0 
+draw 9.3 540 6 28 16 ffffff 0 14 +2
+draw 9.4 476 6 48 16 7a8296 0 14 49
+draw 9.5 32 6 436 16 1d2330 0 14 brisk lantern 49
+place 10 0 168
+draw 10.0 0 0 580 28 ffffff 0 0 
+draw 10.1 6 6 16 16 8b5cd6 4 0 
+draw 10.2 532 4 44 20 3557d6 5 0 
+draw 10.3 540 6 28 16 ffffff 0 14 +2
+draw 10.4 476 6 48 16 7a8296 0 14 59
+draw 10.5 32 6 436 16 1d2330 0 14 dusty meadow 59
+place 11 0 196
+draw 11.0 0 0 580 28 ffffff 0 0 
+draw 11.1 6 6 16 16 8b5cd6 4 0 
+draw 11.2 532 4 44 20 3557d6 5 0 
+draw 11.3 540 6 28 16 ffffff 0 14 +2
+draw 11.4 476 6 48 16 7a8296 0 14 69
+draw 11.5 32 6 436 16 1d2330 0 14 faint falcon 69
+place 12 0 224
+draw 12.0 0 0 580 28 ffffff 0 0 
+draw 12.1 6 6 16 16 8b5cd6 4 0 
+draw 12.2 532 4 44 20 3557d6 5 0 
+draw 12.3 540 6 28 16 ffffff 0 14 +2
+draw 12.4 476 6 48 16 7a8296 0 14 79
+draw 12.5 32 6 436 16 1d2330 0 14 humble garden 79
+place 13 0 252
+draw 13.0 0 0 580 28 ffffff 0 0 
+draw 13.1 6 6 16 16 8b5cd6 4 0 
+draw 13.2 532 4 44 20 3557d6 5 0 
+draw 13.3 540 6 28 16 ffffff 0 14 +2
+draw 13.4 476 6 48 16 7a8296 0 14 89
+draw 13.5 32 6 436 16 1d2330 0 14 brisk island 89
+place 14 0 280
+draw 14.0 0 0 580 28 ffffff 0 0 
+draw 14.1 6 6 16 16 3a9d5d 4 0 
+draw 14.2 532 4 44 20 3557d6 5 0 
+draw 14.3 540 6 28 16 ffffff 0 14 +2
+draw 14.4 476 6 48 16 7a8296 0 14 91
+draw 14.5 32 6 436 16 1d2330 0 14 dusty island 91
+place 15 0 308
+draw 15.0 0 0 580 28 ffffff 0 0 
+draw 15.1 6 6 16 16 e0a526 4 0 
+draw 15.2 532 4 44 20 3557d6 5 0 
+draw 15.3 540 6 28 16 ffffff 0 14 +2
+draw 15.4 476 6 48 16 7a8296 0 14 92
+draw 15.5 32 6 436 16 1d2330 0 14 eager island 92
+place 16 0 336
+draw 16.0 0 0 580 28 ffffff 0 0 
+draw 16.1 6 6 16 16 3557d6 4 0 
+draw 16.2 532 4 44 20 3557d6 5 0 
+draw 16.3 540 6 28 16 ffffff 0 14 +2
+draw 16.4 476 6 48 16 7a8296 0 14 93
+draw 16.5 32 6 436 16 1d2330 0 14 faint island 93
+place 17 0 364
+draw 17.0 0 0 580 28 ffffff 0 0 
+draw 17.1 6 6 16 16 8b5cd6 4 0 
+draw 17.2 532 4 44 20 3557d6 5 0 
+draw 17.3 540 6 28 16 ffffff 0 14 +2
+draw 17.4 476 6 48 16 7a8296 0 14 94
+draw 17.5 32 6 436 16 1d2330 0 14 grand island 94
+place 18 0 392
+draw 18.0 0 0 580 28 ffffff 0 0 
+draw 18.1 6 6 16 16 d6455d 4 0 
+draw 18.2 532 4 44 20 3557d6 5 0 
+draw 18.3 540 6 28 16 ffffff 0 14 +2
+draw 18.4 476 6 48 16 7a8296 0 14 95
+draw 18.5 32 6 436 16 1d2330 0 14 humble island 95
+place 19 0 420
+draw 19.0 0 0 580 28 ffffff 0 0 
+draw 19.1 6 6 16 16 3a9d5d 4 0 
+draw 19.2 532 4 44 20 3557d6 5 0 
+draw 19.3 540 6 28 16 ffffff 0 14 +2
+draw 19.4 476 6 48 16 7a8296 0 14 96
+draw 19.5 32 6 436 16 1d2330 0 14 amber jungle 96
+place 20 0 448
+draw 20.0 0 0 580 28 ffffff 0 0 
+draw 20.1 6 6 16 16 e0a526 4 0 
+draw 20.2 532 4 44 20 3557d6 5 0 
+draw 20.3 540 6 28 16 ffffff 0 14 +2
+draw 20.4 476 6 48 16 7a8296 0 14 97
+draw 20.5 32 6 436 16 1d2330 0 14 brisk jungle 97
+place 22 0 476
+draw 22.0 0 0 580 28 ffffff 0 0 
+draw 22.1 6 6 16 16 3557d6 4 0 
+draw 22.2 532 4 44 20 3557d6 5 0 
+draw 22.3 540 6 28 16 ffffff 0 14 +2
+draw 22.4 476 6 48 16 7a8296 0 14 98
+draw 22.5 32 6 436 16 1d2330 0 14 calm jungle 98
+place 21 0 504
+place 23 0 532
+draw 23.0 0 0 580 28 ffffff 0 0 
+draw 23.1 6 6 16 16 8b5cd6 4 0 
+draw 23.2 532 4 44 20 3557d6 5 0 
+draw 23.3 540 6 28 16 ffffff 0 14 +2
+draw 23.4 476 6 48 16 7a8296 0 14 9
+draw 23.5 32 6 436 16 1d2330 0 14 faint kettle 109
+place 24 0 560
+draw 24.0 0 0 580 28 ffffff 0 0 
+draw 24.1 6 6 16 16 8b5cd6 4 0 
+draw 24.2 532 4 44 20 3557d6 5 0 
+draw 24.3 540 6 28 16 ffffff 0 14 +2
+draw 24.4 476 6 48 16 7a8296 0 14 19
+draw 24.5 32 6 436 16 1d2330 0 14 humble lantern 119
+place 25 0 588
+draw 25.0 0 0 580 28 ffffff 0 0 
+draw 25.1 6 6 16 16 8b5cd6 4 0 
+draw 25.2 532 4 44 20 3557d6 5 0 
+draw 25.3 540 6 28 16 ffffff 0 14 +2
+draw 25.4 476 6 48 16 7a8296 0 14 29
+draw 25.5 32 6 436 16 1d2330 0 14 brisk falcon 129
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 38 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 9
+draw 1.4 26 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 38
+place 7 0 0
+draw 7.1 6 6 16 16 d6455d 4 0 
+draw 7.4 476 6 48 16 7a8296 0 14 70
+draw 7.5 32 6 436 16 1d2330 0 14 grand falcon 70
+place 4 0 28
+place 8 0 56
+draw 8.1 6 6 16 16 d6455d 4 0 
+draw 8.4 476 6 48 16 7a8296 0 14 0
+draw 8.5 32 6 436 16 1d2330 0 14 amber falcon 0
+place 9 0 84
+draw 9.1 6 6 16 16 3a9d5d 4 0 
+draw 9.4 476 6 48 16 7a8296 0 14 1
+draw 9.5 32 6 436 16 1d2330 0 14 brisk falcon 1
+place 10 0 112
+draw 10.1 6 6 16 16 e0a526 4 0 
+draw 10.4 476 6 48 16 7a8296 0 14 2
+draw 10.5 32 6 436 16 1d2330 0 14 calm falcon 2
+place 11 0 140
+draw 11.1 6 6 16 16 3557d6 4 0 
+draw 11.4 476 6 48 16 7a8296 0 14 3
+draw 11.5 32 6 436 16 1d2330 0 14 dusty falcon 3
+place 12 0 168
+draw 12.4 476 6 48 16 7a8296 0 14 4
+draw 12.5 32 6 436 16 1d2330 0 14 eager falcon 4
+place 13 0 196
+draw 13.1 6 6 16 16 d6455d 4 0 
+draw 13.4 476 6 48 16 7a8296 0 14 5
+draw 13.5 32 6 436 16 1d2330 0 14 faint falcon 5
+place 14 0 224
+draw 14.4 476 6 48 16 7a8296 0 14 6
+draw 14.5 32 6 436 16 1d2330 0 14 grand falcon 6
+place 15 0 252
+draw 15.0 0 0 580 28 dce4ff 0 0 
+draw 15.4 476 6 48 16 7a8296 0 14 8
+draw 15.5 32 6 436 16 1d2330 0 14 humble falcon 7
+place 16 0 280
+draw 16.4 476 6 48 16 7a8296 0 14 8
+draw 16.5 32 6 436 16 1d2330 0 14 amber garden 8
+place 5 0 308
+place 17 0 336
+draw 17.1 6 6 16 16 d6455d 4 0 
+draw 17.4 476 6 48 16 7a8296 0 14 10
+draw 17.5 32 6 436 16 1d2330 0 14 calm garden 10
+place 18 0 364
+draw 18.1 6 6 16 16 3a9d5d 4 0 
+draw 18.4 476 6 48 16 7a8296 0 14 11
+draw 18.5 32 6 436 16 1d2330 0 14 dusty garden 11
+place 19 0 392
+draw 19.1 6 6 16 16 e0a526 4 0 
+draw 19.4 476 6 48 16 7a8296 0 14 12
+draw 19.5 32 6 436 16 1d2330 0 14 eager garden 12
+place 20 0 420
+draw 20.1 6 6 16 16 3557d6 4 0 
+draw 20.4 476 6 48 16 7a8296 0 14 13
+draw 20.5 32 6 436 16 1d2330 0 14 faint garden 13
+place 21 0 448
+draw 21.4 476 6 48 16 7a8296 0 14 14
+draw 21.5 32 6 436 16 1d2330 0 14 grand garden 14
+draw 22.1 6 6 16 16 d6455d 4 0 
+draw 22.4 476 6 48 16 7a8296 0 14 15
+draw 22.5 32 6 436 16 1d2330 0 14 humble garden 15
+place 23 0 504
+draw 23.1 6 6 16 16 3a9d5d 4 0 
+draw 23.4 476 6 48 16 7a8296 0 14 16
+draw 23.5 32 6 436 16 1d2330 0 14 amber harbor 16
+place 24 0 532
+draw 24.1 6 6 16 16 e0a526 4 0 
+draw 24.4 476 6 48 16 7a8296 0 14 17
+draw 24.5 32 6 436 16 1d2330 0 14 brisk harbor 17
+place 25 0 560
+draw 25.1 6 6 16 16 3557d6 4 0 
+draw 25.4 476 6 48 16 7a8296 0 14 18
+draw 25.5 32 6 436 16 1d2330 0 14 calm harbor 18
+place 6 0 588
+draw 0.7 12 12 496 20 1d2330 0 18 Rows: 201 of 201
+draw 1.3 18 12 544 16 1d2330 0 14 
+draw 1.4 18 12 2 16 1d2330 0 0 
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 201
+== wheel_filtered
+scroll 28
+place 7 0 616
+draw 7.1 6 6 16 16 8b5cd6 4 0 
+draw 7.4 476 6 48 16 7a8296 0 14 34
+draw 7.5 32 6 436 16 1d2330 0 14 grand falcon 134
+draw 2.3 12 5 416 14 7a8296 0 12 From 1 of 32
+scroll 0
+place 7 0 0
+draw 7.1 6 6 16 16 d6455d 4 0 
+draw 7.4 476 6 48 16 7a8296 0 14 70
+draw 7.5 32 6 436 16 1d2330 0 14 grand falcon 70
+draw 2.3 12 5 416 14 7a8296 0 12 From 0 of 32

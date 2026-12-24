@@ -23,11 +23,15 @@ fn button(y: i16) -> Box { Box { x: WIDE - 44, y: y + 4, w: 38, h: 20 } }
 
 fn row(it: Look) -> [Shape; PARTS] {
     [
-        Shape { at: Box { x: 0, y: it.y, w: WIDE, h: ROW }, words: Nothing, tint: if it.is_chosen { Blue } else { Paper } }
-        , Shape { at: Box { x: 6, y: it.y + 6, w: 16, h: 16 }, words: Nothing, tint: tint(it.icon) }
-        , Shape { at: name(it.y), words: Name(it.id), tint: Ink }
-        , Shape { at: badge(it.y), words: Count(it.count), tint: Pale }
-        , Shape { at: button(it.y), words: Plus(it.step), tint: Green }
+        Shape {
+            at: Box { x: 0, y: it.y, w: WIDE, h: ROW },
+            words: Nothing,
+            tint: if it.is_chosen { Blue } else { Paper }
+        },
+        Shape { at: Box { x: 6, y: it.y + 6, w: 16, h: 16 }, words: Nothing, tint: tint(it.icon) },
+        Shape { at: name(it.y), words: Name(it.id), tint: Ink },
+        Shape { at: badge(it.y), words: Count(it.count), tint: Pale },
+        Shape { at: button(it.y), words: Plus(it.step), tint: Green }
     ]
 }
 
@@ -48,14 +52,23 @@ impl Screen {
         while y < TALL && first as usize + slot < app.rows.len {
             let id = first + slot as u32
             let it = app.rows[id as usize]
-            let look = Look { id, count: it.count, step: app.step, y, icon: it.icon, is_chosen: app.chosen == id }
+            let look = Look {
+                id,
+                count: it.count,
+                step: app.step,
+                y,
+                icon: it.icon,
+                is_chosen: app.chosen == id
+            }
             if slot == self.looks.len {
                 self.looks.push(look)
                 self.shapes.extend(row(look))
                 self.changed.push(slot as u32)
             } else if self.looks[slot] != look {
                 self.looks[slot] = look
-                for (i, shape) in row(look).iter().enumerate() { self.shapes[slot * PARTS + i] = shape }
+                for (i, shape) in row(look).iter().enumerate() {
+                    self.shapes[slot * PARTS + i] = shape
+                }
                 self.changed.push(slot as u32)
             }
             y += ROW

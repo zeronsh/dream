@@ -12,8 +12,12 @@ pub struct Box {
 }
 
 impl Box {
-    pub fn holds(self, x: i16, y: i16) -> bool { x >= self.x && y >= self.y && x - self.x < self.w && y - self.y < self.h }
-    pub fn within(self, by: i16) -> Box { Box { x: self.x + by, y: self.y + by, w: self.w - 2 * by, h: self.h - 2 * by } }
+    pub fn holds(self, x: i16, y: i16) -> bool {
+        x >= self.x && y >= self.y && x - self.x < self.w && y - self.y < self.h
+    }
+    pub fn within(self, by: i16) -> Box {
+        Box { x: self.x + by, y: self.y + by, w: self.w - 2 * by, h: self.h - 2 * by }
+    }
 }
 
 @derive(Eq, Debug)
@@ -59,7 +63,10 @@ pub struct App {
 }
 
 const FIRST: [str; 8] = ["amber", "brisk", "calm", "dusty", "eager", "faint", "grand", "humble"]
-const SECOND: [str; 8] = ["falcon", "garden", "harbor", "island", "jungle", "kettle", "lantern", "meadow"]
+
+const SECOND: [str; 8] = [
+    "falcon", "garden", "harbor", "island", "jungle", "kettle", "lantern", "meadow"
+]
 
 pub fn app(count: usize) -> App
     needs Alloc

@@ -74,7 +74,9 @@ fn hit(boxes: Boxes, scrolled: u32, x: i16, y: i16) -> Act? {
     let down = scrolled + (y - TOP) as u32
     let (row, inside) = ((down / ROW as u32) as usize, (down % ROW as u32) as i16)
     if row * 2 + 1 >= boxes.buttons.at.len { return None }
-    if boxes.buttons.at[row * 2 + 1].holds(x, inside) { return Some(boxes.buttons.act[row * 2 + 1]) }
+    if boxes.buttons.at[row * 2 + 1].holds(x, inside) {
+        return Some(boxes.buttons.act[row * 2 + 1])
+    }
     if boxes.buttons.at[row * 2].holds(x, inside) { return Some(boxes.buttons.act[row * 2]) }
     None
 }
