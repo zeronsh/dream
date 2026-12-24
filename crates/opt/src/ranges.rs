@@ -948,8 +948,10 @@ impl Ranges<'_> {
             let left = |other: &Fact| (of_v.umin.saturating_sub(other.umax), of_v.umax.saturating_sub(other.umin));
             (left(&of_b), left(&of_a))
         };
+        let whole = fold::mask(ty.scalar_bits());
         [(a, of_a, least_a, most_a), (b, of_b, least_b, most_b)].into_iter().all(|(x, held, least, most)| {
-            least <= held.umin && most >= held.umax || self.refine(x, Cc::Uge, &Fact::constant(ty, least)) && self.refine(x, Cc::Ule, &Fact::constant(ty, most))
+            let most = most.min(whole);
+            least <= held.umin && most >= held.umax || least <= whole && self.refine(x, Cc::Uge, &Fact::constant(ty, least)) && self.refine(x, Cc::Ule, &Fact::constant(ty, most))
         })
     }
 
