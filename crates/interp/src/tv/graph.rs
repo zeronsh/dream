@@ -558,10 +558,9 @@ impl Run<'_, '_> {
                             mem = self.t.intern(Op::MemInit, MEM, &[]);
                         }
                     }
-                    if ty == Type::B1 {
-                        let byte = self.t.load(mem, p, Type::I8);
-                        let two = self.t.int(Type::I8, 2);
-                        let truth = self.t.ult(byte, two);
+                    for k in (0..ty.lanes()).filter(|_| ty.scalar() == Type::B1) {
+                        let byte = self.t.byte_of(mem, p, k);
+                        let truth = self.t.is_truth(byte);
                         if self.t.as_int(truth) != Some(1) {
                             self.steps.push(Step::Need(truth));
                         }

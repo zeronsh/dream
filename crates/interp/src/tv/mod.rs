@@ -47,6 +47,15 @@ struct Pair {
     enriched: bool,
 }
 
+impl Pair {
+    fn class_of(&mut self, v: T) -> usize {
+        self.classes.iter().position(|c| c.first == v && (!c.templated || c.val == v)).unwrap_or_else(|| {
+            self.classes.push(Class { val: v, first: v, symbol: None, templated: false, stride: Stride::Unseen });
+            self.classes.len() - 1
+        })
+    }
+}
+
 enum Stop {
     Fail(String),
     Changed,
@@ -628,14 +637,32 @@ impl<'a> Prover<'a> {
             let fixed = q.counts.0 + q.counts.1;
             q.cells.push((*at, *ty));
             for (v, place) in [(x, fixed + n), (y, fixed + 2 * n + 1)] {
-                let home = q.classes.iter().position(|c| c.first == v && (!c.templated || c.val == v));
-                let k = home.unwrap_or_else(|| {
-                    q.classes.push(Class { val: v, first: v, symbol: None, templated: false, stride: Stride::Unseen });
-                    q.classes.len() - 1
-                });
+                let k = q.class_of(v);
                 q.of.insert(place, k);
             }
         }
+    }
+    fn carry_bytes(&mut self, p: usize, cell: usize) {
+        let (at, ty) = self.pairs[p].cells[cell];
+        let ty = if ty.is_vector() { Type::I8.vec(ty.lanes()) } else { Type::I8 };
+        let (fa, fb) = self.pairs[p].memory;
+        let (x, y) = (self.e.t.load(fa, at, ty), self.e.t.load(fb, at, ty));
+        let q = &mut self.pairs[p];
+        q.cells[cell].1 = ty;
+        let from = q.counts.0 + q.counts.1 + cell;
+        for (v, place) in [(x, from), (y, from + q.cells.len())] {
+            q.of[place] = q.class_of(v);
+        }
+    }
+    fn holds_truths(&mut self, c: &mut Ctx, mem: T, (at, ty): (T, Type), first: bool) -> Option<Mask> {
+        (0..ty.lanes()).try_fold(Mask::default(), |m, k| {
+            let byte = self.e.t.byte_of(mem, at, k);
+            if first && self.e.t.uninitialized(byte) {
+                return Some(m);
+            }
+            let truth = self.e.t.is_truth(byte);
+            self.e.prove(c, truth).map(|n| m.or(n))
+        })
     }
 
     fn slot_cells(&self, p: usize) -> Vec<(T, Type)> {
@@ -700,6 +727,17 @@ impl<'a> Prover<'a> {
                         grown = true;
                         changed = true;
                     }
+                }
+            }
+        }
+        for (k, cell) in self.pairs[p].cells.clone().into_iter().enumerate().filter(|(_, cell)| cell.1.scalar() == Type::B1) {
+            let old = self.holds_truths(c, ma, cell, true);
+            match old.and_then(|m| self.holds_truths(c, mb, cell, false).map(|n| m.or(n))) {
+                Some(m) => used = used.or(m),
+                None => {
+                    self.carry_bytes(p, k);
+                    grown = true;
+                    changed = true;
                 }
             }
         }

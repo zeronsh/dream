@@ -779,3 +779,58 @@ b0:
     proven(f, &less);
     refuted(&less, f);
 }
+
+#[test]
+fn a_byte_carried_through_a_loop_is_not_a_truth_by_itself() {
+    let f = "func @f(v0: i64) -> i8 {
+  slot s0 24 align 8
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.b1 0
+  store v2, v1 + 0 align 1
+  v3 = iconst.i64 6
+  store v3, v1 + 8 align 8
+  v4 = iconst.i64 0
+  jump b1(v4)
+b1(v5: i64):
+  v6 = cmp.ult v5, v0
+  br v6, b2, b3
+b2:
+  v7 = iconst.i64 1
+  v8 = add v5, v7
+  store v8, v1 + 16 align 8
+  jump b1(v8)
+b3:
+  v9 = load.b1 v1 + 0 align 1
+  v10 = iconst.i8 4
+  ret v10
+}";
+    proven(f, f);
+    refuted(f, &altered(f, "store v3, v1 + 8", "store v3, v1 + 0"));
+    refuted(f, &altered(f, "store v8, v1 + 16", "store v8, v1 + 0"));
+    let promoted = altered(f, "v9 = load.b1 v1 + 0 align 1", "v9 = iconst.b1 0");
+    proven(f, &promoted);
+    let flips = altered(f, "  jump b1(v8)", "  v11 = load.b1 v1 + 0 align 1\n  v12 = not v11\n  store v12, v1 + 0 align 1\n  jump b1(v8)");
+    let flips = altered(&flips, "v10 = iconst.i8 4", "v10 = zext.i8 v9");
+    proven(&flips, &flips);
+    let held = altered(&flips, "jump b1(v4)", "jump b1(v4, v2)").replace("b1(v5: i64)", "b1(v5: i64, v13: b1)").replace("v11 = load.b1 v1 + 0 align 1", "v11 = or v13, v2").replace("jump b1(v8)", "jump b1(v8, v12)").replace("zext.i8 v9", "zext.i8 v13");
+    proven(&flips, &held);
+}
+
+#[test]
+fn every_lane_of_truths_read_is_one() {
+    let f = "func @f(v0: ptr deref 8, v1: i8) -> i8 {
+b0:
+  v2 = load.b1x4 v0 + 0 align 1
+  ret v1
+}";
+    let g = "func @f(v0: ptr deref 8, v1: i8) -> i8 {
+b0:
+  ret v1
+}";
+    proven(f, f);
+    proven(f, g);
+    refuted(g, f);
+    refuted(f, &altered(f, "load.b1x4 v0 + 0", "load.b1x4 v0 + 1"));
+    proven(f, &altered(f, "load.b1x4 v0 + 0", "load.b1 v0 + 3"));
+}

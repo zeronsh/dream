@@ -340,7 +340,11 @@ impl Terms {
             return Some(self.cast(CastOp::Zext, ty, v));
         }
         if from.scalar() == Type::B1 {
-            return None;
+            if ty != Type::I8 {
+                return None;
+            }
+            let lane = self.lane(v, off);
+            return Some(self.cast(CastOp::Zext, ty, lane));
         }
         Some(self.slice(v, off, ty))
     }
@@ -367,6 +371,14 @@ impl Terms {
         };
         self.loads.insert((mem, addr, ty), t);
         t
+    }
+    pub fn byte_of(&mut self, mem: T, addr: T, at: u32) -> T {
+        let p = self.add(addr, at as u64);
+        self.load(mem, p, Type::I8)
+    }
+    pub fn is_truth(&mut self, byte: T) -> T {
+        let two = self.int(Type::I8, 2);
+        self.ult(byte, two)
     }
     fn constant_data(&mut self, addr: T, ty: Type) -> Option<T> {
         let (off, parts) = self.split(addr);
