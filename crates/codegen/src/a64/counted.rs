@@ -189,7 +189,7 @@ fn rewrite(f: &mut Function, c: &Counted, end: Value) {
         {
             let k = c.places.iter().position(|p| *p == (*base, *scale)).unwrap();
             if let Some(w) = &walks[k] {
-                f.insts[i].op = Inst::Addr { base: w.pointer, index: Value::NONE, scale: 1, disp: -w.last };
+                f.insts[i].op = Inst::Addr { base: w.pointer, index: Value::NONE, scale: 1, disp: w.back };
                 continue;
             }
             *base = ends[k];
@@ -217,7 +217,7 @@ struct Walk {
     start: Value,
     pointer: Value,
     step: InstId,
-    last: i32,
+    back: i32,
 }
 
 fn walk(e: &mut Builder, c: &Counted, (base, scale): (Value, u32), start: Value, step: i64) -> Option<Walk> {
@@ -254,9 +254,10 @@ fn walk(e: &mut Builder, c: &Counted, (base, scale): (Value, u32), start: Value,
     }
     let neighbor = touched.iter().rfind(|t| t.0 != last && t.1 == size).filter(|t| size >= 4 && t.0.abs_diff(last) == size);
     let last = neighbor.map_or(last, |t| t.0.min(last));
+    let back = last.checked_neg()?;
     let pointer = f.add_param(c.block, Type::PTR);
     let node = f.make_inst(Inst::Addr { base: pointer, index: Value::NONE, scale: 1, disp: by }, &[Type::PTR], Span::NONE);
-    Some(Walk { start: e.addr(base, start, scale, last), pointer, step: node, last })
+    Some(Walk { start: e.addr(base, start, scale, last), pointer, step: node, back })
 }
 fn times(e: &mut Builder, x: Value, by: i64) -> Value {
     if let Some(k) = e.f.as_iconst(x) {

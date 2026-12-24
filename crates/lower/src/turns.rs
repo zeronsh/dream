@@ -51,8 +51,8 @@ type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
 
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
-    fn frees_outside(&self, def: DefId, block: ExprId) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
+    fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
 }
 struct Lazily<'a> {
@@ -69,11 +69,11 @@ impl Regions for Lazily<'_> {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool {
         self.checker().ends_with(def, block, when).is_ok()
     }
-    fn frees_outside(&self, def: DefId, block: ExprId) -> bool {
-        self.checker().frees_what_is_outside(def, block)
-    }
     fn homes(&self, def: DefId) -> Option<Homes> {
         self.checker().homes(def)
+    }
+    fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
+        self.checker().homes_within(def, block)
     }
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId> {
         match self.checker().ends_with(def, block, Leaving::Anyhow) {
@@ -86,12 +86,13 @@ impl Regions for Lazily<'_> {
 pub struct Turns<'a> {
     regions: Box<dyn Regions + 'a>,
     ends: Cached<(DefId, ExprId, Leaving), bool>,
-    frees: Cached<(DefId, ExprId), bool>,
+    inside: Kept<Option<Homes>, (DefId, ExprId)>,
     tidy: Cached<(DefId, bool), bool>,
     habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
     paths: Kept<Paths, Code>,
     waits: Cached<Code, bool>,
+    owns: Cached<Ty, Owns>,
 }
 
 type Code = (DefId, Option<u32>);
@@ -116,7 +117,7 @@ struct Habits {
 }
 impl<'a> Turns<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), frees: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), paths: Mutex::default(), waits: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), owns: Mutex::default() }
     }
 }
 
@@ -228,12 +229,12 @@ impl<'a> Cx<'a> {
         cached(&self.turns.ends, (def, e, when), || self.turns.regions.ends_with(def, e, when))
     }
 
-    fn frees_outside(&self, def: DefId, e: ExprId) -> bool {
-        cached(&self.turns.frees, (def, e), || self.turns.regions.frees_outside(def, e))
+    fn homes_within(&self, def: DefId, e: ExprId) -> Arc<Option<Homes>> {
+        once_for(&self.turns.inside, (def, e), || self.turns.regions.homes_within(def, e))
     }
 
     pub fn owns(&self, t: Ty) -> Owns {
-        self.owned_by(t, &mut vec![])
+        cached(&self.turns.owns, t, || self.owned_by(t, &mut vec![]))
     }
     pub fn owns_in_place(&self, t: Ty) -> bool {
         match t.kind() {
@@ -241,7 +242,7 @@ impl<'a> Cx<'a> {
             _ => self.owns(t) != Owns::Nothing,
         }
     }
-    fn owned_by(&self, t: Ty, open: &mut Vec<Ty>) -> Owns {
+    fn owned_by(&self, t: Ty, open: &mut Vec<(Ty, Owns)>) -> Owns {
         let nested = |o: Owns| if o == Owns::Nothing { o } else { Owns::Nested };
         match t.kind() {
             TyKind::Array(x, _) => nested(self.owned_by(x, open)),
@@ -257,21 +258,29 @@ impl<'a> Cx<'a> {
                 if d == l.vec || d == l.map || d == l.deque {
                     return if self.most(args, open) == Owns::Nothing { Owns::Buffers } else { Owns::Nested };
                 }
-                if open.contains(&t) || open.len() > MOST_TYPES {
+                if let Some(known) = open.iter().find(|x| x.0 == t) {
+                    return known.1;
+                }
+                if open.len() > MOST_TYPES {
                     return Owns::Nested;
                 }
                 let Some(a) = self.p.adts.get(&d) else { return Owns::Nested };
-                open.push(t);
+                if self.p.is_trusted(d) && dream_sema::resolve::is_copy(self.p, t) {
+                    return Owns::Nothing;
+                }
+                let at = open.len();
+                open.push((t, Owns::Nested));
                 let mut most = Owns::Nothing;
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     most = most.max(if matches!(f.ty.kind(), TyKind::Ptr(_)) { Owns::Nested } else { self.owned_by(self.mono(f.ty, args), open) });
                 }
-                if a.is_enum || a.linear { nested(most) } else { most }
+                open[at].1 = if a.is_enum || a.linear { nested(most) } else { most };
+                open[at].1
             }
             _ => Owns::Nothing,
         }
     }
-    fn most(&self, ts: Tys, open: &mut Vec<Ty>) -> Owns {
+    fn most(&self, ts: Tys, open: &mut Vec<(Ty, Owns)>) -> Owns {
         ts.iter().map(|t| self.owned_by(*t, open)).max().unwrap_or(Owns::Nothing)
     }
 
@@ -329,7 +338,7 @@ impl<'a> Cx<'a> {
             _ => true,
         }
     }
-    fn is_alloc(&self, service: Ty) -> bool {
+    pub fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)
     }
 
@@ -523,7 +532,7 @@ impl<'a> Cx<'a> {
                     if let StmtKind::Let { pat, init, .. } = s.kind
                         && init.is_some()
                         && let PatKind::Bind { local, .. } = b.pats[pat].kind
-                        && (info.released.contains(local.0 as usize) || info.freed.contains(local.0 as usize))
+                        && (info.released.contains(local.0 as usize) && !info.lasting.contains(local.0 as usize) || info.freed.contains(local.0 as usize))
                         && self.owns(at.ty(b.exprs[init].ty)) <= Owns::Buffers
                     {
                         whole(b, init, kept);
@@ -538,7 +547,7 @@ impl<'a> Cx<'a> {
                 }
             }
             ExprKind::Assign { place, value } => {
-                if matches!(b.exprs[place].kind, ExprKind::Local(l) if info.released.contains(l.0 as usize) || info.freed.contains(l.0 as usize)) && self.owns(at.ty(b.exprs[value].ty)) <= Owns::Buffers {
+                if matches!(b.exprs[place].kind, ExprKind::Local(l) if info.released.contains(l.0 as usize) && !info.lasting.contains(l.0 as usize) || info.freed.contains(l.0 as usize)) && self.owns(at.ty(b.exprs[value].ty)) <= Owns::Buffers {
                     whole(b, value, kept);
                 }
                 self.leaves_at(b, info, place, kept, at, found);
@@ -804,7 +813,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let def = self.frames[self.fr].def;
         let b = self.body();
-        if scan::is_by_hand(b) || self.cx.p.is_trusted(def) {
+        if scan::is_by_hand(b) || self.cx.p.frees_by_hand(def) {
             return None;
         }
         let is_body = e == b.value.0;
@@ -818,15 +827,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return None;
         }
         let is_loop = self.is_turn_of_a_loop(e);
+        if !is_arena && (self.cx.p.is_std(def) || is_loop && self.gives_back_what_came_in(e)) {
+            return None;
+        }
         let when = match self.runs_quietly(e)? {
             When::Apart if !is_loop => return None,
             _ if !is_arena && !is_loop => return None,
             _ if !is_arena => When::Apart,
             when => when,
         };
-        if !is_arena && self.cx.frees_outside(def, e) {
-            return None;
-        }
         if !(is_body && self.cx.owns(self.type_of(e)) != Owns::Nothing) && self.cx.ends_with(def, e, Leaving::Anyhow) {
             return Some(Turn { when, fails: false });
         }
@@ -835,6 +844,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let fails = is_body && (returning == Returning::Everywhere || self.fails_late(e)) && self.cx.ends_with(def, e, Leaving::ByFailing);
         fails.then_some(Turn { when, fails })
+    }
+    fn gives_back_what_came_in(&mut self, e: ExprId) -> bool {
+        let (cx, b, def) = (self.cx, self.body(), self.frames[self.fr].def);
+        let known = cx.homes(def);
+        let Some(outside) = known.as_ref().as_ref() else { return false };
+        let within_turn = cx.homes_within(def, e);
+        let Some(inside) = within_turn.as_ref().as_ref() else { return true };
+        let mut nodes = vec![];
+        within(b, e, &mut |x| nodes.push(x));
+        let mine = bound_in(b, e);
+        let is_from_outside = |x: ExprId| scan::root_local(b, x).is_some_and(|l| !mine.contains(l.0 as usize));
+        for x in nodes {
+            let written = if let ExprKind::Assign { place, .. } = b.exprs[x].kind { place } else { x };
+            if outside.is_ours(x) && !inside.is_ours(x) && cx.owns(self.type_of(written)) != Owns::Nothing {
+                return true;
+            }
+            if let ExprKind::Call { args, .. } = b.exprs[x].kind
+                && b.args[args].iter().any(|a| a.mode != Mode::Read && is_from_outside(a.value) && cx.owns(self.type_of(a.value)) != Owns::Nothing)
+            {
+                return true;
+            }
+        }
+        b.locals.iter_enumerated().any(|(l, _)| outside.dies(l) && !inside.dies(l) && cx.owns(self.mono(b.locals[l].ty)) != Owns::Nothing)
     }
     fn warn_of_growth(&mut self, def: DefId, e: ExprId) {
         let b = self.body();

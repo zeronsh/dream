@@ -1,0 +1,62 @@
+use std.os.{Fs, MemFs, IoError}
+
+fn s(i: u32) -> String
+    needs Alloc
+{
+    "name {i}".to_string()
+}
+
+service Say {
+    fn say(text: str) -> usize
+    fn both(a: str, b: String) -> usize
+        needs Alloc
+        fails IoError
+    fn part(a: String) -> str from a
+}
+
+struct Loud { n: usize = 0 }
+
+impl Say for Loud {
+    fn say(mut self, text: str) -> usize { self.n += text.len; self.n }
+    fn both(self, a: str, b: String) -> usize
+        needs Alloc
+        fails IoError
+    {
+        if a.len == b.len { fail NotFound };
+        a.len + b.len
+    }
+    fn part(self, a: String) -> str from a { a[..2] }
+}
+
+test "services: a" {
+    provide Alloc = Heap {}
+    provide Say = Loud {}
+    Say.say(s(1))
+    let n = Say.say("a{1}b".to_string().trim())
+    expect n == 9
+}
+
+test "services: b" {
+    provide Alloc = Heap {}
+    provide Say = Loud {}
+    let r = try Say.both(s(1), s(2))
+    expect r is Err(_)
+    let r = try Say.both(s(1), s(20))
+    expect r is Ok(_)
+}
+
+test "services: c" {
+    provide Alloc = Heap {}
+    provide Say = Loud {}
+    let r = Say.part(s(1)).len
+    expect Say.part(s(1)) == "na"
+    expect r == 2
+}
+
+test "fs" {
+    provide Alloc = Heap {}
+    provide Fs = MemFs {}
+    Fs.save(s(1), s(2).bytes())?
+    let t = Fs.load(s(1))?
+    expect t == s(2).bytes()
+}

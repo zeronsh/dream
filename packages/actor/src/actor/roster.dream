@@ -712,10 +712,12 @@ fn fill_and_empty(rooms: usize, sizes: [usize]) {
         for i in 0..held.len { if i % 7 != round { give_room(rooms, held[i].0, held[i].1) } }
         var kept: Vec<(usize, usize)> = []
         for i in 0..held.len { if i % 7 == round { kept.push(held[i]) } }
+        held.free()
         held = move kept
         give_back_rooms(rooms)
     }
     for (at, size) in held { give_room(rooms, at, size) }
+    held.free()
 }
 
 test "rooms are apart, keep what is written and come back" {

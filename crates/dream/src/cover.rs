@@ -3,7 +3,7 @@ use dream_ir::cfg::Cfg;
 use dream_ir::{Block, Callee, CastOp, Cc, FuncId, Function, Global, GlobalId, Hint, Inst, InstId, Mem, Module, Param, Sig, SigId, Sym, Target, Term, Type, Value};
 use dream_lower::COVER_TABLE;
 
-const NEVER: [&str; 16] = ["std.states.", "std.tape.", "std.fuzz.", "std.sample.", "std.rt.", "std.watch.", "std.alloc.", "std.sys.", "std.windows.", "std.freebsd.", "std.rand.", "std.dice.", "start", "run_test", "dream.", "std.shrink."];
+const NEVER: [&str; 17] = ["std.states.", "std.tape.", "std.fuzz.", "std.sample.", "std.rt.", "std.watch.", "std.leaks.", "std.alloc.", "std.sys.", "std.windows.", "std.freebsd.", "std.rand.", "std.dice.", "start", "run_test", "dream.", "std.shrink."];
 const MAKERS: [&str; 3] = ["std.tape", "std.sample", "std.fuzz"];
 const BODY: &str = "std.fuzz.run<";
 const ASKS: i32 = 16;

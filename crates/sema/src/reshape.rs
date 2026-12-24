@@ -398,6 +398,7 @@ fn forget(s: &mut State, gone: &[DefId]) {
     s.p.laws.remove_all(gone);
     s.p.opaque.remove_all(gone);
     s.p.own_clone.retain(lives);
+    s.p.gives_back.remove_all(gone);
     std::mem::forget(std::mem::take(&mut s.p.impl_cache));
     s.thunks.retain(|_, d| lives(d));
     for d in gone {
@@ -443,7 +444,7 @@ impl<'a> Collector<'a> {
                 n.module = *m;
                 n.exported |= MODULE;
             }
-            self.cx.known.p.trust(*m, false);
+            self.cx.known.p.trust(*m, false, false);
             self.cx.known.p.defs[*m].small = false;
         }
         self.cx.known.own_variants.retain(|(m, _), _| *m < first);
@@ -452,7 +453,8 @@ impl<'a> Collector<'a> {
         for (ast, (m, proof)) in files.into_iter().zip(homes) {
             let scope = self.scope_of(m, proof);
             if self.cx.asts[ast].trusted.is_some() && !proof {
-                self.cx.known.p.trust(m, true);
+                let is_vouched_for = self.cx.is_vouched_for(m);
+                self.cx.known.p.trust(m, true, is_vouched_for);
             }
             self.cx.known.p.defs[m].small |= self.cx.asts[ast].small.is_some() && !proof;
             if proof {

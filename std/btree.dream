@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Fmt}
-use std.intrinsics.{addr_of, align_of, int_to_ptr, likely, loose_cast, size_of}
+use std.intrinsics.{addr_of, align_of, dispose, int_to_ptr, likely, loose_cast, size_of}
 use std.memory.{aligned, inside, ready}
 use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering, max, min}
@@ -358,6 +358,7 @@ impl<K, V> BTree<K, V> {
     pub fn clear(mut self)
         needs Alloc
     {
+        self.dispose_items()
         if self.has_root() { Self.free_below(self.root(), self.height) }
         self.set_root(0)
         self.height = 0
@@ -370,6 +371,21 @@ impl<K, V> BTree<K, V> {
             for i in 0..node.count() + 1 { Self.free_below(node.below(i), height - 1) }
         }
         node.free(height == 0)
+    }
+    fn dispose_items(self)
+        needs Alloc
+    {
+        for (k, v) in self.walk(self.start()) {
+            dispose(k.peek())
+            dispose(v.peek())
+        }
+    }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        self.dispose_items()
+        if self.has_root() { Self.free_below(self.root(), self.height) }
     }
 }
 
@@ -496,6 +512,7 @@ impl<K: Ord, V> BTree<K, V> {
             let p = leaf.value(index, room as usize)
             let old = p.load()
             p.store(move value)
+            dispose(key)
             return Some(move old)
         }
         self.len += 1
@@ -771,8 +788,9 @@ impl<K: Ord, V> BTree<K, V> {
         } else {
             None
         }
-        let (_, value, is_open) = self.take_from(leaf, index)
+        let (gone, value, is_open) = self.take_from(leaf, index)
         if is_open && path is Some(way) { self.mend(leaf, index, way) }
+        dispose(gone)
         Some(move value)
     }
     pub fn pop_first(mut self) -> Option<(K, V)>
@@ -809,6 +827,8 @@ impl<K: Ord, V> BTree<K, V> {
     {
         if self.find(key) is Some(p) {
             change(mut p.place())
+            dispose(key)
+            dispose(start)
         } else {
             var value = move start
             change(mut value)

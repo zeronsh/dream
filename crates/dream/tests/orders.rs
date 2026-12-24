@@ -112,16 +112,16 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 18] = [
+const MISTAKES: [(&str, &str, &str, &str); 19] = [
     (
         "std/sync",
-        "if atomic_xchg(at, 0u32) == 2 {",
-        "if atomic_xchg(at, 0u32) == 1 {",
+        "if atomic_change<u32, SWAP, 2>(at, 0) == 2 {",
+        "if atomic_change<u32, SWAP, 2>(at, 0) == 1 {",
         "all threads wait",
     ),
     (
         "std/sync",
-        "if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) }",
+        "if atomic_change<u32, SWAP, 2>(at, 0) == 2 { futex_wake(at, 1) }",
         "atomic_put(at, 0u32)\n    futex_wake(at, 1)",
         "nothing orders the two",
     ),
@@ -133,7 +133,7 @@ const MISTAKES: [(&str, &str, &str, &str); 18] = [
     ),
     (
         "std/lock",
-        "let left = atomic_sub(state, CHANGED_BY_ONE) - CHANGED_BY_ONE\n",
+        "let left = released(state, CHANGED_BY_ONE)\n",
         "let left = state.load() - CHANGED_BY_ONE\n        state.store(left)\n",
         "nothing orders the two",
     ),
@@ -154,6 +154,12 @@ const MISTAKES: [(&str, &str, &str, &str); 18] = [
         "if !atomic_cas(state, OPEN, FILLING).1 {",
         "if atomic_load(state) != OPEN {",
         "",
+    ),
+    (
+        "packages/actor/src/actor/mail",
+        "        leave_and_look(here)\n        call_next(there)",
+        "        leave(here)\n        call_next(there)",
+        "all threads wait",
     ),
     (
         "std/thread",

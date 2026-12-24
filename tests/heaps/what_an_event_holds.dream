@@ -1,0 +1,26 @@
+enum Change { Held { guest: String, n: u32 }, Released }
+struct R { guest: Option<String> = None, k: u32 = 0 }
+
+impl R {
+    fn apply(mut self, event: Change)
+        needs Alloc
+    {
+        match event {
+            Held { guest, n } => { self.guest = Some(guest.clone()); self.k = n },
+            Released => { self.guest = None }
+        }
+    }
+    fn see(mut self, event: Change) {
+        match event { Held { guest, n } => { self.k = n }, Released => { self.k = 0 } }
+    }
+}
+
+test "what an event holds: a" {
+    provide Alloc = Heap {}
+    var r = R {}
+    r.apply(Held { guest: "ab".to_string(), n: 2 })
+    r.apply(Held { guest: "abc".to_string(), n: 2 })
+    r.see(Held { guest: "abc".to_string(), n: 2 })
+    r.apply(Released)
+    expect r.k == 0 || r.k == 2
+}

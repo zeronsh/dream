@@ -1,0 +1,118 @@
+enum Bad { No }
+struct Look { name: String, hue: u8 }
+struct Known { look: Look, id: u8 }
+struct V { players: Vec<Known>, cells: [Vec<u8>; 4], n: u32 }
+
+fn take(b: [u8], n: u32) -> u32
+    fails Bad
+{
+    if b.len < 100 { fail No };
+    n
+}
+
+fn text() -> String
+    needs Alloc
+{
+    var s = "abc".to_string()
+    for i in 0..20 { s.push_str("d{i}") }
+    s
+}
+
+fn lent(n: u32) -> u32
+    needs Alloc
+    fails Bad
+{
+    take(text().bytes(), n)?
+}
+
+fn twice(n: u32) -> u32
+    needs Alloc
+    fails Bad
+{
+    take(text().bytes(), take(text().bytes(), n)?)?
+}
+
+fn looped(n: u32)
+    needs Alloc
+    fails Bad
+{
+    for i in 0..3 { take(text().bytes(), i)? }
+}
+
+fn kept(n: u32) -> String
+    needs Alloc
+    fails Bad
+{
+    let t = text()
+    take(t.bytes(), n)?
+    t
+}
+
+fn built(n: u32) -> Look
+    needs Alloc
+    fails Bad
+{
+    Look { name: text(), hue: take([1], n)? as u8 }
+}
+
+fn pushed(n: u32)
+    needs Alloc
+    fails Bad
+{
+    var all: Vec<Look> = []
+    all.push(Look { name: text(), hue: 1 })
+    all.push(Look { name: text(), hue: take([1], n)? as u8 })
+}
+
+fn view_of(n: usize) -> V
+    needs Alloc
+{
+    var v = V { players: [], cells: [[], [], [], []], n: 0 }
+    for i in 0..n {
+        v.players.push(Known { id: 1, look: Look { name: text(), hue: 2 } })
+        v.cells[i % 4].push(3)
+    }
+    v
+}
+
+fn eq(a: V, b: V) -> bool { a.n == b.n }
+
+test "lent" {
+    provide Alloc = Heap {}
+    let r = try lent(3)
+}
+
+test "twice" {
+    provide Alloc = Heap {}
+    let r = try twice(3)
+}
+
+test "looped" {
+    provide Alloc = Heap {}
+    let r = try looped(3)
+}
+
+test "kept" {
+    provide Alloc = Heap {}
+    let r = try kept(3)
+}
+
+test "built" {
+    provide Alloc = Heap {}
+    let r = try built(3)
+}
+
+test "pushed" {
+    provide Alloc = Heap {}
+    let r = try pushed(3)
+}
+
+test "view" {
+    provide Alloc = Heap {}
+    let v = view_of(9)
+}
+
+test "view lent" {
+    provide Alloc = Heap {}
+    expect eq(view_of(9), view_of(3))
+}

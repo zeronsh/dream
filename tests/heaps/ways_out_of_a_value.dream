@@ -1,0 +1,112 @@
+struct Pair { name: String, rest: Vec<String> }
+
+enum Problem { Bad }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n}"
+}
+
+fn maybe(n: usize) -> String?
+    needs Alloc
+{
+    if n % 3 == 2 { None } else { Some(text(n)) }
+}
+
+fn checked(n: usize) -> String
+    needs Alloc
+    fails Problem
+{
+    if n % 4 == 3 { fail Bad }
+    text(n)
+}
+
+fn both(move a: String, move b: String) -> usize
+    needs Alloc
+{
+    a.len + b.len
+}
+
+fn call(move s: String, n: usize) -> usize
+    needs Alloc
+    fails Problem
+{
+    both(move s, checked(n)?) + both(text(n), checked(n + 1)?)
+}
+
+fn build(move s: String, n: usize) -> Pair
+    needs Alloc
+    fails Problem
+{
+    Pair { name: move s, rest: [text(n), checked(n)?, checked(n + 1)?] }
+}
+
+fn list(move s: String, n: usize) -> Vec<String>
+    needs Alloc
+    fails Problem
+{
+    [move s, checked(n)?, checked(n + 2)?]
+}
+
+test "what was given to a call goes back when a later argument leaves" {
+    provide Alloc = Heap {}
+    var failed = 0
+    for n in 0..8 { call(text(n), n) catch { _ => failed += 1 } }
+    expect failed == 4
+}
+
+test "what lies in an unfinished value goes back when a later part leaves" {
+    provide Alloc = Heap {}
+    var failed = 0
+    for n in 0..8 {
+        let p = build(text(n), n) catch {
+            _ => {
+                failed += 1
+                continue
+            }
+        }
+        expect p.name.len == 13 && p.rest.len == 3
+    }
+    for n in 0..8 {
+        let all = list(text(n), n) catch {
+            _ => {
+                failed += 1
+                continue
+            }
+        }
+        expect all.len == 3
+    }
+    expect failed == 8
+}
+
+fn longer(n: usize, than: usize) -> bool
+    needs Alloc
+{
+    maybe(n) is Some(s) && s.len > than
+}
+
+fn first_long(n: usize) -> usize
+    needs Alloc
+    fails Problem
+{
+    if maybe(n) is Some(s) && both(checked(n + 1)?, text(n)) > 20 && s.len > 13 { return s.len }
+    0
+}
+
+test "what a condition names goes back when the rest of it does not hold" {
+    provide Alloc = Heap {}
+    var count = 0
+    for n in 0..12 {
+        if maybe(n) is Some(s) && s.len > 13 { count += 1 }
+        if maybe(n) is Some(s) && maybe(n + 1) is Some(t) && s.len == t.len { count += 1 }
+        if !(maybe(n) is Some(s) && s.len > 13) { count += 1 }
+        if n == 1 || maybe(n) is Some(s) && s.len > 13 { count += 1 }
+        if longer(n, 13) { count += 1 }
+        count += first_long(n) catch { _ => 100 }
+    }
+    var n = 0
+    while maybe(n) is Some(s) && s.len < 14 { n += 1 }
+    expect n == 2
+    expect count == 218
+}

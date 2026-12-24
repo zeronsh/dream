@@ -2,7 +2,7 @@
 
 mod common;
 use common::BACKENDS;
-use dream_interp::diff::{Campaign, check_natives, check_natives_after};
+use dream_interp::diff::{Campaign, Source, check_natives, check_natives_after, sees_addresses};
 use dream_interp::fuzz::Case;
 use dream_ir::Module;
 use dream_opt::optimize;
@@ -22,6 +22,9 @@ fn count(default: u64) -> u64 {
 }
 fn plain(c: &Case) -> Result<(), String> {
     check_natives(c, BACKENDS)
+}
+fn is_known(c: &Case) -> bool {
+    !sees_addresses(&c.module) && Source::Corners.expected(c).is_ok()
 }
 fn for_the_host(m: &mut Module) {
     optimize(m, &common::options());
@@ -52,6 +55,14 @@ fn edge_cases() {
 #[test]
 fn optimized_edge_cases() {
     Campaign::edges(first(), count(1500)).expect_clean(&optimized);
+}
+#[test]
+fn corners() {
+    Campaign::corners(first(), count(3000)).expect_clean(&|c| if is_known(c) { plain(c) } else { Ok(()) });
+}
+#[test]
+fn optimized_corners() {
+    Campaign::corners(first(), count(1500)).expect_clean(&|c| if is_known(c) { optimized(c) } else { Ok(()) });
 }
 #[test]
 fn native_programs() {

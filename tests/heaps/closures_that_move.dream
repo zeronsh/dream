@@ -1,0 +1,48 @@
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("name {i}".to_string()) }
+    all
+}
+
+fn run<R>(body: once fn() -> R) -> R { body() }
+fn keep(f: once fn() -> usize, times: u32) -> usize { if times > 0 { f() } else { 0 } }
+
+fn early(n: u32) -> usize
+    needs Alloc
+{
+    let v = names(n)
+    if n == 2 { return 0 }
+    run(|| { var all = move v; all.push("x".to_string()); all.len })
+}
+
+fn never(n: u32) -> usize
+    needs Alloc
+{
+    let v = names(n)
+    if n == 2 { return 0 }
+    keep(|| { var all = move v; all.len }, n - 1)
+}
+
+fn turns(n: u32) -> usize
+    needs Alloc
+{
+    var k = 0
+    for i in 0..n {
+        let v = names(i)
+        if i == 2 { continue }
+        k += run(|| { let all = move v; all.len })
+    }
+    k
+}
+
+test "early" {
+    provide Alloc = Heap {}
+    expect early(2) == 0 && early(3) == 4
+}
+
+test "turns" {
+    provide Alloc = Heap {}
+    expect turns(5) == 8
+}

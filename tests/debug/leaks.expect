@@ -1,0 +1,13 @@
+$ test leaks.dream
+FAILED three names are forgotten
+  leaks.dream:11: 3 blocks made here and never given back, 18 bytes
+FAILED a list is given back twice
+panic: freeing 12 bytes a second time at leaks.dream:51:5
+in test "a list is given back twice" at leaks.dream:51:5
+    dispose(numbers)
+  numbers = [1, 2, 3]
+3 passed, 2 failed
+--- exit status 1
+$ test -O leaks.dream
+5 passed, 0 failed
+--- exit status 0

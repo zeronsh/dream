@@ -410,6 +410,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         }
         work.extend(cx.p.adts.iter_from(cx.old.adts).filter_map(|a| a.1.invariant).filter(|d| seen.insert(d.0 as usize)));
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
+        lang.extend(cx.p.gives_back.values().copied().filter(|d| seen.insert(d.0 as usize)));
         lang.sort();
         work.extend(lang);
         let called: Vec<Ty> = cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).flat_map(|(_, s)| s.needs.iter().copied()).collect();

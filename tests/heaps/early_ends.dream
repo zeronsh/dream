@@ -1,0 +1,85 @@
+enum Bad { No }
+
+fn take(b: [u8], n: u32) -> u32
+    fails Bad
+{
+    if b.len < 100 { fail No };
+    n
+}
+
+fn text() -> String
+    needs Alloc
+{
+    var s = "abc".to_string()
+    for i in 0..20 { s.push_str("d{i}") }
+    s
+}
+
+fn a(n: u32) -> String
+    needs Alloc
+{
+    let t = text()
+    if n == 3 { return "x".to_string() }
+    t
+}
+
+fn b(n: u32) -> usize
+    needs Alloc
+    fails Bad
+{
+    let t = text()
+    take([1], n)?
+    t.len
+}
+
+fn c(n: u32) -> String
+    needs Alloc
+    fails Bad
+{
+    let t = text()
+    take([1], n)?
+    t
+}
+
+fn d(n: u32) -> String
+    needs Alloc
+    fails Bad
+{
+    let t = text()
+    if n == 3 { fail No }
+    t
+}
+
+fn e(n: u32) -> Vec<String>
+    needs Alloc
+    fails Bad
+{
+    let t = text()
+    if n == 3 { fail No }
+    [move t]
+}
+
+test "early ends: a" {
+    provide Alloc = Heap {}
+    let r = a(3)
+}
+
+test "early ends: b" {
+    provide Alloc = Heap {}
+    let r = try b(3)
+}
+
+test "early ends: c" {
+    provide Alloc = Heap {}
+    let r = try c(3)
+}
+
+test "early ends: d" {
+    provide Alloc = Heap {}
+    let r = try d(3)
+}
+
+test "early ends: e" {
+    provide Alloc = Heap {}
+    let r = try e(3)
+}

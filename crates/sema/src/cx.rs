@@ -312,6 +312,9 @@ impl<'a> Cx<'a> {
     pub fn in_package(&self, d: DefId) -> bool {
         self.sm.packages.package_of(self.module_name_of(d)).is_some()
     }
+    pub fn is_vouched_for(&self, module: DefId) -> bool {
+        self.sm.packages.member_of(self.module_name_of(module)).is_some_and(|m| m.is_vouched_for)
+    }
     fn is_of_one_package(&self, d: DefId, from: DefId) -> bool {
         self.package_of(d) == self.package_of(from) && self.in_package(d)
     }

@@ -1,0 +1,8 @@
+struct Room { at: usize }
+
+impl Room {
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {}
+}

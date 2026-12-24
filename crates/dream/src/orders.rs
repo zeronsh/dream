@@ -3,7 +3,7 @@ use dream_ir::{Block, Callee, CastOp, Cc, Conv, FuncId, Function, Global, Global
 use dream_lower::ORDER_TABLE;
 use std::collections::HashMap;
 
-const NEVER: [&str; 13] = ["std.orders.", "std.rt.", "std.sys.", "std.windows.", "std.freebsd.", "std.watch.", "std.fuzz.", "std.tape.", "std.states.", "std.dice.", "start", "run_test", "dream."];
+const NEVER: [&str; 14] = ["std.orders.", "std.rt.", "std.sys.", "std.windows.", "std.freebsd.", "std.watch.", "std.leaks.", "std.fuzz.", "std.tape.", "std.states.", "std.dice.", "start", "run_test", "dream."];
 const OF_ONE_THREAD: [&str; 2] = ["std.alloc.", "std.task."];
 const LONGEST_LINE: usize = 72;
 

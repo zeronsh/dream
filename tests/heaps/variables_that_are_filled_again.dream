@@ -1,0 +1,83 @@
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("name {i}".to_string()) }
+    all
+}
+
+fn eat(move v: Vec<String>) -> usize
+    needs Alloc
+{
+    v.len
+}
+
+test "variables that are filled again: a" {
+    provide Alloc = Heap {}
+    var v = names(3)
+    var n = eat(move v)
+    for i in 0..3 { v = names(1); n += v.len }
+    expect n == 6
+}
+
+test "variables that are filled again: b" {
+    provide Alloc = Heap {}
+    var v = names(3)
+    var n = eat(move v)
+    v = names(1)
+    v = names(2)
+    expect n + v.len == 5
+}
+
+test "variables that are filled again: c" {
+    provide Alloc = Heap {}
+    var v = names(3)
+    var n = eat(move v)
+    v = names(1)
+    expect n + v.len == 4
+}
+
+test "variables that are filled again: d" {
+    provide Alloc = Heap {}
+    var v = names(3)
+    var n = 0
+    for i in 0..3 { n += eat(move v); v = names(1); n += v.len }
+    expect n + v.len == 9
+}
+
+test "variables that are filled again: e" {
+    provide Alloc = Heap {}
+    var v = names(3)
+    var n = eat(move v)
+    for i in 0..3 { v = names(1); n += v.len }
+    v = names(2)
+    expect n + v.len == 8
+}
+
+fn last(n: u32) -> Vec<String>
+    needs Alloc
+{
+    var v = names(1)
+    for i in 0..n { let k = eat(move v); v = names(k as u32); v = names(i) }
+    v
+}
+
+test "variables that are filled again: f" {
+    provide Alloc = Heap {}
+    expect last(3).len == 2
+}
+
+fn some(n: u32) -> usize
+    needs Alloc
+{
+    var v = names(1)
+    var k = 0
+    for i in 0..n { if i % 2 == 0 { k += eat(move v); v = [] } else { v = names(2) } }
+    v = names(3)
+    k + eat(move v)
+}
+
+test "variables that are filled again: g" {
+    provide Alloc = Heap {}
+    expect some(4) == 6
+}

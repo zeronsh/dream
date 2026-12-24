@@ -2,8 +2,8 @@
 
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
-    atomic_put, atomic_replace, atomic_store, atomic_xchg, int_to_ptr, pause, size_of, thread_ptr,
-    unlikely
+    atomic_put, atomic_replace, atomic_store, atomic_xchg, dispose, int_to_ptr, pause, size_of,
+    thread_ptr, unlikely
 }
 use std.memory.{Passes, aligned, inside, lasting, lent, ready, within}
 use std.rt.patience
@@ -452,6 +452,13 @@ impl<T: Owned> Lock<T> {
         room.store(Room { gate: Gate {}, value: move value })
         Lock { room }
     }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        dispose(self.room.peek().value)
+        Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
+    }
     @inline
     pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E
@@ -547,6 +554,18 @@ impl<T: Owned> Once<T> {
         let cradle = at.cast<Cradle>()
         cradle.store(Cradle { state: EMPTY, maker: 0 })
         Once { cradle, place: at.add(head).cast<T>() }
+    }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        if self.cradle.peek().state == MADE { dispose(self.place.peek()) }
+        let head = max(size_of<Cradle>(), align_of<T>())
+        Alloc.free(
+            self.cradle.cast<u8>(),
+            head + size_of<T>(),
+            max(align_of<Cradle>(), align_of<T>())
+        )
     }
     @inline
     pub fn get<E>(self, make: once fn() -> T fails E) -> view T

@@ -96,7 +96,7 @@ impl Replica {
         node
     }
     pub fn sleep(move self)
-        needs Fs
+        needs Alloc, Fs
     {
         let Replica { journal, .. } = move self
         Fs.close(move journal)
@@ -163,7 +163,9 @@ impl Replica {
         self.log.truncate(at)
         self.log.push(move entry)
     }
-    fn follow(mut self, leader: Option<usize>) {
+    fn follow(mut self, leader: Option<usize>)
+        needs Alloc
+    {
         self.role = Follower
         self.leader = leader
         self.waiting.clear()

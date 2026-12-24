@@ -115,7 +115,9 @@ fn roots() -> [&'static dyn Saved; 3] {
 }
 
 fn make_beside() {
-    let is_tried = |new: &Path| std::fs::metadata(new).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|since| since < TRIED_AGAIN_AFTER));
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let made = std::env::current_exe().ok().and_then(|p| modified(&p));
+    let is_tried = |new: &Path| modified(new).is_some_and(|t| made.is_none_or(|made| made <= t) && t.elapsed().is_ok_and(|since| since < TRIED_AGAIN_AFTER));
     let places: Vec<PathBuf> = image_paths().iter().map(|p| Reserved::place(p)).collect();
     let is_wanted = identity().is_some() && !places.iter().any(|p| is_tried(p));
     let is_possible = |new: &PathBuf| new.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::File::options().create(true).truncate(false).write(true).open(new).and_then(|f| f.set_modified(SystemTime::now())).is_ok();

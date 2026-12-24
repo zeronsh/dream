@@ -1,0 +1,31 @@
+use std.task.Channel
+use std.sim
+
+struct V { cells: Vec<u8> }
+
+test "plain" {
+    provide Alloc = Heap {}
+    var truths: Vec<Channel<V>> = []
+    for _ in 0..3 { truths.push(Channel.new(4096)) }
+}
+
+test "seeded" {
+    sim.each_seed(2, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        var truths: Vec<Channel<V>> = []
+        for _ in 0..3 { truths.push(Channel.new(4096)) }
+        Io.both(|| { truths[0].send(V { cells: [1, 2] }) else {} }, || {
+            let v = truths[0].receive() else { return }
+            if v is Some(v) { expect v.cells.len == 2 }
+        })
+    })
+}
+
+test "net" {
+    sim.each_seed(2, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+    })
+}

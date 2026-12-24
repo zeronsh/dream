@@ -1,0 +1,48 @@
+use std.option.Option
+
+struct Holder { all: Vec<move fn(u32) -> String>, one: Vec<move fn()> }
+fn reads(k: String) -> bool { k.len == 3 }
+
+fn keep(mut h: Holder, move f: move fn(u32) -> String)
+    needs Alloc
+{
+    h.all.push(move f)
+}
+
+test "a closure that is kept" {
+    provide Alloc = Heap {}
+    var h = Holder { all: [], one: [] }
+    let name = "abc".to_string()
+    h.all.push(move |n| "{name}{n}".to_string())
+    expect h.all[0](3) == "abc3"
+}
+
+test "reads in it" {
+    provide Alloc = Heap {}
+    var h = Holder { all: [], one: [] }
+    h.all.push(move |n| {
+        if reads("a{n}c".to_string()) { "x".to_string() } else { "y".to_string() }
+    })
+    expect h.all[0](3) == "x"
+    let s = h.all[0](4)
+}
+
+test "statement in it" {
+    provide Alloc = Heap {}
+    var h = Holder { all: [], one: [] }
+    h.one.push(move || {
+        let line = "a{h_of()}c".to_string()
+        expect line.len == 3
+    })
+    h.one[0]()
+}
+
+fn h_of() -> u32 { 3 }
+
+test "vec shrinks" {
+    provide Alloc = Heap {}
+    var v: Vec<u32> = [1, 2, 3, 4, 5]
+    v.truncate(2)
+    v.shrink_to_fit()
+    expect v.len == 2
+}

@@ -50,6 +50,13 @@ pub fn end_turn(at: ptr<u32>)
     if atomic_change<u32, SWAP, 2>(at, 0) == 2 { futex_wake(at, 1) }
 }
 
+@internal
+pub fn end_turn_and_look(at: ptr<u32>)
+    requires lent(at, 1)
+{
+    if atomic_change<u32, SWAP, 3>(at, 0) == 2 { futex_wake(at, 1) }
+}
+
 pub enum Order {
     Relaxed
     Acquire
@@ -126,6 +133,12 @@ impl<T: Int> Atomic<T> {
         let cell = Alloc.alloc(max(size_of<T>(), 8), 8).cast<T>()
         cell.store(value)
         Atomic { cell }
+    }
+    @internal
+    pub fn free(self)
+        needs Alloc
+    {
+        Alloc.free(self.cell.cast<u8>(), max(size_of<T>(), 8), 8)
     }
     pub fn apart(value: T) -> Atomic<T>
         needs Alloc

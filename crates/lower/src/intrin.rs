@@ -681,7 +681,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let to = self.b.pointer_at(v[1]);
                 let arg = self.b.wide(v[2]);
                 let block = if op == I::SwitchTask { v[3] } else { Value::NONE };
+                let maker = self.cx.opts.leaks.then(|| self.maker_word());
                 let given = self.b.ins(Inst::SwitchStack { save: v[0], to, arg, block });
+                if let Some(maker) = maker {
+                    self.set_maker(maker);
+                }
                 let word = self.b.word();
                 if word == Type::I64 { given } else { self.b.cast(CastOp::Trunc, word, given) }
             }

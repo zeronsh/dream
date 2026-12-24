@@ -1,0 +1,37 @@
+use std.address.Address
+use std.sim
+
+test "none" {
+    sim.each_seed(1, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+        provide Net = net.handler()
+        let a = Net.bind(Address.local(7))?
+        defer Net.unbind(move a)
+    })
+}
+
+test "sent" {
+    sim.each_seed(1, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+        provide Net = net.handler()
+        let a = Net.bind(Address.local(7))?
+        defer Net.unbind(move a)
+        for i in 0..5 { Net.send(a, b"abc", Address.local(7))? }
+    })
+}
+
+test "sent to nobody" {
+    sim.each_seed(1, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+        provide Net = net.handler()
+        let a = Net.bind(Address.local(7))?
+        defer Net.unbind(move a)
+        for i in 0..5 { Net.send(a, b"abc", Address.local(9))? }
+    })
+}

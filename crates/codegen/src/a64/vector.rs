@@ -136,7 +136,8 @@ impl Isel<'_, A64> {
         let Some(Inst::Shuffle(a, _, m)) = self.takes(v) else { return None };
         let mask = &self.f.consts[m];
         let start = mask[0];
-        (mask.iter().enumerate().all(|(k, m)| *m as usize == start as usize + k)).then_some((a, start))
+        let within = start as usize + mask.len() <= self.ty(a).lanes() as usize;
+        (within && mask.iter().enumerate().all(|(k, m)| *m as usize == start as usize + k)).then_some((a, start))
     }
     fn quarter(&self, v: Value) -> Option<(Value, u8)> {
         let (wide, start) = self.lanes_in_a_row(v)?;

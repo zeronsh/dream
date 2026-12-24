@@ -32,7 +32,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let targs = self.mono_list(targs);
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
-                self.call_fn(def, targs, args, jumps, unmet, l, dst, on_fail)
+                let r = self.call_fn(def, targs, args, jumps, unmet, l, dst, on_fail);
+                self.note_whose_items(def, args, r);
+                r
             }
             Callee::Trait { method, args: targs, .. } => {
                 let targs = self.mono_list(targs);
@@ -67,6 +69,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
+        let loose = self.loose.len();
         order::arguments(args, &mut |i, _, x| {
             let mut o = self.argument(x, args[i].mode);
             if o.mode == Mode::Move
@@ -88,8 +91,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy(t, a, o.lay, false);
                 o.place = Place::Mem(t);
             }
+            if o.mode == Mode::Move && i + 1 < args.len() {
+                self.hold_in_hand(x, o.place, o.lay);
+            }
             ops.push(o)
         });
+        self.let_go(loose);
         ops
     }
     fn assigns(&self, e: ExprId, budget: &mut u32) -> bool {
@@ -204,8 +211,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             && let ExprKind::Interp { parts, .. } = self.kind(args[1].value)
         {
             self.effect(args[0].value);
+            let (loose, unit) = (self.loose.len(), self.lay(Ty::UNIT));
             self.append_parts(parts);
-            return Self::unit();
+            return self.give_back_loose(args[1].value, loose, Self::unit(), unit, None);
         }
         if !jumps
             && def == self.cx.lang.string_push_str
@@ -214,8 +222,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             && self.is_place(args[0].value)
         {
             let text = self.argument(args[0].value, Mode::Mut);
+            let (loose, unit) = (self.loose.len(), self.lay(Ty::UNIT));
             self.append_to(text, parts, room);
-            return Self::unit();
+            return self.give_back_loose(args[1].value, loose, Self::unit(), unit, None);
         }
         let mut ops = self.arguments(args);
         if self.reads_a_package(def) {
@@ -464,9 +473,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
-            self.known.push(Known::Iter { def, args, params, env: e });
+            self.known.push(Known::Iter { def, args, params, env: e, ours: None });
             return Place::Known(self.known.len() as u32 - 1);
         }
+        let maker = self.note_maker(def, &env);
+        let kept = self.before_heap(def, &ops, &env);
         let depth = self.scopes.len();
         for o in &ops {
             if let (Mode::Mut, Place::Mem(a)) = (o.mode, o.place)
@@ -485,6 +496,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             r
         };
         self.ask_results(def, args, &ops, r, l);
+        let r = self.after_heap(kept, r, l);
+        self.forget_maker(maker);
         if self.scopes.len() == depth {
             return r;
         }
@@ -573,7 +586,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let d = Diag::error("E0710", self.cx.p.defs[def].span, format!("the `invariant` of what `{name}` makes is only proven for types whose order keeps its laws{of}"));
             self.cx.warn_once(d.note("comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for"));
         }
-        self.frames.push(Frame { alive: FxHashMap::default(), visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, states, beyond: None, yields: None });
+        self.frames.push(Frame { alive: FxHashMap::default(), parts: vec![], awaited: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 
@@ -588,7 +601,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for n in env {
             e = self.env_push(e, n.service, n.ty, n.addr);
         }
-        self.scopes.push(Scope::Body { join: Some(join), dst: d, lay: l });
+        self.push_scope(Scope::Body { join: Some(join), dst: d, lay: l });
         let ret = self.scopes.len() - 1;
         let caller = self.fr;
         let span = self.b.span;
@@ -710,7 +723,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.splices += 1;
         let d = self.error_dst(l, dst);
         let join = self.b.join(Self::merge_args(l));
-        self.scopes.push(Scope::Body { join: Some(join), dst: d, lay: l });
+        self.push_scope(Scope::Body { join: Some(join), dst: d, lay: l });
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let frame = if l.ty.has(flags::CLOSURE | flags::OPAQUE) { self.copy_frame(frame) } else { frame };
@@ -893,7 +906,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let cl = self.lay(ty);
                 self.build_closure(frame, id, env, cl, None)
             }
-            Known::Iter { def, args, params, env } => {
+            Known::Iter { def, args, params, env, .. } => {
                 let ty = Ty::new(TyKind::Opaque(def, args));
                 self.same_iterator(ty, l);
                 let il = self.lay(ty);
@@ -1095,7 +1108,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let join = self.b.join(Self::merge_args(lay));
         self.b.set_cold(join);
         let next = self.frames[self.fr].out;
-        self.scopes.push(Scope::Catch { join, set, lay, dst, next });
+        self.push_scope(Scope::Catch { join, set, lay, dst, next });
         (join, self.scopes.len() - 1)
     }
     fn caught(&mut self, scope: usize) -> (Lay, Option<Addr>) {
@@ -1211,7 +1224,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let v = self.b.seal(join);
         if !self.b.dead() {
             let p = sd.map_or(Place::Val(v), Place::Mem);
-            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled());
+            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled(), false);
             self.deliver(end, r, l, d);
         }
         self.collect(end, d)
@@ -1226,16 +1239,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let this = &*self;
             this.cx.handler_type(service, h, &|n| this.env_type(n))
         };
-        let addr = self.make_record(service, record, |s, d| match d {
-            Some(d) => s.eval_into(value, d),
-            None => s.effect(value),
+        let is_alloc = self.cx.is_alloc(service);
+        let addr = self.make_record(service, record, |s, a| {
+            let hl = s.lay(record).fields()[0].lay;
+            let p = match a {
+                Some(d) => {
+                    s.eval_into(value, d);
+                    Place::Mem(d)
+                }
+                None => {
+                    s.effect(value);
+                    Self::unit()
+                }
+            };
+            s.set_bind(handler, p, hl);
+            if !s.b.dead() && !is_alloc && s.dies(handler) {
+                s.defer_drop(handler, true);
+            }
         });
-        let rl = self.lay(record);
-        let (p, hl) = match addr {
-            Some(a) => self.field(Place::Mem(a), rl, 0),
-            None => (Self::unit(), rl.fields()[0].lay),
-        };
-        self.set_bind(handler, p, hl);
         self.frames[self.fr].env = self.env_push(env, service, record, addr);
     }
     pub fn env_type(&self, service: Ty) -> Option<Ty> {
@@ -1283,6 +1304,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let env = self.handler_env(node, def, args);
         let ul = self.lay(Ty::UNIT);
         let out = self.frames[self.fr].out;
+        self.ending = true;
         self.call_with(def, args, vec![Operand { place: p, lay: hl, mode: Mode::Mut }], env, ul, None, out);
+        self.ending = false;
     }
 }

@@ -157,8 +157,13 @@ fn tests(f: &Function, cfg: &Cfg, b: Block) -> Option<(Vec<Test>, Vec<Run>)> {
     let mut chain = Chain { f, cfg, seen: vec![], known: vec![] };
     let mut above = vec![];
     let mut at = b;
-    while above.len() < MOST_ABOVE && cfg.preds[at].len() == 1 && !above.contains(&cfg.preds[at][0]) && cfg.preds[at][0] != b {
-        at = cfg.preds[at][0];
+    while above.len() < MOST_ABOVE
+        && let [p] = cfg.preds[at][..]
+        && p != b
+        && !above.contains(&p)
+        && !matches!(f.blocks[p].term, Term::Invoke { .. })
+    {
+        at = p;
         above.push(at);
     }
     for a in above.into_iter().rev() {

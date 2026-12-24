@@ -421,7 +421,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = match user {
             None => {
                 if let Some((join, dst, _)) = caught {
-                    self.scopes.push(Scope::Catch { join, set: errs, lay: el, dst, next: 0 });
+                    self.push_scope(Scope::Catch { join, set: errs, lay: el, dst, next: 0 });
                     let scope = self.scopes.len() - 1;
                     let r = self.call_def(key.def, key.args, ops, ret, dst_of_result, scope);
                     self.scopes.pop();

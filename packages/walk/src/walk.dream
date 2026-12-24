@@ -355,7 +355,7 @@ struct Node {
 
 struct Root {
     top: usize
-    wide: [u8]
+    wide: Vec<u8>
     start: usize
     device: u64
     outside_paths: bool
@@ -1599,7 +1599,7 @@ impl Walk {
             at = level.above
         }
         if !wide.ends_with(b"/") { wide.push(b'/') }
-        root.wide = wide.leak()
+        root.wide = move wide
         root
     }
 
@@ -1792,10 +1792,16 @@ impl Walk {
         provide Alloc = Heap {}
         let disk = Fs.on_disk()
         var levels: Vec<usize> = []
+        defer levels.free()
         defer for level in levels { leave_level(level) }
         var trails: Vec<Trail> = [Trail { above: 0, device: 0, inode: 0 }]
+        defer trails.free()
         var items: Vec<Item> = []
+        defer items.free()
+        defer while items.pop() is Some(item) { item.path.free() }
         var roots: Vec<Root> = []
+        defer roots.free()
+        defer while roots.pop() is Some(root) { root.wide.free() }
         for i in 0..self.count() {
             let path = self.root_path(self.count() - 1 - i)
             roots.push(if disk {
@@ -1954,6 +1960,8 @@ impl Walk {
                     continue
                 }
             }
+            defer found.free()
+            defer while found.pop() is Some(e) { e.name.free() }
             var seen = Seen {}
             if self.reads_rules() {
                 for e in found { self.notice(mut seen, e.name) }
@@ -1989,7 +1997,6 @@ impl Walk {
                     root: item.root
                 })
             }
-            found.free()
         }
     }
 

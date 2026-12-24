@@ -1,0 +1,68 @@
+use std.task.{Channel, TaskIo, Cancelled}
+use std.time.millis
+
+struct V { tick: u32, cells: Vec<Vec<u8>> }
+
+fn view_of(n: usize) -> V
+    needs Alloc
+{
+    V { tick: n as u32, cells: (0..n).iter().map(|_| [1u8, 2].to_vec()).collect() }
+}
+
+fn use_up(c: Channel<V>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    let run = || {
+        for t in 0..3 {
+            let bytes = "abc{t}".to_string()
+            loop {
+                let real = c.receive()? else { panic("ended") }
+                if real.tick < t { continue }
+                expect real.cells.len == 3
+                break
+            }
+            Io.sleep(millis(1))?
+            expect bytes.len == 4
+        }
+    }
+    Io.race(|| { Io.sleep(millis(100))? }, run)?
+}
+
+test "received" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.with_fake_time()
+    let c: Channel<V> = Channel.new(4)
+    Io.both(|| use_up(c)?, || { for i in 0..4 { c.send(view_of(3)) else {} } })?
+}
+
+test "without race" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.with_fake_time()
+    let c: Channel<V> = Channel.new(4)
+    for i in 0..4 { c.send(view_of(3)) else {} }
+    for i in 0..4 {
+        let real = c.receive()? else { panic("ended") }
+        expect real.cells.len == 3
+    }
+}
+
+test "closure" {
+    provide Alloc = Heap {}
+    let run = || {
+        let bytes = "abc".to_string()
+        expect bytes.len == 3
+    }
+    run()
+}
+
+test "raced" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.with_fake_time()
+    let run = || {
+        let bytes = "abc".to_string()
+        Io.sleep(millis(1))?
+        expect bytes.len == 3
+    }
+    Io.race(|| { Io.sleep(millis(100))? }, run)?
+}

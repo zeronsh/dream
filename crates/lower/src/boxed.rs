@@ -128,7 +128,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(running);
         let p = self.load(frame_at, self.b.pointer());
         let inner = Addr::ptr(p).add(small.fields()[0].off);
-        self.scopes.push(Scope::Defer { frame, env, action: Action::EndState { frame: p, size, align }, base: self.b.base(), exits: vec![] });
+        let base = self.b.base();
+        self.push_scope(Scope::Defer { frame, env, action: Action::EndState { frame: p, size, align }, base, exits: vec![] });
         let state = self.load(state_at, Type::I32);
         let bit = self.b.iconst(Type::I32, LEAVING);
         let bit = self.b.bin(BinOp::And, state, bit);

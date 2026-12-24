@@ -1,0 +1,83 @@
+fn len(b: [u8]) -> usize { b.len }
+struct G { n: u32, kept: Vec<u8> = [] }
+
+impl G {
+    fn say(mut self) -> Vec<u8>
+        needs Alloc
+    {
+        self.n += 1;
+        self.kept.push(1);
+        "name".to_string().bytes().to_vec()
+    }
+    fn tell(self) -> Vec<u8>
+        needs Alloc
+    {
+        "name".to_string().bytes().to_vec()
+    }
+}
+
+test "plain" {
+    provide Alloc = Heap {}
+    var g = G { n: 1 }
+    for i in 0..5u32 { len(g.say()) }
+}
+
+test "closure" {
+    provide Alloc = Heap {}
+    let run = || {
+        var g = G { n: 1 }
+        for i in 0..5u32 { len(g.say()) }
+    }
+    run()
+}
+
+test "closure tell" {
+    provide Alloc = Heap {}
+    let run = || {
+        var g = G { n: 1 }
+        for i in 0..5u32 { len(g.tell()) }
+    }
+    run()
+}
+
+fn two(a: fn(), b: fn()) { a(); b() }
+
+fn inner()
+    needs Alloc
+{
+    let run = || {
+        var g = G { n: 1 }
+        for i in 0..5u32 { len(g.tell()) }
+        let v = g.say()
+    }
+    two(run, || {})
+}
+
+test "fn" {
+    provide Alloc = Heap {}
+    inner()
+}
+
+fn fbad(b: [u8])
+    fails u32
+{
+    if b.len == 9 { fail 1 }
+}
+
+fn inner2()
+    needs Alloc
+    fails u32
+{
+    let run = || {
+        var g = G { n: 1 }
+        for i in 0..5u32 { fbad(g.tell())? }
+        let v = g.say()
+        ()
+    }
+    run()?
+}
+
+test "fn fails" {
+    provide Alloc = Heap {}
+    inner2()?
+}

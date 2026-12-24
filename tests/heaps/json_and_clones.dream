@@ -1,0 +1,98 @@
+use std.json
+use std.json.Json
+
+@derive(Json, Clone, Eq)
+struct Entry { term: u64, number: u64, text: String }
+
+@derive(Json)
+enum Message {
+    Append { term: u64, entries: Vec<Entry>, confirmed: usize }
+    Propose { number: u64, text: String }
+}
+
+fn put(mut log: Vec<Entry>, move e: Entry)
+    needs Alloc
+{
+    log.push(move e)
+}
+
+fn hear(mut log: Vec<Entry>, move message: Message, n: usize)
+    needs Alloc
+{
+    if message is Propose { number, text } { return }
+    match move message {
+        Append { term, entries, .. } => {
+            if term < 3 { return }
+            var at = 0usize
+            for entry in move entries {
+                if at >= n { put(mut log, move entry) }
+                at += 1
+            }
+        }
+        _ => {}
+    }
+}
+
+fn some(n: usize, term: u64) -> Message
+    needs Alloc
+{
+    Append {
+        term,
+        entries: (0..n)
+            .iter()
+            .map(|i| Entry { term, number: i as u64, text: "x{i}".to_string() })
+            .collect(),
+        confirmed: 0
+    }
+}
+
+test "derive to_json" {
+    provide Alloc = Heap {}
+    let m = some(3, 4)
+    let t = m.to_json()
+    expect t.len > 0
+}
+
+test "derive from_json" {
+    provide Alloc = Heap {}
+    let m = some(3, 4)
+    let t = m.to_json()
+    let back = json.parse<Message>(t) else { panic("no") }
+    expect back is Append { .. }
+}
+
+test "from_json fails" {
+    provide Alloc = Heap {}
+    let back = json.parse<Message>("[1,2") else { return }
+    expect back is Append { .. }
+}
+
+test "from_json fails late" {
+    provide Alloc = Heap {}
+    let back = json.parse<Message>("\{\"Append\":\{\"term\":3,\"entries\":[\{\"term\":3,\"number\":3,\"text\":\"abc\"\}],\"confirmed\":-3\}\}") else {
+        return
+    }
+    expect back is Append { .. }
+}
+
+test "hear" {
+    provide Alloc = Heap {}
+    var log: Vec<Entry> = []
+    hear(mut log, some(4, 4), 0)
+    hear(mut log, some(4, 4), 2)
+    hear(mut log, some(4, 4), 9)
+    hear(mut log, some(4, 2), 0)
+    hear(mut log, Propose { number: 3, text: "abc".to_string() }, 0)
+    expect log.len == 6
+}
+
+test "clone" {
+    provide Alloc = Heap {}
+    var log: Vec<Entry> = []
+    hear(mut log, some(4, 4), 0)
+    let c: Vec<Entry> = log[1..3].iter().map(|e| e.clone()).collect()
+    log.truncate(1)
+    log.push(c[0].clone())
+    log.clear()
+    expect c.len == 2
+}

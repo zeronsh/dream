@@ -91,6 +91,9 @@ const FOREIGN_READ: u8 = 4;
 const FOREIGN_WRITE: u8 = 8;
 
 impl Guard {
+    fn keeps_alive(&self) -> bool {
+        self.kind != GuardKind::Exclusive || !self.claimed.is_empty()
+    }
     fn window(&mut self, at: usize, len: usize) -> &mut [u8] {
         if self.state.is_empty() {
             self.base = at;
@@ -345,7 +348,7 @@ impl Memory {
         if a.base() != addr & 0xffff_ffff {
             return ub("freeing a pointer that is not the start of its allocation");
         }
-        if !a.guards.is_empty() {
+        if a.guards.iter().any(Guard::keeps_alive) {
             return ub("freeing memory that a live call's parameter protects");
         }
         self.used -= a.data.len() as u64 + 64;
@@ -932,7 +935,7 @@ impl HostMem for Memory {
     }
     fn cut(&mut self, addr: u64, size: u64) -> Res<()> {
         let a = self.allocs.get_mut((addr >> 32) as u32).unwrap();
-        if !a.guards.is_empty() {
+        if a.guards.iter().any(Guard::keeps_alive) {
             return ub("unmapping memory that a live call's parameter protects");
         }
         let keep = size as usize;

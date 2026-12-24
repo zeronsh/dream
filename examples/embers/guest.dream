@@ -31,7 +31,9 @@ impl Guest {
     {
         Guest { states: [], look: look.clone() }
     }
-    pub fn start_again(mut self) {
+    pub fn start_again(mut self)
+        needs Alloc
+    {
         self.states.clear()
         self.visit += 1
     }

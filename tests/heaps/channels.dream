@@ -1,0 +1,81 @@
+use std.task.{Cancelled, Channel}
+use std.address.Address
+use std.sim
+use std.time.{millis, nanos}
+
+fn s(i: u32) -> String
+    needs Alloc
+{
+    "name {i}".to_string()
+}
+
+test "left" {
+    sim.each_seed(3, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let c: Channel<String> = Channel.new(10)
+        for i in 0..5 { c.send(s(i))? }
+        let r = c.receive()?
+    })
+}
+
+test "left in vec" {
+    sim.each_seed(3, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        var all: Vec<Channel<String>> = []
+        for i in 0..3 { all.push(Channel.new(10)) }
+        for i in 0..5 { all[1].send(s(i))? }
+    })
+}
+
+fn give(c: Channel<String>)
+    needs Alloc, Io
+    fails Cancelled
+{
+    for i in 0..5 { c.send(s(i)) else { return }; Io.sleep(millis(1))? }
+}
+
+fn take(c: Channel<String>)
+    needs Alloc, Io
+    fails Cancelled
+{
+    for i in 0..3 { let x = c.receive()?; expect x is Some(_) };
+    Io.sleep(millis(9))?
+}
+
+test "both" {
+    sim.each_seed(3, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        var all: Vec<Channel<String>> = []
+        for i in 0..3 { all.push(Channel.new(10)) }
+        Io.both(|| give(all[0])?, || take(all[0])?)?
+    })
+}
+
+test "race" {
+    sim.each_seed(3, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        var all: Vec<Channel<String>> = []
+        for i in 0..3 { all.push(Channel.new(10)) }
+        Io.race(|| give(all[0])?, || take(all[0])?)?
+    })
+}
+
+test "net" {
+    sim.each_seed(3, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+        provide Net = net.handler()
+        let a = Net.bind(Address.local(7))?
+        defer Net.unbind(move a)
+        let b = Net.bind(Address.local(8))?
+        defer Net.unbind(move b)
+        for i in 0..5 { Net.send(a, s(i).bytes(), Address.local(8))? }
+        var room = [0u8; 100]
+        let (n, from) = Net.receive(b, mut room)?
+    })
+}

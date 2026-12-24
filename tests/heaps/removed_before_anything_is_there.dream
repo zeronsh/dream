@@ -1,0 +1,25 @@
+fn key(i: u32) -> String
+    needs Alloc
+{
+    "key {i} of".to_string()
+}
+
+fn first_out_then_in(n: u32) -> usize
+    needs Alloc
+{
+    var m: Map<String, u32> = Map.new()
+    var all: Vec<String> = []
+    for i in 0..n {
+        let k = key(i % 7)
+        if i % 2 == 0 { m.remove(k) }
+        if i % 5 == 4 { all.truncate(1) }
+        m.insert(k.clone(), i)
+        all.push(move k)
+    }
+    m.len() + all.len
+}
+
+test "what is removed in a later turn" {
+    provide Alloc = Heap {}
+    expect first_out_then_in(40) == 9
+}

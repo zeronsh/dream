@@ -1,0 +1,21 @@
+fn ms(n: usize) -> Option<String>
+    needs Alloc
+{
+    Some("name {n}".to_string())
+}
+
+fn eat(move s: String) -> usize
+    needs Alloc
+{
+    s.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    if ms(5) is Some(s) && eat(move s) == 6 { Out.println("yes") }
+    let a = "aaaaa".to_string()
+    let b = "bbbbb".to_string()
+    Out.println("{a} {b}")
+}

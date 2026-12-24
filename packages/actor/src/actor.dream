@@ -3,7 +3,8 @@
 use std.memory.{lasting, lent}
 use std.alloc.{Heap, in_heap}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, int_to_ptr, size_of, slice_from_raw, slice_ptr, str_from_bytes
+    addr_of, addr_of_mut, align_of, dispose, int_to_ptr, size_of, slice_from_raw, slice_ptr,
+    str_from_bytes
 }
 use std.cores.{clock, count_here, moves}
 use actor.logbook.{
@@ -1378,6 +1379,7 @@ fn clean<A: Actor>(s: usize, folder: str)
     let mark = end_of_segment(book, count - 2)
     var from = 0usize
     var old: Vec<u64> = []
+    defer old.free()
     loop {
         old.clear()
         let room = roster_of(s).peek().room
@@ -1564,6 +1566,7 @@ fn read_log(s: usize, folder: str, secret: u64, version: u32)
 {
     let options = addr_of(shard_at(s).place().options).peek()
     var alarms: Map<u64, u64> = Map.new()
+    defer dispose(alarms)
     open_logbook(
         book_of(s),
         folder,

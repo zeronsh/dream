@@ -1,0 +1,45 @@
+func @writes(v0: ptr) fails i32 noinline {
+b0:
+  v1 = iconst.i32 7
+  store v1, v0 + 0 align 4
+  store v1, v0 + 4 align 4
+  ret
+}
+
+func @alike(v0: ptr deref 8, v1: ptr deref 8, v2: ptr) -> i64 noinline {
+b0:
+  v3 = load.i32 v0 + 0 align 4
+  v4 = load.i32 v1 + 0 align 4
+  v5 = load.i32 v0 + 4 align 4
+  v6 = load.i32 v1 + 4 align 4
+  invoke @writes(v2) ok b1 err b5
+b1:
+  v7 = cmp.eq v3, v4
+  br v7, b2, b4
+b2:
+  v8 = cmp.eq v5, v6
+  br v8, b3, b4
+b3:
+  v10 = iconst.i64 1
+  ret v10
+b4:
+  v11 = iconst.i64 0
+  ret v11
+b5(v12: i32):
+  jump b4
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = addr v0 + 0
+  v2 = addr v0 + 8
+  v3 = iconst.i32 7
+  v4 = iconst.i32 7
+  v5 = iconst.i32 1
+  store v3, v2 + 0 align 4
+  store v4, v2 + 4 align 4
+  store v5, v1 + 0 align 4
+  store v5, v1 + 4 align 4
+  v6 = call @alike(v1, v2, v1)
+  ret v6
+}

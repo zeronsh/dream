@@ -502,3 +502,15 @@ fn a_number_added_to_an_address_is_part_of_the_access() {
     let all = names("apple-m1", "func @main(v0: i64) -> i64 {\nb0:\n  v1 = iconst.i64 32\n  v2 = add v0, v1\n  v3 = inttoptr.ptr v2\n  v4 = load.i64 v3 + 8\n  v5 = load.i64 v3 + 64\n  v6 = sub v4, v5\n  ret v6\n}\n");
     assert_eq!(all, ["ldr x1, [x0, #0x28]", "ldr x0, [x0, #0x60]", "sub x0, x1, x0", "ret"]);
 }
+#[test]
+fn a_place_that_is_only_fetched_ahead_moves_on_by_itself() {
+    let all = names("apple-m1", "func @main(v20: i64, v0: ptr, v1: i64) -> i64 {\nb0:\n  v2 = iconst.i64 0\n  v3 = iconst.i64 1\n  jump b1(v0, v1, v2)\nb1(v4: ptr, v5: i64, v6: i64):\n  v7 = load.i64 v4 + 512\n  v8 = add v6, v7\n  prefetch v4\n  v9 = addr v4 + 64\n  v10 = sub v5, v3\n  v11 = cmp.ne v10, v2\n  br v11, b1(v9, v10, v8), b2\nb2:\n  ret v8\n}\n");
+    assert!(all.iter().any(|l| l.starts_with("prfm") && l.ends_with("[x1]")), "{all:#?}");
+    assert!(all.iter().any(|l| l.starts_with("add") && l.ends_with("#0x40")), "{all:#?}");
+}
+#[test]
+fn a_volatile_row_is_stored_at_once() {
+    let text = |how: &str| format!("func @main(v0: ptr, v1: ptr, v2: i64) {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 1\n  jump b1(v2)\nb1(v5: i64):\n  v6 = load.i32 v0 + 0\n  v7 = load.i32 v0 + 16\n  v8 = load.i32 v0 + 32\n  v9 = load.i32 v0 + 48\n  v10 = splat.i32x4 v6\n  v11 = insert v10, v7, 1\n  v12 = insert v11, v8, 2\n  v13 = insert v12, v9, 3\n  store v13, v1 + 0{how}\n  v14 = sub v5, v4\n  v15 = cmp.ne v14, v3\n  br v15, b1(v14), b2\nb2:\n  ret\n}}\n");
+    let stores = |how: &str| names("apple-m1", &text(how)).into_iter().filter(|l| l.starts_with("st")).map(|l| l[..5].to_string()).collect::<Vec<_>>();
+    assert_eq!((stores("").len(), stores(" volatile")), (2, vec!["str q".to_string()]));
+}

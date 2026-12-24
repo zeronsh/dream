@@ -1,6 +1,6 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count,
+    addr_of, addr_of_mut, align_of, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count, dispose,
     fn_addr, int_to_ptr, on_bare, on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows, on_x64,
     pause as hold_on, prefetch, publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr,
     unlikely, waits_elsewhere
@@ -2841,6 +2841,15 @@ impl<T> Channel<T> {
             senders: Queue { first: 0, last: 0 }
         })
         Channel { state }
+    }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        let s = self.state.peek()
+        for i in 0..s.len { dispose(s.items.add((s.head + i) % s.capacity).peek()) }
+        Alloc.free(s.items.cast<u8>(), s.capacity * size_of<T>(), align_of<T>())
+        Alloc.free(self.state.cast<u8>(), size_of<ChannelState<T>>(), 8)
     }
     pub fn len(self) -> usize {
         self.state.peek().len

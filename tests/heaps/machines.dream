@@ -1,0 +1,36 @@
+use std.address.{Address, Ip}
+use std.sim
+use std.time.{millis}
+
+test "disk" {
+    sim.each_seed(1, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let d = world.disk()
+    })
+}
+
+test "machine" {
+    sim.each_seed(1, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+        let m = world.machine(net, Ip.LOCAL)
+    })
+}
+
+test "machines" {
+    sim.each_seed(1, |world| {
+        provide Alloc = Heap {}
+        provide Io = world.tasks()
+        let net = world.net()
+        let m = [world.machine(net, Ip.LOCAL), world.machine(net, Ip.LOCAL)]
+    })
+}
+
+test "strings" {
+    provide Alloc = Heap {}
+    let m = ["a".to_string(), "b".to_string()]
+    let k = 0
+    expect m[k].len == 1
+}

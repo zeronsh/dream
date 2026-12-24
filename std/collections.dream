@@ -111,6 +111,7 @@ impl<T> Deque<T> {
         change(mut self.ptr.add((self.head +% index) & self.mask).place())
         true
     }
+    @lang("Deque.into_iter")
     pub fn into_iter(move self) -> Iter<T> {
         for i in 0..self.len { yield self.ptr.add((self.head +% i) & self.mask).load() }
     }

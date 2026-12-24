@@ -239,6 +239,7 @@ test "a string gives its memory back" {
     first.free()
     let second: String = "{54321} is a number of five digits"
     expect slice_ptr(second.bytes()).address() == at
+    second.free()
     String.new().free()
 }
 

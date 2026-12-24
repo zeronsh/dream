@@ -1,0 +1,85 @@
+use std.collections.Deque
+use std.btree.BTree
+
+fn s(i: u32) -> String
+    needs Alloc
+{
+    "name {i}".to_string()
+}
+
+test "set" {
+    provide Alloc = Heap {}
+    var m: Set<String> = Set.new()
+    for i in 0..6 { m.insert(s(i % 3)) }
+    expect m.len() == 3
+}
+
+test "map" {
+    provide Alloc = Heap {}
+    var m: Map<String, String> = Map.new()
+    for i in 0..6 { m.insert(s(i % 3), s(i)) }
+    expect m.len() == 3
+}
+
+test "map used" {
+    provide Alloc = Heap {}
+    var m: Map<String, String> = Map.new()
+    for i in 0..6 { if m.insert(s(i % 3), s(i)) is Some(old) { expect old.len > 0 } }
+    expect m.len() == 3
+}
+
+test "btree" {
+    provide Alloc = Heap {}
+    var m: BTree<String, String> = BTree.new()
+    for i in 0..6 { m.insert(s(i % 3), s(i)) }
+    expect m.len() == 3
+}
+
+test "btree remove" {
+    provide Alloc = Heap {}
+    var m: BTree<String, String> = BTree.new()
+    for i in 0..6 { m.insert(s(i), s(i)) }
+    for i in 0..3 { m.remove(s(i)) }
+    expect m.len() == 3
+}
+
+test "take" {
+    provide Alloc = Heap {}
+    var m: Map<String, String> = Map.new()
+    for i in 0..6 { m.insert(s(i), s(i)) }
+    for i in 0..3 { let v = m.remove(s(i)); expect v is Some(_) }
+    expect m.len() == 3
+}
+
+test "entry" {
+    provide Alloc = Heap {}
+    var m: Map<String, u32> = Map.new()
+    for i in 0..6 { m.insert(s(i % 3), i) }
+    expect m.len() == 3
+}
+
+test "update" {
+    provide Alloc = Heap {}
+    var m: Map<String, u32> = Map.new()
+    for i in 0..6 { m.update(s(i % 3), 0, |mut n| n += 1) }
+    expect m.len() == 3
+}
+
+test "lists" {
+    provide Alloc = Heap {}
+    var v: Vec<String> = [s(1), s(2), s(1), s(3), s(3)]
+    v.sort()
+    v.pop()
+    v[0] = s(7)
+    v.swap_remove(0)
+    v.insert(0, s(9))
+    v.remove(1)
+    expect v.len == 3
+    var w = v.clone()
+    w.extend_iter(v.clone().into_iter())
+    w.append(mut v)
+    expect w.len == 9
+    let x = w.split_off(2)
+    let (a, b) = (w.join(""), x.join(", "))
+    expect a.len > 2 && b.len > 2
+}

@@ -1,6 +1,6 @@
 use std.address.{Address, Ip}
 use std.dice.{chance_at, roll_at}
-use std.intrinsics.{int_to_ptr, size_of}
+use std.intrinsics.{dispose, int_to_ptr, size_of}
 use std.memory.lasting
 use std.net.{Listener, Net, Post, Socket}
 use std.os.IoError
@@ -154,6 +154,8 @@ impl<T> Kept<T> {
     {
         int_to_ptr<T>(self.address)
     }
+    fn change<R>(self, body: once fn(mut T) -> R) -> R { self.at().change(body) }
+    fn see(self) -> view T from self { self.at().peek() }
 }
 
 impl<T> Copy for Kept<T> {}
@@ -164,6 +166,15 @@ fn keep<T>(move value: T) -> Kept<T>
     let at = Alloc.alloc(size_of<T>(), 16).cast<T>()
     at.store(move value)
     Kept { address: at.address() }
+}
+
+fn give_back_kept<T>(all: [Kept<T>])
+    needs Alloc
+{
+    for k in all {
+        dispose(k.at().peek())
+        Alloc.free(k.at().cast<u8>(), size_of<T>(), 16)
+    }
 }
 
 const MOST_CALLS: u32 = 7
@@ -302,14 +313,14 @@ impl World {
     }
     fn door_for(self, from: Ip, to: Address) -> Option<usize> {
         for i in 0..self.doors.len {
-            let d: view Door = self.doors[i].at().peek()
+            let d: view Door = self.doors[i].see()
             if d.open && self.hears(d.host, d.at, from, to) { return Some(i) }
         }
         None
     }
     fn box_for(self, from: Ip, to: Address) -> Option<usize> {
         for i in 0..self.boxes.len {
-            let b: view Box = self.boxes[i].at().peek()
+            let b: view Box = self.boxes[i].see()
             if b.open && self.hears(b.host, b.at, from, to) { return Some(i) }
         }
         None
@@ -326,7 +337,7 @@ impl World {
     {
         let host = host_of(from, to.ip)
         if self.box_for(from, to) is Some(i) && !self.is_off(host, datagram.at) {
-            self.boxes[i].at().change(|mut b| b.held.push(move datagram))
+            self.boxes[i].change(|mut b| b.held.push(move datagram))
             return Some(i)
         }
         if datagram.at > now && self.has_host(host) {
@@ -337,7 +348,7 @@ impl World {
     fn close_box(mut self, i: usize, now: u64)
         needs Alloc
     {
-        let (at, host, held) = self.boxes[i].at().change(|mut b| {
+        let (at, host, held) = self.boxes[i].change(|mut b| {
             b.open = false
             (b.at, b.host, replace(mut b.held, []))
         })
@@ -359,9 +370,9 @@ impl World {
         for stray in move strays {
             if stray.datagram.at < now { continue }
             let Stray { to, host, datagram } = move stray
-            let b: view Box = self.boxes[i].at().peek()
+            let b: view Box = self.boxes[i].see()
             if self.hears(b.host, b.at, host, to) {
-                self.boxes[i].at().change(|mut b| b.held.push(move datagram))
+                self.boxes[i].change(|mut b| b.held.push(move datagram))
             } else {
                 self.strays.push(Stray { to, host, datagram: move datagram })
             }
@@ -376,6 +387,17 @@ impl FakeNet {
         needs Alloc
     {
         FakeNet.driven_by(0, weather)
+    }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        let w = self.world.peek()
+        give_back_kept(w.pipes)
+        give_back_kept(w.doors)
+        give_back_kept(w.boxes)
+        dispose(w)
+        Alloc.free(self.world.cast<u8>(), size_of<World>(), 16)
     }
     @internal
     pub fn driven_by(dice: usize, weather: Weather) -> FakeNet
@@ -829,7 +851,7 @@ impl Net for FakeNetHandler {
         for target in targets { if target is Some(i) { signal(self.box(i).peek().arrived) } }
     }
     fn receive(self, post: Post, mut into: [u8]) -> (usize, Address)
-        needs Io
+        needs Io, Alloc
         fails IoError
     {
         self.begin(Receiving)?
@@ -852,6 +874,7 @@ impl Net for FakeNetHandler {
                 continue
             }
             let Datagram { bytes, from, .. } = b.change(|mut b| b.held.remove(first))
+            defer dispose(bytes)
             let n = bytes.len
             if n <= into.len { into[..n].copy_from(bytes) }
             if n > into.len { fail MessageTooLong }

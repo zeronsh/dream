@@ -1,0 +1,422 @@
+struct W { s: String, n: u32 }
+
+fn name(n: u32) -> String
+    needs Alloc
+{
+    "a{n}".to_string()
+}
+
+fn nums(n: u32) -> Vec<u32>
+    needs Alloc
+{
+    [n + 10, n + 20]
+}
+
+fn lists(n: u32) -> Vec<Vec<u32>>
+    needs Alloc
+{
+    [nums(n), nums(n + 5)]
+}
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    ["a{n}".to_string(), "b{n}".to_string()]
+}
+
+fn words(n: u32) -> W
+    needs Alloc
+{
+    W { s: name(n), n }
+}
+
+fn some(n: u32) -> String?
+    needs Alloc
+{
+    Some(name(n))
+}
+
+fn longest(a: str, b: str) -> str from (a, b) { if a.len > b.len { a } else { b } }
+
+fn table(n: u32) -> Map<String, String>
+    needs Alloc
+{
+    var m: Map<String, String> = Map.new()
+    m.insert("k".to_string(), name(n))
+    m
+}
+
+fn once_apart(f: once fn()) { f() }
+
+fn dirt()
+    needs Alloc
+{
+    for k in 0..9u32 {
+        let a = name(k + 50)
+        let b = names(k + 60)
+        let c = nums(k + 70)
+        let d = lists(k + 80)
+        expect a.len + b.len + c.len + d.len > 0
+    }
+}
+
+fn let_idx()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = names(k)[0].as_str()
+        kept.push(s)
+    }
+    dirt()
+    Out.println("let_idx {kept:?}")
+}
+
+fn let_slice2()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<[u32]> = []
+    for k in 0..3u32 {
+        let s = nums(k)[0..1]
+        kept.push(s)
+    }
+    dirt()
+    Out.println("let_slice2 {kept:?}")
+}
+
+fn let_trim()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = name(k).trim()
+        kept.push(s)
+    }
+    dirt()
+    Out.println("let_trim {kept:?}")
+}
+
+fn let_trim_if()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = name(k).trim()
+        if s.len > 0 { kept.push(s) }
+    }
+    dirt()
+    Out.println("let_trim_if {kept:?}")
+}
+
+fn let_two()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = name(k).trim()
+        let t = s
+        kept.push(t)
+    }
+    dirt()
+    Out.println("let_two {kept:?}")
+}
+
+fn let_interp()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = "a{k}"
+        kept.push(s)
+    }
+    dirt()
+    Out.println("let_interp {kept:?}")
+}
+
+fn if_is()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { if names(k).first() is Some(s) { kept.push(s.as_str()) } }
+    dirt()
+    Out.println("if_is {kept:?}")
+}
+
+fn if_last()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { if names(k).iter().last() is Some(s) { kept.push(s.as_str()) } }
+    dirt()
+    Out.println("if_last {kept:?}")
+}
+
+fn match_it()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        match names(k).first() {
+            Some(s) => kept.push(s.as_str())
+            None => {}
+        }
+    }
+    dirt()
+    Out.println("match {kept:?}")
+}
+
+fn for_vec()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { for s in names(k) { kept.push(s.as_str()) } }
+    dirt()
+    Out.println("for_vec {kept:?}")
+}
+
+fn for_iter()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { for s in names(k).iter() { kept.push(s.as_str()) } }
+    dirt()
+    Out.println("for_iter {kept:?}")
+}
+
+fn for_slice()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { for s in names(k)[0..1] { kept.push(s.as_str()) } }
+    dirt()
+    Out.println("for_slice {kept:?}")
+}
+
+fn for_split()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { for s in name(k).split(",") { kept.push(s) } }
+    dirt()
+    Out.println("for_split {kept:?}")
+}
+
+fn for_lines()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { for s in name(k).lines() { kept.push(s) } }
+    dirt()
+    Out.println("for_lines {kept:?}")
+}
+
+fn for_enum()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        for (i, s) in names(k).iter().enumerate() { if i < 9 { kept.push(s.as_str()) } }
+    }
+    dirt()
+    Out.println("for_enum {kept:?}")
+}
+
+fn for_nums()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<[u32]> = []
+    for k in 0..3u32 { for s in lists(k) { kept.push(s.as_slice()) } }
+    dirt()
+    Out.println("for_nums {kept:?}")
+}
+
+fn for_chunks()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<[u32]> = []
+    for k in 0..3u32 { for s in nums(k).chunks(1) { kept.push(s) } }
+    dirt()
+    Out.println("for_chunks {kept:?}")
+}
+
+fn collect()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<Vec<str>> = []
+    for k in 0..3u32 {
+        let v: Vec<str> = names(k).iter().map(|x| x.as_str()).collect()
+        kept.push(move v)
+    }
+    dirt()
+    Out.println("collect {kept:?}")
+}
+
+fn collect_split()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<Vec<str>> = []
+    for k in 0..3u32 { kept.push(name(k).split(",").collect()) }
+    dirt()
+    Out.println("collect_split {kept:?}")
+}
+
+fn text_arg()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { kept.push(longest(name(k), "z")) }
+    dirt()
+    Out.println("text_arg {kept:?}")
+}
+
+fn text_arg_let()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = longest(name(k), "z")
+        kept.push(s)
+    }
+    dirt()
+    Out.println("text_arg_let {kept:?}")
+}
+
+fn or()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 { kept.push(names(k).first().map(|x| x.as_str()).or("z")) }
+    dirt()
+    Out.println("or {kept:?}")
+}
+
+fn let_or()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = names(k).first().map(|x| x.as_str()).or("z")
+        kept.push(s)
+    }
+    dirt()
+    Out.println("let_or {kept:?}")
+}
+
+fn block_val()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    for k in 0..3u32 {
+        let s = {
+            let t = 1
+            name(k + t - 1).trim()
+        }
+        kept.push(s)
+    }
+    dirt()
+    Out.println("block_val {kept:?}")
+}
+
+fn put<T: Copy>(mut out: Vec<T>, xs: [T])
+    needs Alloc
+{
+    for x in xs { out.push(x) }
+}
+
+fn put_one<T: Copy>(mut out: Vec<T>, x: T)
+    needs Alloc
+{
+    out.push(x)
+}
+
+fn set<T: Copy>(mut out: T, x: T) { out = x }
+fn each_of<T: Copy>(xs: [T], f: fn(T)) { for x in xs { f(x) } }
+trait Eacher<T> { fn each_x(self, f: fn(T)) }
+impl<T: Copy> Eacher<T> for [T] { fn each_x(self, f: fn(T)) { for x in self { f(x) } } }
+
+fn through_type_parameters()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = []
+    var (one, two, three, four, five) = ("", "", "", "", "")
+    put(mut kept, [name(1).as_str(), "x"])
+    put_one(mut kept, name(2).as_str())
+    put_one(mut kept, name(3))
+    kept.push(name(4).as_str())
+    set(mut one, name(5).as_str())
+    each_of([name(6).as_str()], |x| { two = x })
+    [name(7).as_str(), "x"].each_x(|x| { if x.len > 1 { three = x } })
+    names(8).iter().each(|x| kept.push(x.as_str()))
+    let n = names(9)
+        .iter()
+        .map(|x| {
+            four = x.as_str()
+            x.len
+        })
+        .sum()
+    let last = names(9)
+        .iter()
+        .map(|x| x.as_str())
+        .filter(|x| {
+            five = x
+            x.len > 0
+        })
+        .count()
+    dirt()
+    Out.println("{kept:?} {one} {two} {three} {four} {five} {n} {last}")
+}
+
+fn main()
+    needs Out
+{
+    let_idx()
+    let_slice2()
+    let_trim()
+    let_trim_if()
+    let_two()
+    let_interp()
+    if_is()
+    if_last()
+    match_it()
+    for_vec()
+    for_iter()
+    for_slice()
+    for_split()
+    for_lines()
+    for_enum()
+    for_nums()
+    for_chunks()
+    collect()
+    collect_split()
+    text_arg()
+    text_arg_let()
+    or()
+    let_or()
+    block_val()
+    through_type_parameters()
+}

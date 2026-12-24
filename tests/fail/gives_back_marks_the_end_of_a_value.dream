@@ -1,0 +1,38 @@
+@trusted
+
+struct Room {
+    at: usize
+    size: usize
+}
+
+impl Room {
+    @gives_back
+    fn give_back(self)
+        needs Alloc
+    {}
+}
+
+struct Hall<T> { rooms: Vec<T> }
+
+impl Hall<u8> {
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {}
+}
+
+@gives_back
+fn end_of(move room: Room)
+    needs Alloc
+{}
+
+struct House { rooms: Vec<Room> }
+
+impl House {
+    @gives_back
+    fn give_back(move self) -> usize
+        needs Alloc, Io
+    {
+        self.rooms.len
+    }
+}

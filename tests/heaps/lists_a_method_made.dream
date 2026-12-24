@@ -1,0 +1,109 @@
+use std.map.Map
+
+struct Code { ins: Vec<u32> }
+
+impl Code {
+    fn reads(self, i: u32) -> Vec<u32>
+        needs Alloc
+    {
+        [i, i + 1]
+    }
+}
+
+struct All { code: Code, consts: Map<u32, u32> }
+
+impl All {
+    fn a(self, i: u32, slot: u32) -> bool
+        needs Alloc
+    {
+        self.code.reads(i).iter().all(|v| v == slot || v < 100)
+    }
+    fn b(self, i: u32, slot: u32) -> bool
+        needs Alloc
+    {
+        self.code.reads(i).iter().all(|v| v == slot || self.consts.values().any(|c| c == v))
+    }
+    fn c(self, i: u32) -> bool
+        needs Alloc
+    {
+        self.code.reads(i).iter().all(|v| self.consts.contains(v))
+    }
+    fn d(self, i: u32) -> bool
+        needs Alloc
+    {
+        self.code.reads(i).iter().all(|v| self.code.ins.iter().any(|c| c == v))
+    }
+}
+
+fn all() -> All
+    needs Alloc
+{
+    var consts: Map<u32, u32> = Map.new()
+    consts.insert(4, 5)
+    All { code: Code { ins: [1] }, move consts }
+}
+
+test "a" {
+    provide Alloc = Heap {}
+    let x = all()
+    expect x.a(3, 3)
+}
+
+test "b" {
+    provide Alloc = Heap {}
+    let x = all()
+    expect !x.b(3, 3)
+}
+
+test "c" {
+    provide Alloc = Heap {}
+    let x = all()
+    expect !x.c(3)
+}
+
+test "d" {
+    provide Alloc = Heap {}
+    let x = all()
+    expect !x.d(3)
+}
+
+struct Shelf { rows: Vec<Vec<u32>> = [] }
+
+impl Shelf {
+    fn fill(mut self, count: usize)
+        needs Alloc
+    {
+        for i in 0..count { self.rows.push((0..i as u32 + 100).collect()) }
+    }
+    fn thin(mut self) -> usize
+        needs Alloc
+    {
+        var seen = 0
+        for i in 0..self.rows.len {
+            let texts: Vec<String> = self.rows[i][10..12].iter().map(|n| n.to_string()).collect()
+            seen += texts.iter().map(|t| t.len).sum()
+            if i % 2 == 0 { self.rows[i] = [] }
+        }
+        seen
+    }
+    fn shorten(mut self) -> usize
+        needs Alloc
+    {
+        var seen = 0
+        while self.rows.len > 3 {
+            let texts: Vec<String> = self.rows[self.rows.len / 2].iter().map(|n| n.to_string()).collect()
+            seen += texts.len
+            self.rows.truncate(self.rows.len - 1)
+        }
+        seen
+    }
+}
+
+test "what a turn replaces or cuts off came from outside" {
+    provide Alloc = Heap {}
+    var shelf = Shelf {}
+    shelf.fill(40)
+    expect shelf.thin() == 40 * 4
+    expect shelf.shorten() > 0
+    expect shelf.rows.len == 3
+}

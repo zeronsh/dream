@@ -244,6 +244,7 @@ fn sat_mul(a: i128, b: i128) -> i128 {
 }
 const MOST_FACTORS: usize = 12;
 const OF_FIELDS: u64 = 1 << 63;
+const OF_LENGTH: u64 = 1 << 62;
 
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
@@ -1435,8 +1436,14 @@ impl Arena {
             }
             Op::Ite => {
                 let (c, a, b) = (self.arg(s, 0), self.arg(s, 1), self.arg(s, 2));
+                let whole = (s, OF_LENGTH, K::LEN);
+                if let Some(known) = self.parts.get(&whole) {
+                    return *known;
+                }
                 let (a, b) = (self.seq_len(a), self.seq_len(b));
-                self.ite(c, a, b)
+                let r = self.ite(c, a, b);
+                self.parts.insert(whole, r);
+                r
             }
             _ => self.len_raw(s),
         }

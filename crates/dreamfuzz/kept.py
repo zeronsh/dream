@@ -229,6 +229,20 @@ fn once_apart<R>(f: once fn() -> R) -> R { f() }
 fn if_even<R>(i: usize, f: once fn() -> R, other: once fn() -> R) -> R { if i % 2 == 0 { f() } else { other() } }
 fn run(f: fn(usize) -> usize, i: usize) -> usize { f(i) +% f(i + 1) }
 fn fill<T>(mut t: T, f: fn(mut T)) { f(mut t) }
+fn put<T: Copy>(mut out: Vec<T>, xs: [T])
+    needs Alloc
+{
+    for x in xs { out.push(x) }
+}
+fn put_one<T: Copy>(mut out: Vec<T>, x: T)
+    needs Alloc
+{
+    out.push(x)
+}
+fn set<T: Copy>(mut out: T, x: T) { out = x }
+@noinline
+fn each_of<T: Copy>(xs: [T], f: fn(T)) { for x in xs { f(x) } }
+fn pick_of<T: Copy>(xs: [T], i: usize) -> T from xs { xs[i % xs.len] }
 """
 
 KINDS = {
@@ -354,9 +368,37 @@ class Gen:
         node = self.scoped("loop", count, depth, loop=True, first=[lambda g: f"{k} += 1\nif {k} > {r.randrange(1, 7)} {{ break }}\n", number(k)])
         return Node(f"var {k} = 0\n", node, removable=True)
 
+    def lent(self):
+        r = self.r
+        self.may_fail = False
+        self.nested = 0
+        own, all_, x, n = self.make("String"), self.make("Vec<String>"), self.fresh("x"), self.number()
+        named = [v for v in self.views if v[0] == "w"]
+        w = r.choice(named) if named else None
+        if r.random() < 0.15:
+            v, kind = self.fresh("v"), r.choice(["Vec<String>", "Vec<usize>"])
+            how = r.choice([f"{x}.clone()", f"{{{x}}}".join(['"', '"'])]) if kind == "Vec<String>" else f"{x}.sum()"
+            self.owned.append((v, kind, self.level))
+            return self.line(f"var {v}: {kind} = {all_}.iter().map(|{x}| {how}).collect()")
+        ways = [
+            f"put(mut seen, [{own}.as_str(), \"x\"])", f"put_one(mut seen, {own}.as_str())", f"seen.push({own}.as_str())",
+            f"each_of([{own}.as_str(), \"y\"], |{x}| seen.push({x}))", f"{all_}.iter().each(|{x}| seen.push({x}.as_str()))",
+            f"sum +%= {all_}.iter().map(|{x}| {{\nseen.push({x}.as_str())\n{x}.len\n}}).sum()",
+            f"for {x} in {all_}.iter() {{ if {x}.len % 3 != 1 {{ seen.push({x}.as_str()) }} }}",
+            f"sum +%= {all_}.iter().map(|{x}| {x}.sum()).fold(3, |a, b| a *% 5 +% b)", f"if {all_}.iter().any(|{x}| {x}.len % 5 == {n} % 5) {{ sum +%= 1 }}",
+            f"sum +%= {all_}.iter().filter(|{x}| {x}.len > {n} % 9).count()", f"sum +%= {all_}.iter().zip({self.make('Vec<String>')}.iter()).map(|(a, b)| a.sum() ^ b.sum()).sum()",
+            f"sum +%= {all_}.iter().enumerate().map(|(i, {x})| i ^ {x}.len).max().or(0)", f"sum +%= \"{{text({n})}} {{texts({n})[1]}}\".sum()",
+            f"if {all_}.iter().find(|{x}| {x}.len > {n} % 7) is Some({x}) {{ sum +%= {x}.sum() }}", f"sum +%= pick_of([{own}.as_str(), \"z\"], {n}).sum()",
+        ]
+        if w:
+            ways += [f"set(mut {w}, {own}.as_str())", f"each_of([{own}.as_str()], |{x}| {{ {w} = {x} }})", f"{all_}.iter().each(|{x}| {{ {w} = {x}.as_str() }})", f"{w} = pick_of([{own}.as_str(), \"z\"], {n})", f"{w} = longest({own}, {self.make('String')})"]
+        return self.line(r.choice(ways))
+
     def statement(self, depth):
         r = self.r
         self.nested = 0
+        if r.random() < 0.12:
+            return self.lent()
         self.may_fail = True
         kind = r.choice(list(KINDS))
         k = r.random()
@@ -494,8 +536,8 @@ class Gen:
         ends = [self.line(f"sum = sum *% 31 +% {v}.sum()") for v, _, _ in self.owned] + [self.line(f"sum = sum *% 31 +% {v}.sum()") for v in self.views]
         last = [self.line(f"if true {{ return {self.result()} }}")]
         head = f"\nfn {name}(at: usize, given: str, mut room: Room, mut sum: usize) -> {self.gives}\n    fails Odd\n    needs Alloc, Log, Out, Io\n{{\n"
-        head += "var chain: Ref<Link>? = None\nvar keep: Vec<move fn(usize) -> usize> = []\n"
-        tail = "sum = sum *% 31 +% chain.sum()\nfor f in keep { sum = sum *% 31 +% f(3) }\n"
+        head += "var chain: Ref<Link>? = None\nvar keep: Vec<move fn(usize) -> usize> = []\nvar seen: Vec<str> = []\n"
+        tail = "sum = sum *% 31 +% chain.sum()\nfor f in keep { sum = sum *% 31 +% f(3) }\nfor s in seen { sum = sum *% 31 +% s.sum() }\n"
         return cat(head, *body, tail, *ends, *last, f"{KINDS[self.gives]}(1)\n}}\n")
 
     def program(self):

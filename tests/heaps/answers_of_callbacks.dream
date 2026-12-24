@@ -1,0 +1,37 @@
+fn made(n: u32) -> String
+    needs Alloc
+{
+    "abc{n}".to_string()
+}
+
+test "fn eq" {
+    provide Alloc = Heap {}
+    expect made(3) == "abc3"
+}
+
+test "fn let eq" {
+    provide Alloc = Heap {}
+    let b = made(3) == "abc3"
+    expect b
+}
+
+test "cb let eq" {
+    provide Alloc = Heap {}
+    let f: move fn(u32) -> String = move |n| "abc{n}".to_string()
+    let b = f(3) == "abc3"
+    expect b
+}
+
+test "cb len" {
+    provide Alloc = Heap {}
+    let f: move fn(u32) -> String = move |n| "abc{n}".to_string()
+    let b = f(3).len == 4
+    expect b
+}
+
+test "cb lent" {
+    provide Alloc = Heap {}
+    let f: move fn(u32) -> String = move |n| "abc{n}".to_string()
+    let b = f(3).starts_with("a")
+    expect b
+}

@@ -77,7 +77,8 @@ impl<'a> Collector<'a> {
             let ast = &self.cx.asts[i];
             let scope = self.scope_of(m, proof);
             if ast.trusted.is_some() && !proof {
-                self.cx.known.p.trust(m, true);
+                let is_vouched_for = self.cx.is_vouched_for(m);
+                self.cx.known.p.trust(m, true, is_vouched_for);
             }
             self.cx.known.p.defs[m].small |= ast.small.is_some() && !proof;
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));

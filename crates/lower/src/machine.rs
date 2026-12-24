@@ -103,12 +103,12 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     fx.suspends.state = Some(state_at);
     let ol = abi.ret;
     let ret_at = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
-    fx.scopes.push(Scope::Body { join: None, dst: ret_at, lay: ol });
+    fx.push_scope(Scope::Body { join: None, dst: ret_at, lay: ol });
     let entry = fx.b.cur;
     let start = fx.b.fresh_block();
     let end = fx.b.join(0);
     let unit = fx.lay(Ty::UNIT);
-    fx.scopes.push(Scope::Body { join: Some(end), dst: None, lay: unit });
+    fx.push_scope(Scope::Body { join: Some(end), dst: None, lay: unit });
     let n = cx.generic_count(def);
     let mut env = NO_ENV;
     let needs = cx.needs(def, args);
@@ -327,6 +327,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn build_iterator(&mut self, def: DefId, args: Tys, params: &[(Bind, Mode)], env: u32, il: Lay) -> Place {
         let il = self.solid(il);
+        self.tell_kept_iterator(il.ty);
         let d = self.temp(il).kept();
         let zero = self.b.iconst(Type::I32, 0);
         self.store(d.add(il.fields()[0].off), zero);

@@ -1,0 +1,45 @@
+use std.task.{Channel, TaskIo}
+
+struct W { tick: u32, cells: Vec<u8> }
+
+test "letters in blocks: a" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    for i in 0..3 { let r = c.receive_now() }
+}
+
+test "letters in blocks: b" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    for i in 0..3 { c.send(W { tick: 1, cells: [1, 2] }) else {} }
+    let r = c.receive_now()
+}
+
+test "letters in blocks: c" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    if c.len() == 1 { let r = c.receive_now() }
+}
+
+test "letters in blocks: d" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    loop {
+        let r = c.receive_now()
+        break
+    }
+}
+
+test "letters in blocks: e" {
+    provide Alloc = Heap {}
+    let c: Channel<W> = Channel.new(4)
+    c.send(W { tick: 1, cells: [1, 2] }) else {}
+    loop {
+        let r = c.receive_now()
+        if r is Some(x) { expect x.tick == 1 }
+        break
+    }
+}

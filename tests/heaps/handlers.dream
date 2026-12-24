@@ -1,0 +1,32 @@
+service Keep {
+    fn keep(move text: String)
+        needs Alloc
+    fn count() -> usize
+}
+
+struct Store { all: Vec<String> = [], by: Map<String, u32> = Map.new() }
+
+impl Keep for Store {
+    fn keep(mut self, move text: String)
+        needs Alloc
+    {
+        self.by.insert(text.clone(), 1);
+        self.all.push(move text)
+    }
+    fn count(self) -> usize { self.all.len }
+}
+
+test "handlers: a" {
+    provide Alloc = Heap {}
+    provide Keep = Store {}
+    Keep.keep("x".to_string())
+    expect Keep.count() == 1
+}
+
+test "handlers: b" {
+    provide Alloc = Heap {}
+    let s = Store {}
+    provide Keep = s
+    Keep.keep("x".to_string())
+    expect Keep.count() == 1
+}

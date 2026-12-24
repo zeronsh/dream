@@ -115,12 +115,16 @@ impl Shelf for InMemory {
         self.books[i].lent_to = Some(reader.to_string())
         Done
     }
-    fn take_back(mut self, id: u64) -> bool {
+    fn take_back(mut self, id: u64) -> bool
+        needs Alloc
+    {
         let i = self.place(id) else { return false }
         self.books[i].lent_to = None
         true
     }
-    fn remove(mut self, id: u64) -> bool {
+    fn remove(mut self, id: u64) -> bool
+        needs Alloc
+    {
         let i = self.place(id) else { return false }
         self.books.remove(i)
         true
