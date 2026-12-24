@@ -137,6 +137,7 @@ pub struct Checker<'a> {
     pub ran_through: Vec<u32>,
     pub quits_test: bool,
     pub must_hold: bool,
+    pub only_reads: bool,
     pub stored_through: (ExprId, Option<Operand>),
     pub addressed: ExprId,
     pub events: Vec<Event>,
@@ -233,6 +234,7 @@ impl<'a> Checker<'a> {
             ran_through: vec![],
             quits_test: false,
             must_hold: false,
+            only_reads: false,
             stored_through: (ExprId::NONE, None),
             addressed: ExprId::NONE,
             events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE, in_content: false }],
@@ -432,6 +434,9 @@ impl<'a> Checker<'a> {
             if how != Access::Read && how != Access::Move {
                 self.mutated.insert(pl.root as usize);
             }
+        }
+        if self.only_reads {
+            return;
         }
         self.disturb(pl.root, pl.path, how, span);
         if how != Access::Read && is_closure(self.b, pl.root) {

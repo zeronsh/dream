@@ -495,7 +495,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | ThreadPtr | OwnPlaceOfThread | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | ThreadPtr | OwnPlaceOfThread | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | CpuFeatures | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 

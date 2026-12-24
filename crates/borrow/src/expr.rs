@@ -139,11 +139,13 @@ impl<'a> Checker<'a> {
                 });
                 out
             }
-            ExprKind::Loop { id, body, .. } => self.run_loop(id, self.pending.len(), |c, _| {
+            ExprKind::Loop { id, body, invariants, .. } => self.run_loop(id, self.pending.len(), |c, _| {
+                c.stated_at_the_head(invariants);
                 c.expr(body);
                 None
             }),
-            ExprKind::While { id, cond, body, .. } => self.run_loop(id, self.pending.len(), |c, m| {
+            ExprKind::While { id, cond, body, invariants, .. } => self.run_loop(id, self.pending.len(), |c, m| {
+                c.stated_at_the_head(invariants);
                 c.open();
                 let from = c.scratch.len();
                 c.expr(cond);
@@ -161,7 +163,7 @@ impl<'a> Checker<'a> {
                 c.close(Span::NONE);
                 out
             }),
-            ExprKind::For { id, pat, iter, source, mode, body, .. } => self.for_loop(id, pat, iter, source, mode, body),
+            ExprKind::For { id, pat, iter, source, mode, body, invariants } => self.for_loop(id, pat, iter, source, mode, body, invariants),
             ExprKind::Break { id, value } => {
                 let v = if value.is_some() { self.expr(value) } else { Val::NONE };
                 self.leave_loop(id, Some(v), if value.is_some() { value } else { e }, x.span);
@@ -625,6 +627,21 @@ impl<'a> Checker<'a> {
         }
         self.end_text(base, s.span);
     }
+    fn stated_at_the_head(&mut self, invariants: List<ExprId>) {
+        if invariants.is_empty() || !self.reach {
+            return;
+        }
+        let head = self.s.state.mark();
+        let from = self.scratch.len();
+        self.only_reads = true;
+        for e in &self.b.expr_lists[invariants] {
+            self.stated(*e);
+        }
+        self.only_reads = false;
+        self.end_text(from, Span::NONE);
+        self.s.state.undo(head);
+        self.s.state.unmark();
+    }
     fn stated(&mut self, e: ExprId) {
         if self.is_place(e) {
             self.look(e);
@@ -923,7 +940,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn for_loop(&mut self, id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, body: ExprId) -> Val {
+    #[allow(clippy::too_many_arguments)]
+    fn for_loop(&mut self, id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, body: ExprId, invariants: List<ExprId>) -> Val {
         let cell = self.b.locals.len() + 1 + id.0 as usize;
         self.s.state.grow(cell + 1);
         self.s.tokens.ensure_root(cell as u32);
@@ -991,6 +1009,7 @@ impl<'a> Checker<'a> {
             c.open();
             let item = if owned { c.temp_place(iter, item.val) } else { item };
             c.bind(pat, item, owned);
+            c.stated_at_the_head(invariants);
             let known = c.facts.len();
             if source == IterSource::Range {
                 c.learn_range(pat, iter);
