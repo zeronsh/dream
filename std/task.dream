@@ -28,7 +28,7 @@ use std.memory.{inside, ready, within as inside_room}
 use std.rt.{c_bytes, env_block, map_memory, patience, refuse, unmap_memory}
 use std.sync.{Atomic, Confined, OfTasks, end_turn, take_turn}
 use std.sys
-use std.thread.runs_beside_others
+use std.thread.has_started_others
 use std.time.{Duration, Instant, seconds}
 use std.wasm
 use std.windows.{
@@ -465,7 +465,7 @@ impl Loop {
         }
     }
     fn poll(mut self) {
-        if self.timers == 0 && self.watching == 0 && (self.resting == 0 || !runs_beside_others()) {
+        if self.timers == 0 && self.watching == 0 && (self.resting == 0 || !has_started_others()) {
             panic("every task is waiting for another one")
         }
         if self.timers == 0 { self.look(FOREVER) } else { wait_for_first_timer(mut self) }

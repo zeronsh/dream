@@ -1,0 +1,39 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.addr_of
+use std.lock.Lock
+
+type ThreadId = u64
+
+foreign "c" {
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<Lock<u64>>) -> ptr<Lock<u64>>,
+        given: ptr<Lock<u64>>
+    ) -> i32
+    fn pthread_join(thread: ThreadId, result: ptr<ptr<u8>>?) -> i32
+        needs Io
+}
+
+foreign fn counts(at: ptr<Lock<u64>>) -> ptr<Lock<u64>> {
+    count(at.peek())
+    at
+}
+
+fn count(total: Lock<u64>) { for _ in 0..300_000 { total.change(|mut n| n += 1) } }
+
+fn main()
+    needs Out, Foreign, Alloc, Io
+{
+    let total = Lock.new(0u64)
+    var made = [0u64; 3]
+    for i in 0..3 {
+        let (r, t) = pthread_create(None, counts, addr_of(total))
+        made[i] = t
+    }
+    count(total)
+    for t in made { pthread_join(t, None) }
+    Out.println("{total.read(|n| n)}")
+}
