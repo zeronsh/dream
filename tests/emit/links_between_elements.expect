@@ -1,7 +1,7 @@
 == release asm links_between_elements.climb
-count 1 add ecx,dword ptr [rcx*4+
+count 1 add eax,dword ptr [rcx+rax*4]
 has jns
-lacks mov ecx
+lacks mov eax
 lacks 0xffffffff
 == release asm links_between_elements.from_the_low_half
 has mov edx,ecx
