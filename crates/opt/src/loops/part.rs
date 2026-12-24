@@ -1,4 +1,5 @@
 use super::alias::*;
+use super::edit::deepen;
 use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
@@ -295,6 +296,7 @@ fn writes_of(f: &Function, n: &Nest, alias: &Alias, s: &mut Scev, l: LoopId) -> 
 
 fn apart(f: &mut Function, n: &Nest, plan: Plan) {
     let shape = n.shape[plan.l].clone().unwrap();
+    deepen(f, n.loops.loops[plan.l].depth);
     let mut c = Cloner::default();
     c.region(f, &plan.copied);
     let outer = f.add_block();

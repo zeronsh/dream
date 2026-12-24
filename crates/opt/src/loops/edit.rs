@@ -492,3 +492,7 @@ pub fn assume_resumed(f: &mut Function, b: Block, fact: Option<(usize, Cc, Value
         f.blocks[b].insts.push(i);
     }
 }
+
+pub fn deepen(f: &mut Function, from: u32) {
+    f.alias.iter_mut().filter(|a| a.depth >= from).for_each(|a| a.depth += 1);
+}
