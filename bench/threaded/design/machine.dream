@@ -1,0 +1,102 @@
+@trusted
+
+use std.intrinsics.{align_of, size_of}
+use std.memory.{inside, ready}
+
+pub const INT: u64 = 0xfffe_0000_0000_0000
+pub const TRUE: u64 = 7
+pub const FALSE: u64 = 6
+
+pub type Run = static fn(At, Registers, Registers, i32, i32) -> u64
+
+pub struct Op {
+    pub run: Run
+    pub operands: [u8; 8]
+}
+
+impl Copy for Op {}
+
+pub struct At {
+    op: ptr<Op>
+    invariant ready(op, 1)
+}
+
+impl Copy for At {}
+
+pub struct Registers {
+    at: ptr<u64>
+    invariant ready(at, 256) && inside(at, 256)
+}
+
+impl Copy for Registers {}
+
+impl At {
+    @inline
+    pub fn operand(self, k: usize) -> u8 { self.op.peek().operands[k % 8] }
+    @inline
+    pub fn run(self) -> Run { self.op.peek().run }
+    @inline
+    pub fn next(self) -> At { At { op: self.op.add(1) } }
+    @inline
+    pub fn skip(self, n: u8) -> At { At { op: self.op.add(n as usize) } }
+    @inline
+    pub fn back(self, n: u8) -> At {
+        At { op: self.op.at(self.op.address() -% n as usize *% size_of<Op>()) }
+    }
+}
+
+impl Registers {
+    @inline
+    pub fn get(self, i: u8) -> u64 { self.at.add(i as usize).load() }
+    @inline
+    pub fn set(self, i: u8, value: u64) { self.at.add(i as usize).store(value) }
+}
+
+pub fn start(code: [Op], turns: i32) -> u64
+    needs Alloc
+    requires code.len > 0
+{
+    let ops = Alloc.alloc(code.len * size_of<Op>(), align_of<Op>()).cast<Op>()
+    for i in 0..code.len
+        invariant ready(ops, i)
+    {
+        ops.add(i).store(code[i])
+    }
+    let r = Alloc.alloc(256 * size_of<u64>(), align_of<u64>()).cast<u64>()
+    for i in 0..256
+        invariant ready(r, i)
+    {
+        r.add(i).store(INT)
+    }
+    let heap = Alloc.alloc(256 * size_of<u64>(), align_of<u64>()).cast<u64>()
+    for i in 0..256
+        invariant ready(heap, i)
+    {
+        heap.add(i).store(INT | (i as u64 *% 37 % 64))
+    }
+    let at = At { op: ops }
+    let registers = Registers { at: r }
+    let objects = Registers { at: heap }
+    objects.set(0, 64)
+    registers.set(ARRAY, 0)
+    registers.set(N, INT | turns as u32 as u64)
+    registers.set(K63, INT | 63)
+    registers.set(K31, INT | 31)
+    registers.set(K40, INT | 40)
+    registers.set(K1, INT | 1)
+    registers.set(KFFFF, INT | 0xffff)
+    at.run()(at, registers, objects, 0, 0)
+}
+
+pub const I: u8 = 0
+pub const S: u8 = 1
+pub const C: u8 = 2
+pub const A: u8 = 3
+pub const T: u8 = 4
+pub const ARRAY: u8 = 5
+pub const N: u8 = 6
+pub const K63: u8 = 10
+pub const K31: u8 = 11
+pub const K40: u8 = 12
+pub const K1: u8 = 13
+pub const KFFFF: u8 = 14

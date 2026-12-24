@@ -1,0 +1,332 @@
+use machine.{
+    A, ARRAY, At, C, FALSE, I, INT, K1, K31, K40, K63, KFFFF, N, Op, Registers, Run, S, T, TRUE,
+    start
+}
+
+trait From {
+    fn int(at: At, k: usize, r: Registers, last: i32, first: i32) -> i32?
+}
+
+struct Memory {}
+struct Last {}
+struct First {}
+
+impl From for Memory {
+    @inline
+    fn int(at: At, k: usize, r: Registers, _last: i32, _first: i32) -> i32? {
+        let x = r.get(at.operand(k))
+        if x < INT { return None }
+        Some(x as u32 as i32)
+    }
+}
+
+impl From for Last {
+    @inline
+    fn int(_at: At, _k: usize, _r: Registers, last: i32, _first: i32) -> i32? { Some(last) }
+}
+
+impl From for First {
+    @inline
+    fn int(_at: At, _k: usize, _r: Registers, _last: i32, first: i32) -> i32? { Some(first) }
+}
+
+trait To {
+    fn put(at: At, k: usize, r: Registers, x: i32)
+}
+
+struct Store {}
+struct Keep {}
+
+impl To for Store {
+    @inline
+    fn put(at: At, k: usize, r: Registers, x: i32) { r.set(at.operand(k), INT | x as u32 as u64) }
+}
+
+impl To for Keep {
+    @inline
+    fn put(_at: At, _k: usize, _r: Registers, _x: i32) {}
+}
+
+trait Do {
+    fn apply(x: i32, y: i32) -> i32?
+}
+
+struct Add {}
+struct Mul {}
+struct And {}
+struct Xor {}
+
+impl Do for Add {
+    @inline
+    fn apply(x: i32, y: i32) -> i32? { x.checked_add(y) }
+}
+
+impl Do for Mul {
+    @inline
+    fn apply(x: i32, y: i32) -> i32? { x.checked_mul(y) }
+}
+
+impl Do for And {
+    @inline
+    fn apply(x: i32, y: i32) -> i32? { Some(x & y) }
+}
+
+impl Do for Xor {
+    @inline
+    fn apply(x: i32, y: i32) -> i32? { Some(x ^ y) }
+}
+
+@inline
+fn step<O: Do, X: From, Y: From, D: To>(
+    at: At,
+    k: usize,
+    r: Registers,
+    last: i32,
+    first: i32
+) -> i32? {
+    let x = X.int(at, k + 1, r, last, first)?
+    let y = Y.int(at, k + 2, r, last, first)?
+    let z = O.apply(x, y)?
+    D.put(at, k, r, z)
+    Some(z)
+}
+
+@inline
+fn item<X: From>(at: At, k: usize, r: Registers, heap: Registers, last: i32, first: i32) -> i32? {
+    let list = r.get(at.operand(k + 1))
+    if list >= TRUE { return None }
+    let i = X.int(at, k + 2, r, last, first)?
+    if i as u32 as u64 >= heap.get(list as u8) { return None }
+    let x = heap.get((list +% i as u32 as u64 +% 1) as u8)
+    if x < INT { return None }
+    r.set(at.operand(k), x)
+    Some(x as u32 as i32)
+}
+
+@cold
+@noinline
+fn slow(_at: At, r: Registers, _heap: Registers, _last: i32, _first: i32) -> u64 { r.get(S) ^ 1 }
+
+fn end(_at: At, r: Registers, _heap: Registers, _last: i32, _first: i32) -> u64 {
+    r.get(S) +% r.get(C)
+}
+
+fn one<O: Do, X: From, Y: From, D: To>(
+    at: At,
+    r: Registers,
+    heap: Registers,
+    last: i32,
+    first: i32
+) -> u64 {
+    let z = step<O, X, Y, D>(at, 0, r, last, first) else { become slow(at, r, heap, last, first) }
+    let to = at.next()
+    become to.run()(to, r, heap, z, first)
+}
+
+fn get<X: From>(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let z = item<X>(at, 0, r, heap, last, first) else { become slow(at, r, heap, last, first) }
+    let to = at.next()
+    become to.run()(to, r, heap, z, first)
+}
+
+fn less(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = Memory.int(at, 1, r, last, first) else { become slow(at, r, heap, last, first) }
+    let y = Memory.int(at, 2, r, last, first) else { become slow(at, r, heap, last, first) }
+    r.set(at.operand(0), if x < y { TRUE } else { FALSE })
+    let to = at.next()
+    become to.run()(to, r, heap, last, first)
+}
+
+fn unless(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = r.get(at.operand(0))
+    if x == TRUE {
+        let to = at.next()
+        become to.run()(to, r, heap, last, first)
+    }
+    if x != FALSE { become slow(at, r, heap, last, first) }
+    let to = at.skip(at.operand(1))
+    become to.run()(to, r, heap, last, first)
+}
+
+fn when(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = r.get(at.operand(0))
+    if x == TRUE {
+        let to = at.back(at.operand(1))
+        become to.run()(to, r, heap, last, first)
+    }
+    if x != FALSE { become slow(at, r, heap, last, first) }
+    let to = at.next()
+    become to.run()(to, r, heap, last, first)
+}
+
+fn unless_less<X: From, Y: From>(
+    at: At,
+    r: Registers,
+    heap: Registers,
+    last: i32,
+    first: i32
+) -> u64 {
+    let x = X.int(at, 0, r, last, first) else { become slow(at, r, heap, last, first) }
+    let y = Y.int(at, 1, r, last, first) else { become slow(at, r, heap, last, first) }
+    if x < y {
+        let to = at.next()
+        become to.run()(to, r, heap, last, first)
+    }
+    let to = at.skip(at.operand(2))
+    become to.run()(to, r, heap, last, first)
+}
+
+fn when_less<X: From, Y: From>(
+    at: At,
+    r: Registers,
+    heap: Registers,
+    last: i32,
+    first: i32
+) -> u64 {
+    let x = X.int(at, 0, r, last, first) else { become slow(at, r, heap, last, first) }
+    let y = Y.int(at, 1, r, last, first) else { become slow(at, r, heap, last, first) }
+    if x < y {
+        let to = at.back(at.operand(2))
+        become to.run()(to, r, heap, last, first)
+    }
+    let to = at.next()
+    become to.run()(to, r, heap, last, first)
+}
+
+fn two<O: Do, X: From, Y: From, D: To, P: Do, W: From, Z: From, E: To>(
+    at: At,
+    r: Registers,
+    heap: Registers,
+    last: i32,
+    first: i32
+) -> u64 {
+    let x = step<O, X, Y, D>(at, 0, r, last, first) else { become slow(at, r, heap, last, first) }
+    let y = step<P, W, Z, E>(at, 3, r, x, first) else { become slow(at, r, heap, last, first) }
+    let to = at.next()
+    become to.run()(to, r, heap, y, first)
+}
+
+fn and_get<X: From, D: To>(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = step<And, X, Memory, D>(at, 0, r, last, first) else {
+        become slow(at, r, heap, last, first)
+    }
+    let y = item<Last>(at, 3, r, heap, x, first) else { become slow(at, r, heap, last, first) }
+    let to = at.next()
+    become to.run()(to, r, heap, y, first)
+}
+
+fn count<D: To>(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = step<Add, Memory, Memory, D>(at, 0, r, last, first) else {
+        become slow(at, r, heap, last, first)
+    }
+    let n = Memory.int(at, 3, r, last, first) else { become slow(at, r, heap, last, first) }
+    if x < n {
+        let to = at.back(at.operand(4))
+        become to.run()(to, r, heap, x, x)
+    }
+    let to = at.next()
+    become to.run()(to, r, heap, x, x)
+}
+
+fn count_first(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = first.checked_add(1) else { become slow(at, r, heap, last, first) }
+    let n = Memory.int(at, 0, r, last, first) else { become slow(at, r, heap, last, first) }
+    if x < n {
+        let to = at.back(at.operand(1))
+        become to.run()(to, r, heap, x, x)
+    }
+    let to = at.next()
+    become to.run()(to, r, heap, x, x)
+}
+
+fn less_count<Y: From>(at: At, r: Registers, heap: Registers, last: i32, first: i32) -> u64 {
+    let x = Memory.int(at, 0, r, last, first) else { become slow(at, r, heap, last, first) }
+    let y = Y.int(at, 1, r, last, first) else { become slow(at, r, heap, last, first) }
+    if x < y {
+        let _z = step<Add, Memory, Memory, Store>(at, 2, r, last, first) else {
+            become slow(at, r, heap, last, first)
+        }
+        let to = at.next()
+        become to.run()(to, r, heap, last, first)
+    }
+    let to = at.next()
+    become to.run()(to, r, heap, last, first)
+}
+
+fn op(run: Run, given: [u8]) -> Op {
+    var operands = [0u8; 8]
+    for (i, x) in given.iter().enumerate() { if i < 8 { operands[i] = x } }
+    Op { run, operands }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let name = args.at(1) else { "" }
+    let turns = (args.at(2) else { "0" }).to_u64() else { 0 }
+    var code: Vec<Op> = []
+    match name {
+        "single" => {
+            code.push(op(one<And, Memory, Memory, Store>, [T, I, K63]))
+            code.push(op(get<Memory>, [A, ARRAY, T]))
+            code.push(op(one<Mul, Memory, Memory, Store>, [T, S, K31]))
+            code.push(op(one<Add, Memory, Memory, Store>, [T, T, A]))
+            code.push(op(one<Xor, Memory, Memory, Store>, [T, T, I]))
+            code.push(op(one<And, Memory, Memory, Store>, [S, T, KFFFF]))
+            code.push(op(less, [T, K40, A]))
+            code.push(op(unless, [T, 2]))
+            code.push(op(one<Add, Memory, Memory, Store>, [C, C, K1]))
+            code.push(op(one<Add, Memory, Memory, Store>, [I, I, K1]))
+            code.push(op(less, [T, I, N]))
+            code.push(op(when, [T, 11]))
+        }
+        "held" => {
+            code.push(op(one<And, Memory, Memory, Keep>, [T, I, K63]))
+            code.push(op(get<Last>, [A, ARRAY, T]))
+            code.push(op(one<Mul, Memory, Memory, Keep>, [T, S, K31]))
+            code.push(op(one<Add, Last, Memory, Keep>, [T, T, A]))
+            code.push(op(one<Xor, Last, Memory, Keep>, [T, T, I]))
+            code.push(op(one<And, Last, Memory, Store>, [S, T, KFFFF]))
+            code.push(op(unless_less<Memory, Memory>, [K40, A, 2]))
+            code.push(op(one<Add, Memory, Memory, Store>, [C, C, K1]))
+            code.push(op(one<Add, Memory, Memory, Store>, [I, I, K1]))
+            code.push(op(when_less<Last, Memory>, [I, N, 9]))
+        }
+        "fused" => {
+            code.push(op(and_get<Memory, Store>, [T, I, K63, A, ARRAY, T]))
+            code.push(op(two<Mul, Memory, Memory, Store, Add, Last, Memory, Store>, [
+                T, S, K31, T, T, A
+            ]))
+            code.push(op(two<Xor, Memory, Memory, Store, And, Last, Memory, Store>, [
+                T, T, I, S, T, KFFFF
+            ]))
+            code.push(op(less_count<Memory>, [K40, A, C, C, K1]))
+            code.push(op(count<Store>, [I, I, K1, N, 4]))
+        }
+        "fused_held" => {
+            code.push(op(and_get<Last, Keep>, [T, I, K63, A, ARRAY, T]))
+            code.push(op(two<Mul, Memory, Memory, Keep, Add, Last, Memory, Keep>, [
+                T, S, K31, T, T, A
+            ]))
+            code.push(op(two<Xor, Last, Memory, Keep, And, Last, Memory, Store>, [
+                T, T, I, S, T, KFFFF
+            ]))
+            code.push(op(less_count<Memory>, [K40, A, C, C, K1]))
+            code.push(op(count<Store>, [I, I, K1, N, 4]))
+        }
+        "fused_first" => {
+            code.push(op(and_get<First, Keep>, [T, I, K63, A, ARRAY, T]))
+            code.push(op(two<Mul, Memory, Memory, Keep, Add, Last, Memory, Keep>, [
+                T, S, K31, T, T, A
+            ]))
+            code.push(op(two<Xor, Last, First, Keep, And, Last, Memory, Store>, [
+                T, T, I, S, T, KFFFF
+            ]))
+            code.push(op(less_count<Memory>, [K40, A, C, C, K1]))
+            code.push(op(count_first, [N, 4]))
+        }
+        _ => return Out.println("no design is called {name}"),
+    }
+    code.push(op(end, []))
+    Out.println("{start(code, turns as u32 as i32)}")
+}
