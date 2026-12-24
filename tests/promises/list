@@ -35,6 +35,7 @@ address std.alloc.Linked.link by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
 address std.bare.Layout.traps by std/bare.dream
+address std.bare.Lines.handlers by std/bare.dream
 address std.bare.State.layout by std/bare.dream
 address std.btree.Node.at by std/btree.dream
 address std.c.Function.place by tests/foreign/conventions.dream
@@ -67,7 +68,6 @@ address std.fuzz.Worker.scratch by std/fuzz.dream
 address std.fuzz.Worker.shared by std/fuzz.dream
 address std.host.Answer.at by std/host.dream
 address std.io.OsOut.buffer by std/io.dream
-address std.io.OsOut.used by std/io.dream
 address std.jni.Own.at by std/jni.dream
 address std.jsonindex.Cell.body by std/jsonindex.dream
 address std.lock.Innermost.at by std/lock.dream
