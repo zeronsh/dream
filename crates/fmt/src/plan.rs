@@ -914,7 +914,7 @@ impl Planner<'_> {
                 }
             }
             end = t.hi;
-            if i > 0 && spaced(toks, &self.roles, i) {
+            if i > 0 && t.kind != Eof && spaced(toks, &self.roles, i) {
                 flags |= flag::SPACE;
             }
             if flags & flag::QUOTED != 0 && t.nl {
