@@ -147,6 +147,9 @@ fn bulk(s: &mut Scev, alias: &Alias, l: LoopId, store: InstId) -> Option<(Bulk, 
     }
     let load = f.def_inst(v)?;
     let Inst::Load(_, _, _, from_mem) = load else { return None };
+    if from_mem.has(Mem::AHEAD) {
+        return None;
+    }
     let Effect::Access([Some(src), _]) = effect_of(f, &load) else { return None };
     let from = alias.loc(s, &src);
     let (b, e) = from.addr.split_iter(l)?;
@@ -154,7 +157,7 @@ fn bulk(s: &mut Scev, alias: &Alias, l: LoopId, store: InstId) -> Option<(Bulk, 
         return None;
     }
     let disjoint = alias.never_overlap(f, &from, &to);
-    let behind = b.sub(&a).and_then(|x| x.as_const()).is_some_and(|x| if down { x < 0 } else { x > 0 });
+    let behind = b.distance_from(&a, f.pointer().scalar_bits()).is_some_and(|x| if down { x < 0 } else { x > 0 });
     (disjoint || behind).then_some((Bulk::Copy { to: a, from: b, disjoint }, size, down, mem.align_log2.min(from_mem.align_log2)))
 }
 

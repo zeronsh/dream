@@ -1,0 +1,28 @@
+narrow
+
+func @g(v0: ptr32) -> i64 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 8
+  v21 = addr v0 + 2147483647
+  v22 = addr v21 + 1
+  jump b1(v2, v2)
+b1(v9: i64, v10: i64):
+  v11 = load.i32 v21 + 0 align 1
+  v12 = trunc.i8 v9
+  store v12, v22 + 0 align 1
+  v13 = zext.i64 v11
+  v14 = add v10, v13
+  v15 = add v9, v3
+  v16 = cmp.ult v15, v4
+  br v16, b1(v15, v14), b2
+b2:
+  ret v14
+}
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v20 = addr v0 + -2147483647
+  v1 = call @g(v20)
+  ret v1
+}

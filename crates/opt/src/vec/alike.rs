@@ -149,13 +149,14 @@ pub(super) fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Turns> {
         no!("a result of {h}");
     }
     let depth = n.loops.loops[l].depth;
+    let bits = f.pointer().scalar_bits();
     let mut heads: Vec<(usize, Vec<(i64, usize)>)> = vec![];
     for (k, a) in accesses.iter().enumerate().filter(|(_, a)| a.stored.is_some()) {
         if a.stride != stride || a.size != bytes {
             no!("stores of different steps or sizes");
         }
         let near = heads.iter_mut().find_map(|(head, list)| {
-            let d = a.base.sub(&accesses[*head].base)?.as_const()?;
+            let d = a.base.distance_from(&accesses[*head].base, bits)?;
             let low = list.iter().map(|x| x.0).min().unwrap().min(d);
             let high = list.iter().map(|x| x.0).max().unwrap().max(d);
             (d % bytes == 0 && high - low < stride).then_some((list, d))
@@ -189,7 +190,7 @@ pub(super) fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Turns> {
         let read = |d: i64| x.accesses.iter().any(|a| a.stored.is_none() && a.stride == stride && a.size == bytes && !a.mem.has(Mem::AHEAD) && a.base.sub(&base).and_then(|b| b.as_const()) == Some(d));
         let owned = unseen || stored.iter().enumerate().all(|(k, s)| *s || read(k as i64 * bytes));
         let root = x.node(values, 0)?;
-        let within = x.arrays.iter().position(|a| a.stride == stride && base.sub(&a.base).and_then(|d| d.as_const()).is_some_and(|d| d.unsigned_abs() < FARTHEST as u64 && d % bytes == 0));
+        let within = x.arrays.iter().position(|a| a.stride == stride && base.distance_from(&a.base, bits).is_some_and(|d| d.unsigned_abs() < FARTHEST as u64 && d % bytes == 0));
         groups.push(Group { base, stride, root, stored, mem: mem?, owned, within });
     }
     let Survey { accesses, arrays, nodes, types, .. } = x;
@@ -212,7 +213,7 @@ fn keep_their_order(f: &Function, alias: &Alias, all: &[Access]) -> Option<()> {
             if a.stored.is_none() && b.stored.is_none() || a.loc.frozen || b.loc.frozen || alias.never_overlap(f, &a.loc, &b.loc) {
                 continue;
             }
-            let Some(d) = b.base.sub(&a.base).and_then(|d| d.as_const()).filter(|_| a.stride == b.stride) else { no!("{} and {} may meet", a.inst, b.inst) };
+            let Some(d) = b.base.distance_from(&a.base, f.pointer().scalar_bits()).filter(|_| a.stride == b.stride) else { no!("{} and {} may meet", a.inst, b.inst) };
             let hits = |turns: i64| {
                 let x = d.wrapping_add(b.stride.wrapping_mul(turns));
                 x > -b.size && x < a.size
@@ -249,7 +250,7 @@ impl Survey<'_, '_> {
             _ => return 0,
         }
         if let (Some(x), Some(y)) = (self.access(a), self.access(b)) {
-            return if x.stride == y.stride && y.base.sub(&x.base).is_some_and(|d| d.as_const().is_some()) { 3 } else { 0 };
+            return if x.stride == y.stride && y.base.distance_from(&x.base, f.pointer().scalar_bits()).is_some() { 3 } else { 0 };
         }
         let (Some(x), Some(y)) = (f.def_inst(a), f.def_inst(b)) else { return 0 };
         match (x, y) {
@@ -304,7 +305,8 @@ impl Survey<'_, '_> {
         if stride < bytes || stride % bytes != 0 || stride > FARTHEST_READ {
             no!("{} is not read forwards", first.inst);
         }
-        let near = |a: &Array| a.stride == stride && base.sub(&a.base).and_then(|d| d.as_const()).is_some_and(|d| d.unsigned_abs() < stride as u64 && d % bytes == 0);
+        let bits = self.s.f.pointer().scalar_bits();
+        let near = |a: &Array| a.stride == stride && base.distance_from(&a.base, bits).is_some_and(|d| d.unsigned_abs() < stride as u64 && d % bytes == 0);
         let k = self.arrays.iter().position(near).unwrap_or(self.arrays.len());
         if k == self.arrays.len() {
             self.arrays.push(Array { base, stride, first: 0, last: 0, mem: first.mem });
@@ -316,7 +318,7 @@ impl Survey<'_, '_> {
                 continue;
             };
             let a = self.access(*v)?;
-            let d = a.base.sub(&self.arrays[k].base).and_then(|d| d.as_const()).filter(|d| a.stride == stride && d.unsigned_abs() < stride as u64 && d % bytes == 0);
+            let d = a.base.distance_from(&self.arrays[k].base, bits).filter(|d| a.stride == stride && d.unsigned_abs() < stride as u64 && d % bytes == 0);
             let Some(d) = d else { no!("{v} is read from another place") };
             from.push(Some(d / bytes));
             let mem = a.mem;
@@ -620,7 +622,7 @@ fn body(f: &mut Function, t: &Turns, lanes: u32, vectors: u32, masks: bool) -> O
             } else {
                 let from = g.within.filter(|_| g.owned)?;
                 let a = &t.arrays[from];
-                let first = (g.base.sub(&a.base)?.as_const()? + off) / width as i64;
+                let first = (g.base.distance_from(&a.base, m.e.f.pointer().scalar_bits())? + off) / width as i64;
                 if first < a.first || first + lanes as i64 > (turns as i64 - 1) * (a.stride / width as i64) + a.last + 1 {
                     return None;
                 }

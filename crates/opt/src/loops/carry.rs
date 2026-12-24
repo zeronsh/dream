@@ -60,6 +60,7 @@ pub fn run(f: &mut Function, k: &mut Known, m: &Module, skip: &FxHashSet<Block>)
 
 fn carried(s: &mut Scev, alias: &Alias, l: LoopId, shape: &LoopShape) -> Vec<Carried> {
     let (f, n) = (s.f, s.n);
+    let bits = f.pointer().scalar_bits();
     let every_turn = |b: Block| n.cfg.dominates(b, shape.latch);
     let mut touches: Vec<Touch> = vec![];
     let mut sure = true;
@@ -102,11 +103,11 @@ fn carried(s: &mut Scev, alias: &Alias, l: LoopId, shape: &LoopShape) -> Vec<Car
     let mut params = 0;
     for load in touches.iter().filter(|t| !t.write) {
         let Some((ty, ..)) = load.whole.filter(|w| w.0.scalar() != Type::B1 && !w.3.has(Mem::NONTEMPORAL)) else { continue };
-        let Some((start, step)) = load.loc.addr.split_iter(l) else { continue };
-        let Some(step) = step.as_const().filter(|k| *k != 0) else { continue };
+        let Some((start, step)) = load.loc.addr.split_iter(l).filter(|(start, _)| n.invariant(l, start)) else { continue };
+        let Some(step) = step.wrapped(bits).as_const().filter(|k| *k != 0) else { continue };
         let size = ty.bytes() as i64;
         let source = touches.iter().filter(|t| t.write && t.whole.is_some_and(|w| w.0 == ty)).find_map(|t| {
-            let d = t.loc.addr.sub(&load.loc.addr)?.as_const()?;
+            let d = t.loc.addr.distance_from(&load.loc.addr, bits)?;
             (1..=FARTHEST).find(|k| step.checked_mul(*k) == Some(d)).map(|k| (t, k))
         });
         let Some((store, far)) = source else { continue };
@@ -117,7 +118,7 @@ fn carried(s: &mut Scev, alias: &Alias, l: LoopId, shape: &LoopShape) -> Vec<Car
             if alias.never_overlap(f, &t.loc, &load.loc) {
                 return true;
             }
-            let Some(d) = t.loc.addr.sub(&store.loc.addr).and_then(|d| d.as_const()) else { return false };
+            let Some(d) = t.loc.addr.distance_from(&store.loc.addr, bits) else { return false };
             let Some(other) = t.loc.size else { return false };
             (0..=far).all(|k| {
                 let x = d as i128 + step as i128 * k as i128;
@@ -139,7 +140,7 @@ fn carried(s: &mut Scev, alias: &Alias, l: LoopId, shape: &LoopShape) -> Vec<Car
             continue;
         }
         let Inst::Store(stored, ..) = f.insts[store.inst].op else { unreachable!() };
-        let mem = (0..far as usize).map(|k| if k == 0 && certain.contains(&load.inst) { super::licm::unclaimed(load.whole.unwrap().3) } else { super::licm::speculative(load.whole.unwrap().3) }).collect();
+        let mem = (0..far as usize).map(|k| if k == 0 && certain.contains(&load.inst) && !load.whole.unwrap().3.has(Mem::AHEAD) { super::licm::unclaimed(load.whole.unwrap().3) } else { super::licm::speculative(load.whole.unwrap().3) }).collect();
         params += far as usize;
         out.push(Carried { load: load.inst, stored, ty, first, mem });
     }
