@@ -62,7 +62,6 @@ mod op {
     pub const S_DIV: u16 = 135;
     pub const F_DIV: u16 = 136;
     pub const U_MOD: u16 = 137;
-    pub const S_REM: u16 = 138;
     pub const U_MUL_EXTENDED: u16 = 151;
     pub const S_MUL_EXTENDED: u16 = 152;
     pub const LOGICAL_EQUAL: u16 = 164;
@@ -953,6 +952,12 @@ impl Writer<'_> {
                 let c = self.make(if o == FMin { op::F_LESS } else { op::F_GREATER }, bit, &[x, y]);
                 self.make(op::SELECT, real, &[c, x, y])
             }
+            Inst::Bin(SRem, a, b) => {
+                let (x, y) = (self.value(a)?, self.value(b)?);
+                let turns = self.make(op::S_DIV, word, &[x, y]);
+                let taken = self.make(op::I_MUL, word, &[turns, y]);
+                self.make(op::I_SUB, word, &[x, taken])
+            }
             Inst::Bin(o, a, b) => {
                 let direct = match o {
                     Add => op::I_ADD,
@@ -961,7 +966,6 @@ impl Writer<'_> {
                     UDiv => op::U_DIV,
                     SDiv => op::S_DIV,
                     URem => op::U_MOD,
-                    SRem => op::S_REM,
                     And => op::BITWISE_AND,
                     Or => op::BITWISE_OR,
                     Xor => op::BITWISE_XOR,

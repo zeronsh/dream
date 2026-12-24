@@ -318,6 +318,18 @@ pub fn can_run(c: &Case, way: Way) -> bool {
     !has_doubles(&c.module) && prepared(&c.module, c.entry, way).is_ok()
 }
 
+const SIGNED_REST: u32 = 138;
+const SIGNED_MODULO: u32 = 139;
+
+fn orders(code: &[u32]) -> impl Iterator<Item = u32> {
+    let mut at = 5;
+    std::iter::from_fn(move || {
+        let head = *code.get(at)?;
+        at += (head >> 16) as usize;
+        Some(head & 0xffff)
+    })
+}
+
 pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way) -> Native {
     let ready = match prepared(m, entry, way) {
         Ok(r) => r,
@@ -328,7 +340,10 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
         Engine::Chrome => Target::Text(Tongue::Wgsl),
     };
     let code = match ready.write(&interface(&ready), NAME, &to) {
-        Ok(Code::Words(w)) => w,
+        Ok(Code::Words(w)) => {
+            assert!(!orders(&w).any(|o| [SIGNED_REST, SIGNED_MODULO].contains(&o)), "Vulkan leaves signed rests of numbers below zero open");
+            w
+        }
         Ok(Code::Text(t)) => {
             let mut bytes = t.into_bytes();
             bytes.resize(bytes.len().next_multiple_of(4), b' ');

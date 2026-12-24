@@ -10,6 +10,7 @@ fn agrees(text: &str) {
     let case = Case { module, entry: FuncId(0), mem: (0..256u32).map(|k| (k * 37 + 11) as u8).collect() };
     for which in [Engine::Vulkan, Engine::Chrome] {
         if !has_card(which) {
+            _ = run_on(which, &case.module, case.entry, &mut case.mem.clone(), Way::Optimized);
             continue;
         }
         for way in [Way::Plain, Way::Optimized] {
@@ -33,6 +34,35 @@ b0:
   v8 = bitcast.i64x2 v7
   v9 = reduce.xor v8
   ret v9
+}
+",
+    );
+}
+
+#[test]
+fn what_is_left_of_a_number_below_zero_is_below_zero() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = iconst.i32 4095
+  v3 = and v1, v2
+  v4 = neg v3
+  v5 = iconst.i32 -2816
+  v6 = srem v4, v5
+  v7 = iconst.i32 7
+  v8 = srem v4, v7
+  v9 = load.i32 v0 + 4 align 4
+  v10 = iconst.i32 1
+  v11 = or v9, v10
+  v12 = srem v4, v11
+  v13 = xor v6, v8
+  v14 = zext.i64 v13
+  v15 = zext.i64 v12
+  v16 = iconst.i64 32
+  v17 = shl v15, v16
+  v18 = or v17, v14
+  ret v18
 }
 ",
     );
