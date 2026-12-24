@@ -1467,7 +1467,7 @@ impl<'a> Lifter<'a> {
                 Type::I64 => self.word(&p)?,
                 ty => {
                     let p = self.reg_parts(r, ty.bytes() as u8);
-                    self.typed(&p, ty)?
+                    self.typed(&p, if ty == Type::B1 { Type::I8 } else { ty })?
                 }
             };
             self.restored.push((v, r, self.at));
@@ -1728,6 +1728,7 @@ impl Lifter<'_> {
     fn bare(&self, v: Value) -> Value {
         match self.f.def_inst(v) {
             Some(Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, x)) => self.bare(x),
+            Some(Inst::Cast(CastOp::Zext, Type::I8, x) | Inst::Cast(CastOp::Trunc, Type::B1, x)) if matches!((self.f.ty(x), self.f.ty(v)), (Type::B1, Type::I8) | (Type::I8, Type::B1)) => self.bare(x),
             _ => v,
         }
     }

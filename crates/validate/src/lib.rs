@@ -6,7 +6,7 @@ mod state;
 mod vector;
 
 use dream_interp::validate as passes;
-use dream_ir::{Callee, CastOp, FuncId, Function, Inst, Mem, Module, Order, RmwOp, SigId, Term, Type};
+use dream_ir::{BlockOp, Callee, CastOp, Cc, FuncId, Function, Inst, Mem, Module, Order, RmwOp, SigId, Term, Type};
 use dream_x64::abi::{self, Place};
 use dream_x64::{Cond, RegSet};
 use dream_x64::decode::{Arg, Decoded, Op};
@@ -60,6 +60,30 @@ fn numbered(f: &mut Function) {
         }
         f.blocks[b].insts = out;
     }
+}
+
+fn by_sign(f: &Function) -> Function {
+    let mut f = f.clone();
+    if f.attrs.block != Some(BlockOp::Order) {
+        return f;
+    }
+    for b in f.blocks.ids() {
+        let Term::Ret(all) = f.blocks[b].term else { continue };
+        let v = f.vals[all][0];
+        let mut add = |op: Inst, ty: Type| {
+            let i = f.make_inst(op, &[ty], dream_base::Span::NONE);
+            f.blocks[b].insts.push(i);
+            f.insts[i].first
+        };
+        let [zero, one, less] = [0, 1, -1].map(|k| add(Inst::Iconst(Type::I32, k), Type::I32));
+        let above = add(Inst::Cmp(Cc::Sgt, v, zero), Type::B1);
+        let above = add(Inst::Select(above, one, zero), Type::I32);
+        let below = add(Inst::Cmp(Cc::Slt, v, zero), Type::B1);
+        let sign = add(Inst::Select(below, less, above), Type::I32);
+        let all = f.vals.extend([sign]);
+        f.blocks[b].term = Term::Ret(all);
+    }
+    f
 }
 
 fn normal(f: &Function) -> Function {
@@ -310,7 +334,7 @@ pub fn source<'a>(f: &'a Function, expanded: Option<&'a Function>) -> &'a Functi
 }
 
 fn test_with_garbage(t: &Target, sites: &Sites, why: String) -> Verdict {
-    let before = normal(t.f);
+    let before = by_sign(&normal(t.f));
     if special(&before).iter().any(|o| o.2.is_some()) {
         return Verdict::Inconclusive(why);
     }
@@ -321,7 +345,7 @@ fn test_with_garbage(t: &Target, sites: &Sites, why: String) -> Verdict {
             Err(Stop::Bad(why)) => return Verdict::Failed(why),
             Err(Stop::Unsupported(why) | Stop::PartlyDefined(why)) => return Verdict::Inconclusive(why),
         };
-        match passes::test(t.m, t.id, &before, &l.f) {
+        match passes::test(t.m, t.id, &before, &by_sign(&l.f)) {
             passes::Verdict::Failed(e) if !l.guessed => return Verdict::Failed(format!("{why}: {e}")),
             passes::Verdict::Failed(_) => return Verdict::Inconclusive(why),
             passes::Verdict::Tested(n) => runs = runs.min(n),
@@ -342,7 +366,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
     if let Err(e) = dream_ir::verify::function(t.m, t.f) {
         return Verdict::Failed(format!("the input is not valid: {e}"));
     }
-    let before = normal(t.f);
+    let before = by_sign(&normal(t.f));
     let ours = special(&before);
     let marked = ours.iter().any(|o| o.2.is_some());
     let mut fits = true;
@@ -371,6 +395,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
     if written {
         return instructions_of_the_program();
     }
+    let after = by_sign(&after);
     if marked {
         if fits && passes::prove_same_slots(t.m, &before, &after).is_ok() {
             return Verdict::Proven;
@@ -448,6 +473,7 @@ impl Report {
         if let Err(e) = dream_ir::verify::function(m, after) {
             return self.count("expansion", Verdict::Failed(format!("the expansion is not valid: {e}")));
         }
+        let (before, after) = (&by_sign(before), &by_sign(after));
         let halved = special(before).iter().any(|(_, bytes, mark)| *bytes > 32 && mark.is_some());
         let v = match passes::prove(m, before, after) {
             Ok(()) => Verdict::Proven,

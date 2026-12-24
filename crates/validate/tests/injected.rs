@@ -467,6 +467,22 @@ fn half_of_an_address_in_the_frame_may_come_around_a_loop() {
 }
 
 #[test]
+fn a_truth_that_arrives_in_a_preserved_register_leaves_in_it() {
+    let text = "func @f(v0: ptr, v1: i64, v2: b1) -> i64 {\nb0:\n  v3 = iconst.i64 0\n  jump b1(v3, v3)\nb1(v4: i64, v5: i64):\n  v6 = cmp.ult v4, v1\n  br v6, b2, b3\nb2:\n  v7 = addr v0 + v4 * 1 + 0\n  v8 = load.i8 v7 + 0 align 1\n  v9 = zext.i64 v8\n  v10 = xor v5, v9\n  v11 = iconst.i64 1\n  v12 = add v4, v11\n  v13 = iconst.i64 77\n  v14 = cmp.eq v10, v13\n  br v14, b4, b1(v12, v10)\nb3:\n  v15 = select v2, v4, v5\n  ret v15\nb4:\n  ret v13\n}\n";
+    let mut m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    m.decls[id].given = vec![dream_ir::FuncDecl::BY_ORDER, dream_ir::FuncDecl::BY_ORDER, 3];
+    let body = m.bodies[id].as_ref().unwrap();
+    let mut code = compile(&m, Some(Cpu::baseline()))[id.0 as usize].take().unwrap();
+    let verdict = |code: &Code| check(&Target { m: &m, id, f: body, code, clobbers: &|_| CALLER_SAVED, helpers: &[], system: SYSTEM });
+    let right = verdict(&code);
+    assert!(!matches!(right, Verdict::Failed(_) | Verdict::Inconclusive(_)), "{right:?}");
+    code.bytes.splice(0..0, [0xb3, 1]);
+    let wrong = verdict(&code);
+    assert!(matches!(&wrong, Verdict::Failed(why) if why.contains("is not restored")), "{wrong:?}");
+}
+
+#[test]
 fn a_masked_store_that_writes_nothing_may_reach_past_its_slot() {
     let text = "sig 0 (ptr) -> i64\n\nfunc @f(v0: ptr nonnull deref 64 align 8, v1: i64, v2: i64, v3: ptr) -> i64 {\n  slot s0 32 align 8\nb0:\n  v4 = slotaddr s0+0\n  v5 = iconst.i64 32\n  memcopy v4, v0, v5 align 8\n  v6 = vconst.i64x4 x0000000000000000010000000000000002000000000000000300000000000000\n  v7 = load.i64x4 v0 + 32 align 8\n  v8 = cmp.eq v7, v6\n  maskstore v7, v8, v4 + 16 align 8\n  v9 = call v3:sig0(v4)\n  v10 = xor v1, v2\n  v11 = call v3:sig0(v0)\n  v12 = mul v10, v9\n  v13 = add v12, v11\n  v14 = xor v13, v1\n  ret v14\n}\n";
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
