@@ -96,6 +96,7 @@ open std.zstd
 raw std.android
 raw std.cells
 raw std.crew
+raw std.crowd
 raw std.darwin
 raw std.freebsd
 raw std.keccak

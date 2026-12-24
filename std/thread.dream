@@ -520,6 +520,7 @@ impl<E> Threads<E> {
     }
 }
 
+@raw
 fn run_as_part<T, E, F>(
     all: usize,
     body: once fn(mut Threads<E>) -> T fails F,

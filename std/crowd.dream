@@ -24,6 +24,7 @@ const ALL: usize = 0x7fff_ffff
 const TEXT_BYTES: usize = 4096
 
 @internal
+@sealed
 pub struct Fall {
     turn: u32 = 0
     lowest: usize = NOBODY
