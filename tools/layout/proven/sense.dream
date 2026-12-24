@@ -2143,3 +2143,23 @@ pub ghost fn a_lone_leaf_says(open: [bool], s: Sense, m: usize, shape: i64, link
 {
     it_makes_sense(s, m)
 }
+
+pub ghost fn it_holds_with_more(
+    store: Store,
+    open: [bool],
+    now: [bool],
+    s: Sense,
+    g: Gap,
+    m: usize,
+    r: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        r < 64 &&
+        holds(store, open, s, g, m, r) &&
+        open.len <= now.len &&
+        (forall z in 0..open.len: now[z] == open[z]) &&
+        (store.batches[m].count as usize <= FULL && r < store.batches[m].count as usize implies
+            nth(store.batches[m], SHAPE, r) < open.len as i64)
+    ensures holds(store, now, s, g, m, r)
+{}

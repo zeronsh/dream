@@ -131,3 +131,27 @@ pub ghost fn it_fits_the_same(
         y.pitch == x.pitch
     ensures is_fitting(shapes, a, open, y, m, i)
 {}
+
+pub ghost fn it_fits_with_more(
+    shapes: [Shape],
+    now: [Shape],
+    store: Store,
+    open: [bool],
+    still: [bool],
+    a: Ledger,
+    m: usize,
+    i: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        i < 64 &&
+        is_fitting(shapes, store, open, a, m, i) &&
+        link_of(store, still, m, i) == link_of(store, open, m, i) &&
+        told(store.batches[m], SHAPE, i) < shapes.len as i64 &&
+        shapes.len <= now.len &&
+        forall s in 0..shapes.len: identical(now[s], shapes[s])
+    ensures is_fitting(now, store, still, a, m, i)
+{
+    let z = told(store.batches[m], SHAPE, i)
+    if z > 0 { assert identical(now[z as usize], shapes[z as usize]) }
+}

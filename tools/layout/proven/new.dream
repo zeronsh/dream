@@ -1,0 +1,335 @@
+use agenda.{Agenda, is_noticed, so_it_is_noticed}
+use batch.{FULL, LINK, MOST, NAME, RANK, SHAPE}
+use change.told
+use desk.{Desk, Task}
+use fitting.{is_fitting, it_is_fitting}
+use ill.{all_are_ill, is_ill}
+use insert.{Entry, is_sound}
+use kids.Kids
+use ledger.{
+    Ledger, Work, home_of, is_level_right, is_noted, is_paid, it_is_noted, it_is_paid,
+    its_level_is_right, link_of, list_of, name_at
+}
+use lists
+use look.{Part}
+use names.Names
+use page.Page
+use press.is_whole
+use rise.Book
+use sense.{Count, Gap, IDS, Sense, holds, holds_run, it_is_sensible, no_gap}
+use shape.{NO_PART, Shape, a_shape, is_right}
+use sizes.LARGE
+use store.{BATCHES, Store, first_cell, is_new_run, is_seat_of}
+use thought.Thought
+use tree
+use tree.{GROUP, NONE, Tree, is_begun, is_held, is_right_name, is_right_seat}
+use worth.{Font, Seen, seen}
+
+fn no_tree(o: bool) -> Tree
+    needs Alloc
+    ensures result.store.batches.len == 0 &&
+        result.open.len == 2 &&
+        result.open[0] &&
+        result.open[1] == o &&
+        result.clock == 0
+    ensures forall x in 0..0x8000_0000: !result.names.used[x]
+{
+    Tree {
+        store: Store.new(),
+        names: Names.new(),
+        open: [true, o],
+        clock: 0,
+        level: [0; 0x01ff_0000],
+        depth: [0; 0x01ff_0000],
+        loose: [false; 0x01ff_0000],
+        out: [false; 0x8000_0000],
+        high: 0,
+        deep: 0
+    }
+}
+
+fn no_kids(o: bool) -> Kids
+    needs Alloc
+    ensures result.tree.store.batches.len == 0 &&
+        result.tree.open.len == 2 &&
+        result.tree.open[0] &&
+        result.tree.open[1] == o &&
+        identical(result.gap, no_gap()) &&
+        result.count.clock == 0
+    ensures forall x in 0..0x8000_0000: !result.tree.names.used[x]
+{
+    let t = no_tree(o)
+    let c = Count {
+        added: 0,
+        clock: 0,
+        s: Sense {
+            list: [-1; 0x01ff_0000],
+            base: [0; 0x01ff_0000],
+            size: [0; 0x01ff_0000],
+            kid: [[0; 0x0800_0000_0000_0000]; 0x4000_0000_0000_0000],
+            holder: [-1; 0x4000_0000_0000_0000]
+        },
+        id: 0,
+        by: 0,
+        at: 0,
+        first: 0
+    }
+    Kids { tree: move t, count: move c, gap: no_gap() }
+}
+
+ghost fn it_is_that(a: Store, b: Store, w: usize, m: usize)
+    requires a.batches.len == 0 && is_begun(a, b, w, w) && m < b.batches.len
+    ensures m == w
+{
+    assert m >= a.batches.len
+}
+
+ghost fn there_is_one(a: Store, b: Store, w: usize)
+    requires a.batches.len == 0 && is_begun(a, b, w, w)
+    ensures w == 0 && b.batches.len == 1
+{
+    assert forall m in 0..b.batches.len: m == w by it_is_that(a, b, w, m)
+    it_is_that(a, b, w, 0)
+    if b.batches.len > 1 { it_is_that(a, b, w, 1) }
+}
+
+fn with_a_root(o: bool) -> Kids
+    needs Alloc
+    ensures result.tree.store.batches.len == 1 &&
+        result.tree.open.len == 2 &&
+        result.tree.open[0] &&
+        result.tree.open[1] == o &&
+        identical(result.gap, no_gap())
+    ensures is_the_root(result) &&
+        result.tree.names.used[name_at(result.tree.store.batches[0], 0)] &&
+        forall x in 0..0x8000_0000: x != name_at(result.tree.store.batches[0], 0) implies
+            !result.tree.names.used[x]
+{
+    var it = no_kids(o)
+    let x = it.claim()
+    ghost it.count.at = 0x7fff_ffff
+    let e = Entry { shape: 1, name: x as u32, link: NONE, deep: 0, low: 0, high: MOST, long: 0 }
+    ghost let none = it.tree.store
+    let w = it.begin_list(e, 0, false, false, false)
+    assert w == 0 && it.tree.store.batches.len == 1 by there_is_one(none, it.tree.store, w)
+    assert it.tree.store.batches[0].cell[SHAPE][0] == 1 &&
+        it.tree.store.batches[0].cell[LINK][0] == 0
+    move it
+}
+
+ghost fn is_the_root(k: Kids) -> bool {
+    k.tree.store.batches.len == 1 &&
+        k.tree.store.batches[0].count == 1 &&
+        k.tree.store.batches[0].gap == 0 &&
+        !k.tree.store.batches[0].row &&
+        k.tree.store.batches[0].cell[RANK][0] == 0 &&
+        told(k.tree.store.batches[0], LINK, 0) == 0 &&
+        told(k.tree.store.batches[0], SHAPE, 0) == 1 &&
+        k.count.s.list[0] >= 0 &&
+        k.count.s.list[0] < IDS as i64 &&
+        forall i in 0..64: is_seat_of(k.tree.store, 0, i) implies i == 0
+}
+
+ghost fn a_first_ledger(e: Seen) -> Ledger {
+    let w = Work { gw: [0; 4096], wide: [0; 4096], gh: [0; 4096], tall: [0; 4096], gr: [0; 4096] }
+    Ledger {
+        work: [w; 0x8000_0000],
+        note: [e; 0x8000_0000],
+        home: [-1; 0x8000_0000],
+        stale: [true; 0x8000_0000],
+        held: [0; 0x4000_0000_0000_0000],
+        level: [0; 0x4000_0000_0000_0000],
+        askew: [true; 0x4000_0000_0000_0000],
+        line: [false; 0x4000_0000_0000_0000],
+        pitch: [0; 0x01ff_0000],
+        owed: [true; 0x01ff_0000]
+    }
+}
+
+ghost fn it_is_all_open<F: Font>(font: F, shapes: [Shape], k: Kids, a: Ledger, e: Seen, i: usize)
+    requires is_the_root(k) &&
+        identical(e, seen(k.tree.store.batches[0], 0)) &&
+        identical(a, a_first_ledger(e)) &&
+        i < 64 &&
+        is_seat_of(k.tree.store, 0, i)
+    ensures is_paid(font, shapes, k.tree.store, k.tree.open, k.count.s, a, 0, i) &&
+        is_level_right(shapes, k.tree.store, k.tree.open, k.count.s, a, 0, i) &&
+        is_noted(k.tree.store, k.count.s, a, 0, i)
+{
+    let b = k.tree.store.batches[0]
+    assert i == 0 && link_of(k.tree.store, k.tree.open, 0, 0) == 0
+    it_is_paid(font, shapes, k.tree.store, k.tree.open, k.count.s, a, 0, 0, 0, name_at(b, 0))
+    its_level_is_right(
+        shapes,
+        k.tree.store,
+        k.tree.open,
+        k.count.s,
+        a,
+        0,
+        0,
+        0,
+        list_of(k.count.s, 0)
+    )
+    it_is_noted(k.tree.store, k.count.s, a, 0, 0)
+}
+
+ghost fn its_list_is_known(k: Kids, a: Ledger, e: Seen, m: usize)
+    requires is_the_root(k) && identical(a, a_first_ledger(e)) && m < k.tree.store.batches.len
+    ensures k.count.s.list[m] >= 0 &&
+        k.count.s.list[m] < IDS as i64 &&
+        k.tree.store.batches[m].count as usize <= LARGE &&
+        k.tree.store.batches[m].row == a.line[k.count.s.list[m] as usize]
+{
+    assert m == 0
+}
+
+ghost fn it_fits_the_root(shapes: [Shape], k: Kids, a: Ledger, e: Seen, m: usize, i: usize)
+    requires is_the_root(k) &&
+        identical(a, a_first_ledger(e)) &&
+        m < k.tree.store.batches.len &&
+        is_seat_of(k.tree.store, m, i) &&
+        i < 64
+    ensures is_fitting(shapes, k.tree.store, k.tree.open, a, m, i)
+{
+    assert m == 0 && i == 0 && link_of(k.tree.store, k.tree.open, 0, 0) == 0
+    it_is_fitting(shapes, k.tree.store, k.tree.open, a, m, i, 0, 1)
+}
+
+ghost fn nobody_waits(k: Kids, a: Ledger, g: Agenda, m: usize)
+    requires is_the_root(k) && m < k.tree.store.batches.len
+    ensures is_noticed(k.tree.store, k.count.s, a, g, 0, IDS, m)
+{
+    so_it_is_noticed(k.tree.store, k.count.s, a, g, m, list_of(k.count.s, m))
+}
+
+ghost fn it_is_whole(k: Kids)
+    requires is_the_root(k)
+    ensures is_whole(k.tree) && is_seat_of(k.tree.store, 0, 0)
+{}
+
+pub ghost fn is_new<F: Font>(d: Desk<F>) -> bool {
+    is_whole(d.page.kids.tree) &&
+        identical(d.page.kids.gap, no_gap()) &&
+        !d.lost &&
+        d.page.shapes.len == 2 &&
+        is_seat_of(d.page.kids.tree.store, 0, 0) &&
+        forall v in 0..0x8000_0000: d.sick[v] implies
+            v == name_at(d.page.kids.tree.store.batches[0], 0)
+}
+
+pub fn a_desk<F: Font>(
+    move font: F,
+    move first: Shape,
+    move root: Shape,
+    width: i64,
+    height: i64
+) -> Desk<F>
+    needs Alloc
+    ensures is_new(result) &&
+        result.width == width &&
+        result.height == height &&
+        identical(result.page.font, old(font)) &&
+        identical(result.page.shapes[1], old(root))
+{
+    let k = with_a_root(root.open != NO_PART)
+    ghost let e = seen(k.tree.store.batches[0], 0)
+    ghost let a = a_first_ledger(e)
+    let shapes = a_pair(move first, move root)
+    assert forall i in 0..64: is_seat_of(k.tree.store, 0, i) implies
+        is_paid(font, shapes, k.tree.store, k.tree.open, k.count.s, a, 0, i) &&
+            is_level_right(shapes, k.tree.store, k.tree.open, k.count.s, a, 0, i) &&
+            is_noted(k.tree.store, k.count.s, a, 0, i) by it_is_all_open(font, shapes, k, a, e, i)
+    assert forall m in 0..k.tree.store.batches.len: k.count.s.list[m] >= 0 &&
+        k.count.s.list[m] < IDS as i64 &&
+        k.tree.store.batches[m].count as usize <= LARGE &&
+        k.tree.store.batches[m].row == a.line[k.count.s.list[m] as usize] by its_list_is_known(
+            k,
+            a,
+            e,
+            m
+        )
+    let page = Page {
+        kids: move k,
+        shapes: move shapes,
+        book: Book {
+            a: Vec.new(),
+            b: Vec.new(),
+            c: Vec.new(),
+            wide: a_thought(),
+            tall: a_thought(),
+            grown: [0; 4096],
+            held: 0
+        },
+        font: move font,
+        a: a,
+        draft: Work {
+            gw: [0; 4096],
+            wide: [0; 4096],
+            gh: [0; 4096],
+            tall: [0; 4096],
+            gr: [0; 4096]
+        },
+        room: 0,
+        level: 0
+    }
+    let g = Agenda.new()
+    assert forall m in 0..page.kids.tree.store.batches.len: is_noticed(
+        page.kids.tree.store,
+        page.kids.count.s,
+        page.a,
+        g,
+        0,
+        IDS,
+        m
+    ) by nobody_waits(page.kids, page.a, g, m)
+    assert forall m in 0..page.kids.tree.store.batches.len, i in 0..64: is_seat_of(
+        page.kids.tree.store,
+        m,
+        i
+    ) implies
+        is_fitting(
+            page.shapes,
+            page.kids.tree.store,
+            page.kids.tree.open,
+            page.a,
+            m,
+            i
+        ) by it_fits_the_root(page.shapes, page.kids, page.a, e, m, i)
+    ghost let name = name_at(page.kids.tree.store.batches[0], 0)
+    ghost var sick: [bool; 0x8000_0000] = [false; 0x8000_0000]
+    ghost sick[name] = true
+    assert is_ill(page.a.stale, page.kids.tree.names.used, page.kids.tree.out, sick) by all_are_ill(
+        page.a.stale,
+        page.kids.tree.names.used,
+        page.kids.tree.out,
+        sick
+    )
+    let it = Desk {
+        page: move page,
+        agenda: move g,
+        tasks: Vec.new(),
+        dig: Vec.new(),
+        width: width,
+        height: height,
+        lost: false,
+        sick: sick
+    }
+    assert is_whole(it.page.kids.tree) && is_seat_of(it.page.kids.tree.store, 0, 0) by it_is_whole(
+        it.page.kids
+    )
+    assert it.sick == sick
+    assert is_new(it)
+    move it
+}
+
+fn a_pair(move a: Shape, move b: Shape) -> Vec<Shape>
+    needs Alloc
+    ensures result.len == 2 && identical(result[0], old(a)) && identical(result[1], old(b))
+{
+    var it: Vec<Shape> = Vec.new()
+    it.push(move a)
+    it.push(move b)
+    move it
+}
+
+fn a_thought() -> Thought { Thought { given: [0; 4096], size: [0; 4096], hole: 0, much: 0 } }
