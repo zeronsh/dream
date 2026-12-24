@@ -2,11 +2,11 @@ use std.alloc.SharedArena
 use std.cores.{Cores, Order, Ready, ReadyHeap, ReadyList, core_here, rank_here, set_rank}
 use std.intrinsics.pause
 use std.lock.Lock
-use std.os.{Fs, IoError, OsFs}
+use std.os.{Fs, IoError, OsClock, OsFs}
 use std.sync.Atomic
 use std.task.{Cancelled, Channel, TaskIo}
 use std.thread.outside
-use std.time.{Duration, millis, nanos, seconds}
+use std.time.{Duration, micros, millis, nanos, seconds}
 
 enum TestError { Broken }
 
@@ -412,7 +412,9 @@ test "a task that a running task wakes runs before those that stand in line" {
     provide Alloc = SharedArena.new()
     let (there, back) = (Channel<u32>.new(1), Channel<u32>.new(1))
     let (begun, turns, is_over) = (Atomic.new(0u32), Atomic.new(0u32), Atomic.new(0u32))
+    provide Clock = OsClock {}
     var passed = 0u32
+    var quick_trips = 0
     Io.scope(|mut tasks| {
         tasks.spawn(|| { while there.receive()? is Some(x) { back.send(x)? } })
         for _ in 0..50 {
@@ -422,13 +424,20 @@ test "a task that a running task wakes runs before those that stand in line" {
             })
         }
         while begun.load() < 50 { Io.yield()? }
-        let before = turns.load()
-        for i in 0..100 { there.send(i)?; back.receive()? }
-        passed = turns.load() - before
+        for i in 0..100_000 {
+            let (before, start) = (turns.load(), Clock.now())
+            there.send(i)?
+            back.receive()?
+            if Clock.now().since(start) < micros(10) {
+                quick_trips += 1
+                passed += turns.load() - before
+                if quick_trips == 100 { break }
+            }
+        }
         is_over.store(1)
         there.close()
     })?
-    expect passed > 0 && passed < 1000
+    expect quick_trips == 100 && passed < 1000
 }
 
 test "two tasks that wake each other do not hold up a third" {
