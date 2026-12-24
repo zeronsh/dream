@@ -188,6 +188,26 @@ fn many_pauses_with_many_values_stay_small() {
 }
 
 #[test]
+fn a_program_runs_in_the_upper_half_of_the_memory() {
+    const FILLS: &str = "    var below: Vec<Vec<u8>> = []\n    for _ in 0..3 { below.push(Vec.with_capacity(1_000_000_000)) }\n";
+    let sleeps = format!("use std.task.Cancelled\nuse std.time.millis\n\nfn main()\n    needs Alloc, Io, Out\n    fails Cancelled\n{{\n{FILLS}    let (a, b) = Io.both(|| {{ Io.sleep(millis(1))?; \"a\".repeat(3) }}, || {{ Io.sleep(millis(2))?; \"b\".repeat(300000) }})?\n    Out.println(\"{{a}} {{b.len}} {{below.len}}\")\n    Out.println(b)\n}}\n");
+    let kept = scratch().join("upper-half.txt");
+    let writes = format!("use std.os.{{Fs, IoError}}\n\nfn main()\n    needs Alloc, Fs, Out\n    fails IoError\n{{\n{FILLS}    Fs.write_text({:?}, \"words\".repeat(50000))?\n    let found = Fs.read_text({0:?})?\n    Out.println(\"{{found.len}} {{found.count(\"sw\")}} {{below.len}}\")\n}}\n", kept.to_str().unwrap());
+    let cases = [("sleeps", sleeps, format!("aaa 300000 3\n{}\n", "b".repeat(300000)), &WAYS[..]), ("writes", writes, "250000 49999 3\n".into(), &[("wasi", "--debug"), ("wasi", "--release")])];
+    for (name, text, wanted, ways) in cases {
+        let source = scratch().join(format!("upper-half-{name}.dream"));
+        std::fs::write(&source, text).unwrap();
+        for (system, mode) in ways {
+            let output = scratch().join(format!("upper-half-{name}-{system}{mode}.wasm"));
+            let built = compiler(&["build", source.to_str().unwrap(), mode, &format!("--target=wasm32-{system}"), "-o", output.to_str().unwrap()]);
+            assert_eq!(built.exit, 0, "{}", built.stderr);
+            let ran = execute(Path::new("node"), &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()], "");
+            assert!((ran.exit, ran.stderr.as_str()) == (0, "") && ran.stdout == wanted, "{name} on {system} {mode}: {} {}", ran.exit, ran.stderr);
+        }
+    }
+}
+
+#[test]
 fn a_proven_layout_engine_runs() {
     let output = scratch().join("spineless.wasm");
     let built = compiler(&["build", "examples/spineless", "--release", "--locked", "--target=wasm32-web", "-o", output.to_str().unwrap()]);

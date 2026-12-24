@@ -72,6 +72,8 @@ const WASI = asked.some(i => i.module === PREVIEW) && (await import("node:wasi")
 let instance
 let tests
 
+const with_unsigned_addresses = call => (...given) => call(...given.map(x => typeof x === "number" ? x >>> 0 : x))
+
 function quiet_or(write) {
   return (fd, parts, count, written) => {
     if (!is_quiet()) return write(fd, parts, count, written)
@@ -91,6 +93,7 @@ function load() {
     wasi = new WASI({ version: "preview1", args: [file, ...args], env: { ...process.env, PWD: process.cwd() }, preopens })
     given[PREVIEW] = { ...wasi.wasiImport, proc_exit: code => process.exit(code) }
     if (WebAssembly.Module.exports(module).some(e => e.name === "tests")) given[PREVIEW].fd_write = quiet_or(wasi.wasiImport.fd_write)
+    for (const [name, call] of Object.entries(given[PREVIEW])) given[PREVIEW][name] = with_unsigned_addresses(call)
   }
   for (const { module: from, name, kind } of asked) {
     given[from] ??= {}
