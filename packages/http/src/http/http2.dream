@@ -593,14 +593,17 @@ impl Line {
             let stream = mut self.on[at]
             stream.fields.clear()
             read_block(block, mut self.hears, mut stream.fields, self.limits)?
-            if is_circular || !take_request_head(mut stream, self.limits) {
-                return self.refuse(id, WRONG_PROTOCOL)?
+            let is_wrong = is_circular ||
+                !take_request_head(mut stream, self.limits) ||
+                ends && stream.head.length is Some(n) && n != 0
+            if is_wrong {
+                self.count_reset()?
+                self.reset(at, WRONG_PROTOCOL)
+                self.release(at)
+                return Nothing
             }
             self.idle = 0
             stream.there_ended = ends
-            if ends && stream.head.length is Some(n) && n != 0 {
-                return self.refuse(id, WRONG_PROTOCOL)?
-            }
             if stream.head.length is Some(n) && n > self.limits.body && stream.refused == 0 {
                 stream.too_large = true
             }
