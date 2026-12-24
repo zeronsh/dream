@@ -555,7 +555,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let small = self.abi.attrs.small;
         let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) && !small { Size::Forced } else { Size::ForcedFromMemory };
         let nested = if small { NESTED_SPLICES_IN_SMALL } else { NESTED_SPLICES };
-        forced || face.size == Size::Tiny && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
+        forced || self.is_small(face.size) && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
+    }
+
+    fn is_small(&self, size: Size) -> bool {
+        size == Size::Tiny || size <= Size::WorthPlacingInLoops && !self.cx.opts.laws && self.scopes.iter().any(|s| matches!(s, Scope::Loop { .. }))
     }
 
     fn is_of_the_system(&self, def: DefId) -> bool {
@@ -619,7 +623,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let frame = self.new_frame(def, args, e, ret, on_fail);
         self.go(frame);
         self.active.push(def);
-        let small = self.cx.p.sig(def).inline != InlineHint::Always && self.cx.face(def).size == Size::Tiny;
+        let small = self.cx.p.sig(def).inline != InlineHint::Always && self.is_small(self.cx.face(def).size);
         if small {
             self.small_splices = if self.small_depth == 0 { 0 } else { self.small_splices + 1 };
             self.small_depth += 1;

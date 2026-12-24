@@ -70,13 +70,14 @@ pub enum Size {
     Tiny,
     ForcedFromMemory,
     NotWorthSharing,
+    WorthPlacingInLoops,
     WithClosure,
     Forced,
     Large,
 }
 
 impl Size {
-    const MOST: [(u32, Size); 5] = [(14, Size::Tiny), (30, Size::ForcedFromMemory), (40, Size::NotWorthSharing), (220, Size::WithClosure), (400, Size::Forced)];
+    const MOST: [(u32, Size); 6] = [(14, Size::Tiny), (30, Size::ForcedFromMemory), (40, Size::NotWorthSharing), (60, Size::WorthPlacingInLoops), (220, Size::WithClosure), (400, Size::Forced)];
     fn of(nodes: u32) -> Size {
         Size::MOST.iter().find(|m| nodes <= m.0).map_or(Size::Large, |m| m.1)
     }
