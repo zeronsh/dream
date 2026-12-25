@@ -1,0 +1,239 @@
+enum Stop { End(i64) }
+linear struct Token { id: i64 }
+fn use_up(move t: Token) { let Token { .. } = move t }
+
+@noinline
+fn spin() -> never
+    fails Stop
+{
+    fail End(1)
+}
+
+fn halt() -> never { panic("halt") }
+fn eat(move v: Vec<i64>) -> i64 { v.len as i64 }
+
+service Clock {
+    fn beat() -> never
+        fails Stop
+}
+
+struct C {}
+
+impl Clock for C {
+    fn beat(mut self) -> never
+        fails Stop
+    {
+        fail End(2)
+    }
+}
+
+fn pick(n: i64) -> i64
+    fails Stop
+{
+    if n > 100 { fail End(n) }
+    n
+}
+
+fn id<T>(move t: T) -> T { move t }
+fn later(f: once fn() -> i64) -> i64 { f() }
+fn both(a: i64, b: i64) -> i64 { a + b }
+fn opt() -> never? { None }
+struct Holder { f: move fn() -> never fails Stop }
+
+fn get(xs: [i64], i: usize) -> i64
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn run(f: once fn() -> never fails Stop) -> never
+    fails Stop
+{
+    f()?
+}
+
+fn runs<T, E>(f: once fn() -> T fails E) -> T
+    fails E
+{
+    f()?
+}
+
+fn takes(move xs: Vec<i64>) -> never
+    fails Stop
+{
+    fail End(xs.len as i64)
+}
+
+fn takes_token(move t: Token) -> never
+    fails Stop
+{
+    use_up(move t)
+    fail End(1)
+}
+
+fn fills(mut n: i64) -> never
+    fails Stop
+{
+    n = 9
+    fail End(n)
+}
+
+fn grows(mut v: Vec<i64>) -> never
+    needs Alloc
+    fails Stop
+{
+    v.push(1)
+    fail End(1)
+}
+
+fn shrinks(mut v: Vec<i64>) -> never
+    fails Stop
+{
+    v.clear()
+    fail End(1)
+}
+
+struct Hand { v: Vec<i64> }
+
+impl Hand {
+    fn drop_all(mut self) -> never
+        fails Stop
+    {
+        self.v.clear()
+        fail End(1)
+    }
+}
+
+fn let_else(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let Err(e) = try spin() else { return 0 }
+    get(xs, 7)
+}
+
+fn match_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    match try spin() {
+        Ok(_) => {}
+        Err(End(n)) => {}
+    }
+    get(xs, 7)
+}
+
+fn while_cond(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var i = 0
+    while try spin() is Err(_) && i < 3 { i += 1 }
+    get(xs, 7)
+}
+
+fn loop_break(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    loop { spin() catch { End(_) => break } }
+    get(xs, 7)
+}
+
+fn closure_body(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let g = || spin() catch { End(n) => n }
+    let k = g()
+    get(xs, 7)
+}
+
+fn provide_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    provide Clock = C {}
+    let r = try Clock.beat()
+    get(xs, 7)
+}
+
+fn argument(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k = both(1, spin() catch { End(n) => n })
+    get(xs, 7)
+}
+
+fn nested_else(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    spin() else { spin() else {} }
+    get(xs, 7)
+}
+
+fn fact_arm(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var n = 0usize
+    spin() catch { End(k) => { n = 7 } }
+    if xs.len > 0 { get(xs, n) } else { 1 }
+}
+
+fn fact_mut(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var n = 0i64
+    fills(mut n) else {}
+    if n >= 0 && xs.len > 1 { get(xs, n as usize) } else { 1 }
+}
+
+fn fact_shrink(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var v = xs.clone()
+    if v.len == 0 { return 0 }
+    shrinks(mut v) else {}
+    get(v, 0)
+}
+
+fn fact_self(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var h = Hand { v: xs.clone() }
+    if h.v.len == 0 { return 0 }
+    let r = try h.drop_all()
+    get(h.v, 0)
+}
+
+fn fact_loop(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var v = xs.clone()
+    if v.len == 0 { return 0 }
+    for _ in 0..2 {
+        let k = if v.len > 0 { 1 } else { 0 }
+        shrinks(mut v) else {}
+    }
+    get(v, 0)
+}
+
+fn fact_value(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: i64 = spin() catch { End(n) => n }
+    if k < 9 && xs.len > 1 { get(xs, k as usize) } else { 1 }
+}
+
+fn main()
+    needs Alloc, Out, Io
+{
+    Out.println("let_else {let_else([1, 2])}")
+    Out.println("match_try {match_try([1, 2])}")
+    Out.println("while_cond {while_cond([1, 2])}")
+    Out.println("loop_break {loop_break([1, 2])}")
+    Out.println("closure_body {closure_body([1, 2])}")
+    Out.println("provide_try {provide_try([1, 2])}")
+    Out.println("argument {argument([1, 2])}")
+    Out.println("nested_else {nested_else([1, 2])}")
+    Out.println("fact_arm {fact_arm([1, 2])}")
+    Out.println("fact_mut {fact_mut([1, 2])}")
+    Out.println("fact_shrink {fact_shrink([1, 2])}")
+    Out.println("fact_self {fact_self([1, 2])}")
+    Out.println("fact_loop {fact_loop([1, 2])}")
+    Out.println("fact_value {fact_value([1, 2])}")
+}

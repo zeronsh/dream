@@ -1,0 +1,155 @@
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:111:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+111 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:121:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+121 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:129:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+129 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:136:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+136 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:144:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+144 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:152:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+152 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:159:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+159 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:166:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+166 |     get(xs, 7)
+    |     ^^^^^^^^^^
+    = missing: `7 < xs.len`
+    = counterexample, as far as is known here: xs.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:174:21
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+174 |     if xs.len > 0 { get(xs, n) } else { 1 }
+    |                     ^^^^^^^^^^
+    = missing: `n < xs.len`
+    = counterexample, as far as is known here: n = 7, xs.len = 1
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:182:31
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+182 |     if n >= 0 && xs.len > 1 { get(xs, n as usize) } else { 1 }
+    |                               ^^^^^^^^^^^^^^^^^^^
+    = missing: `n as usize < xs.len`
+    = counterexample, as far as is known here: n as usize = 2, xs.len = 2, n = 2
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:191:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+191 |     get(v, 0)
+    |     ^^^^^^^^^
+    = missing: `0 < v.len`
+    = counterexample, as far as is known here: v.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:200:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+200 |     get(h.v, 0)
+    |     ^^^^^^^^^^^
+    = missing: `0 < h.v.len`
+    = counterexample, as far as is known here: h.v.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:212:5
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+212 |     get(v, 0)
+    |     ^^^^^^^^^
+    = missing: `0 < v.len`
+    = counterexample, as far as is known here: v.len = 0
+
+error[E0700]: cannot prove what `get` requires
+   --> tests/fail/what_is_not_known_after_a_caught_failure.dream:219:30
+    |
+ 44 |     requires i < xs.len
+    |              ---------- required here
+...
+219 |     if k < 9 && xs.len > 1 { get(xs, k as usize) } else { 1 }
+    |                              ^^^^^^^^^^^^^^^^^^^
+    = missing: `k as usize < xs.len`
+    = counterexample, as far as is known here: k as usize = 2, xs.len = 2, n = 2
+
+14 errors; `dream explain E0700` tells more
