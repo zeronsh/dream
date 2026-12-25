@@ -299,3 +299,29 @@ b0:
     let (first, other, second) = (at(0xeb), at(0xed), at(0xef));
     assert!((other < first) == (other < second), "{first} {other} {second}");
 }
+
+#[test]
+fn a_place_far_in_a_frame_is_named_by_the_instruction() {
+    let text = r#"
+func @main(v0: ptr) -> i64 export {
+  slot s0 9000 align 8
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = slotaddr s0+4992
+  store v1, v2 + 8 align 8
+  v3 = slotaddr s0+8992
+  store v1, v3 + 0 align 8
+  v4 = load.i64 v2 + 8 align 8
+  v5 = load.i64 v3 + 0 align 8
+  v6 = add v4, v5
+  ret v6
+}
+"#;
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    agree(m.clone(), main, (0..64).collect()).unwrap();
+    let bytes = assembled(&m, main).unwrap();
+    for offset in [[0x88, 0x27], [0xa0, 0x46]] {
+        assert!(bytes.windows(2).any(|w| w == offset));
+    }
+}

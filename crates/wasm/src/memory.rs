@@ -78,7 +78,7 @@ impl Select<'_> {
             Some(Inst::SlotAddr(s, d)) => {
                 let at = self.slot(s, d) + o as i64;
                 self.get(self.frame.unwrap());
-                return self.offset(at);
+                return if self.is_in_frame(at) { Spot::Offset(at as u32) } else { self.offset(at) };
             }
             Some(Inst::Addr { base, index, scale, disp }) if self.is_inline(p) => {
                 let disp = disp as i64 + o as i64;
@@ -113,6 +113,9 @@ impl Select<'_> {
         }
         self.emit(p);
         self.offset(o as i64)
+    }
+    fn is_in_frame(&self, offset: i64) -> bool {
+        (0..self.body.frame as i64).contains(&offset)
     }
     fn is_free(&self, offset: i64) -> bool {
         (0..=self.largest_free_offset).contains(&offset)
@@ -270,7 +273,7 @@ impl Select<'_> {
         if let Held::Again(p) = h
             && let Some(Inst::SlotAddr(s, o)) = self.f.def_inst(p)
             && let at = self.slot(s, o)
-            && self.is_free(at)
+            && self.is_in_frame(at)
         {
             self.get(self.frame.unwrap());
             return at as u32;
