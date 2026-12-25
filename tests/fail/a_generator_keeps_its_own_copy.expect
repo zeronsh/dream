@@ -1,0 +1,65 @@
+error[E0504]: the result would point into `x`, which ends here
+ --> tests/fail/a_generator_keeps_its_own_copy.dream:5:55
+  |
+5 | fn plainly(x: [u32; 3]) -> Iter<[u32]> from x { yield x[..] }
+  |            -                                          ^^^^^
+  |            |
+  |            local variable
+  = the iterator keeps a copy of `x` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_generator_keeps_its_own_copy.dream:15:69
+   |
+15 |     fn of_an_array(self, x: [u32; 3]) -> Iter<[u32]> from x { yield x[1..] }
+   |                          -                                          ^^^^^^
+   |                          |
+   |                          local variable
+   = the iterator keeps a copy of `x` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_generator_keeps_its_own_copy.dream:16:66
+   |
+16 |     fn of_a_struct(self, x: Three) -> Iter<[u32]> from x { yield x.all[..] }
+   |                          -                                       ^^^^^^^^^
+   |                          |
+   |                          local variable
+   = the iterator keeps a copy of `x` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_generator_keeps_its_own_copy.dream:17:75
+   |
+17 |     fn of_a_tuple(self, x: (u32, [u32; 3])) -> Iter<[u32]> from x { yield x.1[..] }
+   |                         -                                                 ^^^^^^^
+   |                         |
+   |                         local variable
+   = the iterator keeps a copy of `x` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+error[E0504]: the result would point into `self`, which ends here
+  --> tests/fail/a_generator_keeps_its_own_copy.dream:24:54
+   |
+24 |     fn itself(self) -> Iter<[u32]> from self { yield self.all[..] }
+   |               ----                                   ^^^^^^^^^^^^
+   |               |
+   |               local variable
+   = the iterator keeps a copy of `self` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_generator_keeps_its_own_copy.dream:30:62
+   |
+30 |     fn told(self, x: [u32; 3]) -> Iter<[u32]> from x { yield x[..] }
+   |                   -                                          ^^^^^
+   |                   |
+   |                   local variable
+   = the iterator keeps a copy of `x` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_generator_keeps_its_own_copy.dream:66:11
+   |
+34 |     x: [u32; 3],
+   |     - local variable
+...
+66 |     yield x[..]
+   |           ^^^^^
+   = the iterator keeps a copy of `x` and ends before what it yields: take a slice, which stays with the caller, or yield owned values
+
+7 errors; `dream explain E0504` tells more

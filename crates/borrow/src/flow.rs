@@ -623,8 +623,7 @@ impl Builder<'_> {
         for i in 0..n {
             all |= source(i, OWNED) | source(i, TOP) | source(i, DEEP);
             if sig.params[i].0 != Mode::Move && (!is_scalar(sig.params[i].1) || gives_places && sig.params[i].0 == Mode::Mut) && !sig.in_callback {
-                let copied = sig.item.is_some() && sig.params[i].0 == Mode::Read && dream_sema::resolve::is_copy_in(self.p, &generics.bounds, sig.params[i].1);
-                if !copied {
+                if !(sig.item.is_some() && lives_in_the_iterator(self.p, generics, sig.params[i].0, sig.params[i].1)) {
                     all |= source(i, PLACE);
                 }
             }
@@ -1138,6 +1137,10 @@ fn is_open(t: Ty) -> bool {
 pub fn keeps_own_address(p: &Program, t: Ty) -> bool {
     let is_address = |t: Ty| matches!(t.kind(), TyKind::Ptr(_));
     let mut work = vec![t];
+pub fn lives_in_the_iterator(p: &Program, generics: &Generics, mode: Mode, t: Ty) -> bool {
+    mode == Mode::Read && dream_sema::resolve::is_copy_in(p, &generics.bounds, t)
+}
+
     let mut next = 0;
     while let Some(&t) = work.get(next) {
         let of_std = match t.kind() {

@@ -381,6 +381,9 @@ impl<'a> Checker<'a> {
                 if !site.is_none() && site != span {
                     d = d.label(site, "borrowed here");
                 }
+                if self.is_body_local(root) && self.param_index(LocalId(root)).is_some_and(|i| self.ends_with_the_iterator(i)) {
+                    return self.report(d.note(format!("the iterator keeps a copy of `{owner}` and ends before what it yields: take a slice, which stays with the caller, or yield owned values")));
+                }
                 d.note("hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)")
             }
             Token::Region { handler } if !self.is_alloc_handler(handler) => {
