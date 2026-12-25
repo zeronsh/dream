@@ -1,0 +1,46 @@
+fn over_the_top() {
+    let a = 127i8
+    assert (a +% 1) as i64 == 128
+}
+
+fn not_the_double(x: i64, y: i64)
+    requires -100 < x && x < 100 && x == y
+{
+    assert 2 * x == 2 * y + 1
+}
+
+fn halves_below(x: i32) { assert x >> 1 == x / 2 }
+
+fn a_part_of_one(x: u32, d: u32)
+    requires x > 0 && d > 0
+{
+    assert x / d < x
+}
+
+fn moved_down(x: i64, n: u32)
+    requires n < 64
+{
+    assert x >> n <= x
+}
+
+fn masked(x: i64, y: i64) { assert x & y <= x }
+
+fn joined(x: u32, y: u32)
+    requires x < 1000 && y < 1000
+{
+    assert x | y < x + y
+}
+
+fn a_rest(x: i64, d: i64)
+    requires 0 < d && d < 9 && x < 0
+{
+    assert x % d <= x
+}
+
+fn counted(lo: usize, hi: usize) {
+    var n = 0u32
+    for _ in lo..hi { n = n +% 1 }
+    assert lo <= hi
+}
+
+fn main() {}

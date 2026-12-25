@@ -1,0 +1,30 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, slice_ptr}
+use std.memory.inside
+
+fn other(p: ptr<u32>)
+    requires inside(p, 1)
+{
+    p.store(9)
+}
+
+fn of_a_list(mut v: Vec<u32>, q: ptr<u32>)
+    requires v.len == 3 && v[0] == 1
+    requires inside(q, 1)
+{
+    other(q)
+    assert v[0] == 1
+}
+
+fn of_its_own_list(mut v: Vec<u32>)
+    requires v.len == 3 && v[0] == 1
+{
+    let p = slice_ptr(v.as_slice())
+    let q = int_to_ptr<u32>(p.address())
+    assume inside(q, 1)
+    other(q)
+    assert v[0] == 1
+}
+
+fn main() {}

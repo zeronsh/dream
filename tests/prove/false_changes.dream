@@ -1,0 +1,224 @@
+struct S { xs: [u32; 3], ys: [u32; 3], n: u32, v: Vec<u32> }
+
+struct Kept { by: mut u32 }
+
+fn field_elements(mut s: S)
+    requires s.xs[0] == 1
+{
+    for i in 0..3usize { s.xs[i] = 7 }
+    assert s.xs[0] == 1
+}
+
+fn vec_elements(mut v: Vec<u32>)
+    requires v.len > 3 && v[1] == 1
+{
+    for i in 0..3usize
+        invariant v.len > 3
+    {
+        v[i] = 7
+    }
+    assert v[1] == 1
+}
+
+fn add_one(mut x: u32) { x = x +% 1 }
+
+fn refill(mut v: Vec<u32>) { v = [] }
+
+fn mut_argument(n: usize) {
+    var x = 5u32
+    for _ in 0..n { add_one(mut x) }
+    assert x == 5
+}
+
+fn length_after(mut v: Vec<u32>, n: usize)
+    requires v.len == 4
+{
+    for _ in 0..n { refill(mut v) }
+    assert v.len == 4
+}
+
+service Tally { fn add(n: u32) }
+
+impl Tally for Kept { fn add(mut self, n: u32) { self.by = self.by +% n } }
+
+fn lent_in_struct(n: usize) {
+    var x = 5u32
+    for _ in 0..n {
+        provide Tally = Kept { by: mut x }
+        Tally.add(1)
+    }
+    assert x == 5
+}
+
+fn by_pattern(mut o: Option<u32>, n: usize)
+    requires o is Some(5)
+{
+    for _ in 0..n { match mut o { Some(mut k) => k = k +% 1, None => {} } }
+    assert o is Some(5)
+}
+
+fn by_for(mut v: Vec<u32>, n: usize)
+    requires v.len == 3 && v[0] == 1
+{
+    for _ in 0..n { for mut x in mut v { x = 9 } }
+    assert v.len == 3 implies v[0] == 1
+}
+
+fn two_fields(mut s: S, n: usize)
+    requires s.n == 1 && s.xs[0] == 1
+{
+    for _ in 0..n {
+        s.ys[0] = 3
+        s.n = 7
+        s.xs[0] = 9
+    }
+    assert s.xs[0] == 1
+}
+
+fn whole_after_field(mut s: S, n: usize)
+    requires s.n == 1 && s.xs[0] == 1
+{
+    for _ in 0..n {
+        s.n = 7
+        s = S { xs: [9, 9, 9], ys: [0; 3], n: 0, v: [] }
+    }
+    assert s.xs[0] == 1
+}
+
+fn called_length(mut v: Vec<u32>)
+    requires v.len == 4
+{
+    refill(mut v)
+    assert v.len == 4
+}
+
+struct Pair { a: u32, b: u32 }
+
+impl Pair {
+    fn first(mut self) -> mut u32 from self { self.a }
+}
+
+fn each(n: usize, f: fn(u32)) { for i in 0..n { f(i as u32) } }
+
+fn passed_on(n: usize) {
+    var x = 5u32
+    for _ in 0..n { each(2, |i| x = x +% i) }
+    assert x == 5
+}
+
+fn made_before(n: usize) {
+    var x = 5u32
+    let f = |i: u32| { x = x +% i }
+    for _ in 0..n { each(2, f) }
+    assert x == 5
+}
+
+fn in_another(n: usize) {
+    var x = 5u32
+    let f = |i: u32| { x = x +% i }
+    let g = |i: u32| { f(i) }
+    for _ in 0..n { each(2, g) }
+    assert x == 5
+}
+
+fn deferred(c: bool) -> u32 {
+    var x = 5u32
+    {
+        defer { x = 7 }
+        if c { x = 5 }
+    }
+    assert x == 5
+    x
+}
+
+fn placed(mut p: Pair)
+    requires p.a == 1
+{
+    p.first() = 3
+    assert p.a == 1
+}
+
+fn placed_and_lent(mut p: Pair)
+    requires p.a == 1
+{
+    _ = grow(mut p.first())
+    assert p.a == 1
+}
+
+fn placed_within(mut v: Vec<Pair>)
+    requires v.len == 2 && v[1].a == 1
+{
+    _ = grow(mut v[1].first())
+    assert v[1].a == 1
+}
+
+fn held_below(a: i8, b: i8)
+    requires a == -100 && b == 100
+{
+    assert a -| b != -128
+}
+
+fn quotient_less(x: i64)
+    requires 1 <= x && x < 1000
+{
+    assert (4 * x - 1) / 4 == x
+}
+
+fn grow(mut x: u32) -> bool {
+    x = x +% 1
+    x == 9
+}
+
+struct Count { at: u32 }
+
+impl Iter<u32> for Count {
+    fn next(mut self) -> Option<u32> {
+        if self.at > 90 { return None }
+        self.at += 1
+        Some(self.at)
+    }
+}
+
+fn guarded(n: u32) {
+    var x = 5u32
+    match n {
+        0 if grow(mut x) => {}
+        _ => { assert x == 5 }
+    }
+}
+
+fn guarded_twice(n: u32) {
+    var x = 5u32
+    match n {
+        0 if grow(mut x) => {}
+        0 => { assert x == 5 }
+        _ => {}
+    }
+}
+
+fn asked_by_for(n: usize) {
+    var c = Count { at: 0 }
+    for _ in 0..n {
+        for x in mut c { if x > 3 { break } }
+    }
+    assert c.at == 0
+}
+
+fn asked_once() {
+    var c = Count { at: 0 }
+    for x in mut c { if x > 3 { break } }
+    assert c.at == 0
+}
+
+fn shifted_far(x: u32) {
+    let n = 33u32
+    assert x >>% n == 0
+}
+
+fn quotient_of_a_sum(x: i64, y: u8)
+    requires -1000 < x && x < 1000
+{
+    assert (4 * x + y as i64) / 4 == x + y as i64 / 4
+}
+
+fn main() {}
