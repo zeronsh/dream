@@ -4,7 +4,8 @@ use dream_base::{FxHashMap, Symbol};
 
 const DEEPEST: u32 = 3;
 const FUEL: u32 = 30_000;
-const ROUNDS: usize = 6;
+const ROUNDS: usize = 64;
+const ROUNDS_WITHOUT_OLD: usize = 6;
 const FEW: usize = 4;
 const MOST_NESTED: usize = 5;
 pub const DOMAIN: [i128; 9] = [0, 1, 2, 3, 4, -1, 5, 6, 9];
@@ -73,7 +74,7 @@ impl<'a> Model<'a> {
                 touched[i] = nd.free > 0 || matches!(nd.op, Op::Forall | Op::Perm) || v != m.vals[i];
                 m.vals[i] = v;
             }
-            let mut results = FxHashMap::default();
+            let mut results = if round < ROUNDS_WITHOUT_OLD { FxHashMap::default() } else { m.results.clone() };
             for u in unfolded {
                 let args: Option<Vec<V>> = ar.args(u.app).iter().map(|a| m.value(*a).cloned()).collect();
                 let applies = u.unless.iter().all(|t| m.holds(*t) == Some(false));

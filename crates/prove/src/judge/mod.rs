@@ -22,7 +22,7 @@ enum Claim {
 pub struct Tally {
     pub again: u64,
     pub models: u64,
-    pub unstable: u64,
+    pub unheard: u64,
     pub terms: u64,
     pub built: [u64; 2],
     pub clauses: [u64; 2],
@@ -35,7 +35,7 @@ impl Tally {
     pub fn add(&mut self, o: &Tally) {
         self.again += o.again;
         self.models += o.models;
-        self.unstable += o.unstable;
+        self.unheard += o.unheard;
         self.terms += o.terms;
         for i in 0..2 {
             self.built[i] += o.built[i];
@@ -46,7 +46,7 @@ impl Tally {
         }
     }
     pub fn show(&self) {
-        println!("{} results proven again, {} models, {} unstable, {} terms, built {:?}, clauses {:?}", self.again, self.models, self.unstable, self.terms, self.built, self.clauses);
+        println!("{} results proven again, {} models, {} terms, built {:?}, clauses {:?}", self.again, self.models, self.terms, self.built, self.clauses);
         let mut heard: Vec<_> = self.heard.iter().collect();
         heard.sort();
         for ((rule, len), n) in heard {
@@ -78,8 +78,10 @@ impl Judge {
             let c: Vec<T> = p.clause(s).iter().map(|&l| if l & 1 == 0 { p.atoms[var(l)] } else { ar.not(p.atoms[var(l)]) }).collect();
             let claim = match &s.origin {
                 Origin::Unfold(app, fact) => {
+                    let heard = self.unfolded.len();
                     self.unfolded.extend(result_of(ar, *app, *fact, &[]));
                     self.unfolded.extend(returns(ar, *app, *fact));
+                    self.tally.unheard += (heard == self.unfolded.len()) as u64;
                     continue;
                 }
                 Origin::Input(_) | Origin::Learned => continue,
@@ -101,6 +103,10 @@ impl Judge {
         *self.tally.heard.entry((name.clone(), c.len())).or_default() += 1;
         self.claim(Claim::Clause(name, c));
     }
+    #[cfg(test)]
+    pub fn hear_unfolded(&mut self, ar: &mut Arena, app: T, fact: T) {
+        self.unfolded.extend(result_of(ar, app, fact, &[]));
+    }
     fn claim(&mut self, claim: Claim) {
         if self.known.insert(claim.clone()) {
             self.claims.push(claim);
@@ -120,8 +126,8 @@ impl Judge {
         self.tally.terms += told.iter().filter(|t| **t).count() as u64;
         for i in 0..MODELS {
             let Some(mut m) = Model::new(ar, value::mix((seed, i)) / 5 * 5 + i as u64 % 5, &told, &unfolded) else {
-                self.tally.unstable += 1;
-                continue;
+                let said: Vec<String> = unfolded.iter().map(|u| format!("{} is {}", raw(ar, u.app), raw(ar, u.is))).collect();
+                return Err(format!("no model holds what calls were unfolded to: {}", said.join("; ")));
             };
             self.tally.models += 1;
             for t in (0..ar.len()).filter(|t| told[*t]) {
@@ -227,14 +233,21 @@ fn returns(ar: &Arena, app: T, fact: T) -> Option<Unfolded> {
         _ => call(t).then_some(Unfolded { app: t, is: Arena::TRUE, unless: vec![] }),
     })
 }
-fn result_of(ar: &Arena, app: T, fact: T, unless: &[T]) -> Option<Unfolded> {
-    let a = ar.args(fact);
-    match ar.op(fact) {
-        Op::And => a.iter().find_map(|t| result_of(ar, app, *t, unless)),
-        Op::Or => (0..a.len()).find_map(|i| result_of(ar, app, a[i], &[unless, &a[..i], &a[i + 1..]].concat())),
-        Op::Eq | Op::Iff => (0..2).find(|i| a[*i] == app).map(|i| Unfolded { app, is: a[1 - i], unless: unless.to_vec() }),
-        _ => None,
-    }
+fn result_of(ar: &mut Arena, app: T, fact: T, unless: &[T]) -> Option<Unfolded> {
+    let a = ar.args(fact).to_vec();
+    let is = match ar.op(fact) {
+        Op::And => return a.iter().find_map(|t| result_of(ar, app, *t, unless)),
+        Op::Or => return (0..a.len()).find_map(|i| result_of(ar, app, a[i], &[unless, &a[..i], &a[i + 1..]].concat())),
+        Op::Eq | Op::Iff if a.contains(&app) => a[(a[0] == app) as usize],
+        Op::Eq if ar.sort(app) == Sort::Int => {
+            let rest = ar.lin(a[0]).add_scaled(-1, &ar.lin(a[1]))?;
+            let by = rest.v.iter().find(|x| x.0 == app).filter(|x| x.1.abs() == 1)?.1;
+            let rest = Lin::konst(0).add_scaled(-by, &rest)?.add_scaled(1, &ar.lin(app))?;
+            ar.mk_lin(&rest)
+        }
+        _ => return None,
+    };
+    Some(Unfolded { app, is, unless: unless.to_vec() })
 }
 
 fn match_terms(claims: &[Claim], name: &str) -> Vec<T> {

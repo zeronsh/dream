@@ -1,7 +1,7 @@
 use super::program::{load, root};
-use crate::judge::Tally;
+use crate::judge::{Judge, Tally};
 use crate::shared::Shared;
-use crate::term::T;
+use crate::term::{Arena, K, T};
 use crate::{Conditions, Options, Prover};
 use dream_thir::{DefId, FnFlavor};
 use std::path::PathBuf;
@@ -59,6 +59,23 @@ fn every_step_of_every_proof_is_true_in_every_model() {
     let mut tally = Tally::default();
     all.iter().for_each(|x| tally.add(&x.1));
     tally.show();
+    assert_eq!(tally.unheard, 0, "calls were unfolded to what the judge cannot read");
     let wrong: Vec<String> = all.iter_mut().flat_map(|x| std::mem::take(&mut x.0)).collect();
     assert!(wrong.is_empty(), "{} proofs are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn calls_that_contradict_each_other_have_no_model() {
+    for ends in [true, false] {
+        let mut ar = Arena::new();
+        let x = ar.sym(K::MATH, dream_base::Symbol::intern("x"));
+        let (one, other) = (ar.app(1, &[x], K::MATH), ar.app(2, &[x], K::MATH));
+        let next = ar.add_k(if ends { x } else { one }, 1);
+        let mut judge = Judge::default();
+        for (call, is) in [(one, other), (other, next)] {
+            let fact = ar.eq(call, is);
+            judge.hear_unfolded(&mut ar, call, fact);
+        }
+        assert_eq!(judge.decide(&mut ar, 1).is_ok(), ends, "the second call is one more than {}", if ends { "x" } else { "the first" });
+    }
 }
