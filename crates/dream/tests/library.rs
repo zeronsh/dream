@@ -186,7 +186,8 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
     let at = Installed::new("same-bytes");
     let images = ["std", "std32"].map(|name| at.dir.join("bin/dream").with_extension(name));
     let held = images.clone().map(|image| image.with_added_extension("new"));
-    held.iter().for_each(|h| std::fs::write(h, []).unwrap());
+    let locks = held.clone().map(|h| std::fs::File::create(h).unwrap());
+    locks.iter().for_each(|l| l.lock().unwrap());
     std::fs::create_dir_all(at.dir.join("own/shapes")).unwrap();
     std::fs::write(at.dir.join("own/main.dream"), "use shapes.round.area\n\nfn main(args: [str])\n    needs Out, Fs, Alloc\n{\n    let text = Fs.read_text(args[0]) else { \"\".to_string() }\n    Out.println(\"{area(text.len as f64)} {args[text.len]}\")\n}\n").unwrap();
     std::fs::write(at.dir.join("own/shapes/round.dream"), "pub fn area(r: f64) -> f64 { (r * r * 3.14).sqrt() }\n").unwrap();
@@ -208,6 +209,7 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
     let before: Vec<Vec<u8>> = all().map(|(p, w)| build(p, w, false)).collect();
     assert!(!images.iter().any(|i| i.exists()));
     held.iter().for_each(|h| std::fs::remove_file(h).unwrap());
+    drop(locks);
     let after: Vec<Vec<u8>> = all().map(|(p, w)| build(p, w, true)).collect();
     assert!(images.iter().all(|i| i.is_file()));
     let other: Vec<String> = all().zip(before.iter().zip(&after)).filter(|(_, (a, b))| a != b).map(|((p, w), (a, b))| format!("{} {w:?}: {} bytes without the image, {} with it", p.display(), a.len(), b.len())).collect();
