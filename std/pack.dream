@@ -868,9 +868,7 @@ test "what is too short or no value is an error" {
     expect try from_bytes<Garden>(longer) is Err(NotRead { left: 1 })
     expect try from_bytes<Tree>([3]) is Err(NoSuchValue { at: 0 })
     expect try from_bytes<bool>([2]) is Err(NoSuchValue { at: 0 })
-    expect try from_bytes<Vec<u64>>([255, 255, 255, 255, 255, 255, 255, 255, 255]) is Err(TooShort {
-        ..
-    })
+    expect try from_bytes<Vec<u64>>([255, 255, 255, 255, 127, 0, 0, 0, 0]) is Err(TooShort { .. })
     for i in 0..bytes.len {
         var damaged = bytes.clone()
         damaged[i] ^= 0x55
@@ -900,7 +898,8 @@ struct Wide { trees: Vec<Wide>, spots: Option<(Spot, ())> }
 
 test "a count that no bytes stand behind takes neither time nor memory" {
     let most = [255u8, 255, 255, 255, 255, 255, 255, 255, 255]
-    let half = [255u8, 255, 255, 255, 255, 255, 255, 255, 127]
+    var half = [255u8, 255, 255, 255, 127, 0, 0, 0, 0]
+    if usize.BITS == 64 { half = [255, 255, 255, 255, 255, 255, 255, 255, 127] }
     expect try from_bytes<Vec<Spot>>(most) is Err(NoSuchValue { .. })
     let spots: Vec<(Spot, ())> = from_bytes(half)?
     expect spots.len == isize.MAX as usize && to_bytes(spots) == half
