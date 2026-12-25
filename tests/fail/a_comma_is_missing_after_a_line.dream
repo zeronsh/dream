@@ -1,0 +1,29 @@
+const T: [[str]; 2] = [
+    ["a", "b"]
+    ["c", "d"]
+]
+
+fn f(a: i32, b: i32) -> i32 { a + b }
+
+fn main() needs Out {
+    let a = [
+        (1, 2)
+        (3, 4)
+    ]
+    let b = [
+        [1]
+        [2]
+    ]
+    let c = f(
+        1
+        2
+    )
+    let d = [
+        f(1, 2)
+        f(3, 4)
+        5
+    ]
+    let e = T[0]
+        [1]
+    Out.println("{T[1][0]} {a.len()} {b.len()} {c} {d.len()} {e}")
+}

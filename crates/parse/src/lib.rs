@@ -513,6 +513,10 @@ impl<'a> Parser<'a> {
             if self.eat(Comma) || self.at(close) || groups > 0 && self.at(GroupClose) || newlines && (self.eat(Semi) || self.cur.nl) || self.at(GroupOpen) {
                 continue;
             }
+            if !newlines && self.cur.nl && self.i > at && matches!(self.peek(), Ident | Int | Float | Str | StrHead | ByteStr | Char | Byte | LParen | LBracket | KwTrue | KwFalse | KwIf | KwMatch | KwMut | KwMove) {
+                self.report(Diag::error("E0010", self.prev, format!("a comma is missing after this line, before {}", Self::describe(self.cur))).insert_after(self.prev, ","));
+                continue;
+            }
             match self.stray(at) {
                 Some(Ok(())) if self.eat(Comma) || self.at(close) || newlines && self.cur.nl => continue,
                 Some(Err(())) => {}

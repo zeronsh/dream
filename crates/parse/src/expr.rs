@@ -305,6 +305,7 @@ impl Parser<'_> {
                         e = self.mk(ExprKind::Field(e, name), s);
                     }
                 }
+                LParen | LBracket if self.cur.nl && !self.cx.newlines && self.begins_a_row(e) => return Ok(e),
                 LParen if !self.line_break() => {
                     let args = self.call_args()?;
                     e = self.mk(ExprKind::Call { callee: e, args }, s);
@@ -329,6 +330,20 @@ impl Parser<'_> {
                 }
                 _ => return Ok(e),
             }
+        }
+    }
+    #[cold]
+    fn begins_a_row(&self, before: ExprId) -> bool {
+        match (self.peek(), self.ast.exprs[before].kind) {
+            (LParen, ExprKind::Tuple(_)) | (LBracket, ExprKind::Array(_)) => true,
+            (LBracket, _) => {
+                let (mut at, end) = (self.i + 1, self.tok().close_index());
+                while at < end && self.toks[at].kind != Comma {
+                    at = if self.toks[at].kind.is_open() { self.toks[at].close_index().max(at) + 1 } else { at + 1 };
+                }
+                at < end
+            }
+            _ => false,
         }
     }
     fn index(&mut self) -> R<ExprId> {

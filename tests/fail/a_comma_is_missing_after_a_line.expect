@@ -1,0 +1,43 @@
+error[E0010]: a comma is missing after this line, before `[`
+ --> tests/fail/a_comma_is_missing_after_a_line.dream:2:14
+  |
+2 |     ["a", "b"]
+  |              ^
+  = try: ["a", "b"],
+
+error[E0010]: a comma is missing after this line, before `(`
+  --> tests/fail/a_comma_is_missing_after_a_line.dream:10:14
+   |
+10 |         (1, 2)
+   |              ^
+   = try: (1, 2),
+
+error[E0010]: a comma is missing after this line, before `[`
+  --> tests/fail/a_comma_is_missing_after_a_line.dream:14:11
+   |
+14 |         [1]
+   |           ^
+   = try: [1],
+
+error[E0010]: a comma is missing after this line, before `2`
+  --> tests/fail/a_comma_is_missing_after_a_line.dream:18:9
+   |
+18 |         1
+   |         ^
+   = try: 1,
+
+error[E0010]: a comma is missing after this line, before `f`
+  --> tests/fail/a_comma_is_missing_after_a_line.dream:22:15
+   |
+22 |         f(1, 2)
+   |               ^
+   = try: f(1, 2),
+
+error[E0010]: a comma is missing after this line, before `5`
+  --> tests/fail/a_comma_is_missing_after_a_line.dream:23:15
+   |
+23 |         f(3, 4)
+   |               ^
+   = try: f(3, 4),
+
+6 errors; `dream explain E0010` tells more
