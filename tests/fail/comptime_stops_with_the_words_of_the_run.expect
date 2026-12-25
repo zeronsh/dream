@@ -1,0 +1,10 @@
+error[E0903]: index out of bounds
+ --> tests/fail/comptime_stops_with_the_words_of_the_run.dream:6:19
+  |
+1 | fn third(xs: [u8]) -> u8 { xs[3] }
+  |                            ----- it stopped here
+...
+6 |     Out.println("{comptime third([1, 2])}")
+  |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0903` tells more

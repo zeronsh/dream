@@ -69,7 +69,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Failed(_) => f.write_str("evaluation failed with an error value"),
-            Error::Trapped(c, _) => write!(f, "evaluation trapped: {c}"),
+            Error::Trapped(c, _) => f.write_str(c.reason()),
             Error::Undefined(s) => write!(f, "evaluation is undefined: {s}"),
             Error::OutOfFuel => f.write_str("evaluation takes too long"),
             Error::OutOfMemory => f.write_str("evaluation needs too much memory"),

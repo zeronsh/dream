@@ -1,6 +1,9 @@
 error[E0903]: not possible at compile time: the program uses the variable `a_variable_read_too_early.count`, which exists only while it runs
  --> tests/fail/foreign/a_variable_read_too_early.dream:5:20
   |
+3 | foreign let count: u64 = 0
+  |             ----- it stopped here
+4 | 
 5 | const FIRST: u64 = count().load()
   |                    ^^^^^^^^^^^^^^
 

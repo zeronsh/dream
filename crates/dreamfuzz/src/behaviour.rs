@@ -25,20 +25,7 @@ pub struct Difference {
 }
 
 pub fn reason(code: TrapCode) -> &'static str {
-    match code {
-        TrapCode::Bounds => "index out of bounds",
-        TrapCode::Overflow => "integer overflow",
-        TrapCode::DivZero => "division by zero",
-        TrapCode::Assert => "assertion failed",
-        TrapCode::Unreachable => "entered unreachable code",
-        TrapCode::Shift => "shift amount out of range",
-        TrapCode::Cast => "value does not fit the target type",
-        TrapCode::StackOverflow => "stack overflow",
-        TrapCode::OutOfMemory => "out of memory",
-        TrapCode::Expect => "expected a value",
-        TrapCode::Unfit => "this processor has no fused multiply-add, which the program was compiled for",
-        TrapCode::Panic => "",
-    }
+    if code == TrapCode::Panic { "" } else { code.reason() }
 }
 
 fn first_other_line(what: &'static str, a: &[u8], b: &[u8]) -> Difference {

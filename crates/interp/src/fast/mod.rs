@@ -44,6 +44,7 @@ pub struct Vm<'m> {
     globals: Vec<u64>,
     pub limits: Limits,
     pub fuel: u64,
+    pub stopped_at: Span,
     host: Box<dyn Host + 'm>,
     hooked: FxHashSet<FuncId>,
     stacks: Vec<Stack>,
@@ -73,6 +74,7 @@ impl<'m> Vm<'m> {
             globals: vec![0; m.globals.len()],
             limits,
             fuel: limits.fuel,
+            stopped_at: Span::NONE,
             host,
             hooked: FxHashSet::default(),
             stacks: vec![],
@@ -163,6 +165,7 @@ impl<'m> Vm<'m> {
             Err(Stop::Memory) => Outcome::OutOfMemory,
             Err(Stop::Unsupported(s)) => Outcome::Unsupported(s),
         };
+        self.stopped_at = at;
         (o, at)
     }
     fn start(&mut self, f: FuncId, args: &[Val], at: &mut Span) -> Res<Result<Vec<Val>, Vec<Val>>> {

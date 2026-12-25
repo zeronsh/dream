@@ -1,6 +1,6 @@
 use dream_base::{SourceMap, Span};
 use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Stop, Val};
-use dream_ir::{Module, TrapCode};
+use dream_ir::Module;
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -133,23 +133,6 @@ impl Shared {
             states[i] = TEST_FAILED;
             true
         })
-    }
-}
-
-fn reason(code: TrapCode) -> &'static str {
-    match code {
-        TrapCode::Bounds => "index out of bounds",
-        TrapCode::Overflow => "integer overflow",
-        TrapCode::DivZero => "division by zero",
-        TrapCode::Assert => "assertion failed",
-        TrapCode::Unreachable => "entered unreachable code",
-        TrapCode::Shift => "shift amount out of range",
-        TrapCode::Cast => "value does not fit the target type",
-        TrapCode::StackOverflow => "stack overflow",
-        TrapCode::OutOfMemory => "out of memory",
-        TrapCode::Expect => "expected a value",
-        TrapCode::Panic => "explicit panic",
-        TrapCode::Unfit => "this processor has no fused multiply-add, which the program was compiled for",
     }
 }
 
@@ -511,7 +494,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
         Outcome::Trapped(code, at) => {
             let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| is_of_program(sources, *at)).unwrap_or(at);
             let place = sources.loc(at.lo).map_or(String::new(), |l| format!(" at {}:{}:{}", l.file.path.display(), l.line, l.col));
-            let said = if open_line.get() { String::new() } else { format!("panic: {}", said_by(&machine, thread.w[0]).as_deref().unwrap_or(reason(code))) };
+            let said = if open_line.get() { String::new() } else { format!("panic: {}", said_by(&machine, thread.w[0]).as_deref().unwrap_or(code.reason())) };
             eprint!("{said}{place}\n{where_from}");
             TRAPPED
         }

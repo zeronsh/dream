@@ -1,0 +1,7 @@
+fn third(xs: [u8]) -> u8 { xs[3] }
+
+fn main()
+    needs Out
+{
+    Out.println("{comptime third([1, 2])}")
+}

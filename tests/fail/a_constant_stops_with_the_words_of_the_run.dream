@@ -1,0 +1,12 @@
+fn share(all: u32, by: u32) -> u32 {
+    let rest = all % 7
+    rest / by
+}
+
+const SHARE: u32 = share(8, 0)
+
+fn main()
+    needs Out
+{
+    Out.println("{SHARE}")
+}

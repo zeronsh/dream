@@ -1,0 +1,10 @@
+error[E0903]: division by zero
+ --> tests/fail/a_constant_stops_with_the_words_of_the_run.dream:6:20
+  |
+3 |     rest / by
+  |     --------- it stopped here
+...
+6 | const SHARE: u32 = share(8, 0)
+  |                    ^^^^^^^^^^^
+
+1 error; `dream explain E0903` tells more

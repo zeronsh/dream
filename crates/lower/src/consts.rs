@@ -5,7 +5,7 @@ use crate::cx::*;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::{FxHashMap, List, SourceMap, Span};
+use dream_base::{Diag, FxHashMap, List, SourceMap, Span};
 use dream_interp::comptime::{self, Case, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
@@ -44,11 +44,12 @@ pub const READ_PACKAGE: i64 = 1 << 30;
 pub struct Failure {
     pub code: &'static str,
     pub span: Span,
+    pub stopped_at: Span,
     pub message: String,
 }
 impl Failure {
     fn plain(message: String) -> Failure {
-        Failure { code: "E0903", span: Span::NONE, message }
+        Failure { code: "E0903", span: Span::NONE, stopped_at: Span::NONE, message }
     }
 }
 struct Sandbox<'a> {
@@ -79,7 +80,7 @@ impl Sandbox<'_> {
                 Ok(0)
             }
             Err(message) => {
-                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, a[6] as u32), message: message.clone() });
+                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, a[6] as u32), stopped_at: Span::NONE, message: message.clone() });
                 Err(Stop::Unsupported(message))
             }
         }
@@ -258,14 +259,15 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
         let limits = Limits { fuel: FUEL, stack, ..Limits::default() };
         let refused = Rc::new(RefCell::new(None));
         let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
-        (comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape), refused)
+        let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
+        (image, refused, vm.stopped_at)
     };
-    let (image, refused) = match run(LITTLE_STACK) {
-        (Err(comptime::Error::Trapped(dream_ir::TrapCode::StackOverflow, _)), _) => run(Limits::default().stack),
+    let (image, refused, stopped_at) = match run(LITTLE_STACK) {
+        (Err(comptime::Error::Trapped(dream_ir::TrapCode::StackOverflow, _)), ..) => run(Limits::default().stack),
         done => done,
     };
     *called = image.is_err() && order.iter().any(|f| child.inst_of(*f).key.part == Part::Named);
-    let image = image.map_err(|e| refused.take().unwrap_or_else(|| Failure::plain(e.to_string())))?;
+    let image = image.map_err(|e| refused.take().unwrap_or_else(|| Failure { stopped_at, ..Failure::plain(e.to_string()) }))?;
     let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
     let mut copied: FxHashMap<u32, usize> = FxHashMap::default();
     let mut work: Vec<u32> = vec![];
@@ -325,7 +327,7 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
                 Ok(i) => Some(Arc::new(i)),
                 Err(f) => {
                     if !f.message.is_empty() {
-                        cx.error(f.code, if f.span.is_none() { span } else { f.span }, f.message);
+                        cx.tell(f, span);
                     }
                     None
                 }
@@ -339,6 +341,17 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
     let (id, more) = tracked(|| image.map(|i| import(cx, &i)));
     let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
     cx.store_const(key, id, reads)
+}
+impl Cx<'_> {
+    fn tell(&self, f: Failure, span: Span) {
+        let mut d = Diag::error(f.code, if f.span.is_none() { span } else { f.span }, f.message);
+        let file = if f.stopped_at.is_none() { None } else { self.sources.file_of(f.stopped_at.lo) };
+        let is_of_std = |module: &str| module == "std" || module.starts_with("std.");
+        if file.is_some_and(|i| !is_of_std(&self.sources.file(i).module)) && !self.sources.holds(d.span, f.stopped_at.lo) {
+            d = d.label(f.stopped_at, "it stopped here");
+        }
+        self.diags.lock().unwrap().push(d);
+    }
 }
 pub fn bytes_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<Vec<u8>, Failure> {
     let image = dream_base::crash::catch(|| evaluate(cx, key, ty)).map_err(Failure::plain)??;
