@@ -1,0 +1,155 @@
+struct Own { all: Vec<u64> }
+
+trait Take { fn take(mut self) -> Vec<u64> }
+
+impl Take for Own { fn take(mut self) -> Vec<u64> { replace(mut self.all, Vec.new()) } }
+
+trait Fill { fn fill(mut self, mut to: Vec<u64>) }
+
+impl Fill for Own { fn fill(mut self, mut to: Vec<u64>) { swap(mut self.all, mut to) } }
+
+trait Lend { fn lend(mut self, f: fn(mut Vec<u64>)) }
+
+impl Lend for Own { fn lend(mut self, f: fn(mut Vec<u64>)) { f(mut self.all) } }
+
+trait Hand { fn hand(mut self, f: fn(move Vec<u64>)) }
+
+impl Hand for Own {
+    fn hand(mut self, f: fn(move Vec<u64>)) { f(replace(mut self.all, Vec.new())) }
+}
+
+trait TakeAny<T> { fn take_any(mut self) -> Option<(u8, T)> }
+
+impl TakeAny<Vec<u64>> for Own {
+    fn take_any(mut self) -> Option<(u8, Vec<u64>)> { Some((1, replace(mut self.all, Vec.new()))) }
+}
+
+trait TakeOwn {
+    type Item
+    fn take_own(mut self) -> Self.Item
+}
+
+impl TakeOwn for Own {
+    type Item = Vec<u64>
+    fn take_own(mut self) -> Vec<u64> { replace(mut self.all, Vec.new()) }
+}
+
+trait Grow {
+    fn more(mut self)
+        needs Alloc
+}
+
+impl Grow for Vec<u64> {
+    fn more(mut self)
+        needs Alloc
+    {
+        self.push(1)
+    }
+}
+
+trait Below: Take { fn n(self) -> usize }
+
+impl Below for Own { fn n(self) -> usize { self.all.len } }
+
+fn taken<E: Take>(mut e: E)
+    needs Alloc
+{
+    var all = e.take()
+    all.push(1)
+}
+
+fn taken_whole<E: Take>(move e: E)
+    needs Alloc
+{
+    var e = move e
+    var all = e.take()
+    all.push(1)
+}
+
+fn taken_below<E: Below>(mut e: E)
+    needs Alloc
+{
+    var all = e.take()
+    all.push(1)
+}
+
+fn filled<E: Fill>(mut e: E)
+    needs Alloc
+{
+    var all: Vec<u64> = []
+    e.fill(mut all)
+    all.push(1)
+}
+
+fn lent<E: Lend>(mut e: E)
+    needs Alloc
+{
+    e.lend(|mut all| all.push(1))
+}
+
+fn lent_and_kept<E: Lend>(mut e: E, mut kept: Vec<u64>)
+    needs Alloc
+{
+    e.lend(|mut all| swap(mut all, mut kept))
+    kept.push(1)
+}
+
+fn handed<E: Hand>(mut e: E)
+    needs Alloc
+{
+    e.hand(|move all| {
+        var all = move all
+        all.push(1)
+    })
+}
+
+fn any_taken<E: TakeAny<Vec<u64>>>(mut e: E)
+    needs Alloc
+{
+    if e.take_any() is Some((_, move all)) {
+        var all = move all
+        all.push(1)
+    }
+}
+
+fn own_taken<E: TakeOwn>(mut e: E)
+    needs Alloc
+    where E.Item: Grow
+{
+    var all = e.take_own()
+    all.more()
+}
+
+struct Holder<E> { e: E }
+
+impl<E: Take> Holder<E> {
+    fn go(mut self)
+        needs Alloc
+    {
+        var all = self.e.take()
+        all.push(1)
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var own = Own { all: [1, 2] }
+    own.all.push(3)
+    var whole = Own { all: [1, 2] }
+    whole.all.push(3)
+    var holder = Holder { e: Own { all: [1] } }
+    holder.e.all.push(3)
+    provide Alloc = Heap {}
+    taken(mut own)
+    taken_below(mut own)
+    filled(mut own)
+    lent(mut own)
+    var kept: Vec<u64> = []
+    lent_and_kept(mut own, mut kept)
+    handed(mut own)
+    any_taken(mut own)
+    own_taken(mut own)
+    holder.go()
+    taken_whole(move whole)
+}
