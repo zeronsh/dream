@@ -2,7 +2,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const LOADS_WORD_16: u32 = 0xf940_4000;
 const COPIES: u32 = 0xaa00_03e0;
+const STORES_WORD: u32 = 0xf900_0000;
+const LOADS_WORD: u32 = 0xf940_0000;
+const STORES_ANY: u32 = 0x3900_0000;
+const STORES_PAIR: u32 = 0xa900_0000;
+const LOADS_PAIR: u32 = 0xa940_0000;
+const STORES_ANY_PAIR: u32 = 0xa800_0000;
+const STORES_VECTORS: u32 = 0x2c00_0000;
 const THREAD: u32 = 27;
+const STACK: u32 = 31;
 const FUNCTION: u8 = 2;
 const SYMBOLS: u64 = 2;
 const RUNS: u64 = 4;
@@ -61,10 +69,29 @@ impl Image<'_> {
 }
 
 fn copies_of_the_thread(image: &Image, start: u64, end: u64) -> u32 {
-    let copies: Vec<(u32, u32)> = (start..end).step_by(4).filter_map(|a| image.at(a)).filter(|w| w & 0xffe0_ffe0 == COPIES).map(|w| (w >> 16 & 31, w & 31)).collect();
+    let code: Vec<u32> = (start..end).step_by(4).filter_map(|a| image.at(a)).collect();
+    let copies: Vec<(u32, u32)> = code.iter().filter(|w| **w & 0xffe0_ffe0 == COPIES).map(|w| (w >> 16 & 31, w & 31)).collect();
+    let words = |what: u32| code.iter().filter(move |w| **w & 0xffc0_03e0 == what | STACK << 5).map(|w| (w >> 10 & 0xfff, w & 31));
+    let pairs = |what: u32| code.iter().filter(move |w| **w & 0xffe0_03e0 == what | STACK << 5).flat_map(|w| [(w >> 15 & 0x3f, w & 31), ((w >> 15 & 0x3f) + 1, w >> 10 & 31)]);
+    let kept: Vec<(u32, u32)> = words(STORES_WORD).chain(pairs(STORES_PAIR)).collect();
+    let read: Vec<(u32, u32)> = words(LOADS_WORD).chain(pairs(LOADS_PAIR)).collect();
+    let while_it_moves = code.iter().filter(|w| **w & 0xfe40_03e0 == STORES_ANY_PAIR | STACK << 5 && **w & 0xffe0_0000 != STORES_PAIR).flat_map(|w| [w >> 15 & 0x7f, (w >> 15 & 0x7f) + 1]);
+    let vectors = code.iter().filter(|w| **w & 0x3e40_03e0 == STORES_VECTORS | STACK << 5).flat_map(|w| {
+        let from = (w >> 15 & 0x7f) << (w >> 30);
+        from / 2..(from + (2 << (w >> 30))).div_ceil(2)
+    });
+    let of_other_sizes = code.iter().filter(|w| **w & 0x3b40_03e0 == STORES_ANY | STACK << 5 && **w & 0xffc0_0000 != STORES_WORD).flat_map(|w| {
+        let size = if w >> 26 & 1 == 1 && w >> 23 & 1 == 1 { 4 } else { w >> 30 };
+        let from = (w >> 10 & 0xfff) << size;
+        [from / 8, (from + (1 << size) - 1) / 8]
+    });
+    let others: BTreeSet<u32> = while_it_moves.chain(vectors).chain(of_other_sizes).collect();
     let mut held = 1 << THREAD;
     loop {
-        let more = copies.iter().filter(|(from, _)| held >> from & 1 == 1).fold(held, |held, (_, to)| held | 1 << to);
+        let holds = |r: u32| held >> r & 1 == 1;
+        let lies_at = |place: u32| !others.contains(&place) && kept.iter().any(|k| k.0 == place) && kept.iter().all(|k| k.0 != place || holds(k.1));
+        let from_registers = copies.iter().filter(|(from, _)| holds(*from)).map(|(_, to)| *to);
+        let more = from_registers.chain(read.iter().filter(|(place, _)| lies_at(*place)).map(|(_, to)| *to)).fold(held, |held, to| held | 1 << to);
         if more == held {
             return held;
         }
