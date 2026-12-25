@@ -2,7 +2,7 @@
 
 A programming language with its own compiler. The goal: software as fast as the hardware allows, and as safe as that speed permits.
 
-**This is an early preview (0.1).** The language still changes, and there will be bugs. Don't build anything on it yet that you can't afford to rewrite.
+**This is an early preview (0.2).** The language still changes, and there will be bugs. Don't build anything on it yet that you can't afford to rewrite.
 
 ## Install
 
@@ -18,7 +18,7 @@ Windows (x86-64), in PowerShell:
 irm https://github.com/zeronsh/dream/releases/latest/download/install.ps1 | iex
 ```
 
-This puts one file, `dream`, into `~/.dream/bin` and adds that folder to your `PATH`. The first run prepares the standard library, which takes a second or two and about 450 MB of disk. To uninstall, delete `~/.dream`.
+This puts one file, `dream`, into `~/.dream/bin` and adds that folder to your `PATH`. The first run prepares the standard library, which takes a second or two and about 30 MB of disk. To uninstall, delete `~/.dream`.
 
 ```sh
 dream new hello
