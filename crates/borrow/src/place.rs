@@ -186,6 +186,9 @@ impl<'a> Checker<'a> {
     }
     fn given_place(&mut self, e: ExprId) -> Place {
         let given = self.expr(e);
+        if self.has_no_origin(given.top) {
+            self.of_no_origin.insert(e.0 as usize);
+        }
         let val = self.inside(Val { owned: Set::EMPTY, ..given });
         Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: given.top, val: Val { home: given.home, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced: false, expr: e }
     }

@@ -33,7 +33,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     Mode::Mut => self.changeable_sequence(iter),
                     _ => self.sequence(iter),
                 };
-                let p = if mode == Mode::Move { self.stays_as_it_is(iter, p, l, body) } else { p };
+                let p = match (mode, self.kind(iter)) {
+                    (Mode::Move, _) => self.stays_as_it_is(iter, p, l, body),
+                    (Mode::Read, ExprKind::Coerce(Coercion::ArrayToSlice, x)) => self.kept_from_changes(x, p, l),
+                    (Mode::Read, _) => self.kept_from_changes(iter, p, l),
+                    _ => p,
+                };
                 let adopts = self.adopts(iter, mode, p);
                 let depth = self.scopes.len();
                 let (c, p) = if adopts && self.is_left_to_us(iter, l, loose) { self.keep_the_rest(c, p, l) } else { (c, p) };

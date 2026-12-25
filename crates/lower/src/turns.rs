@@ -195,6 +195,23 @@ fn once_for<T, K: Copy + Eq + std::hash::Hash>(of: &Kept<T, K>, d: K, make: impl
     v
 }
 
+fn is_number(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never)
+}
+fn may_copy_before(b: &Body) -> bool {
+    fn acts(b: &Body, e: ExprId) -> bool {
+        let mut found = matches!(b.exprs[e].kind, ExprKind::Call { .. } | ExprKind::Assign { .. } | ExprKind::AssignOp { .. } | ExprKind::Interp { .. });
+        scan::children(b, e, &mut |x| found = found || acts(b, x));
+        found
+    }
+    b.closures.iter().any(|c| c.captures.iter().any(|x| x.mode == Mode::Mut))
+        || b.exprs.iter().any(|x| match x.kind {
+            ExprKind::Call { .. } => matches!(x.ty.kind(), TyKind::MutRef(_)),
+            ExprKind::Assign { place, value } => !is_number(b.exprs[value].ty) && matches!(b.exprs[value].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Coerce(..)) && acts(b, place),
+            _ => false,
+        })
+}
+
 fn within(b: &Body, e: ExprId, each: &mut dyn FnMut(ExprId)) {
     each(e);
     scan::children(b, e, &mut |x| within(b, x, each));
@@ -383,7 +400,7 @@ impl<'a> Cx<'a> {
         })
     }
     pub fn copied_before(&self, d: DefId) -> Arc<dream_base::BitSet> {
-        once_for(&self.turns.copied_before, d, || match self.bodies.body(d).is_some_and(|b| b.closures.iter().any(|c| c.captures.iter().any(|x| x.mode == Mode::Mut))) {
+        once_for(&self.turns.copied_before, d, || match self.bodies.body(d).is_some_and(may_copy_before) {
             true => self.turns.regions.copied_before(d),
             false => dream_base::BitSet::default(),
         })

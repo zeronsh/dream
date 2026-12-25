@@ -1622,7 +1622,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Turn::Place => self.place(x),
                 _ => {
                     let v = self.eval(x, None);
-                    self.settle(v, l)
+                    let v = self.settle(v, l);
+                    self.kept_from_changes(x, v, l)
                 }
             }
         });
@@ -1808,7 +1809,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.dead_place(l);
                 }
                 let p = match p {
-                    Place::Mem(_) => p,
+                    Place::Mem(_) => self.kept_from_changes(a, p, al),
                     _ => self.settle(p, al),
                 };
                 let (ptr, n, _) = self.elements(p, al);
