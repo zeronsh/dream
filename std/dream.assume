@@ -2064,14 +2064,10 @@ std.lock.is_in_ring: aligned(s)
 std.lock.is_in_ring: ready(int_to_ptr(s), 1)
 std.lock.put_alone: the new value guards `parts(addr_of(ptr_load(gate).0), (HOLDERS - (v &% HOLDERS)) as usize, ALL)`
 std.lock.take_alone: ensures guarded(state_of(d), result)
-std.map.Map<K, V>.alter: alone(p, 1)
 std.map.Map<K, V>.clone: ready(ptr_cast(self.slots), m.whole())
 std.map.Map<K, V>.clone: ready(ptr_cast(self.tags), side_for(self.mask))
 std.map.Map<K, V>.entry: ensures inside(result, 1) && ready(result, 1)
-std.map.Map<K, V>.exchange: alone(p, 1)
 std.map.Map<K, V>.fetch: within(self.slots, at + (hash >> 8 &% 15) as usize)
-std.map.Map<K, V>.get_mut: alone(self.entry(seat), 1)
-std.map.Map<K, V>.get_or_insert: alone(self.entry(seat), 1)
 std.map.Map<K, V>.iter_mut: alone(p, 1)
 std.map.Map<K, V>.known: seat < self.mask + GROUP && seat < seats_for(self.mask, self.room)
 std.map.Map<K, V>.last: self.mask < MOST
@@ -2082,6 +2078,7 @@ std.map.Map<K, V>.shaped: Map keeps `mask < MOST && inside(slots, seats_for(mask
 std.map.Map<K, V>.side: ensures inside(result, count) && ready(result, count)
 std.map.Map<K, V>.slot: ensures inside(result, 1)
 std.map.Map<K, V>.taken: aligned(ptr_to_int(self.side((last + last / GROUP + 18 &% ~1) + at / GROUP * 2, 2)))
+std.map.Map<K, V>.value_at: alone(p, 1)
 std.map.Map<K, V>.whole: ensures owned(ptr_cast(self.slots), result) && inside(ptr_cast(self.slots), result) && ready(ptr_cast(self.slots), result) && within(ptr_cast(self.slots), 0) && aligned_to(ptr_to_int(self.slots), align_for())
 std.map.lane_of: lane < GROUP
 std.map.put_beside: inside(loose_cast(addr_of(ptr_load(slot).1)), 1)
