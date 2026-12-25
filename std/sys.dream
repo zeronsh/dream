@@ -2980,6 +2980,7 @@ pub fn is_ready(fd: usize, writing: bool) -> bool {
 @cold
 @noinline
 pub fn wait_until_ready(fd: usize, writing: bool) {
+    if on_wasm() { return wasm.sleep(1_000_000) }
     let watched = [fd as u64 & 0xffff_ffff | (if writing { 4u64 } else { 1 }) << 32]
     wait_for_files(slice_ptr(watched).address(), 1, FOREVER)
 }

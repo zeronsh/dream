@@ -59,13 +59,20 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
     }
     if host_hears(fd, bytes) { return true }
     if bytes.len == 0 { return true }
+    let end = write_whole(fd, bytes)
+    if end != 0 && fd == 1 { tell_lost_output(end) }
+    end == 0
+}
+
+@inline
+fn write_whole(fd: i32, bytes: [u8]) -> isize {
     let n = sys.write(fd as usize, slice_ptr(bytes).address(), bytes.len)
-    n == bytes.len as isize || write_rest(fd, bytes, n)
+    if n == bytes.len as isize { 0 } else { write_rest(fd, bytes, n) }
 }
 
 @cold
 @noinline
-fn write_rest(fd: i32, bytes: [u8], first: isize) -> bool {
+fn write_rest(fd: i32, bytes: [u8], first: isize) -> isize {
     var at = slice_ptr(bytes).address()
     var left = bytes.len
     var n = first
@@ -75,10 +82,9 @@ fn write_rest(fd: i32, bytes: [u8], first: isize) -> bool {
         } else if n > 0 {
             at +%= n as usize
             left -%= n as usize
-            if left == 0 { return true }
+            if left == 0 { return 0 }
         } else if n != sys.INTERRUPTED {
-            if fd == 1 { tell_lost_output(n) }
-            return false
+            return if n < 0 { n } else { -5 }
         }
         n = sys.write(fd as usize, at, left)
     }
@@ -92,11 +98,13 @@ fn tell_lost_output(error: isize) {
     const NO_QUOTA: isize = -122
     if error == BROKEN_PIPE { return }
     let is_full = error == NO_SPACE || error == NO_QUOTA
-    write_err(if is_full {
+    let text = if is_full {
         "error: the output is cut off: no space left on device\n"
     } else {
         "error: the output is cut off: the device failed\n"
-    })
+    }
+    if on_bare() { panic(text) }
+    if !host_hears(2, str_bytes(text)) { write_whole(2, str_bytes(text)) }
 }
 
 pub fn write_err(text: str) {
