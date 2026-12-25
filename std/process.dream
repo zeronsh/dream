@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, fn_addr, int_to_ptr, on_android, on_arm, on_bsd, on_freebsd, on_windows,
-    slice_from_raw, slice_ptr
+    slice_from_raw, slice_ptr, thread_ptr
 }
 use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
@@ -874,7 +874,7 @@ fn finish(number: usize, leads: bool, grace: u64) -> (Ending, Usage) {
     }
     sys.tell_process(number, leads, Signal.Kill.number() as usize)
     let done = collect(number, true) else { None }
-    done.or((Code(0), Usage {}))
+    done.or((Signal(9), Usage {}))
 }
 
 fn begin_child(
@@ -1439,6 +1439,17 @@ test "children are asked to stop and then made to" {
     expect try Proc.tell(paused, Terminate) is Err(NotFound)
     let (ending, usage) = Proc.wait_in_full(move paused)?
     expect ending == Code(0) && (usage.peak_memory > 10000 || on_freebsd()) && !usage.dumped
+}
+
+test "a program that was told to ignore the ends of its children still knows them" {
+    if on_windows() || on_bsd() { return }
+    provide Proc = OsProc {}
+    let ignored = [1usize, 0, 0, 0]
+    sys.linux(13, 17, slice_ptr(ignored).address(), 0, 8, 0, 0)
+    thread_ptr().add(sys.SETTLED_SIGNALS_WORD).store(0)
+    expect Proc.run(["sh", "-c", "exit 7"])?.code == 7
+    expect Proc.wait(Proc.start(["sh", "-c", "exit 3"])?)? == Code(3)
+    expect Proc.stop(Proc.start(["sleep", "30"])?) == Signal(15)
 }
 
 test "output of one child is the input of the next" {
