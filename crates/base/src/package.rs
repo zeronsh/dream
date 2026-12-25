@@ -1,6 +1,8 @@
 use crate::content::Kept;
 use crate::hash::{Hash128, StableHasher};
+use crate::FxHashSet;
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use crate::system::{Facts, open_plain};
 use std::path::{Component, Path, PathBuf};
 use crate::Text;
@@ -73,6 +75,29 @@ pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
     }
     names.sort_unstable();
     Ok(names)
+}
+
+#[derive(Default)]
+pub struct Spellings(Mutex<BTreeMap<PathBuf, Option<Arc<FxHashSet<OsString>>>>>);
+impl Spellings {
+    pub fn is_as_on_disk(&self, folder: &Path, file: &Path) -> bool {
+        let Ok(within) = file.strip_prefix(folder) else { return true };
+        let mut at = folder.to_owned();
+        within.iter().all(|name| {
+            let is_there = self.names(&at).is_none_or(|names| names.contains(name));
+            at.push(name);
+            is_there
+        })
+    }
+    fn names(&self, folder: &Path) -> Option<Arc<FxHashSet<OsString>>> {
+        let known = self.0.lock().unwrap().get(folder).cloned();
+        known.unwrap_or_else(|| {
+            let folder_or_here = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+            let names = std::fs::read_dir(folder_or_here).and_then(|all| all.map(|e| Ok(e?.file_name())).collect::<std::io::Result<_>>()).ok().map(Arc::new);
+            self.0.lock().unwrap().insert(folder.to_owned(), names.clone());
+            names
+        })
+    }
 }
 
 struct Below {

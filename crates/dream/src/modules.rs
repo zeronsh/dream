@@ -45,6 +45,7 @@ pub fn is_other_std(directory: &Path) -> bool {
 
 pub const PRELUDE: &str = "std.prelude";
 
+use dream_base::package::Spellings;
 pub use dream_base::package::{FileState, Package, Stamp};
 
 pub fn proven_by(file: &Path) -> Option<PathBuf> {
@@ -77,6 +78,7 @@ pub struct Loader {
     prebuilt: bool,
     requested: FxHashSet<String>,
     texts: Texts,
+    spellings: Spellings,
     access: Option<Access>,
     opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
@@ -136,7 +138,7 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), access: None, opened: None, whole_packages: false, loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -237,6 +239,7 @@ impl Loader {
         let (root, prebuilt, texts) = (&self.root, self.prebuilt, &self.texts);
         let std_override = self.std_override.as_deref();
         let packages = &self.loaded.sources.packages;
+        let spellings = &self.spellings;
         let results = par_map(wanted.len(), 4, |i| {
             let mut stamps = vec![];
             let mut segments = &wanted[i][..];
@@ -247,8 +250,8 @@ impl Loader {
                     break;
                 }
                 let member = if is_std { None } else { packages.member_of(&segments[0]) };
-                let path = match (member.map(|m| m.place_of(&module)), std_override) {
-                    (Some(Place::Loose(path)), _) => path,
+                let (folder, path) = match (member.map(|m| m.place_of(&module)), std_override) {
+                    (Some(Place::Loose(path)), _) => (member.map_or(root.as_path(), |m| m.folder()), path),
                     (Some(Place::Kept(within)), _) => {
                         let kept = member.and_then(|m| Some((m.shown(&within).into(), m.kept()?))).filter(|k| k.1.listing.0.contains_key(&within));
                         if let Some((path, kept)) = kept {
@@ -265,13 +268,19 @@ impl Loader {
                         segments = shorter;
                         continue;
                     }
-                    (None, Some(place)) if is_std => place.join(segments[1..].join("/")).with_added_extension("dream"),
-                    (None, _) => root.join(segments.join("/")).with_added_extension("dream"),
+                    (None, Some(place)) if is_std => (place, place.join(segments[1..].join("/")).with_added_extension("dream")),
+                    (None, _) => (root.as_path(), root.join(segments.join("/")).with_added_extension("dream")),
                 };
                 let stamp = Stamp::of(&path);
                 let is_file = stamp.is_file();
                 stamps.push(stamp);
-                if is_file || texts.contains_key(&path) {
+                let is_open = texts.contains_key(&path);
+                if is_file && !is_open && !spellings.is_as_on_disk(folder, &path) {
+                    stamps.push(Stamp::of(path.parent().unwrap_or(folder)));
+                    segments = shorter;
+                    continue;
+                }
+                if is_file || is_open {
                     let lookup = match Loader::read(texts, &path) {
                         Ok(text) => Lookup::Module(module, Found { path, text }),
                         Err(message) => Lookup::Failed(message),
@@ -425,6 +434,27 @@ mod tests {
         };
         for _ in 0..20 {
             assert_eq!(user_modules(), ["main", "net.http", "util", "net.http.client"]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_module_is_found_under_its_own_spelling() {
+        let dir = std::env::temp_dir().join(format!("dream-spelling-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("engine")).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("main.dream", "use engine.Renderer\nuse engine.{Renderer as R, Other}\nuse Engine.renderer\nfn main() {}\n");
+        write("engine.dream", "pub use engine.renderer.Renderer\npub struct Other\n");
+        write("engine/renderer.dream", "pub struct Renderer { a: i32 }\n");
+        let loaded = load(&dir, &[(dir.join("main.dream"), "main".into())]);
+        let user: Vec<&str> = loaded.sources.files.iter().map(|f| &f.module[..]).filter(|m| !m.starts_with("std")).collect();
+        assert_eq!(user, ["main", "engine", "engine.renderer"]);
+
+        let spellings = Spellings::default();
+        let as_on_disk = |file: &str| spellings.is_as_on_disk(&dir, &dir.join(file));
+        assert!(as_on_disk("engine/renderer.dream") && as_on_disk("engine.dream"));
+        for other in ["engine/Renderer.dream", "Engine/renderer.dream", "ENGINE.dream", "engine/renderer.Dream"] {
+            assert!(!as_on_disk(other), "{other}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

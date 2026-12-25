@@ -214,15 +214,17 @@ fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, acc
     stamps.push(Stamp::of(&folder.join(LOCK)));
     let is_direct = |i: usize| graph.uses.iter().any(|u| u.1 == i);
     let mut globals = vec![];
+    let spellings = dream_base::package::Spellings::default();
+    let is_there = |s: &Stamp| s.state.is_some() && spellings.is_as_on_disk(modules_root, &s.path);
     for (i, c) in graph.packages.iter().enumerate() {
         if c.name == name {
             return Err(format!("`{name}` is this package itself, and a package that it uses depends on it: packages cannot depend on each other in a circle"));
         }
         let own_module = Stamp::of(&modules_root.join(&c.name).with_added_extension("dream"));
         let own_folder = Stamp::of(&modules_root.join(&c.name));
-        let is_taken = own_module.state.is_some() || own_folder.state.is_some() && !matches!(&c.content, Content::Folder(f) if dream_base::system::whole(f).ok() == dream_base::system::whole(&own_folder.path).ok());
+        let is_taken = is_there(&own_module) || is_there(&own_folder) && !matches!(&c.content, Content::Folder(f) if dream_base::system::whole(f).ok() == dream_base::system::whole(&own_folder.path).ok());
         let is_root = roots.contains(&c.name);
-        if is_direct(i) && own_module.state.is_some() && !is_root {
+        if is_direct(i) && is_there(&own_module) && !is_root {
             return Err(format!("{0} and the package `{1}` have the same name, so `use {1}` could mean both: rename the file, and with it the `use {1}` that mean it", own_module.path.display(), c.name));
         }
         stamps.extend([own_module, own_folder]);
