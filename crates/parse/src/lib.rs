@@ -287,7 +287,7 @@ impl<'a> Parser<'a> {
     }
     #[inline(always)]
     fn spanning(&self, s: Span) -> Span {
-        Span { lo: s.lo.min(self.prev.lo), hi: s.hi.max(self.prev.hi) }
+        s.to(self.prev)
     }
     #[inline(always)]
     fn bump(&mut self) -> Token {

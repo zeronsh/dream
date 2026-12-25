@@ -2039,7 +2039,8 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
     let length = format!("use units.Length\n{}", made.replace("x: i64 }", "x: Length }").replace("self.x +% by", "by"));
     let ghost = "ghost fn more(n: u32) -> bool { n > 0 }\n";
     let given = "use memory.given\n\nfn main()\n    needs Out\n{\n    Out.println(\"a\")\n}\n";
-    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 6] = [
+    let passed = "use part.given\n\nmacro named(input: Tokens) -> Code { quote { fn all() -> i64 $input } }\n\nnamed! {\n    {\n        fn mine() -> i64 { given(1) as i64 }\n        mine()\n    }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{all()}\")\n}\n";
+    let found: [(&str, Vec<(&str, String)>, Vec<(&str, String)>); 7] = [
         ("the only trusted module is no longer imported", vec![("main.dream", given.into()), ("memory.dream", "@trusted\npub fn given() -> u32 { 4 }\n".into())], vec![("main.dream", given.replace("use memory.given\n", "")), ("memory.dream", "@trusted\npub fn given() -> u32 { 4 }\n".into())]),
         ("a proof file declares `main`", vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", ghost.into())], vec![("main.dream", "fn one() {}\n".into()), ("main.proof.dream", format!("{ghost}\nghost fn main() {{}}\n"))]),
         (
@@ -2056,6 +2057,11 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
             "two imports change places, both files have errors",
             vec![("main.dream", "use one.{a}\nuse two.{b}\n\nfn main() {}\n".into()), ("one.dream", "pub fn a() { nothing_1() }\n".into()), ("two.dream", "pub fn b() { nothing_2() }\n".into())],
             vec![("main.dream", "use two.{b}\nuse one.{a}\n\nfn main() {}\n".into()), ("one.dream", "pub fn a() { nothing_1() }\n".into()), ("two.dream", "pub fn b() { nothing_2() }\n".into())],
+        ),
+        (
+            "a function inside of what a macro was given calls another file",
+            vec![("main.dream", passed.into()), ("part.dream", "pub fn given(n: u32) -> u32 { n }\n".into())],
+            vec![("main.dream", passed.into()), ("part.dream", "pub fn given(n: u32) -> u8 { n as u8 +% 1 }\n".into())],
         ),
         ("the type of a method that a macro made has one more field", vec![("main.dream", made.into())], vec![("main.dream", made.replace("x: i64 }", "x: i64, y: i64 }"))]),
     ];
