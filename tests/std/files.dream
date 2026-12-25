@@ -224,7 +224,7 @@ fn one_step(root: str, dice: u64) -> String
         0 | 1 => told(try Fs.save(a, text.bytes()))
         2 => told(try Fs.append_text(a, text))
         3 => told(try Fs.copy(a, b))
-        4 | 5 => if a.starts_with("{b}/") {
+        4 | 5 => if a.starts_with("{b}/") || b.starts_with("{a}/") && Fs.exists(b) {
             "said in several ways"
         } else {
             told(try Fs.rename(a, b))
