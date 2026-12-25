@@ -672,7 +672,24 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             _ => Err("`dream explain` takes one code".into()),
         };
     }
+    check_what_is_named(&o)?;
     Ok(Request::Run(o))
+}
+
+fn check_what_is_named(o: &Options) -> Result<(), String> {
+    let has_one = matches!(&o.inputs[..], [one] if !one.as_os_str().is_empty());
+    let wrong = match o.command {
+        Command::New if !has_one => "`dream new` takes one name: `dream new hello`, or `dream new --package json` for code that programs share",
+        Command::Reduce if !has_one => "`dream reduce` takes one file, and the command that fails after `--`",
+        Command::Highlight if !has_one => "`dream highlight` takes one file, or `-` for standard input",
+        Command::Ir if !has_one => "`dream ir` takes one file",
+        Command::Clean if o.inputs.len() > 1 => "`dream clean` takes one directory",
+        Command::Add if o.words.len() != 1 => "`dream add` takes one package: its name if it comes with the compiler, its folder (`../json`) or its address (`https://..`)",
+        Command::Remove if o.words.is_empty() => "`dream remove` needs the name of a package",
+        Command::Update if o.commit.is_some() && o.words.len() != 1 => "`--commit` is for one package: `dream update json --commit=v2.0.0`",
+        _ => return Ok(()),
+    };
+    Err(wrong.into())
 }
 
 #[cfg(test)]

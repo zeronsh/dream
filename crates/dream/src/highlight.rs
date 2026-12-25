@@ -23,7 +23,7 @@ fn from_compiler(path: &Path, text: Text) -> Option<Vec<Piece>> {
 }
 
 pub fn run(o: &Options) -> Result<ExitCode, String> {
-    let [input] = &o.inputs[..] else { return Err("`dream highlight` takes one file, or `-` for standard input".into()) };
+    let input = &o.inputs[0];
     let from_stdin = input.as_os_str() == "-";
     let mut text = String::new();
     if from_stdin {

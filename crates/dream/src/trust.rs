@@ -59,7 +59,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
             None => m.open.push(a),
         }
     }
-    if modules.is_empty() && (o.words.is_empty() || whole.as_ref().is_none_or(|w| !w.uses_packages())) {
+    if modules.is_empty() && o.words.is_empty() {
         println!("nothing in this program is `@trusted`: all of it is checked");
         if let Some(whole) = whole.filter(|w| w.uses_packages()) {
             println!();

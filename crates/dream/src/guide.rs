@@ -1,6 +1,5 @@
 use crate::{EXIT_FAILURE, diagnostics};
 use dream_base::{Symbol, similar::Closest};
-use std::io::Write as _;
 use std::process::ExitCode;
 
 pub struct Topic {
@@ -450,8 +449,7 @@ pub fn run(name: Option<&str>) -> ExitCode {
             }
         },
     };
-    let _ = std::io::stdout().write_all(text.as_bytes());
-    ExitCode::SUCCESS
+    diagnostics::print_text(&text)
 }
 
 #[cfg(test)]

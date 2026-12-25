@@ -1,7 +1,6 @@
 use crate::topics::{CHAPTERS, TOPICS, Topic};
 use crate::{EXIT_FAILURE, diagnostics};
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::process::ExitCode;
 
 fn normalize(code: &str) -> String {
@@ -66,8 +65,7 @@ pub fn run(code: Option<&str>) -> ExitCode {
             }
         },
     };
-    let _ = std::io::stdout().write_all(text.as_bytes());
-    ExitCode::SUCCESS
+    diagnostics::print_text(&text)
 }
 
 #[cfg(test)]

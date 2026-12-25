@@ -500,3 +500,29 @@ fn an_assert_that_is_checked_when_it_runs_is_listed() {
     let told = succeeds(&dir, &["build", "-O", "--emit=checks", "main.dream", "-o", "main"]);
     assert!(told.contains("main.dream:3:12 assert: n < 5\n") && !told.contains("main.dream:4:"), "{told}");
 }
+
+fn fails(dir: &Path, args: &[&str], status: i32, says: &str) {
+    let o = dream(dir, args);
+    let told = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.code() == Some(status) && told.contains(says), "dream {args:?} ended with {:?}: {told}", o.status);
+}
+
+const HELLO: &str = "fn main()\n    needs Out\n{\n    Out.println(\"hello\")\n}\n";
+
+#[test]
+fn a_command_line_that_names_too_little_or_too_much_ends_with_2() {
+    let dir = fresh("named");
+    std::fs::write(dir.join("main.dream"), HELLO).unwrap();
+    for args in [&["new"][..], &["new", ""], &["new", "a", "b"], &["add"], &["add", "html", "http"], &["remove"], &["reduce"], &["highlight", "main.dream", "main.dream"], &["update", "--commit=v1"]] {
+        fails(&dir, args, 2, "`dream help` shows how to use it");
+    }
+    assert!(!dir.join("dream.toml").exists() && !dir.join("src").exists());
+    fails(&dir, &["trust", "nowhere.dream"], 1, "no module `nowhere.dream`");
+    if Path::new("/dev/full").exists() {
+        for args in [&["help"][..], &["--version"], &["guide"], &["explain", "E0001"]] {
+            let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+            let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).stdout(full).output().unwrap();
+            assert!(o.status.code() == Some(1) && String::from_utf8_lossy(&o.stderr).contains("cannot be written"), "{args:?}: {o:?}");
+        }
+    }
+}

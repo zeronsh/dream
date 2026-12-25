@@ -51,7 +51,7 @@ fn write_new(file: &Path, text: &str) -> Result<(), String> {
 }
 
 pub fn new(o: &Options) -> Result<ExitCode, String> {
-    let [folder] = &o.inputs[..] else { return Err("`dream new` takes one name: `dream new hello`, or `dream new --package json` for code that programs share".into()) };
+    let folder = &o.inputs[0];
     if std::fs::read_dir(folder).is_ok_and(|mut f| f.next().is_some()) || folder.is_file() {
         return Err(format!("{} exists already and is not empty", folder.display()));
     }
@@ -135,7 +135,7 @@ fn some(version: String) -> String {
 }
 
 pub fn add(o: &Options) -> Result<ExitCode, String> {
-    let [what] = &o.words[..] else { return Err("`dream add` takes one package: its name if it comes with the compiler, its folder (`../json`) or its address (`https://..`)".into()) };
+    let what = &o.words[0];
     let fetcher = packages::fetcher(o.access());
     let home = Home::of_here()?;
     let is_plain = name::check(what).is_ok();
@@ -195,9 +195,6 @@ pub fn update(o: &Options) -> Result<ExitCode, String> {
     if let Some(odd) = o.words.iter().find(|w| !manifest.dependencies.iter().any(|d| d.name == **w)) {
         let near = name::near(odd, manifest.dependencies.iter().map(|d| &d.name[..])).map_or(String::new(), |n| format!("; did you mean `{n}`?"));
         return Err(format!("{} does not list `{odd}`{near}", home.shown()));
-    }
-    if o.commit.is_some() && o.words.len() != 1 {
-        return Err("`--commit` is for one package: `dream update json --commit=v2.0.0`".into());
     }
     let fetcher = packages::fetcher(o.access());
     let lock = Lock::read(&home.folder)?;

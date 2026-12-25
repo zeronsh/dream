@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub fn run(o: &Options) -> Result<ExitCode, String> {
-    let [input] = &o.inputs[..] else { return Err("`dream ir` takes one file".into()) };
+    let input = &o.inputs[0];
     generate::check_target(o)?;
     let mut timings = Timings::start(o.time);
     let text = std::fs::read_to_string(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;

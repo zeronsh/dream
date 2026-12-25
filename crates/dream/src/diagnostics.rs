@@ -2,6 +2,7 @@ use crate::cli::{Color, Style};
 use dream_base::{Diag, FxHashSet, SourceMap, render};
 use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Mutex;
 
 const MOST_SHOWN: usize = 100;
@@ -274,6 +275,17 @@ pub fn why_nothing_is_written(panic: &str) -> Option<std::io::Error> {
     let why = panic.strip_prefix("failed printing to std")?;
     let code = why.rsplit_once("(os error ")?.1.strip_suffix(')')?;
     Some(std::io::Error::from_raw_os_error(code.parse().ok()?))
+}
+
+pub fn print_text(text: &str) -> ExitCode {
+    let mut out = std::io::stdout();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(why) if why.kind() != std::io::ErrorKind::BrokenPipe => {
+            failure(&format!("the output cannot be written: {why}"));
+            ExitCode::from(crate::EXIT_FAILURE)
+        }
+        _ => ExitCode::SUCCESS,
+    }
 }
 
 pub fn internal_error(what: &str) {

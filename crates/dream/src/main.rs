@@ -49,10 +49,7 @@ fn run() -> ExitCode {
     }
     let options = match request {
         Ok(cli::Request::Run(options)) => options,
-        Ok(cli::Request::Print(text)) => {
-            let _ = std::io::stdout().write_all(text.as_bytes());
-            return ExitCode::SUCCESS;
-        }
+        Ok(cli::Request::Print(text)) => return diagnostics::print_text(&text),
         Ok(cli::Request::Guide(topic)) => return guide::run(topic.as_deref()),
         Ok(cli::Request::Work) => return lsp::worker::run(),
         Ok(cli::Request::Make { bits }) => {
