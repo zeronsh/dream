@@ -1007,6 +1007,12 @@ pub fn digits_in(x: u64) -> Option<u64> {
 const TENS: [u64; 9] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000]
 
 @inline
+fn eight_are_digits(x: u64) -> bool {
+    let digits = x ^ 0x3030_3030_3030_3030
+    (digits +% 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080 == 0
+}
+
+@inline
 fn leading_digits(x: u64) -> (u64, usize)
     ensures result.1 <= 8
 {
@@ -1036,12 +1042,27 @@ pub fn more_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
     while b.len - i >= 8
         invariant from <= i && i <= b.len
     {
-        let (value, count) = leading_digits(b.read<u64>(i))
-        x = x *% TENS[count] +% value
-        i += count
-        if count < 8 { return (x, i) }
+        let word = b.read<u64>(i)
+        if !eight_are_digits(word) {
+            let (value, count) = leading_digits(word)
+            return (x *% TENS[count] +% value, i + count)
+        }
+        x = x *% 100_000_000 +% eight_values(word ^ 0x3030_3030_3030_3030)
+        i += 8
     }
-    digits(b, i, x)
+    last_digits(b, i, x)
+}
+
+@inline
+fn last_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
+    requires from <= b.len
+    ensures from <= result.1 && result.1 <= b.len
+{
+    let rest = b.len - from
+    if rest -% 3 > 5 || b.len < 8 { return digits(b, from, start) }
+    let (value, count) = leading_digits(b.read<u64>(b.len - 8) >> (8 - rest) * 8)
+    if count > rest { return (start, from) }
+    (start *% TENS[count] +% value, from + count)
 }
 
 @inline
@@ -1065,16 +1086,20 @@ pub fn short_f64(b: [u8], from: usize) -> Option<(f64, usize)>
         let point = end + 1
         let (value, count) = leading_digits(b.read<u64>(point))
         if count == 0 { return None }
-        all = all *% TENS[count] +% value
-        end = point + count
-        if count == 8 {
-            let (value, count) = leading_digits(b.read<u64>(end))
+        if count < 8 {
             all = all *% TENS[count] +% value
-            end += count
-            if count == 8 {
-                let (value, count) = leading_digits(b.read<u64>(end))
+            end = point + count
+        } else {
+            all = all *% 100_000_000 +% value
+            let (value, count) = leading_digits(b.read<u64>(point + 8))
+            if count < 8 {
                 all = all *% TENS[count] +% value
-                end += count
+                end = point + 8 + count
+            } else {
+                all = all *% 100_000_000 +% value
+                let (value, count) = leading_digits(b.read<u64>(point + 16))
+                all = all *% TENS[count] +% value
+                end = point + 16 + count
             }
             if end - first > 20 { return None }
         }
@@ -1140,6 +1165,14 @@ fn scan_exponent(b: [u8], last: usize) -> (i64, usize)
     let minus = j < b.len && b[j] == b'-'
     if j < b.len && (b[j] == b'-' || b[j] == b'+') { j += 1 }
     let start = j
+    if b.len - j <= 8 {
+        let (e, end) = last_digits(b, j, 0)
+        return if end == start {
+            (0, last)
+        } else {
+            (if minus { -(e as i64) } else { e as i64 }, end)
+        }
+    }
     var e = 0i64
     while j < b.len && b[j] -% 48 < 10
         invariant start <= j && j <= b.len
