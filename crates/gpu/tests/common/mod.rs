@@ -210,7 +210,7 @@ pub fn has_doubles(m: &Module) -> bool {
 pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     let mut m = m.clone();
     let pointer = m.pointer();
-    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, ..Param::new(pointer) }; 2], ..Sig::default() };
+    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, align_log2: 2, ..Param::new(pointer) }; 2], ..Sig::default() };
     let narrow = m.narrow;
     let id = m.declare("shader", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, attrs: FuncAttrs { narrow, ..FuncAttrs::default() }, ..Function::default() };

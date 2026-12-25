@@ -8,6 +8,11 @@ pub enum Root {
     Slot(Slot),
     Global(GlobalId),
 }
+impl Root {
+    pub fn is_own(self) -> bool {
+        matches!(self, Root::Slot(_))
+    }
+}
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Place {

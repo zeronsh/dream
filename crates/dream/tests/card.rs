@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 4] = ["shaders", "shader_math", "shader_trouble", "gpu_lists"];
+const PROGRAMS: [&str; 5] = ["shaders", "shader_math", "shader_bytes", "shader_trouble", "gpu_lists"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -25,7 +25,7 @@ fn functions_run_on_a_card() {
         let mut run = Command::new(dir.join("program"));
         run.current_dir(&dir);
         if validates {
-            run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation");
+            run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation").env("VK_LAYER_ENABLES", "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT");
         }
         let o = run.output().unwrap();
         let said = String::from_utf8_lossy(&o.stdout).into_owned();
