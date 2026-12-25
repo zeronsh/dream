@@ -11,7 +11,7 @@ use std.memory.ready
 use std.num.Int
 use std.option.Option
 use std.rt.report
-use std.simd.{hits_from, hits_in_order, load_short, scan}
+use std.simd.{few_bytes, hits_from, hits_in_order, load_short, scan}
 use std.string.String
 use std.traits.{Clone, Default, Eq, Ord, Ordering, max, min}
 use std.vec.Vec
@@ -596,7 +596,7 @@ impl str {
                 yield b[i] as char
                 i += 1
             } else {
-                let (c, n) = decode_char(b, i)
+                let (c, n) = decode_text(b, i)
                 yield c
                 i += n
             }
@@ -606,7 +606,7 @@ impl str {
         let b = self.bytes()
         var i = 0usize
         while i < b.len {
-            let (c, n) = decode_char(b, i)
+            let (c, n) = decode_text(b, i)
             yield (i, c)
             i += n
         }
@@ -1079,6 +1079,37 @@ pub fn decode_char(b: [u8], i: usize) -> (char, usize)
     (char.REPLACEMENT, 1)
 }
 
+@inline
+fn decode_text(b: [u8], i: usize) -> (char, usize)
+    requires i < b.len
+    ensures result.1 > 0
+    ensures i + result.1 <= b.len
+{
+    if for_size() { return decode_char(b, i) }
+    let first = b[i] as u32
+    if first < 0x80 { return (first as char, 1) }
+    let left = b.len - i
+    if left >= 2 && first < 0xe0 {
+        return (((first & 31) << 6 | b[i + 1] as u32 & 63) as char, 2)
+    }
+    if left >= 3 && first < 0xf0 {
+        let x = (first & 15) << 12 | (b[i + 1] as u32 & 63) << 6 | b[i + 2] as u32 & 63
+        return (x as char, 3)
+    }
+    decode_last(b, i)
+}
+
+@noinline
+fn decode_last(b: [u8], i: usize) -> (char, usize)
+    requires i < b.len
+    ensures result.1 > 0
+    ensures i + result.1 <= b.len
+{
+    if b.len - i < 4 { return (char.REPLACEMENT, 1) }
+    let tail = |k: usize| b[i + k] as u32 & 63
+    ((((b[i] & 7) as u32) << 18 | tail(1) << 12 | tail(2) << 6 | tail(3)) as char, 4)
+}
+
 fn char_start(b: [u8], end: usize) -> usize
     requires end > 0
     requires end <= b.len
@@ -1113,42 +1144,54 @@ pub fn broken_part(b: [u8]) -> usize {
     n
 }
 
+const HIGH_BITS: u64 = 0x8080_8080_8080_8080
+
 pub fn utf8_prefix(b: [u8]) -> usize
     ensures result <= b.len
 {
-    var i = scan(b, 0, |v| v)
-    if b.len - i >= 64 {
-        while i < 3 {
-            let (_, n) = decode_char(b, i)
-            if n == 1 && b[i] >= 0x80 { return i }
-            i += n
-        }
-        let (end, valid) = check_utf8(b, i)
-        if valid {
-            i = end
-            for back in 1..=3usize {
-                if b[end - back] >= 0xc0 {
-                    i = end - back
-                    break
-                }
+    var i = 0usize
+    if b.len < 35 {
+        if !for_size() && is_utf8(b) { return b.len }
+    } else {
+        i = first_mistake(b)
+        for back in 1..=3usize {
+            if i >= back && b[i - back] >= 0xc0 {
+                i -= back
+                break
             }
         }
     }
     while i < b.len
         invariant i <= b.len
     {
-        if b[i] < 0x80 {
-            i = scan(b, i, |v| v)
-        } else {
-            let (_, n) = decode_char(b, i)
-            if n == 1 { return i }
-            i += n
-        }
+        let (_, n) = decode_char(b, i)
+        if n == 1 && b[i] >= 0x80 { return i }
+        i += n
     }
     i
 }
 
-pub fn is_utf8(b: [u8]) -> bool { utf8_prefix(b) == b.len }
+pub fn is_utf8(b: [u8]) -> bool {
+    if for_size() { return utf8_prefix(b) == b.len }
+    if b.len >= 35 { return first_mistake(b) == b.len && !ends_inside(b) }
+    if b.len >= 19 && b.len <= 32 { return is_middle_utf8(b) }
+    var rest = b
+    while rest.len > 16 {
+        var middle = 16usize
+        for _ in 0..3 { if rest[middle] & 0xc0 == 0x80 { middle -= 1 } }
+        if !is_short_utf8(rest[..middle]) { return false }
+        rest = rest[middle..]
+    }
+    is_short_utf8(rest)
+}
+
+@inline
+fn ends_inside(b: [u8]) -> bool
+    requires b.len >= 3
+{
+    let n = b.len
+    b[n - 1] >= 0xc0 || b[n - 2] >= 0xe0 || b[n - 3] >= 0xf0
+}
 
 const SHORT: u8 = 1
 const LONG: u8 = 2
@@ -1243,16 +1286,14 @@ fn pairs<const N: usize>() -> Pairs<N> {
 }
 
 @inline
-fn mistakes<const N: usize>(pairs: Pairs<N>, p: ptr<u8>) -> Simd<u8, N>
-    requires N <= 64 && ready(p, N + 3)
-{
+fn mistakes<const N: usize>(
+    pairs: Pairs<N>,
+    three: Simd<u8, N>,
+    two: Simd<u8, N>,
+    one: Simd<u8, N>,
+    now: Simd<u8, N>
+) -> Simd<u8, N> {
     let nibble: Simd<u8, N> = Simd.splat(15)
-    let now = simd_load<u8, N>(p.add(3))
-    let (one, two, three) = (
-        simd_load<u8, N>(p.add(2)),
-        simd_load<u8, N>(p.add(1)),
-        simd_load<u8, N>(p)
-    )
     let pairs = simd_shuffle_bytes(pairs.lead_high, simd_shr(one, 4)) &
         simd_shuffle_bytes(pairs.lead_low, one & nibble) &
         simd_shuffle_bytes(pairs.next_high, simd_shr(now, 4))
@@ -1260,71 +1301,119 @@ fn mistakes<const N: usize>(pairs: Pairs<N>, p: ptr<u8>) -> Simd<u8, N>
     pairs ^ tails & Simd.splat(0x80)
 }
 
-@newer_cpu
-@noinline
-fn check_wide(b: [u8], from: usize) -> (usize, bool)
-    requires from >= 3 && from <= b.len
-    ensures 3 <= result.0 && result.0 <= b.len
+@inline
+fn mistakes_at<const N: usize>(pairs: Pairs<N>, b: [u8], at: usize) -> Simd<u8, N>
+    requires at >= 3 && at <= b.len && b.len - at >= N
 {
-    let p = slice_ptr(b)
-    let pairs = pairs<64>()
-    var wrong: Simd<u8, 64> = Simd.splat(0)
-    var i = from
-    while b.len - i >= 64
-        invariant 3 <= i && i <= b.len
-    {
-        let (before, here) = (simd_load<u8, 64>(p.add(i - 3)), simd_load<u8, 64>(p.add(i)))
-        if (before | here).mask64() != 0 { wrong = wrong | mistakes(pairs, p.add(i - 3)) }
-        i += 64
-    }
-    (i, wrong.lanes_eq(Simd.splat(0)).mask64() == u64.MAX)
+    mistakes(
+        pairs,
+        Simd.load(b[at - 3..]),
+        Simd.load(b[at - 2..]),
+        Simd.load(b[at - 1..]),
+        Simd.load(b[at..])
+    )
 }
 
-fn check_utf8(b: [u8], from: usize) -> (usize, bool)
-    requires from >= 3 && from <= b.len
-    ensures 3 <= result.0 && result.0 <= b.len
+@inline
+fn mistakes_at_start<const N: usize>(pairs: Pairs<N>, b: [u8]) -> Simd<u8, N>
+    requires N >= 16 && N <= 64 && b.len >= N
 {
-    let p = slice_ptr(b)
-    var i = from
-    if b.len - from >= 256 && is_known_newer_cpu() {
-        let (end, is_right) = check_wide(b, from)
-        if !is_right { return (end, false) }
-        i = end
+    let (none, now): (Simd<u8, N>, Simd<u8, N>) = (Simd.splat(0), Simd.load(b))
+    mistakes(pairs, none.slide(now, N - 3), none.slide(now, N - 2), none.slide(now, N - 1), now)
+}
+
+@inline
+fn two_words(low: u64, high: u64) -> Simd<u8, 16> {
+    Simd<u64, 2>.splat(low).with_lane(1, high).view_as()
+}
+
+@noinline
+fn is_short_utf8(b: [u8]) -> bool
+    requires b.len <= 16
+{
+    let n = b.len
+    let (low, high) = if n < 8 {
+        (few_bytes(b), 0u64)
+    } else if n == 8 {
+        (b.read<u64>(0), 0)
+    } else {
+        (b.read<u64>(0), b.read<u64>(n - 8) >> (8 * (16 - n)) as u32)
     }
-    if on_wasm() {
-        let pairs = pairs<16>()
-        var wrong: Simd<u8, 16> = Simd.splat(0)
-        while b.len - i >= 16
-            invariant 3 <= i && i <= b.len
-        {
-            let (before, here) = (simd_load<u8, 16>(p.add(i - 3)), simd_load<u8, 16>(p.add(i)))
-            if (before | here).mask() != 0 { wrong = wrong | mistakes(pairs, p.add(i - 3)) }
-            i += 16
-        }
-        return (i, wrong.lanes_eq(Simd.splat(0)).mask() == 0xffff)
-    }
-    let pairs = pairs<32>()
-    var wrong: Simd<u8, 32> = Simd.splat(0)
-    while b.len - i >= 64
-        invariant 3 <= i && i <= b.len
+    if (low | high) & HIGH_BITS == 0 { return true }
+    let wrong = mistakes<16>(
+        pairs(),
+        two_words(low << 24, high << 24 | low >> 40),
+        two_words(low << 16, high << 16 | low >> 48),
+        two_words(low << 8, high << 8 | low >> 56),
+        two_words(low, high)
+    )
+    !wrong.lanes_ne(Simd.splat(0)).any() && (n < 16 || !ends_inside(b))
+}
+
+fn is_middle_utf8(b: [u8]) -> bool
+    requires b.len >= 19 && b.len <= 32
+{
+    let last = b[b.len - 19..]
+    let (none, first): (Simd<u8, 16>, Simd<u8, 16>) = (Simd.splat(0), Simd.load(b))
+    let now: Simd<u8, 32> = first.join(Simd.load(last[3..]))
+    if now.mask() == 0 { return true }
+    let wrong = mistakes<32>(
+        pairs(),
+        none.slide(first, 13).join(Simd.load(last)),
+        none.slide(first, 14).join(Simd.load(last[1..])),
+        none.slide(first, 15).join(Simd.load(last[2..])),
+        now
+    )
+    !wrong.lanes_ne(Simd.splat(0)).any() && !ends_inside(b)
+}
+
+@inline
+fn first_mistake_by<const N: usize>(b: [u8]) -> usize
+    requires N >= 16 && N <= 64 && b.len >= N + 3
+    ensures result <= b.len
+{
+    let pairs = pairs<N>()
+    let none: Simd<u8, N> = Simd.splat(0)
+    var before: Simd<u8, N> = Simd.load(b)
+    if before.mask64() != 0 && mistakes_at_start(pairs, b).lanes_ne(none).any() { return 0 }
+    var i = N
+    while b.len - i >= 2 * N
+        invariant N <= i && i <= b.len
     {
-        let (before, first, second) = (
-            simd_load<u8, 32>(p.add(i - 3)),
-            simd_load<u8, 32>(p.add(i)),
-            simd_load<u8, 32>(p.add(i + 32))
-        )
-        if (before | first | second).mask() != 0 {
-            wrong = wrong | mistakes(pairs, p.add(i - 3)) | mistakes(pairs, p.add(i + 29))
+        let (first, second): (Simd<u8, N>, Simd<u8, N>) = (Simd.load(b[i..]), Simd.load(b[i + N..]))
+        if (before | first | second).mask64() != 0 {
+            let wrong = mistakes_at(pairs, b, i) | mistakes_at(pairs, b, i + N)
+            if wrong.lanes_ne(none).any() { return i }
         }
-        i += 64
+        before = second
+        i += 2 * N
     }
-    while b.len - i >= 32
-        invariant 3 <= i && i <= b.len
+    while i < b.len
+        invariant N <= i
     {
-        wrong = wrong | mistakes(pairs, p.add(i - 3))
-        i += 32
+        let at = min(i, b.len - N)
+        if mistakes_at(pairs, b, at).lanes_ne(none).any() { return i }
+        i = at + N
     }
-    (i, wrong.lanes_eq(Simd.splat(0)).mask() == 0xffff_ffff)
+    b.len
+}
+
+@newer_cpu
+@noinline
+fn first_mistake_wide(b: [u8]) -> usize
+    requires b.len >= 67
+    ensures result <= b.len
+{
+    first_mistake_by<64>(b)
+}
+
+fn first_mistake(b: [u8]) -> usize
+    requires b.len >= 35
+    ensures result <= b.len
+{
+    if b.len >= 256 && !for_size() && is_known_newer_cpu() { return first_mistake_wide(b) }
+    if on_wasm() { return first_mistake_by<16>(b) }
+    first_mistake_by<32>(b)
 }
 
 pub fn count_byte(b: [u8], wanted: u8) -> usize {
@@ -1396,26 +1485,58 @@ fn count_where(b: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize {
 pub fn end_of_chars(b: [u8], count: usize) -> usize
     ensures result <= b.len
 {
+    let last: Simd<i8, 32> = Simd.splat(-65)
     var left = count
     var i = 0usize
-    while b.len - i >= 32
+    var starts = 0u64
+    while b.len - i >= 64
         invariant i <= b.len
     {
-        let here = count_starts(b[i..i + 32])
+        let (first, second): (Simd<i8, 32>, Simd<i8, 32>) = (
+            Simd<u8, 32>.load(b[i..]).view_as(),
+            Simd<u8, 32>.load(b[i + 32..]).view_as()
+        )
+        starts = first.lanes_gt(last).mask() as u64 | (second.lanes_gt(last).mask() as u64) << 32
+        let here = starts.count_ones() as usize
         if here > left { break }
         left -= here
-        i += 32
+        starts = 0
+        i += 64
     }
-    while i < b.len && b[i] & 0xc0 == 0x80
+    while starts == 0 && b.len - i >= 8
         invariant i <= b.len
     {
+        let x = b.read<u64>(i)
+        starts = (~x >> 7 | x >> 6) & 0x0101_0101_0101_0101
+        let here = starts.count_ones() as usize
+        if here > left {
+            for _ in 0..left { starts &= starts -% 1 }
+            return min(i + starts.trailing_zeros() as usize / 8, b.len)
+        }
+        left -= here
+        starts = 0
+        i += 8
+    }
+    if starts != 0 {
+        for width in [32u32, 16, 8] {
+            let here = (starts & (1u64 << width) - 1).count_ones() as usize
+            if here <= left {
+                left -= here
+                starts >>= width
+                i += width as usize
+            }
+        }
+        for _ in 0..left { starts &= starts -% 1 }
+        return min(i + starts.trailing_zeros() as usize, b.len)
+    }
+    while i < b.len
+        invariant i <= b.len
+    {
+        if b[i] & 0xc0 != 0x80 {
+            if left == 0 { return i }
+            left -= 1
+        }
         i += 1
-    }
-    while i < b.len && left > 0
-        invariant i <= b.len
-    {
-        i += decode_char(b, i).1
-        left -= 1
     }
     i
 }
@@ -1751,6 +1872,66 @@ test "more ways to split" {
         "true".to_bool() == Some(true)
 }
 
+fn slow_prefix(b: [u8]) -> usize {
+    var i = 0usize
+    while i < b.len {
+        let (c, n) = decode_char(b, i)
+        if n == 1 && c == char.REPLACEMENT { return i }
+        i += n
+    }
+    i
+}
+
+test "nearly right texts of every length are judged as slowly" {
+    let marks = [
+        "a", "z", "~", "\u{0}", "\u{80}", "\u{7ff}", "\u{e9}", "\u{800}", "\u{ffff}", "\u{d7ff}",
+        "\u{e000}", "\u{fffd}", "\u{10000}", "\u{10ffff}", "\u{1f600}", "\u{40000}"
+    ]
+    var state = 11u64
+    for step in 0..200usize {
+        let len = if step < 140 { step } else { step * 3 - 280 }
+        for turn in 0..16u64 {
+            var text: Vec<u8> = []
+            let kinds = [4u64, 7, 12, 16][(turn & 3) as usize]
+            while text.len < len {
+                state = state *% 0x5851_f42d_4c95_7f2d +% 0x1405_7b7e_f767_814f
+                text.extend(marks[((state >> 33) % kinds) as usize].bytes())
+            }
+            if turn >= 4 {
+                state = state *% 0x5851_f42d_4c95_7f2d +% 0x1405_7b7e_f767_814f
+                let at = (state >> 40) as usize % (text.len + 1)
+                if at < text.len {
+                    text[at] = if turn < 10 { (state >> 32) as u8 } else { text[at] ^ 0x40 }
+                }
+            }
+            let part = text[(turn & 1) as usize * min(1, text.len)..min(len, text.len)]
+            let right = slow_prefix(part)
+            expect utf8_prefix(part) == right && is_utf8(part) == (right == part.len)
+            if part.len >= 67 {
+                let narrow = first_mistake_by<32>(part)
+                let wide = first_mistake_by<64>(part)
+                expect narrow <= right + 3 &&
+                    wide <= right + 3 &&
+                    (narrow == part.len) == (wide == part.len)
+                expect (narrow == part.len) ==
+                    (part.len - right <= 3 && !(right < part.len && is_wrong(part[right..])))
+            }
+        }
+    }
+}
+
+fn is_wrong(end: [u8]) -> bool
+    needs Alloc
+{
+    var whole = end.to_vec()
+    for more in [[0xa0u8, 0x80, 0x80], [0x90, 0x80, 0x80], [0x80, 0x80, 0x80]] {
+        whole.truncate(end.len)
+        whole.extend(more)
+        if slow_prefix(whole) > 0 { return false }
+    }
+    true
+}
+
 test "validation looks at every sequence" {
     let mark = "é日😀x".bytes()
     for a in 0xc0..256usize {
@@ -1782,6 +1963,23 @@ test "validation looks at every sequence" {
 
 test "nothing is repeated at once" {
     expect "".repeat(usize.MAX) == "" && "ab".repeat(0) == "" && "ab".repeat(3) == "ababab"
+}
+
+test "the end of so many characters" {
+    let text = "a\u{e9}\u{65e5}\u{1f600}z\u{20ac}\u{20ac}bcdefghij".repeat(9)
+    let b = text.bytes()
+    for end in 0..=b.len {
+        if !text.is_boundary(end) { continue }
+        let part = b[..end]
+        var (at, count) = (0usize, 0usize)
+        while at < end {
+            expect end_of_chars(part, count) == at
+            at += decode_char(part, at).1
+            count += 1
+        }
+        expect end_of_chars(part, count) == end && end_of_chars(part, usize.MAX) == end
+        expect count_starts(part) == count
+    }
 }
 
 test "counting" {
