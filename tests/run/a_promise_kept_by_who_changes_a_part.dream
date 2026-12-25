@@ -1,0 +1,66 @@
+struct Reader {
+    words: Vec<u64>
+    at: usize
+    seen: u64
+    invariant self.at < self.words.len
+}
+struct Shelf { readers: Vec<Reader> }
+
+impl Reader {
+    fn now(self) -> u64 { self.words[self.at] }
+}
+impl Shelf {
+    fn first(mut self) -> mut Reader
+        requires self.readers.len > 0
+    {
+        self.readers[0]
+    }
+}
+
+fn first(mut all: [Reader; 1]) -> mut Reader { all[0] }
+fn up(mut n: u64) { n += 1 }
+fn to_the_start(mut at: usize)
+    ensures at == 0
+{
+    at = 0
+}
+
+fn changes(mut all: [Reader; 1])
+    needs Alloc
+{
+    first(mut all).at = 0
+    first(mut all).seen += 1
+    up(mut first(mut all).seen)
+    to_the_start(mut first(mut all).at)
+    first(mut all).words.push(30)
+    if first(mut all).words is [mut word, ..] {
+        word = 7
+        word += 7
+        up(mut word)
+    }
+    first(mut all).words.reverse()
+    for mut word in mut first(mut all).words { word += 1 }
+    let seen = mut first(mut all).seen
+    seen = 9
+    first(mut all).words.push(30)
+}
+
+fn behind_an_option(mut all: Vec<Reader>)
+    needs Alloc
+{
+    (all.last_mut() else { return }).words.push(50)
+    (all.last_mut() else { return }).seen += 5
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var one = [Reader { words: [1, 2], at: 1, seen: 0 }]
+    changes(mut one)
+    let [reader] = move one
+    var all: Vec<Reader> = [move reader]
+    behind_an_option(mut all)
+    var shelf = Shelf { readers: move all }
+    if shelf.readers.len > 0 { shelf.first().words.push(5) }
+    if shelf.readers.len > 0 { shelf.first().at = 0 }
+    for r in shelf.readers { Out.println("{r.now()} {r.words:?} {r.seen}") }
+}

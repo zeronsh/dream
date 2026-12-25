@@ -9,10 +9,16 @@ error[E0710]: cannot prove the `invariant` of the `Outer` changed by the functio
    = missing: `self.a <= self.b`
    = counterexample, as far as is known here: self.a = 0, self.b = -1
 
-error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+error[E0710]: cannot prove the `invariant` of the `Small` changed here through a view, which must keep it at every step
   --> tests/fail/a_place_given_away_may_break_an_invariant.dream:20:5
    |
+ 4 |     invariant self.n < 10
+   |               ----------- this must hold
+...
 20 |     h.small().n = 20
    |     ^^^^^^^^^^^
+   = missing: `self.n < 10`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: self.n = 20
 
 2 errors; `dream explain E0710` tells more

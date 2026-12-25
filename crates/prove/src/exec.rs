@@ -116,6 +116,8 @@ pub struct Exec<'a, 'p> {
     pub gives: bool,
     runs_with: ExprId,
     items: FxHashMap<T, Items>,
+    wholes: FxHashMap<ExprId, T>,
+    steps: FxHashMap<ExprId, T>,
     pub asked: Vec<crate::memory::Asked>,
 }
 
@@ -193,6 +195,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             homes: vec![],
             runs_with: ExprId::NONE,
             items: FxHashMap::default(),
+            wholes: FxHashMap::default(),
+            steps: FxHashMap::default(),
             asked: vec![],
         };
         x.starts_with_memory();
@@ -713,9 +717,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
 
-    fn changed_unseen(&mut self, place: ExprId) {
+    fn changed_unseen(&mut self, place: ExprId, new: Option<T>) {
         if !self.o.memory.on {
-            return self.part_lent(place);
+            return self.part_lent(place, new);
         }
         let b = self.fr.body;
         let mut at = place;
@@ -748,28 +752,58 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn lent_unseen(&mut self, at: Span) {
         self.oblige(Arena::FALSE, Why::Unsupported(at, "this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name"));
     }
-    fn part_lent(&mut self, place: ExprId) {
+    fn remember_whole(&mut self, e: ExprId, v: T) {
+        let t = self.fr.ty(e);
+        if self.guarded && !self.o.memory.on && matches!(t.kind(), TyKind::MutRef(_)) && self.o.carries(t) {
+            self.wholes.insert(e, v);
+        }
+    }
+    fn step_of(&mut self, e: ExprId) -> Option<Vec<Proj>> {
+        Some(match self.fr.body.exprs[e].kind {
+            ExprKind::Field(a, i) => vec![self.o.field_proj(self.fr.ty(a), 0, i)],
+            ExprKind::Index(..) => vec![Proj::Index(*self.steps.get(&e)?)],
+            ExprKind::Coerce(Coercion::FromGhost | Coercion::ArrayToSlice, _) => vec![],
+            ExprKind::Coerce(Coercion::VecToSlice, a) => vec![Proj::VecSeq(self.o.vec_kind(self.fr.ty(a)))],
+            _ => return None,
+        })
+    }
+    fn part_lent(&mut self, place: ExprId, new: Option<T>) {
         let b = self.fr.body;
         if !self.guarded || self.o.memory.on && self.leads_to_memory(place) {
             return;
         }
-        let (mut at, mut promised) = (place, false);
-        while let ExprKind::Field(a, _) | ExprKind::Index(a, _) | ExprKind::Slice { base: a, .. } | ExprKind::Coerce(_, a) = b.exprs[at].kind {
+        let at = b.exprs[place].span;
+        let (mut e, mut promised, mut way, mut new) = (place, false, Some(vec![]), new);
+        while let ExprKind::Field(a, _) | ExprKind::Index(a, _) | ExprKind::Slice { base: a, .. } | ExprKind::Coerce(_, a) = b.exprs[e].kind {
             let t = self.fr.ty(a);
-            promised = promised || matches!(b.exprs[at].kind, ExprKind::Field(_, i) if self.is_promised(t, i));
+            promised = promised || matches!(b.exprs[e].kind, ExprKind::Field(_, i) if self.is_promised(t, i));
+            way = way.zip(self.step_of(e)).map(|(way, step)| [step, way].concat());
             if promised && matches!(t.kind(), TyKind::MutRef(_)) {
-                return self.lent_unseen(b.exprs[place].span);
+                let (Some(old), Some(steps), Some(v)) = (self.wholes.get(&a).copied(), way, new) else { return self.lent_unseen(at) };
+                let whole = self.o.put(old, &steps, v);
+                self.owe(whole, t, at, When::Lent, sym::EMPTY);
+                (way, new) = (Some(vec![]), Some(whole));
             }
-            at = a;
+            e = a;
         }
     }
-    fn opened(&mut self, pat: PatId, place: Option<&Place>, from: ExprId) {
+    fn part_lent_for_good(&mut self, place: ExprId, now: T, by_rows: bool) {
+        if self.guarded && !self.o.memory.on {
+            let t = self.fr.ty(place);
+            let n = self.changed(now, t, if by_rows && self.o.is_vec(t) { Change::Elements } else { self.lent(t) }, sym::EMPTY);
+            self.trust(n, t);
+            self.part_lent(place, Some(n));
+        } else {
+            self.part_lent(place, None);
+        }
+    }
+    fn opened(&mut self, pat: PatId, place: Option<&Place>, from: ExprId, now: T) {
         let b = self.fr.body;
         if !self.guarded || !b.lends(pat) {
             return;
         }
         if from.is_some() && place.is_none() {
-            self.part_lent(from);
+            self.part_lent_for_good(from, now, matches!(b.pats[pat].kind, PatKind::Seq { .. }));
         }
         if self.lends_a_part(pat, false, place.is_some()) {
             self.lent_unseen(b.pats[pat].span);
@@ -1193,8 +1227,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                         self.write(&p, n, x.span);
                     }
                     None => {
-                        ev!(self, a);
-                        self.changed_unseen(a);
+                        let v = ev!(self, a);
+                        if self.o.memory.on { self.changed_unseen(a, None) } else { self.part_lent_for_good(a, v, false) }
                         self.written_at_a_place(a, None, x.span);
                     }
                 }
@@ -1230,7 +1264,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     None => ev!(self, a),
                 };
                 let from = if mode == Mode::Mut { a } else { ExprId::NONE };
-                self.opened(p, if counts { None } else { place.as_ref() }, from);
+                self.opened(p, if counts { None } else { place.as_ref() }, from, v);
                 let c = self.o.pattern(&mut self.fr, p, v, if counts { None } else { place.as_ref() });
                 if counts && let Some(pl) = place {
                     self.stepped(&pl, v, self.fr.ty(a), x.span);
@@ -1241,6 +1275,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             ExprKind::Field(a, i) => {
                 self.looks_at_a_field(e);
                 let v = ev!(self, a);
+                self.remember_whole(a, v);
                 let p = self.o.field_proj(self.fr.ty(a), 0, i);
                 let r = self.o.get(v, p);
                 self.o.array_len(r, ty);
@@ -1254,6 +1289,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             ExprKind::Index(a, _) => {
                 let Some([v, i]) = self.pair(e) else { return JUNK };
                 let t = self.fr.ty(a);
+                self.steps.insert(e, i);
                 self.bounds(e, v, t, i);
                 let r = self.o.element(v, i);
                 if self.o.memory.on {
@@ -1415,7 +1451,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                     place => (v, place),
                 };
                 if mode == Mode::Mut && place.is_none() && b.arms[arms].iter().any(|a| b.lends(a.pat)) {
-                    self.part_lent(scrut);
+                    let by_rows = b.arms[arms].iter().all(|a| !b.lends(a.pat) || matches!(b.pats[a.pat].kind, PatKind::Seq { .. }));
+                    self.part_lent_for_good(scrut, v, by_rows);
                 }
                 self.flush();
                 let base = self.at;
@@ -1610,7 +1647,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                         }
                     }
                     None => {
-                        self.changed_unseen(place);
+                        self.changed_unseen(place, Some(ops[1].value));
                         if !self.o.memory.on {
                             self.owe(ops[1].value, self.fr.ty(place), x.span, When::Passed, sym::EMPTY);
                         }
@@ -1636,7 +1673,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 match p {
                     Some(p) => self.write(p, v, x.span),
                     None => {
-                        self.changed_unseen(place);
+                        self.changed_unseen(place, Some(v));
                         self.written_at_a_place(place, Some(v), x.span);
                     }
                 }
@@ -1666,8 +1703,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             if k == order::CALLEE {
                 return;
             }
-            if turn == Turn::Place && place.is_none() && !matches!(b.exprs[e].kind, ExprKind::Assign { .. } | ExprKind::AssignOp { .. }) {
-                self.part_lent(x);
+            if turn == Turn::Place && place.is_none() && !matches!(b.exprs[e].kind, ExprKind::Assign { .. } | ExprKind::AssignOp { .. } | ExprKind::Call { .. }) {
+                self.part_lent_for_good(x, value, false);
             }
             if out.len() <= k {
                 out.resize_with(k + 1, empty);
@@ -1704,7 +1741,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let mut at = base;
         let mut stale = vec![];
         for a in arms {
-            self.opened(a.pat, place, ExprId::NONE);
+            self.opened(a.pat, place, ExprId::NONE, v);
         }
         for (a, way) in crate::spec::ways(self.fr.body, arms) {
             let last = exhaustive && a.guard.is_none() && std::ptr::eq(a, arms.last().unwrap());
@@ -1783,7 +1820,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 if self.dead {
                     return;
                 }
-                self.opened(pat, place.as_ref(), init);
+                self.opened(pat, place.as_ref(), init, v);
                 let c = self.o.pattern(&mut self.fr, pat, v, place.as_ref());
                 self.begins(pat);
                 self.flush();
@@ -2154,7 +2191,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.trust_local(p.local);
             if p.pat.is_some() {
                 let place = Place { root: p.local, proj: vec![] };
-                self.opened(p.pat, (p.mode == Mode::Mut).then_some(&place), ExprId::NONE);
+                self.opened(p.pat, (p.mode == Mode::Mut).then_some(&place), ExprId::NONE, v);
                 let c = self.o.pattern(&mut self.fr, p.pat, v, (p.mode == Mode::Mut).then_some(&place));
                 self.assume(c);
             }
@@ -2348,6 +2385,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.contents_go(&given);
         }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
+        let failable = !matches!(fails.kind(), TyKind::ErrorSet(l) if l.is_empty());
         for (i, pl, t) in &outs {
             let n = match model.as_ref().and_then(|m| m.0) {
                 Some(v) if *i == 0 => v,
@@ -2359,8 +2397,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.comes_from(n, *t, &into, true);
             }
             self.trust(n, *t);
-            if let Some(pl) = pl {
-                self.write(pl, n, span);
+            match pl {
+                Some(pl) => self.write(pl, n, span),
+                None if failable => self.part_lent(args[*i].value, Some(n)),
+                None => {}
             }
         }
         if let Callee::Value(f) = callee {
@@ -2373,7 +2413,6 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         self.flush();
-        let failable = !matches!(fails.kind(), TyKind::ErrorSet(l) if l.is_empty());
         if failable {
             self.fail_at = Some(Failing { at: self.leaves_from(), env: if self.guarded { self.fr.env.clone() } else { vec![] } });
         }
@@ -2403,6 +2442,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         if trusted {
             self.promised(&sources, &old, &vals, result);
         }
+        let unseen: Vec<usize> = outs.iter().filter(|x| x.1.is_none()).map(|x| x.0).collect();
         if ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
             for (i, pl, t) in outs {
                 let within = self.o.is_vec(t) && !ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(m) if self.o.bare(m) == self.o.bare(t)));
@@ -2419,6 +2459,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             if trusted && for_any_content && !part {
                 self.promised(&sources, &old, &vals, result);
             }
+        }
+        for i in unseen {
+            self.part_lent(args[i].value, Some(vals[i]));
         }
         if let Some((def, targs)) = target
             && matches!(self.o.bare(ty).kind(), TyKind::Opaque(..))
@@ -2868,7 +2911,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     None => ev!(self, it),
                 };
                 let known = place.as_ref().filter(|_| mode == Mode::Mut && matches!(source, IterSource::Slice | IterSource::Array));
-                self.opened(pat, known, if mode == Mode::Mut { it } else { ExprId::NONE });
+                self.opened(pat, known, if mode == Mode::Mut { it } else { ExprId::NONE }, v);
                 iter = Some((pat, it, source, place, v));
             }
             _ => unreachable!(),
