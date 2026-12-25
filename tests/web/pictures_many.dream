@@ -1,0 +1,119 @@
+use gpu.web.{Buffer, Gpu, GpuError, Target, Texture}
+use gpu.web.{compute, render}
+use std.shader
+use std.shader.{At, Corner, Picture, Placed}
+use web.Screen
+
+struct Seen { row: u32, uv: [f32; 2] }
+
+@ordered
+struct Tint { add: [f32; 4], by: f32 }
+
+fn sum_of(a: Picture, b: Picture, x: u32, y: u32) -> [f32; 4] { a.texel(x, y) + b.texel(x, y) }
+
+fn all_of(a: Picture, b: Picture, c: Picture, d: Picture, x: u32, y: u32) -> [f32; 4] {
+    sum_of(a, b, x, y) + sum_of(c, d, x, y)
+}
+
+@shader.vertex
+fn told(c: Corner, places: [[f32; 2]], right: Picture, down: Picture, band: f32) -> Placed<Seen> {
+    let uv = places[c.vertex] * [right.texel(0, 0).r, down.texel(0, 0).g]
+    let y = 1.0 - (uv.y + band) * 2.0 / 3.0
+    Placed { at: [uv.x * 2.0 - 1.0, y, 0.0, 1.0], seen: Seen { row: right.size()[1], uv } }
+}
+
+@shader.fragment
+fn both(seen: Seen, below: Picture, under: Picture) -> [f32; 4] {
+    let x = (seen.uv.x * 4.0) as u32
+    [below.texel(x, seen.row).r + under.texel(x, 0).r, 0.0, 0.0, 1.0]
+}
+
+@shader.fragment
+fn three(seen: Seen, a: Picture, b: Picture, c: Picture) -> [f32; 3] {
+    let (x, y) = ((seen.uv.x * 4.0) as u32, (seen.uv.y * 2.0) as u32)
+    [a.sample_nearest(seen.uv).r, b.texel(x, y).g, c.sample_nearest(seen.uv).b]
+}
+
+@shader.fragment
+fn four(
+    seen: Seen,
+    a: Picture,
+    more: [Tint],
+    b: Picture,
+    c: Picture,
+    few: [f32],
+    by: f32,
+    d: Picture
+) -> [f32; 3] {
+    let (x, y) = ((seen.uv.x * 4.0) as u32, (seen.uv.y * 2.0) as u32)
+    let tint = more[x as usize % more.len]
+    (all_of(a, b, c, d, x, y) * tint.by * by + tint.add * few[y as usize % few.len]).rgb
+}
+
+@shader.kernel(8)
+fn gathered(
+    at: At,
+    a: Picture,
+    mut here: [f32; 4],
+    b: Picture,
+    by: [f32],
+    c: Picture,
+    wide: u32,
+    d: Picture
+) {
+    let (x, y) = (at.index % wide, at.index / wide)
+    here = all_of(a, b, c, d, x, y) * by[x as usize % by.len]
+    if x == a.size()[0] - 1 { here.a = sum_of(d, a, 0, y).a * 255.0 }
+}
+
+fn made(first: usize, width: usize = 4) -> Texture
+    needs Gpu, Alloc
+{
+    var bytes: Vec<u8> = []
+    for i in 0..width * 8 { bytes.push((first + i) as u8) }
+    Texture.of_pixels(width as u32, 2, bytes)
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out, Screen
+    fails GpuError
+{
+    Gpu.open()?
+    let (a, b) = (made(1), made(4))
+    defer a.destroy()
+    defer b.destroy()
+    let (c, d) = (made(16), made(40, 5))
+    defer c.destroy()
+    defer d.destroy()
+    let one = Texture.of_pixels(1, 1, [255, 0, 0, 255])
+    defer one.destroy()
+    let two = Texture.of_pixels(1, 2, [0, 255, 0, 255, 0, 255, 0, 255])
+    defer two.destroy()
+    var sums = Buffer.storage([[0.0f32; 4]; 8])
+    defer sums.destroy()
+    compute(|mut pass| pass.run(gathered.with(a, mut sums, b, [255.0f32, 510.0], c, 4, d)))
+    var got = [[0.0f32; 4]; 8]
+    sums.read(mut got)?
+    for row in got { Out.println("{row.map(|x| x.round() as u32):?}") }
+
+    let corners = [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
+    let tints = [
+        Tint { add: [0.2, 0.4, 0.0, 0.0], by: 1.0 },
+        Tint { add: [0.0, 0.0, 0.2, 0.4], by: 0.0 }
+    ]
+    for _ in 0..3 {
+        if Screen.next_frame() is None { break }
+        render(Target {}, |mut pass| {
+            pass.paint(told.with(corners, one, two, 0.0), both.with(a, b), 4, 1, Strip)
+            pass.paint(told.with(corners, one, two, 1.0), three.with(a, b, c), 4, 1, Strip)
+            pass.paint(
+                told.with(corners, one, two, 2.0),
+                four.with(a, tints, b, c, [1.0f32, 0.0], 1.0, d),
+                4,
+                1,
+                Strip
+            )
+        })
+    }
+    Out.println("drawn")
+}

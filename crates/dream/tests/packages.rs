@@ -605,7 +605,7 @@ fn public_functions(source: &str) -> BTreeMap<String, String> {
             c == '{' && depth == 0
         });
         let words: Vec<&str> = source[start..start + end.unwrap()].split_whitespace().collect();
-        let head = words.join(" ").replace("( ", "(").replace(" )", ")");
+        let head = words.join(" ").replace("shader.", "").replace("( ", "(").replace(" )", ")");
         found.insert(format!("{of}.{}", rest.split(['(', '<']).next().unwrap()), head);
     }
     found

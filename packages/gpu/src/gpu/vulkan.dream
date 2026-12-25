@@ -190,7 +190,7 @@ struct Slot {
     sets: Vec<VkDescriptorPool> = []
     set_pool: usize = 0
     set_count: u32 = 0
-    watched: [Watched; WATCHED] = [Watched {}; WATCHED]
+    watched: Vec<Watched> = []
     watches: usize = 0
     serial: u64 = 0
     is_sent: bool = false
@@ -461,6 +461,14 @@ fn family_of(c: usize, p: VkPhysicalDevice) -> u32?
     None
 }
 
+@noinline
+fn stores_in(vertices: u32, fragments: u32) -> VkPhysicalDeviceFeatures {
+    VkPhysicalDeviceFeatures {
+        vertexPipelineStoresAndAtomics: vertices,
+        fragmentStoresAndAtomics: fragments
+    }
+}
+
 fn start(core: usize) -> bool
     needs Alloc, Foreign
 {
@@ -509,26 +517,24 @@ fn start(core: usize) -> bool
     if has_name(known, host.as_bytes()) {
         can.share_host_memory = true
         names.push(host)
-        var limits = VkPhysicalDeviceExternalMemoryHostPropertiesEXT {}
-        var all = VkPhysicalDeviceProperties2 { pNext: addr_of_mut(mut limits).address() }
-        calls.vkGetPhysicalDeviceProperties2.call((look(c).physical, addr_of_mut(mut all)))
-        can.host_alignment = limits.minImportedHostPointerAlignment
     }
-    var about = VkPhysicalDeviceProperties {}
-    calls.vkGetPhysicalDeviceProperties.call((look(c).physical, addr_of_mut(mut about)))
-    let limits = about.limits
-    can.most_bytes = limits.maxStorageBufferRange as usize
-    can.most_lanes = min(limits.maxComputeWorkGroupInvocations, limits.maxComputeWorkGroupSize[0])
-    var floats = VkPhysicalDeviceFloatControlsProperties {}
+    var limits = VkPhysicalDeviceExternalMemoryHostPropertiesEXT {
+        minImportedHostPointerAlignment: can.host_alignment
+    }
+    let more = if can.share_host_memory { addr_of_mut(mut limits).address() } else { 0 }
+    var floats = VkPhysicalDeviceFloatControlsProperties { pNext: more }
     var all = VkPhysicalDeviceProperties2 { pNext: addr_of_mut(mut floats).address() }
     calls.vkGetPhysicalDeviceProperties2.call((look(c).physical, addr_of_mut(mut all)))
+    can.host_alignment = limits.minImportedHostPointerAlignment
     can.keep_nan = floats.shaderSignedZeroInfNanPreserveFloat32 != 0
-    var has = VkPhysicalDeviceFeatures {}
+    can.most_bytes = all.properties.limits.maxStorageBufferRange as usize
+    can.most_lanes = min(
+        all.properties.limits.maxComputeWorkGroupInvocations,
+        all.properties.limits.maxComputeWorkGroupSize[0]
+    )
+    var has = stores_in(0, 0)
     calls.vkGetPhysicalDeviceFeatures.call((look(c).physical, addr_of_mut(mut has)))
-    let used = VkPhysicalDeviceFeatures {
-        vertexPipelineStoresAndAtomics: has.vertexPipelineStoresAndAtomics,
-        fragmentStoresAndAtomics: has.fragmentStoresAndAtomics
-    }
+    let used = stores_in(has.vertexPipelineStoresAndAtomics, has.fragmentStoresAndAtomics)
     can.store_drawing = [
         used.vertexPipelineStoresAndAtomics != 0,
         used.fragmentStoresAndAtomics != 0
@@ -894,11 +900,23 @@ fn whole_image() -> VkImageSubresourceRange {
 fn fence_all(c: usize, into: VkCommandBuffer, images: [VkImageMemoryBarrier2])
     needs Foreign
 {
+    fence_before(c, into, images, ALL, ANY)
+}
+
+fn fence_before(
+    c: usize,
+    into: VkCommandBuffer,
+    images: [VkImageMemoryBarrier2],
+    stages: u64,
+    reads: u64
+)
+    needs Foreign
+{
     let all = VkMemoryBarrier2 {
         srcStageMask: ALL,
         srcAccessMask: WRITES,
-        dstStageMask: ALL,
-        dstAccessMask: ANY
+        dstStageMask: stages,
+        dstAccessMask: reads
     }
     let what = VkDependencyInfo {
         memoryBarrierCount: 1,
@@ -912,14 +930,7 @@ fn fence_all(c: usize, into: VkCommandBuffer, images: [VkImageMemoryBarrier2])
 fn show_to_host(c: usize, list: VkCommandBuffer)
     needs Foreign
 {
-    let all = VkMemoryBarrier2 {
-        srcStageMask: ALL,
-        srcAccessMask: WRITES,
-        dstStageMask: VK_PIPELINE_STAGE_2_HOST_BIT,
-        dstAccessMask: VK_ACCESS_2_HOST_READ_BIT
-    }
-    let what = VkDependencyInfo { memoryBarrierCount: 1, pMemoryBarriers: addr_of(all).address() }
-    look(c).calls.vkCmdPipelineBarrier2.call((list, addr_of(what)))
+    fence_before(c, list, [], VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT)
 }
 
 fn turned(image: VkImage, from: i32, to: i32) -> VkImageMemoryBarrier2 {
@@ -2407,6 +2418,19 @@ fn give_all<G>(
     }
 }
 
+fn remember(c: usize, slot: usize, watched: Watched) {
+    provide Alloc = in_heap(heap_of(c))
+    change(c, |mut c| {
+        let count = c.slots[slot].watches
+        if count == c.slots[slot].watched.len {
+            c.slots[slot].watched.push(watched)
+        } else {
+            c.slots[slot].watched[count] = watched
+        }
+        c.slots[slot].watches = count + 1
+    })
+}
+
 fn watch(core: usize, slot: usize, shader: Shader) -> VkDescriptorBufferInfo
     needs Foreign
 {
@@ -2422,10 +2446,7 @@ fn watch(core: usize, slot: usize, shader: Shader) -> VkDescriptorBufferInfo
     } else {
         Watched { key: shader.key(), at, room, troubles: shader.troubles }
     }
-    change(core, |mut c| {
-        c.slots[slot].watched[count] = watched
-        c.slots[slot].watches = count + 1
-    })
+    remember(core, slot, watched)
     room
 }
 

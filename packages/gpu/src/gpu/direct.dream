@@ -300,6 +300,12 @@ struct Turned { resource: usize, now: i32, rest: i32 }
 
 struct Watched { key: usize = 0, troubles: str = "" }
 
+struct Told {
+    watched: Vec<Watched> = []
+    watches: usize = 0
+    room: Chunk = Chunk {}
+}
+
 struct Made {
     first: usize
     second: usize
@@ -309,9 +315,6 @@ struct Made {
 }
 
 struct Slot {
-    watched: [Watched; WATCHED] = [Watched {}; WATCHED]
-    watches: usize = 0
-    told: Chunk = Chunk {}
     allocator: usize = 0
     list: usize = 0
     uploads: usize = 0
@@ -372,6 +375,7 @@ struct Core {
     staged: Vec<u8> = []
     fronts: Vec<Front> = []
     made: Vec<Made> = []
+    told: Vec<Told> = []
     card_root: usize = 0
 }
 
@@ -943,9 +947,10 @@ fn end(c: usize)
     await_number(c, look(c).sent)
     for d in look(c).dying { com_release(d.thing) }
     for m in look(c).made { com_release(m.at) }
+    for t in look(c).told { com_release(t.room.resource) }
     for s in look(c).slots {
         for chunk in s.chunks { com_release(chunk.resource) }
-        for thing in [s.told.resource, s.views, s.uploads, s.list, s.allocator] {
+        for thing in [s.views, s.uploads, s.list, s.allocator] {
             com_release(thing)
         }
     }
@@ -1733,42 +1738,50 @@ impl Shown for Texture {
 }
 
 fn look_at_troubles(c: usize, slot: usize) {
+    if slot >= look(c).told.len { return }
     let count = change(c, |mut c| {
-        let count = c.slots[slot].watches
-        c.slots[slot].watches = 0
+        let count = c.told[slot].watches
+        c.told[slot].watches = 0
         count
     })
     for i in 0..count {
-        let trouble = shader.word_at(look(c).slots[slot].told.at + i * 4)
-        if trouble != 0 { trouble_of(look(c).slots[slot].watched[i].troubles, trouble) }
+        let trouble = shader.word_at(look(c).told[slot].room.at + i * 4)
+        if trouble != 0 { trouble_of(look(c).told[slot].watched[i].troubles, trouble) }
     }
 }
 
 fn watch(c: usize, slot: usize, shader: Shader) -> u64
     needs Foreign
 {
-    let count = look(c).slots[slot].watches
-    let place = look(c).slots[slot].told.place
-    for i in 0..count {
-        let w = look(c).slots[slot].watched[i]
-        if w.key == shader.key() && shader.has_troubles(w.troubles) { return place + i as u64 * 4 }
+    provide Alloc = in_heap(heap_of(c))
+    while look(c).told.len < IN_FLIGHT { change(c, |mut c| c.told.push(Told {})) }
+    if look(c).told[slot].room.resource == 0 {
+        let room = make_chunk(c, WATCHED * 4, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
+        change(c, |mut c| c.told[slot].room = room)
     }
-    if count == WATCHED { return place + (WATCHED as u64 - 1) * 4 }
-    if look(c).slots[slot].told.resource == 0 {
-        let told = make_chunk(c, WATCHED * 4, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
-        change(c, |mut c| c.slots[slot].told = told)
+    let (count, room) = (look(c).told[slot].watches, look(c).told[slot].room)
+    for i in 0..count {
+        let w = look(c).told[slot].watched[i]
+        if w.key == shader.key() && shader.has_troubles(w.troubles) {
+            return room.place + i as u64 * 4
+        }
+    }
+    if count == WATCHED { return room.place + (WATCHED as u64 - 1) * 4 }
+    let watched = if count == WATCHED - 1 {
+        Watched {}
+    } else {
+        Watched { key: shader.key(), troubles: shader.troubles }
     }
     change(c, |mut c| {
-        c.slots[slot].watched[count] = if count == WATCHED - 1 {
-            Watched {}
+        if count == c.told[slot].watched.len {
+            c.told[slot].watched.push(watched)
         } else {
-            Watched { key: shader.key(), troubles: shader.troubles }
+            c.told[slot].watched[count] = watched
         }
-        c.slots[slot].watches = count + 1
+        c.told[slot].watches = count + 1
     })
-    let told = look(c).slots[slot].told
-    put_word(told.at + count * 4, 0)
-    told.place + count as u64 * 4
+    put_word(room.at + count * 4, 0)
+    room.place + count as u64 * 4
 }
 
 fn card_root(c: usize) -> usize

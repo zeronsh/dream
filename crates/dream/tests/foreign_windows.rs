@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
-const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 4] = ["direct.dream", "frames.dream", "paint.dream", "window_by_hand.dream"];
+const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 5] = ["direct.dream", "frames.dream", "paint.dream", "pictures_many.dream", "window_by_hand.dream"];
 
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
     let mut all: Vec<PathBuf> = files.filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
-    all.extend(["conventions", "packages/paint", "linux/frames"].map(|n| repository().join(format!("tests/foreign/{n}.dream"))));
+    all.extend(["conventions", "packages/paint", "linux/frames", "linux/pictures_many"].map(|n| repository().join(format!("tests/foreign/{n}.dream"))));
     all
 }
 
@@ -25,6 +25,8 @@ fn programs_use_libraries_of_windows() {
         let (path, mode) = (&all[i / MODES.len()], MODES[i % MODES.len()]);
         let file = path.file_name().unwrap().to_str().unwrap();
         let dir = folder(&format!("windows-{file}-{}", i % MODES.len()), path.parent().unwrap());
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        std::fs::write(dir.join(file), text.replace("gpu.vulkan", "gpu.direct")).unwrap();
         good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], mode, &[file, "-o", "program.exe"]].concat()), file);
         if cfg!(windows) {
             if std::env::var_os("DREAM_WITHOUT_A_SCREEN").is_some() && USE_THE_SCREEN_OR_THE_GRAPHICS_CARD.contains(&file) {

@@ -1,0 +1,188 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Picture, Pixel, Placed}
+use gpu.vulkan.{Gpu, Texture}
+
+struct Seen { row: u32, uv: [f32; 2] }
+
+struct Pair { left: view Picture, right: view Picture }
+
+@ordered
+struct Tint { add: [f32; 4], by: f32 }
+
+fn sum_of(a: Picture, b: Picture, x: u32, y: u32) -> [f32; 4] { a.texel(x, y) + b.texel(x, y) }
+
+fn all_of(a: Picture, b: Picture, c: Picture, d: Picture, x: u32, y: u32) -> [f32; 4] {
+    sum_of(a, b, x, y) + sum_of(c, d, x, y)
+}
+
+@shader.vertex
+fn whole(c: Corner) -> Placed<Seen> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0
+    Placed { at: [at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0], seen: Seen { row: 1, uv: at } }
+}
+
+@shader.vertex
+fn told(
+    c: Corner,
+    places: [[f32; 2]],
+    right: Picture,
+    down: Picture,
+    more: [f32; 2]
+) -> Placed<Seen> {
+    let at = places[c.vertex] * [right.texel(0, 0).r, down.texel(0, 0).g] * 2.0 + more
+    Placed {
+        at: [at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0],
+        seen: Seen { row: right.size()[1], uv: at }
+    }
+}
+
+@shader.fragment
+fn both(seen: Seen, at: Pixel, below: Picture, under: Picture) -> [f32; 4] {
+    let a = below.texel(at.x as u32, seen.row)
+    let b = under.texel(at.x as u32, 0)
+    [a[0] + b[0], 0.0, 0.0, 1.0]
+}
+
+@shader.fragment
+fn three(seen: Seen, at: Pixel, a: Picture, b: Picture, c: Picture) -> [f32; 3] {
+    [a.sample_nearest(seen.uv).r, b.texel(at.x as u32, at.y as u32).g, c.sample(seen.uv).b]
+}
+
+@shader.fragment
+fn four(
+    seen: Seen,
+    at: Pixel,
+    a: Picture,
+    more: [Tint],
+    b: Picture,
+    c: Picture,
+    few: [f32],
+    by: f32,
+    d: Picture
+) -> [f32; 4] {
+    let (x, y) = (at.x as u32, at.y as u32)
+    let tint = more[x as usize % more.len]
+    all_of(a, b, c, d, x, y) * tint.by * by + tint.add * few[y as usize % few.len]
+}
+
+fn mixed(two: Pair, at: [f32; 2]) -> [f32; 4] {
+    two.left.sample_nearest(at) + two.right.sample_nearest(at)
+}
+
+@shader.fragment
+fn held(seen: Seen, a: Picture, b: Picture, c: Picture) -> [f32; 4] {
+    var sum = mixed(Pair { left: a, right: b }, seen.uv)
+    let rest: [view Picture; 2] = [c, a]
+    for p in rest { sum += p.sample_nearest(seen.uv) }
+    sum
+}
+
+@shader.kernel(8)
+fn gathered(
+    at: At,
+    a: Picture,
+    mut here: [f32; 4],
+    b: Picture,
+    by: [f32],
+    c: Picture,
+    wide: u32,
+    d: Picture
+) {
+    let (x, y) = (at.index % wide, at.index / wide)
+    here = all_of(a, b, c, d, x, y) * by[x as usize % by.len]
+    if x == a.size()[0] - 1 { here.a = sum_of(d, a, 0, y).a * 255.0 }
+}
+
+@shader.kernel(8)
+fn told_apart(at: At, mut here: u32, a: Picture, b: Picture, c: Picture) {
+    let [w, h] = a.size()
+    here = w * 100000 +
+        h * 10000 +
+        b.size()[0] * 1000 +
+        b.size()[1] * 100 +
+        c.size()[0] * 10 +
+        c.size()[1] +
+        at.index * 0
+}
+
+fn made(gpu: Gpu, which: usize, width: usize = 4) -> Texture
+    needs Foreign, Alloc
+{
+    let picture = gpu.texture(width, 2)
+    var bytes: Vec<u8> = []
+    for i in 0..width * 8 { bytes.push(([1usize, 4, 16, 40][which] + i) as u8) }
+    picture.write(0, 0, width, 2, bytes)
+    picture
+}
+
+fn shown(gpu: Gpu, picture: Texture)
+    needs Foreign, Alloc, Out
+{
+    Out.println("{gpu.read_texture(picture):?}")
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let (a, b) = (made(gpu, 0), made(gpu, 1))
+    defer a.close()
+    defer b.close()
+    let (c, d) = (made(gpu, 2), made(gpu, 3, 5))
+    defer c.close()
+    defer d.close()
+    let to = gpu.texture(4, 2)
+    defer to.close()
+
+    gpu.draw(to, whole.with(), both.with(a, b), 3)
+    shown(gpu, to)
+    gpu.draw(to, whole.with(), both.with(b, b), 3)
+    shown(gpu, to)
+    gpu.draw(to, whole.with(), three.with(a, b, c), 3)
+    shown(gpu, to)
+
+    let tints = [
+        Tint { add: [0.2, 0.4, 0.0, 0.0], by: 1.0 },
+        Tint { add: [0.0, 0.0, 0.2, 0.4], by: 0.0 }
+    ]
+    gpu.draw(to, whole.with(), four.with(a, tints, b, c, [1.0f32, 0.0], 1.0, d), 3)
+    shown(gpu, to)
+
+    let (one, two) = (gpu.texture(1, 1), gpu.texture(1, 2))
+    defer one.close()
+    defer two.close()
+    one.write(0, 0, 1, 1, [0, 0, 255, 255])
+    two.write(0, 0, 1, 2, [0, 255, 0, 255, 0, 255, 0, 255])
+    let corners = [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]]
+    gpu.draw(to, told.with(corners, one, two, [0.0, 0.0]), both.with(c, a), 3)
+    shown(gpu, to)
+    gpu.draw(
+        to,
+        told.with(corners, one, two, [0.0, 0.0]),
+        four.with(d, tints, a, b, [1.0f32], 1.0, c),
+        3
+    )
+    shown(gpu, to)
+
+    gpu.draw(to, whole.with(), held.with(a, b, c), 3)
+    shown(gpu, to)
+
+    var sums = gpu.buffer([[0.0f32; 4]; 8])
+    defer sums.close()
+    gpu.run(gathered.with(a, mut sums, b, [255.0f32, 510.0], c, 4, d))
+    var got = [[0.0f32; 4]; 8]
+    gpu.read(sums, mut got)
+    for row in got { Out.println("{row.map(|x| x.round() as u32):?}") }
+
+    var sizes = gpu.buffer([0u32; 1])
+    defer sizes.close()
+    gpu.run(told_apart.with(mut sizes, d, a, two))
+    var size = [0u32]
+    gpu.read(sizes, mut size)
+    Out.println("{size[0]}")
+}

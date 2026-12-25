@@ -144,6 +144,15 @@ async function attach(address, size, is_fixed) {
       if (file) writeFileSync(file, Buffer.from(data, "base64"))
       return data
     },
+    pixels: async spots => {
+      const data = await page.picture()
+      return page.value(`(async () => {
+        const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob())
+        const context = new OffscreenCanvas(image.width, image.height).getContext("2d")
+        context.drawImage(image, 0, 0)
+        return ${JSON.stringify(spots)}.map(([x, y]) => [...context.getImageData(Math.floor(x * image.width), Math.floor(y * image.height), 1, 1).data].slice(0, 3))
+      })()`)
+    },
     difference: (one, other) => page.value(`(async () => {
       const read = async text => {
         const image = await createImageBitmap(await (await fetch("data:image/png;base64," + text)).blob())

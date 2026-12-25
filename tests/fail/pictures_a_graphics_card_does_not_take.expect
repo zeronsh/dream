@@ -1,0 +1,16 @@
+error[E0911]: this function runs on the graphics card, but chooses between two pictures while it runs
+ --> tests/fail/pictures_a_graphics_card_does_not_take.dream:7:5
+  |
+4 | @shader.fragment
+  | ---------------- the function for the graphics card
+...
+7 |     one.sample(uv)
+  |     ^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but it takes 5 pictures; it can take 4
+  --> tests/fail/pictures_a_graphics_card_does_not_take.dream:10:1
+   |
+10 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+2 errors; `dream explain E0911` tells more

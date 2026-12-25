@@ -103,6 +103,16 @@ fn a_page_outlives_a_lost_card_other_sizes_and_too_many_events() {
 }
 
 #[test]
+fn every_function_for_the_card_reads_several_pictures() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("pictures_many");
+    let site = Site::start(&dir, &repository().join("tests/web/pictures_many.dream"));
+    node("pictures_many.mjs", &[Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn frames_that_repeat_make_nothing_new_on_the_card() {
     let Some(_held) = chrome() else { return };
     let dir = scratch("steady");

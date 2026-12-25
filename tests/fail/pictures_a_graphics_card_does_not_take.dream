@@ -1,0 +1,19 @@
+use std.shader
+use std.shader.Picture
+
+@shader.fragment
+fn chosen(uv: [f32; 2], a: Picture, b: Picture) -> [f32; 4] {
+    let one: view Picture = if uv.x < 0.5 { a } else { b }
+    one.sample(uv)
+}
+
+@shader.fragment
+fn five(uv: [f32; 2], a: Picture, b: Picture, c: Picture, d: Picture, e: Picture) -> [f32; 4] {
+    a.sample(uv) + b.sample(uv) + c.sample(uv) + d.sample(uv) + e.sample(uv)
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{chosen.code().code.len + five.code().code.len}")
+}

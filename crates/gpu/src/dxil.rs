@@ -1218,7 +1218,8 @@ impl Writer<'_> {
         let (one, zero, six) = (self.m.note_of(32, 1), self.m.note_of(32, 0), self.m.note_of(32, 6));
         let version = self.m.notes(&[one, zero]);
         self.m.name("dx.version", version);
-        let checked = self.m.notes(&[one, six]);
+        let seven = self.m.note_of(32, 7);
+        let checked = self.m.notes(&[one, seven]);
         self.m.name("dx.valver", checked);
         let stage = self.m.text(letters);
         let model = self.m.notes(&[stage, six, zero]);
@@ -1405,7 +1406,7 @@ fn signature(all: &[Element], gives: bool) -> Vec<u8> {
             out.extend(k.to_le_bytes());
         }
         let mask = (1u8 << e.parts) - 1;
-        out.extend([mask, if gives { mask & !e.used } else { e.used }, 0, 0]);
+        out.extend([mask, if gives { 15 & !e.used } else { e.used }, 0, 0]);
         out.extend(0u32.to_le_bytes());
     }
     out.extend(names);
