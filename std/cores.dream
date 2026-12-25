@@ -27,8 +27,7 @@ use std.thread.{end_of_thread, first_block, start_helper, start_worker, tell_its
 use std.time.{Duration, Instant}
 use std.windows
 use std.windows.{
-    Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
-    wait_on_port
+    Clock, MOST_ARRIVALS, new_packet, open_port, operation_at, tie_to_port, untie, wait_on_port
 }
 
 pub const MOST_CORES: usize = 256
@@ -1700,12 +1699,12 @@ fn look_at_port(f: ptr<Floor>, port: usize, limit: u64)
         count
     }
     for i in 0..count {
-        if is_bell_at(at, i) {
-            if limit == 0 && atomic_load(addr_of(f.place().watcher)) != 0 { sys.ring_bell(port) }
-            continue
-        }
         let operation = operation_at(at, i)
-        if operation != 0 { deliver(addr_of(operation_in(operation).place().owner)) }
+        if operation != 0 {
+            deliver(addr_of(operation_in(operation).place().owner))
+        } else if limit == 0 && atomic_load(addr_of(f.place().watcher)) != 0 {
+            sys.ring_bell(port)
+        }
     }
 }
 
@@ -3600,11 +3599,9 @@ fn wait_for_visitors(f: ptr<Floor>)
     while atomic_load(addr_of(f.place().visitors)) != 0 { sys.give_way() }
 }
 
-fn close(f: ptr<Floor>)
+fn close_events(f: ptr<Floor>)
     requires lasting(f, 1)
 {
-    if f.peek().crew != 0 { close_inbox(f.peek().crew) }
-    wait_for_visitors(f)
     if f.peek().events != 0 && on_windows() {
         var clock = addr_of(f.place().port_clock).load()
         clock.end()
@@ -3615,6 +3612,14 @@ fn close(f: ptr<Floor>)
         if f.peek().bell_in != f.peek().bell_out { sys.close(f.peek().bell_in) }
         unmap_memory(f.peek().watches, HIGHEST_FD * 64)
     }
+}
+
+fn close(f: ptr<Floor>)
+    requires lasting(f, 1)
+{
+    if f.peek().crew != 0 { close_inbox(f.peek().crew) }
+    wait_for_visitors(f)
+    close_events(f)
     let page = sys.guard_bytes()
     let desk = worker_at(f.peek().first).peek().block + BLOCK_BYTES
     let bytes = page + desk_bytes() + DESK_SCRATCH + BLOCK_BYTES
@@ -3749,6 +3754,32 @@ test "all orders of a task that is woken while it lies down" {
 test "a task lies where its fiber does" {
     if on_wasm() { refuse(ONE_CORE) }
     expect offset_of<Mover, Fiber>(|m| addr_of(m.place().fiber)) == 0
+}
+
+test "a core that glances at the events takes no bell and no clock away from the one that waits" {
+    const AT_MOST: u64 = 20_000_000_000
+    const TICK: u64 = 1_000_000
+    let m = model(1, 1)
+    let f = m.floor
+    addr_of(f.place().events).store(0)
+    make_events(f)
+    let before = now_nanos()
+    sys.ring_bell(f.peek().bell_in)
+    look(f, 0)
+    look(f, AT_MOST)
+    expect now_nanos() - before < AT_MOST / 2
+    if on_windows() {
+        var clock = Clock {}
+        expect clock.arm(f.peek().events - 1, TICK)
+        let start = now_nanos()
+        while now_nanos() - start < 20 * TICK { pause() }
+        look(f, 0)
+        look(f, AT_MOST)
+        expect now_nanos() - start < AT_MOST / 2
+        clock.end()
+    }
+    close_events(f)
+    m.close(1)
 }
 
 test "a task that prefers a core is laid down there, wherever it ran and whoever calls it" {
