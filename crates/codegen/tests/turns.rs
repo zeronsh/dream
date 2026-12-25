@@ -48,14 +48,99 @@ b0:
 }
 ";
 
-#[test]
-fn a_loop_that_ends_in_a_branch_out_jumps_once_a_turn() {
-    let m = parse_module(TWO_CHAINS).unwrap();
+const TWO_LOOPS_WITH_ONE_END: &str = "
+func @walk(v0: ptr, v1: i64, v2: i64) -> i64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = cmp.slt v1, v2
+  br v5, b1(v1, v3), b2(v2, v3)
+b1(v6: i64, v7: i64):
+  v8 = addr v0 + v6*8
+  v9 = load.i64 v8 + 0 align 8
+  v10 = add v7, v4
+  v11 = cmp.eq v9, v3
+  br v11, b3(v10), b1(v9, v10)
+b2(v12: i64, v13: i64):
+  v14 = addr v0 + v12*8
+  v15 = load.i64 v14 + 0 align 8
+  v16 = xor v13, v15
+  v17 = cmp.eq v15, v3
+  br v17, b3(v16), b2(v15, v16)
+b3(v18: i64):
+  v19 = mul v18, v18
+  v20 = add v19, v1
+  v21 = mul v20, v2
+  v22 = xor v21, v18
+  v23 = mul v22, v20
+  v24 = add v23, v19
+  v25 = mul v24, v22
+  v26 = xor v25, v21
+  v27 = mul v26, v24
+  v28 = add v27, v25
+  ret v28
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 1
+  v2 = iconst.i64 2
+  v3 = iconst.i64 3
+  v4 = iconst.i64 4
+  v5 = iconst.i64 0
+  store v3, v0 + 8 align 8
+  store v4, v0 + 16 align 8
+  store v2, v0 + 24 align 8
+  store v5, v0 + 32 align 8
+  v6 = call @walk(v0, v1, v2)
+  v7 = call @walk(v0, v2, v1)
+  v8 = xor v6, v7
+  ret v8
+}
+";
+
+struct Jump {
+    at: i64,
+    end: i64,
+    to: i64,
+    asks: bool,
+}
+
+fn jumps_of_walk(text: &str) -> (usize, usize, bool) {
+    let m = parse_module(text).unwrap();
     valid(&m);
     agree(m.clone(), m.find("main").unwrap(), vec![0; 1024]).unwrap();
     let code = compile_all(&m, Cpu::baseline(), 0)[m.find("walk").unwrap().0 as usize].clone().unwrap();
-    let stays_first = |w: &[u8]| w[0] == 0x75 && w[1] >= 0x80 && w[2] == 0xeb;
-    assert!(code.bytes.windows(3).any(stays_first), "{:02x?}", code.bytes);
+    let jumps: Vec<Jump> = dream_x64::decode::disassemble(&code.bytes)
+        .unwrap()
+        .iter()
+        .filter_map(|i| {
+            let (at, end) = (i.at as usize, (i.at + i.len) as usize);
+            let far = || i32::from_le_bytes(code.bytes[end - 4..end].try_into().unwrap()) as i64;
+            let (asks, by) = match code.bytes[at..end] {
+                [0x70..=0x7f, by] => (true, by as i8 as i64),
+                [0xeb, by] => (false, by as i8 as i64),
+                [0x0f, 0x80..=0x8f, ..] => (true, far()),
+                [0xe9, ..] => (false, far()),
+                _ => return None,
+            };
+            Some(Jump { at: at as i64, end: end as i64, to: end as i64 + by, asks })
+        })
+        .collect();
+    let turns = || jumps.iter().filter(|j| j.asks && j.to < j.at);
+    let inside = jumps.iter().filter(|j| !j.asks && turns().any(|t| t.to <= j.at && j.at < t.at)).count();
+    let leaves_by_a_jump = turns().any(|t| jumps.iter().any(|j| !j.asks && j.at == t.end));
+    (turns().count(), inside, leaves_by_a_jump)
+}
+
+#[test]
+fn a_loop_that_ends_in_a_branch_out_jumps_once_a_turn() {
+    let (turns, inside, _) = jumps_of_walk(TWO_CHAINS);
+    assert_eq!((turns, inside), (1, 0));
+}
+
+#[test]
+fn a_loop_without_its_end_behind_it_jumps_once_a_turn() {
+    assert_eq!(jumps_of_walk(TWO_LOOPS_WITH_ONE_END), (2, 0, true));
 }
 
 const READ_AFTER_THE_LOOP: &str = "
