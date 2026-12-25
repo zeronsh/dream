@@ -1,0 +1,39 @@
+func @twice(v0: ptr, v1: i64, v2: i64) export {
+b0:
+  v3 = load.i64 v0 + 0 align 8
+  v4 = add v3, v1
+  v5 = add v2, v4
+  store v5, v0 + 0 align 8
+  ret
+}
+
+func @four_terms(v0: ptr, v1: i32, v2: i32, v3: i32) -> i32 export {
+b0:
+  v4 = load.i32 v0 + 4 align 4
+  v5 = xor v1, v4
+  v6 = xor v5, v2
+  v7 = mul v1, v3
+  v8 = xor v7, v6
+  v9 = iconst.i32 77
+  v10 = xor v8, v9
+  store v10, v0 + 4 align 4
+  ret v10
+}
+
+func @other_place(v0: ptr, v1: i64, v2: i64) export {
+b0:
+  v3 = load.i64 v0 + 8 align 8
+  v4 = add v3, v1
+  v5 = add v2, v4
+  store v5, v0 + 0 align 8
+  ret
+}
+
+func @seen_between(v0: ptr, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = load.i64 v0 + 0 align 8
+  v4 = add v3, v1
+  v5 = add v2, v4
+  store v5, v0 + 0 align 8
+  ret v4
+}

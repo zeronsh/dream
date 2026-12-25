@@ -1,0 +1,20 @@
+
+func @the_same_way_twice(v0: ptr) -> i64 export {
+b0:
+  v1 = load.ptr v0 + 8 align 8
+  v2 = load.ptr v1 + 16 align 8
+  v3 = load.i64 v2 + 0 align 8
+  v4 = add v3, v3
+  ret v4
+}
+
+func @a_link_changed_between(v0: ptr noalias deref 16 align 8, v1: ptr) -> i64 export {
+b0:
+  v2 = load.ptr v0 + 8 align 8
+  v3 = load.ptr v2 + 16 align 8
+  v4 = load.i64 v3 + 0 align 8
+  store v1, v2 + 16 align 8
+  v5 = load.i64 v1 + 0 align 8
+  v6 = add v4, v5
+  ret v6
+}

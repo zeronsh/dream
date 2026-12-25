@@ -15,10 +15,11 @@ const MOST_CARRIED: usize = 32;
 
 fn run(body: &mut Body, divided: bool) -> Change {
     let cfg = body.cfg();
+    let settled = !divided && change_places_last(&mut body.f, &cfg);
     let sets = !divided && members::are_there(&body.f, &cfg);
     let loops = body.loops();
     if !sets && loops.loops.is_empty() {
-        return Change::None;
+        return Change::insts(settled);
     }
     let mut uses = count_uses(&body.f, &cfg);
     let joined = sets && members::join(&mut body.f, &cfg, &uses);
@@ -26,7 +27,7 @@ fn run(body: &mut Body, divided: bool) -> Change {
         dce::sweep_with(body, &cfg);
         uses = count_uses(&body.f, &cfg);
     }
-    let mut changed = joined;
+    let mut changed = joined | settled;
     let long = if divided { vec![] } else { sums(&body.f, &cfg, &loops) };
     for l in loops.loops.ids().filter(|l| divided || long.contains(l)) {
         for group in carried(&body.f, &cfg, &loops, l, divided) {
@@ -34,6 +35,71 @@ fn run(body: &mut Body, divided: bool) -> Change {
         }
     }
     Change::insts(changed)
+}
+
+fn change_places_last(f: &mut Function, cfg: &Cfg) -> bool {
+    let joined = |f: &Function, i: InstId| match f.insts[i].op {
+        Inst::Store(v, ..) => joins(f, v).is_some_and(|(o, a, b)| [a, b].iter().any(|x| joins(f, *x).is_some_and(|j| j.0 == o))),
+        _ => false,
+    };
+    if !cfg.rpo.iter().any(|b| f.blocks[*b].insts.iter().any(|i| joined(f, *i))) {
+        return false;
+    }
+    let uses = count_uses(f, cfg);
+    let mut changed = false;
+    for &b in &cfg.rpo {
+        for i in f.blocks[b].insts.clone() {
+            if joined(f, i) {
+                changed |= change_last(f, b, i, &uses);
+            }
+        }
+    }
+    changed
+}
+
+fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32]) -> bool {
+    let Inst::Store(root, to, off, _) = f.insts[store].op else { return false };
+    let here = |v: Value| match f.values[v].def {
+        Def::Inst(i, _) => f.blocks[b].insts.contains(&i),
+        Def::Param(..) => false,
+    };
+    let is_place = |v: Value| matches!(f.def_inst(v), Some(Inst::Load(_, p, o, m)) if p == to && o == off && !m.has(Mem::VOLATILE));
+    let Some((op, ..)) = joins(f, root).filter(|_| here(root)) else { return false };
+    let inner = |v: Value| once(uses, v) && joins(f, v).is_some_and(|j| j.0 == op) && here(v);
+    let mut open = vec![(root, vec![])];
+    let mut found = None;
+    let mut seen = 0;
+    while let Some((v, way)) = open.pop() {
+        seen += 1;
+        if seen > LONGEST {
+            return false;
+        }
+        let (_, x, y) = joins(f, v).unwrap();
+        for (a, other) in [(x, y), (y, x)] {
+            let way: Vec<(Value, Value)> = way.iter().copied().chain([(v, other)]).collect();
+            if is_place(a) && once(uses, a) && here(a) {
+                found = Some((a, way));
+            } else if inner(a) {
+                open.push((a, way));
+            }
+        }
+    }
+    let Some((place, way)) = found.filter(|x| x.1.len() > 1) else { return false };
+    let ((_, beside_root), rest) = way.split_first().unwrap();
+    let ((spare, innermost), between) = rest.split_last().unwrap();
+    let mut sum = *innermost;
+    for (v, other) in between.iter().rev() {
+        let Def::Inst(i, _) = f.values[*v].def else { unreachable!() };
+        f.insts[i].op = Inst::Bin(op, sum, *other);
+        sum = *v;
+    }
+    let Def::Inst(last, _) = f.values[root].def else { unreachable!() };
+    let whole = f.make_inst(Inst::Bin(op, sum, *beside_root), &[f.ty(root)], f.spans[last]);
+    f.insts[last].op = Inst::Bin(op, place, f.insts[whole].first);
+    let Def::Inst(spare, _) = f.values[*spare].def else { unreachable!() };
+    let insts = std::mem::take(&mut f.blocks[b].insts);
+    f.blocks[b].insts = insts.into_iter().filter(|i| *i != spare).flat_map(|i| (i == last).then_some(whole).into_iter().chain([i])).collect();
+    true
 }
 
 fn count_uses(f: &Function, cfg: &Cfg) -> Vec<u32> {

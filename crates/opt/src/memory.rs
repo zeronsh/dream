@@ -16,6 +16,7 @@ const MAX_REGION: usize = 16;
 const MAX_INSERTED: usize = 8;
 const MOST_GUARDS: usize = 24;
 const MOST_WAYS: usize = 4;
+const MOST_LINKS: usize = 4;
 const FARTHEST_INDEX: u64 = 1 << 40;
 
 #[derive(Clone, Copy)]
@@ -68,10 +69,20 @@ struct Memory<'a> {
     cyclic: bool,
     headers: Vec<u64>,
     crossing: Vec<Block>,
+    leads_on: bool,
 }
 
 fn run(b: &mut Body) -> Change {
-    let (change, crossing) = settled(b);
+    let (mut change, mut crossing, mut leads_on) = settled(b);
+    for _ in 1..MOST_LINKS {
+        if !leads_on || !crossing.is_empty() {
+            break;
+        }
+        b.invalidate(change);
+        let next = settled(b);
+        change = change.max(next.0);
+        (crossing, leads_on) = (next.1, next.2);
+    }
     if crossing.is_empty() {
         return change;
     }
@@ -96,7 +107,7 @@ fn returns_alone(f: &mut Function, p: Block) {
     f.blocks[p].term = Term::Invoke { callee, args, ok: Target { block: between, args: List::default() }, err };
 }
 
-fn settled(b: &mut Body) -> (Change, Vec<Block>) {
+fn settled(b: &mut Body) -> (Change, Vec<Block>, bool) {
     let cfg = b.cfg();
     let mut accesses = 0;
     for &x in &cfg.rpo {
@@ -105,7 +116,7 @@ fn settled(b: &mut Body) -> (Change, Vec<Block>) {
         }
     }
     if accesses < 1 {
-        return (Change::None, vec![]);
+        return (Change::None, vec![], false);
     }
     let ptrs = Pointers::compute(&b.f, &cfg, b.cx);
     let mut m = Memory {
@@ -133,12 +144,13 @@ fn settled(b: &mut Body) -> (Change, Vec<Block>) {
         cyclic: false,
         headers: vec![],
         crossing: vec![],
+        leads_on: false,
     };
     if !m.collect() {
-        return (Change::None, vec![]);
+        return (Change::None, vec![], false);
     }
     let changed = m.forward();
-    (Change::insts(m.dead_stores() | changed), m.crossing)
+    (Change::insts(m.dead_stores() | changed), m.crossing, m.leads_on)
 }
 
 fn has(row: &[u64], l: u32) -> bool {
@@ -599,6 +611,7 @@ impl Memory<'_> {
         if replaced.is_empty() && dropped.is_empty() && inserted.is_empty() {
             return false;
         }
+        self.leads_on = replaced.iter().any(|(i, _)| self.by_ptr.contains_key(&self.f.insts[*i].first));
         self.rewrite(replaced, dropped, inserted, params, order);
         true
     }
