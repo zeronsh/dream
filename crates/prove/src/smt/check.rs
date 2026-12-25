@@ -104,6 +104,9 @@ pub fn check(ar: &mut Arena, inputs: &[T], p: &Proof) -> Result<Checked, String>
                 if ar.op(*f) != Op::Forall {
                     return Err(format!("step {n}: instance of a non-quantifier"));
                 }
+                if args.len() != ar.forall_shape(*f).1 as usize || !ar.bvar_kinds(*f).iter().zip(args).all(|(k, a)| ar.stands_for(*a, *k)) {
+                    return Err(format!("step {n}: instance for a value of another kind"));
+                }
                 let body = ar.instantiate(*f, args);
                 let nf = ar.not(*f);
                 expect(lits_of(ar, &[nf, body]))?;
