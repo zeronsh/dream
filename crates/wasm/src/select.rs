@@ -57,6 +57,13 @@ pub struct Body {
     pub frame: u32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    Entry,
+    Plain,
+    Helper,
+}
+
 #[derive(Clone, Copy)]
 pub enum Held {
     Var(Var),
@@ -72,7 +79,7 @@ pub struct Select<'a> {
     pub largest_free_offset: i64,
     pub relaxed: bool,
     pub wide: bool,
-    is_entry: bool,
+    pub role: Role,
     pub refused: Option<String>,
     pub body: Body,
     pub ops: Vec<Op>,
@@ -88,7 +95,7 @@ pub struct Select<'a> {
     moves_stack: bool,
 }
 
-pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Result<Body, String> {
+pub fn select(m: &Module, f: &Function, options: &Options, role: Role) -> Result<Body, String> {
     let mut uses = IndexVec::from_elem(0, f.values.len());
     for b in f.blocks.iter() {
         for &i in &b.insts {
@@ -106,7 +113,7 @@ pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Re
         largest_free_offset: options.first_address() as i64,
         relaxed: options.features.has(Feature::RelaxedSimd),
         wide: options.features.has(Feature::WideArithmetic),
-        is_entry,
+        role,
         refused: None,
         body: Body { pieces: IndexVec::from_raw(vec![None; f.blocks.len()]), ..Body::default() },
         ops: vec![],
@@ -125,7 +132,7 @@ pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Re
         s.var_of(p);
     }
     s.body.params = s.body.vars.len();
-    if is_entry && options.starts_with_a_check {
+    if role == Role::Entry && options.starts_with_a_check {
         s.check_that_it_fuses();
     }
     s.enter();
@@ -254,7 +261,7 @@ impl<'a> Select<'a> {
         let size = size.next_multiple_of(STACK_ALIGN);
         let whole = size.saturating_add(align - STACK_ALIGN);
         self.body.frame = whole;
-        if !self.is_entry || size > LARGEST_FRAME_OF_AN_ENTRY {
+        if self.role != Role::Entry || size > LARGEST_FRAME_OF_AN_ENTRY {
             self.op(Op::GetStack);
             self.op(Op::StackLimit);
             self.put(i32_sub);

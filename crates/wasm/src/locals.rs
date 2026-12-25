@@ -100,54 +100,19 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
     for piece in body.pieces.iter_mut().flatten() {
         tidy(&mut piece.ops);
     }
-    lift_moves(body, cfg);
-    let ranges = ranges(body, cfg, count);
-    let mut wishes: Vec<(u32, Var, Var)> = vec![];
-    let mut uses = vec![0u64; count];
-    for &b in &cfg.rpo {
-        let Some(piece) = &body.pieces[b] else { continue };
-        let depth = loops.depth(b).min(8);
-        let mut stack: Vec<Option<Var>> = vec![];
-        for op in &piece.ops {
-            if let Op::Get(v) | Op::Set(v) | Op::Tee(v) = op {
-                uses[v.0 as usize] += 1;
-            }
-            match op {
-                Op::Get(v) => stack.push(Some(*v)),
-                Op::Set(v) | Op::Tee(v) => {
-                    if let Some(from) = stack.pop().flatten()
-                        && from != *v
-                    {
-                        wishes.push((depth, from, *v));
-                    }
-                    if matches!(op, Op::Tee(_)) {
-                        stack.push(Some(*v));
-                    }
-                }
-                Op::At(_) => {}
-                _ => stack.clear(),
-            }
+    let sides = movable_sides(body, cfg);
+    let mut first = None;
+    if !sides.is_empty() {
+        let (mut up, ..) = merge(body, cfg, loops);
+        let up: Vec<u32> = (0..count as u32).map(|v| root(&mut up, v)).collect();
+        for piece in body.pieces.iter_mut().flatten() {
+            rename(&mut piece.ops, &up);
+            tidy(&mut piece.ops);
         }
+        lift_moves(body, cfg, movable_sides(body, cfg));
+        first = Some(up);
     }
-    wishes.sort_by_key(|w| std::cmp::Reverse(w.0));
-    let mut up: Vec<u32> = (0..count as u32).collect();
-    let mut ranges = ranges;
-    for (_, a, b) in wishes {
-        let (mut a, mut b) = (root(&mut up, a.0), root(&mut up, b.0));
-        if a == b || body.vars[a as usize] != body.vars[b as usize] {
-            continue;
-        }
-        if (b as usize) < body.params {
-            std::mem::swap(&mut a, &mut b);
-        }
-        if (b as usize) < body.params || ranges[a as usize].meets(&ranges[b as usize]) {
-            continue;
-        }
-        up[b as usize] = a;
-        let gone = std::mem::take(&mut ranges[b as usize]);
-        ranges[a as usize].join(&gone);
-        uses[a as usize] += uses[b as usize];
-    }
+    let (mut up, mut ranges, uses) = merge(body, cfg, loops);
     let mut taken: Vec<(Num, Range, u64)> = vec![];
     let mut place = vec![u32::MAX; count];
     for v in 0..body.params {
@@ -197,8 +162,77 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
         index[*k as usize] = (body.params + at) as u32;
     }
     let types = order.iter().map(|k| taken[*k as usize].0).collect();
-    let of = (0..count as u32).map(|v| index.get(place[root(&mut up, v) as usize] as usize).copied().unwrap_or(0)).collect();
+    let of = (0..count as u32)
+        .map(|v| first.as_ref().map_or(v, |f| f[v as usize]))
+        .map(|v| index.get(place[root(&mut up, v) as usize] as usize).copied().unwrap_or(0))
+        .collect();
     Locals { of, types }
+}
+
+fn rename(ops: &mut Vec<Op>, to: &[u32]) {
+    let mut out: Vec<Op> = Vec::with_capacity(ops.len());
+    for mut op in ops.drain(..) {
+        if let Op::Get(v) | Op::Set(v) | Op::Tee(v) = &mut op {
+            v.0 = to[v.0 as usize];
+        }
+        match (out.last(), op) {
+            (Some(Op::Get(a)), Op::Set(b)) if *a == b => _ = out.pop(),
+            (Some(Op::Get(a) | Op::Tee(a)), Op::Tee(b)) if *a == b => {}
+            _ => out.push(op),
+        }
+    }
+    *ops = out;
+}
+
+fn merge(body: &mut Body, cfg: &Cfg, loops: &Loops) -> (Vec<u32>, Vec<Range>, Vec<u64>) {
+    let count = body.vars.len();
+    let mut ranges = ranges(body, cfg, count);
+    let mut wishes: Vec<(u32, Var, Var)> = vec![];
+    let mut uses = vec![0u64; count];
+    for &b in &cfg.rpo {
+        let Some(piece) = &body.pieces[b] else { continue };
+        let depth = loops.depth(b).min(8);
+        let mut stack: Vec<Option<Var>> = vec![];
+        for op in &piece.ops {
+            if let Op::Get(v) | Op::Set(v) | Op::Tee(v) = op {
+                uses[v.0 as usize] += 1;
+            }
+            match op {
+                Op::Get(v) => stack.push(Some(*v)),
+                Op::Set(v) | Op::Tee(v) => {
+                    if let Some(from) = stack.pop().flatten()
+                        && from != *v
+                    {
+                        wishes.push((depth, from, *v));
+                    }
+                    if matches!(op, Op::Tee(_)) {
+                        stack.push(Some(*v));
+                    }
+                }
+                Op::At(_) => {}
+                _ => stack.clear(),
+            }
+        }
+    }
+    wishes.sort_by_key(|w| std::cmp::Reverse(w.0));
+    let mut up: Vec<u32> = (0..count as u32).collect();
+    for (_, a, b) in wishes {
+        let (mut a, mut b) = (root(&mut up, a.0), root(&mut up, b.0));
+        if a == b || body.vars[a as usize] != body.vars[b as usize] {
+            continue;
+        }
+        if (b as usize) < body.params {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if (b as usize) < body.params || ranges[a as usize].meets(&ranges[b as usize]) {
+            continue;
+        }
+        up[b as usize] = a;
+        let gone = std::mem::take(&mut ranges[b as usize]);
+        ranges[a as usize].join(&gone);
+        uses[a as usize] += uses[b as usize];
+    }
+    (up, ranges, uses)
 }
 
 struct Live {
@@ -281,7 +315,7 @@ fn live(body: &Body, cfg: &Cfg, count: usize) -> Live {
 
 const MOVES_AHEAD: usize = 4;
 
-pub fn lift_moves(body: &mut Body, cfg: &Cfg) {
+fn movable_sides(body: &Body, cfg: &Cfg) -> Vec<(Block, Block, Block)> {
     let is_move = |op: &Op| matches!(op, Op::Get(_) | Op::Set(_) | Op::I32(_) | Op::I64(_) | Op::F32(_) | Op::F64(_) | Op::V128(_) | Op::Global(..) | Op::Func(_) | Op::ThreadBlock | Op::At(_));
     let sets = |ops: &[Op]| ops.iter().filter(|op| matches!(op, Op::Set(_))).count();
     let mut found: Vec<(Block, Block, Block)> = vec![];
@@ -299,6 +333,10 @@ pub fn lift_moves(body: &mut Body, cfg: &Cfg) {
             }
         }
     }
+    found
+}
+
+fn lift_moves(body: &mut Body, cfg: &Cfg, mut found: Vec<(Block, Block, Block)>) {
     if found.is_empty() {
         return;
     }

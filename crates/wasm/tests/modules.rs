@@ -325,3 +325,92 @@ b0:
         assert!(bytes.windows(2).any(|w| w == offset));
     }
 }
+
+#[test]
+fn values_joined_along_a_chain_lie_in_one_local() {
+    let text = r#"narrow
+
+func @kernel(v0: ptr32, v1: ptr32, v2: ptr32, v3: ptr32, v4: i64, v5: i64, v6: i32, v7: i32, v8: i64, v9: f64) -> i64, f64, f64 noinline {
+b0:
+  v10 = iconst.i64 0
+  v11 = fconst.f64 0x3ff0000000000000
+  v12 = fconst.f64 0x0
+  v13 = iconst.i64 1
+  v14 = cmp.ult v10, v4
+  br v14, b1, b3(v11, v12)
+b1:
+  v15 = iconst.i32 0
+  jump b2(v15, v11, v12)
+b2(v16: i32, v17: f64, v18: f64):
+  v19 = zext.i64 v16
+  v20 = fconst.f64 0x0
+  v21 = fmin v17, v20
+  v22 = fmin v21, v20
+  v23 = fsub v18, v9
+  v24 = add v19, v13
+  v25 = iconst.i64 4294967296
+  v26 = cmp.ult v24, v25
+  check.overflow v26
+  v27 = exact.i32 v24
+  v28 = zext.i64 v27
+  v29 = cmp.slt v28, v4
+  br v29, b2(v27, v22, v23), b3(v22, v23)
+b3(v30: f64, v31: f64):
+  v32 = iconst.i64 0
+  ret v32, v30, v31
+}
+
+func @main(v0: ptr32) noinline export {
+b0:
+  v1 = iconst.ptr32 0
+  v2 = iconst.ptr32 0
+  v3 = iconst.ptr32 0
+  v4 = load.i64 v0 + 0 align 8
+  v5 = iconst.i64 0
+  v6 = iconst.i32 0
+  v7 = iconst.i32 0
+  v8 = iconst.i64 0
+  v9 = fconst.f64 0x3ff0000000000000
+  v10, v11, v12 = call @kernel(v1, v2, v3, v0, v4, v5, v6, v7, v8, v9)
+  store v11, v0 + 8 align 8
+  store v12, v0 + 16 align 8
+  ret
+}
+
+"#;
+    let mut m = parse_module(text).unwrap();
+    dream_opt::optimize(&mut m, &dream_opt::Opts { cpu: dream_cpu::CpuName::WASM.get(), ..Default::default() });
+    let main = m.find("main").unwrap();
+    for turns in 0..6 {
+        let mut bytes = vec![0; 256];
+        bytes[0] = turns;
+        agree(m.clone(), main, bytes).unwrap();
+    }
+}
+
+#[test]
+fn short_copies_of_unknown_length_move_what_they_should() {
+    let text = r#"
+func @main(v0: ptr) export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = load.i64 v0 + 16 align 8
+  v4 = addr v0 + v1
+  v5 = addr v0 + v2
+  memmove v4, v5, v3 align 1
+  ret
+}
+"#;
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    for count in (0..=36).chain([64, 65]) {
+        for (to, from) in [(24, 100), (60, 61), (61, 60), (70, 59)] {
+            let mut bytes: Vec<u8> = (0..176).collect();
+            for (at, word) in [to, from, count].into_iter().enumerate() {
+                bytes[at * 8..][..8].copy_from_slice(&u64::to_le_bytes(word));
+            }
+            agree(m.clone(), main, bytes).unwrap();
+        }
+    }
+}

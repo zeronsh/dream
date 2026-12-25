@@ -4,7 +4,7 @@ use crate::helpers::Helper;
 use crate::locals;
 use crate::op::{i32_load, memory_copy, memory_fill, unreachable_};
 use crate::prepare::{loops, prepare, unknown_to_engines};
-use crate::select::select;
+use crate::select::{Role, select};
 use crate::shape::Shape;
 use crate::map::{Mark, source_map};
 use crate::structure::{Finished, finish, shape};
@@ -96,12 +96,12 @@ impl Types {
     }
 }
 
-fn compile(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Result<Compiled, String> {
+fn compile(m: &Module, f: &Function, options: &Options, role: Role) -> Result<Compiled, String> {
     if let Some(op) = unknown_to_engines(f) {
         return Err(format!("{op} has no instruction in WebAssembly"));
     }
     let f = prepare(f, options);
-    let mut body = select(m, &f, options, is_entry)?;
+    let mut body = select(m, &f, options, role)?;
     let (cfg, loops) = loops(&f);
     let mut locals = locals::assign(&mut body, &cfg, &loops);
     let shaped = shape(&mut body, &cfg, &loops);
@@ -208,7 +208,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         let new: Vec<FuncId> = functions.iter().copied().filter(|f| m.bodies[*f].is_some() && !done.contains(&Fun::Module(*f))).collect();
         let compiled = par_map_large(new.len(), |k| {
             let id = new[k];
-            compile(m, m.bodies[id].as_ref().unwrap(), &options, m.entry == Some(id)).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
+            compile(m, m.bodies[id].as_ref().unwrap(), &options, if m.entry == Some(id) { Role::Entry } else { Role::Plain }).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
         });
         for (id, c) in new.iter().zip(compiled) {
             code.push((Fun::Module(*id), c?));
@@ -237,7 +237,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         wanted.dedup();
         for h in wanted {
             if !code.iter().any(|c| c.0 == Fun::Helper(h)) {
-                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), &Options { map: None, ..options }, false)?));
+                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), &Options { map: None, ..options }, Role::Helper)?));
             }
         }
     }

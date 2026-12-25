@@ -1,7 +1,7 @@
 use crate::code::{Code, Num, Op, Var};
-use crate::helpers::Helper;
+use crate::helpers::{Helper, LARGEST_HELPED_MOVE};
 use crate::op::*;
-use crate::select::{Held, Select};
+use crate::select::{Held, Role, Select};
 use dream_ir::{BinOp, CastOp, GlobalId, Inst, Mem, RmwOp, Type, Value};
 
 const LARGEST_INLINE_COPY: i64 = 64;
@@ -227,7 +227,11 @@ impl Select<'_> {
         self.emit(d);
         self.emit(s);
         self.emit_low(n);
-        self.put(memory_copy);
+        if self.role == Role::Helper || self.f.as_iconst(n).is_some_and(|n| !(0..=LARGEST_HELPED_MOVE).contains(&n)) {
+            self.put(memory_copy);
+        } else {
+            self.helper(Helper::MemMove);
+        }
     }
     fn copy_of_data(&mut self, d: Value, g: GlobalId, o: i32, count: u32) {
         let to = self.hold_apart(d);

@@ -5,6 +5,7 @@ use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Fcc, Function, Inst, Mem, Para
 pub enum Helper {
     MemEq,
     MemCmp,
+    MemMove,
     UMulHigh,
     SMulHigh,
     UMulOverflow,
@@ -15,14 +16,15 @@ pub enum Helper {
     Fma64,
 }
 impl Helper {
-    pub const ALL: [Helper; 10] = {
+    pub const ALL: [Helper; 11] = {
         use Helper::*;
-        [MemEq, MemCmp, UMulHigh, SMulHigh, UMulOverflow, SMulOverflow, Bitrev32, Bitrev64, Fma32, Fma64]
+        [MemEq, MemCmp, MemMove, UMulHigh, SMulHigh, UMulOverflow, SMulOverflow, Bitrev32, Bitrev64, Fma32, Fma64]
     };
     pub fn name(self) -> &'static str {
         match self {
             Helper::MemEq => "rt.mem_eq",
             Helper::MemCmp => "rt.mem_cmp",
+            Helper::MemMove => "rt.mem_move",
             Helper::UMulHigh => "rt.umul_high",
             Helper::SMulHigh => "rt.smul_high",
             Helper::UMulOverflow => "rt.umul_overflow",
@@ -38,6 +40,7 @@ impl Helper {
         let (params, rets): (&[Type], &[Type]) = match self {
             Helper::MemEq => (&[T::PTR, T::PTR, T::I32], &[T::B1]),
             Helper::MemCmp => (&[T::PTR, T::PTR, T::I32], &[T::I32]),
+            Helper::MemMove => (&[T::PTR, T::PTR, T::I32], &[]),
             Helper::UMulHigh | Helper::SMulHigh => (&[T::I64, T::I64], &[T::I64]),
             Helper::UMulOverflow | Helper::SMulOverflow => (&[T::I64, T::I64], &[T::I64, T::B1]),
             Helper::Bitrev32 => (&[T::I32], &[T::I32]),
@@ -53,6 +56,7 @@ impl Helper {
         match self {
             Helper::MemEq => x.mem_eq(),
             Helper::MemCmp => x.mem_cmp(),
+            Helper::MemMove => x.mem_move(),
             Helper::UMulHigh => {
                 let (a, b) = (x.b.param(0), x.b.param(1));
                 let high = x.high(a, b);
@@ -72,6 +76,7 @@ impl Helper {
     }
 }
 
+pub const LARGEST_HELPED_MOVE: i64 = 32;
 const LEAST_NORMAL_SINGLE: i64 = 0x3ff - 126;
 
 struct Write<'a> {
@@ -219,6 +224,60 @@ impl Write<'_> {
         let all = self.or(parts[0], parts[1]);
         let same = self.is(Cc::Eq, all, 0);
         self.b.ret(&[same]);
+    }
+
+    fn mem_move(&mut self) {
+        let [d, s, n] = [0, 1, 2].map(|k| self.b.param(k));
+        let [short, middle, long, all, small, four, less, some, none] = self.blocks();
+        let vector = Type::I8.vec(16);
+        let c = self.is(Cc::Ult, n, 16);
+        self.b.br(c, short, &[], long, &[]);
+        self.go(long);
+        let c = self.is(Cc::Ule, n, LARGEST_HELPED_MOVE);
+        let ends = self.b.block();
+        self.b.br(c, ends, &[], all, &[]);
+        self.go(ends);
+        self.move_ends(vector, d, s, n, 16);
+        self.go(all);
+        self.b.emit(Inst::MemMove(d, s, n, 0));
+        self.b.ret(&[]);
+
+        self.go(short);
+        let c = self.is(Cc::Uge, n, 8);
+        self.b.br(c, middle, &[], small, &[]);
+        self.go(middle);
+        self.move_ends(Type::I64, d, s, n, 8);
+        self.go(small);
+        let c = self.is(Cc::Uge, n, 4);
+        self.b.br(c, four, &[], less, &[]);
+        self.go(four);
+        self.move_ends(Type::I32, d, s, n, 4);
+        self.go(less);
+        let c = self.is(Cc::Ne, n, 0);
+        self.b.br(c, some, &[], none, &[]);
+        self.go(some);
+        let half = self.by(BinOp::LShr, n, 1);
+        let end = self.by(BinOp::Sub, n, 1);
+        let zero = self.like(n, 0);
+        self.move_parts(Type::I8, d, s, [zero, half, end]);
+        self.go(none);
+        self.b.ret(&[]);
+    }
+    fn move_ends(&mut self, ty: Type, d: Value, s: Value, n: Value, size: i64) {
+        let end = self.by(BinOp::Sub, n, size);
+        let zero = self.like(n, 0);
+        self.move_parts(ty, d, s, [zero, end]);
+    }
+    fn move_parts<const N: usize>(&mut self, ty: Type, d: Value, s: Value, at: [Value; N]) {
+        let read = at.map(|i| {
+            let from = self.at(s, i);
+            self.read(ty, from)
+        });
+        for (i, x) in at.into_iter().zip(read) {
+            let to = self.at(d, i);
+            self.b.emit(Inst::Store(x, to, 0, Mem::align(1)));
+        }
+        self.b.ret(&[]);
     }
 
     fn mem_cmp(&mut self) {
