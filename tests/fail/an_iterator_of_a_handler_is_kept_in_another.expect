@@ -1,0 +1,13 @@
+error[E0900]: an iterator from `an_iterator_of_a_handler_is_kept_in_another.Numbers.all`, which needs services, as part of a kept callback or of another type is not part of this compiler yet
+ --> tests/fail/an_iterator_of_a_handler_is_kept_in_another.dream:2:8
+  |
+2 |     fn all() -> Iter<i64>
+  |        ^^^
+
+error[E0900]: keeping iterators of one function as values under different handlers is not part of this compiler yet
+  --> tests/fail/an_iterator_of_a_handler_is_kept_in_another.dream:16:5
+   |
+16 |     var kept = Numbers.all().map(|n| n + 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+2 errors; `dream explain E0900` tells more
