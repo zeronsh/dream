@@ -26,6 +26,7 @@ pub trait Host {
                 Some((function, library)) => format!("the program calls the C function `{function}` of the library `{library}`, which only a compiled program can do"),
                 None => format!("the program calls the C function `{function}`, which only a compiled program can do"),
             },
+            None if name.starts_with("asm.") => "the program runs the instructions of an `asm` function, which only a compiled program can do".to_string(),
             None => format!("call of @{name}, which has no body"),
         }))
     }

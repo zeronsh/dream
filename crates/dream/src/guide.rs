@@ -169,8 +169,8 @@ and contains `yield` is a generator.", [
     topic!("text", "str, String, char, bytes, formatting", "\
 Text is UTF-8; `len`, indices and slices count bytes, and `text[i]` is a `u8`: compare it with `b'x'`. `chars()` gives `char`s: compare them with `'x'`.
 A `str` is always whole characters: `text[a..b]` stops the program when an end is inside of one, `text.is_boundary(i)` asks. Ends from `find`, `len`
-and `char_indices` are right; for parts of something else cut `text.bytes()`, and `str.from_utf8(bytes)` gives an `Option`.
-Conversions give an `Option`: to_i64 to_u32 to_usize to_f64. `words()` splits at white space, `lines()` at line ends, `split(p)` at a char, a str or a function.
+and `char_indices` are right; for parts of something else cut `text.bytes()`, and `str.from_utf8(bytes)` gives an `Option`. `to_upper` and `to_lower` change the letters A to Z only.
+Conversions give an `Option`: to_i64 to_u32 to_usize to_f64. `words()` splits at white space, `lines()` at line ends, `split(p)` at a char or a str.
 Formats: `{x:>8}` right, `{x:<8}` left, `{x:^8}` middle, `{x:08}` zeros, `{x:x}` hex, `{x:b}` binary, `{x:.2}` decimals, `{x:?}` debug.", [
         ("r\"raw", "nothing is replaced in a raw string"),
         ("let owned: String", "the type asks for an owned copy"),
@@ -285,7 +285,7 @@ For the rest a module marked `@trusted` has `asm x64 fn`, `asm arm64 fn` and `as
 the maker's own on arm64 and riscv64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
 `a.d`, `a.w`, `a.b` are the lower 32, 16 and 8 bits on x64 and `v.x`, `v.y` parts of a vector, `a.w`, `v.4s`, `v.d[1]` those on arm64. `in rax` fixes a register, `changes rcx, a` lists what is lost. `const` parameters stand for numbers. Labels belong to the text, code cannot jump out of it.
 `pure`: only registers, so equal calls are made once and unused ones never. `reads`: memory is read and not changed. Neither: all memory may change, and nothing is moved across it. The compiler checks both words, and all registers that are named or implied.
-What it cannot check is what the instructions mean: a function that is not `pure` is recorded in `dream.assume` as `agreed()`. Numbers, `bool`, `ptr<T>` and `Simd` are operands; `[T]`, `str` and `mut x: T` pass their address.
+What it cannot check is what the instructions mean: a function that is not `pure` is an assumption, `agreed()`: build with `--accept-assume` once, which records it in `dream.assume`. Numbers, `bool`, `ptr<T>` and `Simd` are operands; `[T]`, `str` and `mut x: T` pass their address.
 `@newer_cpu` before any function compiles it for processors with AVX2, AVX-512 and BMI2. It is called only where it is known that this is one: `if has_newer_cpu() { fast(xs) } else { slow(xs) }` with `std.cpu.has_newer_cpu`, which costs a load and a branch.
 `foreign let count: u64 = 0` is a variable of the program, as `static` in C: `count()` is its address, a `ptr<u64>`; other languages need one, here a parameter, a service or a `Mutex` is nearly always better. `@thread` before it gives each thread one, `@align(64)` a line of the cache,
 `pub` shows it to C with `extern` in the header, `@weak` lets a program that links the library define its own instead (also before `pub foreign fn`), `@section(\"name\")` puts it apart in a static library. `@at_load foreign fn start() {}` runs when the library is loaded, `@at_unload` when it goes.
