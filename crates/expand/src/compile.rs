@@ -1437,8 +1437,8 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 } else if t.kind.is_close() && nesting.len() > 1 {
                     nesting.pop();
                 }
-                let plain = t.kind != TokenKind::Ident || matches!(t.sym(), sym::SELF_VALUE | sym::SELF_TYPE | sym::UNDERSCORE | sym::RESULT | sym::OLD);
-                let word = !t.kind.is_open() && dream_parse::word::ALL.contains(&t.sym());
+                let plain = !matches!(t.kind, TokenKind::Ident | TokenKind::Label) || matches!(t.sym(), sym::SELF_VALUE | sym::SELF_TYPE | sym::UNDERSCORE | sym::RESULT | sym::OLD);
+                let word = !t.kind.is_open() && t.kind != TokenKind::Label && dream_parse::word::ALL.contains(&t.sym());
                 let of_several = word && i + 1 < end && t.sym() == sym::COMES_FROM && toks[i + 1].kind == TokenKind::LParen && toks[i + 1].ws;
                 let contextual = word && i + 1 < end && matches!(toks[i + 1].kind, TokenKind::Ident | TokenKind::KwFn | TokenKind::Str | TokenKind::KwStruct | TokenKind::KwEnum | TokenKind::LBracket | TokenKind::Dollar)
                     || word && i + 1 < end && toks[i + 1].ws && !toks[i + 1].nl && matches!(toks[i + 1].kind, TokenKind::LParen | TokenKind::Bang | TokenKind::Int | TokenKind::Float | TokenKind::Char | TokenKind::KwTrue | TokenKind::KwFalse);

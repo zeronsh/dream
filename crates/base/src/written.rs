@@ -21,8 +21,8 @@ pub fn as_written(s: Symbol) -> Symbol {
 pub fn token_text(t: &Token) -> &'static str {
     use TokenKind::*;
     match t.kind {
-        Ident => base_name(t.sym()),
-        Int | Float | Str | StrHead | StrMid | StrTail | FmtSpec | ByteStr | Char | Byte | Label | Unknown => t.sym().as_str(),
+        Ident | Label => base_name(t.sym()),
+        Int | Float | Str | StrHead | StrMid | StrTail | FmtSpec | ByteStr | Char | Byte | Unknown => t.sym().as_str(),
         TokenKind::GroupOpen => "(",
         TokenKind::GroupClose => ")",
         k => k.text(),

@@ -487,7 +487,7 @@ impl<'a> Fcx<'a> {
                 None
             }
             None => {
-                let d = if label.is_none() { Diag::error("E0244", span, format!("`{what}` outside of a loop")) } else { Diag::error("E0244", label.span, format!("there is no loop labelled `{}`", label.sym)) };
+                let d = if label.is_none() { Diag::error("E0244", span, format!("`{what}` outside of a loop")) } else { Diag::error("E0244", label.span, format!("there is no loop labelled `{}`", dream_base::written::base_name(label.sym))) };
                 self.diags.push(d);
                 None
             }

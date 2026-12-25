@@ -1,0 +1,55 @@
+macro counted(input: Tokens) -> Code {
+    quote {
+        {
+            var n = 0
+            'outer: loop {
+                loop {
+                    n += 1
+                    if n > 3 { break 'outer }
+                    $input
+                }
+            }
+            n
+        }
+    }
+}
+macro as_it_is(input: Tokens) -> Code { quote { $input } }
+macro through_another(input: Tokens) -> Code {
+    quote {
+        {
+            var sum = 0
+            'outer: for i in 0..9 {
+                for j in 0..9 {
+                    as_it_is! { if i * j > 6 { continue 'outer } }
+                    as_it_is! { if i > 4 { break 'outer } }
+                    if sum > $input { break 'outer }
+                    sum += i + j
+                }
+            }
+            sum
+        }
+    }
+}
+macro leave(input: Tokens) -> Code { quote { if $input { break 'outer } } }
+
+fn main()
+    needs Out
+{
+    var n = 10
+    'outer: loop {
+        let k = counted! { if n > 12 { break 'outer }
+            n += 1 }
+        Out.println("k {k} n {n}")
+        if n > 20 { return }
+    }
+    Out.println("{n}")
+    var rounds = 0
+    'outer: while true {
+        rounds += 1
+        counted! { if rounds < 5 { continue 'outer } }
+        loop { leave! { rounds > 7 }
+            rounds += 1 }
+    }
+    Out.println("{rounds}")
+    Out.println("{through_another! { 1000 }} {through_another! { 20 }}")
+}
