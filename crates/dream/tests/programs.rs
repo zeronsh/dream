@@ -273,7 +273,7 @@ fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     for mode in &modes(&["--debug", "--release"]) {
         let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
-        let ran = compiler(&["test", relative, mode, "-o", output.to_str().unwrap()]);
+        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()]);
         let _ = std::fs::remove_file(&output);
         if ran.stderr.contains(UNFINISHED) {
             return Verdict::Pending;
