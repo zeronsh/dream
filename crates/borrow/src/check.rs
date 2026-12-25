@@ -122,6 +122,7 @@ pub struct Shared {
     pub sets: Sets,
     pub tokens: Tokens,
     pub callbacks: FxHashMap<Ty, std::sync::Arc<Flow>>,
+    pub viewed: FxHashMap<Ty, std::sync::Arc<crate::flow::Viewed>>,
     pub without: Option<Vec<Bound>>,
     pub with_copies: FxHashMap<(DefId, u64), std::sync::Arc<Flow>>,
 }

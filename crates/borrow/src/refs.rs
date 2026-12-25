@@ -142,7 +142,7 @@ impl<'a> Checker<'a> {
     }
     fn may_hide_what_is_shared(&self, t: Ty) -> Option<Symbol> {
         let found = Cell::new(None);
-        flow::holds_one(self.p, t, &|t| {
+        flow::leads_to_one(self.p, t, &|t| {
             let TyKind::Any(ts) = t.kind() else { return false };
             let shares = !dream_sema::owned::is_owned_in(self.p, &[], t);
             found.set(dream_sema::any::parts(ts).next().map(|x| self.p.defs[x.0].name).filter(|_| shares));

@@ -327,6 +327,14 @@ pub enum PatKind {
 }
 
 impl Body {
+    pub fn is_written_out(&self) -> bool {
+        let is_data = |e: &Expr| match e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Tuple(_) | ExprKind::Array(_) => true,
+            ExprKind::Adt { base, .. } => base.is_none(),
+            _ => false,
+        };
+        self.value.0.is_some() && self.exprs.raw.iter().all(is_data)
+    }
     pub fn lends(&self, p: PatId) -> bool {
         let mut found = false;
         crate::pat_nodes(self, p, &mut |q| found |= matches!(self.pats[q].kind, PatKind::Bind { local, .. } if self.locals[local].kind == LocalKind::MutBorrow));

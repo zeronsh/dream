@@ -3,6 +3,12 @@ use super::select::Sel;
 use super::*;
 use crate::types::{int_max, int_min};
 
+const OPEN: u8 = flags::INFER | flags::ASSOC | flags::VIEW;
+
+fn is_final(t: Ty) -> bool {
+    t == NO || !t.has(OPEN)
+}
+
 impl<'a> Fcx<'a> {
     pub fn finish(&mut self) {
         self.unbind(0);
@@ -39,10 +45,12 @@ impl<'a> Fcx<'a> {
     }
 
     fn keep_out_of_std(&mut self) {
-        let raw = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(_)));
-        let exposed = self.body.exprs.iter().find(|x| raw(x.ty)).map(|x| x.span);
-        let exposed = exposed.or_else(|| self.body.locals.iter().find(|l| raw(l.ty)).map(|l| l.span));
-        if let Some(span) = exposed.filter(|_| !self.cx.trusts(self.owner)) {
+        let raw = |t: Ty| t.has(flags::PTR);
+        let exposed = || self.body.exprs.iter().find(|x| raw(x.ty)).map(|x| x.span);
+        let exposed = || exposed().or_else(|| self.body.locals.iter().find(|l| raw(l.ty)).map(|l| l.span));
+        if !self.cx.trusts(self.owner)
+            && let Some(span) = exposed()
+        {
             self.diags.push(Diag::error("E0103", span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
         }
         let (mut changed, mut lost): (Vec<ExprId>, Vec<(ExprId, ExprId)>) = (vec![], vec![]);
@@ -288,14 +296,14 @@ impl<'a> Fcx<'a> {
     }
 
     fn final_ty(&mut self, t: Ty) -> Ty {
-        if t == NO || !t.has(flags::INFER | flags::ASSOC | flags::VIEW) {
+        if is_final(t) {
             return t;
         }
         let t = self.zonk(t);
         if matches!(t.kind(), TyKind::ErrorSet(_)) { self.errors_in(t) } else { self.normalize(t) }
     }
     fn final_tys(&mut self, ts: Tys) -> Tys {
-        if ts.iter().all(|t| !t.has(flags::INFER | flags::ASSOC | flags::VIEW)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
+        if ts.iter().all(|t| !t.has(OPEN)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
     }
     fn final_target(&mut self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {
         let tr = self.cx.p.defs[method].parent;
@@ -342,7 +350,11 @@ impl<'a> Fcx<'a> {
     fn zonk_body(&mut self) {
         for i in 0..self.body.exprs.len() {
             let id = ExprId(i as u32);
-            let x = self.body.exprs[id];
+            let x = &self.body.exprs[id];
+            if is_final(x.ty) && !self.s.infer.is_outgrown() && matches!(x.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Block { .. } | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Coerce(..) | ExprKind::If { .. } | ExprKind::Assign { .. } | ExprKind::Index(..) | ExprKind::Adt { .. } | ExprKind::Interp { .. } | ExprKind::Return(_) | ExprKind::Len(_)) {
+                continue;
+            }
+            let x = *x;
             let mut ty = self.final_ty(x.ty);
             if self.s.infer.outgrown() {
                 ty = self.too_large(x.span);

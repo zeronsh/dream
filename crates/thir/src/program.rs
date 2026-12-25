@@ -170,8 +170,15 @@ pub struct ImplCache {
     shards: [Lock<FxHashMap<ImplKey, ImplAnswer>>; 16],
     copyable: [Lock<FxHashMap<Ty, bool>>; 16],
     owned: [Lock<FxHashMap<Ty, bool>>; 16],
+    leads_to: [Lock<FxHashMap<Ty, Tys>>; 16],
 }
 impl ImplCache {
+    pub fn leads_to(&self, t: Ty) -> Option<Tys> {
+        self.leads_to[t.0 as usize % 16].lock().get(&t).copied()
+    }
+    pub fn set_leads_to(&self, t: Ty, all: Tys) {
+        self.leads_to[t.0 as usize % 16].lock().insert(t, all);
+    }
     fn shard(&self, k: &ImplKey) -> &Lock<FxHashMap<ImplKey, ImplAnswer>> {
         &self.shards[(k.0.0 ^ k.1.0) as usize % 16]
     }
@@ -491,6 +498,9 @@ pub struct Library {
     pub fns: usize,
     pub impls: usize,
     of_c: Vec<DefId>,
+    with_invariant: Vec<DefId>,
+    with_ghosts: Vec<DefId>,
+    companions: Vec<DefId>,
 }
 
 #[derive(Clone, Default)]
@@ -891,15 +901,33 @@ impl Program {
         self.is_there(d)
     }
     pub fn with_bodies(&self) -> impl Iterator<Item = DefId> {
+        self.with_bodies_from(0)
+    }
+    pub fn with_bodies_from(&self, first: usize) -> impl Iterator<Item = DefId> {
         let own = |d: &DefId| self.bodies[*d].is_some();
-        self.bodies.ids().filter(move |d| own(d) || self.packed.has(*d))
+        (first as u32..self.bodies.len() as u32).map(DefId).filter(move |d| own(d) || self.packed.has(*d))
     }
     pub fn pack_bodies(&mut self) {
         self.packed = crate::compact::Bodies::pack(&self.bodies.raw);
         self.bodies.raw.fill_with(|| None);
     }
     pub fn note_library(&mut self) {
-        self.library = Library { defs: self.defs.len(), adts: self.adts.len(), fns: self.fns.len(), impls: self.impls.len(), of_c: self.of_c().map(|f| f.0).collect() };
+        self.library = Library { defs: self.defs.len(), adts: self.adts.len(), fns: self.fns.len(), impls: self.impls.len(), of_c: self.of_c().map(|f| f.0).collect(), with_invariant: self.with_invariant().collect(), with_ghosts: self.with_ghosts().collect(), companions: self.companions().collect() };
+    }
+    pub fn with_invariant(&self) -> impl Iterator<Item = DefId> {
+        let says_one = |a: &Adt| a.invariant.is_some_and(|i| self.contract(i).is_none_or(|b| !b.requires.is_empty()));
+        let new = self.adts.iter_from(self.library.adts).filter(move |a| says_one(a.1)).map(|a| *a.0);
+        self.library.with_invariant.iter().copied().chain(new)
+    }
+    pub fn with_ghosts(&self) -> impl Iterator<Item = DefId> {
+        let ghost = self.lang.get("Ghost").unwrap_or(DefId::NONE);
+        let has_one = move |a: &Adt| ghost.is_some() && a.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost)));
+        let new = self.adts.iter_from(self.library.adts).filter(move |a| has_one(a.1)).map(|a| *a.0);
+        self.library.with_ghosts.iter().copied().chain(new)
+    }
+    pub fn companions(&self) -> impl Iterator<Item = DefId> {
+        let new = self.fns.iter_from(self.library.fns).flat_map(|f| f.1.only_with.iter().copied());
+        self.library.companions.iter().copied().chain(new)
     }
     pub fn of_c(&self) -> impl Iterator<Item = (DefId, &FnSig)> {
         let mut new: Vec<DefId> = self.fns.iter_from(self.library.fns).filter(|(_, s)| s.c.is_some()).map(|(d, _)| *d).collect();

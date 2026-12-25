@@ -181,11 +181,11 @@ impl Known {
         !self.0.p.lengths.is_empty() && among.any(|d| self.0.p.lengths.iter().any(|l| l.0 == d))
     }
     fn lengths_in<'k, I: Iterator<Item = dream_ast::ItemId>>(&'k self, asts: &'k [Sheet], sm: &'k SourceMap, items: impl Fn(u32) -> I + 'k) -> impl Iterator<Item = DefId> + 'k {
-        self.0.p.lengths.iter().map(|l| l.0).filter(move |d| {
+        self.0.p.lengths.iter().map(|l| l.0).filter(|d| *d >= self.0.p.changeable.first).filter(move |d| {
             let src = self.0.src[*d];
             let a = &asts[src.ast as usize];
             let at = a.exprs[src.thunk].span.lo;
-            *d >= self.0.p.changeable.first && items(src.ast).any(|i| sm.holds(a.items[i].span, at))
+            items(src.ast).any(|i| sm.holds(a.items[i].span, at))
         })
     }
 

@@ -2,7 +2,7 @@ use crate::beside::{Beside, Hands};
 use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
-use dream_base::{FxHashMap, Slots, Symbol, sym};
+use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_sema::resolve::{self, is_plain};
 use dream_thir::reads::{Reads, replay};
 use dream_thir::*;
@@ -904,7 +904,7 @@ impl Builder<'_> {
             result = result.map(|s| s | SERVICES);
         }
         let mut callbacks = Vec::with_capacity(n);
-        let erases = sig.params.iter().any(|q| holds_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));
+        let erases = sig.params.iter().any(|q| leads_to_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));
         for ft in &fn_types {
             callbacks.push(ft.map(|ft| {
                 let params = ft.params.iter().map(|q| (q.0, self.shape(&cx, q.1)));
@@ -1016,7 +1016,7 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, silent: 
 }
 
 fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
-    holds_one(p, t, &|t| match t.kind() {
+    leads_to_one(p, t, &|t| match t.kind() {
         TyKind::Fn(ft) => ft.kind == FnKind::Owned,
         TyKind::Any(_) => true,
         TyKind::Param(..) | TyKind::Assoc { .. } => open,
@@ -1024,14 +1024,14 @@ fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
     })
 }
 pub fn holds_callable(p: &Program, g: &Generics, t: Ty) -> bool {
-    holds_one(p, t, &|t| match t.kind() {
+    leads_to_one(p, t, &|t| match t.kind() {
         TyKind::Param(i, _) => g.params.get(i as usize).is_none_or(|q| matches!(q.kind, GenericKind::Implicit(_))),
         TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
         _ => false,
     })
 }
 fn takes_callbacks(p: &Program, t: Ty, known: usize) -> bool {
-    holds_one(p, t, &|t| match t.kind() {
+    leads_to_one(p, t, &|t| match t.kind() {
         TyKind::Fn(ft) => ft.kind != FnKind::Address,
         TyKind::Param(i, _) => i as usize >= known,
         TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
@@ -1039,19 +1039,31 @@ fn takes_callbacks(p: &Program, t: Ty, known: usize) -> bool {
     })
 }
 fn holds_hidden(p: &Program, t: Ty) -> bool {
-    holds_one(p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
+    leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
 }
-pub fn holds_one(p: &Program, t: Ty, is_one: &dyn Fn(Ty) -> bool) -> bool {
-    let mut seen = vec![t];
-    let mut next = 0;
-    while let Some(t) = seen.get(next).copied() {
+fn is_telling(p: &Program, t: Ty) -> bool {
+    match t.kind() {
+        TyKind::Adt(d, _) => p.defs[d].exclusive,
+        TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::MutRef(_) | TyKind::Any(_) | TyKind::Param(..) | TyKind::Assoc { .. } => true,
+        _ => false,
+    }
+}
+pub fn leads_to_one(p: &Program, t: Ty, is_one: &dyn Fn(Ty) -> bool) -> bool {
+    if !matches!(t.kind(), TyKind::Array(..) | TyKind::Tuple(_) | TyKind::ErrorSet(_) | TyKind::Slice(_) | TyKind::Ptr(_) | TyKind::Adt(..)) {
+        return is_telling(p, t) && is_one(t);
+    }
+    let all = p.impl_cache.leads_to(t).unwrap_or_else(|| telling_types(p, t));
+    all.iter().any(|t| is_one(*t))
+}
+fn telling_types(p: &Program, t: Ty) -> Tys {
+    let root = t;
+    let (mut all, mut seen, mut next) = (vec![t], FxHashSet::default(), 0);
+    seen.insert(t);
+    while let Some(t) = all.get(next).copied() {
         next += 1;
-        if is_one(t) {
-            return true;
-        }
         let mut add = |x: Ty| {
-            if !seen.contains(&x) {
-                seen.push(x);
+            if seen.insert(x) {
+                all.push(x);
             }
         };
         match t.kind() {
@@ -1059,7 +1071,10 @@ pub fn holds_one(p: &Program, t: Ty, is_one: &dyn Fn(Ty) -> bool) -> bool {
             _ => parts(p, t, &mut add),
         }
     }
-    false
+    all.retain(|t| is_telling(p, *t));
+    let all = intern_tys(&all);
+    p.impl_cache.set_leads_to(root, all);
+    all
 }
 
 pub fn shows_owned_any(p: &Program, shown: Vec<Ty>) -> Option<Ty> {

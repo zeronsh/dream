@@ -794,14 +794,18 @@ impl<'a> Checker<'a> {
         }
         out
     }
-    fn all_it_views(&mut self, t: Ty) -> Option<Viewed> {
+    pub fn viewed(&mut self, t: Ty) -> Arc<Viewed> {
+        let p = self.p;
+        self.s.viewed.entry(t).or_insert_with(|| Arc::new(Viewed::of(p, t))).clone()
+    }
+    fn all_it_views(&mut self, t: Ty) -> Option<Arc<Viewed>> {
         let k = self.props(t);
-        (k & (props::V0 | props::V1) != 0 && k & props::COPIED_OWNERS == 0).then(|| Viewed::of(self.p, t)).filter(|v| !self.may_view_anything(&v.open.concat()))
+        (k & (props::V0 | props::V1) != 0 && k & props::COPIED_OWNERS == 0).then(|| self.viewed(t)).filter(|v| !self.may_view_anything(&v.open.concat()))
     }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
         let seen = self.all_it_views(t);
-        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_ref().filter(|_| i != OWNED)) } else { Set::EMPTY };
+        let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_deref().filter(|_| i != OWNED)) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
@@ -1628,7 +1632,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let seen = if slot == OWNED { None } else { self.all_it_views(out) };
-            if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !self.permitted(*t, mask, false) && !self.lies_where_none_is_viewed(*t, seen.as_ref())) {
+            if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !self.permitted(*t, mask, false) && !self.lies_where_none_is_viewed(*t, seen.as_deref())) {
                 return if failing { self.report_error_escape(t, slot, e) } else { self.report_escape(t, slot, self.result_span(e), "the result") };
             }
         }
@@ -1748,7 +1752,7 @@ impl<'a> Checker<'a> {
                     _ => self.b.locals[l].ty,
                 };
                 let seen = self.all_it_views(content);
-                refused.retain(|t| !self.lies_where_none_is_viewed(*t, seen.as_ref()));
+                refused.retain(|t| !self.lies_where_none_is_viewed(*t, seen.as_deref()));
             }
             if let Some(t) = refused.iter().find(|t| in_closure && matches!(self.s.tokens.all[**t as usize], Token::Loan { .. })).or(refused.first()) {
                 return self.report_stored(*t, l, if is_owned { OWNED } else { DEEP }, span);

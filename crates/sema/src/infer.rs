@@ -51,6 +51,9 @@ impl<'a> Infer<'a> {
         self.trail.clear();
         self.outgrown.set(false);
     }
+    pub fn is_outgrown(&self) -> bool {
+        self.outgrown.get()
+    }
     pub fn outgrown(&self) -> bool {
         self.outgrown.take()
     }

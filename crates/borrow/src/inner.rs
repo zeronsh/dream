@@ -17,9 +17,9 @@ impl<'a> Checker<'a> {
             }
             false
         };
-        flow::holds_one(self.p, t, &seen);
+        flow::leads_to_one(self.p, t, &seen);
         if let Some(item) = self.item_given(g, t) {
-            flow::holds_one(self.p, item, &seen);
+            flow::leads_to_one(self.p, item, &seen);
         }
         contents.into_inner().into_iter().any(|c| self.props(c) & props::SLOTS != 0)
     }
@@ -38,7 +38,7 @@ impl<'a> Checker<'a> {
         false
     }
     fn hides_places(&self, g: &Generics, t: Ty) -> bool {
-        flow::holds_one(self.p, t, &|x| match x.kind() {
+        flow::leads_to_one(self.p, t, &|x| match x.kind() {
             TyKind::Any(ts) => dream_sema::any::parts(ts).any(|x| self.stores_in_itself(x.0)),
             TyKind::Param(..) | TyKind::Assoc { .. } => g.bounds.iter().any(|b| b.ty == x && self.stores_in_itself(b.trait_.def)),
             _ => false,

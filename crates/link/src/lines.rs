@@ -12,44 +12,81 @@ pub struct Position {
 pub struct LineIndex<'a> {
     sources: &'a SourceMap,
     numbers: Vec<u32>,
-    lines: Vec<OnceLock<Lines>>,
+    lines: Vec<OnceLock<Lines<'a>>>,
 }
 
+const REGION_BITS: u32 = 12;
 const BLOCK_BITS: u32 = 7;
+const BLOCKS: usize = 1 << (REGION_BITS - BLOCK_BITS);
 
-struct Lines {
-    starts: Vec<u32>,
-    of_block: Vec<u32>,
+struct Lines<'a> {
+    text: &'a [u8],
+    before: Vec<u32>,
+    regions: Vec<OnceLock<Region>>,
 }
-impl Lines {
-    fn new(text: &[u8]) -> Lines {
-        let mut starts = Vec::with_capacity(text.len() / 24 + 1);
-        starts.push(0);
-        let (chunks, rest) = text.as_chunks::<LANES>();
-        for (k, chunk) in chunks.iter().enumerate() {
-            let mut newlines = unsafe { Bytes::load(chunk.as_ptr()) }.equal(b'\n').lanes();
-            while newlines.any() {
-                starts.push((k * LANES + newlines.first()) as u32 + 1);
-                newlines = newlines.without_first();
-            }
+struct Region {
+    starts: Vec<u32>,
+    of_block: [u16; BLOCKS],
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Line {
+    number: u32,
+    start: u32,
+    end: u32,
+}
+fn each_newline(text: &[u8], mut f: impl FnMut(usize)) {
+    let (chunks, rest) = text.as_chunks::<LANES>();
+    for (k, chunk) in chunks.iter().enumerate() {
+        let mut newlines = unsafe { Bytes::load(chunk.as_ptr()) }.equal(b'\n').lanes();
+        while newlines.any() {
+            f(k * LANES + newlines.first());
+            newlines = newlines.without_first();
         }
-        let read = text.len() - rest.len();
-        starts.extend(rest.iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(i, _)| (read + i) as u32 + 1));
-        let mut line = 0;
-        let of_block = (0..=text.len() as u32 >> BLOCK_BITS).map(|block| {
-            while starts.get(line + 1).is_some_and(|s| *s <= block << BLOCK_BITS) {
-                line += 1;
-            }
-            line as u32
-        }).collect();
-        Lines { starts, of_block }
     }
-    fn number_at(&self, offset: u32) -> usize {
-        let mut line = self.of_block[(offset >> BLOCK_BITS) as usize] as usize + 1;
-        while self.starts.get(line).is_some_and(|s| *s <= offset) {
+    let read = text.len() - rest.len();
+    rest.iter().enumerate().filter(|(_, b)| **b == b'\n').for_each(|(i, _)| f(read + i));
+}
+fn newlines(text: &[u8]) -> usize {
+    let (chunks, rest) = text.as_chunks::<LANES>();
+    let whole: usize = chunks.iter().map(|chunk| unsafe { Bytes::load(chunk.as_ptr()) }.equal(b'\n').lanes().count()).sum();
+    whole + rest.iter().filter(|b| **b == b'\n').count()
+}
+impl<'a> Lines<'a> {
+    fn new(text: &'a [u8]) -> Lines<'a> {
+        let mut before = Vec::with_capacity(text.len() / (1 << REGION_BITS) + 2);
+        before.push(0);
+        for region in text.chunks(1 << REGION_BITS) {
+            before.push(before[before.len() - 1] + newlines(region) as u32);
+        }
+        let regions = before.iter().map(|_| OnceLock::new()).collect();
+        Lines { text, before, regions }
+    }
+    fn region(&self, region: usize) -> &Region {
+        self.regions[region].get_or_init(|| {
+            let first = (region << REGION_BITS).min(self.text.len());
+            let end = (first + (1 << REGION_BITS)).min(self.text.len());
+            let mut starts = vec![self.text[..first].iter().rposition(|b| *b == b'\n').map_or(0, |at| at as u32 + 1)];
+            each_newline(&self.text[first..end], |at| starts.push((first + at) as u32 + 1));
+            let beyond = self.text[end..].iter().position(|b| *b == b'\n').map_or(self.text.len(), |at| end + at);
+            starts.push(beyond as u32 + 1);
+            let mut line = 0;
+            let of_block = std::array::from_fn(|block| {
+                while starts.get(line + 1).is_some_and(|s| *s as usize <= first + (block << BLOCK_BITS)) {
+                    line += 1;
+                }
+                line as u16
+            });
+            Region { starts, of_block }
+        })
+    }
+    fn at(&self, offset: u32) -> Line {
+        let k = (offset >> REGION_BITS) as usize;
+        let region = self.region(k);
+        let mut line = region.of_block[(offset >> BLOCK_BITS) as usize % BLOCKS] as usize;
+        while region.starts[line + 1] <= offset {
             line += 1;
         }
-        line
+        Line { number: self.before[k] + line as u32 + 1, start: region.starts[line], end: region.starts[line + 1] }
     }
 }
 
@@ -60,7 +97,7 @@ impl<'a> LineIndex<'a> {
     pub fn cursor(&self) -> Cursor<'_, 'a> {
         Cursor { index: self, file: 0, line: 0, start: 1, end: 0, last: 0 }
     }
-    fn lines(&self, file: usize) -> &Lines {
+    fn lines(&self, file: usize) -> &Lines<'a> {
         self.lines[file].get_or_init(|| Lines::new(self.sources.files[file].text.as_bytes()))
     }
 }
@@ -117,12 +154,11 @@ impl Cursor<'_, '_> {
             if offset as usize > source.text.len() {
                 return None;
             }
-            let lines = self.index.lines(file as usize);
-            let line = lines.number_at(offset);
+            let line = self.index.lines(file as usize).at(offset);
             self.file = self.index.numbers[file as usize];
-            self.line = line as u32;
-            self.start = source.base + lines.starts[line - 1];
-            self.end = source.base + lines.starts.get(line).copied().unwrap_or(source.text.len() as u32 + 1);
+            self.line = line.number;
+            self.start = source.base + line.start;
+            self.end = source.base + line.end;
         }
         self.last = pos;
         Some(Position { file: self.file, line: self.line, column: pos - self.start + 1 })
@@ -136,10 +172,17 @@ mod tests {
     #[test]
     fn lines_are_found_from_offsets() {
         let text = ["", "a", &"b".repeat(400), "", "", &"c\n".repeat(90), "d", &"e".repeat(127), "f"].join("\n");
-        for text in [text.as_str(), &text[..text.len() - 2], "\n", ""] {
+        let long = [text.as_str(), &"g".repeat(9000), &text, &"h\n".repeat(5000), &"i".repeat(3000)].join("\n");
+        let whole = &long[..long.len() >> 12 << 12];
+        for text in [text.as_str(), &text[..text.len() - 2], "\n", "", &long, whole] {
             let lines = Lines::new(text.as_bytes());
+            let (mut number, mut start) = (1, 0);
             for at in 0..=text.len() {
-                assert_eq!(lines.number_at(at as u32), text[..at].matches('\n').count() + 1);
+                let end = text[at..].find('\n').map_or(text.len(), |n| at + n) + 1;
+                assert_eq!(lines.at(at as u32), Line { number, start, end: end as u32 }, "{at}");
+                if text.as_bytes().get(at) == Some(&b'\n') {
+                    (number, start) = (number + 1, at as u32 + 1);
+                }
             }
         }
     }

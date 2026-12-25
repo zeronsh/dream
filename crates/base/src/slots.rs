@@ -8,31 +8,46 @@ const CHUNK: usize = 32;
 
 type Chunk<T> = Box<[OnceLock<T>]>;
 
+type Chunks<T> = Box<[OnceLock<Chunk<T>>]>;
+
+fn chunks<T>(n: usize) -> Chunks<T> {
+    (0..n).map(|_| OnceLock::new()).collect()
+}
+
 pub struct Slots<T> {
-    chunks: Vec<OnceLock<Chunk<T>>>,
+    many: usize,
+    chunks: OnceLock<Chunks<T>>,
 }
 impl<T> Slots<T> {
     pub fn new(len: usize) -> Slots<T> {
-        Slots { chunks: (0..len.div_ceil(CHUNK)).map(|_| OnceLock::new()).collect() }
+        Slots { many: len.div_ceil(CHUNK), chunks: OnceLock::new() }
     }
     pub fn len(&self) -> usize {
-        self.chunks.len() * CHUNK
+        self.many * CHUNK
     }
     pub fn is_empty(&self) -> bool {
-        self.chunks.is_empty()
+        self.many == 0
     }
     pub fn grow(&mut self, len: usize) {
-        if len.div_ceil(CHUNK) > self.chunks.len() {
-            self.chunks.resize_with(len.div_ceil(CHUNK), OnceLock::new);
+        let many = len.div_ceil(CHUNK);
+        if many <= self.many {
+            return;
+        }
+        self.many = many;
+        if let Some(old) = self.chunks.take() {
+            let mut all = old.into_vec();
+            all.resize_with(many, OnceLock::new);
+            self.chunks = OnceLock::from(all.into_boxed_slice());
         }
     }
     #[inline]
     fn slot(&self, i: usize) -> &OnceLock<T> {
-        &self.chunks[i / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect())[i % CHUNK]
+        let all = self.chunks.get_or_init(|| chunks(self.many));
+        &all[i / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect())[i % CHUNK]
     }
     #[inline]
     pub fn get(&self, i: usize) -> Option<&T> {
-        self.chunks[i / CHUNK].get()?[i % CHUNK].get()
+        self.chunks.get()?[i / CHUNK].get()?[i % CHUNK].get()
     }
     #[inline]
     pub fn get_or_init(&self, i: usize, make: impl FnOnce() -> T) -> &T {
@@ -43,12 +58,12 @@ impl<T> Slots<T> {
     }
     pub fn replace(&mut self, i: usize, value: T) {
         self.slot(i);
-        if let Some(chunk) = self.chunks[i / CHUNK].get_mut() {
+        if let Some(chunk) = self.chunks.get_mut().and_then(|all| all[i / CHUNK].get_mut()) {
             chunk[i % CHUNK] = OnceLock::from(value);
         }
     }
     pub fn iter(&self) -> impl Iterator<Item = (usize, &T)> {
-        let filled = self.chunks.iter().enumerate().filter_map(|(c, chunk)| Some((c, chunk.get()?)));
+        let filled = self.chunks.get().into_iter().flatten().enumerate().filter_map(|(c, chunk)| Some((c, chunk.get()?)));
         filled.flat_map(|(c, chunk)| chunk.iter().enumerate().filter_map(move |(i, s)| Some((c * CHUNK + i, s.get()?))))
     }
 }

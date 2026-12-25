@@ -1,6 +1,6 @@
 use crate::apart::Touched;
 use crate::check::{Access, Checker, Deferred, Iterated, Late, Loop, Operand, Place, Reach, Scope};
-use crate::flow::{self, Viewed, contains};
+use crate::flow::{self, contains};
 use crate::path::Path;
 use crate::place::content_of;
 use crate::props::{self, is_scalar};
@@ -1171,7 +1171,7 @@ impl<'a> Checker<'a> {
         if views.is_empty() {
             return Val { top: views, deep: views, ..v };
         }
-        let seen = Viewed::of(self.p, item);
+        let seen = self.viewed(item);
         let top = self.supplying(views, &seen.top, &seen.open[0]);
         let deep = self.supplying(views, &seen.deep, &seen.open.concat());
         Val { top, deep, ..v }
@@ -1180,7 +1180,7 @@ impl<'a> Checker<'a> {
         if v.top.is_empty() && v.deep.is_empty() {
             return v;
         }
-        let seen = Viewed::of(self.p, t);
+        let seen = self.viewed(t);
         if self.may_view_anything(&seen.open[0]) {
             return v;
         }
