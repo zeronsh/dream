@@ -1538,7 +1538,8 @@ impl<'a> Fcx<'a> {
             };
             out.push(FieldInit { field: i as u32, mode, value });
             if self.ast.exprs[f.value].span == f.name.span {
-                self.diags[found..].iter_mut().for_each(|d| write_out(d, f.name));
+                let whole = if f.mode == ast::Mode::Move { self.with_its_move(f.name.span) } else { f.name.span };
+                self.diags[found..].iter_mut().for_each(|d| write_out(d, f.name, whole));
             }
         }
         self.check_struct_access(d, named, name_span, fields.is_empty() && base.is_none());
@@ -1779,14 +1780,15 @@ impl<'a> Fcx<'a> {
     }
 }
 
-fn write_out(d: &mut Diag, field: ast::Ident) {
+fn write_out(d: &mut Diag, field: ast::Ident, whole: Span) {
     let Some(at) = d.fix.iter().position(|(s, text)| s.lo >= field.span.lo && s.hi <= field.span.hi && text != "move ") else { return };
     let (span, text) = &mut d.fix[at];
     if span.lo == field.span.lo {
         text.insert_str(0, &format!("{}: ", field.sym));
+        *span = Span::new(whole.lo, span.hi);
     } else {
         *text = format!("{0}: {0}{text}", field.sym);
-        *span = field.span;
+        *span = whole;
     }
 }
 

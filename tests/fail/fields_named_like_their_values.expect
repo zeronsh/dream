@@ -1,0 +1,17 @@
+error[E0200]: expected `String`, found `str`
+ --> tests/fail/fields_named_like_their_values.dream:3:74
+  |
+3 | fn person(name: str, tags: Vec<str>, age: u32) -> Person { Person { move name, tags: [], move age } }
+  |                                                                          ^^^^
+  = a `String` owns its text; build one from the `str`
+  = try: fn person(name: str, tags: Vec<str>, age: u32) -> Person { Person { name: name.to_string(), tags: [], move age } }
+
+error[E0200]: expected `Option<u32>`, found `u32`
+ --> tests/fail/fields_named_like_their_values.dream:3:95
+  |
+3 | fn person(name: str, tags: Vec<str>, age: u32) -> Person { Person { move name, tags: [], move age } }
+  |                                                                                               ^^^
+  = a value that is there is written `Some(..)`
+  = try: fn person(name: str, tags: Vec<str>, age: u32) -> Person { Person { move name, tags: [], age: Some(age) } }
+
+2 errors; `dream explain E0200` tells more

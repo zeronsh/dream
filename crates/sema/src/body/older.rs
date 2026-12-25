@@ -55,6 +55,11 @@ impl Fcx<'_> {
         let d = d.note("`surface(window)` of `ui.surface` gives it").insert_before(span, "surface(").insert_after(span, ")");
         if self.cx.lookup(self.scope, Symbol::intern("surface"), VAL).val.is_none() { self.cx.with_use(d, "ui.surface.surface") } else { d }
     }
+    pub fn with_its_move(&self, s: Span) -> Span {
+        let whole = self.cx.with_word_before(s, "move");
+        let text = self.cx.sm.text(whole);
+        Span::new(whole.lo + (text.len() - text.trim_start().len()) as u32, whole.hi)
+    }
     fn source_of(&self, e: ast::ExprId) -> &str {
         self.cx.sm.text(self.ast.exprs[e].span)
     }

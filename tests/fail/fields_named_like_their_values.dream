@@ -1,0 +1,5 @@
+struct Person { name: String, tags: Vec<String>, age: Option<u32> }
+
+fn person(name: str, tags: Vec<str>, age: u32) -> Person { Person { move name, tags: [], move age } }
+
+fn main() {}
