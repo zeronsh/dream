@@ -184,3 +184,20 @@ test "tasks on several cores write to one socket and read from another" {
     )?
     expect passed is Some(_) && total.load() == 3 * 2000 * 900
 }
+
+test "sockets that several cores use for the first time at once serve all of them" {
+    provide Io = Cores.new(3)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    for _ in 0..3000 {
+        let post = Net.bind(Address.local(0))?
+        defer Net.unbind(move post)
+        let to = Net.bound_at(post)?
+        let here = Atomic.new(0usize)
+        Io.each((0..3usize).iter(), 3, |_| {
+            here.add(1)
+            for _ in 0..2000 { if here.load() == 3 { break } }
+            Net.send(post, b"x", to)?
+        })?
+    }
+}

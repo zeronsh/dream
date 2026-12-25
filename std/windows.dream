@@ -1104,6 +1104,7 @@ const IS_SOCKET: u32 = 1
 const IS_IPV6: u32 = 2
 const IS_LOCAL: u32 = 4
 const FIRST_OF_PORT: u32 = 8
+const BEING_JOINED: u32 = 0x1fff_ffff
 
 fn facts_of_file(fd: usize) -> ptr<u32> {
     let table = word_of_process(TABLE_OF_FILES)
@@ -1337,7 +1338,10 @@ pub fn open_port() -> (isize, u32) {
     const ALL_MAY_RUN: usize = 0x7fff_ffff
     let port = windows_call("CreateIoCompletionPort@kernel32", [NOWHERE, 0, 0, ALL_MAY_RUN])
     if port == 0 { return (last_error(), 0) }
-    (port, atomic_add(word_of_process(LAST_PORT), 1usize) as u32 + 1)
+    (
+        port,
+        (atomic_add(word_of_process(LAST_PORT), 1usize) % (BEING_JOINED - 1) as usize) as u32 + 1
+    )
 }
 
 pub fn ring_port(port: usize) {
@@ -1350,8 +1354,20 @@ pub fn join_port(fd: usize, port: usize, number: u32) -> isize {
     const CHANGE_PORT: usize = 61
     if fd >= HIGHEST_FILE { return NOT_A_FILE }
     let facts = facts_of_file(fd)
-    let known = atomic_load(facts)
-    if known / FIRST_OF_PORT == number { return 0 }
+    var known = atomic_load(facts)
+    loop {
+        let joined = known / FIRST_OF_PORT
+        if joined == number { return 0 }
+        if joined == BEING_JOINED {
+            give_way()
+            known = atomic_load(facts)
+            continue
+        }
+        let (found, is_ours) =
+            atomic_cas(facts, known, known % FIRST_OF_PORT | BEING_JOINED * FIRST_OF_PORT)
+        if is_ours { break }
+        known = found
+    }
     let result = if known < FIRST_OF_PORT {
         address_or_error(windows_call("CreateIoCompletionPort@kernel32", [
             fd, port, OF_OPERATIONS, 0
@@ -1367,10 +1383,18 @@ pub fn join_port(fd: usize, port: usize, number: u32) -> isize {
             CHANGE_PORT
         ]))
     }
-    if result < 0 { return result }
-    windows_call("SetFileCompletionNotificationModes@kernel32", [fd, NO_ENTRY_WHEN_DONE_AT_ONCE])
-    atomic_store(facts, known % FIRST_OF_PORT | number *% FIRST_OF_PORT)
-    0
+    if result >= 0 {
+        windows_call("SetFileCompletionNotificationModes@kernel32", [
+            fd,
+            NO_ENTRY_WHEN_DONE_AT_ONCE
+        ])
+    }
+    let settled = if result < 0 { known / FIRST_OF_PORT } else { number }
+    loop {
+        let seen = atomic_load(facts)
+        if atomic_cas(facts, seen, seen % FIRST_OF_PORT | settled * FIRST_OF_PORT).1 { break }
+    }
+    min(result, 0)
 }
 
 @internal
@@ -1672,7 +1696,7 @@ fn read_with(fd: usize, at: usize, len: usize, place: usize) -> isize {
             windows_call("ReadFile@kernel32", [fd, at, min(len, LONGEST), into.address(), place])
         if ok as i32 != 0 { return into.load()[0] as isize }
         let code = windows_call("GetLastError@kernel32", []) as u32
-        if code == 38 || code == 109 { return 0 }
+        if code == 38 || code == 109 || code == 233 { return 0 }
         if code == 1 { return IS_A_FOLDER }
         let error = error_of(code)
         if error != UNREACHABLE_MEMORY { return error }

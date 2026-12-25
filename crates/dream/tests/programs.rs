@@ -509,7 +509,7 @@ fn nothing_of_std_lends_a_text_to_a_thread() {
                 inside = name.split(['(', '<']).next().unwrap().into();
             }
             if !inside.is_empty() && starts(line) {
-                found.push(format!("{} {inside}", file.strip_prefix(repository()).unwrap().display()));
+                found.push(format!("{} {inside}", file.strip_prefix(repository()).unwrap().to_str().unwrap().replace('\\', "/")));
             }
         }
     }

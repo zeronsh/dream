@@ -1,0 +1,50 @@
+@trusted
+
+use std.c.{CStr, Foreign, WinError}
+use std.os.OsFs
+use std.process.OsProc
+
+foreign "kernel32" {
+    fn CreateNamedPipeA(
+        name: CStr,
+        ways: u32,
+        kind: u32,
+        most: u32,
+        out: u32,
+        into: u32,
+        patience: u32,
+        security: ptr<u8>?
+    ) -> isize
+        fails WinError when result == -1
+    fn WriteFile(pipe: isize, bytes: [u8], count: u32, out written: u32, at: ptr<u8>?) -> i32
+        fails WinError when result == 0
+    fn DisconnectNamedPipe(pipe: isize) -> i32
+        fails WinError when result == 0
+    fn CloseHandle(handle: isize) -> i32
+}
+
+fn said_before_it_leaves(is_cut: bool) -> String
+    needs Foreign, Fs, Alloc
+    fails WinError, IoError
+{
+    const BOTH_WAYS: u32 = 3
+    let name: String = "//./pipe/dream-{OsProc {}.id()}-{is_cut}"
+    let server = CreateNamedPipeA("{name}", BOTH_WAYS, 0, 1, 4096, 4096, 0, None)?
+    let near = Fs.open(name)?
+    defer Fs.close(move near)
+    WriteFile(server, b"the last words", 14, None)?
+    var into = [0u8; 64]
+    let n = Fs.read(near, mut into)?
+    if is_cut { DisconnectNamedPipe(server)? }
+    CloseHandle(server)
+    let rest = Fs.read(near, mut into[n..])?
+    "{str.from_utf8(into[..n]):?} and then {rest} bytes"
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+    fails WinError, IoError
+{
+    provide Fs = OsFs {}
+    for is_cut in [false, true] { Out.println(said_before_it_leaves(is_cut)?) }
+}
