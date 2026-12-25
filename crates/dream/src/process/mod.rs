@@ -117,9 +117,12 @@ pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
     drop(started);
 }
 
-pub fn start_maker(args: &[&str]) {
+pub fn start_maker(args: &[&str], place: std::fs::File) {
+    if !dream_base::system::FORKS {
+        let _ = place.unlock();
+    }
     let nothing = std::process::Stdio::null;
-    let started = std::env::current_exe().and_then(|program| on_its_own(Command::new(program).args(args).stdin(nothing()).stdout(nothing()).stderr(nothing())).spawn());
+    let started = std::env::current_exe().and_then(|program| on_its_own(Command::new(program).args(args).stdin(place).stdout(nothing()).stderr(nothing())).spawn());
     drop(started);
 }
 

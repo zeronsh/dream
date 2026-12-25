@@ -5,7 +5,7 @@ use crate::system::{self, COMMITS, MAPPED_IN, Facts, Original, PAGE, Positioned,
 use std::alloc::Layout;
 use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -341,6 +341,25 @@ pub fn record<T, E>(roots: &[&dyn Saved], make: impl FnOnce() -> std::result::Re
     (made, recording)
 }
 
+const MOST_TRIES: u64 = 3;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Note {
+    magic: u64,
+    tries: u64,
+}
+impl Note {
+    const MAGIC: u64 = u64::from_le_bytes(*b"dreamtry");
+    fn tries(file: &File) -> u64 {
+        read(file, 0, Note { magic: 0, tries: 0 }).ok().filter(|n| n.magic == Note::MAGIC).map_or(0, |n| n.tries)
+    }
+    fn write(file: &File, tries: u64) -> Result<()> {
+        file.set_len(0)?;
+        file.write_all_at(bytes_of(&Note { magic: Note::MAGIC, tries }), 0)
+    }
+}
+
 pub struct Reserved {
     file: File,
     path: PathBuf,
@@ -359,21 +378,39 @@ impl Reserved {
         let new = Reserved::place(path);
         loop {
             std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
-            let file = File::options().create(true).truncate(false).write(true).open(&new)?;
+            let file = File::options().create(true).truncate(false).read(true).write(true).open(&new)?;
             match waits {
                 Waits::ForOthers => file.lock()?,
                 Waits::Never => file.try_lock()?,
             }
-            let is_there = Facts::of(&new).is_ok_and(|f| Facts::of_file(&file).is_ok_and(|own| (own.device, own.inode) == (f.device, f.inode)));
-            if is_there {
-                file.set_len(0)?;
-                file.set_modified(SystemTime::now())?;
-                return match free_space(&file)? {
-                    0..SPACE_NEEDED => Err(Error::other("the disk is almost full")),
-                    _ => Ok(Reserved { file, path: path.to_owned(), new }),
+            let place = Reserved { file, path: path.to_owned(), new: new.clone() };
+            if place.is_there() {
+                Note::write(&place.file, Note::tries(&place.file) + 1)?;
+                return match free_space(&place.file)? {
+                    0..SPACE_NEEDED => {
+                        place.fails();
+                        Err(Error::other("the disk is almost full"))
+                    }
+                    _ => Ok(place),
                 };
             }
         }
+    }
+    pub fn given(path: &Path, file: File) -> Option<Reserved> {
+        Some(Reserved { file, path: path.to_owned(), new: Reserved::place(path) }).filter(|r| r.file.try_lock().is_ok() && r.is_there())
+    }
+    pub fn hand_over(self) -> File {
+        self.file
+    }
+    fn is_there(&self) -> bool {
+        Facts::of(&self.new).is_ok_and(|f| Facts::of_file(&self.file).is_ok_and(|own| (own.device, own.inode) == (f.device, f.inode)))
+    }
+    pub fn has_failed(path: &Path) -> Option<SystemTime> {
+        let file = File::open(Reserved::place(path)).ok()?;
+        file.metadata().and_then(|m| m.modified()).ok().filter(|_| Note::tries(&file) >= MOST_TRIES)
+    }
+    pub fn fails(&self) {
+        let _ = Note::write(&self.file, MOST_TRIES);
     }
     pub fn give_up(self) {
         let _ = std::fs::remove_file(&self.new);
@@ -395,17 +432,16 @@ impl Recording {
         assert!(roots.len() < ROOTS && header.roots[..=roots.len()].iter().all(|r| Zone::of(*r as *const u8) == Zone::Library), "a root is outside the image");
         let since = |t: SystemTime| t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         header.written = since(SystemTime::now()) & !1;
-        let Reserved { file, path, new } = to;
-        let written = self.write(&file, &header, len).and_then(|()| std::fs::rename(&new, &path));
+        let written = self.write(&to.file, &header, len).and_then(|()| std::fs::rename(&to.new, &to.path));
         if written.is_err() {
-            let _ = file.set_len(0);
+            to.fails();
         }
         written
     }
     fn write(&self, file: &File, header: &Header, len: usize) -> Result<()> {
         file.set_len(len as u64)?;
-        file.write_all_at(bytes_of(header), 0)?;
         write_filled(file, Zone::Library.start(), 1..len / PAGE, |page| page * PAGE)?;
+        file.write_all_at(bytes_of(header), 0)?;
         file.set_modified(UNIX_EPOCH + Duration::from_secs(header.written))?;
         file.sync_all()
     }
@@ -432,9 +468,13 @@ fn header_of(path: &Path, identity: Hash128) -> Result<(File, Header)> {
     let header: Header = read(&file, 0, NO_HEADER)?;
     let facts = Facts::of_file(&file)?;
     if header.magic != MAGIC || header.identity != identity || (facts.size, facts.modified) != (header.len as u64, (header.written as i64, 0)) {
-        return Err(Error::other("made by another compiler, or changed since"));
+        return Err(Error::new(ErrorKind::InvalidData, "made by another compiler, or changed since"));
     }
     Ok((file, header))
+}
+
+pub fn fits(path: &Path, identity: Hash128) -> bool {
+    header_of(path, identity).is_ok()
 }
 
 pub fn load(path: &Path, identity: Hash128, roots: &[&dyn Saved]) -> Result<Loaded> {

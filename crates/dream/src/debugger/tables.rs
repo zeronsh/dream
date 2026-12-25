@@ -312,7 +312,7 @@ impl Tables {
     }
 
     pub fn record(&self, f: FuncId) -> Option<&Record> {
-        self.recorded.records[f.0 as usize].as_deref()
+        self.recorded.records[f.0 as usize].as_deref().filter(|r| !r.inside.is_empty())
     }
 
     pub fn body(&self, place: &Place) -> Option<&'static Body> {

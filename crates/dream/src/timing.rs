@@ -5,6 +5,7 @@ struct Phase {
     name: &'static str,
     time: Duration,
     work: Option<(u64, &'static str)>,
+    note: Option<String>,
 }
 
 pub struct Timings {
@@ -20,8 +21,13 @@ impl Timings {
     pub fn phase<T>(&mut self, name: &'static str, run: impl FnOnce() -> T) -> T {
         let start = Instant::now();
         let result = run();
-        self.phases.push(Phase { name, time: start.elapsed(), work: None });
+        self.phases.push(Phase { name, time: start.elapsed(), work: None, note: None });
         result
+    }
+    pub fn note(&mut self, text: Option<String>) {
+        if let Some(p) = self.phases.last_mut() {
+            p.note = text;
+        }
     }
     pub fn work(&mut self, amount: usize, unit: &'static str) {
         self.measured(|| amount, unit);
@@ -34,21 +40,24 @@ impl Timings {
     pub fn table(&self) -> String {
         let total = self.start.elapsed();
         let mut out = String::from("phase            ms      %   throughput\n");
-        let mut row = |name: &str, time: Duration, work: Option<(u64, &str)>| {
+        let mut row = |name: &str, time: Duration, work: Option<(u64, &str)>, note: Option<&String>| {
             let ms = time.as_secs_f64() * 1e3;
             let _ = write!(out, "{name:<11} {ms:>8.3} {:>6.1}", 100.0 * time.as_secs_f64() / total.as_secs_f64());
             if let Some((amount, unit)) = work {
                 let rate = amount as f64 / time.as_secs_f64().max(1e-9);
                 let _ = write!(out, "   {amount} {unit}, {}/s", scaled(rate));
             }
+            if let Some(note) = note {
+                let _ = write!(out, "   {note}");
+            }
             out.push('\n');
         };
         for p in &self.phases {
-            row(p.name, p.time, p.work);
+            row(p.name, p.time, p.work, p.note.as_ref());
         }
         let measured: Duration = self.phases.iter().map(|p| p.time).sum();
-        row("other", total.saturating_sub(measured), None);
-        row("total", total, None);
+        row("other", total.saturating_sub(measured), None, None);
+        row("total", total, None, None);
         out
     }
 }

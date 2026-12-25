@@ -106,6 +106,18 @@ impl Installed {
         assert!(built.status.success() && !built.stdout.is_empty(), "{}", String::from_utf8_lossy(&built.stderr));
         String::from_utf8(built.stdout).unwrap()
     }
+    #[cfg(unix)]
+    fn makers(&self, signal: &str) -> bool {
+        Command::new("pkill").args([signal, "-f", &format!("{}/bin/dream make-std", self.dir.display())]).status().unwrap().success()
+    }
+    #[cfg(unix)]
+    fn is_at_rest(&self) -> bool {
+        !self.makers("-0") && std::fs::File::open(self.new_image()).map_or(true, |f| f.try_lock().is_ok())
+    }
+    #[cfg(unix)]
+    fn kills_the_maker(&self) {
+        self.makers("-KILL");
+    }
     fn ages(&self, path: &Path) {
         let file = std::fs::File::options().create(true).truncate(false).write(true).open(path).unwrap();
         file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
@@ -220,18 +232,90 @@ fn an_image_that_cannot_be_written_is_left_out() {
     let wanted = at.builds("", true);
     std::fs::remove_file(at.image()).unwrap();
     for (stops, waits) in [("trap '' XFSZ; ulimit -f 4000;", true), ("trap '' XFSZ; ulimit -f 4000;", false)] {
+        std::fs::remove_file(at.new_image()).unwrap_or_default();
         assert_eq!(at.builds(stops, waits), wanted);
-        assert!(comes(|| at.new_image().metadata().is_ok_and(|m| m.len() == 0)));
+        assert!(comes(|| has_failed(&at)));
         assert!(!at.image().exists());
     }
-    at.within("ulimit -f 4000;", true).output().unwrap();
-    std::fs::write(at.new_image(), [1; 5000]).unwrap();
-    assert_eq!(at.builds("", false), wanted);
-    assert!(!at.image().exists() && at.new_image().exists(), "an attempt that was stopped just now is not repeated at once");
+    for _ in 0..3 {
+        assert_eq!(at.builds("", false), wanted);
+    }
+    assert!(has_failed(&at) && at.is_at_rest() && !at.image().exists(), "an attempt that failed just now is not repeated at once");
+    std::fs::remove_file(at.new_image()).unwrap();
+    for _ in 0..5 {
+        assert_eq!(at.builds("ulimit -f 4000; ulimit -c 0;", false), wanted);
+        assert!(comes(|| at.is_at_rest()));
+    }
+    assert!(comes(|| at.is_at_rest()) && has_failed(&at) && !at.image().exists(), "a maker that ends each time is not started by every command");
     at.ages(&at.new_image());
     assert_eq!(at.builds("", false), wanted);
     assert!(comes(|| at.image().is_file() && !at.new_image().exists()));
     assert_eq!(at.builds("", false), wanted);
+}
+
+#[cfg(unix)]
+fn has_failed(at: &Installed) -> bool {
+    std::fs::read(at.new_image()).is_ok_and(|note| note == [&b"dreamtry"[..], &3u64.to_le_bytes()].concat())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_maker_that_is_killed_holds_nobody_back() {
+    let at = Installed::new("killed");
+    let wanted = at.builds("", false);
+    let made = comes(|| at.image().is_file() && at.is_at_rest());
+    assert!(made && !at.new_image().exists());
+    for _ in 0..2 {
+        std::fs::remove_file(at.image()).unwrap();
+        assert_eq!(at.builds("", false), wanted);
+        at.kills_the_maker();
+        assert!(comes(|| at.is_at_rest()));
+        if at.image().exists() {
+            continue;
+        }
+        assert!(at.new_image().exists());
+        assert_eq!(at.builds("", false), wanted);
+        assert!(comes(|| at.image().is_file() && at.is_at_rest()));
+        assert!(!at.new_image().exists());
+    }
+    std::fs::remove_file(at.image()).unwrap();
+    std::fs::write(at.new_image(), []).unwrap();
+    assert_eq!(at.builds("", false), wanted);
+    assert!(comes(|| at.image().is_file()) && !at.new_image().exists(), "an empty file that nobody holds is no attempt");
+}
+
+#[cfg(unix)]
+#[test]
+fn many_commands_right_after_a_compiler_was_replaced_make_one_image() {
+    let at = Installed::new("many");
+    std::fs::write(at.image(), "of another compiler").unwrap();
+    std::fs::write(at.new_image(), []).unwrap();
+    std::fs::write(at.dir.join("a.dream"), "fn main() {}\n").unwrap();
+    let check = || Command::new(at.dir.join("bin/dream")).args(["check", "--no-cache", "--time", "a.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let all: Vec<_> = (0..30).map(|_| check()).collect();
+    for c in all {
+        let done = c.wait_with_output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    }
+    assert!(comes(|| at.image().metadata().is_ok_and(|m| m.len() > 1 << 20) && at.is_at_rest()));
+    assert!(!at.new_image().exists());
+    let made = std::fs::read(at.image()).unwrap();
+    let later = check().wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&later.stderr).contains("prepared"));
+    assert!(at.is_at_rest() && std::fs::read(at.image()).unwrap() == made && !at.new_image().exists());
+}
+
+#[test]
+fn a_command_that_reads_std_a_second_time_reserves_no_place_for_an_image() {
+    let at = Installed::new("twice");
+    at.builds("", true);
+    std::fs::write(at.dir.join("a.dream"), "fn main() needs Out {\n    let n = 3\n    Out.println(\"{n}\")\n}\n").unwrap();
+    let made = std::fs::read(at.image()).unwrap();
+    for args in [&["run", "a.dream", "--trace=main"][..], &["test", "a.dream", "--trace=main"], &["run", "a.dream", "--no-cache"]] {
+        let ran = Command::new(at.dir.join("bin/dream")).args(args).env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).output().unwrap();
+        assert!(ran.status.success(), "{args:?} {}", String::from_utf8_lossy(&ran.stderr));
+        assert!(!at.new_image().exists() && std::fs::read(at.image()).unwrap() == made, "{args:?}");
+    }
 }
 
 #[test]

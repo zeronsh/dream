@@ -2,9 +2,11 @@ use crate::diagnostics;
 use crate::modules::{Loaded, Loader, all_of_std};
 use dream_base::image::{self, Reserved, Saved, Waits};
 use dream_ast::Written;
+use dream_base::system::Facts;
 use dream_base::{FileId, Hash128, SourceMap};
 use dream_store::compiler_identity;
 use dream_thir::{DefId, FnFlavor};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -12,6 +14,7 @@ use std::time::{Duration, SystemTime};
 pub const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
 const RUN_BY_COMPILERS: [&str; 10] = ["std.bytes", "std.checksum", "std.derive", "std.json", "std.macros", "std.option", "std.pack", "std.result", "std.simd", "std.traits"];
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(600);
+const PAUSES: [Duration; 5] = [Duration::from_millis(1), Duration::from_millis(3), Duration::from_millis(9), Duration::from_millis(27), Duration::ZERO];
 
 #[derive(Default)]
 pub struct Library {
@@ -19,50 +22,120 @@ pub struct Library {
     pub names: dream_expand::Known,
     pub checked: dream_sema::Known,
     pub made: Option<Hash128>,
+    pub missed: Option<String>,
+}
+
+enum Missed {
+    NotMade,
+    NoAddresses,
+    Unusable(std::io::Error),
+}
+impl Missed {
+    fn is_mended_by_a_new_image(&self) -> bool {
+        matches!(self, Missed::NotMade)
+    }
+}
+impl std::fmt::Display for Missed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Missed::NotMade => write!(f, "not prepared yet for this compiler"),
+            Missed::NoAddresses => write!(f, "what is prepared cannot be used: this process has no fixed addresses"),
+            Missed::Unusable(e) => write!(f, "what is prepared cannot be used: {e}"),
+        }
+    }
 }
 
 impl Library {
     pub fn std() -> Result<Library, String> {
-        Library::ready().map_or_else(|| Library::make(Waits::ForOthers), Ok)
+        Library::ready().map_or_else(|_| Library::make(Waits::ForOthers), Ok)
     }
 
     pub fn for_a_program() -> Result<Library, String> {
-        if let Some(library) = Library::ready() {
-            return Ok(library);
-        }
+        let why = match Library::ready() {
+            Ok(library) => return Ok(library),
+            Err(why) => why,
+        };
         if std::env::var_os(WAITS_FOR_STD).is_some() {
-            return Library::make(Waits::ForOthers);
+            return Library::make(Waits::ForOthers).map(|l| Library { missed: Some(why.to_string()), ..l });
         }
-        make_beside();
-        Ok(Library::default())
+        if why.is_mended_by_a_new_image() {
+            make_beside();
+        }
+        Ok(Library { missed: Some(why.to_string()), ..Library::default() })
     }
 
     pub fn has_names_already() -> bool {
         roots().iter().any(|r| r.address() != 0)
     }
 
-    fn ready() -> Option<Library> {
-        let identity = identity()?;
-        let found = image_paths().iter().find_map(|p| image::load(p, identity, &roots()).ok())?;
-        let library = unsafe { std::ptr::read(found.first as *const Library) };
-        Some(Library { made: Some(found.made), ..library })
+    fn ready() -> Result<Library, Missed> {
+        let identity = identity().ok_or(Missed::NoAddresses)?;
+        let mut why = Missed::NotMade;
+        for pause in PAUSES {
+            why = Missed::NotMade;
+            for path in image_paths() {
+                match image::load(&path, identity, &roots()) {
+                    Ok(found) => {
+                        let library = unsafe { std::ptr::read(found.first as *const Library) };
+                        return Ok(Library { made: Some(found.made), ..library });
+                    }
+                    Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidData | ErrorKind::UnexpectedEof | ErrorKind::PermissionDenied) => {}
+                    Err(e) => why = Missed::Unusable(e),
+                }
+            }
+            if !matches!(why, Missed::Unusable(_)) || Library::has_names_already() {
+                break;
+            }
+            std::thread::sleep(pause);
+        }
+        Err(why)
     }
 
-    pub fn make(waits: Waits) -> Result<Library, String> {
-        let Some(identity) = identity() else { return Library::build(None) };
-        let place = reserved(waits);
-        if let Some(library) = Library::ready() {
-            place.into_iter().for_each(Reserved::give_up);
-            return Ok(library);
+    pub fn prepare(given: Option<File>) -> Result<(), String> {
+        let place = given.and_then(|file| {
+            let own = Facts::of_file(&file).ok()?;
+            let path = image_paths().into_iter().find(|p| Facts::of(&Reserved::place(p)).is_ok_and(|f| (f.device, f.inode) == (own.device, own.inode)))?;
+            Reserved::given(&path, file)
+        });
+        if identity().is_none() {
+            return Err("this process has no fixed addresses".into());
         }
-        if place.is_none() && waits == Waits::Never {
-            return Ok(Library::default());
+        let Some(place) = place.or_else(|| reserved(Waits::Never)) else { return Ok(()) };
+        Library::make_in(Some(place)).map(drop)
+    }
+
+    fn make(waits: Waits) -> Result<Library, String> {
+        if identity().is_none() || Library::has_names_already() {
+            return Library::build(None);
+        }
+        Library::make_in(reserved(waits))
+    }
+
+    fn make_in(place: Option<Reserved>) -> Result<Library, String> {
+        let why = match Library::ready() {
+            Ok(library) => {
+                place.into_iter().for_each(Reserved::give_up);
+                return Ok(library);
+            }
+            Err(why) => why,
+        };
+        let Some((identity, place)) = identity().zip(place) else { return Library::build(None) };
+        if !why.is_mended_by_a_new_image() {
+            place.give_up();
+            return Library::build(None);
         }
         let roots = roots();
         let (built, recording) = image::record(&roots, || Library::build(None).map(|l| &*Box::leak(Box::new(l))), |l| Box::leak(Box::new(l.settled())));
-        let library = std::ptr::from_ref(built?);
-        if let (Some(recording), Some(place)) = (recording, place) {
-            let _ = recording.save(place, identity, &roots, library as usize);
+        let library = match built {
+            Ok(library) => std::ptr::from_ref(library),
+            Err(e) => {
+                place.fails();
+                return Err(e);
+            }
+        };
+        match recording {
+            Some(recording) => _ = recording.save(place, identity, &roots, library as usize),
+            None => place.fails(),
         }
         Ok(unsafe { std::ptr::read(library) })
     }
@@ -74,7 +147,7 @@ impl Library {
         dream_base::symbol::settle();
         dream_thir::ty::settle();
         let loaded = Loaded { std_is_built_in: self.loaded.std_is_built_in, sources: self.loaded.sources.copied(), asts: dream_base::alloc::with_room(self.loaded.asts.iter().cloned()), diags: vec![], stamps: self.loaded.stamps.clone() };
-        Library { loaded, names: self.names.clone(), checked, made: None }
+        Library { loaded, names: self.names.clone(), checked, made: None, missed: None }
     }
 
     pub fn build(place: Option<PathBuf>) -> Result<Library, String> {
@@ -103,7 +176,7 @@ impl Library {
             let files = asts.len();
             asts.iter_mut().filter(|a| !RUN_BY_COMPILERS.contains(&&*sources.file(a.file()).module)).for_each(|a| a.close(written(&sources, a.file()), files));
         }
-        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps, std_is_built_in }, names, checked, made: None })
+        Ok(Library { loaded: Loaded { sources, asts, diags: vec![], stamps, std_is_built_in }, names, checked, made: None, missed: None })
     }
 }
 
@@ -122,15 +195,16 @@ fn roots() -> [&'static dyn Saved; 3] {
 }
 
 fn make_beside() {
-    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let made = std::env::current_exe().ok().and_then(|p| modified(&p));
-    let is_tried = |new: &Path| modified(new).is_some_and(|t| made.is_none_or(|made| made <= t) && t.elapsed().is_ok_and(|since| since < TRIED_AGAIN_AFTER));
-    let places: Vec<PathBuf> = image_paths().iter().map(|p| Reserved::place(p)).collect();
-    let is_wanted = identity().is_some() && !places.iter().any(|p| is_tried(p));
-    let is_possible = |new: &PathBuf| new.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::File::options().create(true).truncate(false).write(true).open(new).and_then(|f| f.set_modified(SystemTime::now())).is_ok();
-    if is_wanted && places.iter().any(is_possible) {
-        crate::process::start_maker(&[crate::cli::MAKER, &dream_base::word::bits().to_string()]);
+    let made = std::env::current_exe().and_then(|p| std::fs::metadata(p)?.modified()).ok();
+    let waits_after = |failed: SystemTime| made.is_none_or(|made| made <= failed) && failed.elapsed().is_ok_and(|since| since < TRIED_AGAIN_AFTER);
+    if image_paths().iter().any(|p| Reserved::has_failed(p).is_some_and(waits_after)) {
+        return;
     }
+    let Some(place) = reserved(Waits::Never) else { return };
+    if identity().is_some_and(|i| image_paths().iter().any(|p| image::fits(p, i))) {
+        return place.give_up();
+    }
+    crate::process::start_maker(&[crate::cli::MAKER, &dream_base::word::bits().to_string()], place.hand_over());
 }
 
 fn reserved(waits: Waits) -> Option<Reserved> {

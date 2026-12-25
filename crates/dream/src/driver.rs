@@ -427,7 +427,8 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let stamps_of_given = given_stamps(&files);
     let root = Stamp::of(&project.file);
     let texts = Texts::default();
-    let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
+    let mut library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
+    timings.note(library.missed.take());
     let lacks_std = library.loaded.asts.is_empty() && !project.reads_std(o);
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let mut ledgers = project.ledgers();
