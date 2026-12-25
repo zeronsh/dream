@@ -194,6 +194,9 @@ checked std.limbs.divide_halves by std/limbs.dream
 checked std.limbs.divide_level by std/limbs.dream
 checked std.limbs.divide_one by tests/promises/broken_requirements.dream
 checked std.limbs.divide_short by std/limbs.dream
+checked std.limbs.divide_two_limbs by std/limbs.dream
+checked std.limbs.end_of_tiles by std/limbs.dream
+checked std.limbs.factor_tile by std/limbs.dream
 checked std.limbs.middle by std/limbs.dream
 checked std.limbs.multiply by tests/promises/broken_requirements.dream
 checked std.limbs.multiply_base by std/limbs.dream
@@ -201,6 +204,7 @@ checked std.limbs.multiply_fixed by std/limbs.dream
 checked std.limbs.multiply_halves by std/limbs.dream
 checked std.limbs.multiply_pieces by std/limbs.dream
 checked std.limbs.multiply_short by std/limbs.dream
+checked std.limbs.multiply_tiles by std/limbs.dream
 checked std.limbs.reciprocal by tests/promises/broken_requirements.dream
 checked std.limbs.reciprocal_of_two by std/limbs.dream
 checked std.limbs.shift_down by tests/promises/broken_requirements.dream
@@ -216,6 +220,7 @@ checked std.limbs.sub by tests/promises/broken_requirements.dream
 checked std.limbs.sub_from by tests/promises/broken_requirements.dream
 checked std.limbs.sub_times by tests/promises/broken_requirements.dream
 checked std.limbs.times by tests/promises/broken_requirements.dream
+checked std.limbs.without_lowest_half by std/limbs.dream
 checked std.range.Range<T>.step_by by tests/promises/broken_requirements.dream
 checked std.refs.Cells<T>.at by tests/promises/broken_requirements.dream
 checked std.room.Room<T, N>.extend by tests/promises/broken_requirements.dream
