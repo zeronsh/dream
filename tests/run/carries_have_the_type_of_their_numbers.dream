@@ -1,6 +1,6 @@
 fn below(p: usize) -> usize {
     let (a, less) = ((3 | 108) ^ p).overflowing_sub(200)
-    let (b, _) = (51 ^ p).borrowing_sub((p << 1), less)
+    let (b, _) = (51 ^ p).borrowing_sub((30 -| 114), less)
     if ((85 -% 93) ^ a) <= (54 ^ 104) { 3 } else if ((53 -% 64) ^ b) > 1000 { 5 } else { 7 }
 }
 
@@ -12,7 +12,7 @@ fn above(p: u8) -> usize {
 
 fn nearest(p: u16) -> usize {
     let low = (65530 ^ p).min(9)
-    let high = 70.max(p)
+    let high = (70 | p).max((3 -% 9))
     ((3 -% 9) ^ low) as usize % 19 + ((10 -% 11) ^ high) as usize % 23 + 1
 }
 

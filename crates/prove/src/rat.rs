@@ -197,7 +197,11 @@ impl Rat {
     pub const ZERO: Rat = Rat { n: 0, d: 1 };
     pub const ONE: Rat = Rat { n: 1, d: 1 };
     pub fn int(n: i128) -> Rat {
+        debug_assert!(n != i128::MIN);
         Rat { n, d: 1 }
+    }
+    pub fn whole(n: i128) -> R<Rat> {
+        Rat::new(n, 1)
     }
     pub fn new(n: i128, d: i128) -> R<Rat> {
         if n == i128::MIN || d == i128::MIN {
@@ -236,7 +240,8 @@ impl Rat {
         let x = self.large();
         let (q, rest) = divide(&x.n, &x.d);
         let q = small(&q)?;
-        Some(if !x.negative { q } else { -q - !rest.is_empty() as i128 })
+        let q = if !x.negative { q } else { -q - !rest.is_empty() as i128 };
+        (q != i128::MIN).then_some(q)
     }
     pub fn neg(self) -> Rat {
         Rat { n: -self.n, d: self.d }

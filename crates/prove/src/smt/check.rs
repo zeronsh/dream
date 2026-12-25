@@ -192,11 +192,11 @@ fn farkas_refutes(ar: &Arena, atoms: &[T], clause: &[Lit], items: &[(Origin2, Ra
         if !any_sign && r.n < 0 {
             return false;
         }
-        let Ok(k) = Rat::int(lin.k).mul(*r).and_then(|x| konst.add(x)) else { return false };
+        let Ok(k) = Rat::whole(lin.k).and_then(|k| k.mul(*r)).and_then(|x| konst.add(x)) else { return false };
         konst = k;
         for (t, c) in lin.v {
             let e = sum.entry(t).or_insert(Rat::ZERO);
-            match Rat::int(c).mul(*r).and_then(|x| e.add(x)) {
+            match Rat::whole(c).and_then(|c| c.mul(*r)).and_then(|x| e.add(x)) {
                 Ok(v) => *e = v,
                 Err(_) => return false,
             }

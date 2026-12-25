@@ -647,17 +647,17 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             ExprKind::Index(b, i) if !matches!(src.ast.exprs[i].kind, ExprKind::Range { .. }) => self.guess(src, b).element(),
             ExprKind::Index(b, _) => self.guess(src, b),
-            ExprKind::Method { recv, name, args, .. } if self.target(src, recv).is_none() => match native::find(name.sym) {
+            ExprKind::Method { recv, name, .. } if self.target(src, recv).is_none() => match native::find(name.sym) {
                 Nat::iter | Nat::into_iter | Nat::to_vec | Nat::collect | Nat::clone | Nat::as_slice | Nat::filter | Nat::skip | Nat::take | Nat::rev | Nat::step_by | Nat::skip_while | Nat::take_while => self.guess(src, recv),
                 Nat::sum | Nat::product => self.guess(src, recv).element(),
-                Nat::abs | Nat::pow | Nat::signum | Nat::rotate_left | Nat::rotate_right | Nat::swap_bytes => self.number_of(src, &[recv]),
-                Nat::min | Nat::max | Nat::clamp => self.with_first(src, recv, args),
-                Nat::overflowing_add | Nat::overflowing_sub | Nat::overflowing_mul | Nat::carrying_add | Nat::borrowing_sub => match self.with_first(src, recv, args) {
+                Nat::abs | Nat::pow | Nat::signum | Nat::rotate_left | Nat::rotate_right | Nat::swap_bytes | Nat::min | Nat::max | Nat::clamp => self.number_of(src, recv),
+                Nat::overflowing_add | Nat::overflowing_sub | Nat::overflowing_mul | Nat::carrying_add | Nat::borrowing_sub => match self.number_of(src, recv) {
                     TyLite::Any => TyLite::Any,
                     t => TyLite::Tuple(Rc::new(vec![t, TyLite::Any])),
                 },
                 _ => TyLite::Any,
             },
+            ExprKind::Tuple(items) => TyLite::Tuple(Rc::new(src.ast.expr_lists[items].iter().map(|x| self.guess(src, *x)).collect())),
             ExprKind::Array(items) if !items.is_empty() => TyLite::List(Rc::new(self.guess(src, src.ast.expr_lists[items][0]))),
             ExprKind::Call { callee, .. } => match self.target(src, callee) {
                 Some(Target::Item(r)) if native::function(self.ev.world, r).is_none() => of_item(self, r),
@@ -666,14 +666,16 @@ impl<'c, 'w> Compiler<'c, 'w> {
             _ => TyLite::Any,
         }
     }
-    fn with_first(&mut self, src: Src, recv: ExprId, args: Range<Arg>) -> TyLite {
-        match src.ast.args[args].first() {
-            Some(a) => self.number_of(src, &[recv, a.value]),
-            None => TyLite::Any,
-        }
+    fn number_of(&mut self, src: Src, e: ExprId) -> TyLite {
+        Some(self.guess(src, e)).filter(|t| matches!(t, TyLite::Int(_))).unwrap_or(TyLite::Any)
     }
-    fn number_of(&mut self, src: Src, of: &[ExprId]) -> TyLite {
-        of.iter().map(|e| self.guess(src, *e)).find(|t| *t != TyLite::Any).filter(|t| matches!(t, TyLite::Int(_))).unwrap_or(TyLite::Any)
+    fn operands(&mut self, src: Src, l: Range<Arg>, first: usize, t: &TyLite) -> Vec<ArgN> {
+        let args = src.ast.args[l].iter().enumerate().map(|(i, a)| {
+            let of = if i < first { t } else { &TyLite::Any };
+            let node = self.expr_as(src, a.value, of);
+            ArgN { mode: a.mode, name: a.name.sym, node: self.numbered(node, of) }
+        });
+        args.collect()
     }
     fn learn(&mut self, src: Src, p: PatId, t: &TyLite) {
         match (src.ast.pats[p].kind, t) {
@@ -960,7 +962,16 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 let recv = self.expr(src, recv);
                 let nat = native::find(name.sym);
                 let given = src.ast.args[args].last().map(|a| a.value);
-                let mut args = self.args(src, args);
+                let alike = match nat {
+                    Nat::clamp => 2,
+                    Nat::min | Nat::max | Nat::abs_diff | Nat::mul_wide | Nat::checked_add | Nat::checked_sub | Nat::checked_mul => 1,
+                    Nat::overflowing_add | Nat::overflowing_sub | Nat::overflowing_mul | Nat::carrying_add | Nat::borrowing_sub => 1,
+                    _ => 0,
+                };
+                let mut args = match self.number_of(src, outer) {
+                    TyLite::Any => self.args(src, args),
+                    t => self.operands(src, args, alike, &t),
+                };
                 if matches!(nat, Nat::push | Nat::insert)
                     && let (Some(x), Some(a)) = (given, args.last_mut())
                 {

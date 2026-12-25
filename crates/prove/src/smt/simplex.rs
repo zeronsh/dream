@@ -163,6 +163,9 @@ impl Simplex {
         if cur.is_some_and(|c| if upper { c.v <= b.v } else { c.v >= b.v }) {
             return Ok(false);
         }
+        if b.v == i128::MIN {
+            return Err(Failure::TooBig);
+        }
         self.undo.push((v, upper, cur));
         let x = &mut self.vars[v as usize];
         *(if upper { &mut x.hi } else { &mut x.lo }) = Some(b);

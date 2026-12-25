@@ -426,7 +426,7 @@ impl Solver {
 
     fn poly_value(&self, ar: &Arena, t: T) -> Option<Rat> {
         let l = ar.lin(t);
-        let mut r = Rat::int(l.k);
+        let mut r = Rat::whole(l.k).ok()?;
         for (a, c) in l.v {
             let v = match self.arith_value(ar, a) {
                 Some(v) => v,
@@ -439,7 +439,7 @@ impl Solver {
                 }
                 None => return None,
             };
-            r = r.add(v.mul(Rat::int(c)).ok()?).ok()?;
+            r = r.add(v.mul(Rat::whole(c).ok()?).ok()?).ok()?;
         }
         Some(r)
     }

@@ -667,10 +667,10 @@ impl Arena {
         let at = t.iter().position(|x| self.op(*x) == Op::Div)?;
         let (q, by) = (t[at], c[at + 1]);
         let (x, d) = (self.arg(q, 0), self.as_int(self.arg(q, 1))?);
-        let side = if by == -d { 1 } else { -1 };
-        if d <= 0 || by != -d * side {
+        if d <= 0 || by != -d && by != d {
             return None;
         }
+        let side = if by == -d { 1 } else { -1 };
         let one = ([x], [0, 1]);
         let (of, times) = if self.op(x) == Op::Lin { (self.args(x), self.lin_all(x)) } else { (&one.0[..], &one.1[..]) };
         let mut others = t.iter().zip(&c[1..]).filter(|t| *t.0 != q);

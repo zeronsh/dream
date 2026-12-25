@@ -649,9 +649,9 @@ impl Solver {
         if ar.op(t) != Op::Lin {
             return Some(self.sx.value(*self.avar.get(&t)?));
         }
-        let mut r = Rat::int(ar.lin_const(t));
+        let mut r = Rat::whole(ar.lin_const(t)).ok()?;
         for (a, c) in ar.args(t).iter().zip(ar.lin_coefs(t)) {
-            r = r.add(self.sx.value(*self.avar.get(a)?).mul(Rat::int(*c)).ok()?).ok()?;
+            r = r.add(self.sx.value(*self.avar.get(a)?).mul(Rat::whole(*c).ok()?).ok()?).ok()?;
         }
         Some(r)
     }
