@@ -25,7 +25,7 @@ impl<'a> Checker<'a> {
         let must_hold = std::mem::take(&mut self.must_hold);
         match x.kind {
             ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => Val::NONE,
-            ExprKind::Const(..) if !self.is_copy(x.ty) => self.place_value(e),
+            ExprKind::Const(..) | ExprKind::Comptime(_) if !self.is_copy(x.ty) => self.place_value(e),
             ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
             ExprKind::FnItem(def, args) => {
                 let of_trait = self.p.traits.contains_key(&self.p.defs[def].parent);

@@ -1,0 +1,37 @@
+fn numbers() -> Vec<u32>
+    needs Alloc
+{
+    var v: Vec<u32> = []
+    for i in 0..3u32 { v.push(i) }
+    v
+}
+
+struct Pair { list: Vec<u32>, count: i64 }
+
+const KEPT: Vec<u32> = comptime numbers()
+const PAIR: Pair = Pair { list: comptime numbers(), count: 3 }
+
+fn grown(move v: Vec<u32>) -> usize
+    needs Alloc
+{
+    var mine = move v
+    mine.push(9)
+    mine.len
+}
+
+fn returned() -> Vec<u32> { comptime numbers() }
+
+fn main()
+    needs Out, Alloc
+{
+    let read = comptime numbers()
+    Out.println("{read:?} {KEPT:?} {PAIR.list:?}")
+    Out.println("{grown(move read)}")
+    Out.println("{grown(comptime numbers())}")
+    var changed = comptime numbers()
+    changed.push(4)
+    let pair = Pair { list: comptime numbers(), count: 1 }
+    let chosen = if pair.count > 0 { comptime numbers() } else { [] }
+    (comptime numbers()).push(5)
+    Out.println("{chosen:?} {returned():?}")
+}

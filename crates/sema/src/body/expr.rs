@@ -256,6 +256,9 @@ impl<'a> Fcx<'a> {
                 self.frames.pop();
                 self.services = services;
                 self.early = early;
+                if early.is_some() {
+                    return v;
+                }
                 let t = self.body.exprs[v].ty;
                 self.push(ExprKind::Comptime(v), t, span)
             }
@@ -822,7 +825,7 @@ impl<'a> Fcx<'a> {
             ExprKind::Local(_) => true,
             ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.shallow_ty(b).kind(), TyKind::Slice(_) | TyKind::Str | TyKind::MutRef(_)),
             ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::Behind, b) => self.is_place(b),
-            ExprKind::Const(..) | ExprKind::Coerce(Coercion::Through, _) => true,
+            ExprKind::Const(..) | ExprKind::Comptime(_) | ExprKind::Coerce(Coercion::Through, _) => true,
             _ => false,
         }
     }
