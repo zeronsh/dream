@@ -17,15 +17,18 @@ const RESULT: usize = 10 * 8;
 const NUMBER: usize = 15 * 8;
 const LENGTH: usize = 12 * 8;
 const FIRST: usize = 14 * 8;
+const SECOND: usize = 13 * 8;
 const INSTRUCTION_POINTER: usize = 16 * 8;
 const SYSCALL: [u8; 2] = [0x0f, 0x05];
 const ENTERS: i64 = -38;
 const REPEATS: usize = 8;
 const STEPPED: usize = 100_000;
 const ATTEMPTS: usize = 7;
+const CLOSE: i64 = 3;
 
 unsafe extern "C" {
     fn ptrace(request: i64, pid: i32, address: usize, data: usize) -> i64;
+    fn alarm(seconds: u32) -> u32;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn setxattr(path: *const i8, name: *const i8, value: *const u8, size: usize, flags: i32) -> i32;
     fn getxattr(path: *const i8, name: *const i8, value: *mut u8, size: usize) -> isize;
@@ -294,13 +297,19 @@ fn an_output_without_room_is_said() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+#[derive(Clone, Copy)]
+enum Counts {
+    InFolder(fn(i64) -> bool),
+    BetweenMarks(fn(i64) -> bool),
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Refusal {
     Error(i64),
     Short,
 }
 
-fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(usize, Refusal)>, counts: fn(i64) -> bool) -> (String, Vec<(i64, String)>) {
+fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(usize, Refusal)>, counts: Counts) -> (String, Vec<(i64, String)>) {
     const WITH_THREADS: usize = 1 << 3 | 1 << 20;
     const SET_OPTIONS: i64 = 0x4200;
     const EVERY_CHILD_OF_THIS_THREAD: i32 = 0x6000_0000;
@@ -310,11 +319,15 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
     let mut command = Command::new(program);
     command.args(args).current_dir(folder).env_clear().stdin(Stdio::null()).stdout(std::fs::File::create(&said).unwrap()).stderr(Stdio::null());
     unsafe {
-        command.pre_exec(|| if ptrace(TRACE_ME, 0, 0, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+        command.pre_exec(|| {
+            alarm(60);
+            if ptrace(TRACE_ME, 0, 0, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+        });
     }
     let first = command.spawn().unwrap().id() as i32;
     let (mut inside, mut calls, mut answered): (BTreeMap<i32, Option<i64>>, Vec<(i64, String)>, _) = (BTreeMap::new(), vec![], false);
     let mut turned: Option<(i32, usize, i64)> = None;
+    let mut between = false;
     loop {
         let mut raw = 0;
         let pid = if inside.is_empty() { first } else { -1 };
@@ -351,12 +364,23 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
                 *state = Some(number);
                 let names_a_path = [82, 257, 262, 263, 264, 316].contains(&number);
                 let file = std::fs::read_link(format!("/proc/{pid}/fd/{}", word(FIRST))).unwrap_or_default();
-                if counts(number) && (names_a_path || file.starts_with(folder) && file != said) {
+                let is_counted = match counts {
+                    Counts::InFolder(counts) => counts(number) && (names_a_path || file.starts_with(folder) && file != said),
+                    Counts::BetweenMarks(counts) => {
+                        let mark = |text: &[u8; 8]| [262, 269, 332, 439].contains(&number) && word(SECOND) != 0 && unsafe { ptrace(PEEK_TEXT, pid, word(SECOND) as usize, 0) }.to_le_bytes().starts_with(&text[..text.iter().position(|b| *b == 0).unwrap()]);
+                        let (begins, ends) = (mark(b"begins\0\0"), mark(b"ends\0\0\0\0"));
+                        between = begins || between && !ends;
+                        between && !begins && counts(number) && !file.as_os_str().to_string_lossy().starts_with("anon_inode:")
+                    }
+                };
+                if is_counted {
                     if let Some((_, how)) = refused.filter(|r| r.0 == calls.len() && !answered) {
                         answered = true;
                         match how {
                             Refusal::Error(error) => {
-                                set(NUMBER, -1);
+                                if number != CLOSE {
+                                    set(NUMBER, -1);
+                                }
                                 turned = Some((pid, RESULT, error));
                             }
                             Refusal::Short => {
@@ -365,7 +389,7 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
                             }
                         }
                     }
-                    calls.push((number, if names_a_path { String::new() } else { file.file_name().unwrap().to_string_lossy().into_owned() }));
+                    calls.push((number, if names_a_path { String::new() } else { file.file_name().unwrap_or_default().to_string_lossy().into_owned() }));
                 }
             }
         }
@@ -377,7 +401,7 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
 fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
     const WRITES: [i64; 2] = [1, 18];
     const ERRORS: [(&str, i64); 7] = [("no such way", -22), ("no space", -28), ("quota", -122), ("file size limit", -27), ("device", -5), ("signal", -4), ("not ready", -11)];
-    let counts = |n: i64| [0, 1, 3, 5, 17, 18, 19, 20, 40, 72, 74, 75, 77, 82, 91, 93, 188, 191, 194, 197, 257, 258, 262, 263, 264, 265, 285, 296, 316, 326, 327, 328].contains(&n);
+    let counts = Counts::InFolder(|n: i64| [0, 1, 3, 5, 17, 18, 19, 20, 40, 72, 74, 75, 77, 82, 91, 93, 188, 191, 194, 197, 257, 258, 262, 263, 264, 265, 285, 296, 316, 326, 327, 328].contains(&n));
     let own = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).canonicalize().unwrap().join("refused");
     prepare(&folder);
@@ -481,6 +505,52 @@ fn modules_of_std_and_packages() -> Vec<std::path::PathBuf> {
         }
     }
     found
+}
+
+#[test]
+fn a_refusal_in_the_middle_of_reading_of_folders_and_of_programs_is_told_and_nothing_stays_open() {
+    const ERRORS: [(&str, i64); 8] = [("no such way", -22), ("not made", -38), ("no more files", -24), ("no room", -28), ("no right", -13), ("device", -5), ("signal", -4), ("not ready", -11)];
+    const NEVER_REFUSED: [i64; 17] = [9, 10, 11, 12, 13, 14, 15, 24, 25, 28, 39, 60, 131, 202, 231, 318, 426];
+    let counts = Counts::BetweenMarks(|n| !NEVER_REFUSED.contains(&n));
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).canonicalize().unwrap().join("refused-reading");
+    prepare(&folder);
+    let program = build(&folder, &own.join("tests/system/refused_reading.dream"));
+    let text: String = (0..9000).map(|i| format!("line {i} is here\n")).collect();
+    let set_up = |place: &Path| {
+        let _ = std::fs::remove_dir_all(place);
+        std::fs::create_dir_all(place.join("folder/in/er")).unwrap();
+        for (name, held) in [("input", &*text), ("old", "the old text"), ("folder/a", ""), ("folder/in/b", ""), ("folder/in/er/c", "")] {
+            std::fs::write(place.join(name), held).unwrap();
+        }
+        std::os::unix::fs::symlink("old", place.join("link")).unwrap();
+    };
+    let works = ["load", "lines", "mapped", "poured", "locked", "list", "walk", "info", "real_path", "create_dirs", "remove_all", "attributes", "temporary", "run", "missing"];
+    let mut cases = vec![];
+    for what in works {
+        for way in ["alone", "ring", "epoll"] {
+            let place = folder.join("whole");
+            set_up(&place);
+            let (said, calls) = refusing_once(&program, &[what, way], &place, None, counts);
+            let expected = if what == "missing" { "told " } else { "done " };
+            assert!(said.starts_with(expected) && !said.contains("were open") && !calls.is_empty(), "{what} {way}: {said} {calls:?}");
+            for (k, (number, _)) in calls.into_iter().enumerate() {
+                cases.extend(ERRORS.map(|e| (what, way, k, number, e, said.clone())));
+            }
+        }
+    }
+    let wrong: Vec<String> = par_map(cases.len(), 1, |i| {
+        let (what, way, k, number, (name, error), ref whole) = cases[i];
+        let place = folder.join(i.to_string());
+        set_up(&place);
+        let said = refusing_once(&program, &[what, way], &place, Some((k, Refusal::Error(error))), counts).0;
+        let _ = std::fs::remove_dir_all(&place);
+        let is_told = said.starts_with("told ") && !said.contains("exit status") && !said.contains("signal:");
+        if (said == *whole || is_told) && !said.contains("were open") { String::new() } else { format!("{what} {way}, call {k} ({}) with {name}: {said:?}", named(&BTreeMap::from([(number, 1)]))) }
+    });
+    let wrong: Vec<&str> = wrong.iter().map(String::as_str).filter(|w| !w.is_empty()).collect();
+    assert!(cases.len() > 1000 && wrong.is_empty(), "{} of {} went wrong\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]

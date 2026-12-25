@@ -1,0 +1,142 @@
+use std.os.{Mapped, Reader}
+use std.task.TaskIo
+use std.time.seconds
+
+fn sum(bytes: [u8]) -> String
+    needs Alloc
+{
+    var h = 7u64
+    for b in bytes { h = h *% 31 +% b as u64 }
+    "{bytes.len} {h:x}"
+}
+
+fn lines() -> String
+    needs Fs, Alloc
+    fails IoError
+{
+    var from = Reader.open("input")?
+    defer from.close()
+    var (n, bytes) = (0, 0usize)
+    while from.read_line()? is Some(l) {
+        n += 1
+        bytes += l.len
+    }
+    "{n} lines of {bytes}"
+}
+
+fn mapped() -> String
+    needs Fs, Alloc
+    fails IoError
+{
+    let file = Fs.open("input")?
+    defer Fs.close(move file)
+    let map = Mapped.open(file)?
+    defer map.close()
+    sum(map.load())
+}
+
+fn poured() -> String
+    needs Fs, Alloc
+    fails IoError
+{
+    let from = Fs.open("input")?
+    defer Fs.close(move from)
+    let to = Fs.open("file", Write)?
+    defer Fs.close(move to)
+    "{Fs.pour(from, to)?} {sum(Fs.load("file")?)}"
+}
+
+fn locked() -> String
+    needs Fs, Alloc
+    fails IoError
+{
+    let one = Fs.open("old", ReadWrite)?
+    defer Fs.close(move one)
+    Fs.lock(one)?
+    let other = Fs.open("old", ReadWrite)?
+    defer Fs.close(move other)
+    let early = Fs.try_lock(other)?
+    Fs.unlock(one)?
+    Fs.lock(other)?
+    "{early}"
+}
+
+fn perform(what: str) -> String
+    needs Fs, Proc, Alloc
+    fails IoError
+{
+    match what {
+        "load" => sum(Fs.load("input")?)
+        "lines" => lines()?
+        "mapped" => mapped()?
+        "poured" => poured()?
+        "locked" => locked()?
+        "list" => {
+            var names = Fs.list("folder")?
+            names.sort()
+            names.join(" ")
+        }
+        "walk" => {
+            var names = Fs.walk("folder")?
+            names.sort()
+            names.join(" ")
+        }
+        "info" => "{Fs.info("old")?.size} {Fs.link_info("link")?.size} {Fs.read_link("link")?}"
+        "real_path" => "{Fs.real_path("link")?.ends_with("/old")}"
+        "create_dirs" => {
+            Fs.create_dirs("folder/new/and/deep")?
+            "{Fs.info("folder/new/and/deep")?.kind is Directory}"
+        }
+        "remove_all" => {
+            Fs.remove_all("folder")?
+            let left = try Fs.info("folder")
+            match left {
+                Err(IoError.NotFound) => "gone"
+                Err(e) => fail e
+                Ok(_) => "still there"
+            }
+        }
+        "attributes" =>
+            "{Fs.attributes("old")?.join(" ")} {Fs.attribute("old", "user.a")? is Some(_)}"
+        "temporary" => Fs.with_temporary_dir(|dir| {
+            Fs.save("{dir}/one", b"one")?
+            sum(Fs.load("{dir}/one")?)
+        })?
+        "run" => {
+            let done = Proc.run(["/bin/cat", "-", "old"], input: "said to it, ")?
+            "{done.code} {done.out} {done.err}"
+        }
+        "missing" => Proc.run(["/no/such/program"])?.out
+        _ => panic("no such work")
+    }
+}
+
+fn files() -> usize
+    needs Fs, Alloc
+{
+    let all = Fs.list("/proc/self/fd") else { return 0 }
+    all.len
+}
+
+fn told(what: str)
+    needs Fs, Proc, Alloc, Out
+{
+    let before = files()
+    Fs.exists("begins")
+    let done = try perform(what)
+    Fs.exists("ends")
+    let after = files()
+    match done {
+        Ok(s) => Out.print("done {s}")
+        Err(e) => Out.print("told {e:?}")
+    }
+    if after != before { Out.print(", {before} files were open and {after} are") }
+}
+
+fn main(args: [str])
+    needs Fs, Proc, Alloc, Out
+{
+    if args[2] == "alone" { return told(args[1]) }
+    provide Io = if args[2] == "ring" { TaskIo.new() } else { TaskIo.on_epoll() }
+    Io.race(|| told(args[1]), || Io.sleep(seconds(1000)) else {})
+}
