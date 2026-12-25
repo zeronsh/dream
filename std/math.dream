@@ -1,4 +1,4 @@
-use std.intrinsics.{card_call, on_card}
+use std.intrinsics.{card_call, on_card, on_wasm}
 use std.num.{Float, Int}
 
 const HALF_PI_HI: f64 = 1.57079632679489655800e+00
@@ -1091,6 +1091,8 @@ const SINES: [[f64; 2]; 128] = [
 
 const SLICE: f64 = 0.04908738521234052
 const SLICE_LO: f64 = 1.9135106236677394e-18
+const SLICE_IN_32_BITS: f64 = 0.049087385210441425
+const SLICE_BEYOND: f64 = 1.899093908283185e-12
 
 @inline
 fn reduce(x: f64) -> (u64, f64, f64) {
@@ -1911,14 +1913,14 @@ fn single(parts: (f64, f64)) -> f32 {
 @inline
 fn exp_quick(place: u64, r: f64) -> f64 {
     let (part, _) = exp_cell(place)
-    let ends = r.mul_add(2.6466435144431065e-08, 1.4662269805058764e-05)
-    (r * r).mul_add(ends, r.mul_add(0.005415212348123576, 1.0)) * part
+    let ends = r.about(2.6466435144431065e-08, 1.4662269805058764e-05)
+    (r * r).about(ends, r.about(0.005415212348123576, 1.0)) * part
 }
 
 fn exp_single(x: f32) -> f32 {
     let v = x as f64
-    let moved = v.mul_add(PER_LN2, SHIFT)
-    let y = exp_quick(moved.to_bits(), v.mul_add(PER_LN2, SHIFT - moved))
+    let moved = v.about(PER_LN2, SHIFT)
+    let y = exp_quick(moved.to_bits(), v.about(PER_LN2, SHIFT - moved))
     if x.abs() < 87.0 && is_sure(y, DOUBT) { y as f32 } else { careful_exp(v) }
 }
 
@@ -1932,8 +1934,8 @@ fn careful_exp(v: f64) -> f32 {
 
 fn exp10_single(x: f32) -> f32 {
     let v = x as f64
-    let moved = v.mul_add(425.20679614558236, SHIFT)
-    let y = exp_quick(moved.to_bits(), v.mul_add(425.20679614558236, SHIFT - moved))
+    let moved = v.about(425.20679614558236, SHIFT)
+    let y = exp_quick(moved.to_bits(), v.about(425.20679614558236, SHIFT - moved))
     if x.abs() < 37.0 && is_sure(y, DOUBT) { y as f32 } else { careful_exp10(v) }
 }
 
@@ -1945,8 +1947,8 @@ fn careful_exp10(v: f64) -> f32 {
 @inline
 fn exp2_near(moved: f64, r: f64) -> f64 {
     let (part, _) = exp_cell(moved.to_bits())
-    let ends = r.mul_add(0.0555041373960139, 0.24022662848608278)
-    (r * r).mul_add(ends, r.mul_add(0.6931471805598177, 1.0)) * part
+    let ends = r.about(0.0555041373960139, 0.24022662848608278)
+    (r * r).about(ends, r.about(0.6931471805598177, 1.0)) * part
 }
 
 fn exp2_single(x: f32) -> f32 {
@@ -1963,17 +1965,17 @@ fn careful_exp2(v: f64) -> f32 {
 
 @inline
 fn grown(v: f64, steps: f64) -> (f64, f64, f64) {
-    let moved = v.mul_add(steps, SHIFT)
-    let r = v.mul_add(steps, SHIFT - moved)
+    let moved = v.about(steps, SHIFT)
+    let r = v.about(steps, SHIFT - moved)
     let (part, _) = exp_cell(moved.to_bits())
-    let ends = r.mul_add(3.5830336213509036e-11, 2.646643116473044e-08)
-    let curve = (r * r).mul_add(ends, r.mul_add(1.4662262387639325e-05, 0.005415212348124268))
+    let ends = r.about(3.5830336213509036e-11, 2.646643116473044e-08)
+    let curve = (r * r).about(ends, r.about(1.4662262387639325e-05, 0.005415212348124268))
     (part, part * r, curve)
 }
 
 fn exp_m1_single(x: f32) -> f32 {
     let (part, p, curve) = grown(x as f64, PER_LN2)
-    let y = p.mul_add(curve, part - 1.0)
+    let y = p.about(curve, part - 1.0)
     if x.abs().to_bits() -% 1 < 0x42ae_0000 && is_sure(y, DOUBT) {
         y as f32
     } else {
@@ -2126,8 +2128,8 @@ fn ln_quick(v: f64, tail: f64) -> f64 {
 @inline
 fn ln_near(i: usize, z: f64, k: f64, tail: f64) -> f64 {
     let [inverse, a, _, _] = LOGS[i]
-    let r = z.mul_add(inverse, -1.0)
-    (r * r).mul_add(ln_bend(r), k.mul_add(0.6931471805599453, a) + (r + tail))
+    let r = z.about(inverse, -1.0)
+    (r * r).about(ln_bend(r), k.about(0.6931471805599453, a) + (r + tail))
 }
 
 @inline
@@ -2140,8 +2142,8 @@ fn single_cell(x: f32) -> (usize, f64, f64) {
 
 @inline
 fn ln_bend(r: f64) -> f64 {
-    let ends = r.mul_add(0.2000065794214935, -0.2500057862833608)
-    (r * r).mul_add(ends, r.mul_add(0.3333333332609346, -0.49999999996001193))
+    let ends = r.about(0.2000065794214935, -0.2500057862833608)
+    (r * r).about(ends, r.about(0.3333333332609346, -0.49999999996001193))
 }
 
 @inline
@@ -2159,11 +2161,11 @@ fn careful_ln(v: f64) -> f32 { if is_common(v) { single(ln_pair(v, 0.0)) } else 
 fn log2_single(x: f32) -> f32 {
     let (i, z, k) = single_cell(x)
     let [inverse, _, a, _] = LOGS[i]
-    let r = z.mul_add(inverse, -1.0)
+    let r = z.about(inverse, -1.0)
     let square = r * r
-    let ends = r.mul_add(0.28854850027655327, -0.3606821080645506)
-    let curve = square.mul_add(ends, r.mul_add(0.4808983468585385, -0.7213475203867912))
-    let y = square.mul_add(curve, r.mul_add(1.4426950408889634, k + a))
+    let ends = r.about(0.28854850027655327, -0.3606821080645506)
+    let curve = square.about(ends, r.about(0.4808983468585385, -0.7213475203867912))
+    let y = square.about(curve, r.about(1.4426950408889634, k + a))
     if is_positive(x) && is_sure(y, DOUBT) { y as f32 } else { careful_log2(x as f64) }
 }
 
@@ -2175,12 +2177,12 @@ fn careful_log2(v: f64) -> f32 {
 fn log10_single(x: f32) -> f32 {
     let (i, z, k) = single_cell(x)
     let [inverse, _, _, a] = LOGS[i]
-    let r = z.mul_add(inverse, -1.0)
+    let r = z.about(inverse, -1.0)
     let square = r * r
-    let ends = r.mul_add(0.08686175378709911, -0.10857613342674727)
-    let curve = square.mul_add(ends, r.mul_add(0.14476482726964157, -0.21714724093425933))
-    let first = r.mul_add(0.4342944819032518, k.mul_add(0.3010299956639812, a))
-    let y = square.mul_add(curve, first)
+    let ends = r.about(0.08686175378709911, -0.10857613342674727)
+    let curve = square.about(ends, r.about(0.14476482726964157, -0.21714724093425933))
+    let first = r.about(0.4342944819032518, k.about(0.3010299956639812, a))
+    let y = square.about(curve, first)
     if is_positive(x) && is_sure(y, DOUBT) { y as f32 } else { careful_log10(x as f64) }
 }
 
@@ -2343,14 +2345,14 @@ fn cbrt_single(x: f32) -> f32 {
     let moved = bits -% 0x3f32_8000
     let z = f32.from_bits(bits -% (moved & 0xff80_0000)) as f64
     let [inverse, root] = CUBE_CELLS[(moved >> 16) as usize & 127]
-    let r = z.mul_add(inverse, -1.0)
+    let r = z.about(inverse, -1.0)
     let e = ((moved as i32 >> 23) + 3072) as u32
     let third = e / 3
     let turn = CUBE_TURNS[(e - third * 3) as usize]
     let t = root * f64.from_bits(turn +% (third as u64 << 52))
-    let ends = r.mul_add(-0.041153344410462804, 0.06172944282345519)
-    let curve = (r * r).mul_add(ends, r.mul_add(-0.11111111109921538, 0.3333333333260917))
-    let y = (t * r).mul_add(curve, t)
+    let ends = r.about(-0.041153344410462804, 0.06172944282345519)
+    let curve = (r * r).about(ends, r.about(-0.11111111109921538, 0.3333333333260917))
+    let y = (t * r).about(curve, t)
     if is_positive(x.abs()) && is_sure(y, DOUBT) {
         (y as f32).copysign(x)
     } else {
@@ -2368,8 +2370,13 @@ fn careful_cbrt(x: f32) -> f32 {
 fn turn_of(x: f32) -> (u64, f64, f64) {
     if !(x.abs() < 1e5) { return far_turn_of(x) }
     let v = x as f64
-    let moved = v.mul_add(20.371832715762604, SHIFT)
+    let moved = v.about(20.371832715762604, SHIFT)
     let n = SHIFT - moved
+    if on_wasm() {
+        let near = n * SLICE_IN_32_BITS + v
+        let r = n * SLICE_BEYOND + near
+        return (moved.to_bits(), r, r)
+    }
     let near = n.mul_add(SLICE, v)
     (moved.to_bits(), near, n.mul_add(SLICE_LO, near))
 }
@@ -2418,18 +2425,18 @@ fn sine_quick(n: u64, near: f64, r: f64) -> f64 {
     let a = SINES[(n & 127) as usize][0]
     let b = SINES[(n +% 32 & 127) as usize][0]
     let square = near * near
-    let odd = square.mul_add(0.008333166711408355, -0.16666666663558946)
-    let even = square.mul_add(0.04166550031642706, -0.49999999978246046)
-    b.mul_add((near * square).mul_add(odd, r), (a * square).mul_add(even, a))
+    let odd = square.about(0.008333166711408355, -0.16666666663558946)
+    let even = square.about(0.04166550031642706, -0.49999999978246046)
+    b.about((near * square).about(odd, r), (a * square).about(even, a))
 }
 
 fn sin_single(x: f32) -> f32 {
     if x.abs() < 0.75 {
         let v = x as f64
         let z = v * v
-        let ends = z.mul_add(2.7215892395988675e-06, -0.00019839659574605746)
-        let curve = (z * z).mul_add(ends, z.mul_add(0.0083333303374932, -0.16666666649336143))
-        let y = v * z.mul_add(curve, 1.0)
+        let ends = z.about(2.7215892395988675e-06, -0.00019839659574605746)
+        let curve = (z * z).about(ends, z.about(0.0083333303374932, -0.16666666649336143))
+        let y = v * z.about(curve, 1.0)
         return if is_sure(y, 65536) { y as f32 } else { careful_sin(x) }
     }
     let (n, near, r) = turn_of(x)
@@ -2480,26 +2487,26 @@ fn careful_tan(x: f32) -> f32 { if x == 0.0 { x } else { single(tan_pair(x as f6
 fn asin_bend(z: f64) -> f64 {
     let w = z * z
     let v = w * w
-    let a = w.mul_add(
-        z.mul_add(0.030382872512157585, 0.04464282855770986),
-        z.mul_add(0.07500000043466629, 0.16666666666438176)
+    let a = w.about(
+        z.about(0.030382872512157585, 0.04464282855770986),
+        z.about(0.07500000043466629, 0.16666666666438176)
     )
-    let b = w.mul_add(
-        z.mul_add(0.01793374142104179, 0.012550956654710985),
-        z.mul_add(0.01754917552517769, 0.022354927723105735)
+    let b = w.about(
+        z.about(0.01793374142104179, 0.012550956654710985),
+        z.about(0.01754917552517769, 0.022354927723105735)
     )
-    let c = z.mul_add(0.03153996331548503, -0.007343977115220155)
-    v.mul_add(v.mul_add(c, b), a)
+    let c = z.about(0.03153996331548503, -0.007343977115220155)
+    v.about(v.about(c, b), a)
 }
 
 fn asin_single(x: f32) -> f32 {
     let size = x.abs() as f64
     let y = if size < 0.5 {
         let z = size * size
-        size * z.mul_add(asin_bend(z), 1.0)
+        size * z.about(asin_bend(z), 1.0)
     } else {
-        let z = size.mul_add(-0.5, 0.5)
-        (-(4.0 * z).sqrt()).mul_add(z.mul_add(asin_bend(z), 1.0), HALF_PI_HI)
+        let z = size.about(-0.5, 0.5)
+        (-(4.0 * z).sqrt()).about(z.about(asin_bend(z), 1.0), HALF_PI_HI)
     }
     if is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_asin(x) }
 }
@@ -2512,12 +2519,12 @@ fn acos_single(x: f32) -> f32 {
     let size = v.abs()
     let y = if size < 0.5 {
         let z = v * v
-        (-v).mul_add(z.mul_add(asin_bend(z), 1.0), HALF_PI_HI)
+        (-v).about(z.about(asin_bend(z), 1.0), HALF_PI_HI)
     } else {
-        let z = size.mul_add(-0.5, 0.5)
+        let z = size.about(-0.5, 0.5)
         let s = (4.0 * z).sqrt()
-        let bend = z.mul_add(asin_bend(z), 1.0)
-        if x > 0.0 { s * bend } else { (-s).mul_add(bend, 3.141592653589793) }
+        let bend = z.about(asin_bend(z), 1.0)
+        if x > 0.0 { s * bend } else { (-s).about(bend, 3.141592653589793) }
     }
     if is_sure(y, DOUBT) { y as f32 } else { careful_acos(v) }
 }
@@ -2533,8 +2540,8 @@ fn atan_quick(q: f64) -> f64 {
     let k = q - (moved - 105553116266496.0)
     let [a, _, slope, c2, c3, c4, c5, _, _, _] = ATANS[i]
     let square = k * k
-    let curve = square.mul_add(k.mul_add(c5, c4), k.mul_add(c3, c2))
-    square.mul_add(curve, k.mul_add(slope, a + k))
+    let curve = square.about(k.about(c5, c4), k.about(c3, c2))
+    square.about(curve, k.about(slope, a + k))
 }
 
 fn atan_single(x: f32) -> f32 {
@@ -2552,7 +2559,7 @@ fn atan2_single(y: f32, x: f32) -> f32 {
     let steep = b > a
     let q = if steep { a / b } else { b / a }
     let (turn, base, _) = QUARTERS[(x.to_bits() >> 31) as usize | (steep as usize) << 1]
-    let t = turn.mul_add(atan_quick(q), base)
+    let t = turn.about(atan_quick(q), base)
     if t > 1.2e-38 && is_sure(t, DOUBT) { (t as f32).copysign(y) } else { careful_atan2(y, x) }
 }
 
@@ -2570,19 +2577,19 @@ fn careful_atan2(y: f32, x: f32) -> f32 {
 
 @inline
 fn half_exps(size: f64) -> (f64, f64, f64, f64, f64) {
-    let moved = size.mul_add(PER_LN2, SHIFT)
-    let r = size.mul_add(PER_LN2, SHIFT - moved)
+    let moved = size.about(PER_LN2, SHIFT)
+    let r = size.about(PER_LN2, SHIFT - moved)
     let (a, _) = exp_cell(moved.to_bits())
     let (b, _) = exp_cell(0 -% moved.to_bits())
     let square = r * r
-    let odd = square.mul_add(1.323321558236522e-08, 0.002707606174062134)
-    let ends = square.mul_add(1.7915167634411162e-11, 7.331131193819739e-06)
-    (a + b, a - b, r, odd, square.mul_add(ends, 0.5))
+    let odd = square.about(1.323321558236522e-08, 0.002707606174062134)
+    let ends = square.about(1.7915167634411162e-11, 7.331131193819739e-06)
+    (a + b, a - b, r, odd, square.about(ends, 0.5))
 }
 
 fn sinh_single(x: f32) -> f32 {
     let (sum, gap, r, odd, even) = half_exps(x.abs() as f64)
-    let y = (sum * r).mul_add(odd, gap * even)
+    let y = (sum * r).about(odd, gap * even)
     if x.abs() < 88.0 && is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_sinh(x) }
 }
 
@@ -2595,7 +2602,7 @@ fn careful_sinh(x: f32) -> f32 {
 
 fn cosh_single(x: f32) -> f32 {
     let (sum, gap, r, odd, even) = half_exps(x.abs() as f64)
-    let y = (gap * r).mul_add(odd, sum * even)
+    let y = (gap * r).about(odd, sum * even)
     if x.abs() < 88.0 && is_sure(y, DOUBT) { y as f32 } else { careful_cosh(x) }
 }
 
@@ -2607,7 +2614,7 @@ fn careful_cosh(x: f32) -> f32 {
 
 fn tanh_single(x: f32) -> f32 {
     let (part, p, curve) = grown(x.abs() as f64, 2.0 * PER_LN2)
-    let y = p.mul_add(curve, part - 1.0) / p.mul_add(curve, part + 1.0)
+    let y = p.about(curve, part - 1.0) / p.about(curve, part + 1.0)
     if x.abs() < 20.0 && is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_tanh(x) }
 }
 
@@ -2622,13 +2629,11 @@ fn asinh_single(x: f32) -> f32 {
     let size = x.abs() as f64
     let z = size * size
     let y = if size < 0.03125 {
-        let curve = (z * z).mul_add(
-            -0.04458595382673719,
-            z.mul_add(0.07499996782726233, -0.16666666666149862)
-        )
-        (size * z).mul_add(curve, size)
+        let curve =
+            (z * z).about(-0.04458595382673719, z.about(0.07499996782726233, -0.16666666666149862))
+        (size * z).about(curve, size)
     } else {
-        ln_quick(size + size.mul_add(size, 1.0).sqrt(), -0.0)
+        ln_quick(size + size.about(size, 1.0).sqrt(), -0.0)
     }
     if size < f64.INFINITY && is_sure(y, DOUBT) {
         (y as f32).copysign(x)
@@ -2648,7 +2653,7 @@ fn careful_asinh(x: f32) -> f32 {
 
 fn acosh_single(x: f32) -> f32 {
     let v = x as f64
-    let y = ln_quick(v + v.mul_add(v, -1.0).sqrt(), -0.0)
+    let y = ln_quick(v + v.about(v, -1.0).sqrt(), -0.0)
     if x >= 1.0 && x < f32.INFINITY && is_sure(y, DOUBT) { y as f32 } else { careful_acosh(v) }
 }
 
@@ -2662,19 +2667,19 @@ fn atanh_single(x: f32) -> f32 {
     let y = if size < 0.03125 {
         let z = size * size
         let curve =
-            (z * z).mul_add(0.14306568932534594, z.mul_add(0.1999998819999849, 0.33333333335229653))
-        (size * z).mul_add(curve, size)
+            (z * z).about(0.14306568932534594, z.about(0.1999998819999849, 0.33333333335229653))
+        (size * z).about(curve, size)
     } else {
         let (i, z, k) = log_place((1.0 + size).to_bits())
         let (j, w, l) = log_place((1.0 - size).to_bits())
         let [up, a, _, _] = LOGS[i]
         let [down, b, _, _] = LOGS[j]
-        let r = z.mul_add(up, -1.0)
-        let t = w.mul_add(down, -1.0)
-        let far = ((k - l) as f64).mul_add(0.34657359027997264, (a - b) * 0.5)
-        let first = (r - t).mul_add(0.5, far)
-        let bend = (r * r * 0.5).mul_add(ln_bend(r), first)
-        (t * t * -0.5).mul_add(ln_bend(t), bend)
+        let r = z.about(up, -1.0)
+        let t = w.about(down, -1.0)
+        let far = ((k - l) as f64).about(0.34657359027997264, (a - b) * 0.5)
+        let first = (r - t).about(0.5, far)
+        let bend = (r * r * 0.5).about(ln_bend(r), first)
+        (t * t * -0.5).about(ln_bend(t), bend)
     }
     if size < 1.0 && is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_atanh(x) }
 }
@@ -2694,16 +2699,15 @@ fn careful_atanh(x: f32) -> f32 {
 fn pow_single(x: f32, y: f32) -> f32 {
     let (i, z, k) = single_cell(x)
     let [inverse, _, a, _] = LOGS[i]
-    let r = z.mul_add(inverse, -1.0)
+    let r = z.about(inverse, -1.0)
     let square = r * r
-    let ends =
-        square.mul_add(-0.24045885021384192, r.mul_add(0.2885469948095853, -0.3606737600727596))
-    let start = r.mul_add(0.4808983468942952, -0.7213475204444822)
-    let near = square.mul_add(start, r.mul_add(1.4426950408889634, k + a))
-    let log = (square * square).mul_add(ends, near)
+    let ends = square.about(-0.24045885021384192, r.about(0.2885469948095853, -0.3606737600727596))
+    let start = r.about(0.4808983468942952, -0.7213475204444822)
+    let near = square.about(start, r.about(1.4426950408889634, k + a))
+    let log = (square * square).about(ends, near)
     let v = y as f64
     let p = log * v
-    let moved = log.mul_add(v, 52776558133248.0)
+    let moved = log.about(v, 52776558133248.0)
     let t = exp2_near(moved, p - (moved - 52776558133248.0))
     if is_positive(x) && p.abs() < 126.0 && is_sure(t, DOUBT) {
         t as f32
@@ -2756,6 +2760,10 @@ fn careful_hypot(a: f64, b: f64) -> f32 {
 }
 
 impl f64 {
+    @inline
+    fn about(self, factor: f64, term: f64) -> f64 {
+        if on_wasm() { self * factor + term } else { self.mul_add(factor, term) }
+    }
     pub fn exp(self) -> f64 { exp(self) }
     pub fn exp_m1(self) -> f64 { exp_m1(self) }
     pub fn exp2(self) -> f64 { exp2(self) }
