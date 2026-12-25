@@ -400,6 +400,25 @@ fn a_target_that_a_folder_above_names_is_watched() {
 }
 
 #[test]
+fn a_dream_toml_that_kept_a_workspace_from_being_read_is_watched() {
+    let mut c = Client::ready("mended", EVERYTHING);
+    let main = "use part.f\n\nfn main() { let a = f() }\n";
+    c.save("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    c.save("packages/part/dream.toml", "[package]\nname = \"part\"\n\n]from_std]\n");
+    c.save("packages/part/src/part.dream", "pub fn f() -> u32 { 1 }\n");
+    c.save("apps/one/main.dream", main);
+    c.open("apps/one/main.dream", main);
+    let found = c.found("apps/one/main.dream", 1);
+    assert!(found[0].get("message").text().unwrap().contains("packages/part/dream.toml:4"), "{found:?}");
+    c.save("packages/part/dream.toml", "[package]\nname = \"part\"\n");
+    let changed = object(&[("uri", c.uri("packages/part/dream.toml").into()), ("type", 2u32.into())]);
+    c.notify("workspace/didChangeWatchedFiles", object(&[("changes", Json::List(vec![changed]))]));
+    let found = c.found("apps/one/main.dream", 1);
+    assert!(found.is_empty(), "{found:?}");
+    c.finish();
+}
+
+#[test]
 fn generated_code_is_shown_where_the_macro_writes_it() {
     let text = "macro labelled(input: Tokens) -> Code {\n    quote {\n        let sum = $input + 1\n        sum + \"label\"\n    }\n}\n\nfn main() {\n    let a = labelled! { 2 }\n    let b = labelled! { missing }\n}\n";
     let mut c = Client::ready("generated", EVERYTHING);
