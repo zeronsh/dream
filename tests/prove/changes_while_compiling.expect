@@ -3,8 +3,10 @@
 28: E0701 cannot prove this `ensures`
 39: E0701 cannot prove this `ensures`
 45: E0701 cannot prove this `ensures`
+62: open assert
 76: E0701 cannot prove this `ensures`
 86: E0701 cannot prove this `ensures`
+98: open overflow
 101: E0701 cannot prove this `ensures`
 111: E0701 cannot prove this `ensures`
 122: E0701 cannot prove this `ensures`
