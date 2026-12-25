@@ -1,0 +1,10 @@
+error[E0506]: `xs` is only borrowed here, so its items cannot be taken out
+ --> tests/fail/an_iterator_that_is_only_borrowed.dream:3:14
+  |
+1 | fn sum(xs: Iter<u32>) -> u32 {
+  |        -- write `move xs`: whoever goes through an iterator uses it up
+2 |     var sum = 0
+3 |     for x in xs { sum += x }
+  |              ^^
+
+1 error; `dream explain E0506` tells more

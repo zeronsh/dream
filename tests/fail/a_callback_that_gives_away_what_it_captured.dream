@@ -1,0 +1,51 @@
+fn twice(make: fn() -> String) -> usize {
+    make().len + make().len
+}
+
+fn once(make: once fn() -> String) -> usize {
+    make().len
+}
+
+fn eat(move text: String) -> usize {
+    text.len
+}
+
+fn runs_again()
+    needs Alloc
+{
+    let text: String = "a"
+    let _ = twice(|| move text)
+}
+
+fn runs_for_each(xs: [u32])
+    needs Alloc
+{
+    let text: String = "a"
+    for _ in xs.iter().map(|x| eat(move text) + x as usize) {}
+}
+
+fn runs_once()
+    needs Alloc
+{
+    let text: String = "a"
+    let _ = once(|| move text)
+}
+
+fn runs_in_a_loop(xs: [u32])
+    needs Alloc
+{
+    let text: String = "a"
+    for _ in xs { let _ = once(|| move text) }
+}
+
+fn loops_inside()
+    needs Alloc
+{
+    let text: String = "a"
+    let _ = once(|| {
+        for _ in 0..2 { let _ = eat(move text) }
+        "b"
+    })
+}
+
+fn main() {}

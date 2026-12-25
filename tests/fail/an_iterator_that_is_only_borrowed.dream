@@ -1,0 +1,7 @@
+fn sum(xs: Iter<u32>) -> u32 {
+    var sum = 0
+    for x in xs { sum += x }
+    sum
+}
+
+fn main() {}

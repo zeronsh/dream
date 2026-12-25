@@ -113,10 +113,20 @@ impl<'a> Checker<'a> {
         d.is_some().then(|| self.p.defs[d].name)
     }
 
+    fn is_moved_by_a_callback(&self, root: u32, span: Span) -> bool {
+        let born = self.s.state.born[root as usize];
+        let Some(run) = self.runs.iter().rev().take_while(|r| born <= r.born).find(|r| self.b.closures[r.closure].kind != FnKind::Once) else { return false };
+        let body = self.span(self.b.closures[run.closure].body);
+        let holds = |outer: Span, inner: Span| outer.lo <= inner.lo && inner.hi <= outer.hi;
+        !self.b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Loop { .. } | ExprKind::While { .. } | ExprKind::For { .. }) && holds(body, x.span) && holds(x.span, span))
+    }
     pub fn report_gone(&mut self, pl: &Place, g: Gone, span: Span) {
         let name = self.place_text(pl);
         if g.unset {
             return self.report(Diag::error("E0501", span, format!("`{name}` may not have a value yet")).label(g.span, "declared here without a value").note("give it a value on every path that reaches this use"));
+        }
+        if g.span == span && self.is_moved_by_a_callback(pl.root, span) {
+            return self.report(Diag::error("E0500", span, format!("this closure moves `{name}`, which it captured, so its next run would find nothing")).label(self.b.locals[LocalId(pl.root)].span, "captured from here").note(ONLY_ONCE));
         }
         let gone = self.path_text(pl.root, g.path);
         let mut d = if g.span == span {
@@ -638,6 +648,10 @@ impl<'a> Checker<'a> {
         if self.is_constant(pl.expr) {
             return self.report(Diag::error("E0506", span, format!("`{name}` is a constant, so its `{ty}` cannot be moved out")).note("a constant is only read; `.clone()` makes a copy that can be kept and changed"));
         }
+        if ty == name && pl.root != NOWHERE && self.is_body_local(pl.root) && let LocalKind::Param(Mode::Read) = self.b.locals[LocalId(pl.root)].kind {
+            let d = Diag::error("E0506", span, format!("`{name}` is only borrowed here, so its items cannot be taken out"));
+            return self.report(d.label(self.b.locals[LocalId(pl.root)].span, format!("write `move {name}`: whoever goes through an iterator uses it up")));
+        }
         let mut d = Diag::error("E0506", span, format!("`{name}` is only borrowed here, so its `{ty}` cannot be moved out"));
         if pl.root != NOWHERE && self.is_body_local(pl.root) {
             let l = &self.b.locals[LocalId(pl.root)];
@@ -753,7 +767,7 @@ impl<'a> Checker<'a> {
         self.report(Diag::error("E0511", local.span, format!("`{t}` can be copied, so two copies could finish the same linear value")).note("keep the value where one owner finishes it: in a struct, a `Vec`, a `Map` or a `Box`, or in `Slots` and hand out its key"));
     }
     pub fn report_single_use(&mut self, e: ExprId) {
-        self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note("it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`"));
+        self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note(ONLY_ONCE));
     }
     pub fn report_kept_change(&mut self, l: LocalId, span: Span) {
         let name = self.b.locals[l].name;
@@ -1145,6 +1159,8 @@ impl<'a> Checker<'a> {
 }
 
 const KEEPS_CAPTURED: &str = "a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)";
+
+const ONLY_ONCE: &str = "it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`";
 
 fn how_it_runs(overlap: Callbacks) -> &'static str {
     if overlap == Callbacks::Parallel { "it runs on several threads at once" } else { "several runs of it overlap" }

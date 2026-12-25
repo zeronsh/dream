@@ -1,0 +1,33 @@
+error[E0500]: this closure moves `text`, which it captured, so its next run would find nothing
+  --> tests/fail/a_callback_that_gives_away_what_it_captured.dream:17:27
+   |
+16 |     let text: String = "a"
+   |         ---- captured from here
+17 |     let _ = twice(|| move text)
+   |                           ^^^^
+   = it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`
+
+error[E0500]: this closure moves `text`, which it captured, so its next run would find nothing
+  --> tests/fail/a_callback_that_gives_away_what_it_captured.dream:24:41
+   |
+23 |     let text: String = "a"
+   |         ---- captured from here
+24 |     for _ in xs.iter().map(|x| eat(move text) + x as usize) {}
+   |                                         ^^^^
+   = it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`
+
+error[E0500]: `text` is moved again by the next iteration of the loop
+  --> tests/fail/a_callback_that_gives_away_what_it_captured.dream:38:40
+   |
+38 |     for _ in xs { let _ = once(|| move text) }
+   |                                        ^^^^ moved here in an earlier iteration
+   = pass `text` without `move` if the callee only reads it, or use `text.clone()` for a second copy
+
+error[E0500]: `text` is moved again by the next iteration of the loop
+  --> tests/fail/a_callback_that_gives_away_what_it_captured.dream:46:42
+   |
+46 |         for _ in 0..2 { let _ = eat(move text) }
+   |                                          ^^^^ moved here in an earlier iteration
+   = pass `text` without `move` if the callee only reads it, or use `text.clone()` for a second copy
+
+4 errors; `dream explain E0500` tells more
