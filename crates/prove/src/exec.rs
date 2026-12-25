@@ -952,7 +952,17 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.deferred = kept;
     }
 
+    fn is_a_place(&self, e: ExprId) -> bool {
+        match self.fr.body.exprs[e].kind {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(a, _) | ExprKind::Index(a, _) | ExprKind::Slice { base: a, .. } | ExprKind::Coerce(Coercion::FromGhost | Coercion::ArrayToSlice | Coercion::VecToSlice | Coercion::Behind | Coercion::StringToStr, a) => self.is_a_place(a),
+            _ => false,
+        }
+    }
     fn place(&mut self, e: ExprId) -> Option<Place> {
+        if !self.is_a_place(e) {
+            return None;
+        }
         let b = self.fr.body;
         match b.exprs[e].kind {
             ExprKind::Local(l) => Some(match self.fr.alias.get(&l) {
@@ -1183,6 +1193,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                         self.write(&p, n, x.span);
                     }
                     None => {
+                        ev!(self, a);
                         self.changed_unseen(a);
                         self.written_at_a_place(a, None, x.span);
                     }
