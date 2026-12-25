@@ -1104,8 +1104,14 @@ impl<'a> Checker<'a> {
             let extra = params.chain((wide & Origin::ALLOC != 0).then(|| "Alloc".into())).map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" and ");
             let what = if o.is_given_back() { format!("{} never holds", self.holder_name(o.into)) } else { format!("nothing stores in `{}`", name(o.into as usize)) };
             let d = Diag::warning("W0523", Span::new(at.lo + 1, at.hi), format!("{what} a view of {extra}")).note("callers have to keep what `from` lists unchanged as long as they use the result");
-            self.report(d.replace(at, self.clause(used)));
+            let kept = if used == 0 && self.takes_more_unsaid(o.into) { 1 << o.into } else { used };
+            self.report(d.replace(at, self.clause(kept)));
         }
+    }
+    fn takes_more_unsaid(&mut self, into: u32) -> bool {
+        let Some(sig) = self.sig else { return false };
+        let [unsaid, alone] = [&[][..], &[Origin { into, from: 1 << into }]].map(|from| flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(sig, from, None, false).params[into as usize]);
+        unsaid != alone
     }
     pub fn warn_unused(&mut self) {
         if self.diags.iter().any(Diag::is_error) {

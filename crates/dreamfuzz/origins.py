@@ -481,7 +481,7 @@ def heads(text):
 
 
 def stripped(text):
-    return re.sub(r"^fn f\d+\(.*$", lambda m: re.sub(r"(mut o\d+: (?:[^,()]|, str>)*?) from (?:\([^)]*\)|\w+)", r"\1", m[0]), text, flags=re.M)
+    return re.sub(r"^fn f\d+\(.*$", lambda m: re.sub(r"(mut (o\d+): (?:[^,()]|, str>)*?) from (?!\2\b)(?:\([^)]*\)|\w+)", r"\1", m[0]), text, flags=re.M)
 
 
 def written_clauses_differ(path, text):

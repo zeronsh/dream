@@ -92,6 +92,19 @@ fn what_renews_the_kept_state_beside_leaves_the_files_alone() {
 }
 
 #[test]
+fn a_clause_that_names_too_much_leaves_no_wider_promise_behind() {
+    let main = "fn main()\n    needs Out, Alloc\n{\n    let text = \"a b\".to_string()\n    var last: Option<str> = None\n    if text.len > 1 {\n        provide Alloc = Arena(1.kib)\n        keep(text.as_str(), mut last)\n    }\n    Out.println(\"{last.is_none()}\")\n}\n";
+    for (needs, kept) in [("\n    needs Alloc\n", " from out"), (" ", "")] {
+        let keep = |from: &str| format!("fn keep(line: str, mut out: Option<str>{from}){needs}{{\n    if line.len > 2 {{ out = None }}\n}}\n\n{main}");
+        let dir = with("wide", &keep(" from line"));
+        let o = dream(&dir, &["fix", "main.dream"]);
+        assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+        assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), keep(kept));
+        assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "true\n");
+    }
+}
+
+#[test]
 fn a_signature_is_told_where_its_views_come_from() {
     let dir = with(
         "from",
