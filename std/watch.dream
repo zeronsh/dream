@@ -130,7 +130,7 @@ fn seen(at: usize) -> usize {
     let word = place_of(at, false, 0, 0)
     if word != 0 { return atomic_load(slot(word)) }
     let known = slot(KNOWN_WORD)
-    if at >= PIECE && atomic_load(known) < MOST_KNOWN {
+    if !on_bare() && at >= PIECE && atomic_load(known) < MOST_KNOWN {
         if place_of(at, true, 0, 1) != 0 { atomic_add(known, 1usize) }
     }
     0
