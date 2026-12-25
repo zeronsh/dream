@@ -158,7 +158,7 @@ impl<'a> Fcx<'a> {
         let changes = matches!(local.kind, LocalKind::MutBorrow | LocalKind::Param(Mode::Mut));
         Meaning::Local { declared: local.span.lo, mutable: local.mutable || changes, param: matches!(local.kind, LocalKind::Param(_)) }
     }
-    fn find_value(&mut self, name: ast::Ident, want: Ty) -> Option<Value> {
+    pub fn find_value(&mut self, name: ast::Ident, want: Ty) -> Option<Value> {
         if let Some(l) = self.find_local(name.sym) {
             return Some(if name.sym == sym::RESULT { Value::Result(l) } else { Value::Local(l) });
         }

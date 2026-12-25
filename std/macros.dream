@@ -14,6 +14,9 @@ pub struct MacroError {
     span: Span
 }
 
+@lang("stays_text")
+pub fn stays_text(path: str, why: str) {}
+
 pub enum TokenKind {
     Name
     Keyword

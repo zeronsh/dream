@@ -82,7 +82,7 @@ lang_items! {
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
     add_assign = "AddAssign", sub_assign = "SubAssign", mul_assign = "MulAssign", div_assign = "DivAssign", rem_assign = "RemAssign",
     bit_and_assign = "BitAndAssign", bit_or_assign = "BitOrAssign", bit_xor_assign = "BitXorAssign", shl_assign = "ShlAssign", shr_assign = "ShrAssign",
-    code = "Code", item = "Item", alloc = "Alloc", c_region = "c.region", reference = "Ref", ghost = "Ghost",
+    code = "Code", item = "Item", alloc = "Alloc", c_region = "c.region", reference = "Ref", ghost = "Ghost", stays_text = "stays_text",
 }
 
 pub type MemberMap = FxHashMap<(u64, Symbol), Vec<(DefId, DefId)>>;

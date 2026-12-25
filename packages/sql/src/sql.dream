@@ -1,5 +1,5 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.macros.{Code, MacroError, Parser, Span, Tokens}
+use std.macros.{Code, MacroError, Parser, Span, Tokens, stays_text}
 
 @derive(Eq, Debug, Clone)
 pub enum Arg {
@@ -78,7 +78,8 @@ pub macro sql(input: Tokens) -> Code
         parts: [],
         at: 0,
         params: [],
-        lists: []
+        lists: [],
+        texts: []
     }
     statement.scan()?
     statement.whole()?
@@ -111,6 +112,7 @@ struct Statement {
     at: usize
     params: Vec<Code>
     lists: Vec<usize>
+    texts: Vec<Code>
 }
 
 const RESERVED: [str; 48] = [
@@ -158,6 +160,32 @@ impl Statement {
         if p.kind is End { return self.error("expected {what}, but the statement ends here") }
         if p.kind is Param { return self.error("a value cannot stand here; expected {what}") }
         self.error("expected {what}, found `{p.text}`")
+    }
+
+    comptime fn note_paths(mut self, from: usize, to: usize) {
+        let text = self.raw[from..to]
+        var at = 0usize
+        while value_in(text.bytes()[at..]) is Some((first, end)) {
+            let (start, stop) = (at + first, at + end)
+            let path = text[start + 1..stop - 1]
+            let is_whole = text[start - 1] == text[stop] && stop + 1 == text.len && start < 3
+            let value = if is_whole { "\{{path}\}" } else { "\{\"..\{{path}\}..\"\}" }
+            let same = if is_whole {
+                "\{\"\\\{{path}\\\}\"\}"
+            } else {
+                "\{\"..\\\{{path}\\\}..\"\}"
+            }
+            let other = if text.ends_with('\'') {
+                "`{same}` for this very text"
+            } else {
+                "or give the variable another name if a column is called that"
+            }
+            let why =
+                "`\{{path}\}` is not replaced within quotes; without the quotes write `{value}` for the value, {other}"
+            let span = self.span.part(from + start, from + stop)
+            self.texts.push(quote { stays_text($(Code.str(path)), $(Code.str(why))) }.at(span))
+            at = stop
+        }
     }
 
     comptime fn scan(mut self)
@@ -222,13 +250,7 @@ impl Statement {
                     i += 1
                 }
                 i += 1
-                if value_in(b[from..i]) is Some((first, end)) {
-                    fail self.error_at(
-                        "this stays as it is within quotes; write `\{..\}` without them, or give the whole text as a value",
-                        from + first,
-                        from + end
-                    )
-                }
+                self.note_paths(from, i)
                 kind = if mark == b'\'' { Kind.Text } else { Kind.Quoted }
             } else if c.is_digit() || c == b'.' && i + 1 < b.len && b[i + 1].is_digit() {
                 while i < b.len &&
@@ -281,9 +303,10 @@ impl Statement {
         }
         let last = text.trim_end().to_string()
         if self.lists.is_empty() {
-            return quote { Query { text: $(Code.str(last)), args: [$for p in self.params { $(quote { bind_value($p) }.at(p.span())), }] } }
+            return quote { $for t in self.texts { $t; } Query { text: $(Code.str(last)), args: [$for p in self.params { $(quote { bind_value($p) }.at(p.span())), }] } }
         }
         quote {
+            $for t in self.texts { $t; }
             var text = String.new()
             var args: Vec<Arg> = []
             $for (i, p) in self.params.iter().enumerate() {

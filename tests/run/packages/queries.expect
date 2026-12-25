@@ -6,4 +6,5 @@
 "WITH recent AS (SELECT * FROM orders WHERE at > now() - interval '1 day') SELECT CASE WHEN total > 5.5e3 THEN 'big' ELSE 'small' END, CAST(total AS numeric(10, 2)), rank() OVER (PARTITION BY user_id ORDER BY total) FROM recent UNION ALL SELECT 1, 2, x'00ff'" []
 "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)" []
 "SELECT id FROM t WHERE id NOT IN (SELECT NULL WHERE 1 = 0)" []
-"SELECT '{}', '{\"a\": 1}', '{1,2}', '{a,b}', '[a-z]{3}'" []
+"SELECT '{}', '{\"a\": 1}', '{1,2}', '{abc}', '{name,abc}', '{later}', \"{abc}\", '[a-z]{3}'" []
+"SELECT id FROM t WHERE a = $1 AND b LIKE $2 AND c = '{abc}'" [Text("{name}"), Text("aO%")]

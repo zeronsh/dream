@@ -1,0 +1,34 @@
+use sql.sql
+
+const LIMIT: u32 = 5
+
+struct Row {
+    id: u32
+}
+
+impl Row {
+    fn find(self, name: str) -> str
+        needs Alloc
+    {
+        sql! { SELECT '{self.id}', '{id}', '{name}' FROM t }.text
+    }
+}
+
+fn count() -> u32 { 3 }
+
+fn main()
+    needs Alloc
+{
+    let name = "x"
+    let row = Row { id: 3 }
+    let a = sql! { SELECT id FROM users WHERE name = '{name}' }
+    let b = sql! { SELECT id FROM users WHERE name LIKE 'a{name.trim()}%' AND id IN {[1, 2]} }
+    let c = sql! { SELECT "{name}", '{"a": 1}', '{a,name}' FROM users }
+    let d = sql! { SELECT '{row.id} {row}', '{LIMIT}', '{count()}', '{count}' }
+    if name.len > 0 {
+        let inner = 1
+        let e = sql! { SELECT '{inner}' }
+    }
+    let f = sql! { SELECT '{inner}', '{later}' }
+    let later = 5
+}

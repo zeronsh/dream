@@ -204,7 +204,31 @@ impl<'a> Fcx<'a> {
             let f = self.value(Value::Const(d), List::EMPTY, NO, name_span);
             return self.call_value(f, args, want, span);
         }
+        if d == self.cx.lang.stays_text {
+            return self.stays_text(args, span);
+        }
         self.call(Target { def: d, inst: vec![], trait_: false }, None, targs, args, want, span, name_span)
+    }
+
+    fn stays_text(&mut self, args: List<ast::Arg>, span: Span) -> ExprId {
+        let ast = self.ast;
+        let mut given = ast.args[args].iter().map(|a| match ast.exprs[a.value].kind {
+            ast::ExprKind::Str(s) => s.as_str(),
+            _ => "",
+        });
+        let (text, why) = (given.next().unwrap_or_default(), given.next().unwrap_or_default());
+        let end = text.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(text.len());
+        if end > 0 {
+            let is_value = match self.find_value(ast::Ident { sym: Symbol::intern(&text[..end]), span }, NO) {
+                Some(Value::Local(_) | Value::Const(_) | Value::ConstParam(_)) => true,
+                Some(Value::Fn(_)) => text[end..].starts_with('('),
+                _ => false,
+            };
+            if is_value {
+                self.diags.push(Diag::error("E0311", span, why));
+            }
+        }
+        self.push(ExprKind::Tuple(List::EMPTY), Ty::UNIT, span)
     }
 
     pub fn explicit_args(&mut self, d: DefId, sig: &FnSig, inst: &mut [Ty], targs: List<GenericArg>, span: Span) {

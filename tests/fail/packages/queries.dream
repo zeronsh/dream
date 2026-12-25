@@ -17,8 +17,4 @@ fn main()
     let k = sql! {}
     let l = sql! { SELECT name FROM users WHERE age > {} }
     let m = sql! { UPDATE users SET age > 3 }
-    let name = "x"
-    let n = sql! { SELECT id FROM users WHERE name = '{name}' }
-    let o = sql! { SELECT id FROM users WHERE name LIKE 'a{name.trim()}%' }
-    let p = sql! { SELECT "{name}" FROM users }
 }

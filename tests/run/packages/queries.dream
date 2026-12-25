@@ -10,6 +10,7 @@ fn main()
     let ids = [3u32, 5, 8]
     let name = "O'Hara; DROP TABLE users".to_string()
     let nothing: Option<str> = None
+    let begins = "a{name[..1]}%"
     let queries = [
         sql! { INSERT INTO users (id, name, note) VALUES ({ids[0]}, {name}, {nothing}), ({ids[1] + 1}, 'it''s', NULL) RETURNING id },
         sql! { SELECT u.*, count(*) AS n -- how {many}
@@ -21,7 +22,8 @@ fn main()
         sql! { WITH recent AS (SELECT * FROM orders WHERE at > now() - interval '1 day') SELECT CASE WHEN total > 5.5e3 THEN 'big' ELSE 'small' END, CAST(total AS numeric(10, 2)), rank() OVER (PARTITION BY user_id ORDER BY total) FROM recent UNION ALL SELECT 1, 2, x'00ff' },
         sql! { CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL) },
         sql! { SELECT id FROM t WHERE id NOT IN {ids[..0]} },
-        sql! { SELECT '{}', '{"a": 1}', '{1,2}', '{a,b}', '[a-z]{3}' },
+        sql! { SELECT '{}', '{"a": 1}', '{1,2}', '{abc}', '{name,abc}', '{later}', "{abc}", '[a-z]{3}' },
+        sql! { SELECT id FROM t WHERE a = {"\{name\}"} AND b LIKE {begins} AND c = '{abc}' },
     ]
     for q in queries { Out.println("{q:?}") }
 }
