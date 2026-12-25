@@ -1534,7 +1534,7 @@ impl<'a> Checker<'a> {
     pub fn permitted(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
         match self.s.tokens.all[t as usize] {
             Token::Caller { alloc } => in_closure || self.allows_service_memory(mask, alloc),
-            Token::Region { handler } => in_closure && (!self.born_in_run(handler.0) || self.allows_given(handler, mask)),
+            Token::Region { handler } => in_closure && (!self.born_in_run(handler.0) || !self.runs.is_empty() && self.allows_given(handler, mask, self.runs.len() - 1)),
             Token::Param { local, slot } => {
                 if in_closure {
                     return match self.closure_param(local) {
@@ -1561,19 +1561,22 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn allows_given(&self, handler: LocalId, mask: Sources) -> bool {
-        let Some(run) = self.runs.last() else { return false };
-        let is_given = self.b.closures[run.closure].given.iter().any(|g| g.1 == handler);
+    fn allows_given(&self, handler: LocalId, mask: Sources, r: usize) -> bool {
+        let is_given = self.b.closures[self.runs[r].closure].given.iter().any(|g| g.1 == handler);
         is_given && mask & if self.is_alloc_handler(handler) { ALLOC } else { SERVICES } != 0
     }
     fn born_in_run(&self, root: u32) -> bool {
-        self.runs.last().is_some_and(|r| self.s.state.born[root as usize] > r.born)
+        !self.runs.is_empty() && self.born_since(root, self.runs.len() - 1)
+    }
+    fn born_since(&self, root: u32, r: usize) -> bool {
+        self.s.state.born[root as usize] > self.runs[r].born
     }
     fn temp_in_run(&self, root: u32) -> bool {
-        self.runs.last().is_some_and(|r| {
-            let from = self.scopes.get(r.scope as usize).map_or(self.locals.len(), |s| s.locals as usize);
-            self.locals[from..].contains(&root) || self.scratch.contains(&root)
-        })
+        !self.runs.is_empty() && self.temp_since(root, self.runs.len() - 1)
+    }
+    fn temp_since(&self, root: u32, r: usize) -> bool {
+        let from = self.scopes.get(self.runs[r].scope as usize).map_or(self.locals.len(), |s| s.locals as usize);
+        self.locals[from..].contains(&root) || self.scratch.contains(&root)
     }
 
     fn is_written_in_c(&self) -> bool {
@@ -1668,17 +1671,18 @@ impl<'a> Checker<'a> {
     }
     pub fn check_param_store(&mut self, l: LocalId, v: Val, span: Span) {
         let v = self.mask_for_param(v, l);
-        let (sink, own, in_closure) = match self.param_index(l) {
+        let (sink, own, run) = match self.param_index(l) {
             Some(i) => match self.flow {
-                Some(f) => (f.params.get(i).copied().unwrap_or([!0; 3]), i, false),
+                Some(f) => (f.params.get(i).copied().unwrap_or([!0; 3]), i, None),
                 None => return,
             },
             None => match self.closure_param(l) {
-                Some((r, i)) => (self.runs[r].body.params.get(i).copied().unwrap_or([!0; 3]), i, true),
+                Some((r, i)) => (self.runs[r].body.params.get(i).copied().unwrap_or([!0; 3]), i, Some(r)),
                 None => return,
             },
         };
-        if in_closure && let Some((r, _)) = self.closure_param(l) {
+        let in_closure = run.is_some();
+        if let Some(r) = run {
             let known = self.runs[r].value;
             self.runs[r].value = self.join(known, v);
         }
@@ -1693,9 +1697,15 @@ impl<'a> Checker<'a> {
         let checked_at_the_end = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
         let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
         let home = if in_closure && self.props(self.b.locals[l].ty) & props::GROWS != 0 { self.alloc_region() } else { Set::EMPTY };
-        let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if self.born_in_run(handler.0)));
+        let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if run.is_some_and(|r| self.born_since(handler.0, r))));
         for (set, mask, is_owned) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP), true), (v.top, any, false), (v.deep, any, false)] {
-            let forbidden = |t: &u32| !(!in_closure && self.stays_in_its_type(*t, sink[DEEP])) && !(in_closure && self.was_handed(*t, own, mask)) && !lies_at_home.is_some_and(|home| *t == home || is_owned && self.lies_with(*t, home)) && !self.permitted_outside(*t, mask, in_closure) && !(in_closure && (self.permitted_in_callback(*t, mask) || checked_at_the_end && self.ends_with_run(*t)));
+            let forbidden = |t: &u32| {
+                let is_home = lies_at_home.is_some_and(|home| *t == home || is_owned && self.lies_with(*t, home));
+                !is_home && match run {
+                    None => !self.stays_in_its_type(*t, sink[DEEP]) && !self.permitted(*t, mask, false),
+                    Some(r) => !self.was_handed(*t, own, mask, r) && (self.is_of_a_closure_inside(*t, r) || !self.permitted_outside(*t, mask, r) && !self.permitted_in_callback(*t, mask, r) && !(checked_at_the_end && self.ends_with_run(*t, r))),
+                }
+            };
             let mut refused: Vec<u32> = self.s.sets.get(set).iter().copied().filter(forbidden).collect();
             if !in_closure && !is_owned && !refused.is_empty() {
                 let content = match self.b.locals[l].ty.kind() {
@@ -1710,41 +1720,53 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn was_handed(&self, t: u32, own: usize, mask: Sources) -> bool {
-        let begun = &self.runs.last().unwrap().begun;
+    fn is_of_a_closure_inside(&self, t: u32, r: usize) -> bool {
+        if r + 1 == self.runs.len() {
+            return false;
+        }
+        match self.s.tokens.all[t as usize] {
+            Token::Param { local, .. } => self.closure_param(local).is_some_and(|(of, _)| of > r),
+            Token::Region { handler } => self.born_since(handler.0, r + 1),
+            Token::Loan { root, .. } if self.is_body_local(root) => self.born_since(root, r + 1),
+            Token::Loan { root, .. } => self.temp_since(root, r + 1),
+            Token::Caller { .. } => false,
+        }
+    }
+    fn was_handed(&self, t: u32, own: usize, mask: Sources, r: usize) -> bool {
+        let begun = &self.runs[r].begun;
         begun.iter().enumerate().any(|(i, v)| [v.owned, v.top, v.deep].into_iter().enumerate().any(|(slot, set)| (i == own || i < flow::MAX_PARAMS && mask & source(i, slot) != 0) && self.s.sets.get(set).contains(&t)))
     }
     fn lies_with(&self, t: u32, home: u32) -> bool {
         let is_home = |l: LocalId| self.s.sets.get(self.s.state.cells[l.0 as usize].val.home) == [home];
         matches!(self.s.tokens.all[t as usize], Token::Param { local, slot } if slot as usize == OWNED && is_home(local))
     }
-    fn permitted_outside(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
-        if !in_closure || mask & PRODUCED != 0 {
+    fn permitted_outside(&self, t: u32, mask: Sources, r: usize) -> bool {
+        if mask & PRODUCED != 0 {
             return self.permitted(t, mask, false);
         }
-        matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if self.kind_of(root) == Some(LocalKind::MutBorrow) && self.born_in_run(root))
+        matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if self.kind_of(root) == Some(LocalKind::MutBorrow) && self.born_since(root, r))
     }
     fn stays_in_its_type(&self, t: u32, deep: Sources) -> bool {
         let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { return false };
         let Some(i) = self.param_index(local) else { return false };
         slot as usize == DEEP && i < flow::MAX_PARAMS && deep & source(i, DEEP) != 0 && self.flow.is_some_and(|f| f.unnamed >> i & 1 != 0)
     }
-    fn permitted_in_callback(&self, t: u32, mask: Sources) -> bool {
+    fn permitted_in_callback(&self, t: u32, mask: Sources, r: usize) -> bool {
         match self.s.tokens.all[t as usize] {
             Token::Param { local, slot } => match self.closure_param(local) {
-                Some((r, i)) if r + 1 == self.runs.len() => mask & source(i, slot as usize) != 0,
+                Some((of, i)) if of == r => mask & source(i, slot as usize) != 0,
                 _ => mask & PRODUCED != 0,
             },
-            Token::Region { handler } => !self.born_in_run(handler.0) && mask & PRODUCED != 0 || self.allows_given(handler, mask),
+            Token::Region { handler } => !self.born_since(handler.0, r) && mask & PRODUCED != 0 || self.allows_given(handler, mask, r),
             Token::Caller { .. } => mask & PRODUCED != 0,
-            Token::Loan { root, .. } => mask & PRODUCED != 0 && (self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root)),
+            Token::Loan { root, .. } => mask & PRODUCED != 0 && if self.is_body_local(root) { !self.born_since(root, r) } else { !self.temp_since(root, r) },
         }
     }
-    fn ends_with_run(&self, t: u32) -> bool {
+    fn ends_with_run(&self, t: u32, r: usize) -> bool {
         match self.s.tokens.all[t as usize] {
-            Token::Loan { root, .. } if !self.is_body_local(root) => self.temp_in_run(root),
-            Token::Loan { root, .. } => self.born_in_run(root) && !matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read | Mode::Mut) | LocalKind::MutBorrow)),
-            Token::Region { handler } => self.born_in_run(handler.0),
+            Token::Loan { root, .. } if !self.is_body_local(root) => self.temp_since(root, r),
+            Token::Loan { root, .. } => self.born_since(root, r) && !matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read | Mode::Mut) | LocalKind::MutBorrow)),
+            Token::Region { handler } => self.born_since(handler.0, r),
             _ => false,
         }
     }

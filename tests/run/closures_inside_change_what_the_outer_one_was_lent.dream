@@ -1,0 +1,243 @@
+struct Item { name: str, n: u32 }
+fn lend(mut look: Vec<str>, inside: fn(mut Vec<str>)) { inside(mut look) }
+fn lend_item(mut look: Item, inside: fn(mut Item)) { inside(mut look) }
+fn lend_text(mut look: str, inside: fn(mut str)) { inside(mut look) }
+fn lend_list(mut look: Vec<u32>, inside: fn(mut Vec<u32>)) { inside(mut look) }
+fn lend_rows(mut look: Vec<Vec<u32>>, inside: fn(mut Vec<Vec<u32>>)) { inside(mut look) }
+
+fn both(mut a: Vec<str>, mut b: Vec<str>, inside: fn(mut Vec<str>, mut Vec<str>)) {
+    inside(mut a, mut b)
+}
+
+fn each(xs: [String], inside: fn(str)) { for x in xs { inside(x) } }
+fn once_more(inside: fn()) { inside() }
+fn change<R>(mut look: Vec<str>, inside: fn(mut Vec<str>) -> R) -> R { inside(mut look) }
+
+fn sums()
+    needs Alloc, Out
+{
+    var total = 0u32
+    var xs: Vec<u32> = [1, 2, 3]
+    lend_list(mut xs, |mut outer| {
+        var ys: Vec<u32> = [10, 20]
+        lend_list(mut ys, |mut inner| {
+            for y in inner { total += y; outer[0] += y };
+            outer.push(inner.len as u32);
+            inner.push(outer[0])
+        })
+        outer.push(ys[2])
+    })
+    Out.println("{total} {xs:?}")
+}
+
+fn views_of_outside()
+    needs Alloc, Out
+{
+    let long: Vec<String> = ["one {1}", "two {2}"]
+    var look: Vec<str> = []
+    lend(mut look, |mut outer| {
+        each(long, |s| outer.push("x"));
+        once_more(|| outer.push(long[1]))
+    })
+    Out.println("{look:?}")
+}
+
+fn text_of_the_alloc()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        var short: Vec<str> = ["-"]
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory";
+            once_more(|| { if i < 2 { outer.push(text) } })
+        }
+        lend(mut short, |mut inner| {
+            let more = "more {inner.len}, long enough to lie in memory";
+            inner[0] = "+";
+            outer[0] = more
+        })
+        Out.println("{short:?}")
+    })
+    Out.println("{look:?}")
+}
+
+fn own()
+    needs Alloc, Out
+{
+    var rows: Vec<Vec<u32>> = []
+    lend_rows(mut rows, |mut outer| {
+        for i in 0..3u32 {
+            var one: Vec<u32> = [i];
+            lend_list(mut one, |mut inner| { inner.push(i * 2); outer.push(inner.clone()) })
+        }
+    })
+    Out.println("{rows:?}")
+}
+
+fn lend_names(mut look: Vec<String>, inside: fn(mut Vec<String>)) { inside(mut look) }
+
+fn copies()
+    needs Alloc, Out
+{
+    var names: Vec<String> = []
+    lend_names(mut names, |mut outer| {
+        for i in 0..3 {
+            let texts: Vec<String> = ["n{i}"];
+            each(texts, |s| outer.push(s.to_string()))
+        }
+    })
+    Out.println("{names:?}")
+}
+
+struct Ui { items: Vec<String>, depth: u32 }
+
+impl Ui {
+    fn text(mut self, s: str)
+        needs Alloc
+    {
+        self.items.push(s.to_string())
+    }
+    fn el(mut self, name: str, inside: fn(mut Ui))
+        needs Alloc
+    {
+        self.items.push("<{name}>");
+        self.depth += 1;
+        inside(mut self);
+        self.depth -= 1;
+        self.items.push("</{name}>")
+    }
+}
+
+fn ui()
+    needs Alloc, Out
+{
+    var ui = Ui { items: [], depth: 0 }
+    var seen = 0u32
+    ui.el("a") |mut ui| {
+        ui.text("b")
+        ui.el("c") |mut ui| {
+            seen += 1;
+            ui.text("d");
+            ui.el("e") |mut ui| { seen += ui.depth; ui.text("f") }
+        }
+        ui.text("g")
+    }
+    Out.println("{ui.items:?} {seen}")
+}
+
+struct Outer { items: Vec<String> }
+
+impl Outer {
+    fn el(mut self, inside: fn(mut Outer))
+        needs Alloc
+    {
+        inside(mut self)
+    }
+}
+
+fn ui_outer()
+    needs Alloc, Out
+{
+    var a = Outer { items: [] }
+    var b = Outer { items: [] }
+    a.el |mut outer| {
+        outer.items.push("1")
+        b.el |mut inner| {
+            inner.items.push("2");
+            outer.items.push("3");
+            outer.items.push("n{inner.items.len}")
+        }
+        outer.items.push("4")
+    }
+    Out.println("{a.items:?} {b.items:?}")
+}
+
+fn swap_same_alloc()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = [1]
+    lend_list(mut kept, |mut outer| {
+        var other: Vec<u32> = [2, 3];
+        swap(mut outer, mut other);
+        once_more(|| { outer.push(4) })
+    })
+    Out.println("{kept:?}")
+}
+
+fn nested_swap()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = [1]
+    var other: Vec<u32> = [2, 3]
+    lend_list(
+        mut kept,
+        |mut outer| lend_list(mut other, |mut inner| { outer[0] += inner[1]; inner[0] = outer[0] })
+    )
+    Out.println("{kept:?} {other:?}")
+}
+
+fn two()
+    needs Alloc, Out
+{
+    var a: Vec<str> = ["a"]
+    var b: Vec<str> = ["b"]
+    both(mut a, mut b, |mut x, mut y| { once_more(|| { x.push("c"); y.push("d") }); x[0] = "e" })
+    Out.println("{a:?} {b:?}")
+}
+
+fn item()
+    needs Alloc, Out
+{
+    var best = Item { name: "none", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 1..5u32 {
+            var one = Item { name: "x", n: i };
+            lend_item(mut one, |mut inner| {
+                if inner.n % 3 == 0 { outer.n = inner.n; outer.name = "three" }
+            })
+        }
+    })
+    Out.println("{best.name} {best.n}")
+}
+
+fn own_field()
+    needs Alloc, Out
+{
+    var best = Item { name: "none", n: 0 }
+    lend_item(mut best, |mut outer| {
+        let was = outer.name;
+        once_more(|| { outer.name = "new"; outer.name = was });
+        outer.n = 2
+    })
+    Out.println("{best.name} {best.n}")
+}
+
+fn from_itself()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["a", "b"]
+    lend(mut look, |mut outer| {
+        let first = outer[0];
+        once_more(|| { outer.push(first); outer[1] = first })
+    })
+    Out.println("{look:?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    sums()
+    views_of_outside()
+    text_of_the_alloc()
+    own()
+    copies()
+    ui()
+    ui_outer()
+    swap_same_alloc()
+    nested_swap()
+    two()
+    item()
+    own_field()
+    from_itself()
+}
