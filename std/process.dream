@@ -768,8 +768,14 @@ impl Exchange {
             let at = addr_of(watched)
             if wait_for_any(at.address(), 3, left)? == 0 { return false }
             let seen = at.load()
-            if seen[0] >> 48 != 0 { open[0] = ears.hear(self.out, mut out, false)? }
-            if seen[1] >> 48 != 0 { open[1] = ears.hear(self.err, mut err, false)? }
+            for i in 0..2usize {
+                if seen[i] >> 48 == 0 { continue }
+                open[i] = if i == 0 {
+                    ears.hear(self.out, mut out, false)?
+                } else {
+                    ears.hear(self.err, mut err, false)?
+                }
+            }
             takes_more = seen[2] >> 48 != 0
         }
     }
