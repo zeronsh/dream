@@ -1,0 +1,76 @@
+use std.macros.{Code, Tokens}
+
+fn halved(x: u8) -> u8 { x >> 1 }
+
+fn wrapped() -> String
+    needs Alloc
+{
+    var a = 200
+    a = a +% 100
+    a = a / 3
+    let told: u8 = a
+    var b = 0
+    b = b -% 1
+    b = b >> 4
+    let given = halved(b)
+    var c = 1
+    c = ~c
+    c = c / 2
+    let chosen: u16 = if told > 3 { c } else { 9 }
+    var d = 7
+    d = (d -% 9) % 10
+    var all: Vec<u32> = []
+    all.push(d)
+    var e = 250
+    e = (e +| 20) - 5
+    let more: u8 = e + 1
+    "{told} {given} {chosen} {all:?} {more} {a} {b} {c} {d} {e}"
+}
+
+fn lists() -> String
+    needs Alloc
+{
+    var xs = [250, 3]
+    xs[0] = (xs[0] +% 10) / 2
+    let first: u8 = xs[0]
+    var ys = Vec.new()
+    let last = 200u8
+    ys.push(100)
+    ys.push(last)
+    ys[0] = (ys[0] *% 3) >> 1
+    let maybe: Option<i8> = Some(first as i8)
+    "{first} {xs:?} {ys:?} {maybe:?}"
+}
+
+fn floats() -> String
+    needs Alloc
+{
+    var x = 0.1
+    x = x + 0.2
+    let told: f32 = x
+    var y = 0.0
+    for _ in 0..10 { y = y + 0.1 }
+    let half: f32 = y * 0.5
+    let z = 1.0 / 3.0
+    let maybe: Option<f32> = Some(z)
+    "{told} {x} {half} {y} {maybe:?} {z}"
+}
+
+macro wrapped_early(_input: Tokens) -> Code { let s = wrapped(); quote { $s } }
+macro lists_early(_input: Tokens) -> Code { let s = lists(); quote { $s } }
+macro floats_early(_input: Tokens) -> Code { let s = floats(); quote { $s } }
+
+fn same(run: str, early: str)
+    needs Out
+{
+    Out.println(run)
+    if run != early { Out.println("the macro says {early}") }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    same(wrapped(), wrapped_early! {})
+    same(lists(), lists_early! {})
+    same(floats(), floats_early! {})
+}

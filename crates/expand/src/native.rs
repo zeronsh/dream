@@ -224,6 +224,9 @@ fn same_type(a: Int, b: Int) -> (i128, i128, IntTy) {
     let of = |x: Int| if x.ty == IntTy::Lit { ty.truncate(x.wide()) } else { x.wide() };
     (of(a), of(b), ty)
 }
+fn differing(v: &Value) -> IntTys {
+    if let Value::Int(i) = v && i.ty == IntTy::Lit { i.differs_in.and(IntTys::too_small(i.wide())) } else { IntTys::NONE }
+}
 fn arg(a: &[Value], i: usize) -> Value {
     a.get(i).cloned().unwrap_or(Value::Unit)
 }
@@ -242,6 +245,10 @@ impl Evaluator<'_> {
         let own = match v {
             Value::Str(s) => self.native_str(n, s, a)?,
             Value::List(l) => self.native_list(n, l, a)?,
+            Value::Int(i) if i.ty == IntTy::Lit => {
+                let differs_in = a.iter().fold(differing(v), |all, x| all.and(differing(x)));
+                self.native_int(n, *i, a)?.map(|r| if let Value::Int(r @ Int { ty: IntTy::Lit, .. }) = r { Value::open(r.wide(), differs_in.and(IntTys::too_small(r.wide()))) } else { r })
+            }
             Value::Int(i) => self.native_int(n, *i, a)?,
             Value::Float(f) => native_float(n, *f),
             Value::Char(c) => self.native_char(n, *c, a)?,

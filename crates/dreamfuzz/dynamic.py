@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 DREAM = os.environ.get("DREAM", "target/debug/dream")
 KEEP = os.environ.get("DREAM_FUZZ_KEEP", "target/tmp/dynamic")
 FUNCTIONS = 24
+LATE = os.environ.get("DREAM_FUZZ_LATE", "1") == "1"
+ASKS = "was computed as"
 INTS = {"i8": (8, 1), "i16": (16, 1), "i32": (32, 1), "i64": (64, 1), "isize": (64, 1), "u8": (8, 0), "u16": (16, 0), "u32": (32, 0), "u64": (64, 0), "usize": (64, 0)}
 FLOATS = ["f32", "f64"]
 WORDS = ["", "a", "abc", "a,b,,c", " x y ", "héé", "HeLLo", "42", "-7", "ß=Straße", "a\\tb", "zz=zz"]
@@ -193,6 +195,52 @@ class Writer:
             self.block(f"for {index} in 0..{r.randint(1, 6)}", (index, "i64", True))
             self.loops -= 1
 
+    def bare(self, t, names):
+        r = self.r
+        if t in FLOATS:
+            return r.choice(names) if r.random() < 0.5 else r.choice(["0.1", "2.5", "1e-5", "3.0"])
+        if r.random() < 0.6:
+            return r.choice(names)
+        return str(r.choice([0, 1, 2, 3, 5, 7, 60, 100, 127]))
+
+    def told_late(self):
+        r = self.r
+        t = r.choice(list(INTS) + FLOATS)
+        name, other = self.fresh(), self.fresh()
+        listed = r.random() < 0.3
+        self.say(f"var {name} = {'[' if listed else ''}{self.bare(t, ['1' if t in INTS else '1.5'])}{', 2' if listed and t in INTS else ''}{']' if listed else ''}")
+        self.say(f"var {other} = {self.bare(t, ['3' if t in INTS else '0.3'])}")
+        place = f"{name}[0]" if listed else name
+        names = [place, other]
+        for _ in range(r.randint(1, 5)):
+            to = r.choice(names)
+            a, b = self.bare(t, names), self.bare(t, names)
+            ops = ["+%", "-%", "*%", "&", "|", "^", "+", "-", "*", "+|", "-|"] if t in INTS else ["+", "-", "*", "/"]
+            value = f"({a} {r.choice(ops)} {b})"
+            if t in INTS and r.random() < 0.5:
+                value = r.choice([f"{value} >> {r.randint(0, 7)}", f"{value} / {r.randint(1, 9)}", f"{value} % {r.randint(1, 9)}", f"~{value}", f"{value} <<% {r.randint(0, 7)}"])
+            shape = r.random()
+            if shape < 0.7:
+                self.say(f"{to} = {value}")
+            elif shape < 0.85:
+                self.say(f"if {place} > {self.bare(t, names)} \x7b {to} = {value} \x7d")
+            else:
+                self.say(f"for _ in 0..{r.randint(1, 5)} \x7b {to} = {value} \x7d")
+        for one in names:
+            last = self.fresh()
+            self.say(r.choice([
+                f"let {last}: {t} = {one}",
+                f"let {last} = told_{t}({one})",
+                f"let {last}: {t} = if {place} > {other} \x7b {one} \x7d else \x7b {other} \x7d",
+                f"var {last}: Vec<{t}> = []; {last}.push({one})",
+                f"let {last}: {t} = {one} + {'1' if t in INTS else '0.1'}",
+                f"let {last}: [{t}; 2] = [{one}, {other}]",
+                f"let {last} = {one} == {'(1 as ' + t + ')'}",
+                f"let {last}: Option<{t}> = Some({one})",
+            ]))
+            self.vars.append((last, "told", True))
+            self.vars.append((one, "told", True))
+
     def block(self, head, extra=None):
         self.say(head + " {")
         self.depth += 1
@@ -209,6 +257,8 @@ class Writer:
     def function(self, name):
         for _ in range(self.r.randint(3, 9)):
             self.statement()
+        if LATE:
+            self.told_late()
         out = "\n".join(self.lines)
         shown = " ".join("\x7b" + n + ":?\x7d" for n, _, _ in self.vars)
         return f'fn {name}() -> String\n    needs Alloc\n\x7b\n{out}\n    "{shown}".to_string()\n\x7d\n'
@@ -220,9 +270,9 @@ def run(path, release):
 
 
 def program(bodies, early):
-    text = "use std.macros.{Code, Tokens}\n"
+    text = "use std.macros.{Code, Tokens}\n" + "".join(f"fn told_{t}(x: {t}) -> {t} \x7b x \x7d\n" for t in list(INTS) + FLOATS)
     owner = {}
-    line = 2
+    line = text.count("\n") + 1
     for i, body in bodies.items():
         part = body
         if early:
@@ -259,7 +309,7 @@ def campaign(seed):
     os.makedirs(KEEP, exist_ok=True)
     name = f"{seed}.dream"
     path = os.path.join(KEEP, name)
-    stopped, bad, ill = {}, [], 0
+    stopped, bad, ill, asked = {}, [], 0, 0
     done = None
     for _ in range(12):
         text, owner = program(bodies, True)
@@ -269,7 +319,7 @@ def campaign(seed):
             break
         why = refused(done.stderr, name, owner)
         if not why:
-            return 0, 0, 0, [f"{path}: {done.stderr[-400:]}"]
+            return 0, 0, 0, 0, [f"{path}: {done.stderr[-400:]}"]
         for i, text in why.items():
             if "E0310" in text:
                 stopped[i] = (bodies[i], text)
@@ -286,26 +336,29 @@ def campaign(seed):
         alone = os.path.join(KEEP, f"{seed}_{i}.dream")
         open(alone, "w").write(program({i: body}, False)[0])
         out = run(alone, False)
-        if out.returncode == 0:
+        if out.returncode == 0 and ASKS in why:
+            asked += 1
+            os.remove(alone)
+        elif out.returncode == 0:
             bad.append(f"{alone}: runs, but the macro stops: {why}")
         else:
             os.remove(alone)
     if not bad:
         os.remove(path)
-    return len(pairs), len(stopped), ill, bad
+    return len(pairs), len(stopped) - asked, ill, asked, bad
 
 
 def main():
     first, count, jobs = (int(x) for x in (sys.argv[1:] + ["0", "20", "4"][len(sys.argv) - 1:]))
-    total = [0, 0, 0]
+    total = [0, 0, 0, 0]
     failures = []
     with ThreadPoolExecutor(jobs) as pool:
-        for same, stopped, ill, bad in pool.map(campaign, range(first, first + count)):
-            total = [total[0] + same, total[1] + stopped, total[2] + ill]
+        for same, stopped, ill, asked, bad in pool.map(campaign, range(first, first + count)):
+            total = [total[0] + same, total[1] + stopped, total[2] + ill, total[3] + asked]
             failures += bad
             for b in bad:
                 print(b, flush=True)
-    print(f"{total[0]} compared, {total[1]} stopped in both, {total[2]} refused, {len(failures)} failed")
+    print(f"{total[0]} compared, {total[1]} stopped in both, {total[2]} refused, {total[3]} asked for a type, {len(failures)} failed")
     sys.exit(bool(failures))
 
 
