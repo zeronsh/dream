@@ -56,6 +56,26 @@ fn a_right_program_passes_and_keeps_what_reaches_new_code() {
 }
 
 #[test]
+fn a_kept_case_counts_as_one_that_meets_the_requires() {
+    let dir = place("counts", "fine.dream");
+    let slow = |least: u64| format!("fn slow(n: u64) -> u64 {{\n    var x = n\n    for i in 0..300_000_000u64 {{ x = x *% 31 +% i ^ (x >> 7) }}\n    x\n}}\n\ntest \"a slow one\"(n: u64)\n    requires n >= {least}\n{{\n    expect n == 1000 || slow(n) != 1\n}}\n");
+    let file = dir.join("slow.dream");
+    std::fs::write(&file, slow(5)).unwrap();
+    let (said, passed) = ran(&dir, &["test", "-O", "--fuzz=2", "slow.dream"]);
+    assert!(passed, "{said}");
+    let kept = saved(&dir);
+    let (folder, one) = (kept[0].parent().unwrap().to_owned(), std::fs::read(&kept[0]).unwrap());
+    kept.iter().for_each(|f| std::fs::remove_file(f).unwrap());
+    for (n, least) in [(1000u64, 5), (3, 5), (1000, 1 << 63)] {
+        let case = [&one[..one.len() - 8], &n.to_le_bytes()].concat();
+        (0..120).for_each(|k| std::fs::write(folder.join(format!("copy{k:03}")), &case).unwrap());
+        std::fs::write(&file, slow(least)).unwrap();
+        let (said, passed) = ran(&dir, &["test", "-O", "--again", "slow.dream"]);
+        assert!(passed && said.contains("1 passed, 0 failed"), "{n} {least}\n{said}");
+    }
+}
+
+#[test]
 fn what_was_found_is_told_as_json() {
     let dir = place("json", "found.dream");
     let (said, passed) = ran(&dir, &["test", "--fuzz=20", "--json", "found.dream", "steps"]);
