@@ -40,7 +40,7 @@ def pack(at, out):
     if built.returncode != 0:
         sys.exit("the tests do not build for Windows")
     made = [m for m in map(json.loads, built.stdout.splitlines()) if m.get("executable")]
-    listing, files = [], {}
+    listing, files, links = [], {}, {}
     for m in made:
         crate = Path(m["manifest_path"]).parent.relative_to(ROOT).as_posix()
         kind, name, file = m["target"]["kind"][0], m["target"]["name"], Path(m["executable"])
@@ -55,11 +55,16 @@ def pack(at, out):
     commit = subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=12"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
     tracked = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
     for name in filter(None, tracked):
+        if (ROOT / name).is_symlink() and (ROOT / name).is_dir():
+            links[name] = os.readlink(ROOT / name)
+            continue
         inside = [ROOT / name] if (ROOT / name).is_file() else [p for p in (ROOT / name).rglob("*") if p.is_file()]
         files.update({p.relative_to(ROOT).as_posix(): p for p in inside})
     unfinished = Path(f"{out}.part")
     with zipfile.ZipFile(unfinished, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
         archive.writestr("tests-on-windows.json", json.dumps({"commit": commit, "tests": listing}))
+        for name, text in links.items():
+            archive.writestr(name, text)
         for name, file in sorted(files.items()):
             if name.endswith(".exe") and name.startswith("target/"):
                 small = Path(tempfile.gettempdir()) / f"on-windows-{os.getpid()}.exe"
