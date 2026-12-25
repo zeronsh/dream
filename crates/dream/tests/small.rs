@@ -164,3 +164,21 @@ fn what_a_person_wants_laid_in_is_laid_in_with_small() {
     };
     assert_eq!((calls(""), calls("@inline\n")), (3, 0));
 }
+
+#[test]
+fn a_function_that_calls_itself_with_a_closure_without_captures_is_there_once() {
+    let dir = scratch().join("closure-once");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "fn weigh(xs: [u32], keep: fn(u32) -> bool) -> u64 {\n    if xs.len < 4 { return xs.len as u64 }\n    var sum = 0u64\n    for (i, x) in xs.iter().enumerate() {\n        if keep(x) { sum = (sum ^ (x as u64 +% i as u64)) *% 271828183 }\n        if sum & 1 == 0 { sum = sum +% (sum >> 7) }\n    }\n    let middle = xs.len / 2\n    sum ^ weigh(xs[..middle], keep) ^ (weigh(xs[middle..], keep) << 1)\n}\n\nfn main(args: [str])\n    needs Out, Alloc\n{\n    var xs: Vec<u32> = []\n    for i in 0..args.len * 1000 { xs.push(i as u32 *% 2654435761) }\n    let limit = args.len as u32 * 5\n    Out.println(\"{weigh(xs, KEEP)}\")\n}\n";
+    let copies = |keep: &str, how: &str| {
+        let source = dir.join("weigh.dream");
+        std::fs::write(&source, text.replace("KEEP", keep)).unwrap();
+        let built = compiler(&["build", how, "--no-cache", "--emit=ir", source.to_str().unwrap(), "-o", dir.join("weigh").to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        built.stdout.matches(" 271828183\n").count()
+    };
+    for how in ["-O", "--small"] {
+        assert_eq!(copies("|x| x % 3 == 0", how), 1, "{how}");
+        assert!(copies("|x| x % limit == 0", how) > 0, "{how}");
+    }
+}

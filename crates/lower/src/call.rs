@@ -549,7 +549,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if known && face.params.iter().zip(ops).any(|(p, o)| p.kept && self.changes_homeless(o.place)) {
             return false;
         }
-        if known && face.size <= Size::WithClosure {
+        let gains = face.size <= Size::NotWorthSharing || !ops.iter().all(|o| !matches!(o.place, Place::Known(_)) || self.brings_nothing(o.place));
+        if known && gains && face.size <= Size::WithClosure {
             return face.size <= Size::NotWorthSharing || sig.inline == InlineHint::Always || !self.spliced.contains(&(def, args));
         }
         if self.active.contains(&def) {
@@ -569,6 +570,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn is_of_the_system(&self, def: DefId) -> bool {
         let path = self.cx.p.path(def);
         ["std.sys.", "std.rt.", "std.task.", "std.alloc."].iter().any(|m| path.starts_with(m))
+    }
+
+    fn brings_nothing(&self, p: Place) -> bool {
+        let Place::Known(k) = p else { return false };
+        let Known::Closure { frame, id, .. } = &self.known[k as usize] else { return false };
+        let f = &self.frames[*frame];
+        f.body.closures[*id].captures.iter().all(|c| f.binds.get(c.local).is_some_and(|b| b.lay.size == 0 || self.brings_nothing(b.place)))
     }
 
     fn changes_homeless(&self, p: Place) -> bool {
