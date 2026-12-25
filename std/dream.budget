@@ -52,7 +52,7 @@ std.simd 4
 std.slice 10
 std.sort 48
 std.states 26
-std.str 16
+std.str 15
 std.string 3
 std.sync 7
 std.sys 175

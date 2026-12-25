@@ -1,12 +1,13 @@
+use std.cpu.likely
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
     ctz, popcnt, ptr_cast, prim_abs, prim_ceil, prim_floor, prim_round, prim_sqrt, prim_trunc,
-    simd_add, simd_add_sat, simd_and, simd_andnot, simd_cast, simd_div, simd_eq, simd_extract,
-    simd_fma, simd_gt, simd_high, simd_insert, simd_join, simd_load, simd_low, simd_lt, simd_mask,
-    simd_mask_wide, simd_max, simd_min, simd_mul, simd_mul_high, simd_narrow, simd_neg, simd_or,
-    simd_permute, simd_pick, simd_reduce_add, simd_reduce_max, simd_reduce_min, simd_reinterpret,
-    simd_select, simd_shl, simd_shr, simd_shuffle_bytes, simd_splat, simd_steps, simd_store,
-    simd_sub, simd_sub_sat, simd_xor, size_of, slice_ptr
+    ptr_to_int, simd_add, simd_add_sat, simd_and, simd_andnot, simd_cast, simd_div, simd_eq,
+    simd_extract, simd_fma, simd_gt, simd_high, simd_insert, simd_join, simd_load, simd_low,
+    simd_lt, simd_mask, simd_mask_wide, simd_max, simd_min, simd_mul, simd_mul_high, simd_narrow,
+    simd_neg, simd_or, simd_permute, simd_pick, simd_reduce_add, simd_reduce_max, simd_reduce_min,
+    simd_reinterpret, simd_select, simd_shl, simd_shr, simd_shuffle_bytes, simd_splat, simd_steps,
+    simd_store, simd_sub, simd_sub_sat, simd_xor, size_of, slice_ptr
 }
 use std.num.{Float, Int, Num}
 use std.traits.{Add, BitAnd, BitOr, BitXor, Copy, Div, Mul, Neg, Not, Shl, Shr, Sub}
@@ -521,60 +522,162 @@ pub fn scan(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) ->
     requires from <= bytes.len
     ensures from <= result && result <= bytes.len
 {
-    if bytes.len < 32 { return scan_short(bytes, from, wide) }
+    if bytes.len < 32 {
+        let hits = hits_in_short(bytes, wide) >> from as u32
+        if likely(hits == 0) { return bytes.len }
+        return min(from + ctz(hits) as usize, bytes.len)
+    }
     let p = slice_ptr(bytes)
     var i = from
+    if bytes.len - i >= 32 {
+        let hits = simd_mask(wide(simd_load<u8, 32>(p.add(i))))
+        if hits != 0 { return i + ctz(hits) as usize }
+        i += 32
+        if bytes.len - i >= 128 { i = pass_blocks(bytes, i, wide) }
+    }
     while bytes.len - i >= 32
-        invariant i <= bytes.len
+        invariant from <= i && i <= bytes.len
     {
         let hits = simd_mask(wide(simd_load<u8, 32>(p.add(i))))
-        if hits != 0 {
-            return i + ctz(hits) as usize
-        }
+        if hits != 0 { return i + ctz(hits) as usize }
         i += 32
     }
     if i == bytes.len { return i }
     let last = simd_mask(wide(simd_load<u8, 32>(p.add(bytes.len - 32))))
-    min(i + ctz(last >> (32 - (bytes.len - i)) as u32) as usize, bytes.len)
+    let hits = last >> (32 - (bytes.len - i)) as u32
+    if likely(hits == 0) { return bytes.len }
+    min(i + ctz(hits) as usize, bytes.len)
 }
 
-@inline
-fn scan_short(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
-    requires from <= bytes.len && bytes.len < 32
-    ensures from <= result && result <= bytes.len
+@noinline
+fn pass_blocks(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
+    requires from >= 32 && from <= bytes.len
+    ensures from - 32 <= result && result <= bytes.len
 {
-    let n = bytes.len
-    let words: [u64; 4] = if n >= 16 {
-        [bytes.read<u64>(0), bytes.read<u64>(8), bytes.read<u64>(n - 16), bytes.read<u64>(n - 8)]
-    } else if n >= 8 {
-        [bytes.read<u64>(0), bytes.read<u64>(n - 8), 0, 0]
-    } else {
-        [few_bytes(bytes), 0, 0, 0]
+    let p = slice_ptr(bytes)
+    var i = from - (ptr_to_int(p) +% from & 31)
+    while bytes.len - i >= 128
+        invariant from - 32 <= i && i <= bytes.len
+    {
+        let near = wide(simd_load<u8, 32>(p.add(i))) | wide(simd_load<u8, 32>(p.add(i + 32)))
+        let far = wide(simd_load<u8, 32>(p.add(i + 64))) | wide(simd_load<u8, 32>(p.add(i + 96)))
+        if (near | far).any() { break }
+        i += 128
     }
-    let all: Simd<u64, 4> = Simd.load(words)
-    let hits = simd_mask(wide(all.view_as<u8, 32>()))
-    let hits = if n >= 16 {
-        hits & 0xffff | hits >> 16 << (n - 16) as u32
-    } else if n >= 8 {
-        hits & 0xff | (hits >> 8 & 0xff) << (n - 8) as u32
-    } else {
-        hits
-    }
-    min(from + ctz(hits >> from as u32) as usize, n)
+    i
 }
 
+@internal
 @inline
-fn few_bytes(bytes: [u8]) -> u64
-    requires bytes.len < 8
+pub fn scan_back(bytes: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
+    ensures result <= bytes.len
+{
+    if bytes.len < 32 {
+        let hits = hits_in_short(bytes, wide)
+        if likely(hits == 0) { return 0 }
+        return min(32 - hits.leading_zeros() as usize, bytes.len)
+    }
+    let p = slice_ptr(bytes)
+    var end = bytes.len
+    let hits = simd_mask(wide(simd_load<u8, 32>(p.add(end - 32))))
+    if hits != 0 { return end - hits.leading_zeros() as usize }
+    end -= 32
+    if end >= 128 { end = pass_blocks_back(bytes, end, wide) }
+    while end >= 32
+        invariant end <= bytes.len
+    {
+        let hits = simd_mask(wide(simd_load<u8, 32>(p.add(end - 32))))
+        if hits != 0 { return end - hits.leading_zeros() as usize }
+        end -= 32
+    }
+    let hits = simd_mask(wide(simd_load<u8, 32>(p))) & (1u32 << end as u32) - 1
+    if likely(hits == 0) { return 0 }
+    min(32 - hits.leading_zeros() as usize, bytes.len)
+}
+
+@noinline
+fn pass_blocks_back(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
+    requires bytes.len >= 32 && from <= bytes.len - 32
+    ensures result <= bytes.len
+{
+    let p = slice_ptr(bytes)
+    var end = from + (0 -% (ptr_to_int(p) +% from) & 31)
+    while end >= 128
+        invariant end <= bytes.len
+    {
+        let i = end - 128
+        let near = wide(simd_load<u8, 32>(p.add(i))) | wide(simd_load<u8, 32>(p.add(i + 32)))
+        let far = wide(simd_load<u8, 32>(p.add(i + 64))) | wide(simd_load<u8, 32>(p.add(i + 96)))
+        if (near | far).any() { break }
+        end = i
+    }
+    end
+}
+
+@internal
+@inline
+pub fn hits_from(bytes: [u8], at: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u32
+    requires at <= bytes.len
+{
+    let left = bytes.len - at
+    if left >= 32 { return simd_mask(wide(simd_load<u8, 32>(slice_ptr(bytes).add(at)))) }
+    if left == 0 { 0 } else { few_hits_from(bytes, at, wide) }
+}
+
+@noinline
+fn few_hits_from(bytes: [u8], at: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u32
+    requires at <= bytes.len && bytes.len - at < 32
+{
+    if bytes.len < 32 { return hits_in_short(bytes[at..], wide) }
+    let last = simd_mask(wide(simd_load<u8, 32>(slice_ptr(bytes).add(bytes.len - 32))))
+    if at == bytes.len { 0 } else { last >> (32 - (bytes.len - at)) as u32 }
+}
+
+@internal
+@inline
+pub fn load_short(bytes: [u8]) -> (Simd<u8, 32>, u32)
+    requires bytes.len < 32
+    ensures result.1 as usize <= bytes.len && result.1 <= 16
 {
     let n = bytes.len
-    if n >= 4 {
-        return bytes.read<u32>(0) as u64 | (bytes.read<u32>(n - 4) as u64) << (8 * (n - 4)) as u32
+    if n >= 16 {
+        let (first, last): (Simd<u8, 16>, Simd<u8, 16>) = (
+            Simd.load(bytes[..16]),
+            Simd.load(bytes[n - 16..])
+        )
+        return (first.join(last), 16)
     }
-    if n == 0 { return 0 }
-    bytes[0] as u64 |
-        (bytes[n / 2] as u64) << (8 * (n / 2)) as u32 |
-        (bytes[n - 1] as u64) << (8 * (n - 1)) as u32
+    let (first, last, half) = if n >= 8 {
+        (bytes.read<u64>(0), bytes.read<u64>(n - 8), 8u32)
+    } else if n >= 4 {
+        (bytes.read<u32>(0) as u64 | (bytes.read<u32>(n - 4) as u64) << 32, 0u64, 4)
+    } else if n >= 2 {
+        (bytes.read<u16>(0) as u64 | (bytes.read<u16>(n - 2) as u64) << 16, 0, 2)
+    } else if n == 1 {
+        (bytes[0] as u64 * 0x101, 0, 1)
+    } else {
+        (0, 0, 0)
+    }
+    let both = Simd<u64, 2>.splat(first).with_lane(1, last).view_as<u8, 16>()
+    (both.join(both), half)
+}
+
+@internal
+@inline
+pub fn hits_in_order(hits: u32, half: u32, len: usize) -> u32
+    requires half as usize <= len && len < 32 && half <= 16
+{
+    let first = (1u32 << half) - 1
+    hits & first | (hits >> half & first) << (len as u32 - half)
+}
+
+@internal
+@inline
+pub fn hits_in_short(bytes: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> u32
+    requires bytes.len < 32
+{
+    let (both, half) = load_short(bytes)
+    hits_in_order(simd_mask(wide(both)), half, bytes.len)
 }
 
 test "lanes" {
@@ -593,6 +696,35 @@ test "lanes" {
     var out = [0.0; 4]
     a.max(b).store(mut out)
     expect out == [2.0, 2.0, 3.0, 4.0]
+}
+
+test "scanning places of random bytes" {
+    var state = 5u64
+    var room = [0u8; 700]
+    for round in 0..6000usize {
+        let len = if round % 8 == 0 { round % 640 } else { round % 201 }
+        let shift = round / 7 % 33
+        let rare = [2u64, 9, 60, 900][round % 4]
+        for mut b in mut room {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            b = if (state >> 33) % rare == 0 { 0 } else { (state >> 40) as u8 | 1 }
+        }
+        room[shift + len] = 0
+        if shift > 0 { room[shift - 1] = 0 }
+        let bytes = room[shift..shift + len]
+        let from = if len == 0 { 0usize } else { round / 3 % (len + 1) }
+        var (first, last) = (from, 0usize)
+        while first < len && bytes[first] != 0 { first += 1 }
+        for i in 0..len { if bytes[i] == 0 { last = i + 1 } }
+        let zero = Simd<u8, 32>.splat(0)
+        expect scan(bytes, from, |v| v.lanes_eq(zero)) == first
+        expect scan_back(bytes, |v| v.lanes_eq(zero)) == last
+        var hits = 0u32
+        for i in from..min(from + 32, len) {
+            if bytes[i] == 0 { hits = hits | 1 << (i - from) as u32 }
+        }
+        expect hits_from(bytes, from, |v| v.lanes_eq(zero)) == hits
+    }
 }
 
 test "scanning" {

@@ -4,7 +4,7 @@ use std.intrinsics.{simd_load, simd_shuffle_bytes, simd_store, slice_ptr, str_fr
 use std.simd.scan
 use std.str.{
     broken_part, count_starts, decode_char, end_of_chars, find_bytes, is_utf8, line_ranges,
-    parse_int, parse_int_prefix, parse_radix, utf8_prefix, word_ranges
+    parse_int, parse_int_prefix, parse_radix, same_but_for_case, utf8_prefix, word_ranges
 }
 
 impl [u8] {
@@ -81,11 +81,13 @@ impl [u8] {
         self[..scan(self, 0, |v| (v - zero).lanes_gt(nine))]
     }
     pub fn trim_start(self) -> [u8] {
+        if self.len == 0 || !is_space_byte(self[0]) { return self }
         var i = 0usize
         while i < self.len && is_space_byte(self[i]) { i += 1 }
         self[i..]
     }
     pub fn trim_end(self) -> [u8] {
+        if self.len == 0 || !is_space_byte(self[self.len - 1]) { return self }
         var n = self.len
         while n > 0 && is_space_byte(self[n - 1]) { n -= 1 }
         self[..n]
@@ -100,11 +102,7 @@ impl [u8] {
         for (from, to) in word_ranges(self) { yield self[from..to] }
     }
     pub fn eq_ignore_case(self, other: [u8]) -> bool {
-        if self.len != other.len { return false }
-        for i in 0..self.len {
-            if self[i].to_lower() != other[i].to_lower() { return false }
-        }
-        true
+        same_but_for_case(self, other)
     }
     pub fn find_bytes(self, wanted: [u8]) -> Option<usize>
         ensures result is Some(i) implies i + wanted.len <= self.len

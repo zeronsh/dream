@@ -178,14 +178,8 @@ impl<T> [T] {
         where T: Eq
         ensures result is Some(i) implies i < self.len && self[i] == wanted
     {
-        var i = self.len
-        while i > 0
-            invariant i <= self.len
-        {
-            i -= 1
-            if self[i] == wanted { return Some(i) }
-        }
-        None
+        let end = wanted.end_of_last_place(self)
+        if end > 0 && self[end - 1] == wanted { Some(end - 1) } else { None }
     }
     pub fn count(self, wanted: T) -> usize
         where T: Eq

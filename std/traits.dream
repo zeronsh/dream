@@ -77,6 +77,19 @@ pub trait Eq {
         items.len
     }
     @internal
+    fn end_of_last_place(self, items: [Self]) -> usize
+        ensures result <= items.len
+    {
+        var end = items.len
+        while end > 0
+            invariant end <= items.len
+        {
+            if items[end - 1] == self { break }
+            end -= 1
+        }
+        end
+    }
+    @internal
     fn every_place(self, items: [Self]) -> Iter<usize> {
         for i in 0..items.len {
             if items[i] == self { yield i }
