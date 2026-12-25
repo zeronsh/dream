@@ -1869,7 +1869,8 @@ pub fn forget_in(at: usize, fd: i32)
     requires lasting(floor_at(at), 1)
 {
     let f = floor_at(at)
-    if on_windows() || atomic_load(addr_of(f.place().events)) == 0 { return }
+    if on_windows() || fd as usize >= HIGHEST_FD { return }
+    if atomic_load(addr_of(f.place().events)) == 0 { return }
     let watch = watch_of(f, fd as usize)
     let state = addr_of(watch.place().state)
     take_turn(addr_of(watch.place().turn))
