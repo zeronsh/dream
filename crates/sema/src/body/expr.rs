@@ -1745,6 +1745,9 @@ impl<'a> Fcx<'a> {
         let mut t = self.shallow_ty(v);
         let drops = want != NO && self.s.infer.shallow(want) == Ty::UNIT;
         if self.fails_of(v).is_some() {
+            if want != NO && !drops && matches!(t.kind(), TyKind::Infer(_)) {
+                self.s.infer.unify(t, want);
+            }
             let to = if drops { Ty::UNIT } else { t };
             let b = self.expr_to_or_diverge(block, to);
             return self.push(ExprKind::ElseFail { value: v, block: b }, to, span);

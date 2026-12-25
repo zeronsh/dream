@@ -1,0 +1,16 @@
+use std.json.parse
+
+fn first(text: str) -> i64
+    needs Alloc
+{
+    let all: Vec<i64> = parse(text) else { [] }
+    all.first() else { -1 }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let words: Vec<String> = parse("[\"a\", \"b\"]") else { [] }
+    let number: u8 = parse("300") else { 7 }
+    Out.println("{first("[4, 5]")} {first("[4, 5")} {words:?} {number}")
+}
