@@ -52,13 +52,22 @@ fn packages_of_many_modules_give_what_their_model_gives() {
     }
 }
 
-#[test]
-fn places_out_of_lists_that_change_give_what_their_model_gives() {
-    let folder = std::env::temp_dir().join(format!("dream-places-{}", std::process::id()));
+fn model(name: &str, programs: usize) {
+    let folder = std::env::temp_dir().join(format!("dream-{name}-{}", std::process::id()));
     let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
-    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/places.py"));
-    python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", 8).to_string());
+    python.arg(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz")).join(name).with_extension("py"));
+    python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", programs).to_string());
     python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
     run(python, "a program differs from its model");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn places_out_of_lists_that_change_give_what_their_model_gives() {
+    model("places", 8);
+}
+
+#[test]
+fn moved_loops_and_places_that_functions_give_do_what_their_model_does() {
+    model("given", 8);
 }
