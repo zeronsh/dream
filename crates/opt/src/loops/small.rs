@@ -224,7 +224,18 @@ pub fn in_two_versions(f: &mut Function, n: &Nest, l: LoopId, fits: Value) -> Bl
     fast
 }
 
+fn believe(f: &mut Function, w: &World) {
+    for i in &w.fitting {
+        if let Inst::Check(c, _) = f.insts[*i].op {
+            f.insts[*i].op = Inst::Assume(c);
+        }
+    }
+}
+
 fn enter(f: &mut Function, n: &Nest, w: &World) {
+    if w.small.is_empty() && w.lengths.is_empty() && w.bounds.iter().all(|m| matches!(m, Most::Number(_))) {
+        return believe(f, w);
+    }
     let shape = n.shape[w.l].clone().unwrap();
     let span = f.blocks[shape.latch].term_span;
     let mut e = Emit::new(f, span);
@@ -266,9 +277,5 @@ fn enter(f: &mut Function, n: &Nest, w: &World) {
     e.append_to(fast);
     f.map_term_operands(fast, |v| get(&known, v));
     replace_uses(f, n.loops.loops[w.l].blocks.clone(), &known);
-    for i in &w.fitting {
-        if let Inst::Check(c, _) = f.insts[*i].op {
-            f.insts[*i].op = Inst::Assume(c);
-        }
-    }
+    believe(f, w);
 }
