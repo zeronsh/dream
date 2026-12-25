@@ -8,3 +8,4 @@ gives_back = true
 regex = "regex"
 glob = "regex.glob"
 pattern = "regex.pattern"
+patternsyntax = "regex.pattern"

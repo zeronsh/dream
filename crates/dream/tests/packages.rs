@@ -512,6 +512,10 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
     let (listed, text) = (p.read("app/dream.toml"), p.read("app/src/main.dream"));
     p.succeeds("app", &["fix"]);
     assert_eq!((listed, text), (p.read("app/dream.toml"), p.read("app/src/main.dream")));
+    p.write("twice/src/main.dream", "use std.html.{Html, html}\nuse std.mail.{Answer, Letter}\n\n@derive(Letter)\nenum Asked { Sum { answer: Answer<u32> } }\n\nfn main()\n    needs Out, Alloc\n{\n    let page: Html = html! { <p>one</p> }\n    Out.println(page.as_str())\n}\n");
+    p.succeeds("twice", &["fix"]);
+    assert!(p.read("twice/src/main.dream").starts_with("use html.{Html, html}\nuse actor.mail.{Answer, Letter}\n\n@derive"), "{}", p.read("twice/src/main.dream"));
+    p.succeeds("twice", &["check"]);
     let told = p.succeeds("app", &["add", "sql"]);
     assert!(told.contains("sql") && !told.contains("experimental"), "{told}");
     assert!(p.succeeds("app", &["add", "ui"]).contains("it is experimental"));

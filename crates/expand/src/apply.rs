@@ -410,6 +410,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let Some(r) = found else {
                     let d = Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`"));
                     let d = match world.sm.packages.bringing(&format!("{shown}!")) {
+                        Some((_, path)) if is_imported(old, path) => d,
                         Some((name, path)) => world.sm.with_use_of_package(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), name, path),
                         None => d,
                     };
@@ -496,6 +497,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                     let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
                     let d = match (world.module_that_derives(here, name, Symbol::intern(shown)), world.sm.packages.bringing(name.as_str())) {
                         (Some(module), _) => world.sm.with_use(d.note(format!("bring it into scope with `use {module}.{shown}`")), &format!("{module}.{shown}")),
+                        (None, Some((_, path))) if is_imported(old, path) => d,
                         (None, Some((package, path))) => world.sm.with_use_of_package(d.note(format!("the package `{package}` has it: `dream add {package}`")).note(format!("bring it into scope with `use {path}`")), package, path),
                         (None, None) => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
                     };
@@ -828,6 +830,19 @@ impl Builder<'_, '_> {
         }
         self.ast.stmts.extend(out)
     }
+}
+
+fn is_imported(ast: &Ast, path: &str) -> bool {
+    let name = path.rsplit('.').next().unwrap_or(path);
+    let mut work: Vec<(usize, UseTree)> = ast.items.iter().filter_map(|i| if let ItemKind::Use(tree) = i.kind { Some((0, tree)) } else { None }).filter(|(_, tree)| ast.idents[tree.path].first().is_some_and(|n| n.sym == sym::STD)).collect();
+    while let Some((above, tree)) = work.pop() {
+        let depth = above + tree.path.len();
+        if !tree.braced && depth > 2 && tree.alias.sym.as_str() == name {
+            return true;
+        }
+        work.extend(ast.uses[tree.children].iter().map(|c| (depth, *c)));
+    }
+    false
 }
 
 fn foreign_derive(ast: &Ast, at: Span, name: &str) -> Option<Diag> {

@@ -1,6 +1,7 @@
 use kinds.{Kinds, Show}
 use std.glob.GlobError
-use std.pattern.{Matcher, Options, PatternError}
+use std.pattern.{Matcher, Options}
+use std.patternsyntax.PatternError
 use std.walk.{Entry, Kind, Step, Walk}
 
 fn options(whole: bool) -> Options {
