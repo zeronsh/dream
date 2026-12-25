@@ -103,7 +103,8 @@ struct Board {
     loaded: usize = 0
     failing: usize = NONE
     done: [usize; 64] = [0; 64]
-    left_out: [usize; 64] = [0; 64]
+    valid: usize = 0
+    tried: usize = 0
     status: [u8; 64] = [0; 64]
     case: usize = 0
     shows: bool = false
@@ -1427,24 +1428,28 @@ fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, nanos: u64) -> nev
 fn try_some(shared: Shared, enter: Entered, seed: u64) {
     var w = new_worker(shared, 0, enter, seed)
     let board = shared.board()
+    var met = 0usize
     sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     for i in 0..board.peek().loaded {
         let e = shared.known(i)
         w.set(e.at, e.len, false)
         w.play()
+        if counts(shared) { met += 1 }
         sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     }
     let start = now()
-    var good = 0usize
+    var (good, tried) = (0usize, 0usize)
     for i in 0..20 * QUICK_CASES {
         w.set(w.scratch, 0, true)
         w.play()
         if counts(shared) { good += 1 }
+        tried = i + 1
         w.note_done()
         if good >= QUICK_CASES || is_judged(good, i + 1) && now() - start > QUICK_NANOS { break }
         sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     }
-    addr_of(board.place().left_out[0]).store(good)
+    addr_of(board.place().valid).store(good + met)
+    addr_of(board.place().tried).store(tried + met)
 }
 
 const MORE_OF_A_SEED: u64 = 0x9e37_79b9_7f4a_7c15
@@ -2139,8 +2144,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
             thread_ptr().add(TEST_WORD).store(test)
             use_tape(0)
         }
-        let (good, all) = (board.peek().left_out[0], cases_done(shared))
-        return tell_left_out(good, all)
+        return tell_left_out(board.peek().valid, board.peek().tried)
     }
     let seconds = seconds.to_u64().or(10)
     let start = now()
