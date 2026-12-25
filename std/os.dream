@@ -1413,6 +1413,7 @@ fn write_parts(file: File, parts: [[u8]], position: Option<u64>)
             fd: file.fd,
             at: addr_of_mut(mut list).address(),
             len: count,
+            payload: bytes,
             extra: if at is Some(place) { as_word(place)? } else { AT_ITS_PLACE },
             then_sync: last || at is Some(_)
         }
