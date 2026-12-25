@@ -644,7 +644,7 @@ impl Gen<'_> {
                 let (_, most) = ends(&mut left.iter().zip(&right).map(|(a, b)| a - b))?;
                 let k = most - self.chance(3) as i128;
                 let (a, b) = (cast(a, I64), cast(b, I64));
-                (t.bits() < 64).then(|| op("<=", I64, [a, op("+", I64, [b, E::Num(k, I64)])]))
+                (t.bits() < 64 && is_in(I64, k)).then(|| op("<=", I64, [a, op("+", I64, [b, E::Num(k, I64)])]))
             }
             6 => {
                 let (to, k, name) = (self.ty(), 1 << self.r.below(4), self.of(&["%", "/", "&", "+%", "*%", "|"]));
