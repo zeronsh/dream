@@ -1,4 +1,4 @@
-use crate::{Index, peeled, token_in};
+use crate::{Index, peeled};
 use dream_ast::Ast;
 use dream_base::{FxHashMap, Span, Symbol};
 use dream_thir::{Body, Callee, DefId, DefKind, ErrorMap, ExprKind, InterpPart, PatKind, Ty};
@@ -36,11 +36,11 @@ pub struct Use {
 
 fn in_body(ix: &Index, by: DefId, ast: &Ast, b: &Body, out: &mut Vec<Use>) {
     let name = |d: DefId| ix.program.defs[d].name;
-    let place = |span: Span, name: Symbol, except: &[Span]| token_in(ast, span, name, except).unwrap_or(span);
+    let place = |span: Span, name: Symbol, except: &[Span]| ix.token_in(ast, span, name, except).unwrap_or(span);
     for e in b.exprs.iter() {
         let mut add = |def: DefId, span: Span, how: How, on: Option<Ty>| {
             if def.is_some() {
-                out.push(Use { def, by, span, how, on });
+                out.push(Use { def, by, span: ix.covered(span), how, on });
             }
         };
         match e.kind {
@@ -62,7 +62,7 @@ fn in_body(ix: &Index, by: DefId, ast: &Ast, b: &Body, out: &mut Vec<Use>) {
             ExprKind::Adt { variant, .. } => {
                 if let Some((d, _)) = peeled(e.ty).as_adt() {
                     let own = ix.program.adts[&d].is_enum.then(|| ix.program.adts[&d].variants[variant as usize].name);
-                    let span = own.and_then(|n| token_in(ast, e.span, n, &[])).unwrap_or_else(|| place(e.span, name(d), &[]));
+                    let span = own.and_then(|n| ix.token_in(ast, e.span, n, &[])).unwrap_or_else(|| place(e.span, name(d), &[]));
                     add(d, span, How::Built, None);
                 }
             }
@@ -84,7 +84,7 @@ fn in_body(ix: &Index, by: DefId, ast: &Ast, b: &Body, out: &mut Vec<Use>) {
             && let Some((def, _)) = peeled(pat.ty).as_adt()
             && let Some(v) = ix.program.adts[&def].variants.get(variant as usize)
         {
-            out.push(Use { def, by, span: place(pat.span, v.name, &[]), how: How::Matched, on: None });
+            out.push(Use { def, by, span: ix.covered(place(pat.span, v.name, &[])), how: How::Matched, on: None });
         }
     }
 }

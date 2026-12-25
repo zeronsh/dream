@@ -6,6 +6,7 @@ pub use effects::{Cause, Step};
 pub use uses::{How, Use};
 
 use dream_ast::{Ast, Sheet, ItemId, ItemKind, token::TokenKind};
+use dream_base::source::is_made;
 use dream_base::{FxHashMap, SourceMap, Span, Symbol};
 use dream_sema::Known;
 use dream_thir::{Body, DefId, DefKind, ExprId, ExprKind, ImplOf, LocalId, PatKind, Program, Ty, TyKind};
@@ -190,6 +191,28 @@ impl<'a> Index<'a> {
         !def.internal && (def.is_pub || by_interface)
     }
 
+    fn covered(&self, s: Span) -> Span {
+        if is_made(s.lo) == is_made(s.hi) {
+            return s;
+        }
+        let whole = self.sources.called(s);
+        if whole.lo == s.lo || whole.hi == s.hi {
+            return whole;
+        }
+        let end = if is_made(s.lo) { s.hi } else { s.lo };
+        Span::new(end, end)
+    }
+
+    fn token_in(&self, ast: &Ast, span: Span, name: Symbol, except: &[Span]) -> Option<Span> {
+        let span = self.covered(span);
+        let except: Vec<Span> = except.iter().map(|s| self.covered(*s)).collect();
+        let tokens = ast.written_tokens();
+        let from = tokens.partition_point(|t| t.lo < span.lo);
+        let inside = tokens[from..].iter().take_while(|t| t.hi <= span.hi);
+        let free = |t: &dream_ast::Token| !except.iter().any(|s| s.lo <= t.lo && t.hi <= s.hi);
+        inside.filter(|t| t.kind == TokenKind::Ident && t.sym() == name && free(t)).map(|t| t.span()).next()
+    }
+
     pub fn at(&self, position: u32) -> Option<Found> {
         let file = self.sources.file_of(position);
         let token = self.asts.iter().filter(|a| Some(a.file()) == file).find_map(|a| {
@@ -234,12 +257,14 @@ impl<'a> Index<'a> {
         if let Some((local, span)) = local.or(read) {
             return Some(Found { thing: Thing::Local { owner, local }, span });
         }
-        for e in b.exprs.iter().filter(|e| here(e.span)) {
+        for e in b.exprs.iter() {
+            let whole = self.covered(e.span);
             if let ExprKind::Field(base, field) = e.kind
+                && here(whole)
                 && b.exprs[base].span.hi <= position
                 && let Some((of, _)) = peeled(b.ty(base)).as_adt()
             {
-                return Some(Found { thing: Thing::Field { of, variant: 0, field, ty: e.ty }, span: Span::new(b.exprs[base].span.hi + 1, e.span.hi) });
+                return Some(Found { thing: Thing::Field { of, variant: 0, field, ty: e.ty }, span: Span::new(b.exprs[base].span.hi + 1, whole.hi) });
             }
         }
         None
@@ -247,9 +272,9 @@ impl<'a> Index<'a> {
 
     pub fn value_at(&self, position: u32) -> Option<Found> {
         let (_, b) = self.body_at(position)?;
-        let here = |s: Span| s.lo <= position && position < s.hi;
-        let smallest = b.exprs.iter().filter(|e| here(e.span)).min_by_key(|e| e.span.hi - e.span.lo)?;
-        Some(Found { thing: Thing::Value { ty: smallest.ty }, span: smallest.span })
+        let around = b.exprs.iter().map(|e| (e.ty, self.covered(e.span))).filter(|(_, s)| s.lo <= position && position < s.hi);
+        let (ty, span) = around.min_by_key(|(_, s)| s.hi - s.lo)?;
+        Some(Found { thing: Thing::Value { ty }, span })
     }
 
     pub fn uses_of_local(&self, owner: DefId, local: LocalId) -> Vec<Span> {
@@ -267,12 +292,4 @@ impl<'a> Index<'a> {
             _ => None,
         })
     }
-}
-
-pub fn token_in(ast: &Ast, span: Span, name: Symbol, except: &[Span]) -> Option<Span> {
-    let tokens = ast.written_tokens();
-    let from = tokens.partition_point(|t| t.lo < span.lo);
-    let inside = tokens[from..].iter().take_while(|t| t.hi <= span.hi);
-    let free = |t: &dream_ast::Token| !except.iter().any(|s| s.lo <= t.lo && t.hi <= s.hi);
-    inside.filter(|t| t.kind == TokenKind::Ident && t.sym() == name && free(t)).map(|t| t.span()).next()
 }

@@ -2026,19 +2026,36 @@ fn edits_that_once_differed_equal_clean_builds() {
     remove(&root);
 }
 
+fn asked_in_the_editor(dir: &Path, task: &str, text: &str, at: usize, is_kept: bool) -> String {
+    let shown = Json::object([("path", (*dir.join("main.dream").to_string_lossy()).into()), ("text", text.into())]);
+    let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let position = Json::object([("line", (text[..at].matches('\n').count() as u32).into()), ("character", ((at - start) as u32).into())]);
+    let job = Json::object([("task", task.into()), ("units", "utf-8".into()), ("documents", Json::List(vec![shown])), ("others", Json::List(vec![])), ("cache", is_kept.into()), ("position", position)]);
+    String::from_utf8(ask_the_worker(command(&COMPILER, dir, &[]), &job).stdout).unwrap()
+}
+
+#[test]
+fn a_test_with_cases_in_another_file_answers_no_question_about_what_was_edited() {
+    let dir = fresh("edits-cases");
+    let part = "@case(1, 2)\ntest \"small\"(a: u8, b: u8) {\n    assert a <= b || a > b\n}\n\npub fn same(b: bool) -> bool { b }\n";
+    let before = "use part.same\n\nfn main()\n    needs Out\n{\n    let b = same(true)\n    Out.println(\"a {b}\")\n}\n";
+    let after = before.replace("a {", "one {");
+    save(&dir, &vec![("part.dream".into(), part.into()), ("main.dream".into(), before.into())]);
+    asked_in_the_editor(&dir, "analyze", before, 0, true);
+    wait_for_new_states(&dir);
+    let at = after.find("true").unwrap() + "true".len();
+    let answers = [true, false].map(|is_kept| asked_in_the_editor(&dir, "hover", &after, at, is_kept));
+    assert!(answers.iter().all(|a| a.contains("true: bool")), "{answers:?}");
+    remove(&dir);
+}
+
 #[test]
 fn what_is_gone_answers_no_question_of_the_editor() {
     let dir = fresh("edits-gone-names");
     let before = "struct Line {\n    of: i64\n}\n\nfn main()\n    needs Out\n{\n    let l = Line { of: 2 }\n    Out.println(\"{l.of}\")\n}\n";
     let after = "trait Shape {\n    fn area(self) -> i64\n}\nstruct Square { a: i64 }\nimpl Shape for Square {\n    fn area(self) -> i64 { self.a * self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Square { a: 2 }.area()}\")\n}\n";
     let path = dir.join("main.dream");
-    let ask = |task: &str, text: &str, at: usize, is_kept: bool| {
-        let shown = Json::object([("path", (*path.to_string_lossy()).into()), ("text", text.into())]);
-        let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-        let position = Json::object([("line", (text[..at].matches('\n').count() as u32).into()), ("character", ((at - start) as u32).into())]);
-        let job = Json::object([("task", task.into()), ("units", "utf-8".into()), ("documents", Json::List(vec![shown])), ("others", Json::List(vec![])), ("cache", is_kept.into()), ("position", position)]);
-        String::from_utf8(ask_the_worker(command(&COMPILER, &dir, &[]), &job).stdout).unwrap()
-    };
+    let ask = |task: &str, text: &str, at: usize, is_kept: bool| asked_in_the_editor(&dir, task, text, at, is_kept);
     std::fs::write(&path, before).unwrap();
     ask("analyze", before, 0, true);
     wait_for_new_states(&dir);

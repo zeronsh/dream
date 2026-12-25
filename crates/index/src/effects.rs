@@ -1,4 +1,4 @@
-use crate::{Index, token_in};
+use crate::Index;
 use dream_base::{FxHashMap, Span};
 use dream_thir::{Callee, Coercion, DefId, ExprKind, Ty, TyKind};
 use std::collections::VecDeque;
@@ -71,7 +71,7 @@ impl Index<'_> {
                     continue;
                 }
                 let args: Vec<Span> = b.args[args].iter().map(|a| b.exprs[a.value].span).filter(|s| *s != e.span).collect();
-                let span = ast.and_then(|a| token_in(a, e.span, self.program.defs[def].name, &args)).unwrap_or(e.span);
+                let span = ast.and_then(|a| self.token_in(a, e.span, self.program.defs[def].name, &args)).unwrap_or(e.span);
                 out.push((def, span, service, fails));
             }
         }
