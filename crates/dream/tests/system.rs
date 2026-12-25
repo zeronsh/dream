@@ -10,7 +10,9 @@ use std::process::{Command, Stdio};
 const TRACE_ME: i64 = 0;
 const PEEK_TEXT: i64 = 1;
 const PEEK_USER: i64 = 3;
+const POKE_TEXT: i64 = 4;
 const POKE_USER: i64 = 6;
+const CONTINUE: i64 = 7;
 const SINGLE_STEP: i64 = 9;
 const NEXT_CALL: i64 = 24;
 const RESULT: usize = 10 * 8;
@@ -19,6 +21,10 @@ const LENGTH: usize = 12 * 8;
 const FIRST: usize = 14 * 8;
 const SECOND: usize = 13 * 8;
 const INSTRUCTION_POINTER: usize = 16 * 8;
+const STACK_POINTER: usize = 19 * 8;
+const BREAKPOINT: usize = 0xcc;
+const TRAP: i32 = 5;
+const READING_THE_CLOCK: usize = 54;
 const SYSCALL: [u8; 2] = [0x0f, 0x05];
 const ENTERS: i64 = -38;
 const REPEATS: usize = 8;
@@ -61,6 +67,33 @@ struct Ran {
     calls: BTreeMap<i64, usize>,
 }
 
+fn part_of_the_kernel(pid: i32) -> std::ops::Range<usize> {
+    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
+    let place = maps.lines().find(|l| l.ends_with("[vdso]")).and_then(|l| l.split(' ').next()?.split_once('-'));
+    place.map_or(0..0, |(from, to)| usize::from_str_radix(from, 16).unwrap()..usize::from_str_radix(to, 16).unwrap())
+}
+
+fn let_the_kernel_answer(pid: i32) {
+    let ask = |request, at, value| unsafe { ptrace(request, pid, at, value) };
+    let back = ask(PEEK_TEXT, ask(PEEK_USER, STACK_POINTER, 0) as usize, 0) as usize;
+    let code = ask(PEEK_TEXT, back, 0) as usize;
+    assert_eq!(ask(POKE_TEXT, back, code & !0xff | BREAKPOINT), 0);
+    let mut signal = 0;
+    loop {
+        assert_eq!(ask(CONTINUE, 0, signal), 0);
+        let mut raw = 0;
+        assert_eq!(unsafe { waitpid(pid, &mut raw, 0) }, pid);
+        match std::process::ExitStatus::from_raw(raw).stopped_signal() {
+            Some(TRAP) => break,
+            Some(other) => signal = other as usize,
+            None => panic!("a program ended while it read the clock"),
+        }
+    }
+    assert_eq!(ask(PEEK_USER, INSTRUCTION_POINTER, 0) as usize, back + 1);
+    assert_eq!(ask(POKE_TEXT, back, code), 0);
+    assert_eq!(ask(POKE_USER, INSTRUCTION_POINTER, back), 0);
+}
+
 fn run(program: &Path, args: &[&str], folder: &Path, stepping: bool) -> Ran {
     let mut command = Command::new(program);
     command.args(args).current_dir(folder).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::null()).stdout(Stdio::null());
@@ -71,6 +104,7 @@ fn run(program: &Path, args: &[&str], folder: &Path, stepping: bool) -> Ran {
     let mut ran = Ran::default();
     let mut signal = 0;
     let mut started = false;
+    let mut kernel = 0..0;
     loop {
         let mut raw = 0;
         assert_eq!(unsafe { waitpid(pid, &mut raw, 0) }, pid);
@@ -81,10 +115,16 @@ fn run(program: &Path, args: &[&str], folder: &Path, stepping: bool) -> Ran {
             return ran;
         };
         let word = |at| unsafe { ptrace(PEEK_USER, pid, at, 0) };
-        const TRAP: i32 = 5;
         if stopped != TRAP {
             signal = stopped as usize;
         } else if stepping {
+            if !started {
+                kernel = part_of_the_kernel(pid);
+            }
+            if kernel.contains(&(word(INSTRUCTION_POINTER) as usize)) {
+                let_the_kernel_answer(pid);
+                ran.instructions += READING_THE_CLOCK;
+            }
             let code = unsafe { ptrace(PEEK_TEXT, pid, word(INSTRUCTION_POINTER) as usize, 0) }.to_le_bytes();
             ran.instructions += 1;
             if code[..2] == SYSCALL {
@@ -313,7 +353,6 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
     const WITH_THREADS: usize = 1 << 3 | 1 << 20;
     const SET_OPTIONS: i64 = 0x4200;
     const EVERY_CHILD_OF_THIS_THREAD: i32 = 0x6000_0000;
-    const TRAP: i32 = 5;
     const STOP: i32 = 19;
     let said = folder.join("said");
     let mut command = Command::new(program);
