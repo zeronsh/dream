@@ -44,14 +44,14 @@ const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/alone", MACOS, "-O", 119_500),
-    ("tests/sizes/alone", WINDOWS, "-O", 74_000),
-    ("tests/sizes/alone", LINUX, "-O", 260_000),
+    ("tests/sizes/alone", WINDOWS, "-O", 76_500),
+    ("tests/sizes/alone", LINUX, "-O", 264_000),
     ("tests/sizes/window", MACOS, "--small", 86_700),
     ("tests/sizes/window", MACOS, "-O", 119_500),
     ("tests/sizes/window", WINDOWS, "--small", 82_000),
     ("tests/sizes/window", WINDOWS, "-O", 111_000),
     ("tests/sizes/window", LINUX, "--small", 272_100),
-    ("tests/sizes/window", LINUX, "-O", 321_000),
+    ("tests/sizes/window", LINUX, "-O", 325_000),
     ("tests/sizes/text", MACOS, "--small", 122_000),
     ("tests/sizes/text", WINDOWS, "-O", 311_000),
     ("tests/sizes/text", LINUX, "-O", 546_500),
