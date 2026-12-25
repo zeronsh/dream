@@ -31,6 +31,7 @@ by_type!(sub, u8::wrapping_sub, u16::wrapping_sub, u32::wrapping_sub, u64::wrapp
 by_type!(umin, |a: u8, b: u8| a.min(b), |a: u16, b: u16| a.min(b), |a: u32, b: u32| a.min(b), |a: u64, b: u64| a.min(b));
 by_type!(umax, |a: u8, b: u8| a.max(b), |a: u16, b: u16| a.max(b), |a: u32, b: u32| a.max(b), |a: u64, b: u64| a.max(b));
 by_type!(eq, |a, b| if a == b { u8::MAX } else { 0 }, |a, b| if a == b { u16::MAX } else { 0 }, |a, b| if a == b { u32::MAX } else { 0 }, |a, b| if a == b { u64::MAX } else { 0 });
+by_type!(ugt, |a, b| if a > b { u8::MAX } else { 0 }, |a, b| if a > b { u16::MAX } else { 0 }, |a, b| if a > b { u32::MAX } else { 0 }, |a, b| if a > b { u64::MAX } else { 0 });
 by_type!(
     sgt,
     |a, b| if a as i8 > b as i8 { u8::MAX } else { 0 },

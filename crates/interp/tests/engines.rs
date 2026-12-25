@@ -273,7 +273,7 @@ fn wide_vectors_split_into_halves() {
         for op in ["neg", "popcnt", "clz"] {
             bodies.push(format!("{start}  v32 = {op} v30\n  store v32, v10 + 128 align 64\n"));
         }
-        for cc in ["eq", "slt", "uge"] {
+        for cc in ["eq", "slt", "uge", "ult", "ugt"] {
             bodies.push(format!("{start}  v32 = cmp.{cc} v30, v31\n  v33 = select v32, v30, v31\n  store v33, v10 + 128 align 64\n  v34 = maskload.{ty} v32, v10 + 32 align 8\n  maskstore v34, v32, v10 + 72 align 8\n  v35 = movemask v32\n  store v35, v10 + 0 align 4\n"));
         }
         for op in ["add", "xor", "umax", "smin", "mul"] {

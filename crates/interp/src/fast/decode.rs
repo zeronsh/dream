@@ -27,7 +27,7 @@ opcodes! {
     St8 St16 St32 St64 StN Stx8 Stx32 Stx64 MaskLd MaskSt
     MemCopy MemMove MemSet MemEq MemCmp
     Rmw CmpXchg Syscall Privileged CycleCount SwitchStack
-    VAdd VSub VAnd VOr VXor VAndNot VEq VSgt VUMin VUMax VShuf VMask VSplat VFAdd VFSub VFMul
+    VAdd VSub VAnd VOr VXor VAndNot VEq VSgt VUgt VUMin VUMax VShuf VMask VSplat VFAdd VFSub VFMul
     Jmp Back Jnz Jz JEq JNe JUlt JUle JEqI JNeI JUltI JUgtI JSlt JSle JSltI JSgtI
     Switch Table
     Call CallI TailCall TailCallI ErrEdge Ret Fail Trap Unreachable
@@ -1007,6 +1007,8 @@ impl Dec<'_> {
                         Cc::Eq => self.vector(Opc::VEq, t, d, a, b),
                         Cc::Sgt => self.vector(Opc::VSgt, t, d, a, b),
                         Cc::Slt => self.vector(Opc::VSgt, t, d, b, a),
+                        Cc::Ugt if t.scalar() != Type::B1 => self.vector(Opc::VUgt, t, d, a, b),
+                        Cc::Ult if t.scalar() != Type::B1 => self.vector(Opc::VUgt, t, d, b, a),
                         _ => self.generic(i, d),
                     };
                 }

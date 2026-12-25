@@ -383,6 +383,7 @@ impl Vm<'_> {
                     Opc::VAndNot => vec!(i.a) = vector::bits(vec!(i.b), vec!(i.c), |a, b| a & !b),
                     Opc::VEq => vbin!(vector::eq),
                     Opc::VSgt => vbin!(vector::sgt),
+                    Opc::VUgt => vbin!(vector::ugt),
                     Opc::VUMin => vbin!(vector::umin),
                     Opc::VUMax => vbin!(vector::umax),
                     Opc::VFAdd => vbin!(vector::fadd),
