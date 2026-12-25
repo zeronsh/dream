@@ -1,0 +1,28 @@
+fn chosen(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool, i: bool, j: bool, k: bool, l: bool, m: bool, n: bool, o: bool, p: bool, q: bool, r: bool, s: bool, t: bool) -> bool {
+    if a { if b { if c { if d { if e { if f { if g { if h { if i { if j {
+        if k { if l { if m { if n { if o { if p { if q { if r { if s {
+            return t
+        } } } } } } } } }
+    } } } } } } } } } }
+    false
+}
+
+fn read_twice(mut xs: [u64], at: usize) -> u64 {
+    let before = xs[at] + xs[at]
+    xs[at] = before
+    let after = xs[at] + xs[at]
+    if at < xs.len && xs[at] == before { after + xs[at] } else { 0 }
+}
+
+fn main()
+    needs Out
+{
+    var on = [true; 1]
+    let y = on[0]
+    Out.println("{chosen(y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y)}")
+    Out.println("{chosen(y, y, y, y, y, y, y, y, y, y, y, !y, y, y, y, y, y, y, y, y)}")
+    on[0] = false
+    Out.println("{chosen(y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, y, on[0])}")
+    var xs = [5u64, 7, 9]
+    Out.println("{read_twice(mut xs, 1)} {xs[1]}")
+}

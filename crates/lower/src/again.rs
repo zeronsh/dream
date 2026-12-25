@@ -2,6 +2,7 @@ use crate::finish::{NOWHERE, Room, successors};
 use dream_ir::*;
 
 const FARTHEST: usize = 32;
+const STEPS_FOR_A_BLOCK: usize = 32;
 const DONE: u32 = 1 << 31;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -139,6 +140,7 @@ impl Again {
         }
         self.above.clear();
         self.above.push(0);
+        let mut steps = self.order.len() * STEPS_FOR_A_BLOCK;
         for at in 1..self.order.len() {
             let mut over = u32::MAX;
             let mut edge = room.spots[self.order[at].0 as usize].edges;
@@ -153,6 +155,11 @@ impl Again {
                     over = from;
                 }
                 while over != from {
+                    if steps == 0 {
+                        over = 0;
+                        break;
+                    }
+                    steps -= 1;
                     if over > from { over = self.above[over as usize] } else { from = self.above[from as usize] }
                 }
             }
@@ -161,6 +168,7 @@ impl Again {
         self.is_reducible(room)
     }
     fn is_reducible(&self, room: &Room) -> bool {
+        let mut steps = self.order.len() * STEPS_FOR_A_BLOCK;
         self.order.iter().enumerate().all(|(at, b)| {
             let mut edge = room.spots[b.0 as usize].edges;
             while edge != NOWHERE {
@@ -168,6 +176,10 @@ impl Again {
                 let mut from = self.places[e.from.0 as usize];
                 edge = e.next;
                 while from as usize > at {
+                    if steps == 0 {
+                        return false;
+                    }
+                    steps -= 1;
                     from = self.above[from as usize];
                 }
                 if from as usize != at && self.places[e.from.0 as usize] as usize >= at {
@@ -182,7 +194,7 @@ impl Again {
         if !self.begin(room, f) {
             return;
         }
-        let size = (f.insts.len() * 2 + 16).next_power_of_two();
+        let size = (f.insts.len() + f.insts.len() / 2 + f.blocks.len() + 16).next_power_of_two();
         if self.table.len() < size {
             self.table.resize(size, EMPTY);
         }
