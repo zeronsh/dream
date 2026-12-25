@@ -10,7 +10,7 @@ impl Pack for Account {
     fails PackError
     {
         let part0 = unpack_as<u64>(mut from)?
-        Account { balance: move part0, }
+        Account { balance: move part0 }
     }
     fn shape(mut out: Shape)
     needs Alloc
@@ -39,7 +39,7 @@ impl Pack for Paid {
     fails PackError
     {
         let part0 = unpack_as<u64>(mut from)?
-        Paid { amount: move part0, }
+        Paid { amount: move part0 }
     }
     fn shape(mut out: Shape)
     needs Alloc
