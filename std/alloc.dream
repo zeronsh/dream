@@ -687,30 +687,51 @@ struct Counts {
 
 const NOTHING: Rest = Rest { at: 0, bytes: 0 }
 
+impl Rest {
+    @inline
+    fn taken(self) -> usize
+        requires self.at != 0
+        ensures result == self.at && result != 0 && aligned_to(result, CHUNK_HEADER)
+        ensures mine(int_to_ptr<u8>(result), self.bytes)
+    {
+        self.at
+    }
+}
+
+fn mark_used(chunk: usize) { int_to_ptr<usize>(chunk).add(USED_MARK).store(1) }
+
 impl Cache {
+    @inline
+    fn slot<T>(self, at: usize) -> ptr<T>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        requires at < CACHE_BYTES / 8
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Spare>(self.at).add(at).cast<T>()
+    }
     fn counts(self) -> ptr<Counts>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
-        ensures inside(result, 1) && ready(result, 1)
+        ensures lasting(result, 1)
     {
-        int_to_ptr<Spare>(self.at).add(COUNTS_SLOT).cast<Counts>()
+        self.slot<Counts>(COUNTS_SLOT)
     }
     fn given_back(self, bytes: usize) -> ptr<usize>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
-        ensures inside(result, 1) && ready(result, 1)
+        ensures lasting(result, 1)
     {
-        int_to_ptr<usize>(self.at).add(GIVEN_SLOT + bytes.leading_zeros() as usize)
+        self.slot<usize>(GIVEN_SLOT + bytes.leading_zeros() as usize % 64)
     }
     fn rest(self) -> ptr<Rest>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
-        ensures inside(result, 1) && ready(result, 1)
+        ensures lasting(result, 1)
     {
-        int_to_ptr<Spare>(self.at).add(REST_SLOT).cast<Rest>()
+        self.slot<Rest>(REST_SLOT)
     }
     fn turn(self) -> ptr<u32>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures lasting(result, 1)
     {
-        int_to_ptr<Spare>(self.at).add(TURN_SLOT).cast<u32>()
+        self.slot<u32>(TURN_SLOT)
     }
     fn has_room(self, bytes: usize) -> bool
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
@@ -767,22 +788,23 @@ impl Cache {
         self.count_kept(bytes)
         let head = int_to_ptr<Spare>(self.at).add(cache_slot(bytes))
         int_to_ptr<Spare>(chunk).store(head.load())
-        int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
+        mark_used(chunk)
         head.store(Spare { at: chunk })
     }
-    fn exchange(self, chunk: Rest) -> Rest
-        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0) && chunk.at != 0
+    fn exchange(self, chunk: usize, bytes: usize) -> Rest
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
     {
         var class = CACHED_CLASSES - 1
-        while class > cache_slot(chunk.bytes) {
+        while class > cache_slot(bytes) {
             let longer = self.take_first(class)
             if longer.at != 0 {
-                self.put(chunk.at, chunk.bytes)
+                self.put(chunk, bytes)
                 return longer
             }
             class -= 1
         }
-        chunk
+        Rest { at: chunk, bytes }
     }
     fn take_first(self, class: usize) -> Rest
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0) && class < CACHED_CLASSES
@@ -815,12 +837,19 @@ fn cache_here() -> Cache { cache_of(thread_ptr()) }
 fn cache_of(block: ptr<usize>) -> Cache
     requires lasting(block, 256)
 {
-    Cache { at: block.add(CACHE_WORD).load() }
+    cache_in(block.add(CACHE_WORD))
+}
+
+@inline
+fn cache_in(word: ptr<usize>) -> Cache
+    requires lasting(word, 1)
+{
+    Cache { at: word.load() }
 }
 
 @inline
 fn cache_of_all() -> Cache {
-    Cache { at: if on_cores() { first_block().add(SHARED_CACHE_WORD).load() } else { 0 } }
+    if on_cores() { cache_in(first_block().add(SHARED_CACHE_WORD)) } else { Cache { at: 0 } }
 }
 
 @cold
@@ -855,7 +884,7 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
         end_turn(shared.turn())
     }
     if found.at != 0 {
-        if !rested && found.bytes >= bytes { return (found.at, found.bytes) }
+        if !rested && found.bytes >= bytes { return (found.taken(), found.bytes) }
         let (chunk, all) = fitted(found, bytes)
         if chunk != 0 { return (chunk, all) }
     }
@@ -877,14 +906,17 @@ fn fitted(found: Rest, bytes: usize) -> (usize, usize)
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 == 0 || mine(int_to_ptr<u8>(result.0), result.1)
 {
-    var (chunk, size) = (found.at, found.bytes)
+    let (chunk, size) = (found.taken(), found.bytes)
     if can_rest(bytes) && size != bytes && !on_bsd() {
-        (chunk, size) = (remap_memory(chunk, size, bytes), bytes)
-    } else if !can_rest(bytes) || size < bytes || size / MOST_TIMES_LARGER > bytes {
+        let moved = remap_memory(chunk, size, bytes)
+        mark_used(moved)
+        return (moved, bytes)
+    }
+    if !can_rest(bytes) || size < bytes || size / MOST_TIMES_LARGER > bytes {
         unmap_memory(chunk, size)
         return (0, bytes)
     }
-    int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
+    mark_used(chunk)
     (chunk, size)
 }
 
@@ -971,7 +1003,7 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
         let cache = enter_cache()
         let has_room = cache.has_room(bytes)
         if !has_room {
-            if in_lists { unwanted = cache.exchange(unwanted) }
+            if in_lists { unwanted = cache.exchange(chunk, bytes) }
             let given_back = cache.given_back(unwanted.bytes)
             given_back.store(given_back.load() +% unwanted.bytes)
         } else if in_lists {
@@ -985,7 +1017,7 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
         }
         if cache_of_all().at != 0 { end_turn(cache.turn()) }
     }
-    if unwanted.at != 0 { unmap_memory(unwanted.at, unwanted.bytes) }
+    if unwanted.at != 0 { unmap_memory(unwanted.taken(), unwanted.bytes) }
 }
 
 @internal
@@ -1003,7 +1035,7 @@ pub fn empty_cache_of(block: ptr<usize>)
             loop {
                 let chunk = own.take_first(class)
                 if chunk.at == 0 { break }
-                share_chunk(chunk.at, chunk.bytes, true)
+                share_chunk(chunk.taken(), chunk.bytes, true)
             }
         }
     }
@@ -1013,19 +1045,18 @@ pub fn empty_cache_of(block: ptr<usize>)
 fn empty_cache_in(word: ptr<usize>)
     requires lasting(word, 1)
 {
-    let cache = Cache { at: word.load() }
+    let cache = cache_in(word)
     let table = cache.at
     if table == 0 { return }
     for class in 0..CACHED_CLASSES {
-        var chunk = int_to_ptr<Spare>(table).add(class).load()
-        while chunk.at != 0 {
-            let next = int_to_ptr<Spare>(chunk.at).load()
-            unmap_memory(chunk.at, FIRST_CHUNK << class)
-            chunk = next
+        loop {
+            let chunk = cache.take_first(class)
+            if chunk.at == 0 { break }
+            unmap_memory(chunk.taken(), chunk.bytes)
         }
     }
     let rest = cache.rest().load()
-    if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
+    if rest.at != 0 { unmap_memory(rest.taken(), rest.bytes) }
     unmap_memory(table, CACHE_BYTES)
     word.store(0)
 }
@@ -1737,14 +1768,21 @@ const SIZE_CLASSES: usize = 41
 const LARGEST_IN_LISTS: usize = 32768
 const LARGE: usize = 41
 
+struct Run {
+    from: usize
+    to: usize
+}
+
+impl Copy for Run {}
+
 @lang("Heap")
 @sealed
 pub struct Heap {
     lists: [Spare; 41] = [Spare { at: 0 }; 41]
     large: Large = Large { at: 0 }
     pages: Arena = Arena {}
-    runs: [Hole; 7] = [Hole { from: 0, to: 0 }; 7]
-    fresh: Hole = Hole { from: 0, to: 0 }
+    runs: [Run; 7] = [Run { from: 0, to: 0 }; 7]
+    fresh: Run = Run { from: 0, to: 0 }
     left_until_gathered: usize = 524288
 }
 
@@ -1764,27 +1802,18 @@ fn place_at<T>(at: usize) -> ptr<T>
     int_to_ptr<T>(at)
 }
 
-@inline
-fn word_at(words: usize, i: usize) -> ptr<u64>
-    ensures lent(result, 1)
-{
-    place_at<u64>(words +% i *% 8)
-}
-
-fn hole_of(from: usize, to: usize) -> Hole { Hole { from, to } }
-
 impl Marks {
     @inline
     fn slot(self, at: usize) -> usize { (at -% self.from) / UNIT }
     fn mark(self, from: usize, bytes: usize) {
         let first = self.slot(from)
         let end = first +% bytes / UNIT
-        let start = word_at(self.starts, first / 64)
+        let start = place_at<u64>(self.starts +% (first / 64) *% 8)
         start.store(start.load() | 1u64 << (first % 64) as u32)
         var at = first
         while at < end {
             let count = min(64 - at % 64, end -% at)
-            let word = word_at(self.free, at / 64)
+            let word = place_at<u64>(self.free +% (at / 64) *% 8)
             word.store(word.load() | (u64.MAX >> (64 -% count) as u32) << (at % 64) as u32)
             at +%= count
         }
@@ -1795,11 +1824,12 @@ impl Marks {
         let end = self.slot(self.to)
         if from >= end { return end }
         var at = from / 64
-        var word = (word_at(words, at).load() ^ flipped) & u64.MAX << (from % 64) as u32
+        var word =
+            (place_at<u64>(words +% (at) *% 8).load() ^ flipped) & u64.MAX << (from % 64) as u32
         while word == 0 {
             at +%= 1
             if at *% 64 >= end { return end }
-            word = word_at(words, at).load() ^ flipped
+            word = place_at<u64>(words +% (at) *% 8).load() ^ flipped
         }
         min(at *% 64 +% word.trailing_zeros() as usize, end)
     }
@@ -1933,26 +1963,26 @@ impl Heap {
         self.lay_by(self.fresh.from, self.fresh.to)
         self.open(end, end)
         let p = self.pages.refill(bytes, align)
-        self.fresh = hole_of(self.pages.pos, self.pages.end)
+        self.fresh = Run { from: self.pages.pos, to: self.pages.end }
         self.open(self.fresh.from, self.fresh.from)
         p
     }
     fn lay_by(mut self, from: usize, to: usize) {
         if to -% from < SMALLEST_RUN { return self.cut(from, to) }
         let kind = kind_of_run(to -% from)
-        place_at<Hole>(from).store(self.runs[kind])
-        self.runs[kind] = hole_of(from, to)
+        place_at<Run>(from).store(self.runs[kind])
+        self.runs[kind] = Run { from, to }
     }
     fn enter_any(mut self, bytes: usize) -> bool {
         let least = bytes +% LINE
         let runs = addr_of_mut(mut self.runs).address()
         for kind in kind_of_run(max(least, SMALLEST_RUN))..RUN_SIZES {
-            var link = runs +% kind *% size_of<Hole>()
+            var link = runs +% kind *% size_of<Run>()
             for _ in 0..MOST_RUNS {
-                let run = place_at<Hole>(link).load()
+                let run = place_at<Run>(link).load()
                 if run.from == 0 { break }
                 if run.to -% run.from >= least {
-                    place_at<Hole>(link).store(place_at<Hole>(run.from).load())
+                    place_at<Run>(link).store(place_at<Run>(run.from).load())
                     return self.enter(run.from, run.to)
                 }
                 link = run.from
@@ -1970,7 +2000,7 @@ impl Heap {
         if to -% from < bytes +% LINE { return false }
         let slice = max(self.in_use() / 8, FIRST_CHUNK) & ~(LINE - 1)
         let end = if to -% from < 2 * slice { to } else { from +% slice }
-        self.fresh = hole_of(end, to)
+        self.fresh = Run { from: end, to: to }
         self.enter(from, end)
     }
     fn in_use(self) -> usize {
@@ -2008,7 +2038,12 @@ impl Heap {
         while chunk.at != 0 {
             let (from, bytes) = (chunk.at, chunk.bytes())
             let starts = words +% bytes / (8 * UNIT)
-            marks_at(marks, i).store(Marks { from, to: from +% bytes, free: words, starts })
+            place_at<Marks>(marks +% i *% size_of<Marks>()).store(Marks {
+                from,
+                to: from +% bytes,
+                free: words,
+                starts
+            })
             words +%= bytes / (4 * UNIT)
             i +%= 1
             chunk = chunk.next()
@@ -2017,7 +2052,7 @@ impl Heap {
             var run = first
             while run.from != 0 {
                 mark_free(marks, count, run.from, run.to -% run.from)
-                run = place_at<Hole>(run.from).load()
+                run = place_at<Run>(run.from).load()
             }
         }
         var blocks = 0usize
@@ -2040,9 +2075,9 @@ impl Heap {
         var ends = [0usize; 41]
         for class in 0..SIZE_CLASSES { ends[class] = lists +% class *% size_of<Spare>() }
         var last = [0usize; 7]
-        for kind in 0..RUN_SIZES { last[kind] = runs +% kind *% size_of<Hole>() }
+        for kind in 0..RUN_SIZES { last[kind] = runs +% kind *% size_of<Run>() }
         for i in 0..count {
-            let m = marks_at(marks, i).load()
+            let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
             let end = m.slot(m.to)
             var at = m.next(m.free, 0, 0)
             while at < end {
@@ -2050,7 +2085,7 @@ impl Heap {
                 let (from, to) = (m.from +% at *% UNIT, m.from +% stop *% UNIT)
                 if to -% from >= SMALLEST_RUN {
                     let kind = kind_of_run(to -% from)
-                    place_at<Hole>(last[kind]).store(hole_of(from, to))
+                    place_at<Run>(last[kind]).store(Run { from, to })
                     last[kind] = from
                 } else {
                     while at < stop {
@@ -2065,7 +2100,7 @@ impl Heap {
                 at = m.next(m.free, stop, 0)
             }
         }
-        for end in last { place_at<Hole>(end).store(Hole { from: 0, to: 0 }) }
+        for end in last { place_at<Run>(end).store(Run { from: 0, to: 0 }) }
         for end in ends { place_at<usize>(end).store(0) }
     }
     @noinline
@@ -2147,23 +2182,16 @@ impl Heap {
     }
 }
 
-@inline
-fn marks_at(marks: usize, i: usize) -> ptr<Marks>
-    ensures lent(result, 1)
-{
-    place_at<Marks>(marks +% i *% size_of<Marks>())
-}
-
 @cold
 @noinline
 fn mark_free(marks: usize, count: usize, at: usize, bytes: usize) {
-    let first = marks_at(marks, 0).load()
+    let first = place_at<Marks>(marks).load()
     if at -% first.from < first.to -% first.from { return first.mark(at, bytes) }
     for i in 1..count {
-        let m = marks_at(marks, i).load()
+        let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
         if at -% m.from < m.to -% m.from {
-            marks_at(marks, i).store(first)
-            marks_at(marks, 0).store(m)
+            place_at<Marks>(marks +% i *% size_of<Marks>()).store(first)
+            place_at<Marks>(marks).store(m)
             return m.mark(at, bytes)
         }
     }
@@ -2234,8 +2262,8 @@ impl Release for Heap {
         }
         self.pages.reset()
         self.lists = [Spare { at: 0 }; 41]
-        self.runs = [Hole { from: 0, to: 0 }; 7]
-        self.fresh = Hole { from: 0, to: 0 }
+        self.runs = [Run { from: 0, to: 0 }; 7]
+        self.fresh = Run { from: 0, to: 0 }
         self.left_until_gathered = FIRST_GATHERED
     }
 }
@@ -2559,52 +2587,45 @@ test "the last large block that was given back serves the next one, whatever its
     expect thread_ptr().add(CACHE_WORD).load() == 0
 }
 
-fn exercise_phases(phase: usize) -> usize
-    needs Alloc
-{
-    var kept: Vec<Block> = []
-    var seed = 4711u64
-    var most = 0usize
-    for round in 0..3usize {
-        for size in [24usize, 700, 40, 5000, 100, 30000, 16, 1500, 9000, 330] {
-            var blocks: Vec<Block> = []
-            var sum = 0usize
-            while sum < phase {
-                seed = seed *% 6364136223846793005 +% 1442695040888963407
-                let n = size + (seed >> 40) as usize % (size / 8 + 1)
-                let mark = (seed >> 50) as u8
-                let align = 1usize << (mark % 7) as u32
-                let at = Alloc.alloc(n, align)
-                expect at.address() % align == 0
-                ptr_set(at, mark, n)
-                blocks.push(Block { at, size: n, mark })
-                sum += n
-            }
-            for (i, b) in blocks.iter().enumerate() {
-                expect holds(b.at, b.size, b.mark)
-                if i % 97 == round {
-                    kept.push(Block { at: b.at, size: b.size, mark: b.mark })
-                } else {
-                    Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32)
-                }
-            }
-            blocks.free()
-            most = max(most, sum)
-        }
-        for b in kept { expect holds(b.at, b.size, b.mark) }
-    }
-    for b in kept { Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32) }
-    kept.free()
-    most
-}
-
 test "a heap gives the memory of blocks of old sizes to new ones" {
     let phase = 8000000usize
     var heap = Heap {}
     let h = addr_of_mut(mut heap)
-    let most = {
+    var most = 0usize
+    {
         provide Alloc = in_heap(h.address())
-        exercise_phases(phase)
+        var kept: Vec<Block> = []
+        var seed = 4711u64
+        for round in 0..3usize {
+            for size in [24usize, 700, 40, 5000, 100, 30000, 16, 1500, 9000, 330] {
+                var blocks: Vec<Block> = []
+                var sum = 0usize
+                while sum < phase {
+                    seed = seed *% 6364136223846793005 +% 1442695040888963407
+                    let n = size + (seed >> 40) as usize % (size / 8 + 1)
+                    let mark = (seed >> 50) as u8
+                    let align = 1usize << (mark % 7) as u32
+                    let at = Alloc.alloc(n, align)
+                    expect at.address() % align == 0
+                    ptr_set(at, mark, n)
+                    blocks.push(Block { at, size: n, mark })
+                    sum += n
+                }
+                for (i, b) in blocks.iter().enumerate() {
+                    expect holds(b.at, b.size, b.mark)
+                    if i % 97 == round {
+                        kept.push(Block { at: b.at, size: b.size, mark: b.mark })
+                    } else {
+                        Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32)
+                    }
+                }
+                blocks.free()
+                most = max(most, sum)
+            }
+            for b in kept { expect holds(b.at, b.size, b.mark) }
+        }
+        for b in kept { Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32) }
+        kept.free()
     }
     let (count, sum) = chunks_of(addr_of(h.place().pages))
     let used = h.peek().in_use()
@@ -2631,7 +2652,7 @@ fn everything_in(heap: ptr<Heap>) -> usize
         var run = first
         while run.from != 0 {
             sum += run.to - run.from
-            run = int_to_ptr<Hole>(run.from).load()
+            run = place_at<Run>(run.from).load()
         }
     }
     sum
