@@ -144,6 +144,7 @@ impl SharedBytes {
         }
         Some(SharedBytes { fd: fd as i32, at: at as usize, len: whole })
     }
+    @raw
     pub fn of_file(file: i32, len: usize) -> SharedBytes? {
         let at = sys.map_file(file as usize, len)
         if sys.failed(at) { return None }
@@ -151,7 +152,9 @@ impl SharedBytes {
     }
     pub fn file(self) -> i32 { self.fd }
     pub fn len(self) -> usize { self.len }
+    @raw
     pub fn bytes(self) -> [u8] { slice_from_raw(self.start(), self.len) }
+    @raw
     pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R {
         f(mut mut_slice_from_raw(self.start(), self.len))
     }

@@ -383,6 +383,12 @@ impl<'a> Cx<'a> {
     }
     pub fn internal(&self, d: DefId, name: dream_ast::Ident) -> Diag {
         if self.p.defs[d].raw {
+            let home = self.p.path(self.module_of(d));
+            if matches!((home.as_str(), name.sym.as_str()), ("std.os", "bytes" | "text") | ("std.shared", "read_in_place" | "change_in_place") | ("gpu", "of_file" | "bytes" | "change")) {
+                return Diag::error("E0103", name.span, format!("`{}` lends what other programs can change", name.sym))
+                    .note("what is read twice of it may be two things, so read out of it and look at the copy: `read_from`, `load` and `read_text` of `Mapped`, `read` and `change` of `Shared`")
+                    .note("only a module that begins with the line `@trusted` may use it, where it is certain that nobody changes or cuts the file");
+            }
             let does = if self.makes_system_calls(self.module_of(d)) { "asks the system itself" } else { "works on raw memory" };
             return Diag::error("E0103", name.span, format!("`{}` {does}", name.sym)).note("only a module that begins with the line `@trusted` may use it");
         }

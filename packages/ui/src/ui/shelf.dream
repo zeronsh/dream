@@ -1,8 +1,9 @@
 @trusted
 @small
 
+use ui.lent.looked_at
 use std.intrinsics.{on_android, on_windows}
-use std.os.{File, FileKind, Mapped, OsEnv, OsFs, nobody_changes}
+use std.os.{File, FileKind, Mapped, OsEnv, OsFs}
 use ui.png.read_png
 use ui.typeface.{Face, Ink, Step, bounds}
 
@@ -48,11 +49,6 @@ struct Loaded {
     map: Mapped
     index: usize
     face: Face
-}
-
-fn looked_at(map: Mapped) -> [u8] {
-    assume nobody_changes(map)
-    map.bytes()
 }
 
 struct Cut {

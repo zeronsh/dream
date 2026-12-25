@@ -3179,12 +3179,14 @@ impl Mapped {
     {
         String.from_utf8(self.load()) else { fail NotText }
     }
+    @raw
     pub fn bytes(self) -> [u8]
         requires nobody_changes(self)
     {
         if self.len == 0 { return [] }
         slice_from_raw(self.at, self.len)
     }
+    @raw
     pub fn text(self) -> str
         fails IoError
         requires nobody_changes(self)

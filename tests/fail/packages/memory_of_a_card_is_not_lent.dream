@@ -1,0 +1,12 @@
+use gpu.SharedBytes
+
+fn main()
+    needs Out
+{
+    let held = SharedBytes.of_file(5, 1 << 20) else { return }
+    defer held.close()
+    Out.println("{held.bytes()[4096]}")
+    var own = SharedBytes.new(100) else { return }
+    defer own.close()
+    own.change(|mut b| b[0] = 1)
+}

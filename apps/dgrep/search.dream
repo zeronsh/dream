@@ -4,8 +4,8 @@ use flags.{Binary, Coding}
 use json
 use json.Counts
 use packed.Packing
-use std.gzip.Gunzip
-use std.zstd.Unzstd
+use std.gzip.GunzipStream
+use std.zstd.UnzstdStream
 use printer.{FULL, Line, Look, Printer, Shown, end_of}
 use std.lock.Lock
 use std.os.{File, IoError}
@@ -851,18 +851,18 @@ impl Worker {
         mut self,
         job: Job,
         path: [u8],
-        data: [u8],
+        file: File,
         packing: Packing,
         binary: Binary
     ) -> Option<String>
-        needs Alloc, Out, Clock, Proc
+        needs Alloc, Fs, Out, Clock, Proc
     {
         var trouble: Option<String> = None
         match packing {
             Gzip => {
-                var from = Gunzip.new(data)
+                var from = GunzipStream.new()
                 self.search_with(job, path, binary, usize.MAX, || false, |mut into| {
-                    from.read(mut into) catch {
+                    from.read(file, mut into) catch {
                         e => {
                             trouble = Some("{e}")
                             fail UnexpectedEnd
@@ -871,9 +871,9 @@ impl Worker {
                 }) else {}
             }
             Zstd => {
-                var from = Unzstd.new(data)
+                var from = UnzstdStream.new()
                 self.search_with(job, path, binary, usize.MAX, || false, |mut into| {
-                    from.read(mut into) catch {
+                    from.read(file, mut into) catch {
                         e => {
                             trouble = Some("{e}")
                             fail UnexpectedEnd
@@ -882,6 +882,7 @@ impl Worker {
                 }) else {}
             }
             Program { words } => {
+                let data = Fs.read_bytes(file) catch { e => return Some("{e}") }
                 var command: Vec<[u8]> = []
                 for word in words { command.push(word.bytes()) }
                 let done = Proc.capture(command, data) else {

@@ -1,3 +1,5 @@
+@trusted
+
 use std.os.{IoError, Mapped}
 
 fn main()

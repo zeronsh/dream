@@ -252,6 +252,7 @@ impl<T: Plain> Shared<T> {
         self.leave_after_change()
         result?
     }
+    @raw
     @inline
     pub fn change_in_place<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E, SharedError
@@ -262,6 +263,7 @@ impl<T: Plain> Shared<T> {
         self.leave_after_change()
         result?
     }
+    @raw
     @inline
     pub fn read_in_place<R, E>(self, body: once fn(T) -> R fails E) -> R
         fails E, SharedError

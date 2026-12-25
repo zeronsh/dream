@@ -695,6 +695,7 @@ ui.fonts.Faces.line: ready(kCTFontAttributeName(), 1)
 ui.fonts.objc_NSFont_fontWithName_2_sent: agreed()
 ui.fonts.objc_NSFont_monospacedSystemFontOfSize_1_sent: agreed()
 ui.fonts.objc_NSFont_systemFontOfSize_0_sent: agreed()
+ui.lent.looked_at: nobody_changes(map)
 ui.linuxscreen.hub: Hub keeps `lasting(int_to_ptr(address), 1)` when built
 ui.linuxscreen.nudge: pumper != 0 && lasting(fiber_at(pumper), 1)
 ui.linuxscreen.place_of: aligned(d.address)
@@ -766,7 +767,6 @@ ui.pixels.Pixels.draw: ready(place, count)
 ui.pixels.Pixels.draw: ready(start, count)
 ui.pixels.Pixels.draw: within(ptr_cast(bytes.start()), sheet * count)
 ui.pixels.Pixels.drop_all: mine(int_to_ptr(self.plain), self.width as usize * self.height as usize * 4)
-ui.shelf.looked_at: nobody_changes(map)
 ui.window.FakeScreen.count: ready(s, 1)
 ui.window.FakeScreen.send: Vec keeps `inside(ptr, cap) && len <= cap` when left
 ui.window.FakeScreen.send: Vec keeps `owned(ptr, cap)` when left

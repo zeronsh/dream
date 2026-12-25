@@ -1,0 +1,8 @@
+@trusted
+
+use std.os.{Mapped, nobody_changes}
+
+pub fn looked_at(map: Mapped) -> [u8] {
+    assume nobody_changes(map)
+    map.bytes()
+}

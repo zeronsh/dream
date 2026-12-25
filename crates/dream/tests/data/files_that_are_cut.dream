@@ -1,3 +1,5 @@
+@trusted
+
 use std.os.{Mapped, OsFs, nobody_changes}
 use std.shared.{Shared, SharedError}
 use std.thread.threads

@@ -1,0 +1,49 @@
+use std.os.{Mapped, nobody_changes}
+use std.shared.{Shared, SharedError}
+
+fn outside()
+    needs Fs, Out
+    fails IoError
+{
+    let path = "one.bin"
+    let f = Fs.open(path, ReadWrite)?
+    defer Fs.close(move f)
+    let m = Mapped.open(f)?
+    defer m.close()
+    let xs = [1u64, 2, 3]
+    let b = m.bytes()
+    if b.len > 0 && (b[0] as usize) < xs.len {
+        Fs.write_all(f, "zzzz".bytes())?
+        Out.println("{xs[b[0] as usize]}")
+    }
+}
+
+fn assumed(path: str) -> usize
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    assume nobody_changes(mapped)
+    mapped.text()?.len
+}
+
+fn turn(path: str) -> u64
+    needs Fs
+    fails IoError, SharedError
+{
+    let turns = Shared.open(path, 0u64)?
+    defer turns.close()
+    turns.change_in_place(|mut t| t += 1)?
+    turns.read_in_place(|t| t)?
+}
+
+fn main()
+    needs Fs, Out
+    fails IoError, SharedError
+{
+    outside()?
+    Out.println("{assumed("a")?} {turn("turns")?}")
+}

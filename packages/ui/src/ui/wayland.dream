@@ -1543,10 +1543,10 @@ impl Wayland {
                 let file = self.wire.take_file()
                 if format != 1 || size == 0 { return close_file(file) }
                 let Some(held) = SharedBytes.of_file(file, size) else { return close_file(file) }
-                let bytes = held.bytes()
+                let bytes = held.bytes().to_vec()
+                held.close()
                 let end = bytes.find(0) else { bytes.len }
                 self.typist.learn(str.from_utf8_prefix(bytes[..end]).to_string())
-                held.close()
             }
             1 => {
                 self.serial = args.u()
