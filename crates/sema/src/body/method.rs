@@ -279,6 +279,10 @@ impl<'a> Fcx<'a> {
                         let m = name.sym;
                         self.diags.push(Diag::error("E0103", name.span, format!("the fields of a union lie at the same place, so `{m}` is not a field of its own")).note(format!("`{m}()` reads the bytes as this type, `{}.of_{m}(..)` makes a union with them", self.cx.name(d))));
                     }
+                    if self.cx.p.lang.items.get(&sym::LOOSE) == Some(&d) {
+                        self.diags.push(Diag::error("E0103", name.span, format!("the value in a `{}` lies at any address and is read as a whole", self.cx.name(d))).note("`get()` gives it, `set(..)` changes it"));
+                        return self.error(span);
+                    }
                     self.cx.note(name, crate::uses::Meaning::Field(d, 0, i));
                     let mut ty = a.variants[0].fields[i as usize].ty.subst(args);
                     if let TyKind::MutRef(x) = ty.kind() {
