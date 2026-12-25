@@ -64,6 +64,11 @@ fn painted(at: [f32; 2], picture: Picture) -> [f32; 4] {
     [c[2], c[1], c[0], 1.0]
 }
 
+@shader.fragment
+fn chosen(at: [f32; 2], colors: [[f32; 4]; 12], first: u32) -> [f32; 4] {
+    colors[(first + (at[0] * 4.0) as u32) as usize % 12]
+}
+
 @shader.vertex
 fn whole(c: shader.Corner) -> Placed<[f32; 2]> {
     let (x, y) = ((c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0)
@@ -155,4 +160,13 @@ fn main()
     var colors = [[0.0f32; 4]; 2]
     gpu.read(small, mut colors)
     Out.println("{colors:?}")
+
+    let third = gpu.texture(4, 1)
+    defer third.close()
+    var many = [[0.0f32, 1.0, 0.0, 1.0]; 12]
+    for i in 0..4usize { many[i + 7] = [i as f32 / 5.0, 0.0, 1.0, 1.0] }
+    var pass = gpu.begin().draw(third, Some([0.0, 0.0, 0.0, 0.0]))
+    pass.paint(Whole.with(), Chosen.with(many, 7), 3)
+    pass.end().send()
+    Out.println("{gpu.read_texture(third):?}")
 }
