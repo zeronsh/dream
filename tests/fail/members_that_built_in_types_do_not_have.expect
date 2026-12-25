@@ -3,7 +3,7 @@ error[E0112]: `[i32; 2]` has no field or method `lenght`
   |
 3 |     let _ = list.lenght
   |                  ^^^^^^
-  = `dream api [T]` lists what it has
+  = `dream api "[T; N]"` lists what it has
 
 error[E0112]: `({integer}, {integer})` has no field or method `first`
  --> tests/fail/members_that_built_in_types_do_not_have.dream:5:18
