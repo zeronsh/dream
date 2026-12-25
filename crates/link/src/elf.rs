@@ -7,6 +7,7 @@ use dream_obj::{Arch, Form, Os, Target};
 
 const LARGEST_PAGE_OF_ANDROID: u64 = 16 << 10;
 const ALIGNMENT_OF_THREADS_ON_ANDROID: u64 = 64;
+const LEAST_BYTES_FOR_ROSETTA: u64 = 16;
 const SMALLEST_PAGE: u64 = 4 << 10;
 const BASE_ADDRESS: u64 = 0x40_0000;
 pub const EHDR_SIZE: u64 = 64;
@@ -250,7 +251,9 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if writable_size > 0 {
         file.add(Section { name: ".data", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address: data_address, size: writable_size, align: data_align, ..Default::default() });
     }
-    let zeroed_address = (data_address + writable_size).next_multiple_of(alignment);
+    let bytes_for_rosetta = if writable_size == 0 && relocated.is_none() && p.target.arch == Arch::X64 && p.target.os == Os::Linux { LEAST_BYTES_FOR_ROSETTA } else { 0 };
+    file.next += bytes_for_rosetta;
+    let zeroed_address = (data_address + writable_size + bytes_for_rosetta).next_multiple_of(alignment);
     let first_touched = start::thread_block_size(p.target).min(SMALLEST_PAGE);
     let zeroed_address = if zeroed_address % SMALLEST_PAGE + first_touched > SMALLEST_PAGE { zeroed_address.next_multiple_of(SMALLEST_PAGE) } else { zeroed_address };
     file.sections.push(Section { name: ".bss", kind: SHT_NOBITS, flags: SHF_ALLOC | SHF_WRITE, address: zeroed_address, offset: file.next, size: zeroed_size, align: alignment, ..Default::default() });
@@ -262,7 +265,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let mut segments = vec![
         Segment { kind: PT_LOAD, flags: PF_R, offset: 0, address: base, file_size: readonly_offset + readonly_size, memory_size: readonly_offset + readonly_size, align: machine.largest_page },
         Segment { kind: PT_LOAD, flags: PF_R | PF_X, offset: text_offset, address: text_address, file_size: text_end - text_address, memory_size: text_end - text_address, align: machine.largest_page },
-        Segment { kind: PT_LOAD, flags: PF_R | PF_W, offset: writable.offset, address: writable.address, file_size: data_offset + writable_size - writable.offset, memory_size: zeroed_end - writable.address, align: machine.largest_page },
+        Segment { kind: PT_LOAD, flags: PF_R | PF_W, offset: writable.offset, address: writable.address, file_size: data_offset + writable_size + bytes_for_rosetta - writable.offset, memory_size: zeroed_end - writable.address, align: machine.largest_page },
         Segment { kind: PT_GNU_STACK, flags: PF_R | PF_W, offset: 0, address: 0, file_size: 0, memory_size: 0, align: 16 },
     ];
     if !note.is_empty() {

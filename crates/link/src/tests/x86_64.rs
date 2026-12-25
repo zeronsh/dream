@@ -21,6 +21,19 @@ fn exits_with_status() {
 }
 
 #[test]
+fn what_is_only_zero_has_bytes_in_the_file_for_rosetta() {
+    let mut c = Case::default();
+    c.function("main", &[&mov_edi(42), &EXIT]);
+    let image = c.link(Options::default()).unwrap();
+    let number = |at: usize| u64::from_le_bytes(image[at..at + 8].try_into().unwrap());
+    let writable: Vec<usize> = (0..image[56] as usize).map(|i| 64 + i * 56).filter(|at| image[*at] == 1 && image[at + 4] == 6).collect();
+    assert_eq!(writable.len(), 1);
+    let (offset, address, in_file, in_memory) = (number(writable[0] + 8), number(writable[0] + 16), number(writable[0] + 32), number(writable[0] + 40));
+    assert_eq!((in_file, offset % 4096), (16, address % 4096));
+    assert!(in_memory >= in_file && image[offset as usize..][..16] == [0; 16]);
+}
+
+#[test]
 fn a_cpu_without_what_the_program_needs_is_named_at_the_start() {
     let mut c = Case::default();
     c.function("main", &[&mov_edi(42), &EXIT]);
