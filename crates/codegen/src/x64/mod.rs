@@ -75,6 +75,7 @@ pub enum Op {
     Rorx,
     Mulx,
     Carry,
+    Clear,
     Setcc,
     Cmov,
     V2,

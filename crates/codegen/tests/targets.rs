@@ -298,6 +298,51 @@ fn a_result_that_the_processor_reads_is_cleared_before() {
     }
 }
 
+fn whole_register(name: &str) -> Option<String> {
+    let name = name.trim();
+    if let Some(n) = name.strip_prefix('r').filter(|n| n.starts_with(|c: char| c.is_ascii_digit())) {
+        return Some(format!("r{}", n.trim_end_matches(['b', 'w', 'd'])));
+    }
+    let short = ["al", "bl", "cl", "dl", "sil", "dil", "bpl"].iter().position(|r| *r == name);
+    let wide = ["ax", "bx", "cx", "dx", "si", "di", "bp"];
+    let at = short.or_else(|| wide.iter().position(|r| name.len() == 3 && name.ends_with(r) && name.starts_with(['e', 'r'])))?;
+    Some(wide[at].to_string())
+}
+
+#[test]
+fn a_truth_waits_for_nothing_that_its_register_held() {
+    let narrow = Config { wide_vectors: false, ..Config::default() };
+    let mut seen = 0;
+    for seed in 0..60 {
+        let m = generate(seed, &narrow).module;
+        for code in compile_all(&m, Cpu::named("x86-64-v3").unwrap(), 0).iter().flatten() {
+            let Some(text) = disassembly(&format!("truths-{seed}"), &code.bytes) else { return };
+            let lines: Vec<&str> = text.lines().filter_map(|l| l.split_once(":\t")).map(|(_, l)| l.trim()).collect();
+            for (k, line) in lines.iter().enumerate() {
+                let Some(mut from) = line.strip_prefix("set").and_then(|l| l.split_once(' ')).and_then(|(_, r)| whole_register(r)) else { continue };
+                let mut clears = false;
+                for before in lines[..k].iter().rev() {
+                    let (op, rest) = before.split_once(' ').unwrap_or((before, ""));
+                    let (to, source) = rest.trim().split_once(',').unwrap_or((rest, ""));
+                    if ["cmp", "test", "push"].contains(&op) || whole_register(to).as_ref() != Some(&from) {
+                        continue;
+                    }
+                    match whole_register(source).filter(|_| op == "mov") {
+                        Some(copied) => from = copied,
+                        None => {
+                            clears = op == "xor" && to == source || op == "mov" && source == "0x0";
+                            break;
+                        }
+                    }
+                }
+                assert!(clears, "seed {seed}: {line}\n{text}");
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}
+
 #[test]
 fn halves_of_a_mask_stay_in_mask_registers() {
     let (low, high, both) = ("x0001020304050607", "x08090a0b0c0d0e0f", "x000102030405060708090a0b0c0d0e0f");

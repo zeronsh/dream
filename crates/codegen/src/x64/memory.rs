@@ -220,13 +220,12 @@ impl Isel<'_, X64> {
         if k <= 2 {
             return self.alu_rr(Alu::Sub, 4, d, x, y);
         }
+        let (above, below) = (self.gpr(), self.gpr());
+        let (y1, y2) = (self.cleared(), self.cleared());
         self.push(MInst::new(Op::Cmp, k as u8), &[], &[Opnd::reg(x), Opnd::reg(y)]);
-        let t: [VReg; 4] = std::array::from_fn(|_| self.gpr());
-        self.push(MInst { sub: Cond::A as u8, ..MInst::new(Op::Setcc, 1) }, &[Opnd::reg(t[0])], &[]);
-        self.push(MInst { sub: Cond::B as u8, ..MInst::new(Op::Setcc, 1) }, &[Opnd::reg(t[1])], &[]);
-        self.movzx(1, t[2], Src::R(t[0]));
-        self.movzx(1, t[3], Src::R(t[1]));
-        self.alu_rr(Alu::Sub, 4, d, t[2], t[3]);
+        self.set(Cond::A, above, y1);
+        self.set(Cond::B, below, y2);
+        self.alu_rr(Alu::Sub, 4, d, above, below);
     }
 
     fn atomic_operand(&mut self, v: Value) -> VReg {

@@ -73,11 +73,12 @@ impl Isel<'_, X64> {
             }
             Ovf(o, a, b) => {
                 let flag = Value(r.0 + 1);
+                let z = self.needed(flag).then(|| self.cleared());
                 let k = self.ovf(o, a, b, r);
                 let joined = matches!(o, CkOp::UAdd | CkOp::USub) && k == Cond::B as u8 && self.joins_carry(flag);
-                if self.needed(flag) && !(joined && self.single(flag)) {
+                if let Some(z) = z.filter(|_| !(joined && self.single(flag))) {
                     let d = self.reg(flag);
-                    self.setcc(k, d);
+                    self.setcc_in(k, d, z);
                 }
             }
             Carry(subtracts, a, b, c) => {
@@ -160,9 +161,9 @@ impl Isel<'_, X64> {
             MemMove(d, s, n, _) => self.mem_move(d, s, n),
             MemSet(d, b, n, _) => self.mem_set(d, b, n),
             MemEq(a, b, n) => {
+                let (z, d) = (self.cleared(), self.reg(r));
                 let k = self.mem_eq(a, b, n);
-                let d = self.reg(r);
-                self.setcc(k, d);
+                self.setcc_in(k, d, z);
             }
             MemCmp(a, b, n) => self.mem_cmp(r, a, b, n),
             Bin(o, a, b) => {
@@ -193,18 +194,18 @@ impl Isel<'_, X64> {
                 if self.ty(a).is_vector() {
                     self.vec_cmp(r, k, a, b);
                 } else {
+                    let (z, d) = (self.cleared(), self.reg(r));
                     let k = self.cmp(k, a, b);
-                    let d = self.reg(r);
-                    self.setcc(k, d);
+                    self.setcc_in(k, d, z);
                 }
             }
             Fcmp(k, a, b) => {
                 if self.ty(a).is_vector() {
                     self.vec_fcmp(r, k, a, b);
                 } else {
+                    let (z, d) = (self.cleared(), self.reg(r));
                     let k = self.fcmp(k, a, b);
-                    let d = self.reg(r);
-                    self.setcc(k, d);
+                    self.setcc_in(k, d, z);
                 }
             }
             Select(k, a, b) => {
@@ -269,21 +270,33 @@ impl Isel<'_, X64> {
         self.group.last_mut().unwrap().flags |= MInst::FLAGS_USED;
     }
 
+    pub fn cleared(&mut self) -> VReg {
+        let z = self.gpr();
+        self.push(MInst::new(Op::Clear, 4), &[Opnd::reg(z)], &[]);
+        z
+    }
     pub fn setcc(&mut self, k: u8, d: VReg) {
+        let z = self.cleared();
+        self.setcc_in(k, d, z);
+    }
+    pub fn setcc_in(&mut self, k: u8, d: VReg, z: VReg) {
         match k {
             cc::TRUE | cc::FALSE => {
                 let s = self.int((k == cc::TRUE) as i64);
                 self.copy(d, s);
             }
             cc::EQ_ORD | cc::NE_UNO => {
-                let (a, b) = (self.gpr(), self.gpr());
+                let (a, b, y) = (self.gpr(), self.gpr(), self.cleared());
                 let (ca, cb, o) = if k == cc::EQ_ORD { (Cond::E, Cond::Np, Alu::And) } else { (Cond::Ne, Cond::P, Alu::Or) };
-                self.push(MInst { sub: ca as u8, ..MInst::new(Op::Setcc, 1) }, &[Opnd::reg(a)], &[]);
-                self.push(MInst { sub: cb as u8, ..MInst::new(Op::Setcc, 1) }, &[Opnd::reg(b)], &[]);
+                self.set(ca, a, z);
+                self.set(cb, b, y);
                 self.alu_rr(o, 4, d, a, b);
             }
-            _ => self.push(MInst { sub: k, ..MInst::new(Op::Setcc, 1) }, &[Opnd::reg(d)], &[]),
+            _ => self.push(MInst { sub: k, ..MInst::new(Op::Setcc, 4) }, &[Opnd::tied(d, 1)], &[Opnd::reg(z)]),
         }
+    }
+    pub fn set(&mut self, c: Cond, d: VReg, z: VReg) {
+        self.push(MInst { sub: c as u8, ..MInst::new(Op::Setcc, 4) }, &[Opnd::tied(d, 1)], &[Opnd::reg(z)]);
     }
 
     fn compares_scalars(&self, v: Value) -> bool {
@@ -319,20 +332,9 @@ impl Isel<'_, X64> {
         self.use_flags();
     }
     fn zero_or_one(&mut self, v: Value, d: VReg) {
-        let (z, zero) = (self.gpr(), self.int(0));
-        self.copy(z, zero);
-        match self.cond(v) {
-            k @ (cc::TRUE | cc::FALSE) => {
-                let s = self.int((k == cc::TRUE) as i64);
-                self.copy(d, s);
-            }
-            k @ (cc::EQ_ORD | cc::NE_UNO) => {
-                let t = self.gpr();
-                self.setcc(k, t);
-                self.movzx(1, d, Src::R(t));
-            }
-            k => self.push(MInst { sub: k, ..MInst::new(Op::Setcc, 4) }, &[Opnd::tied(d, 1)], &[Opnd::reg(z)]),
-        }
+        let z = self.cleared();
+        let k = self.cond(v);
+        self.setcc_in(k, d, z);
     }
 
     pub fn carries(&self, v: Value) -> bool {
@@ -1016,9 +1018,9 @@ impl Isel<'_, X64> {
 
     fn ordered(&mut self, r: Value) -> bool {
         let Some(o) = self.order(r) else { return false };
-        let d = self.reg(r);
+        let (z, d) = (self.cleared(), self.reg(r));
         let k = self.compare_in_order(r, o);
-        self.setcc(k, d);
+        self.setcc_in(k, d, z);
         true
     }
     fn bin_b1(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
@@ -1765,11 +1767,9 @@ impl Isel<'_, X64> {
             };
             self.push(MInst::new(Op::Add, size), &[Opnd::reg(q)], &[Opnd::reg(t), Opnd::reg(sign)]);
         } else if ku > 1 << (bits - 1) {
-            let c = self.int(k);
+            let (z, c) = (self.cleared(), self.int(k));
             self.push(MInst::new(Op::Cmp, size), &[], &[Opnd::reg(x), Opnd::reg(c)]);
-            let t = self.gpr();
-            self.setcc(Cond::Ae as u8, t);
-            self.movzx(1, q, Src::R(t));
+            self.setcc_in(Cond::Ae as u8, q, z);
         } else if bits == 32 {
             let m = magic::unsigned(32, ku);
             if !m.add && m.pre == 0 && m.mul <= i32::MAX as u64 {
@@ -1916,13 +1916,13 @@ impl Isel<'_, X64> {
         match o {
             CastOp::Zext => {
                 let d = self.reg(r);
+                if self.compares_scalars(a) {
+                    return self.zero_or_one(a, d);
+                }
                 if self.upper_zero(a) && !self.load_foldable(a) {
                     let x = self.reg(a);
                     self.as_one(d, x);
                     return;
-                }
-                if self.compares_scalars(a) {
-                    return self.zero_or_one(a, d);
                 }
                 let x = self.rm(a);
                 self.movzx(from.bytes() as u8, d, x);

@@ -270,6 +270,9 @@ impl Isel<'_, X64> {
         }
         match op {
             Inst::Load(..) => !ty.is_vector() && ty != Type::I64,
+            Inst::Cmp(..) | Inst::Fcmp(..) => ty == Type::B1,
+            Inst::Ovf(..) | Inst::Carry(..) => matches!(self.f.values[v].def, Def::Inst(_, 1)),
+            Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor, x, y) if ty == Type::B1 => self.upper_zero(x) && self.upper_zero(y),
             Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem, ..) => matches!(ty, Type::I8 | Type::I16),
             Inst::Bin(BinOp::And, x, y) => matches!(ty, Type::I8 | Type::I16) && (self.upper_zero(y) || self.upper_zero(x)),
             Inst::Iconst(_, c) => c >= 0,

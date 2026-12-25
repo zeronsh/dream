@@ -364,6 +364,8 @@ impl Emit<X64> for Emitter<'_> {
                 self.tied(i);
                 self.asm.alu_imm(ALU[0], Sz::B, self.r(0), -1);
             }
+            Clear if self.flags_stay() => self.asm.mov_imm(self.r(0), 0),
+            Clear => self.asm.zero(self.r(0)),
             Setcc => {
                 if i.nuses > 0 {
                     self.tied(i);
