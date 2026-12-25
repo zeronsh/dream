@@ -701,3 +701,15 @@ fn a_function_reads_where_it_jumps_to_before_it_gives_its_frame_back() {
         assert_eq!(code.lines().any(|l| l.contains("jmp") && l.contains("PTR")), through_memory, "{code}");
     }
 }
+
+#[test]
+fn a_checked_sum_of_words_is_not_extended_again() {
+    for op in ["ovf.sadd", "ovf.uadd", "ovf.ssub", "ovf.usub"] {
+        let text = format!("func @main(v0: ptr, v1: i32, v2: i32) -> i64 export {{\nb0:\n  v3, v4 = {op} v1, v2\n  br v4, b1, b2\nb1:\n  v5 = iconst.i64 0\n  ret v5\nb2:\n  v6 = zext.i64 v3\n  store v6, v0 + 0\n  ret v6\n}}\n");
+        let Some(code) = listing("extended", "x86-64-v3", &text) else { return };
+        let lines: Vec<&str> = code.lines().filter_map(|l| l.split_once(":\t")).map(|(_, l)| l.trim()).collect();
+        let at = lines.iter().position(|l| l.starts_with("add ") || l.starts_with("sub ")).unwrap_or_else(|| panic!("{code}"));
+        let stored = lines.iter().position(|l| l.starts_with("mov ") && l.contains("PTR [")).unwrap_or_else(|| panic!("{code}"));
+        assert!(!lines[at..stored].iter().any(|l| l.starts_with("mov ")), "{op}: {code}");
+    }
+}

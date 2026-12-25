@@ -263,7 +263,7 @@ impl Isel<'_, X64> {
         let Some(op) = self.def(v) else { return self.zeroed.contains(v.0 as usize) };
         if ty == Type::I32 {
             return match op {
-                Inst::Bin(..) | Inst::Load(..) | Inst::Select(..) | Inst::Iconst(..) | Inst::Ck(..) | Inst::Un(..) => true,
+                Inst::Bin(..) | Inst::Load(..) | Inst::Select(..) | Inst::Iconst(..) | Inst::Ck(..) | Inst::Ovf(..) | Inst::Un(..) => true,
                 Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::FpToSi | CastOp::FpToUi, ..) => true,
                 _ => false,
             };

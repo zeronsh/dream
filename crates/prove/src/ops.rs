@@ -50,17 +50,21 @@ pub struct Frame<'p> {
     pub alias: FxHashMap<LocalId, Place>,
     pub log: Vec<(LocalId, T)>,
     pub lent_out: Vec<(Place, Ty)>,
+    pub by_index_alone: Vec<LocalId>,
     pub chosen: Vec<PatId>,
 }
 const MOST_LAYERS: usize = 7;
 
 impl<'p> Frame<'p> {
     pub fn now(&self) -> Frame<'p> {
-        let Frame { ref env, ref old, ref alias, ref lent_out, .. } = *self;
-        Frame { env: env.clone(), old: old.clone(), alias: alias.clone(), lent_out: lent_out.clone(), log: vec![], math: true, chosen: vec![], ..*self }
+        let Frame { ref env, ref old, ref alias, ref lent_out, ref by_index_alone, .. } = *self;
+        Frame { env: env.clone(), old: old.clone(), alias: alias.clone(), lent_out: lent_out.clone(), by_index_alone: by_index_alone.clone(), log: vec![], math: true, chosen: vec![], ..*self }
     }
     pub fn new(def: DefId, body: &'p Body, targs: Tys) -> Frame<'p> {
-        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![], lent_out: vec![], chosen: vec![] }
+        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![], lent_out: vec![], by_index_alone: vec![], chosen: vec![] }
+    }
+    pub fn knows_elements(&self, e: ExprId) -> bool {
+        matches!(self.body.exprs[e].kind, ExprKind::Local(l) if self.by_index_alone.contains(&l))
     }
     pub fn subst(&self, t: Ty) -> Ty {
         if self.targs.is_empty() { t } else { t.subst(self.targs) }
@@ -561,11 +565,13 @@ impl<'p> Ops<'p> {
         n
     }
     pub fn read(&mut self, fr: &Frame<'p>, p: &Place) -> T {
-        let mut v = self.local(fr, p.root);
-        for x in &p.proj {
-            v = self.get(v, *x);
+        let v = self.local(fr, p.root);
+        if let [Proj::Index(i)] = p.proj[..]
+            && fr.by_index_alone.contains(&p.root)
+        {
+            return self.ar.sel_valid(v, i);
         }
-        v
+        p.proj.iter().fold(v, |v, x| self.get(v, *x))
     }
     pub fn ranged(&mut self, fr: &Frame<'p>, v: T, p: &Place) -> T {
         if self.ar.sort(v) != Sort::Int || !self.bound.is_empty() || !p.proj.iter().any(|x| matches!(x, Proj::Index(_))) {

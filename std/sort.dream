@@ -13,6 +13,7 @@ use std.rt.{map_memory, unmap_memory}
 use std.traits.{Copy, Ord, Ordering}
 
 const RADIX_SMALLEST: usize = 100
+const AT_ONCE: usize = 4
 const RADIX_SMALLEST_STABLE: usize = 60
 const FEW_ALIKE: usize = 5
 const SOON: usize = 12
@@ -819,32 +820,63 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     let shift = if width > 8 { width - 8 } else { 0 }
     let mask = 255u64
     let size = 256usize
+    var starts = [0u32; 256]
     var heads = [0u32; 256]
-    var ends = [0u32; 256]
     for i in 0..n {
         let d = digit(order_number(p.add(i).peek().it, order), shift, mask)
-        ends[d & 255] +%= 1
+        starts[d & 255] +%= 1
     }
+    let all = min(n, u32.MAX as usize) as u32
     var sum = 0u32
-    for d in 0..size {
-        heads[d & 255] = sum
-        sum +%= ends[d & 255]
-        ends[d & 255] = sum
+    for d in 0..size
+        invariant forall h in heads: h <= all
+    {
+        let next = min(sum +% starts[d], all)
+        starts[d] = sum
+        heads[d] = next
+        sum = next
     }
     var open = true
-    while open {
+    while open
+        invariant forall h in heads: h <= all
+    {
         open = false
-        for d in 0..size {
-            let (from, to) = (heads[d & 255] as usize, min(ends[d & 255] as usize, n))
-            if from >= to { continue }
-            open = true
-            for i in from..to {
+        for d in 0..size
+            invariant forall h in heads: h <= all
+        {
+            let from = starts[d] as usize
+            var i = heads[d] as usize
+            open = open || i > from
+            while size_of<T>() <= size_of<u64>() && i >= from + AT_ONCE
+                invariant i <= n
+                invariant forall h in heads: h <= all
+            {
+                for k in 1..AT_ONCE + 1
+                    invariant forall h in heads: h <= all
+                {
+                    let at = p.add(i - k)
+                    let e = digit(order_number(at.peek().it, order), shift, mask) & 255
+                    let head = heads[e]
+                    let there = head.checked_sub(1) else { return }
+                    heads[e] = there
+                    let home = p.add(there as usize)
+                    let held = at.load()
+                    at.move_from(home, 1)
+                    home.store(held)
+                }
+                i -= AT_ONCE
+            }
+            while i > from
+                invariant i <= n
+                invariant forall h in heads: h <= all
+            {
+                i -= 1
                 let at = p.add(i)
                 let e = digit(order_number(at.peek().it, order), shift, mask) & 255
-                let there = heads[e] as usize
-                if there >= n { return }
-                heads[e] +%= 1
-                let home = p.add(there)
+                let head = heads[e]
+                let there = head.checked_sub(1) else { return }
+                heads[e] = there
+                let home = p.add(there as usize)
                 let held = at.load()
                 at.move_from(home, 1)
                 home.store(held)
@@ -853,10 +885,10 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     }
     if shift == 0 { return }
     var (start, end) = (0usize, 0usize)
-    for d in 0..size
+    for d in 1..size + 1
         invariant start <= end && end <= n
     {
-        let next = max(end, min(ends[d & 255] as usize, n))
+        let next = if d == size { n } else { max(end, min(starts[d] as usize, n)) }
         if next - start > piece<T>() || end - start > 1000 {
             if end > start { sort_digits(p.add(start), end - start, space, order) }
             start = end

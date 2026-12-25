@@ -1,10 +1,14 @@
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, hash::FxHashSet};
 use dream_thir::*;
 
 pub fn any_within(b: &Body, e: ExprId, is: &dyn Fn(ExprId) -> bool) -> bool {
     let mut found = is(e);
     children(b, e, &mut |x| found = found || any_within(b, x, is));
     found
+}
+fn each_within(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
+    f(e);
+    children(b, e, &mut |x| each_within(b, x, f));
 }
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
     let mut opt = |x: ExprId| {
@@ -375,4 +379,76 @@ impl Changes {
             self.ranges.insert(e, (start, self.log.len() as u32));
         }
     }
+}
+
+pub fn known_by_index_alone(b: &Body) -> Vec<LocalId> {
+    let is_a_number = |t: Ty| matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char);
+    let array_of = |e: ExprId| match b.exprs[e].kind {
+        ExprKind::Local(l) if matches!(b.locals[l].kind, LocalKind::Var) && matches!(b.locals[l].ty.kind(), TyKind::Array(x, _) if is_a_number(x)) => Some(l),
+        _ => None,
+    };
+    let binds_a_value = |pat: PatId| matches!(b.pats[pat].kind, PatKind::Bind { local, sub } if sub.is_none() && b.locals[local].kind == LocalKind::Var) || matches!(b.pats[pat].kind, PatKind::Wild);
+    let (mut named, mut elements) = (FxHashSet::default(), FxHashSet::default());
+    for (i, e) in b.exprs.raw.iter().enumerate() {
+        match e.kind {
+            ExprKind::Index(x, _) if array_of(x).is_some() => {
+                named.insert(x);
+                elements.insert(ExprId(i as u32));
+            }
+            ExprKind::Len(x) if array_of(x).is_some() => {
+                named.insert(x);
+            }
+            _ => {}
+        }
+    }
+    let mut values = FxHashSet::default();
+    let mut takes = |e: ExprId| {
+        values.insert(e);
+    };
+    for e in &b.exprs.raw {
+        match e.kind {
+            ExprKind::Binary(_, _, x, y) | ExprKind::Logic(_, x, y) | ExprKind::Assign { place: x, value: y } | ExprKind::AssignOp { place: x, value: y, .. } => [x, y].into_iter().for_each(&mut takes),
+            ExprKind::Unary(_, _, x) | ExprKind::Cast(x) | ExprKind::Index(_, x) => takes(x),
+            _ => {}
+        }
+    }
+    for e in &b.exprs.raw {
+        if let ExprKind::Loop { invariants, .. } | ExprKind::While { invariants, .. } | ExprKind::For { invariants, .. } = e.kind {
+            for i in &b.expr_lists[invariants] {
+                each_within(b, *i, &mut |x| {
+                    named.insert(x);
+                    elements.remove(&x);
+                });
+            }
+        }
+    }
+    for s in &b.stmts.raw {
+        if let StmtKind::Let { pat, init, els, .. } = s.kind
+            && els.is_none()
+            && binds_a_value(pat)
+        {
+            takes(init)
+        }
+    }
+    let mut all: FxHashSet<LocalId> = b.exprs.raw.iter().enumerate().filter_map(|(i, _)| array_of(ExprId(i as u32))).collect();
+    for i in 0..b.exprs.len() as u32 {
+        if let Some(l) = array_of(ExprId(i))
+            && !named.contains(&ExprId(i))
+        {
+            all.remove(&l);
+        }
+    }
+    for e in elements.difference(&values) {
+        if let ExprKind::Index(x, _) = b.exprs[*e].kind
+            && let Some(l) = array_of(x)
+        {
+            all.remove(&l);
+        }
+    }
+    b.closures.raw.iter().flat_map(|c| &c.captures).for_each(|x| {
+        all.remove(&x.local);
+    });
+    let mut all: Vec<LocalId> = all.into_iter().collect();
+    all.sort_unstable();
+    all
 }

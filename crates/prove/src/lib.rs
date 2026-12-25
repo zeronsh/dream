@@ -286,6 +286,7 @@ impl<'p> Prover<'p> {
         let mut frame = Frame::new(def, body, &[]);
         if self.ops.raw {
             frame.lent_out = self.ops.lent_out(&frame);
+            frame.by_index_alone = visit::known_by_index_alone(body);
         }
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
@@ -322,6 +323,7 @@ impl<'p> Prover<'p> {
         let mut frame = Frame::new(def, body, &[]);
         if raw {
             frame.lent_out = self.ops.lent_out(&frame);
+            frame.by_index_alone = visit::known_by_index_alone(body);
         }
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
@@ -419,7 +421,9 @@ impl<'p> Prover<'p> {
         self.ops.memory.on = true;
         self.ops.memory.only_asks = sh.only_asks_of_memory(body);
         self.engine.reset();
-        let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
+        let mut frame = Frame::new(def, body, &[]);
+        frame.by_index_alone = visit::known_by_index_alone(body);
+        let mut x = Exec::new(&mut self.ops, frame);
         x.run();
         let Exec { tree, mut loops, mut obligations, asked, .. } = x;
         obligations.iter_mut().filter(|o| !matches!(o.why, Why::Raw(_))).for_each(|o| o.goal = term::Arena::TRUE);

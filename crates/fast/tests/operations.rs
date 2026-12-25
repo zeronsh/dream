@@ -215,6 +215,38 @@ fn only_the_low_bits_of_an_amount_say_what_a_shift_leaves() {
     }
 }
 #[test]
+fn a_checked_word_is_whole_when_it_is_extended() {
+    let ends = [0u64, 1, 2, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 0xdead_beef_0000_0000, 0xdead_beef_0000_0001, 0xdead_beef_ffff_ffff, 0xdead_beef_8000_0000];
+    for op in [CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub, CkOp::SMul, CkOp::UMul] {
+        for known in [None, Some(0), Some(1), Some(2), Some(3), Some(8), Some(-1)] {
+            for (x, y) in ends.iter().flat_map(|x| ends.iter().map(move |y| (*x, *y))) {
+                let mut m = Module::default();
+                let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
+                let main = m.declare("main", sig.clone(), FuncAttrs::default());
+                let mut f = Function { sig, ..Default::default() };
+                let mut b = Builder::start(&mut f);
+                let mem = b.param(0);
+                let [v, w] = [0, 8].map(|at| b.load(Type::I64, mem, at));
+                b.store(v, mem, RESULTS);
+                b.store(w, mem, RESULTS + 8);
+                let v = b.cast(CastOp::Trunc, Type::I32, v);
+                let w = if let Some(k) = known { b.iconst(Type::I32, k) } else { b.cast(CastOp::Trunc, Type::I32, w) };
+                let id = b.emit(Inst::Ovf(op, v, w));
+                let results: Vec<Value> = b.f.insts[id].results().collect();
+                b.store(results[1], mem, RESULTS + 16);
+                let whole = b.cast(CastOp::Zext, Type::I64, results[0]);
+                b.ret(&[whole]);
+                m.define(main, f);
+                valid(&m);
+                let mut data = vec![0; 1024];
+                data[..8].copy_from_slice(&x.to_le_bytes());
+                data[8..16].copy_from_slice(&y.to_le_bytes());
+                assert!(agree(m, main, data).is_ok(), "{op:?} {x:#x} {y:#x} {known:?}");
+            }
+        }
+    }
+}
+#[test]
 fn products_with_constants_at_their_limits() {
     for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
         let most = u64::MAX >> (64 - ty.bytes() * 8);

@@ -60,7 +60,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
     ("integers", "let s = 0; for (let i = 0; i < TURNS; i++) { s = (s + (i ^ (i >> 3))) | 0; if (s < 0) s = 1; }", 80.0),
-    ("truth", "let s = 0, a = [1, 0, 2, 0]; for (let i = 0; i < TURNS; i++) { const x = a[i & 3]; if (x) s += x; }", 82.0),
+    ("truth", "let s = 0, a = [1, 0, 2, 0]; for (let i = 0; i < TURNS; i++) { const x = a[i & 3]; if (x) s += x; }", 80.0),
     ("fields", "const p = { x: 1, y: 2 }; for (let i = 0; i < TURNS; i++) { p.x = p.y + i; p.y = p.x - i; }", 113.0),
     ("methods", "class P { constructor() { this.n = 0; } add(x) { this.n += x; return this; } } const p = new P(); for (let i = 0; i < TURNS; i++) p.add(i).add(1);", 180.0),
 ];

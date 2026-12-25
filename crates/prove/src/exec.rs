@@ -1318,7 +1318,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let t = self.fr.ty(a);
                 self.steps.insert(e, i);
                 self.bounds(e, v, t, i);
-                let r = self.o.element(v, i);
+                let r = if self.fr.knows_elements(a) { self.o.ar.sel_valid(v, i) } else { self.o.element(v, i) };
                 if self.o.memory.on {
                     self.plainly(true, |x| {
                         x.trust_pointers(r, ty);

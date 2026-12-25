@@ -3753,7 +3753,7 @@ impl<'p> Exec<'_, 'p> {
                 _ => self.is_seen(l) && holds_elements(self.o.sh.p, t),
             }
         };
-        let here = |l: &LocalId| self.fr.env[l.0 as usize].is_some() && !self.fr.alias.contains_key(l);
+        let here = |l: &LocalId| self.fr.env[l.0 as usize].is_some() && !self.fr.alias.contains_key(l) && !self.fr.by_index_alone.contains(l);
         (0..b.locals.len() as u32).map(LocalId).filter(here).filter(|l| shows(*l)).map(|l| (l, Change::Contents)).collect()
     }
     pub fn may_be_seen(&mut self, l: LocalId) -> bool {

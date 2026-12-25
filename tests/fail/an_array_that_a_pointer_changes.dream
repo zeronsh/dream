@@ -1,0 +1,88 @@
+@trusted
+
+use std.intrinsics.addr_of
+use std.memory.lent
+
+fn kept(p: ptr<u32>, all: u32)
+    requires all < 100
+    requires lent(p, 1)
+{
+    var heads = [0u32; 8]
+    for i in 0..all
+        invariant forall h in heads: h <= all
+    {
+        let e = i as usize & 7
+        let head = heads[e]
+        if head == 0 { continue }
+        p.store(head)
+        heads[e] = head - 1
+    }
+}
+
+fn changed_through_its_address(all: u32)
+    requires all < 100
+{
+    var heads = [0u32; 8]
+    let p = addr_of(heads[3])
+    for i in 0..all
+        invariant forall h in heads: h <= all
+    {
+        let e = i as usize & 7
+        let head = heads[e]
+        p.store(4000)
+        if head == 0 { continue }
+        heads[e] = head - 1
+    }
+}
+
+fn grows(p: ptr<u32>, all: u32)
+    requires all < 100
+    requires lent(p, 1)
+{
+    var heads = [0u32; 8]
+    for i in 0..all
+        invariant forall h in heads: h <= all
+    {
+        let e = i as usize & 7
+        let head = heads[e]
+        p.store(head)
+        heads[e] = head + 1
+    }
+}
+
+fn set(mut xs: [u32], p: ptr<u32>)
+    requires xs.len > 0
+    requires lent(p, 1)
+{
+    xs[0] = 4000
+    p.store(3)
+}
+
+fn changed_by_another(p: ptr<u32>, all: u32)
+    requires all < 100
+    requires lent(p, 1)
+{
+    var heads = [0u32; 8]
+    for _ in 0..all
+        invariant forall h in heads: h <= all
+    {
+        p.store(2)
+        set(mut heads, p)
+    }
+}
+
+fn changed_by_a_closure(p: ptr<u32>, all: u32)
+    requires all < 100
+    requires lent(p, 1)
+{
+    var heads = [0u32; 8]
+    let change = || { heads[2] = 4000 }
+    for _ in 0..all
+        invariant forall h in heads: h <= all
+    {
+        p.store(2)
+        change()
+    }
+}
+
+fn main() { }
