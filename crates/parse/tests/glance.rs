@@ -146,3 +146,12 @@ fn a_glance_sees_the_items_the_parser_sees() {
     assert!(unread.len() * 50 < read, "{} of {} are not read:\n{}", unread.len(), files.len(), unread[..unread.len().min(20)].join("\n"));
     assert_eq!(word("abc"), dream_base::Symbol::intern("abc").stable_hash());
 }
+
+#[test]
+fn an_import_inside_of_a_function_is_seen_wherever_the_text_ends() {
+    let unseen: Vec<(usize, usize)> = (0..40).flat_map(|before| (0..100).map(move |after| (before, after))).filter(|&(before, after)| {
+        let text = format!("{}fn f() {{\n    use a.b\n}}\n{}", "\n".repeat(before), "\n".repeat(after));
+        !glance::glance(&text).unwrap().may_import_within
+    }).collect();
+    assert!(unseen.is_empty(), "{} not seen, the first {:?}", unseen.len(), unseen[0]);
+}

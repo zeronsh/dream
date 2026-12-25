@@ -363,20 +363,17 @@ impl Reader<'_> {
             let (open, mut close) = (open.lanes().below(n), close.lanes().below(n));
             let closing = close.count();
             if closing >= depth {
-                while close.any() {
+                for closed in 1..=closing {
                     let end = close.first();
                     close = close.without_first();
-                    depth -= 1;
-                    if depth + open.below(end).count() == 0 {
+                    if depth + open.below(end).count() == closed {
                         self.i += end + 1;
                         return Ok(());
                     }
                 }
-                depth += open.count();
-            } else {
-                depth += open.count();
-                depth -= closing;
             }
+            depth += open.count();
+            depth -= closing;
             self.i += n;
             if n < LANES {
                 match self.at(0) {
@@ -754,7 +751,7 @@ impl Reader<'_> {
         let mut from = 0;
         while from < self.n {
             let load = |k: usize| unsafe { Bytes::load(self.b.as_ptr().add(from + k)) };
-            let mut found = load(0).equal(b'u').and(load(1).equal(b's')).and(load(2).equal(b'e')).lanes().below(self.n - from);
+            let mut found = load(0).equal(b'u').and(load(1).equal(b's')).and(load(2).equal(b'e')).lanes().below(LANES.min(self.n - from));
             while found.any() {
                 if self.is_an_import_within(from + found.first()) {
                     return true;
