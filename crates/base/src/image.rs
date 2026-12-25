@@ -358,8 +358,8 @@ impl Note {
         read(file, 0, Note { magic: 0, tries: 0 }).ok().filter(|n| n.magic == Note::MAGIC).map_or(0, |n| n.tries)
     }
     fn write(file: &File, tries: u64) -> Result<()> {
-        file.set_len(0)?;
-        file.write_all_at(bytes_of(&Note { magic: Note::MAGIC, tries }), 0)
+        file.write_all_at(bytes_of(&Note { magic: Note::MAGIC, tries }), 0)?;
+        file.set_len(size_of::<Note>() as u64)
     }
 }
 

@@ -152,7 +152,7 @@ fn the_first_programs_are_made_before_the_image_is_there() {
 #[test]
 fn a_library_is_made_before_the_image_is_there() {
     let at = Installed::new("library-first");
-    std::fs::write(at.new_image(), []).unwrap();
+    std::fs::write(at.new_image(), given_up()).unwrap();
     std::fs::write(at.dir.join("one.dream"), "@trusted\n\npub foreign fn one(x: i32) -> i32 { x + 1 }\n").unwrap();
     for (name, mode) in [("one.a", "--debug"), ("one.a", "--release"), ("one.so", "--debug"), ("one.so", "--release")] {
         let mut c = Command::new(at.dir.join("bin/dream"));
@@ -255,9 +255,13 @@ fn an_image_that_cannot_be_written_is_left_out() {
     assert_eq!(at.builds("", false), wanted);
 }
 
+fn given_up() -> Vec<u8> {
+    [&b"dreamtry"[..], &3u64.to_le_bytes()].concat()
+}
+
 #[cfg(unix)]
 fn has_failed(at: &Installed) -> bool {
-    std::fs::read(at.new_image()).is_ok_and(|note| note == [&b"dreamtry"[..], &3u64.to_le_bytes()].concat())
+    std::fs::read(at.new_image()).is_ok_and(|note| note == given_up())
 }
 
 #[cfg(unix)]
@@ -357,7 +361,7 @@ fn a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere() {
 #[test]
 fn the_first_run_of_the_tests_of_a_program_leaves_out_those_of_std() {
     let at = Installed::new("first-tests");
-    std::fs::write(at.new_image(), []).unwrap();
+    std::fs::write(at.new_image(), given_up()).unwrap();
     std::fs::write(at.dir.join("one.dream"), "use std.lock.Lock\nuse std.task.TaskIo\n\ntest \"one\" { expect 1 + 1 == 2 }\n").unwrap();
     let run = Command::new(at.dir.join("bin/dream")).args(["test", "--no-cache", "one.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).output().unwrap();
     let said = String::from_utf8_lossy(&run.stderr);
