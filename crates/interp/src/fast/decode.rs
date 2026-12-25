@@ -22,6 +22,7 @@ opcodes! {
     SetEq SetNe SetUlt SetUle SetSlt SetSle SetEqI SetNeI SetUltI SetUgtI SetSltI SetSgtI
     Sel Sel4
     CkSAdd64 CkUAdd64 CkSSub64 CkUSub64 CkSAddI64 CkUAddI64 CkSMul64 CkUMul64 CkSAdd32 CkSSub32 CkGeneric
+    Ovf MulWide Carry
     SlotAddr ThreadPtr AddrX
     Ld8 Ld16 Ld32 Ld64 LdN Ldx8 Ldx32 Ldx64
     St8 St16 St32 St64 StN Stx8 Stx32 Stx64 MaskLd MaskSt
@@ -1164,7 +1165,22 @@ impl Dec<'_> {
                 let b = if block.is_some() { self.r(block) } else { 0 };
                 self.op(Opc::Ext, block.is_some() as u16, a, b, 0);
             }
-            Fma(..) | Ovf(..) | MulWide(..) | Carry(..) | Extract(..) | Insert(..) | Shuffle(..) | Reduce(..) | Digest(..) | Sha(..) => {
+            Ovf(o, a, b) => {
+                let (a, b) = (self.r(a), self.r(b));
+                self.op(Opc::Ovf, o as u16 | (ty.0 as u16) << 8, d, a, b);
+                self.op(Opc::Ext, 0, d2, 0, 0);
+            }
+            MulWide(signed, a, b) => {
+                let (a, b) = (self.r(a), self.r(b));
+                self.op(Opc::MulWide, signed as u16, d, a, b);
+                self.op(Opc::Ext, 0, d2, 0, 0);
+            }
+            Carry(subtracts, a, b, c) => {
+                let (a, b, c) = (self.r(a), self.r(b), self.r(c));
+                self.op(Opc::Carry, subtracts as u16, d, a, b);
+                self.op(Opc::Ext, 0, d2, c, 0);
+            }
+            Fma(..) | Extract(..) | Insert(..) | Shuffle(..) | Reduce(..) | Digest(..) | Sha(..) => {
                 self.generic(i, d);
                 self.code.ops.last_mut().unwrap().b = d2;
             }

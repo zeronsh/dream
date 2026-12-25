@@ -86,6 +86,15 @@ impl Vm<'_> {
                         }
                     };
                 }
+                macro_rules! two {
+                    ($e:expr) => {{
+                        let (first, second) = $e;
+                        reg!(i.a) = first;
+                        reg!((*pc.add(1)).a) = second as u64;
+                        pc = pc.add(2);
+                        continue;
+                    }};
+                }
                 macro_rules! bin32 {
                     ($f:expr) => {
                         set!($f(reg!(i.b) as u32, reg!(i.c) as u32) as u64)
@@ -287,6 +296,9 @@ impl Vm<'_> {
                         (v as u32, o)
                     }),
                     Opc::CkGeneric => ck!(sem::ovf(CkOp::ALL[(i.x & 255) as usize], Type((i.x >> 8) as u8).scalar_bits(), reg!(i.b), reg!(i.c))),
+                    Opc::Ovf => two!(sem::ovf(CkOp::ALL[(i.x & 255) as usize], Type((i.x >> 8) as u8).scalar_bits(), reg!(i.b), reg!(i.c))),
+                    Opc::MulWide => two!(sem::mul_wide(i.x != 0, reg!(i.b), reg!(i.c))),
+                    Opc::Carry => two!(sem::carry(i.x != 0, reg!(i.b), reg!(i.c), reg!((*pc.add(1)).b) & 1 != 0)),
                     Opc::SlotAddr => set!(sp.wrapping_add(i.b as i32 as i64 as u64)),
                     Opc::ThreadPtr => set!(tri!(self.thread_block())),
                     Opc::AddrX => set!(at_index!()),
