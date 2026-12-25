@@ -758,9 +758,13 @@ impl<'a> Checker<'a> {
         }
         out
     }
+    fn all_it_views(&mut self, t: Ty) -> Option<Viewed> {
+        let k = self.props(t);
+        (k & (props::V0 | props::V1) != 0 && k & props::COPIED_OWNERS == 0).then(|| Viewed::of(self.p, t)).filter(|v| !self.may_view_anything(&v.open.concat()))
+    }
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
-        let seen = (k & (props::V0 | props::V1) != 0 && k & props::COPIED_OWNERS == 0).then(|| Viewed::of(self.p, t)).filter(|v| !self.may_view_anything(&v.open.concat()));
+        let seen = self.all_it_views(t);
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_ref().filter(|_| i != OWNED)) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
@@ -1492,6 +1496,11 @@ impl<'a> Checker<'a> {
         let tokens = self.s.sets.get(set);
         tokens.iter().copied().find(|t| !self.permitted(*t, mask, in_closure))
     }
+    fn lies_where_none_is_viewed(&self, t: u32, seen: Option<&Viewed>) -> bool {
+        let (Token::Param { local, slot }, Some(seen)) = (self.s.tokens.all[t as usize], seen) else { return false };
+        let owner = self.b.locals[local].ty;
+        slot as usize == OWNED && seen.never_looks_into(self.p, owner) && !(self.p.is_trusted(self.def) && flow::keeps_own_address(self.p, owner))
+    }
     fn permitted(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
         match self.s.tokens.all[t as usize] {
             Token::Caller { alloc } => in_closure || self.allows_service_memory(mask, alloc),
@@ -1540,13 +1549,18 @@ impl<'a> Checker<'a> {
     fn is_written_in_c(&self) -> bool {
         self.sig.is_some_and(|s| s.c == Some(CFn::Imported))
     }
-    pub fn check_sink(&mut self, v: Val, sink: Sink, e: ExprId, failing: bool) {
+    pub fn check_sink(&mut self, v: Val, sink: Sink, out: Ty, e: ExprId, failing: bool) {
         if self.is_written_in_c() {
             return;
         }
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
-            if let Some(t) = self.first_forbidden(set, sink[slot] | shown, false) {
+            let mask = sink[slot] | shown;
+            if self.first_forbidden(set, mask, false).is_none() {
+                continue;
+            }
+            let seen = if slot == OWNED { None } else { self.all_it_views(out) };
+            if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !self.permitted(*t, mask, false) && !self.lies_where_none_is_viewed(*t, seen.as_ref())) {
                 return if failing { self.report_error_escape(t, e) } else { self.report_escape(t, self.result_span(e), "the result") };
             }
         }
@@ -1642,7 +1656,15 @@ impl<'a> Checker<'a> {
         let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if self.born_in_run(handler.0)));
         for (set, mask, is_owned) in [(v.owned, sink[OWNED] | any & source(own.min(flow::MAX_PARAMS - 1), DEEP), true), (v.top, any, false), (v.deep, any, false)] {
             let forbidden = |t: &u32| !(!in_closure && self.stays_in_its_type(*t, sink[DEEP])) && !(in_closure && self.was_handed(*t, own, mask)) && !lies_at_home.is_some_and(|home| *t == home || is_owned && self.lies_with(*t, home)) && !self.permitted_outside(*t, mask, in_closure) && !(in_closure && (self.permitted_in_callback(*t, mask) || checked_at_the_end && self.ends_with_run(*t)));
-            let refused: Vec<u32> = self.s.sets.get(set).iter().copied().filter(forbidden).collect();
+            let mut refused: Vec<u32> = self.s.sets.get(set).iter().copied().filter(forbidden).collect();
+            if !in_closure && !is_owned && !refused.is_empty() {
+                let content = match self.b.locals[l].ty.kind() {
+                    TyKind::Slice(x) => x,
+                    _ => self.b.locals[l].ty,
+                };
+                let seen = self.all_it_views(content);
+                refused.retain(|t| !self.lies_where_none_is_viewed(*t, seen.as_ref()));
+            }
             if let Some(t) = refused.iter().find(|t| in_closure && matches!(self.s.tokens.all[**t as usize], Token::Loan { .. })).or(refused.first()) {
                 return self.report_stored(*t, l, span);
             }

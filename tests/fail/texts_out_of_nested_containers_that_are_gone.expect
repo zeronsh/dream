@@ -1,0 +1,45 @@
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/texts_out_of_nested_containers_that_are_gone.dream:22:5
+   |
+20 |     let text = "a,b".to_string()
+   |         ---- local variable
+21 |     let s = made(text)
+   |                  ---- borrowed here
+22 |     cell(s)
+   |     ^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `notes`, which ends here
+  --> tests/fail/texts_out_of_nested_containers_that_are_gone.dream:29:5
+   |
+28 |     let notes: Vec<Note> = [Note { words: ["a".to_string()] }]
+   |         ----- local variable
+29 |     word(notes)
+   |     ^^^^^^^^^^^
+   |          |
+   |          borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/texts_out_of_nested_containers_that_are_gone.dream:36:5
+   |
+35 |     let v: Vec<Vec<i32>> = [[65]]
+   |         - local variable
+36 |     bytes(v)
+   |     ^^^^^^^^
+   |           |
+   |           borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `s`, which ends here
+  --> tests/fail/texts_out_of_nested_containers_that_are_gone.dream:43:5
+   |
+42 |     let s = made("a,b")
+   |         - local variable
+43 |     row(s)
+   |     ^^^^^^
+   |         |
+   |         borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+4 errors; `dream explain E0504` tells more

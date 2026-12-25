@@ -1440,7 +1440,8 @@ impl<'a> Checker<'a> {
                 if let Some(f) = self.flow
                     && (failing || self.when == Leaving::Anyhow)
                 {
-                    self.check_sink(v, if failing { f.error } else { f.result }, e, failing);
+                    let out = self.sig.map_or(Ty::ERROR, |s| if failing { Ty::error_set(&s.fails) } else { s.ret });
+                    self.check_sink(v, if failing { f.error } else { f.result }, out, e, failing);
                     if failing {
                         self.check_error_sources(v, e);
                     }
@@ -1537,7 +1538,7 @@ impl<'a> Checker<'a> {
         let val = if self.is_place(v) && !self.is_copy(self.ty(v)) { self.place_value(v) } else { self.expr(v) };
         let known = self.diags.len();
         if let (Some(f), true) = (self.flow, self.reach) {
-            self.check_sink(val, f.item, v, false);
+            self.check_sink(val, f.item, self.ty(v), v, false);
             self.check_result_sources(val, v, None);
         }
         let kept = self.diags.len() == known;

@@ -1135,6 +1135,32 @@ impl<'p> Flows<'p> {
 fn is_open(t: Ty) -> bool {
     !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Ptr(_) | TyKind::Error)
 }
+pub fn keeps_own_address(p: &Program, t: Ty) -> bool {
+    let is_address = |t: Ty| matches!(t.kind(), TyKind::Ptr(_));
+    let mut work = vec![t];
+    let mut next = 0;
+    while let Some(&t) = work.get(next) {
+        let of_std = match t.kind() {
+            TyKind::Adt(d, args) => p.is_std(d) && !args.iter().any(|a| is_address(*a)),
+            _ => false,
+        };
+        let mut hidden = is_address(t) || work.len() > MOST_TYPES;
+        parts(p, t, &mut |x| match x.kind() {
+            TyKind::Ptr(behind) if of_std => _ = (!work.contains(&behind)).then(|| work.push(behind)),
+            _ => hidden |= is_address(x),
+        });
+        parts(p, t, &mut |x| {
+            if !is_address(x) && !work.contains(&x) {
+                work.push(x);
+            }
+        });
+        if hidden {
+            return true;
+        }
+        next += 1;
+    }
+    false
+}
 fn leads_nowhere(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| p.is_address_of_c(d)) || is_plain(p, t) && !keeps_an_address(p, t)
 }
