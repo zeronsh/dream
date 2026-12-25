@@ -1202,6 +1202,14 @@ impl<'p> Ops<'p> {
             w.calls.push(Watched { to: def, path, args: args.to_vec(), in_a_step: w.in_a_step });
         }
     }
+    pub fn may_call_anything(&mut self) {
+        let family = self.watch.as_ref().map_or(vec![], |w| w.family.clone());
+        for d in family {
+            let Some(b) = self.sh.p.body(d) else { continue };
+            let args: Vec<T> = b.params.iter().map(|l| self.fresh(b.locals[*l].ty, sym::EMPTY)).collect();
+            self.watched(d, &args);
+        }
+    }
     pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
         let p = self.sh.p;
         self.watched(def, args);
