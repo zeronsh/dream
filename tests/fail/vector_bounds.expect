@@ -3,9 +3,9 @@ error[E0700]: cannot prove what `load` requires
    |
  1 | fn short(xs: [u8]) -> Simd<u8, 16> { Simd.load(xs) }
    |                                      ^^^^^^^^^^^^^
-  --> std/simd.dream:21:18
+  --> std/simd.dream:22:18
    |
-21 |         requires xs.len >= N
+22 |         requires xs.len >= N
    |                  ----------- required here
    = missing: `xs.len >= N`
    = counterexample, as far as is known here: xs.len = 0, N = 16
@@ -15,9 +15,9 @@ error[E0700]: cannot prove what `store` requires
    |
  2 | fn stored(v: Simd<u8, 16>, mut xs: [u8]) { v.store(mut xs) }
    |                                            ^^^^^^^^^^^^^^^
-  --> std/simd.dream:27:18
+  --> std/simd.dream:28:18
    |
-27 |         requires xs.len >= N
+28 |         requires xs.len >= N
    |                  ----------- required here
    = missing: `xs.len >= N`
    = counterexample, as far as is known here: xs.len = 0, N = 16
@@ -27,9 +27,9 @@ error[E0700]: cannot prove what `lane` requires
    |
  3 | fn lane(v: Simd<u8, 16>, i: usize) -> u8 { v.lane(i) }
    |                                            ^^^^^^^^^
-  --> std/simd.dream:33:18
+  --> std/simd.dream:34:18
    |
-33 |         requires i < N
+34 |         requires i < N
    |                  ----- required here
    = missing: `i < N`
    = counterexample, as far as is known here: i = 16, N = 16
@@ -39,9 +39,9 @@ error[E0700]: cannot prove what `compress_into` requires
     |
   4 | fn packed(v: Simd<u8, 16>, mut xs: [u8]) -> usize { v.compress_into(v, mut xs) }
     |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
-   --> std/simd.dream:181:18
+   --> std/simd.dream:182:18
     |
-181 |         requires out.len >= N
+182 |         requires out.len >= N
     |                  ------------ required here
     = missing: `xs.len >= N`
     = counterexample, as far as is known here: xs.len = 0, N = 16
@@ -51,9 +51,9 @@ error[E0700]: cannot prove what `store_where` requires
     |
   5 | fn chosen(v: Simd<u8, 16>, mut xs: [u8]) { v.store_where(v, mut xs) }
     |                                            ^^^^^^^^^^^^^^^^^^^^^^^^
-   --> std/simd.dream:201:18
+   --> std/simd.dream:202:18
     |
-201 |         requires xs.len >= N
+202 |         requires xs.len >= N
     |                  ----------- required here
     = missing: `xs.len >= N`
     = counterexample, as far as is known here: xs.len = 0, N = 16
@@ -63,9 +63,9 @@ error[E0700]: cannot prove what `slide` requires
     |
   6 | fn slid(v: Simd<u8, 16>, by: usize) -> Simd<u8, 16> { v.slide(v, by) }
     |                                                       ^^^^^^^^^^^^^^
-   --> std/simd.dream:167:18
+   --> std/simd.dream:168:18
     |
-167 |         requires by <= N
+168 |         requires by <= N
     |                  ------- required here
     = missing: `by <= N`
     = counterexample, as far as is known here: by = 17, N = 16
