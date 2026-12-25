@@ -336,6 +336,9 @@ impl<'a> Checker<'a> {
     fn owned_field(&self, e: ExprId) -> Option<String> {
         let e = self.value_of(e);
         let TyKind::Adt(d, _) = self.ty(e).kind() else { return None };
+        if let ExprKind::Propagate { .. } = self.b.exprs[e].kind {
+            return None;
+        }
         let adt = self.p.adts.get(&d)?;
         let owned = |t: Ty| match t.kind() {
             TyKind::Str => Some(("String".to_string(), ".to_string()")),

@@ -1,0 +1,20 @@
+enum Shown { Text(str), Number(i64) }
+
+enum Trouble { Odd(str) }
+
+fn shown(text: str) -> Shown
+    fails Trouble
+{
+    if text.len % 2 == 1 { fail Odd(text) }
+    Shown.Text("even")
+}
+
+fn read(n: i64) -> Shown
+    needs Alloc
+    fails Trouble
+{
+    let mine: String = "[{n}]"
+    shown(mine)?
+}
+
+fn main() {}
