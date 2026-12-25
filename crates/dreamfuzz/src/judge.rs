@@ -121,14 +121,18 @@ pub fn probed(std: &Std, text: &str, seed: u64) -> Verdict {
         let Some(d) = debug.difference(&facts) else { return Ok(Verdict::Discarded) };
         Ok(Verdict::Failed(Failure { signature: "probe".into(), detail: format!("{}\n{}", checked.disproved(&said).join("\n"), d.detail) }))
     };
-    run().unwrap_or_else(rejected)
+    run().unwrap_or_else(|r| if is_not_part_yet(&r) { Verdict::Discarded } else { rejected(r) })
+}
+
+fn is_not_part_yet(r: &Rejected) -> bool {
+    r.errors().all(|d| d.code == "E0900" && d.msg.starts_with(ITERATORS_UNDER_HANDLERS))
 }
 
 impl Trial<'_> {
     pub fn judge(&self, text: &str) -> Verdict {
         match self.compare(text) {
             Ok(v) => v,
-            Err(r) if self.expected.is_some() && r.errors().all(|d| d.code == "E0900" && d.msg.starts_with(ITERATORS_UNDER_HANDLERS)) => Verdict::Discarded,
+            Err(r) if self.expected.is_some() && is_not_part_yet(&r) => Verdict::Discarded,
             Err(r) => rejected(r),
         }
     }
