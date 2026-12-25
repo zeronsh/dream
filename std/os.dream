@@ -1,6 +1,6 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android,
+    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, is_linear, mut_slice_from_raw, on_android,
     on_bsd, on_freebsd, on_macos, on_wasm, on_windows, ptr_set, simd_load, slice_from_raw,
     slice_ptr, str_from_bytes, thread_ptr
 }
@@ -682,14 +682,17 @@ pub service Fs {
     {
         fail NotSupported
     }
+    @never_loses("T")
     fn with_temporary_dir<T, E>(body: once fn(String) -> T fails E, name: str = "dream") -> T
         needs Alloc
         fails E, IoError
     {
         let folder = Fs.create_temporary_dir(name)?
         let done = try body(folder.clone())
-        Fs.remove_all(folder) else {}
-        done?
+        let removed = try Fs.remove_all(folder)
+        let done = done?
+        if !is_linear<T>() && removed is Err(e) && !(e is NotFound) { fail e }
+        done
     }
     fn lock(file: File, shared: bool = false)
         fails IoError
@@ -929,12 +932,16 @@ pub service Fs {
     fn exists(path: str) -> bool {
         try Fs.info(path) is Ok(_)
     }
-    fn is_dir(path: str) -> bool {
+    fn kind(path: str) -> Option<FileKind>
+        fails IoError
+    {
         match try Fs.info(path) {
-            Ok(info) => info.kind is Directory
-            Err(_) => false
+            Ok(info) => Some(info.kind)
+            Err(NotFound | NotADirectory) => None
+            Err(e) => fail e
         }
     }
+    fn is_dir(path: str) -> bool { try Fs.kind(path) is Ok(Some(Directory)) }
     fn load(path: str) -> Vec<u8>
         needs Alloc
         fails IoError

@@ -41,6 +41,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use regions::{Homes, Leaving, Outlives, VARIANT};
 
+pub fn is_linear(p: &Program, t: Ty) -> bool {
+    props::Props::default().of(p, t) & (props::LINEAR | props::STORES_LINEAR) != 0
+}
+
 pub struct Borrow<'p> {
     id: u64,
     program: &'p Program,

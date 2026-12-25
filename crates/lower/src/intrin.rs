@@ -325,6 +325,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let c = resolve::is_copy(self.cx.p, t0);
                 self.b.iconst(Type::B1, c as i64)
             }
+            I::IsLinear => {
+                let c = dream_borrow::is_linear(self.cx.p, t0);
+                self.b.iconst(Type::B1, c as i64)
+            }
             I::OwnsMemory => {
                 let owns = self.frees_all() && self.cx.owns_in_place(t0);
                 self.b.iconst(Type::B1, owns as i64)

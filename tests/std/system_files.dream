@@ -33,6 +33,46 @@ test "temporary folders are for us alone, never the same and gone afterwards" {
     expect failing is Err(NotFound) && !Fs.exists(kept)
 }
 
+test "a temporary folder that stays is told, what the work itself said comes first" {
+    provide Fs = OsFs {}
+    let told = |is_late: bool| {
+        var own = String.new()
+        let done = try Fs.with_temporary_dir(|root| {
+            own = root.clone()
+            Fs.create_dir("{root}/held")?
+            Fs.write_text("{root}/held/file", "x")?
+            Fs.set_mode("{root}/held", 0o500)?
+            if is_late { fail IoError.TimedOut }
+            "done".to_string()
+        })
+        let stays = Fs.exists(own)
+        Fs.set_mode("{own}/held", 0o700) else {}
+        Fs.remove_all(own) else {}
+        (move done, stays)
+    }
+    let (failed, _) = told(true)
+    expect failed is Err(TimedOut)
+    let (done, stays) = told(false)
+    expect stays == (done is Err(PermissionDenied | NotEmpty)) && stays == !(done is Ok(_))
+    let gone = Fs.with_temporary_dir(|root| { Fs.remove_all(root)?; 7 })?
+    expect gone == 7
+}
+
+test "nothing there is not the same as no answer" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        Fs.create_dir("{root}/closed")?
+        Fs.write_text("{root}/closed/file", "x")?
+        expect Fs.kind(root)? is Some(Directory) && Fs.kind("{root}/closed/file")? is Some(Regular)
+        expect Fs.kind("{root}/none")? is None && Fs.kind("{root}/closed/file/x")? is None
+        Fs.set_mode("{root}/closed", 0)?
+        let answer = try Fs.kind("{root}/closed/file")
+        Fs.set_mode("{root}/closed", 0o700)?
+        expect answer is Err(PermissionDenied) || answer is Ok(Some(Regular))
+        expect !Fs.is_dir("{root}/closed/file") && Fs.is_dir("{root}/closed")
+    })?
+}
+
 test "a temporary file has no name" {
     provide Fs = OsFs {}
     let file = Fs.create_temporary_file()?

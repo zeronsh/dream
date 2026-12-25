@@ -1993,7 +1993,12 @@ fn open_shards<A: Actor>(door: Door, folder: str, folders: [String], move found:
 {
     for i in 0..door.shards {
         if door.shards == 1 { break }
-        if !found.is_new && !Fs.is_dir(folders[i]) {
+        let is_missing = match try Fs.info(folders[i]) {
+            Ok(info) => !(info.kind is Directory)
+            Err(NotFound) => true
+            Err(e) => fail Disk(e)
+        }
+        if !found.is_new && is_missing {
             fail Unfit { why: "`{folders[i]}`, which holds a part of the actors, is missing" }
         }
         make_folder(folders[i])?

@@ -28,6 +28,9 @@ pub fn is_hidden<S>() -> bool
 @intrinsic("is_copy")
 pub fn is_copy<T>() -> bool
 
+@intrinsic("is_linear")
+pub fn is_linear<T>() -> bool
+
 @intrinsic("ptr_load")
 pub fn ptr_load<T>(p: ptr<T>) -> T
     requires ready(p, 1)
