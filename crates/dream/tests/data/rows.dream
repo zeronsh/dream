@@ -1,0 +1,29 @@
+struct Row { key: u64, rest: [u64; 7] }
+
+const ROWS: usize = 262_144
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    var rows: Vec<Row> = Vec.with_capacity(ROWS)
+    var x = 7u64
+    for i in 0..ROWS as u64 {
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        rows.push(Row { key: x >> 44, rest: [i; 7] })
+    }
+    match args[1] {
+        "order" => rows.sort_by(|a, b| a.key.cmp(b.key).then(a.rest[3].cmp(b.rest[3])))
+        "turned" => {
+            rows.sort_by(|a, b| b.key.cmp(a.key))
+            rows.reverse()
+            rows.sort_by(|a, b| a.key.cmp(b.key).then(a.rest[0].cmp(b.rest[0])))
+        }
+        _ => rows.sort_by_key(|r| r.key)
+    }
+    var right = 0usize
+    for i in 1..rows.len {
+        let (a, b) = (rows[i - 1], rows[i])
+        if a.key < b.key || a.key == b.key && a.rest[6] < b.rest[6] { right += 1 }
+    }
+    Out.println("{right}")
+}

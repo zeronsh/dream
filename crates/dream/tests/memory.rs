@@ -147,6 +147,17 @@ fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
 }
 
 #[test]
+fn a_stable_sort_has_room_aside_for_half_of_the_values() {
+    for mode in ["--debug", "--release"] {
+        let program = built("rows", mode);
+        for case in ["order", "turned", "key"] {
+            let ran = ran_in(46 << 20, &program, &[case]);
+            assert!(ran.status.success() && ran.stdout == b"262143\n", "{mode} {case}: {} {}{}", ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        }
+    }
+}
+
+#[test]
 fn a_checked_program_reserves_much_and_keeps_little() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reserved");
     std::fs::create_dir_all(&folder).unwrap();
