@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand, Place};
-use crate::flow;
+use crate::flow::{self, Flows};
 use crate::path::{Path, Step};
 use crate::props;
 use crate::sets::Set;
@@ -497,7 +497,7 @@ impl<'a> Checker<'a> {
         let name = |i: usize| self.root_text(self.b.params[i].0);
         let source = source.trailing_zeros() as usize;
         let copy = "store an owned copy (`.to_string()`, `.clone()`) or an index";
-        if self.checks_contract && into == 0 && flow::Flows::contract(self.p, self.def).1 {
+        if self.checks_contract && into == 0 && Flows::contract(self.p, self.def).1 {
             return d.note(format!("a handler keeps only what is moved into it: `move {}` in the service and here; otherwise {copy}", name(source)));
         }
         let listed = self.flow.filter(|_| into >= Origin::ERROR || source as u32 == into).and_then(|f| f.sources(into)).unwrap_or(0);
@@ -826,7 +826,7 @@ impl<'a> Checker<'a> {
         let msg = if is_callback { format!("{name} and {callee} would grow or free the same memory with different `Alloc`s: {origin}") } else { format!("{callee} may grow or free the memory of {name}, but {origin}") };
         let d = self.label_regions(Diag::error("E0519", self.span(op.expr), msg), foreign);
         self.report(d.note(if is_callback {
-            "an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both".into()
+            "an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller".into()
         } else {
             format!("an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create {name} inside of it, or go on with a copy (`.clone()`)")
         }));
@@ -843,6 +843,10 @@ impl<'a> Checker<'a> {
             Some(l) => (self.b.locals[l].span, format!("`{}` gets", self.b.locals[l].name)),
             None => (self.span(e), "this hands out".into()),
         };
+        if !Flows::contract(self.p, self.def).1 {
+            let d = Diag::error("E0519", span, format!("{what} memory of a kept callback, which may be from another `Alloc` than the caller's, and the trait does not tell callers of it"));
+            return self.report(d.note("write `needs Alloc` in the type of the callback and on the method, then it works with the `Alloc` of its caller, or hand out a copy (`.clone()`)"));
+        }
         let d = Diag::error("E0519", span, format!("{what} memory of the handler, which may be from another `Alloc` than the caller's"));
         self.report(d.note("the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method"));
     }

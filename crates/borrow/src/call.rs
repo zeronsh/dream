@@ -236,7 +236,7 @@ impl<'a> Checker<'a> {
             let own = site.services;
             let services = self.union(own, site.ties);
             let given: Vec<GivenClosure> = list.iter().enumerate().filter_map(|(i, a)| self.closure_in(a.value).map(|(c, owned)| (i, c, owned, contract.callbacks.get(i).and_then(|c| c.clone())))).collect();
-            let homes = |c: &mut Self| c.homes_given(callee, &contract, sig, targs, list, first);
+            let homes = |c: &mut Self, wide: bool| c.homes_given(callee, &contract, sig, targs, list, first, wide);
             self.asked.retain(|a| a.0 != e);
             if let Some(t) = self.awaits(sig, targs)
                 && self.makes_the_answer(callee, sig, first)
@@ -318,10 +318,12 @@ impl<'a> Checker<'a> {
         if matches!(self.b.exprs[e].kind, ExprKind::Call { jumps: true, .. }) {
             self.check_jump(e, first);
         }
-        let homes = self.homes_given(callee, &contract, sig, targs, list, first);
+        let wide = self.props(self.ty(e)) & props::HOLDS_RUNS != 0 || (first..self.pending.len()).any(|i| self.pending[i].mode != Mode::Read && self.props(self.pending[i].ty) & props::HOLDS_RUNS != 0);
+        let homes = self.homes_given(callee, &contract, sig, targs, list, first, wide);
         let known = self.diags.len();
         let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, homes);
-        if self.diags.len() == known {
+        let span = self.span(e);
+        if self.diags.len() == known && !self.reported.iter().any(|r| r.1 == span) {
             self.check_homes(callee, sig, list, first);
             self.give_to_services(callee, sig, targs, first, self.span(e));
         }
@@ -976,11 +978,11 @@ impl<'a> Checker<'a> {
             let known = self.mask(known, self.ty(e));
             ok = self.join(ok, known);
         }
-        if k & props::GROWS != 0 {
+        if k & (props::GROWS | props::HOLDS_RUNS) != 0 {
             let of_result = makers.as_ref().map_or(homes, |all| all.iter().fold(Set::EMPTY, |a, op| self.union(a, op.val.home)));
             ok.home = self.union(ok.home, of_result);
         }
-        if fails_with_views && self.props(fails) & props::GROWS != 0 {
+        if fails_with_views && self.props(fails) & (props::GROWS | props::HOLDS_RUNS) != 0 {
             err.home = self.union(err.home, homes);
         }
         let names_refs = |i: usize| contract.refs.checked_shr((i - first) as u32).is_some_and(|r| r & 1 != 0);
@@ -1176,7 +1178,7 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn handed_to_closure(&mut self, given: &[GivenClosure], made: &[Val], k: usize, first: usize, (services, own): (Set, Set), homes: &dyn Fn(&mut Self) -> Set) -> Vec<Val> {
+    fn handed_to_closure(&mut self, given: &[GivenClosure], made: &[Val], k: usize, first: usize, (services, own): (Set, Set), homes: &dyn Fn(&mut Self, bool) -> Set) -> Vec<Val> {
         let (_, c, _, Some(cb)) = &given[k] else { return vec![] };
         let is_once = self.b.closures[*c].kind == FnKind::Once;
         let held: Vec<Val> = given.iter().map(|g| self.pending[first + g.0].val).collect();
@@ -1184,7 +1186,7 @@ impl<'a> Checker<'a> {
             self.pending[first + g.0].val = if j == k && is_once { Val::NONE } else { made[j] };
         }
         let alloc = self.alloc_region();
-        let homes = homes(self);
+        let homes = [homes(self, false), homes(self, true)];
         let mut handed = vec![];
         for (q, a) in self.b.closures[*c].params.iter().zip(&cb.params) {
             let t = self.b.locals[q.local].ty;
@@ -1192,7 +1194,12 @@ impl<'a> Checker<'a> {
             let v = self.gather_all(&a.from, t, &site, false);
             let owned = self.gather_all(&a.from, t, &Site { services: own, ..site }, false).owned;
             let v = Val { owned, ..v };
-            handed.push(Val { home: if self.props(t) & props::GROWS != 0 { homes } else { Set::EMPTY }, ..v });
+            let home = match self.props(t) {
+                k if k & props::HOLDS_RUNS != 0 => homes[1],
+                k if k & props::GROWS != 0 => homes[0],
+                _ => Set::EMPTY,
+            };
+            handed.push(Val { home, ..v });
         }
         for (g, v) in given.iter().zip(held) {
             self.pending[first + g.0].val = v;

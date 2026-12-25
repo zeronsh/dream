@@ -26,17 +26,17 @@ fn started<T>(move x: T, f: fn(mut T)) -> T {
 
 trait Maker {
     type It
-    fn it(self) -> Self.It
+    fn it(self) -> Self.It needs Alloc
     fn go(self, mut it: Self.It) -> u64
 }
-struct Makes<I> { it: move fn() -> I }
+struct Makes<I> { it: move fn() -> I needs Alloc }
 impl<I: Iter<u64>> Maker for Makes<I> {
     type It = I
-    fn it(self) -> I { (self.it)() }
+    fn it(self) -> I needs Alloc { (self.it)() }
     fn go(self, mut it: I) -> u64 { it.next() else { 0 } }
 }
 @noinline
-fn made<T: Maker>(m: T) -> (u64, u64) {
+fn made<T: Maker>(m: T) -> (u64, u64) needs Alloc {
     var a = m.it()
     var b = m.it()
     _ = m.go(mut a)
@@ -69,11 +69,12 @@ impl<G> Turner<G> for By<G> {
 }
 fn via<G>(r: any Turner<G>, move a: G, move b: G) -> (G, G) needs Alloc { r.go(move a, move b) }
 
-service Runner<G> { fn go(move a: G, move b: G) -> (G, G) from (a, b) }
-struct Keeps<G> { f: move fn(mut G) }
+service Runner<G> { fn go(move a: G, move b: G) -> (G, G) from (a, b, Alloc) needs Alloc }
+struct Keeps<G> { f: move fn(mut G) needs Alloc }
 impl<G> Runner<G> for Keeps<G> {
     fn go(self, move a: G, move b: G) -> (G, G)
-        from (a, b) {
+        from (a, b, Alloc)
+        needs Alloc {
         var (x, y) = (move a, move b)
         (self.f)(mut x)
         (self.f)(mut y)

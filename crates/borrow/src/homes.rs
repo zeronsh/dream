@@ -22,9 +22,6 @@ impl<'a> Checker<'a> {
         let stored = crate::shared::storable(self.p, self.props_for(t), t);
         self.props(stored) & props::GROWS != 0
     }
-    fn hands_grown(&mut self, t: Ty) -> bool {
-        self.props(t) & props::HANDS != 0 || self.shares_grown(t)
-    }
     fn home_of(&mut self, op: &Operand) -> Set {
         if op.mode != Mode::Read || !self.shares_grown(op.ty) {
             return op.val.home;
@@ -59,12 +56,15 @@ impl<'a> Checker<'a> {
             self.rehome(r, Set::EMPTY, homes, &mut vec![]);
         }
     }
-    fn unannounced(&self, shared: u32, homes: Set, known: Set) -> Option<u32> {
+    fn unannounced(&mut self, shared: u32, homes: Set, known: Set) -> Option<u32> {
         if known.is_empty() {
             return None;
         }
         let of_caller = |t: Token| matches!(t, Token::Param { .. } | Token::Caller { alloc: true });
         let is_param = self.b.params.contains(&LocalId(shared));
+        if let Some(t) = self.s.sets.get(homes).to_vec().into_iter().find(|t| self.is_from_hidden_runs(*t)) {
+            return Some(t);
+        }
         let known = self.s.sets.get(known);
         let from_param = |t: &u32| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if self.b.params.contains(&local));
         let is_param = is_param || known.iter().all(from_param);
@@ -99,28 +99,61 @@ impl<'a> Checker<'a> {
             return self.alloc_region();
         }
         let is_callback = self.is_callback(self.b.locals[l].ty);
-        if mode == Mode::Read && !is_callback && !self.hands_grown(self.b.locals[l].ty) {
+        let shares = mode == Mode::Read && !is_callback && self.shares_grown(self.b.locals[l].ty);
+        let holds_runs = mode == Mode::Read && !is_callback && !shares && self.runs_of(self.b.locals[l].ty) != 0;
+        if mode == Mode::Read && !is_callback && !shares && !holds_runs {
             return Set::EMPTY;
         }
         let (contract, is_handler) = Flows::contract(self.p, self.def);
+        if holds_runs && !self.is_handler_self(l) {
+            let is_checked = self.needs_alloc(self.p.fns.get(&contract)) && self.hidden_runs(l) == 0;
+            return self.token(if is_checked { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } });
+        }
         let declared = self.needs_alloc(self.p.fns.get(&contract));
         let in_current = match is_handler {
             true if self.takes_over() => declared || self.needs_alloc(self.sig),
             true => declared != self.is_handler_self(l),
-            false => declared && (mode != Mode::Read || self.callers_know(contract, l, props::SHARED | props::HANDS)) || is_callback,
+            false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
         };
         let in_current = in_current && !(self.homes.is_some() && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
     }
 
-    fn callers_know(&mut self, contract: DefId, l: LocalId, bits: u32) -> bool {
+    fn runs_of(&mut self, t: Ty) -> u32 {
+        self.props(t) & props::HOLDS_RUNS
+    }
+    fn runs_declared(&mut self, sig: Option<&FnSig>, at: usize) -> u32 {
+        let Some(q) = sig.and_then(|s| s.params.get(at)) else { return 0 };
+        if !q.ty.has(flags::PARAM) {
+            return self.s.props.of(self.p, q.ty) & props::HOLDS_RUNS;
+        }
+        self.s.props.within(sig.unwrap().generics.bounds.clone()).of(self.p, q.ty) & props::HOLDS_RUNS
+    }
+    fn hidden_runs(&mut self, l: LocalId) -> u32 {
+        let (contract, is_handler) = Flows::contract(self.p, self.def);
+        let Some(at) = self.param_index(l).filter(|_| contract != self.def) else { return 0 };
+        let runs = self.runs_of(self.b.locals[l].ty);
+        if runs == 0 || is_handler && at == 0 {
+            return runs;
+        }
+        let at = at - is_handler as usize;
+        runs & !self.runs_declared(self.p.fns.get(&contract), at)
+    }
+    pub fn is_from_hidden_runs(&mut self, t: u32) -> bool {
+        match self.s.tokens.all[t as usize] {
+            Token::Param { local, .. } if self.b.locals[local].kind == LocalKind::Param(Mode::Read) => self.hidden_runs(local) & props::GIVES_GROWN != 0,
+            _ => false,
+        }
+    }
+
+    fn callers_know(&mut self, contract: DefId, l: LocalId) -> bool {
         let (Some(sig), Some(at)) = (self.p.fns.get(&contract), self.param_index(l)) else { return true };
         if contract == self.def {
             return true;
         }
         let Some(declared) = sig.params.get(at) else { return true };
         let mut told = self.s.props.within(sig.generics.bounds.clone());
-        told.of(self.p, declared.ty) & bits != 0
+        told.of(self.p, declared.ty) & props::SHARED != 0
     }
 
     fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
@@ -134,27 +167,30 @@ impl<'a> Checker<'a> {
     }
 
     fn callback_reaches(&mut self, t: Ty) -> bool {
+        !self.is_handed_as_kept(t) && (self.callback_gives(t) || self.changes_grown(t))
+    }
+    fn is_handed_as_kept(&self, t: Ty) -> bool {
         let none = Generics::default();
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Owned && self.is_handed_over(ft.needs))
+    }
+    fn callback_gives(&mut self, t: Ty) -> bool {
         if let TyKind::Closure(_, i, _) = t.kind() {
             let Some(c) = self.b.closures.raw.get(i as usize) else { return true };
-            return self.grows(c.ret, Mode::Read) || c.fails.iter().any(|t| self.grows(*t, Mode::Read)) || self.changes_grown(t);
+            return self.grows(c.ret, Mode::Read) || c.fails.iter().any(|t| self.grows(*t, Mode::Read));
         }
-        match flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
-            Some(ft) if ft.kind == FnKind::Owned && self.is_handed_over(ft.needs) => false,
-            Some(ft) => self.grows(ft.ret, Mode::Read) || ft.fails.iter().any(|t| self.grows(*t, Mode::Read)) || self.changes_grown(t),
-            None => false,
-        }
-    }
-    fn fills(&mut self, t: Ty) -> bool {
-        !matches!(t.kind(), TyKind::Closure(..)) && self.props(t) & props::FILLS != 0
+        let none = Generics::default();
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| self.grows(ft.ret, Mode::Read) || ft.fails.iter().any(|t| self.grows(*t, Mode::Read)))
     }
     fn changes_grown(&mut self, t: Ty) -> bool {
         let none = Generics::default();
         if let TyKind::Closure(_, i, _) = t.kind() {
             let Some(c) = self.b.closures.raw.get(i as usize) else { return true };
-            return c.params.iter().any(|q| self.hands_on(self.b.locals[q.local].ty, q.mode));
+            return c.params.iter().any(|q| self.is_changed(self.b.locals[q.local].ty, q.mode));
         }
-        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| self.hands_on(q.1, q.0)))
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| self.is_changed(q.1, q.0)))
+    }
+    fn is_changed(&mut self, t: Ty, mode: Mode) -> bool {
+        self.hands_on(t, mode) || self.runs_of(t) != 0
     }
 
     fn handed_by_service(&mut self, service: Ty) -> Set {
@@ -179,27 +215,27 @@ impl<'a> Checker<'a> {
         }
         homes
     }
-    fn homes_of_operands(&mut self, list: &[Arg], first: usize) -> Set {
+    fn homes_of_operands(&mut self, list: &[Arg], first: usize, runs: u32) -> Set {
         let mut homes = Set::EMPTY;
         for (i, a) in list.iter().enumerate() {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
             let home = self.home_of(&op);
-            if !home.is_empty() && !self.is_callback_operand(&op) && self.hands_on(op.ty, a.mode) {
+            if !home.is_empty() && !self.is_callback_operand(&op) && (self.hands_on(op.ty, a.mode) || self.runs_of(op.ty) & runs != 0) {
                 homes = self.union(homes, home);
             }
         }
         homes
     }
     fn hands_on(&mut self, t: Ty, mode: Mode) -> bool {
-        if mode == Mode::Read { self.hands_grown(t) } else { self.grows(t, mode) }
+        if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
     pub fn is_callback_operand(&self, op: &Operand) -> bool {
         let t = if let TyKind::View(x) = op.ty.kind() { x } else { op.ty };
         !t.is_address() && matches!(t.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(t)
     }
 
-    pub fn homes_given(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, list: &[Arg], first: usize) -> Set {
-        let mut homes = self.homes_of_operands(list, first);
+    pub fn homes_given(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, list: &[Arg], first: usize, wide: bool) -> Set {
+        let mut homes = self.homes_of_operands(list, first, if wide { props::HOLDS_RUNS } else { props::GIVES_GROWN });
         let services = self.homes_of_services(callee, contract, sig, targs);
         homes = self.union(homes, services);
         if self.hands_alloc(callee, sig) {
@@ -242,7 +278,8 @@ impl<'a> Checker<'a> {
             for (i, a) in list.iter().enumerate() {
                 let Some(op) = self.pending.get(first + i).copied() else { continue };
                 let is_callback = self.is_callback_operand(&op);
-                let concerned = if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) };
+                let holds_runs = !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0;
+                let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) };
                 if !concerned || op.poison != 0 {
                     continue;
                 }
@@ -252,48 +289,81 @@ impl<'a> Checker<'a> {
                     Some(ft) => ft.params.get(i).map(|q| q.1),
                     None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
                 };
-                if matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) {
-                    return self.report_foreign_memory(&op, foreign, is_callback);
+                if holds_runs || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) {
+                    return self.report_foreign_memory(&op, foreign, is_callback || holds_runs);
                 }
             }
         }
-        let handed = self.homes_of_operands(list, first);
         let handed_over = matches!(callee, Callee::Value(_)) && self.hands_alloc(callee, sig);
         let from = first - matches!(callee, Callee::Value(_)) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
-            if op.ty.is_address() || i < first && handed_over || i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op) && !self.fills(op.ty)) || !self.changes_grown(op.ty) && !self.fills(op.ty) {
+            let is_callback = i < first || self.is_callback_operand(&op);
+            let is_passed_over = if is_callback {
+                op.ty.is_address() || i < first && handed_over || i >= first && self.closure_in(op.expr).is_some() || self.is_handed_as_kept(op.ty) || !self.changes_grown(op.ty)
+            } else {
+                self.runs_of(op.ty) & self.runs_given(callee, sig, i - first) & props::CHANGES_GROWN == 0
+            };
+            if is_passed_over {
                 continue;
             }
-            let from_caller = self.is_callback(op.ty) || self.fills(op.ty);
-            let (own, made_here) = if from_caller { self.kept_by_handler() } else { (None, false) };
-            let is_value = !self.is_callback_operand(&op);
-            let is_told = !from_caller || self.is_told_of_filling(op.val.home);
-            let (sets, tokens) = (&self.s.sets, &self.s.tokens);
-            let known = sets.get(op.val.home);
-            if known.is_empty() && (is_value || self.p.is_trusted(self.def)) {
+            let known = self.home_of(&op);
+            if known.is_empty() && (!is_callback || self.p.is_trusted(self.def)) {
                 continue;
             }
-            let foreign = sets.get(handed).iter().copied().find(|t| {
-                let is_announced = match tokens.all[*t as usize] {
-                    Token::Param { local, .. } => from_caller && is_told && own != Some(local),
-                    Token::Caller { alloc: true } => made_here,
-                    _ => false,
-                };
-                !known.contains(t) && !is_announced
-            });
-            if let Some(t) = foreign {
+            let handed = self.homes_beside(list, first, i);
+            if let Some(t) = self.mixed_with(&op, known, handed) {
                 return self.report_foreign_memory(&op, t, true);
             }
         }
     }
-    fn is_told_of_filling(&mut self, home: Set) -> bool {
-        let (contract, is_handler) = Flows::contract(self.p, self.def);
-        if is_handler || contract == self.def {
-            return true;
+    fn runs_given(&mut self, callee: Callee, sig: Option<&FnSig>, at: usize) -> u32 {
+        let Callee::Value(f) = callee else { return self.runs_declared(sig, at) };
+        let none = Generics::default();
+        let own = self.sig.map_or(&none, |s| &s.generics);
+        let t = flow::callback_type(self.called_type(f), own).and_then(|ft| ft.params.get(at)).map(|q| q.1);
+        t.map_or(props::HOLDS_RUNS, |t| self.runs_of(t))
+    }
+    fn homes_beside(&mut self, list: &[Arg], first: usize, own: usize) -> Set {
+        let mut homes = Set::EMPTY;
+        for (i, a) in list.iter().enumerate().filter(|(i, _)| first + i != own) {
+            let Some(op) = self.pending.get(first + i).copied() else { continue };
+            let home = self.home_of(&op);
+            let gives = match self.is_callback_operand(&op) {
+                true => !self.is_handed_as_kept(op.ty) && self.callback_gives(op.ty),
+                false => self.hands_on(op.ty, a.mode) || self.runs_of(op.ty) & props::GIVES_GROWN != 0,
+            };
+            if gives {
+                homes = self.union(homes, home);
+            }
         }
-        let from: Vec<LocalId> = self.s.sets.get(home).iter().filter_map(|t| if let Token::Param { local, .. } = self.s.tokens.all[*t as usize] { Some(local) } else { None }).collect();
-        from.into_iter().all(|l| self.is_callback(self.b.locals[l].ty) || self.callers_know(contract, l, props::FILLS))
+        homes
+    }
+    fn mixed_with(&mut self, op: &Operand, known: Set, handed: Set) -> Option<u32> {
+        let (own, made_here) = if self.is_callback(op.ty) { self.kept_by_handler() } else { (None, false) };
+        let is_handler = Flows::contract(self.p, self.def).1;
+        let of_a_callback = op.place.is_some_and(|pl| self.is_body_local(pl.root) && self.param_index(LocalId(pl.root)).is_some() && self.is_callback(self.b.locals[LocalId(pl.root)].ty));
+        let of_known = self.s.sets.get(known).to_vec();
+        let is_seen = !of_known.is_empty()
+            && of_known.iter().all(|t| match self.s.tokens.all[*t as usize] {
+                Token::Param { local, .. } => self.param_index(local).is_none() || self.hidden_runs(local) & props::CHANGES_GROWN == 0,
+                Token::Caller { alloc: true } => !is_handler || of_a_callback,
+                _ => false,
+            });
+        let is_plain = !is_handler && !self.needs_alloc(self.sig);
+        let is_announced = |c: &mut Self, t: u32| {
+            is_seen
+                && match c.s.tokens.all[t as usize] {
+                    Token::Param { local, .. } => own != Some(local) && !c.is_from_hidden_runs(t),
+                    Token::Caller { alloc: true } => made_here || is_plain,
+                    _ => false,
+                }
+        };
+        let of_handed = self.s.sets.get(handed).to_vec();
+        if let Some(t) = of_handed.into_iter().find(|t| !of_known.contains(t) && !is_announced(self, *t)) {
+            return Some(t);
+        }
+        if of_known.len() > 1 && !is_seen { of_known.into_iter().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Caller { alloc: true })) } else { None }
     }
     fn kept_by_handler(&mut self) -> (Option<LocalId>, bool) {
         let (contract, is_handler) = Flows::contract(self.p, self.def);
@@ -306,14 +376,21 @@ impl<'a> Checker<'a> {
         (self.b.params.first().copied().filter(|l| self.is_handler_self(*l)), false)
     }
     pub fn check_handed_by_handler(&mut self, v: Val, e: ExprId) {
-        let (Some(own), _) = self.kept_by_handler() else { return };
+        let own = self.kept_by_handler().0;
+        let is_impl = self.checks_contract && !Flows::contract(self.p, self.def).1;
+        if own.is_none() && !is_impl {
+            return;
+        }
         let mut out = vec![(v.home, None)];
-        for l in self.b.params.iter().filter(|l| **l != own && self.b.locals[**l].kind == LocalKind::Param(Mode::Mut)) {
+        for l in self.b.params.iter().filter(|l| Some(**l) != own && self.b.locals[**l].kind == LocalKind::Param(Mode::Mut)) {
             out.push((self.s.state.cells[l.0 as usize].val.home, Some(*l)));
         }
-        let foreign = |home: Set| self.s.sets.get(home).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == own));
-        if let Some((_, into)) = out.into_iter().find(|x| foreign(x.0)) {
-            self.report_handler_memory(into, e);
+        for (home, into) in out {
+            let from = self.s.sets.get(home).to_vec();
+            let is_own = |c: &mut Self, t: u32| matches!(c.s.tokens.all[t as usize], Token::Param { local, .. } if Some(local) == own) || c.is_from_hidden_runs(t);
+            if from.into_iter().any(|t| is_own(self, t)) {
+                return self.report_handler_memory(into, e);
+            }
         }
     }
     fn outside(&self, homes: Set, here: Set) -> Option<u32> {
@@ -348,7 +425,7 @@ impl<'a> Checker<'a> {
             return t.args.iter().any(|a| self.may_grow(*a, g));
         }
         let Some(tr) = self.p.traits.get(&t.def) else { return true };
-        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || self.s.props.trait_hands_its_own(self.p, t.def, depth) != 0 || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
+        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
     }
 
     pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {

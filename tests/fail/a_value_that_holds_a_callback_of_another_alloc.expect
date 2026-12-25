@@ -1,0 +1,135 @@
+error[E0519]: `self.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:15:39
+   |
+15 |     fn take(self, mut v: Vec<i64>) { (self.f)(mut v) }
+   |                                       ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `b` and `grow` would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:24:5
+   |
+22 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+23 |     var b = Both { items: fresh(), k: move k }
+24 |     b.grow()
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `b.k.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:30:6
+   |
+28 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+29 |     var b = Both { items: fresh(), k: move k }
+30 |     (b.k.f)(mut b.items)
+   |      ^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `t` and `second` would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:39:12
+   |
+36 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+...
+39 |     second(t, mut v)
+   |            ^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `g.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:47:21
+   |
+43 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+...
+47 |     for g in all { (g.f)(mut v) }
+   |                     ^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `g.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:55:18
+   |
+53 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+54 |     var v = fresh()
+55 |     each(l, |g| (g.f)(mut v))
+   |                  ^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `k` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:62:5
+   |
+60 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+61 |     let k: move fn(mut Vec<i64>) = move |mut x| many(mut x)
+62 |     k(mut v)
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `k.f` and `feed` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:72:10
+   |
+71 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+72 |     feed(k.f, || fresh())
+   |          ^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: this hands out memory of a kept callback, which may be from another `Alloc` than the caller's, and the trait does not tell callers of it
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:77:41
+   |
+77 |     fn name(self) -> String needs Alloc { (self.f)(1) }
+   |                                         ^^^^^^^^^^^^^^^
+   = write `needs Alloc` in the type of the callback and on the method, then it works with the `Alloc` of its caller, or hand out a copy (`.clone()`)
+
+error[E0519]: `v` gets memory of a kept callback, which may be from another `Alloc` than the caller's, and the trait does not tell callers of it
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:81:23
+   |
+81 |     fn fill(self, mut v: Vec<i64>) needs Alloc { v = (self.f)() }
+   |                       ^
+   = write `needs Alloc` in the type of the callback and on the method, then it works with the `Alloc` of its caller, or hand out a copy (`.clone()`)
+
+error[E0519]: this hands out memory of a kept callback, which may be from another `Alloc` than the caller's, and the trait does not tell callers of it
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:86:38
+   |
+86 |     fn again(self) -> Tree from self { (self.make)() }
+   |                                      ^^^^^^^^^^^^^^^^^
+   = write `needs Alloc` in the type of the callback and on the method, then it works with the `Alloc` of its caller, or hand out a copy (`.clone()`)
+
+error[E0519]: `self.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:90:39
+   |
+90 |     fn take(self, mut v: Vec<i64>) { (self.f)(mut v) }
+   |                                       ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `many` may grow or free the memory of `v`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+   --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:104:18
+    |
+101 |     provide Alloc = Arena.new(4096)
+    |                     --------------- the current `Alloc`
+...
+104 |         many(mut v)
+    |                  ^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: the handler of `Shelf` may keep memory from here, but it was provided under another `Alloc`
+   --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:124:5
+    |
+122 |     provide Alloc = Arena.new(4096)
+    |                     --------------- the current `Alloc`
+123 |     provide Shelf = Shelves { all: Vec.new() }
+    |                     -------------------------- the handler is provided here
+124 |     give(k)
+    |     ^^^^^^^
+    = what is moved into a method of `Shelf` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or go on with a copy
+
+error[E0519]: this callback hands out memory of another `Alloc` than the one it is handed: it is from the `Alloc` around the current one
+   --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:130:25
+    |
+130 |     Handed { f: move || (k.f)() }
+    |                         ^^^^^^^
+    = its type says `needs Alloc`, so whoever calls it takes what it gives for memory of their own `Alloc`: give a copy (`.clone()`), or let the kept callback that makes it say `needs Alloc` too
+
+15 errors; `dream explain E0519` tells more

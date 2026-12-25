@@ -125,6 +125,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let op = self.pending[i];
+            if op.mode == Mode::Read && self.props(op.ty) & props::GIVES_GROWN != 0 {
+                home = self.union(home, op.val.home);
+            }
             let is_callback = !op.ty.is_address() && matches!(op.ty.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(op.ty);
             let slots: &[usize] = match op.mode {
                 _ if is_callback => &[OWNED, DEEP],
@@ -170,6 +173,7 @@ impl<'a> Checker<'a> {
             return self.report_given(t, service, span);
         }
         let foreign = self.s.sets.get(v.home).iter().copied().find(|t| !self.s.sets.get(around).contains(t) && (matches!(holder, Holder::Here(_)) || !matches!(self.s.tokens.all[*t as usize], Token::Param { .. })));
+        let foreign = foreign.or_else(|| self.s.sets.get(v.home).to_vec().into_iter().find(|t| self.is_from_hidden_runs(*t)));
         if foreign.is_some() {
             return self.report_given_elsewhere(service, span);
         }

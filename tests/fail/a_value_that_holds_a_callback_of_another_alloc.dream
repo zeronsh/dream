@@ -1,0 +1,133 @@
+use std.alloc.{Arena, Heap}
+
+struct Grower { f: move fn(mut Vec<i64>) }
+struct Maker { f: move fn() -> Vec<i64> }
+struct Namer { f: move fn(i64) -> String }
+struct Both { items: Vec<i64>, k: Grower }
+struct Two { a: Grower, b: Grower }
+struct Handed { f: move fn() -> Vec<i64> needs Alloc }
+
+fn many(mut l: Vec<i64>) needs Alloc { for _ in 0..200 { l.push(7) } }
+fn fresh() -> Vec<i64> needs Alloc { [5, 5, 5] }
+
+service Sink { fn take(mut v: Vec<i64>) }
+impl Sink for Grower {
+    fn take(self, mut v: Vec<i64>) { (self.f)(mut v) }
+}
+
+impl Both {
+    fn grow(mut self) { (self.k.f)(mut self.items) }
+}
+fn two_origins_in_one_value(move k: Grower) -> usize {
+    provide Alloc = Arena.new(4096)
+    var b = Both { items: fresh(), k: move k }
+    b.grow()
+    b.items.len
+}
+fn the_same_without_a_call(move k: Grower) -> usize {
+    provide Alloc = Arena.new(4096)
+    var b = Both { items: fresh(), k: move k }
+    (b.k.f)(mut b.items)
+    b.items.len
+}
+
+fn second(t: Two, mut v: Vec<i64>) { (t.b.f)(mut v) }
+fn one_of_two(move k: Grower) -> usize {
+    provide Alloc = Arena.new(4096)
+    let t = Two { a: Grower { f: move |mut v| many(mut v) }, b: move k }
+    var v = fresh()
+    second(t, mut v)
+    v.len
+}
+fn one_of_a_list(k: Grower) -> usize {
+    provide Alloc = Arena.new(4096)
+    let own = Grower { f: move |mut v| many(mut v) }
+    var v = fresh()
+    let all: [view Grower; 2] = [own, k]
+    for g in all { (g.f)(mut v) }
+    v.len
+}
+
+fn each(l: [Grower], f: fn(Grower)) { for g in l { f(g) } }
+fn given_to_a_closure(l: [Grower]) -> usize {
+    provide Alloc = Arena.new(4096)
+    var v = fresh()
+    each(l, |g| (g.f)(mut v))
+    v.len
+}
+
+fn made_here(mut v: Vec<i64>) {
+    provide Alloc = Heap {}
+    let k: move fn(mut Vec<i64>) = move |mut x| many(mut x)
+    k(mut v)
+}
+
+fn feed(k: fn(mut Vec<i64>), make: fn() -> Vec<i64>) -> usize {
+    var v = make()
+    k(mut v)
+    v.len
+}
+fn two_callbacks(k: Grower) -> usize {
+    provide Alloc = Arena.new(4096)
+    feed(k.f, || fresh())
+}
+
+trait Names { fn name(self) -> String needs Alloc }
+impl Names for Namer {
+    fn name(self) -> String needs Alloc { (self.f)(1) }
+}
+trait Fills { fn fill(self, mut v: Vec<i64>) needs Alloc }
+impl Fills for Maker {
+    fn fill(self, mut v: Vec<i64>) needs Alloc { v = (self.f)() }
+}
+trait Again { fn again(self) -> Self from self }
+struct Tree { leaves: Vec<i64>, make: move fn() -> Tree }
+impl Again for Tree {
+    fn again(self) -> Tree from self { (self.make)() }
+}
+trait Taking<V> { fn take(self, mut v: V) }
+impl Taking<Vec<i64>> for Grower {
+    fn take(self, mut v: Vec<i64>) { (self.f)(mut v) }
+}
+
+trait Walks { fn walk(self, f: fn(mut Vec<i64>)) }
+impl Walks for Maker {
+    fn walk(self, f: fn(mut Vec<i64>)) {
+        var v = (self.f)()
+        f(mut v)
+    }
+}
+fn walked<T: Walks>(t: T) -> usize {
+    provide Alloc = Arena.new(4096)
+    var n = 0usize
+    t.walk(|mut v| {
+        many(mut v)
+        n = v.len
+    })
+    n
+}
+
+service Shelf { fn put(move v: Vec<i64>) }
+struct Shelves { all: Vec<Vec<i64>> }
+impl Shelf for Shelves {
+    fn put(mut self, move v: Vec<i64>)
+        needs Alloc
+    {
+        self.all.push(move v)
+        many(mut self.all[0])
+    }
+}
+fn give(k: Maker) needs Shelf { Shelf.put((k.f)()) }
+fn given_to_a_handler(k: Maker) {
+    provide Alloc = Arena.new(4096)
+    provide Shelf = Shelves { all: Vec.new() }
+    give(k)
+}
+
+fn hands_on(move k: Maker) -> Handed
+    needs Alloc
+{
+    Handed { f: move || (k.f)() }
+}
+
+fn main() {}

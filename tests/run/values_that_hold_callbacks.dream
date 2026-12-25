@@ -1,0 +1,105 @@
+use std.alloc.Arena
+
+struct Namer { f: move fn(i64) -> String }
+struct Hitter { f: move fn(mut Vec<i64>) needs Alloc }
+struct Plain { n: i64 }
+struct Doc { l: Vec<i64>, calls: Vec<move fn(mut Doc)> }
+
+fn draw(b: Namer, mut out: Vec<String>)
+    needs Alloc
+{
+    out.push((b.f)(1))
+    out.push("x".to_string())
+}
+
+trait Label { fn text(self) -> String }
+impl Label for Namer { fn text(self) -> String { (self.f)(2) } }
+fn show<T: Label>(t: T, mut out: Vec<String>)
+    needs Alloc
+{
+    out.push(t.text())
+    out.push(t.text())
+}
+fn show_any(t: any Label, mut out: Vec<String>)
+    needs Alloc
+{
+    var s = t.text()
+    s.push('!')
+    out.push(move s)
+}
+
+trait Hit { fn hit(self, mut v: Vec<i64>) needs Alloc }
+impl Hit for Hitter { fn hit(self, mut v: Vec<i64>) needs Alloc { (self.f)(mut v) } }
+fn all<T: Hit>(t: [T], mut v: Vec<i64>) needs Alloc { for x in t { x.hit(mut v) } }
+
+trait Cut { fn cut(self, mut v: Vec<i64>) }
+impl Cut for Plain { fn cut(self, mut v: Vec<i64>) { v.truncate(self.n as usize) } }
+fn cut_all<T: Cut>(t: [T]) -> i64 {
+    provide Alloc = Arena.new(4096)
+    var v = [1, 2, 3].to_vec()
+    for x in t {
+        v.push(8)
+        x.cut(mut v)
+    }
+    v.push(7)
+    v.len as i64 * 10 + v[0]
+}
+
+impl Doc {
+    fn fire(mut self) {
+        let all = take(mut self.calls)
+        for c in all { c(mut self) }
+        self.calls = move all
+    }
+}
+fn run(mut d: Doc)
+    needs Alloc
+{
+    d.fire()
+    d.l.push(9)
+    d.fire()
+}
+
+fn sums<T: Add>(l: [T], r: [T]) -> usize {
+    provide Alloc = Arena.new(4096)
+    var out: Vec<T> = []
+    for i in 0..l.len { out.push(l[i] + r[i]) }
+    for i in 0..l.len { out.push(l[i] + r[i]) }
+    out.len
+}
+
+fn lengths(names: [Namer]) -> usize {
+    var n = 0usize
+    for x in names { n += (x.f)(10).len }
+    n
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let word = "n".to_string()
+    let b = Namer { f: move |i| "{word}{i}" }
+    var out: Vec<String> = []
+    draw(b, mut out)
+    show(b, mut out)
+    show_any(b, mut out)
+    Out.println("{out:?}")
+
+    let k = 3
+    var v: Vec<i64> = []
+    all([Hitter { f: move |mut v| v.push(k) }, Hitter { f: move |mut v| v.push(k + 1) }][..], mut v)
+    Out.println("{v:?}")
+
+    let plain = [Plain { n: 2 }, Plain { n: 1 }]
+    var names: Vec<Namer> = []
+    names.push(move b)
+    {
+        provide Alloc = Arena.new(4096)
+        Out.println("{cut_all(plain[..])} {lengths(names[..])}")
+        var d = Doc { l: [], calls: [] }
+        d.calls.push(move |mut d| d.l.push(k))
+        run(mut d)
+        Out.println("{d.l:?}")
+    }
+    Out.println("{sums([1, 2, 3][..], [3, 4, 5][..])}")
+}

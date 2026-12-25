@@ -3,7 +3,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
    |
 21 |         f(replace(mut self.s, String.new()))
    |         ^
-   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `into` gets memory of the handler, which may be from another `Alloc` than the caller's
   --> tests/fail/handler_hands_out_its_own_memory.dream:23:27
@@ -45,7 +45,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
    |
 63 |         while self.all.pop() is Some(s) { f(move s) }
    |                                           ^
-   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `push` may grow or free the memory of `s`, but it belongs to a service
   --> tests/fail/handler_hands_out_its_own_memory.dream:95:9
@@ -91,7 +91,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
     |                     the memory is from here
 115 |     f("a{1}")
     |     ^
-    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
    --> tests/fail/handler_hands_out_its_own_memory.dream:124:5
@@ -103,7 +103,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
 123 |     all = [[1, 2], [3]]
 124 |     f(move all)
     |     ^
-    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
    --> tests/fail/handler_hands_out_its_own_memory.dream:131:5
@@ -114,7 +114,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
     |                     the memory is from here
 131 |     f([1, 2, 3])
     |     ^
-    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
    --> tests/fail/handler_hands_out_its_own_memory.dream:140:5
@@ -126,7 +126,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
 ...
 140 |     f(Some(move v))
     |     ^
-    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0502]: `all` points into memory that no longer exists
    --> tests/fail/handler_hands_out_its_own_memory.dream:157:19
