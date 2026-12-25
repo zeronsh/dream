@@ -5,6 +5,7 @@ use crate::select::{Held, Select};
 use dream_ir::{BinOp, CastOp, GlobalId, Inst, Mem, RmwOp, Type, Value};
 
 const LARGEST_INLINE_COPY: i64 = 64;
+const LARGEST_BRIEF_COPY: i64 = 8;
 const LARGEST_INLINE_COMPARISON: i64 = 16;
 const HIGHEST_DEPTH: u32 = 6;
 const LARGEST_OFFSET_IN_A_GLOBAL: u128 = 1 << 31;
@@ -195,8 +196,11 @@ impl Select<'_> {
         self.access(code, spot, m.align_log2.min(bytes.trailing_zeros() as u8));
     }
 
+    fn largest_inline_copy(&self) -> i64 {
+        if self.is_brief { LARGEST_BRIEF_COPY } else { LARGEST_INLINE_COPY }
+    }
     pub fn mem_copy(&mut self, d: Value, s: Value, n: Value) {
-        if let Some(count) = self.f.as_iconst(n).filter(|n| (0..=LARGEST_INLINE_COPY).contains(n)) {
+        if let Some(count) = self.f.as_iconst(n).filter(|n| (0..=self.largest_inline_copy()).contains(n)) {
             if let Some(Inst::GlobalAddr(g, o)) = self.f.def_inst(s)
                 && !self.m.globals[g].writable
             {

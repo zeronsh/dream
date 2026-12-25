@@ -68,6 +68,7 @@ pub struct Select<'a> {
     pub f: &'a Function,
     pub trace: bool,
     pub small: bool,
+    pub is_brief: bool,
     pub largest_free_offset: i64,
     pub relaxed: bool,
     pub wide: bool,
@@ -101,6 +102,7 @@ pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Re
         f,
         trace: options.map.is_some(),
         small: options.small,
+        is_brief: false,
         largest_free_offset: options.first_address() as i64,
         relaxed: options.features.has(Feature::RelaxedSimd),
         wide: options.features.has(Feature::WideArithmetic),
@@ -127,7 +129,9 @@ pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Re
         s.check_that_it_fuses();
     }
     s.enter();
+    let loops = (options.small || f.attrs.is_small()).then(|| crate::prepare::loops(f).1);
     for b in dream_ir::cfg::reverse_postorder(f) {
+        s.is_brief = loops.as_ref().is_some_and(|l| l.depth(b) == 0);
         s.block(b);
     }
     match s.refused {
