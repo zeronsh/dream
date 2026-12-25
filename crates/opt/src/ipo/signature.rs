@@ -205,7 +205,7 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                 let Root::Param(k) = ptrs.root(v) else { return };
                 let (k, p) = (k as usize, &f.sig.params[k as usize]);
                 found[k] = None;
-                let inside = access.is_some_and(|(len, written)| (!written || p.has(Param::NOALIAS)) && ptrs.offset(v).zip(f.as_iconst(len)).is_some_and(|(at, len)| at >= 0 && len >= 0 && at + len <= p.deref as i64));
+                let inside = access.is_some_and(|(len, written)| (!written || p.has(Param::NOALIAS)) && ptrs.offset(v).zip(f.as_iconst(len)).is_some_and(|(at, len)| at >= 0 && len >= 0 && at.checked_add(len).is_some_and(|end| end <= p.deref as i64)));
                 whole[k] = whole[k].filter(|_| inside).map(|w| w || access.is_some_and(|a| a.1));
                 if inside && let Some((len, written)) = access {
                     uses.push(Use { param: k, bytes: bytes_at(ptrs.offset(v).unwrap(), f.as_iconst(len).unwrap()), written });

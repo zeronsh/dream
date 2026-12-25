@@ -368,10 +368,10 @@ impl Stages<'_> {
                 Read::Summary(g) | Read::Cost(g) | Read::TooLarge(g) | Read::Body(g) => *g,
             };
             let i = g.0 as usize;
-            if component[i] == c as u32 {
-                return true;
-            }
             let copied = !matches!(r, Read::Cost(_)) || as_often(b, g);
+            if component[i] == c as u32 {
+                return copied;
+            }
             match progress.done[i].get() {
                 Some(None) => copied,
                 Some(Some(d)) => match r {
@@ -680,7 +680,11 @@ impl Kept {
         self.records = records;
     }
 
-    pub fn redo(&mut self, m: &mut Module, opts: &Opts, lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {
+    pub fn redo(&mut self, m: &mut Module, opts: &Opts, mut lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {
+        if !opts.cpu.has_vectors() {
+            m.without_vectors();
+            lowered.iter_mut().filter(|(_, f)| f.has_vectors()).for_each(|(_, f)| *f = f.without_vectors());
+        }
         crate::say_for_size(m, opts);
         self.versions.wake();
         let given = &self.records.lowered.given;
