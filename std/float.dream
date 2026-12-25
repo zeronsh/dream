@@ -673,6 +673,14 @@ fn write_scientific_slowly(mut out: Fmt, c: u64, q: i32, precision: usize) {
     write_exponent(mut out, exponent)
 }
 
+fn write_infinite(mut out: Fmt, negative: bool, fraction: u64) {
+    if fraction != 0 {
+        out.write("nan")
+    } else {
+        out.write(if negative { "-inf" } else { "inf" })
+    }
+}
+
 fn write_float(
     mut out: Fmt,
     negative: bool,
@@ -682,11 +690,7 @@ fn write_float(
     whole: bool
 ) {
     if exponent == format.infinite {
-        if fraction != 0 {
-            out.write("nan")
-        } else {
-            out.write(if negative { "-inf" } else { "inf" })
-        }
+        write_infinite(mut out, negative, fraction)
         return
     }
     if negative { out.byte(b'-') }
@@ -751,7 +755,9 @@ fn write_float_with(
     if spec.plus() && !negative && !(exponent == format.infinite && fraction != 0) {
         out.byte(b'+')
     }
-    if exponent == format.infinite || spec.precision().is_none && !scientific {
+    if exponent == format.infinite {
+        write_infinite(mut out, negative, fraction)
+    } else if spec.precision().is_none && !scientific {
         let whole = spec.kind() == b'?'
         if format.mantissa_bits == DOUBLE.mantissa_bits {
             let b = (negative as u64) << 63 | (exponent as u64) << 52 | fraction
