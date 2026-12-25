@@ -2958,7 +2958,7 @@ def write(modules, out):
     for path, text in texts.items():
         place = out / path
         place.parent.mkdir(parents=True, exist_ok=True)
-        place.write_text(text.replace("~mark~", "#"))
+        place.write_text(text.replace("~mark~", "#"), newline="\n")
     return sum(text.count("\n") for path, text in texts.items() if path.endswith(".dream"))
 
 
