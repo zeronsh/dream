@@ -3454,7 +3454,7 @@ impl Cores {
         if on_wasm() {
             refuse(ONE_CORE)
         }
-        if !on_cores() { panic("only programs that name `std.cores` can move tasks") }
+        if !on_cores() { panic("`Cores` runs tasks on several threads, and `--interp` has only one: run the program without it") }
         let at = map_memory(FLOOR_BYTES + 2 * MOST_CORES * 128)
         let f = floor_at(at)
         let block = thread_ptr()
