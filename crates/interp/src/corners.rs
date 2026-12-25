@@ -10,7 +10,7 @@ mod reused;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 50] = [
+pub const KINDS: [(&str, fn(&mut Text)); 55] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -61,6 +61,11 @@ pub const KINDS: [(&str, fn(&mut Text)); 50] = [
     ("ordered", learned::ordered),
     ("by turns", learned::by_turns),
     ("short words", learned::short_words),
+    ("in place", learned::in_place),
+    ("rounds", learned::rounds),
+    ("in parts", learned::in_parts),
+    ("digits", learned::digits),
+    ("steered", learned::steered),
 ];
 
 pub fn generate(seed: u64) -> Case {
