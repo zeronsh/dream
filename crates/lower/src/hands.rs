@@ -106,7 +106,7 @@ impl Hands {
         callee_of(callee).and_then(|d| self.of(d))
     }
     pub fn touch(&self, b: &Body) -> bool {
-        !self.of.is_empty() && called(b).any(|d| if d.is_none() { !self.freed_in_callbacks.is_empty() } else { self.of.contains_key(&d) })
+        !(self.of.is_empty() && self.freed_in_callbacks.is_empty()) && called(b).any(|d| if d.is_none() { !self.freed_in_callbacks.is_empty() } else { self.of.contains_key(&d) })
     }
     pub fn differ(&self, o: &Hands) -> Vec<DefId> {
         let of_both = self.of.keys().chain(o.of.keys());

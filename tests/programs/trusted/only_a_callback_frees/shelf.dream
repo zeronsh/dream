@@ -1,0 +1,28 @@
+@trusted
+
+use std.intrinsics.dispose
+
+pub struct Shelf { names: Vec<String> }
+
+@noinline
+fn made(n: usize) -> Shelf
+    needs Alloc
+{
+    Shelf { names: ["name {n}", "a longer name of {n}"] }
+}
+
+@noinline
+fn own(n: usize, act: fn(Shelf)) -> usize
+    needs Alloc
+{
+    let shelf = made(n)
+    let len = shelf.names[1].len
+    act(shelf)
+    len
+}
+
+pub fn given_back_by_hand(n: usize) -> usize
+    needs Alloc
+{
+    own(n, |s| dispose(s))
+}

@@ -1,0 +1,14 @@
+use shelf.given_back_by_hand
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..20usize {
+        sum += given_back_by_hand(i)
+        let after: Vec<String> = ["{i}", "two"]
+        sum += after[1].len
+    }
+    Out.println("{sum}")
+}
