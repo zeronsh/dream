@@ -2053,9 +2053,10 @@ fn is_final(status: u32) -> bool {
     status == 0xc000_0034 || status == 0xc000_003a || status == 0xc000_0033 || status == 0xc000_0022
 }
 
+const ON_A_DISK: u32 = 1
+
 fn describe_open(file: usize, mut into: Known) -> isize {
     const ABOUT_VOLUME: usize = 1
-    const DISK: u32 = 1
     var results = [0usize; 2]
     let results_at = addr_of_mut(mut results).address()
     let at = addr_of_mut(mut into)
@@ -2068,7 +2069,7 @@ fn describe_open(file: usize, mut into: Known) -> isize {
     ])
     if status as i32 < 0 {
         let kind = windows_call("GetFileType@kernel32", [file]) as u32
-        if kind == DISK || kind == 0 { return status_error(status) }
+        if kind == ON_A_DISK || kind == 0 { return status_error(status) }
         into.words = [0; 14]
         into.words[1] = START_OF_UNIX as u64
         into.words[2] = START_OF_UNIX as u64
@@ -3930,8 +3931,15 @@ fn control_file(fd: usize, code: usize, given: [usize], into: usize, room: usize
 pub fn size_of_open(fd: usize) -> isize {
     var size = [0u64]
     let at = addr_of_mut(mut size)
-    let ok = windows_call("GetFileSizeEx@kernel32", [handle_of(fd), at.address()])
-    if ok as i32 != 0 { at.load()[0] as isize } else { described_size(fd) }
+    let handle = handle_of(fd)
+    let ok = windows_call("GetFileSizeEx@kernel32", [handle, at.address()])
+    if ok as i32 == 0 { return described_size(fd) }
+    let size = at.load()[0] as isize
+    if size > 0 && windows_call("GetFileType@kernel32", [handle]) as u32 == ON_A_DISK {
+        size
+    } else {
+        0
+    }
 }
 
 @cold
