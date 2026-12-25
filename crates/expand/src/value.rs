@@ -576,9 +576,14 @@ impl Tokens {
     }
 }
 
+#[derive(Clone)]
+pub struct Scope {
+    pub module: ModId,
+    pub generics: Rc<[Symbol]>,
+}
 pub struct TypeInfo {
     pub name: Symbol,
-    pub module: ModId,
+    pub scope: Scope,
     pub item: Option<ItemRef>,
     pub own: Option<Rc<ItemInfo>>,
     pub args: Vec<Value>,

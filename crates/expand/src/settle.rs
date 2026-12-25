@@ -348,7 +348,7 @@ fn bind_as_written(ast: &mut Ast, from: &Sizes) {
     ast.idents.raw[from.idents..].iter_mut().for_each(written);
 }
 
-fn primitive(s: &str) -> bool {
+pub fn primitive(s: &str) -> bool {
     IntTy::named(s).is_some() || matches!(s, "f32" | "f64" | "bool" | "char" | "str" | "never" | "ptr" | "_")
 }
 

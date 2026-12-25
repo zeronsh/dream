@@ -260,7 +260,8 @@ impl Evaluator<'_> {
             Value::Parser(t) => Code::new(vec![Piece::Slice((**t).clone(), Lead::default())]),
             Value::Token(t) if !t.kind.is_open() => Code::new(vec![Piece::Token(Token { nl: false, ws: false, ..**t })]),
             Value::Type(t) => {
-                Code::new(vec![Piece::Slice(taken(t.code.clone(), self.taker()), Lead::default())])
+                let code = self.from_home(&t.code, &t.scope);
+                Code::new(vec![Piece::Slice(taken(code, self.taker()), Lead::default())])
             }
             Value::Field(f) => self.identifier(f.name.as_str())?,
             Value::VariantInfo(f) => self.identifier(f.name.as_str())?,
@@ -293,6 +294,29 @@ impl Evaluator<'_> {
                 return self.trapped(format!("{what} cannot be spliced into code"));
             }
         })
+    }
+    fn from_home(&mut self, t: &Tokens, scope: &Scope) -> Tokens {
+        let home = scope.module;
+        if home == self.here {
+            return t.clone();
+        }
+        let names: Vec<(usize, Symbol)> = (t.lo as usize..t.hi as usize)
+            .filter(|&i| {
+                let x = &t.rc.tokens[i];
+                let is_inner = i > t.lo as usize && t.rc.tokens[i - 1].kind == TokenKind::Dot;
+                let name = x.sym();
+                x.kind == TokenKind::Ident && !is_inner && !name.as_str().contains('#') && !crate::settle::primitive(name.as_str()) && !scope.generics.contains(&name) && self.world.lookup(home, name).is_some()
+            })
+            .map(|i| (i, t.rc.tokens[i].sym()))
+            .collect();
+        if names.is_empty() {
+            return t.clone();
+        }
+        let mut tokens = t.rc.tokens.clone();
+        for (i, name) in names {
+            tokens[i].val = self.marked(name, home).0;
+        }
+        Tokens { rc: Rc::new(TokenText::new(tokens, t.rc.end)), lo: t.lo, hi: t.hi }
     }
     pub fn make_code(&mut self, n: crate::native::Nat, v: Value) -> R<Value> {
         use crate::native::Nat;

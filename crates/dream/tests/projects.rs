@@ -156,6 +156,102 @@ fn a_variant_that_a_macro_names_is_the_one_of_its_module() {
 }
 
 #[test]
+fn a_type_that_a_macro_reads_from_a_module_keeps_the_names_of_its_module() {
+    let programs = [
+        [("a/other.dream", r#"pub struct Inner { pub n: i32 = 7 }
+"#), ("a/kinds.dream", r#"use a.other.Inner
+pub struct Outer { pub i: Inner = Inner {} }
+"#), ("main.dream", r#"use a.kinds
+macro names(input: Tokens) -> Code
+    fails MacroError
+{
+    let m = Module.named("a.kinds") else { fail MacroError { msg: "no module", span: input[0].span } }
+    var out = Code.empty()
+    for i in m.items() { for f in i.fields { out = out + quote { fn made() -> $(f.ty) { $(f.ty) {} } } } }
+    out
+}
+names! { x }
+fn main() needs Out { Out.println("{made().n}") }
+"#)],
+        [("b/deep.dream", r#"pub struct Inner { pub n: i32 = 7 }
+pub struct Held<T> { pub v: T }
+pub struct Bad
+pub const SIZE: usize = 3
+"#), ("b/names.dream", r#"use b.deep.{Bad, Held, Inner, SIZE}
+use b.deep
+
+pub struct Outer { pub i: Inner = Inner {} }
+pub struct Wide { pub a: Vec<Held<Inner>>, pub b: Inner?, pub c: (Inner, [Held<u8>; SIZE]), pub d: deep.Inner, pub e: Map<String, [Inner; 2]> }
+pub struct Any<T> { pub t: Held<T> }
+pub trait Spoken { fn spoken(self) -> Held<i32> }
+pub fn twice(i: Inner, of: view Held<i32>, by: fn(i: Inner) -> i32) -> Held<i32>
+    fails Bad
+{
+    if i.n == 0 { fail Bad }
+    Held { v: i.n * 2 + of.v + by(i) }
+}
+impl Spoken for Inner { fn spoken(self) -> Held<i32> { Held { v: self.n } } }
+
+pub struct T { pub odd: bool }
+"#), ("main.dream", r#"use b.names
+use b.names.Wide
+use b.deep
+use b.deep.{Bad, Held}
+
+struct Inner { wrong: bool }
+
+macro shapes(input: Tokens) -> Code
+    fails MacroError
+{
+    let m = Module.named("b.names") else { fail MacroError { msg: "no module", span: input[0].span } }
+    var out = Code.empty()
+    for i in m.items() {
+        if i.kind == Struct && i.generics.len() == 0 {
+            let name = Code.ident("My{i.name}")
+            out = out + quote { struct $name { $for f in i.fields { $f: $(f.ty), } } }
+        }
+        if i.kind == Struct && i.generics.len() == 1 {
+            let name = Code.ident("My{i.name}")
+            out = out + quote { struct $name<T> { $for f in i.fields { $f: $(f.ty), } } }
+        }
+        if i.kind == Fn {
+            let name = Code.ident("my_{i.name}")
+            out = out + quote {
+                fn $name($for p in i.params { $p: $(p.ty), }) -> $(i.result) fails $(i.errors[0]) { $(i.path)($(i.arguments))? }
+            }
+        }
+        if i.kind == Impl {
+            out = out + quote { fn said(x: $(i.ty)) -> i32 where $(i.ty): $(i.of) { x.spoken().v } }
+        }
+    }
+    out
+}
+shapes! { x }
+
+fn main()
+    needs Out, Alloc
+    fails Bad
+{
+    let wide = MyWide { a: [Held { v: deep.Inner {} }], b: Some(deep.Inner { n: 1 }), c: (deep.Inner {}, [Held { v: 1u8 }; 3]), d: deep.Inner {}, e: Map.new() }
+    let real = Wide { a: [], b: None, c: wide.c, d: wide.d, e: Map.new() }
+    let any = MyAny { t: Held { v: "text" } }
+    let made = my_twice(deep.Inner {}, Held { v: 1 }, |i| i.n)?
+    Out.println("{wide.a[0].v.n} {wide.b.unwrap().n} {real.c.1.len()} {real.d.n} {any.t.v} {made.v} {said(deep.Inner { n: 9 })} {Inner { wrong: true }.wrong}")
+}
+"#)],
+    ];
+    for (i, (files, says)) in programs.iter().zip(["7\n", "7 1 3 7 text 22 9 true\n"]).enumerate() {
+        let dir = fresh(&format!("types-of-modules-{i}"));
+        for (name, text) in files {
+            let path = dir.join("src").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        assert_eq!(succeeds(&dir, &["run"]), *says);
+    }
+}
+
+#[test]
 fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
     let dir = fresh("files");
     let write = |name: &str, text: &str| {

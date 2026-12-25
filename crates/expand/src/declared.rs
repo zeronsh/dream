@@ -3,7 +3,7 @@ use crate::native::Nat;
 use crate::quote::{input, taken, taken_by};
 use dream_base::generated::quoted;
 use dream_base::written::{base_name, render, token_text};
-use crate::reflect::{Scan, unit};
+use crate::reflect::{Scan, unit, names_of};
 use crate::value::*;
 use crate::world::{ItemRef, ModId};
 use dream_ast::token::{TokenKind, TokenRange, link_brackets};
@@ -111,18 +111,30 @@ impl Parts {
     }
 }
 
+#[derive(Clone)]
+pub struct Owner {
+    ty: Tokens,
+    generics: Vec<Symbol>,
+}
 pub struct ItemInfo {
     pub tokens: Tokens,
     pub parts: Parts,
     pub module: ModId,
     pub source: Option<ItemRef>,
-    pub within: Option<Tokens>,
+    pub within: Option<Owner>,
     pub beside: Code,
     pub drops_contracts: bool,
 }
 impl ItemInfo {
     fn toks(&self) -> &[Token] {
         &self.tokens.rc.tokens
+    }
+    pub fn scope(&self) -> Scope {
+        let outer = self.within.iter().flat_map(|o| o.generics.iter().copied());
+        Scope { module: self.module, generics: outer.chain(names_of(&self.parts.generic_names)).collect() }
+    }
+    fn as_owner(&self) -> Option<Owner> {
+        (self.parts.sort == Sort::Impl).then(|| Owner { ty: input(self.toks(), self.parts.ty, Span::NONE), generics: names_of(&self.parts.generic_names).collect() })
     }
     pub fn name(&self) -> &'static str {
         self.parts.name.map_or("", |i| token_text(&self.toks()[i]))
@@ -338,18 +350,14 @@ pub struct Contract {
 }
 
 impl Evaluator<'_> {
-    pub fn item_info(&self, tokens: Tokens, module: ModId, source: Option<ItemRef>, within: Option<Tokens>) -> ItemInfo {
+    pub fn item_info(&self, tokens: Tokens, module: ModId, source: Option<ItemRef>, within: Option<Owner>) -> ItemInfo {
         let parts = read_parts(&tokens.rc.tokens);
         ItemInfo { tokens, parts, module, source, within, beside: Code::default(), drops_contracts: false }
     }
     pub fn item_value(&self, r: ItemRef, within: Option<ItemRef>) -> Rc<ItemInfo> {
         let ast = self.world.ast(r);
         let tokens = |i: ItemRef| input(&ast.tokens, ast.items[i.item].tokens, ast.items[i.item].span);
-        let target = within.and_then(|w| {
-            let outer = tokens(w);
-            let parts = read_parts(&outer.rc.tokens);
-            (parts.sort == Sort::Impl).then(|| input(&outer.rc.tokens, parts.ty, Span::NONE))
-        });
+        let target = within.and_then(|w| self.item_info(tokens(w), ModId(w.file), Some(w), None).as_owner());
         Rc::new(self.item_info(tokens(r), ModId(r.file), Some(r), target))
     }
     fn look_at(&self, i: &ItemInfo) {
@@ -362,7 +370,7 @@ impl Evaluator<'_> {
         Value::Code(Code::new(vec![Piece::Slice(input(i.toks(), r, i.span()), Lead::default())]))
     }
     fn types_in(&mut self, i: &ItemInfo, word: TokenKind) -> Value {
-        let mut out = vec![];
+        let (scope, mut out) = (i.scope(), vec![]);
         for c in i.parts.clauses.iter().filter(|c| c.word == word) {
             let mut s = Scan { toks: i.toks(), i: c.whole.start, end: c.whole.end };
             while s.i < s.end {
@@ -372,23 +380,23 @@ impl Evaluator<'_> {
                 if r.is_empty() {
                     break;
                 }
-                out.push(self.type_of_tokens(i.toks(), r, i.module));
+                out.push(self.type_of_tokens(i.toks(), r, &scope));
                 s.i = s.i.max(at + 1);
             }
         }
         Value::list(out)
     }
     fn param_values(&mut self, i: &ItemInfo) -> Value {
-        let mut out = vec![];
+        let (scope, mut out) = (i.scope(), vec![]);
         for p in &i.parts.params {
-            let ty = if p.ty.is_empty() { Value::none() } else { Value::some(self.type_of_tokens(i.toks(), p.ty, i.module)) };
+            let ty = if p.ty.is_empty() { Value::none() } else { Value::some(self.type_of_tokens(i.toks(), p.ty, &scope)) };
             let default = if p.default.is_empty() { Value::none() } else { Value::some(self.piece(i, p.default)) };
             out.push(Value::Param(Rc::new(ParamInfo { name: p.name, mode: p.mode, ty, default })));
         }
         Value::list(out)
     }
     fn members_of(&mut self, i: &ItemInfo) -> Value {
-        let target = (i.parts.sort == Sort::Impl).then(|| input(i.toks(), i.parts.ty, Span::NONE));
+        let target = i.as_owner();
         let world = self.world;
         let known: Vec<Option<ItemRef>> = match i.source.map(|r| (r, world.item(r).kind)) {
             Some((r, dream_ast::ItemKind::Impl { items, .. } | dream_ast::ItemKind::Trait { items, .. } | dream_ast::ItemKind::Service { items, .. })) if world.ast(r).item_lists[items].len() == i.parts.members.len() => {
@@ -427,7 +435,7 @@ impl Evaluator<'_> {
         let tight = |k: TokenKind, s: Symbol| Token { ws: false, ..Token::synth(k, s, Span::NONE) };
         Value::Code(match &i.within {
             Some(target) => {
-                let home = self.type_of_tokens(&target.rc.tokens, TokenRange { start: target.lo, end: target.hi }, i.module);
+                let home = self.type_of_tokens(&target.ty.rc.tokens, TokenRange { start: target.ty.lo, end: target.ty.hi }, &i.scope());
                 let Value::Type(t) = home else { return Value::Code(Code::default()) };
                 let owner = t.item.map_or(i.module, |r| ModId(r.file));
                 let head = taken_by(self.marked(t.name, owner), by);
@@ -439,7 +447,7 @@ impl Evaluator<'_> {
     fn own_type(&mut self, i: &Rc<ItemInfo>) -> Value {
         match i.parts.sort {
             Sort::Struct | Sort::Enum => Value::some(self.type_from_item(i)),
-            Sort::Impl => Value::some(self.type_of_tokens(i.toks(), i.parts.ty, i.module)),
+            Sort::Impl => Value::some(self.type_of_tokens(i.toks(), i.parts.ty, &i.scope())),
             _ => Value::none(),
         }
     }
@@ -464,7 +472,7 @@ impl Evaluator<'_> {
             "params" => self.param_values(i),
             "result" => match p.result.is_empty() {
                 true => Value::none(),
-                false => Value::some(self.type_of_tokens(i.toks(), p.result, i.module)),
+                false => Value::some(self.type_of_tokens(i.toks(), p.result, &i.scope())),
             },
             "services" => self.types_in(i, TokenKind::KwNeeds),
             "errors" => self.types_in(i, TokenKind::KwFails),
@@ -473,7 +481,7 @@ impl Evaluator<'_> {
             "body" if p.sort == Sort::Fn && !p.body.is_empty() => Value::some(self.piece(i, p.body)),
             "body" => Value::none(),
             "ty" => self.own_type(i),
-            "of" if !p.of.is_empty() => Value::some(self.type_of_tokens(i.toks(), p.of, i.module)),
+            "of" if !p.of.is_empty() => Value::some(self.type_of_tokens(i.toks(), p.of, &i.scope())),
             "of" => Value::none(),
             "items" => self.members_of(i),
             "arguments" => self.arguments_of(i),

@@ -214,6 +214,10 @@ pub fn read_item(ast: &Ast, item: ItemId) -> ItemSource {
     Scan { toks: &ast.tokens, i: r.start as usize, end: r.end as usize }.item()
 }
 
+pub fn names_of(generics: &[Token]) -> impl Iterator<Item = Symbol> {
+    generics.iter().map(|g| g.sym())
+}
+
 impl Evaluator<'_> {
     fn attrs(&mut self, toks: &[Token], attrs: &[(Token, TokenRange)]) -> Value {
         let by = self.taker();
@@ -242,12 +246,13 @@ impl Evaluator<'_> {
         if !generics.is_empty() {
             tokens.push(tight(TokenKind::Gt));
         }
-        let args = generics.iter().map(|g| self.type_of_tokens(std::slice::from_ref(g), TokenRange { start: 0, end: 1 }, module)).collect();
+        let scope = Scope { module, generics: names_of(generics).collect() };
+        let args = generics.iter().map(|g| self.type_of_tokens(std::slice::from_ref(g), TokenRange { start: 0, end: 1 }, &scope)).collect();
         let hi = tokens.len() as u32;
         let code = Tokens { rc: Rc::new(TokenText::new(tokens, span)), lo: 0, hi };
-        Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(name)), module, item, own, args, code, span }))
+        Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(name)), scope, item, own, args, code, span }))
     }
-    pub fn type_of_tokens(&mut self, toks: &[Token], r: TokenRange, module: ModId) -> Value {
+    pub fn type_of_tokens(&mut self, toks: &[Token], r: TokenRange, scope: &Scope) -> Value {
         let mut code = input(toks, r, Span::NONE);
         if let Some(t) = Rc::get_mut(&mut code.rc).and_then(|t| t.tokens.first_mut()) {
             t.nl = false;
@@ -266,7 +271,8 @@ impl Evaluator<'_> {
                     let last = segs[segs.len() - 1];
                     name = Symbol::intern(base_name(last.name.sym));
                     let path: Vec<Symbol> = segs.iter().map(|s| Symbol::intern(base_name(s.name.sym))).collect();
-                    if let Some(Def::Item(r)) = self.world.resolve_path(module, &path)
+                    if !scope.generics.contains(&segs[0].name.sym)
+                        && let Some(Def::Item(r)) = self.world.resolve_path(scope.module, &path)
                         && self.world.adt_of(r).is_some()
                     {
                         item = Some(r);
@@ -291,10 +297,10 @@ impl Evaluator<'_> {
             };
             for (lo, hi) in parts {
                 let toks = code.rc.tokens.clone();
-                args.push(self.type_of_tokens(&toks, TokenRange { start: lo, end: hi }, module));
+                args.push(self.type_of_tokens(&toks, TokenRange { start: lo, end: hi }, scope));
             }
         }
-        Value::Type(Rc::new(TypeInfo { name, module, item, own: None, args, code, span }))
+        Value::Type(Rc::new(TypeInfo { name, scope: scope.clone(), item, own: None, args, code, span }))
     }
     fn split_args(&self, code: &Tokens) -> Vec<(u32, u32)> {
         let items = code.items();
@@ -302,10 +308,10 @@ impl Evaluator<'_> {
         split_commas(code, open as u32 + 1, items.len() as u32 - 1)
     }
 
-    fn field_values(&mut self, toks: &[Token], fs: &[FieldSource], module: ModId) -> Value {
+    fn field_values(&mut self, toks: &[Token], fs: &[FieldSource], scope: &Scope) -> Value {
         let mut out = vec![];
         for (i, f) in fs.iter().enumerate() {
-            let ty = self.type_of_tokens(toks, f.ty, module);
+            let ty = self.type_of_tokens(toks, f.ty, scope);
             let default = if f.default.is_empty() { Value::none() } else { Value::some(Value::Code(Code::new(vec![Piece::Slice(input(toks, f.default, f.name.span()), Lead::default())]))) };
             let attrs = self.attrs(toks, &f.attrs);
             out.push(Value::Field(Rc::new(FieldInfo { name: Symbol::intern(token_text(&f.name)), index: i as u32, ty, default, attrs, span: f.name.span() })));
@@ -322,14 +328,15 @@ impl Evaluator<'_> {
             }
             (None, None) => return Value::list(vec![]),
         };
+        let scope = Scope { module, generics: names_of(&src.generics).collect() };
         match name {
-            "fields" => self.field_values(toks, &src.fields, module),
+            "fields" => self.field_values(toks, &src.fields, &scope),
             "generics" => Value::list(src.generics.iter().map(|g| Value::str(token_text(g))).collect()),
             "attrs" => self.attrs(toks, &src.attrs),
             _ => {
                 let mut out = vec![];
                 for (i, v) in src.variants.iter().enumerate() {
-                    let fields = self.field_values(toks, &v.fields, module);
+                    let fields = self.field_values(toks, &v.fields, &scope);
                     let attrs = self.attrs(toks, &v.attrs);
                     out.push(Value::VariantInfo(Rc::new(VariantInfo { name: Symbol::intern(token_text(&v.name)), index: i as u32, fields, shape: v.shape, attrs, span: v.name.span() })));
                 }
@@ -367,7 +374,7 @@ impl Evaluator<'_> {
                     "is_enum" => Value::Bool(is_enum),
                     "is_tuple" => Value::Bool(is_tuple),
                     "is_linear" => Value::Bool(linear),
-                    "module" => Value::str(self.world.named(t.item.map_or(t.module, |r| ModId(r.file)))),
+                    "module" => Value::str(self.world.named(t.item.map_or(t.scope.module, |r| ModId(r.file)))),
                     "args" => Value::list(t.args.clone()),
                     "span" => Value::Span(t.span),
                     "text" => Value::str(self.type_text(t)),
