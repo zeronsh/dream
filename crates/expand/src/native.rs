@@ -68,6 +68,9 @@ pub fn of_intrinsic(name: &str) -> Option<Nat> {
         _ => return None,
     })
 }
+fn name_of(n: Nat) -> Symbol {
+    NAMES.iter().find(|(m, _)| *m == n).map_or(sym::EMPTY, |(_, s)| Symbol::intern(s))
+}
 pub fn find(name: Symbol) -> Nat {
     BY_NAME.get(&name).copied().unwrap_or(Nat::Unknown)
 }
@@ -76,7 +79,7 @@ impl Nat {
         self != Nat::Unknown
     }
     pub fn mutates(self) -> bool {
-        self > Nat::FIRST_MUTATOR || self == Nat::reverse_order || self == Nat::rotate_left || self == Nat::rest || self == Nat::ident
+        self > Nat::FIRST_MUTATOR || self == Nat::reverse_order || self == Nat::rotate_left || self == Nat::rotate_right || self == Nat::rest || self == Nat::ident
     }
 }
 pub fn function(world: &World, r: ItemRef) -> Option<Nat> {
@@ -92,7 +95,7 @@ pub enum StaticTy {
     None,
     Adt(AdtId),
     Int(IntTy),
-    Float,
+    Float(FloatTy),
     Bool,
     Char,
     Str,
@@ -111,7 +114,6 @@ pub enum StaticTy {
 impl StaticTy {
     pub fn builtin(s: &str) -> Option<StaticTy> {
         Some(match s {
-            "f32" | "f64" => StaticTy::Float,
             "bool" => StaticTy::Bool,
             "char" => StaticTy::Char,
             "str" | "String" => StaticTy::Str,
@@ -126,6 +128,7 @@ impl StaticTy {
             "Item" => StaticTy::Item,
             "Module" => StaticTy::Module,
             "Package" => StaticTy::Package,
+            _ if let Some(f) = FloatTy::named(s) => StaticTy::Float(f),
             _ => StaticTy::Int(IntTy::named(s)?),
         })
     }
@@ -134,7 +137,7 @@ impl StaticTy {
             StaticTy::None => "",
             StaticTy::Adt(a) => world.adt(a).name.as_str(),
             StaticTy::Int(i) => i.name(),
-            StaticTy::Float => "f64",
+            StaticTy::Float(f) => f.name(),
             StaticTy::Bool => "bool",
             StaticTy::Char => "char",
             StaticTy::Str => "str",
@@ -290,27 +293,18 @@ impl Evaluator<'_> {
         }
         Ok(Some(match n {
             Nat::clone | Nat::as_view => v.clone(),
-            Nat::eq => Value::Bool(self.equal(v, &arg(a, 0))),
-            Nat::ne => Value::Bool(!self.equal(v, &arg(a, 0))),
+            Nat::eq => Value::Bool(self.equal(v, &arg(a, 0))?),
+            Nat::ne => Value::Bool(!self.equal(v, &arg(a, 0))?),
             Nat::cmp => Value::ordering(self.compare(v, &arg(a, 0))?),
-            Nat::lt => Value::Bool(self.compare(v, &arg(a, 0))? == Ordering::Less),
-            Nat::le => Value::Bool(self.compare(v, &arg(a, 0))? != Ordering::Greater),
-            Nat::gt => Value::Bool(self.compare(v, &arg(a, 0))? == Ordering::Greater),
-            Nat::ge => Value::Bool(self.compare(v, &arg(a, 0))? != Ordering::Less),
-            Nat::max if a.len() == 1 => {
-                if self.compare(v, &a[0])? == Ordering::Less { a.remove(0) } else { v.clone() }
-            }
-            Nat::min if a.len() == 1 => {
-                if self.compare(v, &a[0])? == Ordering::Greater { a.remove(0) } else { v.clone() }
-            }
+            Nat::lt => Value::Bool(self.less(v, &arg(a, 0))?),
+            Nat::le => return self.binary(BinOp::Le, v.clone(), arg(a, 0)).map(Some),
+            Nat::gt => Value::Bool(self.less(&arg(a, 0), v)?),
+            Nat::ge => return self.binary(BinOp::Ge, v.clone(), arg(a, 0)).map(Some),
+            Nat::max if a.len() == 1 => self.larger(v.clone(), a.remove(0))?,
+            Nat::min if a.len() == 1 => self.smaller(v.clone(), a.remove(0))?,
             Nat::clamp => {
-                if self.compare(v, &arg(a, 0))? == Ordering::Less {
-                    arg(a, 0)
-                } else if self.compare(v, &arg(a, 1))? == Ordering::Greater {
-                    arg(a, 1)
-                } else {
-                    v.clone()
-                }
+                let raised = self.larger(v.clone(), arg(a, 0))?;
+                self.smaller(raised, arg(a, 1))?
             }
             Nat::to_string => {
                 let mut s = String::new();
@@ -319,6 +313,33 @@ impl Evaluator<'_> {
             }
             _ => return Ok(None),
         }))
+    }
+
+    fn less(&mut self, a: &Value, b: &Value) -> R<bool> {
+        Ok(matches!(self.binary(BinOp::Lt, a.clone(), b.clone())?, Value::Bool(true)))
+    }
+    fn alike(&mut self, a: Value, b: Value) -> R<(Value, Value)> {
+        Ok(match (&a, &b) {
+            (Value::Int(x), Value::Int(y)) if x.ty == IntTy::Lit => (self.coerce(a, &TyLite::Int(y.ty))?, b),
+            (Value::Int(x), Value::Int(y)) if y.ty == IntTy::Lit => {
+                let t = TyLite::Int(x.ty);
+                (a, self.coerce(b, &t)?)
+            }
+            (Value::Float(x), Value::Float(y)) if x.ty == FloatTy::Lit => (self.coerce(a, &TyLite::Float(y.ty))?, b),
+            (Value::Float(x), Value::Float(y)) if y.ty == FloatTy::Lit => {
+                let t = TyLite::Float(x.ty);
+                (a, self.coerce(b, &t)?)
+            }
+            _ => (a, b),
+        })
+    }
+    fn larger(&mut self, a: Value, b: Value) -> R<Value> {
+        let (a, b) = self.alike(a, b)?;
+        Ok(if self.less(&a, &b)? { b } else { a })
+    }
+    fn smaller(&mut self, a: Value, b: Value) -> R<Value> {
+        let (a, b) = self.alike(a, b)?;
+        Ok(if self.less(&b, &a)? { b } else { a })
     }
 
     fn pat<'a>(&mut self, v: &'a Value) -> R<Pat<'a>> {
@@ -400,6 +421,7 @@ impl Evaluator<'_> {
                     Nat::strip_suffix => Value::option(p.ends(t).then(|| Value::Str(s.sub(0, t.len() - p.len())))),
                     _ => Value::usize(match p {
                         Pat::Char(c) => t.matches(c).count(),
+                        Pat::Str("") => 0,
                         Pat::Str(x) => t.matches(x).count(),
                     }),
                 }
@@ -415,6 +437,7 @@ impl Evaluator<'_> {
                 let Value::Str(new) = &new else { return self.trapped("`replace` needs a str") };
                 let out = match self.pat(&old)? {
                     Pat::Char(c) => t.replace(c, new.as_str()),
+                    Pat::Str("") => t.to_owned(),
                     Pat::Str(x) => t.replace(x, new.as_str()),
                 };
                 self.charge(out.len())?;
@@ -435,13 +458,14 @@ impl Evaluator<'_> {
             Nat::to_u32 => parse_int(t, IntTy::U32),
             Nat::to_u64 => parse_int(t, IntTy::U64),
             Nat::to_usize => parse_int(t, IntTy::Usize),
-            Nat::to_f64 => Value::option(t.parse::<f64>().ok().map(Value::Float)),
+            Nat::to_f64 => Value::option(t.parse::<f64>().ok().map(|f| Value::float(f, FloatTy::F64))),
             Nat::to_int => {
                 let radix = self.size(&arg(a, 0))?;
                 if !(2..=36).contains(&radix) {
                     return self.trapped("the radix must be between 2 and 36");
                 }
-                Value::option(i128::from_str_radix(t, radix as u32).ok().filter(|v| IntTy::I64.holds(*v)).map(|v| Value::int(v as i64)))
+                let ty = if let Value::Int(i) = arg(a, 1) { i.ty } else { IntTy::Lit };
+                Value::option(i128::from_str_radix(t, radix as u32).ok().filter(|v| ty.holds(*v)).map(|v| Value::typed(v, ty)))
             }
             Nat::to_bool => Value::option(match t {
                 "true" => Some(Value::Bool(true)),
@@ -461,7 +485,7 @@ impl Evaluator<'_> {
             Nat::is_ascii_alnum => Value::Bool(c.is_ascii_alphanumeric()),
             Nat::is_ascii_upper => Value::Bool(c.is_ascii_uppercase()),
             Nat::is_ascii_lower => Value::Bool(c.is_ascii_lowercase()),
-            Nat::is_space => Value::Bool(space(c)),
+            Nat::is_space => Value::Bool(c.is_whitespace()),
             Nat::to_ascii_upper => Value::Char(c.to_ascii_uppercase() as u32),
             Nat::to_ascii_lower => Value::Char(c.to_ascii_lowercase() as u32),
             Nat::utf8_len => Value::usize(c.len_utf8()),
@@ -600,7 +624,6 @@ impl Evaluator<'_> {
 
     fn native_list(&mut self, n: Nat, l: &List, a: &mut Vec<Value>) -> R<Option<Value>> {
         let v = l.items();
-        let same = |s: &Self, x: &[Value], y: &[Value]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| s.equal(p, q));
         Ok(Some(match n {
             Nat::len | Nat::capacity => Value::usize(v.len()),
             Nat::is_empty => Value::Bool(v.is_empty()),
@@ -647,27 +670,46 @@ impl Evaluator<'_> {
             Nat::contains => {
                 self.burn(v.len() / 4)?;
                 let wanted = arg(a, 0);
-                Value::Bool(v.iter().any(|x| self.equal(x, &wanted)))
+                Value::Bool(self.place_of(v, &wanted)?.is_some())
             }
             Nat::find if !matches!(a[..], [Value::Func(_) | Value::Closure(_)]) => {
                 self.burn(v.len() / 4)?;
                 let wanted = arg(a, 0);
-                Value::option(v.iter().position(|x| self.equal(x, &wanted)).map(Value::usize))
+                Value::option(self.place_of(v, &wanted)?.map(Value::usize))
             }
             Nat::starts_with | Nat::ends_with => {
                 let Value::List(p) = arg(a, 0) else { return self.trapped("this method needs a list") };
                 let (k, m) = (p.len(), v.len());
-                Value::Bool(k <= m && if n == Nat::starts_with { same(self, &v[..k], p.items()) } else { same(self, &v[m - k..], p.items()) })
+                Value::Bool(k <= m && self.all_equal(if n == Nat::starts_with { &v[..k] } else { &v[m - k..] }, p.items())?)
             }
             Nat::join => {
                 let sep = arg(a, 0);
                 return self.join(l, &sep).map(Some);
             }
+            Nat::count if !a.is_empty() => {
+                let wanted = arg(a, 0);
+                let mut k = 0;
+                for x in v {
+                    k += self.equal(x, &wanted)? as usize;
+                }
+                Value::usize(k)
+            }
             _ => {
                 let me = Value::List(l.clone());
-                return self.native_iter(n, &me, a);
+                if !matches!(n, Nat::max | Nat::min | Nat::clamp) && self.find_method(&me, name_of(n)).is_none() {
+                    return self.native_iter(n, &me, a);
+                }
+                return Ok(None);
             }
         }))
+    }
+    fn place_of(&mut self, items: &[Value], wanted: &Value) -> R<Option<usize>> {
+        for (i, x) in items.iter().enumerate() {
+            if self.equal(x, wanted)? {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
     }
     fn join(&mut self, list: &List, sep: &Value) -> R<Value> {
         let v = list.items();
@@ -866,8 +908,8 @@ impl Evaluator<'_> {
                 self.iterate(Value::list(v))?
             }
             dedup => {
-                let mut v = self.drain(&it)?;
-                v.dedup_by(|x, y| self.equal(x, y));
+                let v = self.drain(&it)?;
+                let v = self.without_repeats(v)?;
                 self.iterate(Value::list(v))?
             }
             join => {
@@ -914,7 +956,7 @@ impl Evaluator<'_> {
                 let mut acc = Value::int((n == product) as i64);
                 while let Some(x) = self.advance(&it)? {
                     acc = match (acc, &x) {
-                        (Value::Int(i), Value::Float(_)) => Value::Float(i.bits as f64),
+                        (Value::Int(i), Value::Float(f)) => Value::float(i.bits as f64, f.ty),
                         (acc, _) => acc,
                     };
                     acc = self.binary(op, acc, x)?;
@@ -966,7 +1008,7 @@ impl Evaluator<'_> {
             }
             contains => {
                 while let Some(x) = self.advance(&it)? {
-                    if self.equal(&x, &f) {
+                    if self.equal(&x, &f)? {
                         return Ok(Some(Value::Bool(true)));
                     }
                 }
@@ -1090,7 +1132,7 @@ impl Evaluator<'_> {
                     }
                     Nat::dedup => {
                         self.burn(len)?;
-                        l.edit(|v| v.dedup_by(|x, y| self.equal(x, y)));
+                        *l = List::new(self.without_repeats(l.items().to_vec())?);
                         return done;
                     }
                     Nat::drain_front => {
@@ -1119,6 +1161,14 @@ impl Evaluator<'_> {
                             return self.trapped(format!("cannot rotate {len} elements by {k}"));
                         }
                         l.edit(|v| v.rotate_left(k));
+                        return done;
+                    }
+                    Nat::rotate_right => {
+                        let k = self.size(&arg(a, 0))?;
+                        if k > len {
+                            return self.trapped(format!("cannot rotate {len} elements by {k}"));
+                        }
+                        l.edit(|v| v.rotate_right(k));
                         return done;
                     }
                     Nat::fill => {
@@ -1353,18 +1403,8 @@ impl Evaluator<'_> {
     pub fn native_static(&mut self, ty: StaticTy, n: Nat, a: &mut Vec<Value>) -> R<Option<Value>> {
         Ok(Some(match (ty, n) {
             (StaticTy::None, Nat::max | Nat::min) if a.len() == 2 => {
-                let first = a.remove(0);
-                let (first, second) = match (&first, &a[0]) {
-                    (Value::Int(x), Value::Int(y)) if x.ty == IntTy::Lit && y.ty != IntTy::Lit => (self.coerce(first.clone(), &TyLite::Int(y.ty))?, a.remove(0)),
-                    (Value::Int(x), Value::Int(y)) if y.ty == IntTy::Lit && x.ty != IntTy::Lit => {
-                        let t = TyLite::Int(x.ty);
-                        let second = a.remove(0);
-                        (first, self.coerce(second, &t)?)
-                    }
-                    _ => (first, a.remove(0)),
-                };
-                let o = self.compare(&first, &second)?;
-                if (n == Nat::max) == (o == Ordering::Less) && o != Ordering::Equal { second } else { first }
+                let (first, second) = (a.remove(0), a.remove(0));
+                if n == Nat::max { self.larger(first, second)? } else { self.smaller(first, second)? }
             }
             (StaticTy::None, Nat::panic) => {
                 let text = match arg(a, 0) {
@@ -1418,8 +1458,8 @@ impl Evaluator<'_> {
                 Value::Char(c) => Value::typed(c as i128, t),
                 _ => return Ok(None),
             },
-            (StaticTy::Float, Nat::from_bits) => match arg(a, 0) {
-                Value::Int(i) => Value::Float(f64::from_bits(i.bits as u64)),
+            (StaticTy::Float(t), Nat::from_bits) => match arg(a, 0) {
+                Value::Int(i) => Value::float(if t == FloatTy::F32 { f32::from_bits(i.bits as u32) as f64 } else { f64::from_bits(i.bits as u64) }, t),
                 _ => return Ok(None),
             },
             (StaticTy::Char, Nat::from_u32) => {
@@ -1492,17 +1532,18 @@ fn parse_int(t: &str, ty: IntTy) -> Value {
     let ok = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
     Value::option(t.parse::<i128>().ok().filter(|v| ok && ty.holds(*v)).map(|v| Value::typed(v, ty)))
 }
-fn native_float(n: Nat, f: f64) -> Option<Value> {
+fn native_float(n: Nat, f: Float) -> Option<Value> {
+    let of = |v: f64| Value::float(v, f.ty);
     Some(match n {
-        Nat::abs => Value::Float(f.abs()),
-        Nat::sqrt => Value::Float(f.sqrt()),
-        Nat::floor => Value::Float(f.floor()),
-        Nat::ceil => Value::Float(f.ceil()),
-        Nat::trunc => Value::Float(f.trunc()),
-        Nat::fract => Value::Float(f.fract()),
-        Nat::is_nan => Value::Bool(f.is_nan()),
-        Nat::is_finite => Value::Bool(f.is_finite()),
-        Nat::to_bits => Value::typed(f.to_bits() as i128, IntTy::U64),
+        Nat::abs => of(f.v.abs()),
+        Nat::sqrt => of(f.v.sqrt()),
+        Nat::floor => of(f.v.floor()),
+        Nat::ceil => of(f.v.ceil()),
+        Nat::trunc => of(f.v.trunc()),
+        Nat::fract => of(f.v.fract()),
+        Nat::is_nan => Value::Bool(f.v.is_nan()),
+        Nat::is_finite => Value::Bool(f.v.is_finite()),
+        Nat::to_bits => f.bits(),
         _ => return None,
     })
 }

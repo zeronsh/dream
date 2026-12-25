@@ -15,7 +15,7 @@ pub type N = u32;
 pub enum TyLite {
     Any,
     Int(IntTy),
-    Float,
+    Float(FloatTy),
     Code,
     List(Rc<TyLite>),
     Option(Rc<TyLite>),
@@ -26,7 +26,7 @@ impl TyLite {
     pub fn matters(&self) -> bool {
         match self {
             TyLite::Any | TyLite::Code => false,
-            TyLite::Int(_) | TyLite::Float | TyLite::Adt(_) => true,
+            TyLite::Int(_) | TyLite::Float(_) | TyLite::Adt(_) => true,
             TyLite::List(t) => **t == TyLite::Code || t.matters(),
             TyLite::Option(t) => t.matters(),
             TyLite::Tuple(ts) => ts.iter().any(TyLite::matters),
@@ -184,6 +184,19 @@ impl Ctx {
     }
 }
 
+fn hands_out_places(ast: &Ast, t: TyId) -> bool {
+    if t.is_none() {
+        return false;
+    }
+    match ast.tys[t].kind {
+        TyKind::Mut(_) => true,
+        TyKind::Option(t) | TyKind::View(t) | TyKind::Slice(t) | TyKind::Array(t, _) => hands_out_places(ast, t),
+        TyKind::Tuple(ts) => ast.ty_lists[ts].iter().any(|t| hands_out_places(ast, *t)),
+        TyKind::Path(p) => ast.segs[p.segs].iter().any(|s| ast.generic_args[s.args].iter().any(|a| matches!(a, GenericArg::Ty(t) if hands_out_places(ast, *t)))),
+        _ => false,
+    }
+}
+
 pub struct Compiler<'c, 'w> {
     ev: &'c mut Evaluator<'w>,
     module: ModId,
@@ -255,6 +268,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         } else {
             c.body(src, f.body)
         };
+        let body = if hands_out_places(ast, f.ret) { c.trap(item.span, format!("`{}` hands out a place to change, which is not possible at compile time", item.name.sym)) } else { body };
         c.finish(item.name.sym, params, body, !f.fails.is_empty())
     }
     fn intrinsic(&mut self, s: Span, nat: Nat, count: usize) -> N {
@@ -419,13 +433,21 @@ impl<'c, 'w> Compiler<'c, 'w> {
                     if let Some(i) = IntTy::named(name.as_str()) {
                         return TyLite::Int(i);
                     }
+                    if let Some(f) = FloatTy::named(name.as_str()) {
+                        return TyLite::Float(f);
+                    }
                     match name.as_str() {
-                        "f32" | "f64" => return TyLite::Float,
                         "Vec" => return TyLite::List(arg(0)),
                         "Option" => return TyLite::Option(arg(0)),
                         "Code" => return TyLite::Code,
                         "str" | "String" | "bool" | "char" | "Tokens" | "Type" | "Map" | "Set" => return TyLite::Any,
-                        "Self" => return self.self_ty.map_or(TyLite::Any, TyLite::Adt),
+                        "Self" => {
+                            return match (self.self_ty, self.self_head) {
+                                (Some(a), _) => TyLite::Adt(a),
+                                (_, Some(Head::Prim(s))) => IntTy::named(s.as_str()).map(TyLite::Int).or_else(|| FloatTy::named(s.as_str()).map(TyLite::Float)).unwrap_or(TyLite::Any),
+                                _ => TyLite::Any,
+                            };
+                        }
                         _ => {}
                     }
                 }
@@ -507,7 +529,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         match src.ast.exprs[e].kind {
             ExprKind::Int { suffix, .. } => IntTy::named(suffix.as_str()).map_or(TyLite::Any, TyLite::Int),
             ExprKind::Byte(_) => TyLite::Int(IntTy::U8),
-            ExprKind::Float { .. } => TyLite::Float,
+            ExprKind::Float { suffix, .. } => FloatTy::named(suffix.as_str()).map_or(TyLite::Any, TyLite::Float),
             ExprKind::Cast(_, t) => self.ty(src, t),
             ExprKind::Paren(x) | ExprKind::Move(x) | ExprKind::Comptime(x) => self.guess(src, x),
             ExprKind::Unary(UnOp::Neg | UnOp::BitNot, x) => self.guess(src, x),
@@ -552,6 +574,12 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             ExprKind::Index(b, i) if !matches!(src.ast.exprs[i].kind, ExprKind::Range { .. }) => self.guess(src, b).element(),
             ExprKind::Index(b, _) => self.guess(src, b),
+            ExprKind::Method { recv, name, .. } if self.target(src, recv).is_none() => match native::find(name.sym) {
+                Nat::iter | Nat::into_iter | Nat::to_vec | Nat::collect | Nat::clone | Nat::as_slice | Nat::filter | Nat::skip | Nat::take | Nat::rev | Nat::step_by | Nat::skip_while | Nat::take_while => self.guess(src, recv),
+                Nat::sum | Nat::product => self.guess(src, recv).element(),
+                _ => TyLite::Any,
+            },
+            ExprKind::Array(items) if !items.is_empty() => TyLite::List(Rc::new(self.guess(src, src.ast.expr_lists[items][0]))),
             ExprKind::Call { callee, .. } => match self.target(src, callee) {
                 Some(Target::Item(r)) if native::function(self.ev.world, r).is_none() => of_item(self, r),
                 _ => TyLite::Any,
@@ -752,7 +780,11 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 let ty = IntTy::named(suffix.as_str()).unwrap_or(known);
                 Node::Const(Value::Int(Int { bits: value as i64, ty }))
             }
-            ExprKind::Float { bits, .. } => Node::Const(Value::Float(f64::from_bits(bits))),
+            ExprKind::Float { bits, single, suffix } => {
+                let known = if let TyLite::Float(t) = want { t } else { FloatTy::Lit };
+                let ty = FloatTy::named(suffix.as_str()).unwrap_or(known);
+                Node::Const(Value::float(if ty == FloatTy::F32 { f32::from_bits(single) as f64 } else { f64::from_bits(bits) }, ty))
+            }
             ExprKind::Bool(b) => Node::Const(Value::Bool(b)),
             ExprKind::Char(c) => Node::Const(Value::Char(c)),
             ExprKind::Byte(b) => Node::Const(Value::typed(b as i128, IntTy::U8)),
@@ -811,12 +843,30 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             ExprKind::Index(b, i) => Node::Index(self.expr(src, b), self.expr_as(src, i, &TyLite::Int(IntTy::Usize))),
             ExprKind::Call { callee, args } => return self.call(src, callee, args, span, want),
-            ExprKind::Method { recv, name, args, .. } => {
+            ExprKind::Method { recv, name, targs, args } => {
                 if let Some(t) = self.target(src, recv) {
                     return self.static_call(src, t, name.sym, args, span);
                 }
                 let recv = self.expr(src, recv);
-                Node::Method { recv, name: name.sym, nat: native::find(name.sym), args: self.args(src, args) }
+                let nat = native::find(name.sym);
+                let mut args = self.args(src, args);
+                if nat == Nat::to_int {
+                    let asked = match src.ast.generic_args[targs].first() {
+                        Some(GenericArg::Ty(t)) => self.ty(src, *t),
+                        _ => if let TyLite::Option(t) = &want { TyLite::clone(t) } else { TyLite::Any },
+                    };
+                    let ty = if let TyLite::Int(t) = asked { t } else { IntTy::Lit };
+                    args.push(ArgN { mode: Mode::Read, name: sym::EMPTY, node: self.push(Node::Const(Value::typed(0, ty)), span) });
+                }
+                if matches!(nat, Nat::sum | Nat::product) {
+                    let of = match self.guess(src, e) {
+                        TyLite::Any => want.clone(),
+                        t => t,
+                    };
+                    let total = self.push(Node::Method { recv, name: name.sym, nat, args }, span);
+                    return self.coerced(total, of);
+                }
+                Node::Method { recv, name: name.sym, nat, args }
             }
             ExprKind::Range { lo, hi, inclusive } => {
                 let of = [lo, hi].into_iter().filter_map(|e| e.some()).fold(if matches!(want, TyLite::Int(_)) { want } else { TyLite::Any }, |t, e| if t == TyLite::Any { self.guess(src, e) } else { t });
@@ -863,6 +913,11 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 Node::While(l, c, b)
             }
             ExprKind::For { label, pat, iter, mode, body, .. } => {
+                let changes = matches!(src.ast.pats[pat].kind, PatKind::Bind { mode: Mode::Mut, sub: PatId::NONE, .. });
+                let (iter, mode) = match src.ast.exprs[iter].kind {
+                    ExprKind::Method { recv, name, .. } if changes && name.sym.as_str() == "iter_mut" => (recv, Mode::Mut),
+                    _ => (iter, mode),
+                };
                 let of = match src.ast.exprs[iter].kind {
                     ExprKind::Range { lo, hi, .. } if lo.is_some() => match self.guess(src, lo) {
                         TyLite::Any if hi.is_some() => self.guess(src, hi),
@@ -1127,7 +1182,14 @@ impl<'c, 'w> Compiler<'c, 'w> {
                         if let Some(why) = self.miscounted(a, 0, vals.len()) {
                             return self.trap(span, why);
                         }
-                        let fields = vals.iter().enumerate().map(|(i, x)| (i as u32, x.node)).collect();
+                        let fields = vals
+                            .iter()
+                            .enumerate()
+                            .map(|(i, x)| {
+                                let t = Compiler::field_type(self.ev, a, 0, i);
+                                (i as u32, self.coerced(x.node, t))
+                            })
+                            .collect();
                         return self.push(Node::Struct { adt: a, fields, base: None }, span);
                     }
                     let name = Symbol::intern("new");
@@ -1253,7 +1315,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
     fn literal(&mut self, src: Src, e: ExprId) -> Option<Value> {
         Some(match src.ast.exprs[e].kind {
             ExprKind::Int { value, .. } => Value::int(value as i64),
-            ExprKind::Float { bits, .. } => Value::Float(f64::from_bits(bits)),
+            ExprKind::Float { bits, .. } => Value::float(f64::from_bits(bits), FloatTy::Lit),
             ExprKind::Bool(b) => Value::Bool(b),
             ExprKind::Char(c) => Value::Char(c),
             ExprKind::Byte(b) => Value::int(b as i64),
@@ -1261,7 +1323,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             ExprKind::ByteStr(s) => Value::list(s.as_str().chars().map(|c| Value::int(c as i64)).collect()),
             ExprKind::Unary(UnOp::Neg, x) => match self.literal(src, x)? {
                 Value::Int(i) => Value::int(i.bits.wrapping_neg()),
-                Value::Float(f) => Value::Float(-f),
+                Value::Float(f) => Value::float(-f.v, f.ty),
                 _ => return None,
             },
             ExprKind::Path(p) => {

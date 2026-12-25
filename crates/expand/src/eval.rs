@@ -748,6 +748,12 @@ impl<'w> Evaluator<'w> {
                     out.push(self.eval(f, *x)?);
                 }
                 self.charge(out.len() * 24 + 48)?;
+                if let Some(t) = out.first().map(kind_of)
+                    && out.iter().skip(1).any(|x| kind_of(x) != t)
+                {
+                    let t = out.iter().skip(1).fold(t, |t, x| both(t, kind_of(x)));
+                    out = out.into_iter().map(|x| self.coerce(x, &t)).collect::<R<_>>()?;
+                }
                 Ok(Value::list(out))
             }
             Node::Repeat(v, n) => {
@@ -1294,7 +1300,7 @@ impl<'w> Evaluator<'w> {
                     }
                 }
             }
-            Pt::Const(c) => self.equal(c, &v),
+            Pt::Const(c) => self.equal(c, &v)?,
             Pt::Range(lo, hi, inclusive) => {
                 let above = match lo {
                     Some(l) => self.compare(&v, l)? != std::cmp::Ordering::Less,
@@ -1512,7 +1518,7 @@ impl<'w> Evaluator<'w> {
             Value::Struct(r) => [Some(Head::Adt(r.adt)), None],
             Value::Enum(e) => [Some(Head::Adt(e.adt)), None],
             Value::Int(i) => [Some(Head::Prim(i.ty.symbol())), None],
-            Value::Float(_) => [Some(Head::Prim(sym::F64)), Some(Head::Prim(sym::F32))],
+            Value::Float(f) => [Some(Head::Prim(f.ty.symbol())), None],
             Value::Bool(_) => [Some(Head::Prim(sym::BOOL)), None],
             Value::Char(_) => [Some(Head::Prim(sym::CHAR)), None],
             Value::Str(_) => [Some(Head::Prim(sym::STR)), Some(known.string)],
@@ -1541,7 +1547,7 @@ impl<'w> Evaluator<'w> {
         }
         heads.into_iter().flatten().chain([Head::Any]).find_map(|h| self.world.trait_default(h, name))
     }
-    fn is_builtin(v: &Value) -> bool {
+    pub fn is_builtin(v: &Value) -> bool {
         match v {
             Value::Struct(r) => r.adt == AdtId::RANGE,
             Value::Enum(e) => e.adt == AdtId::OPTION || e.adt == AdtId::RESULT || e.adt == AdtId::ORDERING,
@@ -1559,6 +1565,21 @@ impl<'w> Evaluator<'w> {
             None => (self.eval(f, recv)?, None),
         };
         self.where_ = span;
+        if matches!(name, sym::FMT | sym::DEBUG_FN)
+            && args.len() == 1
+            && Self::is_builtin(&v)
+        {
+            let mut vals = self.arguments(f, args)?;
+            self.where_ = span;
+            if let Value::Str(out) = &mut vals[0] {
+                let mut text = String::new();
+                self.format(&mut text, &v, if name == sym::FMT { "" } else { "?" })?;
+                self.charge(text.len())?;
+                out.edit(|x| x.push_str(&text));
+                self.write_back(f, args, vals)?;
+                return Ok(Value::Unit);
+            }
+        }
         if nat.known() && Self::is_builtin(&v) {
             if nat.mutates() && let Some(p) = &place {
                 let mut vals = self.arguments(f, args)?;
@@ -1574,12 +1595,10 @@ impl<'w> Evaluator<'w> {
                     if let Some(r) = self.native(nat, &v, &mut vals)? {
                         return Ok(r);
                     }
+                    return self.by_its_body(f, v, place, name, args, vals);
                 }
                 self.write_back(f, args, vals)?;
-                if let Some(r) = r {
-                    return Ok(r);
-                }
-                return self.trapped(format!("there is no `{name}` here at compile time"));
+                return Ok(r.unwrap_or(Value::Unit));
             }
             let mut vals = self.arguments(f, args)?;
             self.where_ = span;
@@ -1587,10 +1606,8 @@ impl<'w> Evaluator<'w> {
             if let Some(r) = self.native(nat, &v, &mut vals)? {
                 return Ok(r);
             }
-            if let Some(m) = self.find_method(&v, name) {
-                let func = self.function(m);
-                vals.insert(0, v);
-                return self.call(&func, vals);
+            if self.find_method(&v, name).is_some() {
+                return self.by_its_body(f, v, place, name, args, vals);
             }
             let mut tmp = v;
             if let Some(r) = self.native_mut(nat, &mut tmp, &mut vals)? {
@@ -1626,6 +1643,24 @@ impl<'w> Evaluator<'w> {
             Some(r) => Ok(r),
             None => self.no_method(&v, name),
         }
+    }
+    fn by_its_body(&mut self, f: &Rc<Func>, v: Value, place: Option<Place>, name: Symbol, args: &[ArgN], mut vals: Vec<Value>) -> R<Value> {
+        let Some(m) = self.find_method(&v, name) else { return self.no_method(&v, name) };
+        let func = self.function(m);
+        let changes = func.params.first().is_some_and(|p| p.mode == Mode::Mut);
+        vals.insert(0, v);
+        vals.truncate(func.params.len().max(1));
+        for (i, p) in func.params.iter().enumerate().take(vals.len()) {
+            let given = std::mem::replace(&mut vals[i], Value::Unit);
+            vals[i] = self.coerce(given, &p.ty)?;
+        }
+        let r = self.call_value_back(&Value::Func(func), &mut vals)?;
+        let v = vals.remove(0);
+        if let Some(p) = place.filter(|_| changes) {
+            self.put(&p, v)?;
+        }
+        self.write_back(f, args, vals)?;
+        Ok(r)
     }
     fn no_method<T>(&mut self, v: &Value, name: Symbol) -> R<T> {
         let what = match v {
@@ -1771,6 +1806,24 @@ impl<'w> Evaluator<'w> {
             Some(v) => Ok(v),
             None => self.trapped(format!("index {at} is out of bounds")),
         }
+    }
+}
+
+fn kind_of(v: &Value) -> TyLite {
+    match v {
+        Value::Int(i) if i.ty != IntTy::Lit => TyLite::Int(i.ty),
+        Value::Float(f) if f.ty != FloatTy::Lit => TyLite::Float(f.ty),
+        Value::Tuple(vs) => TyLite::Tuple(Rc::new(vs.iter().map(kind_of).collect())),
+        Value::List(l) => l.items().first().map_or(TyLite::Any, |x| TyLite::List(Rc::new(kind_of(x)))),
+        _ => TyLite::Any,
+    }
+}
+fn both(a: TyLite, b: TyLite) -> TyLite {
+    match (a, b) {
+        (TyLite::Any, t) | (t, TyLite::Any) => t,
+        (TyLite::List(x), TyLite::List(y)) => TyLite::List(Rc::new(both(TyLite::clone(&x), TyLite::clone(&y)))),
+        (TyLite::Tuple(x), TyLite::Tuple(y)) if x.len() == y.len() => TyLite::Tuple(Rc::new(x.iter().zip(y.iter()).map(|(p, q)| both(p.clone(), q.clone())).collect())),
+        (t, _) => t,
     }
 }
 

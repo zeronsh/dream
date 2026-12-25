@@ -1,0 +1,102 @@
+use std.macros.{Code, Tokens}
+
+const NAN: f64 = 0.0 / 0.0
+
+struct Mod { v: i32 }
+impl Eq for Mod { fn eq(self, other: Mod) -> bool { self.v % 5 == other.v % 5 } }
+impl Ord for Mod { fn cmp(self, other: Mod) -> Ordering { (other.v % 5).cmp(self.v % 5) } }
+enum Kind { A, B(i32) }
+impl Eq for Kind { fn eq(self, _other: Kind) -> bool { true } }
+enum Place { Low, Mid, High }
+struct Own { a: i32 }
+impl Debug for Own { fn debug(self, mut out: Fmt) { out.write("own "); self.a.fmt(mut out) } }
+
+@derive(Debug)
+struct Holds { x: Own, y: Option<Own> }
+
+@derive(Debug)
+struct Nothing {}
+
+struct Small(u8)
+
+fn floats() -> String
+    needs Alloc
+{
+    let a = 0.1f32
+    let list: [f32; 2] = [0.1, 0.2]
+    var sum: f32 = 0.0
+    for _ in 0..10 { sum += 0.1 }
+    let thirds = [0.1f32, 0.2].iter().map(|x| x * 3.0).collect()
+    let wide = 0xffff_ffff_ffff_ffffu64
+    "{a + 0.2f32} {list[0] + list[1]} {sum} {thirds:?} {wide as f32} {2.0f32.sqrt()} {2.5f32.to_bits()} {a as f64} {(1.0 / 3.0) as f32}"
+}
+
+fn shown() -> String
+    needs Alloc
+{
+    let (big, bigger, one, zero) = (1e16, 1e18, 1.0, -0.0)
+    let (hex, mark) = (255u8, "\u{301}\u{200b}")
+    "{big} {bigger} {one} {one:?} {zero} {NAN} {1.0 / 0.0} {hex:#06x} {hex:5?} {mark:?} {(1,):?} {Nothing {}:?}"
+}
+
+fn order() -> String
+    needs Alloc
+{
+    let (n, one) = (NAN, 1.0)
+    "{n.max(one)} {one.max(n)} {max(n, one)} {max(one, n)} {min(one, n)} {n.min(one)} {n.cmp(one):?} {n == n}"
+}
+
+fn own_rules() -> String
+    needs Alloc
+{
+    let (a, b, c) = (Mod { v: 1 }, Mod { v: 6 }, Mod { v: 7 })
+    let kinds = Kind.A == Kind.B(3)
+    let held = Holds { x: Own { a: 1 }, y: Some(Own { a: 2 }) }
+    "{a == b} {a != b} {(a, 1) == (b, 1)} {[a].contains(b)} {a < c} {kinds} {held:?} {Place.High as u8}"
+}
+
+fn changed() -> String
+    needs Alloc
+{
+    var x = [3, 1, 2, 5]
+    for mut v in x.iter_mut() { v *= 2 }
+    x.rotate_right(1)
+    let ones = [1, 2, 1, 4, 1]
+    let bytes = [200u8, 100]
+    let twice = bytes.iter().map(|b| b +% 200).collect()
+    "{x:?} {ones.count(1)} {twice:?} {Small(200).0 +% 100}"
+}
+
+fn texts() -> String
+    needs Alloc
+{
+    let (none, small) = ("fff".to_int<u8>(16), "ff".to_int<u8>(16))
+    let blank = '\u{a0}'
+    let text = "abc".replace("", "-")
+    "{none:?} {small:?} {blank.is_space()} {text} {"abc".count("")}"
+}
+
+macro floats_early(_input: Tokens) -> Code { let s = floats(); quote { $s } }
+macro shown_early(_input: Tokens) -> Code { let s = shown(); quote { $s } }
+macro order_early(_input: Tokens) -> Code { let s = order(); quote { $s } }
+macro own_early(_input: Tokens) -> Code { let s = own_rules(); quote { $s } }
+macro changed_early(_input: Tokens) -> Code { let s = changed(); quote { $s } }
+macro texts_early(_input: Tokens) -> Code { let s = texts(); quote { $s } }
+
+fn same(run: str, early: str)
+    needs Out
+{
+    Out.println(run)
+    if run != early { Out.println("the macro says {early}") }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    same(floats(), floats_early! {})
+    same(shown(), shown_early! {})
+    same(order(), order_early! {})
+    same(own_rules(), own_early! {})
+    same(changed(), changed_early! {})
+    same(texts(), texts_early! {})
+}

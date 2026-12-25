@@ -246,6 +246,16 @@ impl<'a> World<'a> {
     pub fn adt_count(&self) -> usize {
         self.old.adts.len() + self.new.adts.len()
     }
+    pub fn derives(&self, adt: AdtId, what: Symbol) -> bool {
+        let Some(r) = self.adt(adt).item else { return true };
+        let ast = self.ast(r);
+        let named = |e: &dream_ast::ExprId| match ast.exprs[*e].kind {
+            dream_ast::ExprKind::Path(p) => ast.segs[p.segs].last().is_some_and(|s| s.name.sym == what),
+            dream_ast::ExprKind::Field(_, n) => n.sym == what,
+            _ => false,
+        };
+        ast.attrs[ast.items[r.item].attrs].iter().filter(|a| a.name.sym == dream_base::sym::DERIVE).any(|a| ast.expr_lists[a.args].iter().any(named))
+    }
     pub fn adt_of(&self, r: ItemRef) -> Option<AdtId> {
         self.old.adt_of.get(&r).or_else(|| self.new.adt_of.get(&r)).copied()
     }

@@ -105,6 +105,78 @@ impl Int {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FloatTy {
+    Lit,
+    F32,
+    F64,
+}
+impl FloatTy {
+    pub fn named(s: &str) -> Option<FloatTy> {
+        Some(match s {
+            "f32" => FloatTy::F32,
+            "f64" => FloatTy::F64,
+            _ => return None,
+        })
+    }
+    pub fn name(self) -> &'static str {
+        if self == FloatTy::F32 { "f32" } else { "f64" }
+    }
+    pub fn symbol(self) -> Symbol {
+        if self == FloatTy::F32 { dream_base::sym::F32 } else { dream_base::sym::F64 }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Float {
+    pub v: f64,
+    pub ty: FloatTy,
+}
+impl Float {
+    pub fn new(v: f64, ty: FloatTy) -> Float {
+        Float { v: if ty == FloatTy::F32 { v as f32 as f64 } else { v }, ty }
+    }
+    pub fn bits(self) -> Value {
+        if self.ty == FloatTy::F32 { Value::typed((self.v as f32).to_bits() as i128, IntTy::U32) } else { Value::typed(self.v.to_bits() as i128, IntTy::U64) }
+    }
+    pub fn text(self, whole: bool) -> String {
+        const MOST_BEFORE_POINT: i32 = 17;
+        const MOST_ZEROS_AFTER_POINT: i32 = 4;
+        let sign = if self.v.is_sign_negative() { "-" } else { "" };
+        if self.v.is_nan() {
+            return "nan".into();
+        }
+        if self.v.is_infinite() {
+            return format!("{sign}inf");
+        }
+        let end = if whole { ".0" } else { "" };
+        if self.v == 0.0 {
+            return format!("{sign}0{end}");
+        }
+        let short = Float { v: self.v.abs(), ..self }.scientific();
+        let (mantissa, exponent) = short.split_once('e').unwrap();
+        let digits = mantissa.replace('.', "");
+        let (count, point) = (digits.len() as i32, exponent.parse::<i32>().unwrap() + 1);
+        if point > MOST_BEFORE_POINT || point < -MOST_ZEROS_AFTER_POINT {
+            format!("{sign}{short}")
+        } else if count <= point {
+            format!("{sign}{digits}{}{end}", "0".repeat((point - count) as usize))
+        } else if point <= 0 {
+            format!("{sign}0.{}{digits}", "0".repeat(-point as usize))
+        } else {
+            format!("{sign}{}.{}", &digits[..point as usize], &digits[point as usize..])
+        }
+    }
+    pub fn scientific(self) -> String {
+        let single = self.ty == FloatTy::F32;
+        let short = if single { format!("{:e}", self.v as f32) } else { format!("{:e}", self.v) };
+        let places = short.split_once('e').map_or(0, |(m, _)| m.bytes().filter(u8::is_ascii_digit).count().saturating_sub(1));
+        let even = format!("{:.places$e}", self.v);
+        let same = if single { even.parse() == Ok(self.v as f32) } else { even.parse() == Ok(self.v) };
+        if same { even } else { short }
+    }
+}
+
 #[derive(Clone)]
 pub struct Str {
     pub rc: Rc<String>,
@@ -467,7 +539,7 @@ pub enum Value {
     Bool(bool),
     Char(u32),
     Int(Int),
-    Float(f64),
+    Float(Float),
     Span(Span),
     Str(Str),
     List(List),
@@ -520,6 +592,9 @@ impl Value {
     pub fn typed(v: i128, ty: IntTy) -> Value {
         Value::Int(Int { bits: v as i64, ty })
     }
+    pub fn float(v: f64, ty: FloatTy) -> Value {
+        Value::Float(Float::new(v, ty))
+    }
     pub fn str(s: impl Into<String>) -> Value {
         Value::Str(Str::new(s))
     }
@@ -549,7 +624,7 @@ impl Value {
             Value::Bool(_) => "a bool",
             Value::Char(_) => "a char",
             Value::Int(i) => i.ty.name(),
-            Value::Float(_) => "a float",
+            Value::Float(f) => f.ty.name(),
             Value::Span(_) => "a Span",
             Value::Str(_) => "a str",
             Value::List(_) => "a list",
