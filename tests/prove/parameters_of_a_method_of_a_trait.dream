@@ -1,0 +1,64 @@
+use std.intrinsics.size_of
+
+trait Bag { ghost fn has(self, s: usize) -> bool }
+trait Rule {
+    fn run<Q: Bag>(self, mut q: Q)
+        requires forall t in 0..100: q.has(t)
+}
+struct One { n: usize }
+impl Rule for One {
+    fn run<Q: Bag>(self, mut q: Q) { assert forall t in 0..100: q.has(t) }
+}
+impl<A> Rule for Vec<A> {
+    fn run<W: Bag>(self, mut q: W) { assert forall t in 0..100: q.has(t) }
+}
+struct Both<A, B> { a: A, b: B }
+impl<A, Q> Rule for Both<A, Q> {
+    fn run<R: Bag>(self, mut q: R) { assert forall t in 0..100: q.has(t) }
+}
+
+trait Wide {
+    fn wide<Q>(self, q: Q) -> usize
+        ensures result == size_of<Q>()
+}
+impl<A, Q> Wide for Both<A, Q> {
+    fn wide<R>(self, q: R) -> usize { size_of<Q>() }
+}
+trait Right {
+    fn wide<Q>(self, q: Q) -> usize
+        ensures result == size_of<Q>()
+}
+impl<A, Q> Right for Both<A, Q> {
+    fn wide<R>(self, q: R) -> usize { size_of<R>() }
+}
+trait Long {
+    fn long<const N: usize>(self, q: [u8; N]) -> usize
+        ensures result == N
+}
+struct Kept<A, const N: usize> { a: A, b: [u8; N] }
+impl<A, const N: usize> Long for Kept<A, N> {
+    fn long<const R: usize>(self, q: [u8; R]) -> usize { N }
+}
+trait Small {
+    fn small<Q>(self, q: Q)
+        requires size_of<Q>() < 9
+}
+impl<A, Q> Small for Both<A, Q> {
+    fn small<R>(self, q: R) { assert size_of<Q>() < 9 }
+}
+service Size {
+    fn size<Q>(q: Q, r: Q) -> usize
+        ensures result == size_of<Q>()
+}
+impl<Q, B> Size for Both<Q, B> {
+    fn size<R>(self, q: R, r: R) -> usize { size_of<Q>() }
+}
+service Sized {
+    fn size<Q>(q: Q, r: Q) -> usize
+        ensures result == size_of<Q>()
+}
+impl<Q, B> Sized for Both<Q, B> {
+    fn size<R>(self, q: R, r: R) -> usize { size_of<R>() }
+}
+
+fn main() {}

@@ -215,21 +215,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.trust_local(*l);
         }
         self.fr.old = self.fr.env.clone();
-        self.sources = self.o.sh.contracts(def, &[]);
-        let sources = self.sources.clone();
-        if let [own, promised] = &sources[..]
-            && !promised.requires
-        {
-            let start = self.at;
-            for (c, _) in self.clauses(promised, &args, &promised.body.requires).1 {
-                self.assume(c);
-            }
-            let (from, clauses) = self.clauses(own, &args, &own.body.requires);
-            for (c, e) in clauses {
-                self.oblige_clause(c, Why::Inherited { clause: own.body.exprs[e].span, promised: promised.def }, &from, e, Named::Alike);
-            }
-            self.goes_on_at(start);
-        }
+        let sources = self.asks_no_more_than_promised(&args);
         let before = self.at;
         for s in &sources {
             if s.requires {
@@ -254,6 +240,24 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.leaving = b.exprs[b.value.0].span;
             self.leave(v);
         }
+    }
+    fn asks_no_more_than_promised(&mut self, args: &[T]) -> Vec<Source<'p>> {
+        self.sources = self.o.sh.contracts(self.fr.def, &[]);
+        let sources = self.sources.clone();
+        if let [own, promised] = &sources[..]
+            && !promised.requires
+        {
+            let start = self.at;
+            for (c, _) in self.clauses(promised, args, &promised.body.requires).1 {
+                self.assume(c);
+            }
+            let (from, clauses) = self.clauses(own, args, &own.body.requires);
+            for (c, e) in clauses {
+                self.oblige_clause(c, Why::Inherited { clause: own.body.exprs[e].span, promised: promised.def }, &from, e, Named::Alike);
+            }
+            self.goes_on_at(start);
+        }
+        sources
     }
     fn exist(&mut self, gaps: Option<Vec<Gap>>, given: &[T], within: ExprId) {
         self.flush();
@@ -328,12 +332,21 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         self.flush();
         self.fr.old = self.fr.env.clone();
+        let args: Vec<T> = b.params.iter().map(|l| self.fr.env[l.0 as usize]).collect();
+        let mut promised = self.asks_no_more_than_promised(&args);
+        promised.retain(|s| s.def != self.fr.def);
         let before = self.at;
         for c in &b.requires {
             let v = self.state(*c, ExprId::NONE);
             self.assume(v);
         }
+        for s in promised.iter().filter(|s| s.requires) {
+            for (c, _) in self.clauses(s, &args, &s.body.requires).1 {
+                self.assume(c);
+            }
+        }
         self.believes(before, &b.requires, Belief::Required);
+        let mut result = T::NONE;
         if b.value.0.is_some() {
             (self.o.proving, self.o.in_body) = (Some(self.fr.def), true);
             self.o.family = self.o.sh.family(self.fr.def);
@@ -344,11 +357,18 @@ impl<'a, 'p> Exec<'a, 'p> {
             if b.result_local.0.is_some() {
                 self.fr.env[b.result_local.0.0 as usize] = v;
             }
+            result = v;
         }
         for c in &b.ensures {
             let v = self.state(*c, ExprId::NONE);
             let clause = b.exprs[*c].span;
             self.oblige_own(v, Why::Ensures { at: clause, clause, promised: self.fr.def }, *c);
+        }
+        for s in &promised {
+            let (from, clauses) = self.promises(s, &args, &args, result);
+            for (c, e) in clauses {
+                self.oblige_clause(c, Why::Ensures { at: self.o.sh.p.defs[self.fr.def].span, clause: s.body.exprs[e].span, promised: s.def }, &from, e, Named::Alike);
+            }
         }
     }
     pub fn clauses(&mut self, s: &Source<'p>, args: &[T], which: &[ExprId]) -> (Rc<Frame<'p>>, Vec<(T, ExprId)>) {
@@ -1064,7 +1084,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn carry_out(&mut self, e: ExprId) -> T {
         if self.reasons && !matches!(self.fr.body.exprs[e].kind, ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. }) {
-            if let ExprKind::Call { callee: Callee::Fn { def, .. }, .. } = self.fr.body.exprs[e].kind
+            if let ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, .. } = self.fr.body.exprs[e].kind
                 && self.o.sh.p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost && f.ret == Ty::UNIT)
             {
                 self.lemma(e);
@@ -2033,8 +2053,13 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     pub fn lemma(&mut self, by: ExprId) {
         let b = self.fr.body;
-        let ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } = b.exprs[by].kind else {
-            return self.oblige(Arena::FALSE, Why::Unsupported(b.exprs[by].span, "a lemma is a call of a law or a ghost function"));
+        let (def, targs, args) = match b.exprs[by].kind {
+            ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } => (def, targs, args),
+            ExprKind::Call { callee: Callee::Trait { method, args: targs, .. }, args, .. } => {
+                let (def, targs) = self.dispatch(method, targs);
+                (def, targs, args)
+            }
+            _ => return self.oblige(Arena::FALSE, Why::Unsupported(b.exprs[by].span, "a lemma is a call of a law or a ghost function")),
         };
         self.fr.math = true;
         let vals: Vec<T> = b.args[args].iter().map(|a| self.o.eval(&mut self.fr, a.value)).collect();
@@ -2064,7 +2089,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             if !self.trusted(def, targs) {
                 continue;
             }
-            let fits = self.o.fits(s.body, targs, &vals);
+            let fits = self.o.fits(s.body, s.targs, &vals);
             for (c, _) in self.clauses(&s, &vals, &s.body.ensures).1 {
                 let c = self.o.ar.implies(fits, c);
                 self.assume(c);

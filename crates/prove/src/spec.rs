@@ -340,7 +340,7 @@ impl<'p> Ops<'p> {
         }
     }
     fn watch_step(&mut self, fr: &mut Frame<'p>, cond: ExprId, by: ExprId) {
-        let ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } = fr.body.exprs[by].kind else { return };
+        let ExprKind::Call { callee: callee @ (Callee::Fn { def, args: targs } | Callee::Trait { method: def, args: targs, .. }), args, .. } = fr.body.exprs[by].kind else { return };
         let needs = self.needs.take();
         let outer = std::mem::replace(&mut self.watch.as_mut().unwrap().in_a_step, true);
         let calls = self.watch.as_ref().unwrap().calls.len();
@@ -352,7 +352,11 @@ impl<'p> Ops<'p> {
         self.path.append(&mut given);
         self.watch.as_mut().unwrap().calls.truncate(calls);
         let vals: Vec<T> = fr.body.args[args].iter().map(|a| self.eval(fr, a.value)).collect();
-        self.call(def, targs, &vals, Ty::UNIT);
+        if let Callee::Trait { .. } = callee {
+            self.sh.may_run(def, targs).iter().for_each(|d| self.watched(*d, &vals));
+        } else {
+            self.call(def, targs, &vals, Ty::UNIT);
+        }
         self.path.truncate(depth);
         self.watch.as_mut().unwrap().in_a_step = outer;
         self.needs = needs;
