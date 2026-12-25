@@ -1,7 +1,6 @@
 use std.address.{Address, Ip}
 use std.alloc.SharedArena
 use std.cores.Cores
-use std.intrinsics.on_macos
 use std.net.{Handle, Listener, OsNet, Post, Setting, Socket}
 use std.os.{File, IoError, OsFs}
 use std.process.OsProc
@@ -354,17 +353,30 @@ fn note_before_text()
     expect block[..5] == b"Ntext"
 }
 
-fn read_before_there_is_room()
-    needs Net, Io, Alloc
+fn pieces_with_room(piece: [u8]) -> usize
+    needs Net, Io
     fails IoError
 {
     let (near, far) = Net.pair()?
     defer { Net.close(move near); Net.close(move far) }
-    let much = [1u8].repeat(if on_macos() { 7_000 } else { 80_000 })
-    expect Net.write(near, much)? == much.len
+    var count = 0
+    while Io.within(millis(20), || Net.write(near, piece)?)? == Some(piece.len) { count += 1 }
+    count
+}
+
+fn read_before_there_is_room()
+    needs Net, Io
+    fails IoError
+{
+    let piece = [1u8; 1000]
+    let most = pieces_with_room(piece)?
+    expect most > 3
+    let (near, far) = Net.pair()?
+    defer { Net.close(move near); Net.close(move far) }
+    for _ in 1..most { expect Net.write(near, piece)? == piece.len }
     var block = [0u8; 64]
     expect Io.within(millis(1), || Net.read(near, mut block)?)? is None
-    expect Io.within(seconds(5), || Net.write(near, much[..1000])?)? == Some(1000)
+    expect Io.within(seconds(5), || Net.write(near, piece)?)? == Some(piece.len)
 }
 
 test "a socket of this machine gives what follows a file, and takes what it has room for" {
