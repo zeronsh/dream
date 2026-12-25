@@ -4,6 +4,7 @@ use crate::mentions::{By, aliases, plain};
 use crate::uses::Uses;
 use crate::{Known, Noted, body};
 use dream_ast::{Ast, Sheet, ItemId, ItemKind, TokenKind};
+use dream_base::packages::GivesBack;
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use dream_thir::*;
 
@@ -446,7 +447,7 @@ impl<'a> Collector<'a> {
                 n.module = *m;
                 n.exported |= MODULE;
             }
-            self.cx.known.p.trust(*m, false, false);
+            self.cx.known.p.trust(*m, false, GivesBack::Nothing);
             self.cx.known.p.defs[*m].small = false;
         }
         self.cx.known.own_variants.retain(|(m, _), _| *m < first);
@@ -515,7 +516,7 @@ impl<'a> Collector<'a> {
         for m in gone {
             known.module_scope.remove(&m);
             known.proof_scopes.remove(&m);
-            known.p.trust(m, false, false);
+            known.p.trust(m, false, GivesBack::Nothing);
             let def = &mut known.p.defs[m];
             (def.kind, def.name) = (DefKind::Import, dream_base::sym::EMPTY);
         }

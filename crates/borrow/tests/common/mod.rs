@@ -45,7 +45,7 @@ pub fn compile_with_packages() -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
         for (file, module) in modules {
             sources.add(file.clone(), module, std::fs::read_to_string(&file).unwrap());
         }
-        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), sources: "src", uses: uses.clone(), public, accepted: vec![], is_vouched_for: true, is_experimental: false, gives_back: true, is_ours: false, is_chosen: false, program: None });
+        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), sources: "src", uses: uses.clone(), public, accepted: vec![], is_vouched_for: true, is_experimental: false, gives_back: Default::default(), is_ours: false, is_chosen: false, program: None });
     }
     sources.packages = std::sync::Arc::new(Packages::new(Default::default(), String::new(), members, uses, vec![]));
     finish(sources)

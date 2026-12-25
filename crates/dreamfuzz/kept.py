@@ -406,12 +406,67 @@ impl Alloc for Guard {
 }
 """
 
+BY_HAND = """
+fn over<T>(x: T)
+    needs Alloc
+{
+    dispose(x)
+}
+fn over_after<T>(x: T, turns: usize)
+    needs Alloc
+{
+    if turns == 0 { over(x) } else { over_after(x, turns - 1) }
+}
+fn over_all<T>(move x: T)
+    needs Alloc
+{
+    dispose(x)
+}
+fn lent_to<T>(x: T, f: fn(T)) { f(x) }
+trait Ends {
+    fn ended(self)
+        needs Alloc
+    {
+        dispose(self)
+    }
+}
+impl Ends for String {}
+impl Ends for Word {}
+impl Ends for Vec<String> {}
+
+struct Pin { number: usize, twice: usize }
+fn pin_at(at: usize) -> ptr<Pin>
+    requires aligned<Pin>(at)
+{
+    int_to_ptr<Pin>(at)
+}
+@sealed
+struct Pinned {
+    at: usize
+    invariant at != 0 && aligned<Pin>(at) && lasting(pin_at(at), 1)
+}
+impl Copy for Pinned {}
+fn pinned(number: usize) -> Pinned
+    needs Alloc
+{
+    let pin = Alloc.alloc(size_of<Pin>(), align_of<Pin>()).cast<Pin>()
+    pin.store(Pin { number, twice: number *% 2 })
+    Pinned { at: pin.address() }
+}
+fn number_at(p: Pinned) -> usize {
+    let pin = pin_at(p.at).peek()
+    if pin.twice != pin.number *% 2 { panic("what lies at a number was given back") }
+    pin.number
+}
+"""
+
 KINDS = {
     "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe", "Vec<usize>": "counts", "Holder": "holder",
 }
 
 
 ALLOCS = [f"{a} {{}}" for a in os.environ.get("KEPT_IN", "").split()]
+BY_HAND_TOO = any("Guard" in a for a in ALLOCS)
 
 
 class Gen:
@@ -616,9 +671,21 @@ class Gen:
             ways += more + more
         return self.line(r.choice(ways))
 
+    def by_hand(self):
+        r = self.r
+        self.may_fail = False
+        if self.apart == 0 and r.random() < 0.4:
+            return self.line(r.choice([f"pins.push(pinned({self.number()}))", f"last_pin = pinned({self.number()})\nsum +%= number_at(last_pin)", f"for p in 0..3usize {{\nlet lines = texts({self.number()})\npins.push(pinned(p +% lines.len))\n}}", f"let pin_{self.fresh('p')} = |n: usize| pinned(n)\npins.push(pin_p{self.count}({self.number()}))\npins.push(pin_p{self.count}({self.number()}))"]))
+        kind = r.choice(["String", "Vec<String>", "Word"])
+        v = self.fresh("h")
+        end = r.choice([f"over({v})", f"over_after({v}, {r.randrange(4)})", f"over_all(move {v})", f"lent_to({v}, over)", f"lent_to({v}, |x| over(x))", f"let f{v} = |x: {kind}| over(x)\nf{v}({v})", f"let f{v} = |x: {kind}| over(x)\nlent_to({v}, f{v})", f"{v}.ended()", f"if sum % 2 == 0 {{ over({v}) }} else {{ {v}.ended() }}"])
+        return self.line(f"let {v}: {kind} = {KINDS[kind]}({self.number()})\nsum +%= {v}.sum()\n{end}")
+
     def statement(self, depth):
         r = self.r
         self.nested = 0
+        if BY_HAND_TOO and r.random() < 0.12:
+            return self.by_hand()
         if r.random() < 0.15:
             return self.without_an_alloc()
         if r.random() < 0.12:
@@ -767,7 +834,10 @@ class Gen:
         last = [self.line(f"if true {{ return {self.result()} }}")]
         head = f"\nfn {name}(at: usize, given: str, mut room: Room, mut sum: usize) -> {self.gives}\n    fails Odd\n    needs Alloc, Log, Out, Io\n{{\n"
         head += "var chain: Ref<Link>? = None\nvar keep: Vec<move fn(usize) -> usize> = []\nvar seen: Vec<str> = []\n"
-        tail = "sum = sum *% 31 +% chain.sum()\nfor f in keep { sum = sum *% 31 +% f(3) }\nfor s in seen { sum = sum *% 31 +% s.sum() }\n"
+        if BY_HAND_TOO:
+            head += "var pins: Vec<Pinned> = []\nvar last_pin = pinned(1)\n"
+        tail = "for p in pins { sum = sum *% 31 +% number_at(p) }\nsum +%= number_at(last_pin)\n" if BY_HAND_TOO else ""
+        tail += "sum = sum *% 31 +% chain.sum()\nfor f in keep { sum = sum *% 31 +% f(3) }\nfor s in seen { sum = sum *% 31 +% s.sum() }\n"
         return cat(head, *body, tail, *ends, *last, f"{KINDS[self.gives]}(1)\n}}\n")
 
     def program(self):
@@ -780,8 +850,7 @@ class Gen:
         for n in names:
             main += f'match try {n}(i, "given", mut room, mut sum) {{\nOk(r) => Out.println("{{sum}} {{r.sum()}}")\nErr(e) => Out.println("{{sum}} failed {{e.k}} {{e.why.sum()}}")\n}}\n'
         main += '}\nOut.println("{sum} {room.sum()} {Log.sum()}")\n}\n'
-        guarded = any("Guard" in a for a in ALLOCS)
-        return cat("@trusted\n\n" if guarded else "", PRELUDE, GUARD if guarded else "", *made, main)
+        return cat("@trusted\n\nuse std.intrinsics.{align_of, dispose, int_to_ptr, size_of}\nuse std.memory.{aligned, lasting}\n" if BY_HAND_TOO else "", PRELUDE, GUARD + BY_HAND if BY_HAND_TOO else "", *made, main)
 
 
 def judge(seeds):

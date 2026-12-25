@@ -2,7 +2,7 @@ use crate::body::Body;
 use crate::ty::{Origin, Mode, Ty, TyKind, Tys};
 use crate::reads::{self, Read};
 use crate::{ExprId, Intrinsic, LocalId};
-use dream_base::packages::Worlds;
+use dream_base::packages::{GivesBack, Worlds};
 use dream_base::{FxHashMap, FxHashSet, Hash128, IndexVec, Span, Symbol, newtype_index, sym};
 use dream_base::lock::Lock;
 
@@ -446,7 +446,7 @@ pub struct Program {
     pub homes: FxHashMap<DefId, u32>,
     pub lang: Lang,
     pub trusting: FxHashSet<DefId>,
-    pub giving_back: FxHashSet<DefId>,
+    pub giving_back: FxHashMap<DefId, GivesBack>,
     pub unlawful: FxHashSet<DefId>,
     pub std_is_built_in: bool,
     pub left_out: FxHashSet<DefId>,
@@ -657,7 +657,13 @@ impl Program {
         self.defs[self.module_of(d)].trusted
     }
     pub fn frees_by_hand(&self, d: DefId) -> bool {
-        self.is_trusted(d) && !self.giving_back.contains(&self.module_of(d))
+        self.is_trusted(d) && self.gives_back_in(d) == GivesBack::Nothing
+    }
+    fn gives_back_in(&self, d: DefId) -> GivesBack {
+        self.giving_back.get(&self.module_of(d)).copied().unwrap_or(GivesBack::Nothing)
+    }
+    pub fn may_keep_by_hand(&self, d: DefId) -> bool {
+        self.is_trusted(d) && !self.is_std(d) && self.gives_back_in(d) != GivesBack::All
     }
     pub fn image(&self, main: DefId) -> Option<DefId> {
         let module = self.defs[main].parent;
@@ -784,11 +790,11 @@ impl Program {
         self.changeable.note(d);
         self.contract(d)
     }
-    pub fn trust(&mut self, module: DefId, is_trusted: bool, gives_back: bool) {
-        if gives_back {
-            self.giving_back.insert(module);
-        } else {
+    pub fn trust(&mut self, module: DefId, is_trusted: bool, gives_back: GivesBack) {
+        if gives_back == GivesBack::Nothing {
             self.giving_back.remove(&module);
+        } else {
+            self.giving_back.insert(module, gives_back);
         }
         self.defs[module].trusted = is_trusted;
         if is_trusted && !self.is_std(module) {

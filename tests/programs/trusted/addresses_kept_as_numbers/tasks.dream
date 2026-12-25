@@ -1,0 +1,47 @@
+@trusted
+
+use std.intrinsics.{align_of, int_to_ptr, size_of}
+use std.memory.{aligned, lasting}
+
+struct Task { number: u32, sum: u64 }
+
+fn task_at(at: usize) -> ptr<Task>
+    requires aligned<Task>(at)
+{
+    int_to_ptr<Task>(at)
+}
+
+@sealed
+pub struct Handle {
+    at: usize
+    invariant at != 0 && aligned<Task>(at) && lasting(task_at(at), 1)
+}
+
+impl Copy for Handle {}
+
+pub fn new_task(number: u32) -> Handle
+    needs Alloc
+{
+    let task = Alloc.alloc(size_of<Task>(), align_of<Task>()).cast<Task>()
+    task.store(Task { number, sum: number as u64 * 1000 })
+    Handle { at: task.address() }
+}
+
+pub fn number_of(task: Handle) -> u32 { task_at(task.at).peek().number }
+
+pub fn made_in_a_loop() -> bool
+    needs Alloc
+{
+    let first = new_task(500)
+    var last = first
+    var letters = 0usize
+    for i in 0..20u32 {
+        let task = new_task(i)
+        var names: Vec<String> = []
+        for k in 0..i % 5 + 1 { names.push("the name of number {k}".to_string()) }
+        letters += names[0].len
+        if number_of(last) != (if i == 0 { 500 } else { i - 1 }) { return false }
+        last = task
+    }
+    letters == 400 && number_of(first) == 500 && number_of(last) == 19
+}

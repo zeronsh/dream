@@ -1,4 +1,4 @@
-use dream_base::packages::Reach;
+use dream_base::packages::{GivesBack, Reach};
 use dream_ast::{Ast, Sheet, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
@@ -334,8 +334,8 @@ impl<'a> Cx<'a> {
         let (packages, module) = (&self.sm.packages, self.module_name_of(d));
         self.in_std(d) || packages.member_of(module).map_or_else(|| packages.package_of(module).is_some_and(|name| packages.official.iter().any(|o| o.name == name)), |m| packages.is_of_compiler(m))
     }
-    pub fn package_gives_back(&self, module: DefId) -> bool {
-        self.sm.packages.gives_back(self.module_name_of(module))
+    pub fn package_gives_back(&self, module: DefId) -> GivesBack {
+        if self.in_std(module) { GivesBack::Nothing } else { self.sm.packages.gives_back(self.module_name_of(module)) }
     }
     fn is_of_one_package(&self, d: DefId, from: DefId) -> bool {
         self.package_of(d) == self.package_of(from) && self.in_package(d)

@@ -3,6 +3,7 @@ use crate::toml::{self, Entry, Mistake, Value, quoted};
 use crate::version::Version;
 use crate::{DESCRIPTION, name};
 use dream_base::Symbol;
+use dream_base::packages::GivesBack;
 use dream_base::similar::Closest;
 use std::fmt;
 use std::path::{Component, Path};
@@ -27,7 +28,7 @@ pub struct Manifest {
     pub version: Option<Version>,
     pub public: Vec<String>,
     pub is_experimental: bool,
-    pub gives_back: bool,
+    pub gives_back: GivesBack,
     pub dependencies: Vec<Dependency>,
     pub workspace: Option<Folders>,
     pub target: Option<String>,
@@ -174,7 +175,7 @@ impl fmt::Display for Source {
 
 impl Default for Manifest {
     fn default() -> Manifest {
-        Manifest { name: None, version: None, public: vec![], is_experimental: false, gives_back: true, dependencies: vec![], workspace: None, target: None }
+        Manifest { name: None, version: None, public: vec![], is_experimental: false, gives_back: GivesBack::default(), dependencies: vec![], workspace: None, target: None }
     }
 }
 
@@ -242,8 +243,8 @@ impl Manifest {
                     self.is_experimental = is_so;
                 }
                 "gives_back" => {
-                    let Value::Flag(flag) = e.value else { return Err(Mistake::at(e.line, "`gives_back = false` says that the trusted modules of the package free everything by hand, also in functions without raw pointers")) };
-                    self.gives_back = flag;
+                    let Value::Flag(flag) = e.value else { return Err(Mistake::at(e.line, "`gives_back = false` says that the trusted modules of the package free everything by hand, also in functions without raw pointers, and `gives_back = true` that functions without raw pointers own what they hold and that no address of memory stays behind in a number")) };
+                    self.gives_back = if flag { GivesBack::All } else { GivesBack::Nothing };
                 }
                 other => return Err(unknown(other, e.line, OF_PACKAGE, "`[package]`")),
             }
@@ -327,8 +328,10 @@ mod tests {
             assert_eq!(with_dependency(&text, d).unwrap(), text);
         }
         let plain = Manifest::parse("[package]\nname = \"web\"\n").unwrap();
-        assert!(plain.public == ["web"] && plain.gives_back);
-        assert!(!Manifest::parse("[package]\nname = \"web\"\ngives_back = false\n").unwrap().gives_back);
+        assert!(plain.public == ["web"] && plain.gives_back == GivesBack::WhatNoPointerSaw);
+        for (text, is_said) in [("true", GivesBack::All), ("false", GivesBack::Nothing)] {
+            assert_eq!(Manifest::parse(&format!("[package]\nname = \"web\"\ngives_back = {text}\n")).unwrap().gives_back, is_said);
+        }
         assert_eq!(with_dependency("", &m.dependencies[0]).unwrap(), "[dependencies]\nactor = \"1.0.0\"\n");
     }
 

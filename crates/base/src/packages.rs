@@ -12,6 +12,14 @@ pub struct Known {
     pub brings: &'static [(&'static str, &'static str)],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum GivesBack {
+    Nothing,
+    #[default]
+    WhatNoPointerSaw,
+    All,
+}
+
 #[derive(Default)]
 pub struct Packages {
     pub own: Package,
@@ -24,7 +32,7 @@ pub struct Packages {
     modules_root: PathBuf,
     pub tested: bool,
     pub merged: bool,
-    pub gives_back: bool,
+    pub gives_back: GivesBack,
     programs: Vec<String>,
     by_global: BTreeMap<String, u32>,
 }
@@ -41,7 +49,7 @@ pub struct Member {
     pub accepted: Vec<String>,
     pub is_vouched_for: bool,
     pub is_experimental: bool,
-    pub gives_back: bool,
+    pub gives_back: GivesBack,
     pub is_ours: bool,
     pub is_chosen: bool,
     pub program: Option<Alone>,
@@ -138,7 +146,7 @@ impl Packages {
         let by_global = members.iter().zip(0..).map(|(m, i)| (m.global.clone(), i)).collect();
         let mut programs: Vec<String> = members.iter().filter(|m| m.program.is_some()).map(|m| m.global.clone()).collect();
         programs.sort_by_key(|g| std::cmp::Reverse(g.len()));
-        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: true, programs, by_global }
+        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: GivesBack::default(), programs, by_global }
     }
     pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
@@ -168,7 +176,7 @@ impl Packages {
     pub fn with_tests(self, tested: bool) -> Packages {
         Packages { tested, ..self }
     }
-    pub fn giving_back(self, gives_back: bool) -> Packages {
+    pub fn giving_back(self, gives_back: GivesBack) -> Packages {
         Packages { gives_back, ..self }
     }
     pub fn as_merged(self) -> Packages {
@@ -229,7 +237,7 @@ impl Packages {
             },
         }
     }
-    pub fn gives_back(&self, module: &str) -> bool {
+    pub fn gives_back(&self, module: &str) -> GivesBack {
         match self.member_of(module) {
             Some(m) => m.gives_back,
             None => self.gives_back,
@@ -342,7 +350,7 @@ mod tests {
 
     fn member(name: &str, global: &str, uses: &[(&str, u32)], public: &[&str]) -> Member {
         let uses = uses.iter().map(|u| (u.0.to_owned(), u.1)).collect();
-        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: true, is_ours: false, is_chosen: false, program: None }
+        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: GivesBack::default(), is_ours: false, is_chosen: false, program: None }
     }
 
     #[test]

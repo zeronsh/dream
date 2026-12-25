@@ -2,7 +2,7 @@ use crate::library::cache_directory;
 use dream_base::package::{Package, Stamp};
 use crate::analysis::Texts;
 use crate::space::Merged;
-use dream_base::packages::{Alone, Known, Member, Packages, global_of_program};
+use dream_base::packages::{Alone, GivesBack, Known, Member, Packages, global_of_program};
 use dream_package::fetch::Fetcher;
 use dream_package::official::Official;
 use dream_package::resolve::Resolver;
@@ -175,7 +175,7 @@ fn within(space: Workspace, folder: &Path, modules_root: &Path, roots: &[String]
     for m in members.iter_mut().filter(|m| taken.contains(&m.global)) {
         m.global = format!("{}@{}", m.name, if m.version.is_empty() { "0" } else { &m.version }).replace('.', ",");
     }
-    let gives_back = me.is_some_and(|me| space.packages().nth(me).is_some_and(|p| p.manifest.gives_back));
+    let gives_back = me.and_then(|me| space.packages().nth(me)).map_or_else(GivesBack::default, |p| p.manifest.gives_back);
     Ok(Packages::new(own, name, members, uses, stamps).giving_back(gives_back))
 }
 
@@ -193,7 +193,7 @@ pub fn merged(all: &Merged, access: Access, texts: &Texts) -> Result<Packages, S
         let uses = listed.iter().filter(|u| !taken.contains(&u.0)).cloned().collect();
         let below = sources.strip_prefix(&p.folder).ok().and_then(|s| s.to_str()).unwrap_or("");
         let open = texts.iter().map(|(p, t)| (p.clone(), t.clone()));
-        members.push(Member { name: String::new(), global: global_of_program(&p.id()), version: String::new(), from: p.id(), files: Package::new(&space.place(p), open), sources: if below == "src" { "src/" } else { "" }, uses, public: vec![], accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: true, is_ours: true, is_chosen: true, program: Some(Alone { root, taken }) });
+        members.push(Member { name: String::new(), global: global_of_program(&p.id()), version: String::new(), from: p.id(), files: Package::new(&space.place(p), open), sources: if below == "src" { "src/" } else { "" }, uses, public: vec![], accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: GivesBack::default(), is_ours: true, is_chosen: true, program: Some(Alone { root, taken }) });
     }
     Ok(with_official(Packages::new(Package::new(&space.root, std::iter::empty()), String::new(), members, vec![], stamps)).as_merged())
 }
