@@ -21,7 +21,7 @@ const BOTH_HIGH: u64 = 68719411200
 const NEAR: usize = 4096
 
 @internal
-pub const LONGEST: usize = 1 << 23
+pub const LONGEST: usize = (1 << 23) - 16
 
 @inline
 @checked
@@ -580,4 +580,12 @@ pub fn multiply(mut r: [u64], a: [u64], b: [u64])
         unfold(f, mut xs[k], s, w)
     }
     gathered(mut r, xs[0], xs[1], xs[2])
+}
+
+test "the longest product fits below the three primes together" {
+    let (_, over) = mul_wide(BOTH_LOW, PRIMES[2] as u64)
+    let (low, high) = mul_wide(BOTH_HIGH, PRIMES[2] as u64)
+    let (_, c) = add_carry(low, over, false)
+    let most = high + c as u64
+    expect LONGEST / 2 < most as usize && LONGEST > 1 << 22
 }
