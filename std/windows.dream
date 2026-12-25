@@ -1083,7 +1083,9 @@ fn is_folder(folder: usize, name: usize) -> bool {
 }
 
 pub fn close(fd: usize) -> isize {
+    const NO_HANDLE_REACHES: usize = 1 << 30
     if fd <= 2 { return 0 }
+    if fd >= NO_HANDLE_REACHES { return -9 }
     if atomic_load(word_of_process(TABLE_OF_FILES)) != 0 && fd < HIGHEST_FILE {
         let facts = facts_of_file(fd)
         let known = atomic_load(facts)
