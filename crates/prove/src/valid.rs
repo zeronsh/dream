@@ -70,7 +70,10 @@ impl Shared<'_> {
     pub fn may_carry(&self, types: impl Iterator<Item = Ty>) -> bool {
         self.any_invariant && {
             let mut parts = |t: Ty, out: &mut Vec<Ty>| self.parts(t, out);
-            leads(types.collect(), &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()))
+            let has_parts = |t: &Ty| !matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Never | TyKind::Str | TyKind::Ptr(_));
+            let mut last = None;
+            let news = types.filter(|t| last.replace(*t) != Some(*t) && has_parts(t));
+            leads(news.collect(), &mut parts, |t| matches!(t.kind(), TyKind::Assoc { .. }) || matches!(t.kind(), TyKind::Adt(d, _) if self.promises(d).is_some()))
         }
     }
     pub fn ghost(&self, t: Ty) -> Option<Ty> {
