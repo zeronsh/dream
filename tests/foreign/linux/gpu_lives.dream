@@ -21,7 +21,7 @@ fn whole(c: Corner) -> Placed<[f32; 2]> {
 fn painted(at: [f32; 2], picture: Picture) -> [f32; 4] { picture.sample_nearest(at) }
 
 fn closed_first()
-    needs Foreign, Out
+    needs Foreign, Out, Alloc
 {
     let gpu = Gpu.open() else { return }
     var some = gpu.buffer([0u32; 1000])
@@ -81,7 +81,7 @@ fn main()
     gpu.read(three, mut few)
     Out.println("{few:?}")
 
-    let picture = gpu.texture(8, 8)
+    var picture = gpu.texture(8, 8)
     defer picture.close()
     picture.write(0, 0, 8, 8, [1u8; 256])
     picture.write(2, 2, 6, 6, [2u8; 256])
