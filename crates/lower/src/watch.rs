@@ -87,7 +87,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_whole = l.align as u64 == l.size as u64;
         let reaches = matches!(target.arch, Arch::X64 | Arch::A64) || is_whole && target.arch == Arch::Rv64;
-        if self.b.dead() || !self.cx.opts.inline || !reaches || target.is_narrow() || target.is_bare() || parts.is_empty() || parts.len() > MOST_PARTS {
+        if self.b.dead() || !self.is_in_a_loop() || !self.cx.opts.inline || !reaches || target.is_narrow() || target.is_bare() || parts.is_empty() || parts.len() > MOST_PARTS {
             return self.asks(what, args);
         }
         let (fine, asked, known) = (self.b.join(0), self.b.join(0), self.b.join(0));

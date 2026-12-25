@@ -591,7 +591,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn is_small(&self, size: Size) -> bool {
-        size == Size::Tiny || size <= Size::WorthPlacingInLoops && !self.cx.opts.laws && self.scopes.iter().any(|s| matches!(s, Scope::Loop { .. }))
+        size == Size::Tiny || size <= Size::WorthPlacingInLoops && self.placed_depth == 0 && !self.cx.opts.laws && self.is_in_a_loop()
+    }
+    pub fn is_in_a_loop(&self) -> bool {
+        self.scopes.iter().any(|s| matches!(s, Scope::Loop { .. }))
     }
 
     fn is_of_the_system(&self, def: DefId) -> bool {
@@ -664,6 +667,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(frame);
         self.active.push(def);
         let small = self.cx.p.sig(def).inline != InlineHint::Always && self.is_small(self.cx.face(def).size);
+        let is_placed = small && self.cx.face(def).size != Size::Tiny;
+        self.placed_depth += is_placed as u32;
         if small {
             self.small_splices = if self.small_depth == 0 { 0 } else { self.small_splices + 1 };
             self.small_depth += 1;
@@ -684,6 +689,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = self.eval_body(d);
         self.keep_result(r, l, Mark::Returns);
         self.small_depth -= small as u32;
+        self.placed_depth -= is_placed as u32;
         self.active.pop();
         self.go(caller);
         self.b.span = span;

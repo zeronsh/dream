@@ -240,9 +240,25 @@ pub struct Writeback {
     pub lay: Lay,
 }
 
+const LAYS_AT_ONCE: usize = 128;
+
 #[derive(Default)]
 pub struct Cache {
-    lays: Vec<Option<Lay>>,
+    lays: Vec<Option<Box<[Option<Lay>; LAYS_AT_ONCE]>>>,
+}
+impl Cache {
+    #[inline]
+    fn lay(&self, t: Ty) -> Option<Lay> {
+        let (part, at) = (t.0 as usize / LAYS_AT_ONCE, t.0 as usize % LAYS_AT_ONCE);
+        self.lays.get(part)?.as_ref()?[at]
+    }
+    fn set_lay(&mut self, t: Ty, l: Lay) {
+        let (part, at) = (t.0 as usize / LAYS_AT_ONCE, t.0 as usize % LAYS_AT_ONCE);
+        if self.lays.len() <= part {
+            self.lays.resize_with(part + 1, || None);
+        }
+        self.lays[part].get_or_insert_with(|| Box::new([None; LAYS_AT_ONCE]))[at] = Some(l);
+    }
 }
 
 pub struct Fx<'a, 'c> {
@@ -269,6 +285,7 @@ pub struct Fx<'a, 'c> {
     pub spliced: FxHashSet<(DefId, Tys)>,
     pub small_splices: u32,
     pub small_depth: u32,
+    pub placed_depth: u32,
     pub active: Vec<DefId>,
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
@@ -318,6 +335,7 @@ where
             spliced: Default::default(),
             small_splices: 0,
             small_depth: 0,
+            placed_depth: 0,
             active: vec![],
             sigs: vec![],
             writebacks: vec![],
@@ -437,8 +455,7 @@ where
         }
     }
     pub fn lay(&mut self, t: Ty) -> Lay {
-        let i = t.0 as usize;
-        if let Some(Some(l)) = self.cache.lays.get(i) {
+        if let Some(l) = self.cache.lay(t) {
             dream_thir::reads::replay(&l.reads);
             if l.size == TOO_LARGE {
                 self.b.trap(TrapCode::Unreachable);
@@ -446,10 +463,7 @@ where
             return l;
         }
         let l = if matches!(t.kind(), TyKind::Opaque(..)) { self.cx.unsized_layout(t) } else { self.cx.layout(t) };
-        if self.cache.lays.len() <= i {
-            self.cache.lays.resize(i + 1, None);
-        }
-        self.cache.lays[i] = Some(l);
+        self.cache.set_lay(t, l);
         if l.size == TOO_LARGE {
             self.too_large(l);
         }
