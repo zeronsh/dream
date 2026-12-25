@@ -134,10 +134,15 @@ fn clauses_of_an_endless_loop_belong_to_its_proof() {
     assert_eq!(proven("3 + 6 * 1"), (all - 1, all + 1));
 }
 
+const EDITS: [(&str, &str); 24] =
+    [(" <= ", " < "), (" < ", " <= "), (" + 1", " + 2"), (" - 1", ""), (" == ", " != "), (" && ", " || "), ("requires ", "ensures "), (" 0", " 1"), ("u32", "u8"), (" > ", " >= "), ("+", "-"), ("mut ", ""), ("@trusted\n", ""), ("@checked\n", ""), ("i64", "i32"), ("usize", "u64"), ("i32", "u32"), ("ensures ", "requires "), (" / ", " % "), (" 1", " 2"), ("struct ", "linear struct "), ("true", "false"), ("invariant ", "decreases "), ("*", "+")];
+
+pub(super) fn edits_of(text: &str) -> Vec<String> {
+    EDITS.iter().flat_map(|(from, to)| text.match_indices(from).map(|(at, _)| format!("{}{to}{}", &text[..at], &text[at + from.len()..])).collect::<Vec<_>>()).collect()
+}
+
 #[test]
 fn cached_proofs_agree_with_fresh_ones_after_edits() {
-    const EDITS: [(&str, &str); 24] =
-        [(" <= ", " < "), (" < ", " <= "), (" + 1", " + 2"), (" - 1", ""), (" == ", " != "), (" && ", " || "), ("requires ", "ensures "), (" 0", " 1"), ("u32", "u8"), (" > ", " >= "), ("+", "-"), ("mut ", ""), ("@trusted\n", ""), ("@checked\n", ""), ("i64", "i32"), ("usize", "u64"), ("i32", "u32"), ("ensures ", "requires "), (" / ", " % "), (" 1", " 2"), ("struct ", "linear struct "), ("true", "false"), ("invariant ", "decreases "), ("*", "+")];
     let count: usize = std::env::var("PROVE_EDITS").map_or(10, |n| n.parse().unwrap());
     let start: usize = std::env::var("PROVE_SEED").map_or(0, |n| n.parse().unwrap());
     let folders = std::env::var("PROVE_FOLDERS").unwrap_or("tests/prove".into());
@@ -146,7 +151,7 @@ fn cached_proofs_agree_with_fresh_ones_after_edits() {
     let texts: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
     let mut edited: Vec<(usize, String)> = vec![];
     for (i, text) in texts.iter().enumerate() {
-        let mut edits: Vec<String> = EDITS.iter().flat_map(|(from, to)| text.match_indices(from).map(|(at, _)| format!("{}{to}{}", &text[..at], &text[at + from.len()..])).collect::<Vec<_>>()).collect();
+        let mut edits: Vec<String> = edits_of(text);
         let step = edits.len().div_ceil(count).max(1);
         edits.truncate(edits.len() - start % step);
         edited.extend(edits.into_iter().rev().step_by(step).map(|t| (i, t)));

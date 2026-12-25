@@ -1,3 +1,4 @@
+use super::cache::edits_of;
 use super::fuzz::Rand;
 use super::program::{describe, load, prove_only_the_program, root};
 use crate::recall::{SPLIT, Trail, WAYS, Won};
@@ -132,9 +133,9 @@ fn forged(kept: &str, r: &mut Rand) -> String {
     let mut out = String::new();
     for (at, trail) in &trails {
         let mut now = Trail::default();
-        let others: Vec<u32> = (0..4).map(|_| goals[r.below(goals.len() as u64) as usize]).collect();
+        let others: Vec<u32> = (0..4 * goals.len().min(1)).map(|_| goals[r.below(goals.len() as u64) as usize]).collect();
         for goal in trail.won.iter().map(|w| w.1.goal).chain(others) {
-            for way in 0..WAYS.len() as u8 {
+            for way in [r.below(WAYS.len() as u64) as u8, r.below(WAYS.len() as u64) as u8] {
                 let like = r.below(trail.won.len().max(1) as u64) as usize;
                 let facts = trail.won.get(like).map_or(vec![], |w| w.1.facts.iter().copied().filter(|_| r.below(3) > 0).collect());
                 let plan = match r.below(4) {
@@ -151,24 +152,41 @@ fn forged(kept: &str, r: &mut Rand) -> String {
 }
 
 #[test]
-fn a_forged_file_proves_nothing() {
+fn a_file_of_another_program_proves_nothing() {
+    let count: usize = std::env::var("PROVE_EDITS").map_or(1, |n| n.parse().unwrap());
     let options = Options { optimize: true, ..Options::default() };
-    let all: Vec<(PathBuf, String)> = all_programs().into_iter().filter(|f| ["false", "broken", "damaged"].iter().any(|n| f.0.file_name().unwrap().to_string_lossy().starts_with(n))).collect();
-    let open = |t: &Tried| -> Vec<String> { t.said.lines().map(str::to_owned).collect() };
+    let mut all = all_programs();
+    if count == 1 {
+        all.retain(|f| f.1.len() < 4_000);
+    }
     let each = par_map(all.len(), 1, |i| {
         let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
         let mut r = Rand(i as u64 + 1);
-        let first = along(file, text, Some(""), options);
-        let kept = first.kept.clone().unwrap();
-        let wrong = (0..4).filter_map(|_| {
+        let kept = along(file, text, Some(""), options).kept.unwrap();
+        let mut wrong = vec![];
+        let edits = edits_of(text);
+        let mut tried = 0;
+        for _ in 0..count * 20 {
+            if tried == count || edits.is_empty() {
+                break;
+            }
+            let edited = &edits[r.below(edits.len() as u64) as usize];
+            if !load(file, edited, false).2.is_empty() {
+                continue;
+            }
+            tried += 1;
+            let alone = along(file, edited, None, options);
             let forged = forged(&kept, &mut r);
-            let now = along(file, text, Some(&forged), options);
-            let proven: Vec<String> = open(&first).into_iter().filter(|l| !open(&now).contains(l)).collect();
-            (!proven.is_empty() || now.errors != first.errors).then(|| format!("{file}: open before and not now: {proven:?} with\n{forged}"))
-        });
-        (wrong.collect::<Vec<_>>(), kept.lines().count())
+            let now = along(file, edited, Some(&forged), Options { check_proofs: true, ..options });
+            if now.said != alone.said {
+                wrong.push(format!("{file}:\n{}got\n{}with\n{forged}in\n{edited}", alone.said, now.said));
+            }
+        }
+        (wrong, tried * kept.lines().count())
     });
-    assert!(each.iter().map(|e| e.1).sum::<usize>() > 40);
+    let tried = each.iter().map(|e| e.1).sum::<usize>();
+    eprintln!("{tried} lines were tried");
+    assert!(tried > 40);
     let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
