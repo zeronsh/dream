@@ -284,7 +284,7 @@ def program(bodies, early):
     text += "fn main()\n    needs Out, Alloc\n{\n"
     line += 3
     for i in bodies:
-        text += f'    Out.println("#{i}#\x7bf{i}()\x7d#' + (f'\x7bm{i}! \x7b\x7d\x7d#' if early else "") + '")\n'
+        text += f'    Out.println("§{i}§\x7bf{i}()\x7d§' + (f'\x7bm{i}! \x7b\x7d\x7d§' if early else "") + '")\n'
         owner[line] = i
         line += 1
     return text + "}\n", owner
@@ -315,7 +315,7 @@ def campaign(seed):
         text, owner = program(bodies, True)
         open(path, "w").write(text)
         done = run(path, seed % 2 == 1)
-        if done.stdout.count("#") or not bodies:
+        if done.stdout.count("§") or not bodies:
             break
         why = refused(done.stderr, name, owner)
         if not why:
@@ -326,7 +326,7 @@ def campaign(seed):
             else:
                 ill += 1
             del bodies[i]
-    pairs = re.findall(r"#(\d+)#(.*?)#(.*?)#\n", done.stdout, re.S)
+    pairs = re.findall(r"§(\d+)§(.*?)§(.*?)§\n", done.stdout, re.S)
     for i, late, early in pairs:
         if late != early:
             bad.append(f"{path} f{i}\n  run   {late}\n  macro {early}")
