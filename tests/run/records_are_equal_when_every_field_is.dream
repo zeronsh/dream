@@ -1,0 +1,185 @@
+@derive(Eq)
+struct Entity {
+    x: f32
+    y: f32
+    z: f32
+    vx: f32
+    vy: f32
+    vz: f32
+    target: u32?
+    name: [u64; 2]
+    health: u16
+    kind: u16
+    flags: u8
+}
+
+@derive(Eq)
+struct Wire {
+    x: i32
+    y: i32
+    vx: i16
+    vy: i16
+    vz: i16
+    flags: u8
+    target: u32?
+    weight: f64?
+    name: [u64; 2]
+}
+
+@derive(Eq)
+struct Body {
+    at: [f64; 3]
+    mass: f64
+    turn: f32
+    asleep: bool
+    shape: u64
+}
+
+@noinline
+fn float(a: f32, b: f32) -> bool { a == b }
+@noinline
+fn double(a: f64, b: f64) -> bool { a == b }
+@noinline
+fn number(a: u64, b: u64) -> bool { a == b }
+
+fn target(a: u32?, b: u32?) -> bool {
+    match a {
+        Some(x) => match b {
+            Some(y) => number(x as u64, y as u64)
+            None => false
+        }
+        None => b.is_none()
+    }
+}
+
+fn entity(a: Entity, b: Entity) -> bool {
+    var same = float(a.x, b.x) & float(a.y, b.y) & float(a.z, b.z) & float(a.vx, b.vx) & float(a.vy, b.vy) & float(a.vz, b.vz)
+    same &= target(a.target, b.target) & number(a.name[0], b.name[0]) & number(a.name[1], b.name[1])
+    same & number(a.health as u64, b.health as u64) & number(a.kind as u64, b.kind as u64) & number(a.flags as u64, b.flags as u64)
+}
+
+fn wire(a: Wire, b: Wire) -> bool {
+    var same = number(a.x as u64, b.x as u64) & number(a.y as u64, b.y as u64) & number(a.vx as u64, b.vx as u64) & number(a.vy as u64, b.vy as u64)
+    same &= number(a.vz as u64, b.vz as u64) & number(a.flags as u64, b.flags as u64) & target(a.target, b.target)
+    same &= match a.weight {
+        Some(x) => match b.weight {
+            Some(y) => double(x, y)
+            None => false
+        }
+        None => b.weight.is_none()
+    }
+    same & number(a.name[0], b.name[0]) & number(a.name[1], b.name[1])
+}
+
+fn body(a: Body, b: Body) -> bool {
+    double(a.at[0], b.at[0]) & double(a.at[1], b.at[1]) & double(a.at[2], b.at[2]) & double(a.mass, b.mass) & float(a.turn, b.turn) & (a.asleep == b.asleep) & number(a.shape, b.shape)
+}
+
+@noinline
+fn near(a: Entity, b: Entity) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z && a.vx == b.vx && a.vy == b.vy && a.kind == b.kind && a.health == b.health && a.flags == b.flags
+}
+fn near_slowly(a: Entity, b: Entity) -> bool {
+    float(a.x, b.x) & float(a.y, b.y) & float(a.z, b.z) & float(a.vx, b.vx) & float(a.vy, b.vy) & number(a.kind as u64, b.kind as u64) & number(a.health as u64, b.health as u64) & number(a.flags as u64, b.flags as u64)
+}
+
+struct Dice { state: u64 }
+impl Dice {
+    fn below(mut self, n: u64) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % n
+    }
+    fn real(mut self) -> f64 {
+        match self.below(6) {
+            0 => 0.0
+            1 => -0.0
+            2 => f64.NAN
+            3 => f64.INFINITY
+            _ => 1.5
+        }
+    }
+    fn change(mut self, mut e: Entity, mut w: Wire, mut b: Body) {
+        match self.below(9) {
+            0 => {
+                e.x = self.real() as f32
+                w.x = self.below(3) as i32 - 1
+                b.at[0] = self.real()
+            }
+            1 => {
+                e.y = self.real() as f32
+                w.vy = self.below(3) as i16
+                b.at[2] = self.real()
+            }
+            2 => {
+                e.vx = self.real() as f32
+                w.flags = self.below(2) as u8
+                b.mass = self.real()
+            }
+            3 => {
+                e.vz = self.real() as f32
+                w.vz = self.below(2) as i16
+                b.turn = self.real() as f32
+            }
+            4 => {
+                e.target = Some(self.below(3) as u32)
+                w.target = Some(self.below(3) as u32)
+                b.asleep = !b.asleep
+            }
+            5 => {
+                e.target = None
+                w.target = None
+                w.weight = None
+            }
+            6 => {
+                e.name[1] = self.below(3)
+                w.weight = Some(self.real())
+                b.shape = self.below(2)
+            }
+            7 => {
+                e.kind = self.below(2) as u16
+                w.name[0] = self.below(2)
+            }
+            _ => {
+                e.flags = self.below(2) as u8
+                w.name[1] = self.below(2)
+            }
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var dice = Dice { state: 7 }
+    let e = Entity { x: 1.0, y: 2.0, z: 3.0, vx: 4.0, vy: 5.0, vz: 6.0, target: None, name: [1, 2], health: 3, kind: 0, flags: 1 }
+    let w = Wire { x: 1, y: 2, vx: 3, vy: 4, vz: 5, flags: 1, target: None, weight: None, name: [1, 2] }
+    let b = Body { at: [1.0, 2.0, 3.0], mass: 4.0, turn: 5.0, asleep: false, shape: 1 }
+    var equal = [0usize; 4]
+    var wrong = 0usize
+    for turn in 0..20000usize {
+        let n = 1 + dice.below(5) as usize
+        var (es, ws, bs) = ([e; 5], [w; 5], [b; 5])
+        for i in 0..n {
+            for _ in 0..dice.below(4) { dice.change(mut es[i], mut ws[i], mut bs[i]) }
+        }
+        var (es2, ws2, bs2) = (es, ws, bs)
+        for i in 0..n {
+            for _ in 0..dice.below(6) / 5 * 3 { dice.change(mut es2[i], mut ws2[i], mut bs2[i]) }
+        }
+        var same = [true; 3]
+        for i in 0..n {
+            same[0] &= entity(es[i], es2[i])
+            same[1] &= wire(ws[i], ws2[i])
+            same[2] &= body(bs[i], bs2[i])
+            let close = near(es[i], es2[i])
+            equal[3] += close as usize
+            wrong += (close != near_slowly(es[i], es2[i])) as usize + ((es[i] == es2[i]) != entity(es[i], es2[i])) as usize
+        }
+        let found = [es[..n] == es2[..n], ws[..n] == ws2[..n], bs[..n] == bs2[..n]]
+        for k in 0..3usize {
+            equal[k] += found[k] as usize
+            wrong += (found[k] != same[k]) as usize
+        }
+    }
+    Out.println("{equal:?} {wrong}")
+}
