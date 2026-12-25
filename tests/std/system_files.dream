@@ -73,6 +73,43 @@ test "replacing keeps the permissions, follows links and leaves nothing behind" 
     })?
 }
 
+test "replacing makes what a link leads to, refuses what is no file and changes nothing when it fails" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        Fs.create_dirs("{root}/folder/inner")?
+        expect try Fs.replace("{root}/folder", b"x") is Err(IsADirectory)
+        expect Fs.failed_path() == "{root}/folder" && Fs.list(root)? == ["folder"]
+        if on_windows() || on_wasm() { return }
+        expect try Fs.replace("/dev/null", b"x") is Err(NotSupported)
+        expect try Fs.replace("{root}/none/x", b"x") is Err(NotFound)
+        expect Fs.failed_path() == "{root}/none/x"
+        Fs.create_link("{root}/first", "folder/second")?
+        Fs.create_link("{root}/folder/second", "inner/third")?
+        Fs.replace("{root}/first", b"far")?
+        expect Fs.read_text("{root}/folder/inner/third")? == "far"
+        expect Fs.read_link("{root}/first")? == "folder/second"
+        Fs.replace("{root}/first", b"again")?
+        expect Fs.list("{root}/folder/inner")? == ["third"] &&
+            Fs.read_text("{root}/first")? == "again"
+        Fs.create_link("{root}/round", "round")?
+        expect try Fs.replace("{root}/round", b"x") is Err(TooManyLinks)
+        let inner: String = "{root}/folder/inner"
+        Fs.set_mode(inner, 0o300)?
+        let done = try Fs.replace("{inner}/third", b"lost")
+        Fs.set_mode(inner, 0o700)?
+        if done is Err(e) {
+            expect e is PermissionDenied && Fs.read_text("{inner}/third")? == "again"
+        }
+        expect Fs.list(inner)? == ["third"]
+        let (user, group) = (Some(12u32), Some(13u32))
+        if try Fs.set_owner("{inner}/third", user, group) is Err(_) { return }
+        Fs.set_mode("{inner}/third", 0o4750)?
+        Fs.replace("{inner}/third", b"x")?
+        let info = Fs.info("{inner}/third")?
+        expect info.owner == 12 && info.group == 13 && info.mode == 0o4750
+    })?
+}
+
 test "readers of a file that is replaced see the old one or the new one" {
     provide Fs = OsFs {}
     provide Proc = OsProc {}

@@ -2439,6 +2439,15 @@ pub fn set_mode_of_file(fd: usize, mode: u32) -> isize {
     }
 }
 
+pub fn set_owner_of_file(fd: usize, user: u32, group: u32) -> isize {
+    if on_windows() || on_wasm() { return 0 }
+    if on_bsd() {
+        short(c_call("fchown", fd, user as usize, group as usize, 0, 0, 0))
+    } else {
+        linux(93, fd, user as usize, group as usize, 0, 0, 0)
+    }
+}
+
 pub fn space_at(path: usize, into: usize) -> isize {
     if on_windows() { return windows.space_at(path, int_to_ptr<[u64; 4]>(into)) }
     let facts = int_to_ptr<[u64; 4]>(into)
