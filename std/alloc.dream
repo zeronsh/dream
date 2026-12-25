@@ -653,7 +653,7 @@ struct Counts {
     kept: usize
     learned: usize
     given_back: usize
-    taken: usize
+    chunks_taken: usize
 }
 
 impl Cache {
@@ -728,10 +728,10 @@ fn learn(bytes: usize) {
 fn count_taken(counts: ptr<Counts>, bytes: usize)
     requires inside(counts, 1) && ready(counts, 1)
 {
-    let (taken, learned) = (counts.peek().taken +% bytes, counts.peek().learned)
-    let forgets = taken / TIMES_REMEMBERED > MOST_KEPT +% learned
+    let (taken, learned) = (counts.peek().chunks_taken +% bytes / FIRST_CHUNK, counts.peek().learned)
+    let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
     if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
-    addr_of(counts.place().taken).store(if forgets { 0 } else { taken })
+    addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
 }
 
 @noinline
