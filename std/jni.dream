@@ -410,7 +410,7 @@ pub fn unforeseen(env: usize) -> never
 pub fn find_class(cell: ptr<usize>, signature: str) -> usize
     needs Foreign
 {
-    provide Alloc = Heap {}
+    provide Alloc = Arena {}
     let env = environment()
     let name = if signature.starts_with("L") { signature[1..signature.len - 1] } else { signature }
     let look: Function<(usize, CStr), usize> = function(env, 6)

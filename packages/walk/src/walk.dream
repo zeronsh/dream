@@ -1767,6 +1767,7 @@ impl Walk {
             at = level.above
         }
         if !wide.ends_with(b"/") { wide.push(b'/') }
+        root.wide.free()
         root.wide = move wide
         root
     }

@@ -1508,7 +1508,7 @@ pub fn set_menus(at: usize, menus: [Menu]) {
     provide Alloc = in_heap(addr_of(desk(d).heap).address())
     locked(d, |mut d| {
         d.shortcuts = shortcuts_in(menus)
-        for s in d.sheets { learn(s, d.shortcuts) }
+        for s in d.sheets { set(s, |mut s| s.pane.shortcuts = d.shortcuts.to_vec()) }
     })
 }
 

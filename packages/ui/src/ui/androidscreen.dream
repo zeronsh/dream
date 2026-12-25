@@ -414,6 +414,7 @@ fn kept_text(parts: [str]) -> usize {
         whole.push('\0')
         let at = Alloc.alloc(whole.len, 1)
         at.copy_from(slice_ptr(whole.bytes()), whole.len)
+        whole.free()
         at.address()
     })
 }
@@ -1536,7 +1537,7 @@ fn show_question(q: Question)
             }
         }
     } else {
-        provide Alloc = Heap {}
+        provide Alloc = Arena {}
         let title = if q.about.len > 0 { "{q.question}\n{q.about}" } else { q.question.to_string() }
         b.setTitle(title).release()
         let rows = ListOfRows.new(cast<Main, Context>(activity_object()), SIMPLE_ROW)

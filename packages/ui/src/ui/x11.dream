@@ -2077,7 +2077,8 @@ impl X11 {
             if window != 0 {
                 var first = [0u32; 3]
                 var count = 0
-                for k in kinds_in(self.own_drag().or(Clip {})) {
+                let clip = self.own_drag().or(Clip {})
+                for k in kinds_in(clip) {
                     if count < 3 { first[count] = self.atom_named(k) }
                     count += 1
                 }
