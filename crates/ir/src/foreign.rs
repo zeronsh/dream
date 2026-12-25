@@ -13,11 +13,12 @@ pub struct Shape {
     pub stays_whole: bool,
     pub narrow: Option<Type>,
     pub scalars: Vec<(u32, Type)>,
+    pub fields: usize,
 }
 impl Shape {
     pub fn scalar(ty: Type) -> Shape {
         let wide = if ty.is_gpr() && ty.bytes() < 4 { Type::I32 } else { ty };
-        Shape { size: wide.bytes(), align: wide.bytes(), align_of_parts: wide.bytes(), is_record: false, has_gaps: false, stays_whole: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)] }
+        Shape { size: wide.bytes(), align: wide.bytes(), align_of_parts: wide.bytes(), is_record: false, has_gaps: false, stays_whole: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)], fields: 1 }
     }
 }
 
@@ -254,8 +255,19 @@ fn flattened(s: &Shape, left: &Registers) -> Option<Vec<Piece>> {
     scalars.sort_unstable_by_key(|x| x.0);
     let apart = scalars.windows(2).all(|w| w[0].0 + w[0].1.bytes() <= w[1].0);
     let vecs = scalars.iter().filter(|x| x.1.is_float()).count();
-    let fits = matches!(scalars.len(), 1 | 2) && vecs > 0 && vecs <= left.vecs && scalars.len() - vecs <= left.ints;
-    (fits && apart && !s.stays_whole && scalars.iter().all(|x| !x.1.is_vector())).then(|| scalars.into_iter().map(|(at, ty)| Piece::whole(at, ty).in_whole_register()).collect())
+    let ints = s.fields.checked_sub(vecs)?;
+    let fits = matches!(s.fields, 1 | 2) && vecs > 0 && vecs <= left.vecs && ints <= left.ints;
+    if !fits || !apart || s.stays_whole || scalars.iter().any(|x| x.1.is_vector()) {
+        return None;
+    }
+    let mut pieces: Vec<Piece> = vec![];
+    for (at, ty) in scalars {
+        match pieces.last_mut() {
+            Some(before) if ty.is_gpr() && before.ty.is_gpr() => *before = Piece::word(before.at, at + ty.bytes() - before.at),
+            _ => pieces.push(Piece::whole(at, ty)),
+        }
+    }
+    Some(pieces.into_iter().map(Piece::in_whole_register).collect())
 }
 fn riscv_way(s: &Shape, left: Option<&Registers>) -> Way {
     if let Some(p) = left.filter(|_| s.is_record).and_then(|left| flattened(s, left)) {

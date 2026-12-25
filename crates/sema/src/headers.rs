@@ -207,6 +207,10 @@ impl Cx<'_> {
                         _ => diags.push(Diag::error("E0104", at.span, format!("`@align` takes one power of two up to {MOST_ALIGN}, as in `@align(64)`"))),
                     }
                 }
+                let bits = a.attrs[it.attrs].iter().find(|x| x.applied && x.name.sym == sym::BITS_OF_C).and_then(|x| match a.expr_lists[x.args] {
+                    [e] if let ExprKind::Str(s) = a.exprs[e].kind => Some(s),
+                    _ => None,
+                });
                 let lends = a.attrs[it.attrs].iter().find(|x| x.name.sym == sym::LENDS).and_then(|at| {
                     let method = |e: ast::ExprId| if let ExprKind::Path(p) = a.exprs[e].kind { a.single_ident(p) } else { None };
                     let said = |e: ast::ExprId| if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None };
@@ -221,7 +225,7 @@ impl Cx<'_> {
                     }
                     found
                 });
-                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, lends, variants: vec![v], invariant })
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, bits, lends, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
                 self.without_callbacks(a, generics, diags);
@@ -236,7 +240,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, lends: None, variants: vs, invariant: None })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, bits: None, lends: None, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
                 self.without_callbacks(a, generics, diags);

@@ -258,9 +258,19 @@ pub struct Adt {
     pub c: Option<CKind>,
     pub kept: bool,
     pub align: u32,
+    pub bits: Option<Symbol>,
     pub lends: Option<Lends>,
     pub variants: Vec<Variant>,
     pub invariant: Option<DefId>,
+}
+impl Adt {
+    pub fn fields_of_c(&self) -> impl Iterator<Item = (&str, Option<(&str, u32)>)> {
+        let all = self.bits.map_or("", |b| b.as_str());
+        all.split(';').filter(|f| !f.is_empty()).map(|f| {
+            let mut words = f.split(' ');
+            (words.next().unwrap_or(""), words.next().zip(words.next().and_then(|w| w.parse().ok())))
+        })
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Lends {

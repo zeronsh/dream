@@ -93,6 +93,21 @@ fn collect(l: Lay, at: u64, out: &mut Vec<(u32, Type)>) {
     }
 }
 
+fn fields_of_c(cx: &Cx, l: Lay) -> usize {
+    match &l.kind {
+        Kind::Struct(fields) => match l.ty.as_adt().map(|(d, _)| &cx.p.adts[&d]).filter(|a| a.bits.is_some()) {
+            Some(adt) => {
+                let at = |name: &str| adt.variants[0].fields.iter().position(|f| f.name.as_str() == name);
+                let in_c = |(name, bits): (&str, Option<(&str, u32)>)| bits.map_or_else(|| at(name).map_or(0, |i| fields_of_c(cx, fields[i].lay)), |b| (b.1 > 0) as usize);
+                adt.fields_of_c().map(in_c).sum()
+            }
+            None => fields.iter().map(|f| fields_of_c(cx, f.lay)).sum(),
+        },
+        Kind::Array { elem, count } => *count as usize * fields_of_c(cx, elem),
+        _ => l.comps.len(),
+    }
+}
+
 fn has_gaps(l: Lay) -> bool {
     match &l.kind {
         Kind::Struct(fields) => {
@@ -141,13 +156,14 @@ fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
     if is_record(cx, l) {
         let mut scalars = vec![];
         collect(l, 0, &mut scalars);
+        let fields = fields_of_c(cx, l);
         let is_packed = l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Packed));
         let align_of_parts = if is_packed { 1 } else { l.fields().iter().map(|f| f.lay.align).max().unwrap_or(1) };
-        return Some(Shape { size: l.size as u32, align: l.align, align_of_parts, is_record: true, has_gaps: has_gaps(l), stays_whole: stays_whole(cx, l), narrow: None, scalars });
+        return Some(Shape { size: l.size as u32, align: l.align, align_of_parts, is_record: true, has_gaps: has_gaps(l), stays_whole: stays_whole(cx, l), narrow: None, scalars, fields });
     }
     match l.comps[..] {
         [c] if l.ssa => Some(Shape::scalar(c.ty)),
-        [at, len] if has_length(cx, l.ty) => Some(Shape { size: l.size as u32, align: l.align, align_of_parts: l.align, is_record: false, has_gaps: false, stays_whole: false, narrow: None, scalars: vec![(at.off, at.ty), (len.off, len.ty)] }),
+        [at, len] if has_length(cx, l.ty) => Some(Shape { size: l.size as u32, align: l.align, align_of_parts: l.align, is_record: false, has_gaps: false, stays_whole: false, narrow: None, scalars: vec![(at.off, at.ty), (len.off, len.ty)], fields: 2 }),
         _ => None,
     }
 }

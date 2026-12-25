@@ -22,6 +22,13 @@ foreign struct Reading {
     @bits(40) at: u64
 }
 
+foreign struct Far {
+    part: f32
+    @bits(50) at: i64
+    @bits(1) last: u64
+    @bits(2) kind: u32
+}
+
 fn with_level(channel: u32, level: i32) -> Option<Reading> {
     if channel >= 32 || level < -1024 || level >= 1024 { return None }
     Some(Reading.new(channel: channel, level: level, at: 1 << 39))
@@ -51,4 +58,7 @@ fn main()
             Out.println("no")
         }
     }
+    var far = Far.new(part: 1.5, at: -(1 << 49), last: 1, kind: 2)
+    far.set_kind(3)
+    Out.println("{far.part} {far.at()} {far.last()} {far.kind()} {size_of<Far>()}")
 }

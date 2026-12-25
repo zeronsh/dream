@@ -169,8 +169,21 @@ impl Header<'_> {
         }
         let how = if how.is_empty() { String::new() } else { format!(" __attribute__(({}))", how.join(", ")) };
         _ = writeln!(out, "{}{how} {name} {{", self.word(d));
-        for (f, t) in self.fields(d) {
-            _ = writeln!(out, "    {};", self.declared(t, &named(f.as_str())));
+        let fields = self.fields(d);
+        if adt.bits.is_none() {
+            for (f, t) in &fields {
+                _ = writeln!(out, "    {};", self.declared(*t, &named(f.as_str())));
+            }
+        }
+        for (f, bits) in adt.fields_of_c() {
+            let Some((ty, width)) = bits else {
+                if let Some((_, t)) = fields.iter().find(|x| x.0.as_str() == f) {
+                    _ = writeln!(out, "    {};", self.declared(*t, &named(f)));
+                }
+                continue;
+            };
+            let ty = ty.strip_prefix('u').map_or_else(|| ty.replace('i', "int"), |n| format!("uint{n}"));
+            _ = writeln!(out, "    {}{}: {width};", if ty == "bool" { ty } else { ty + "_t" }, if f == "_" { " ".into() } else { format!(" {} ", named(f)) });
         }
         out.push_str("};\n\n");
     }

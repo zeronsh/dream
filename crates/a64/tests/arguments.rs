@@ -4,7 +4,7 @@ use dream_ir::foreign::{Shape, agree};
 use dream_ir::{Conv, Type};
 
 fn record(size: u32, align: u32, align_of_parts: u32, scalars: &[(u32, Type)]) -> Shape {
-    Shape { size, align, align_of_parts, is_record: true, has_gaps: false, stays_whole: false, narrow: None, scalars: scalars.to_vec() }
+    Shape { size, align, align_of_parts, is_record: true, has_gaps: false, stays_whole: false, narrow: None, scalars: scalars.to_vec(), fields: scalars.len() }
 }
 fn places(conv: Conv, args: &[Shape]) -> Vec<Place> {
     let sig = agree(conv, args, None, None).unwrap().sig;

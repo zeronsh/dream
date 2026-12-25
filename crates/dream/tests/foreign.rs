@@ -133,6 +133,23 @@ fn c_and_rust_use_a_library_of_dream() {
 }
 
 #[test]
+fn a_library_shows_c_the_bits_that_it_takes() {
+    if !has("cc") {
+        return;
+    }
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("marked-{i}"), &repository().join("tests/foreign/library"));
+        let library = format!("libmarked.{}", [SHARED, "a"][i / 2]);
+        let library = library.as_str();
+        let mut args = vec!["build", "--accept-assume", "marked.dream", "-o", library];
+        args.extend(MODES[i % 2]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "marked.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
+    });
+}
+
+#[test]
 fn a_type_of_a_library_lives_between_the_calls_of_others() {
     if !has("cc") {
         return;
@@ -430,7 +447,7 @@ fn programs_and_libraries_meet_c(machine: &str, modes: &[&[&str]]) {
         return skipped(&format!("libraries of C on {machine}"), &format!("this system has no C compiler for {machine} or runs no programs for it (the packages gcc-{machine}-linux-gnu and qemu-user-binfmt do)"));
     }
     let emulated = |program: &str, dir: &Path| good(Command::new(program).current_dir(dir).env("QEMU_LD_PREFIX", &files).output().unwrap(), program);
-    const LIBRARIES: [(&str, &str); 4] = [("shapes", "use"), ("tally", "tally"), ("given", "given"), ("signals", "signals")];
+    const LIBRARIES: [(&str, &str); 5] = [("shapes", "use"), ("tally", "tally"), ("given", "given"), ("signals", "signals"), ("marked", "marked")];
     let from = repository().join("tests/foreign");
     let is_dream = |p: &PathBuf| p.extension().is_some_and(|x| x == "dream") && libraries_of(&std::fs::read_to_string(p).unwrap()).all(|n| n == "c");
     let programs: Vec<PathBuf> = std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(is_dream).collect();

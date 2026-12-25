@@ -35,7 +35,7 @@ struct Three {
 }
 
 fn record(size: u32, align: u32, scalars: &[(u32, Type)]) -> Shape {
-    Shape { size, align, align_of_parts: align, is_record: true, has_gaps: false, stays_whole: false, narrow: None, scalars: scalars.to_vec() }
+    Shape { size, align, align_of_parts: align, is_record: true, has_gaps: false, stays_whole: false, narrow: None, scalars: scalars.to_vec(), fields: scalars.len() }
 }
 fn mixed() -> Shape {
     record(16, 8, &[(0, Type::I64), (8, Type::F64)])

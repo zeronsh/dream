@@ -1,0 +1,23 @@
+pub foreign struct Marked {
+    by: f32
+    @bits(3) kind: u32
+    @bits(9) level: i32
+}
+
+pub foreign struct Leveled {
+    by: f64
+    @bits(24) level: i32
+}
+
+pub foreign struct Named {
+    @bits(1) double: bool
+    @bits(0) _: u32
+    @bits(5) at: u32
+    marked: Marked
+}
+
+pub foreign fn doubled(m: Marked) -> Marked { Marked.new(by: m.by * 2.0, kind: m.kind() + 1 & 7, level: m.level() / 2) }
+
+pub foreign fn lower(from: Leveled, by: i32) -> Leveled { Leveled.new(by: from.by + 1.0, level: (from.level() -% by) % 1000) }
+
+pub foreign fn at_of(n: Named) -> i32 { if n.double() { n.marked.level() * n.at() as i32 } else { 0 } }

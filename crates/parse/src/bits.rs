@@ -45,6 +45,17 @@ impl Run {
     }
 }
 
+fn stands_for(runs: &[Result<usize, Run>], widest: u64) -> Vec<Result<usize, Unit>> {
+    let mut out = vec![];
+    for run in runs {
+        match run {
+            Ok(member) => out.push(Ok(*member)),
+            Err(run) => run.units(widest, &mut out),
+        }
+    }
+    out
+}
+
 impl Unit {
     fn ty(&self) -> &'static str {
         match self.bytes {
@@ -145,7 +156,7 @@ impl Parser<'_> {
     }
 
     pub(crate) fn with_bits(&mut self, name: Name, fields: List<FieldDecl>, is_packed: bool, (attrs, is_pub, start, s): (List<Attr>, bool, usize, Span), out: &mut Vec<ItemId>) -> R<()> {
-        let mut whole: Vec<(u64, u64)> = vec![];
+        let (mut whole, mut in_c): (Vec<(u64, u64)>, Vec<String>) = (vec![], vec![]);
         let (mut pen, mut windows) = (Pen { bit: 0, unit: None }, Pen { bit: 0, unit: None });
         let mut is_known: Result<(), Name> = Ok(());
         let (mut align, mut differs, mut end, mut largest, mut hidden) = (1, false, 0, 1, None::<(Span, Number)>);
@@ -173,6 +184,7 @@ impl Parser<'_> {
                 }
                 runs.push(Ok(members.len()));
                 goes_on = false;
+                in_c.push(f.name.sym.to_string());
                 members.push(Member { name: f.name, ty, at: None });
                 continue;
             };
@@ -207,6 +219,7 @@ impl Parser<'_> {
                 _ => {}
             }
             goes_on = width > 0;
+            in_c.push(format!("{} {} {width}", f.name.sym, of.name));
             end = end.max(to * 8);
             if is_named {
                 whole.push((first, first + width));
@@ -219,15 +232,18 @@ impl Parser<'_> {
             _ => None,
         });
         let align = align.max(given.unwrap_or(1));
-        let mut stands: Vec<Result<usize, Unit>> = vec![];
-        for run in runs {
-            match run {
-                Ok(member) => stands.push(Ok(member)),
-                Err(run) => run.units(if is_packed { 8 } else { align.max(largest) }, &mut stands),
-            }
-        }
+        let widest = if is_packed { 8 } else { align.max(largest) };
         let counts = |eight: u64| whole.iter().any(|(from, to)| *from < (eight + 1) * 64 && *to > eight * 64);
-        if end <= 128 && stands.iter().filter_map(|s| s.as_ref().err()).any(|u| !counts(u.start / 64)) {
+        let passed_otherwise = |stands: &[Result<usize, Unit>]| end <= 128 && stands.iter().filter_map(|s| s.as_ref().err()).any(|u| !counts(u.start / 64));
+        let mut stands = stands_for(&runs, widest);
+        if passed_otherwise(&stands)
+            && !is_packed
+            && let Some(Err(last)) = runs.last_mut()
+        {
+            last.to = last.to.next_multiple_of(widest);
+            stands = stands_for(&runs, widest);
+        }
+        if passed_otherwise(&stands) {
             return self.err("E0717", name.span, "C passes these bits, which have no name, in other registers than bits that have one: give them a name");
         }
         if let Some((span, of)) = hidden.filter(|h| h.1.bytes > align.max(largest)) {
@@ -323,7 +339,10 @@ impl Parser<'_> {
         if let Some(i) = out.get(first).copied() {
             let own = self.ast.attrs[self.ast.items[i].attrs].to_vec();
             let all: Vec<Attr> = self.ast.attrs[attrs].iter().filter(|a| a.name.sym != sym::ALIGN).copied().chain(own).collect();
-            self.ast.items[i].attrs = self.ast.attrs.extend(all);
+            let all = self.ast.attrs.extend(all);
+            let as_in_c = self.made(ExprKind::Str(Symbol::intern(&in_c.join(";"))), name.span);
+            let as_in_c = self.ast.expr_lists.extend([as_in_c]);
+            self.ast.items[i].attrs = self.marked_with(all, sym::BITS_OF_C, as_in_c, name.span);
             self.ast.items[i].span = self.spanning(s);
         }
         Ok(())

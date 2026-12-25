@@ -13,6 +13,8 @@ STRUCTS = 60
 OTHER = os.environ.get("DREAM_FUZZ_TARGET", "")
 FOR_OTHER = [f"--target={OTHER}"] if OTHER and not OTHER.startswith(platform.machine()) else []
 COMPILER = f"{OTHER}-gnu-gcc" if FOR_OTHER else "cc"
+MACHINE = "qemu-" + OTHER.split("-")[0]
+RUNNER = [MACHINE] if FOR_OTHER and shutil.which(MACHINE) else []
 SHARED = "dylib" if sys.platform == "darwin" else "so"
 HERE = "@loader_path" if sys.platform == "darwin" else "$ORIGIN"
 WHOLE = {"u8": ("uint8_t", 1), "u16": ("uint16_t", 2), "u32": ("uint32_t", 4), "u64": ("uint64_t", 8), "i8": ("int8_t", 1), "i16": ("int16_t", 2), "i32": ("int32_t", 4), "i64": ("int64_t", 8)}
@@ -49,7 +51,20 @@ class Field:
         return ("true" if value else "false") if self.ty == "bool" else f"({value})" if value > -(1 << 63) else "i64.MIN"
 
 
+def beside_a_float(r):
+    fields = [Field("f0", r.choice(["f32", "f64"]))]
+    for i in range(1, r.randint(2, 4)):
+        ty = r.choice(["u8", "i16", "u32", "i32", "i64", "bool"])
+        most = 1 if ty == "bool" else WHOLE[ty][1] * 8
+        fields.append(Field(f"f{i}", ty, bits=None if i > 1 and r.random() < 0.3 else r.randint(1, most)))
+    if r.random() < 0.3:
+        fields.append(fields.pop(0))
+    return fields, False
+
+
 def struct(r):
+    if r.random() < 0.25:
+        return beside_a_float(r)
     fields = []
     for i in range(r.randint(1, 9)):
         kind = r.random()
@@ -150,7 +165,7 @@ def judge(seed):
     (folder / "fuzzed.c").write_text(c)
     (folder / "made.dream").write_text(dream)
     made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER, *["-O"] * (seed % 2), "-o", "run"]
-    for step in [[COMPILER, "-w", r.choice(["-O0", "-O2"]), "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"], made, ["./run"]]:
+    for step in [[COMPILER, "-w", r.choice(["-O0", "-O2"]), "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"], made, [*RUNNER, "./run"]]:
         failed = attempt(folder, step)
         if failed:
             return seed, failed
