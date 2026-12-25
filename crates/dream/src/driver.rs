@@ -283,6 +283,29 @@ fn clean(o: &Options) -> Result<ExitCode, String> {
     }
 }
 
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    dream_base::system::whole(a).ok().is_some_and(|a| dream_base::system::whole(b).is_ok_and(|b| a == b))
+}
+
+fn is_made_by_a_compiler(file: &Path) -> bool {
+    let mut head = vec![];
+    let _ = std::fs::File::open(file).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 8), &mut head));
+    head.is_empty() || [&b"\x7fELF"[..], b"MZ", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\0asm", b"!<arch>", b"PK"].iter().any(|m| head.starts_with(m))
+}
+
+pub fn check_that_no_source_is_lost(o: &Options, source: &Path, output: &Path) -> Result<(), String> {
+    if !output.is_file() {
+        return Ok(());
+    }
+    if output.extension().is_some_and(|e| e == "dream") || is_same_file(source, output) {
+        return Err(format!("{} is a source, and the result would take its place: name another file with `-o`", output.display()));
+    }
+    if o.output.is_none() && o.command == Command::Build && !is_made_by_a_compiler(output) {
+        return Err(format!("{} exists already and is no program, and the result would take its place: name another file with `-o`", output.display()));
+    }
+    Ok(())
+}
+
 pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> {
     if o.command == Command::Run && !o.no_run && web::is_for(o) {
         generate::check_target(o)?;
@@ -374,6 +397,9 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         project.name += "-packages";
     }
     let output = project.output(o);
+    if !builds_programs && matches!(o.command, Command::Build | Command::Run | Command::Test | Command::Bench) {
+        check_that_no_source_is_lost(o, &project.file, &output)?;
+    }
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let began = now();
     let asks_for = |key: Hash128| project.merged().map_or(key, |m| m.with_parts(key));

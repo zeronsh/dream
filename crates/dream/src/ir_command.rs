@@ -29,6 +29,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     }
     let store = if let Cache::At(directory) = &o.cache { dream_store::compiler_identity().map(|id| Store::open(directory.join("store"), id)) } else { None };
     let output = o.output.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("dream-ir-{}", std::process::id())));
+    crate::driver::check_that_no_source_is_lost(o, input, &output)?;
     generate::executable(o, &module, &SourceMap::default(), store.as_ref(), &output, &mut timings)?;
     if let Some(store) = store {
         timings.phase("store", || store.commit()).map_err(|e| format!("cannot write the definition store: {e}"))?;
