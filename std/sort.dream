@@ -30,6 +30,8 @@ const SPARE: usize = 16
 const TINY: usize = 7
 const TINY_WIDE: usize = 20
 const IN_CACHE: usize = 4000
+const LEAST_ASIDE: usize = 65536
+const WIDE: usize = 32
 const EDGE: usize = 65536
 const MIDDLE_WORD: usize = 12
 const END_WORD: usize = 2
@@ -399,7 +401,7 @@ fn reverse_raw<T>(p: ptr<Held<T>>, n: usize)
 fn merge<T>(p: ptr<Held<T>>, middle: usize, n: usize, space: ptr<Held<T>>, less: fn(T, T) -> bool)
     requires middle <= n
     requires lent(p, n)
-    requires room(space, n)
+    requires room(space, min(middle, n - middle))
 {
     if middle <= n -% middle {
         space.copy_from(p, middle)
@@ -442,16 +444,18 @@ fn stable_partition<T>(
     ensures result <= n
 {
     var left = 0usize
+    var right = 0usize
+    defer { p.add(left).copy_from(space, right) }
     for i in 0..n
-        invariant left <= i
-        invariant ready(space, left) && ready(space.add(left + (n - i)), i - left)
+        invariant left + right == i
+        invariant ready(space, right)
     {
-        let to_left = goes_left(p.add(i).peek().it)
-        space.add(left +% (n -% 1 -% i & to_left as usize -% 1)).copy_from(p.add(i), 1)
+        let from = p.add(i)
+        let to_left = goes_left(from.peek().it)
+        (if to_left { p.add(left) } else { space.add(right) }).move_from(from, 1)
         left +%= to_left as usize
+        right +%= !to_left as usize
     }
-    p.copy_from(space, left)
-    for i in 0..n -% left { p.add(left +% i).copy_from(space.add(n -% 1 -% i), 1) }
     left
 }
 
@@ -503,7 +507,7 @@ fn stable_quicksort<T>(
         invariant lent(p, n)
     {
         if left_depth == 0 {
-            merge_runs<T, Stable>(p, n, space, 0, less)
+            merge_runs<T, Stable>(p, n, space, n, 0, less)
             return
         }
         left_depth -= 1
@@ -539,12 +543,14 @@ fn next_run<T, Q: Quick>(
     p: ptr<Held<T>>,
     n: usize,
     space: ptr<Held<T>>,
+    most: usize,
     quick_depth: u32,
     less: fn(T, T) -> bool
 ) -> usize
     requires n <= isize.MAX as usize
     requires lent(p, n)
-    requires room(space, n + SPARE)
+    requires n == 0 || most > 0
+    requires room(space, most + SPARE)
     ensures result <= n
     ensures n > 0 implies result > 0
 {
@@ -560,8 +566,7 @@ fn next_run<T, Q: Quick>(
         unstable_quicksort(p, n, space, quick_depth, less)
         return n
     }
-    let most = if quick_depth == 0 { few<T>() } else if n < 131072 { 65536 } else { n / 2 }
-    let piece = if n < most { n } else { most }
+    let piece = min(n, if quick_depth == 0 { min(most, few<T>()) } else { most })
     if quick_depth > 0 {
         stable_quicksort(p, piece, space, quick_depth, less)
     } else {
@@ -581,24 +586,27 @@ fn merge_runs<T, Q: Quick>(
     p: ptr<Held<T>>,
     n: usize,
     space: ptr<Held<T>>,
+    most: usize,
     quick_depth: u32,
     less: fn(T, T) -> bool
 )
     requires n <= isize.MAX as usize
     requires lent(p, n)
-    requires room(space, n + SPARE)
+    requires n <= most || n - most <= most
+    requires n == 0 || most > 0
+    requires room(space, most + SPARE)
 {
     var starts = [0usize; 66]
     var levels = [0u32; 66]
     var top = 0usize
     var start = 0usize
-    var length = next_run<T, Q>(p, n, space, quick_depth, less)
+    var length = next_run<T, Q>(p, n, space, most, quick_depth, less)
     while length < n - start
         invariant start <= n && length <= n - start
         invariant top <= 66
     {
         let next = start + length
-        let next_length = next_run<T, Q>(p.add(next), n - next, space, quick_depth, less)
+        let next_length = next_run<T, Q>(p.add(next), n - next, space, most, quick_depth, less)
         let level = level_between(start, next, next + next_length, n)
         while top > 0 && (top >= starts.len || levels[top - 1] >= level)
             invariant start <= n && length <= n - start && start + length == next
@@ -1112,6 +1120,14 @@ fn depth_for(n: usize) -> u32 {
     2 * (64 - n.leading_zeros())
 }
 
+@inline
+fn half_aside(n: usize) -> usize
+    ensures result <= n && n - result <= result
+    ensures n > 0 implies result > 0
+{
+    if n < 2 * LEAST_ASIDE { min(n, LEAST_ASIDE) } else { n - n / 2 }
+}
+
 fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
@@ -1120,13 +1136,14 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
         insert_tail(p, 1, n, less)
         return
     }
-    let space = borrow_space(n)
+    let most = half_aside(n)
+    let space = borrow_space(most)
     defer { space.end() }
     let free = space.at
     if n <= few<T>() && !for_size() {
         sort_few(p, n, free, less)
     } else {
-        merge_runs<T, Q>(p, n, free, depth_for(n), less)
+        merge_runs<T, Q>(p, n, free, most, depth_for(n), less)
     }
 }
 
@@ -1296,9 +1313,14 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     } else if shares_copies() {
         sort_by_places(p, n, order)
     } else if is_far_from_order(p, n, order) {
-        let space = borrow_space(n + MOST_COUNTS * size_of<u32>() / max(size_of<T>(), 1))
+        let first = if size_of<T>() >= WIDE { half_aside(n) } else { n }
+        let space = borrow_space(first + MOST_COUNTS * size_of<u32>() / max(size_of<T>(), 1))
         defer { space.end() }
-        sort_group(p, n, space.at, order)
+        sort_group(p, first, space.at, order)
+        if first < n {
+            sort_group(p.add(first), n - first, space.at, order)
+            merge(p, first, n, space.at, |a, b| order_number(a, order) < order_number(b, order))
+        }
     }
 }
 
@@ -1317,9 +1339,10 @@ fn merge_two_runs<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    let space = borrow_space(n)
+    let first = run_length(p, n, less)
+    let space = borrow_space(min(first, n - first))
     defer { space.end() }
-    merge(p, run_length(p, n, less), n, space.at, less)
+    merge(p, first, n, space.at, less)
 }
 
 @inline
