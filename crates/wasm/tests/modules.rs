@@ -97,6 +97,53 @@ b0:
 }
 
 #[test]
+fn an_index_far_below_zero_reaches_a_table_by_the_offset_behind_it() {
+    answers(
+        r#"narrow
+global $table align 4 x0a0000000b0000000c0000000d000000
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = global $table+0
+  v2 = load.i32 v0 + 0 align 4
+  v3 = iconst.i32 -10000
+  v4 = sub v3, v2
+  v5 = sext.i64 v4
+  v6 = addr v1 + v5 * 4 + 40008
+  v7 = load.i32 v6 + 0 align 4
+  v8 = zext.i64 v7
+  ret v8
+}
+"#,
+        12,
+    );
+}
+
+#[test]
+fn nothing_is_copied_or_filled_wherever_it_would_be() {
+    answers(
+        r#"narrow
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 -100
+  v3 = sub v2, v1
+  v4 = iconst.i64 268435456
+  v5 = mul v3, v4
+  v6 = addr v0 + v5 * 1 + 0
+  memcopy v6, v0, v1 align 1
+  memmove v0, v6, v1 align 1
+  v7 = iconst.i8 3
+  memset v6, v7, v1 align 1
+  v8 = iconst.i64 7
+  ret v8
+}
+"#,
+        7,
+    );
+}
+
+#[test]
 fn memory_grows_by_the_instructions_of_the_engine() {
     answers(
         r#"narrow
@@ -246,7 +293,7 @@ b2:
     let m = parse_module(text).unwrap();
     let main = m.find("main").unwrap();
     agree(m.clone(), main, (0..64).map(|i| (i * 37 + 11) as u8).collect()).unwrap();
-    let bytes = assembled(&m, main).unwrap();
+    let bytes = assembled(&m, main, 64).unwrap();
     let start = bytes.windows(2).position(|w| w == [0x03, 0x40]).expect("a loop");
     for built_in_place in [0x0c, 0x0d] {
         assert!(!bytes[start..].windows(2).any(|w| w == [0xfd, built_in_place]));
@@ -294,7 +341,7 @@ b0:
     let m = parse_module(&(times("put<u8>", 1003) + &times("other", 1005) + &times("put<List<u16>>", 1007) + main)).unwrap();
     let main = m.find("main").unwrap();
     agree(m.clone(), main, (0..64).collect()).unwrap();
-    let bytes = assembled(&m, main).unwrap();
+    let bytes = assembled(&m, main, 64).unwrap();
     let at = |low: u8| bytes.windows(3).position(|w| w == [0x42, low, 0x07]).expect("a factor");
     let (first, other, second) = (at(0xeb), at(0xed), at(0xef));
     assert!((other < first) == (other < second), "{first} {other} {second}");
@@ -320,7 +367,7 @@ b0:
     let m = parse_module(text).unwrap();
     let main = m.find("main").unwrap();
     agree(m.clone(), main, (0..64).collect()).unwrap();
-    let bytes = assembled(&m, main).unwrap();
+    let bytes = assembled(&m, main, 64).unwrap();
     for offset in [[0x88, 0x27], [0xa0, 0x46]] {
         assert!(bytes.windows(2).any(|w| w == offset));
     }

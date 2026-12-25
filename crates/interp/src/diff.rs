@@ -308,6 +308,7 @@ pub enum Source {
     Native,
     Laws,
     Rings,
+    Tangles,
 }
 
 impl Source {
@@ -395,6 +396,9 @@ impl Campaign {
     pub fn native(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Native, ..Campaign::new(first, count) }
     }
+    pub fn tangles(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Tangles, ..Campaign::new(first, count) }
+    }
     pub fn narrow(self) -> Campaign {
         Campaign { narrow: true, ..self }
     }
@@ -420,6 +424,7 @@ impl Campaign {
                 mutate(&mut c.module, &mut r, changes);
                 c
             }
+            Source::Tangles => generate(seed, &self.config.clone().unwrap_or_else(|| Config::tangled(seed))),
             Source::Native => generate(seed, &self.config.clone().unwrap_or_else(|| Config::native(seed))),
         }
     }

@@ -3,6 +3,7 @@ mod masks;
 mod rare;
 mod shapes;
 mod stacks;
+mod tangles;
 
 use crate::rng::Rng;
 use dream_base::{FxHashMap, Span};
@@ -35,6 +36,8 @@ pub struct Config {
     pub newer: bool,
     pub stacks: bool,
     pub rare: bool,
+    pub tangles: bool,
+    pub huge: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
@@ -127,6 +130,8 @@ impl Default for Config {
             newer: machine().newer,
             stacks: false,
             rare: false,
+            tangles: false,
+            huge: false,
         }
     }
 }
@@ -168,6 +173,10 @@ impl Config {
             rare: Rng::new(seed ^ 0x7261_7265).chance(25),
             ..Config::varied(seed)
         }
+    }
+    pub fn tangled(seed: u64) -> Config {
+        let mut r = Rng::new(seed ^ 0x7461_6e67);
+        Config { functions: r.range(2, 6), statements: r.range(3, 10), dynamic: 6000, calls: true, tangles: true, rare: true, huge: r.chance(3), ..Config::native(seed) }
     }
     pub fn scalar(mut self) -> Config {
         self.vectors = false;
@@ -1681,6 +1690,9 @@ impl Gen<'_> {
         true
     }
     fn stmt(&mut self, depth: usize) -> bool {
+        if self.c.tangles && depth < 4 && self.r.chance(20) {
+            return self.tangle();
+        }
         if self.stacks.is_some_and(|w| w.turn.is_none()) && self.r.chance(12) {
             self.change_stacks();
         }

@@ -260,10 +260,22 @@ impl Select<'_> {
             }
             return;
         }
-        self.emit(d);
-        self.emit(b);
+        let is_there = self.f.as_iconst(n).is_some_and(|n| n != 0) || matches!(self.f.def_inst(d), Some(Inst::SlotAddr(..) | Inst::GlobalAddr(..)));
+        if is_there {
+            self.emit(d);
+            self.emit(b);
+            self.emit_low(n);
+            return self.put(memory_fill);
+        }
+        let (to, with) = (self.hold_apart(d), self.hold_apart(b));
         self.emit_low(n);
+        let n = self.keep(Num::I32);
+        self.op(Op::If);
+        self.held(to);
+        self.held(with);
+        self.get(n);
         self.put(memory_fill);
+        self.op(Op::End);
     }
     fn hold_apart(&mut self, p: Value) -> Held {
         if self.is_again_here(p) {

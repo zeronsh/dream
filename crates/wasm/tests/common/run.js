@@ -35,7 +35,8 @@ for (;;) {
     memory = instance.exports.memory
     const pages = Math.ceil((length + align) / PAGE)
     const end = (memory.grow(pages) + pages) * PAGE
-    const at = (end - length) & -align
+    const low = instance.exports.room && size % 2 === 0
+    const at = low ? instance.exports.room() : (end - length) & -align
     new Uint8Array(memory.buffer).set(input, at)
     const result = instance.exports.main(at)
     put(0, result ?? 0n, Buffer.from(memory.buffer, at, length))

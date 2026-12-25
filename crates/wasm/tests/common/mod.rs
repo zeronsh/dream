@@ -104,18 +104,38 @@ pub fn level() -> &'static Cpu {
     LEVEL.get_or_init(|| CpuName::WASM.get())
 }
 
-fn finished(m: &mut Module) -> Result<Vec<u8>, String> {
+fn finished(m: &mut Module, small: bool) -> Result<Vec<u8>, String> {
     if m.narrow {
         dream_opt::pause::make_pausable(m, false);
     }
-    write(&Program { module: m, sources: &SourceMap::default() }, Options { features: level().features, ..Options::default() }).map(|w| w.module)
+    write(&Program { module: m, sources: &SourceMap::default() }, Options { features: level().features, small, map: small.then_some("module.map"), ..Options::default() }).map(|w| w.module)
 }
 
-pub fn assembled(m: &Module, entry: FuncId) -> Result<Vec<u8>, String> {
-    let frame = format!("declare @\"extern.trapped@dream\"(PTR)\nfunc @{TRAPPED}(v0: PTR) {{\nb0:\n  call @\"extern.trapped@dream\"(v0)\n  ret\n}}\n");
+pub fn assembled(m: &Module, entry: FuncId, room: usize) -> Result<Vec<u8>, String> {
+    assembled_as(m, entry, room, false)
+}
+fn assembled_as(m: &Module, entry: FuncId, room: usize, small: bool) -> Result<Vec<u8>, String> {
+    let frame = format!(
+        r#"global $room align {MEM_ALIGN} writable x zero {room}
+declare @"extern.trapped@dream"(PTR)
+func @{TRAPPED}(v0: PTR) {{
+b0:
+  call @"extern.trapped@dream"(v0)
+  ret
+}}
+func @"{}room"() -> i32 {{
+b0:
+  v0 = global $room+0
+  v1 = ptrtoint.i64 v0
+  v2 = trunc.i32 v1
+  ret v2
+}}
+"#,
+        dream_obj::EXPORT_PREFIX
+    );
     let mut m = joined(m, entry, &frame);
     m.decls[entry].name = format!("{}main", dream_obj::EXPORT_PREFIX);
-    finished(&mut m)
+    finished(&mut m, small)
 }
 
 const FIRST_TRAP: i32 = 64;
@@ -168,7 +188,7 @@ b0:
 entry @alone
 "#
     );
-    finished(&mut joined(m, entry, &frame))
+    finished(&mut joined(m, entry, &frame), false)
 }
 
 pub fn alone(m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
@@ -202,7 +222,7 @@ pub fn is_refused(why: &str) -> bool {
 }
 
 fn run_in(tier: usize, m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
-    let bytes = match assembled(m, entry) {
+    let bytes = match assembled_as(m, entry, mem.len(), tier == 0) {
         Ok(bytes) => bytes,
         Err(why) => return Native::Crashed(why),
     };
@@ -265,7 +285,7 @@ fn shows_high_half_of_an_address(m: &Module) -> bool {
 }
 
 pub fn can_run(c: &Case) -> bool {
-    !shows_high_half_of_an_address(&c.module) && !assembled(&c.module, c.entry).is_err_and(|why| is_refused(&why))
+    !shows_high_half_of_an_address(&c.module) && !assembled(&c.module, c.entry, c.mem.len()).is_err_and(|why| is_refused(&why))
 }
 
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {

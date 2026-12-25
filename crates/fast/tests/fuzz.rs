@@ -73,6 +73,14 @@ fn optimized_corners() {
     Campaign::corners(first(), count(1500)).expect_clean(&|c| if is_known(c) { optimized(c) } else { Ok(()) });
 }
 #[test]
+fn tangled_programs() {
+    Campaign::tangles(first(), count(1500)).expect_clean(&plain);
+}
+#[test]
+fn optimized_tangled_programs() {
+    Campaign::tangles(first(), count(400)).expect_clean(&optimized);
+}
+#[test]
 fn native_programs() {
     Campaign::native(first(), count(6000)).expect_clean(&plain);
 }

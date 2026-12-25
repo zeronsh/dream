@@ -65,7 +65,7 @@ fn sums_of_products_of_bytes() {
         let zero = b.i64(0);
         b.ret(&[zero]);
         m.define(main, f);
-        let is_joined = assembled(&m, main).unwrap().windows(3).any(|w| w == JOINED);
+        let is_joined = assembled(&m, main, 128).unwrap().windows(3).any(|w| w == JOINED);
         *if is_joined { &mut joined } else { &mut others } += 1;
         for _ in 0..4 {
             let data = (0..128).map(|_| if r.chance(30) { [0x80, 0x7f, 0xff, 0][r.below(4)] } else { r.below(256) as u8 }).collect();
@@ -82,7 +82,7 @@ fn optimized_programs_with_relaxed_vectors() {
     let agrees = |c: &Case| if can_run(c) { check_natives_after(c, &better, backends()) } else { Ok(()) };
     let setting = |name: &str, default: u64| std::env::var(name).map_or(default, |s| s.parse().unwrap());
     let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 400));
-    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native] {
+    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native, Campaign::tangles] {
         all(first, count).expect_clean(&agrees);
         all(first, count).narrow().expect_clean(&agrees);
     }

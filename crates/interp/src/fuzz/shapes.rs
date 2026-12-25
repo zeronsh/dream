@@ -419,7 +419,7 @@ impl Gen<'_> {
         let most = last / scale;
         let mut at = 0;
         let mut p = r.ptr;
-        let far = self.r.pick(&[0, 0, 0, 8, -64, 1 << 20, 1 << 25, -(1 << 21), i32::MAX as i64 - 40]);
+        let far = self.r.pick(&[0, 0, 0, 8, -64, -9000, -50_000, 1 << 20, 1 << 25, -(1 << 21), i32::MAX as i64 - 40]);
         if far != 0 {
             p = self.raw(Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: far as i32 });
             at += far;

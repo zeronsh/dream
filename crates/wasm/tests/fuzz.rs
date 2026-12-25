@@ -57,14 +57,23 @@ fn optimized_native_programs() {
 }
 
 #[test]
+fn tangled_programs() {
+    Campaign::tangles(first(), count(1500)).expect_clean(&plain);
+}
+#[test]
+fn optimized_tangled_programs() {
+    Campaign::tangles(first(), count(300)).expect_clean(&optimized);
+}
+
+#[test]
 fn programs_with_short_pointers() {
-    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native] {
+    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native, Campaign::tangles] {
         all(first(), count(500)).narrow().expect_clean(&plain);
     }
 }
 #[test]
 fn optimized_programs_with_short_pointers() {
-    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native] {
+    for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native, Campaign::tangles] {
         all(first(), count(300)).narrow().expect_clean(&optimized);
     }
 }
@@ -89,7 +98,7 @@ fn programs_that_change_stacks_are_run() {
 #[test]
 fn most_programs_are_run() {
     const LOOKS: u64 = 400;
-    for (name, campaign, least) in [("random", Campaign::new(0, 0), 50), ("kernels", Campaign::kernels(0, 0), 50), ("edges", Campaign::edges(0, 0), 50), ("native", Campaign::native(0, 0), 50)] {
+    for (name, campaign, least) in [("random", Campaign::new(0, 0), 50), ("kernels", Campaign::kernels(0, 0), 50), ("edges", Campaign::edges(0, 0), 50), ("native", Campaign::native(0, 0), 50), ("tangles", Campaign::tangles(0, 0), 50)] {
         let run = (0..LOOKS).filter(|seed| can_run(&campaign.case(*seed))).count() as u64 * 100 / LOOKS;
         assert!(run >= least, "{run}% of the programs of {name} are run");
     }

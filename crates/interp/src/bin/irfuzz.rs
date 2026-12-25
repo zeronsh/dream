@@ -12,7 +12,7 @@ use std::time::Instant;
 #[global_allocator]
 static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
 
-const USAGE: &str = "usage: irfuzz gen SEED [SOURCE] | mutant SEED WAY [SOURCE] | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | explore COUNT [FIRST] | prove COUNT [FIRST] [programs|kernels|edges|corners|native] [SECONDS] | bench FILE [N]";
+const USAGE: &str = "usage: irfuzz gen SEED [SOURCE] | mutant SEED WAY [SOURCE] | run SEED | stats COUNT [FIRST] | self COUNT [FIRST] | fast COUNT [FIRST] | mutants COUNT [FIRST] | explore COUNT [FIRST] | prove COUNT [FIRST] [programs|kernels|edges|corners|native|tangles] [SECONDS] | bench FILE [N]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -72,6 +72,7 @@ fn source(name: Option<&String>, first: u64, count: u64) -> Campaign {
         Some("edges") => Campaign::edges(first, count),
         Some("corners") => Campaign::corners(first, count),
         Some("native") => Campaign::native(first, count),
+        Some("tangles") => Campaign::tangles(first, count),
         _ => fail(USAGE),
     }
 }

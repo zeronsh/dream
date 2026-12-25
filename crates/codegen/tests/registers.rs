@@ -59,6 +59,7 @@ fn any_register_may_hold_a_parameter() {
     Campaign::rings(first, count(3000)).expect_clean(&test);
     Campaign::new(first, count(2000)).expect_clean(&test);
     Campaign::native(first, count(1500)).expect_clean(&test);
+    Campaign::tangles(first, count(500)).expect_clean(&test);
     Campaign::corners(first, count(1500)).expect_clean(&|c| if means_the_same_here(&c.module) && Source::Corners.expected(c).is_ok() { test(c) } else { Ok(()) });
 }
 #[test]

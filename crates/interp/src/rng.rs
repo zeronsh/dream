@@ -47,7 +47,7 @@ impl Rng {
         }
     }
     pub fn float_bits(&mut self, single: bool) -> u64 {
-        const V: [f64; 14] = [0.0, -0.0, 1.0, -1.0, 0.5, 2.0, 1e10, -1e10, 1e300, 1e-310, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 9223372036854775808.0];
+        const V: [f64; 18] = [1e-38, -1.1754943508222875e-38, 3e-39, 1.5e-45, 0.0, -0.0, 1.0, -1.0, 0.5, 2.0, 1e10, -1e10, 1e300, 1e-310, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 9223372036854775808.0];
         let v = match self.below(4) {
             0 => self.pick(&V),
             2 => {
