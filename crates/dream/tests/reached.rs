@@ -4,6 +4,8 @@ use common::cases::{Verdict, belongs_to_a_program, cases, repository, summarize}
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const THE_REST: &str = "not checked: `dream check` looks at all of them";
+
 struct Place(PathBuf);
 
 impl Place {
@@ -40,7 +42,8 @@ fn made(from: &Path, args: &[&str], to: &Path, with_everything: bool) -> Made {
         c.env("DREAM_EVERYTHING", "1");
     }
     let ran = c.output().unwrap();
-    Made { program: ran.status.success().then(|| std::fs::read(&output).unwrap()), said: String::from_utf8_lossy(&ran.stderr).into_owned() }
+    let said = String::from_utf8_lossy(&ran.stderr).lines().filter(|l| !l.ends_with(THE_REST)).map(|l| format!("{l}\n")).collect();
+    Made { program: ran.status.success().then(|| std::fs::read(&output).unwrap()), said }
 }
 
 fn both(from: &Path, args: &[&str], at: &Path) -> (Made, Made) {
@@ -65,7 +68,7 @@ fn a_program_is_the_same_when_all_of_its_modules_are_looked_at() {
     });
 }
 
-const WAYS: [(&str, &str, &[(&str, &str)]); 14] = [
+const WAYS: [(&str, &str, &[(&str, &str)]); 18] = [
     ("an implementation in a module that is only imported", "use shapes.{Square}\nuse areas\nfn main() needs Out { Out.println(\"{Square { side: 3 }.area()}\") }\n", &[
         ("shapes.dream", "pub struct Square { pub side: u32 }\npub trait Area { fn area(self) -> u32 }\n"),
         ("areas.dream", "use shapes.{Square, Area}\nimpl Area for Square { fn area(self) -> u32 { self.side *% self.side } }\n"),
@@ -82,6 +85,13 @@ const WAYS: [(&str, &str, &[(&str, &str)]); 14] = [
     ("a derived trait", "use points.Point\nfn main() needs Out { Out.println(\"{Point { x: 1, y: 2 } == Point { x: 1, y: 2 }}\") }\n", &[("points.dream", "@derive(Eq)\npub struct Point { pub x: u32, pub y: u32 }\n@derive(Eq, Display)\npub struct Other { pub p: Point }\n")]),
     ("a macro that lists the items of its module", "use lister.count\nfn one() {}\nfn two() {}\nfn main() needs Out { Out.println(\"{count! {}}\") }\n", &[("lister.dream", "use std.macros.{Tokens, Code, Module}\npub macro count(args: Tokens) -> Code {\n    let n = Module.here().items().len\n    quote { $n }\n}\n")]),
     ("a macro that asks for a module by its name", "use lister.count\nuse others\nfn main() needs Out { Out.println(\"{count! {}}\") }\n", &[("lister.dream", "use std.macros.{Tokens, Code, Module}\npub macro count(args: Tokens) -> Code {\n    let n = match Module.named(\"others\") { Some(m) => m.items().len, None => 100 }\n    quote { $n }\n}\n"), ("others.dream", "pub fn one() {}\npub fn two() {}\n")]),
+    ("an import inside of a function", "fn main() needs Out {\n    use net.http.client.get\n    use net.http.{client as c, other}\n    Out.println(\"{get() + c.put() + other()}\")\n}\n", &[("net/http/client.dream", "pub fn get() -> u32 { 5 }\npub fn put() -> u32 { 6 }\npub fn gone() -> u32 { nowhere() }\n"), ("net/http.dream", "pub fn other() -> u32 { 7 }\n")]),
+    ("an import inside of a method of another module", "use shapes.Square\nfn main() needs Out { Out.println(\"{Square { side: 3 }.area()}\") }\n", &[
+        ("shapes.dream", "pub struct Square { pub side: u32 }\nimpl Square { pub fn area(self) -> u32 { if self.side > 1 { use sums\n return sums.times(self.side) }\n 1 } }\n"),
+        ("sums.dream", "pub fn times(n: u32) -> u32 { n *% n }\npub fn gone() -> u32 { nowhere() }\n"),
+    ]),
+    ("an import in code of a macro that nobody follows", "use makers.asked\nfn main() needs Out { Out.println(\"{asked! {}}\") }\n", &[("makers.dream", "use std.macros.{Tokens, Code}\npub macro asked(args: Tokens) -> Code { quote { { use sums.five\n five() } } }\n"), ("sums.dream", "pub fn five() -> u32 { 5 }\n")]),
+    ("an import that only a comment and a text speak of", "// use sums.five\nfn main() needs Out { Out.println(\"use sums.five\") // we use sums\n}\n", &[("sums.dream", "pub fn five() -> u32 { nowhere() }\n")]),
     ("a file whose brackets do not close", "use one\nfn main() needs Out { Out.println(\"1\") }\n", &[("one.dream", "pub fn open() {\n")]),
 ];
 
@@ -91,8 +101,9 @@ fn whatever_leads_to_a_piece_of_a_module_it_is_there() {
     for (i, (what, main, others)) in WAYS.iter().enumerate() {
         let place = Place::with(&format!("way-{i}"), &[&[("main.dream", *main)], *others].concat());
         let (reached, whole) = both(&place.0, &["build", "main.dream"], &place.0);
-        let is_same = whole.program.is_none() || whole.program == reached.program;
-        let is_built = reached.program.is_some() == (i + 1 < WAYS.len());
+        let is_wrong = what.ends_with("nobody follows") || what.ends_with("do not close");
+        let is_same = whole.program == reached.program || whole.program.is_none() && !is_wrong;
+        let is_built = reached.program.is_some() != is_wrong && (!is_wrong || reached.said == whole.said);
         if !is_same || !is_built {
             wrong.push(format!("{what}\n{}\n--- all of it\n{}", reached.said, whole.said));
         }
@@ -100,16 +111,54 @@ fn whatever_leads_to_a_piece_of_a_module_it_is_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+fn dream(at: &Path, args: &[&str]) -> (bool, String) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(at).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap();
+    (ran.status.success(), String::from_utf8_lossy(&ran.stderr).into_owned())
+}
+
 #[test]
-fn a_mistake_that_is_not_reached_is_told_by_a_check() {
-    let place = Place::with("mistakes", &[("main.dream", "use other.good\nfn main() needs Out { Out.println(\"{good()}\") }\nfn unused() -> u32 { missing() }\n"), ("other.dream", "pub fn good() -> u32 { 1 }\npub fn bad() -> u32 { absent() }\n")]);
-    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(&place.0).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap();
-    let built = run(&["build", "main.dream", "--cache=store", "-o", "program"]);
-    assert!(built.status.success() && built.stderr.is_empty(), "{}", String::from_utf8_lossy(&built.stderr));
-    let checked = run(&["check", "main.dream", "--cache=store"]);
-    let said = String::from_utf8_lossy(&checked.stderr).into_owned();
-    assert!(!checked.status.success() && said.contains("`missing`") && said.contains("`absent`"), "{said}");
-    assert!(run(&["build", "main.dream", "--cache=store", "-o", "program"]).status.success());
+fn a_mistake_that_is_not_reached_is_never_silent() {
+    const MAIN: &str = "use other.good\nfn main() needs Out { Out.println(\"{good()}\") }\nfn unused() -> u32 { 5 }\n";
+    let place = Place::with("mistakes", &[
+        ("main.dream", MAIN),
+        ("other.dream", "pub fn good() -> u32 { 1 }\npub fn bad() -> u32 { absent() }\nimpl u32 { fn odd(self) -> u32 { gone } }\n"),
+        ("alone.dream", "pub fn nobody_imports_this() {}\n"),
+    ]);
+    let write = |file: &str, text: &str| std::fs::write(place.0.join(file), text).unwrap();
+    let build = || dream(&place.0, &["build", "main.dream", "--cache=store", "-o", "program"]);
+    let two = format!("note: 2 items in 1 file are not reached from `main` and were {THE_REST}\n");
+    for when in ["at first", "when nothing changed"] {
+        assert_eq!(build(), (true, two.clone()), "{when}");
+    }
+    write("main.dream", &MAIN.replace('5', "6"));
+    assert_eq!(build(), (true, two.clone()), "after an edit of what is reached");
+    write("other.dream", "pub fn good() -> u32 { 1 }\npub fn bad() -> u32 { absent() }\n");
+    assert_eq!(build(), (true, format!("note: 1 item in 1 file is not reached from `main` and was {THE_REST}\n")), "after an edit of what is not reached");
+    for command in ["check", "test"] {
+        let (is_fine, said) = dream(&place.0, &[command, "main.dream", "--cache=store"]);
+        assert!(!is_fine && said.contains("`absent`"), "{command}: {said}");
+    }
+    write("other.dream", "pub fn good() -> u32 { 1 }\n");
+    assert_eq!(build(), (true, String::new()), "nothing is left");
+}
+
+#[test]
+fn the_file_that_is_built_is_looked_at_whole() {
+    let other = ("other.dream", "pub fn good() -> u32 { 1 }\npub struct Shape { pub n: u32 }\n");
+    let wrong = [
+        "fn main() {}\nfn unused() -> u32 { missing() }\n",
+        "fn main() {}\nstruct Own { n: Missing }\n",
+        "fn main() {}\nstruct Own { n: u32 }\nimpl Own { fn odd(self) -> u32 { self.m } }\n",
+        "fn main() {}\nfn needs_more(n: u32) requires n > 3 { _ = n }\nfn unused() { needs_more(1) }\n",
+        "fn main() {}\nconst UNUSED: u32 = missing\n",
+        "use other.missing\nfn main() {}\n",
+        "use other.good\nfn main() {}\nfn unused() -> Shape { Shape { n: good() } }\n",
+    ];
+    for (i, main) in wrong.into_iter().enumerate() {
+        let place = Place::with(&format!("whole-{i}"), &[("main.dream", main), other]);
+        let (reached, whole) = both(&place.0, &["build", "main.dream"], &place.0);
+        assert!(!whole.said.is_empty() && reached == whole, "{main}{}\n--- all of it\n{}", reached.said, whole.said);
+    }
 }
 
 #[test]

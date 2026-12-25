@@ -1,4 +1,4 @@
-use crate::modules::text_of;
+use crate::modules::{imports, imports_within, text_of};
 use crate::reach;
 use dream_base::content::Kept;
 use dream_base::package::{FileState, Modules, Stamp};
@@ -318,12 +318,13 @@ impl<'a> Closure<'a> {
             }
         };
         let mut look = |text: &str, glance: Option<Glance>, path: &std::path::Path| {
-            let Some(glance) = glance else {
+            if glance.as_ref().is_none_or(|g| g.may_import_within) {
                 let source = SourceFile { path: path.into(), module: String::new(), text: text.into(), base: 0 };
                 let (ast, _) = dream_parse::parse_file(FileId::NONE, &source);
-                crate::modules::imports(&ast, &ast.root).iter().for_each(|p| want(p[0], word(p[0]), &mut p[1..].iter().map(|p| word(p))));
-                return Glance::broken(text);
-            };
+                let paths = if glance.is_none() { imports(&ast, &ast.root) } else { imports_within(&ast, &ast.root) };
+                paths.iter().for_each(|p| want(p[0], word(p[0]), &mut p[1..].iter().map(|p| word(p))));
+            }
+            let Some(glance) = glance else { return Glance::broken(text) };
             for leaf in &glance.leaves {
                 let path = glance.path(leaf);
                 let said = |p: &glance::Part| &text[p.lo as usize..p.hi as usize];

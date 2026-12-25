@@ -6,6 +6,8 @@ use std::process::Command;
 
 const OWN: &str = if cfg!(target_arch = "aarch64") { "--target=aarch64-macos" } else { "--target=x86_64-linux" };
 
+const SETTLED: std::time::Duration = std::time::Duration::from_millis(50);
+
 struct Bench {
     dir: PathBuf,
     mode: &'static str,
@@ -151,6 +153,7 @@ fn a_cache_that_cannot_be_used_or_written_does_not_stop_a_build() {
     std::fs::create_dir_all(&dir).unwrap();
     let dream = |how: &[&str], n: i64| {
         std::fs::write(dir.join("main.dream"), format!("fn main() needs Out {{ Out.println(\"{{{n} + 1}}\") }}\n\ntest \"a\" {{ assert {n} > 0 }}\n")).unwrap();
+        std::thread::sleep(SETTLED);
         let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").current_dir(&dir).output().unwrap();
         assert!(run.status.success(), "{how:?}: {}", String::from_utf8_lossy(&run.stderr));
         String::from_utf8_lossy(&run.stderr).into_owned()

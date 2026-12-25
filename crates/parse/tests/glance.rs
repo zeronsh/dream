@@ -93,6 +93,10 @@ fn compare(text: &str, base: u32, ast: &Ast, g: &Glance) -> Result<(), String> {
             _ => {}
         }
     }
+    let is_use = |i: &ItemId| matches!(ast.items[*i].kind, ItemKind::Use(_));
+    if !g.may_import_within && ast.items.ids().filter(is_use).count() > ast.root.iter().copied().filter(is_use).count() {
+        return Err("an import inside of an item was not seen".into());
+    }
     Ok(())
 }
 

@@ -116,7 +116,7 @@ fn changed_views(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
         let files = &state.read_in_part;
         let texts = par_map(files.len(), 1, |i| read_text(&files[i]));
         let written = files.iter().cloned().zip(texts).filter_map(|(path, text)| Some((path, text?))).collect();
-        out.unread = Some(Arc::new(Unread::of_a_part(written)));
+        out.unread = Some(Arc::new(Unread::of_a_part(written, state.not_checked)));
         *stamps = now;
         return Some(out);
     }
@@ -497,11 +497,12 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
 fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed, timings: &mut Timings, asking: &mut Asking) -> Option<(Remade, Taken)> {
     let first_piece = state.loaded.asts.len();
     let mut made = std::mem::take(&mut state.loaded.sources.made);
-    let before = std::mem::take(&mut state.loaded.sources);
-    state.loaded.sources = before.clone();
+    let mut before = std::mem::take(&mut state.loaded.sources);
     if let Some(unread) = &texts.unread {
-        state.loaded.sources.unread = unread.clone();
+        state.not_checked = unread.not_checked;
+        before.unread = unread.clone();
     }
+    state.loaded.sources = before.clone();
     for by_units in [false, true] {
         let mut taken = timings.phase("parse", || take_in(state, &texts.changed, by_units))?;
         if taken.is_by_units() {
@@ -674,7 +675,7 @@ pub fn look(job: &Job, state: &mut State, cursor: Option<(&Path, usize)>) -> Opt
 
 pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
     if state.is_partly_read {
-        state.loaded.sources.unread = Arc::new(Unread::of_a_part(FxHashMap::default()));
+        state.loaded.sources.unread = Arc::new(Unread::of_a_part(FxHashMap::default(), state.not_checked));
     }
     let files = Trailed::new(job.o, job.project, &state.loaded.sources).files;
     let compared = timings.phase("compare", || if as_they_are(&files) == state.trails { changed_files(state, job, stamps) } else { None });

@@ -17,7 +17,7 @@ use dream_base::system::FORKS;
 use dream_base::unread::Unread;
 use dream_base::{Diag, Hash128, SourceMap, Span};
 use dream_obj::{Form, Os, Target};
-use dream_prove::ledger::Ledger;
+use dream_prove::ledger::{Ledger, Seen};
 use dream_prove::trails::Trails;
 use dream_sema::uses::Uses;
 use dream_store::{Kind, Store};
@@ -471,6 +471,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
                 let mut stamps = vec![];
                 let job = rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: ledger_kept, store: store.as_ref(), output: &output };
                 let Some(built) = rebuild::rebuild(&job, &mut *state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
+                tell_of_the_rest(o, &state.loaded.sources);
                 stamps.extend(state.loaded.sources.packages.stamps());
                 stamps.extend(foreign::stamps(o, &state.loaded.asts[state.first_file..]));
                 if matches!(built, Built::Apart) {
@@ -544,6 +545,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std, trails: Some(&proofs.trails) };
     let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
     proofs.keep(o, &built)?;
+    tell_of_the_rest(o, sources);
     if matches!(built, Ok(Built::Apart)) {
         return built;
     }
@@ -570,6 +572,16 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));
     }
     Ok(built)
+}
+
+pub fn tells_of_the_rest(o: &Options) -> bool {
+    o.command != Command::Run || std::io::IsTerminal::is_terminal(&std::io::stderr())
+}
+
+fn tell_of_the_rest(o: &Options, sources: &SourceMap) {
+    if tells_of_the_rest(o) {
+        diagnostics::left_unchecked(sources.unread.not_checked);
+    }
 }
 
 fn builds_only_what_is_reached(o: &Options, files: &[(PathBuf, String)], output: &Path) -> bool {
@@ -706,10 +718,16 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
         let is_known = |f: &dream_base::SourceFile| globals.is_empty() || packages.member_of(&f.module).is_some_and(|m| globals.contains(&m.global));
         let shown = |site: &str| packages.plain(site).into_owned();
-        let found = ledger.update(program, &own, o.accept_assume, (is_whole, !sources.unread.is_a_part), &shown, |module| {
+        let found = ledger.update(program, &own, o.accept_assume, is_whole, &shown, |module, name| {
             let is_a_file = !of_std && spellings.has_file(&folder, &folder.join(module.replace('.', "/")).with_extension("dream"));
             let is_of_a_package = || sources.unread.is_a_part && !packages.is_alone();
-            if is_a_file { Some(sources.files.iter().any(|f| packages.plain(&f.module) == module && is_known(f))) } else { is_of_a_package().then_some(false) }
+            let read = || sources.files.iter().find(|f| packages.plain(&f.module) == module && is_known(f));
+            let is_seen = |f: &dream_base::SourceFile| !sources.unread.is_a_part || !sources.unread.may_hold(&f.module, name);
+            match is_a_file {
+                true if read().is_some_and(is_seen) => Seen::Read,
+                false if !is_of_a_package() => Seen::NoSuchModule,
+                _ => Seen::NotRead,
+            }
         });
         let new = ledger.render();
         if is_kept && found.is_empty() && new != text {

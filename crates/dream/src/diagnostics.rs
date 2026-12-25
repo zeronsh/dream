@@ -1,5 +1,6 @@
 use crate::cli::{Color, Style};
 use dream_base::packages::Member;
+use dream_base::unread::NotChecked;
 use dream_base::{Diag, FxHashSet, SourceMap, render};
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
@@ -23,6 +24,7 @@ struct State {
     first_error: Option<&'static str>,
     internal: bool,
     shown: String,
+    left: NotChecked,
     std: Option<PathBuf>,
     std_is_used: bool,
     std_fails: bool,
@@ -97,7 +99,7 @@ pub fn release() -> bool {
     failed
 }
 
-static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new(), of_others: BTreeSet::new() });
+static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new(), of_others: BTreeSet::new(), left: NotChecked { items: 0, files: 0 } });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -257,10 +259,25 @@ pub fn summarize() {
     write(&text);
 }
 
+pub fn left_unchecked(left: NotChecked) {
+    state().left = left;
+}
+
+fn told_of_the_rest(s: &State) -> String {
+    let NotChecked { items, files } = s.left;
+    if items == 0 || s.errors > 0 {
+        return String::new();
+    }
+    let are = if items == 1 { "is not reached from `main` and was" } else { "are not reached from `main` and were" };
+    let told = format!("{} in {} {are} not checked: `dream check` looks at all of them", count(items as usize, "item"), count(files as usize, "file"));
+    if s.style == Style::Json { render::json_message("note", &told) + "\n" } else { format!("note: {told}\n") }
+}
+
 fn summary(s: &State) -> String {
     let total = s.errors + s.warnings;
+    let rest = told_of_the_rest(s);
     if s.style == Style::Json || total == 0 {
-        return String::new();
+        return rest;
     }
     let hidden = match s.hidden {
         0 => String::new(),
@@ -276,7 +293,7 @@ fn summary(s: &State) -> String {
     let more = s.first_error.map_or(String::new(), |code| format!("; `dream explain {code}` tells more"));
     let std = if s.std_fails || s.internal { other_std(s) } else { None }.map_or(String::new(), |told| format!("note: {told}\n"));
     let others: String = s.of_others.iter().map(|told| format!("note: {told}\n")).collect();
-    format!("{hidden}{counts}{fixes}{more}\n{others}{std}")
+    format!("{hidden}{counts}{fixes}{more}\n{others}{std}{rest}")
 }
 
 pub fn std_is_at(directory: &Path, is_used: bool) {

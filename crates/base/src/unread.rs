@@ -22,6 +22,12 @@ pub trait Hints: Send + Sync {
     fn fingerprint(&self) -> u64;
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct NotChecked {
+    pub items: u32,
+    pub files: u32,
+}
+
 #[derive(Default)]
 pub struct Unread {
     pub hints: Option<Box<dyn Hints>>,
@@ -32,6 +38,8 @@ pub struct Unread {
     members: FxHashSet<u64>,
     modules: FxHashSet<u64>,
     absent: FxHashSet<u64>,
+    with_impls: FxHashSet<u64>,
+    pub not_checked: NotChecked,
     is_missed: AtomicBool,
     is_asked: AtomicBool,
 }
@@ -41,8 +49,8 @@ fn both(a: u64, b: u64) -> u64 {
 }
 
 impl Unread {
-    pub fn of_a_part(written: FxHashMap<PathBuf, Text>) -> Unread {
-        Unread { is_a_part: true, written, ..Unread::default() }
+    pub fn of_a_part(written: FxHashMap<PathBuf, Text>, not_checked: NotChecked) -> Unread {
+        Unread { is_a_part: true, written, not_checked, ..Unread::default() }
     }
     pub fn name(&mut self, module: u64, name: u64) {
         self.names.insert(both(module, name));
@@ -51,9 +59,22 @@ impl Unread {
     pub fn member(&mut self, of: u64, name: u64) {
         self.members.insert(both(of, name));
     }
+    pub fn has_impls(&mut self, module: u64) {
+        self.with_impls.insert(module);
+    }
     pub fn module(&mut self, path: &str) {
         let ends = path.match_indices('.').map(|(i, _)| i).chain([path.len()]);
         self.absent.extend(ends.map(|i| hash_bytes(&path.as_bytes()[..i])));
+    }
+    pub fn may_hold(&self, module: &str, site: &str) -> bool {
+        let name = |x: &str| hash_bytes(x.split(['<', ' ']).next().unwrap_or(x).as_bytes());
+        let module = hash_bytes(module.as_bytes());
+        let mut parts = site.split('.');
+        let first = name(parts.next().unwrap_or(""));
+        let last = parts.last();
+        let is_unknown = self.is_a_part && self.hints.is_none();
+        let is_within = |last: &str| self.with_impls.contains(&module) || self.members.contains(&both(first, name(last)));
+        is_unknown || self.absent.contains(&module) || self.names.contains(&both(module, first)) || last.is_some_and(is_within)
     }
     pub fn is_missed(&self) -> bool {
         self.is_missed.load(Ordering::Relaxed)

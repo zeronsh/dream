@@ -8,6 +8,7 @@ use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
 use dream_base::system::FORKS;
+use dream_base::unread::NotChecked;
 use dream_ir::Module;
 use dream_link::Pieces;
 use dream_ast::token::TokenKind;
@@ -66,6 +67,7 @@ pub struct State {
     pub is_partly_read: bool,
     pub hints: Option<u64>,
     pub read_in_part: Vec<PathBuf>,
+    pub not_checked: NotChecked,
     pub ranks: Vec<u128>,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
@@ -180,7 +182,8 @@ impl State {
         let hints = loaded.sources.unread.hints_given();
         let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
         read_in_part.sort_unstable();
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, ranks: vec![], roots, given, trails, read }
+        let not_checked = loaded.sources.unread.not_checked;
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, ranks: vec![], roots, given, trails, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();

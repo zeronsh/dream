@@ -3,7 +3,7 @@ use dream_ast::attribute::{FOR_ALL, FOR_STD, is_of_the_language};
 use dream_ast::{Token, TokenKind};
 use dream_base::packages::{Packages, Reach};
 use dream_base::par::{par_map, par_map_large};
-use dream_base::unread::{Hint, Hints, Sort, Unread};
+use dream_base::unread::{Hint, Hints, NotChecked, Sort, Unread};
 use dream_base::{FxHashMap, FxHashSet, StableHasher, Symbol, Text, sym};
 use dream_parse::glance::{Glance, Kind, Leaf, Piece, Word, word};
 use dream_parse::lexer;
@@ -21,7 +21,6 @@ struct Attributes {
     root: Word,
     std: Word,
     shaping: [Word; 3],
-    bare: Word,
 }
 
 static ATTRIBUTES: LazyLock<Attributes> = LazyLock::new(|| Attributes {
@@ -30,7 +29,6 @@ static ATTRIBUTES: LazyLock<Attributes> = LazyLock::new(|| Attributes {
     root: sym::ROOT.stable_hash(),
     std: word("std"),
     shaping: SHAPING.map(word),
-    bare: word("bare"),
 });
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -257,6 +255,7 @@ impl<'a> Program<'a> {
             _ => true,
         }) || tokens.iter().take(4).any(|t| matches!(t.kind, TokenKind::KwMacro | TokenKind::KwComptime));
         let mut out = Heard::default();
+        let mut own: Vec<(Word, u32)> = vec![];
         let mut at: Option<u32> = None;
         let mut until = 0;
         let mut i = 0;
@@ -267,7 +266,7 @@ impl<'a> Program<'a> {
                 until = tokens.get(open).filter(|t| t.kind == TokenKind::LParen).map_or(until, |t| t.close_index());
             }
             if t.kind == TokenKind::KwUse {
-                i = self.read_import(file.home, tokens, i + 1, None, &mut out);
+                i = self.read_import(file.home, tokens, i + 1, None, &mut own, &mut out);
                 continue;
             }
             i += 1;
@@ -292,7 +291,8 @@ impl<'a> Program<'a> {
             let first = out.binds.len();
             out.binds.extend(self.in_scope(from, name.stable_hash()));
             if next == Some(TokenKind::Dot) {
-                at = self.module_of(&out.binds[first..]);
+                let is_own = |o: &&(Word, u32)| !follows_a_dot && o.0 == name.stable_hash();
+                at = own.iter().rev().find(is_own).map(|o| o.1).or_else(|| self.module_of(&out.binds[first..]));
                 if at.is_none() && first == out.binds.len() && !follows_a_dot {
                     at = self.first(file.home, name.as_str());
                 }
@@ -305,8 +305,9 @@ impl<'a> Program<'a> {
         out
     }
 
-    fn read_import(&self, home: u32, tokens: &[Token], mut i: usize, mut at: Option<u32>, out: &mut Heard) -> usize {
+    fn read_import(&self, home: u32, tokens: &[Token], mut i: usize, mut at: Option<u32>, own: &mut Vec<(Word, u32)>, out: &mut Heard) -> usize {
         let mut is_first = at.is_none();
+        let mut last = 0;
         while let Some(t) = tokens.get(i) {
             match t.kind {
                 _ if is_a_name(t) => {
@@ -316,6 +317,7 @@ impl<'a> Program<'a> {
                         Some(m) => self.in_scope(m, t.sym().stable_hash()).collect(),
                     };
                     is_first = false;
+                    last = t.sym().stable_hash();
                     at = self.module_of(&binds);
                     out.binds.extend(binds);
                 }
@@ -324,17 +326,23 @@ impl<'a> Program<'a> {
                     let end = t.close_index();
                     i += 1;
                     while i < end {
-                        i = if tokens[i].kind == TokenKind::Comma { i + 1 } else { self.read_import(home, tokens, i, at, out).max(i + 1) };
+                        i = if tokens[i].kind == TokenKind::Comma { i + 1 } else { self.read_import(home, tokens, i, at, own, out).max(i + 1) };
                     }
                     return end + 1;
                 }
-                _ => return i,
+                TokenKind::KwAs => {
+                    last = tokens.get(i + 1).filter(|t| is_a_name(t)).map_or(0, |t| t.sym().stable_hash());
+                    i += 2;
+                    break;
+                }
+                _ => break,
             }
             i += 1;
             if tokens.get(i).is_some_and(|t| t.nl && t.kind != TokenKind::Dot) {
-                return i;
+                break;
             }
         }
+        own.extend(at.map(|m| (last, m)));
         i
     }
 
@@ -385,7 +393,7 @@ impl<'a> Program<'a> {
         }
         let glance = file.glance;
         let first = file.members;
-        let is_whole = self.must_ask(file);
+        let is_whole = file.home == 0 || self.must_ask(file);
         for i in piece.members.clone() {
             let m = &glance.members[i as usize];
             if !is_whole && m.kind == Kind::Fn && m.attributes.is_empty() && !self.known.names.contains(&m.name) {
@@ -430,11 +438,10 @@ impl<'a> Program<'a> {
     }
 
     fn begin(&mut self) {
-        let may_be_the_image = self.homes[0].files.iter().map(|f| &self.files[*f as usize]).any(|f| f.glance.leaves.iter().any(|l| f.names_in_std(l, &[ATTRIBUTES.bare])));
         let needs = par_map(self.files.len(), 16, |f| {
             let file = &self.files[f];
             let mut out: Vec<(Bind, Option<Vec<u32>>)> = vec![];
-            let must_ask = self.must_ask(file);
+            let is_whole = file.home == 0 || self.must_ask(file);
             out.extend((file.leaves..).zip(&file.glance.leaves).filter(|(_, l)| file.shapes_the_program(l)).map(|(i, _)| (Bind::Leaf(i), None)));
             for (i, p) in (file.pieces..).zip(&file.glance.root) {
                 let i = Bind::Piece(i);
@@ -442,8 +449,7 @@ impl<'a> Program<'a> {
                 let has = |of: &dyn Fn(&Word) -> bool| words(&p.attributes).iter().any(|w| of(&w.0));
                 match p.kind {
                     Kind::Foreign | Kind::Broken => out.push((i, Some(vec![]))),
-                    Kind::Const if may_be_the_image && file.home == 0 => out.push((i, Some(vec![]))),
-                    _ if must_ask && !matches!(p.kind, Kind::Test | Kind::Use) => out.push((i, Some(vec![]))),
+                    _ if is_whole && !matches!(p.kind, Kind::Test | Kind::Use) => out.push((i, Some(vec![]))),
                     _ if has(&|w| ATTRIBUTES.keeping.contains(w)) => out.push((i, Some(vec![]))),
                     Kind::Impl if has(&|w| *w == ATTRIBUTES.root) => {
                         let services = self.named(file.home, words(&p.of), |p| p.kind == Kind::Service);
@@ -556,8 +562,19 @@ impl<'a> Program<'a> {
         false
     }
 
+    fn not_checked(&self) -> NotChecked {
+        let is_own = |f: &File| f.scan.home() != "std" && !f.scan.home().starts_with("std.") && self.packages.member_of(f.scan.home()).is_none_or(|m| m.is_ours);
+        let left_in = |f: &File| {
+            let pieces = f.glance.root.iter().zip(&self.known.is_read[f.pieces as usize..]).filter(|(p, is_read)| !**is_read && !matches!(p.kind, Kind::Use | Kind::Test | Kind::Impl)).count();
+            let members = |p: &Piece| (p.members.start..p.members.end).filter(|m| !self.known.is_member_read[(f.members + m) as usize]).count();
+            pieces + f.glance.root.iter().filter(|p| p.kind == Kind::Impl).map(members).sum::<usize>()
+        };
+        let left = self.files.iter().filter(|f| is_own(f)).map(left_in).filter(|n| *n > 0);
+        left.fold(NotChecked::default(), |all, n| NotChecked { items: all.items + n as u32, files: all.files + 1 })
+    }
+
     fn unread(&self, views: &[Option<Text>]) -> Unread {
-        let mut out = Unread::of_a_part(FxHashMap::default());
+        let mut out = Unread::of_a_part(FxHashMap::default(), self.not_checked());
         out.makes_more = self.homes.iter().flat_map(|h| &h.makes).any(|p| self.may_make_an_impl(*p));
         for (f, file) in self.files.iter().enumerate() {
             let Some(view) = &views[f] else {
@@ -568,8 +585,8 @@ impl<'a> Program<'a> {
             if !std::ptr::eq(view.as_ptr(), file.scan.text().as_ptr()) {
                 out.written.insert(dream_base::system::shown(&file.scan.path).into(), file.scan.text().clone());
             }
-            for (_, p) in file.glance.root.iter().enumerate().filter(|(i, p)| !self.known.is_read[file.pieces as usize + i] && !matches!(p.kind, Kind::Use | Kind::Test | Kind::Impl)) {
-                out.name(name, p.name);
+            for (_, p) in file.glance.root.iter().enumerate().filter(|(i, p)| !self.known.is_read[file.pieces as usize + i] && !matches!(p.kind, Kind::Use | Kind::Test)) {
+                if p.kind == Kind::Impl { out.has_impls(name) } else { out.name(name, p.name) }
             }
             for (i, l) in file.glance.leaves.iter().enumerate() {
                 if !self.known.is_leaf_read[file.leaves as usize + i] {
@@ -688,6 +705,10 @@ pub fn from_main(packages: &Packages, found: &[Scanned]) -> Reached {
         p.hear(word(name));
     }
     p.open(0);
+    for f in p.homes[0].files.clone() {
+        let file = &p.files[f as usize];
+        (file.leaves..file.leaves + file.glance.leaves.len() as u32).for_each(|l| p.reach(Bind::Leaf(l)));
+    }
     if let Some(main) = main {
         p.reach(main);
     }

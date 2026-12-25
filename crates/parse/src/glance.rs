@@ -71,6 +71,7 @@ pub struct Glance {
     pub members: Vec<Piece>,
     pub words: Vec<(Word, bool)>,
     pub leaves: Vec<Leaf>,
+    pub may_import_within: bool,
     pub parts: Vec<Part>,
     pub len: u32,
     pub groups: Vec<Group>,
@@ -121,8 +122,9 @@ fn glance_at(padded: &[u8], text: &str) -> Option<Glance> {
         return None;
     }
     let mut r = Reader { b: padded, n: text.len(), i: text.len() - crate::past_marks(text).1.len(), prefix: vec![], out: Glance { len: text.len() as u32, ..Glance::default() } };
-    let is_read = r.items(false);
-    (is_read.is_ok() && r.i >= r.n).then_some(r.out)
+    let is_read = r.items(false).is_ok() && r.i >= r.n;
+    r.out.may_import_within = is_read && r.may_import_within();
+    is_read.then_some(r.out)
 }
 
 fn is_word(c: u8) -> bool {
@@ -747,6 +749,28 @@ impl Reader<'_> {
         self.prefix = prefix;
         piece.members = first..self.out.leaves.len() as u32;
         Ok(())
+    }
+    fn may_import_within(&self) -> bool {
+        let mut from = 0;
+        while from < self.n {
+            let load = |k: usize| unsafe { Bytes::load(self.b.as_ptr().add(from + k)) };
+            let mut found = load(0).equal(b'u').and(load(1).equal(b's')).and(load(2).equal(b'e')).lanes().below(self.n - from);
+            while found.any() {
+                if self.is_an_import_within(from + found.first()) {
+                    return true;
+                }
+                found = found.without_first();
+            }
+            from += LANES;
+        }
+        false
+    }
+    #[cold]
+    fn is_an_import_within(&self, at: usize) -> bool {
+        let before = self.b[..at].iter().rev().find(|c| !matches!(c, b' ' | b'\t'));
+        let around = self.out.root.partition_point(|p| p.hi as usize <= at);
+        let is_inside = self.out.root.get(around).is_some_and(|p| p.kind != Kind::Use && (p.lo as usize) < at);
+        is_inside && !is_word(self.b[at + 3]) && before.is_some_and(|c| matches!(c, b'\n' | b'\r' | b'{' | b'}' | b';' | b'/'))
     }
     fn use_tree(&mut self, prefix: &mut Vec<Part>) -> R<()> {
         let (lo, depth) = (self.i, prefix.len());
