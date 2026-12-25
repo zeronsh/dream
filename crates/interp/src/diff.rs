@@ -1,5 +1,5 @@
 use crate::fast::Vm;
-use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
+use crate::fuzz::{Case, Config, MEM_ALIGN, generate, machine_hashes, machine_knows};
 use crate::{corners, edges, kernels, lawful, rings};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::{HostMem, Kind};
@@ -10,7 +10,7 @@ use crate::rng::Rng;
 use crate::val::*;
 use dream_base::par;
 use dream_ir::parse::parse_module;
-use dream_ir::{BinOp, CastOp, FuncId, Inst, Module, TrapCode, Type, verify};
+use dream_ir::{BinOp, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value, verify};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -187,7 +187,25 @@ pub fn check_natives_after(c: &Case, f: &dyn Fn(&mut Module), execs: &[Execute])
     guarded("the transformation", || f(&mut c.module))?;
     check_natives(&c, execs)
 }
-pub fn sees_addresses(m: &Module) -> bool {
+pub fn means_the_same_here(m: &Module) -> bool {
+    let fits = |f: &Function| {
+        let orders: Vec<Value> = f.insts.iter().filter(|n| matches!(n.op, Inst::MemCmp(..))).map(|n| n.first).collect();
+        let mut sizes = false;
+        let here = f.insts.iter().all(|n| {
+            let is_sign = matches!(n.op, Inst::Cmp(_, _, k) if f.as_iconst(k) == Some(0));
+            f.operands(&n.op, |v| sizes |= !is_sign && orders.contains(&v));
+            match n.op {
+                Inst::Digest(op, x, _) => machine_knows(op, f.ty(x)),
+                Inst::Sha(op, ..) => machine_hashes().contains(&op),
+                _ => true,
+            }
+        });
+        f.blocks.iter().for_each(|b| f.term_operands(&b.term, |v| sizes |= orders.contains(&v)));
+        here && !sizes
+    };
+    !sees_addresses(m) && m.bodies.iter().flatten().all(fits)
+}
+fn sees_addresses(m: &Module) -> bool {
     m.bodies.iter().flatten().any(|f| {
         let mut numbers = vec![false; f.values.len()];
         let mut seen = false;
