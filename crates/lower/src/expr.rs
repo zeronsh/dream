@@ -1450,6 +1450,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.b.seal(bad);
         match broken {
+            Some(why) if self.cx.opts.card && !self.b.dead() => {
+                self.cx.said_on_card.lock().unwrap().insert(self.b.span, why.to_string());
+                self.b.trap(TrapCode::Panic);
+            }
             Some(why) if !self.b.dead() => {
                 let message = crate::call::Operand { place: Place::Val(self.str_value(why)), lay: self.lay(Ty::STR), mode: Mode::Read };
                 let (unit, out) = (self.lay(Ty::UNIT), self.frames[self.fr].out);

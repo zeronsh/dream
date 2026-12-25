@@ -1,0 +1,29 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics}
+use gpu.vulkan.Gpu
+
+@shader.kernel(32)
+fn counted(at: At, letters: [u8], counts: Atomics<u32>) {
+    counts.at(letters[at.index as usize] as usize).add(1)
+}
+
+fn main()
+    needs Foreign, Out
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var counts = [0u32; 4]
+    var there = gpu.buffer(counts)
+    defer there.close()
+    for letters in [[0u8, 1, 1, 3], [0, 1, 4, 3]] {
+        var work = gpu.begin().compute()
+        work.run(Counted.with(4, letters, mut there))
+        work.end().send()
+        gpu.read(there, mut counts)
+        Out.println("{counts:?}")
+    }
+}
