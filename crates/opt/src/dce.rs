@@ -67,6 +67,17 @@ fn given_results(f: &Function, rpo: &[Block]) -> Vec<u32> {
     lead
 }
 
+fn frees_nothing(f: &Function, keep: &BitSet, dead: InstId) -> bool {
+    let mut nothing = crate::simplify::is_leaf(&f.insts[dead].op) || matches!(f.insts[dead].op, Inst::Bin(..) | Inst::Cmp(..) | Inst::Cast(..));
+    f.operands(&f.insts[dead].op, |v| {
+        if let Def::Inst(i, _) = f.values[v].def {
+            let op = &f.insts[i].op;
+            nothing &= !keep.contains(i.0 as usize) || crate::simplify::is_leaf(op) || matches!(op, Inst::Call(..));
+        }
+    });
+    nothing
+}
+
 fn eliminate(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> Change {
     let rpo = &cfg.rpo[..];
     let mut m = Marks { live: BitSet::new(f.values.len()), keep: BitSet::new(f.insts.len()), work: vec![] };
@@ -151,15 +162,16 @@ fn eliminate(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> Change {
     }
     let mut change = Change::None;
     if doomed > 0 {
-        let Function { blocks, insts, .. } = &mut *f;
         for &b in rpo {
-            blocks[b].insts.retain(|i| {
+            let mut left = std::mem::take(&mut f.blocks[b].insts);
+            left.retain(|i| {
                 let kept = m.keep.contains(i.0 as usize);
                 if !kept {
-                    change = change.max(if crate::simplify::is_leaf(&insts[*i].op) { Change::Marks } else { Change::Insts });
+                    change = change.max(if frees_nothing(f, &m.keep, *i) { Change::Marks } else { Change::Insts });
                 }
                 kept
             });
+            f.blocks[b].insts = left;
         }
     }
     let mut trimmed: Vec<Option<Vec<bool>>> = vec![];
