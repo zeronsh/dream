@@ -1,0 +1,676 @@
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:24:31
+   |
+24 |             each(texts, |s| { outer[0] = s })
+   |                               ^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:38:43
+   |
+38 |             lend(mut short, |mut inner| { outer[0] = inner[0] })
+   |                                           ^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:54:51
+   |
+54 |                     lend(mut short, |mut inner| { outer[0] = inner[0] })
+   |                                                   ^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:72:17
+   |
+72 |                 outer[0] = text
+   |                 ^^^^^^^^^^^^^^^ `outer` points into `text` since here
+   |                 |
+   |                 `text` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `text` in `outer`, which the caller keeps
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:72:17
+   |
+72 |                 outer[0] = text
+   |                 ^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:75:21
+   |
+72 |                 outer[0] = text
+   |                 --------------- `outer` points into `text` since here
+   |                 |
+   |                 `text` ends with this block
+...
+75 |         Out.println(outer[0])
+   |                     ^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:83:32
+   |
+83 |     lend(mut look, |mut outer| {
+   |                                ^
+...
+86 |             once_more(|| { outer[0] = text })
+   |             ---------------------------------
+   |             |                         |
+   |             |                         `outer` points into `text` since here
+   |             `text` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:86:28
+   |
+86 |             once_more(|| { outer[0] = text })
+   |             ---------------^^^^^^^^^^^^^^^---
+   |             |                         |
+   |             |                         `outer` points into `text` since here
+   |             `text` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+  --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:88:21
+   |
+86 |             once_more(|| { outer[0] = text })
+   |             ---------------------------------
+   |             |                         |
+   |             |                         `outer` points into `text` since here
+   |             `text` ends with this block
+87 |         }
+88 |         Out.println(outer[0])
+   |                     ^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:102:53
+    |
+102 |             both(mut a, mut b, |mut c, mut inner| { outer[0] = inner[0] })
+    |                                                     ^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:118:45
+    |
+118 |                 lend(mut two, |mut inner| { outer[0] = inner[0] })
+    |                                             ^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:132:31
+    |
+132 |             each(texts, |s| { outer[0] = s })
+    |                               ^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:146:31
+    |
+146 |             each(texts, |s| { outer[0] = s })
+    |                               ^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:159:31
+    |
+159 |             each(texts, |s| { outer.push(s) })
+    |                               ^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:173:43
+    |
+173 |             lend(mut short, |mut inner| { outer.push(inner[0]) })
+    |                                           ^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:189:51
+    |
+189 |                     lend(mut short, |mut inner| { outer.push(inner[0]) })
+    |                                                   ^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:207:17
+    |
+207 |                 outer.push(text)
+    |                 ^^^^^-----------
+    |                 |          |
+    |                 |          `outer` points into `text` since here
+    |                 `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `text` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:207:17
+    |
+207 |                 outer.push(text)
+    |                 ^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:210:21
+    |
+207 |                 outer.push(text)
+    |                 ----------------
+    |                 |          |
+    |                 |          `outer` points into `text` since here
+    |                 `text` ends with this block
+...
+210 |         Out.println(outer[0])
+    |                     ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:218:32
+    |
+218 |     lend(mut look, |mut outer| {
+    |                                ^
+...
+221 |             once_more(|| { outer.push(text) })
+    |             ----------------------------------
+    |             |                         |
+    |             |                         `outer` points into `text` since here
+    |             `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:221:28
+    |
+221 |             once_more(|| { outer.push(text) })
+    |             ---------------^^^^^--------------
+    |             |                         |
+    |             |                         `outer` points into `text` since here
+    |             `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:223:21
+    |
+221 |             once_more(|| { outer.push(text) })
+    |             ----------------------------------
+    |             |                         |
+    |             |                         `outer` points into `text` since here
+    |             `text` ends with this block
+222 |         }
+223 |         Out.println(outer[0])
+    |                     ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:237:53
+    |
+237 |             both(mut a, mut b, |mut c, mut inner| { outer.push(inner[0]) })
+    |                                                     ^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:253:45
+    |
+253 |                 lend(mut two, |mut inner| { outer.push(inner[0]) })
+    |                                             ^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:267:31
+    |
+267 |             each(texts, |s| { outer.push(s) })
+    |                               ^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:281:31
+    |
+281 |             each(texts, |s| { outer.push(s) })
+    |                               ^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:294:31
+    |
+294 |             each(texts, |s| { outer.insert(0, s) })
+    |                               ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:308:43
+    |
+308 |             lend(mut short, |mut inner| { outer.insert(0, inner[0]) })
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:324:51
+    |
+324 |                     lend(mut short, |mut inner| { outer.insert(0, inner[0]) })
+    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:339:31
+    |
+339 |             each(texts, |s| { outer = [s] })
+    |                               ^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:353:43
+    |
+353 |             lend(mut short, |mut inner| { outer = [inner[0]] })
+    |                                           ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:369:51
+    |
+369 |                     lend(mut short, |mut inner| { outer = [inner[0]] })
+    |                                                   ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:384:47
+    |
+384 |             each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:398:66
+    |
+398 |             lend(mut short, |mut inner| { var t: str = inner[0]; swap(mut outer[0], mut t) })
+    |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:416:25
+    |
+416 |                         swap(mut outer[0], mut t)
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view into `text` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:436:17
+    |
+436 |                 swap(mut outer[0], mut t)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:436:26
+    |
+435 |                 var t: str = text;
+    |                              ---- `outer` points into `text` since here
+436 |                 swap(mut outer[0], mut t)
+    |                 ---------^^^^^^^^-------- `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:439:21
+    |
+435 |                 var t: str = text;
+    |                              ---- `outer` points into `text` since here
+436 |                 swap(mut outer[0], mut t)
+    |                 ------------------------- `text` ends with this block
+...
+439 |         Out.println(outer[0])
+    |                     ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:447:32
+    |
+447 |     lend(mut look, |mut outer| {
+    |                                ^
+...
+450 |             once_more(|| { var t: str = text; swap(mut outer[0], mut t) })
+    |             --------------------------------------------------------------
+    |             |                           |
+    |             |                           `outer` points into `text` since here
+    |             `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:450:56
+    |
+450 |             once_more(|| { var t: str = text; swap(mut outer[0], mut t) })
+    |             -------------------------------------------^^^^^^^^-----------
+    |             |                           |
+    |             |                           `outer` points into `text` since here
+    |             `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:452:21
+    |
+450 |             once_more(|| { var t: str = text; swap(mut outer[0], mut t) })
+    |             --------------------------------------------------------------
+    |             |                           |
+    |             |                           `outer` points into `text` since here
+    |             `text` ends with this block
+451 |         }
+452 |         Out.println(outer[0])
+    |                     ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:468:17
+    |
+468 |                 swap(mut outer[0], mut t)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:485:68
+    |
+485 |                 lend(mut two, |mut inner| { var t: str = inner[0]; swap(mut outer[0], mut t) })
+    |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:499:47
+    |
+499 |             each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:513:47
+    |
+513 |             each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:526:56
+    |
+526 |             each(texts, |s| { for mut x in mut outer { x = s } })
+    |                                                        ^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:540:68
+    |
+540 |             lend(mut short, |mut inner| { for mut x in mut outer { x = inner[0] } })
+    |                                                                    ^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:556:76
+    |
+556 |                     lend(mut short, |mut inner| { for mut x in mut outer { x = inner[0] } })
+    |                                                                            ^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:574:34
+    |
+574 |                 for mut x in mut outer { x = text }
+    |                 -----------------^^^^^-------------
+    |                 |                            |
+    |                 |                            `outer` points into `text` since here
+    |                 `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `text` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:574:42
+    |
+574 |                 for mut x in mut outer { x = text }
+    |                                          ^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:577:21
+    |
+574 |                 for mut x in mut outer { x = text }
+    |                 -----------------------------------
+    |                 |                            |
+    |                 |                            `outer` points into `text` since here
+    |                 `text` ends with this block
+...
+577 |         Out.println(outer[0])
+    |                     ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:585:32
+    |
+585 |     lend(mut look, |mut outer| {
+    |                                ^
+...
+588 |             once_more(|| { for mut x in mut outer { x = text } })
+    |             -----------------------------------------------------
+    |             |                                           |
+    |             |                                           `outer` points into `text` since here
+    |             `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:588:45
+    |
+588 |             once_more(|| { for mut x in mut outer { x = text } })
+    |             --------------------------------^^^^^----------------
+    |             |                                           |
+    |             |                                           `outer` points into `text` since here
+    |             `text` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `outer` points into memory that no longer exists
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:590:21
+    |
+588 |             once_more(|| { for mut x in mut outer { x = text } })
+    |             -----------------------------------------------------
+    |             |                                           |
+    |             |                                           `outer` points into `text` since here
+    |             `text` ends with this block
+589 |         }
+590 |         Out.println(outer[0])
+    |                     ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:604:78
+    |
+604 |             both(mut a, mut b, |mut c, mut inner| { for mut x in mut outer { x = inner[0] } })
+    |                                                                              ^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:620:70
+    |
+620 |                 lend(mut two, |mut inner| { for mut x in mut outer { x = inner[0] } })
+    |                                                                      ^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:634:56
+    |
+634 |             each(texts, |s| { for mut x in mut outer { x = s } })
+    |                                                        ^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:648:56
+    |
+648 |             each(texts, |s| { for mut x in mut outer { x = s } })
+    |                                                        ^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:661:31
+    |
+661 |             each(texts, |s| { outer.extend([s]) })
+    |                               ^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:675:43
+    |
+675 |             lend(mut short, |mut inner| { outer.extend([inner[0]]) })
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:691:51
+    |
+691 |                     lend(mut short, |mut inner| { outer.extend([inner[0]]) })
+    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:707:46
+    |
+707 |             lend_item(mut one, |mut inner| { outer.name = inner.name })
+    |                                              ^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:720:31
+    |
+720 |             each(texts, |s| { outer.name = s })
+    |                               ^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:734:46
+    |
+734 |             lend_item(mut one, |mut inner| { outer = Item { name: inner.name, n: 1 } })
+    |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:747:31
+    |
+747 |             each(texts, |s| { outer = Item { name: s, n: 1 } })
+    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:761:66
+    |
+761 |             lend_item(mut one, |mut inner| { var t = inner.name; swap(mut outer.name, mut t) })
+    |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:774:42
+    |
+774 |             each(texts, |s| { var t = s; swap(mut outer.name, mut t) })
+    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:787:31
+    |
+787 |             each(texts, |s| { outer = s })
+    |                               ^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:801:48
+    |
+801 |             lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:817:48
+    |
+817 |             lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:833:48
+    |
+833 |             lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:849:48
+    |
+849 |             lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:865:48
+    |
+865 |             lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:881:48
+    |
+881 |             lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:897:48
+    |
+897 |             lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:913:48
+    |
+913 |             lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
+   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:932:17
+    |
+932 |                 swap(mut outer[0], mut none)
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+77 errors; `dream explain E0505` tells more

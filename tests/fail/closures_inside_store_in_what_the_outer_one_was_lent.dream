@@ -1,0 +1,939 @@
+struct Item { name: str, n: u32 }
+fn lend(mut look: Vec<str>, inside: fn(mut Vec<str>)) { inside(mut look) }
+fn lend_item(mut look: Item, inside: fn(mut Item)) { inside(mut look) }
+fn lend_text(mut look: str, inside: fn(mut str)) { inside(mut look) }
+fn lend_list(mut look: Vec<u32>, inside: fn(mut Vec<u32>)) { inside(mut look) }
+fn lend_rows(mut look: Vec<Vec<u32>>, inside: fn(mut Vec<Vec<u32>>)) { inside(mut look) }
+
+fn both(mut a: Vec<str>, mut b: Vec<str>, inside: fn(mut Vec<str>, mut Vec<str>)) {
+    inside(mut a, mut b)
+}
+
+fn each(xs: [String], inside: fn(str)) { for x in xs { inside(x) } }
+fn once_more(inside: fn()) { inside() }
+fn change<R>(mut look: Vec<str>, inside: fn(mut Vec<str>) -> R) -> R { inside(mut look) }
+fn hold(mut look: Vec<str>, body: move fn(mut Vec<str>)) { body(mut look) }
+
+fn each_set_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer[0] = s })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_set_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { outer[0] = inner[0] })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_set_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| { outer[0] = inner[0] })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn made_set()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        var short: Vec<str> = ["-"]
+        lend(mut short, |mut inner| {
+            for i in 0..4 {
+                let text = "text number {i}, long enough to lie in memory".to_string();
+                inner[0] = "-";
+                outer[0] = text
+            }
+        })
+        Out.println(outer[0])
+    })
+}
+
+fn direct_set()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory".to_string();
+            once_more(|| { outer[0] = text })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn second_set()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    var other: Vec<str> = ["-"]
+    both(mut look, mut other, |mut zero, mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var a: Vec<str> = ["-"]
+            var b: Vec<str> = [text]
+            both(mut a, mut b, |mut c, mut inner| { outer[0] = inner[0] })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn three_set()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var one: Vec<str> = ["-"]
+            lend(mut one, |mut middle| {
+                var two: Vec<str> = [text]
+                lend(mut two, |mut inner| { outer[0] = inner[0] })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn result_set()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    let n = change(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer[0] = s })
+        }
+        outer[0].len
+    })
+    Out.println("{n}")
+}
+
+fn kept_set()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    hold(mut look, move |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer[0] = s })
+        }
+    })
+    Out.println(look[0])
+}
+
+fn each_push_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer.push(s) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_push_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { outer.push(inner[0]) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_push_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| { outer.push(inner[0]) })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn made_push()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        var short: Vec<str> = ["-"]
+        lend(mut short, |mut inner| {
+            for i in 0..4 {
+                let text = "text number {i}, long enough to lie in memory".to_string();
+                inner[0] = "-";
+                outer.push(text)
+            }
+        })
+        Out.println(outer[0])
+    })
+}
+
+fn direct_push()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory".to_string();
+            once_more(|| { outer.push(text) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn second_push()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    var other: Vec<str> = ["-"]
+    both(mut look, mut other, |mut zero, mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var a: Vec<str> = ["-"]
+            var b: Vec<str> = [text]
+            both(mut a, mut b, |mut c, mut inner| { outer.push(inner[0]) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn three_push()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var one: Vec<str> = ["-"]
+            lend(mut one, |mut middle| {
+                var two: Vec<str> = [text]
+                lend(mut two, |mut inner| { outer.push(inner[0]) })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn result_push()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    let n = change(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer.push(s) })
+        }
+        outer[0].len
+    })
+    Out.println("{n}")
+}
+
+fn kept_push()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    hold(mut look, move |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer.push(s) })
+        }
+    })
+    Out.println(look[0])
+}
+
+fn each_insert_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer.insert(0, s) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_insert_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { outer.insert(0, inner[0]) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_insert_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| { outer.insert(0, inner[0]) })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn each_whole_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer = [s] })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_whole_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { outer = [inner[0]] })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_whole_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| { outer = [inner[0]] })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn each_swap_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_swap_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { var t: str = inner[0]; swap(mut outer[0], mut t) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_swap_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| {
+                        var t: str = inner[0];
+                        swap(mut outer[0], mut t)
+                    })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn made_swap()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        var short: Vec<str> = ["-"]
+        lend(mut short, |mut inner| {
+            for i in 0..4 {
+                let text = "text number {i}, long enough to lie in memory".to_string();
+                inner[0] = "-";
+                var t: str = text;
+                swap(mut outer[0], mut t)
+            }
+        })
+        Out.println(outer[0])
+    })
+}
+
+fn direct_swap()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory".to_string();
+            once_more(|| { var t: str = text; swap(mut outer[0], mut t) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn second_swap()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    var other: Vec<str> = ["-"]
+    both(mut look, mut other, |mut zero, mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var a: Vec<str> = ["-"]
+            var b: Vec<str> = [text]
+            both(mut a, mut b, |mut c, mut inner| {
+                var t: str = inner[0];
+                swap(mut outer[0], mut t)
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn three_swap()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var one: Vec<str> = ["-"]
+            lend(mut one, |mut middle| {
+                var two: Vec<str> = [text]
+                lend(mut two, |mut inner| { var t: str = inner[0]; swap(mut outer[0], mut t) })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn result_swap()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    let n = change(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
+        }
+        outer[0].len
+    })
+    Out.println("{n}")
+}
+
+fn kept_swap()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    hold(mut look, move |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
+        }
+    })
+    Out.println(look[0])
+}
+
+fn each_iter_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { for mut x in mut outer { x = s } })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_iter_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { for mut x in mut outer { x = inner[0] } })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_iter_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| { for mut x in mut outer { x = inner[0] } })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn made_iter()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        var short: Vec<str> = ["-"]
+        lend(mut short, |mut inner| {
+            for i in 0..4 {
+                let text = "text number {i}, long enough to lie in memory".to_string();
+                inner[0] = "-";
+                for mut x in mut outer { x = text }
+            }
+        })
+        Out.println(outer[0])
+    })
+}
+
+fn direct_iter()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory".to_string();
+            once_more(|| { for mut x in mut outer { x = text } })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn second_iter()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    var other: Vec<str> = ["-"]
+    both(mut look, mut other, |mut zero, mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var a: Vec<str> = ["-"]
+            var b: Vec<str> = [text]
+            both(mut a, mut b, |mut c, mut inner| { for mut x in mut outer { x = inner[0] } })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn three_iter()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory"
+            var one: Vec<str> = ["-"]
+            lend(mut one, |mut middle| {
+                var two: Vec<str> = [text]
+                lend(mut two, |mut inner| { for mut x in mut outer { x = inner[0] } })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn result_iter()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    let n = change(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { for mut x in mut outer { x = s } })
+        }
+        outer[0].len
+    })
+    Out.println("{n}")
+}
+
+fn kept_iter()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    hold(mut look, move |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { for mut x in mut outer { x = s } })
+        }
+    })
+    Out.println(look[0])
+}
+
+fn each_extend_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"]
+            each(texts, |s| { outer.extend([s]) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_extend_1()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            lend(mut short, |mut inner| { outer.extend([inner[0]]) })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn inner_extend_3()
+    needs Alloc, Out
+{
+    var look: Vec<str> = ["-"]
+    lend(mut look, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}{i}, long enough to lie in memory"
+            var short: Vec<str> = [text]
+            once_more(|| {
+                once_more(|| {
+                    lend(mut short, |mut inner| { outer.extend([inner[0]]) })
+                })
+            })
+        }
+        Out.println(outer[0])
+    })
+}
+
+fn item_field()
+    needs Alloc, Out
+{
+    var best = Item { name: "", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory";
+            var one = Item { name: text, n: 0 };
+            lend_item(mut one, |mut inner| { outer.name = inner.name })
+        }
+        Out.println(outer.name)
+    })
+}
+
+fn item_each_field()
+    needs Alloc, Out
+{
+    var best = Item { name: "", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"];
+            each(texts, |s| { outer.name = s })
+        }
+        Out.println(outer.name)
+    })
+}
+
+fn item_item()
+    needs Alloc, Out
+{
+    var best = Item { name: "", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory";
+            var one = Item { name: text, n: 0 };
+            lend_item(mut one, |mut inner| { outer = Item { name: inner.name, n: 1 } })
+        }
+        Out.println(outer.name)
+    })
+}
+
+fn item_each_item()
+    needs Alloc, Out
+{
+    var best = Item { name: "", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"];
+            each(texts, |s| { outer = Item { name: s, n: 1 } })
+        }
+        Out.println(outer.name)
+    })
+}
+
+fn item_swapped()
+    needs Alloc, Out
+{
+    var best = Item { name: "", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 0..4 {
+            let text = "text number {i}, long enough to lie in memory";
+            var one = Item { name: text, n: 0 };
+            lend_item(mut one, |mut inner| { var t = inner.name; swap(mut outer.name, mut t) })
+        }
+        Out.println(outer.name)
+    })
+}
+
+fn item_each_swapped()
+    needs Alloc, Out
+{
+    var best = Item { name: "", n: 0 }
+    lend_item(mut best, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"];
+            each(texts, |s| { var t = s; swap(mut outer.name, mut t) })
+        }
+        Out.println(outer.name)
+    })
+}
+
+fn text()
+    needs Alloc, Out
+{
+    var best = ""
+    lend_text(mut best, |mut outer| {
+        for i in 0..4 {
+            let texts: Vec<String> = ["text number {i}, long enough to lie in memory"];
+            each(texts, |s| { outer = s })
+        }
+        Out.println(outer)
+    })
+}
+
+fn list_swap_Aren()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        {
+            provide Alloc = Arena(4096)
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+        }
+        provide Alloc = Arena(4096)
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_deep_swap_Aren()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        once_more(|| {
+            provide Alloc = Arena(4096)
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+        })
+        provide Alloc = Arena(4096)
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_swap_Heap()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        {
+            provide Alloc = Heap {}
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+        }
+        provide Alloc = Heap {}
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_deep_swap_Heap()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        once_more(|| {
+            provide Alloc = Heap {}
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { swap(mut outer, mut inner) })
+        })
+        provide Alloc = Heap {}
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_move_Aren()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        {
+            provide Alloc = Arena(4096)
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+        }
+        provide Alloc = Arena(4096)
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_deep_move_Aren()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        once_more(|| {
+            provide Alloc = Arena(4096)
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+        })
+        provide Alloc = Arena(4096)
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_move_Heap()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        {
+            provide Alloc = Heap {}
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+        }
+        provide Alloc = Heap {}
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn list_deep_move_Heap()
+    needs Alloc, Out
+{
+    var kept: Vec<u32> = []
+    lend_list(mut kept, |mut outer| {
+        once_more(|| {
+            provide Alloc = Heap {}
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| { outer = replace(mut inner, []) })
+        })
+        provide Alloc = Heap {}
+        let other: Vec<u32> = [7, 8, 9]
+        Out.println("{outer:?} {other:?}")
+    })
+}
+
+fn rows_push()
+    needs Alloc, Out
+{
+    var kept: Vec<Vec<u32>> = [[1]]
+    lend_rows(mut kept, |mut outer| {
+        {
+            provide Alloc = Arena(4096)
+            var short: Vec<u32> = [1, 2, 3]
+            lend_list(mut short, |mut inner| {
+                var none: Vec<u32> = [];
+                swap(mut none, mut inner);
+                swap(mut outer[0], mut none)
+            })
+        }
+        Out.println("{outer:?}")
+    })
+}
+
+fn main() {}
