@@ -1259,8 +1259,10 @@ impl<'a> Checker<'a> {
                 self.runs.last_mut().unwrap().begun.push(cell.val);
                 self.declare(q.local, cell);
                 if q.pat.is_some() {
+                    let lent = crate::pattern::is_lent(self.b.locals[q.local].ty);
                     let pl = self.capture_place(q.local);
-                    self.bind(q.pat, pl, q.mode == Mode::Move);
+                    let pl = if lent && pl.reach == Reach::Owned { Place { reach: Reach::Exclusive, ..pl } } else { pl };
+                    self.bind(q.pat, pl, q.mode == Mode::Move && !lent);
                 }
             }
             let v = self.expr(closure.body);
