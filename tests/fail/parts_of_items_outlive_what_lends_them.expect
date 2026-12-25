@@ -1,0 +1,72 @@
+error[E0502]: `words` points into something that has changed
+  --> tests/fail/parts_of_items_outlive_what_lends_them.dream:14:20
+   |
+12 |     for Pair { mut words, .. } in pairs.iter_mut() {
+   |                                   ----- `words` borrows `pairs` exclusively here
+13 |         pairs.clear()
+   |         ----- `clear` may change `pairs` here
+14 |         return sum(words)
+   |                    ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `words` points into something that has changed
+  --> tests/fail/parts_of_items_outlive_what_lends_them.dream:24:20
+   |
+22 |     for Pair { words, .. } in pairs.iter_mut() {
+   |                               ----- `words` borrows `pairs` exclusively here
+23 |         pairs.clear()
+   |         ----- `clear` may change `pairs` here
+24 |         return sum(words)
+   |                    ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `words` points into something that has changed
+  --> tests/fail/parts_of_items_outlive_what_lends_them.dream:35:17
+   |
+32 |     match pairs.iter_mut() {
+   |           ----- `words` borrows `pairs` exclusively here
+33 |         [Pair { mut words, .. }, _] => {
+34 |             pairs.clear()
+   |             ----- `clear` may change `pairs` here
+35 |             sum(words)
+   |                 ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `words` points into something that has changed
+  --> tests/fail/parts_of_items_outlive_what_lends_them.dream:47:17
+   |
+44 |     match lists.iter_mut() {
+   |           ----- `words` borrows `lists` exclusively here
+45 |         [Some(mut words), _] => {
+46 |             lists.clear()
+   |             ----- `clear` may change `lists` here
+47 |             sum(words)
+   |                 ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `words` points into something that has changed
+  --> tests/fail/parts_of_items_outlive_what_lends_them.dream:59:17
+   |
+56 |     match lists.iter_mut() {
+   |           ----- `words` borrows `lists` exclusively here
+57 |         [_, Some(words)] => {
+58 |             lists.clear()
+   |             ----- `clear` may change `lists` here
+59 |             sum(words)
+   |                 ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `seen` points into memory that no longer exists
+  --> tests/fail/parts_of_items_outlive_what_lends_them.dream:75:5
+   |
+71 |         for Pair { mut words, .. } in pairs.iter_mut() {
+   |         ------------------------------------------------
+   |         |                             |
+   |         |                             `seen` borrows `pairs` exclusively here
+   |         `pairs` ends with this block
+...
+75 |     seen[0]
+   |     ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0502` tells more

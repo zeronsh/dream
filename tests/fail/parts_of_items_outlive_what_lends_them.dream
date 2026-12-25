@@ -1,0 +1,84 @@
+struct Pair { words: Vec<u64>, count: u64 }
+
+fn sum(words: Vec<u64>) -> u64 {
+    var all = 0u64
+    for w in words { all += w }
+    all
+}
+
+fn in_a_loop(mut pairs: Vec<Pair>) -> u64
+    needs Alloc
+{
+    for Pair { mut words, .. } in pairs.iter_mut() {
+        pairs.clear()
+        return sum(words)
+    }
+    0
+}
+
+fn only_read_in_a_loop(mut pairs: Vec<Pair>) -> u64
+    needs Alloc
+{
+    for Pair { words, .. } in pairs.iter_mut() {
+        pairs.clear()
+        return sum(words)
+    }
+    0
+}
+
+fn in_a_row(mut pairs: Vec<Pair>) -> u64
+    needs Alloc
+{
+    match pairs.iter_mut() {
+        [Pair { mut words, .. }, _] => {
+            pairs.clear()
+            sum(words)
+        }
+        _ => 0
+    }
+}
+
+fn maybe_in_a_row(mut lists: Vec<Option<Vec<u64>>>) -> u64
+    needs Alloc
+{
+    match lists.iter_mut() {
+        [Some(mut words), _] => {
+            lists.clear()
+            sum(words)
+        }
+        _ => 0
+    }
+}
+
+fn read_in_a_row(mut lists: Vec<Option<Vec<u64>>>) -> u64
+    needs Alloc
+{
+    match lists.iter_mut() {
+        [_, Some(words)] => {
+            lists.clear()
+            sum(words)
+        }
+        _ => 0
+    }
+}
+
+fn kept() -> u64
+    needs Alloc
+{
+    var seen: [u64] = []
+    {
+        var pairs: Vec<Pair> = [Pair { words: [8, 33], count: 1 }]
+        for Pair { mut words, .. } in pairs.iter_mut() {
+            seen = words[..]
+        }
+    }
+    seen[0]
+}
+
+fn main() needs Out {
+    provide Alloc = Arena.new(4096)
+    var pairs: Vec<Pair> = [Pair { words: [8, 33], count: 1 }]
+    var lists: Vec<Option<Vec<u64>>> = [Some([8, 33]), Some([12, 53])]
+    Out.println("{in_a_loop(mut pairs)} {only_read_in_a_loop(mut pairs)} {in_a_row(mut pairs)}")
+    Out.println("{maybe_in_a_row(mut lists)} {read_in_a_row(mut lists)} {kept()}")
+}
