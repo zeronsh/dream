@@ -1,4 +1,4 @@
 == exit 101
+== stderr panic: shift amount out of range
 == stdout
 before
-== stderr panic: shift amount out of range
