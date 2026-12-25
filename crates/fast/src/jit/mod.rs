@@ -9,7 +9,7 @@ mod native;
 mod native;
 
 use crate::machine::{Assign, Place};
-use dream_ir::{FuncId, Module, Sym, TrapCode, Type};
+use dream_ir::{Conv, FuncId, Module, Sym, TrapCode, Type};
 use dream_obj::{Code, Reloc, RelocTarget};
 use native::{Assigner, Frame, Mapping, PAGE};
 use std::cell::Cell;
@@ -158,7 +158,7 @@ impl Jit {
                 globals[i] = l.add(g.data.len() + g.zeroed as usize, 1 << g.align_log2);
             }
         }
-        let slot = l.add(8, 8);
+        let slots = l.add(16, 8);
         let size = l.page().max(PAGE);
         let mapping = Mapping::obtain(Shape { readonly, data, size });
         let address = |s: Sym| match s {
@@ -180,7 +180,9 @@ impl Jit {
                             RelocTarget::Rodata(o) => mapping.address(ro + o as usize),
                             RelocTarget::Code(o) => mapping.address(at + o as usize),
                             RelocTarget::ThreadSlot => {
-                                image[slot..slot + 8].copy_from_slice(&native::thread_slot().to_le_bytes());
+                                let conv = m.decls.raw[i].sig.conv;
+                                let slot = slots + if conv == Conv::Apple { 8 } else { 0 };
+                                image[slot..slot + 8].copy_from_slice(&native::thread_slot(conv).to_le_bytes());
                                 mapping.address(slot)
                             }
                             RelocTarget::TrapOfLibrary => unreachable!("what runs here is no library"),

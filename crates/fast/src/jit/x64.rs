@@ -2,7 +2,7 @@
 #[cfg_attr(target_os = "freebsd", path = "x64_freebsd.rs")]
 mod system;
 
-use dream_ir::Type;
+use dream_ir::{Conv, Type};
 use super::{Shape, Stop, Word};
 pub use dream_x64::abi::Assigner;
 use dream_x64::abi::{CALLER_SAVED, INT_ARGS, INT_RETS, Reg};
@@ -30,7 +30,7 @@ pub struct Mapping {
     pub shape: Shape,
 }
 
-pub fn thread_slot() -> u64 {
+pub fn thread_slot(_: Conv) -> u64 {
     unreachable!("code of the compiler is no library")
 }
 impl Mapping {

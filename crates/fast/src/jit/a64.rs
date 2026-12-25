@@ -8,7 +8,7 @@ use std::sync::Once;
 use std::time::Duration;
 #[cfg(target_os = "macos")]
 use system::SYSTEM_CALL;
-use system::{SIGNALS, Timer};
+use system::{SIGNALS, Timer, enter_as};
 pub use system::{Mapping, PAGE, map_between_guards, thread_slot, unmap};
 
 #[cfg(target_os = "linux")]
@@ -28,6 +28,11 @@ mod machine {
         unsafe {
             asm!("svc #0", in("x8") n, inlateout("x0") a[0] => r, in("x1") a[1], in("x2") a[2], in("x3") a[3], in("x4") a[4], in("x5") a[5], options(nostack));
         }
+        r
+    }
+    pub fn thread_register() -> u64 {
+        let r;
+        unsafe { asm!("mrs {}, tpidr_el0", out(reg) r, options(nomem, nostack, preserves_flags)) };
         r
     }
     pub unsafe fn forget_old_code(start: usize, size: usize) {
@@ -260,7 +265,9 @@ impl Frame {
         let before = (self.vecs, self.ints);
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(self);
+        let stranger = enter_as(self.block.as_ptr());
         unsafe { enter(self) };
+        enter_as(stranger);
         ACTIVE.set(outer);
         drop(timer);
         let (signal, at) = unsafe { (std::ptr::read_volatile(&raw const self.signal), std::ptr::read_volatile(&raw const self.fault)) };

@@ -6,7 +6,7 @@ use std::arch::{asm, naked_asm};
 use std::cell::Cell;
 use std::sync::Once;
 use std::time::Duration;
-use system::{SIGNALS, Timer};
+use system::{SIGNALS, Timer, enter_as};
 pub use system::{Mapping, PAGE, map_between_guards, thread_slot, unmap};
 
 #[path = "linux.rs"]
@@ -25,6 +25,11 @@ mod machine {
         unsafe {
             asm!("ecall", in("a7") n, inlateout("a0") a[0] => r, in("a1") a[1], in("a2") a[2], in("a3") a[3], in("a4") a[4], in("a5") a[5], options(nostack));
         }
+        r
+    }
+    pub fn thread_register() -> u64 {
+        let r;
+        unsafe { asm!("mv {}, tp", out(reg) r, options(nomem, nostack, preserves_flags)) };
         r
     }
     pub unsafe fn forget_old_code(start: usize, size: usize) {
@@ -210,7 +215,9 @@ impl Frame {
         let before = (self.floats, self.ints);
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(self);
+        let stranger = enter_as(self.block.as_ptr());
         unsafe { enter(self) };
+        enter_as(stranger);
         ACTIVE.set(outer);
         drop(timer);
         let (signal, at) = unsafe { (std::ptr::read_volatile(&raw const self.signal), std::ptr::read_volatile(&raw const self.fault)) };

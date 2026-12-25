@@ -1,5 +1,7 @@
-use super::machine::{NUMBER, REGISTERS, RESULT, forget_old_code, system};
+use super::machine::{NUMBER, REGISTERS, RESULT, forget_old_code, system, thread_register};
 use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SIGALRM, Shape, hold_system_calls};
+use dream_ir::{Conv, THREAD_BLOCK_WORDS};
+use std::cell::Cell;
 use std::time::Duration;
 
 pub const PAGE: usize = 1 << 16;
@@ -28,8 +30,15 @@ const TIMER_SIGNAL: i32 = -2;
 const SA_SIGINFO: u64 = 4;
 const SA_ONSTACK: u64 = 0x0800_0000;
 
-pub fn thread_slot() -> u64 {
-    unreachable!("code of the compiler is no library")
+static BLOCK_OF_A_STRANGER: [u64; THREAD_BLOCK_WORDS] = [0; THREAD_BLOCK_WORDS];
+thread_local!(static BLOCK: Cell<*const u64> = const { Cell::new((&raw const BLOCK_OF_A_STRANGER).cast()) });
+
+pub fn enter_as(block: *const u64) -> *const u64 {
+    BLOCK.replace(block)
+}
+pub fn thread_slot(conv: Conv) -> u64 {
+    let at = BLOCK.with(|b| b.as_ptr() as u64);
+    if conv == Conv::Apple { at } else { at.wrapping_sub(thread_register()) }
 }
 pub unsafe fn registers(context: *mut u8) -> *mut u64 {
     unsafe { context.add(REGISTERS) as *mut u64 }
