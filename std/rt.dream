@@ -59,15 +59,11 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
     }
     if host_hears(fd, bytes) { return true }
     if bytes.len == 0 { return true }
-    let end = write_whole(fd, bytes)
+    let n = sys.write(fd as usize, slice_ptr(bytes).address(), bytes.len)
+    if n == bytes.len as isize { return true }
+    let end = write_rest(fd, bytes, n)
     if end != 0 && fd == 1 { tell_lost_output(end) }
     end == 0
-}
-
-@inline
-fn write_whole(fd: i32, bytes: [u8]) -> isize {
-    let n = sys.write(fd as usize, slice_ptr(bytes).address(), bytes.len)
-    if n == bytes.len as isize { 0 } else { write_rest(fd, bytes, n) }
 }
 
 @cold
@@ -104,7 +100,7 @@ fn tell_lost_output(error: isize) {
         "error: the output is cut off: the device failed\n"
     }
     if on_bare() { panic(text) }
-    if !host_hears(2, str_bytes(text)) { write_whole(2, str_bytes(text)) }
+    if !host_hears(2, str_bytes(text)) { write_rest(2, str_bytes(text), sys.INTERRUPTED) }
 }
 
 pub fn write_err(text: str) {
