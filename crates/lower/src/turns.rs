@@ -8,7 +8,7 @@ use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
 use dream_sema::resolve;
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
-use dream_thir::reads::{Read, Reads, What, replay, separately, tracked};
+use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -421,12 +421,13 @@ impl<'a> Cx<'a> {
             return out.to((d, None));
         }
         out.to((method, None));
-        if args.iter().any(|t| t.has(OPEN) || out.asked == Asked::Lends && matches!(t.kind(), TyKind::Any(_))) {
+        if args.iter().any(|t| t.has(OPEN) || matches!(t.kind(), TyKind::Any(_))) {
             self.all_that_do(&p.impls_of_trait, method, out);
         }
     }
     fn all_that_do(&self, impls: &DefMap<Vec<DefId>>, method: DefId, out: &mut Paths) {
         let p = self.p;
+        note(Read::around(p.defs[method].parent));
         let name = p.defs[method].name;
         for i in impls.get(&p.defs[method].parent).into_iter().flatten() {
             if let Some(d) = p.impls[i].methods.get(&name) {

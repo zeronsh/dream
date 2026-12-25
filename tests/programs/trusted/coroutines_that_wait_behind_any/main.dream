@@ -1,0 +1,216 @@
+use turns.{beside, pause}
+
+trait Rest { fn rest(self) }
+
+struct Quiet {}
+
+impl Rest for Quiet { fn rest(self) {} }
+
+struct Pauses { n: usize }
+
+impl Rest for Pauses { fn rest(self) { pause() } }
+
+struct Holds { it: any Rest }
+
+enum Part {
+    Empty
+    Full { it: any Rest }
+}
+
+struct Kept { run: move fn() }
+
+struct Row { a: Vec<usize>, b: Vec<usize> }
+
+fn make() -> any Rest
+    needs Alloc
+{
+    Pauses { n: 1 }
+}
+
+fn pass<T: Rest>(x: T) { x.rest() }
+
+fn pass_any(x: any Rest) { x.rest() }
+
+fn deep()
+    needs Alloc
+{
+    make().rest()
+}
+
+fn deeper()
+    needs Alloc
+{
+    deep()
+}
+
+@noinline
+fn row(base: usize, i: usize) -> Row
+    needs Alloc
+{
+    Row { a: [base, i, base + i].to_vec(), b: [i, base].to_vec() }
+}
+
+@noinline
+fn rows(base: usize, i: usize) -> Vec<Row>
+    needs Alloc
+{
+    [row(base, i)]
+}
+
+fn is_wrong(r: Row, base: usize, i: usize) -> bool {
+    r.a[0] != base || r.a[1] != i || r.a[2] != base + i || r.b[0] != i || r.b[1] != base
+}
+
+fn in_place(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        let x: any Rest = Pauses { n: 1 }
+        x.rest()
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn in_vec(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        let x: Vec<any Rest> = [Quiet {}, Pauses { n: 1 }]
+        for one in x { one.rest() }
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn in_map(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        var x: Map<u32, any Rest> = Map.new()
+        x.insert(1, Pauses { n: 1 })
+        if x.get(1) is Some(one) { one.rest() }
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn in_field(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        let x = Holds { it: Pauses { n: 1 } }
+        x.it.rest()
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn in_part(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        let x = Part.Full { it: Pauses { n: 1 } }
+        if x is Full { it } { it.rest() }
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn returned(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        make().rest()
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn through_generic(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        pass(make())
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn as_parameter(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        pass_any(Pauses { n: 1 })
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn two_deep(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        deeper()
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn kept_callback(turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = rows(5000, t)
+        let x = Kept { run: move || pause() }
+        (x.run)()
+        if is_wrong(all[0], 5000, t) { wrong += 1 }
+    }
+    wrong
+}
+
+fn show(name: str, other: fn() -> usize)
+    needs Out, Alloc
+{
+    var wrong = 9usize
+    var mine: Vec<Row> = []
+    beside(100, || { mine.push(row(7000, mine.len)) }, || { wrong = other() })
+    var broken = 0usize
+    for (i, m) in mine.iter().enumerate() { if is_wrong(m, 7000, i) { broken += 1 } }
+    Out.println("{name}: {wrong} {broken} {mine.len}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena {}
+    show("in place", || in_place(30))
+    show("in vec", || in_vec(30))
+    show("in map", || in_map(30))
+    show("in field", || in_field(30))
+    show("in part", || in_part(30))
+    show("returned", || returned(30))
+    show("through generic", || through_generic(30))
+    show("as parameter", || as_parameter(30))
+    show("two deep", || two_deep(30))
+    show("kept callback", || kept_callback(30))
+}
