@@ -72,7 +72,7 @@ impl<'a> Checker<'a> {
                         c.start_iterator(&pl, a);
                         c.access(&pl, Access::Write, c.span(a));
                     }
-                    c.bind(pat, pl, owned);
+                    c.bind_opened(pat, pl, owned);
                     if owned && !must_hold && c.reach && c.is_linear(c.ty(a)) && !c.is_irrefutable(pat) && !c.rejects_only_plain(pat) {
                         c.report_dropped(a);
                     }
@@ -766,14 +766,7 @@ impl<'a> Checker<'a> {
                 if els.is_some() {
                     c.maybe(|c| c.expr(els));
                 }
-                let is_followed = mode == Mode::Read && els.is_none() && c.opens_a_struct(pat);
-                if let Some(homes) = c.homes.as_mut().filter(|_| is_followed) {
-                    homes.opened = Some(init);
-                }
-                c.bind(pat, pl, owned);
-                if let Some(homes) = c.homes.as_mut() {
-                    homes.opened = None;
-                }
+                c.bind_opened(pat, pl, owned);
                 if mode == Mode::Mut
                     && let PatKind::Bind { local, sub } = c.b.pats[pat].kind
                     && sub.is_none()
@@ -1285,7 +1278,7 @@ impl<'a> Checker<'a> {
         let mut merged = None;
         for arm in &self.b.arms[arms] {
             self.open();
-            self.bind(arm.pat, pl, owned);
+            self.bind_opened(arm.pat, pl, owned);
             let mut fell = None;
             if arm.guard.is_some() {
                 let siblings = self.siblings;

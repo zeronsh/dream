@@ -1,6 +1,7 @@
 use crate::check::{Access, Checker, Place, Reach};
 use crate::path::{Path, Step};
 use crate::place::{content_of, is_view};
+use crate::regions::VARIANT;
 use crate::sets::Set;
 use crate::state::{Cell, Val};
 use crate::token::NOWHERE;
@@ -39,7 +40,7 @@ impl<'a> Checker<'a> {
             }
             PatKind::Variant { variant, fields } => {
                 let inner = self.opened(pl, q.ty);
-                self.bind_fields(&inner, q, variant, fields, owned);
+                self.a_step_in(VARIANT | variant, |c| c.bind_fields(&inner, q, variant, fields, owned));
             }
             PatKind::Struct { fields } => {
                 let inner = self.opened(pl, q.ty);
@@ -51,7 +52,7 @@ impl<'a> Checker<'a> {
                     let part = self.step(&inner, Step::Field(i as u32));
                     let stored = self.stored_part(q.ty, i);
                     let part = self.behind_a_place(part, inner.val, stored, owned);
-                    self.bind(*x, part, owned && !stored.is_some_and(is_lent));
+                    self.a_step_in(i as u32, |c| c.bind(*x, part, owned && !stored.is_some_and(is_lent)));
                 }
             }
             PatKind::ErrorCase { pat, .. } => self.bind(pat, pl, owned),
@@ -164,7 +165,7 @@ impl<'a> Checker<'a> {
                 part.val.top = self.union(part.val.top, part.val.owned);
             }
             part.viewed = is_view(self.b.pats[*x].ty) && !stored.is_some_and(is_view);
-            self.bind(*x, part, owned && !stored.is_some_and(is_lent));
+            self.a_step_in(*i, |c| c.bind(*x, part, owned && !stored.is_some_and(is_lent)));
         }
         if owned && self.reach && self.is_linear(q.ty) {
             self.check_fields_consumed(q, variant, list);

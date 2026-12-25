@@ -39,7 +39,7 @@ use state::Cell;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use regions::{Homes, Leaving, Outlives};
+pub use regions::{Homes, Leaving, Outlives, VARIANT};
 
 pub struct Borrow<'p> {
     id: u64,

@@ -5,7 +5,7 @@ use crate::layout::{Kind, Lay};
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
-use dream_borrow::Homes;
+use dream_borrow::{Homes, VARIANT};
 use dream_ir::{Hint, Type};
 use dream_thir::*;
 use std::sync::Arc;
@@ -111,9 +111,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.frames[self.fr].alive.insert(l, alive);
             }
             for path in homes.parts_of(l) {
-                if !self.frames[self.fr].parts.iter().any(|p| p.local == l && p.path == path) {
+                if !self.frames[self.fr].parts.iter().any(|p| p.local == l && p.path == *path) {
                     let alive = self.flag(true);
-                    self.frames[self.fr].parts.push(Kept { local: l, path, alive });
+                    self.frames[self.fr].parts.push(Kept { local: l, path: path.clone(), alive });
                 }
             }
         }
@@ -161,11 +161,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let path = self.fields_to(e);
         self.note_path(root, &path, is_alive);
     }
-    pub fn note_emptied(&mut self, init: ExprId) {
+    pub fn note_emptied(&mut self, pat: PatId) {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return };
-        for (root, path) in homes.emptied_by(init) {
-            self.note_path(root, &path, false);
+        for (root, path) in homes.emptied_by(pat) {
+            if path.is_empty() {
+                self.note_alive(root, false);
+            }
+            self.note_path(root, path, false);
             self.keep_alive(root, crate::homes::Presence::Moved);
         }
     }
@@ -176,8 +179,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.set(alive, now);
         }
     }
+    fn parts_left(&self, l: LocalId) -> Vec<(Vec<u32>, Var)> {
+        self.frames[self.fr].parts.iter().filter(|p| p.local == l).map(|p| (p.path.clone(), p.alive)).collect()
+    }
+    pub fn dispose_left(&mut self, l: LocalId, e: ExprId, place: Place, lay: Lay) {
+        let (parts, at) = (self.parts_left(l), self.fields_to(e));
+        if !parts.is_empty() || self.frames[self.fr].alive.contains_key(&l) {
+            self.if_alive(l, |s| s.dispose_kept(place, lay, &at, &parts));
+        }
+    }
     pub fn drop_local(&mut self, l: LocalId) {
-        let parts: Vec<(Vec<u32>, Var)> = self.frames[self.fr].parts.iter().filter(|p| p.local == l).map(|p| (p.path.clone(), p.alive)).collect();
+        let parts = self.parts_left(l);
         let b = self.bind_of(l);
         self.dispose_kept(b.place, b.lay, &[], &parts);
     }
@@ -191,6 +203,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if !parts.iter().any(|p| p.0.starts_with(at)) {
             return self.dispose_of(place, lay);
+        }
+        if matches!(lay.kind, Kind::Enum { .. }) {
+            return self.each_variant(place, lay, |s, v, i, place, lay| s.dispose_kept(place, lay, &[at, &[VARIANT | v, i]].concat(), parts));
         }
         for i in 0..lay.fields().len() as u32 {
             let (place, lay) = self.field(place, lay, i);
@@ -334,19 +349,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         })
     }
     pub fn dispose_rest(&mut self, list: Bind, from: Var) {
-        let TyKind::Adt(_, args) = list.lay.ty.kind() else { return };
         if self.b.dead() {
             return;
         }
-        if self.cx.owns(args[0]) != Owns::Nothing {
+        let of = match list.lay.ty.kind() {
+            TyKind::Adt(_, args) => args[0],
+            TyKind::Array(t, _) => t,
+            _ => return,
+        };
+        if self.cx.owns(of) != Owns::Nothing {
             let (ptr, n, el) = self.elements(list.place, list.lay);
             let from = self.b.get(from);
             let at = self.elem_addr(ptr, from, el);
             let (at, left) = (self.pointer(at), self.b.bin(dream_ir::BinOp::Sub, n, from));
-            let slice = self.lay(Ty::slice(args[0]));
-            self.hand_to(self.cx.lang.slice_dispose, args, Place::Val(Vals::of(&[at, left])), slice);
+            let slice = self.lay(Ty::slice(of));
+            self.hand_to(self.cx.lang.slice_dispose, intern_tys(&[of]), Place::Val(Vals::of(&[at, left])), slice);
         }
-        self.hand_to(self.cx.lang.vec_drop, args, list.place, list.lay);
+        if let TyKind::Adt(_, args) = list.lay.ty.kind() {
+            self.hand_to(self.cx.lang.vec_drop, args, list.place, list.lay);
+        }
     }
     pub fn eval_owning(&mut self, params: &[LocalId], e: ExprId, dst: Option<Addr>) -> Place {
         self.tell_kept_locals(params);
@@ -509,6 +530,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn dispose_variants(&mut self, place: Place, lay: Lay) {
+        self.each_variant(place, lay, |s, _, _, place, lay| s.dispose(place, lay));
+    }
+    fn each_variant(&mut self, place: Place, lay: Lay, mut run: impl FnMut(&mut Self, u32, u32, Place, Lay)) {
         let Kind::Enum { variants, .. } = &lay.kind else { return };
         let owning: Vec<(u32, JoinId)> = variants.iter().enumerate().filter(|(_, v)| !v.absent && v.fields.iter().any(|f| self.cx.owns(f.lay.ty) != Owns::Nothing)).map(|(v, _)| (v as u32, self.b.join(0))).collect();
         if owning.is_empty() {
@@ -520,7 +544,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.seal(at);
             for i in 0..lay.variant(v).fields.len() as u32 {
                 let (place, lay) = self.variant_field(place, lay, v, i);
-                self.dispose(place, lay);
+                run(self, v, i, place, lay);
             }
             self.b.goto(after, &[]);
         }

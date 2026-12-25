@@ -4,6 +4,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::scan;
 use crate::ssa::*;
+use crate::turns::Owns;
 use dream_ir::{BinOp as B, Cc, Hint, TrapCode};
 use dream_thir::*;
 
@@ -83,10 +84,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Mem(t)
     }
     fn keep_the_rest(&mut self, c: Consumer, p: Place, l: Lay) -> (Consumer, Place) {
-        if !matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) {
+        let is_list = matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec);
+        if !is_list && !(matches!(l.kind, Kind::Array { .. }) && matches!(p, Place::Mem(_)) && self.cx.owns(l.ty) != Owns::Nothing) {
             return (c, p);
         }
-        let list = if l.ssa {
+        let list = if !is_list {
+            p
+        } else if l.ssa {
             Place::Val(self.read(p, l))
         } else {
             let t = self.temp(l).kept();

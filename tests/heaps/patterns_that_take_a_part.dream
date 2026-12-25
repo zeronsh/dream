@@ -1,0 +1,147 @@
+struct Two { x: String, y: String?, z: (String, Vec<u64>) }
+
+enum One {
+    A(String, Vec<u64>)
+    B { s: String, n: u64, v: Vec<String> }
+    C(Two)
+    D
+}
+
+struct Big { one: One, two: Two, s: String, more: Vec<String> }
+
+fn text(i: u64) -> String
+    needs Alloc
+{
+    "a text of its own, number {i}".to_string()
+}
+
+fn two(i: u64) -> Two
+    needs Alloc
+{
+    Two { x: text(i), y: if i % 3 == 0 { None } else { Some(text(i + 1)) }, z: (text(i + 2), [i; 9]) }
+}
+
+fn one(i: u64) -> One
+    needs Alloc
+{
+    match i % 4 {
+        0 => One.A(text(i), [i; 5])
+        1 => One.B { s: text(i), n: i, v: [text(i), text(i + 1)] }
+        2 => One.C(two(i))
+        _ => One.D
+    }
+}
+
+fn big(i: u64) -> Big
+    needs Alloc
+{
+    Big { one: one(i), two: two(i + 1), s: text(i), more: [text(i), text(i + 3)] }
+}
+
+test "match, is and let take a part" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..9u64 {
+        let a = two(i)
+        match a { Two { move x, .. } => { n += x.len } }
+        let b = two(i)
+        if b is (Two { y: Some(move y), .. }) { n += y.len }
+        let c = big(i)
+        let Big { two: Two { z: (move t, _), .. }, move s, .. } = c
+        n += t.len + s.len
+        n += c.two.x.len
+    }
+    expect n > 0
+}
+
+test "parts inside an enum" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..12u64 {
+        let a = one(i)
+        match a {
+            A(move t, _) => { n += t.len }
+            B { move v, .. } => { n += v.len }
+            C(Two { move x, y: Some(move y), .. }) if i > 3 => { n += x.len + y.len }
+            C(Two { z: (_, move l), .. }) => { n += l.len }
+            D => {}
+        }
+        let b = big(i)
+        if b.one is (C(Two { move x, .. })) { n += x.len + b.s.len }
+        while b.two is (Two { y: Some(move y), .. }) {
+            n += y.len
+            break
+        }
+        let c = big(i)
+        match c {
+            Big { one: A(_, move l), two: Two { move x, .. }, .. } => { n += l.len + x.len }
+            Big { move more, .. } => { n += more.len }
+        }
+    }
+    expect n > 0
+}
+
+test "what was just made" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..9u64 {
+        match two(i) { Two { move x, .. } => { n += x.len } }
+        match one(i) {
+            A(move t, _) => { n += t.len }
+            C(Two { y: Some(move y), .. }) => { n += y.len }
+            _ => {}
+        }
+        if big(i) is (Big { one: B { move s, .. }, .. }) { n += s.len }
+    }
+    expect n > 0
+}
+
+test "filled again" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..9u64 {
+        var a = two(i)
+        let x = move a.x
+        a = two(i + 1)
+        n += x.len + a.x.len
+        if i % 2 == 0 {
+            let z = move a.z
+            n += z.0.len
+        }
+        a = two(i + 2)
+        n += a.x.len
+        var b = big(i)
+        if b.one is (A(move t, _)) { n += t.len }
+        b.one = one(i + 1)
+        let y = move b.two.y
+        b.two = two(i)
+        n += b.s.len
+        b = big(i + 1)
+        n += b.s.len
+    }
+    expect n > 0
+}
+
+test "loops over arrays" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..9u64 {
+        for Two { move x, .. } in move [two(i), two(i + 1), two(i + 2)] {
+            n += x.len
+            if i == 5 { break }
+        }
+        var a = [one(i), one(i + 1)]
+        for x in move a {
+            if x is (A(move t, _)) { n += t.len }
+            a = [one(i + 2), one(i + 3)]
+        }
+        var b = [two(i), two(i)]
+        for Two { move y, .. } in move b {
+            if y.is_none() { continue }
+            n += 1
+        }
+        b = [two(i), two(i)]
+        n += b[1].x.len
+    }
+    expect n > 0
+}

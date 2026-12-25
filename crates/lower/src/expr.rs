@@ -340,7 +340,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let loose = self.loose.len();
                 let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
                 let adopts = self.adopts(scrut, mode, p);
-                let ours = adopts && self.is_left_to_us(scrut, sl, loose);
+                let is_new = mode == Mode::Read && !p.is_refilled() && !self.is_place(scrut);
+                let ours = (adopts || is_new) && self.is_left_to_us(scrut, sl, loose);
                 self.keeps_next_ways = self.keeps_ways_of(scrut);
                 self.match_arms(p, sl, arms, l, d, mode, adopts, ours)
             }
@@ -1386,7 +1387,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let ours = adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };
                             s.bind(pat, p, l, adopts, &[]);
-                            s.note_emptied(init);
+                            s.note_emptied(pat);
                             if mode == Mode::Mut {
                                 s.name_a_place(pat, init, false);
                             }
@@ -1617,10 +1618,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dispose_of(p, l);
         }
         if let ExprKind::Assign { place, .. } = self.kind(e)
-            && let ExprKind::Local(x) = self.kind(place)
-            && self.frames[self.fr].alive.contains_key(&x)
+            && let Some(x) = scan::root_local(self.body(), place)
         {
-            self.if_alive(x, |s| s.dispose_of(p, l));
+            self.dispose_left(x, place, p, l);
         }
     }
     fn has_calls(&self, e: ExprId, budget: &mut u32) -> bool {

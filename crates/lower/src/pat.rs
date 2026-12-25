@@ -119,6 +119,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         continue;
                     }
                     self.bind(a.pat, p, l, moved, &one.choices);
+                    self.note_emptied(a.pat);
                     self.drop_unbound(ours, a.pat, p, l, &one.choices);
                 }
                 _ => self.bind_shared(a.pat, p, l, moved, ours, mine),
@@ -227,6 +228,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 continue;
             }
             self.bind(pat, p, l, moved, &x.choices);
+            self.note_emptied(pat);
             self.drop_unbound(ours, pat, p, l, &x.choices);
             self.set_shared(&shared);
             self.b.goto(end, &[]);
@@ -368,6 +370,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.seal(one.join);
                 if !self.b.dead() {
                     self.bind(pat, p, l, moved, &one.choices);
+                    self.note_emptied(pat);
                     self.drop_unbound(ours, pat, p, l, &one.choices);
                 }
             }
