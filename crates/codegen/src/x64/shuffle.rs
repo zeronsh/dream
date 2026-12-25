@@ -34,7 +34,7 @@ impl Isel<'_, X64> {
             let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
-        if self.repeated_row(r, a, m) {
+        if self.first_lanes(r, a, m) || self.repeated_row(r, a, m) {
             return;
         }
         if self.differences_beside_sums(r, a, b, m) {
@@ -66,6 +66,18 @@ impl Isel<'_, X64> {
         }
     }
 
+    fn first_lanes(&mut self, r: Value, a: Value, m: ConstId) -> bool {
+        let (from, to) = (self.ty(a), self.ty(r));
+        if from.scalar() == Type::B1 || to.lanes() > from.lanes() || !self.f.consts[m].iter().enumerate().all(|(k, l)| *l as usize == k) {
+            return false;
+        }
+        for k in 0..self.parts_of(to) {
+            let (d, x) = (self.part(r, k), self.part(a, k));
+            self.as_one(d, x);
+        }
+        true
+    }
+
     fn repeated_row(&mut self, r: Value, a: Value, m: ConstId) -> bool {
         let (from, to) = (self.ty(a), self.ty(r));
         let (sb, w) = (from.scalar_bytes(), to.bytes());
@@ -79,9 +91,9 @@ impl Isel<'_, X64> {
             return false;
         }
         let Def::Inst(i, _) = self.f.values[a].def else { return false };
-        let Some((p, off)) = self.readable(i) else { return false };
+        let Some((p, off)) = self.readable(i).or_else(|| self.loaded_part(&self.f.insts[i].op)) else { return false };
         let Some(off) = off.checked_add((first * sb) as i32) else { return false };
-        let mem = self.memory_behind(a);
+        let mem = self.memory_of(i);
         let am = self.amode(p, off).within(mem);
         let d = self.part(r, 0);
         self.v2m(if to.is_float() { vop::VBROADCASTF128 } else { vop::VBROADCASTI128 }, w as u8, d, Src::M(am));
@@ -392,7 +404,7 @@ impl Isel<'_, X64> {
             let am = self.amode(p, off).within(from);
             return self.load_am(r, self.ty(r), am, MInst::READS);
         }
-        if self.repeated_row(r, a, m) {
+        if self.first_lanes(r, a, m) || self.repeated_row(r, a, m) {
             return;
         }
         if self.differences_beside_sums(r, a, b, m) {
