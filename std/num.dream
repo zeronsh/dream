@@ -143,7 +143,8 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn div_floor(self, other: Self) -> Self {
         let q = self / other
-        if (self % other).is_negative() != other.is_negative() && self % other != Self.from_int(0) {
+        let r = self.overflowing_sub(q.overflowing_mul(other).0).0
+        if r.is_negative() != other.is_negative() && r != Self.from_int(0) {
             q - Self.from_int(1)
         } else {
             q
@@ -157,7 +158,7 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn div_euclid(self, other: Self) -> Self {
         let q = self / other
-        if !(self % other).is_negative() { return q }
+        if !self.overflowing_sub(q.overflowing_mul(other).0).0.is_negative() { return q }
         if other.is_negative() { q + Self.from_int(1) } else { q - Self.from_int(1) }
     }
     @inline
@@ -169,7 +170,8 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     @inline
     fn div_ceil(self, other: Self) -> Self {
         let q = self / other
-        if (self % other).is_negative() == other.is_negative() && self % other != Self.from_int(0) {
+        let r = self.overflowing_sub(q.overflowing_mul(other).0).0
+        if r.is_negative() == other.is_negative() && r != Self.from_int(0) {
             q + Self.from_int(1)
         } else {
             q
@@ -533,7 +535,10 @@ impl u8 {
     pub const MAX: u8 = 0xff
     pub const BITS: u32 = 8
     @inline
-    pub fn div_ceil(self, by: u8) -> u8 { self / by + (self % by != 0) as u8 }
+    pub fn div_ceil(self, by: u8) -> u8 {
+        let q = self / by
+        q + (self != q *% by) as u8
+    }
     @inline
     pub fn next_multiple_of(self, step: u8) -> u8 {
         let over = self % step
@@ -581,7 +586,10 @@ impl u16 {
     @inline
     pub fn from_le_bytes(bytes: [u8; 2]) -> u16 { bytes.read<u16>(0) }
     @inline
-    pub fn div_ceil(self, by: u16) -> u16 { self / by + (self % by != 0) as u16 }
+    pub fn div_ceil(self, by: u16) -> u16 {
+        let q = self / by
+        q + (self != q *% by) as u16
+    }
     @inline
     pub fn next_multiple_of(self, step: u16) -> u16 {
         let over = self % step
@@ -629,7 +637,10 @@ impl u32 {
     @inline
     pub fn from_le_bytes(bytes: [u8; 4]) -> u32 { bytes.read<u32>(0) }
     @inline
-    pub fn div_ceil(self, by: u32) -> u32 { self / by + (self % by != 0) as u32 }
+    pub fn div_ceil(self, by: u32) -> u32 {
+        let q = self / by
+        q + (self != q *% by) as u32
+    }
     @inline
     pub fn next_multiple_of(self, step: u32) -> u32 {
         let over = self % step
@@ -677,7 +688,10 @@ impl u64 {
     @inline
     pub fn from_le_bytes(bytes: [u8; 8]) -> u64 { bytes.read<u64>(0) }
     @inline
-    pub fn div_ceil(self, by: u64) -> u64 { self / by + (self % by != 0) as u64 }
+    pub fn div_ceil(self, by: u64) -> u64 {
+        let q = self / by
+        q + (self != q *% by) as u64
+    }
     @inline
     pub fn next_multiple_of(self, step: u64) -> u64 {
         let over = self % step
@@ -725,7 +739,10 @@ impl usize {
     @inline
     pub fn from_le_bytes(bytes: [u8; WORD_BYTES]) -> usize { bytes.read<usize>(0) }
     @inline
-    pub fn div_ceil(self, by: usize) -> usize { self / by + (self % by != 0) as usize }
+    pub fn div_ceil(self, by: usize) -> usize {
+        let q = self / by
+        q + (self != q *% by) as usize
+    }
     @inline
     pub fn next_multiple_of(self, step: usize) -> usize {
         let over = self % step
