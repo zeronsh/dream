@@ -1,0 +1,97 @@
+use std.option.Option
+
+struct A { x: [i32; 16] = [0; 16], k: u32 = 0, b: u8 = 0 }
+struct Signed { x: [f64; 3] = [-0.0; 3], y: f32 = 0.0 }
+struct Late { x: [u16; 40] = [0; 40], last: u8 = 1 }
+struct Deep { parts: [[A; 2]; 3], pair: (u64, [i8; 24]), on: bool }
+
+enum Shape {
+    Empty
+    Box([u64; 5])
+    Line([u32; 9], u32)
+}
+
+struct Holds { shape: Shape, maybe: Option<bool>, more: Option<[u32; 12]> }
+
+const NOTHING: A = A {}
+const START: u32 = 3 - 3
+
+impl A {
+    fn new() -> A { A {} }
+    fn with(k: u32) -> A { A { k } }
+}
+
+fn deep() -> Deep { Deep { parts: [[A {}; 2]; 3], pair: (0, [0; 24]), on: false } }
+
+fn sum(list: [A]) -> u64 {
+    var all = 0u64
+    for a in list {
+        all += a.k as u64 + a.b as u64
+        for x in a.x { all += x as u32 as u64 }
+    }
+    all
+}
+
+fn repeated<T: Copy>(value: T, n: usize) -> Vec<T>
+    needs Alloc
+{
+    [value; n]
+}
+
+fn counted(mut n: usize) -> usize { n += 1; n }
+
+fn main()
+    needs Alloc, Out
+{
+    for n in [0usize, 1, 3, 5000, 40000] {
+        var fresh: Vec<A> = [A {}; n]
+        let named = A {}
+        var changed = A {}
+        changed.x[15] = 7
+        let lists: [Vec<A>; 4] = [[NOTHING; n], [A.new(); n], [named; n], [A { k: START }; n]]
+        Out.println("{fresh.len} {sum(fresh)} {sum(lists[0])} {sum(lists[1])} {sum(lists[2])} {sum(lists[3])}")
+        let marked: Vec<A> = [changed; n]
+        let known: Vec<A> = [A.with(2); n]
+        Out.println("{sum(marked)} {sum(known)} {sum(repeated(A {}, n))} {sum(repeated(changed, n))}")
+        if n > 0 {
+            fresh[n - 1].x[3] = 5
+            fresh[n / 2].b = 9
+            Out.println("{sum(fresh)} {fresh[n - 1].x[3]} {fresh[n / 2].b}")
+        }
+        let signed: Vec<Signed> = [Signed {}; n]
+        let late: Vec<Late> = [Late {}; n]
+        let deeper: Vec<Deep> = [deep(); n]
+        var tails = 0u64
+        for i in 0..n {
+            tails += signed[i].x[2].to_bits() >> 63
+            tails += late[i].last as u64
+            tails += deeper[i].parts[2][1].k as u64 + deeper[i].pair.0 + deeper[i].on as u64
+        }
+        Out.println("{tails}")
+        let empty: Vec<Holds> = [Holds { shape: Shape.Empty, maybe: Some(false), more: None }; n]
+        let boxed: Vec<Holds> = [Holds {
+            shape: Shape.Box([0; 5]),
+            maybe: None,
+            more: Some([0; 12])
+        }; n]
+        var kinds = [0usize; 5]
+        for i in 0..n {
+            for h in [empty[i], boxed[i]] {
+                match h.shape {
+                    Shape.Empty => kinds[0] += 1
+                    Shape.Box(x) => kinds[1] += 1 + x[4] as usize
+                    Shape.Line(..) => kinds[2] += 1
+                }
+                if h.maybe is Some(false) { kinds[3] += 1 }
+                if h.more is Some(x) { kinds[4] += 1 + x[11] as usize }
+            }
+        }
+        Out.println("{kinds[0]} {kinds[1]} {kinds[2]} {kinds[3]} {kinds[4]}")
+        var times = 0usize
+        let turns: Vec<A> = [A {}; counted(mut times)]
+        Out.println("{turns.len} {times}")
+    }
+    let fixed = [A {}; 50]
+    let many = [[Late {}; 3]; 4]
+    Out.println("{sum(fixed)} {many[3][2].last} {many[3][2].x[39]}")
+}

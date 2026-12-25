@@ -671,10 +671,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ExprKind::VecRepeat(value, _) = self.body().exprs[e].kind else { panic!("a list that repeats nothing") };
         let copied = dream_sema::resolve::is_copy(self.cx.p, args[0]) || self.cx.p.is_empty_variant(&self.body().exprs[value]);
         let (repeat, mode) = if copied { (self.cx.lang.vec_repeat, Mode::Read) } else { (self.cx.lang.vec_repeat_clones, Mode::Move) };
-        let mut ops = vec![];
-        order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));
         let out = self.frames[self.fr].out;
         let elem = self.lay(args[0]);
+        if copied && !elem.ssa && !self.b.dead() && !self.is_watched() && self.is_all_zeros(value, elem) {
+            let ExprKind::VecRepeat(_, n) = self.body().exprs[e].kind else { unreachable!() };
+            let n = self.argument(n, Mode::Read);
+            return self.call_def(self.cx.lang.vec_zeroed, args, vec![n], l, dst, out);
+        }
+        let mut ops = vec![];
+        order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));
         if copied && elem.ssa && !elem.zero() && !self.b.dead() {
             let value = self.settle(ops[0].place, elem);
             let value = self.read(value, elem);
@@ -700,6 +705,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_def(repeat, args, ops, l, dst, out)
     }
 
+    pub fn is_all_zeros(&self, e: ExprId, l: Lay) -> bool {
+        self.cx.opts.points.is_none() && self.cx.is_all_zeros(self.body(), e, self.frames[self.fr].args, l, 0)
+    }
     pub fn fill(&mut self, ptr: Value, x: Place, el: Lay, n: Value) {
         if self.b.dead() || el.zero() {
             return;
@@ -846,6 +854,51 @@ impl Cx<'_> {
             },
             _ => None,
         }
+    }
+    fn is_all_zeros(&self, b: &Body, e: ExprId, args: Tys, l: Lay, depth: u32) -> bool {
+        if depth > 24 || e.is_none() {
+            return false;
+        }
+        let is = |e: ExprId, l: Lay| self.is_all_zeros(b, e, args, l, depth + 1);
+        let of = |d: DefId, a: Tys| {
+            let (d, a) = self.given(d, self.mono_list(a, args));
+            self.bodies.body(d).is_some_and(|b| self.is_all_zeros(b, b.value.0, a, l, depth + 1))
+        };
+        match b.exprs[e].kind {
+            ExprKind::Float(bits) => bits == 0,
+            ExprKind::Int(v) if matches!(l.ty.kind(), TyKind::Float(_)) => v == 0,
+            _ if matches!(l.ty.kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char) => match b.exprs[e].kind {
+                ExprKind::Call { callee: Callee::Fn { def, args: a }, args, .. } if args.is_empty() && self.is_plain_call(def) => of(def, a),
+                _ => self.fold(b, e, args, depth) == Some(0),
+            },
+            ExprKind::Tuple(items) => b.expr_lists[items].iter().zip(l.fields()).all(|(i, f)| is(*i, f.lay)),
+            ExprKind::Array(items) if let Kind::Array { elem, .. } = l.kind => b.expr_lists[items].iter().all(|i| is(*i, elem)),
+            ExprKind::Repeat(x, _) if let Kind::Array { elem, .. } = l.kind => is(x, elem),
+            ExprKind::Adt { variant, fields, base } if base.is_none() => {
+                let inits = &b.field_inits[fields];
+                let (lays, begins) = match &l.kind {
+                    Kind::Struct(lays) => (&lays[..], true),
+                    Kind::Enum { tag, .. } => {
+                        let v = l.variant(variant);
+                        (&v.fields[..], matches!(tag, Tag::Niche { dataful, .. } if *dataful == variant) || matches!(tag, Tag::None { .. }) || v.tag == 0)
+                    }
+                    _ => return false,
+                };
+                begins && inits.len() == lays.len() && inits.iter().all(|i| i.mode != Mode::Mut && is(i.value, lays[i.field as usize].lay))
+            }
+            ExprKind::Block { stmts, tail } if stmts.is_empty() => is(tail, l),
+            ExprKind::Const(d, a) => of(d, a),
+            ExprKind::Call { callee: Callee::Fn { def, args: a }, args, .. } if args.is_empty() && self.is_plain_call(def) => of(def, a),
+            ExprKind::Local(x) if b.locals[x].kind == LocalKind::Var && !b.locals[x].may_change() => b.stmts.raw.iter().any(|s| match s.kind {
+                StmtKind::Let { pat, init, els: ExprId::NONE, .. } => matches!(b.pats[pat].kind, PatKind::Bind { local, sub: PatId::NONE } if local == x) && is(init, l),
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+    fn is_plain_call(&self, d: DefId) -> bool {
+        let sig = self.p.sig(d);
+        sig.intrinsic.is_none() && sig.c.is_none() && !sig.has_contracts && !sig.checked && sig.flavor == FnFlavor::Normal
     }
     fn fold_field(&self, b: &Body, x: ExprId, i: u32, args: Tys, depth: u32) -> Option<i128> {
         match b.exprs[x].kind {

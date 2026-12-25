@@ -1,0 +1,33 @@
+struct Cell { x: [i32; 16] = [0; 16], k: u32 = 0, b: u8 = 0 }
+struct Marked { x: [i32; 16] = [0; 16], k: u32 = 1 }
+struct Signed { x: [f64; 3] = [-0.0; 3] }
+
+@noinline
+fn zeros(n: usize) -> Vec<Cell>
+    needs Alloc
+{
+    [Cell {}; n]
+}
+
+@noinline
+fn marked(n: usize) -> Vec<Marked>
+    needs Alloc
+{
+    [Marked {}; n]
+}
+
+@noinline
+fn signed(n: usize) -> Vec<Signed>
+    needs Alloc
+{
+    [Signed {}; n]
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = zeros(100_000)
+    let b = marked(10)
+    let c = signed(10)
+    Out.println("{a.len} {b[9].k} {c[9].x[2].to_bits() >> 63}")
+}

@@ -1,0 +1,6 @@
+== debug ir lists_of_zeros.zeros
+has call @"std.vec.vec_zeroed<Cell>"
+== debug ir lists_of_zeros.marked
+has call @"std.vec.vec_repeat<Marked>"
+== debug ir lists_of_zeros.signed
+has call @"std.vec.vec_repeat<Signed>"

@@ -295,6 +295,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return Self::unit();
                 }
                 let d = dst.unwrap_or_else(|| self.temp(l));
+                if !elem.ssa && !self.b.dead() && !self.is_watched() && self.is_all_zeros(v, elem) {
+                    let p = self.pointer(d);
+                    let (zero, bytes) = (self.b.iconst(Type::I8, 0), self.b.i64(l.size as i64));
+                    self.b.emit(Inst::MemSet(p, zero, bytes, l.align.trailing_zeros() as u8));
+                    return Place::Mem(d);
+                }
                 let x = self.eval(v, None);
                 let p = self.pointer(d);
                 let n = self.b.size(count as i64);
