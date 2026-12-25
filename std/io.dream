@@ -214,15 +214,17 @@ impl Out for SharedOut {
     fn print(self, text: str) { self.write(text.bytes()) }
     fn write(self, bytes: [u8]) {
         if bytes.len == 0 { return }
-        take_turn(self.turn())
+        let turn = self.turn()
+        take_turn(turn)
         let done = write_bytes(1, bytes)
-        end_turn(self.lock)
+        end_turn(turn)
         if !done { end_without_output() }
     }
     fn println(self, text: str) {
-        take_turn(self.turn())
+        let turn = self.turn()
+        take_turn(turn)
         let done = write_line(1, text)
-        end_turn(self.lock)
+        end_turn(turn)
         if !done { end_without_output() }
     }
 }

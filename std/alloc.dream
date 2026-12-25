@@ -880,6 +880,7 @@ impl SharedArena {
     }
     fn slot(self) -> ptr<Slot>
         ensures lasting(result, 1)
+        ensures lasting(self.table, 1)
     {
         if self.table.address() == 0 { panic("this arena was released before") }
         let worker = if on_cores() { thread_ptr().add(WORKER_WORD).load() } else { 0 }
@@ -898,6 +899,7 @@ impl SharedArena {
     }
     @noinline
     fn refill(self, slot: ptr<Slot>, size: usize, align: usize) -> ptr<u8>
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
         requires power_of_two(align)
         ensures aligned_to(result.address(), align) && within(result, 0)

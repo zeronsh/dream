@@ -20,7 +20,7 @@ std.fakenet 43
 std.float 30
 std.fmt 17
 std.freebsd 17
-std.fuzz 307
+std.fuzz 306
 std.host 59
 std.io 26
 std.jni 49

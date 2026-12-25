@@ -4,7 +4,7 @@ use std.intrinsics.{
     atomic_store, atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm,
     on_windows, pause, slice_ptr, str_bytes
 }
-use std.memory.{aligned, guards, lasting, lent, parted, parts}
+use std.memory.{aligned, guards, lasting, lent, parted, parts, ready}
 use std.orders
 use std.ring.{CALL, READ, Request}
 use std.rt.{args, map_memory, refuse, unmap_memory}
@@ -124,7 +124,7 @@ impl Slip {
 @internal
 @inline
 pub fn is_let_go(slip: ptr<Slip>) -> bool
-    requires lent(slip, 1)
+    requires ready(slip, 1)
 {
     atomic_observe(addr_of(slip.place().owner)) == 0
 }
