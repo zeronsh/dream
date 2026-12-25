@@ -1688,6 +1688,61 @@ fn pour(source: File, target: File, most: u64, is_whole: bool) -> u64
     copied + pour_in_blocks(source, target, most - copied)?
 }
 
+const WORTH_LOOKING_FOR_HOLES: u64 = 1 << 16
+
+fn copy_all(source: File, target: File, about: Info, is_file: bool, had: u64)
+    fails IoError
+{
+    provide Fs = OsFs {}
+    if on_macos() && had > 0 { Fs.cut(target, 0)? }
+    let has_holes = about.size -| about.space() >= WORTH_LOOKING_FOR_HOLES
+    let knows_holes = !on_macos() && !on_windows() && !on_wasm()
+    if has_holes && knows_holes && is_file && about.kind is Regular {
+        if copy_without_holes(source, target, about.size, had)? { return }
+    }
+    let copied = if about.size > 0 {
+        pour(source, target, about.size, true)?
+    } else if about.kind is Regular {
+        pour_in_blocks(source, target, u64.MAX)?
+    } else {
+        pour(source, target, u64.MAX, true)?
+    }
+    if !on_macos() && had > copied { Fs.cut(target, copied)? }
+}
+
+fn stretch_from(fd: usize, at: usize, of_data: bool) -> isize {
+    loop {
+        let found = sys.next_stretch(fd, at, of_data)
+        if found != sys.INTERRUPTED { return found }
+    }
+}
+
+fn copy_without_holes(source: File, target: File, size: u64, had: u64) -> bool
+    fails IoError
+{
+    provide Fs = OsFs {}
+    let from = source.fd as usize
+    var next = stretch_from(from, 0, true)
+    if next < 0 && !sys.is_past_the_last(next) { return false }
+    if had > 0 { Fs.cut(target, 0)? }
+    var whole = size
+    while next >= 0 && (next as u64) < size {
+        let start = next as u64
+        let end = min(check(stretch_from(from, next as usize, false))? as u64, size)
+        Fs.seek(source, start)?
+        if start > 0 { Fs.seek(target, start)? }
+        let copied = pour(source, target, end - start, true)?
+        if copied < end - start {
+            whole = start + copied
+            break
+        }
+        next = stretch_from(from, end as usize, true)
+    }
+    if next < 0 && !sys.is_past_the_last(next) { check(next)? }
+    Fs.cut(target, whole)?
+    true
+}
+
 @root
 impl Fs for OsFs {
     fn only_fills(self) -> bool { true }
@@ -1984,11 +2039,8 @@ impl Fs for OsFs {
     {
         let source = self.open(from, Read)?
         defer self.close(move source)
-        let about = self.info_of(source)?
-        if about.kind is Directory {
-            blame(from.bytes(), IsADirectory)
-            fail IsADirectory
-        }
+        let about = self.info_of(source) catch { e => fail blamed_on(from, e) }
+        if about.kind is Directory { fail blamed_on(from, IsADirectory) }
         if on_macos() && self.clone(from, to) { return }
         let (linux, bsd) = (0o2000101u32, 0x100_0201u32)
         let place = SystemPath.of(to.bytes())?
@@ -2001,24 +2053,16 @@ impl Fs for OsFs {
         })?
         let target = file_beside_the_streams(fd)?
         defer self.close(move target)
-        let before = self.info_of(target)?
+        let before = self.info_of(target) catch { e => fail blamed_on(to, e) }
         if before.is_same_file(about) { return }
         let had = if before.kind is Regular { before.size } else { 0 }
-        if on_macos() && had > 0 { self.cut(target, 0)? }
-        let poured = if about.size == 0 && about.kind is Regular {
-            provide Fs = OsFs {}
-            try pour_in_blocks(source, target, u64.MAX)
-        } else {
-            try pour(source, target, if about.size == 0 { u64.MAX } else { about.size }, true)
-        }
-        let copied = match poured {
-            Ok(n) => n
-            Err(e) => {
+        copy_all(source, target, about, before.kind is Regular, had) catch {
+            e => {
                 if had > 0 { let _ = try self.cut(target, 0) }
-                fail e
+                let is_of_target = e is NoSpace | FileTooLarge | BrokenPipe
+                fail blamed_on(if is_of_target { to } else { from }, e)
             }
         }
-        if !on_macos() && had > copied { self.cut(target, copied)? }
     }
     fn pour(self, from: File, to: File, most: u64) -> u64
         fails IoError

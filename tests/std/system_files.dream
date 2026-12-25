@@ -130,6 +130,30 @@ test "what fails between two names is told with the one it is about" {
     })?
 }
 
+test "the copy of a file with holes holds the same and takes no more room" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        const SIZE: u64 = 1 << 26
+        let (from, to) = ("{root}/from", "{root}/to")
+        for end in [SIZE, SIZE + 5000] {
+            let file = Fs.open(from, Write)?
+            defer Fs.close(move file)
+            Fs.write_to(file, 1 << 20, b"near")?
+            Fs.write_to(file, SIZE - 4, b"far!")?
+            Fs.cut(file, end)?
+            for before in [0usize, 300000] {
+                Fs.save(to, bytes_of(before))?
+                Fs.copy(from, to)?
+                expect Fs.load(to)? == Fs.load(from)?
+                if on_windows() || on_wasm() { continue }
+                let (space, had) = (Fs.info(to)?.space(), Fs.info(from)?.space())
+                expect space <= had + (1 << 20)
+            }
+        }
+        expect try Fs.copy("{root}/none", to) is Err(NotFound) && Fs.failed_path() == "{root}/none"
+    })?
+}
+
 test "readers of a file that is replaced see the old one or the new one" {
     provide Fs = OsFs {}
     provide Proc = OsProc {}
