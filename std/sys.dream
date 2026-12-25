@@ -1705,6 +1705,15 @@ pub fn seek(fd: usize, position: usize) -> isize {
     }
 }
 
+pub fn only_appends(fd: usize) -> bool {
+    if on_windows() { return false }
+    if on_bsd() {
+        c_call("fcntl", fd, 3, 0, 0, 0, 0) & 8 != 0
+    } else {
+        linux(72, fd, 3, 0, 0, 0, 0) & 0o2000 != 0
+    }
+}
+
 pub fn place_in(fd: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
     if on_bsd() { long(c_call("lseek", fd, 0, 1, 0, 0, 0)) } else { linux(8, fd, 0, 1, 0, 0, 0) }

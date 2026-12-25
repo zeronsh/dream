@@ -338,6 +338,11 @@ impl Request {
     }
     @inline
     @internal
+    pub fn goes_on(self) -> bool {
+        self.extra == AT_ITS_PLACE && (self.waits_for_others() || self.code == WRITE_PARTS)
+    }
+    @inline
+    @internal
     pub fn syncs(self) -> bool { self.then_sync || self.code == SYNC }
     @inline
     @internal

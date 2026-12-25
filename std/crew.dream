@@ -135,6 +135,7 @@ pub struct Errand {
     slip: Slip
     request: Request
     took: u64 = 0
+    place: isize = -1
 }
 
 struct Line {

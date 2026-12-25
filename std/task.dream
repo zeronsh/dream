@@ -1263,11 +1263,9 @@ pub fn wait_for(request: Request) -> isize {
         }
         if result < 0 { return result }
         written = max(written, result)
-        if ends_early(request, result) &&
-            given.peek().slip.owner != 0 &&
-            active_loop().peek().driver is Completion
-        {
-            move_on(request, result as usize)
+        let place = given.peek().place
+        if place >= 0 && result > 0 && sys.place_in(request.fd as usize) == place {
+            move_on(request, (place + result) as usize)
         }
         if synced == 0 { return written }
         if synced != sys.INTERRUPTED && !(synced == sys.cancelled() && stray) { return synced }
@@ -1276,39 +1274,18 @@ pub fn wait_for(request: Request) -> isize {
     }
 }
 
-@inline
-fn ends_early(request: Request, count: isize) -> bool {
-    const SECTOR: isize = 512
-    if request.extra != AT_ITS_PLACE || count <= 0 { return false }
-    match request.code {
-        READ => count < request.len as isize && count % SECTOR == 0
-        WRITE => count < request.len as isize
-        WRITE_PARTS => true
-        _ => false
-    }
-}
-
 @cold
 @noinline
-fn move_on(request: Request, count: usize) {
+fn move_on(request: Request, after: usize) {
     const REGULAR: u32 = 8
     const DISK: u32 = 6
-    if request.code == WRITE_PARTS && count == request.payload { return }
     let fd = request.fd as usize
-    let place = sys.place_in(fd)
-    if place < 0 { return }
-    let after = place as usize + count
-    if request.code == READ {
-        var byte = [0u8]
-        let more = sys.read_from(fd, addr_of_mut(mut byte).address(), 1, after)
-        if more >= 0 || more == sys.INTERRUPTED || more == sys.again() { return }
-    }
     var stat = [0u64; 18]
     let into = addr_of_mut(mut stat)
     if sys.describe_file(fd, into.address()) < 0 { return }
     let kind = sys.mode_of(into.load()) >> 12 & 15
-    let is_inside = request.code == READ || after as u64 <= sys.size_of_file(into.load())
-    if kind == DISK || kind == REGULAR && is_inside { sys.seek(fd, after) }
+    if kind != DISK && kind != REGULAR { return }
+    if request.code != READ && sys.only_appends(fd) { sys.end_of(fd) } else { sys.seek(fd, after) }
 }
 
 @inline
@@ -1402,6 +1379,9 @@ impl Loop {
         self.use_kept_text(f, errand)
         if errand.peek().request.from_memory() is Some(n) { return self.complete(me, n) }
         if self.driver is Completion && request.fits_ring() {
+            if request.goes_on() {
+                addr_of(errand.place().place).store(sys.place_in(request.fd as usize))
+            }
             return self.ring.submit(errand.peek().request, me)
         }
         if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
