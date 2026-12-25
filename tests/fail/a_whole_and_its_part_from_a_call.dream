@@ -1,0 +1,45 @@
+struct Net { names: Vec<Option<String>> }
+
+impl Net {
+    fn at(mut self, i: usize) -> mut Option<String> { self.names[i] }
+}
+
+fn replaced(mut n: Net)
+    needs Alloc, Out
+{
+    match n.at(0) {
+        mut a @ Some(mut s) => {
+            a = None
+            Out.println(s)
+        }
+        _ => {}
+    }
+}
+
+fn read_between(mut n: Net)
+    needs Alloc, Out
+{
+    match n.at(0) {
+        a @ Some(mut s) => {
+            s = "short".to_string()
+            Out.println("{a:?}")
+            s.push_str("er")
+        }
+        _ => {}
+    }
+}
+
+fn one_after_the_other(mut n: Net) -> mut Option<String>
+    needs Alloc, Out
+{
+    match n.at(0) {
+        mut a @ Some(mut s) => {
+            s.push_str("er")
+            Out.println("{a:?}")
+            a
+        }
+        mut b => b
+    }
+}
+
+fn main() {}

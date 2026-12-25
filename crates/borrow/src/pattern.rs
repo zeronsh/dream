@@ -21,7 +21,14 @@ impl<'a> Checker<'a> {
                 if sub.is_some() {
                     self.bound.iter_mut().filter(|b| **b == local.0).for_each(|b| *b = NOWHERE);
                     let taken = owned && !self.is_copy(q.ty) && self.b.locals[local].kind == LocalKind::Var;
-                    let from = if taken { self.capture_place(local) } else { pl };
+                    let borrows = matches!(self.b.locals[local].kind, LocalKind::Borrow | LocalKind::MutBorrow);
+                    let from = if taken {
+                        self.capture_place(local)
+                    } else if pl.root == NOWHERE && borrows {
+                        Place { root: local.0, path: Path::ROOT, skipped: Some(0), lent: self.s.state.cells[local.0 as usize].place, behind: true, ..pl }
+                    } else {
+                        pl
+                    };
                     self.bind(sub, from, owned && !taken);
                 }
                 self.bound.push(local.0);

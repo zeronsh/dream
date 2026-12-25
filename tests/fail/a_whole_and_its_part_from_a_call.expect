@@ -1,0 +1,25 @@
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_whole_and_its_part_from_a_call.dream:13:25
+   |
+10 |     match n.at(0) {
+   |           ------- `s` borrows `a` exclusively here
+11 |         mut a @ Some(mut s) => {
+12 |             a = None
+   |             -------- `a` is overwritten here
+13 |             Out.println(s)
+   |                         ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `s` is no longer the only access to what it borrows
+  --> tests/fail/a_whole_and_its_part_from_a_call.dream:26:13
+   |
+22 |     match n.at(0) {
+   |           ------- `s` borrows `a` exclusively here
+...
+25 |             Out.println("{a:?}")
+   |                           - `a` is used directly here, which ends the exclusive borrow
+26 |             s.push_str("er")
+   |             ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+2 errors; `dream explain E0502` tells more
