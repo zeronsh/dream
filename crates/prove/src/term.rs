@@ -894,6 +894,9 @@ impl Arena {
                 }
             }
         }
+        if let Some(q) = self.part_of_wrapped(a, b) {
+            return q;
+        }
         let (ra, rb) = (self.range(a), self.range(b));
         let (mut lo, mut hi) = (NEG_INF, INF);
         if rb.0 > 0 {
@@ -903,6 +906,18 @@ impl Arena {
             hi = most[0].max(most[1]);
         }
         self.intern(Op::Div, K::MATH, 0, &[a, b], lo, hi)
+    }
+    fn part_of_wrapped(&mut self, a: T, b: T) -> Option<T> {
+        let d = self.as_int(b).filter(|d| *d > 1 && d.count_ones() == 1)?;
+        if self.op(a) != Op::Wrap || self.lowest_bit(a)? % d != 0 {
+            return None;
+        }
+        let (ty, inner) = (int_ty_of(self.payload(a)), self.arg(a, 0));
+        if ty.signed() || self.range(inner).0 < 0 {
+            return None;
+        }
+        let (part, most) = (self.div(inner, b), self.int((1 << ty.bits()) / d));
+        Some(self.rem(part, most))
     }
     pub fn divided_by(&self, a: T) -> Vec<T> {
         let mut all: Vec<T> = (0..self.len()).map(|i| T(i as u32)).filter(|t| matches!(self.op(*t), Op::Div | Op::Rem) && self.arg(*t, 0) == a).map(|t| self.arg(t, 1)).collect();
@@ -962,18 +977,12 @@ impl Arena {
         if inner != a {
             return self.wrap(t, inner);
         }
-        if !t.signed()
-            && l >= 0
-            && let Some(by) = self.lowest_bit(a).filter(|by| *by < 1 << t.bits())
-        {
-            let (part, most) = (self.int(by), self.int((1 << t.bits()) / by));
-            let part = self.div(a, part);
-            let kept = self.rem(part, most);
-            return self.scale(by, kept);
-        }
         self.intern(Op::Wrap, K::MATH, t as u64, &[a], lo, hi)
     }
     pub fn lowest_bit(&self, t: T) -> Option<i128> {
+        if self.op(t) == Op::Wrap {
+            return self.lowest_bit(self.arg(t, 0)).filter(|by| *by < 1 << int_ty_of(self.payload(t)).bits());
+        }
         if self.op(t) != Op::Lin {
             return None;
         }

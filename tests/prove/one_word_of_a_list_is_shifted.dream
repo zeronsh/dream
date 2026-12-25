@@ -1,0 +1,30 @@
+struct S { list: Vec<u64> = [] }
+
+ghost fn shifted(w: u64, m: u64, up: bool) -> u64 { w & ~m | (if up { (w & m) << 1 } else { (w & m) >> 1 }) }
+
+ghost fn only(now: S, was: S, b: usize, word: u64) -> bool {
+    now.list.len == was.list.len &&
+        b < now.list.len &&
+        now.list[b] == word &&
+        (forall a in 0..now.list.len: a != b implies now.list[a] == was.list[a])
+}
+
+impl S {
+    fn go(mut self, b: usize, low: usize, high: usize, up: bool)
+        requires b < self.list.len
+    {
+        ghost let was = self
+        let m = if up { low as u64 } else { high as u64 }
+        self.list[b] = self.list[b] & ~m | (if up { (self.list[b] & m) << 1 } else { (self.list[b] & m) >> 1 })
+        assert only(self, was, b, shifted(was.list[b], m, up))
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var s = S {}
+    s.list.push(6)
+    s.go(0, 0, 3, true)
+    Out.println("{s.list[0]}")
+}

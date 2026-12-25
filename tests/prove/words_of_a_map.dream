@@ -1,0 +1,87 @@
+struct Map { words: Vec<u64> = [], shift: u32 = 12, dirty: u64 = 0 }
+
+ghost fn slot(m: Map, a: u64) -> usize { ((a >> 12) & 511) as usize }
+ghost fn well(m: Map) -> bool { m.words.len == 512 && forall i in 0..512usize: m.words[i] & 0xf00 == 0 }
+
+fn index(a: u64) -> usize
+    ensures result < 512 && result == ((a >> 12) & 511) as usize
+{
+    let i = (a >> 12) & 511
+    assert i < 512
+    i as usize
+}
+fn flags(w: u64) -> u64
+    ensures result == w & 7
+{
+    let f = w & 7
+    assert f <= 7
+    f
+}
+fn entry(at: u64, f: u64) -> u64
+    ensures result & 7 == f & 7
+{
+    let low = flags(f)
+    let high = at & ~4095
+    assert high & 7 == 0
+    let w = high | low
+    assert w & 7 == low & 7
+    w
+}
+impl Map {
+    fn look(self, a: u64) -> u64
+        requires well(self)
+        ensures result == self.words[index(a)]
+    {
+        let i = index(a)
+        assert i < self.words.len
+        self.words[i]
+    }
+    fn can(self, a: u64) -> bool
+        requires well(self)
+        ensures result == (self.look(a) & 1 != 0)
+    {
+        let w = self.look(a)
+        assert w == self.words[index(a)]
+        w & 1 != 0
+    }
+    fn put(mut self, a: u64, w: u64)
+        requires well(self) && w & 0xf00 == 0
+        ensures well(self) && self.look(a) == w
+        ensures forall b in 0..512usize: b != index(a) implies self.words[b] == old(self).words[b]
+    {
+        ghost let was = self
+        let i = index(a)
+        self.words[i] = w
+        assert self.words.len == was.words.len
+        assert forall b in 0..512usize: b != i implies self.words[b] == was.words[b]
+        assert self.look(a) == w
+    }
+    fn two(mut self, a: u64, b: u64)
+        requires well(self) && index(a) != index(b)
+        ensures well(self) && self.look(a) == 1 && self.look(b) == 2
+    {
+        self.put(a, 1)
+        assert self.look(a) == 1
+        self.put(b, 2)
+        assert self.words[index(a)] == 1
+        assert self.look(a) == 1
+        assert self.can(a)
+        assert !self.can(b)
+    }
+    fn many(mut self, a: u64, b: u64, c: u64)
+        requires well(self) && index(a) != index(b) && index(b) != index(c) && index(a) != index(c)
+        ensures well(self) && self.look(a) == 1 && self.look(b) == 2 && self.look(c) == 3
+    {
+        self.put(a, 1)
+        self.put(b, 2)
+        self.put(c, 3)
+        assert self.look(a) == 1
+        assert self.look(b) == 2
+        assert self.look(c) == 3
+        self.put(a, 1)
+        assert self.look(b) == 2
+        self.put(b, 2)
+        assert self.look(c) == 3
+    }
+}
+fn main() {}

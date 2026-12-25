@@ -303,7 +303,16 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
         Rule::Joined(t, second) => {
             let (high, low) = (b.ar.arg(t, second as usize), b.ar.arg(t, !second as usize));
             let Some(end) = b.ar.lowest_bit(high) else { return vec![Arena::TRUE] };
-            let (end, both) = (b.k(end), b.ar.add(high, low));
+            let (least, most) = b.ar.range(low);
+            let fits = least >= 0 && most < end;
+            let end = b.k(end);
+            let high = if fits && b.ar.op(high) == Op::Wrap {
+                let part = b.ar.div(high, end);
+                b.ar.mul(end, part)
+            } else {
+                high
+            };
+            let both = b.ar.add(high, low);
             b.when_nonneg(low).when_lt(low, end).eq(t, both);
         }
         Rule::Bit(half, u, part) => {
