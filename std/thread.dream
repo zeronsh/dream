@@ -488,6 +488,7 @@ pub struct Threads<E> {
 }
 
 impl<E> Threads<E> {
+    @lang("Threads.start")
     @parallel
     @keeps
     pub fn start(mut self, body: once fn() fails E) {
@@ -575,6 +576,7 @@ pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T
     value
 }
 
+@lang("thread.outside")
 @parallel
 pub fn outside<T, E>(body: once fn() -> T fails E) -> T
     needs Io

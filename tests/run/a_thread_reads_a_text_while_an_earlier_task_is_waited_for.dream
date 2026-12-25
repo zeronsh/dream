@@ -1,0 +1,28 @@
+use std.thread.threads
+
+fn ask(mine: str, go: Channel<i64>, ch: Channel<String>) -> String
+    needs Alloc, Io
+{
+    threads(|mut t| {
+        t.start(|| { assert mine.len > 3 })
+        go.send(6) else {}
+        (ch.receive() else { None }).unwrap()
+    })
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    let go: Channel<i64> = Channel.new(1)
+    let ch: Channel<String> = Channel.new(1)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            let n = (go.receive() else { None }).or(0)
+            ch.send("got {n + 1}".to_string()) else {}
+        })
+        tasks.spawn(|| {
+            Io.yield() else {}
+            Out.println(ask("a text of mine {ch.len()} and more", go, ch))
+        })
+    })
+}

@@ -935,6 +935,30 @@ fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build(
 }
 
 #[test]
+fn a_text_that_begins_and_ends_to_reach_a_thread_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-texts-of-threads");
+    let main = |uses: &str, deep: &str, more: &str| {
+        format!("use std.task.TaskIo\n{uses}\ntrait Reads {{\n    fn read(self, text: str) -> usize\n        needs Io\n}}\n\nstruct Calm {{}}\nimpl Reads for Calm {{\n    fn read(self, text: str) -> usize\n        needs Io\n    {{\n        Io.yield() else {{}}\n        text.len\n    }}\n}}\n\nstruct Other {{}}\n{more}\nfn deep(text: str) -> usize\n    needs Io\n{{\n    {deep}\n}}\n\nfn middle<R: Reads>(of: R, text: str) -> usize\n    needs Io\n{{\n    deep(text) + of.read(text)\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n    provide Io = TaskIo.new()\n    let n = Io.map([3u32, 1, 2], 3, |n| middle(Calm {{}}, \"a text of {{n}}\")) catch {{ _ => return }}\n    Out.println(\"{{n:?}}\")\n}}\n")
+    };
+    let uses = "use std.thread.outside\n";
+    let also = "fn also() -> usize\n    needs Io\n{\n    outside(|| 3)\n}\n";
+    let of_a_trait = "impl Reads for Other {\n    fn read(self, text: str) -> usize\n        needs Io\n    {\n        outside(|| text.len)\n    }\n}\n";
+    let plain = main("", "text.len", "");
+    let reaches = main(uses, "outside(|| text.len)", "");
+    let steps = [&plain, &reaches, &plain, &main(uses, "text.len", also), &main(uses, "outside(|| text.len)", also), &main(uses, "text.len", also), &main(uses, "text.len", of_a_trait), &plain];
+    for how in &MODES[..2] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.to_string())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
     let dir = fresh("edits-no-more-c");
     let main = |body: &str| format!("fn main()\n    needs Out\n{{\n    {body}\n    Out.println(\"a\")\n}}\n");

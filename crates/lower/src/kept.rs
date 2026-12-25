@@ -336,7 +336,7 @@ impl Kept {
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
         let mut cx = Cx::with(p, bodies, sources, opts, self.lang.again(p), self.shared.clone(), t);
-        if calls_what_is_gone(&cx) {
+        if calls_what_is_gone(&cx) || cx.lends_texts_anew(&changed) {
             return None;
         }
         cx.omits.is_on = true;

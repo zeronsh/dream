@@ -1,3 +1,4 @@
+use std.alloc.Arena
 use std.intrinsics.{
     int_to_ptr, loose_cast, on_wasm, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
     thread_ptr
@@ -298,6 +299,10 @@ pub fn fmt_to_string(start: ptr<u8>) -> String
     fmt_release(start)
     s
 }
+
+@lang("fmt.texts")
+@internal
+pub fn fmt_texts() -> Arena { Arena.new(STEP) }
 
 @lang("fmt.begin_in")
 @inline

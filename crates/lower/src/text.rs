@@ -55,11 +55,42 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return f(self);
         }
         let start = self.thread_word(OTHER_WORD);
-        self.push_scope(Scope::Scratch { start });
+        let apart = self.texts_apart(e);
+        self.push_scope(Scope::Scratch { start, apart });
         let r = f(self);
         self.scopes.pop();
-        self.release_scratch(start);
+        self.end_texts(start, apart);
         r
+    }
+    pub fn texts_apart(&mut self, e: ExprId) -> Option<Addr> {
+        if self.b.dead() || !self.lends_texts(e) {
+            return None;
+        }
+        let record = self.memory_of_texts(Addr::ptr(Value::NONE)).ty;
+        let rl = self.lay(record);
+        let at = self.temp(rl).kept();
+        let (hl, off) = (rl.fields()[0].lay, rl.fields()[0].off);
+        let out = self.frames[self.fr].out;
+        let made = self.call_def(self.cx.lang.fmt_texts, &[], vec![], hl, Some(at.add(off)), out);
+        if !self.b.dead() {
+            self.put(at.add(off), made, hl);
+        }
+        Some(at)
+    }
+    pub fn end_texts(&mut self, start: Value, apart: Option<Addr>) {
+        if let Some(at) = apart
+            && !self.b.dead()
+        {
+            let node = self.memory_of_texts(at);
+            self.release_handler(Ty::tuple(&[node.service, node.ty]), at);
+        }
+        self.release_scratch(start);
+    }
+    fn memory_of_texts(&self, at: Addr) -> EnvNode {
+        let lang = &self.cx.lang;
+        let service = Ty::new(TyKind::Service(lang.alloc, &[]));
+        let ty = self.cx.handler_type(service, Ty::adt(lang.arena, &[]), &|_| None);
+        EnvNode { service, ty, addr: Some(at), parent: NO_ENV }
     }
 
     fn pieces(&mut self, parts: List<InterpPart>) -> Vec<Piece> {
@@ -460,7 +491,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let start = self.begin_text();
         self.append(pieces);
-        if scratch {
+        let apart = self.scopes.iter().rev().find_map(|s| if let Scope::Scratch { apart, .. } = s { Some(*apart) } else { None }).flatten();
+        if scratch && apart.is_none() {
             return Place::Val(self.end_text(start));
         }
         if self.b.dead() {
@@ -471,8 +503,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let sl = self.lay(Ty::adt(self.cx.lang.string, &[]));
         let out = self.frames[self.fr].out;
         let op = Operand { place: Place::Val(Vals::of(&[p])), lay: pl, mode: Mode::Read };
-        let s = self.call_def(self.cx.lang.fmt_to_string, &[], vec![op], sl, if l.ty == sl.ty { dst } else { None }, out);
-        if l.ty == sl.ty {
+        let is_whole = !scratch && l.ty == sl.ty;
+        let to = if is_whole { dst } else { None };
+        let s = match apart.filter(|_| scratch) {
+            Some(at) => self.call_with(self.cx.lang.fmt_to_string, &[], vec![op], vec![self.memory_of_texts(at)], sl, to, out),
+            None => self.call_def(self.cx.lang.fmt_to_string, &[], vec![op], sl, to, out),
+        };
+        if is_whole {
             return s;
         }
         let (b, bl) = self.field(s, sl, 0);
