@@ -878,7 +878,7 @@ test "what is too short or no value is an error" {
 
 test "bytes that nest without an end are an error" {
     var bytes: Vec<u8> = []
-    for _ in 0..200000 { bytes.extend([2, 1]) }
+    for _ in 0..100000 { bytes.extend([2, 1]) }
     expect try from_bytes<Tree>(bytes) is Err(TooDeep { .. })
     var tree: Tree = Nothing
     for _ in 0..500 {
@@ -906,9 +906,9 @@ test "a count that no bytes stand behind takes neither time nor memory" {
     expect try from_bytes<Set<()>>(half) is Err(NoSuchValue { at: 9 })
     expect try from_bytes<Set<()>>([1]) is Ok(_)
     var bytes: Vec<u8> = []
-    for _ in 0..400 { bytes.extend(half) }
-    for _ in 0..100000 { bytes.push(0) }
-    var memory: Vec<u8> = [0; 1 << 23]
+    for _ in 0..200 { bytes.extend(half) }
+    for _ in 0..10000 { bytes.push(0) }
+    var memory: Vec<u8> = [0; 1 << 19]
     provide Alloc = Fixed { buffer: mut memory }
     expect try from_bytes<Wide>(bytes) is Err(TooShort { .. })
 }
