@@ -5,20 +5,20 @@ stat_beside 700 close fstat openat2
 stat_missing 45 faccessat2
 stat_open 53 fstat
 read_at_64 51 pread
-load_small 510 close fstat openat read
-save_small 163 close openat write
-append 165 close openat write
-write_synced 180 pwritev2
-cat 660 close fstat openat read write
-copy_small 400 close*2 copy_file_range fstat*2 openat*2
-copy_empty 540 close*2 fstat*2 openat*2 read
+load_small 480 close fstat openat read
+save_small 159 close openat write
+append 160 close openat write
+write_synced 163 pwritev2
+cat 620 close fstat openat read write
+copy_small 430 close*2 copy_file_range fstat*2 openat*3
+copy_empty 590 close*2 fstat*2 openat*3 read
 create_remove 180 close openat unlink
 rename 265 rename*2
 folder 157 mkdir rmdir
 folders 4500 close*4 getdents*4 mkdir*6 newfstatat*3 openat*4 rmdir unlinkat*3
 list 20600 close getdents openat
-walk 7300 close*4 getdents*4 openat*4
-read_line 790 close openat read*2
+walk 7000 close*4 getdents*4 openat*4
+read_line 710 close openat read*2
 now 200
 recent 80
 random_16 34 getrandom

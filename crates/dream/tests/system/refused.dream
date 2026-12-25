@@ -1,0 +1,103 @@
+use std.os.{File, Writer}
+use std.task.TaskIo
+use std.time.seconds
+
+fn data() -> Vec<u8>
+    needs Alloc
+{
+    (0..150_000usize).map(|i| (i % 251) as u8).collect()
+}
+
+fn write_in_parts(file: File, bytes: [u8])
+    needs Fs
+    fails IoError
+{
+    let half = bytes.len / 2
+    Fs.write_all(file, bytes[..half])?
+    Fs.write_all(file, bytes[half..])?
+}
+
+fn through_a_writer(bytes: [u8])
+    needs Fs, Alloc
+    fails IoError
+{
+    var out = Writer.create("file")?
+    for piece in bytes.chunks(1000) {
+        out.write_bytes(piece) catch {
+            e => {
+                let _ = try out.close()
+                fail e
+            }
+        }
+    }
+    out.close()?
+}
+
+fn to_places(file: File, bytes: [u8])
+    needs Fs
+    fails IoError
+{
+    let (a, b) = (bytes[..50_000], bytes[50_000..])
+    Fs.write_synced(file, [b[..40_000], b[40_000..]], position: Some(50_000))?
+    var at = 0usize
+    while at < a.len {
+        let n = Fs.write_to(file, at as u64, a[at..])?
+        if n == 0 { fail NoSpace }
+        at += n
+    }
+    Fs.sync_data(file)?
+}
+
+fn finished(write: fn(File) fails IoError)
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open("file", Write)?
+    let written = try write(file)
+    let closed = try Fs.finish(move file)
+    written?
+    closed?
+}
+
+fn perform(what: str)
+    needs Fs, Alloc
+    fails IoError
+{
+    let bytes = data()
+    match what {
+        "save" => Fs.save("file", bytes)?
+        "append" => Fs.append_text("log", "one more line\n")?
+        "copy" => Fs.copy("input", "file")?
+        "copy_over" => Fs.copy("input", "old")?
+        "replace" => Fs.replace("old", bytes)?
+        "replace_new" => Fs.replace("file", bytes)?
+        "parts" => finished(|file| write_in_parts(file, bytes)?)?
+        "synced" => finished(|file| {
+            write_in_parts(file, bytes)?
+            Fs.sync(file)?
+        })?
+        "writer" => through_a_writer(bytes)?
+        "places" => finished(|file| to_places(file, bytes)?)?
+        "end" => finished(
+            |file| Fs.write_synced(file, [bytes[..10], bytes[10..100_000], bytes[100_000..]])?
+        )?
+        _ => panic("no such work")
+    }
+}
+
+fn told(what: str)
+    needs Fs, Alloc, Out
+{
+    match try perform(what) {
+        Ok(_) => Out.print("done")
+        Err(e) => Out.print("told {e:?}")
+    }
+}
+
+fn main(args: [str])
+    needs Fs, Alloc, Out
+{
+    if args[2] == "alone" { return told(args[1]) }
+    provide Io = if args[2] == "ring" { TaskIo.new() } else { TaskIo.on_epoll() }
+    Io.race(|| told(args[1]), || Io.sleep(seconds(1000)) else {})
+}

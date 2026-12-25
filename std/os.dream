@@ -25,7 +25,9 @@ use std.space.{LONGEST_PATH, SystemPath}
 use std.room.Space as Blank
 use std.string.String
 use std.sys
-use std.task.{forget_fd, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for, works_alone}
+use std.task.{
+    forget_fd, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for, works_alone
+}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
@@ -241,7 +243,7 @@ fn run(request: Request) -> usize
     fails IoError
 {
     let done = attempt(request)
-    if done < 0 { return run_when_ready(request, done)? }
+    if done < 0 { return run_when_ready(request.again(), done)? }
     done as usize
 }
 
@@ -284,7 +286,7 @@ fn read_again(fd: usize, at: usize, len: usize, failed: isize) -> usize
 }
 
 fn attempt_rarely(request: Request) -> isize {
-    if !works_alone() { return wait_for(request) }
+    if !works_alone() { return wait_for(request.again()) }
     loop {
         let done = request.rarely()
         if done != sys.INTERRUPTED { return done }
@@ -301,7 +303,7 @@ fn run_rarely(request: Request) -> usize
 
 @inline
 fn attempt(request: Request) -> isize {
-    if !works_alone() { return wait_for(request) }
+    if !works_alone() { return wait_for(request.again()) }
     loop {
         let done = request.directly()
         if done != sys.INTERRUPTED { return done }
@@ -541,6 +543,11 @@ pub service Fs {
         fail NotFound
     }
     fn close(move file: File)
+    fn finish(move file: File)
+        fails IoError
+    {
+        Fs.close(move file)
+    }
     fn read(file: File, mut into: [u8]) -> usize
         fails IoError
         ensures result <= into.len
@@ -614,7 +621,8 @@ pub service Fs {
         let (file, fresh) = open_beside(path, before)?
         let written = try write(file)
         let settled = if written is Ok(_) { try settle(file, before) } else { Ok(()) }
-        Fs.close(move file)
+        let closed = try Fs.finish(move file)
+        let settled = if settled is Ok(_) { closed } else { settled }
         let moved = if written is Ok(_) && settled is Ok(_) {
             try Fs.put_in_place(fresh, path)
         } else {
@@ -899,9 +907,7 @@ pub service Fs {
     fn write_text(path: str, text: str)
         fails IoError
     {
-        let file = Fs.open(path, Write)?
-        defer Fs.close(move file)
-        Fs.write_all(file, text.bytes())?
+        Fs.save(path, text.bytes())?
     }
     fn exists(path: str) -> bool {
         try Fs.info(path) is Ok(_)
@@ -923,26 +929,26 @@ pub service Fs {
     fn save(path: str, bytes: [u8])
         fails IoError
     {
-        let file = Fs.open(path, Write)?
-        defer Fs.close(move file)
-        Fs.write_all(file, bytes)?
+        write_and_finish(Fs.open(path, Write)?, bytes, path)?
     }
     fn append_text(path: str, text: str)
         fails IoError
     {
-        let file = Fs.open(path, Append)?
-        defer Fs.close(move file)
-        Fs.write_all(file, text.bytes())?
+        write_and_finish(Fs.open(path, Append)?, text.bytes(), path)?
     }
     fn copy(from: str, to: str)
         fails IoError
     {
         let source = Fs.open(from)?
         defer Fs.close(move source)
-        if try Fs.info(to) is Ok(there) && Fs.info(from)?.is_same_file(there) { return }
+        let there = try Fs.info(to)
+        if there is Ok(there) && Fs.info(from)?.is_same_file(there) { return }
         let target = Fs.open(to, Write)?
-        defer Fs.close(move target)
-        Fs.pour(source, target)?
+        let poured = try Fs.pour(source, target)
+        let closed = try Fs.finish(move target)
+        if there is Err(_) && (poured is Err(_) || closed is Err(_)) { forget_name(to) }
+        poured?
+        closed?
     }
     fn pour(from: File, to: File, most: u64 = u64.MAX) -> u64
         fails IoError
@@ -1240,8 +1246,10 @@ impl Writer {
         fails IoError
     {
         let Writer { file, block } = move self
-        defer Fs.close(move file)
-        Fs.write_all(file, block)?
+        let written = try Fs.write_all(file, block)
+        let closed = try Fs.finish(move file)
+        written?
+        closed?
     }
 }
 
@@ -1301,6 +1309,16 @@ fn beside(path: str, number: u64) -> String
     let name = file_name(path).or("")
     if name.len <= LONGEST_KEPT { return "{path}.{number:x}" }
     join(parent(path).or(""), ".{number:x}")
+}
+
+fn write_and_finish(move file: File, bytes: [u8], path: str)
+    needs Fs
+    fails IoError
+{
+    let written = try Fs.write_all(file, bytes)
+    let closed = try Fs.finish(move file)
+    let done = if written is Ok(_) { closed } else { written }
+    done catch { e => fail blamed_on(path, e) }
 }
 
 fn folder_of(path: str) -> str {
@@ -1585,6 +1603,11 @@ fn name_of_attribute(name: str) -> SystemPath
 }
 
 impl OsFs {
+    fn forget_part(self, path: str, made: Option<Info>) {
+        let there = self.link_info(path) else { return }
+        if made is Some(made) && !made.is_same_file(there) { return }
+        self.remove(path) else {}
+    }
     fn create_missing_dirs(self, path: str)
         fails IoError
     {
@@ -1723,6 +1746,21 @@ fn copy_all(source: File, target: File, about: Info, is_file: bool, had: u64)
         pour(source, target, u64.MAX, true)?
     }
     if !on_macos() && had > copied { Fs.cut(target, copied)? }
+}
+
+fn copy_into(source: File, target: File, about: Info, before: Info)
+    fails (IoError, bool)
+{
+    if before.is_same_file(about) { return }
+    let had = if before.kind is Regular { before.size } else { 0 }
+    copy_all(source, target, about, before.kind is Regular, had) catch {
+        e => {
+            provide Fs = OsFs {}
+            let is_begun = sys.place_in(target.fd as usize) != 0
+            if before.kind is Regular && is_begun { Fs.cut(target, 0) else {} }
+            fail (e, e is NoSpace | FileTooLarge | BrokenPipe)
+        }
+    }
 }
 
 fn stretch_from(fd: usize, at: usize, of_data: bool) -> isize {
@@ -2057,27 +2095,36 @@ impl Fs for OsFs {
         let about = self.info_of(source) catch { e => fail blamed_on(from, e) }
         if about.kind is Directory { fail blamed_on(from, IsADirectory) }
         if on_macos() && self.clone(from, to) { return }
-        let (linux, bsd) = (0o2000101u32, 0x100_0201u32)
         let place = SystemPath.of(to.bytes())?
-        let fd = run_on(Request {
-            code: OPEN,
-            fd: HERE,
-            at: place.address(),
-            len: (about.mode & 0o777) as usize,
-            flags: if on_bsd() { bsd } else { linux }
-        })?
-        let target = file_beside_the_streams(fd)?
-        defer self.close(move target)
-        let before = self.info_of(target) catch { e => fail blamed_on(to, e) }
-        if before.is_same_file(about) { return }
-        let had = if before.kind is Regular { before.size } else { 0 }
-        copy_all(source, target, about, before.kind is Regular, had) catch {
-            e => {
-                if had > 0 { let _ = try self.cut(target, 0) }
-                let is_of_target = e is NoSpace | FileTooLarge | BrokenPipe
-                fail blamed_on(if is_of_target { to } else { from }, e)
+        let open = |others: u32| {
+            let (linux, bsd) = (0o2000101u32, 0x100_0201u32)
+            Request {
+                code: OPEN,
+                fd: HERE,
+                at: place.address(),
+                len: (about.mode & 0o777) as usize,
+                flags: others | if on_bsd() { bsd } else { linux }
             }
         }
+        const ONLY_NEW: u32 = 0o200
+        const ONLY_NEW_ON_BSD: u32 = 0x800
+        const EXISTS: isize = -17
+        let opened = attempt(open(if on_bsd() { ONLY_NEW_ON_BSD } else { ONLY_NEW }))
+        let is_ours = opened != EXISTS
+        let fd = if opened >= 0 { opened as usize } else { run_on(open(0))? }
+        let target = file_beside_the_streams(fd)?
+        let before = try self.info_of(target)
+        let copied = match before {
+            Ok(before) => try copy_into(source, target, about, before)
+            Err(e) => Err((e, true))
+        }
+        let closed = try self.finish(move target)
+        let (error, is_of_target) = match copied {
+            Err(failed) => failed
+            Ok(_) => if closed is Err(e) { (e, true) } else { return }
+        }
+        if is_ours { self.forget_part(to, before.ok()) }
+        fail blamed_on(if is_of_target { to } else { from }, error)
     }
     fn pour(self, from: File, to: File, most: u64) -> u64
         fails IoError
@@ -2106,6 +2153,13 @@ impl Fs for OsFs {
         let File { fd } = move file
         forget_fd(fd)
         sys.close(fd as usize)
+    }
+    fn finish(self, move file: File)
+        fails IoError
+    {
+        let File { fd } = move file
+        forget_fd(fd)
+        check(sys.close(fd as usize))?
     }
     fn read(self, file: File, mut into: [u8]) -> usize
         fails IoError
