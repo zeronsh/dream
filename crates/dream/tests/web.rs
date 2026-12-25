@@ -64,6 +64,17 @@ fn a_type_of_a_program_lives_between_the_calls_of_a_page() {
 }
 
 #[test]
+fn nothing_goes_on_after_a_panic_that_a_page_caught() {
+    for more in [&["-O"][..], &[]] {
+        let dir = scratch(if more.is_empty() { "nested-plain" } else { "nested" });
+        std::fs::copy(repository().join("tests/web/nested_page.js"), dir.join("nested_page.js")).unwrap();
+        build(&repository().join("tests/web/nested.dream"), &dir.join("nested.wasm"), more);
+        node("nested.mjs", &[&dir]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
 fn what_cannot_cross_is_refused() {
     let dir = scratch("refused");
     let cases = [

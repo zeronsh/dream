@@ -2,6 +2,13 @@ border.risky: agreed()
 border.say: agreed()
 border.shown: agreed()
 border.soften: C passes what the parameters say
+nested.ask_calm: C passes what the parameters say
+nested.ask_risky: C passes what the parameters say
+nested.calm: agreed()
+nested.change: C passes what the parameters say
+nested.done: agreed()
+nested.halves: C passes what the parameters say
+nested.risky: agreed()
 services.fails_later: agreed()
 services.later: agreed()
 services.nothing_later: agreed()

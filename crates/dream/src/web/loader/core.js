@@ -28,6 +28,7 @@ class Program {
   lent = 0
   given = undefined
   failure = null
+  left = null
   problem = null
   answers = new Map()
 
@@ -139,7 +140,7 @@ class Program {
     this.used = this.room === room ? used : this.room
   }
   leave() {
-    if (this.failure !== null) throw new Failure(this.failure)
+    if (this.failure !== null) throw this.left = new Failure(this.failure)
   }
   taken() {
     const given = this.given
@@ -149,10 +150,23 @@ class Program {
   tried(work) {
     this.problem = null
     try {
-      return work()
+      return this.still(work())
     } catch (problem) {
+      this.still()
       this.problem = problem ?? new Error("nothing was thrown")
       return 0
+    }
+  }
+  still(value) {
+    if (this.broken !== null) throw this.broken
+    return value
+  }
+  back_in(at, ...given) {
+    this.still()
+    try {
+      return this.table.get(at)(...given)
+    } catch (problem) {
+      throw this.breaks(problem)
     }
   }
   later(ticket, tells, work) {
@@ -184,10 +198,15 @@ class Program {
     }
   }
   breaks(problem) {
-    if (!(problem instanceof Failure)) this.stop(problem)
+    if (problem !== this.left) {
+      this.stop(problem)
+      this.broken ??= problem
+    }
+    this.left = null
     return problem
   }
   stop(problem) {
+    problem ??= new Error("nothing was thrown")
     if (!(problem instanceof Exit)) this.broken ??= problem
     if (this.ended) return
     this.ended = problem
@@ -209,8 +228,9 @@ class Program {
   }
 }
 
-class Exit {
+class Exit extends Error {
   constructor(code) {
+    super(`the program ended with ${code}`)
     this.code = code
   }
 }
@@ -221,6 +241,7 @@ const core = d => ({
   },
   write(channel, at, count) {
     d.say(channel, d.readers[channel].decode(d.bytes(at, count), { stream: true }))
+    d.still()
   },
   exit(code) {
     throw new Exit(code)
