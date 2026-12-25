@@ -1,0 +1,41 @@
+use std.alloc.Heap
+use std.cores.Cores
+use std.os.IoError
+use std.process.Proc
+use std.time.millis
+
+fn visit(i: usize) -> usize
+    needs Io
+    fails IoError
+{
+    provide Alloc = Heap {}
+    var v: Vec<u8> = [7u8; 900_000]
+    Io.sleep(millis((i % 3) as i64))?
+    v[i % 1000] = 1
+    v.len
+}
+
+fn large() -> usize {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for mb in [3usize, 6, 12, 24, 48] {
+        let block: Vec<u8> = [7u8; mb << 20]
+        sum += block[block.len - 1] as usize
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Out, Proc
+    fails IoError
+{
+    let before = Proc.memory()
+    if args[1] == "large" {
+        let sum = large()
+        Out.println("{sum} {(Proc.memory() -| before) >> 20}")
+        return
+    }
+    provide Io = Cores.new(8)
+    Io.each((0..12000usize).iter(), 24, |i| { let _ = visit(i)? })?
+    Out.println("35 {(Proc.memory() -| before) >> 20}")
+}

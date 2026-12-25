@@ -5,7 +5,7 @@ use std.intrinsics.{
     is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of, slice_ptr,
     switch_stack, thread_ptr
 }
-use std.alloc.empty_cache
+use std.alloc.{empty_cache, share_cache}
 use std.option.Option
 use std.orders
 use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
@@ -390,6 +390,7 @@ fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
     block.add(6).store(scratch + scratch_bytes / 2)
     block.add(SCRATCH_START_WORD).store(scratch)
     block.add(MIDDLE_WORD).store(scratch + scratch_bytes / 2)
+    share_cache()
     for word in INHERITED { block.add(word).store(thread_ptr().add(word).load()) }
     block.add(FIRST_WORD).store(first_block().address())
     block.add(MAPPED_WORD).store(base)

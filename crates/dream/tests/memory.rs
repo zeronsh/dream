@@ -120,6 +120,20 @@ fn a_text_without_room_ends_the_program_before_it_reaches_another() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
+    for mode in ["--debug", "--release"] {
+        let program = built("chunks", mode);
+        for (case, most) in [("workers", 48), ("large", 8)] {
+            let ran = ran_in(u64::MAX, &program, &[case]);
+            let said = String::from_utf8_lossy(&ran.stdout);
+            let held: Vec<u64> = said.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            assert!(ran.status.success() && held.len() == 2 && held[0] == 35 && held[1] <= most, "{mode} {case}: {} {said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+        }
+    }
+}
+
 #[test]
 fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
     for mode in ["--debug", "--release"] {

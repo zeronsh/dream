@@ -893,7 +893,16 @@ std.alloc.Arena.take_back: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 ==
 std.alloc.Arena.take_back_wiped: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.take_back_wiped: self.pos <= at || inside(int_to_ptr(at), self.pos - at)
 std.alloc.Cache.counts: ensures inside(result, 1) && ready(result, 1)
+std.alloc.Cache.exchange: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes) && aligned_to(chunk.at, CHUNK_HEADER)
+std.alloc.Cache.given_back: ensures inside(result, 1) && ready(result, 1)
+std.alloc.Cache.put: Spare keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
+std.alloc.Cache.put: inside(int_to_ptr(chunk), 1)
+std.alloc.Cache.put: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
+std.alloc.Cache.put: within(int_to_ptr(chunk), USED_MARK)
 std.alloc.Cache.rest: ensures inside(result, 1) && ready(result, 1)
+std.alloc.Cache.take_first: Rest keeps `aligned_to(at, CHUNK_HEADER)` when built
+std.alloc.Cache.take_first: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
+std.alloc.Cache.turn: ensures lasting(result, 1)
 std.alloc.Chunk.kept: ensures lasting(result, 1)
 std.alloc.Fixed.alloc: ensures owned(result, size)
 std.alloc.Fixed.grow: ensures inside(result, new)
@@ -972,22 +981,19 @@ std.alloc.block_at: ensures inside(result, size)
 std.alloc.block_at: ensures owned(result, size)
 std.alloc.cache_of: Cache keeps `aligned(at)` when built
 std.alloc.cache_of: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
+std.alloc.cache_of_all: Cache keeps `aligned(at)` when built
+std.alloc.cache_of_all: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
 std.alloc.cache_or_new: ensures result.at != 0 && within(int_to_ptr(result.at), 0)
-std.alloc.cached_chunk: ensures aligned_to(result, CHUNK_HEADER)
-std.alloc.cached_chunk: ensures result == 0 || mine(int_to_ptr(result), FIRST_CHUNK << class)
 std.alloc.chunk_size_for: ensures aligned(result) && (size > 2 * LARGEST || result >= size && result >= FIRST_CHUNK)
 std.alloc.dedicated_size_for: ensures aligned(result) && result >= size
 std.alloc.dedicated_size_for: ensures aligned(result) && result >= size
 std.alloc.drop_dedicated: found.chunk.at != 0 && mine(int_to_ptr(found.chunk.at), found.chunk.bytes()) && found.chunk.bytes() >= FIRST_CHUNK
-std.alloc.empty_cache_of: mine(int_to_ptr(chunk.at), FIRST_CHUNK << class)
-std.alloc.empty_cache_of: mine(int_to_ptr(rest.at), rest.bytes)
-std.alloc.empty_cache_of: mine(int_to_ptr(table), CACHE_BYTES)
-std.alloc.end_rest: aligned(table)
-std.alloc.end_rest: inside(rest, 1)
-std.alloc.end_rest: mine(int_to_ptr(ptr_load(rest)), ptr_load(ptr_add(rest, 1)))
-std.alloc.end_rest: ready(ptr_add(rest, 1), 1)
-std.alloc.end_rest: ready(rest, 1)
-std.alloc.end_rest: within(int_to_ptr(table), REST_SLOT)
+std.alloc.empty_cache_in: Cache keeps `aligned(at)` when built
+std.alloc.empty_cache_in: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
+std.alloc.empty_cache_in: mine(int_to_ptr(chunk.at), FIRST_CHUNK << class)
+std.alloc.empty_cache_in: mine(int_to_ptr(rest.at), rest.bytes)
+std.alloc.empty_cache_in: mine(int_to_ptr(table), CACHE_BYTES)
+std.alloc.empty_cache_of: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes) && aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.exercise_blocks: owned(old.at, old.size)
 std.alloc.exercise_blocks: power_of_two(8) && aligned_to(ptr_to_int(old.at), 8)
 std.alloc.exercise_blocks: ready(ptr_add(at, i), 1)
@@ -998,6 +1004,12 @@ std.alloc.exercise_phases: Vec keeps `ready(ptr, len)` when passed
 std.alloc.exercise_phases: owned(b.at, b.size)
 std.alloc.exercise_phases: owned(b.at, b.size)
 std.alloc.filled: alone(arena, 1)
+std.alloc.fitted: aligned(chunk)
+std.alloc.fitted: ensures result.0 == 0 || mine(int_to_ptr(result.0), result.1)
+std.alloc.fitted: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
+std.alloc.fitted: mine(int_to_ptr(chunk), size)
+std.alloc.fitted: mine(int_to_ptr(chunk), size)
+std.alloc.fitted: within(int_to_ptr(chunk), USED_MARK)
 std.alloc.give_all: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
 std.alloc.grow_dedicated: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
@@ -1011,22 +1023,15 @@ std.alloc.hole_of: Hole keeps `aligned(from)` when built
 std.alloc.hole_of: Hole keeps `from == 0 || lasting(int_to_ptr(from), 1)` when built
 std.alloc.is_zero: ready(ptr_add(p, i), 1)
 std.alloc.is_zero: within(p, i)
-std.alloc.lay_to_rest: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
-std.alloc.lay_to_rest: inside(place, 1)
-std.alloc.lay_to_rest: mine(int_to_ptr(rest.at), rest.bytes)
 std.alloc.marks_at: ensures lent(result, 1)
 std.alloc.next_batch: ensures lasting(result, 1)
 std.alloc.place_at: aligned(at)
 std.alloc.place_at: ensures lent(result, 1)
+std.alloc.share_chunk: chunk != 0 && mine(int_to_ptr(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
+std.alloc.share_chunk: mine(int_to_ptr(unwanted.at), unwanted.bytes)
 std.alloc.take_bytes: ensures result != 0 && chunk_size_for(size) >= size && mine(int_to_ptr(result), chunk_size_for(size))
-std.alloc.take_chunk: ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
+std.alloc.take_chunk: ensures result.0 != 0 && mine(int_to_ptr(result.0), result.1)
 std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
-std.alloc.wake_rest: aligned(chunk)
-std.alloc.wake_rest: ensures result.0 == 0 || mine(int_to_ptr(result.0), result.1)
-std.alloc.wake_rest: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
-std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
-std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
-std.alloc.wake_rest: within(int_to_ptr(chunk), USED_MARK)
 std.alloc.word_at: ensures lent(result, 1)
 std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
 std.android.leaves: ready(leave_cell(), 1)

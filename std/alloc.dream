@@ -14,6 +14,7 @@ use std.rt.panic
 use std.sync.{end_turn, take_turn}
 use std.sys
 use std.task.has_company
+use std.thread.first_block
 use std.traits.{Release, max, min}
 use std.vec.Vec
 use std.watch.forget
@@ -63,6 +64,8 @@ const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
 const WORKER_WORD: usize = 236
 const CACHE_WORD: usize = 8
+const FIRST_WORD: usize = 29
+const SHARED_CACHE_WORD: usize = 228
 const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
 const LINE: usize = 64
@@ -74,6 +77,10 @@ const LARGEST_WARM: usize = 134217728
 const MOST_TIMES_LARGER: usize = 8
 const REST_SLOT: usize = 64
 const COUNTS_SLOT: usize = 66
+const GIVEN_SLOT: usize = 80
+const TURN_SLOT: usize = 160
+const KEPT_BESIDE: usize = 2097152
+const LARGEST_BESIDE: usize = 1048576
 const MOST_KEPT: usize = 33554432
 const TIMES_REMEMBERED: usize = 32
 const LARGEST_WITH_ROOM: usize = 1048576
@@ -670,12 +677,15 @@ struct Rest {
     invariant aligned_to(at, CHUNK_HEADER)
 }
 
+impl Copy for Rest {}
+
 struct Counts {
     kept: usize
     learned: usize
-    given_back: usize
     chunks_taken: usize
 }
+
+const NOTHING: Rest = Rest { at: 0, bytes: 0 }
 
 impl Cache {
     fn counts(self) -> ptr<Counts>
@@ -684,11 +694,117 @@ impl Cache {
     {
         int_to_ptr<Spare>(self.at).add(COUNTS_SLOT).cast<Counts>()
     }
+    fn given_back(self, bytes: usize) -> ptr<usize>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        ensures inside(result, 1) && ready(result, 1)
+    {
+        int_to_ptr<usize>(self.at).add(GIVEN_SLOT + bytes.leading_zeros() as usize)
+    }
     fn rest(self) -> ptr<Rest>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
         ensures inside(result, 1) && ready(result, 1)
     {
         int_to_ptr<Spare>(self.at).add(REST_SLOT).cast<Rest>()
+    }
+    fn turn(self) -> ptr<u32>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Spare>(self.at).add(TURN_SLOT).cast<u32>()
+    }
+    fn has_room(self, bytes: usize) -> bool
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let counts = self.counts().peek()
+        let sure = if bytes > LARGEST_KEPT { 0 } else { MOST_KEPT }
+        counts.kept +% bytes <= sure +% counts.learned
+    }
+    fn count_kept(self, bytes: usize)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let kept = addr_of(self.counts().place().kept)
+        kept.store(kept.load() +% bytes)
+    }
+    fn count_taken(self, bytes: usize)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let counts = self.counts()
+        let (taken, learned) = (
+            counts.peek().chunks_taken +% bytes / FIRST_CHUNK,
+            counts.peek().learned
+        )
+        let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
+        if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
+        addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
+    }
+    @cold
+    @noinline
+    fn take(self, bytes: usize, wide: bool) -> (Rest, bool) {
+        if self.at == 0 { return (NOTHING, false) }
+        self.count_taken(bytes)
+        if bytes.is_power_of_two() {
+            for class in cache_slot(bytes)..CACHED_CLASSES {
+                let chunk = self.take_first(class)
+                if chunk.at != 0 { return (chunk, false) }
+                if !wide { break }
+            }
+        }
+        let rest = self.take_rest()
+        if rest.at == 0 || !can_rest(bytes) {
+            let given_back = self.given_back(bytes)
+            if given_back.load() >= bytes {
+                given_back.store(given_back.load() -% bytes)
+                let learned = addr_of(self.counts().place().learned)
+                learned.store(learned.load() +% bytes)
+            }
+        }
+        (rest, true)
+    }
+    fn put(self, chunk: usize, bytes: usize)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
+    {
+        self.count_kept(bytes)
+        let head = int_to_ptr<Spare>(self.at).add(cache_slot(bytes))
+        int_to_ptr<Spare>(chunk).store(head.load())
+        int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
+        head.store(Spare { at: chunk })
+    }
+    fn exchange(self, chunk: Rest) -> Rest
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0) && chunk.at != 0
+    {
+        var class = CACHED_CLASSES - 1
+        while class > cache_slot(chunk.bytes) {
+            let longer = self.take_first(class)
+            if longer.at != 0 {
+                self.put(chunk.at, chunk.bytes)
+                return longer
+            }
+            class -= 1
+        }
+        chunk
+    }
+    fn take_first(self, class: usize) -> Rest
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0) && class < CACHED_CLASSES
+    {
+        let head = int_to_ptr<Spare>(self.at).add(class)
+        let chunk = head.load().at
+        if chunk == 0 { return NOTHING }
+        let bytes = FIRST_CHUNK << class
+        head.store(int_to_ptr<Spare>(chunk).load())
+        let kept = addr_of(self.counts().place().kept)
+        kept.store(kept.load() -% bytes)
+        Rest { at: chunk, bytes }
+    }
+    fn take_rest(self) -> Rest
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let rest = self.rest().load()
+        if rest.at == 0 { return rest }
+        self.rest().store(NOTHING)
+        let kept = addr_of(self.counts().place().kept)
+        kept.store(kept.load() -% rest.bytes)
+        rest
     }
 }
 
@@ -702,11 +818,27 @@ fn cache_of(block: ptr<usize>) -> Cache
     Cache { at: block.add(CACHE_WORD).load() }
 }
 
+@inline
+fn cache_of_all() -> Cache {
+    Cache { at: if on_cores() { first_block().add(SHARED_CACHE_WORD).load() } else { 0 } }
+}
+
+@cold
+@noinline
 fn cache_or_new() -> Cache
     ensures result.at != 0 && within(int_to_ptr<u8>(result.at), 0)
 {
     if cache_here().at == 0 { thread_ptr().add(CACHE_WORD).store(map_memory(CACHE_BYTES)) }
     cache_here()
+}
+
+@internal
+pub fn share_cache() {
+    if !on_cores() { return }
+    let shared = first_block().add(SHARED_CACHE_WORD)
+    if shared.load() != 0 { return }
+    shared.store(cache_or_new().at)
+    thread_ptr().add(CACHE_WORD).store(0)
 }
 
 @cold
@@ -715,66 +847,21 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
 {
-    if bytes.is_power_of_two() {
-        let class = cache_slot(bytes)
-        for longer in class..CACHED_CLASSES {
-            let chunk = cached_chunk(longer)
-            if chunk != 0 { return (chunk, FIRST_CHUNK << longer as u32) }
-            if !wide { break }
-        }
+    var (found, rested) = cache_here().take(bytes, wide)
+    let shared = cache_of_all()
+    if found.at == 0 && shared.at != 0 {
+        take_turn(shared.turn())
+        (found, rested) = shared.take(bytes, wide)
+        end_turn(shared.turn())
     }
-    if can_rest(bytes) {
-        let (chunk, all) = wake_rest(bytes)
+    if found.at != 0 {
+        if !rested && found.bytes >= bytes { return (found.at, found.bytes) }
+        let (chunk, all) = fitted(found, bytes)
         if chunk != 0 { return (chunk, all) }
-    } else {
-        end_rest()
     }
-    learn(bytes)
     let last = used % LARGE_PAGE
     let plain = bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
     (if plain { map_plain(bytes) } else { map_memory(bytes) }, bytes)
-}
-
-fn learn(bytes: usize) {
-    let cache = cache_here()
-    if cache.at == 0 { return }
-    let counts = cache.counts()
-    count_taken(counts, bytes)
-    let given_back = counts.peek().given_back
-    if given_back < bytes { return }
-    addr_of(counts.place().learned).store(counts.peek().learned +% bytes)
-    addr_of(counts.place().given_back).store(given_back -% bytes)
-}
-
-fn count_taken(counts: ptr<Counts>, bytes: usize)
-    requires inside(counts, 1) && ready(counts, 1)
-{
-    let (taken, learned) = (
-        counts.peek().chunks_taken +% bytes / FIRST_CHUNK,
-        counts.peek().learned
-    )
-    let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
-    if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
-    addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
-}
-
-@noinline
-fn cached_chunk(class: usize) -> usize
-    requires class < CACHED_CLASSES
-    ensures aligned_to(result, CHUNK_HEADER)
-    ensures result == 0 || mine(int_to_ptr<u8>(result), FIRST_CHUNK << class)
-{
-    let cache = cache_here()
-    if cache.at == 0 { return 0 }
-    let head = int_to_ptr<Spare>(cache.at).add(class)
-    let chunk = head.load().at
-    if chunk != 0 {
-        head.store(int_to_ptr<Spare>(chunk).load())
-        let counts = cache.counts()
-        addr_of(counts.place().kept).store(counts.peek().kept -% (FIRST_CHUNK << class))
-        count_taken(counts, FIRST_CHUNK << class)
-    }
-    chunk
 }
 
 fn can_rest(bytes: usize) -> bool {
@@ -785,20 +872,15 @@ fn can_rest(bytes: usize) -> bool {
         !gives_memory()
 }
 
-fn wake_rest(bytes: usize) -> (usize, usize)
+fn fitted(found: Rest, bytes: usize) -> (usize, usize)
+    requires found.at != 0
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 == 0 || mine(int_to_ptr<u8>(result.0), result.1)
 {
-    let cache = cache_here()
-    if cache.at == 0 { return (0, bytes) }
-    let place = cache.rest()
-    let rest = place.load()
-    if rest.at == 0 { return (0, bytes) }
-    place.store(Rest { at: 0, bytes: 0 })
-    var (chunk, size) = (rest.at, rest.bytes)
-    if size != bytes && !on_bsd() {
+    var (chunk, size) = (found.at, found.bytes)
+    if can_rest(bytes) && size != bytes && !on_bsd() {
         (chunk, size) = (remap_memory(chunk, size, bytes), bytes)
-    } else if size < bytes || size / MOST_TIMES_LARGER > bytes {
+    } else if !can_rest(bytes) || size < bytes || size / MOST_TIMES_LARGER > bytes {
         unmap_memory(chunk, size)
         return (0, bytes)
     }
@@ -806,27 +888,21 @@ fn wake_rest(bytes: usize) -> (usize, usize)
     (chunk, size)
 }
 
-fn end_rest() {
-    let table = thread_ptr().add(CACHE_WORD).load()
-    if table == 0 { return }
-    let rest = int_to_ptr<usize>(table).add(REST_SLOT)
-    if rest.load() == 0 { return }
-    unmap_memory(rest.load(), rest.add(1).load())
-    rest.store(0)
+@inline
+fn enter_cache() -> Cache
+    ensures result.at != 0 && within(int_to_ptr<u8>(result.at), 0)
+{
+    let shared = cache_of_all()
+    if shared.at == 0 { return cache_or_new() }
+    take_turn(shared.turn())
+    shared
 }
 
-@cold
-@noinline
 fn lay_to_rest(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
 {
-    if !can_rest(bytes) { return unmap_memory(chunk, bytes) }
     if watch_table().address() != 0 { forget(chunk, bytes) }
-    let place = cache_or_new().rest()
-    let rest = place.load()
-    if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
-    if !on_macos() || bytes > LARGEST_WARM { sys.lend_pages(chunk, bytes) }
-    place.store(Rest { at: chunk, bytes })
+    share_chunk(chunk, bytes, false)
 }
 
 fn has_chunk(bytes: usize) -> bool {
@@ -871,21 +947,45 @@ fn give_chunk(chunk: usize, bytes: usize)
     requires aligned_to(chunk, CHUNK_HEADER)
 {
     if watch_table().address() != 0 { forget(chunk, bytes) }
-    let class = cache_slot(bytes)
-    if class >= CACHED_CLASSES || !bytes.is_power_of_two() { return lay_to_rest(chunk, bytes) }
-    let cache = cache_or_new()
-    let counts = cache.counts()
-    let kept = counts.peek().kept +% bytes
-    if kept > MOST_KEPT +% counts.peek().learned {
-        let given_back = addr_of(counts.place().given_back)
-        given_back.store(given_back.load() +% bytes)
-        return unmap_memory(chunk, bytes)
+    if cache_slot(bytes) >= CACHED_CLASSES || !bytes.is_power_of_two() {
+        return lay_to_rest(chunk, bytes)
     }
-    addr_of(counts.place().kept).store(kept)
-    let head = int_to_ptr<Spare>(cache.at).add(class)
-    int_to_ptr<Spare>(chunk).store(head.load())
-    int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
-    head.store(Spare { at: chunk })
+    if cache_of_all().at != 0 && bytes <= LARGEST_BESIDE {
+        let own = cache_or_new()
+        if own.counts().peek().kept +% bytes <= KEPT_BESIDE { return own.put(chunk, bytes) }
+    }
+    let cache = cache_here()
+    if cache.at != 0 && cache_of_all().at == 0 && cache.has_room(bytes) {
+        return cache.put(chunk, bytes)
+    }
+    share_chunk(chunk, bytes, true)
+}
+
+@cold
+@noinline
+fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
+{
+    var unwanted = Rest { at: chunk, bytes }
+    if in_lists || can_rest(bytes) {
+        let cache = enter_cache()
+        let has_room = cache.has_room(bytes)
+        if !has_room {
+            if in_lists { unwanted = cache.exchange(unwanted) }
+            let given_back = cache.given_back(unwanted.bytes)
+            given_back.store(given_back.load() +% unwanted.bytes)
+        } else if in_lists {
+            cache.put(chunk, bytes)
+            unwanted = NOTHING
+        } else {
+            unwanted = cache.take_rest()
+            if bytes > LARGEST_WARM { sys.lend_pages(chunk, bytes) }
+            cache.rest().store(Rest { at: chunk, bytes })
+            cache.count_kept(bytes)
+        }
+        if cache_of_all().at != 0 { end_turn(cache.turn()) }
+    }
+    if unwanted.at != 0 { unmap_memory(unwanted.at, unwanted.bytes) }
 }
 
 @internal
@@ -895,7 +995,25 @@ pub fn empty_cache() { empty_cache_of(thread_ptr()) }
 pub fn empty_cache_of(block: ptr<usize>)
     requires lasting(block, 256)
 {
-    let cache = cache_of(block)
+    let own = cache_of(block)
+    if on_cores() && block.add(FIRST_WORD).load() == 0 {
+        empty_cache_in(block.add(SHARED_CACHE_WORD))
+    } else if own.at != 0 && cache_of_all().at != 0 {
+        for class in 0..CACHED_CLASSES {
+            loop {
+                let chunk = own.take_first(class)
+                if chunk.at == 0 { break }
+                share_chunk(chunk.at, chunk.bytes, true)
+            }
+        }
+    }
+    empty_cache_in(block.add(CACHE_WORD))
+}
+
+fn empty_cache_in(word: ptr<usize>)
+    requires lasting(word, 1)
+{
+    let cache = Cache { at: word.load() }
     let table = cache.at
     if table == 0 { return }
     for class in 0..CACHED_CLASSES {
@@ -909,7 +1027,7 @@ pub fn empty_cache_of(block: ptr<usize>)
     let rest = cache.rest().load()
     if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
     unmap_memory(table, CACHE_BYTES)
-    block.add(CACHE_WORD).store(0)
+    word.store(0)
 }
 
 @raw
@@ -2330,7 +2448,8 @@ fn all_kept() -> usize {
     for class in 0..CACHED_CLASSES {
         sum += chunks_kept(FIRST_CHUNK << class) * (FIRST_CHUNK << class)
     }
-    expect cache_or_new().counts().peek().kept == sum
+    let cache = cache_or_new()
+    expect cache.counts().peek().kept == sum + at_rest().1
     sum
 }
 
@@ -2342,7 +2461,7 @@ test "what a thread keeps after a peak is bounded, what it needs again and again
             for _ in 0..1500 { Alloc.alloc(100000, 8).store(1) }
         }
         let kept = all_kept()
-        if round == 0 { expect kept <= MOST_KEPT && kept >= MOST_KEPT / 2 }
+        if round == 0 { expect kept <= MOST_KEPT && kept >= MOST_KEPT / 4 }
         if round > 1 { expect kept >= 150000000 }
     }
     empty_cache()
@@ -2372,6 +2491,41 @@ test "a thread forgets the peaks that it had to serve long ago" {
     empty_cache()
 }
 
+test "large blocks go back to the system when they were wanted only once" {
+    empty_cache()
+    {
+        provide Alloc = Heap {}
+        for size in [5.mib, 12.mib, 24.mib, 60.mib, 100.mib] {
+            let p = Alloc.alloc(size, 8)
+            p.add(size - 1).store(1)
+            Alloc.free(p, size, 8)
+        }
+    }
+    expect all_kept() == 0 && at_rest().0 == 0
+    for _ in 0..3 {
+        provide Alloc = Heap {}
+        let p = Alloc.alloc(100.mib, 8)
+        p.store(1)
+        Alloc.free(p, 100.mib, 8)
+    }
+    if !on_windows() { expect at_rest().1 >= 100.mib }
+    empty_cache()
+}
+
+test "an arena takes a longer chunk as it is" {
+    empty_cache()
+    for size in [1.mib, 64.mib] {
+        give_chunk(map_memory(size), size)
+        let (at, bytes) = take_chunk(size, size, false)
+        expect bytes == size
+        give_chunk(at, bytes)
+        let (longer, all) = take_chunk(size / 4, size / 4, true)
+        expect longer == at && all == size
+        unmap_memory(longer, all)
+    }
+    empty_cache()
+}
+
 fn at_rest() -> (usize, usize) {
     let rest = cache_or_new().rest()
     (rest.peek().at, rest.peek().bytes)
@@ -2380,7 +2534,7 @@ fn at_rest() -> (usize, usize) {
 test "the last large block that was given back serves the next one, whatever its size" {
     empty_cache()
     var last = 0usize
-    for size in [20.mib, 20.mib, 9.mib, 33.mib, 33.mib] {
+    for size in [20.mib, 20.mib, 20.mib, 9.mib, 9.mib, 33.mib, 33.mib, 33.mib] {
         provide Alloc = Arena(1.kib)
         Alloc.alloc(8, 8)
         let p = Alloc.alloc(size, 8)
@@ -2394,7 +2548,7 @@ test "the last large block that was given back serves the next one, whatever its
     expect at_rest().0 != 0 && at_rest().1 == 33.mib + 64.kib
     {
         provide Alloc = Heap {}
-        for size in [200.mib, 5.mib, 90.mib] {
+        for size in [200.mib, 5.mib, 90.mib, 200.mib, 5.mib, 90.mib, 200.mib, 5.mib, 90.mib] {
             let p = Alloc.alloc(size, 8)
             p.add(size - 1).store(3)
             Alloc.free(p, size, 8)
