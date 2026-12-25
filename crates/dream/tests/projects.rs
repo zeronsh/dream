@@ -523,24 +523,6 @@ fn fails(dir: &Path, args: &[&str], status: i32, says: &str) {
 const HELLO: &str = "fn main()\n    needs Out\n{\n    Out.println(\"hello\")\n}\n";
 
 #[test]
-fn a_command_line_that_names_too_little_or_too_much_ends_with_2() {
-    let dir = fresh("named");
-    std::fs::write(dir.join("main.dream"), HELLO).unwrap();
-    for args in [&["new"][..], &["new", ""], &["new", "a", "b"], &["add"], &["add", "html", "http"], &["remove"], &["reduce"], &["highlight", "main.dream", "main.dream"], &["update", "--commit=v1"]] {
-        fails(&dir, args, 2, "`dream help` shows how to use it");
-    }
-    assert!(!dir.join("dream.toml").exists() && !dir.join("src").exists());
-    fails(&dir, &["trust", "nowhere.dream"], 1, "no module `nowhere.dream`");
-    if Path::new("/dev/full").exists() {
-        for args in [&["help"][..], &["--version"], &["guide"], &["explain", "E0001"]] {
-            let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-            let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).stdout(full).output().unwrap();
-            assert!(o.status.code() == Some(1) && String::from_utf8_lossy(&o.stderr).contains("cannot be written"), "{args:?}: {o:?}");
-        }
-    }
-}
-
-#[test]
 fn clean_deletes_only_what_the_compiler_made() {
     let dir = fresh("cleaned");
     std::fs::write(dir.join("main.dream"), HELLO).unwrap();
@@ -580,6 +562,24 @@ fn a_program_never_takes_the_place_of_a_source_or_of_a_file_of_the_user() {
 }
 
 #[test]
+fn a_command_line_that_names_too_little_or_too_much_ends_with_2() {
+    let dir = fresh("named");
+    std::fs::write(dir.join("main.dream"), HELLO).unwrap();
+    for args in [&["new"][..], &["new", ""], &["new", "a", "b"], &["add"], &["add", "html", "http"], &["remove"], &["reduce"], &["highlight", "main.dream", "main.dream"], &["update", "--commit=v1"]] {
+        fails(&dir, args, 2, "`dream help` shows how to use it");
+    }
+    assert!(!dir.join("dream.toml").exists() && !dir.join("src").exists());
+    fails(&dir, &["trust", "nowhere.dream"], 1, "no module `nowhere.dream`");
+    if Path::new("/dev/full").exists() {
+        for args in [&["help"][..], &["--version"], &["guide"], &["explain", "E0001"]] {
+            let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+            let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).stdout(full).output().unwrap();
+            assert!(o.status.code() == Some(1) && String::from_utf8_lossy(&o.stderr).contains("cannot be written"), "{args:?}: {o:?}");
+        }
+    }
+}
+
+#[test]
 fn what_new_writes_is_formatted() {
     let dir = fresh("new_is_formatted");
     succeeds(&dir, &["new", "hello"]);
@@ -599,4 +599,8 @@ fn reduce_works_beside_folders_that_nobody_may_read_and_in_the_folder_for_passin
     let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["reduce", "bad.dream", "--", "dream", "check", "bad.dream"]).current_dir(&dir).env("TMPDIR", &dir).output().unwrap();
     std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("other"), "{o:?}");
+    fails(&dir, &["reduce", "bad.dream", "-o", "bad.dream", "--", "dream", "check", "bad.dream"], 1, "it stays as it is");
+    for _ in 0..2 {
+        succeeds(&dir, &["reduce", "bad.dream", "-o", "small.dream", "--", "dream", "check", "bad.dream"]);
+    }
 }
