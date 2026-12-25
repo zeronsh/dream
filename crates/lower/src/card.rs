@@ -191,8 +191,9 @@ impl<'a> Cx<'a> {
                     pictures += 1;
                 }
                 _ => {
+                    let size = pointee(p.ty).size as u32;
                     inputs.push(Input::Buffer { place: first + buffers, access: Access::Reads });
-                    sig.params.push(pointer);
+                    sig.params.push(Param { align_log2: size.trailing_zeros().min(2) as u8, ..pointer });
                     buffers += 1;
                 }
             }

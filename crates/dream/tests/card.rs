@@ -7,13 +7,13 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 3] = ["shaders", "shader_math", "shader_trouble"];
+const PROGRAMS: [&str; 4] = ["shaders", "shader_math", "shader_bytes", "shader_trouble"];
 
 #[test]
 fn functions_run_on_a_card() {
     let validates = std::path::Path::new("/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json").exists();
-    par_map(6, 3, |i| {
-        let (name, optimized) = (PROGRAMS[i % 3], i >= 3);
+    par_map(8, 3, |i| {
+        let (name, optimized) = (PROGRAMS[i % 4], i >= 4);
         let dir = folder(&format!("card-{i}"), &repository().join("tests/foreign/linux"));
         let file = format!("{name}.dream");
         if cfg!(target_os = "macos") {
@@ -25,7 +25,7 @@ fn functions_run_on_a_card() {
         let mut run = Command::new(dir.join("program"));
         run.current_dir(&dir);
         if validates {
-            run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation");
+            run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation").env("VK_LAYER_ENABLES", "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT");
         }
         let o = run.output().unwrap();
         let said = String::from_utf8_lossy(&o.stdout).into_owned();
