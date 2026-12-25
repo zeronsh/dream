@@ -129,7 +129,7 @@ impl Programs<'_> {
                 }
                 written.extend(made);
             }
-            store.commit().map_err(|e| format!("cannot write the definition store: {e}"))?;
+            crate::driver::keep(store, true);
         }
         let lost: Vec<String> = stale.iter().zip(&failed).filter(|x| *x.1).map(|x| x.0.output.file_name().unwrap_or_default().display().to_string()).collect();
         if !lost.is_empty() {

@@ -224,6 +224,7 @@ impl Results {
         let has_passed = |i: usize| if self.file.is_some() { states.get(i) == Some(&PASSED) } else { all_passed };
         let passed: Vec<Hash128> = self.keys.iter().enumerate().filter(|(i, k)| **k != Hash128::default() && has_passed(*i)).map(|(_, k)| *k).collect();
         passed.iter().filter(|k| self.store.get(**k).is_none()).for_each(|k| self.store.put(*k, &[1]));
-        self.store.commit().map_err(|e| format!("cannot write the definition store: {e}"))
+        crate::driver::keep(self.store, true);
+        Ok(())
     }
 }

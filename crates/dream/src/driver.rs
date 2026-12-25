@@ -602,11 +602,18 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps:
         let records = if matches!(built, Built::Programs(_)) { keys } else { &keys[..1] };
         records.iter().for_each(|key| fingerprint::record(&store, *key, began, &diagnostics::shown(failed), &stamps, &written));
     }
-    let committed = store.commit().map_err(|e| format!("cannot write the definition store: {e}"));
-    if matches!(built, Built::Program(_) | Built::Library(_)) {
-        committed?;
-    }
+    let says_so = matches!(built, Built::Program(_) | Built::Library(_));
+    keep(store, says_so);
     Ok(built)
+}
+
+pub fn keep(store: Store, says_so: bool) {
+    let place = store.path().to_owned();
+    if let Err(e) = store.commit()
+        && says_so
+    {
+        diagnostics::remark(&format!("nothing is kept for the next build: cannot write {}: {e}", place.display()));
+    }
 }
 
 fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &dream_ast::Ast, sources: &SourceMap) {

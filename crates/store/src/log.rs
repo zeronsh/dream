@@ -104,6 +104,10 @@ impl Store {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn size(&self) -> u64 {
         self.snapshot.as_ref().map_or(0, |s| s.commit.end)
     }
@@ -118,7 +122,7 @@ impl Store {
             Some(s) => s.file.try_clone()?,
             None => match OpenOptions::new().read(true).write(true).open(&path) {
                 Ok(file) => file,
-                Err(e) if e.kind() == ErrorKind::NotFound => return replace(&path, identity, None, &[], &pending, limit),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => return replace(&path, identity, None, &[], &pending, limit),
                 Err(e) => return Err(e),
             },
         };

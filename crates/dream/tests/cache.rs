@@ -139,3 +139,31 @@ fn an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_i
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+#[cfg(unix)]
+fn a_cache_that_cannot_be_used_or_written_does_not_stop_a_build() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("closed-cache");
+    let cache = dir.join(".dream");
+    let _ = std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o755));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dream = |how: &[&str], n: i64| {
+        std::fs::write(dir.join("main.dream"), format!("fn main() needs Out {{ Out.println(\"{{{n} + 1}}\") }}\n\ntest \"a\" {{ assert {n} > 0 }}\n")).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").current_dir(&dir).output().unwrap();
+        assert!(run.status.success(), "{how:?}: {}", String::from_utf8_lossy(&run.stderr));
+        String::from_utf8_lossy(&run.stderr).into_owned()
+    };
+    dream(&["run"], 1);
+    dream(&["test"], 1);
+    std::fs::set_permissions(cache.join("store"), PermissionsExt::from_mode(0)).unwrap();
+    assert!(["run", "test"].iter().all(|how| !dream(&[how], 2).contains("cannot write")));
+    std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(cache.join("store"), PermissionsExt::from_mode(0o444)).unwrap();
+    let is_everybody = std::fs::write(cache.join("tried"), "").is_ok();
+    let said = dream(&["build", "-o", "program"], 3);
+    assert!(is_everybody || said.contains("nothing is kept for the next build: cannot write "), "{said}");
+    std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

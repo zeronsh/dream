@@ -32,7 +32,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     crate::driver::check_that_no_source_is_lost(o, input, &output)?;
     generate::executable(o, &module, &SourceMap::default(), store.as_ref(), &output, &mut timings)?;
     if let Some(store) = store {
-        timings.phase("store", || store.commit()).map_err(|e| format!("cannot write the definition store: {e}"))?;
+        timings.phase("store", || crate::driver::keep(store, true));
     }
     let code = finish(o, &timings)?;
     if o.run {
