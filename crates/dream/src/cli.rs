@@ -539,9 +539,6 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None => (&text[..], None),
         };
         let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath" | "--fuzz" | "--corpus" | "--replay" | "--orders" | "--commit" | "--folder");
-        if inline.is_some() && !takes_value {
-            return Err(format!("`{name}` does not take a value"));
-        }
         let mut value = || inline.clone().map(OsString::from).or_else(|| args.next()).ok_or_else(|| format!("`{name}` needs a value"));
         match name {
             "-O" | "--release" | "--opt" => o.engine = Engine::Optimizing,
@@ -654,6 +651,9 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--no-assume" => o.no_assume = Some(inline.iter().flat_map(|all| all.split(',')).map(str::to_owned).collect()),
             _ => return Err(format!("unknown option `{name}`")),
         }
+        if inline.is_some() && !takes_value {
+            return Err(format!("`{name}` does not take a value"));
+        }
     }
     if o.engine == Engine::Interpreter && !o.target.is_narrow() {
         o.target = Target::X64_LINUX;
@@ -751,6 +751,8 @@ mod tests {
     fn mistakes_come_with_a_suggestion() {
         let error = |line: &str| parse(line.split(' ').map(OsString::from)).unwrap_err();
         assert!(error("biuld a.dream").contains("`build`"));
+        assert_eq!(error("build --lib=shared a.dream"), "unknown option `--lib`");
+        assert_eq!(error("build --small=3 a.dream"), "`--small` does not take a value");
         assert!(error("a.dream").contains("dream run a.dream"));
     }
 
