@@ -298,8 +298,9 @@ fn read_again(fd: usize, at: usize, len: usize, failed: isize) -> usize
     check(n)?
 }
 
+@noinline
 fn attempt_rarely(request: Request) -> isize {
-    if !works_alone() { return wait_for(request.again()) }
+    if !works_alone() { return wait_for(request) }
     loop {
         let done = request.rarely()
         if done != sys.INTERRUPTED { return done }
