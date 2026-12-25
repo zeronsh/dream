@@ -9,6 +9,7 @@ use std.intrinsics.{
 use std.mem.{Loose, swap}
 use std.memory.{inside, lasting, ready}
 use std.option.Option
+use std.str.last_bytes
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
 struct Format {
@@ -557,7 +558,7 @@ fn write_fixed(mut out: Fmt, c: u64, q: i32, precision: usize) {
     let e = -q as u32
     let whole = if e < 64 { c >> e } else { 0 }
     let fraction = if e < 64 { c & (1 << e) - 1 } else { c }
-    let unit = 10u64.pow(precision as u32)
+    let unit = TENS[precision]
     let (low, high) = mul_wide(fraction, unit)
     var quotient = 0u64
     var up = false
@@ -614,7 +615,7 @@ fn write_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
     var left = precision
     while left > 0 {
         let step = min(left, 9)
-        let digits = rest.mul_add(10u32.pow(step as u32), 0)
+        let digits = rest.mul_add(TENS[step] as u32, 0)
         write_padded(mut out, digits as u64, step)
         left -= step
     }
@@ -634,7 +635,7 @@ fn rounded_digits(c: u64, q: i32, count: usize) -> Option<(u64, i32)>
     let up = c.leading_zeros() as i32
     let (x, two) = (c << up as u32, q - up)
     var ten = (two + 63) * 1262611 >> 22
-    let limit = 10u64.pow(count as u32)
+    let limit = TENS[count]
     loop {
         let power = count as i32 - 1 - ten
         if power < LOWEST || power > HIGHEST { return None }
@@ -1016,7 +1017,7 @@ fn nearest(digits: u64, q: i64, format: Format) -> Binary {
 @internal
 @inline
 pub fn rounded_double(digits: u64, places: usize) -> Option<f64>
-    requires places < 20
+    requires places < 24
 {
     if digits == 0 { return Some(0.0) }
     let zeros = digits.leading_zeros() as u64
@@ -1028,20 +1029,20 @@ pub fn rounded_double(digits: u64, places: usize) -> Option<f64>
     Some(f64.from_bits((exponent << 52) +% (m +% (m & 1) >> 1)))
 }
 
-comptime fn small_powers() -> [u64; 20] {
-    var t = [0u64; 20]
-    for i in 0..20usize { t[i] = POWERS_OF_FIVE[(0 - LOWEST) as usize * 2 + 1 - i * 2] }
+comptime fn small_powers() -> [u64; 24] {
+    var t = [0u64; 24]
+    for i in 0..24usize { t[i] = POWERS_OF_FIVE[(0 - LOWEST) as usize * 2 + 1 - i * 2] }
     t
 }
 
-comptime fn small_exponents() -> [u64; 20] {
-    var t = [0u64; 20]
-    for i in 0..20usize { t[i] = 1085 - (217706 * i as u64 + 65535 >> 16) }
+comptime fn small_exponents() -> [u64; 24] {
+    var t = [0u64; 24]
+    for i in 0..24usize { t[i] = 1085 - (217706 * i as u64 + 65535 >> 16) }
     t
 }
 
-const SMALL_POWERS: [u64; 20] = comptime small_powers()
-const SMALL_EXPONENTS: [u64; 20] = comptime small_exponents()
+const SMALL_POWERS: [u64; 24] = comptime small_powers()
+const SMALL_EXPONENTS: [u64; 24] = comptime small_exponents()
 
 struct Number {
     digits: u64
@@ -1090,7 +1091,12 @@ pub fn digits_in(x: u64) -> Option<u64> {
     Some((fours *% 42949672960001) >> 32)
 }
 
-const TENS: [u64; 9] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000]
+const TENS: [u64; 20] = [
+    1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000,
+    10_000_000_000, 100_000_000_000, 1_000_000_000_000, 10_000_000_000_000, 100_000_000_000_000,
+    1_000_000_000_000_000, 10_000_000_000_000_000, 100_000_000_000_000_000,
+    1_000_000_000_000_000_000, 10_000_000_000_000_000_000
+]
 
 @inline
 fn eight_are_digits(x: u64) -> bool {
@@ -1389,7 +1395,98 @@ fn special(text: [u8]) -> Option<f64> {
     None
 }
 
+@inline
+fn no_digits(digits: u64) -> u64 {
+    (digits +% 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080
+}
+
+const POINT: u64 = 0x1e
+
+@inline
+fn without_point(digits: u64, at: u64) -> u64 {
+    let above = 0xffff_ffff_ffff_ff00u64 << (at & 63)
+    (digits & ((1 << (at & 63)) - 1)) << 8 | digits & above
+}
+
+fn mantissa(b: [u8], from: usize) -> Option<(u64, usize)>
+    requires from < b.len
+    ensures result is Some((_, places)) implies places < 24
+{
+    let n = b.len - from
+    if n > 24 { return None }
+    let head = (if n <= 8 { last_bytes(b, from) } else { b.read<u64>(from) }) ^ NO_DIGITS
+    let others = no_digits(head)
+    let at = others.trailing_zeros() as u64 & 56
+    if n <= 8 && others == 0 { return Some((eight_values(head), 0)) }
+    if head >> at & 0xff != POINT || others & others -% 1 != 0 || n == 1 { return None }
+    let lead = eight_values(without_point(head, at))
+    if n <= 8 { return Some((lead, 7 - (at / 8) as usize)) }
+    let places = n - 1 - (at / 8) as usize
+    let rest = n - 8
+    let low = b.read<u64>(b.len - 8) ^ NO_DIGITS
+    if n <= 16 {
+        let seen = low >> (64 - 8 * rest) as u32 << (64 - 8 * rest) as u32
+        if no_digits(seen) != 0 { return None }
+        return Some((lead *% TENS[rest] +% eight_values(seen), places))
+    }
+    let before = b.read<u64>(b.len - 16) ^ NO_DIGITS
+    let seen = before >> (128 - 8 * rest) as u32 << (128 - 8 * rest) as u32
+    if no_digits(seen) | no_digits(low) != 0 || lead >= TENS[19 - rest] { return None }
+    Some((lead *% TENS[rest] +% eight_values(seen) *% 100_000_000 +% eight_values(low), places))
+}
+
+const NO_DIGITS: u64 = 0x3030_3030_3030_3030
+const SURELY_EXACT: u64 = 1 << 50
+
+@inline
+fn letters_e(tail: u64) -> u64 {
+    let other = (tail | 0x2020_2020_2020_2020) ^ 0x7575_7575_7575_7575
+    other -% 0x0101_0101_0101_0101 & ~other & 0x8080_8080_8080_8080
+}
+
+@inline
+fn mantissa_and_exponent(b: [u8], from: usize, tail: u64) -> Option<(u64, i64)>
+    requires b.len >= 8
+{
+    let e = letters_e(tail).trailing_zeros() / 8
+    let last = b.len - 8 + e as usize
+    if e >= 7 || last <= from { return None }
+    let sign = tail >> 8 * (e + 1) & 0xff
+    let start = e + 1 + (sign == 0x1d || sign == 0x1b) as u32
+    if start > 7 { return None }
+    let digits = tail >> 8 * start << 8 * start
+    if no_digits(digits) != 0 { return None }
+    let (value, places) = mantissa(b[..last], from)?
+    let size = eight_values(digits) as i64
+    Some((value, (if sign == 0x1d { -size } else { size }) - places as i64))
+}
+
+@inline
+fn usual_f64(b: [u8]) -> Option<f64> {
+    if b.len == 0 { return None }
+    let negative = b[0] == b'-'
+    let from = negative as usize
+    let tail = if b.len >= 8 { b.read<u64>(b.len - 8) ^ NO_DIGITS } else { 0 }
+    if b.len >= 8 && letters_e(tail) != 0 {
+        let (digits, exponent) = mantissa_and_exponent(b, from, tail)?
+        return Some(f64_from_decimal(digits, exponent, negative))
+    }
+    if from == b.len { return None }
+    let (digits, places) = mantissa(b, from)?
+    let x = if digits <= SURELY_EXACT && places < 23 {
+        digits as i64 as f64 / EXACT_POWERS[places]
+    } else {
+        rounded_double(digits, places) else { f64_from_decimal(digits, -(places as i64), false) }
+    }
+    Some(f64.from_bits(x.to_bits() | negative as u64 << 63))
+}
+
 pub fn parse_f64(b: [u8]) -> Option<f64> {
+    if !for_size() && usual_f64(b) is Some(x) { return Some(x) }
+    any_f64(b)
+}
+
+fn any_f64(b: [u8]) -> Option<f64> {
     let Some(n) = scan_number(b, 0) else { return special(b) }
     if n.end != b.len { return None }
     Some(to_double(b, n))
@@ -1666,6 +1763,48 @@ test "the shortest digits of a number" {
     expect shortest_decimal(1e300) == (1, 300) && shortest_decimal(5e-324) == (5, -324)
     expect shortest_decimal(123456789012345678.0) == (12345678901234568, 1)
     expect shortest_decimal(0.0) == (0, 0) && shortest_decimal(f64.INFINITY) == (0, 0)
+}
+
+test "a whole text is read in one step as digit by digit" {
+    var seed = 0x2545_f491_4f6c_dd1du64
+    var at_once = 0usize
+    for i in 0..60000 {
+        seed ^= seed <<% 13
+        seed ^= seed >>% 7
+        seed ^= seed <<% 17
+        var left = seed
+        var text: String = if seed >> 60 == 0 { "+" } else if seed >> 60 < 5 { "-" } else { "" }
+        let whole = (left & 7) as usize
+        left >>= 3
+        for j in 0..whole { text.push_str("{(seed >>% (11 + 5 * j) as u32) % 10}") }
+        if left & 7 != 0 { text.push('.') }
+        left >>= 3
+        let small = left & 3 == 0
+        for j in 0..(left >> 2 & 31) as usize % 20 {
+            text.push_str("{if small && j < 6 { 0 } else { (seed >>% (7 + 3 * j) as u32 & 63) % 10 }}")
+        }
+        left >>= 7
+        if left & 3 == 0 {
+            let sign = ["", "-", "+", "-"][(left >> 2 & 3) as usize]
+            let size = (left >> 4 & 0x3ff) >> (left >> 14 & 7)
+            text.push_str("{if left & 1024 == 0 { "e" } else { "E" }}{sign}{size}")
+        }
+        let whole_text = text.as_str()
+        let b = whole_text.bytes()
+        let long = any_f64(b)
+        if usual_f64(b) is Some(x) {
+            at_once += 1
+            expect long is Some(y) && x.to_bits() == y.to_bits()
+        }
+        expect parse_f64(b).is_some() == long.is_some()
+        if b.len > 0 {
+            var wrong = b.to_vec()
+            wrong[(seed >> 32) as usize % b.len] = "/:.eE+- x\0,5"[(seed >> 50) as usize % 12]
+            let long = any_f64(wrong)
+            if usual_f64(wrong) is Some(x) { expect long is Some(y) && x.to_bits() == y.to_bits() }
+        }
+    }
+    expect at_once > 36000
 }
 
 test "short numbers are read as long ones are" {
