@@ -1,0 +1,365 @@
+struct In { n: i64, xs: [i64; 3] }
+struct S { a: In, b: i64, o: Option<i64>, v: Vec<i64> }
+struct Bag { at: mut i64 }
+service Tally { fn add(k: i64) }
+impl Tally for Bag { fn add(mut self, k: i64) { self.at = self.at +% k } }
+struct Own { n: i64 }
+impl Tally for Own { fn add(mut self, k: i64) { self.n = self.n +% k } }
+trait Grow { fn grow(mut self, by: i64) }
+impl Grow for In { fn grow(mut self, by: i64) { self.n = self.n +% by } }
+
+fn bump(mut x: i64) { x = x +% 1 }
+fn bump_in(mut x: In) { x.n = x.n +% 1; x.xs[0] = 9 }
+fn all(mut xs: [i64]) { for mut x in mut xs { x = x +% 1 } }
+fn grow_any(mut g: any Grow) { g.grow(3) }
+
+fn count(k: i64)
+    needs Tally
+{
+    Tally.add(k)
+}
+
+fn count_far(k: i64)
+    needs Tally
+{
+    count(k)
+}
+
+fn twice(f: fn()) { f(); f() }
+fn with(f: fn(mut i64), mut x: i64) { f(mut x) }
+
+fn n_of(mut s: S) -> mut i64 from s
+    ensures s.b == old(s.b)
+{
+    s.a.n
+}
+
+fn b_of(mut s: S) -> mut i64 from s { s.b = 1; s.b }
+fn one_of(c: bool, mut a: i64, mut b: i64) -> mut i64 { if c { return a }; b }
+
+fn may_fail(mut x: i64, c: bool) -> i64
+    fails str
+{
+    x = x +% 1;
+    if c { fail "no" };
+    1
+}
+
+fn field_lent(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { bump(mut s.a.n) };
+    assert s.a.n == 1
+}
+
+fn field_whole(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { bump_in(mut s.a) };
+    assert s.a.n == 1
+}
+
+fn field_elements(mut s: S, k9: usize)
+    requires s.a.xs[0] == 1
+{
+    for _ in 0..k9 { all(mut s.a.xs) };
+    assert s.a.xs[0] == 1
+}
+
+fn named(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a.n; bump(mut x) };
+    assert s.a.n == 1
+}
+
+fn named_twice(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a; let y = mut x.n; bump(mut y) };
+    assert s.a.n == 1
+}
+
+fn named_whole(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a; bump_in(mut x) };
+    assert s.a.n == 1
+}
+
+fn part_named(mut v: Vec<i64>, k9: usize)
+    requires v.len == 3 && v[0] == 1
+{
+    for _ in 0..k9 { let p = mut v[0..2]; all(mut p) };
+    assert v[0] == 1
+}
+
+fn element_somewhere(mut v: Vec<i64>, i: usize, k9: usize)
+    requires v.len == 3 && v[0] == 1 && i < 3
+{
+    for _ in 0..k9 { let x = mut v[i]; bump(mut x) };
+    assert v[0] == 1
+}
+
+fn element_of_a_part(mut v: Vec<i64>, i: usize, k9: usize)
+    requires v.len == 3 && v[1] == 1 && i < 2
+{
+    for _ in 0..k9 { let p = mut v[1..3]; let x = mut p[i]; x = 7 };
+    assert v[1] == 1
+}
+
+fn given(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { n_of(mut s) = 5 };
+    assert s.a.n == 1
+}
+
+fn given_named(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut n_of(mut s); x = 5 };
+    assert s.a.n == 1
+}
+
+fn given_lent(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { bump(mut n_of(mut s)) };
+    assert s.a.n == 1
+}
+
+fn given_promised(mut s: S, k9: usize) { for _ in 0..k9 { b_of(mut s) = 5 }; assert s.b == 1 }
+
+fn given_promised_named(mut s: S, k9: usize) {
+    for _ in 0..k9 { let x = mut b_of(mut s); bump(mut x) };
+    assert s.b == 1
+}
+
+fn given_promised_unused(mut s: S, k9: usize) {
+    for _ in 0..k9 { let x: mut i64 = mut b_of(mut s); x = 9 };
+    assert s.b == 1
+}
+
+fn first_of_two(c: bool, k9: usize) {
+    var a = 1i64;
+    var b = 1i64;
+    for _ in 0..k9 { one_of(c, mut a, mut b) = 3 };
+    assert a == 1
+}
+
+fn second_of_two(c: bool, k9: usize) {
+    var a = 1i64;
+    var b = 1i64;
+    for _ in 0..k9 { let x = mut one_of(c, mut a, mut b); x = 3 };
+    assert b == 1
+}
+
+fn captured(k9: usize) { var x = 1i64; for _ in 0..k9 { let f = || { x = 5 }; f() }; assert x == 1 }
+
+fn captured_lent(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { let f = || bump(mut x); f() };
+    assert x == 1
+}
+
+fn captured_passed(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { twice(|| { x = 5 }) };
+    assert x == 1
+}
+
+fn captured_passed_named(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { let f = || { x = 5 }; twice(f) };
+    assert x == 1
+}
+
+fn captured_through(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { let f = || { x = 5 }; let g = || f(); twice(g) };
+    assert x == 1
+}
+
+fn captured_name(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a.n; let f = || { x = 5 }; f() };
+    assert s.a.n == 1
+}
+
+fn captured_name_passed(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a; twice(|| { x.n = 5 }) };
+    assert s.a.n == 1
+}
+
+fn captured_in_loop(k: usize, k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { let f = || { x = 5 }; for _ in 0..k { twice(f) } };
+    assert x == 1
+}
+
+fn captured_name_in_loop(mut s: S, k: usize, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a.n; for _ in 0..k { twice(|| { x = 5 }) } };
+    assert s.a.n == 1
+}
+
+fn named_in_loop(mut s: S, k: usize, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a.n; for _ in 0..k { bump(mut x) } };
+    assert s.a.n == 1
+}
+
+fn given_in_loop(mut s: S, k: usize, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { for _ in 0..k { n_of(mut s) = 5 } };
+    assert s.a.n == 1
+}
+
+fn given_named_in_loop(mut s: S, k: usize, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut n_of(mut s); for _ in 0..k { x = 5 } };
+    assert s.a.n == 1
+}
+
+fn by_parameter(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { with(|mut y: i64| { y = 7 }, mut x) };
+    assert x == 1
+}
+
+fn served(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { { provide Tally = Bag { at: mut x }; Tally.add(3) } };
+    assert x == 1
+}
+
+fn served_far(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { { provide Tally = Bag { at: mut x }; count_far(3) } };
+    assert x == 1
+}
+
+fn served_field(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { { provide Tally = Bag { at: mut s.a.n }; count(3) } };
+    assert s.a.n == 1
+}
+
+fn served_name(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let x = mut s.a.n; { provide Tally = Bag { at: mut x }; count(3) } };
+    assert s.a.n == 1
+}
+
+fn served_in_loop(k: usize, k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { for _ in 0..k { provide Tally = Bag { at: mut x }; count(3) } };
+    assert x == 1
+}
+
+fn served_by_closure(k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { { provide Tally = Bag { at: mut x }; twice(|| Tally.add(3)) } };
+    assert x == 1
+}
+
+fn by_any(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { grow_any(mut s.a) };
+    assert s.a.n == 1
+}
+
+fn by_any_named(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let g: mut any Grow = mut s.a; g.grow(3) };
+    assert s.a.n == 1
+}
+
+fn matched(mut s: S, k9: usize)
+    requires s.o == Some(1)
+{
+    for _ in 0..k9 { match mut s.o { Some(mut k) => bump(mut k), None => {} } };
+    assert s.o == Some(1)
+}
+
+fn matched_is(mut s: S, k9: usize)
+    requires s.o == Some(1)
+{
+    for _ in 0..k9 { if s.o is Some(mut k) { bump(mut k) } };
+    assert s.o == Some(1)
+}
+
+fn matched_name(mut s: S, k9: usize)
+    requires s.o == Some(1)
+{
+    for _ in 0..k9 { let o = mut s.o; if o is Some(mut k) { k = 4 } };
+    assert s.o == Some(1)
+}
+
+fn last(mut v: Vec<i64>, k9: usize)
+    requires v.len == 3 && v[2] == 1
+{
+    for _ in 0..k9 { if v.last_mut() is Some(mut x) { x = 4 } };
+    assert v[2] == 1
+}
+
+fn iterated(mut v: Vec<i64>, k9: usize)
+    requires v.len == 3 && v[0] == 1
+{
+    for _ in 0..k9 { for mut x in v.iter_mut() { x = 4 } };
+    assert v[0] == 1
+}
+
+fn iterated_part(mut v: Vec<i64>, k9: usize)
+    requires v.len == 3 && v[0] == 1
+{
+    for _ in 0..k9 { let p = mut v[0..1]; for mut x in mut p { bump(mut x) } };
+    assert v[0] == 1
+}
+
+fn swapped(k9: usize) {
+    var a = 1i64;
+    var b = 2i64;
+    for _ in 0..k9 { swap(mut a, mut b) };
+    assert a == 1
+}
+
+fn swapped_parts(mut v: Vec<i64>, k9: usize)
+    requires v.len == 3 && v[0] == 1 && v[1] == 2
+{
+    for _ in 0..k9 { v.swap(0, 1) };
+    assert v[0] == 1
+}
+
+fn failed(c: bool, k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { _ = may_fail(mut x, c) else { 0 } };
+    assert x == 1
+}
+
+fn failed_result(c: bool, k9: usize) {
+    var x = 1i64;
+    for _ in 0..k9 { let r = try may_fail(mut x, c); _ = r };
+    assert x == 1
+}
+
+fn two_places(mut s: S, k9: usize)
+    requires s.a.n == 1
+{
+    for _ in 0..k9 { let p = mut s.a.n; let q = mut s.b; q = 3; p = 4 };
+    assert s.a.n == 1
+}
+
+fn main() {}

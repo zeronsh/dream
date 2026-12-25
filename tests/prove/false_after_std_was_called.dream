@@ -1,0 +1,215 @@
+use std.lock.Lock
+
+struct In { n: i64 }
+struct S { a: In, b: i64, v: Vec<i64>, far: Box<In> }
+fn bump(mut x: i64) { x = x +% 1 }
+struct Bounded { lo: i64, hi: i64, invariant lo <= hi }
+struct Steps { n: i64 }
+
+impl Iter<i64> for Steps {
+    fn next(mut self) -> Option<i64> {
+        self.n = self.n +% 1;
+        if self.n > 5 { None } else { Some(self.n) }
+    }
+}
+
+fn each(mut v: Vec<i64>) { var n = 1i64; for x in v { bump(mut n) }; assert n == 1 }
+
+fn mapped(v: Vec<i64>)
+    needs Alloc
+{
+    var n = 1i64;
+    let w: Vec<i64> = v.iter().map(|x| { n = 5; x }).collect();
+    assert n == 1;
+    _ = w
+}
+
+fn counted(v: Vec<i64>) {
+    var n = 1i64;
+    let c = v.iter().filter(|x| { n = 5; x > 3 }).count();
+    assert n == 1;
+    _ = c
+}
+
+fn asked_any(v: Vec<i64>) {
+    var n = 1i64;
+    let c = v.iter().any(|x| { n = 5; x > 3 });
+    assert n == 1;
+    _ = c
+}
+
+fn sorted_by(mut v: Vec<i64>) { var n = 1i64; v.sort_by(|a, b| { n = 5; a.cmp(b) }); assert n == 1 }
+
+fn sorted(mut v: Vec<i64>)
+    requires v.len == 2 && v[0] == 1
+{
+    v.sort();
+    assert v[0] == 1
+}
+
+fn retained(mut v: Vec<i64>) { var n = 1i64; v.retain(|x| { n = 5; x > 3 }); assert n == 1 }
+
+fn retained_length(mut v: Vec<i64>)
+    requires v.len == 2
+{
+    v.retain(|x| x > 3);
+    assert v.len == 2
+}
+
+fn popped(mut v: Vec<i64>)
+    requires v.len == 2
+{
+    _ = v.pop();
+    assert v.len == 2
+}
+
+fn length_by_closure(mut v: Vec<i64>)
+    requires v.len == 2
+{
+    let f = || { _ = v.pop() };
+    f();
+    assert v.len == 2
+}
+
+fn length_by_name(mut s: S)
+    requires s.v.len == 2
+{
+    let w = mut s.v;
+    _ = w.pop();
+    assert s.v.len == 2
+}
+
+fn boxed(mut s: S)
+    requires s.far.n == 1
+{
+    s.far.n = 4;
+    assert s.far.n == 1
+}
+
+fn boxed_lent(mut s: S)
+    requires s.far.n == 1
+{
+    bump(mut s.far.n);
+    assert s.far.n == 1
+}
+
+fn boxed_named(mut s: S)
+    requires s.far.n == 1
+{
+    let x = mut s.far.n;
+    x = 5;
+    assert s.far.n == 1
+}
+
+fn stepped() { var st = Steps { n: 1 }; _ = st.next(); assert st.n == 1 }
+fn stepped_far() { var st = Steps { n: 1 }; let f = || { _ = st.next() }; f(); assert st.n == 1 }
+
+fn mapped_name(mut s: S, v: Vec<i64>)
+    requires s.a.n == 1
+{
+    let x = mut s.a.n;
+    let c = v.iter().any(|y| { x = 5; y > 3 });
+    assert s.a.n == 1;
+    _ = c
+}
+
+fn replaced(mut s: S)
+    requires s.a.n == 1
+{
+    _ = replace(mut s.a, In { n: 4 });
+    assert s.a.n == 1
+}
+
+fn swapped_whole(mut s: S, mut t: S)
+    requires s.a.n == 1 && t.a.n == 2
+{
+    swap(mut s, mut t);
+    assert s.a.n == 1
+}
+
+fn swapped_names(mut s: S, mut t: In)
+    requires s.a.n == 1 && t.n == 2
+{
+    let x = mut s.a;
+    swap(mut x, mut t);
+    assert s.a.n == 1
+}
+
+fn elements_of(mut v: Vec<S>)
+    requires v.len == 2 && v[0].a.n == 1
+{
+    for mut x in mut v { x.a.n = 5 };
+    assert v[0].a.n == 1
+}
+
+fn first_of(mut v: Vec<S>)
+    requires v.len == 2 && v[0].a.n == 1
+{
+    if v.first_mut() is Some(mut x) { bump(mut x.a.n) };
+    assert v[0].a.n == 1
+}
+
+fn parts_of(mut v: Vec<i64>)
+    requires v.len == 4 && v[2] == 1
+{
+    { let (p, q) = v.split_at_mut(2); p[0] = 3; q[0] = 4 };
+    assert v[2] == 1
+}
+
+fn turned(mut v: Vec<i64>)
+    requires v.len == 3 && v[0] == 1
+{
+    v.reverse();
+    assert v[0] == 1
+}
+
+fn filled(mut v: Vec<i64>)
+    requires v.len == 3 && v[0] == 1
+{
+    v[..].fill(4);
+    assert v[0] == 1
+}
+
+fn copied(mut v: Vec<i64>, w: [i64])
+    requires v.len == 3 && v[0] == 1 && w.len == 3
+{
+    v[..].copy_from(w);
+    assert v[0] == 1
+}
+
+fn lock_twice(a: Lock<i64>)
+    needs Io
+{
+    let x = a.read(|y| y);
+    a.change(|mut z| z = z +% 1);
+    let w = a.read(|y| y);
+    assert x == w
+}
+
+fn task_changes()
+    needs Alloc, Io
+{
+    let n = Lock.new(1i64);
+    let t = Io.spawn(|| { n.change(|mut x| x = 2) });
+    Io.wait(move t);
+    let m = n.read(|y| y);
+    assert m == 1
+}
+
+fn change_captured(a: Lock<i64>)
+    needs Io
+{
+    var n = 1i64;
+    a.change(|mut z| { n = 4; z = 1 });
+    assert n == 1
+}
+
+fn read_captured(a: Lock<i64>)
+    needs Io
+{
+    var n = 1i64;
+    a.read(|z| { n = z });
+    assert n == 1
+}
+
+fn main() {}
