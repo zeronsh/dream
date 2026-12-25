@@ -1,0 +1,61 @@
+error[E0521]: `drops` may lose the `House` it is given, which must be finished
+  --> tests/fail/linear_lost_beside_a_list.dream:48:5
+   |
+11 |     var app = move app
+   |         --- `app` is linear and is not consumed on every path
+...
+48 |     drops(mut t, House { n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `may_drop` may lose the `House` it is given, which must be finished
+  --> tests/fail/linear_lost_beside_a_list.dream:49:11
+   |
+15 | fn may_drop<A: App>(mut t: Vec<u32>, move app: A) -> Option<A>
+   |                                           --- `app` is linear and is not consumed on every path
+...
+49 |     match may_drop(mut t, House { n: 1 }) {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `passes_on` may lose the `House` it is given, which must be finished
+  --> tests/fail/linear_lost_beside_a_list.dream:53:5
+   |
+41 |     if t.len > 0 { drops(mut t, move app) } else { drops(mut t, move app) }
+   |                    ---------------------- `drops` may lose the `A` it is given, which must be finished
+...
+53 |     passes_on(mut t, House { n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `replaces` may lose the `House` it is given, which must be finished
+  --> tests/fail/linear_lost_beside_a_list.dream:55:5
+   |
+27 |     app = move other
+   |     ---------------- overwriting `app` would drop the linear value it holds
+...
+55 |     replaces(mut t, mut h, House { n: 2 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `clears` may lose the `House` it is given, which must be finished
+  --> tests/fail/linear_lost_beside_a_list.dream:58:5
+   |
+31 |     if all.len > 1 { all.clear() }
+   |                      ----------- `clear` may lose the `A` it is given, which must be finished
+...
+58 |     clears(mut all)
+   |     ^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `cuts` may lose the `House` it is given, which must be finished
+  --> tests/fail/linear_lost_beside_a_list.dream:59:5
+   |
+35 |     if all.len > 1 { all.truncate(1) }
+   |                      --------------- `truncate` may lose the `A` it is given, which must be finished
+...
+59 |     cuts(mut all)
+   |     ^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+6 errors; `dream explain E0521` tells more

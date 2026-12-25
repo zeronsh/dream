@@ -12,29 +12,38 @@ thread_local! {
 
 const RUNS_TO_ITS_END: u32 = 1 << 31;
 
-fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32, runs_to_its_end: bool) -> bool {
-    let Some(body) = flows.bodies.body(f) else { return false };
+#[derive(Clone)]
+pub struct Lost {
+    pub at: Option<(Span, String)>,
+}
+
+fn is_by_hand(p: &Program, f: DefId, body: &Body) -> bool {
+    (p.is_trusted(f) || p.is_std(f)) && body.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)) || matches!(x.kind, ExprKind::Field(b, _) if keeps_memory(p, p.is_std(f), body.exprs[b].ty)))
+}
+
+fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32, runs_to_its_end: bool) -> Option<Lost> {
+    let body = flows.bodies.body(f)?;
     let sig = p.sig(f);
     if dream_sema::resolve::is_copy_in(p, &sig.generics.bounds, Ty::new(TyKind::Param(param, sig.generics.params.get(param as usize).map_or(dream_base::sym::EMPTY, |q| q.name)))) {
-        return false;
+        return None;
     }
     let keeps = |i: u32| sig.never_loses >> i.min(63) & 1 != 0;
     if keeps(param) && p.is_std(f) {
-        return false;
+        return None;
     }
-    if body.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)) || matches!(x.kind, ExprKind::Field(b, _) if keeps_memory(p, body.exprs[b].ty))) {
+    if is_by_hand(p, f, body) {
         let kept = match sig.generics.params.get(param as usize).map(|q| q.kind) {
             Some(GenericKind::Implicit(t)) => !t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i != param && !keeps(i))),
             _ => keeps(param),
         };
-        return !kept && is_handed(sig, param);
+        return (!kept && is_handed(sig, param)).then_some(Lost { at: None });
     }
     let key = (f, if runs_to_its_end { param | RUNS_TO_ITS_END } else { param });
     if let Some(known) = flows.loses(key) {
         return known;
     }
     if OPEN.with_borrow(|o| o.contains(&key)) || SEEN.with_borrow(|s| s.contains(&key)) {
-        return false;
+        return None;
     }
     OPEN.with_borrow_mut(|o| o.push(key));
     let mut shared = Shared::default();
@@ -44,27 +53,27 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32, runs_to_its_en
         flows.bodies.body(f);
         crate::check_body(p, flows, &mut shared, f, body).diags
     });
-    let loses = found.iter().any(|d| matches!(&*d.code, "E0508" | "E0509" | "E0511" | "E0521"));
+    let loses = found.iter().find(|d| matches!(d.code, "E0508" | "E0509" | "E0511" | "E0521")).map(|d| Lost { at: (!p.is_std(f)).then(|| (d.span, d.msg.clone())) });
     let outermost = OPEN.with_borrow_mut(|o| {
         o.pop();
         o.is_empty()
     });
     if outermost {
         SEEN.with_borrow_mut(Vec::clear);
-    } else if !loses {
+    } else if loses.is_none() {
         SEEN.with_borrow_mut(|s| s.push(key));
     }
-    if loses || outermost {
-        flows.set_loses(key, loses, reads);
+    if loses.is_some() || outermost {
+        flows.set_loses(key, loses.clone(), reads);
     }
     loses
 }
 
-fn keeps_memory(p: &Program, mut t: Ty) -> bool {
+fn keeps_memory(p: &Program, is_std: bool, mut t: Ty) -> bool {
     while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
         t = x;
     }
-    matches!(t.kind(), TyKind::Adt(d, _) if p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Ptr(_)))))
+    matches!(t.kind(), TyKind::Adt(d, _) if (is_std || !p.is_std(d)) && p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Ptr(_)))))
 }
 
 fn is_handed(sig: &FnSig, param: u32) -> bool {
@@ -92,12 +101,13 @@ impl Checker<'_> {
             return;
         }
         let Some(i) = (0..targs.len()).find(|i| self.is_linear(targs[*i])) else { return };
-        let mut lost = (i..targs.len()).find(|i| self.is_linear(targs[*i]) && may_lose(self.p, self.flows, def, *i as u32, self.runs_to_its_end(targs[*i])));
-        if lost.is_none() && !matches!(callee, Callee::Fn { .. }) && self.an_impl_may_lose(def, self_ty) {
-            lost = Some(i);
+        let linear: Vec<usize> = (i..targs.len()).filter(|i| self.is_linear(targs[*i])).collect();
+        let mut lost = linear.into_iter().find_map(|i| Some((i, may_lose(self.p, self.flows, def, i as u32, self.runs_to_its_end(targs[i]))?)));
+        if lost.is_none() && !matches!(callee, Callee::Fn { .. }) {
+            lost = self.lost_by_an_impl(def, self_ty).map(|x| (i, x));
         }
-        if let Some(i) = lost {
-            self.report_lost_in_call(def, targs[i], span);
+        if let Some((i, x)) = lost {
+            self.report_lost_in_call(def, targs[i], x, span);
         }
     }
     pub fn starts_task(&self, callee: Callee) -> bool {
@@ -110,7 +120,7 @@ impl Checker<'_> {
         };
         self.p.defs[owner.1].sealed && self.p.sig(owner.0).callbacks == Callbacks::Overlapping
     }
-    fn an_impl_may_lose(&self, method: DefId, self_ty: Option<Ty>) -> bool {
+    fn lost_by_an_impl(&self, method: DefId, self_ty: Option<Ty>) -> Option<Lost> {
         let (owner, name) = (self.p.defs[method].parent, self.p.defs[method].name);
         note(Read::around(owner));
         let impls = self.p.impls_of_trait.get(&owner).or_else(|| self.p.impls_of_service.get(&owner));
@@ -118,12 +128,11 @@ impl Checker<'_> {
             (Some(TyKind::Adt(a, _)), TyKind::Adt(b, _)) => a == b,
             _ => true,
         };
-        impls.into_iter().flatten().filter(|d| self.p.meet(self.def, **d)).filter_map(|d| self.p.impls.get(d)).filter(|i| fits(i.ty)).any(|i| {
-            i.methods.get(&name).is_some_and(|m| {
-                let Some(sig) = self.p.fns.get(m) else { return false };
-                let g = &sig.generics;
+        impls.into_iter().flatten().filter(|d| self.p.meet(self.def, **d)).filter_map(|d| self.p.impls.get(d)).filter(|i| fits(i.ty)).find_map(|i| {
+            i.methods.get(&name).and_then(|m| {
+                let g = &self.p.fns.get(m)?.generics;
                 let can_be_linear = |j: usize| g.params[j].kind == GenericKind::Type && !dream_sema::resolve::is_copy_in(self.p, &g.bounds, Ty::param(j as u32, g.params[j].name));
-                (0..g.params.len()).any(|j| can_be_linear(j) && may_lose(self.p, self.flows, *m, j as u32, false))
+                (0..g.params.len()).filter(|j| can_be_linear(*j)).find_map(|j| may_lose(self.p, self.flows, *m, j as u32, false))
             })
         })
     }

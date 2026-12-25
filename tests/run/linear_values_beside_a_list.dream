@@ -1,0 +1,79 @@
+trait App { fn go(mut self) -> u32 }
+
+linear struct House { n: u32 }
+
+impl App for House {
+    fn go(mut self) -> u32 {
+        self.n += 1
+        self.n
+    }
+}
+
+impl House {
+    fn close(move self) -> u32 {
+        let House { n } = move self
+        n
+    }
+}
+
+struct Turns { n: u32 = 0 }
+
+impl Turns {
+    fn go<A: App>(mut self, mut app: A) {
+        self.n += app.go()
+    }
+}
+
+fn serve<A: App>(mut t: Vec<Turns>, mut app: A)
+    needs Alloc
+{
+    while t.len <= 1 { t.push(Turns {}) }
+    t[1].go(mut app)
+}
+
+fn through<A: App>(mut t: Vec<Turns>, mut app: A)
+    needs Alloc
+{
+    if t.len < 9 { serve(mut t, mut app) }
+}
+
+fn back<A: App>(mut t: Vec<Turns>, move app: A) -> A
+    needs Alloc
+{
+    var app = move app
+    while t.len < 4 { t.push(Turns { n: app.go() }) }
+    app
+}
+
+fn counted<A: App>(mut by: Map<u32, u32>, mut app: A) -> usize
+    needs Alloc
+{
+    by.insert(app.go(), 1)
+    by.len
+}
+
+fn all<A: App>(mut houses: Vec<A>, move one: A) -> u32
+    needs Alloc
+{
+    houses.push(move one)
+    var n = 0u32
+    for i in 0..houses.len { n += houses[i].go() }
+    n
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var h = House { n: 0 }
+    var t: Vec<Turns> = []
+    serve(mut t, mut h)
+    through(mut t, mut h)
+    var h = back(mut t, move h)
+    var by: Map<u32, u32> = Map.new()
+    Out.println("{t.len} {t[1].n} {t[3].n} {counted(mut by, mut h)}")
+    var houses: Vec<House> = [House { n: 10 }, House { n: 20 }]
+    Out.println("{all(mut houses, move h)}")
+    var sum = 0u32
+    for h in move houses { sum += h.close() }
+    Out.println("{sum}")
+}

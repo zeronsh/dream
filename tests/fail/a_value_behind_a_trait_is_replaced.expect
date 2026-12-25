@@ -79,6 +79,9 @@ error[E0509]: this `Door` is linear, and behind a trait nobody would know that i
 error[E0521]: `hide` may lose the `Door` it is given, which must be finished
   --> tests/fail/a_value_behind_a_trait_is_replaced.dream:64:5
    |
+58 |     move d
+   |          - this `T` is linear, and behind a trait nobody would know that it must be finished
+...
 64 |     hide(move d)
    |     ^^^^^^^^^^^^
    = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`

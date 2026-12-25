@@ -1074,7 +1074,7 @@ pub struct Flows<'p> {
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
-    loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
+    loses: Mutex<FxHashMap<(DefId, u32), (Option<crate::linear::Lost>, Arc<Reads>)>>,
     instances: Mutex<FxHashMap<crate::starts::Key, (crate::starts::Found, Arc<Reads>)>>,
     telling: OnceLock<Vec<DefId>>,
 }
@@ -1116,12 +1116,12 @@ impl<'p> Flows<'p> {
     pub fn set_instance(&self, key: crate::starts::Key, found: crate::starts::Found, reads: Reads) {
         self.instances.lock().unwrap().insert(key, (found, Arc::new(reads)));
     }
-    pub fn loses(&self, key: (DefId, u32)) -> Option<bool> {
+    pub fn loses(&self, key: (DefId, u32)) -> Option<Option<crate::linear::Lost>> {
         let (loses, reads) = self.loses.lock().unwrap().get(&key).cloned()?;
         replay(&reads);
         Some(loses)
     }
-    pub fn set_loses(&self, key: (DefId, u32), loses: bool, reads: Reads) {
+    pub fn set_loses(&self, key: (DefId, u32), loses: Option<crate::linear::Lost>, reads: Reads) {
         self.loses.lock().unwrap().insert(key, (loses, Arc::new(reads)));
     }
     pub fn contract(p: &Program, d: DefId) -> (DefId, bool) {

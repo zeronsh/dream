@@ -1,0 +1,61 @@
+trait App { fn go(mut self) }
+
+linear struct House { n: u32 }
+
+impl App for House { fn go(mut self) { self.n += 1 } }
+
+fn drops<A: App>(mut t: Vec<u32>, move app: A)
+    needs Alloc
+{
+    t.push(1)
+    var app = move app
+    app.go()
+}
+
+fn may_drop<A: App>(mut t: Vec<u32>, move app: A) -> Option<A>
+    needs Alloc
+{
+    t.push(1)
+    if t.len > 3 { return None }
+    Some(move app)
+}
+
+fn replaces<A: App>(mut t: Vec<u32>, mut app: A, move other: A)
+    needs Alloc
+{
+    t.push(1)
+    app = move other
+}
+
+fn clears<A: App>(mut all: Vec<A>) {
+    if all.len > 1 { all.clear() }
+}
+
+fn cuts<A: App>(mut all: Vec<A>) {
+    if all.len > 1 { all.truncate(1) }
+}
+
+fn passes_on<A: App>(mut t: Vec<u32>, move app: A)
+    needs Alloc
+{
+    if t.len > 0 { drops(mut t, move app) } else { drops(mut t, move app) }
+}
+
+fn main()
+    needs Alloc
+{
+    var t: Vec<u32> = []
+    drops(mut t, House { n: 1 })
+    match may_drop(mut t, House { n: 1 }) {
+        Some(move h) => { let House { n } = move h }
+        None => {}
+    }
+    passes_on(mut t, House { n: 1 })
+    var h = House { n: 1 }
+    replaces(mut t, mut h, House { n: 2 })
+    let House { n } = move h
+    var all: Vec<House> = [House { n: 1 }, House { n: 2 }]
+    clears(mut all)
+    cuts(mut all)
+    for h in move all { let House { n } = move h }
+}

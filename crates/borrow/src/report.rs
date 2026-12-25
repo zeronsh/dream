@@ -443,9 +443,11 @@ impl<'a> Checker<'a> {
         let d = Diag::error("E0508", span, format!("this block takes `{name}`, which is linear, but it may never run")).label(self.b.locals[l].span, "must be finished on every path");
         self.report(d.note(format!("finish `{name}` outside of the block, or give the block to a call that always runs it")));
     }
-    pub fn report_lost_in_call(&mut self, callee: DefId, t: Ty, span: Span) {
+    pub fn report_lost_in_call(&mut self, callee: DefId, t: Ty, lost: crate::linear::Lost, span: Span) {
         let (name, ty) = (self.p.defs[callee].name, self.p.ty_str(t));
-        self.report(Diag::error("E0521", span, format!("`{name}` may lose the `{ty}` it is given, which must be finished")).note("it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`"));
+        let d = Diag::error("E0521", span, format!("`{name}` may lose the `{ty}` it is given, which must be finished"));
+        let d = lost.at.into_iter().fold(d, |d, (at, why)| d.label(at, why));
+        self.report(d.note("it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`"));
     }
     pub fn report_shared_store(&mut self, t: u32, holder: Ty, span: Span) {
         let what = match self.s.tokens.all[t as usize] {

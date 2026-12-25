@@ -142,6 +142,9 @@ error[E0508]: leaving here loses a linear `Iter from map<Iter from into_iter<Con
 error[E0521]: `drop_it` may lose the `Vec<Conn>` it is given, which must be finished
   --> tests/fail/linear_values_in_collections.dream:34:43
    |
+13 | fn drop_it<T>(move x: T) {}
+   |                    - `x` is linear and is not consumed on every path
+...
 34 | fn given_to_anyone(move all: Vec<Conn>) { drop_it(move all) }
    |                                           ^^^^^^^^^^^^^^^^^
    = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
