@@ -209,7 +209,7 @@ fn edit(f: &mut Function, i: InstId, r: &mut Rng) -> bool {
         Inst::Cast(op @ (CastOp::Zext | CastOp::Sext), ..) => *op = if *op == CastOp::Zext { CastOp::Sext } else { CastOp::Zext },
         Inst::Load(_, _, off, m) => return access(off, m, true, r),
         Inst::Store(_, _, off, m) => return access(off, m, false, r),
-        Inst::Addr { disp, .. } => *disp += r.pick(&[1, -1, 4, -4, 8, -8, 16, 32]),
+        Inst::Addr { disp, .. } => *disp = disp.wrapping_add(r.pick(&[1, -1, 4, -4, 8, -8, 16, 32])),
         Inst::Fconst(ty, bits) => *bits = if r.chance(50) { extreme(r, *ty) } else { *bits ^ 1 << r.below(ty.scalar_bits() as usize) },
         Inst::Bin(op, a, b) if !op.is_float() => match r.below(3) {
             0 => std::mem::swap(a, b),
