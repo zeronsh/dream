@@ -1,7 +1,10 @@
 mod common;
+#[path = "common/states.rs"]
+mod states;
 
 use common::modes;
 use dream_base::par::par_for;
+use states::wait_for_new_states;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -351,6 +354,7 @@ fn a_release_build_proves_only_what_changed() {
         count.parse::<u32>().unwrap_or_else(|_| panic!("{line}"))
     };
     let first = checks(3);
+    wait_for_new_states(&dir);
     let second = checks(4);
     assert!(first > 50 && (1..10).contains(&second), "{first} then {second}");
 }
