@@ -213,6 +213,32 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
 }
 
 #[test]
+fn a_file_that_a_package_shares_with_the_program_beside_it_is_read_again_by_both() {
+    let p = Place::new("shared");
+    let area = |by: u32| format!("pub fn area() -> u32 {{ {by} }}\n");
+    let shows = |name: &str, more: &str| format!("use shapes.area\n{more}\nfn main() needs Out {{ Out.println(\"{name} {{area()}}\") }}\n");
+    p.package("shapes", &area(1));
+    p.write("packages/shapes/src/main.dream", &shows("shapes", ""));
+    p.write("apps/desk/main.dream", &shows("desk", ""));
+    for how in [&["build", "."][..], &["build", ".", "--release"]] {
+        for by in 1..5 {
+            p.write("packages/shapes/src/shapes.dream", &area(by));
+            if by == 3 {
+                p.write("packages/shapes/src/more.dream", "pub fn more() -> u32 { 1 }\n");
+                p.write("packages/shapes/src/main.dream", &shows("shapes", "use more.more\n"));
+            }
+            p.succeeds("", how);
+            assert_eq!((p.runs("desk"), p.runs("shapes")), (format!("desk {by}\n"), format!("shapes {by}\n")), "{how:?}");
+        }
+        let broken = "pub fn area() -> u32 { 1 } }\n";
+        p.write("packages/shapes/src/shapes.dream", broken);
+        let after = said(&p.dream("", how));
+        let _ = std::fs::remove_dir_all(p.folder.join(".dream"));
+        assert_eq!(after, said(&p.dream("", how)));
+    }
+}
+
+#[test]
 fn what_comes_from_outside_is_listed_once_at_the_root() {
     let p = Place::new("outside");
     p.write("beside/dream.toml", "[package]\nname = \"beside\"\nversion = \"2.0.0\"\n");

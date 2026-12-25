@@ -81,21 +81,16 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
         }
         let now = Stamp::of(&s.path);
         let given = job.texts.get(&s.path);
-        let file = state.loaded.sources.files.iter().skip(state.first_file).position(|f| f.path == s.path);
+        let files: Vec<usize> = (state.first_file..state.loaded.sources.files.len()).filter(|i| state.loaded.sources.files[*i].path == s.path).collect();
         let (is_same, is_there) = (now == *s && given.is_some() == state.given.contains(&s.path), now.state.is_some() || given.is_some());
         stamps.push(now);
-        match file.map(|f| f + state.first_file) {
-            None => out.others_changed |= !is_same,
-            Some(file) if !is_there => {
-                if !out.vanished.contains(&file) {
-                    out.vanished.push(file);
-                }
-            }
-            Some(file) if !out.changed.iter().any(|c| c.0 == file) => out.changed.push((file, match given {
-                Some(text) => text.clone(),
-                None => read_text(&s.path)?,
-            })),
-            Some(_) => {}
+        if files.is_empty() {
+            out.others_changed |= !is_same;
+        } else if !is_there {
+            out.vanished.extend(files.iter().filter(|f| !out.vanished.contains(f)).copied().collect::<Vec<_>>());
+        } else if !out.changed.iter().any(|c| files.contains(&c.0)) {
+            let text = given.cloned().map_or_else(|| read_text(&s.path), Some)?;
+            out.changed.extend(files.into_iter().map(|f| (f, text.clone())));
         }
     }
     out.changed.retain(|(i, text)| state.loaded.sources.files[*i].text != *text);
@@ -330,7 +325,7 @@ struct Listed {
 
 fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamps: &mut Vec<Stamp>) -> Option<Listed> {
     let files = &taken.sources.files[state.first_file..];
-    let known = |path: &Path| files.iter().position(|f| f.path == path);
+    let known = |module: &str, path: &Path| files.iter().position(|f| f.path == path && f.module == module);
     let texts: Texts = files.iter().enumerate().filter(|(i, _)| !vanished.contains(&(state.first_file + i))).map(|(_, f)| (f.path.clone(), f.text.clone())).chain(job.texts.iter().map(|(path, text)| (path.clone(), text.clone()))).collect();
     let text_of = |path: &Path| texts.get(path).cloned().or_else(|| read_text(path));
     let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: text_of(path)?, path: path.clone() }))).collect::<Option<_>>()?;
@@ -338,7 +333,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
     let asts = &state.loaded.asts;
     let (mut fresh, mut parsed, mut next) = (vec![], vec![], taken.next);
     let imports_of = |module: &str, f: &Found| {
-        if let Some(i) = known(&f.path) {
+        if let Some(i) = known(module, &f.path) {
             return Some(match &taken.shape[i] {
                 Some(units) => units.iter().flat_map(|u| imports(&asts[u.ast], &[u.item])).collect(),
                 None => imports(&asts[state.first_file + i], &asts[state.first_file + i].root),
@@ -372,7 +367,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     let mut added = vec![];
     for (module, Found { path, text }) in files {
         let number = after.len() as u32;
-        match before[first_file..].iter().position(|f| f.path == path) {
+        match before[first_file..].iter().position(|f| f.path == path && f.module == module) {
             Some(i) => numbers[first_file + i] = number,
             None => added.push(FileId(number)),
         }
@@ -443,7 +438,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         state.loaded.asts.append(&mut taken.asts);
         if texts.others_changed || !texts.vanished.is_empty() || taken.is_by_units() && changes_an_import(state, &taken.shape) {
             let listed = list_files(job, state, &taken, &texts.vanished, stamps)?;
-            if !listed.files.iter().map(|f| &f.1.path).eq(taken.sources.files[state.first_file..].iter().map(|f| &f.path)) {
+            if !listed.files.iter().map(|f| (&f.0, &f.1.path)).eq(taken.sources.files[state.first_file..].iter().map(|f| (&f.module, &f.path))) {
                 if !taken.bodies.is_empty() {
                     state.loaded.asts.truncate(first_piece);
                     continue;
