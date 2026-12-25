@@ -64,6 +64,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.eval(e, Some(d));
     }
     pub fn eval(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
+        let r = self.eval_where_it_stands(e, dst);
+        let Place::Mem(a) = r else { return r };
+        let l = self.lay_of(e);
+        if dst.is_some() || a.temp || matches!(a.base, Base::Global(_)) || l.ssa || self.b.dead() || !self.is_a_value_of_its_own(e) || !dream_sema::resolve::is_copy(self.cx.p, l.ty) {
+            return r;
+        }
+        let t = self.temp(l);
+        self.copy(t, a, l, false);
+        Place::Mem(t)
+    }
+    fn eval_where_it_stands(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
         let l = self.lay_of(e);
         if self.b.dead() {
             return self.dead_place(l);
@@ -109,6 +120,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Place::Mem(d)
             }
         }
+    }
+    fn is_a_value_of_its_own(&self, mut e: ExprId) -> bool {
+        while let ExprKind::Field(x, _) = self.kind(e) {
+            e = x;
+        }
+        self.hands_on(e) && !self.gives_its_own_local(e)
+    }
+    fn hands_on(&self, e: ExprId) -> bool {
+        matches!(self.kind(e), ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Loop { .. } | ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } | ExprKind::ElseOption { .. } | ExprKind::ElseResult { .. } | ExprKind::ElseFail { .. } | ExprKind::Catch { .. } | ExprKind::CatchResult { .. })
+    }
+    fn gives_its_own_local(&self, e: ExprId) -> bool {
+        let ExprKind::Block { stmts, tail } = self.kind(e) else { return false };
+        if tail.is_none() {
+            return false;
+        }
+        let ExprKind::Local(l) = self.kind(tail) else { return false };
+        let b = self.body();
+        b.locals[l].kind == LocalKind::Var && b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(b.pats[pat].kind, PatKind::Bind { local, .. } if local == l)))
     }
     pub fn error_dst(&mut self, l: Lay, dst: Option<Addr>) -> Option<Addr> {
         if l.ssa { None } else { Some(dst.unwrap_or_else(|| self.temp(l))) }
@@ -653,7 +682,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Field(x, i) => {
                 let loose = self.loose.len();
                 let xl = self.lay_of(x);
-                let p = self.place(x);
+                let p = if self.hands_on(x) { self.eval_where_it_stands(x, None) } else { self.place(x) };
                 let (p, l) = self.through(p, xl);
                 if self.b.dead() {
                     self.loose.truncate(loose);
