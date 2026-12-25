@@ -1,0 +1,116 @@
+@noinline
+fn byte_halved(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = (i as u8 +% 12) >> 1
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn byte_divided(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = (i as u8 +% 12) / 2
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn byte_quartered(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = i as u8 >> 2
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn byte_moved_on(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = (i as u8 >> 1) +% 250
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn word_halved(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = (i as u16 +% 12) >> 1
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn word_divided(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = (i as u16 +% 12) / 2
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn word_by_eight(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = i as u16 >> 3
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn word_moved_on(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() {
+        let at = (i as u16 >> 1) +% 65530
+        sum = sum +% (a[at as usize] as u32) *% (b[i] as u32)
+    }
+    sum
+}
+
+@noinline
+fn counted_apart(a: [u32], count: usize, from: u8) -> u64 {
+    var x = from
+    var sum = 0u64
+    for i in 0..count {
+        let at = (x >> 1) as usize
+        if at < a.len { sum = sum +% a[at] as u64 *% (i as u64 +% 1) }
+        x = x +% 1
+    }
+    sum
+}
+
+@noinline
+fn never_round(a: [u8], b: [u8]) -> u32 {
+    var sum = 0u32
+    for i in 0..b.len() { sum = sum +% (a[i >> 1] as u32) *% (b[i] as u32) }
+    sum
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = (0..65536usize).iter().map(|i| (i * 37 + i / 7) as u8).collect()
+    let b = (0..70000usize).iter().map(|i| (i * 91 + 5) as u8).collect()
+    let wide = (0..128u32).iter().map(|i| i *% 2654435761 ^ i >> 3).collect()
+    Out.println("byte_halved {byte_halved(a[0..128], b[0..700])}")
+    Out.println("byte_divided {byte_divided(a[0..128], b[0..700])}")
+    Out.println("byte_quartered {byte_quartered(a[0..64], b[0..700])}")
+    Out.println("byte_moved_on {byte_moved_on(a[0..256], b[0..700])}")
+    Out.println("word_halved {word_halved(a[0..32768], b[0..70000])}")
+    Out.println("word_divided {word_divided(a[0..32768], b[0..70000])}")
+    Out.println("word_by_eight {word_by_eight(a[0..8192], b[0..70000])}")
+    Out.println("word_moved_on {word_moved_on(a[0..65536], b[0..70000])}")
+    Out.println("counted_apart {counted_apart(wide, 1000, 100)}")
+    Out.println("never_round {never_round(a, b)}")
+}

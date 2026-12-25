@@ -1,0 +1,36 @@
+@noinline
+fn reaches(a: [u8], n: usize) -> bool {
+    for x in a { if (x as usize) >= n { return true } }
+    false
+}
+
+@noinline
+fn passes(a: [u8], n: usize) -> bool {
+    for x in a { if (x as usize) > n { return true } }
+    false
+}
+
+@noinline
+fn reaches_wide(a: [u16], n: usize) -> bool {
+    for x in a { if (x as usize) >= n { return true } }
+    false
+}
+
+@noinline
+fn passes_wide(a: [u16], n: usize) -> bool {
+    for x in a { if (x as usize) > n { return true } }
+    false
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var a = (0..300usize).iter().map(|i| (i % 200) as u8).collect()
+    a[177] = 255
+    Out.println("{reaches(a, 255)} {reaches(a, 256)} {reaches(a, 257)} {reaches(a, 300)}")
+    Out.println("{passes(a, 254)} {passes(a, 255)} {passes(a, 256)}")
+    var b = (0..300usize).iter().map(|i| (i % 200) as u16).collect()
+    b[177] = 65535
+    Out.println("{reaches_wide(b, 65535)} {reaches_wide(b, 65536)} {reaches_wide(b, 65537)}")
+    Out.println("{passes_wide(b, 65534)} {passes_wide(b, 65535)} {passes_wide(b, 65536)}")
+}

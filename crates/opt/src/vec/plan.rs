@@ -478,7 +478,7 @@ impl<'a> Planner<'a, '_> {
 
     fn leaves_to(&self, p: &Plan, counted: Block) -> Option<Target> {
         let f = self.f();
-        if p.bails.len() + 1 != p.shape.exits.len() || !(p.stores.is_empty() && p.reds.is_empty() && p.flagged.is_empty()) {
+        if p.bails.len() + 1 != p.shape.exits.len() || !(p.stores.is_empty() && p.reds.is_empty() && p.flagged.is_empty()) || p.bails.iter().any(|b| b.bound.is_some()) {
             return None;
         }
         let mut to: Option<Target> = None;
@@ -1678,19 +1678,8 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         }
     }
 
-    fn held_for(&mut self, v: Value) -> Option<u32> {
-        let f = self.f();
-        match f.def_inst(v)? {
-            Inst::Bin(BinOp::LShr, x, by) => {
-                let k = f.as_iconst(by).filter(|k| (1..=6).contains(k))? as u32;
-                let (from, step) = self.s.poly(x).split_iter(self.l)?;
-                (step.as_const() == Some(1) && from.as_const()? % (1 << k) == 0).then_some(k)
-            }
-            Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x) => self.held_for(x),
-            Inst::Bin(BinOp::Add, x, y) if !self.inside(y) => self.held_for(x),
-            Inst::Bin(BinOp::Add, x, y) if !self.inside(x) => self.held_for(y),
-            _ => None,
-        }
+    fn held_for(&mut self, _: Value) -> Option<u32> {
+        None
     }
 
     fn loaded_singly(&self, p: &Plan, index: Value) -> Option<Vec<Value>> {
