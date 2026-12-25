@@ -616,3 +616,24 @@ fn reduce_works_beside_folders_that_nobody_may_read_and_in_the_folder_for_passin
     }
     assert_eq!(std::fs::read_to_string(dir.join("bad.dream")).unwrap(), text);
 }
+
+#[test]
+fn what_another_machine_cannot_have_is_said_as_it_is() {
+    let dir = fresh("another-machine");
+    std::fs::write(dir.join("main.dream"), "test \"holds\" { expect 1 + 1 == 2 }\nfn main() {}\n").unwrap();
+    let other = if cfg!(target_arch = "aarch64") { "x86_64-linux" } else { "aarch64-linux" };
+    let cases = [
+        (vec!["build", "-O", "--cpu=native", "--target=wasm32-web"], "`native` is the CPU of this machine, and a program for wasm32-web runs on another one; choose from wasm"),
+        (vec!["test", "--no-run", "--target=x86_64-none"], "tests need a system"),
+        (vec!["build", "-O", "--validate", "--target=x86_64-windows"], "`--validate` does not know the machine code of x86_64-windows yet"),
+        (vec!["run", "--trace=main", "--target=wasm32-wasi"], "`--trace` watches programs for this machine"),
+    ];
+    for (args, wanted) in cases {
+        let out = dream(&dir, &[&args[..], &["main.dream"]].concat());
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains(wanted), "{args:?}: {said}");
+    }
+    let shown = dream(&dir, &["build", "--emit=asm", &format!("--target={other}"), "main.dream"]);
+    let (text, said) = (String::from_utf8_lossy(&shown.stdout), String::from_utf8_lossy(&shown.stderr));
+    assert!(shown.status.success() == text.contains(">:\n") && (shown.status.success() || said.contains("objdump")), "{text}{said}");
+}

@@ -47,6 +47,9 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
         if !o.trace.is_empty() && !EXISTS {
             return Err(format!("`--trace` does not exist for {} yet", Target::host()));
         }
+        if !o.trace.is_empty() && o.target != Target::host() {
+            return Err(format!("`--trace` watches programs for this machine ({}), not one for {}", Target::host(), o.target));
+        }
         if !o.trace.is_empty() {
             return Err("`--trace` reads the program as it was written, so it needs a debug build: leave out `-O`".into());
         }

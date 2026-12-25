@@ -42,7 +42,10 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if target.is_wasm() && (o.count_checks || o.fuzz || o.emit.contains(&Emit::Asm)) {
         return Err(format!("`--count-checks`, `--fuzz` and `--emit=asm` do not know programs for {target}"));
     }
-    if target.arch != Arch::X64 && o.validate {
+    if target.is_bare() && o.command == Command::Test {
+        return Err(format!("tests need a system that tells what they found, and {target} is none: run them for another target"));
+    }
+    if (target.arch != Arch::X64 || target.os == Os::Windows) && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
     if runs && target.is_wasm() {

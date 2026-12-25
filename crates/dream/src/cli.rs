@@ -393,6 +393,9 @@ fn cpu_named(name: &str, target: Target) -> Result<CpuName, String> {
         "native" => Cpu::native().map_err(|missing| format!("compiled programs cannot run on this CPU: it does not have {missing:?}"))?,
         _ => Cpu::named(name).ok_or_else(|| format!("unknown CPU `{name}`; {}", choice()))?,
     };
+    if cpu.arch != target.arch && name == "native" {
+        return Err(format!("`native` is the CPU of this machine, and a program for {target} runs on another one; choose from {}", Cpu::names(target.arch).collect::<Vec<_>>().join(", ")));
+    }
     if cpu.arch != target.arch {
         return Err(format!("`{}` is no CPU for {target}; {}", cpu.name, choice()));
     }

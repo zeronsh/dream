@@ -142,6 +142,10 @@ pub fn disassemble(program: &Path) -> Result<String, String> {
     let output = Command::new("objdump").args(["-d", "-M", "intel", "--no-show-raw-insn"]).arg(program).output();
     let output = output.map_err(|e| format!("`--emit=asm` prints through objdump, which failed to start: {e}"))?;
     let text = String::from_utf8_lossy(&output.stdout);
+    if !text.contains(">:\n") {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("`--emit=asm` prints through objdump, and the one of this machine cannot read the program: {}", said.lines().rfind(|l| !l.is_empty()).unwrap_or("it found no code")));
+    }
     Ok(text.split("\n\n").filter(|part| part.contains(">:\n") && !part.contains("<_start>:")).map(|part| format!("{}\n", part.trim_end())).collect::<Vec<_>>().join("\n"))
 }
 
