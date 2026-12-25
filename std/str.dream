@@ -68,7 +68,11 @@ impl Pattern for char {
             for i in byte_positions(str_bytes(text), self as u8) { yield (i, i + 1) }
         } else {
             let (letters, n) = letters_of(self)
-            for i in places_of(str_bytes(text), letters[..n]) { yield (i, i + n) }
+            let bytes = str_bytes(text)
+            if n > bytes.len { return }
+            let pair = pair_of(letters[..n], bytes.len - n)
+            var places = Places {}
+            while next_place(mut places, bytes, letters[..n], pair) is Some(i) { yield (i, i + n) }
         }
     }
     fn find_in(self, text: str) -> Option<(usize, usize)> {

@@ -1,0 +1,17 @@
+@noinline
+fn begun(text: str, c: char) -> Iter<str> {
+    var words = text.split(c)
+    _ = words.next()
+    words
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for c in [',', 'é', '€', '😀'] {
+        let text = "a{c}bb{c}{c}ccc€é😀,{c}"
+        for w in begun(text, c) { Out.print("[{w}]") }
+        Out.println(" {text.split(c).count()}")
+    }
+    Out.println("{"".split('é').count()} {"é".split('é').count()} {"x".split('😀').count()}")
+}
