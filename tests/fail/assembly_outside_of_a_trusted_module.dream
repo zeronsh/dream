@@ -1,0 +1,16 @@
+asm x64 fn poke(at: usize in rdi) { mov [rdi], rdi }
+
+asm x64 fn is_set(n: u64) -> bool pure { mov result, n.b }
+
+pub asm arm64 fn peek(at: usize) -> u64 reads { ldr result, [at] }
+
+struct Box { n: u64 }
+
+impl Box { asm x64 fn double(n: u64) -> u64 pure { lea result, [n + n] } }
+
+fn main()
+    needs Out
+{
+    poke(4096)
+    Out.println("{is_set(7)}")
+}

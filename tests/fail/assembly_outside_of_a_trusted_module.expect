@@ -1,0 +1,29 @@
+error[E0716]: only a module that begins with the line `@trusted` may have functions of assembly
+ --> tests/fail/assembly_outside_of_a_trusted_module.dream:1:12
+  |
+1 | asm x64 fn poke(at: usize in rdi) { mov [rdi], rdi }
+  |            ^^^^
+  = nobody checks what the instructions mean: put them into a module of its own whose public functions cannot be used wrongly
+
+error[E0716]: only a module that begins with the line `@trusted` may have functions of assembly
+ --> tests/fail/assembly_outside_of_a_trusted_module.dream:3:12
+  |
+3 | asm x64 fn is_set(n: u64) -> bool pure { mov result, n.b }
+  |            ^^^^^^
+  = nobody checks what the instructions mean: put them into a module of its own whose public functions cannot be used wrongly
+
+error[E0716]: only a module that begins with the line `@trusted` may have functions of assembly
+ --> tests/fail/assembly_outside_of_a_trusted_module.dream:5:18
+  |
+5 | pub asm arm64 fn peek(at: usize) -> u64 reads { ldr result, [at] }
+  |                  ^^^^
+  = nobody checks what the instructions mean: put them into a module of its own whose public functions cannot be used wrongly
+
+error[E0716]: only a module that begins with the line `@trusted` may have functions of assembly
+ --> tests/fail/assembly_outside_of_a_trusted_module.dream:9:23
+  |
+9 | impl Box { asm x64 fn double(n: u64) -> u64 pure { lea result, [n + n] } }
+  |                       ^^^^^^
+  = nobody checks what the instructions mean: put them into a module of its own whose public functions cannot be used wrongly
+
+4 errors; `dream explain E0716` tells more

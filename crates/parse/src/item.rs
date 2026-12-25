@@ -182,7 +182,8 @@ impl Parser<'_> {
         } else if is_foreign && !self.as_written && matches!(kind, ItemKind::Fn(_)) {
             self.marked(attrs, sym::FOREIGN, word)
         } else if is_asm && !self.as_written {
-            self.marked(attrs, sym::INLINE, word)
+            let marked = self.marked(attrs, sym::OF_ASM, word);
+            self.marked(marked, sym::INLINE, word)
         } else {
             attrs
         };
