@@ -44,6 +44,7 @@ pub mod settle;
 pub mod simplify;
 pub mod sink;
 pub mod ssa;
+pub mod standing;
 pub mod states;
 pub mod steps;
 pub mod stores;

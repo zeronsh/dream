@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, held, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, stores, twins, views, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, held, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, standing, states, steps, stores, twins, views, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -50,6 +50,7 @@ pub const ALL: &[Pass] = &[
     twins::JOIN_TWINS,
     blocks::SHARE_BLOCKS,
     sink::SINK,
+    standing::STANDING_WORDS,
     loops::PART,
     loops::EARLY,
     loops::MAIN,
@@ -167,6 +168,9 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
     }
     if calls_itself && b.run(inline::UNFOLD) {
         b.run_all(SCALAR);
+    }
+    if b.run(standing::STANDING_WORDS) {
+        b.run_all(KNOWN);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {
         b.run_all(TIDY);

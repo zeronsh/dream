@@ -141,7 +141,7 @@ fn once(body: &mut Body) -> bool {
     true
 }
 
-fn slot_of(f: &Function, mut v: Value) -> Option<Slot> {
+pub fn slot_of(f: &Function, mut v: Value) -> Option<Slot> {
     loop {
         match f.def_inst(v)? {
             Inst::SlotAddr(s, _) => return Some(s),
