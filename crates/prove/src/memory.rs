@@ -447,7 +447,7 @@ impl<'p> Shared<'p> {
                     let args = given(args);
                     match Some(args).filter(|a| !a[0].has(flags::PARAM)).and_then(|a| resolve::resolve_method(self.p, method, a)) {
                         Some((def, targs)) => self.loses(def, targs, bounds, seen),
-                        None => self.may_run(method, args).into_iter().map(|m| self.loses(m, &[], &[], seen)).max().unwrap_or(Loses::Nothing),
+                        None => self.may_run(method, args).iter().map(|m| self.loses(*m, &[], &[], seen)).max().unwrap_or(Loses::Nothing),
                     }
                 }
                 Callee::Service { method, .. } => if self.only_allocates(method) { Loses::Nothing } else { Loses::Everything },

@@ -198,7 +198,7 @@ impl<'p> Ops<'p> {
                     Callee::Fn { def, args } => self.call(def, sub(fr, args), &v, ty),
                     Callee::Trait { method, args, .. } => {
                         if self.watch.is_some() {
-                            self.sh.may_run(method, args).into_iter().for_each(|d| self.watched(d, &v));
+                            self.sh.may_run(method, args).iter().for_each(|d| self.watched(*d, &v));
                         }
                         self.trait_call(method, sub(fr, args), &v, ty)
                     }

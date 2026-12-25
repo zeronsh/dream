@@ -4,7 +4,7 @@ use crate::visit::children;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately};
 use dream_thir::*;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Clone)]
 pub struct Ids {
@@ -77,6 +77,7 @@ pub struct Shared<'p> {
     pub handing_out: Mutex<FxHashMap<DefId, bool>>,
     pub staying: Mutex<FxHashMap<DefId, bool>>,
     pub std_modules: Arc<OnceLock<Vec<DefId>>>,
+    runs: RwLock<FxHashMap<(DefId, bool), Arc<[DefId]>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +92,7 @@ pub struct Source<'p> {
 
 const INLINE_LIMIT: usize = 160;
 const HEAVY: usize = 40;
+const MOST_LOOKED_INTO: usize = 200;
 
 struct Info {
     known: FnInfo,
@@ -232,7 +234,7 @@ impl<'p> Shared<'p> {
         new
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
-        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: Arc::default(), before: None }
+        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: Arc::default(), before: None }
     }
     fn rare_ones(&self) -> [Vec<DefId>; 2] {
         let (p, ghost) = (self.p, self.ids.ghost);
@@ -362,7 +364,7 @@ impl<'p> Shared<'p> {
                 match callee {
                     Callee::Fn { def, .. } => out.note(e, self.info(def).acts, self.info(def).varies),
                     Callee::Trait { method, args, .. } => {
-                        let all: Vec<FnInfo> = self.may_run(method, args).into_iter().map(|d| self.info(d)).collect();
+                        let all: Vec<FnInfo> = self.may_run(method, args).iter().map(|d| self.info(*d)).collect();
                         out.note(e, all.len() == 1 && all[0].acts, all.iter().any(|i| i.varies));
                     }
                     Callee::Service { service, .. } => out.note(e, false, !self.is_alloc(service)),
@@ -378,7 +380,7 @@ impl<'p> Shared<'p> {
             _ => {}
         }
         implied(self.p, b, e, &mut |callee| {
-            out.note(e, false, self.run_by(callee).into_iter().any(|d| self.info(d).varies));
+            out.note(e, false, self.run_by(callee).iter().any(|d| self.info(*d).varies));
         });
         children(b, e, &mut |c| self.effects(b, c, out));
     }
@@ -454,7 +456,7 @@ impl<'p> Shared<'p> {
         let mut steady = true;
         compared(self.p, t, &[BY_EQ, BY_ORD], &mut |callee| {
             if let Callee::Trait { method, args, .. } = callee {
-                steady = steady && self.may_run(method, args).into_iter().all(|d| self.info(d).deterministic);
+                steady = steady && self.may_run(method, args).iter().all(|d| self.info(*d).deterministic);
             }
         });
         steady
@@ -465,36 +467,39 @@ impl<'p> Shared<'p> {
         if let (ImplOf::Trait(t), true) = (im.of, named) { Some((t.def, im)) } else { None }
     }
     pub fn may_vary(&self, method: DefId, args: Tys) -> bool {
-        self.may_run(method, args).into_iter().any(|d| self.info(d).varies)
+        self.may_run(method, args).iter().any(|d| self.info(*d).varies)
     }
-    pub fn may_run(&self, method: DefId, args: Tys) -> Vec<DefId> {
+    pub fn may_run(&self, method: DefId, args: Tys) -> Arc<[DefId]> {
         let trait_ = self.p.defs[method].parent;
         if !args[0].has(flags::PARAM)
             && let Some((def, _)) = dream_sema::resolve::resolve_method(self.p, method, args)
         {
-            return vec![def];
+            return Arc::new([def]);
         }
         if [self.ids.eq, self.ids.ord].contains(&trait_) {
-            return vec![];
+            return Arc::new([]);
         }
         note(Read::around(trait_));
-        let name = self.p.defs[method].name;
         let any = !matches!(args[0].kind(), TyKind::Param(..) | TyKind::Assoc { .. }) || !dream_sema::resolve::is_operator(self.p, trait_);
+        if let Some(known) = self.runs.read().unwrap().get(&(method, any)) {
+            return known.clone();
+        }
+        let name = self.p.defs[method].name;
         let runs = |i: &&DefId| self.meets(**i) && (any || dream_sema::resolve::asks_more(self.p, **i).is_none());
         let mut all: Vec<DefId> = self.p.impls_of_trait.get(&trait_).into_iter().flatten().filter(runs).filter_map(|i| self.p.impls[i].methods.get(&name).copied()).collect();
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
-        all
+        self.runs.write().unwrap().entry((method, any)).or_insert_with(|| all.into()).clone()
     }
-    fn run_by(&self, callee: Callee) -> Vec<DefId> {
+    fn run_by(&self, callee: Callee) -> Arc<[DefId]> {
         match callee {
-            Callee::Fn { def, .. } => vec![def],
+            Callee::Fn { def, .. } => Arc::new([def]),
             Callee::Trait { method, args, .. } => self.may_run(method, args),
-            _ => vec![],
+            _ => Arc::new([]),
         }
     }
     fn called_at(&self, b: &Body, e: ExprId) -> Vec<DefId> {
-        let mut out = if let ExprKind::Call { callee, .. } = b.exprs[e].kind { self.run_by(callee) } else { vec![] };
-        implied(self.p, b, e, &mut |callee| out.extend(self.run_by(callee)));
+        let mut out = if let ExprKind::Call { callee, .. } = b.exprs[e].kind { self.run_by(callee).to_vec() } else { vec![] };
+        implied(self.p, b, e, &mut |callee| out.extend_from_slice(&self.run_by(callee)));
         out
     }
     pub fn called(&self, d: DefId) -> Vec<DefId> {
@@ -806,6 +811,9 @@ struct Reach<'a, 'p> {
     doing: Doing,
 }
 impl Reach<'_, '_> {
+    fn has_given_up(&self) -> bool {
+        self.seen.len() > MOST_LOOKED_INTO && self.recursive && self.doing.unsteady && self.doing.varies && self.doing.stirs
+    }
     fn visit(&mut self, d: DefId) {
         if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
             return;
@@ -818,7 +826,7 @@ impl Reach<'_, '_> {
             self.doing.also(Doing { unsteady: true, stirs: true, writes: true, ..Doing::default() });
             return;
         }
-        if self.seen.len() > 200 {
+        if self.seen.len() > MOST_LOOKED_INTO {
             self.recursive = true;
             self.doing.also(Doing { unsteady: true, varies: true, stirs: true, ..Doing::default() });
             return;
@@ -845,7 +853,12 @@ impl Reach<'_, '_> {
                     let recursive = self.recursive;
                     let acts = self.doing.acts;
                     let all = sh.run_by(callee);
-                    all.iter().for_each(|def| self.visit(*def));
+                    for def in all.iter() {
+                        self.visit(*def);
+                        if self.has_given_up() {
+                            break;
+                        }
+                    }
                     if all.len() > 1 && self.doing.acts && !acts {
                         (self.doing.acts, self.doing.varies) = (false, true);
                     }
@@ -856,9 +869,12 @@ impl Reach<'_, '_> {
                     let all = sh.may_run(method, args);
                     let acts = self.doing.acts;
                     self.doing.stirs |= all.len() != 1;
-                    for def in &all {
+                    for def in all.iter() {
                         self.recursive |= *def == self.target;
                         self.visit(*def);
+                        if self.has_given_up() {
+                            break;
+                        }
                     }
                     if all.len() > 1 && self.doing.acts && !acts {
                         (self.doing.acts, self.doing.varies) = (false, true);

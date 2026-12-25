@@ -197,3 +197,17 @@ fn a_constant_of_hundreds_of_thousands_of_texts() {
     let before = "comptime fn named() -> Vec<String> {\n    var all: Vec<String> = []\n    for i in 0..300_000usize { all.push(\"name{i}\") }\n    all\n}\nconst NAMES: [String] = named()\n";
     compiles_in_time("texts", before, "    Out.println(\"{NAMES[(seed as usize) % NAMES.len]}\")\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn thousands_of_structures_that_derive_and_a_store_of_their_proofs() {
+    let directory = std::env::temp_dir().join(format!("dream-growth-{}-derived", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("main.dream");
+    let mut text = String::new();
+    (0..4000).for_each(|k| writeln!(text, "@derive(Eq, Hash, Clone, Debug)\nstruct S{k} {{\n    id: u32\n    tags: Vec<u32>\n    more: Option<u64>\n}}").unwrap());
+    std::fs::write(&source, text + "fn main() {}\n").unwrap();
+    let built = Command::new("sh").args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, env!("CARGO_BIN_EXE_dream"), "build", "--release", "--cache"]).arg(directory.join("store")).arg("-o").arg(directory.join("program")).arg(&source).output().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(built.status.success(), "{built:?}");
+}
