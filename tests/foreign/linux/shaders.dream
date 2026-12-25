@@ -176,7 +176,7 @@ fn main()
     var many = [[0.0f32, 1.0, 0.0, 1.0]; 12]
     for i in 0..4usize { many[i + 7] = [i as f32 / 5.0, 0.0, 1.0, 1.0] }
     var pass = gpu.begin().draw(third, Some([0.0, 0.0, 0.0, 0.0]))
-    pass.paint(Whole.with(), Chosen.with(many, 7), 3)
+    pass.paint(whole.with(), chosen.with(many, 7), 3)
     pass.end().send()
     Out.println("{gpu.read_texture(third):?}")
 }
