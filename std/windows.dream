@@ -1332,7 +1332,8 @@ const NOWHERE: usize = usize.MAX
 
 @internal
 pub fn open_port() -> (isize, u32) {
-    let port = windows_call("CreateIoCompletionPort@kernel32", [NOWHERE, 0, 0, 1])
+    const ALL_MAY_RUN: usize = 0x7fff_ffff
+    let port = windows_call("CreateIoCompletionPort@kernel32", [NOWHERE, 0, 0, ALL_MAY_RUN])
     if port == 0 { return (last_error(), 0) }
     (port, atomic_add(word_of_process(LAST_PORT), 1usize) as u32 + 1)
 }
