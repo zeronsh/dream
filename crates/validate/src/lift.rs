@@ -94,7 +94,7 @@ pub struct Lifter<'a> {
     pub lanes_of: FxHashMap<Value, Value>,
     undefined: FxHashMap<Value, String>,
     partly: FxHashSet<Value>,
-    saved: [Value; 16],
+    saved: [Value; 32],
     arrived: [Type; 16],
     restored: Vec<(Value, Reg, u32)>,
     frames: Vec<(u32, u8, Frame)>,
@@ -111,6 +111,8 @@ pub struct Lifter<'a> {
     sites: &'a Sites,
     args: Vec<Vec<(u32, Value)>>,
 }
+
+const LOWER_HALF: Type = Type::I8.vec(16);
 
 #[derive(Clone, PartialEq)]
 pub struct Sites {
@@ -252,7 +254,7 @@ impl<'a> Lifter<'a> {
             lanes_of: FxHashMap::default(),
             undefined: FxHashMap::default(),
             partly: FxHashSet::default(),
-            saved: [Value::NONE; 16],
+            saved: [Value::NONE; 32],
             restored: vec![],
             frames: vec![],
             room: 0,
@@ -308,6 +310,12 @@ impl<'a> Lifter<'a> {
             let v = self.undefined(Type::I64, format!("the caller's {r:?}"));
             self.saved[r.0 as usize] = v;
             self.s.gprs[r.0 as usize] = vec![(Piece::Val(v), 8)];
+        }
+        for r in abi::also_saved(self.t.f.sig.conv).iter() {
+            let ty = if r.is_vec() { LOWER_HALF } else { Type::I64 };
+            let v = self.undefined(ty, format!("the caller's {r:?}"));
+            self.saved[r.0 as usize] = v;
+            self.define(Place::Reg(r), ty, v, 0);
         }
         let top = Frame { aligned: false, off: 0 };
         self.s.gprs[4] = vec![(Piece::Frame(top), 8)];
@@ -880,7 +888,7 @@ impl<'a> Lifter<'a> {
         if !self.strays || !self.computes_with_garbage() {
             return Ok(parts);
         }
-        let parts = self.settle(parts);
+        let parts = self.settle(parts).into_iter().map(|(p, n)| (if p == Piece::Return { Piece::Undef } else { p }, n)).collect();
         Ok(self.filled(parts, true))
     }
 
@@ -1467,6 +1475,15 @@ impl<'a> Lifter<'a> {
         if !restored {
             return bad(self.describe("the stack pointer is not restored"));
         }
+        for r in abi::also_saved(self.f.sig.conv).iter() {
+            let ty = if r.is_vec() { LOWER_HALF } else { Type::I64 };
+            let p = self.reg_parts(r, ty.bytes() as u8);
+            if let [(Piece::Frame(_), _)] = p[..] {
+                return bad(format!("{r:?} is not restored at {:#x}", self.at));
+            }
+            let v = self.typed(&p, ty)?;
+            self.restored.push((v, r, self.at));
+        }
         for r in CALLEE_SAVED.minus(abi::clobbers(self.f.sig.conv)).iter() {
             let p = self.reg_parts(r, 8);
             if let [(Piece::Frame(_), _)] = p[..] {
@@ -1736,7 +1753,7 @@ impl Lifter<'_> {
 
     fn bare(&self, v: Value) -> Value {
         match self.f.def_inst(v) {
-            Some(Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, x)) => self.bare(x),
+            Some(Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr | CastOp::Bitcast, _, x)) => self.bare(x),
             Some(Inst::Cast(CastOp::Zext, Type::I8, x) | Inst::Cast(CastOp::Trunc, Type::B1, x)) if matches!((self.f.ty(x), self.f.ty(v)), (Type::B1, Type::I8) | (Type::I8, Type::B1)) => self.bare(x),
             _ => v,
         }

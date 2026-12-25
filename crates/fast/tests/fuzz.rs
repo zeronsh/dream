@@ -92,7 +92,7 @@ fn optimized_native_programs() {
 #[cfg(target_arch = "x86_64")]
 mod proofs {
     use super::*;
-    use common::{BACKEND, validate};
+    use common::{BACKEND, validate, validate_every_way};
     use dream_validate::Report;
 
     fn proven(campaign: Campaign, optimize: bool, at_least: u64) {
@@ -184,6 +184,26 @@ b2:
 ";
         let m = dream_ir::parse::parse_module(text).unwrap();
         validate(&m, &Report::default()).unwrap();
+    }
+
+    fn is_right_every_way(text: &str) {
+        let m = dream_ir::parse::parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+        validate_every_way(&m, &Report::default()).unwrap();
+    }
+
+    #[test]
+    fn a_function_of_windows_that_calls_itself_finds_its_registers_again() {
+        is_right_every_way("func @f(v0: i64, v1: i64) win64 -> i64 noinline scalar {\nb0:\n  v2 = iconst.i64 0\n  v3 = call @f(v2, v2)\n  v4 = xor v3, v1\n  ret v4\n}\n");
+    }
+
+    #[test]
+    fn a_copy_of_any_length_may_have_ways_that_leave_the_slot_and_never_run() {
+        is_right_every_way("func @f(v0: i64) -> i64 {\n  slot s0 64 align 16\nb0:\n  v1 = slotaddr s0+0\n  v2 = slotaddr s0+32\n  v3 = iconst.i64 7\n  memcopy v1, v2, v0 align 1\n  ret v3\n}\n");
+    }
+
+    #[test]
+    fn bytes_are_compared_up_to_the_end_of_a_page_also_beside_vectors_too_wide_to_lift() {
+        is_right_every_way("func @main(v0: ptr nonnull deref 1024 align 32) -> i64 export {\nb0:\n  v1 = load.i8x32 v0 + 64 align 1\n  v2 = load.i8x32 v0 + 128 align 1\n  v3 = rotl v1, v2\n  store v3, v0 + 192 align 1\n  v4 = iconst.i64 1\n  v5 = load.i64 v0 + 0 align 8\n  v6 = umin v5, v4\n  v7 = addr v0 + 1023\n  v8 = memeq v0, v7, v6\n  v9 = zext.i64 v8\n  ret v9\n}\n");
     }
 
     #[test]

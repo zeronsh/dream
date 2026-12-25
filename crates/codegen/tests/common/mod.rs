@@ -104,6 +104,9 @@ pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     let code = compile_all(m, cpu, withheld(m));
     check_code(m, &code, cpu, report)
 }
+pub fn validate_every_way(m: &Module, report: &Report) -> Result<(), String> {
+    runnable().into_iter().flat_map(|cpu| (0..MOST_WITHHELD).map(move |n| (cpu, n))).try_for_each(|(cpu, n)| check_code(m, &compile_all(m, cpu, n), cpu, report).map_err(|e| format!("{} without {n} registers: {e}", cpu.name)))
+}
 
 pub fn execute(m: &Module, f: FuncId, mem: &mut [u8]) -> Native {
     execute_on(varied_cpu(m, 0), m, f, mem)

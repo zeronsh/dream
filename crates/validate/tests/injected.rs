@@ -676,6 +676,23 @@ fn leaf(bytes: &[u8]) -> Code {
 }
 
 #[test]
+fn a_function_of_windows_gives_back_two_more_registers_and_half_of_ten_vectors() {
+    let text = "func @f(v0: i64, v1: i64) win64 -> i64 {\nb0:\n  ret v0\n}\n";
+    let with = |bytes: &[u8]| Code { frame_size: 32, ..leaf(bytes) };
+    let saves_rsi = [0x56, 0x48, 0x89, 0xce, 0x48, 0x89, 0xf0, 0x5e, 0xc3];
+    assert_eq!(judged(text, &with(&saves_rsi)), Verdict::Proven);
+    let saves_xmm6 = [0x48, 0x83, 0xec, 0x18, 0xc5, 0xf8, 0x29, 0x34, 0x24, 0xc5, 0xc8, 0x57, 0xf6, 0x48, 0x89, 0xc8, 0xc5, 0xf8, 0x28, 0x34, 0x24, 0x48, 0x83, 0xc4, 0x18, 0xc3];
+    assert_eq!(judged(text, &with(&saves_xmm6)), Verdict::Proven);
+    let loses_rsi = [0x48, 0x89, 0xce, 0x48, 0x89, 0xf0, 0xc3];
+    let loses_rdi = [0x48, 0x89, 0xcf, 0x48, 0x89, 0xf8, 0xc3];
+    let loses_xmm6 = [0xc5, 0xc8, 0x57, 0xf6, 0x48, 0x89, 0xc8, 0xc3];
+    for wrong in [&loses_rsi[..], &loses_rdi, &loses_xmm6] {
+        let v = judged(text, &with(wrong));
+        assert!(matches!(&v, Verdict::Failed(why) if why.contains("is not restored")), "{v:?}");
+    }
+}
+
+#[test]
 fn a_shift_without_flags_keeps_them_whatever_stands_above_its_number() {
     let text = "func @f(v0: i16, v1: i64) -> i64 {\nb0:\n  v2 = iconst.i64 1\n  v3 = cmp.ule v1, v2\n  v4 = iconst.i16 3\n  v5 = shl v0, v4\n  v6 = zext.i64 v5\n  v7 = zext.i64 v3\n  v8 = add v6, v7\n  ret v8\n}\n";
     let compare_shift_truth = |truth: u8| [0x48, 0x83, 0xfe, 1, 0xb9, 3, 0, 0, 0, 0xc4, 0xe2, 0x71, 0xf7, 0xc7, 0x0f, 0xb7, 0xc0, 0x0f, truth, 0xc1, 0x0f, 0xb6, 0xc9, 0x48, 1, 0xc8, 0xc3];

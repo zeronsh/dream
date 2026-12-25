@@ -35,6 +35,9 @@ pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
     in_order.decls.iter_mut().for_each(|d| d.given.clear());
     check_debug_code(&in_order, &compile_all(&in_order), report)
 }
+pub fn validate_every_way(m: &Module, report: &Report) -> Result<(), String> {
+    validate(m, report)
+}
 
 fn edge(m: &Module, mem: &[u8]) -> Edge {
     let size: usize = m.bodies.iter().flatten().map(|b| b.insts.len()).sum();

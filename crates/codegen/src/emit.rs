@@ -142,7 +142,8 @@ where
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
     c.asks_system = e.asks_system;
-    c.clobbers = if e.f.chained() { M::told(M::clobbered_by(dream_ir::Conv::Chain)) } else { M::told(written.union(halves_lost).union(e.also_changed).inter(M::clobbered_by(dream_ir::Conv::Dream))) };
+    let lost = M::clobbered_by(e.f.conv);
+    c.clobbers = M::told(if e.f.chained() { lost } else { written.union(halves_lost).union(e.also_changed).inter(lost) });
     c
 }
 
