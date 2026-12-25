@@ -21,6 +21,7 @@ fn main()
         sql! { WITH recent AS (SELECT * FROM orders WHERE at > now() - interval '1 day') SELECT CASE WHEN total > 5.5e3 THEN 'big' ELSE 'small' END, CAST(total AS numeric(10, 2)), rank() OVER (PARTITION BY user_id ORDER BY total) FROM recent UNION ALL SELECT 1, 2, x'00ff' },
         sql! { CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL) },
         sql! { SELECT id FROM t WHERE id NOT IN {ids[..0]} },
+        sql! { SELECT '{}', '{"a": 1}', '{1,2}', '{a,b}', '[a-z]{3}' },
     ]
     for q in queries { Out.println("{q:?}") }
 }

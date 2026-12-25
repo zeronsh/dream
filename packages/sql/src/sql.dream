@@ -128,6 +128,21 @@ const SYMBOLS: [str; 20] = [
     ">>", "~*", "!~", "&&", ":="
 ]
 
+comptime fn value_in(text: [u8]) -> Option<(usize, usize)> {
+    var from = 0usize
+    while from + 1 < text.len {
+        if text[from] == b'\{' && is_word_byte(text[from + 1]) && !text[from + 1].is_digit() {
+            var end = from + 1
+            while end < text.len && (is_word_byte(text[end]) || b".()[]".contains(text[end])) {
+                end += 1
+            }
+            if end < text.len && text[end] == b'\}' { return Some((from, end + 1)) }
+        }
+        from += 1
+    }
+    None
+}
+
 comptime fn is_word_byte(b: u8) -> bool { b.is_alnum() || b == b'_' || b >= 0x80 }
 
 impl Statement {
@@ -207,6 +222,13 @@ impl Statement {
                     i += 1
                 }
                 i += 1
+                if value_in(b[from..i]) is Some((first, end)) {
+                    fail self.error_at(
+                        "this stays as it is within quotes; write `\{..\}` without them, or give the whole text as a value",
+                        from + first,
+                        from + end
+                    )
+                }
                 kind = if mark == b'\'' { Kind.Text } else { Kind.Quoted }
             } else if c.is_digit() || c == b'.' && i + 1 < b.len && b[i + 1].is_digit() {
                 while i < b.len &&

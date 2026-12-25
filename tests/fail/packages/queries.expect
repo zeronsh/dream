@@ -76,4 +76,22 @@ error[E0311]: expected `=`, found `>`
 19 |     let m = sql! { UPDATE users SET age > 3 }
    |                                         ^
 
-13 errors; `dream explain E0311` tells more
+error[E0311]: this stays as it is within quotes; write `{..}` without them, or give the whole text as a value
+  --> tests/fail/packages/queries.dream:21:55
+   |
+21 |     let n = sql! { SELECT id FROM users WHERE name = '{name}' }
+   |                                                       ^^^^^^
+
+error[E0311]: this stays as it is within quotes; write `{..}` without them, or give the whole text as a value
+  --> tests/fail/packages/queries.dream:22:59
+   |
+22 |     let o = sql! { SELECT id FROM users WHERE name LIKE 'a{name.trim()}%' }
+   |                                                           ^^^^^^^^^^^^^
+
+error[E0311]: this stays as it is within quotes; write `{..}` without them, or give the whole text as a value
+  --> tests/fail/packages/queries.dream:23:28
+   |
+23 |     let p = sql! { SELECT "{name}" FROM users }
+   |                            ^^^^^^
+
+16 errors; `dream explain E0311` tells more
