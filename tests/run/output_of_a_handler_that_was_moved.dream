@@ -8,7 +8,7 @@ fn begun(text: str) -> OsOut {
 
 fn deep(n: usize) -> usize {
     var xs = [n; 100]
-    for i in 0..100 { xs[i] ^= i * 0x4141_4141 }
+    for i in 0..100 { xs[i] ^= i *% 0x4141_4141 }
     if n == 0 { xs[7] } else { deep(n - 1) +% xs[n] }
 }
 

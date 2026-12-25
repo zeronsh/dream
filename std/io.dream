@@ -1,7 +1,7 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
 use std.host.is_in_a_host
-use std.intrinsics.{int_to_ptr, on_wasm, publish, slice_from_raw, slice_ptr, thread_ptr}
+use std.intrinsics.{int_to_ptr, on_wasm, publish, size_of, slice_from_raw, slice_ptr, thread_ptr}
 use std.rt.{ReleaseAtEnd, exit, map_memory, panic, unmap_memory, write_all, write_bytes}
 use std.room.Space
 use std.str.broken_part
@@ -46,6 +46,8 @@ fn as_text(bytes: [u8], print: fn(str)) {
 
 const BUFFER_SIZE: usize = 65536
 const HEAD: usize = 32
+const WORD: usize = size_of<usize>()
+const COUNT_BEFORE: usize = HEAD - 3 * WORD
 const ROOM: usize = BUFFER_SIZE - HEAD
 const PENDING_WORD: usize = 7
 
@@ -62,13 +64,13 @@ pub struct OsOut {
 fn count_before(buffer: usize) -> ptr<usize>
     ensures lasting(result, 1)
 {
-    int_to_ptr<usize>(buffer -% 8)
+    int_to_ptr<usize>(buffer -% COUNT_BEFORE)
 }
 
 fn write_head(base: usize, next: usize, used: usize)
     requires aligned<[usize; 4]>(base) && lasting(int_to_ptr<[usize; 4]>(base), 1)
 {
-    int_to_ptr<[usize; 4]>(base).store([next, base +% 16, base +% HEAD, used])
+    int_to_ptr<[usize; 4]>(base).store([next, base +% 2 * WORD, base +% HEAD, used])
 }
 
 impl OsOut {
