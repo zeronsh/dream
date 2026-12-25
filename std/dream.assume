@@ -297,6 +297,7 @@ outside std.sys: posix_openpt
 outside std.sys: posix_spawn
 outside std.sys: posix_spawn_file_actions_addchdir_np
 outside std.sys: posix_spawn_file_actions_adddup2
+outside std.sys: posix_spawn_file_actions_addinherit_np
 outside std.sys: posix_spawn_file_actions_destroy
 outside std.sys: posix_spawn_file_actions_init
 outside std.sys: posix_spawnattr_destroy

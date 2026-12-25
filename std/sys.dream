@@ -1434,7 +1434,9 @@ pub fn put_in_place_of(fd: usize, new: usize) -> isize {
     if on_freebsd() {
         c_call("fcntl", new, DOUBLED_AND_CLOSED_ON_EXEC, fd, 0, 0, 0)
     } else if on_macos() {
-        short(c_call("dup2", new, fd, 0, 0, 0, 0))
+        let put = short(c_call("dup2", new, fd, 0, 0, 0, 0))
+        if put >= 0 { c_call("fcntl", fd, 2, 1, 0, 0, 0) }
+        put
     } else {
         linux(292, new, fd, 0o2000000, 0, 0, 0)
     }
@@ -3413,6 +3415,14 @@ fn launch_beside(launch: ptr<Launch>) -> isize {
     error
 }
 
+fn give_to_child(doing: usize, fd: usize, place: usize) {
+    if fd == place {
+        c_call("posix_spawn_file_actions_addinherit_np", doing, fd, 0, 0, 0, 0)
+    } else {
+        c_call("posix_spawn_file_actions_adddup2", doing, fd, place, 0, 0, 0)
+    }
+}
+
 fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
     const ONLY_GIVEN_FILES: usize = 0x4000
     const GROUP: usize = 2
@@ -3446,9 +3456,7 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
     for to in 0..3usize {
         let flags = c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32
         let is_of_program = flags & 1 != 0 && plan.shared >> to as u32 & 1 != 0
-        if flags != -1 && !is_of_program {
-            c_call("posix_spawn_file_actions_adddup2", doing, from[to], to, 0, 0, 0)
-        }
+        if flags != -1 && !is_of_program { give_to_child(doing, from[to], to) }
     }
     let files = int_to_ptr<usize>(plan.files)
     let raised = raise_files(files, plan.count)
@@ -3464,7 +3472,7 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
     }
     for i in 0..plan.count {
         let from = files.add(i).load() & ~RAISED
-        c_call("posix_spawn_file_actions_adddup2", doing, from, 3 + i, 0, 0, 0)
+        give_to_child(doing, from, 3 + i)
     }
     if plan.folder != 0 {
         c_call("posix_spawn_file_actions_addchdir_np", doing, plan.folder, 0, 0, 0, 0)
