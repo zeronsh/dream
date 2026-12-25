@@ -1,0 +1,188 @@
+struct In { n: i64 }
+struct S { a: In, v: Vec<i64> }
+fn on(f: fn()) { f() }
+
+fn l04(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    for _ in 0..k { f() };
+    assert n == a
+}
+
+fn l08(k: usize) {
+    var n = 0i64;
+    let g = || {
+        let before = n;
+        let f = || { n = n +% 1 };
+        for _ in 0..k { f() };
+        assert n == before
+    };
+    g()
+}
+
+fn l09(k: usize) {
+    var n = 0i64;
+    let g = || {
+        let before = n;
+        let f = || { n = n +% 1 };
+        let h = || f();
+        for _ in 0..k { h() };
+        assert n == before
+    };
+    g()
+}
+
+fn l10(k: usize) {
+    var n = 0i64;
+    for _ in 0..k {
+        let before = n;
+        let f = || { n = n +% 1 };
+        let h = || f();
+        h();
+        assert n == before
+    }
+}
+
+fn m01(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let g = || f();
+    let a = n;
+    for _ in 0..k { g() };
+    assert n == a
+}
+
+fn m02(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let g = || f();
+    let h = || g();
+    let a = n;
+    for _ in 0..k { h() };
+    assert n == a
+}
+
+fn m03(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let g = || on(f);
+    let a = n;
+    for _ in 0..k { on(g) };
+    assert n == a
+}
+
+fn m04(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    for _ in 0..k { on(f) };
+    assert n == a
+}
+
+fn m05(mut s: S, k: usize) {
+    let f = || { s.a.n = 4 };
+    let g = || f();
+    let a = s.a.n;
+    for _ in 0..k { g() };
+    assert s.a.n == a
+}
+
+fn m06(mut s: S, k: usize) {
+    let f = || { _ = s.v.pop() };
+    let g = || f();
+    let a = s.v.len;
+    for _ in 0..k { g() };
+    assert s.v.len == a
+}
+
+fn m07(mut xs: [i64], k: usize)
+    requires xs.len == 2
+{
+    let f = || { xs[0] = 5 };
+    let g = || f();
+    let a = xs[0];
+    for _ in 0..k { g() };
+    assert xs[0] == a
+}
+
+fn m08(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let g = || f();
+    let a = n;
+    g();
+    assert n == a
+}
+
+fn m09(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let g = || f();
+    let a = n;
+    f();
+    assert n == a
+}
+
+fn m10(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    if k > 3 { on(f) };
+    assert n == a
+}
+
+fn m11(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    var i = 0usize;
+    while i < k { i += 1; f() };
+    assert n == a
+}
+
+fn m12(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    loop { f(); break };
+    assert n == a
+}
+
+fn m13(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let g = || f();
+    let a = n;
+    let h = || { for _ in 0..k { g() } };
+    h();
+    assert n == a
+}
+
+fn m14(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    defer { assert n == a };
+    for _ in 0..k { f() }
+}
+
+fn m15(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1 };
+    let a = n;
+    let b = if k > 2 { f(); 1 } else { 2 };
+    assert n == a;
+    _ = b
+}
+
+fn m16(k: usize) {
+    var n = 0i64;
+    let f = || { n = n +% 1; n > 3 };
+    let a = n;
+    let b = k > 2 && f();
+    assert n == a;
+    _ = b
+}
+
+fn main() {}

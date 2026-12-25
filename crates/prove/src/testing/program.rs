@@ -332,6 +332,19 @@ fn addresses_taken_from_anybody(p: &Program, open: &[Assumption], is_open: impl 
 }
 
 #[test]
+fn a_pointer_is_what_was_stored_only_until_somebody_writes() {
+    let name = "pointers_read_back";
+    let (p, sm, diags) = load(name, &std::fs::read_to_string(root().join(format!("tests/prove/{name}.dream"))).unwrap(), false);
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
+    let open = crate::conditions(&p, |d| !p.is_std(d)).assumed;
+    let mut lost: Vec<&str> = open.iter().filter(|x| x.what.as_str().contains("inside(ptr_load(")).map(|x| p.defs[x.owner].name.as_str()).collect();
+    let mut wanted: Vec<&str> = p.fns.keys().filter(|d| !p.is_std(**d)).map(|d| p.defs[*d].name.as_str()).filter(|n| n.starts_with("lost_")).collect();
+    lost.sort_unstable();
+    wanted.sort_unstable();
+    assert_eq!(lost, wanted, "what is read from a place somebody wrote to is not what was stored there before");
+}
+
+#[test]
 fn no_program_hands_an_address_to_std() {
     let (p, _, diags) = load("empty", "fn main() {}", true);
     assert!(diags.is_empty(), "{} errors in std", diags.len());
@@ -377,7 +390,7 @@ const MISTAKES: [(&str, &str, &str); 46] = [
     ("std.string", "p.add(text.len).move_from(p, self.bytes.len - at)", "p.add(text.len + 1).move_from(p, self.bytes.len - at)"),
     ("std.string", "p.add(from).move_from(p.add(to), self.bytes.len - to)", "p.add(from).move_from(p.add(to), self.bytes.len - from)"),
     ("std.str", "simd_mask(simd_load<u8, 32>(slice_ptr(bytes).add(i)).lanes_eq(all))", "simd_mask(simd_load<u8, 32>(slice_ptr(bytes).add(i + 1)).lanes_eq(all))"),
-    ("std.str", "simd_load<u8, 32>(p.add(i - 3))", "simd_load<u8, 32>(p.add(i -% 4))"),
+    ("std.str", "slice_ptr(b).add(i + round * 128 + k * 32)", "slice_ptr(b).add(i + round * 128 + k * 32 + 1)"),
     ("std.collections", "(self.head +% index) & self.mask", "(self.head +% index)"),
     ("std.collections", "if self.len == self.cap { self.grow() }", ""),
     ("std.collections", "self.cap = cap\n        self.mask = cap - 1", "self.cap = cap\n        self.mask = cap"),

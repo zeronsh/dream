@@ -1,0 +1,81 @@
+struct In { n: i64 }
+struct S { a: In, b: i64, v: Vec<i64>, o: Option<i64> }
+
+fn given1(mut x: i64) -> mut i64
+    ensures x == old(x)
+{
+    x
+}
+
+fn given2(mut x: i64) -> mut i64
+    ensures result == old(x)
+{
+    x
+}
+
+fn given3(mut s: S) -> mut i64 from s
+    ensures s.b == old(s.b)
+{
+    s.a.n
+}
+
+fn given4(mut s: S) -> mut i64 from s
+    ensures s.a.n == old(s.a.n)
+{
+    s.a.n
+}
+
+fn given5(mut s: S) -> mut i64 from s
+    ensures s.b == old(s.b)
+{
+    if s.b > 3 { s.b } else { s.a.n }
+}
+
+fn given6(mut v: Vec<i64>) -> mut i64 from v
+    requires v.len > 0
+    ensures v.len == old(v.len) && v[0] == old(v[0])
+{
+    v[0]
+}
+
+fn given9(mut s: S) -> mut In from s
+    ensures s.a.n >= 0 || s.a.n < 0
+    ensures s.a.n == old(s.a.n)
+{
+    s.a
+}
+
+fn given10(mut s: S) -> Option<mut i64> from s
+    ensures s.a.n == old(s.a.n)
+{
+    if s.b > 0 { Some(mut s.a.n) } else { None }
+}
+
+fn given11(mut s: S) -> (mut i64, i64) from s
+    ensures s.a.n == old(s.a.n)
+{
+    (mut s.a.n, 1)
+}
+
+fn given12(mut s: S) -> mut Option<i64> from s
+    ensures s.o == old(s.o)
+{
+    s.o
+}
+
+fn given13(mut xs: [i64]) -> mut [i64] from xs
+    requires xs.len > 2
+    ensures xs[0] == old(xs[0]) && result.len == 2
+{
+    xs[..2]
+}
+
+fn stays(mut s: S) -> mut i64 from s
+    ensures s.b == old(s.b)
+{
+    s.a.n
+}
+
+fn uses_what_stays(mut s: S) { let a = s.b; stays(mut s) = 7; assert s.b == a }
+fn does_not_stay(mut s: S) { let a = s.a.n; stays(mut s) = a +% 1; assert s.a.n == a }
+fn main() {}

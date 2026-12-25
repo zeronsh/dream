@@ -1,0 +1,82 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{inside, lasting}
+
+struct Node { n: u32, next: ptr<u32> }
+
+fn loses_it(p: ptr<ptr<u32>>)
+    requires inside(p, 1)
+{
+    p.store(int_to_ptr(8))
+}
+
+fn kept_as_stored(p: ptr<ptr<u32>>, at: usize)
+    requires inside(p, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(q)
+    p.load().store(1)
+}
+
+fn kept_as_a_part(p: ptr<Node>, at: usize)
+    requires inside(p, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(Node { n: 1, next: q })
+    p.load().next.store(2)
+}
+
+fn lost_by_a_call(p: ptr<ptr<u32>>, at: usize)
+    requires inside(p, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(q)
+    loses_it(p)
+    p.load().store(3)
+}
+
+fn lost_by_another_value(p: ptr<ptr<u32>>, at: usize)
+    requires inside(p, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(q)
+    p.store(int_to_ptr(8))
+    p.load().store(4)
+}
+
+fn lost_at_its_place(p: ptr<Node>, at: usize)
+    requires inside(p, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(Node { n: 1, next: q })
+    p.place().next = int_to_ptr(8)
+    p.load().next.store(5)
+}
+
+fn lost_at_the_place_of_another(p: ptr<Node>, o: ptr<Node>, at: usize)
+    requires inside(p, 1) && inside(o, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(Node { n: 1, next: q })
+    o.place().next = int_to_ptr(8)
+    p.load().next.store(6)
+}
+
+fn lost_at_a_place_of_another_type(p: ptr<ptr<u32>>, o: ptr<Node>, at: usize)
+    requires inside(p, 1) && inside(o, 1)
+{
+    let q = int_to_ptr<u32>(at)
+    assume lasting(q, 1)
+    p.store(q)
+    o.place().next = int_to_ptr(8)
+    p.load().store(7)
+}
+
+fn main() {}
