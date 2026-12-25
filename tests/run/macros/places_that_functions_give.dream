@@ -1,0 +1,19 @@
+fn raised() -> Vec<i32>
+    needs Alloc
+{
+    var all = [1, 2, 3].to_vec()
+    for mut x in all.iter_mut() { x += 10 }
+    for mut x in all[0..2].iter_mut() { x *= 2 }
+    all
+}
+macro raised_early(input: Tokens) -> Code {
+    let all = raised()
+    let sum = all.iter().sum()
+    quote { $sum }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{raised().iter().sum()} {raised_early! {}}")
+}

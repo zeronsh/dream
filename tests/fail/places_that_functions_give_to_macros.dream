@@ -1,0 +1,17 @@
+fn changed() -> i32
+    needs Alloc
+{
+    var all = [1, 2, 3].to_vec()
+    if all.last_mut() is Some(mut x) { x = 9 }
+    all[2]
+}
+macro early(input: Tokens) -> Code {
+    let x = changed()
+    quote { $x }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{early! {}}")
+}
