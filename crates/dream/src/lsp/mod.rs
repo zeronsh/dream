@@ -447,7 +447,9 @@ impl<W: Write> Server<W> {
         changes.is_empty() || changes.iter().filter_map(|c| c.get("uri").text()).any(|u| self.concerns(&wire::path_of(u)))
     }
     fn concerns(&self, changed: &Path) -> bool {
-        changed.extension().is_some_and(|e| e == "dream") || self.programs.values().any(|p| p.read.contains(changed) || changed.parent().is_some_and(|d| p.read.contains(d)))
+        let folder = changed.parent().unwrap_or(changed);
+        let may_name_a_target = |program: &Path| changed.ends_with(dream_package::DESCRIPTION) && program.starts_with(folder);
+        changed.extension().is_some_and(|e| e == "dream") || self.programs.iter().any(|(program, p)| p.read.contains(changed) || p.read.contains(folder) || may_name_a_target(program))
     }
 
     fn cancel(&mut self, id: &Json) -> io::Result<()> {
