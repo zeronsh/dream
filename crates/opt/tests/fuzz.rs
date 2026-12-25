@@ -35,6 +35,7 @@ struct Gen<'a> {
     b: Builder<'a>,
     live: Vec<Value>,
     slots: Vec<(Slot, u32)>,
+    renews: bool,
     pointers: Vec<(Value, u32)>,
     callees: Vec<(FuncId, Sig)>,
     budget: i32,
@@ -294,6 +295,7 @@ impl Gen<'_> {
     }
     fn place(&mut self, bytes: u32) -> (Value, i32) {
         let k = self.r.below(self.slots.len() + self.pointers.len());
+        let is_plain = self.renews && k < self.slots.len() && k % 2 == 0;
         let (p, size) = if k < self.slots.len() {
             let (s, size) = self.slots[k];
             let off = if self.r.chance(30) { self.r.below(size as usize / 2) as u32 & !7 } else { 0 };
@@ -301,7 +303,7 @@ impl Gen<'_> {
         } else {
             self.pointers[k - self.slots.len()]
         };
-        if self.r.chance(35) {
+        if !is_plain && self.r.chance(35) {
             let i = self.value(Type::I64);
             let m = self.b.i64((size / bytes) as i64 - 1);
             let i = self.b.bin(BinOp::And, i, m);
@@ -310,7 +312,16 @@ impl Gen<'_> {
         let off = self.r.below((size / bytes) as usize) as u32 * bytes;
         if self.r.chance(30) { (self.b.addr(p, Value::NONE, 1, off as i32), 0) } else { (p, off as i32) }
     }
+    fn renew(&mut self) {
+        let (s, size) = self.r.pick(&self.slots.clone());
+        let d = self.b.ins(Inst::SlotAddr(s, 0));
+        let (v, n) = (self.constant(Type::I8), self.b.i64(size as i64));
+        self.b.emit(Inst::MemSet(d, v, n, 0));
+    }
     fn memory(&mut self) {
+        if self.renews && self.r.chance(35) {
+            return self.renew();
+        }
         let ty = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I64, Type::I64, Type::F64, Type::B1, Type::I64, Type::I32]);
         match self.r.below(12) {
             0..=4 => {
@@ -386,7 +397,7 @@ impl Gen<'_> {
         let mut args = vec![];
         for p in &sig.params {
             if p.ty.is_ptr() {
-                let used = self.slots.iter().filter(|s| s.1 >= BUFFER).map(|s| s.0).collect::<Vec<_>>();
+                let used = self.slots.iter().enumerate().filter(|(k, s)| s.1 >= BUFFER && !(self.renews && k % 2 == 0)).map(|(_, s)| s.0).collect::<Vec<_>>();
                 let v = if self.r.chance(70) || self.pointers.is_empty() {
                     let s = self.r.pick(&used);
                     self.b.ins(Inst::SlotAddr(s, 0))
@@ -548,7 +559,7 @@ impl Gen<'_> {
     }
 }
 
-fn generate(seed: u64) -> Module {
+fn generate(seed: u64, slots: &[u32], renews: bool) -> Module {
     let mut m = Module::default();
     let mut r = Rng(seed);
     let count = 1 + r.below(4);
@@ -576,9 +587,9 @@ fn generate(seed: u64) -> Module {
         let id = m.declare(format!("f{k}"), sig.clone(), attrs);
         let mut f = Function { sig: sig.clone(), attrs, ..Function::default() };
         let mut b = Builder::start(&mut f);
-        let slots: Vec<(Slot, u32)> = [BUFFER, 16, 32].iter().map(|s| (b.slot(*s, 16), *s)).collect();
+        let slots: Vec<(Slot, u32)> = slots.iter().enumerate().map(|(k, s)| (b.slot(*s, if renews && *s < BUFFER && k % 3 != 0 { 32 } else { 16 }), *s)).collect();
         let init = b.iconst(Type::I8, 0);
-        for (s, n) in &slots {
+        for (s, n) in slots.iter().filter(|_| !renews || r.chance(30)) {
             let p = b.ins(Inst::SlotAddr(*s, 0));
             let n = b.i64(*n as i64);
             b.emit(Inst::MemSet(p, init, n, 0));
@@ -586,7 +597,7 @@ fn generate(seed: u64) -> Module {
         let live: Vec<Value> = b.f.blocks[Function::ENTRY].params.iter().copied().filter(|v| !b.f.ty(*v).is_ptr()).collect();
         let pointers = b.f.blocks[Function::ENTRY].params.iter().copied().filter(|v| b.f.ty(*v).is_ptr()).map(|v| (v, BUFFER)).collect();
         let budget = 10 + r.below(50) as i32;
-        let mut g = Gen { r: Rng(r.next()), b, live, slots, pointers, callees: callees.clone(), budget, fails: errs, rets };
+        let mut g = Gen { r: Rng(r.next()), b, live, slots, renews, pointers, callees: callees.clone(), budget, fails: errs, rets };
         g.body(0, 30);
         g.finish();
         m.define(id, f);
@@ -649,7 +660,7 @@ fn compare(before: &Module, after: &Module, seed: u64) -> Result<bool, String> {
 }
 
 fn check(seed: u64, stepwise: bool) -> Result<bool, String> {
-    let before = generate(seed);
+    let before = generate(seed, &[BUFFER, 16, 32], false);
     verify::module(&before).map_err(|e| format!("generator: {e}"))?;
     let step = |m: &Module, id: FuncId, pass: &str, a: &Function, b: &Function| {
         let (mut x, mut y) = (m.clone(), m.clone());
@@ -688,4 +699,31 @@ fn optimized_programs_behave_the_same() {
     }
     let conclusive = results.iter().filter(|r| matches!(r, Ok(true))).count();
     assert!(conclusive * 10 > n as usize * 7, "only {conclusive} of {n} programs were conclusive");
+}
+
+const MANY_SLOTS: [u32; 9] = [16, BUFFER, 16, 32, 16, BUFFER, 32, 16, 8];
+
+#[test]
+fn slots_that_share_a_place_never_meet() {
+    let var = |n: &str, usual: u64| std::env::var(n).ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(usual);
+    let (n, from) = (var("DREAM_FUZZ", 6000), var("DREAM_FUZZ_FROM", 0));
+    let opts = Opts { verify: true, cpu: dream_cpu::CpuName::WASM.get(), ..Opts::from_env() };
+    let results = dream_base::par::par_map(n as usize, 8, |k| {
+        let seed = from + k as u64;
+        let before = generate(seed, &MANY_SLOTS, true);
+        verify::module(&before).map_err(|e| format!("generator: {e}"))?;
+        let (mut alone, mut whole) = (before.clone(), before.clone());
+        dream_opt::optimize_with(&mut alone, &opts, &[dream_opt::pass_named("share-homes").unwrap()]);
+        optimize(&mut whole, &opts);
+        let places = |m: &Module| m.bodies.iter().flatten().map(|f| f.slots.len()).sum::<usize>();
+        for m in [&alone, &whole] {
+            verify::module(m).map_err(|e| format!("result: {e}"))?;
+            compare(&before, m, seed).map_err(|e| format!("DREAM_FUZZ_FROM={seed} DREAM_FUZZ=1\n{e}\n{before}\n=====\n{m}"))?;
+        }
+        Ok((places(&before) - places(&alone), compare(&before, &alone, seed)?))
+    });
+    let bad: Vec<&String> = results.iter().filter_map(|r: &Result<_, String>| r.as_ref().err()).collect();
+    assert!(bad.is_empty(), "{} of {n} programs differ, first: {}", bad.len(), bad[0]);
+    let shared = results.iter().flatten().filter(|r| r.0 > 0 && r.1).count();
+    assert!(n < 100 || shared * 4 > n as usize, "only {shared} of {n} programs were conclusive and share a place");
 }

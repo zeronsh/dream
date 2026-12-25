@@ -17,6 +17,7 @@ pub mod fan;
 pub mod fields;
 pub mod fold;
 pub mod guards;
+pub mod homes;
 pub mod ipo;
 pub mod leaps;
 pub mod kept;

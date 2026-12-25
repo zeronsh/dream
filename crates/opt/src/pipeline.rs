@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, twins, views, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, twins, views, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -65,6 +65,7 @@ pub const ALL: &[Pass] = &[
     chosen::CHOOSE_LOADED,
     fields::JOIN_FIELDS,
     views::READ_IN_PLACE,
+    homes::SHARE_HOMES,
 ];
 
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -181,6 +182,9 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
         b.run_all(&[control::PART_WAYS, control::CLEAN_CFG]);
     }
     b.run_all(END);
+    if b.cx.opts.cpu.arch == dream_cpu::Arch::Wasm32 {
+        b.run_all(&[homes::SHARE_HOMES]);
+    }
     b.f.compact();
     b.finish()
 }

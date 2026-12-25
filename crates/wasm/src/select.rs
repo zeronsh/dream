@@ -230,10 +230,22 @@ impl<'a> Select<'a> {
     fn enter(&mut self) {
         let mut size = 0u32;
         let mut align = STACK_ALIGN;
-        for s in self.f.slots.iter() {
+        let mut uses = vec![0u64; self.f.slots.len()];
+        for b in self.f.blocks.iter() {
+            for i in &b.insts {
+                if let Inst::SlotAddr(s, _) = self.f.insts[*i].op {
+                    uses[s.0 as usize] += 1;
+                }
+            }
+        }
+        let mut order: Vec<(Slot, u64)> = self.f.slots.iter().enumerate().map(|(k, s)| (Slot(k as u32), (uses[k] << 32) / s.size.max(1) as u64)).collect();
+        order.sort_by_key(|s| std::cmp::Reverse(s.1));
+        self.slots = IndexVec::from_elem(0, self.f.slots.len());
+        for (k, _) in order {
+            let s = &self.f.slots[k];
             align = align.max(1 << s.align_log2);
             size = size.next_multiple_of(1 << s.align_log2);
-            self.slots.push(size);
+            self.slots[k] = size;
             size += s.size;
         }
         if self.f.slots.is_empty() {
