@@ -444,8 +444,8 @@ impl Writer<'_> {
                 Input::Given if s.homes.iter().any(|x| x.0 == Home::Given) => {
                     let one = self.ty(Type::I32);
                     let words = s.face.given.div_ceil(4);
-                    let class = if self.v.given_is_pushed { CLASS_PUSH } else { CLASS_STORAGE };
-                    let id = self.block_of(one, Some(words), !self.v.given_is_pushed, self.v.given_offset, class);
+                    let (class, from) = if self.v.given_is_pushed { (CLASS_PUSH, self.v.given_offset) } else { (CLASS_STORAGE, 0) };
+                    let id = self.block_of(one, Some(words), !self.v.given_is_pushed, from, class);
                     if !self.v.given_is_pushed {
                         self.bound(id, s.face.given_at);
                     }
