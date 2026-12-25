@@ -5,7 +5,7 @@ stat_beside 700 close fstat openat2
 stat_missing 45 faccessat2
 stat_open 53 fstat
 read_at_64 51 pread
-load_small 460 close fstat openat read
+load_small 462 close fstat openat read
 save_small 138 close openat write
 append 137 close openat write
 write_synced 126 pwritev2

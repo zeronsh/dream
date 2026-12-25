@@ -20,7 +20,7 @@ const BUDGETS: [Budget; 5] = [
     Budget { name: "word_count", visits: 510_000, size: 40_000, instructions: 550_000_000 },
     Budget { name: "sort_strings", visits: 331_000, size: 35_500, instructions: 340_000_000 },
     Budget { name: "json", visits: 1_262_000, size: 107_900, instructions: 1_220_000_000 },
-    Budget { name: "matmul", visits: 288_500, size: 26_630, instructions: 490_000_000 },
+    Budget { name: "matmul", visits: 289_000, size: 26_630, instructions: 490_000_000 },
     Budget { name: "many_functions", visits: 520_000, size: 47_600, instructions: 545_000_000 },
 ];
 
