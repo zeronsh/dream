@@ -728,7 +728,10 @@ fn learn(bytes: usize) {
 fn count_taken(counts: ptr<Counts>, bytes: usize)
     requires inside(counts, 1) && ready(counts, 1)
 {
-    let (taken, learned) = (counts.peek().chunks_taken +% bytes / FIRST_CHUNK, counts.peek().learned)
+    let (taken, learned) = (
+        counts.peek().chunks_taken +% bytes / FIRST_CHUNK,
+        counts.peek().learned
+    )
     let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
     if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
     addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
@@ -1011,38 +1014,6 @@ fn room_of_class(class: usize) -> usize {
     (512 << doubled) + ((class - LONG_CLASSES) % 8 + 1) * (64 << doubled)
 }
 
-fn add_large(first: ptr<Large>, chunk: Large, bytes: usize)
-    requires lasting(first, 1)
-    requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)
-{
-    let header = int_to_ptr<LargeHeader>(chunk.at)
-    let next = first.load()
-    addr_of(header.place().next).store(next)
-    addr_of(header.place().bytes).store(bytes)
-    addr_of(header.place().previous).store(Large { at: 0 })
-    if next.at != 0 {
-        addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(chunk)
-    }
-    first.store(chunk)
-}
-
-fn remove_large(first: ptr<Large>, chunk: Large)
-    requires lasting(first, 1)
-    requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)
-{
-    let header = int_to_ptr<LargeHeader>(chunk.at)
-    let next = addr_of(header.place().next).load()
-    let previous = addr_of(header.place().previous).load()
-    if previous.at == 0 {
-        first.store(next)
-    } else {
-        addr_of(int_to_ptr<LargeHeader>(previous.at).place().next).store(next)
-    }
-    if next.at != 0 {
-        addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(previous)
-    }
-}
-
 @inline
 fn next_batch(batch: Spare) -> ptr<Spare>
     requires batch.at != 0
@@ -1070,6 +1041,7 @@ fn take_first(bin: ptr<Bin>, first: Spare) -> usize
 
 fn header_of(p: ptr<u8>, align: usize) -> Large
     ensures result.at != 0 && lasting(int_to_ptr<LargeHeader>(result.at), 1)
+    ensures lasting(int_to_ptr<usize>(result.at), 8)
 {
     large_at(p.address() - max(align, CHUNK_HEADER))
 }
@@ -1379,7 +1351,7 @@ impl SharedArena {
         let rests = spares.load() < MOST_SPARES && sum.load() + bytes <= LARGEST_SPARE
         if rests {
             add_large(addr_of(self.table.place().resting), chunk, bytes)
-            addr_of(int_to_ptr<LargeHeader>(chunk.at).place().used).store(1)
+            chunk.mark_of_use().store(1)
             sum.store(sum.load() + bytes)
             atomic_store(spares, spares.load() + 1)
         }
@@ -1504,7 +1476,7 @@ impl Alloc for SharedArena {
     fn free(self, p: ptr<u8>, size: usize, align: usize) { self.give(p, size, align) }
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
-        if !is_apart(size, align) || header_of(p, align).was_used() {
+        if !is_apart(size, align) || header_of(p, align).mark_of_use().load() != 0 {
             ptr_set(p, 0, size)
         }
         p
@@ -1554,8 +1526,6 @@ struct LargeHeader {
     next: Large
     bytes: usize
     previous: Large
-    unused: [usize; 4]
-    used: usize
 }
 
 impl Large {
@@ -1565,10 +1535,11 @@ impl Large {
     {
         addr_of(int_to_ptr<LargeHeader>(self.at).place().bytes).load()
     }
-    fn was_used(self) -> bool
-        requires self.at != 0 && lasting(int_to_ptr<LargeHeader>(self.at), 1)
+    fn mark_of_use(self) -> ptr<usize>
+        requires lasting(int_to_ptr<usize>(self.at), 8)
+        ensures lasting(result, 1)
     {
-        addr_of(int_to_ptr<LargeHeader>(self.at).place().used).load() != 0
+        int_to_ptr<usize>(self.at).add(7)
     }
 }
 
@@ -1795,6 +1766,38 @@ impl Release for Heap {
 }
 
 impl ReleaseAtEnd for Heap { fn release_at_end(mut self) {} }
+
+fn add_large(first: ptr<Large>, chunk: Large, bytes: usize)
+    requires lasting(first, 1)
+    requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)
+{
+    let header = int_to_ptr<LargeHeader>(chunk.at)
+    let next = first.load()
+    addr_of(header.place().next).store(next)
+    addr_of(header.place().bytes).store(bytes)
+    addr_of(header.place().previous).store(Large { at: 0 })
+    if next.at != 0 {
+        addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(chunk)
+    }
+    first.store(chunk)
+}
+
+fn remove_large(first: ptr<Large>, chunk: Large)
+    requires lasting(first, 1)
+    requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)
+{
+    let header = int_to_ptr<LargeHeader>(chunk.at)
+    let next = addr_of(header.place().next).load()
+    let previous = addr_of(header.place().previous).load()
+    if previous.at == 0 {
+        first.store(next)
+    } else {
+        addr_of(int_to_ptr<LargeHeader>(previous.at).place().next).store(next)
+    }
+    if next.at != 0 {
+        addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(previous)
+    }
+}
 
 pub struct Fixed {
     buffer: mut [u8]

@@ -921,7 +921,6 @@ std.alloc.Heap.grow_large: mine(int_to_ptr(chunk.at), bytes)
 std.alloc.Heap.grow_large: moved != 0 && mine(int_to_ptr(moved), wanted) && wanted >= FIRST_CHUNK
 std.alloc.Heap.grow_large: ptr_to_int(p) - offset != 0 && lasting(int_to_ptr(ptr_to_int(p) - offset), 1) && aligned(ptr_to_int(p) - offset)
 std.alloc.Heap.grow_large: ready(p, old)
-std.alloc.Heap.link: Large keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.Heap.release: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
 std.alloc.Heap.release: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.release: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
@@ -984,6 +983,7 @@ std.alloc.give_all: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) &
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
 std.alloc.grow_dedicated: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.grow_dedicated: mine(int_to_ptr(chunk.at), had)
+std.alloc.header_of: ensures lasting(int_to_ptr(result.at), 8)
 std.alloc.header_of: ptr_to_int(p) - max(align, CHUNK_HEADER) != 0 && lasting(int_to_ptr(ptr_to_int(p) - max(align, CHUNK_HEADER)), 1) && aligned(ptr_to_int(p) - max(align, CHUNK_HEADER))
 std.alloc.heap_at: aligned(at)
 std.alloc.holds: ready(ptr_add(p, i), 1)
