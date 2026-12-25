@@ -206,7 +206,7 @@ pub fn place(f: &Function, mut p: Value, off: i32) -> Place {
         at = at.wrapping_add(disp as i64);
         p = base;
     }
-    Place { base: p, index, scale, at }
+    Place { base: p, index, scale, at: f.wrapped(at) }
 }
 
 fn join(f: &Function, uses: &[u32], bytes: &[Byte]) -> Option<Joined> {

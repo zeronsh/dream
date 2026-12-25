@@ -137,13 +137,13 @@ fn readers(f: &Function, cfg: &Cfg, pointers: &Pointers) -> Vec<Held> {
             match node.op {
                 Inst::SlotAddr(s, o) => owner[node.first.0 as usize] = Some((s, Some(o as i64))),
                 Inst::Addr { base, index, disp, .. } => {
-                    owner[node.first.0 as usize] = whose(base).map(|(s, o)| (s, o.filter(|_| index.is_none()).map(|o| o + disp as i64)));
+                    owner[node.first.0 as usize] = whose(base).map(|(s, o)| (s, o.filter(|_| index.is_none()).map(|o| f.wrapped(o + disp as i64))));
                 }
                 Inst::Load(ty, p, off, m) if whose(p).is_some() => {
                     let (s, o) = whose(p).unwrap();
                     let held = &mut slots[s.0 as usize];
                     held.is_lost |= crate::moves::special(&m);
-                    held.reads(b, pos, by, o.map(|o| o + off as i64), Some(ty.bytes() as u64));
+                    held.reads(b, pos, by, o.map(|o| f.wrapped(o + off as i64)), Some(ty.bytes() as u64));
                 }
                 Inst::MemCopy(to, from, n, align_log2) => {
                     let size = f.as_iconst(n).and_then(|n| u64::try_from(n).ok());

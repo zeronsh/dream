@@ -1,0 +1,15 @@
+narrow
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = iconst.i32 5
+  v2 = iconst.i32 9
+  v3 = iconst.i32 77
+  v4 = addr v0 + 2147483647
+  v5 = addr v4 + 2147483647
+  store v1, v0 + 8 align 4
+  store v3, v5 + 10 align 4
+  store v2, v0 + 12 align 4
+  v6 = load.i64 v0 + 8 align 8
+  ret v6
+}
