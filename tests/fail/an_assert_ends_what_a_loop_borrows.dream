@@ -1,0 +1,14 @@
+struct P { x: i32 = 0, pos: i32 = 3 }
+struct F { who: [P; 4], list: Vec<i32> = [], many: Vec<P> = [] }
+
+fn i(mut f: F)
+    requires f.who[0].x == 0
+{
+    for mut s in mut f.who {
+        s.x = 4
+        assert f.who[0].x == 0
+        s.x = 5
+    }
+}
+
+fn main() {}

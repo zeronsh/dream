@@ -147,6 +147,7 @@ pub struct Checker<'a> {
     pub quits_test: bool,
     pub must_hold: bool,
     pub only_reads: bool,
+    pub only_states: bool,
     pub stored_through: (ExprId, Option<Operand>),
     pub addressed: ExprId,
     pub events: Vec<Event>,
@@ -257,6 +258,7 @@ impl<'a> Checker<'a> {
             quits_test: false,
             must_hold: false,
             only_reads: false,
+            only_states: false,
             stored_through: (ExprId::NONE, None),
             addressed: ExprId::NONE,
             events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE, in_content: false, of_a_part: false }],
@@ -610,7 +612,12 @@ impl<'a> Checker<'a> {
         let is_filled = |l: u32| b.locals.raw.get(l as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Mut));
         let ends_with_the_body = death == Death::ScopeEnd && b.locals.raw.get(root as usize).is_some_and(|l| matches!(l.kind, LocalKind::Param(Mode::Read | Mode::Mut)));
         let known_apart = self.touched != Touched::Unknown && !self.named.is_empty();
-        let spared: Vec<(u32, u32)> = if known_apart { self.holders[..holders].iter().filter_map(|h| Some((*h, self.untouched(*self.named.get(h)?, vec![], self.touched, root)?))).collect() } else { vec![] };
+        let mut spared: Vec<(u32, u32)> = if known_apart { self.holders[..holders].iter().filter_map(|h| Some((*h, self.untouched(*self.named.get(h)?, vec![], self.touched, root)?))).collect() } else { vec![] };
+        if self.only_states && death == Death::Read {
+            let seen: Vec<(u32, u32)> = self.holders[..holders].iter().flat_map(|h| self.loans_that_proofs_follow(*h).into_iter().map(|t| (*h, t))).collect();
+            seen.iter().for_each(|x| _ = self.disturbed.insert(x.0 as usize));
+            spared.splice(0..0, seen);
+        }
         let spared_operands: Vec<Option<u32>> = if known_apart { self.pending.iter().map(|op| self.untouched_operand(&op.place?, self.touched, root)).collect() } else { vec![] };
         let of_a_part = matches!(self.touched, Touched::Place(e) if self.is_a_part(e));
         let s = &mut *self.s;
@@ -649,9 +656,10 @@ impl<'a> Checker<'a> {
             }
             let views_last = death == Death::ScopeEnd && is_filled(h) && b.locals.raw.get(root as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Move));
             let mut hit = |sets: [Set; 2], spared: &[u32]| sets.into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, spared, views_last));
-            let memory = match spared.iter().find(|x| x.0 == h) {
-                Some((_, t)) => hit([c.place, Set::EMPTY], &[*t]).or_else(|| hit([c.val.owned, Set::EMPTY], through)),
-                None => hit([c.place, c.val.owned], through),
+            let not_meant: Vec<u32> = spared.iter().filter(|x| x.0 == h).map(|x| x.1).collect();
+            let memory = match not_meant[..] {
+                [] => hit([c.place, c.val.owned], through),
+                _ => hit([c.place, Set::EMPTY], &not_meant).or_else(|| hit([c.val.owned, Set::EMPTY], through)),
             };
             if let Some(t) = memory.or_else(|| hit([c.val.top, c.val.deep], through)).filter(|_| !known || memory.is_some()) {
                 let poison = poison(t, &mut self.events, self.callee, memory.is_none());

@@ -1,0 +1,4 @@
+== exit 101
+== stderr panic: assertion failed at
+== stderr an_assert_sees_what_a_name_of_the_place_wrote.dream:10:5
+== stdout

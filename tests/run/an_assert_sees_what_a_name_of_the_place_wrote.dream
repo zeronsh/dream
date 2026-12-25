@@ -1,0 +1,17 @@
+struct P { x: i32 = 0, pos: i32 = 3 }
+struct F { who: [P; 4] }
+
+fn deep(mut f: F, i: usize)
+    requires i < 4 && f.who[i].x == 0
+{
+    let n = mut f.who[i]
+    let x = mut n.x
+    x = 4
+    assert f.who[i].x == 0
+    x = 5
+}
+
+fn main() {
+    var f = F { who: [P {}; 4] }
+    deep(mut f, 1)
+}

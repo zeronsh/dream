@@ -127,6 +127,29 @@ impl Checker<'_> {
             }
         }
     }
+    pub fn loans_that_proofs_follow(&self, holder: u32) -> Vec<u32> {
+        let (mut next, mut tokens) = (holder, vec![]);
+        while let Some(name) = self.named.get(&next) {
+            if !self.is_followed_by_proofs(name.place) {
+                return vec![];
+            }
+            tokens.push(name.token);
+            next = self.steps_to(name.place).map_or(next, |(root, _)| root.0);
+            if tokens.len() > self.named.len() {
+                return vec![];
+            }
+        }
+        tokens
+    }
+    fn is_followed_by_proofs(&self, e: ExprId) -> bool {
+        match self.b.exprs[e].kind {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } | ExprKind::Coerce(Coercion::ArrayToSlice | Coercion::VecToSlice, x) => {
+                !matches!(self.ty(e).kind(), TyKind::View(_) | TyKind::MutRef(_)) && self.is_followed_by_proofs(x)
+            }
+            _ => false,
+        }
+    }
     pub fn is_a_part(&self, mut e: ExprId) -> bool {
         while let ExprKind::Field(x, _) = self.b.exprs[e].kind {
             e = x;

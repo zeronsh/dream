@@ -1,0 +1,25 @@
+error[E0502]: `f.who` changes while a `for` loop is running over it
+ --> tests/fail/an_assert_ends_what_a_loop_borrows.dream:9:16
+  |
+7 |     for mut s in mut f.who {
+  |                      ----- `f.who` borrows `f.who` exclusively here
+  |                      |
+  |                      the loop reads it here before every iteration
+8 |         s.x = 4
+9 |         assert f.who[0].x == 0
+  |                ^^^^^ `f.who` is used directly here, which ends the exclusive borrow
+  = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `s` is no longer the only access to what it borrows
+  --> tests/fail/an_assert_ends_what_a_loop_borrows.dream:10:9
+   |
+ 7 |     for mut s in mut f.who {
+   |                      ----- `s` borrows `f.who` exclusively here
+ 8 |         s.x = 4
+ 9 |         assert f.who[0].x == 0
+   |                ----- `f.who` is used directly here, which ends the exclusive borrow
+10 |         s.x = 5
+   |         ^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+2 errors; `dream explain E0502` tells more

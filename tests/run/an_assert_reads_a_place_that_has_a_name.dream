@@ -1,0 +1,62 @@
+struct P { x: i32 = 0, pos: i32 = 3 }
+struct F { who: [P; 4], list: Vec<i32> = [], many: Vec<P> = [] }
+
+fn go(mut f: F, i: usize)
+    requires i < 4 && f.who[i].pos == 3
+{
+    let n = mut f.who[i]
+    assert f.who[i].pos == 3
+    n.x = 1
+    assert f.who[i].x == 1
+    n.pos = 5
+    assert f.who[i].pos == 5 && n.pos == f.who[i].pos
+    n.x += 1
+}
+
+fn fills(mut f: F)
+    needs Alloc
+    requires f.list.len() == 0
+{
+    let l = mut f.list
+    l.push(7)
+    assert f.list.len() == 1
+    l.push(8)
+}
+
+fn deep(mut f: F, i: usize)
+    requires i < 4 && f.who[i].x == 0
+{
+    let n = mut f.who[i]
+    let x = mut n.x
+    x = 4
+    assert f.who[i].x == 4 && n.x == 4
+    x += 5
+    let s = mut f.who[..]
+    s[0].x = 4
+    assert f.who[0].x == 4
+    s[0].x += 1
+}
+
+fn inside(mut o: P?)
+    requires o is Some(p) && p.x == 0
+{
+    if o is Some(mut p) {
+        p.x = 4
+        assert o is Some(q) && q.x == 4
+        p.x += 1
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var f = F { who: [P {}; 4] }
+    go(mut f, 1)
+    var g = F { who: [P {}; 4] }
+    fills(mut g)
+    var h = F { who: [P {}; 4] }
+    deep(mut h, 2)
+    var o: P? = Some(P {})
+    inside(mut o)
+    Out.println("{f.who[1].x} {f.who[1].pos} {g.list.len()} {h.who[2].x} {h.who[0].x} {o.unwrap().x}")
+}

@@ -686,7 +686,9 @@ impl<'a> Checker<'a> {
             StmtKind::Defer(e) => self.defers.push(Deferred { what: Late::Run(e), provided: self.provides.len() as u32 }),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
                 self.must_hold = true;
+                self.only_states = matches!(s.kind, StmtKind::Assert { .. });
                 self.expr(cond);
+                self.only_states = false;
                 self.must_hold = false;
                 self.learn(cond, true);
             }

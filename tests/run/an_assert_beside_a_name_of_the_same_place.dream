@@ -1,0 +1,18 @@
+struct P { x: i32 = 0, pos: i32 = 3 }
+struct F { who: [P; 4] }
+
+fn go(mut f: F, i: usize)
+    requires i < 4 && f.who[i].pos == 3
+{
+    let n = mut f.who[i]
+    assert f.who[i].pos == 3
+    n.x = 1
+}
+
+fn main()
+    needs Out
+{
+    var f = F { who: [P {}; 4] };
+    go(mut f, 1);
+    Out.println("{f.who[1].x}")
+}
