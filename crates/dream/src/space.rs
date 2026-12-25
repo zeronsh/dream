@@ -1,6 +1,7 @@
-use crate::cli::{Command, Options};
+use crate::cli::{Cache, Command, Options};
 use crate::driver::{self, Project, folder_of};
 use crate::foreign;
+use crate::format::write_whole;
 use crate::modules::{Loaded, imports};
 use crate::{EXIT_FAILURE, process, programs};
 use dream_base::package::modules_below;
@@ -20,7 +21,10 @@ use std::sync::Arc;
 
 pub const STEP: &str = "DREAM_STEP";
 const BESIDE: &str = "DREAM_STEP_BESIDE";
-const AGAIN: &str = "DREAM_STEPS_AGAIN";
+pub const AGAIN: &str = "DREAM_STEPS_AGAIN";
+const LOOKS: &str = "DREAM_STEP_LOOKS";
+const NOTED: &str = "DREAM_STEP_NOTED";
+const MOST_PLANS: usize = 4;
 const TOGETHER: &str = "together ";
 const APART: &str = "apart";
 const IN_A_CIRCLE: &str = "E0725";
@@ -84,7 +88,13 @@ impl Merged {
         all.into_iter().filter_map(|g| self.part_of(g)).filter(|p| self.note(o, p, true)).count() > 0
     }
     fn note(&self, o: &Options, p: &Part, always: bool) -> bool {
-        Apart::read(&folder_of(o, &self.space.root)).note(&p.file, always, !always)
+        let known = Apart::read(&folder_of(o, &self.space.root));
+        let (is_always, is_for_tests) = (always || known.has(&p.file), !always || known.has(&format!("{}{TESTS}", p.file)));
+        match known.note(&p.file, is_always, is_for_tests) {
+            Noted::Anew => true,
+            Noted::Already => times_planned() < MOST_PLANS + self.space.parts.len(),
+            Noted::Nowhere => false,
+        }
     }
     pub fn is_apart_for_tests(&self, o: &Options, loaded: &Loaded, first_file: usize) -> bool {
         o.command == Command::Test && self.parts.len() > 1 && !o.target.is_wasm() && loaded.asts[first_file..].iter().any(|a| is_special(a, loaded))
@@ -109,6 +119,17 @@ pub struct Step {
     merged: Option<Merged>,
     is_checked_only: bool,
     target: String,
+}
+
+pub struct Plan {
+    steps: Vec<Step>,
+    noted: String,
+}
+
+impl Step {
+    fn does(&self) -> (String, Vec<String>) {
+        (self.name.clone(), self.merged.iter().flat_map(|m| &m.parts).map(Part::id).collect())
+    }
 }
 
 fn is_command_for_all(c: Command) -> bool {
@@ -175,6 +196,13 @@ pub fn with_names(o: &Options) -> Result<Options, String> {
     Ok(o)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Noted {
+    Anew,
+    Already,
+    Nowhere,
+}
+
 pub struct Apart {
     path: PathBuf,
     lines: Vec<String>,
@@ -185,10 +213,18 @@ impl Apart {
         let lines = std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_owned).collect();
         Apart { path, lines }
     }
-    fn holds(&self, p: &Part, command: Command) -> bool {
-        self.lines.iter().any(|l| *l == p.file || command == Command::Test && l.strip_suffix(TESTS) == Some(&p.file))
+    fn summary(&self) -> String {
+        let mut h = StableHasher::default();
+        self.lines.iter().for_each(|l| _ = h.str(l));
+        format!("{:032x}", h.finish().0)
     }
-    pub fn note(mut self, file: &str, always: bool, for_tests: bool) -> bool {
+    fn has(&self, line: &str) -> bool {
+        self.lines.iter().any(|l| l == line)
+    }
+    fn holds(&self, p: &Part, command: Command) -> bool {
+        self.has(&p.file) || command == Command::Test && self.has(&format!("{}{TESTS}", p.file))
+    }
+    pub fn note(mut self, file: &str, always: bool, for_tests: bool) -> Noted {
         let before = self.lines.clone();
         let line_of_tests = format!("{file}{TESTS}");
         self.lines.retain(|l| *l != file && *l != line_of_tests);
@@ -200,14 +236,16 @@ impl Apart {
         }
         self.lines.sort();
         if self.lines == before {
-            return false;
+            return Noted::Already;
         }
         let _ = std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new("")));
-        let written = std::fs::write(&self.path, self.lines.iter().map(|l| format!("{l}\n")).collect::<String>());
-        if let Err(e) = &written {
-            crate::diagnostics::failure(&format!("{file} has to be looked at alone, and {} cannot keep that: {e}", self.path.display()));
+        match write_whole(&self.path, &self.lines.iter().map(|l| format!("{l}\n")).collect::<String>()) {
+            Ok(()) => Noted::Anew,
+            Err(e) => {
+                crate::diagnostics::failure(&format!("{file} has to be looked at alone, and that cannot be kept: {e}"));
+                Noted::Nowhere
+            }
         }
-        written.is_ok()
     }
 }
 
@@ -365,13 +403,14 @@ pub fn settle(o: Options) -> Result<Options, String> {
     Ok(o)
 }
 
-pub fn plan(o: &Options) -> Result<Option<Vec<Step>>, String> {
+pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
     let step = std::env::var(STEP).ok();
     if !is_command_for_all(o.command) || o.of_packages || step.as_ref().is_some_and(|s| !s.starts_with(TOGETHER)) {
         return Ok(None);
     }
     let Some(Chosen { space, parts }) = chosen(o)? else { return Ok(None) };
     let apart = Apart::read(&folder_of(o, &space.root));
+    let noted = apart.summary();
     let of_step = step.as_ref().map(|s| s[TOGETHER.len()..].to_owned());
     let mut groups: BTreeMap<String, Vec<Part>> = BTreeMap::new();
     for p in parts {
@@ -402,37 +441,56 @@ pub fn plan(o: &Options) -> Result<Option<Vec<Step>>, String> {
         }
     }
     together.extend(alone);
-    Ok(Some(together))
+    Ok(Some(Plan { steps: together, noted }))
 }
 
 pub fn is_a_step() -> bool {
     std::env::var_os(STEP).is_some()
 }
 
-pub fn run(o: &Options, mut all: Vec<Step>) -> Result<ExitCode, String> {
+pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<ExitCode, String> {
     let is_a_step = is_a_step();
+    if is_a_step && std::env::var(NOTED).is_ok_and(|n| n != noted) {
+        return again();
+    }
     if is_a_step || all.len() == 1 && all[0].merged.is_some() && all[0].target.is_empty() {
         let merged = if all.is_empty() { None } else { all.swap_remove(0).merged };
         return driver::compile(o, Some(merged.ok_or("there is nothing to do")?));
     }
     let program = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
-    let mut failed = vec![];
-    for step in all {
-        if let Some(title) = &step.title {
-            println!("{title}");
+    let (mut done, mut failed) = (vec![], vec![]);
+    let mut times = times_planned();
+    'planned: loop {
+        let changes = |step: &Step| step.merged.is_none() && !still_stands_alone(o, &program, step, times);
+        if times < MOST_PLANS && all.iter().filter(|step| !done.contains(&step.does())).any(changes) {
+            (all, noted) = planned_again(o)?;
+            times += 1;
+            continue;
         }
-        let mut command = std::process::Command::new(&program);
-        command.args(std::env::args_os().skip(1)).env(STEP, &step.name);
-        if step.is_checked_only {
-            command.env(BESIDE, "1");
+        for step in &all {
+            if done.contains(&step.does()) {
+                continue;
+            }
+            if let Some(title) = &step.title {
+                println!("{title}");
+            }
+            let mut command = std::process::Command::new(&program);
+            command.args(std::env::args_os().skip(1)).env(STEP, &step.name).env(NOTED, &noted).env(AGAIN, times.to_string());
+            if step.is_checked_only {
+                command.env(BESIDE, "1");
+            }
+            let status = command.status().map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+            if process::status_of(status) == PLAN_AGAIN as i32 {
+                (all, noted) = planned_again(o)?;
+                times += 1;
+                continue 'planned;
+            }
+            done.push(step.does());
+            if !status.success() {
+                failed.push(step.title.clone().unwrap_or_else(|| step.target.clone()));
+            }
         }
-        let status = command.status().map_err(|e| format!("cannot start {}: {e}", program.display()))?;
-        if process::status_of(status) == PLAN_AGAIN as i32 {
-            return Err(process::start_over_as(AGAIN, "1"));
-        }
-        if !status.success() {
-            failed.push(step.title.unwrap_or(step.target));
-        }
+        break;
     }
     let is_empty = failed.is_empty();
     failed.retain(|f| !f.is_empty());
@@ -442,8 +500,55 @@ pub fn run(o: &Options, mut all: Vec<Step>) -> Result<ExitCode, String> {
     Ok(if is_empty { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILURE) })
 }
 
+fn planned_again(o: &Options) -> Result<(Vec<Step>, String), String> {
+    let Plan { steps, noted } = plan(o)?.ok_or("there is nothing to do")?;
+    Ok((steps, noted))
+}
+
 pub fn again() -> Result<ExitCode, String> {
-    if std::env::var_os(STEP).is_some() { Ok(ExitCode::from(PLAN_AGAIN)) } else { Err(process::start_over_as(AGAIN, "1")) }
+    if is_a_step() { Ok(ExitCode::from(PLAN_AGAIN)) } else { Err(process::start_over_as(AGAIN, &(times_planned() + 1).to_string())) }
+}
+
+fn times_planned() -> usize {
+    std::env::var(AGAIN).ok().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+fn still_stands_alone(o: &Options, program: &Path, step: &Step, times: usize) -> bool {
+    let Some(root) = around_first(o) else { return true };
+    let mut command = std::process::Command::new(program);
+    command.arg(Command::Check.name()).arg(&root).env(STEP, &step.name).env(LOOKS, "1").env(AGAIN, times.to_string());
+    match &o.cache {
+        Cache::At(folder) => _ = command.arg("--cache").arg(folder),
+        Cache::Off => _ = command.arg("--no-cache"),
+        Cache::Project => {}
+    }
+    if !step.target.is_empty() || o.target_given {
+        command.arg(format!("--target={}", o.target.name()));
+    }
+    let nothing = std::process::Stdio::null;
+    command.stdin(nothing()).stdout(nothing()).stderr(nothing()).status().is_ok_and(|s| process::status_of(s) != PLAN_AGAIN as i32)
+}
+
+fn around_first(o: &Options) -> Option<PathBuf> {
+    let first = o.inputs.first().cloned().unwrap_or_default();
+    Some(root_around(&first).ok()??.0).map(|r| if r.as_os_str().is_empty() { ".".into() } else { r })
+}
+
+fn stands_alone() -> bool {
+    std::env::var(STEP).is_ok_and(|s| !s.starts_with(TOGETHER)) && times_planned() < MOST_PLANS
+}
+
+pub fn with_what_is_noted(o: &Options, project: &Project, key: Hash128) -> Hash128 {
+    let Some(file) = project.part().filter(|_| stands_alone() && project.merged().is_none()) else { return key };
+    let mut h = StableHasher::default();
+    h.hash(key);
+    Apart::read(&folder_of(o, project.home())).lines.iter().filter(|l| l.strip_prefix(&file[..]).is_some_and(|rest| rest.is_empty() || rest == TESTS)).for_each(|l| _ = h.str(l));
+    h.finish()
+}
+
+pub fn forget_what_cannot_be_read(o: &Options) -> bool {
+    let Ok(project) = Project::locate(o) else { return false };
+    std::env::var_os(LOOKS).is_some() && project.part().is_some_and(|file| Apart::read(&folder_of(o, project.home())).note(&file, false, false) != Noted::Nowhere)
 }
 
 fn is_special(a: &Sheet, loaded: &Loaded) -> bool {
@@ -510,13 +615,16 @@ fn special_members(loaded: &Loaded, first_file: usize) -> BTreeSet<usize> {
     }
 }
 
-pub fn look_again(o: &Options, project: &Project, known: &dream_sema::Known, loaded: &Loaded, first_file: usize) {
-    let is_a_step = std::env::var(STEP).is_ok_and(|s| !s.starts_with(TOGETHER));
-    if !is_a_step || project.merged().is_some() || !matches!(o.command, Command::Check | Command::Test) {
-        return;
+pub fn look_again(o: &Options, project: &Project, known: &dream_sema::Known, loaded: &Loaded, first_file: usize) -> bool {
+    if !stands_alone() || project.merged().is_some() || !matches!(o.command, Command::Check | Command::Test) {
+        return false;
     }
-    let Some(file) = project.part() else { return };
+    let Some(file) = project.part() else { return false };
     let always = known.reaches_outside(&loaded.sources);
     let of_tests = loaded.asts[first_file..].iter().any(|a| is_special(a, loaded));
-    Apart::read(&folder_of(o, project.home())).note(&file, always, of_tests);
+    match Apart::read(&folder_of(o, project.home())).note(&file, always, of_tests) {
+        Noted::Anew => true,
+        Noted::Already => !always && !of_tests,
+        Noted::Nowhere => false,
+    }
 }

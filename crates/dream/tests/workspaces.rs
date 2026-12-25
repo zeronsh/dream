@@ -220,6 +220,80 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
 }
 
 #[test]
+fn what_was_noted_of_a_member_holds_only_as_long_as_it_is_true() {
+    let p = Place::new("noted");
+    p.package("web", "pub struct Page { pub n: u32 }\n\ntest \"a page\" { assert Page { n: 3 }.n == 3 }\n");
+    let shows = |name: &str| format!("use web.Page\n\nimpl Display for Page {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{name} {{self.n}}\") }}\n}}\n\nfn main() needs Out {{\n    Out.println(\"{{Page {{ n: 3 }}}}\")\n}}\n\ntest \"{name}\" {{ assert 1 + 1 == 2 }}\n");
+    p.write("apps/shop/src/main.dream", &shows("shop"));
+    let desk = shows("desk");
+    let kept = p.folder.with_file_name("noted-kept");
+    let edits = [("impl Display", "imp Display"), ("use web.Page", "use web.Pag"), ("use web.Page", "use web.Page\nuse nowhere.x"), ("impl Display for Page", "impl Page"), ("1 + 1 == 2", "1 + 1 == true")];
+    let without_counts = |o: Output| said(&o).lines().filter(|l| !l.contains(" passed, 0 failed")).collect::<Vec<_>>().join("\n");
+    for (before, after) in edits {
+        for how in ["check", "build", "test"] {
+            p.write("apps/desk/main.dream", &desk);
+            p.succeeds("", &["check", "."]);
+            assert!(p.read(".dream/apart").contains("apps/desk/main.dream\n"));
+            p.write("apps/desk/main.dream", &desk.replace(before, after));
+            let incremental = without_counts(p.dream("", &[how, "."]));
+            let _ = std::fs::remove_dir_all(&kept);
+            std::fs::rename(p.folder.join(".dream"), &kept).unwrap();
+            assert_eq!(incremental, without_counts(p.dream("", &[how, "."])), "{how} after `{before}` became `{after}`");
+        }
+    }
+}
+
+#[test]
+fn commands_that_look_at_a_new_workspace_at_once_say_what_one_says() {
+    let p = &Place::new("new-at-once");
+    p.package("web", "pub struct Page { pub n: u32 }\n");
+    for name in ["shop", "desk", "third", "fourth"] {
+        p.write(&format!("apps/{name}/main.dream"), &format!("use web.Page\n\nimpl Display for Page {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{name} {{self.n}}\") }}\n}}\n\nfn main() needs Out {{\n    Out.println(\"{{Page {{ n: 3 }}}}\")\n}}\n"));
+    }
+    std::fs::remove_dir_all(p.folder.join("apps/shop/src")).unwrap();
+    for _ in 0..6 {
+        let _ = std::fs::remove_dir_all(p.folder.join(".dream"));
+        std::thread::scope(|s| {
+            for how in ["check", "test", "check", "test", "check", "build"] {
+                s.spawn(|| p.succeeds("", &[how, "."]));
+            }
+        });
+        assert_eq!(p.read(".dream/apart").lines().count(), 4);
+    }
+    let desk = p.read("apps/desk/main.dream");
+    for how in ["check", "test", "build", "check", "test", "build"] {
+        p.write("apps/desk/main.dream", &desk);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| p.dream("", &["check", "."]));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            p.write("apps/desk/main.dream", &desk.replace("web.Page", "web.Leaf"));
+            for how in [how, "check"] {
+                s.spawn(move || p.fails("", &[how, "."], &["apps/desk/main.dream:1:", "`Leaf`"]));
+            }
+        });
+    }
+}
+
+#[test]
+fn what_is_found_for_one_target_is_said_once_when_another_one_is_planned_again() {
+    let p = Place::new("targets");
+    p.package("web", "pub struct Page { pub n: u32 }\n");
+    std::fs::remove_dir_all(p.folder.join("apps/shop")).unwrap();
+    p.write("apps/desk/main.dream", "fn main() { let n: u32 = true }\n");
+    p.write("apps/page/dream.toml", "[program]\ntarget = \"wasm32-wasi\"\n");
+    for name in ["page", "leaf"] {
+        p.write(&format!("apps/{name}/main.dream"), "use web.Page\n\nimpl Display for Page {\n    fn fmt(self, mut out: Fmt) { out.write(\"{self.n}\") }\n}\n\nfn main() needs Out { Out.println(\"{Page { n: 3 }}\") }\n");
+    }
+    p.write("apps/leaf/dream.toml", &p.read("apps/page/dream.toml"));
+    for _ in 0..2 {
+        let text = p.fails("", &["check", "."], &["apps/desk/main.dream:1:"]);
+        assert_eq!((text.matches("apps/desk/main.dream:1:").count(), text.matches("apps/page").count(), text.matches("apps/leaf").count()), (1, 1, 1), "{text}");
+    }
+}
+
+#[test]
 fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
     let p = Place::new("remarks");
     p.package("web", &format!("@trusted\n\n{WEB}\nconst NOTE: str = file_text! {{ \"note.txt\" }}\n\npub fn note() -> str {{ NOTE }}\n"));

@@ -320,7 +320,7 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
     if o.command == Command::Fix && refresh_asked().1.is_none() {
         fix::apply(&home)?;
     }
-    if matches!(result, Ok(Built::Apart)) {
+    if matches!(result, Ok(Built::Apart)) || result.is_err() && space::forget_what_cannot_be_read(o) {
         return space::again();
     }
     diagnostics::release();
@@ -404,7 +404,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     }
     let mut store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
     let began = now();
-    let asks_for = |key: Hash128| project.merged().map_or(key, |m| m.with_parts(key));
+    let asks_for = |key: Hash128| project.merged().map_or_else(|| space::with_what_is_noted(o, &project, key), |m| m.with_parts(key));
     let build_key = if o.emit.is_empty() && o.engine != Engine::Interpreter && !o.count_checks && !o.coverage && !o.validate && o.command != Command::Expand { fingerprint::build_key(o, &project.file, &output).map(asks_for) } else { None };
     let programs_key = build_key.filter(|_| builds_programs).and_then(|_| fingerprint::build_key(asked, &project.file, asked.output.as_deref().unwrap_or(Path::new("")))).map(asks_for);
     let keys: Vec<Hash128> = build_key.into_iter().chain(programs_key).collect();
@@ -463,6 +463,9 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
                 let Some(built) = rebuild::rebuild(&job, &mut *state, timings, &mut stamps)? else { return Err(process::start_over(WHOLE_BUILD)) };
                 stamps.extend(state.loaded.sources.packages.stamps());
                 stamps.extend(foreign::stamps(o, &state.loaded.asts[state.first_file..]));
+                if matches!(built, Built::Apart) {
+                    return Ok(built);
+                }
                 let succeeded = !matches!(built, Built::Nothing);
                 let is_far = state.is_far(began, succeeded);
                 let built = match (built, &programs) {
@@ -769,7 +772,10 @@ impl Whole<'_> {
                 std::mem::forget(checked);
                 return Ok(Built::Apart);
             }
-            space::look_again(o, project, &checked, loaded, loaded.asts.len() - judge.asts.len());
+            if space::look_again(o, project, &checked, loaded, loaded.asts.len() - judge.asts.len()) {
+                std::mem::forget(checked);
+                return Ok(Built::Apart);
+            }
         }
         let mut checked = ManuallyDrop::new(checked);
         let program = checked.program_mut();

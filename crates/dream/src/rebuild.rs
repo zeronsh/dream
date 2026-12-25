@@ -634,7 +634,9 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if job.project.merged().is_some_and(is_apart) {
         return Ok(None);
     }
-    crate::space::look_again(o, job.project, &state.checked, &state.loaded, state.first_file);
+    if crate::space::look_again(o, job.project, &state.checked, &state.loaded, state.first_file) {
+        return Ok(Some(Built::Apart));
+    }
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, left_out: left_out_before, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
