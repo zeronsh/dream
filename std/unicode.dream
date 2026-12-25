@@ -510,8 +510,8 @@ pub fn space_ranges() -> Vec<(u32, u32)>
 
 struct Bits {
     chunks: Vec<u8>
-    pages: Vec<u16>
-    words: Vec<u64>
+    pages: Vec<u8>
+    words: Vec<u16>
     rest: usize
     from: u32
 }
@@ -536,7 +536,7 @@ fn place_of<T: Eq + Copy>(mut kept: Vec<T>, part: [T]) -> usize
 fn bits_of(table: str) -> Bits
     needs Alloc
 {
-    var all: Vec<u64> = [0; (NEAR >> 6) as usize]
+    var all: Vec<u16> = [0; (NEAR >> 4) as usize]
     let text = table.bytes()
     var (at, rest) = (0usize, 0usize)
     var from = 0u32
@@ -544,14 +544,14 @@ fn bits_of(table: str) -> Bits
         let first = from + number(text, mut at)
         let last = first + number(text, mut at)
         if first >= NEAR { break }
-        for c in first..=last { all[(c >> 6) as usize] |= 1 << (c & 63) }
+        for c in first..=last { all[(c >> 4) as usize] |= 1 << (c & 15) }
         from = last + 1
         rest = at
     }
     var bits = Bits { chunks: [], pages: [], words: [], rest, from }
     for some in all.chunks(16) {
-        var pages: Vec<u16> = []
-        for word in some { pages.push(place_of(mut bits.words, [word]) as u16) }
+        var pages: Vec<u8> = []
+        for word in some { pages.push(place_of(mut bits.words, [word]) as u8) }
         bits.chunks.push(place_of(mut bits.pages, pages) as u8)
     }
     bits
@@ -571,9 +571,9 @@ pub fn is_word(c: u32) -> bool {
 }
 
 fn is_near(bits: Bits, c: u32) -> bool {
-    let chunk = bits.chunks[(c >> 10) as usize] as usize
-    let page = bits.pages[chunk * 16 + (c >> 6 & 15) as usize]
-    bits.words[page as usize] >> (c & 63) & 1 == 1
+    let chunk = bits.chunks[(c >> 8) as usize] as usize
+    let page = bits.pages[chunk * 16 + (c >> 4 & 15) as usize]
+    bits.words[page as usize] >> (c & 15) & 1 == 1
 }
 
 fn is_far(text: [u8], start: u32, c: u32) -> bool {
