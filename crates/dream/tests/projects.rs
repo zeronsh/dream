@@ -513,3 +513,29 @@ fn an_assert_that_is_checked_when_it_runs_is_listed() {
     let told = succeeds(&dir, &["build", "-O", "--emit=checks", "main.dream", "-o", "main"]);
     assert!(told.contains("main.dream:3:12 assert: n < 5\n") && !told.contains("main.dream:4:"), "{told}");
 }
+
+fn fails(dir: &Path, args: &[&str], status: i32, says: &str) {
+    let o = dream(dir, args);
+    let told = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.code() == Some(status) && told.contains(says), "dream {args:?} ended with {:?}: {told}", o.status);
+}
+
+const HELLO: &str = "fn main()\n    needs Out\n{\n    Out.println(\"hello\")\n}\n";
+
+#[test]
+fn clean_deletes_only_what_the_compiler_made() {
+    let dir = fresh("cleaned");
+    std::fs::write(dir.join("main.dream"), HELLO).unwrap();
+    std::fs::create_dir_all(dir.join("mine/test")).unwrap();
+    std::fs::write(dir.join("mine/test/notes"), "precious").unwrap();
+    fails(&dir, &["clean", "--cache", "mine"], 1, "nothing is deleted");
+    std::fs::write(dir.join("mine/keep"), "precious").unwrap();
+    succeeds(&dir, &["run", "--cache", "mine", "main.dream"]);
+    fails(&dir, &["clean", "--cache", "mine"], 1, "`keep` in it");
+    assert!(dir.join("mine/keep").is_file() && dir.join("mine/test/notes").is_file());
+    succeeds(&dir, &["run", "--cache", "store", "main.dream"]);
+    succeeds(&dir, &["clean", "--cache", "store"]);
+    assert!(!dir.join("store").exists());
+    fails(&dir, &["clean", "nowhere"], 1, "nowhere is no folder");
+    fails(&dir, &["clean", "mine", "store"], 2, "takes one directory");
+}

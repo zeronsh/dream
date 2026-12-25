@@ -11,7 +11,7 @@ macro_rules! commands {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum Command { $($variant),* }
         impl Command {
-            const ALL: &[Command] = &[$(Command::$variant),*];
+            pub const ALL: &[Command] = &[$(Command::$variant),*];
             pub fn is_about_the_tool(self) -> bool { matches!(self, Command::Lsp | Command::Clean | Command::Fmt | Command::Highlight | Command::New | Command::Reduce | Command::Ir | Command::Guide | Command::Explain) }
             pub fn name(self) -> &'static str { match self { $(Command::$variant => $name),* } }
             fn help(self) -> &'static str { match self { $(Command::$variant => $help),* } }
