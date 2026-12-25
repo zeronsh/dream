@@ -1,100 +1,230 @@
 error[E0519]: `taken` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:144:15
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:330:15
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
-144 |     taken(mut own)
+330 |     taken(mut own)
     |               ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `taken_below` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:145:21
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:331:21
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
-144 |     taken(mut own)
-145 |     taken_below(mut own)
+330 |     taken(mut own)
+331 |     taken_below(mut own)
     |                     ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `filled` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:146:16
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:332:16
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-146 |     filled(mut own)
+332 |     filled(mut own)
     |                ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `lent` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:147:14
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:333:14
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-147 |     lent(mut own)
+333 |     lent(mut own)
     |              ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `lent_and_kept` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:149:23
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:335:23
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-149 |     lent_and_kept(mut own, mut kept)
+335 |     lent_and_kept(mut own, mut kept)
     |                       ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `handed` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:150:16
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:336:16
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-150 |     handed(mut own)
+336 |     handed(mut own)
     |                ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `any_taken` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:151:19
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:337:19
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-151 |     any_taken(mut own)
+337 |     any_taken(mut own)
     |                   ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `own_taken` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:152:19
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:338:19
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-152 |     own_taken(mut own)
+338 |     own_taken(mut own)
     |                   ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `go` may grow or free the memory of `holder`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:153:5
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:339:5
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-153 |     holder.go()
+339 |     holder.go()
     |     ^^^^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `holder` inside of it, or go on with a copy (`.clone()`)
 
 error[E0519]: `taken_whole` may grow or free the memory of `whole`, but it is from the `Alloc` around the current one
-   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:154:22
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:340:22
     |
-143 |     provide Alloc = Heap {}
+329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
 ...
-154 |     taken_whole(move whole)
+340 |     taken_whole(move whole)
     |                      ^^^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `whole` inside of it, or go on with a copy (`.clone()`)
 
-10 errors; `dream explain E0519` tells more
+error[E0519]: `taken_as` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:341:18
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+341 |     taken_as(mut own)
+    |                  ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `poured` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:342:16
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+342 |     poured(mut own)
+    |                ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `iterated` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:343:18
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+343 |     iterated(mut own)
+    |                  ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `failed` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:344:16
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+344 |     failed(mut own)
+    |                ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `placed` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:345:16
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+345 |     placed(mut own)
+    |                ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `parted` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:346:16
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+346 |     parted(mut own)
+    |                ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `changed` may grow or free the memory of `locked`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:347:13
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+347 |     changed(locked)
+    |             ^^^^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `locked` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `put_in` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:348:16
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+348 |     put_in(mut own)
+    |                ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `kept_by_another` may grow or free the memory of `one`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:350:26
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+350 |     kept_by_another(move one, mut here)
+    |                          ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `one` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `taken_and_kept` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:352:49
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+352 |     taken_and_kept<Vec<u64>, Own, Vec<u64>>(mut own, mut there)
+    |                                                 ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `made_of` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:353:32
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+353 |     made_of<Own, Vec<u64>>(mut own)
+    |                                ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `inside_a_list` may grow or free the memory of `two`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:354:24
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+354 |     inside_a_list(move two)
+    |                        ^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `two` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `in_pages` may grow or free the memory of `pages`, but it is from the `Alloc` around the current one
+   --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:355:18
+    |
+329 |     provide Alloc = Heap {}
+    |                     ------- the current `Alloc`
+...
+355 |     in_pages(mut pages)
+    |                  ^^^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `pages` inside of it, or go on with a copy (`.clone()`)
+
+23 errors; `dream explain E0519` tells more
