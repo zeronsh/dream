@@ -1073,8 +1073,9 @@ fn eight_are_digits(x: u64) -> bool {
     (digits +% 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080 == 0
 }
 
+@internal
 @inline
-fn leading_digits(x: u64) -> (u64, usize)
+pub fn leading_digits(x: u64) -> (u64, usize)
     ensures result.1 <= 8
 {
     let digits = x ^ 0x3030_3030_3030_3030

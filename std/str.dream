@@ -1,11 +1,11 @@
 use std.alloc.Alloc
 use std.char.is_space_byte
 use std.cpu.is_known_newer_cpu
-use std.float.{digits, digits_in, eight_digits}
+use std.float.{digits, eight_digits, eight_values, leading_digits, more_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
-    on_wasm, ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr, simd_shuffle_bytes,
-    slice_from_raw, slice_ptr, str_bytes, str_from_bytes
+    for_size, on_wasm, ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr,
+    simd_shuffle_bytes, slice_from_raw, slice_ptr, str_bytes, str_from_bytes
 }
 use std.memory.ready
 use std.num.Int
@@ -875,25 +875,70 @@ pub fn parse_int<T: Int>(text: [u8]) -> Option<T> {
     let negative = text.len > 0 && text[0] == b'-'
     let start = (text.len > 0 && (text[0] == b'-' || text[0] == b'+')) as usize
     let n = text.len - start
-    if n == 0 { return None }
-    if n > 19 { return long_int<T>(text, start, negative) }
-    var x = 0u64
-    if n < 4 {
-        for b in text[start..] {
-            let d = b -% 48
-            if d > 9 { return None }
-            x = x *% 10 +% d as u64
-        }
-        return fit_int<T>(x, negative)
+    if for_size() && n <= 19 {
+        if n == 0 { return None }
+        return fit_int<T>(digits_one_by_one(text[start..])?, negative)
     }
+    if n < 4 {
+        if n == 0 { return None }
+        return fit_int<T>(up_to_three_digits(text, start)?, negative)
+    }
+    if n > 19 { return long_int<T>(text, start, negative) }
+    if n < 8 { return fit_int<T>(four_to_seven_digits(text, start)?, negative) }
     var at = start
+    var x = 0u64
     while text.len - at > 8
-        invariant start <= at && at < text.len
+        invariant start <= at && at < text.len && text.len >= 8
     {
         x = x *% 100_000_000 +% eight_digits(text, at)?
         at += 8
     }
-    fit_int<T>(x *% TENS[text.len - at] +% up_to_eight_digits(text, at)?, negative)
+    let left = text.len - at
+    let others = (64 - left * 8) as u32
+    let last = eight_places((text.read<u64>(text.len - 8) ^ ZEROS) >> others << others)?
+    fit_int<T>(x *% TENS[left] +% last, negative)
+}
+
+fn digits_one_by_one(text: [u8]) -> Option<u64> {
+    var x = 0u64
+    for b in text {
+        let d = b -% b'0'
+        if d > 9 { return None }
+        x = x *% 10 +% d as u64
+    }
+    Some(x)
+}
+
+const ZEROS: u64 = 0x3030_3030_3030_3030
+
+@inline
+fn eight_places(digits: u64) -> Option<u64> {
+    if (digits +% 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080 != 0 { return None }
+    Some(eight_values(digits))
+}
+
+const WEIGHTS: [(u32, u32); 4] = [(0, 0), (0, 0), (10, 0), (100, 10)]
+
+@inline
+fn up_to_three_digits(text: [u8], from: usize) -> Option<u64>
+    requires from < text.len && text.len - from <= 3
+{
+    let n = text.len - from
+    let place = |i: usize| text[i] as u32 -% 48
+    let (a, b, c) = (place(from), place(from + n / 2), place(text.len - 1))
+    if a > 9 || b > 9 || c > 9 { return None }
+    let (first, middle) = WEIGHTS[n]
+    Some((a *% first +% b *% middle +% c) as u64)
+}
+
+@inline
+fn four_to_seven_digits(text: [u8], from: usize) -> Option<u64>
+    requires from < text.len && text.len - from >= 4 && text.len - from < 8
+{
+    let missing = (64 - (text.len - from) * 8) as u32
+    let word =
+        (text.read<u32>(from) as u64) << missing | (text.read<u32>(text.len - 4) as u64) << 32
+    eight_places(word ^ ZEROS << missing)
 }
 
 @cold
@@ -907,18 +952,30 @@ fn long_int<T: Int>(text: [u8], start: usize, negative: bool) -> Option<T>
 
 const TENS: [u64; 9] = [1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000]
 
+const NO_BYTES: [u8; 4] = [0; 4]
+
 @inline
-fn up_to_eight_digits(text: [u8], from: usize) -> Option<u64>
+fn last_bytes(text: [u8], from: usize) -> u64
     requires from < text.len && text.len - from <= 8
 {
-    let missing = (8 - (text.len - from)) as u32 * 8
-    let word = text.read_padded(from) << missing
-    digits_in(word | 0x3030_3030_3030_3030 & ((1 << missing) - 1))
+    let count = text.len - from
+    let missing = (64 - count * 8) as u32
+    let four = if count >= 4 { text[from..] } else { NO_BYTES }
+    let few = (text[from] as u64 | (text[from + count / 2] as u64) << (count / 2 * 8) as u32) <<
+        missing | (text[text.len - 1] as u64) << 56
+    few |
+        (four.read<u32>(0) as u64) << missing |
+        (four.read<u32>(four.len - 4) as u64) << 32 |
+        0x3030_3030_3030_3030 & (1 << missing) - 1
 }
 
 pub fn parse_int_prefix<T: Int>(text: [u8]) -> Option<(T, usize)>
     ensures result is Some((_, end)) implies end <= text.len
 {
+    if !for_size() && text.len >= 8 && text[0].is_digit() {
+        let (x, count) = leading_digits(text.read<u64>(0))
+        if count < 8 { return Some((fit_int<T>(x, false)?, count)) }
+    }
     let negative = text.len > 0 && text[0] == b'-'
     let start = (text.len > 0 && (text[0] == b'-' || text[0] == b'+')) as usize
     let (x, end) = leading_u64(text, start)?
@@ -930,7 +987,7 @@ fn leading_u64(b: [u8], from: usize) -> Option<(u64, usize)>
     requires from <= b.len
     ensures result is Some((_, end)) implies from < end && end <= b.len
 {
-    let (x, end) = digits(b, from, 0)
+    let (x, end) = if for_size() { digits(b, from, 0) } else { more_digits(b, from, 0) }
     if end == from { return None }
     if end - from > 19 { return long_u64(b, from) }
     Some((x, end))
@@ -960,12 +1017,29 @@ pub fn fit_int<T: Int>(magnitude: u64, negative: bool) -> Option<T> {
     Some(T.wrap_from((magnitude ^ sign) -% sign))
 }
 
+fn eight_hex_digits(word: u64) -> Option<u64> {
+    let numbers = word ^ 0x3030_3030_3030_3030
+    let letters = (word | 0x2020_2020_2020_2020) ^ 0x6060_6060_6060_6060
+    let no_number = numbers +% 0x7676_7676_7676_7676
+    let no_letter = letters +% 0x7979_7979_7979_7979 | ~(letters +% 0x7f7f_7f7f_7f7f_7f7f)
+    if (word | no_number & no_letter) & 0x8080_8080_8080_8080 != 0 { return None }
+    let ones = (word & 0x0f0f_0f0f_0f0f_0f0f) + (word >> 6 & 0x0101_0101_0101_0101) * 9
+    let pairs = ones << 4 | ones >> 8
+    let fours = (pairs & 0x00ff_00ff_00ff_00ff) *% 0x0100_0001 >> 16 & 0x0000_ffff_0000_ffff
+    Some(fours << 16 & 0xffff_0000 | fours >> 32)
+}
+
 pub fn parse_radix<T: Int>(text: [u8], radix: u32) -> Option<T> {
     let negative = text.len > 0 && text[0] == b'-'
     let signed = text.len > 0 && (text[0] == b'-' || text[0] == b'+')
     let digits = text[signed as usize..]
     if digits.len == 0 { return None }
     var x = 0u64
+    if radix == 16 && digits.len <= 16 && !for_size() {
+        if digits.len > 8 { x = eight_hex_digits(last_bytes(digits[..digits.len - 8], 0))? << 32 }
+        x |= eight_hex_digits(last_bytes(digits, max(digits.len, 8) - 8))?
+        return fit_int<T>(x, negative)
+    }
     for b in digits {
         let d = b.digit(radix)? as u64
         x = x.checked_mul(radix as u64)?.checked_add(d)?
@@ -1728,4 +1802,112 @@ test "a sign and zeros in front of a number" {
     for text in ["", "+", "-", "+-1", "--1"] {
         expect text.to_i64() == None && text.to_int<i64>(10) == None
     }
+}
+
+fn whole_by_hand(text: [u8], negative: bool) -> Option<i64> {
+    var x = 0i64
+    for b in text {
+        if b < b'0' || b > b'9' { return None }
+        let d = (b - b'0') as i64
+        x = x.checked_mul(10)?
+        x = if negative { x.checked_sub(d)? } else { x.checked_add(d)? }
+    }
+    if text.len == 0 { None } else { Some(x) }
+}
+
+fn check_whole(text: [u8]) {
+    let signed = text.len > 0 && (text[0] == b'-' || text[0] == b'+')
+    let digits = text[signed as usize..]
+    let known = whole_by_hand(digits, signed && text[0] == b'-')
+    let within = |low: i64, high: i64| known.filter(|x| x >= low && x <= high)
+    expect parse_int<i64>(text) == known
+    expect parse_int<i32>(text) == within(-0x8000_0000, 0x7fff_ffff).map(|x| x as i32)
+    expect parse_int<i16>(text) == within(-0x8000, 0x7fff).map(|x| x as i16)
+    expect parse_int<i8>(text) == within(-128, 127).map(|x| x as i8)
+    expect parse_int<u32>(text) == within(0, 0xffff_ffff).map(|x| x as u32)
+    expect parse_int<u16>(text) == within(0, 0xffff).map(|x| x as u16)
+    expect parse_int<u8>(text) == within(0, 255).map(|x| x as u8)
+    if known is Some(x) && x >= 0 { expect parse_int<u64>(text) == Some(x as u64) }
+    var end = signed as usize
+    while end < text.len && text[end].is_digit() { end += 1 }
+    let first = whole_by_hand(text[signed as usize..end], signed && text[0] == b'-')
+    expect parse_int_prefix<i64>(text) == first.map(|x| (x, end))
+}
+
+test "numbers of every base" {
+    provide Alloc = Arena.new(1 << 16)
+    for radix in 2..=36u32 {
+        for b in 0..=255u8 {
+            expect parse_radix<u32>([b], radix) == b.digit(radix)
+            expect parse_radix<i64>([b'-', b'1', b], radix) ==
+                b.digit(radix).map(|d| -(radix as i64) - d as i64)
+        }
+        for x in [
+            0u64,
+            1,
+            35,
+            36,
+            255,
+            65535,
+            4294967295,
+            4294967296,
+            1 << 62,
+            u64.MAX - 1,
+            u64.MAX
+        ] {
+            var text: Vec<u8> = []
+            var rest = x
+            while rest > 0 || text.len == 0 {
+                text.push("0123456789abcdefghijklmnopqrstuvwxyz"[(rest % radix as u64) as usize])
+                rest /= radix as u64
+            }
+            text.reverse()
+            expect parse_radix<u64>(text, radix) == Some(x)
+            expect parse_radix<u16>(text, radix) == if x < 65536 { Some(x as u16) } else { None }
+            text.push(b'0')
+            expect parse_radix<u64>(text, radix) == x.checked_mul(radix as u64)
+        }
+    }
+    var state = 88172645463325252u64
+    for turn in 0..2000u32 {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        let x = state >> turn % 64
+        expect "{x:x}".to_int<u64>(16) == Some(x) && "{x:X}".to_int<u64>(16) == Some(x)
+        expect "-{x >> 1:x}".to_int<i64>(16) == Some(0 -% (x >> 1) as i64)
+    }
+    expect parse_radix<i64>("".bytes(), 10) is None && parse_radix<i64>("-".bytes(), 16) is None
+}
+
+test "whole numbers of every length, with every byte at every place" {
+    let digits = b"-98765432109876543210x+00000000000000000000123456789 "
+    for from in 0..digits.len {
+        for end in from..=min(from + 24, digits.len) { check_whole(digits[from..end]) }
+    }
+    for length in 1..=20usize {
+        var text = [b'1'; 20]
+        for place in 0..length {
+            for b in 0..=255u8 {
+                text[place] = b
+                check_whole(text[..length])
+            }
+            text[place] = b'0' + (place * 7 % 10) as u8
+        }
+    }
+    for x in [
+        127i64, 128, 255, 256, 32767, 32768, 65535, 65536, 2147483647, 2147483648,
+        4294967295, 4294967296, i64.MAX
+    ] {
+        for near in [x -% 1, x, x +% 1] {
+            for zeros in ["", "0", "0000000", "00000000", "0000000000000000000000"] {
+                check_whole("{zeros}{near.magnitude()}".bytes())
+                check_whole("-{zeros}{near.magnitude()}".bytes())
+                check_whole("+{zeros}{near.magnitude()}".bytes())
+            }
+        }
+    }
+    expect "18446744073709551615".to_u64() == Some(u64.MAX) &&
+        "18446744073709551616".to_u64() is None
+    expect "-1".to_u64() is None && "-0".to_u8() == Some(0)
 }
