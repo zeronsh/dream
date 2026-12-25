@@ -1,0 +1,30 @@
+@trusted
+
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.intrinsics.int_to_ptr
+use std.sync.Atomic
+use std.sys
+
+const PIECE: usize = 65536
+const PIECES: usize = 1000
+
+fn main()
+    needs Out
+    fails Cancelled
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(8)
+    let all = Atomic.new(0i64)
+    for _ in 0..50usize {
+        let whole = sys.map_private(PIECE * PIECES) as usize
+        Io.each((0..8usize).iter(), 8, |k| {
+            for i in 0..PIECES {
+                let at = whole + i * PIECE + 8192 + k * 8
+                int_to_ptr<u64>(at).store(k as u64)
+                _ = all.add(int_to_ptr<u64>(at).load() as i64)
+            }
+        })?
+    }
+    Out.println("{all.load()}")
+}

@@ -2,11 +2,15 @@ use crate::call::Operand;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_ir::{BinOp, Global, Hint, Inst, TrapCode, Value};
+use dream_ir::{BinOp, CastOp, Cc, Global, Hint, Inst, Mem, Order, TrapCode, Type, Value};
 use dream_thir::Intrinsic as I;
+use dream_obj::Arch;
 use dream_thir::*;
 
-const TABLE_BYTES: u64 = 65536 * 16 + 16;
+const TABLE_BYTES: u64 = 65536 * 16 + 11 * 8;
+const PIECE_BITS: i64 = 16;
+const MOST_PARTS: usize = 4;
+const BYTES_NOT_TO_READ: i64 = 0x0505_0505_0505_0505;
 pub const COVER_TABLE: &str = "std.fuzz.table";
 pub const COVER_BYTES: u64 = 64;
 pub const ORDER_TABLE: &str = "std.orders.table";
@@ -71,6 +75,67 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.trap(TrapCode::Panic);
         self.b.seal(goes_on);
     }
+    fn asks_in_place(&mut self, what: DefId, p: Value, l: Lay, args: &[Value]) {
+        let target = self.cx.opts.target;
+        let mut parts = vec![];
+        let mut at = 0;
+        for bytes in [8, 4, 2, 1] {
+            while l.size as i64 - at >= bytes && parts.len() <= MOST_PARTS {
+                parts.push((at as i32, bytes));
+                at += bytes;
+            }
+        }
+        let is_whole = l.align as u64 == l.size as u64;
+        let reaches = matches!(target.arch, Arch::X64 | Arch::A64) || is_whole && target.arch == Arch::Rv64;
+        if self.b.dead() || !self.cx.opts.inline || !reaches || target.is_narrow() || target.is_bare() || parts.is_empty() || parts.len() > MOST_PARTS {
+            return self.asks(what, args);
+        }
+        let (fine, asked, known) = (self.b.join(0), self.b.join(0), self.b.join(0));
+        self.b.set_cold(asked);
+        let at = self.b.number_of(p);
+        let shift = self.b.size(PIECE_BITS - 4);
+        let place = self.b.bin(BinOp::LShr, at, shift);
+        let places = self.b.size(0xffff0);
+        let place = self.b.bin(BinOp::And, place, places);
+        let table = self.watch_table();
+        let place = self.b.addr(table, place, 1, 0);
+        let key = self.b.ins(Inst::AtomicLoad(Type::I64, place, Order::Acquire));
+        let within = self.b.bin(BinOp::Sub, at, key);
+        let is_it = if is_whole {
+            let piece = self.b.size(-1 << PIECE_BITS);
+            self.b.cmp(Cc::Uge, within, piece)
+        } else {
+            let (piece, last) = (self.b.size(1 << PIECE_BITS), self.b.size((1 << PIECE_BITS) - l.size as i64));
+            let within = self.b.bin(BinOp::Add, within, piece);
+            self.b.cmp(Cc::Ule, within, last)
+        };
+        self.b.branch(is_it, known, asked, Hint::Likely);
+        self.b.seal(known);
+        let place = self.b.addr(place, Value::NONE, 1, 8);
+        let states = self.b.ins(Inst::AtomicLoad(Type::PTR, place, Order::Acquire));
+        let states = self.b.addr(states, within, 1, 0);
+        let mut found = Value::NONE;
+        for (off, bytes) in parts {
+            let ty = Type::int_of_bytes(bytes as u32);
+            let one = self.b.load(ty, states, off, Mem::align(bytes.min(l.align as i64) as u32));
+            let one = if bytes == 8 { one } else { self.b.cast(CastOp::Zext, Type::I64, one) };
+            found = if found.is_none() { one } else { self.b.bin(BinOp::Or, found, one) };
+        }
+        let not = self.b.size(if l.size <= 4 { BYTES_NOT_TO_READ >> 32 } else { BYTES_NOT_TO_READ });
+        let mut wrong = self.b.bin(BinOp::And, found, not);
+        if l.align > 1 {
+            let below = self.b.size(l.align as i64 - 1);
+            let low = self.b.bin(BinOp::And, at, below);
+            wrong = self.b.bin(BinOp::Or, wrong, low);
+        }
+        let none = self.b.size(0);
+        let is_fine = self.b.cmp(Cc::Eq, wrong, none);
+        self.b.branch(is_fine, fine, asked, Hint::Likely);
+        self.b.seal(asked);
+        self.asks(what, args);
+        self.b.goto(fine, &[]);
+        self.b.seal(fine);
+    }
     fn many(&mut self, l: Lay, count: Value) -> Value {
         let size = self.b.size(l.size as i64);
         self.b.bin(BinOp::Mul, size, count)
@@ -80,9 +145,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let l = self.solid_lay(t);
+        let what = self.cx.lang.watch_reads;
+        let (one, align) = (count.is_none(), self.b.size(l.align as i64));
         let count = count.unwrap_or_else(|| self.b.size(1));
-        let (bytes, align) = (self.many(l, count), self.b.size(l.align as i64));
-        self.asks(self.cx.lang.watch_reads, &[p, bytes, align]);
+        let bytes = self.many(l, count);
+        if one { self.asks_in_place(what, p, l, &[p, bytes, align]) } else { self.asks(what, &[p, bytes, align]) }
     }
     pub fn watch_value(&mut self, p: Value, t: Ty) {
         self.watch_reads(p, t, None);
@@ -104,9 +171,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let l = self.solid_lay(t);
+        let what = self.cx.lang.watch_writes;
+        let (one, align) = (count.is_none(), self.b.size(l.align as i64));
         let count = count.unwrap_or_else(|| self.b.size(1));
-        let (bytes, align) = (self.many(l, count), self.b.size(l.align as i64));
-        self.asks(self.cx.lang.watch_writes, &[p, bytes, align]);
+        let bytes = self.many(l, count);
+        if one { self.asks_in_place(what, p, l, &[p, bytes, align]) } else { self.asks(what, &[p, bytes, align]) }
     }
 
     pub fn watch_operation(&mut self, op: I, t: Ty, targs: Tys, v: &[Value]) {

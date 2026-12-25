@@ -13,68 +13,127 @@ const PLACES: usize = 65536
 const TRIES: usize = 64
 const KEPT_WORD: usize = 131072
 const LIMIT_WORD: usize = 131073
+const KNOWN_WORD: usize = 131074
+const ALIKE_WORD: usize = 131075
+const MOST_KNOWN: usize = 4096
+const PAD: usize = 128
+const TAG: usize = 64
+const STEP: usize = 16
 const MOST_KEPT: usize = 67108864
 const SHARE_KEPT: usize = 16
 const EDGE: usize = 16
 const NEAR: usize = 128
+const CLAIMED: usize = if usize.BITS == 64 { 1 << (usize.BITS - 1) } else { 1 }
 
 const ROOM: u8 = 1
 const WRITTEN: u8 = 2
-const FREED: u8 = 3
 const BEYOND: u8 = 4
+const FREED: u8 = 5
 const FIRST: u8 = 8
-const ALIKE: usize = 16
+const TAGGED: u8 = 16
 
 const ONES: u64 = 0x0101_0101_0101_0101
+const TO_READ: u8 = 5
+const TO_WRITE: u8 = 4
+
+@inline
+fn slot(word: usize) -> ptr<usize>
+    ensures ready(result, 1) && inside(result, 1)
+{
+    int_to_ptr<usize>(watch_table().address() +% word *% (usize.BITS as usize / 8))
+}
 
 fn states(at: usize, make: bool) -> usize {
-    let word = place_of(at, make, 0)
-    if word.address() == 0 { return 0 }
+    let word = place_of(at, make, 0, 0)
+    if word == 0 { return 0 }
     loop {
-        let piece = atomic_load(word)
-        if piece >= ALIKE * 2 { return piece + at % PIECE }
-        if piece != 0 && atomic_cas(word, piece, 0usize).1 { atomic_store(word, piece_of(piece)) }
+        let piece = atomic_load(slot(word))
+        let alike = tag_of(piece)
+        if alike == 0 { return shadow(piece, at) }
+        own(word, piece, alike - TAGGED)
     }
 }
+
+@inline
+fn shadow(piece: usize, at: usize) -> usize { piece -% PIECE +% at % PIECE }
+
+@inline
+fn tag_of(piece: usize) -> u8 { one(piece +% TAG).load() }
 
 @cold
 @noinline
-fn piece_of(alike: usize) -> usize {
-    let piece = own_piece()
-    ptr_set(int_to_ptr<u8>(piece), (alike - ALIKE) as u8, PIECE)
-    piece
+fn own(word: usize, piece: usize, state: u8)
+    requires word > 0
+{
+    let key = atomic_load(slot(word - 1))
+    if key & claimed() != 0 || !atomic_cas(slot(word - 1), key, key | claimed()).1 { return }
+    if atomic_load(slot(word)) == piece { atomic_cas(slot(word), piece, new_piece(state, 0)) }
+    atomic_store(slot(word - 1), key)
 }
 
-fn own_piece() -> usize
-    ensures result != 0 &&
-        mine(int_to_ptr<u8>(result), PIECE) &&
-        ready(int_to_ptr<u8>(result), PIECE)
-{
-    let at = sys.map_private(PIECE)
-    if sys.failed(at) { out_of_memory(PIECE) }
-    at as usize
+@noinline
+fn new_piece(state: u8, tag: u8) -> usize {
+    let at = sys.map_private(PIECE + PAD)
+    if sys.failed(at) { out_of_memory(PIECE + PAD) }
+    let piece = at as usize
+    if state != 0 { ptr_set(int_to_ptr<u8>(piece), state, PIECE) }
+    one(piece +% (PIECE + TAG)).store(tag)
+    piece +% PIECE
 }
 
-fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
-    ensures result.address() == 0 || ready(result, 1) && inside(result, 1)
-{
-    let table = watch_table()
-    let key = at / PIECE + 1
-    let first = ((key as u64 *% 0x9e37_79b9_7f4a_7c15) >> 48) as usize
-    for n in 0..TRIES {
-        let place = table.add((first + n) % PLACES * 2)
+fn alike(state: u8) -> usize {
+    let word = ALIKE_WORD + state as usize % 8
+    var known = atomic_load(slot(word))
+    if known == 0 && atomic_cas(slot(word), 0usize, 1usize).1 {
+        atomic_store(slot(word), new_piece(state, TAGGED + state))
+    }
+    while known <= 1 { known = atomic_load(slot(word)) }
+    known
+}
+
+@inline
+fn claimed() -> usize { if on_bare() { 1 } else { CLAIMED } }
+
+@inline
+fn key_of(at: usize) -> usize { at - at % PIECE +% PIECE }
+
+fn place_of(at: usize, make: bool, state: u8, tries: usize) -> usize {
+    let key = key_of(at)
+    if key == 0 || key & claimed() != 0 { return 0 }
+    let direct = at / PIECE % PLACES
+    let far = (((at / PIECE) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 48) as usize
+    for n in 0.. if tries == 0 { TRIES } else { tries } {
+        let entry = if n == 0 { direct } else { (far + n) % PLACES }
+        let word = entry * 2
+        let place = slot(word)
         var found = atomic_load(place)
         if found == 0 {
-            if !make { return int_to_ptr<usize>(0) }
-            let (was, mine) = atomic_cas(place, 0usize, key)
-            if mine {
-                atomic_store(place.add(1), if alike != 0 { alike } else { own_piece() })
+            if !make { return 0 }
+            let (was, is_first) = atomic_cas(place, 0usize, key | claimed())
+            if is_first {
+                let is_alike = state != 0 || tries != 0
+                atomic_store(slot(word + 1), if is_alike { alike(state) } else { new_piece(0, 0) })
+                atomic_store(place, key)
+                return word + 1
             }
-            found = if mine { key } else { was }
+            found = was
         }
-        if found == key { return place.add(1) }
+        if found | claimed() == key | claimed() {
+            while found != key { found = atomic_load(place) }
+            return word + 1
+        }
     }
-    int_to_ptr<usize>(0)
+    0
+}
+
+fn seen(at: usize) -> usize {
+    let word = place_of(at, false, 0, 0)
+    if word != 0 { return atomic_load(slot(word)) }
+    let known = slot(KNOWN_WORD)
+    if at >= PIECE && atomic_load(known) < MOST_KNOWN {
+        if place_of(at, true, 0, 1) != 0 { atomic_add(known, 1usize) }
+    }
+    0
 }
 
 @inline
@@ -117,51 +176,81 @@ fn unmark(at: usize, size: usize) {
 }
 
 fn mark_whole(at: usize, state: u8, make: bool) -> bool {
-    let alike = ALIKE + state as usize
-    let word = place_of(at, make, alike)
-    if word.address() == 0 { return false }
-    let now = atomic_load(word)
-    now != 0 && now < ALIKE * 2 && atomic_cas(word, now, alike).1
+    let word = place_of(at, make, state, 0)
+    if word == 0 { return false }
+    let now = atomic_load(slot(word))
+    tag_of(now) != 0 && atomic_cas(slot(word), now, alike(state)).1
 }
 
-fn seen(at: usize) -> usize {
-    let word = place_of(at, false, 0)
-    if word.address() == 0 { return ALIKE }
-    loop {
-        let piece = atomic_load(word)
-        if piece >= ALIKE * 2 { return piece + at % PIECE }
-        if piece != 0 { return piece }
-    }
+@inline
+fn at_once(at: usize) -> usize {
+    let word = at / PIECE % PLACES * 2
+    if atomic_load(slot(word)) == key_of(at) { atomic_load(slot(word + 1)) } else { seen(at) }
 }
 
 fn state(at: usize) -> u8 {
-    let s = seen(at)
-    if s < ALIKE * 2 { (s - ALIKE) as u8 } else { one(s).load() }
+    let piece = seen(at)
+    if piece == 0 { 0 } else { one(shadow(piece, at)).load() }
 }
 
-fn wrong(at: usize, size: usize, room: bool) -> u8 {
+fn wrong(at: usize, size: usize, not: u8) -> u8 {
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE - from % PIECE)
-        let s = seen(from)
-        var i = 0usize
-        if s < ALIKE * 2 {
-            let x = (s - ALIKE) as u8 & 7
-            if x > WRITTEN || !room && x == ROOM { return x }
-            i = n
-        }
-        while i < n {
-            if (s + i) % 8 == 0 && n - i >= 8 {
-                let x = eight(s + i).load()
-                let bad = (x >> 2 | x & (x >> 1) | if room { 0 } else { x }) & ONES
-                if bad == 0 {
-                    i += 8
-                    continue
-                }
+        let piece = at_once(from)
+        if piece != 0 {
+            let bad = if n > STEP && tag_of(piece) != 0 {
+                one(piece -% PIECE).load() & 7
+            } else {
+                first_of(shadow(piece, from), n, not)
             }
-            let x = one(s + i).load() & 7
-            if x > WRITTEN || !room && x == ROOM { return x }
-            i += 1
+            if bad & not != 0 { return bad }
+        }
+        from +%= n
+        left -= n
+    }
+    0
+}
+
+fn first_of(s: usize, n: usize, not: u8) -> u8 {
+    let each = not as u64 *% ONES
+    var i = 0usize
+    while i < n {
+        if (s +% i) % 8 == 0 {
+            while n - i >= 32 {
+                let p = s +% i
+                let x = eight(p).load() |
+                    eight(p +% 8).load() |
+                    eight(p +% 16).load() |
+                    eight(p +% 24).load()
+                if x & each != 0 { break }
+                i += 32
+            }
+            while n - i >= 8 && eight(s +% i).load() & each == 0 { i += 8 }
+            if i == n { break }
+        }
+        let x = one(s +% i).load() & 7
+        if x & not != 0 { return x }
+        i += 1
+    }
+    0
+}
+
+fn left_behind(at: usize, size: usize) -> u8 {
+    var (from, left) = (at, size)
+    while left > 0 {
+        let n = min(left, PIECE - from % PIECE)
+        let piece = at_once(from)
+        if piece != 0 {
+            let s = shadow(piece, from)
+            var i = 0usize
+            while i < n {
+                let x = one(s +% i).load() & 7
+                if x & TO_WRITE != 0 { return x }
+                i += STEP
+            }
+            let x = one(s +% (n - 1)).load() & 7
+            if x & TO_WRITE != 0 { return x }
         }
         from +%= n
         left -= n
@@ -173,31 +262,33 @@ fn fill(at: usize, size: usize) {
     var (from, left) = (at, size)
     while left > 0 {
         let n = min(left, PIECE - from % PIECE)
-        var s = seen(from)
-        var i = 0usize
-        if s == ALIKE ||
-            s == ALIKE + WRITTEN as usize ||
-            n == PIECE && s == ALIKE + ROOM as usize && mark_whole(from, WRITTEN, false)
+        let piece = seen(from)
+        let alike = if piece == 0 { TAGGED } else { tag_of(piece) }
+        let is_settled = alike == TAGGED || alike == TAGGED + WRITTEN
+        if !is_settled &&
+            !(n == PIECE && alike == TAGGED + ROOM && mark_whole(from, WRITTEN, false))
         {
-            i = n
-        } else if s < ALIKE * 2 {
-            s = states(from, false)
-        }
-        while i < n {
-            if (s + i) % 8 == 0 && n - i >= 8 {
-                let p = eight(s + i)
-                let x = p.load()
-                p.store(x & ONES << 3 | ((x | x >> 1) & ONES) << 1)
-                i += 8
-            } else {
-                let p = one(s + i)
-                let x = p.load()
-                p.store(x & FIRST | (x | x >> 1) % 2 * WRITTEN)
-                i += 1
-            }
+            fill_each(states(from, false), n)
         }
         from +%= n
         left -= n
+    }
+}
+
+fn fill_each(s: usize, n: usize) {
+    var i = 0usize
+    while i < n {
+        if (s +% i) % 8 == 0 && n - i >= 8 {
+            let p = eight(s +% i)
+            let x = p.load()
+            p.store(x & ONES << 3 | ((x | x >> 1) & ONES) << 1)
+            i += 8
+        } else {
+            let p = one(s +% i)
+            let x = p.load()
+            p.store(x & FIRST | (x | x >> 1) % 2 * WRITTEN)
+            i += 1
+        }
     }
 }
 
@@ -236,7 +327,7 @@ fn aligned(at: usize, align: usize) -> bool {
 fn reads(at: usize, size: usize, align: usize) -> bool {
     if size == 0 { return true }
     if at < 4096 || at & (align - 1) != 0 { return tell_place(at, align) }
-    let bad = wrong(at, size, false)
+    let bad = wrong(at, size, TO_READ)
     bad == 0 || tell("reading", size, bad)
 }
 
@@ -245,22 +336,52 @@ fn reads(at: usize, size: usize, align: usize) -> bool {
 fn writes(at: usize, size: usize, align: usize) -> bool {
     if size == 0 { return true }
     if at < 4096 || at & (align - 1) != 0 { return tell_place(at, align) }
-    let bad = wrong(at, size, true)
+    let bad = wrong(at, size, TO_WRITE)
     if bad != 0 { return tell("writing", size, bad) }
     fill(at, size)
     true
 }
 
+fn samples(at: usize, n: usize) -> u8
+    requires n > 0
+{
+    if at % PIECE + n > PIECE { return left_behind(at, n) }
+    let piece = at_once(at)
+    if piece == 0 { return 0 }
+    var s = shadow(piece, at)
+    let last = s +% (n - 1)
+    var x = one(last).load()
+    while last -% s >= 3 * STEP && last -% s < PIECE {
+        x |= one(s).load() |
+            one(s +% STEP).load() |
+            one(s +% 2 * STEP).load() |
+            one(s +% 3 * STEP).load()
+        s +%= 4 * STEP
+    }
+    while last -% s < PIECE {
+        x |= one(s).load()
+        s +%= STEP
+    }
+    x
+}
+
 @lang("watch.within")
 @noinline
 fn within(at: usize, size: usize) -> bool {
+    if size -% 1 < 2 * NEAR {
+        if samples(at, size) & TO_WRITE == 0 { return true }
+    } else if size -% 1 < FARTHEST {
+        if (samples(at, NEAR) | samples(at +% size -% NEAR, NEAR)) & TO_WRITE == 0 { return true }
+    }
     if size == 0 { return true }
     let bad = if size > FARTHEST {
         BEYOND
     } else if size <= 2 * NEAR {
-        wrong(at, size, true)
+        left_behind(at, size)
     } else {
-        max(wrong(at, NEAR, true), wrong(at + size - NEAR, NEAR, true))
+        let near = left_behind(at, NEAR)
+        let far = left_behind(at + size - NEAR, NEAR)
+        if near == BEYOND || far == 0 { near } else { far }
     }
     bad == 0 || tell("going over", size, bad)
 }
@@ -295,7 +416,7 @@ fn owned(at: usize, size: usize) -> bool {
         report("freeing {size} bytes a second time")
         return false
     }
-    if first & FIRST != 0 && wrong(at, size, true) == 0 && state(at +% size) & 7 == BEYOND {
+    if first & FIRST != 0 && wrong(at, size, TO_WRITE) == 0 && state(at +% size) & 7 == BEYOND {
         return true
     }
     report("freeing {size} bytes that are not what was allocated")
@@ -344,15 +465,9 @@ fn grow_written(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     to
 }
 
-fn beside_table(word: usize) -> ptr<usize>
-    ensures ready(result, 1) && inside(result, 1)
-{
-    watch_table().add(word)
-}
-
 fn most_kept() -> usize {
     if on_bare() { return min(bare.lent() / SHARE_KEPT, MOST_KEPT) }
-    let word = beside_table(LIMIT_WORD)
+    let word = slot(LIMIT_WORD)
     let known = atomic_load(word)
     if known != 0 { return known }
     let most = max(min(sys.most_addresses() / SHARE_KEPT, MOST_KEPT), 1)
@@ -370,7 +485,7 @@ fn free(p: ptr<u8>, size: usize, align: usize)
         Alloc.free(p, size, align)
         return
     }
-    let kept = beside_table(KEPT_WORD)
+    let kept = slot(KEPT_WORD)
     if atomic_load(kept) + size < most_kept() {
         atomic_add(kept, size + EDGE)
         mark(at, size + EDGE, FREED, false)
@@ -384,11 +499,12 @@ fn follow(a: usize, b: usize, size: usize) {
     var (from, to, left) = (a, b, size)
     while left > 0 {
         let n = min(left, PIECE - max(from % PIECE, to % PIECE))
-        let s = seen(from)
-        if s >= ALIKE * 2 {
+        let piece = seen(from)
+        let alike = if piece == 0 { TAGGED } else { tag_of(piece) }
+        if alike == 0 {
             let onto = states(to, false)
-            if onto != 0 { follow_each(s, onto, n) }
-        } else if s != ALIKE + ROOM as usize {
+            if onto != 0 { follow_each(shadow(piece, from), onto, n) }
+        } else if alike != TAGGED + ROOM {
             fill(to, n)
         }
         from +%= n

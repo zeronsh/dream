@@ -167,6 +167,17 @@ fn a_checked_program_may_hold_more_than_can_be_watched() {
 }
 
 #[test]
+fn many_threads_meet_memory_that_was_never_watched() {
+    let program = built("pieces_met_by_many_threads", "--debug");
+    let wrong = dream_base::par::par_map(16, 1, |_| {
+        let ran = Command::new(&program).output().unwrap();
+        (!ran.status.success() || ran.stdout != b"1400000\n").then(|| format!("{} {}", ran.status, String::from_utf8_lossy(&ran.stderr)))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_checked_program_holds_back_no_more_than_a_share_of_its_room() {
     let program = built("freed", "--debug");
     for room in [32, 64, 128, 1024] {

@@ -68,6 +68,6 @@ std.vdso 6
 std.vec 8
 std.wasi 51
 std.wasm 78
-std.watch 23
+std.watch 18
 std.win32 6
 std.windows 535
