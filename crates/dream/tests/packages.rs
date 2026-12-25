@@ -82,6 +82,7 @@ impl Place {
 fn what_dream_new_writes_works() {
     let p = Place::new("new");
     p.succeeds("app", &["new", "hello"]);
+    p.succeeds("app/hello", &["fmt", "--check"]);
     assert_eq!(p.succeeds("app/hello", &["run"]), "Hello, world!\n");
     assert!(p.succeeds("app/hello", &["test"]).contains("1 passed, 0 failed"));
     p.succeeds("app", &["new", "--package", "numbers"]);
