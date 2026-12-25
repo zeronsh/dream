@@ -301,9 +301,11 @@ fn handlers(p: &Program) -> (BitSet, BitSet) {
 }
 
 impl Shared {
-    pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts) -> Vec<DefId> {
-        (self.handlers, self.changing_handlers) = handlers(p);
-        self.companions = companions(p);
+    pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts, only_bodies: bool) -> Vec<DefId> {
+        if !only_bodies {
+            (self.handlers, self.changing_handlers) = handlers(p);
+            self.companions = companions(p);
+        }
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
         self.stops = dream_base::Slots::new(p.defs.len());

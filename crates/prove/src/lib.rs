@@ -819,9 +819,10 @@ impl Kept {
             touched.extend(summaries_on(Read::body(*d)).filter(|i| !is_same || self.summaries[*i as usize].def == *d));
         }
         touched.extend(around.iter().flat_map(|r| summaries_on(*r)));
+        let any = self.shape.first().filter(|_| !is_reshaped).map(|s| (s.1, s.2));
         let (wide, summaries) = loop {
             let known = Arc::new(touched.clone());
-            let wide = Shared::after(p, shared::Before { summaries: &self.summaries, touched: known.clone(), settled: (!is_reshaped).then_some(&self.settled) });
+            let wide = Shared::after(p, shared::Before { summaries: &self.summaries, touched: known.clone(), settled: (!is_reshaped).then_some(&self.settled) }, any);
             let new = {
                 let several = Several::around(&wide);
                 if is_reshaped && self.shape != several.shape() {

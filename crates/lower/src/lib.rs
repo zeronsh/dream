@@ -434,7 +434,10 @@ pub(crate) struct Assembled {
 }
 
 pub(crate) fn is_entry(cx: &Cx, f: FuncId) -> bool {
-    matches!(cx.inst_of(f).key.part, Part::Attaches(..))
+    is_an_entry(cx.inst_of(f))
+}
+pub(crate) fn is_an_entry(of: &cx::Inst) -> bool {
+    matches!(of.key.part, Part::Attaches(..))
 }
 pub(crate) fn say_who_enters(globals: &mut [Global], is_entered: bool) {
     for g in globals.iter_mut().filter(|g| g.name == dream_ir::ENTERED_BY_C) {

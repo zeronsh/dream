@@ -20,6 +20,8 @@ pub struct Kept {
     reads: Vec<Reads>,
     uses: Vec<Sym>,
     starts: Vec<u32>,
+    defs: Vec<DefId>,
+    entries: Vec<FuncId>,
     names: FxHashSet<String>,
     written: FxHashMap<FuncId, usize>,
     twins: Vec<FuncId>,
@@ -86,13 +88,18 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
 
-fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed: &[Read]) -> Option<Vec<Read>> {
+fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed: &[Read], only_bodies: bool) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
     let shared = Arc::get_mut(shared)?;
     let is_ours = |r: &Read| matches!(r.what(), What::Body(d) | What::Around(d) if crate::hands::is_ours(p, d));
     let asked = match shared.hands.get() {
         Some(old) if changed.iter().any(is_ours) => {
-            let new = Hands::of_program(p);
+            let new = if only_bodies {
+                let bodies: Vec<DefId> = changed.iter().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None }).collect();
+                old.after(p, &bodies)
+            } else {
+                Hands::of_program(p)
+            };
             let differing = old.differ(&new);
             shared.hands = new.into();
             differing
@@ -254,14 +261,14 @@ impl Checked {
         gather(&mut self.dependents);
     }
 
-    pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<Vec<Diag>> {
+    pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read], only_bodies: bool) -> Option<Vec<Diag>> {
         let behind = self.t.behind.get_mut().unwrap();
         if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
             return None;
         }
         let opts = Opts { target, without_program: p.main.is_none(), ..self.opts };
-        Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
-        let changed = with_summaries(&mut self.shared, p, target, reads)?;
+        Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
+        let changed = with_summaries(&mut self.shared, p, target, reads, only_bodies)?;
         let cx = Cx::with(p, p, sources, opts, self.lang.again(p), Roles::of(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
@@ -311,7 +318,7 @@ impl Checked {
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering, warnings: Warnings) -> Kept {
         let Cx { shared, t, opts, lang, omits, .. } = cx;
-        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, warnings }
+        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, warnings }
     }
 
     pub fn tests(&self, p: &Program) -> Vec<Test> {
@@ -337,6 +344,8 @@ impl Kept {
             }
         }
         *table = with_room(settled.into_iter().map(|i| i.expect("every function has an instance")));
+        self.defs = table.iter().map(|i| i.key.def).collect();
+        self.entries = (0..table.len() as u32).map(FuncId).filter(|f| crate::is_an_entry(table[f.0 as usize])).collect();
         for shard in &mut self.t.insts {
             shard.get_mut().unwrap().retain(|_, id| of_func(*id).inspect(|f| *id = *f).is_some());
         }
@@ -374,6 +383,7 @@ impl Kept {
         gather(&mut self.dependents);
         gather(&mut self.uses);
         gather(&mut self.starts);
+        gather(&mut self.defs);
         gather(&mut self.names);
         gather(&mut self.twins);
         gather(&mut self.twin_names);
@@ -404,11 +414,11 @@ impl Kept {
         uses_in(&self.uses, &self.starts, f)
     }
 
-    pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
+    pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], only_bodies: bool, with_order: bool) -> Option<Again> {
         if opts.watched != self.watched {
             return None;
         }
-        let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
+        let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
         let headers = &[headers, &lawful].concat();
         let known_behind = self.t.behind.get_mut().unwrap().count();
         let shown = self.t.behind.get_mut().unwrap().count_shown();
@@ -416,7 +426,7 @@ impl Kept {
         if !headers.is_empty() && known_behind != (0, 0) {
             return None;
         }
-        let mut changed = with_summaries(&mut self.shared, p, opts.target, changed)?;
+        let mut changed = with_summaries(&mut self.shared, p, opts.target, changed, only_bodies)?;
         changed.extend(lawful.iter().map(|d| Read::summary(*d)));
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
@@ -460,7 +470,7 @@ impl Kept {
             let mut wave = vec![];
             while let Some(s) = work.pop() {
                 if let Sym::Func(f) = s
-                    && let d = cx.inst_of(f).key.def
+                    && let d = self.defs.get(f.0 as usize).copied().unwrap_or_else(|| cx.inst_of(f).key.def)
                     && d.is_some()
                     && cx.shared.companions.contains(d.0 as usize)
                 {
@@ -512,7 +522,7 @@ impl Kept {
         if reached != self.reached {
             return None;
         }
-        let is_entered = visited.iter().any(|f| crate::is_entry(&cx, FuncId(f as u32)));
+        let is_entered = self.entries.iter().any(|f| visited.contains(f.0 as usize)) || (self.defs.len()..cx.inst_count()).any(|f| visited.contains(f) && crate::is_entry(&cx, FuncId(f as u32)));
         let said = |g: &dream_ir::Global| !g.writable && g.name == dream_ir::ENTERED_BY_C && g.data != [is_entered as u8];
         if cx.t.globals.get_mut().unwrap().list.iter().any(said) {
             return None;

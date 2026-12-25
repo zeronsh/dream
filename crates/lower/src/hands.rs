@@ -1,6 +1,6 @@
 use crate::raw::is_number;
 use crate::scan::{children, root_local, stmt_children};
-use dream_base::{FxHashMap, List};
+use dream_base::{FxHashMap, Hash128, List, StableHasher};
 use dream_thir::*;
 
 const LAST: usize = 61;
@@ -30,48 +30,124 @@ impl Hand {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Ours {
+    def: DefId,
+    declared: Option<DefId>,
+    is_by_hand: bool,
+    calls: (u32, u32),
+}
+
+#[derive(Default, Debug)]
+struct Calls {
+    ours: Vec<Ours>,
+    all: Vec<DefId>,
+}
+impl Calls {
+    fn add(&mut self, p: &Program, d: DefId, b: &Body) {
+        let first = self.all.len();
+        self.all.extend(called(b));
+        self.all[first..].sort_unstable();
+        let mut kept = first;
+        for i in first..self.all.len() {
+            if kept == first || self.all[kept - 1] != self.all[i] {
+                self.all[kept] = self.all[i];
+                kept += 1;
+            }
+        }
+        self.all.truncate(kept);
+        self.ours.push(Ours { def: d, declared: declared(p, d), is_by_hand: crate::scan::is_by_hand(b), calls: (first as u32, kept as u32) });
+    }
+    fn of(&self, o: &Ours) -> &[DefId] {
+        &self.all[o.calls.0 as usize..o.calls.1 as usize]
+    }
+    fn of_program(p: &Program) -> Calls {
+        let mut calls = Calls::default();
+        for (d, _) in p.fns.iter_from(p.library.fns).filter(|(d, _)| is_ours(p, **d)) {
+            if let Some(b) = p.body(*d) {
+                calls.add(p, *d, b);
+            }
+        }
+        calls
+    }
+    fn after(&self, p: &Program, changed: &[DefId]) -> Calls {
+        let mut calls = Calls { ours: Vec::with_capacity(self.ours.len()), all: Vec::with_capacity(self.all.len()) };
+        for o in &self.ours {
+            if changed.contains(&o.def) {
+                if let Some(b) = p.body(o.def) {
+                    calls.add(p, o.def, b);
+                }
+                continue;
+            }
+            let first = calls.all.len() as u32;
+            calls.all.extend_from_slice(self.of(o));
+            calls.ours.push(Ours { calls: (first, calls.all.len() as u32), ..*o });
+        }
+        calls
+    }
+}
+
+type Answers = FxHashMap<(DefId, Hash128), (Hand, Vec<DefId>)>;
+
 #[derive(Default, Debug)]
 pub struct Hands {
     of: FxHashMap<DefId, Hand>,
     freed_in_callbacks: Vec<DefId>,
     containers: Vec<DefId>,
     alloc: Option<DefId>,
+    calls: Calls,
+    answers: Answers,
 }
 impl Hands {
     pub fn of_program(p: &Program) -> Hands {
+        Hands::found(p, Calls::of_program(p), &Answers::default(), &[])
+    }
+    pub fn after(&self, p: &Program, changed: &[DefId]) -> Hands {
+        Hands::found(p, self.calls.after(p, changed), &self.answers, changed)
+    }
+    fn found(p: &Program, calls: Calls, known: &Answers, changed: &[DefId]) -> Hands {
         let containers = ["Vec", "String", "Option", "Map", "Deque", "Box"].iter().filter_map(|name| p.lang.get(name)).collect();
         let mut hands = Hands { containers, alloc: p.lang.get("Alloc"), ..Hands::default() };
-        let ours: Vec<(DefId, &Body)> = p.fns.iter_from(p.library.fns).filter(|(d, _)| is_ours(p, **d)).filter_map(|(d, _)| Some((*d, p.body(*d)?))).collect();
-        let mut callers: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
-        for (i, (_, b)) in ours.iter().enumerate() {
-            for d in called(b) {
-                let of = callers.entry(d).or_default();
-                if of.last() != Some(&i) {
-                    of.push(i);
-                }
-            }
-        }
-        let mut waiting: Vec<usize> = (0..ours.len()).rev().filter(|i| crate::scan::is_by_hand(ours[*i].1)).collect();
+        let mut callers: Vec<(DefId, u32)> = calls.ours.iter().zip(0..).flat_map(|(o, i)| calls.of(o).iter().map(move |d| (*d, i))).collect();
+        callers.sort_unstable();
+        let callers_of = |d: DefId| callers[callers.partition_point(|c| c.0 < d)..].iter().take_while(move |c| c.0 == d).map(|c| c.1 as usize);
+        let mut waiting: Vec<usize> = (0..calls.ours.len()).rev().filter(|i| calls.ours[*i].is_by_hand).collect();
         while let Some(i) = waiting.pop() {
-            let (d, b) = ours[i];
-            let (hand, freed) = hand_of(p, d, b, &hands);
+            let o = &calls.ours[i];
+            let key = (o.def, hands.seen_by(calls.of(o)));
+            let known = if changed.contains(&o.def) { None } else { known.get(&key) };
+            let (hand, freed) = match known {
+                Some(answer) => answer.clone(),
+                None => hand_of(p, o.def, p.body(o.def).expect("what calls has a body"), &hands),
+            };
+            hands.answers.insert(key, (hand, freed.clone()));
             let known = hands.freed_in_callbacks.len();
             hands.freed_in_callbacks.extend(freed);
             hands.freed_in_callbacks.sort_unstable_by_key(|d| d.0);
             hands.freed_in_callbacks.dedup();
             if hands.freed_in_callbacks.len() != known {
-                waiting.extend(callers.get(&DefId::NONE).into_iter().flatten());
+                waiting.extend(callers_of(DefId::NONE));
             }
-            for d in [Some(d), declared(p, d)].into_iter().flatten() {
+            for d in [Some(o.def), o.declared].into_iter().flatten() {
                 let old = hands.of(d).unwrap_or_default();
                 let new = old.and(hand);
                 if new != old {
                     hands.of.insert(d, new);
-                    waiting.extend(callers.get(&d).into_iter().flatten());
+                    waiting.extend(callers_of(d));
                 }
             }
         }
+        hands.calls = calls;
         hands
+    }
+    fn seen_by(&self, calls: &[DefId]) -> Hash128 {
+        let mut seen = StableHasher::default();
+        for (d, hand) in calls.iter().filter_map(|d| Some((d, self.of(*d)?))) {
+            seen.u64(d.0 as u64).u64(hand.frees).u64(hand.keeps).u64(hand.gives).u64(hand.copies as u64);
+        }
+        seen.u64(u64::MAX);
+        self.freed_in_callbacks.iter().for_each(|d| _ = seen.u64(d.0 as u64));
+        seen.finish()
     }
     fn of(&self, d: DefId) -> Option<Hand> {
         self.of.get(&d).copied()

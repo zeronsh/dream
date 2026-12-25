@@ -357,9 +357,11 @@ fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -
     })
 }
 
-fn still_moves_tasks(state: &State, shape: &Shape, vanished: &[usize]) -> bool {
+fn still_moves_tasks(state: &State, shape: &Shape, texts: &Changed, before: &[bool]) -> bool {
     let Loaded { asts, sources, .. } = &*state.loaded;
-    shape.iter().enumerate().any(|(i, units)| !vanished.contains(&(state.first_file + i)) && match units {
+    let is_changed = |file: usize| texts.changed.iter().any(|c| c.0 == file);
+    shape.iter().enumerate().any(|(i, units)| !texts.vanished.contains(&(state.first_file + i)) && match units {
+        None if i < before.len() && !is_changed(state.first_file + i) => before[i],
         Some(units) => units.chunk_by(|a, b| a.ast == b.ast).any(|units| foreign::names_cores(&asts[units[0].ast], &units.iter().map(|u| u.item).collect::<Vec<_>>(), sources)),
         None => asts.get(state.first_file + i).is_some_and(|a| foreign::names_cores(a, &a.root, sources)),
     })
@@ -616,18 +618,29 @@ pub enum Pretended {
     Item,
 }
 
+pub struct Typical {
+    file: usize,
+    body: usize,
+    item: usize,
+}
+impl Typical {
+    pub fn of(outlines: &[Outline], first_file: usize, sources: &SourceMap) -> Option<Typical> {
+        let (i, outline) = outlines.iter().enumerate().max_by_key(|o| o.1.bodies().count())?;
+        let (file, body) = (first_file + i, outline.typical_body()? + 1);
+        let base = sources.files[file].base;
+        Some(Typical { file, body: (body - base) as usize, item: outline.start_of_item(body).map_or(0, |start| (start - base) as usize) })
+    }
+}
+
 fn pretend_an_edit(state: &State, texts: &mut Changed, what: Pretended) {
     let files = &state.loaded.sources.files;
-    let bodies = |outline: &Outline| outline.bodies().count();
-    let Some((i, outline)) = state.outlines.iter().enumerate().max_by_key(|o| bodies(o.1)) else { return };
-    let file = state.first_file + i;
-    let Some(at) = outline.typical_body().map(|at| (at - files[file].base) as usize + 1) else { return };
+    let Some(Typical { file, body: at, item }) = state.typical else { return };
     let mut text = files[file].text.to_string();
     match what {
         Pretended::Body => text.insert_str(at, EMPTY_BLOCK),
         Pretended::Item => {
             text.insert_str(at, PRETENDED_CALL);
-            text.insert_str(outline.start_of_item(at as u32 + files[file].base).map_or(0, |start| (start - files[file].base) as usize), PRETENDED_ITEM);
+            text.insert_str(item, PRETENDED_ITEM);
         }
     }
     texts.changed = vec![(file, text.into())];
@@ -696,7 +709,9 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if form == Form::Library {
         return Ok(None);
     }
-    let moves_tasks = foreign::moves_tasks(&state.loaded.asts[state.first_file..], &state.loaded.sources);
+    let own = &state.loaded.asts[state.first_file..];
+    let names_cores = Some(std::mem::take(&mut state.names_cores)).filter(|n| n.len() == own.len()).unwrap_or_else(|| foreign::name_cores(own, &state.loaded.sources));
+    let moves_tasks = names_cores.contains(&true);
     let o = &foreign::with_form(job.o, form, moves_tasks);
     if !(texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed) && state.found.expanded.iter().any(Diag::is_error) {
         return Ok(None);
@@ -712,7 +727,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form || form == Form::Hosted && !speaks_c(state, &texts, &shape, first_piece) {
         return Ok(None);
     }
-    if still_moves_tasks(state, &shape, &texts.vanished) != moves_tasks {
+    if still_moves_tasks(state, &shape, &texts, &names_cores) != moves_tasks {
         return Ok(None);
     }
     let is_apart = |m: &crate::space::Merged| m.finds_apart(&state.found.headers) || m.is_apart_for_tests(o, &state.loaded, state.first_file);
@@ -819,7 +834,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let Generated { module, code, pieces, lowered, optimized } = match std::mem::replace(lowered, Lowered::Nothing) {
         Lowered::Program(generated) => Box::leak(generated),
         Lowered::Checked(kept) => {
-            if let Some(warnings) = timings.phase("lower", || kept.redo(program, sources, o.target, &changed, &headers, &reads)) {
+            if let Some(warnings) = timings.phase("lower", || kept.redo(program, sources, o.target, &changed, &headers, &reads, only_bodies)) {
                 tell(warnings);
                 return Ok(Some(Built::Printed));
             }
@@ -839,7 +854,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             reads.push(Read::line(at));
         }
     }
-    let Some(lowered) = timings.phase("lower", || kept.redo(program, &dream_prove::OnDemand::new(program), sources, lower_options(o, program), module, &reads, &headers, optimized.is_some())) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || kept.redo(program, &dream_prove::OnDemand::new(program), sources, lower_options(o, program), module, &reads, &headers, only_bodies, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     for (f, body) in &functions {

@@ -199,14 +199,20 @@ impl<'p> Several<'p> {
 }
 
 impl<'p> Shared<'p> {
-    pub fn after(p: &'p Program, before: Before<'p>) -> Shared<'p> {
-        Shared { before: Some(before), ..Shared::new(p) }
+    pub fn after(p: &'p Program, before: Before<'p>, any: Option<(bool, bool)>) -> Shared<'p> {
+        Shared { before: Some(before), ..Shared::with(p, any.unwrap_or_else(|| Shared::any(p))) }
+    }
+    fn any(p: &Program) -> (bool, bool) {
+        (p.with_invariant().next().is_some(), p.with_ghosts().next().is_some())
     }
     fn within(wide: &'p Shared<'p>, within: Within<'p>, (any_invariant, any_ghost): (bool, bool)) -> Shared<'p> {
         let empty = Shared::empty(wide.p, wide.ids.clone());
         Shared { within: Some(within), any_invariant, any_ghost, demands: wide.demands.clone(), own: wide.own.clone(), shared: wide.shared.clone(), conditions: wide.conditions.clone(), std_modules: wide.std_modules.clone(), before: wide.before.clone(), ..empty }
     }
     pub fn new(p: &'p Program) -> Shared<'p> {
+        Shared::with(p, Shared::any(p))
+    }
+    fn with(p: &'p Program, (any_invariant, any_ghost): (bool, bool)) -> Shared<'p> {
         let id = |s: Symbol| p.lang.items.get(&s).copied().unwrap_or(DefId::NONE);
         let ids = Ids {
             vec: id(sym::VEC),
@@ -233,7 +239,7 @@ impl<'p> Shared<'p> {
             asked_cpu: id(Symbol::intern("asked_cpu")),
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
-        Shared { any_invariant: p.with_invariant().next().is_some(), any_ghost: p.with_ghosts().next().is_some(), ..Shared::empty(p, ids) }
+        Shared { any_invariant, any_ghost, ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
         Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: Arc::default(), before: None }

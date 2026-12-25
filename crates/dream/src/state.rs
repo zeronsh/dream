@@ -1,8 +1,9 @@
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
+use crate::foreign;
 use crate::outline::Outline;
 use crate::process::{go_on_apart, start_beside};
-use crate::rebuild::Pretended;
+use crate::rebuild::{Pretended, Typical};
 use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
@@ -68,6 +69,8 @@ pub struct State {
     pub hints: Option<u64>,
     pub read_in_part: Vec<PathBuf>,
     pub not_checked: NotChecked,
+    pub names_cores: Vec<bool>,
+    pub typical: Option<Typical>,
     pub ranks: Vec<u128>,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
@@ -183,11 +186,12 @@ impl State {
         let mut read_in_part: Vec<PathBuf> = loaded.sources.unread.written.keys().cloned().collect();
         read_in_part.sort_unstable();
         let not_checked = loaded.sources.unread.not_checked;
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, ranks: vec![], roots, given, trails, read }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, is_partly_read, hints, read_in_part, not_checked, names_cores: vec![], typical: None, ranks: vec![], roots, given, trails, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();
         let State { loaded, checked, macros, .. } = self;
+        loaded.stamps = with_room(loaded.stamps.iter().cloned());
         macros.settle(&loaded.asts, self.first_file);
         self.outlines = (self.first_file..loaded.asts.len()).map(|file| {
             let looked_into = self.macros.looked_into.iter().filter(|l| l.0 as usize == file).map(|l| l.1).collect();
@@ -195,8 +199,9 @@ impl State {
         }).collect();
         checked.index_mentions(&loaded.asts, self.first_file);
         self.unfinished = crate::damage::unfinished(checked.program(), checked.program().changeable.first.0 as usize);
+        self.typical = Typical::of(&self.outlines, self.first_file, &loaded.sources);
+        self.names_cores = foreign::name_cores(&loaded.asts[self.first_file..], &loaded.sources);
         loaded.sources.keep_forever();
-        loaded.stamps = with_room(loaded.stamps.iter().cloned());
         self.ranks = checked.program().ranks_of_types(checked.program().changeable.first);
         self.borrows.settle();
         self.proofs.settle(checked.program());

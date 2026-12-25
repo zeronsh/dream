@@ -56,8 +56,12 @@ pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {
     Options { target: Target { form, moves_tasks, ..o.target }, ..o.clone() }
 }
 
-pub fn moves_tasks(asts: &[Sheet], sources: &SourceMap) -> bool {
+fn moves_tasks(asts: &[Sheet], sources: &SourceMap) -> bool {
     asts.iter().any(|a| names_cores(a, &a.root, sources))
+}
+
+pub fn name_cores(asts: &[Sheet], sources: &SourceMap) -> Vec<bool> {
+    asts.iter().map(|a| names_cores(a, &a.root, sources)).collect()
 }
 
 pub fn names_cores(ast: &Ast, items: &[ItemId], sources: &SourceMap) -> bool {
