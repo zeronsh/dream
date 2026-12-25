@@ -6,6 +6,10 @@ use crate::state::{Cell, Val};
 use crate::token::NOWHERE;
 use dream_thir::*;
 
+pub fn is_lent(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::MutRef(_))
+}
+
 impl<'a> Checker<'a> {
     pub fn bind(&mut self, pat: PatId, pl: Place, owned: bool) {
         let q = self.b.pats[pat];
@@ -45,8 +49,9 @@ impl<'a> Checker<'a> {
                 let inner = self.opened(pl, q.ty);
                 for (i, x) in self.b.pat_lists[l].iter().enumerate() {
                     let part = self.step(&inner, Step::Field(i as u32));
-                    let part = self.behind_a_place(part, inner.val, self.stored_part(q.ty, i), owned);
-                    self.bind(*x, part, owned);
+                    let stored = self.stored_part(q.ty, i);
+                    let part = self.behind_a_place(part, inner.val, stored, owned);
+                    self.bind(*x, part, owned && !stored.is_some_and(is_lent));
                 }
             }
             PatKind::ErrorCase { pat, .. } => self.bind(pat, pl, owned),
@@ -87,10 +92,11 @@ impl<'a> Checker<'a> {
                         self.report_items_lost(q.span, taken);
                     }
                 }
+                let given = self.item_given_by(q.ty);
                 for x in &self.b.pat_lists[items] {
                     let val = self.items_of(pl.val, q.ty, self.b.pats[*x].ty);
-                    let item = Place { val, ..pl };
-                    self.bind(*x, item, true);
+                    let item = self.behind_a_place(Place { val, ..pl }, val, given, true);
+                    self.bind(*x, item, !given.is_some_and(is_lent));
                 }
             }
             PatKind::Or(l) => {
@@ -158,7 +164,7 @@ impl<'a> Checker<'a> {
                 part.val.top = self.union(part.val.top, part.val.owned);
             }
             part.viewed = is_view(self.b.pats[*x].ty) && !stored.is_some_and(is_view);
-            self.bind(*x, part, owned);
+            self.bind(*x, part, owned && !stored.is_some_and(is_lent));
         }
         if owned && self.reach && self.is_linear(q.ty) {
             self.check_fields_consumed(q, variant, list);

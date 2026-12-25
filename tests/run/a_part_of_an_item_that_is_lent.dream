@@ -1,0 +1,58 @@
+use std.alloc.Heap
+
+struct Pair { words: Vec<String>, count: u64 }
+
+fn both(mut names: Vec<Option<Vec<u64>>>) -> (mut Option<Vec<u64>>, usize) {
+    (names[1], 1)
+}
+
+fn main() needs Out, Alloc {
+    provide Alloc = Heap {}
+    var names: Vec<Option<Vec<u64>>> = [Some([1, 2, 3]), Some([4]), None]
+    var all = names.iter_mut()
+    if all.next() is Some(Some(s)) {
+        Out.println("{s:?}")
+    }
+    if all.next() is Some(Some(mut s)) {
+        for i in 0..40 {
+            s.push(i)
+        }
+    }
+    if all.next() is Some(mut a @ None) {
+        a = Some([7])
+    }
+    Out.println("{names:?}")
+    match both(mut names) {
+        (Some(mut s), n) => s.truncate(n)
+        _ => {}
+    }
+    match both(mut names) {
+        (mut a @ Some(s), _) => {
+            Out.println("{s:?}")
+            a = None
+        }
+        _ => {}
+    }
+    Out.println("{names:?}")
+    var pairs: Vec<Option<Pair>> = [Some(Pair { words: ["a".to_string()], count: 1 })]
+    if pairs.iter_mut().next() is Some(Some(Pair { mut words, mut count })) {
+        words.push("b".to_string())
+        count += 1
+    }
+    if pairs.iter_mut().next() is Some(Some(Pair { words, count })) {
+        Out.println("{words:?} {count}")
+    }
+    var lists: Vec<Pair> = [Pair { words: [], count: 4 }, Pair { words: ["d".to_string()], count: 5 }]
+    for Pair { mut words, mut count } in lists.iter_mut() {
+        words.push("c".to_string())
+        count *= 2
+    }
+    for (Pair { words, count }, i) in lists.iter_mut().zip(5..9) {
+        Out.println("{words:?} {count} {i}")
+    }
+    match names.iter_mut() {
+        [Some(mut s), None, Some(last)] => s.push(last[0])
+        _ => {}
+    }
+    Out.println("{names:?}")
+}
