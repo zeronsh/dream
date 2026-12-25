@@ -2323,6 +2323,11 @@ fn by_readiness(l: ptr<Loop>, request: Request) -> isize
                 }
                 return result
             }
+            if request.met_another() {
+                let_others_first()
+                if is_cancelled() { return sys.cancelled() }
+                continue
+            }
             state.store(state.load() & ~marks)
         }
         let waited = wait_for_edge(l, request.fd, request.writes())

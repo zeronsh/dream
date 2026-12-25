@@ -1,0 +1,36 @@
+@trusted
+
+use std.address.Address
+use std.intrinsics.{addr_of, int_to_ptr}
+use std.net.{Net, OsNet, Post}
+use std.os.IoError
+use std.sync.Atomic
+use std.task.{Io, TaskIo}
+use std.thread.threads
+use std.time.seconds
+
+fn main()
+    needs Out, Io, Alloc
+    fails IoError
+{
+    provide Net = OsNet {}
+    let post = Net.bind(Address.local(0))?
+    defer Net.unbind(move post)
+    let to = Net.bound_at(post)?
+    let at = addr_of(post).address()
+    let through = Atomic.new(0usize)
+    threads(
+        |mut t| for _ in 0..4 {
+            t.start(|| {
+                provide Io = TaskIo.new()
+                provide Net = OsNet {}
+                let all = Io.within(
+                    seconds(5),
+                    || for _ in 0..5000 { Net.send(int_to_ptr<Post>(at).place(), b"x", to)? }
+                )?
+                if all is Some(_) { through.add(1) }
+            })
+        }
+    )?
+    Out.println("{through.load()} of 4")
+}

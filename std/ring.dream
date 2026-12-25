@@ -481,7 +481,10 @@ impl Request {
     @internal
     @inline
     pub fn met_another(self) -> bool {
-        on_bsd() && !self.may_block() && sys.is_ready(self.fd as usize, self.writes())
+        on_bsd() &&
+            self.code != ACCEPT &&
+            self.code != CONNECT &&
+            sys.is_ready(self.fd as usize, self.writes())
     }
     pub fn writes(self) -> bool {
         self.code == SEND || self.code == SEND_MESSAGE || self.code == CONNECT
