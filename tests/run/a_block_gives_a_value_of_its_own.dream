@@ -1,0 +1,59 @@
+struct Big { a: [u32; 24], k: u32 }
+struct Store { bigs: Vec<Big>, opts: Vec<Big?> }
+
+fn store() -> Store
+    needs Alloc
+{
+    let b = Big { a: [1; 24], k: 5 }
+    Store { bigs: [b; 3], opts: [Some(b); 3] }
+}
+impl Store {
+    @noinline
+    fn change(mut self) -> u32 {
+        self.bigs[1].k = 777
+        self.opts[1] = Some(Big { a: [2; 24], k: 777 })
+        1
+    }
+    @noinline
+    fn grow(mut self) -> u32
+        needs Alloc
+    {
+        for _ in 0..100u32 { self.bigs.push(Big { a: [3; 24], k: 3 }) }
+        self.change()
+    }
+}
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 10 + n }
+@noinline
+fn changed(mut b: Big) -> u32 { b.k += 1; b.k }
+@noinline
+fn asked(mut s: Store) -> u32? { Some(shown(s.opts[1]?, s.change())) }
+@noinline
+fn changed_there(mut s: Store) -> u32? { Some(changed(mut (s.opts[1]?))) }
+@noinline
+fn or_other(mut s: Store) -> u32 { shown(s.opts[1] else { s.bigs[0] }, s.change()) }
+
+fn main()
+    needs Alloc, Out
+{
+    var s = store()
+    Out.println("{shown({ let i = 1usize; s.bigs[i] }, s.change())} {s.bigs[1].k}")
+    s = store()
+    Out.println("{shown({ s.bigs[1] }, s.grow())} {s.bigs[1].k}")
+    s = store()
+    let n = s.bigs.len
+    Out.println("{shown(if n == 3 { s.bigs[1] } else { s.bigs[0] }, s.change())}")
+    s = store()
+    Out.println("{shown({ let l = s.bigs[..]; l[1] }, s.change())}")
+    s = store()
+    Out.println("{asked(mut s) else { 0 }} {or_other(mut s)}")
+    s = store()
+    Out.println("{changed(mut { s.bigs[1] })} {s.bigs[1].k}")
+    Out.println("{changed_there(mut s) else { 0 }} {(s.opts[1] else { s.bigs[0] }).k}")
+    var all = 0
+    for x in { let i = 1usize; s.bigs[i].a } { s.bigs[1].a[1] = 9; all += x }
+    Out.println("{all}")
+    match { let i = 1usize; s.bigs[i] } { x => { s.change(); Out.println("{x.k}") } }
+    s = store()
+    Out.println("{shown({ var own = s.bigs[1]; own.k += 1; own }, s.change())}")
+}
