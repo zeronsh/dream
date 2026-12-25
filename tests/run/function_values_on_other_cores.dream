@@ -1,0 +1,47 @@
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.sync.Atomic
+
+struct Job {
+    name: String
+    f: move fn(i64) -> i64
+}
+struct Plan {
+    jobs: Vec<Job>
+    last: move fn(i64) -> String
+}
+trait Runs {
+    fn run(self, x: i64) -> i64
+}
+impl Runs for Job {
+    fn run(self, x: i64) -> i64 { (self.f)(x) }
+}
+
+fn both(job: Job) -> i64
+    needs Io
+{
+    let (a, b) = Io.both(|| (job.f)(1), || (job.f)(2))
+    a * 1000 + b
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    let k = 5i64
+    let text = "a text that is long enough to lie in memory".to_string()
+    Out.println("{both(Job { name: "adds", f: move |x| x + k })}")
+    Out.println("{both(Job { name: "text", f: move |x| x * text.len as i64 })}")
+    let inner: move fn(i64) -> i64 = move |x| x + k
+    Out.println("{both(Job { name: "inner", f: move |x| inner(x) * 2 })}")
+    let plan = Plan { jobs: [Job { name: "one", f: move |x| x * k }, Job { name: "two", f: move |x| x - k }], last: move |x| "{k} {x}" }
+    let (a, b) = Io.both(|| plan.jobs.iter().map(|j| (j.f)(10)).sum(), || (plan.last)(3).len)
+    Out.println("{a} {b}")
+    let hidden: any Runs = Job { name: "hidden", f: move |x| x << 3 }
+    let (a, b) = Io.both(|| hidden.run(1), || hidden.run(2))
+    Out.println("{a} {b}")
+    let total = Atomic.new(0i64)
+    Io.each((0..64i64).iter(), 8, |i| { _ = total.add(plan.jobs.iter().map(|j| j.run(i)).sum()) }) else {}
+    Out.println("{total.load()}")
+}

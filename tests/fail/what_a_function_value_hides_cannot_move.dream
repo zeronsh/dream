@@ -1,0 +1,42 @@
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.refs.Ref
+
+struct Job {
+    f: move fn(i64) -> i64
+}
+struct Quiet {
+    f: move fn(u8) -> u8
+}
+trait Runs {
+    fn run(self) -> i64
+}
+impl Runs for Job {
+    fn run(self) -> i64 { (self.f)(3) }
+}
+
+fn both(job: Job) -> i64
+    needs Io
+{
+    let (a, b) = Io.both(|| (job.f)(1), || (job.f)(2))
+    a * 1000 + b
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    let shared = Ref.new(1i64)
+    let quiet = Quiet { f: move |x| x + 1 }
+    _ = Io.both(|| (quiet.f)(1), || (quiet.f)(2))
+    let job = Job { f: move |x| x + 1 }
+    Out.println("{both(job)}")
+    let counts = Job { f: move |x| { shared.set(shared.get() + x); shared.get() } }
+    Out.println("{counts.run()}")
+    let of_text: move fn(str) -> usize = move |t| t.len + shared.get() as usize
+    let deep: move fn(str, i32) -> usize = move |t, n| of_text(t) + n as usize
+    _ = Io.both(|| deep("a", 1), || 2)
+    let hidden: any Runs = Job { f: move |x| x }
+    _ = Io.race(|| hidden.run(), || hidden.run())
+}

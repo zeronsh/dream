@@ -195,6 +195,11 @@ impl Walk<'_, '_> {
         }
         let stays = Some(Problem::Value(Stays { what: t, whole, place, behind: None }));
         match t.kind() {
+            TyKind::Fn(f) if f.kind == FnKind::Address => None,
+            TyKind::Fn(f) if f.kind == FnKind::Owned => {
+                self.asks = true;
+                self.hidden?.iter().filter(|x| x.1 == t).find_map(|x| self.behind(x.0, t, whole, place))
+            }
             TyKind::Fn(_) | TyKind::Opaque(..) => stays,
             TyKind::Closure(d, id, args) if d.is_some() => self.closure(d, id, args),
             TyKind::Ptr(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.problem(x, whole, place),
@@ -202,10 +207,7 @@ impl Walk<'_, '_> {
             TyKind::Any(_) => {
                 self.asks = true;
                 let of = self.hidden?.iter().filter(|x| x.1 == t || dream_sema::any::widens(x.1, t));
-                of.map(|x| x.0).find_map(|x| match self.problem(x, whole, place)? {
-                    Problem::Value(s) => Some(Problem::Value(Stays { behind: s.behind.or(Some((t, x))), ..s })),
-                    found => Some(found),
-                })
+                of.map(|x| x.0).find_map(|x| self.behind(x, t, whole, place))
             }
             TyKind::Adt(d, args) => {
                 if self.is_lang(d, "OfTasks") {
@@ -226,6 +228,19 @@ impl Walk<'_, '_> {
             }
             _ => None,
         }
+    }
+    fn behind(&mut self, of: Ty, to: Ty, whole: Ty, place: Option<Place>) -> Option<Problem> {
+        let found = match of.kind() {
+            TyKind::Closure(d, id, args) if matches!(to.kind(), TyKind::Fn(_)) => {
+                let body = self.cx.bodies.body(d)?;
+                body.closures[ClosureId(id)].captures.iter().find_map(|q| self.problem(self.cx.mono_in_closure(d, id, body.locals[q.local].ty, args), whole, place))
+            }
+            _ => self.problem(of, whole, place),
+        };
+        found.map(|found| match found {
+            Problem::Value(s) => Problem::Value(Stays { behind: s.behind.or(Some((to, of))), ..s }),
+            found => found,
+        })
     }
     fn closure(&mut self, d: DefId, id: u32, args: Tys) -> Option<Problem> {
         let body = self.cx.bodies.body(d)?;

@@ -421,7 +421,7 @@ impl<'a> Checker<'a> {
         (out, None)
     }
     pub fn check_given_callback(&mut self, f: ExprId, repeated: bool, overlap: Callbacks, entered: Option<Entered>) {
-        match self.ty(f).kind() {
+        match self.called_type(f).kind() {
             TyKind::Closure(_, i, _) => {
                 if repeated && overlap != Callbacks::InTurn && self.stateful.contains(i as usize) {
                     return self.report_overlap_state(f, overlap);

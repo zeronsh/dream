@@ -108,6 +108,9 @@ impl Cx<'_> {
             return known.at;
         }
         let at = self.reserve_global();
+        if let (Content::Value(of), Some(to)) = (of, handed_as) {
+            b.shown_as.insert((of, to));
+        }
         b.tables.push(Table { of, handed_as, at });
         at
     }
