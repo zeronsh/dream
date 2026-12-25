@@ -236,7 +236,7 @@ pub struct Globals {
 impl Globals {
     pub(crate) fn content(g: &Global, name: &str) -> Hash128 {
         let mut h = StableHasher::default();
-        if name == dream_ir::ENTERED_BY_C {
+        if dream_ir::TOLD_AT_THE_END.contains(&name) {
             h.str(name);
             return h.finish();
         }

@@ -1140,6 +1140,21 @@ fn what_std_asks_about_size_is_answered_after_an_edit_too() {
 }
 
 #[test]
+fn functions_of_std_that_are_the_same_are_one_after_an_edit_too() {
+    let dir = fresh("edits-the-same");
+    let main = |told: &str| format!("fn check(all: Vec<u32>) -> u32\n    needs Alloc\n{{\n    var a = all.clone()\n    a.sort()\n    var b = all.clone()\n    b.sort_by(|x, y| x.cmp(y))\n    {told}\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n    var x = 7u32\n    let all: Vec<u32> = (0..5000)\n        .map(|_| {{\n            x = x *% 1664525 +% 1013904223\n            x >> 8\n        }})\n        .collect()\n    Out.println(\"{{check(all)}}\")\n}}\n");
+    for how in &MODES[..2] {
+        for told in ["a[0] + b[1]", "a[1] + b[0]", "a[2] ^ b[3]", "a[0] + b[1]"] {
+            save(&dir, &vec![("main.dream".into(), main(told))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean && clean.code == Some(0), "{how:?}, {told}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-unlawful");
     let kinds = |eq: &str, inner: &str| {

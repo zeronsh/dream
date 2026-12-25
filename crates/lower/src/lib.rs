@@ -510,7 +510,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
-            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name == dream_ir::FOR_SIZE || d.name == dream_ir::ENTERED_BY_C || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
+            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || dream_ir::TOLD_AT_THE_END.contains(&&*d.name) || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);
