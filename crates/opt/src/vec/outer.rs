@@ -89,7 +89,7 @@ impl Nested {
 
 macro_rules! no {
     ($($t:tt)*) => {{
-        if std::env::var_os("DREAM_VEC_DEBUG").is_some() { eprintln!("outer loop left alone: {}", format!($($t)*)); }
+        if super::tells() { eprintln!("outer loop left alone: {}", format!($($t)*)); }
         return None;
     }};
 }
@@ -269,7 +269,7 @@ fn choose(f: &mut Function, n: &Nest, cpu: &Cpu, x: &Nested, base: f64, most: u3
             vf *= 2;
         }
     }
-    if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
+    if super::tells() {
         eprintln!("outer loop {}: {best:?} against {base:.1}", x.shape.header);
     }
     let (per, mode, vf) = best?;

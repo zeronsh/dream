@@ -22,6 +22,11 @@ use dream_cpu::Cpu;
 use dream_ir::*;
 use std::rc::Rc;
 
+fn tells() -> bool {
+    static ASKED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("DREAM_VEC_DEBUG").is_some());
+    *ASKED
+}
+
 pub struct Vectorized {
     pub remainders: Vec<Block>,
     pub vector_headers: Vec<Block>,

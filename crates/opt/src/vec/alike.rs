@@ -27,7 +27,7 @@ const LARGER_IS_BETTER_BY: f64 = 0.95;
 
 macro_rules! no {
     ($($t:tt)*) => {{
-        if std::env::var_os("DREAM_VEC_DEBUG").is_some() { eprintln!("not taken alike: {}", format!($($t)*)); }
+        if super::tells() { eprintln!("not taken alike: {}", format!($($t)*)); }
         return None;
     }};
 }
@@ -752,7 +752,7 @@ fn choose(f: &mut Function, t: &Turns, cpu: &Cpu, members: Option<f64>) -> Optio
             }
         }
     }
-    if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
+    if super::tells() {
         eprintln!("members of {h} alike: {best:?} against {single:.1} and {members:?}");
     }
     let (per, lanes, vectors) = best?;

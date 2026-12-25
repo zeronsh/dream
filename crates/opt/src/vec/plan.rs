@@ -316,7 +316,7 @@ pub enum User {
 
 macro_rules! no {
     ($($t:tt)*) => {{
-        if std::env::var_os("DREAM_VEC_DEBUG").is_some() { eprintln!("not vectorized: {}", format!($($t)*)); }
+        if super::tells() { eprintln!("not vectorized: {}", format!($($t)*)); }
         return None;
     }};
 }
