@@ -1664,6 +1664,8 @@ class Model:
         return [s.value for s in sides]
 
     def next(self, walk):
+        if walk is None:
+            raise Unsettled
         if walk.done:
             return None
         walk.begun = True
