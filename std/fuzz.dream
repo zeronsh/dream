@@ -8,7 +8,7 @@ use std.intrinsics.{
     ptr_copy, ptr_eq_bytes, ptr_move, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
     thread_ptr, trap
 }
-use std.os.OsFs
+use std.os.{IoError, OsFs}
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
 use std.rt.{
@@ -1870,17 +1870,26 @@ fn ends_with_a_piece(words: [u64]) -> bool {
     true
 }
 
-fn save(folder: str, name: str, words: [u64])
+fn save(folder: str, name: str, words: [u64]) -> bool
     needs Alloc, Fs
 {
-    if folder.len == 0 { return }
-    Fs.create_dirs(folder) else { return }
+    if folder.len == 0 { return false }
+    let is_kept = try put_file(folder, name, words)
+    if is_kept is Err(e) { write_err("  `{folder}/{name}` could not be kept: {e}\n") }
+    is_kept is Ok(_)
+}
+
+fn put_file(folder: str, name: str, words: [u64])
+    needs Alloc, Fs
+    fails IoError
+{
+    Fs.create_dirs(folder)?
     let bytes = to_file(words)
     let one_blob = words.len > 0 && is_bytes(words[0]) && words_of(words[0]) == words.len
     var out: Vec<u8> = []
     if !one_blob { out.extend(slice_from_raw(addr_of(MAGIC).cast<u8>(), 8)) }
     out.extend(bytes)
-    Fs.save("{folder}/{name}", out) else {}
+    Fs.replace("{folder}/{name}", out)?
 }
 
 fn load_corpus(shared: Shared, folder: str)
@@ -1924,16 +1933,19 @@ fn keep_corpus(shared: Shared, enter: Entered, folder: str) -> usize
     if quiet < 0 || wait_for(quiet) != 0 { return shared.count() }
     var kept = 0usize
     var names: Set<String> = Set.new()
+    var are_all_there = true
     for i in 0..shared.count() {
         let e = shared.known(i)
         if e.kept == 0 { continue }
         kept += 1
         let words = slice_from_raw(int_to_ptr<u64>(e.at), e.len)
         let name = "{hash_of_words(words):016x}".to_string()
-        if folder.len > 0 && !Fs.exists("{folder}/{name}") { save(folder, name, words) }
+        if folder.len > 0 && are_all_there && !Fs.exists("{folder}/{name}") {
+            are_all_there = save(folder, name, words)
+        }
         names.insert(move name)
     }
-    if folder.len > 0 && (try Fs.list(folder)) is Ok(there) {
+    if folder.len > 0 && are_all_there && (try Fs.list(folder)) is Ok(there) {
         for old in there {
             let ours = old.len == 16 &&
                 old.bytes().iter().all(|b| b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f')
@@ -1985,7 +1997,7 @@ fn report(
     }
     small.run()
     let file = "failed-{hash_of_words(small.best):016x}"
-    save(folder, file, small.best)
+    let is_kept = save(folder, file, small.best)
     if says {
         write_err("  a case fails, found after {cases_done(shared)} cases, made smaller in {small.steps} steps:\n")
     } else {
@@ -2005,7 +2017,7 @@ fn report(
     } else if last.code >> 8 != FOUND && text.lines().all(|l| l.starts_with("    @case(")) {
         write_err("  it ends the program, with status {last.code >> 8}\n")
     }
-    if folder.len > 0 {
+    if is_kept {
         write_err("  `dream test --replay={folder}/{file} ..` runs it again\n")
     }
     if wants_json() {
@@ -2016,7 +2028,7 @@ fn report(
             write_all(1, ",")
             write_json("case", line.trim())
         }
-        if folder.len > 0 {
+        if is_kept {
             write_all(1, ",")
             write_json("replay", "{folder}/{file}")
         }

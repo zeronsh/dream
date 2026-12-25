@@ -1808,7 +1808,8 @@ fn pour(source: File, target: File, most: u64, is_whole: bool) -> u64
             len: min(most - copied, AT_ONCE) as usize,
             hint
         })
-        if done == 0 && (copied > 0 || on_macos()) { return copied }
+        let is_at_the_end = copied > 0 && most == u64.MAX
+        if done == 0 && (is_at_the_end || on_macos()) { return copied }
         if done > 0 {
             copied += done as u64
         } else {

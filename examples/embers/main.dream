@@ -250,8 +250,10 @@ fn keep_secret(path: str, text: str)
 {
     Fs.remove(path) else {}
     let file = Fs.open_with(path, CreateNew, 0o600)?
-    defer Fs.close(move file)
-    Fs.write_all(file, text.bytes())?
+    let written = try Fs.write_all(file, text.bytes())
+    let closed = try Fs.finish(move file)
+    written?
+    closed?
 }
 
 fn answer(rooms: Rooms, page: Page, request: Request, mut reply: Reply)
