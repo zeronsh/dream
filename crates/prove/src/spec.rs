@@ -651,10 +651,16 @@ impl<'p> Ops<'p> {
             }
             PatKind::ErrorCase { ty: case, pat } => {
                 let case = fr.subst(case);
-                let only = matches!(self.bare(ty).kind(), TyKind::ErrorSet(s) if s.len() == 1);
-                let c = if only { Arena::TRUE } else { self.app(Key::Prim("is error", case), &[v], K::BOOL) };
+                let set = self.bare(ty);
+                let (TyKind::ErrorSet(all), TyKind::ErrorSet(some)) = (Ty::error_set(&[set]).kind(), Ty::error_set(&[case]).kind()) else { unreachable!() };
+                let c = if all.iter().all(|t| some.contains(t)) {
+                    if all.is_empty() { Arena::FALSE } else { Arena::TRUE }
+                } else {
+                    let each: Vec<T> = some.iter().filter(|t| all.contains(t)).map(|t| self.app(Key::Prim("is error", *t), &[v], K::BOOL)).collect();
+                    self.ar.or(&each)
+                };
                 let k = self.kind(case);
-                let x = self.app(Key::Prim("error", case), &[v], k);
+                let x = if case == set { v } else { self.app(Key::Prim("error", case), &[v], k) };
                 let d = self.pattern(fr, pat, x, None);
                 self.ar.and(&[c, d])
             }

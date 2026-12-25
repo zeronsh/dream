@@ -25,6 +25,7 @@ enum Step {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Test {
     Variant(u32),
+    Among(Tys),
     Int(i128),
     Range(i128, i128),
     Float(u64),
@@ -536,9 +537,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return;
                 }
                 PatKind::ErrorCase { ty, pat } if self.mono(ty) == l.ty => row.tests[i].1 = pat,
-                PatKind::ErrorCase { ty, pat } if matches!(l.ty.kind(), TyKind::ErrorSet([_])) => {
-                    let _ = ty;
-                    row.tests[i] = (self.step(m, path, Step::Error(0)), pat);
+                PatKind::ErrorCase { ty, pat } => {
+                    let TyKind::ErrorSet(set) = l.ty.kind() else { panic!("error case on {:?}", l.ty) };
+                    if !self.errors_of(ty).iter().any(|t| set.contains(t)) {
+                        return;
+                    }
+                    if set.len() == 1 {
+                        row.tests[i] = (self.step(m, path, Step::Error(0)), pat);
+                    } else {
+                        i += 1;
+                    }
                 }
                 PatKind::Variant { variant, .. } if l.variant(variant).absent => return,
                 _ => i += 1,
@@ -547,14 +555,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         out.push(row);
     }
 
+    fn errors_of(&mut self, ty: Ty) -> Tys {
+        let TyKind::ErrorSet(ts) = Ty::error_set(&[self.mono(ty)]).kind() else { unreachable!() };
+        ts
+    }
     fn test_of(&mut self, pat: PatId, l: Lay) -> Test {
         let b = self.body();
         match b.pats[pat].kind {
             PatKind::Variant { variant, .. } => Test::Variant(variant),
             PatKind::ErrorCase { ty, .. } => {
-                let ty = self.mono(ty);
-                let TyKind::ErrorSet(ts) = l.ty.kind() else { panic!("error case on {:?}", l.ty) };
-                Test::Variant(ts.iter().position(|t| *t == ty).expect("error case is not in the set") as u32)
+                let TyKind::ErrorSet(set) = l.ty.kind() else { panic!("error case on {:?}", l.ty) };
+                match self.errors_of(ty) {
+                    [one] => Test::Variant(set.iter().position(|t| t == one).expect("error case is not in the set") as u32),
+                    several => Test::Among(several),
+                }
             }
             PatKind::Lit(e) => {
                 if let ExprKind::Bytes(s) = b.exprs[e].kind {
@@ -656,7 +670,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             let pat = r.tests[k].1;
             let t = self.test_of(pat, l);
-            match relate(chosen, t) {
+            match relate(chosen, t, l) {
                 Relation::Same => {
                     let mut n = r.clone();
                     n.tests.remove(k);
@@ -782,11 +796,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 m.room = 0;
                 Some(rows)
             }
-            Test::Variant(_) => {
+            Test::Variant(_) | Test::Among(_) => {
                 let mut groups = Groups::default();
                 for (i, r) in rows.iter().enumerate() {
                     match self.test_at(r, path, l) {
                         Some(Test::Variant(v)) => groups.add(v, i),
+                        Some(Test::Among(ts)) => {
+                            let TyKind::ErrorSet(set) = l.ty.kind() else { unreachable!() };
+                            (0..set.len()).filter(|v| ts.contains(&set[*v])).for_each(|v| groups.add(v as u32, i));
+                        }
                         _ => groups.open.push(i),
                     }
                 }
@@ -1049,7 +1067,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let c = self.b.cmp(if exact { Cc::Eq } else { Cc::Uge }, n, k);
                 self.b.branch(c, yes, no, Hint::None);
             }
-            Test::Variant(_) | Test::Int(_) | Test::Str(_) | Test::Bytes(_) => unreachable!(),
+            Test::Variant(_) | Test::Among(_) | Test::Int(_) | Test::Str(_) | Test::Bytes(_) => unreachable!(),
         }
     }
     fn string_parts(&mut self, p: Place, l: Lay) -> (Value, Value, Lay) {
@@ -1102,10 +1120,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             PatKind::ErrorCase { ty, pat: s } if self.mono(ty) == l.ty => self.bind(s, p, l, moved, choices),
-            PatKind::ErrorCase { pat: s, .. } => {
+            PatKind::ErrorCase { ty, pat: s } => {
                 if !self.binds_nothing(s) {
-                    let Test::Variant(v) = self.test_of(pat, l) else { return };
-                    let (q, ql) = self.variant_field(p, l, v, 0);
+                    let (q, ql) = match self.test_of(pat, l) {
+                        Test::Variant(v) => self.variant_field(p, l, v, 0),
+                        _ => {
+                            let few = self.mono(ty);
+                            let few = self.lay(few);
+                            (self.narrow_errors(p, l, few), few)
+                        }
+                    };
                     self.bind(s, q, ql, moved, choices);
                 }
             }
@@ -1256,12 +1280,16 @@ fn fits(s: Symbol, min: u32, exact: bool) -> bool {
     let n = s.as_str().chars().count() as u32;
     n == min || n > min && !exact
 }
-fn relate(chosen: Test, t: Test) -> Relation {
+fn relate(chosen: Test, t: Test, l: Lay) -> Relation {
     if chosen == t {
         return Relation::Same;
     }
     match (chosen, t) {
         (Test::Variant(_), Test::Variant(_)) | (Test::Int(_), Test::Int(_)) | (Test::Str(_), Test::Str(_)) | (Test::Bytes(_), Test::Bytes(_)) => Relation::Disjoint,
+        (Test::Variant(v), Test::Among(ts)) => {
+            let TyKind::ErrorSet(set) = l.ty.kind() else { unreachable!() };
+            if ts.contains(&set[v as usize]) { Relation::Implied } else { Relation::Disjoint }
+        }
         (Test::Bytes(s), Test::Len { min, exact }) | (Test::Len { min, exact }, Test::Bytes(s)) if !fits(s, min, exact) => Relation::Disjoint,
         (Test::Int(v), Test::Range(lo, hi)) => {
             if lo <= v && v <= hi { Relation::Implied } else { Relation::Disjoint }
