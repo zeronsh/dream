@@ -1,5 +1,5 @@
 use crate::shared::{FnInfo, Shared, Source};
-use crate::smt::Unfold;
+use crate::smt::{Opened, Unfold};
 use crate::term::{Arena, K, Kind, Op, Sort, T, int_bounds};
 use dream_base::{FxHashMap, FxHashSet, Span, Symbol, sym};
 use dream_sema::resolve;
@@ -153,7 +153,6 @@ pub struct Watched {
 
 pub const OWN_KEYS: usize = 16;
 pub const INLINE_DEPTH: u32 = 6;
-const MOST_STEPS_WITHIN: u32 = 3;
 const PLAIN_DEPTH: u32 = 3;
 const PLAIN_FIELDS: usize = 12;
 const MOST_CONJUNCTS: usize = 8;
@@ -1527,17 +1526,11 @@ impl<'p> Ops<'p> {
     }
     pub fn inline(&mut self, def: DefId, targs: Tys, args: &[T]) -> Option<T> {
         let info = self.sh.info(def);
-        if !info.inline || info.recursive || info.heavy || info.folded || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
-            return None;
-        }
-        if info.steps && (self.at_run_time || self.depth >= MOST_STEPS_WITHIN) {
+        if !info.inline || info.recursive || info.heavy || info.folded || info.steps || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
             return None;
         }
         let in_math = self.in_math;
         let (v, fits, ends) = self.open_parts(def, targs, args);
-        if info.steps {
-            return Some(self.defined(def, targs, args, v, [fits, ends]));
-        }
         if self.needs.is_some() && !in_math {
             self.need(Need::NoOverflow, fits);
             self.need(Need::Ends, ends);
@@ -1562,18 +1555,6 @@ impl<'p> Ops<'p> {
     pub fn named(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
         let k = self.kind(ret);
         self.app(Key::Fn(def, targs), args, k)
-    }
-    fn defined(&mut self, def: DefId, targs: Tys, args: &[T], v: T, ok: [T; 2]) -> T {
-        let ret = self.sh.p.fns[&def].ret.subst(targs);
-        let named = self.named(def, targs, args, ret);
-        let ok = self.ar.and(&ok);
-        if !args.iter().all(|a| self.closed(*a)) {
-            return self.ar.ite(ok, v, named);
-        }
-        let same = crate::law::identical(self, named, v, ret, 0);
-        let same = self.ar.implies(ok, same);
-        self.fact(same);
-        named
     }
     pub fn open(&mut self, def: DefId, targs: Tys, args: &[T]) -> (T, T) {
         let (v, fits, ends) = self.open_parts(def, targs, args);
@@ -1659,12 +1640,16 @@ impl Unfolder<'_, '_> {
     }
 }
 impl Unfold for Unfolder<'_, '_> {
-    fn large(&self, ar: &Arena, app: T) -> bool {
+    fn opened(&self, ar: &Arena, app: T) -> Opened {
         let key = (ar.payload(app) as usize).checked_sub(16).and_then(|i| self.ops.keys.get(i));
         match key {
-            Some(Key::Fn(def, _)) => self.sh.info(*def).heavy || self.sh.info(*def).folded,
-            Some(Key::Prim(name, _)) => *name == "valid",
-            Some(Key::Ran(..) | Key::Behind(_)) | None => false,
+            Some(Key::Fn(def, _)) => match self.sh.info(*def) {
+                FnInfo { steps: true, .. } => Opened::Steps,
+                FnInfo { heavy: true, .. } | FnInfo { folded: true, .. } => Opened::Large,
+                _ => Opened::Always,
+            },
+            Some(Key::Prim("valid", _)) => Opened::Large,
+            _ => Opened::Always,
         }
     }
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
@@ -1678,7 +1663,7 @@ impl Unfold for Unfolder<'_, '_> {
         if let Some(known) = self.ops.unfolded.get(&app) {
             return Some(*known);
         }
-        if info.steps && !self.ops.claimed.contains(&def) || self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.folded || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
+        if info.steps && !self.ops.claimed.contains(&def) || self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.steps && !info.folded || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();

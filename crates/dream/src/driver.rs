@@ -865,6 +865,9 @@ impl Whole<'_> {
                 let cache = store.map(Proofs);
                 let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|c| c as _), self.trails));
                 t.work(proven.stats.checks as usize, "checks");
+                if o.emit.contains(&Emit::Checks) {
+                    println!("solver    {:>6} questions {:>4} given up {:>6} work", proven.stats.solver_calls, proven.stats.gave_up, proven.stats.work);
+                }
                 (found.proven, found.assumptions, proofs, trusted) = (proven.diags, proven.assumptions, proven.kept, proven.trusted);
                 Some(())
             },

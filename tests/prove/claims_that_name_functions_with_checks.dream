@@ -1,0 +1,73 @@
+fn turn0(x: u64, y: u64, up: bool) -> u64
+    ensures result & 7 == x & 7
+{
+    let a0 = if up { x & ~8 } else { x | 16 }
+    assert a0 & 7 == x & 7
+    let a1 = if up { a0 & ~16 } else { a0 | 32 }
+    assert a1 & 7 == a0 & 7
+    let a2 = if up { a1 & ~32 } else { a1 | 64 }
+    assert a2 & 7 == a1 & 7
+    let a3 = if up { a2 & ~64 } else { a2 | 128 }
+    assert a3 & 7 == a2 & 7
+    a3
+}
+
+fn turn1(x: u64, y: u64, up: bool) -> u64
+    ensures result & 7 == x & 7
+{
+    let a0 = if up { x & ~8 } else { x | 16 }
+    assert a0 & 7 == x & 7
+    let a1 = if up { a0 & ~16 } else { a0 | 32 }
+    assert a1 & 7 == a0 & 7
+    let a2 = if up { a1 & ~32 } else { a1 | 64 }
+    assert a2 & 7 == a1 & 7
+    let a3 = if up { a2 & ~64 } else { a2 | 128 }
+    assert a3 & 7 == a2 & 7
+    let z = turn0(a3, y, !up)
+    assert z & 7 == x & 7
+    z
+}
+
+fn turn2(x: u64, y: u64, up: bool) -> u64
+    ensures result & 7 == x & 7
+{
+    let a0 = if up { x & ~8 } else { x | 16 }
+    assert a0 & 7 == x & 7
+    let a1 = if up { a0 & ~16 } else { a0 | 32 }
+    assert a1 & 7 == a0 & 7
+    let a2 = if up { a1 & ~32 } else { a1 | 64 }
+    assert a2 & 7 == a1 & 7
+    let a3 = if up { a2 & ~64 } else { a2 | 128 }
+    assert a3 & 7 == a2 & 7
+    let z = turn1(a3, y, !up)
+    assert z & 7 == x & 7
+    z
+}
+
+struct S { list: Vec<u64> = [], up: bool = false }
+ghost fn fine(s: S, was: S, b: usize) -> bool {
+    s.list.len == was.list.len && b < s.list.len && (forall i in 0..s.list.len: i != b implies s.list[i] == was.list[i]) && s.list[b] == turn2(was.list[b], 3, s.up)
+}
+impl S {
+    fn one(mut self, b: usize)
+        requires b < self.list.len
+        ensures fine(self, old(self), b)
+    {
+        ghost let was = self
+        self.list[b] = turn2(self.list[b], 3, self.up)
+        assert forall i in 0..self.list.len: i != b implies self.list[i] == was.list[i]
+    }
+    fn two(mut self, b: usize, c: usize)
+        requires b < self.list.len && c < self.list.len && b != c
+        ensures self.list[c] == turn2(old(self).list[c], 3, self.up)
+    {
+        ghost let was = self
+        self.one(b)
+        ghost let then = self
+        assert fine(self, was, b)
+        self.one(c)
+        assert fine(self, then, c)
+        assert self.list[b] == then.list[b]
+    }
+}
+fn main() {}

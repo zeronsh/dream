@@ -182,6 +182,36 @@ fn programs() {
     compare("tests/prove", "expect");
 }
 
+fn work_of(file: &Path) -> u64 {
+    let (p, _, diags) = load(file.to_str().unwrap(), &std::fs::read_to_string(file).unwrap(), false);
+    assert!(diags.is_empty(), "{}", file.display());
+    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && !p.is_std(b.0)).map(|b| b.0).collect();
+    let wide = Shared::new(&p);
+    let results = crate::prove_each(&crate::shared::Several::around(&wide), &work, Options { optimize: true, ..Options::default() }, None, None).0;
+    results.iter().map(|r| r.1.stats.work).sum()
+}
+
+#[test]
+fn proofs_take_no_more_work() {
+    let recorded = root().join("tests/prove/solver.work");
+    let known: std::collections::BTreeMap<String, u64> = std::fs::read_to_string(&recorded).unwrap_or_default().lines().map(|l| l.split_once(' ').unwrap()).map(|(name, work)| (name.into(), work.parse().unwrap())).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join("tests/prove")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
+    files.sort();
+    let now: Vec<(String, u64)> = dream_base::par::par_map(files.len(), 1, |i| (files[i].file_stem().unwrap().to_str().unwrap().into(), work_of(&files[i])));
+    if std::env::var_os("ACCEPT_WORK").is_some() {
+        std::fs::write(&recorded, now.iter().map(|(name, work)| format!("{name} {work}\n")).collect::<String>()).unwrap();
+        return;
+    }
+    let grown: Vec<String> = now.iter().filter_map(|(name, work)| match known.get(name) {
+        Some(before) if *work <= before + before / 4 + 5_000 => None,
+        before => Some(format!("{name}: {work} instead of {before:?}")),
+    }).collect();
+    assert!(grown.is_empty(), "the solver works more than what is recorded in tests/prove/solver.work, or a program is new there (ACCEPT_WORK=1 writes it):\n{}", grown.join("\n"));
+    let total = |all: &mut dyn Iterator<Item = u64>| all.sum::<u64>();
+    let (before, after) = (total(&mut known.values().copied()), total(&mut now.iter().map(|n| n.1)));
+    assert!(after <= before + before / 20, "all programs of tests/prove together: {after} instead of {before}");
+}
+
 #[test]
 fn ordinary_code_needs_few_checks() {
     compare("tests/run/natural", "open");

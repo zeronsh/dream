@@ -191,6 +191,13 @@ impl<'p> Prover<'p> {
     }
 
     pub fn prove(&mut self, def: DefId) -> Proof {
+        let (work, gave_up) = (self.engine.effort, self.engine.gave_up);
+        let mut out = self.prove_all_of(def);
+        out.stats.work = self.engine.effort - work;
+        out.stats.gave_up = self.engine.gave_up - gave_up;
+        out
+    }
+    fn prove_all_of(&mut self, def: DefId) -> Proof {
         self.owes_values = false;
         let mut out = self.reason(def);
         if self.engine.recall.must_start_over(!out.diags.is_empty()) {

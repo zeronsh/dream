@@ -1,0 +1,111 @@
+const PRESENT: u64 = 1
+const WRITE: u64 = 2
+const USER: u64 = 4
+const LARGE: u64 = 128
+const FRAME: u64 = 0x000f_ffff_ffff_f000
+
+struct Table { words: Vec<u64> = [] }
+struct Space { tables: Vec<u64> = [], used: Vec<bool> = [], root: usize = 0, count: usize = 0 }
+
+ghost fn present(w: u64) -> bool { w & PRESENT != 0 }
+ghost fn frame(w: u64) -> u64 { w & FRAME }
+ghost fn made(at: u64, flags: u64) -> u64 { at & FRAME | flags & 7 }
+ghost fn fine(w: u64) -> bool { present(w) implies frame(w) % 4096 == 0 && (w & LARGE == 0 || w & WRITE != 0) }
+ghost fn all_fine(t: Table) -> bool { forall i in 0..t.words.len: fine(t.words[i]) }
+ghost fn same_but(now: Table, was: Table, at: usize) -> bool {
+    now.words.len == was.words.len && forall i in 0..now.words.len: i != at implies now.words[i] == was.words[i]
+}
+ghost fn well(s: Space) -> bool {
+    s.root < s.tables.len && s.tables.len == s.used.len && s.count <= s.tables.len &&
+        (forall i in 0..s.tables.len: s.used[i] implies s.tables[i] & PRESENT == PRESENT) &&
+        s.used[s.root]
+}
+
+impl Table {
+    fn set(mut self, at: usize, w: u64)
+        requires at < self.words.len
+        ensures same_but(self, old(self), at) && self.words[at] == w
+    { self.words[at] = w }
+
+    fn protect(mut self, at: usize)
+        requires at < self.words.len && all_fine(self)
+        ensures same_but(self, old(self), at)
+    {
+        ghost let was = self
+        let w = self.words[at]
+        self.words[at] = w & ~WRITE
+        assert self.words.len == was.words.len
+        assert forall i in 0..self.words.len: i != at implies self.words[i] == was.words[i]
+    }
+
+    fn clear(mut self, from: usize, to: usize)
+        requires from <= to && to <= self.words.len
+        ensures self.words.len == old(self.words.len)
+        ensures forall i in from..to: self.words[i] == 0
+        ensures forall i in 0..self.words.len: (i < from || i >= to) implies self.words[i] == old(self).words[i]
+    {
+        ghost let was = self
+        for at in from..to
+            invariant self.words.len == was.words.len
+            invariant forall i in from..at: self.words[i] == 0
+            invariant forall i in 0..self.words.len: (i < from || i >= at) implies self.words[i] == was.words[i]
+        { self.words[at] = 0 }
+    }
+
+    fn first_free(self) -> usize?
+        ensures if result is Some(i) { i < self.words.len && !present(self.words[i]) } else { forall i in 0..self.words.len: present(self.words[i]) }
+    {
+        for i in 0..self.words.len
+            invariant forall k in 0..i: present(self.words[k])
+        { if self.words[i] & PRESENT == 0 { return Some(i) } }
+        None
+    }
+
+    fn two(mut self, a: usize, b: usize, x: u64, y: u64)
+        requires a < self.words.len && b < self.words.len && a != b
+        ensures self.words.len == old(self.words.len)
+        ensures self.words[a] == x && self.words[b] == y
+        ensures forall i in 0..self.words.len: i != a && i != b implies self.words[i] == old(self).words[i]
+    {
+        ghost let was = self
+        self.set(a, x)
+        ghost let then = self
+        assert same_but(then, was, a)
+        self.set(b, y)
+        assert same_but(self, then, b)
+        assert self.words[a] == x
+        assert forall i in 0..self.words.len: i != a && i != b implies self.words[i] == was.words[i]
+    }
+}
+
+impl Space {
+    fn take(mut self, at: usize)
+        requires well(self) && at < self.tables.len && !self.used[at] && self.count < self.tables.len
+        ensures well(self) && self.used[at] && self.count == old(self.count) + 1
+        ensures forall i in 0..self.used.len: i != at implies self.used[i] == old(self).used[i]
+    {
+        ghost let was = self
+        self.tables[at] = self.tables[at] | PRESENT
+        assert self.tables[at] & PRESENT == PRESENT
+        self.used[at] = true
+        self.count += 1
+        assert self.tables.len == was.tables.len
+        assert forall i in 0..self.tables.len: i != at implies self.tables[i] == was.tables[i]
+    }
+    fn give(mut self, at: usize)
+        requires well(self) && at < self.tables.len && self.used[at] && self.count > 0 && at != self.root
+        ensures well(self) && !self.used[at] && self.count == old(self.count) - 1
+        ensures forall i in 0..self.used.len: i != at implies self.used[i] == old(self).used[i]
+    {
+        ghost let was = self
+        self.tables[at] = 0
+        self.used[at] = false
+        self.count -= 1
+        assert forall i in 0..self.tables.len: i != at implies self.tables[i] == was.tables[i]
+    }
+    fn swap_roots(mut self, at: usize)
+        requires well(self) && at < self.tables.len && self.used[at]
+        ensures well(self) && self.root == at && self.tables == old(self).tables
+    { self.root = at }
+}
+fn main() {}

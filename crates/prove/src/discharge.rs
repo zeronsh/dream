@@ -6,7 +6,7 @@ use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
 use crate::recall::{Among, Recall, SPLIT, Use, WAYS, way};
-use crate::smt::{Limits, Model, Solver, Unfold, Verdict, check::check};
+use crate::smt::{Limits, Model, Opened, Solver, Unfold, Verdict, check::check};
 use crate::term::{Arena, Made, Op, T};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_thir::{ExprId, fact};
@@ -30,6 +30,8 @@ pub struct Stats {
     pub solved: u32,
     pub open: u32,
     pub solver_calls: u32,
+    pub gave_up: u32,
+    pub work: u64,
 }
 
 impl Stats {
@@ -39,6 +41,8 @@ impl Stats {
         self.solved += o.solved;
         self.open += o.open;
         self.solver_calls += o.solver_calls;
+        self.gave_up += o.gave_up;
+        self.work += o.work;
     }
 }
 
@@ -72,7 +76,8 @@ pub struct Engine {
     pub places: Vec<u32>,
     open: FxHashSet<u32>,
     pub recall: Recall,
-    effort: u64,
+    pub effort: u64,
+    pub gave_up: u32,
     plan: Vec<u8>,
     winning: Vec<T>,
     along: Along,
@@ -619,15 +624,20 @@ impl Engine {
         let whole = o.sh.any_invariant && loops.iter().any(|l| !l.whole.is_empty());
         hard && [Limits::BARE, Limits::SHORT].into_iter().filter(|l| l.depth > 0 || wanted && whole).any(|l| matches!(self.prove(o, tree, loops, node, goal, l), Verdict::Unsat))
     }
+    fn heard(&mut self, verdict: Verdict) -> Verdict {
+        self.gave_up += matches!(verdict, Verdict::Exhausted) as u32;
+        verdict
+    }
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let facts = self.known_at(o, tree, loops, node, 60);
         let not_goal = o.ar.not(goal);
-        self.recalled(o, &facts, not_goal, (limits, Among::TheRelevant), |s, o| {
+        let verdict = self.recalled(o, &facts, not_goal, (limits, Among::TheRelevant), |s, o| {
             let limit = if limits.conflicts > 1000 { 260 } else { 80 };
             let mut facts = s.relevant(&o.ar, &facts, goal, limit);
             facts.push(not_goal);
             s.search(o, &facts, limits)
-        })
+        });
+        self.heard(verdict)
     }
     fn recalled(&mut self, o: &mut Ops, facts: &[T], not_goal: T, (limits, among): (Limits, Among), search: impl FnOnce(&mut Engine, &mut Ops) -> Verdict) -> Verdict {
         if !self.recall.is_on {
@@ -719,7 +729,8 @@ impl Engine {
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         let Some((goal, others)) = facts.split_last() else { return self.search(o, facts, limits) };
-        self.recalled(o, others, *goal, (limits, Among::All), |s, o| s.search(o, facts, limits))
+        let verdict = self.recalled(o, others, *goal, (limits, Among::All), |s, o| s.search(o, facts, limits));
+        self.heard(verdict)
     }
     fn search(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         let deeper = limits.depth > Limits::LIKE.depth;
@@ -743,7 +754,7 @@ impl Engine {
         }
         let layered = o.layered;
         let split = facts.last().filter(|_| more > 0).and_then(|goal| undecided(&o.ar, *goal));
-        let mut found = Verdict::Exhausted;
+        let (mut found, mut has_steps) = (Verdict::Exhausted, false);
         let ways = if layered { &[Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, limits, Limits::DEEP, Limits::NEAR][..] } else { &[Limits::LIKE, Limits::DEEP, Limits::NEAR, limits] };
         for &way in ways.iter().filter(|l| !(bare && **l == Limits::BARE)) {
             if way.depth > Limits::LIKE.depth
@@ -773,7 +784,9 @@ impl Engine {
                 self.helped = Some(way);
                 return verdict;
             }
-            let ends = matches!(verdict, Verdict::Unknown(_)) && !self.goes_farther(o);
+            let (goes_farther, steps) = self.goes_farther(o);
+            has_steps |= steps;
+            let ends = matches!(verdict, Verdict::Unknown(_)) && !goes_farther;
             if ends || way == limits {
                 found = verdict;
             }
@@ -781,15 +794,24 @@ impl Engine {
                 break;
             }
         }
+        if has_steps {
+            let verdict = self.attempt(o, facts, Limits::STEPS);
+            if matches!(verdict, Verdict::Unsat) || matches!(verdict, Verdict::Unknown(_)) && !self.goes_farther(o).0 {
+                return verdict;
+            }
+        }
         found
     }
-    fn goes_farther(&self, o: &mut Ops) -> bool {
-        if self.solver.stopped_early.get() {
-            return true;
-        }
+    fn goes_farther(&self, o: &mut Ops) -> (bool, bool) {
         let mut ar = std::mem::take(&mut o.ar);
         let sh = o.sh;
-        let found = self.solver.farther.iter().any(|t| crate::smt::Unfold::unfold(&mut Unfolder { sh, ops: o }, &mut ar, *t).is_some());
+        let mut opens = |wanted: bool| {
+            self.solver.farther.iter().any(|t| {
+                let mut by = Unfolder { sh, ops: o };
+                (by.opened(&ar, *t) == Opened::Steps) == wanted && by.unfold(&mut ar, *t).is_some()
+            })
+        };
+        let found = (self.solver.stopped_early.get() || opens(false), opens(true));
         o.ar = ar;
         found
     }
@@ -899,8 +921,8 @@ struct Noting<'a, 'p> {
     of: Unfolder<'a, 'p>,
 }
 impl Unfold for Noting<'_, '_> {
-    fn large(&self, ar: &Arena, app: T) -> bool {
-        self.of.large(ar, app)
+    fn opened(&self, ar: &Arena, app: T) -> Opened {
+        self.of.opened(ar, app)
     }
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
         ar.made = self.made.take();

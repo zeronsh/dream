@@ -4,7 +4,7 @@ use crate::smt::Limits;
 use crate::term::{Op, T};
 use dream_base::{FxHashMap, FxHashSet, Symbol};
 
-pub const WAYS: [Limits; 10] = [Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, Limits::DEEP, Limits::NEAR, Limits::FULL, Limits::LITTLE, Limits::SHORT, Limits::PART];
+pub const WAYS: [Limits; 11] = [Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, Limits::DEEP, Limits::NEAR, Limits::FULL, Limits::LITTLE, Limits::SHORT, Limits::PART, Limits::STEPS];
 pub const SPLIT: u8 = 15;
 pub const PROVER: u64 = include!(concat!(env!("OUT_DIR"), "/prover.rs"));
 const MORE_TO_BE_ADDED: u64 = 4;

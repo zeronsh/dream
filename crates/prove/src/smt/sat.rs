@@ -21,10 +21,17 @@ pub fn var(l: Lit) -> usize {
     (l >> 1) as usize
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Opened {
+    Always,
+    Large,
+    Steps,
+}
+
 pub trait Unfold {
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T>;
-    fn large(&self, _: &Arena, _: T) -> bool {
-        false
+    fn opened(&self, _: &Arena, _: T) -> Opened {
+        Opened::Always
     }
 }
 impl Unfold for () {
@@ -42,6 +49,7 @@ pub struct Limits {
     pub nodes: u32,
     pub depth: u8,
     pub large: bool,
+    pub steps: bool,
     pub alike: bool,
 }
 impl Default for Limits {
@@ -50,16 +58,24 @@ impl Default for Limits {
     }
 }
 impl Limits {
-    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4, large: true, alike: false };
-    pub const DEEP: Limits = Limits { conflicts: 1500, rounds: 200, instances: 600, work: 1_000_000, nodes: 6_000, depth: 4, large: false, alike: false };
+    fn opens(self) -> Opened {
+        match self {
+            Limits { steps: true, .. } => Opened::Steps,
+            Limits { large: true, .. } => Opened::Large,
+            _ => Opened::Always,
+        }
+    }
+    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4, large: true, steps: false, alike: false };
+    pub const DEEP: Limits = Limits { conflicts: 1500, rounds: 200, instances: 600, work: 1_000_000, nodes: 6_000, depth: 4, large: false, steps: false, alike: false };
     pub const PART: Limits = Limits { large: true, ..Limits::DEEP };
-    pub const OPEN: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 4, large: true, alike: false };
-    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false, alike: false };
+    pub const OPEN: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 4, large: true, steps: false, alike: false };
+    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false, steps: false, alike: false };
     pub const LIKE: Limits = Limits { alike: true, ..Limits::NEAR };
     pub const SOON: Limits = Limits { work: 100_000, ..Limits::LIKE };
-    pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false, alike: false };
+    pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false, steps: false, alike: false };
+    pub const STEPS: Limits = Limits { steps: true, ..Limits::PART };
     pub const LITTLE: Limits = Limits { depth: 2, large: true, ..Limits::BARE };
-    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true, alike: false };
+    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true, steps: false, alike: false };
 }
 
 #[derive(Clone, Debug, Default)]
@@ -401,7 +417,7 @@ impl Solver {
             self.cur_gen = g.saturating_add(!matches!(task, Task::Rule(r) if r.descends()) as u8);
             match task {
                 Task::Rule(r) => self.add_rule(ar, r),
-                Task::Unfold(t) if unfold.large(ar, t) && !self.limits.unwrap().large => self.farther.push(t),
+                Task::Unfold(t) if unfold.opened(ar, t) > self.limits.unwrap().opens() => self.farther.push(t),
                 Task::Unfold(t) => {
                     if let Some(f) = unfold.unfold(ar, t) {
                         self.add_terms(ar, &[f], Origin::Unfold(t, f));

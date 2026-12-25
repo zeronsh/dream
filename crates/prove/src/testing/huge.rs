@@ -226,7 +226,7 @@ fn round(seed: u64) -> usize {
         w.step();
     }
     let mut proven = 0;
-    let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true, alike: false };
+    let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true, steps: true, alike: false };
     for turn in 0..6 {
         let model = w.r.below(MODELS as u64) as usize;
         let mut facts = vec![];

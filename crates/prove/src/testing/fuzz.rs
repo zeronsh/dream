@@ -394,7 +394,7 @@ pub fn round(seed: u64) -> (bool, bool) {
         }
     }
     let mut s = Solver::default();
-    let small = Limits { conflicts: 400, rounds: 60, instances: 100, work: 200_000, nodes: 3000, depth: 2, large: true, alike: false };
+    let small = Limits { conflicts: 400, rounds: 60, instances: 100, work: 200_000, nodes: 3000, depth: 2, large: true, steps: true, alike: false };
     let (v, p) = s.solve_with_proof(&mut g.ar, &facts, &mut (), small);
     let unsat = matches!(v, Verdict::Unsat);
     for _ in 0..3 {
@@ -591,7 +591,7 @@ fn judged_round(seed: u64) -> (Option<String>, Tally) {
     if seed.is_multiple_of(8) {
         facts.push(g.sum_of_wholes());
     }
-    let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true, alike: false };
+    let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true, steps: true, alike: false };
     let mut judge = Judge::default();
     let (_, p) = Solver::default().solve_with_proof(&mut g.ar, &facts, &mut (), small);
     judge.hear(&mut g.ar, &p);

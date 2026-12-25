@@ -790,7 +790,7 @@ fn round(seed: u64) -> Count {
         count.asked += 1;
         count.known_false += wrong.is_some() as usize;
         let by_quick = quick.proves(&mut w.ar, goal);
-        let way = if w.r.below(40) == 0 { Limits::FULL } else { Limits { work: 20_000, ..WAYS[w.r.below(10) as usize] } };
+        let way = if w.r.below(40) == 0 { Limits::FULL } else { Limits { work: 20_000, ..WAYS[w.r.below(WAYS.len() as u64) as usize] } };
         let mut asked = given.clone();
         asked.push(w.ar.not(goal));
         let (v, p) = solver.solve_with_proof(&mut w.ar, &asked, &mut (), way);
