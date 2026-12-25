@@ -1081,8 +1081,8 @@ pub fn leading_digits(x: u64) -> (u64, usize)
     let digits = x ^ 0x3030_3030_3030_3030
     let others = (digits +% 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080
     if others & 0x80 != 0 { return (0, 0) }
-    let bits = min(others.trailing_zeros() & ~7, 64)
-    (eight_values(digits << (64 - bits & 63)), bits as usize / 8)
+    let count = others.trailing_zeros() / 8
+    (eight_values(digits << (64 - 8 * count & 63)), count as usize)
 }
 
 @internal

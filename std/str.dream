@@ -975,6 +975,8 @@ pub fn parse_int_prefix<T: Int>(text: [u8]) -> Option<(T, usize)>
     if !for_size() && text.len >= 8 && text[0].is_digit() {
         let (x, count) = leading_digits(text.read<u64>(0))
         if count < 8 { return Some((fit_int<T>(x, false)?, count)) }
+        let (x, end) = more_digits(text, 8, x)
+        if end <= 19 { return Some((fit_int<T>(x, false)?, end)) }
     }
     let negative = text.len > 0 && text[0] == b'-'
     let start = (text.len > 0 && (text[0] == b'-' || text[0] == b'+')) as usize
@@ -1173,8 +1175,14 @@ pub fn utf8_prefix(b: [u8]) -> usize
 
 pub fn is_utf8(b: [u8]) -> bool {
     if for_size() { return utf8_prefix(b) == b.len }
-    if b.len >= 35 { return first_mistake(b) == b.len && !ends_inside(b) }
-    if b.len >= 19 && b.len <= 32 { return is_middle_utf8(b) }
+    if b.len > 32 {
+        if b.len <= 128 && is_middle_ascii(b) { return true }
+        if b.len >= 35 { return first_mistake(b) == b.len && !ends_inside(b) }
+    } else if b.len >= 19 {
+        return is_middle_utf8(b)
+    } else if b.len > 16 && both_ends_are_ascii<16>(b) {
+        return true
+    }
     var rest = b
     while rest.len > 16 {
         var middle = 16usize
@@ -1368,15 +1376,54 @@ fn is_middle_utf8(b: [u8]) -> bool
 }
 
 @inline
+fn both_ends_are_ascii<const N: usize>(b: [u8]) -> bool
+    requires N >= 16 && N <= 32 && b.len >= N
+{
+    let (first, last): (Simd<u8, N>, Simd<u8, N>) = (Simd.load(b), Simd.load(b[b.len - N..]))
+    (first | last).mask() == 0
+}
+
+@inline
+fn is_middle_ascii(b: [u8]) -> bool
+    requires b.len > 32 && b.len <= 128
+{
+    if b.len <= 64 { return both_ends_are_ascii<32>(b) }
+    both_ends_are_ascii<32>(b[..64]) && both_ends_are_ascii<32>(b[b.len - 64..])
+}
+
+@inline
+fn end_of_ascii<const N: usize>(b: [u8]) -> usize
+    requires N >= 16 && N <= 64 && b.len >= N
+    ensures result <= b.len && (result == b.len || b.len - result >= N || result >= N)
+{
+    var i = 0usize
+    while b.len - i >= 2 * N
+        invariant i <= b.len && (i == 0 || i >= N)
+    {
+        let (first, second): (Simd<u8, N>, Simd<u8, N>) = (Simd.load(b[i..]), Simd.load(b[i + N..]))
+        if (first | second).mask64() != 0 { return i }
+        i += 2 * N
+    }
+    let last = b.len - N
+    let (first, second): (Simd<u8, N>, Simd<u8, N>) = (
+        Simd.load(b[min(i, last)..]),
+        Simd.load(b[last..])
+    )
+    if (first | second).mask64() == 0 { b.len } else { i }
+}
+
+@inline
 fn first_mistake_by<const N: usize>(b: [u8]) -> usize
     requires N >= 16 && N <= 64 && b.len >= N + 3
     ensures result <= b.len
 {
+    let start = end_of_ascii<N>(b)
+    if start == b.len { return start }
     let pairs = pairs<N>()
     let none: Simd<u8, N> = Simd.splat(0)
-    var before: Simd<u8, N> = Simd.load(b)
-    if before.mask64() != 0 && mistakes_at_start(pairs, b).lanes_ne(none).any() { return 0 }
-    var i = N
+    if start < N && mistakes_at_start(pairs, b).lanes_ne(none).any() { return 0 }
+    var i = max(start, N)
+    var before: Simd<u8, N> = Simd.load(b[i - N..])
     while b.len - i >= 2 * N
         invariant N <= i && i <= b.len
     {
