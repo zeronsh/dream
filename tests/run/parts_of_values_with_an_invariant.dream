@@ -46,8 +46,12 @@ fn main() needs Out {
     far(mut made(3).at)
     var shelves: Vec<Shelf> = [Shelf { best: made(7), count: 1 }]
     if shelves.len > 0 {
-        let shelf = mut first(mut shelves)
-        shelf.count += 2
+        first(mut shelves).count += 1
+        let shelf = mut shelves.last_mut().unwrap()
+        shelf.count += 1
+    }
+    if shelves.len > 0 {
+        first(mut shelves).best = made(7)
     }
     for Shelf { mut count, .. } in shelves.iter_mut() { count += 1 }
     if shelves.len > 0 { first(mut shelves).best.name.push_str("#") }

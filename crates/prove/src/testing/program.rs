@@ -376,7 +376,7 @@ const MISTAKES: [(&str, &str, &str); 46] = [
     ("std.slice", "p.add(to).move_from(p.add(from.start)", "p.add(to + 1).move_from(p.add(from.start)"),
     ("std.string", "p.add(text.len).move_from(p, self.bytes.len - at)", "p.add(text.len + 1).move_from(p, self.bytes.len - at)"),
     ("std.string", "p.add(from).move_from(p.add(to), self.bytes.len - to)", "p.add(from).move_from(p.add(to), self.bytes.len - from)"),
-    ("std.str", "var hits = simd_mask(simd_load<u8, 32>(p.add(i)", "var hits = simd_mask(simd_load<u8, 32>(p.add(i + 1)"),
+    ("std.str", "simd_mask(simd_load<u8, 32>(slice_ptr(bytes).add(i)).lanes_eq(all))", "simd_mask(simd_load<u8, 32>(slice_ptr(bytes).add(i + 1)).lanes_eq(all))"),
     ("std.str", "simd_load<u8, 32>(p.add(i - 3))", "simd_load<u8, 32>(p.add(i -% 4))"),
     ("std.collections", "(self.head +% index) & self.mask", "(self.head +% index)"),
     ("std.collections", "if self.len == self.cap { self.grow() }", ""),

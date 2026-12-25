@@ -9,16 +9,10 @@ error[E0710]: cannot prove the `invariant` of the `Outer` changed by the functio
    = missing: `self.a <= self.b`
    = counterexample, as far as is known here: self.a = 0, self.b = -1
 
-error[E0708]: a value with an `invariant` is changed here through a view the prover cannot follow
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
   --> tests/fail/a_place_given_away_may_break_an_invariant.dream:20:5
    |
 20 |     h.small().n = 20
    |     ^^^^^^^^^^^
 
-error[E0708]: a value with an `invariant` is changed here through a view the prover cannot follow
-  --> tests/fail/a_place_given_away_may_break_an_invariant.dream:21:5
-   |
-21 |     h.small() = Small { n: 2 }
-   |     ^^^^^^^^^
-
-3 errors; `dream explain E0710` tells more
+2 errors; `dream explain E0710` tells more

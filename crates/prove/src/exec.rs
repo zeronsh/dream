@@ -714,6 +714,9 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
 
     fn changed_unseen(&mut self, place: ExprId) {
+        if !self.o.memory.on {
+            return self.part_lent(place);
+        }
         let b = self.fr.body;
         let mut at = place;
         while self.guarded {
@@ -740,7 +743,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let TyKind::Adt(d, _) = self.o.bare(whole).kind() else { return false };
         let sh = self.o.sh;
-        sh.p.adts[&d].invariant.and_then(|def| sh.p.contract(def)).is_some_and(|b| b.raw_requires.iter().chain(&b.requires).any(|c| speaks(b, *c, i)))
+        sh.p.adts[&d].invariant.and_then(|def| sh.p.contract(def)).is_some_and(|b| b.requires.iter().chain(b.raw_requires.iter().filter(|_| self.o.memory.on)).any(|c| speaks(b, *c, i)))
     }
     fn lent_unseen(&mut self, at: Span) {
         self.oblige(Arena::FALSE, Why::Unsupported(at, "this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name"));
@@ -1597,6 +1600,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                     }
                     None => {
                         self.changed_unseen(place);
+                        if !self.o.memory.on {
+                            self.owe(ops[1].value, self.fr.ty(place), x.span, When::Passed, sym::EMPTY);
+                        }
                         self.written_at_a_place(place, Some(ops[1].value), x.span);
                     }
                 }

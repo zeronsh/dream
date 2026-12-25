@@ -41,6 +41,20 @@ fn a_part_gets_a_name(mut all: Vec<Reader>)
     at = 70000
 }
 
+fn a_part_is_replaced(mut all: Vec<Reader>)
+    requires all.len > 0
+{
+    first(mut all).at = 70000
+}
+
+fn a_broken_value_takes_its_place(mut all: Vec<Reader>, move broken: Reader)
+    requires all.len > 0
+{
+    var next = move broken
+    next.at = 70000
+    first(mut all) = move next
+}
+
 fn behind_an_option(mut all: Vec<Reader>) {
     (all.last_mut() else { return }).words.clear()
 }
@@ -86,6 +100,8 @@ fn main() needs Out {
     if all.len > 0 { a_part_is_taken(mut all) }
     if all.len > 0 { a_part_gets_a_name(mut all) }
     if all.len > 0 { a_list_of_places(mut all) }
+    if all.len > 0 { a_part_is_replaced(mut all) }
+    if all.len > 0 { a_broken_value_takes_its_place(mut all, Reader { words: [1], at: 0 }) }
     behind_an_option(mut all)
     a_loop_opens_an_item(mut all)
     a_match_opens_an_item(mut all)
