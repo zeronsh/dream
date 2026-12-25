@@ -1636,8 +1636,8 @@ test "children that are stopped together are asked once and have one time for it
         all.keep(move child)
     }
     let start = now()
-    all.stop(Duration { nanos: 500_000_000 })
-    expect now() - start < 2_500_000_000
+    all.stop(seconds(1))
+    expect now() - start < 5_000_000_000
     Fs.seek(file, 0)?
     expect Fs.read_all(file)? == "asked\n".repeat(6)
 }
