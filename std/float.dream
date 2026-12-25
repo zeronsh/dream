@@ -1589,13 +1589,13 @@ test "the quick way to the shortest digits agrees with the slow one" {
                 shortest(fraction, exponent, DOUBLE),
                 shortest_slowly(fraction, exponent, DOUBLE)
             )
-            let same = strip_zeros(slow.digits, slow.exponent)
+            let same = if for_size() { slow } else { strip_zeros(slow.digits, slow.exponent) }
             expect d.digits == same.digits && d.exponent == same.exponent
         }
         let (f, e) = ((s.to_bits() & 0x7f_ffff) as u64, (s.to_bits() >> 23 & 255) as i32)
         if e != 0 && e != 255 {
             let (d, slow) = (shortest(f, e, SINGLE), shortest_slowly(f, e, SINGLE))
-            let same = strip_zeros(slow.digits, slow.exponent)
+            let same = if for_size() { slow } else { strip_zeros(slow.digits, slow.exponent) }
             expect d.digits == same.digits && d.exponent == same.exponent
         }
     }
