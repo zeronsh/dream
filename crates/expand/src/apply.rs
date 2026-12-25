@@ -834,7 +834,7 @@ impl Builder<'_, '_> {
 
 fn is_imported(ast: &Ast, path: &str) -> bool {
     let name = path.rsplit('.').next().unwrap_or(path);
-    let mut work: Vec<(usize, UseTree)> = ast.items.iter().filter_map(|i| if let ItemKind::Use(tree) = i.kind { Some((0, tree)) } else { None }).filter(|(_, tree)| ast.idents[tree.path].first().is_some_and(|n| n.sym == sym::STD)).collect();
+    let mut work: Vec<(usize, UseTree)> = ast.root.iter().filter_map(|i| if let ItemKind::Use(tree) = ast.items[*i].kind { Some((0, tree)) } else { None }).filter(|(_, tree)| ast.idents[tree.path].first().is_some_and(|n| n.sym == sym::STD)).collect();
     while let Some((above, tree)) = work.pop() {
         let depth = above + tree.path.len();
         if !tree.braced && depth > 2 && tree.alias.sym.as_str() == name {
