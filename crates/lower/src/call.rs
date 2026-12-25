@@ -549,9 +549,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if known && face.params.iter().zip(ops).any(|(p, o)| p.kept && self.changes_homeless(o.place)) {
             return false;
         }
-        let gains = face.size <= Size::NotWorthSharing || !ops.iter().all(|o| !matches!(o.place, Place::Known(_)) || self.brings_nothing(o.place));
-        if known && gains && face.size <= Size::WithClosure {
-            return face.size <= Size::NotWorthSharing || sig.inline == InlineHint::Always || !self.spliced.contains(&(def, args));
+        if known && face.size <= Size::WithClosure {
+            if face.size <= Size::NotWorthSharing || sig.inline == InlineHint::Always || self.cx.may_stop_in_std(def, args) {
+                return true;
+            }
+            if !ops.iter().all(|o| !matches!(o.place, Place::Known(_)) || self.brings_nothing(o.place)) {
+                return !self.spliced.contains(&(def, args));
+            }
         }
         if self.active.contains(&def) {
             return false;

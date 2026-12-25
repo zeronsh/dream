@@ -37,6 +37,7 @@ mod refill;
 mod scan;
 mod show;
 mod ssa;
+mod stops;
 mod text;
 mod turns;
 mod watch;

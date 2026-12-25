@@ -1,6 +1,6 @@
 use crate::intrinsic::Intrinsic;
 use crate::program::{Bound, Capture, DefId};
-use crate::ty::{Origin, FnKind, Mode, Ty, Tys};
+use crate::ty::{Origin, FnKind, Mode, Ty, TyKind, Tys};
 use dream_base::{IndexVec, List, Pool, Span, Symbol, newtype_index};
 
 newtype_index!(pub struct ExprId, "e");
@@ -472,6 +472,32 @@ impl Body {
             self.facts.resize(self.exprs.len(), 0);
         }
         self.facts[e.0 as usize] |= f;
+    }
+}
+
+fn is_text(mut t: Ty) -> bool {
+    while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+        t = x;
+    }
+    t == Ty::STR
+}
+
+pub fn checks(b: &Body, e: &Expr) -> u8 {
+    let int = |x: ExprId| if let TyKind::Int(i) = b.ty(x).kind() { Some(i) } else { None };
+    let op = |op: BinOp, ov: Overflow, x: ExprId| match (op, int(x)) {
+        (_, None) => 0,
+        (BinOp::Add | BinOp::Sub | BinOp::Mul, _) if ov == Overflow::Trap => fact::NO_OVERFLOW,
+        (BinOp::Div | BinOp::Rem, Some(i)) => fact::NONZERO | if i.signed() { fact::NO_OVERFLOW } else { 0 },
+        (BinOp::Shl | BinOp::Shr, _) if ov != Overflow::Wrap => fact::SHIFT_OK,
+        _ => 0,
+    };
+    match e.kind {
+        ExprKind::Slice { base, .. } if is_text(b.ty(base)) => fact::IN_BOUNDS | fact::BETWEEN_CHARS,
+        ExprKind::Index(..) | ExprKind::Slice { .. } => fact::IN_BOUNDS,
+        ExprKind::Binary(o, ov, x, _) => op(o, ov, x),
+        ExprKind::AssignOp { op: o, ov, place, .. } => op(o, ov, place),
+        ExprKind::Unary(UnOp::Neg, Overflow::Trap, x) if int(x).is_some() => fact::NO_OVERFLOW,
+        _ => 0,
     }
 }
 

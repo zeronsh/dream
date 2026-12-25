@@ -84,7 +84,7 @@ impl<T> Space<T> {
     @inline
     fn end(move self) {
         if self.before == 0 {
-            unmap_memory(self.at.address(), self.size * size_of<T>())
+            unmap_memory(self.at.address(), self.size *% size_of<T>())
         } else {
             thread_ptr().add(1).store(self.before)
         }
@@ -600,7 +600,7 @@ fn merge_runs<T, Q: Quick>(
         let next = start + length
         let next_length = next_run<T, Q>(p.add(next), n - next, space, quick_depth, less)
         let level = level_between(start, next, next + next_length, n)
-        while top > 0 && levels[top - 1] >= level
+        while top > 0 && (top >= starts.len || levels[top - 1] >= level)
             invariant start <= n && length <= n - start && start + length == next
             invariant top <= 66
         {
@@ -630,7 +630,7 @@ fn merge_runs<T, Q: Quick>(
 fn digit(key: u64, shift: u32, mask: u64) -> usize
     ensures mask <= 0xffff_ffff implies result as u64 <= mask
 {
-    (key >> shift & mask) as usize
+    (key >> (shift & 63) & mask) as usize
 }
 
 fn differing_bits<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> u64
@@ -880,7 +880,7 @@ fn sort_digits_stable<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, orde
     for d in 0..256usize
         invariant start <= end && end <= n
     {
-        let next = min(end + counts[d] as usize, n)
+        let next = min(end +| counts[d] as usize, n)
         if next - start > piece<T>() || end - start > 1000 {
             if end > start { sort_group(p.add(start), end - start, space, order) }
             start = end
@@ -1278,7 +1278,7 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
         return sort_unstable_with(p, n, |a, b| order_number(a, order) < order_number(b, order))
     }
     if is_far_from_order(p, n, order) {
-        let digits = MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, piece<T>())
+        let digits = MOST_COUNTS * size_of<u32>() / max(size_of<T>(), 1) + min(n, piece<T>())
         let space = borrow_space(max(digits, n / FEW_ASTRAY))
         defer { space.end() }
         if n < RADIX_SMALLEST || !sort_astray(p, n, space.at, order) {
@@ -1296,7 +1296,7 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     } else if shares_copies() {
         sort_by_places(p, n, order)
     } else if is_far_from_order(p, n, order) {
-        let space = borrow_space(n + MOST_COUNTS * size_of<u32>() / size_of<T>())
+        let space = borrow_space(n + MOST_COUNTS * size_of<u32>() / max(size_of<T>(), 1))
         defer { space.end() }
         sort_group(p, n, space.at, order)
     }
@@ -1536,10 +1536,16 @@ fn sort_packed<R: Beside>(
 }
 
 @inline
-fn room_aside<R>(n: usize) -> usize { (n * ASIDE).div_ceil(size_of<Packed<R>>()) }
+fn packs_for<R>(bytes: usize) -> usize { bytes / max(size_of<Packed<R>>(), 1) +| 1 }
+
+@inline
+fn room_aside<R>(n: usize) -> Option<usize> {
+    let bytes = n.checked_mul(ASIDE)?
+    Some(packs_for<R>(bytes))
+}
 
 fn scratch_for<R>(n: usize) -> usize {
-    (MOST_COUNTS * size_of<u32>()).div_ceil(size_of<Packed<R>>()) + min(n, PIECE)
+    packs_for<R>(MOST_COUNTS * size_of<u32>()) +| min(n, PIECE)
 }
 
 fn unpack(start: usize, n: usize, words: usize) {
@@ -1557,7 +1563,8 @@ fn sort_in_place<T: Ord, R: Beside>(texts: ptr<Held<T>>, n: usize) -> bool
 {
     if size_of<Packed<R>>() != size_of<T>() { return false }
     let scratch = scratch_for<R>(n)
-    let space = borrow_space(scratch + room_aside<R>(n))
+    let beside = room_aside<R>(n) else { return false }
+    let space = borrow_space(scratch +| beside)
     defer { space.end() }
     let aside = space.at.address() +% scratch *% size_of<Packed<R>>()
     let (start, words) = (texts.address(), size_of<T>() / 8)
@@ -1589,9 +1596,10 @@ fn sort_beside<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     requires lent(p, n)
 {
     let line = max(align_of<T>(), 64)
-    let scratch = n + scratch_for<u64>(n)
-    let room = (n * (size_of<T>() + size_of<u32>()) + line).div_ceil(size_of<Packed<u64>>())
-    let space = borrow_space(max(room, scratch + room_aside<u64>(n)))
+    let scratch = n +| scratch_for<u64>(n)
+    let moved = n.checked_mul(size_of<T>() +| size_of<u32>()) else { return false }
+    let beside = room_aside<u64>(n) else { return false }
+    let space = borrow_space(max(packs_for<u64>(moved +| line), scratch +| beside))
     defer { space.end() }
     let all = space.at
     let aside = all.address() +% scratch *% size_of<Packed<u64>>()
@@ -1730,7 +1738,7 @@ fn turn_of<T, K: Lane, F>(order: F) -> Turn<K> {
     let every = simd_eq(steps, steps)
     let first = order_number(simd_extract(simd_xor(every, every), 0), order)
     let last = order_number(simd_extract(every, 0), order)
-    let top = 1u64 << (K.bits() - 1)
+    let top = 1u64 << (K.bits() -% 1 & 63)
     if size_of<T>() < size_of<K>() {
         let two = order_number(simd_extract(steps, 1), order)
         return Turn { is_float: false, flip: K.from_number(if two < first { u64.MAX } else { 0 }) }

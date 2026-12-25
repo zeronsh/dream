@@ -141,6 +141,7 @@ pub struct Shared {
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
+    pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
 }
 
@@ -293,6 +294,7 @@ impl Shared {
         self.companions = companions(p);
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
+        self.stops = dream_base::Slots::new(p.defs.len());
         if !opts.laws {
             return vec![];
         }
@@ -354,6 +356,7 @@ impl<'a> Cx<'a> {
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
+            stops: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())

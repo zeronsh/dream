@@ -1,27 +1,27 @@
 == release ir associative.proven
-has [T].par_reduce<
-lacks [T].par_map<
+has in_par_reduce>
+lacks in_par_map>
 == release ir associative.turned
-has [T].par_reduce<
-lacks [T].par_map<
+has in_par_reduce>
+lacks in_par_map>
 == release ir associative.unsigned
-has [T].par_reduce<
-lacks [T].par_map<
+has in_par_reduce>
+lacks in_par_map>
 == release ir associative.wrapping
-has [T].par_reduce<
-lacks [T].par_map<
+has in_par_reduce>
+lacks in_par_map>
 == release ir associative.no_law
-has [T].par_map<
-lacks [T].par_reduce<
+has in_par_map>
+lacks in_par_reduce>
 == release ir associative.other_arguments
-has [T].par_map<
-lacks [T].par_reduce<
+has in_par_map>
+lacks in_par_reduce>
 == release ir associative.signed
-has [T].par_map<
-lacks [T].par_reduce<
+has in_par_map>
+lacks in_par_reduce>
 == release ir associative.product
-has [T].par_map<
-lacks [T].par_reduce<
+has in_par_map>
+lacks in_par_reduce>
 == release ir associative.floats
-has [T].par_map<
-lacks [T].par_reduce<
+has in_par_map>
+lacks in_par_reduce>

@@ -216,14 +216,14 @@ fn last_error() -> isize {
 @inline
 fn long(result: isize) -> isize {
     if on_freebsd() { return result }
-    if result == -1 { -last_error() } else { result }
+    if result == -1 { 0 -% last_error() } else { result }
 }
 
 @inline
 fn short(result: isize) -> isize {
     if on_freebsd() { return result }
     let small = result as i32
-    if small == -1 { -last_error() } else { small as isize }
+    if small == -1 { 0 -% last_error() } else { small as isize }
 }
 
 fn plain(error: isize) -> isize {

@@ -105,6 +105,66 @@ fn a_library_that_is_not_the_one_of_the_compiler_is_named() {
     assert!(said.contains("E0111") && said.contains("is not the one this compiler was built with"), "{said}");
 }
 
+const WEIGHED: &str = "
+pub fn weighed(xs: [u32], weigh: fn(u32) -> u32) -> u32 {
+    var (sum, most, least) = (0u32, 0u32, u32.MAX)
+    for x in xs {
+        let w = weigh(x)
+        if w > most { most = w }
+        if w < least { least = w }
+        sum += w
+    }
+    var kept = 0usize
+    for x in xs {
+        if weigh(x) >= most / 2 { kept += 1 }
+        if weigh(x) == least { kept -%= 1 }
+    }
+    if kept == xs.len { sum } else { sum - least }
+}
+
+pub fn joined_up<T: Add<T, Output = T> + Copy>(xs: [T], start: T, weigh: fn(T) -> T) -> T {
+    var (sum, last, count) = (start, start, 0usize)
+    for x in xs {
+        last = weigh(x)
+        if count % 2 == 0 { count += 2 } else { count += 1 }
+        sum = sum + last
+    }
+    for x in xs {
+        last = weigh(x)
+        if count % 3 == 0 { count += 3 } else { count += 1 }
+    }
+    if count == 0 { last } else { sum }
+}
+";
+
+#[test]
+fn a_panic_in_a_function_of_std_that_takes_another_names_the_line_of_the_program() {
+    let dir = copied_std("weighing_std");
+    let text = std::fs::read_to_string(dir.join("math.dream")).unwrap();
+    std::fs::write(dir.join("math.dream"), text + WEIGHED).unwrap();
+    let work = Path::new(env!("CARGO_TARGET_TMPDIR")).join("weighing");
+    std::fs::create_dir_all(&work).unwrap();
+    let modes: &[&str] = if OPTIMIZES { &["", "--release", "--small"] } else { &[""] };
+    std::thread::scope(|s| {
+        for name in ["weighed(list,", "joined_up(list, 0u32,"] {
+            for mode in modes {
+                let (dir, work) = (&dir, &work);
+                s.spawn(move || {
+                    let file = work.join(format!("{}{mode}.dream", &name[..6]));
+                    let function = &name[..name.find('(').unwrap()];
+                    let calls = ["[1u32, 2]", "[1u32, 4_000_000_000, 4_000_000_000]"].map(|xs| name.replacen("list", xs, 1));
+                    let text = format!("use std.math.{function}\n\nfn same(x: u32) -> u32 {{ x }}\n\nfn main()\n    needs Out\n{{\n    let first = {} same)\n    let again = {} same)\n    Out.println(\"{{first}} {{again}}\")\n}}\n", calls[0], calls[1]);
+                    std::fs::write(&file, text).unwrap();
+                    let o = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).arg("run").args(Some(*mode).filter(|m| !m.is_empty())).arg(&file).env("DREAM_STD", dir).output().unwrap();
+                    let said = String::from_utf8(o.stderr).unwrap();
+                    let panic = said.lines().find(|l| l.starts_with("panic: ")).unwrap_or(&said);
+                    assert!(panic.contains("integer overflow at ") && panic.ends_with(".dream:9:17"), "{name} {mode}: {said}");
+                });
+            }
+        }
+    });
+}
+
 #[test]
 fn a_test_of_std_that_fails_is_reported_like_any_other() {
     let dir = copied_std("copied_std");
