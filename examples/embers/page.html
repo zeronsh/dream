@@ -4,6 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Embers</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23ff7a2f'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23fff0d8'/%3E%3C/svg%3E">
+<link rel="modulepreload" href="./page.js">
+<link rel="preload" href="./page.wasm" as="fetch" type="application/wasm" crossorigin>
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0b12; color: #f2ece4; font: 16px/1.5 system-ui, sans-serif; overscroll-behavior: none }
 canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
@@ -31,6 +33,8 @@ kbd { font: inherit; color: #ffb070 }
 <script type="module">
 import { start } from "./page.js"
 
+const module = WebAssembly.compileStreaming(fetch("./page.wasm"))
+module.catch(() => {})
 let problem = ""
 const form = document.querySelector("form"), name = document.querySelector("#name"), hue = document.querySelector("#hue")
 const show = text => document.body.append(Object.assign(document.createElement("p"), { id: "problem", textContent: text }))
@@ -50,7 +54,7 @@ const kept = (key, value) => {
 const play = async () => {
   form.remove()
   try {
-    const app = await start({ say, args: [name.value, hue.value] })
+    const app = await start({ say, module, args: [name.value, hue.value] })
     if (await app.done !== 0) show(problem)
   } catch (stopped) {
     show(stopped.message)

@@ -120,6 +120,16 @@ fn a_page_shows_why_its_program_ended() {
 }
 
 #[test]
+fn a_page_asks_for_its_module_and_the_card_side_by_side() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("ahead");
+    let site = Site::start(&dir, &repository().join("examples/web/stars.dream"));
+    node("ahead.mjs", &[Path::new(&site.address)]);
+    drop(site);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_debugger_stops_at_lines_and_names_functions() {
     let Some(_held) = chrome() else { return };
     for (how, callers) in [(&["--debug"][..], &["steps.all:11", "steps.main:20", "start:16"][..]), (&["-O", "-g"], &["start:11"])] {

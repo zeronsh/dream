@@ -2,6 +2,8 @@ use host.Host
 use rooms.{Rooms, Tally}
 use std.address.{Address, Ip}
 use std.alloc.Heap
+use std.digest.HashKind
+use std.gzip.gzip
 use tls.certificates.Identity
 use http.{HttpError, Reply, Request, Settings, serve}
 use std.os.IoError
@@ -84,10 +86,46 @@ fn wish_of(args: [str]) -> Wish
     wish
 }
 
+struct Part {
+    kind: str
+    plain: Vec<u8>
+    packed: Vec<u8>
+    tag: String
+}
+
 struct Page {
-    html: Vec<u8>
-    script: Vec<u8>
-    module: Vec<u8>
+    html: Part
+    script: Part
+    module: Part
+}
+
+impl Part {
+    fn new(kind: str, move plain: Vec<u8>) -> Part
+        needs Alloc
+    {
+        let packed = gzip(plain, 9)
+        let digest = HashKind.Sha256.of(plain)
+        var tag = String.new()
+        for b in digest.bytes()[..8] { tag.push_str("{b:02x}") }
+        Part { kind, plain: move plain, packed: move packed, tag: move tag }
+    }
+    fn send(self, request: Request, mut reply: Reply)
+        needs Net, Io, Clock, Alloc
+        fails IoError, HttpError
+    {
+        let takes_gzip = request.header("accept-encoding") is Some(all) && all.contains("gzip")
+        let tag: String = "\"{self.tag}{if takes_gzip { "z" } else { "" }}\""
+        reply.header("cache-control", "no-cache")?
+        reply.header("vary", "accept-encoding")?
+        reply.header("etag", tag)?
+        if request.header("if-none-match") is Some(known) && known == tag {
+            reply.status(304)?
+            return reply.send(self.kind, [])?
+        }
+        if !takes_gzip { return reply.send(self.kind, self.plain)? }
+        reply.header("content-encoding", "gzip")?
+        reply.send(self.kind, self.packed)?
+    }
 }
 
 fn bytes_of(path: str) -> Vec<u8>
@@ -120,9 +158,9 @@ fn read_page(folder: str, own: str) -> Page
     fails IoError
 {
     Page {
-        html: bytes_of("{own}/page.html")?
-        script: bytes_of("{folder}/page.js")?
-        module: bytes_of("{folder}/page.wasm")?
+        html: Part.new("text/html; charset=utf-8", bytes_of("{own}/page.html")?)
+        script: Part.new("text/javascript; charset=utf-8", bytes_of("{folder}/page.js")?)
+        module: Part.new("application/wasm", bytes_of("{folder}/page.wasm")?)
     }
 }
 
@@ -227,11 +265,10 @@ fn answer(rooms: Rooms, page: Page, request: Request, mut reply: Reply)
             _ => return
         }
     }
-    reply.header("cache-control", "no-store")?
     match request.path {
-        "/" => reply.send("text/html; charset=utf-8", page.html)?
-        "/page.js" => reply.send("text/javascript; charset=utf-8", page.script)?
-        "/page.wasm" => reply.send("application/wasm", page.module)?
+        "/" => page.html.send(request, mut reply)?
+        "/page.js" => page.script.send(request, mut reply)?
+        "/page.wasm" => page.module.send(request, mut reply)?
         _ => fail Refuse(404)
     }
 }

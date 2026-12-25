@@ -163,7 +163,8 @@ fn play()
         time: 0.0
         ratio: first.ratio
     }
-    while Screen.next_frame() is Some(frame) {
+    var frame = first
+    loop {
         while Screen.next_event() is Some(event) {
             match event {
                 Moved(p) => {
@@ -183,6 +184,7 @@ fn play()
         render(Target { clear: Color.hex(0x04050b) }, |mut pass| {
             pass.paint(Drawn.with(stars, settings), Glowing.with(), 4, count, Strip, Add)
         })
+        frame = Screen.next_frame() else { return }
     }
 }
 

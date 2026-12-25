@@ -272,6 +272,16 @@ const gpu = d => {
     }
     pass.setBindGroup(0, group, offsets, 0, given.length)
   }
+  const opened = async () => {
+    if (!globalThis.isSecureContext) throw new Error("a browser gives WebGPU only to pages from https or localhost")
+    if (!navigator.gpu) throw new Error("this browser has no WebGPU, a current Chrome, Edge, Safari or Firefox has it")
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
+    if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
+    const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } = adapter.limits
+    return adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } })
+  }
+  let opening = opened()
+  opening.catch(() => {})
   const recorded = () => {
     if (commands) return commands
     queueMicrotask(submit_soon)
@@ -301,14 +311,11 @@ const gpu = d => {
   }
   return {
     async gpu_open(screen, ticket) {
+      const first = opening
       let found
+      opening = null
       try {
-        if (!globalThis.isSecureContext) throw new Error("a browser gives WebGPU only to pages from https or localhost")
-        if (!navigator.gpu) throw new Error("this browser has no WebGPU, a current Chrome, Edge, Safari or Firefox has it")
-        const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
-        if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
-        const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } = adapter.limits
-        found = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } })
+        found = await (first ?? opened())
         found.lost.then(({ message }) => {
           if (device === found) d.stop(new Panic(`the graphics card was lost: ${message || "the browser does not say why"}`))
         })
@@ -323,7 +330,7 @@ const gpu = d => {
         format = navigator.gpu.getPreferredCanvasFormat()
         context.configure({ device: found, format, alphaMode: "opaque" })
         device = found
-        d.most_wide = maxTextureDimension2D
+        d.most_wide = found.limits.maxTextureDimension2D
         d.refit?.()
         d.wake(ticket, 1)
       } catch (problem) {
