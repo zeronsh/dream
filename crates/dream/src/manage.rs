@@ -1,6 +1,7 @@
 use crate::cli::Options;
 use crate::format::write_whole;
 use crate::frontend::Checked;
+use crate::modules::embedded;
 use crate::packages::{self, Access};
 use crate::rights::{self, Rights};
 use dream_base::packages::Member;
@@ -146,7 +147,7 @@ pub fn add(o: &Options) -> Result<ExitCode, String> {
     }
     let folder = plain_folder(o.folder.as_deref().unwrap_or("")).ok_or("`--folder` is a folder inside of the repository")?;
     let (name, source) = if is_plain && !Path::new(what).join(DESCRIPTION).is_file() {
-        (what.clone(), Source::Official(fetcher.official(what)?.version()))
+        (what.clone(), Source::Official(fetcher.official(what).map_err(|e| if embedded(&format!("std.{what}")).is_some() { format!("`{what}` is a module of std and needs no package: write `use std.{what}`; `dream api std.{what}` shows it") } else { e })?.version()))
     } else if Path::new(what).is_dir() {
         let name = name_of(&Content::Folder(PathBuf::from(what)), what)?;
         if let Some((folder, manifest, within)) = root_above(Path::new(what))?.filter(|r| home.within.is_some() && dream_base::system::whole(&packages::root_of(&r.0)).ok() == dream_base::system::whole(&packages::root_of(&home.folder)).ok()) {

@@ -536,6 +536,7 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
     assert!(p.succeeds("app", &["add", "ui"]).contains("it is experimental"));
     p.succeeds("app", &["remove", "ui"]);
     p.fails("app", &["add", "sqll"], &["sqll"]);
+    p.fails("app", &["add", "json"], &["`json` is a module of std", "`use std.json`"]);
 }
 
 #[test]
