@@ -72,6 +72,7 @@ fn what_cannot_cross_is_refused() {
         ("@trusted\nforeign \"c\" needs () { fn abs(n: i32) -> i32 }\nfn main() { _ = abs(1) }", "which WebAssembly runs without"),
         ("@trusted\nforeign \"./page.js\" needs () { fn say(n: i32, ...) }\nfn main() { say(1, 2) }", "give it a slice"),
         ("@trusted\npub foreign fn a() {}\n@symbol(\"a\")\npub foreign fn b() {}\nfn main() {}", "E0722"),
+        ("@trusted\nforeign \"./page.js\" needs () {\n struct Pair { x: f64, n: i32 }\n fn give(n: i32) -> Pair\n}\nfn main() { _ = give(1) }", "returns a whole `Pair`"),
     ];
     for (program, wanted) in cases {
         let (_, said) = intermediate(&dir, program);
@@ -86,5 +87,27 @@ fn what_is_never_called_may_be_what_no_page_has() {
     let (ir, said) = intermediate(&dir, "@trusted\nforeign \"./page.js\" {\n    fn told(n: i32) needs Io\n    fn many(n: i32, ...)\n}\nfn main() needs Io { told(1) }");
     assert!(ir.contains("extern.told@./page.js") && !ir.contains("extern.many"), "{said}");
     assert!(!std::fs::read_to_string(dir.join("page.js")).unwrap().contains("many"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_is_told_nothing_that_only_android_asks_for() {
+    let dir = scratch("systems");
+    let (_, said) = intermediate(&dir, "@trusted\npub foreign fn twice(n: i32) -> i32 { n * 2 }\n@symbol(\"other\", \"android\")\npub foreign fn of_android() -> i32 { 1 }\nfn main() {}");
+    for name in ["page.d.ts", "page.js"] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap_or_else(|_| panic!("{said}"));
+        assert!(text.contains("twice") && !text.contains("JNI_OnLoad") && !text.contains("other"), "{text}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_function_that_returns_a_whole_struct_is_no_function_of_a_page() {
+    let dir = scratch("whole");
+    let (_, said) = intermediate(&dir, "@trusted\npub foreign struct Pair { x: f64, n: i32 }\npub foreign fn make(n: i32) -> Pair { Pair { x: 1.5, n } }\npub foreign fn twice(n: i32) -> i32 { n * 2 }\nfn main() {}");
+    let types = std::fs::read_to_string(dir.join("page.d.ts")).unwrap_or_else(|_| panic!("{said}"));
+    assert!(types.contains("  twice(n: number): number\n") && !types.contains("make"), "{types}");
+    let loader = std::fs::read_to_string(dir.join("page.js")).unwrap();
+    assert!(loader.contains("throw new TypeError(\"`make` returns a whole `Pair`") && !loader.contains("d.exports[\"make\"]"), "{loader}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
