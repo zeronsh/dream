@@ -1,0 +1,27 @@
+fn first_line() -> String
+    needs In, Alloc
+{
+    var line = String.new()
+    let is_there = In.read_line(mut line) else { return "nothing" }
+    if is_there { line } else { "nothing" }
+}
+
+fn main()
+    needs Fs, Alloc, In, Out
+    fails IoError
+{
+    let path = "{Fs.create_temporary_dir()?}/words"
+    Fs.write_text(path, "words of the file\n")?
+    Fs.close(Fs.standard(Input)?)
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Out.println(first_line())
+    Out.println(Fs.read_all(file)?.trim())
+    Fs.copy(path, "{path}2")?
+    let nameless = Fs.create_temporary_file()?
+    defer Fs.close(move nameless)
+    Fs.write_all(nameless, b"kept")?
+    Fs.seek(nameless, 0)?
+    Out.println("{first_line()}, {Fs.read_all(nameless)?}, {Fs.read_text("{path}2")?.trim()}")
+    Fs.remove_all(path[..path.len - "/words".len])?
+}

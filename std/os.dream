@@ -1377,7 +1377,25 @@ fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> 
         flags: flags as u32 | if direct { sys.flag_for_direct() } else { 0 }
     })?
     if direct { sys.pass_by_memory(fd) }
-    File { fd: fd as i32 }
+    file_beside_the_streams(fd)?
+}
+
+@inline
+fn file_beside_the_streams(fd: usize) -> File
+    fails IoError
+{
+    File { fd: if fd < 3 { above_the_streams(fd)? } else { fd } as i32 }
+}
+
+@cold
+@noinline
+fn above_the_streams(fd: usize) -> usize
+    fails IoError
+{
+    if on_windows() { return fd }
+    let moved = sys.duplicate_above(fd, 3)
+    sys.close(fd)
+    check(moved)?
 }
 
 const MOST_PARTS: usize = 16
@@ -1620,7 +1638,7 @@ impl Fs for OsFs {
         let folder = place_for_temporary()
         let buffer = SystemPath.of(folder.bytes())?
         let fd = attempt_rarely(Request { code: OPEN_NAMELESS, fd: HERE, at: buffer.address() })
-        if fd >= 0 { return File { fd: fd as i32 } }
+        if fd >= 0 { return file_beside_the_streams(fd as usize)? }
         if !sys.has_no_nameless(fd) { check(fd)? }
         for _ in 0..TRIES {
             let path: String = "{folder}/dream.{self.unguessable():x}"
@@ -1873,7 +1891,7 @@ impl Fs for OsFs {
             len: (about.mode & 0o777) as usize,
             flags: if on_bsd() { bsd } else { linux }
         })?
-        let target = File { fd: fd as i32 }
+        let target = file_beside_the_streams(fd)?
         defer self.close(move target)
         let before = self.info_of(target)?
         if before.is_same_file(about) { return }
