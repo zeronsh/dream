@@ -1388,6 +1388,22 @@ fn kind_of_entry(number: u8) -> Option<FileKind> {
 
 @cold
 @noinline
+fn failed_between(from: SystemPath, to: SystemPath, done: isize) -> IoError {
+    let is_there = |path: SystemPath| {
+        var stat = [0u64; 18]
+        let extra = addr_of_mut(mut stat).address()
+        attempt(Request { code: DESCRIBE_LINK, fd: HERE, at: path.address(), extra }) == 0
+    }
+    let is_of_the_second = match IoError.from_errno(-done as i32) {
+        AlreadyExists | NotEmpty | IsADirectory | NoSpace => true
+        NotFound | NotADirectory => is_there(from)
+        _ => false
+    }
+    failed_on(if is_of_the_second { to.address() } else { from.address() }, done)
+}
+
+@cold
+@noinline
 fn kind_at(folder: usize, name: usize, matters: bool) -> Option<FileKind>
     fails IoError
 {
@@ -1720,7 +1736,7 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(folder.bytes())?
         let fd = attempt_rarely(Request { code: OPEN_NAMELESS, fd: HERE, at: buffer.address() })
         if fd >= 0 { return file_beside_the_streams(fd as usize)? }
-        if !sys.has_no_nameless(fd) { check(fd)? }
+        if !sys.has_no_nameless(fd) { fail failed_on(buffer.address(), fd) }
         for _ in 0..TRIES {
             let path: String = "{folder}/dream.{self.unguessable():x}"
             match move try self.open_with(path, CreateNew, ONLY_FOR_US) {
@@ -1955,7 +1971,13 @@ impl Fs for OsFs {
         fails IoError
     {
         let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
-        run_rarely(Request { code: MOVE_TO_FREE, fd: HERE, at: a.address(), extra: b.address() })?
+        let done = attempt_rarely(Request {
+            code: MOVE_TO_FREE,
+            fd: HERE,
+            at: a.address(),
+            extra: b.address()
+        })
+        if done < 0 { fail failed_between(a, b, done) }
     }
     fn copy(self, from: str, to: str)
         fails IoError
@@ -2185,13 +2207,17 @@ impl Fs for OsFs {
         fails IoError
     {
         let (from, to) = (SystemPath.of(target.bytes())?, SystemPath.of(path.bytes())?)
-        run(Request { code: MAKE_LINK, fd: HERE, at: from.address(), extra: to.address() })?
+        let done =
+            attempt(Request { code: MAKE_LINK, fd: HERE, at: from.address(), extra: to.address() })
+        if done < 0 { fail failed_on(to.address(), done) }
     }
     fn create_hard_link(self, path: str, existing: str)
         fails IoError
     {
         let (from, to) = (SystemPath.of(existing.bytes())?, SystemPath.of(path.bytes())?)
-        run(Request { code: MAKE_NAME, fd: HERE, at: from.address(), extra: to.address() })?
+        let done =
+            attempt(Request { code: MAKE_NAME, fd: HERE, at: from.address(), extra: to.address() })
+        if done < 0 { fail failed_between(from, to, done) }
     }
     fn size(self, file: File) -> u64
         fails IoError
@@ -2253,13 +2279,14 @@ impl Fs for OsFs {
         fails IoError
     {
         let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
-        run_on(Request {
+        let done = attempt(Request {
             code: RENAME,
             fd: HERE,
             at: a.address(),
             len: HERE_AS_LENGTH,
             extra: b.address()
-        })?
+        })
+        if done < 0 { fail failed_between(a, b, done) }
     }
     fn create_dir(self, path: str)
         fails IoError

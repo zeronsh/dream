@@ -110,6 +110,26 @@ test "replacing makes what a link leads to, refuses what is no file and changes 
     })?
 }
 
+test "what fails between two names is told with the one it is about" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let (one, two, none) = ("{root}/one", "{root}/two", "{root}/none")
+        Fs.save(one, b"1")?
+        Fs.save(two, b"2")?
+        expect try Fs.rename_to_free(one, two) is Err(AlreadyExists) && Fs.failed_path() == two
+        expect try Fs.rename_to_free(none, two) is Err(_) && Fs.load(two)? == b"2"
+        expect try Fs.rename(none, one) is Err(NotFound) && Fs.failed_path() == none
+        expect try Fs.rename(one, "{none}/x") is Err(NotFound)
+        expect Fs.failed_path() == "{none}/x" || on_windows()
+        if try Fs.create_link("{root}/link", "one") is Err(_) { return }
+        expect try Fs.create_link(two, "one") is Err(AlreadyExists) && Fs.failed_path() == two
+        if try Fs.create_hard_link("{root}/same", one) is Err(_) { return }
+        expect try Fs.create_hard_link(two, one) is Err(AlreadyExists) && Fs.failed_path() == two
+        expect try Fs.create_hard_link("{root}/x", none) is Err(NotFound) &&
+            Fs.failed_path() == none
+    })?
+}
+
 test "readers of a file that is replaced see the old one or the new one" {
     provide Fs = OsFs {}
     provide Proc = OsProc {}

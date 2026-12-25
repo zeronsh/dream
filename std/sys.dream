@@ -2686,6 +2686,8 @@ pub fn clone_file(from: usize, to: usize) -> isize {
     if on_macos() { short(c_call("clonefile", from, to, 0, 0, 0, 0)) } else { -38 }
 }
 
+const ALREADY_THERE: isize = -17
+
 pub fn rename_to_free(from: usize, to: usize) -> isize {
     if on_windows() { return windows.rename_to_free(from, to) }
     if on_freebsd() {
@@ -2695,7 +2697,11 @@ pub fn rename_to_free(from: usize, to: usize) -> isize {
     } else if on_macos() {
         short(c_call("renamex_np", from, to, 4, 0, 0, 0))
     } else {
-        linux(316, HERE, from, HERE, to, 1, 0)
+        let result = linux(316, HERE, from, HERE, to, 1, 0)
+        if on_wasm() || result != -22 && result != -38 && result != -95 { return result }
+        let named = linux(265, HERE, from, HERE, to, 0, 0)
+        if named < 0 { return if named == ALREADY_THERE { named } else { result } }
+        remove(from)
     }
 }
 
