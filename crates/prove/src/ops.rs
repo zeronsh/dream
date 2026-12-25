@@ -1119,7 +1119,7 @@ impl<'p> Ops<'p> {
                 let w = self.fresh(targs[0], sym::EMPTY);
                 let whole = self.ar.add(w, turned);
                 let same = self.ar.eq(whole, r);
-                self.fact(same);
+                self.fact_if_they_fit(i, &a[..2], same);
                 self.ar.mk(0, 1, &[w, over])
             }
             (Intrinsic::MulWide, Some(i)) if !i.signed() => {
@@ -1128,14 +1128,14 @@ impl<'p> Ops<'p> {
                 let (product, above) = (self.ar.mul(a[0], a[1]), self.ar.scale(1i128 << i.bits(), high));
                 let whole = self.ar.add(low, above);
                 let same = self.ar.eq(whole, product);
-                self.fact(same);
+                self.fact_if_they_fit(i, a, same);
                 let zero = self.ar.int(0);
                 for f in a {
                     let below = self.ar.lt(high, *f);
                     let (none, most) = (self.ar.le(*f, zero), self.ar.le(high, *f));
                     let known = self.ar.or(&[below, none]);
-                    self.fact(known);
-                    self.fact(most);
+                    self.fact_if_they_fit(i, a, known);
+                    self.fact_if_they_fit(i, a, most);
                 }
                 self.ar.mk(0, 1, &[low, high])
             }
@@ -1145,13 +1145,15 @@ impl<'p> Ops<'p> {
                 let top = self.ar.int(int.map_or(64, |i| i.bits()) as i128);
                 let f = self.ar.le(r, top);
                 self.fact(f);
-                if int.is_some() && op != Intrinsic::Popcnt {
+                if let Some(i) = int
+                    && op != Intrinsic::Popcnt
+                {
                     let zero = self.ar.int(0);
                     let (none, within) = (self.ar.eq(a[0], zero), self.ar.lt(r, top));
                     let f = self.ar.or(&[none, within]);
-                    self.fact(f);
-                    if int.is_some_and(|i| !i.signed()) {
-                        self.first_bit(op, a[0], r, top);
+                    self.fact_if_they_fit(i, a, f);
+                    if !i.signed() {
+                        self.first_bit(op, i, a[0], r, top);
                     }
                 }
                 r
@@ -1172,7 +1174,13 @@ impl<'p> Ops<'p> {
         })
     }
 
-    fn first_bit(&mut self, op: Intrinsic, w: T, r: T, top: T) {
+    fn fact_if_they_fit(&mut self, i: IntTy, given: &[T], f: T) {
+        let fit: Vec<T> = given.iter().map(|a| self.in_range(i, *a)).collect();
+        let fit = self.ar.and(&fit);
+        let f = self.ar.implies(fit, f);
+        self.fact(f);
+    }
+    fn first_bit(&mut self, op: Intrinsic, i: IntTy, w: T, r: T, top: T) {
         let (zero, one, two) = (self.ar.int(0), self.ar.int(1), self.ar.int(2));
         let last = self.ar.sub(top, one);
         let at = if op == Intrinsic::Ctz { r } else { self.ar.sub(last, r) };
@@ -1184,14 +1192,14 @@ impl<'p> Ops<'p> {
         let (here, there) = (bit(at), bit(j));
         let (none, set) = (self.ar.eq(w, zero), self.ar.eq(here, one));
         let f = self.ar.or(&[none, set]);
-        self.fact(f);
+        self.fact_if_they_fit(i, &[w], f);
         let (low, high) = if op == Intrinsic::Ctz { (zero, self.ar.sub(at, one)) } else { (self.ar.add(at, one), last) };
         let range = [self.ar.le(low, j), self.ar.le(j, high)];
         let range = self.ar.and(&range);
         let clear = self.ar.eq(there, zero);
         let f = self.ar.implies(range, clear);
         let f = self.ar.forall(&[j], f);
-        self.fact(f);
+        self.fact_if_they_fit(i, &[w], f);
     }
 
     pub fn watched(&mut self, def: DefId, args: &[T]) {

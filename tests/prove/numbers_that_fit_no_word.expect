@@ -1,0 +1,7 @@
+2: open assert
+3: open assert
+7: open assert
+12: E0701 cannot prove this `ensures`
+14: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+17: law open
+19: E0704 cannot prove this law

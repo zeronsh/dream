@@ -1,0 +1,27 @@
+fn carried(v: u8) {
+    assert v == 240 implies (v * v).carrying_add(v, true).0 == 241
+    assert v == 240 implies (v * v).carrying_add(v, true).0 <= 240
+}
+
+fn borrowed(v: u32) {
+    assert v == 3_000_000_000 implies
+        (v * v).borrowing_sub(v, true).0 != (v * v).borrowing_sub(v, true).0
+}
+
+ghost fn never_240(v: u8)
+    ensures v != 240
+{
+    assert v == 240 implies (v * v).carrying_add(v, true).0 <= 240
+}
+
+law of_zeros {
+    any v: u8
+    v == 16 implies (v * v).leading_zeros() + (v * v).trailing_zeros() < 8
+}
+
+fn within(a: u8, b: u8) {
+    let (sum, over) = a.carrying_add(b, false)
+    assert !over implies sum as i64 == a as i64 + b as i64
+    assert a.leading_zeros() <= 8
+    assert a != 0 implies a.leading_zeros() < 8
+}
