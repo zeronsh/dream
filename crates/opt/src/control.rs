@@ -1283,9 +1283,10 @@ fn child_by_order(f: &mut Function, b: Block, cond: Value, then: Block, els: Blo
         f.blocks[b].insts.push(i);
         f.insts[i].first
     };
-    let near = add(f, Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: x }, Type::PTR);
-    let far = add(f, Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: y }, Type::PTR);
-    let at = add(f, Inst::Select(cond, near, far), Type::PTR);
+    let place = f.ty(p);
+    let near = add(f, Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: x }, place);
+    let far = add(f, Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: y }, place);
+    let at = add(f, Inst::Select(cond, near, far), place);
     let mem = Mem { align_log2: { m.align_log2 }.min(n.align_log2), flags: m.flags, alias: if { m.alias } == { n.alias } { m.alias } else { AliasId::NONE } };
     let v = add(f, Inst::Load(ty, at, 0, mem), ty);
     let args = f.vals.extend(args.into_iter().map(|a| if a == one.first { v } else { a }));
