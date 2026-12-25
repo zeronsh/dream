@@ -14,6 +14,7 @@ address actor.roster.Span.free by packages/actor/src/actor/roster.dream
 address gpu.SharedBytes.at by packages/gpu/src/gpu.dream
 address gpu.direct.Buffer.chunk by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 address gpu.direct.Chunk.at by packages/gpu/src/gpu/direct.dream
+address gpu.metal.Layer.seen by packages/gpu/src/gpu/metal.dream
 address gpu.vulkan.Buffer.chunk by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 address gpu.vulkan.Chunk.at by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Core.slots by packages/gpu/src/gpu/vulkan.dream
