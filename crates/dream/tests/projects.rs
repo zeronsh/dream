@@ -560,3 +560,15 @@ fn a_program_never_takes_the_place_of_a_source_or_of_a_file_of_the_user() {
     succeeds(&dir, &["build", "tool.dream"]);
     assert_eq!(Command::new(dir.join("tool")).output().unwrap().stdout, b"again\n");
 }
+
+#[test]
+fn reduce_leaves_the_program_as_it_is_and_writes_to_another_file() {
+    let dir = fresh("reduced");
+    let text = "fn main() {\n    let x = missing\n}\n\nfn other() {}\n";
+    std::fs::write(dir.join("bad.dream"), text).unwrap();
+    fails(&dir, &["reduce", "bad.dream", "-o", "bad.dream", "--", "dream", "check", "bad.dream"], 1, "it stays as it is");
+    for _ in 0..2 {
+        succeeds(&dir, &["reduce", "bad.dream", "-o", "small.dream", "--", "dream", "check", "bad.dream"]);
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("bad.dream")).unwrap(), text);
+}

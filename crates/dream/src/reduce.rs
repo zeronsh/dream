@@ -261,6 +261,9 @@ fn formatted(text: &str) -> Option<String> {
 pub fn run(o: &Options) -> Result<ExitCode, String> {
     let [input] = &o.inputs[..] else { return Err("`dream reduce` takes one file, and the command that fails after `--`".into()) };
     let text = std::fs::read_to_string(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
+    if let Some(output) = o.output.as_deref().filter(|output| crate::driver::is_same_file(input, output)) {
+        return Err(format!("{} is the program to reduce, and it stays as it is: name another file with `-o`", output.display()));
+    }
     let name = PathBuf::from(input.file_name().ok_or("this is not a file")?);
     let home = input.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let compiler = std::env::current_exe().map_err(|e| e.to_string())?;
