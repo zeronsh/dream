@@ -40,6 +40,8 @@ fn vlen(bytes: u8) -> L {
 
 type Emitter<'a> = crate::emit::Emitter<'a, X64>;
 
+const SHORT: usize = 128;
+
 impl Assembler for Asm {
     fn clear(&mut self) {
         self.clear();
@@ -660,7 +662,8 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn finish(&mut self) -> Code {
         let mut c = self.asm.finish(true);
-        c.align_log2 = c.align_log2.max(if self.small { 1 } else { 4 });
+        let short = c.bytes.len() <= SHORT;
+        c.align_log2 = c.align_log2.max(if self.small { 1 } else if short { 5 } else { 4 });
         c
     }
 }

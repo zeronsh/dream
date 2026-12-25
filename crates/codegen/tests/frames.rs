@@ -379,3 +379,15 @@ fn frames_are_built_at_the_first_block_that_dominates_every_need() {
         assert_eq!(late, !["two_separate_regions", "a_rare_call_with_more_alive_than_registers"].contains(&name), "{name}");
     }
 }
+
+#[test]
+fn short_functions_begin_where_the_processor_begins_to_read() {
+    let body = |sums: usize| {
+        let steps: String = (0..sums).map(|k| format!("  v{} = mul v{}, v0\n", k + 1, k)).collect();
+        format!("b0:\n{steps}  ret v{sums}\n}}\n")
+    };
+    let text = format!("func @short(v0: i64) -> i64 {{\n{}func @long(v0: i64) -> i64 {{\n{}func @seldom(v0: i64) -> i64 cold {{\n{}func @small(v0: i64) -> i64 {{\n{}", body(20), body(60), body(20), body(20));
+    let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let found: Vec<(bool, u8)> = compile_all(&m, Cpu::baseline(), 0).iter().flatten().map(|c| (c.bytes.len() <= 128, c.align_log2)).collect();
+    assert_eq!(found, [(true, 5), (false, 4), (true, 1), (true, 1)]);
+}
