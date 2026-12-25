@@ -711,6 +711,9 @@ impl Engine {
         }
         facts
     }
+    pub fn facts_at(&self, o: &mut Ops, g: &Ground, node: u32) -> Vec<T> {
+        self.known_at(o, &g.tree, &g.loops, node, 60)
+    }
     pub fn decide(&mut self, o: &mut Ops, g: &mut Ground, node: u32, goal: T) -> Verdict {
         if self.goto(o, &g.tree, &mut g.loops, node) || self.quick.proves(&mut o.ar, goal) {
             return Verdict::Unsat;

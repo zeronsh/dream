@@ -4,6 +4,7 @@ use crate::exec::{Belief, Believed};
 use crate::locate::locate;
 use crate::ops::{Frame, Key, Lack, Need, Ops};
 use crate::smt::Model;
+use crate::world::World;
 use crate::term::{Arena, Op, Sort, T};
 use dream_base::{Diag, FxHashMap, FxHashSet, Symbol};
 use dream_thir::*;
@@ -376,10 +377,14 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
         if m.gave_up {
             d = d.note(GAVE_UP);
         }
+        if m.is_no_example {
+            d = d.note(NO_EXAMPLE);
+        }
     }
     d
 }
 const LOOKED_AT_IN_ITS_PLACE: &str = "other programs can change or cut a file while this one looks at it in its place, so the safe way is to read out of it and to check the copy: `read_from`, `load` and `read_text` of `Mapped`, `read` and `change` of `Shared`; where it is certain that nobody changes or cuts the file as long as the view is used, say so before the call with `assume`, which is recorded in `dream.assume`";
+const NO_EXAMPLE: &str = "no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step";
 const GAVE_UP: &str = "the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step";
 
 fn in_general<'p>(o: &mut Ops<'p>, mut d: Diag, f: &Failure, scene: &Scene<'p>) -> Diag {
@@ -400,7 +405,9 @@ fn in_general<'p>(o: &mut Ops<'p>, mut d: Diag, f: &Failure, scene: &Scene<'p>) 
                 }
             }
             let values = example(&n, m, &chosen);
-            if !values.is_empty() {
+            if !World::new(&n.o.ar, m).allows(f.part, &[]) {
+                d = d.note(NO_EXAMPLE);
+            } else if !values.is_empty() {
                 d = d.note(format!("counterexample, as far as is known here: {}", values.join(", ")));
             }
         }

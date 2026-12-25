@@ -1,0 +1,25 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_claim_that_holds_has_no_counterexample.dream:2:13
+  |
+2 |     ensures (x ^ y) & 1 == (x + y) & 1
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `x ^% y &% 1 == x + y &% 1`
+  = no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_claim_that_holds_has_no_counterexample.dream:5:13
+  |
+5 |     ensures x & 85 | x & 170 == x
+  |             ^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `x &% 85 |% (x &% 170) == x`
+  = no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_claim_that_holds_has_no_counterexample.dream:8:13
+  |
+8 |     ensures x & 6 != 4
+  |             ^^^^^^^^^^ of the value returned here
+  = missing: `x &% 6 != 4`
+  = counterexample, as far as is known here: x &% 6 = 4, x = 4
+
+3 errors; `dream explain E0701` tells more

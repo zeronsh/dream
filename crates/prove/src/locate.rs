@@ -5,6 +5,7 @@ use crate::report::{Shown, value};
 use crate::smt::{Model, Verdict};
 use crate::term::{Arena, K, Op, Sort, T};
 use crate::words::{Names, TIGHT, Words, written};
+use crate::world::World;
 use dream_base::{Span, sym};
 use dream_sema::resolve;
 use dream_thir::*;
@@ -16,6 +17,7 @@ pub struct Missing {
     pub values: Vec<String>,
     pub never: bool,
     pub gave_up: bool,
+    pub is_no_example: bool,
 }
 
 const TESTS: u32 = 48;
@@ -485,7 +487,9 @@ impl<'p> Walk<'_, 'p> {
             return;
         }
         let mut values: Vec<String> = vec![];
-        if let Some(m) = &model {
+        let facts = if model.is_some() { [at.given.clone(), self.engine.facts_at(self.o, self.ground, self.node)].concat() } else { vec![] };
+        let is_no_example = model.as_ref().is_some_and(|m| !World::new(&self.o.ar, m).allows(goal, &facts));
+        if let Some(m) = model.as_ref().filter(|_| !is_no_example) {
             known.extend(at.each.iter().map(|e| (e.0, e.1.clone())));
             let shown = Shown::of(self.o, self.own);
             known.extend(shown.related(goal));
@@ -519,7 +523,7 @@ impl<'p> Walk<'_, 'p> {
         if let Some(call) = at.inside.last() {
             conditions += &format!(", which `{call}` asks for");
         }
-        self.found.push(Missing { span, text, conditions, values, never: goal == Arena::FALSE, gave_up: model.is_none() });
+        self.found.push(Missing { span, text, conditions, values, never: goal == Arena::FALSE, gave_up: model.is_none(), is_no_example });
     }
 }
 

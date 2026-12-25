@@ -1,0 +1,10 @@
+ghost fn last_bits(x: u64, y: u64)
+    ensures (x ^ y) & 1 == (x + y) & 1
+{}
+ghost fn every_second_bit(x: u8)
+    ensures x & 85 | x & 170 == x
+{}
+ghost fn is_false_for_four(x: u8)
+    ensures x & 6 != 4
+{}
+fn main() {}

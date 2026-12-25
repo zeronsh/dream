@@ -29,6 +29,7 @@ mod testing;
 mod valid;
 pub mod visit;
 mod words;
+mod world;
 
 use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
