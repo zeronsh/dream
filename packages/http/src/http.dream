@@ -1,7 +1,7 @@
 @trusted
 
 use std.address.{Address, Ip, split_port}
-use std.alloc.{Heap, give_bytes, take_bytes}
+use std.alloc.Heap
 use http.hall
 use http.hall.{Guest, Hall}
 use http.http2
@@ -195,27 +195,30 @@ fn put_and_clear(bytes: [u8], mut into: [u8]) {
 pub struct Block {
     at: usize
     size: usize
+    hall: usize = 0
 }
 
 impl Block {
-    pub fn new(size: usize) -> Block {
-        if size == 0 { return Block { at: 1, size: 0 } }
-        let at = take_bytes(size)
+    pub fn new(size: usize) -> Block { Block.in_hall(0, size) }
+    @internal
+    pub fn in_hall(at_hall: usize, size: usize) -> Block {
+        if size == 0 { return Block { at: 1, size: 0, hall: at_hall } }
+        let at = hall.take_block(at_hall, size)
         mut_slice_from_raw(int_to_ptr<u8>(at), size).fill(0)
-        Block { at, size }
+        Block { at, size, hall: at_hall }
     }
     pub fn grow(mut self, size: usize)
         requires size >= self.size
     {
         if size == self.size { return }
-        let at = take_bytes(size)
+        let at = hall.take_block(self.hall, size)
         put_and_clear(self.all(), mut mut_slice_from_raw(int_to_ptr<u8>(at), size))
         self.free()
         self.at = at
         self.size = size
     }
     pub fn free(self) {
-        if self.size > 0 { give_bytes(self.at, self.size) }
+        if self.size > 0 { hall.give_block(self.hall, self.at, self.size) }
     }
     @inline
     pub fn all(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
@@ -253,6 +256,10 @@ enum Stage {
 }
 
 const FRAMING_ROOM: usize = 96
+const FIRST_ROOM: usize = 512
+const FIRST_INPUT: usize = 1024
+const MOST_AHEAD: usize = 8192
+const INPUT_OF_REST: usize = 8192
 const BELIEVED: usize = 262144
 const CHUNK_HEAD: usize = 8
 const CHUNK_TAIL: usize = 7
@@ -335,10 +342,11 @@ const MONTHS: [str; 12] = [
 ]
 
 impl Reply {
-    fn new(move socket: Socket, settings: Settings) -> Reply {
+    fn new(move socket: Socket, settings: Settings, guest: usize) -> Reply {
+        let place = if guest == 0 { 0 } else { hall.hall_of(guest) }
         Reply {
             socket: move socket
-            out: Block.new(min(max(settings.buffer, 1024), LARGEST_CHUNK))
+            out: Block.in_hall(place, FIRST_ROOM)
             filled: 0
             mark: 0
             body_at: 0
@@ -350,7 +358,7 @@ impl Reply {
             closes: false
             broken: false
             left: 0
-            raw: Block.new(0)
+            raw: Block.in_hall(place, 0)
             raw_at: 0
             raw_end: 0
             body: Body {}
@@ -362,11 +370,12 @@ impl Reply {
             date: [0; 29]
             line: 0
             place: 0
-            guest: 0
+            guest
         }
     }
     fn on_stream(line: usize, place: usize, move socket: Socket, settings: Settings) -> Reply {
-        var reply = Reply.new(move socket, settings)
+        var reply = Reply.new(move socket, settings, http2.ask(line, |l| l.guest))
+        reply.guest = 0
         reply.line = line
         reply.place = place
         let (second, date) = http2.ask(line, |l| (l.second, l.date))
@@ -488,9 +497,21 @@ impl Reply {
         needs Net, Io
         fails IoError, HttpError
     {
-        if self.out.size - self.filled >= count { return }
+        if self.has_room(count) { return }
         if self.mark > 0 { self.send_until(self.mark)? }
-        if self.out.size - self.filled < count { fail HeadTooLarge }
+        if !self.has_room(count) { fail HeadTooLarge }
+    }
+    @inline
+    fn has_room(mut self, count: usize) -> bool {
+        self.out.size - self.filled >= count || self.makes_room(count)
+    }
+    @noinline
+    fn makes_room(mut self, count: usize) -> bool {
+        let most = min(max(self.settings.buffer, 1024), LARGEST_CHUNK)
+        let wanted = self.filled +| count
+        if wanted > most { return false }
+        self.out.grow(max(min(wanted.next_power_of_two(), most), self.out.size))
+        true
     }
     fn put(mut self, bytes: [u8]) {
         self.out.put_at(self.filled, bytes)
@@ -665,7 +686,7 @@ impl Reply {
         self.stage = Finished
         if self.head_only || has_no_body(self.status) { return }
         if self.line != 0 { return self.send_on_stream(bytes, true)? }
-        if self.out.size - self.filled >= bytes.len {
+        if self.has_room(bytes.len) {
             self.put(bytes)
             return
         }
@@ -742,7 +763,7 @@ impl Reply {
             self.stage = Held
         }
         if self.stage == Held && !self.head_only && !has_no_body(self.status) {
-            if self.out.size - self.filled >= bytes.len {
+            if self.has_room(bytes.len) {
                 self.put(bytes)
                 return
             }
@@ -754,16 +775,16 @@ impl Reply {
                 if bytes.len as u64 > self.left { fail WrongLength }
                 self.left -= bytes.len as u64
                 if self.head_only || has_no_body(self.status) { return }
-                if self.out.size - self.filled < bytes.len { self.send_until(self.filled)? }
-                if self.out.size - self.filled >= bytes.len {
+                if !self.has_room(bytes.len) { self.send_until(self.filled)? }
+                if self.has_room(bytes.len) {
                     self.put(bytes)
                 } else {
                     self.deliver(bytes)?
                 }
             }
             Raw => {
-                if self.out.size - self.filled < bytes.len { self.send_until(self.filled)? }
-                if self.out.size - self.filled >= bytes.len {
+                if !self.has_room(bytes.len) { self.send_until(self.filled)? }
+                if self.has_room(bytes.len) {
                     self.put(bytes)
                 } else {
                     self.deliver(bytes)?
@@ -774,7 +795,7 @@ impl Reply {
                 while at < bytes.len {
                     let space = self.out.size - CHUNK_TAIL -| self.filled
                     if space == 0 {
-                        self.push_chunk()?
+                        if !self.makes_room(CHUNK_TAIL + 1) { self.push_chunk()? }
                         continue
                     }
                     let n = min(space, bytes.len - at)
@@ -1007,6 +1028,7 @@ impl Reply {
     {
         if self.broken { return }
         self.send_until(self.filled)?
+        self.has_room(INPUT_OF_REST)
         read_to_silence(self.socket, mut self.out.space(), self.settings.body_time)?
     }
 }
@@ -1088,9 +1110,8 @@ fn converse(
             return
         }
     }
-    var reply = Reply.new(move socket, settings)
+    var reply = Reply.new(move socket, settings, guest)
     defer reply.hang_up()
-    reply.guest = guest
     try exchange(mut reply, settings, handler)
 }
 
@@ -1259,10 +1280,11 @@ fn exchange(
     fails IoError, HttpError, Cancelled
 {
     var input: Vec<u8> = []
-    input.resize(4096, 0)
+    input.resize(FIRST_INPUT, 0)
+    var is_brimful = false
     var (start, end) = (0usize, 0usize)
     var head = Head {}
-    var gathered = Block.new(0)
+    var gathered = Block.in_hall(reply.raw.hall, 0)
     defer gathered.free()
     var gathered_len = 0usize
     var is_first = true
@@ -1290,7 +1312,9 @@ fn exchange(
                 end -= start
                 start = 0
             }
-            if end == input.len { input.resize(input.len * 2, 0) }
+            if end == input.len || is_brimful && input.len < MOST_AHEAD {
+                input.resize(input.len * 2, 0)
+            }
             let now = Io.roughly_now().nanos
             if end > 0 && began is None { began = Some(now) }
             let wait = match began {
@@ -1319,7 +1343,10 @@ fn exchange(
             }
             match got {
                 Some(0) => return
-                Some(n) => end += n
+                Some(n) => {
+                    end += n
+                    is_brimful = end == input.len
+                }
                 None => {
                     if end == 0 || reply.filled > 0 { return }
                     reply.begin(NOTHING, false)
@@ -1352,7 +1379,8 @@ fn exchange(
             }
             if reply.raw.size < end - head_end || reply.raw.size == 0 {
                 reply.raw.free()
-                reply.raw = Block.new(max(end - head_end, max(settings.buffer, 1024)))
+                reply.raw =
+                    Block.in_hall(reply.raw.hall, max(end - head_end, max(settings.buffer, 1024)))
             }
             reply.raw.put_at(0, input[head_end..end])
             reply.raw_at = 0
@@ -1404,7 +1432,7 @@ fn exchange(
             gathered_len = 0
             if gathered.size > 65536 {
                 gathered.free()
-                gathered = Block.new(0)
+                gathered = Block.in_hall(reply.raw.hall, 0)
             }
         } else {
             start = body_end

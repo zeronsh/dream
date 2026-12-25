@@ -1,8 +1,10 @@
 @trusted
+
+use std.alloc.{Heap, give_bytes, take_bytes}
 use std.intrinsics.{addr_of, int_to_ptr, on_cores}
 
 use std.mem.replace
-use std.memory.{lasting, lent}
+use std.memory.{alone, lasting, lent}
 use std.net.{Listener, Net, Socket}
 use std.os.IoError
 use std.sync.{end_turn, take_turn}
@@ -22,6 +24,7 @@ pub struct Hall {
     is_empty: bool = false
     first: usize = 0
     turn: u32 = 0
+    store: Heap = Heap {}
     invariant host == 0 || lasting(fiber_at(host), 1)
     invariant door == 0 || lasting(fiber_at(door), 1)
 }
@@ -66,7 +69,19 @@ fn in_turn<R>(hall: usize, f: once fn() -> R) -> R {
 }
 
 @inline
-fn hall_of(guest: usize) -> usize { of_guest(guest, |mut g| g.hall) }
+pub fn hall_of(guest: usize) -> usize { of_guest(guest, |mut g| g.hall) }
+
+pub fn take_block(hall: usize, size: usize) -> usize
+    ensures alone(int_to_ptr<u8>(result), size)
+{
+    if hall == 0 || on_cores() { return take_bytes(size) }
+    in_hall(hall, |mut h| h.store.alloc(size, 16).address())
+}
+
+pub fn give_block(hall: usize, at: usize, size: usize) {
+    if hall == 0 || on_cores() { return give_bytes(at, size) }
+    in_hall(hall, |mut h| h.store.free(int_to_ptr<u8>(at), size, 16))
+}
 
 pub fn enter(hall: usize, guest: usize) {
     in_turn(hall, || {
