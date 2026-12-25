@@ -33,6 +33,7 @@ mod lent;
 mod raw;
 mod hands;
 mod machine;
+mod made;
 mod names;
 mod notes;
 mod pat;

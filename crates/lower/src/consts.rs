@@ -4,6 +4,7 @@ use crate::call::Operand;
 use crate::cx::*;
 use crate::fx::*;
 use crate::layout::*;
+use crate::made::{Within, is_within};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap, List, SourceMap, Span, Symbol};
 use dream_interp::comptime::{self, Case, Count, Field, Shape};
@@ -35,9 +36,6 @@ pub struct ConstBlob {
 }
 pub type ConstImage = Vec<ConstBlob>;
 
-thread_local! {
-    static OPEN: RefCell<Vec<(DefId, Tys, u32)>> = const { RefCell::new(vec![]) };
-}
 
 pub const READ_PACKAGE: i64 = 1 << 30;
 
@@ -234,13 +232,13 @@ impl Shapes<'_, '_> {
 pub(crate) const DEPENDS_ON_ITSELF: &str = "E0902";
 const LITTLE_STACK: u64 = 16 << 10;
 
-fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failure> {
+fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<ConstImage, Failure> {
     let mut called = false;
-    let image = evaluate_with(cx, key, ty, true, &mut called);
-    if called { evaluate_with(cx, key, ty, false, &mut called) } else { image }
+    let image = evaluate_with(cx, key, ty, is_owner, true, &mut called);
+    if called { evaluate_with(cx, key, ty, is_owner, false, &mut called) } else { image }
 }
-fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, called: &mut bool) -> Result<ConstImage, Failure> {
-    let child = Cx::child(cx, only_names);
+fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_names: bool, called: &mut bool) -> Result<ConstImage, Failure> {
+    let child = Cx::child(cx, only_names, Within { key, is_owner, above: cx.within.clone() });
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
     bodies.iter().for_each(|b| replay(&b.1.reads));
@@ -306,32 +304,27 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
 }
 
 fn image_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<(Image, Arc<Reads>)> {
-    let known = cx.shared.images.lock().unwrap().get(&key).cloned();
-    Some(match known {
-        Some((image, reads)) => {
-            replay(&reads);
-            (image, reads)
-        }
-        None => {
-            if OPEN.with_borrow(|o| o.contains(&key)) {
-                cx.error(DEPENDS_ON_ITSELF, span, "this constant depends on itself");
-                return None;
-            }
-            OPEN.with_borrow_mut(|o| o.push(key));
-            let (r, reads) = tracked(|| evaluate(cx, key, ty));
-            OPEN.with_borrow_mut(|o| o.pop());
-            let r = match r {
-                Ok(i) => Some(Arc::new(i)),
-                Err(f) => {
-                    if !f.message.is_empty() {
-                        cx.tell(f, span);
-                    }
-                    None
+    if is_within(cx.within.as_deref(), key) {
+        cx.error(DEPENDS_ON_ITSELF, span, "this constant depends on itself");
+        return None;
+    }
+    let ((image, reads), is_known) = cx.shared.images.get_or_make(cx.within.as_deref(), key, |is_owner| {
+        let (r, reads) = tracked(|| evaluate(cx, key, ty, is_owner));
+        let image = match r {
+            Ok(i) => Some(Arc::new(i)),
+            Err(f) => {
+                if !f.message.is_empty() {
+                    cx.tell(f, span);
                 }
-            };
-            cx.shared.images.lock().unwrap().entry(key).or_insert((r, Arc::new(reads))).clone()
-        }
-    })
+                None
+            }
+        };
+        (image, Arc::new(reads))
+    });
+    if is_known {
+        replay(&reads);
+    }
+    Some((image, reads))
 }
 pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<dream_ir::GlobalId> {
     if let Some(r) = cx.cached_const(key) {
@@ -357,7 +350,7 @@ impl Cx<'_> {
     }
 }
 pub fn bytes_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<Vec<u8>, Failure> {
-    let image = dream_base::crash::catch(|| evaluate(cx, key, ty)).map_err(Failure::plain)??;
+    let image = dream_base::crash::catch(|| evaluate(cx, key, ty, false)).map_err(Failure::plain)??;
     image.first().filter(|b| b.links.is_empty()).map(|b| b.data.clone()).ok_or_else(|| Failure::plain("this constant holds pointers".to_string()))
 }
 const USUAL_BASE: u64 = 0x10_0000;
@@ -367,7 +360,7 @@ pub fn image_shape(cx: &Cx) -> Option<dream_ir::ImageShape> {
     let d = cx.p.image(cx.p.main?)?;
     let ty = cx.p.consts[&d];
     let TyKind::Adt(def, _) = ty.kind() else { return None };
-    let image = evaluate(cx, (d, &[], WHOLE), ty).ok()?;
+    let image = evaluate(cx, (d, &[], WHOLE), ty, false).ok()?;
     let l = cx.layout(ty);
     let at = |name: &str| Some(l.fields()[cx.p.adts[&def].variants[0].fields.iter().position(|f| f.name.as_str() == name)?].off as usize);
     let number = |name: &str| Some(u64::from_le_bytes(image.first()?.data.get(at(name)?..)?.first_chunk().copied()?));

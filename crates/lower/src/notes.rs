@@ -1,10 +1,15 @@
 use crate::cx::Cx;
 use crate::lent::LetGo;
 use crate::turns::{Asked, Code, Habits, Paths};
+use dream_base::hash::FxHasher;
 use dream_base::{FxHashMap, FxHashSet};
 use dream_thir::reads::{Read, Reads, note, separately};
 use dream_thir::{DefId, Tys};
-use std::sync::{Arc, Mutex};
+use std::hash::{BuildHasher, BuildHasherDefault};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+const PARTS: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Question {
@@ -38,11 +43,17 @@ struct Noted {
 }
 
 #[derive(Default)]
-pub(crate) struct Notes(Mutex<FxHashMap<Asking, Noted>>);
+pub(crate) struct Notes {
+    parts: [Mutex<FxHashMap<Asking, Noted>>; PARTS],
+    count: AtomicU32,
+}
 
 impl Notes {
+    fn part(&self, of: &Asking) -> MutexGuard<'_, FxHashMap<Asking, Noted>> {
+        self.parts[(BuildHasherDefault::<FxHasher>::default().hash_one(of) >> 40) as usize % PARTS].lock().unwrap()
+    }
     fn answer(&self, of: &Asking) -> Option<Answer> {
-        let all = self.0.lock().unwrap();
+        let all = self.part(of);
         let n = all.get(of)?;
         let (answer, reads) = n.known.as_ref()?;
         if !reads.is_empty() {
@@ -51,9 +62,8 @@ impl Notes {
         Some(answer.clone())
     }
     fn put(&self, of: Asking, (answer, reads): (Answer, Reads)) -> Answer {
-        let mut all = self.0.lock().unwrap();
-        let number = all.len() as u32;
-        let n = all.entry(of).or_insert(Noted { number, known: None });
+        let mut all = self.part(&of);
+        let n = all.entry(of).or_insert_with(|| Noted { number: self.count.fetch_add(1, Relaxed), known: None });
         let (answer, reads) = n.known.get_or_insert((answer, reads));
         if !reads.is_empty() {
             note(Read::note(n.number));
@@ -61,10 +71,12 @@ impl Notes {
         answer.clone()
     }
     pub fn each(&self, mut see: impl FnMut(&[Read], Asking)) {
-        self.0.lock().unwrap().iter().for_each(|(of, n)| n.known.iter().for_each(|k| see(&k.1, *of)));
+        for part in &self.parts {
+            part.lock().unwrap().iter().for_each(|(of, n)| n.known.iter().for_each(|k| see(&k.1, *of)));
+        }
     }
     fn take(&self, of: &Asking) -> Option<(Read, (Answer, Reads))> {
-        let mut all = self.0.lock().unwrap();
+        let mut all = self.part(of);
         let n = all.get_mut(of)?;
         Some((Read::note(n.number), n.known.take()?))
     }

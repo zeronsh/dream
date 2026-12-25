@@ -1,4 +1,5 @@
 use crate::abi::{self, FnAbi};
+use crate::made::Within;
 use crate::layout::*;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
@@ -151,7 +152,7 @@ pub struct Shared {
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
     pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
-    pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
+    pub images: crate::made::Images,
     pub(crate) notes: crate::notes::Notes,
 }
 
@@ -219,6 +220,7 @@ pub struct Cx<'a> {
     pub turns: crate::turns::Turns<'a>,
     pub only_names: bool,
     pub is_child: bool,
+    pub(crate) within: Option<Arc<Within>>,
     pub lacks_a_constant: std::sync::atomic::AtomicBool,
     pub built_for: Target,
     pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
@@ -375,14 +377,14 @@ impl<'a> Cx<'a> {
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
             hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
-            images: Mutex::default(),
+            images: Default::default(),
             notes: Default::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())
     }
-    pub fn child(cx: &Cx<'a>, only_names: bool) -> Cx<'a> {
+    pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
         let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
-        Cx { only_names, is_child: true, built_for: cx.built_for, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
+        Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         assert_eq!(opts.target.is_narrow(), dream_base::word::bits() == 32, "the types of this process have words of another size than {}", opts.target);
@@ -400,6 +402,7 @@ impl<'a> Cx<'a> {
             turns: crate::turns::Turns::new(p, bodies),
             only_names: false,
             is_child: false,
+            within: None,
             lacks_a_constant: Default::default(),
             built_for: opts.target,
             cards: Mutex::default(),
