@@ -1,0 +1,19 @@
+fn mixed(xs: [u32], at: usize, by: u32) -> u32 {
+    let near = xs[at] *% by
+    let far = xs[at + 1] ^ near >> 3
+    let sum = near +% far
+    if sum % 7 == 3 { return far }
+    sum / (by - 5)
+}
+
+fn main()
+    needs Out
+{
+    let xs = [9u32, 8, 7, 6, 5]
+    var total = 0u32
+    for i in 0..4 {
+        let by = 8 - i as u32
+        total = total +% mixed(xs, i, by)
+    }
+    Out.println("{total}")
+}

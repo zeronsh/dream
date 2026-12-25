@@ -1,0 +1,50 @@
+$ run placed.dream
+panic: division by zero at placed.dream:6:5
+in mixed(xs = [9, 8, 7, 6, 5], at = 3, by = 5) at placed.dream:6:5
+    sum / (by - 5)
+  near = 30, far = 6, sum = 36
+in main() at placed.dream:16:26
+    total = total +% mixed(xs, i, by)
+  xs = [9, 8, 7, 6, 5], total = 32, i = 3, by = 5
+--- exit status 101
+$ run placed.dream --trace=mixed
+mixed(xs = [9, 8, 7, 6, 5], at = 0, by = 8) at placed.dream:1:4
+  2: near = 72
+  3: far = 1
+  4: sum = 73
+mixed returns 1
+mixed(xs = [9, 8, 7, 6, 5], at = 1, by = 7)
+  2: near = 56
+  3: far = 0
+  4: sum = 56
+mixed returns 28
+mixed(xs = [9, 8, 7, 6, 5], at = 2, by = 6)
+  2: near = 42
+  3: far = 3
+  4: sum = 45
+mixed returns 3
+mixed(xs = [9, 8, 7, 6, 5], at = 3, by = 5)
+  2: near = 30
+  3: far = 6
+  4: sum = 36
+panic: division by zero at placed.dream:6:5
+in mixed(xs = [9, 8, 7, 6, 5], at = 3, by = 5) at placed.dream:6:5
+    sum / (by - 5)
+  near = 30, far = 6, sum = 36
+in main() at placed.dream:16:26
+    total = total +% mixed(xs, i, by)
+  xs = [9, 8, 7, 6, 5], total = 32, i = 3, by = 5
+--- exit status 101
+$ run placed.dream --trace=placed.dream:4
+placed.dream:4: xs = [9, 8, 7, 6, 5], at = 0, by = 8, near = 72, far = 1
+placed.dream:4: at = 1, by = 7, near = 56, far = 0
+placed.dream:4: at = 2, by = 6, near = 42, far = 3
+placed.dream:4: at = 3, by = 5, near = 30, far = 6
+panic: division by zero at placed.dream:6:5
+in mixed(xs = [9, 8, 7, 6, 5], at = 3, by = 5) at placed.dream:6:5
+    sum / (by - 5)
+  near = 30, far = 6, sum = 36
+in main() at placed.dream:16:26
+    total = total +% mixed(xs, i, by)
+  xs = [9, 8, 7, 6, 5], total = 32, i = 3, by = 5
+--- exit status 101
