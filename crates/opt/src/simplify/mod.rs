@@ -68,6 +68,7 @@ fn numbers(from: Type, to: Type) -> bool {
     number(from) && number(to)
 }
 
+const LONGEST_OF_NUMBERS: u64 = 8;
 const EQUAL: usize = 0;
 const SIGNED: usize = 1;
 const UNSIGNED: usize = 3;
@@ -611,6 +612,18 @@ impl<'a> Simplifier<'a> {
                 self.changed = true;
                 self.update(i, Inst::Store(v, p, off, Mem::align(1)))
             }
+            Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) if self.k(n).is_some_and(|n| n <= LONGEST_OF_NUMBERS) => {
+                let Some(parts) = self.known_parts(s, self.k(n).unwrap() as u32) else { return self.keep(i) };
+                self.changed = true;
+                let [first @ .., (last, end)] = &parts[..] else { unreachable!() };
+                for &(v, at) in first {
+                    let (p, off) = self.address_beyond(d, at);
+                    let store = self.f.make_inst(Inst::Store(v, p, off, Mem::align(1)), &[], self.span);
+                    self.keep(store);
+                }
+                let (p, off) = self.address_beyond(d, *end);
+                self.update(i, Inst::Store(*last, p, off, Mem::align(1)))
+            }
             Inst::MemSet(_, _, n, _) if self.k(n) == Some(0) => {
                 self.changed = true;
                 Flow::Next
@@ -696,6 +709,24 @@ impl<'a> Simplifier<'a> {
         };
         let first = bytes[0];
         (matches!(first, 0 | 0xff) && bytes.iter().all(|b| *b == first)).then_some(first != 0)
+    }
+
+    fn address_beyond(&mut self, p: Value, at: u32) -> (Value, i32) {
+        let (q, off) = self.address(p, 0);
+        off.checked_add(at as i32).map_or((p, at as i32), |off| (q, off))
+    }
+    fn known_parts(&mut self, p: Value, size: u32) -> Option<Vec<(Value, u32)>> {
+        let mut parts = vec![];
+        let mut at = 0;
+        while at < size {
+            let left = size - at;
+            let wide = if left.is_power_of_two() { left } else { left.next_power_of_two() / 2 };
+            let (from, bytes) = if left == 3 && at > 0 { (at - 1, 4) } else { (at, wide) };
+            let (q, off) = self.address_beyond(p, from);
+            parts.push((self.constant_load(Type::int_of_bytes(bytes), q, off)?, from));
+            at = from + bytes;
+        }
+        Some(parts)
     }
 
     fn constant_load(&mut self, ty: Type, p: Value, off: i32) -> Option<Value> {

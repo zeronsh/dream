@@ -1,0 +1,26 @@
+global $text align 1 x6162636465666768696a6b6c6d6e6f70
+global $kept align 1 writable x6162636465666768696a6b6c6d6e6f70
+
+func @main(v0: ptr noalias deref 64) {
+b0:
+  v1 = iconst.i64 3
+  v2 = iconst.i64 9
+  v3 = global $text+1
+  v4 = global $kept+0
+  v5 = iconst.i16 25442
+  v6 = iconst.i8 100
+  v7 = iconst.i32 1701077858
+  v8 = iconst.i32 1751606885
+  v9 = iconst.i64 7595434461045744482
+  store v5, v0 + 0 align 1
+  store v5, v0 + 8 align 1
+  store v6, v0 + 10 align 1
+  store v7, v0 + 16 align 1
+  store v8, v0 + 19 align 1
+  store v9, v0 + 24 align 1
+  v10 = addr v0 + 32
+  memcopy v10, v3, v2 align 1
+  v11 = addr v0 + 48
+  memcopy v11, v4, v1 align 1
+  ret
+}
