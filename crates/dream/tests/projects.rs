@@ -313,6 +313,19 @@ fn assumptions_count_once_they_are_accepted() {
         write(source(changed));
         refused("E0709");
     }
+    let same_but_for_what_was_not_said = [
+        ("assume match n { x if x >= 7 => false, _ => true }", "assume match n { x if x == x => false, _ => true }"),
+        ("assume match n { x @ 0..7 => x == r, _ => false }", "assume match n { 0..7 => x == r, _ => false }"),
+        ("assume match [n, 1, 2] { [_, ..x] => x.len == 2 && r < 7 }", "assume match [n, 1, 2] { [_, ..] => x == 2 && r < 7 }"),
+    ];
+    for (accepted, changed) in same_but_for_what_was_not_said {
+        let source = |fact: &str| source(&format!("let x = n\n    {fact}"));
+        write(source(accepted));
+        succeeds(&dir, &["build", "main.dream", "-o", "program", "--accept-assume"]);
+        succeeds(&dir, &["build", "main.dream", "-o", "program"]);
+        write(source(changed));
+        refused("E0709");
+    }
     std::fs::write(&ledger, "main.known 1\n").unwrap();
     write(source("assume r < 7"));
     refused("E0709");

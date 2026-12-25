@@ -217,7 +217,7 @@ impl Words<'_> {
                     let names = [(local, self.expr(scrut))].into_iter().chain(self.names.clone()).collect();
                     return Words { names: &names, ..*self }.expr(only.body);
                 }
-                let arms: Vec<String> = b.arms[arms].iter().map(|a| format!("{} => {}", self.pat(a.pat), self.at(a.body, LOOSE))).collect();
+                let arms: Vec<String> = b.arms[arms].iter().map(|a| format!("{}{} => {}", self.pat(a.pat), if a.guard.is_some() { format!(" if {}", self.at(a.guard, LOOSE)) } else { String::new() }, self.at(a.body, LOOSE))).collect();
                 (format!("match {} {{ {} }}", self.at(scrut, LOOSE), arms.join(", ")), LOOSE)
             }
             ExprKind::Quant { forall, var, body, .. } if let Some((of, item)) = self.item(var, body) => (format!("{} {} in {}: {}", if forall { "forall" } else { "exists" }, self.pat(item.pat), self.at(of, LOOSE), self.at(item.body, LOOSE)), LOOSE),
@@ -239,7 +239,11 @@ impl Words<'_> {
         match q.kind {
             PatKind::Error | PatKind::Wild | PatKind::IterSeq { .. } => "_".into(),
             PatKind::Bind { local, sub } if sub.is_none() || matches!(b.pats[sub].kind, PatKind::Wild) => self.local(local),
-            PatKind::Bind { sub, .. } => self.pat(sub),
+            PatKind::Bind { local, sub } => match (self.local(local), self.pat(sub)) {
+                (name, inside) if name == "_" => inside,
+                (name, inside) if matches!(b.pats[sub].kind, PatKind::Or(_)) => format!("{name} @ ({inside})"),
+                (name, inside) => format!("{name} @ {inside}"),
+            },
             PatKind::Lit(e) => self.at(e, LOOSE),
             PatKind::Range { lo, hi, inclusive } => format!("{}..{}{}", self.end(lo), if inclusive { "=" } else { "" }, self.end(hi)),
             PatKind::Variant { variant, fields } => {
@@ -250,10 +254,10 @@ impl Words<'_> {
             PatKind::Struct { fields } => format!("{{ {} }}", b.field_pats[fields].iter().map(|f| format!("{}: {}", self.field(q.ty, 0, f.0), self.pat(f.1))).collect::<Vec<_>>().join(", ")),
             PatKind::Tuple(l) => format!("({})", list(l).join(", ")),
             PatKind::ErrorCase { pat, .. } => self.pat(pat),
-            PatKind::Seq { before, has_rest, after, .. } => {
+            PatKind::Seq { before, rest, has_rest, after } => {
                 let mut all = list(before);
                 if has_rest {
-                    all.push("..".into());
+                    all.push(if rest.is_some() { format!("..{}", self.pat(rest)) } else { "..".into() });
                 }
                 all.extend(list(after));
                 format!("[{}]", all.join(", "))
