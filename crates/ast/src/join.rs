@@ -1,4 +1,6 @@
 use crate::*;
+use dream_base::alloc::apart;
+use dream_base::image::Zone;
 use dream_base::index::Idx;
 use dream_base::par::{Gather, par_map_large};
 
@@ -68,7 +70,14 @@ fn exactly<T: Copy>(all: &mut Vec<T>) -> Vec<T> {
     let mut to = Vec::with_capacity(bytes.next_multiple_of(step.max(16)) / size_of::<T>());
     to.extend_from_slice(all);
     all.clear();
+    leave_images(all);
     to
+}
+pub fn leave_images<T>(used_again: &mut Vec<T>) {
+    if !matches!(Zone::of(used_again.as_ptr().cast()), Zone::System | Zone::Aside) {
+        let room = used_again.capacity();
+        *used_again = apart(|| Vec::with_capacity(room));
+    }
 }
 
 macro_rules! arenas {

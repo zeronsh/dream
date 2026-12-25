@@ -80,7 +80,9 @@ fn parse_text(id: FileId, text: &str, base: u32, manner: Manner) -> (Ast, Vec<Di
     }
     let mut draft = DRAFT.take().unwrap_or_else(|| apart(new_draft));
     let mut tokens = std::mem::take(&mut draft.tokens);
-    tokens.reserve(most);
+    if tokens.capacity() < most {
+        apart(|| tokens.reserve(most));
+    }
     let diags = parse_into(&mut draft, id, lexer::lex_into(tokens, text, base), manner, (text, base));
     let ast = draft.take_all();
     DRAFT.set(Some(draft));

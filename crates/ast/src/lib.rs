@@ -3,6 +3,7 @@ mod compact;
 mod join;
 mod nest;
 mod sheet;
+pub use join::leave_images;
 pub use sheet::{Sheet, Written};
 
 use dream_base::{FileId, IndexVec, List, Pool, Span, Symbol, newtype_index};

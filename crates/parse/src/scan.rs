@@ -1,5 +1,6 @@
 use dream_ast::token::{KEYWORD_COUNT, TokenKind};
 use dream_base::Symbol;
+use dream_base::alloc::apart;
 use dream_base::hash::hash_bytes;
 use dream_base::wide::{Bytes, LANES};
 use std::cell::Cell;
@@ -35,10 +36,10 @@ pub fn kind_of(text: &[u8], sym: Symbol) -> TokenKind {
 
 impl Cache {
     pub fn take() -> Box<Cache> {
-        CACHE.take().unwrap_or_else(|| {
+        CACHE.take().unwrap_or_else(|| apart(|| {
             let empty = Short { lo: 0, hi: 0, sym: dream_base::sym::EMPTY, kind: TokenKind::Ident };
             Box::new(Cache { short: vec![empty; 1 << SHORT_BITS].into(), long: vec![(0, dream_base::sym::EMPTY); 1 << LONG_BITS].into() })
-        })
+        }))
     }
     pub fn give_back(self: Box<Cache>) {
         CACHE.set(Some(self));
@@ -85,7 +86,9 @@ fn miss(e: &mut Short, lo: u64, hi: u64, text: &[u8]) -> (Symbol, TokenKind) {
 pub fn padded(src: &str) -> Vec<u8> {
     let mut b = BUFFER.take();
     b.clear();
-    b.reserve(src.len() + PAD);
+    if b.capacity() < src.len() + PAD {
+        apart(|| b.reserve(src.len() + PAD));
+    }
     b.extend_from_slice(src.as_bytes());
     b.extend_from_slice(&[0; PAD]);
     b
@@ -95,8 +98,9 @@ pub fn empty() -> Vec<u8> {
     b.clear();
     b
 }
-pub fn recycle(b: Vec<u8>) {
+pub fn recycle(mut b: Vec<u8>) {
     if b.capacity() <= 16 << 20 {
+        dream_ast::leave_images(&mut b);
         BUFFER.set(b);
     }
 }
