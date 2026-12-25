@@ -1,0 +1,356 @@
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:111:29
+    |
+111 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:117:9
+    |
+117 |     let t = Token { id: 1 }
+    |         ^
+...
+122 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:132:29
+    |
+132 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0504]: the result would point into `s`, which ends here
+   --> tests/fail/a_caught_failure_in_every_place.dream:143:5
+    |
+142 |     let s: String = "hello".to_string()
+    |         - local variable
+143 |     s.as_str()
+    |     ^^^^^^^^^^
+    |     |
+    |     borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:149:9
+    |
+149 |     let t = Token { id: 1 }
+    |         ^
+150 |     if xs.len == 0 { spin() else {} } else { spin() catch { End(_) => {} } }
+151 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:159:29
+    |
+159 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:165:9
+    |
+165 |     let t = Token { id: 1 }
+    |         ^
+166 |     loop { spin() catch { End(_) => break } }
+167 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:179:29
+    |
+179 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0504]: the result would point into `s`, which ends here
+   --> tests/fail/a_caught_failure_in_every_place.dream:187:5
+    |
+186 |     let s: String = "hello".to_string()
+    |         - local variable
+187 |     s.as_str()
+    |     ^^^^^^^^^^
+    |     |
+    |     borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:195:29
+    |
+195 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:201:9
+    |
+201 |     let t = Token { id: 1 }
+    |         ^
+...
+204 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:211:29
+    |
+211 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:217:9
+    |
+217 |     let t = Token { id: 1 }
+    |         ^
+...
+220 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:228:29
+    |
+228 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:234:9
+    |
+234 |     let t = Token { id: 1 }
+    |         ^
+235 |     let k = both(1, spin() catch { End(n) => n })
+236 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0504]: the result would point into `s`, which ends here
+   --> tests/fail/a_caught_failure_in_every_place.dream:244:5
+    |
+243 |     let s: String = "hello".to_string()
+    |         - local variable
+244 |     s.as_str()
+    |     ^^^^^^^^^^
+    |     |
+    |     borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:251:29
+    |
+251 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:257:9
+    |
+257 |     let t = Token { id: 1 }
+    |         ^
+258 |     spin() catch { End(_) => spin() catch { End(_) => {} } }
+259 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:266:29
+    |
+266 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0504]: the result would point into `s`, which ends here
+   --> tests/fail/a_caught_failure_in_every_place.dream:277:5
+    |
+276 |     let s: String = "hello".to_string()
+    |         - local variable
+277 |     s.as_str()
+    |     ^^^^^^^^^^
+    |     |
+    |     borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:284:29
+    |
+284 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:290:9
+    |
+290 |     let t = Token { id: 1 }
+    |         ^
+...
+294 |     0
+    |     - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:302:29
+    |
+302 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0501]: `q0` may not have a value yet
+   --> tests/fail/a_caught_failure_in_every_place.dream:310:5
+    |
+308 |     let q0: i64
+    |         -- declared here without a value
+309 |     let Err(e) = try spin() else { return 0 }
+310 |     q0
+    |     ^^
+    = give it a value on every path that reaches this use
+
+error[E0501]: `q0` may not have a value yet
+   --> tests/fail/a_caught_failure_in_every_place.dream:321:5
+    |
+316 |     let q0: i64
+    |         -- declared here without a value
+...
+321 |     q0
+    |     ^^
+    = give it a value on every path that reaches this use
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:331:14
+    |
+328 |         eat(move xs)
+    |                  -- `xs` moved here
+...
+331 |     eat(move xs)
+    |              ^^
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:341:14
+    |
+338 |         eat(move xs)
+    |                  -- `xs` moved here
+...
+341 |     eat(move xs)
+    |              ^^
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0500]: `xs` is moved again by the next iteration of the loop
+   --> tests/fail/a_caught_failure_in_every_place.dream:347:32
+    |
+347 |     for _ in 0..2 { takes(move xs) else {} }
+    |                                ^^ moved here in an earlier iteration
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0500]: `xs` is moved again by the next iteration of the loop
+   --> tests/fail/a_caught_failure_in_every_place.dream:354:26
+    |
+354 |     while try takes(move xs) is Err(_) {}
+    |                          ^^ moved here in an earlier iteration
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0500]: `t` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:363:17
+    |
+362 |     takes_token(move t) else {}
+    |                      - `t` moved here
+363 |     use_up(move t)
+    |                 ^
+    = `Token` is linear: it is consumed exactly once
+
+error[E0502]: `w` points into something that has changed
+   --> tests/fail/a_caught_failure_in_every_place.dream:373:5
+    |
+371 |     let w = v[..]
+    |             ----- `w` points into `v` since here
+372 |     grows(mut v) else {}
+    |               - `grows` may change `v` here
+373 |     w.len as i64
+    |     ^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `w` points into something that has changed
+   --> tests/fail/a_caught_failure_in_every_place.dream:382:5
+    |
+380 |     let w = h.v[..]
+    |             ------- `w` points into `h.v` since here
+381 |     let r = try h.drop_all()
+    |                 - `drop_all` may change `h.v` here
+382 |     w.len as i64
+    |     ^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0501]: `k` may not have a value yet
+   --> tests/fail/a_caught_failure_in_every_place.dream:390:5
+    |
+388 |     let k: i64
+    |         - declared here without a value
+389 |     spin() catch { End(n) => { if n > 1 { k = n } } }
+390 |     k
+    |     ^
+    = give it a value on every path that reaches this use
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:398:29
+    |
+398 |     eat(move xs) + eat(move xs)
+    |              --             ^^
+    |              |
+    |              `xs` moved here
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0500]: `xs` was moved and can no longer be used
+   --> tests/fail/a_caught_failure_in_every_place.dream:407:18
+    |
+406 |         eat(move xs)
+    |                  -- `xs` moved here
+407 |         eat(move xs)
+    |                  ^^
+    = pass `xs` without `move` if the callee only reads it, or use `xs.clone()` for a second copy
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:416:13
+    |
+416 |         let t = Token { id: 1 }
+    |             ^
+417 |         spin() else {}
+    |         -------------- still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `t` is linear and is not consumed on every path
+   --> tests/fail/a_caught_failure_in_every_place.dream:426:13
+    |
+426 |         let t = Token { id: 1 }
+    |             ^
+427 |         spin() else {}
+428 |         1
+    |         - still there when this path ends
+    = consume `t` on this path too, or right after creating it write `defer` with the call that consumes it
+
+37 errors; `dream explain E0500` tells more

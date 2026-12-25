@@ -1,0 +1,455 @@
+enum Stop { End(i64) }
+linear struct Token { id: i64 }
+fn use_up(move t: Token) { let Token { .. } = move t }
+
+@noinline
+fn spin() -> never
+    fails Stop
+{
+    fail End(1)
+}
+
+fn halt() -> never { panic("halt") }
+fn eat(move v: Vec<i64>) -> i64 { v.len as i64 }
+
+service Clock {
+    fn beat() -> never
+        fails Stop
+}
+
+struct C {}
+
+impl Clock for C {
+    fn beat(mut self) -> never
+        fails Stop
+    {
+        fail End(2)
+    }
+}
+
+fn pick(n: i64) -> i64
+    fails Stop
+{
+    if n > 100 { fail End(n) }
+    n
+}
+
+fn id<T>(move t: T) -> T { move t }
+fn later(f: once fn() -> i64) -> i64 { f() }
+fn both(a: i64, b: i64) -> i64 { a + b }
+fn opt() -> never? { None }
+struct Holder { f: move fn() -> never fails Stop }
+
+fn get(xs: [i64], i: usize) -> i64
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn run(f: once fn() -> never fails Stop) -> never
+    fails Stop
+{
+    f()?
+}
+
+fn runs<T, E>(f: once fn() -> T fails E) -> T
+    fails E
+{
+    f()?
+}
+
+fn takes(move xs: Vec<i64>) -> never
+    fails Stop
+{
+    fail End(xs.len as i64)
+}
+
+fn takes_token(move t: Token) -> never
+    fails Stop
+{
+    use_up(move t)
+    fail End(1)
+}
+
+fn fills(mut n: i64) -> never
+    fails Stop
+{
+    n = 9
+    fail End(n)
+}
+
+fn grows(mut v: Vec<i64>) -> never
+    needs Alloc
+    fails Stop
+{
+    v.push(1)
+    fail End(1)
+}
+
+fn shrinks(mut v: Vec<i64>) -> never
+    fails Stop
+{
+    v.clear()
+    fail End(1)
+}
+
+struct Hand { v: Vec<i64> }
+
+impl Hand {
+    fn drop_all(mut self) -> never
+        fails Stop
+    {
+        self.v.clear()
+        fail End(1)
+    }
+}
+
+fn let_else(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let Err(e) = try spin() else { return 0 }
+    40 + eat(move xs)
+}
+
+fn match_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    match try spin() {
+        Ok(_) => {}
+        Err(End(n)) => {}
+    }
+    40 + eat(move xs)
+}
+
+fn match_arm_all(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    match xs.len {
+        0 => spin() catch { End(_) => {} }
+        _ => spin() else {}
+    }
+    40 + eat(move xs)
+}
+
+fn match_value(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: i64 = match xs.len {
+        0 => spin() catch { End(n) => n }
+        _ => spin() catch { End(n) => n + 1 }
+    }
+    40 + eat(move xs)
+}
+
+fn if_both(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    if xs.len == 0 { spin() else {} } else { spin() catch { End(_) => {} } }
+    40 + eat(move xs)
+}
+
+fn while_cond(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var i = 0
+    while try spin() is Err(_) && i < 3 { i += 1 }
+    40 + eat(move xs)
+}
+
+fn loop_break(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    loop { spin() catch { End(_) => break } }
+    40 + eat(move xs)
+}
+
+fn loop_continue(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var i = 0
+    loop {
+        i += 1
+        if i > 3 { break }
+        spin() else { continue }
+    }
+    40 + eat(move xs)
+}
+
+fn loop_value(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: i64 = loop { spin() catch { End(n) => break n } }
+    40 + eat(move xs)
+}
+
+fn closure_body(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let g = || spin() catch { End(n) => n }
+    let k = g()
+    40 + eat(move xs)
+}
+
+fn closure_never(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let g = || spin()?
+    let r = try g()
+    40 + eat(move xs)
+}
+
+fn defer_catch(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    { defer { spin() catch { End(_) => {} } } }
+    40 + eat(move xs)
+}
+
+fn provide_catch(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    provide Clock = C {}
+    Clock.beat() catch { End(_) => {} }
+    40 + eat(move xs)
+}
+
+fn provide_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    provide Clock = C {}
+    let r = try Clock.beat()
+    40 + eat(move xs)
+}
+
+fn argument(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k = both(1, spin() catch { End(n) => n })
+    40 + eat(move xs)
+}
+
+fn argument_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k = id(try spin())
+    40 + eat(move xs)
+}
+
+fn inner_fail(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let r = try pick(spin() catch { End(n) => n })
+    40 + eat(move xs)
+}
+
+fn operand(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k = 1 + (spin() catch { End(n) => n })
+    40 + eat(move xs)
+}
+
+fn and(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k = xs.len > 0 && (spin() catch { End(n) => n > 0 })
+    40 + eat(move xs)
+}
+
+fn array(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k = [1, spin() catch { End(n) => n }]
+    40 + eat(move xs)
+}
+
+fn nested_catch(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    spin() catch { End(_) => spin() catch { End(_) => {} } }
+    40 + eat(move xs)
+}
+
+fn nested_else(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    spin() else { spin() else {} }
+    40 + eat(move xs)
+}
+
+fn block_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let r = {
+        let q = 1
+        try spin()
+    }
+    40 + eat(move xs)
+}
+
+fn option_let(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    if opt() is Some(x) { return 0 }
+    40 + eat(move xs)
+}
+
+fn option_never(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: i64 = match opt() {
+        None => 5
+        Some(x) => x
+    }
+    40 + eat(move xs)
+}
+
+fn field_fn(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let t = Holder { f: move || spin()? }
+    (t.f)() catch { End(_) => {} }
+    40 + eat(move xs)
+}
+
+fn string(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: String = "{spin() catch { End(n) => n }}"
+    40 + eat(move xs)
+}
+
+fn assign(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    var k = 0i64
+    k = spin() catch { End(n) => n }
+    k += spin() catch { End(n) => n }
+    40 + eat(move xs)
+}
+
+fn token_once(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let t = Token { id: 1 }
+    takes_token(move t) else {}
+    2
+}
+
+fn token_arm_only(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let t = Token { id: 1 }
+    spin() catch { End(_) => use_up(move t) }
+    2
+}
+
+fn token_arm_break(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let t = Token { id: 1 }
+    loop { spin() catch { End(_) => { break } } }
+    use_up(move t)
+    2
+}
+
+fn init_in_arm(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: i64
+    spin() catch { End(n) => { k = n + 3 } }
+    k
+}
+
+fn init_in_else(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    let k: i64
+    spin() else { k = 4 }
+    k
+}
+
+fn fact_keeps(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    if xs.len == 0 { return 0 }
+    spin() else {}
+    get(xs, 0)
+}
+
+fn spawn_ok(move xs: Vec<i64>) -> i64
+    needs Alloc, Io
+{
+    let t = Io.spawn(|| spin()?)
+    let r = try Io.wait(move t)
+    eat(move xs)
+}
+
+fn return_in_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    if xs.len < 5 { let r = try pick(return 7) }
+    0
+}
+
+fn ends_in_try(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    if xs.len > 5 {
+        let r = try pick(halt())
+    }
+    0
+}
+
+fn really_ends(move xs: Vec<i64>) -> i64
+    needs Alloc
+{
+    if xs.len > 5 {
+        let k: i64 = both(1, halt())
+        eat(move xs)
+    }
+    0
+}
+
+fn main()
+    needs Alloc, Out, Io
+{
+    Out.println("let_else {let_else([1, 2])}")
+    Out.println("match_try {match_try([1, 2])}")
+    Out.println("match_arm_all {match_arm_all([1, 2])}")
+    Out.println("match_value {match_value([1, 2])}")
+    Out.println("if_both {if_both([1, 2])}")
+    Out.println("while_cond {while_cond([1, 2])}")
+    Out.println("loop_break {loop_break([1, 2])}")
+    Out.println("loop_continue {loop_continue([1, 2])}")
+    Out.println("loop_value {loop_value([1, 2])}")
+    Out.println("closure_body {closure_body([1, 2])}")
+    Out.println("closure_never {closure_never([1, 2])}")
+    Out.println("defer_catch {defer_catch([1, 2])}")
+    Out.println("provide_catch {provide_catch([1, 2])}")
+    Out.println("provide_try {provide_try([1, 2])}")
+    Out.println("argument {argument([1, 2])}")
+    Out.println("argument_try {argument_try([1, 2])}")
+    Out.println("inner_fail {inner_fail([1, 2])}")
+    Out.println("operand {operand([1, 2])}")
+    Out.println("and {and([1, 2])}")
+    Out.println("array {array([1, 2])}")
+    Out.println("nested_catch {nested_catch([1, 2])}")
+    Out.println("nested_else {nested_else([1, 2])}")
+    Out.println("block_try {block_try([1, 2])}")
+    Out.println("option_let {option_let([1, 2])}")
+    Out.println("option_never {option_never([1, 2])}")
+    Out.println("field_fn {field_fn([1, 2])}")
+    Out.println("string {string([1, 2])}")
+    Out.println("assign {assign([1, 2])}")
+    Out.println("token_once {token_once([1, 2])}")
+    Out.println("token_arm_only {token_arm_only([1, 2])}")
+    Out.println("token_arm_break {token_arm_break([1, 2])}")
+    Out.println("init_in_arm {init_in_arm([1, 2])}")
+    Out.println("init_in_else {init_in_else([1, 2])}")
+    Out.println("fact_keeps {fact_keeps([1, 2])}")
+    Out.println("spawn_ok {spawn_ok([1, 2])}")
+    Out.println("return_in_try {return_in_try([1, 2])}")
+    Out.println("ends_in_try {ends_in_try([1, 2])}")
+    Out.println("really_ends {really_ends([1, 2])}")
+}
