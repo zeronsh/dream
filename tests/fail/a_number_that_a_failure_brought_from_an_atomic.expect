@@ -1,0 +1,12 @@
+error[E0700]: cannot prove what `get` requires
+  --> tests/fail/a_number_that_a_failure_brought_from_an_atomic.dream:23:27
+   |
+17 |     requires i < xs.len
+   |              ---------- required here
+...
+23 |     if look(a) < xs.len { get(xs, look(a)) } else { 0 }
+   |                           ^^^^^^^^^^^^^^^^
+   = missing: `look(a) < xs.len`
+   = counterexample, as far as is known here: look(a) = 1, xs.len = 1
+
+1 error; `dream explain E0700` tells more

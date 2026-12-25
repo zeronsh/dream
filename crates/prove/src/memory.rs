@@ -415,7 +415,7 @@ fn leaves_early(b: &Body, e: ExprId) -> bool {
 impl<'p> Shared<'p> {
     fn loses(&self, d: DefId, targs: Tys, bounds: &[Bound], seen: &mut FxHashSet<(DefId, Tys)>) -> Loses {
         let sig = self.p.fns.get(&d);
-        if sig.is_some_and(|s| s.ret == Ty::NEVER) {
+        if sig.is_some_and(FnSig::ends) {
             return Loses::Nothing;
         }
         let typed = seen.len() < MOST_FOLLOWED && (!targs.is_empty() || sig.is_some_and(|s| s.generics.params.is_empty()));

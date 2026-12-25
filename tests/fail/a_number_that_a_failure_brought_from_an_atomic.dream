@@ -1,0 +1,29 @@
+use std.sync.Atomic
+
+enum Stop { End(usize) }
+
+fn peeks(a: Atomic<usize>) -> never
+    fails Stop
+{
+    fail End(a.load())
+}
+
+fn look(a: Atomic<usize>) -> usize {
+    let r = try peeks(a)
+    if r is Err(End(n)) { n } else { 0 }
+}
+
+fn get(xs: [u8], i: usize) -> u8
+    requires i < xs.len
+{
+    xs[i]
+}
+
+fn pick(a: Atomic<usize>, xs: [u8]) -> u8 {
+    if look(a) < xs.len { get(xs, look(a)) } else { 0 }
+}
+
+fn main() needs Alloc, Out {
+    let a: Atomic<usize> = Atomic.new(3)
+    Out.println("{pick(a, [1, 2, 3, 4])}")
+}
