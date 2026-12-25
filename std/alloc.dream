@@ -54,6 +54,7 @@ const MOST_NEEDED: usize = if usize.BITS == 64 { 1 << 48 } else { 1 << 31 }
 const LARGEST: usize = if usize.BITS == 64 { 1 << 46 } else { 1 << 30 }
 const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
+const ALONE: usize = if on_wasm() || on_windows() || on_bare() { DEDICATED } else { 262144 }
 const LARGEST_KEPT: usize = 4194304
 const LARGE_PAGE: usize = 2097152
 const SMALL_PAGE: usize = 16384
@@ -319,13 +320,14 @@ impl Arena {
             return int_to_ptr<u8>(line)
         }
         let needed = size + align + CHUNK_HEADER
-        if needed >= DEDICATED && self.chunk.at != 0 {
+        if stands_alone(size, align) && self.chunk.at != 0 {
             self.added += 1
             return add_dedicated(self.chunk.link(), needed, align, self.extra(), self.added)
         }
         let step = self.step & ~1
         let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
-        let (at, bytes) = take_chunk(wanted, wanted, true)
+        let used = if wanted <= LARGE_PAGE { min(wanted, FIRST_CHUNK) } else { wanted }
+        let (at, bytes) = take_chunk(wanted, used, true)
         self.added += 1
         let chunk = write_header(at, self.chunk, bytes, 0, self.added)
         self.enter(chunk, bytes)
@@ -454,7 +456,10 @@ impl Arena {
         ensures carried(result, p, old)
     {
         if new > LARGEST { out_of_memory(new) }
-        if old >= DEDICATED && align <= CHUNK_HEADER && self.find_dedicated(p) is Some(found) {
+        if stands_alone(old, align) &&
+            align <= CHUNK_HEADER &&
+            self.find_dedicated(p) is Some(found)
+        {
             let bytes = dedicated_size_for(new + CHUNK_HEADER)
             if bytes <= found.chunk.bytes() || bytes > LARGEST_KEPT || !has_chunk(bytes) {
                 return grow_dedicated(found, new)
@@ -496,7 +501,7 @@ impl Arena {
         }
         if at > self.chunk.at && at < self.pos {
             self.bury(at, at +% size)
-        } else if size >= DEDICATED {
+        } else if stands_alone(size, 4096) {
             self.free_dedicated(p)
         }
     }
@@ -596,7 +601,7 @@ impl Alloc for Arena {
         let untouched = if self.chunk.at != before.at {
             begins_new(self.chunk.at, p)
         } else {
-            size >= DEDICATED && begins_new(self.chunk.next().at, p)
+            stands_alone(size, align) && begins_new(self.chunk.next().at, p)
         }
         if !untouched { ptr_set(p, 0, size) }
         p
@@ -620,6 +625,9 @@ fn room_for(size: usize) -> usize
 {
     max((size +% 7) & ~7, SMALLEST_HOLE)
 }
+
+@inline
+fn stands_alone(size: usize, align: usize) -> bool { size +% align +% CHUNK_HEADER >= ALONE }
 
 @inline
 fn edge_for(size: usize, align: usize) -> usize {
