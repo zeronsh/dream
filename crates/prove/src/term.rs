@@ -735,7 +735,7 @@ impl Arena {
         let (ra, rb) = (self.range(a), self.range(b));
         let (mut lo, mut hi) = (NEG_INF, INF);
         if rb.0 > 0 {
-            let q = |x: i128, open: i128| if x == open { [x, x] } else { [rb.0, rb.1].map(|d| if d == INF { 0 } else { x / d }) };
+            let q = |x: i128, open: i128| if x == open { [x, x] } else { [x / rb.0, if rb.1 == INF { 0 } else { x / rb.1 }] };
             let (least, most) = (q(ra.0, NEG_INF), q(ra.1, INF));
             lo = least[0].min(least[1]);
             hi = most[0].max(most[1]);
@@ -1791,6 +1791,19 @@ mod tests {
         let minus = ar.neg(x);
         let left = ar.rem(minus, by);
         assert_eq!(ar.range(left), (NEG_INF, 0));
+    }
+    #[test]
+    fn a_part_that_is_one_only_at_the_edge() {
+        let mut ar = Arena::new();
+        let x = ar.sym(K::int(IntTy::U64), Symbol::intern("x"));
+        let [u, v] = ["u", "v"].map(|n| ar.sym(K::NAT, Symbol::intern(n)));
+        let (u, v) = (ar.add_k(u, 1 << 126), ar.add_k(v, 1 << 126));
+        let by = ar.add(u, v);
+        let less = ar.scale(-(1 << 63), x);
+        let less = ar.add_k(less, 1 - (1 << 63));
+        assert_eq!((ar.range(less).0, ar.range(by).0), (-INF, INF));
+        let part = ar.div(less, by);
+        assert_eq!(ar.range(part), (-1, 0));
     }
     #[test]
     fn less_than_the_largest_number_by_nothing() {

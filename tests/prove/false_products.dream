@@ -48,3 +48,8 @@ law left_of_a_negative_product {
     any x: u64, y: u64, z: u64, w: u64, u: u64, v: u64
     0 - (0 - x * y) % (z * w + 1) < (u + HALF * HALF / 2) * (v + HALF * HALF / 2) * 2
 }
+
+law no_part_of_the_largest {
+    any x: u64, y: u32, u: u64, v: u64, w: u64, z: u64
+    (0 - HALF * HALF / 2 * x - (y as u64) - (HALF * HALF / 2 - HALF)) / ((u + HALF * HALF / 2) * (v + HALF * HALF / 2) + (w + HALF * HALF / 2) * (z + HALF * HALF / 2) - 1) == 0
+}
