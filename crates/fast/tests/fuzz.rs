@@ -3,8 +3,8 @@
 mod common;
 use common::BACKENDS;
 use dream_interp::diff::{Campaign, Source, check_natives, check_natives_after, sees_addresses};
-use dream_interp::fuzz::Case;
-use dream_ir::Module;
+use dream_interp::fuzz::{Case, machine_hashes, machine_knows};
+use dream_ir::{Function, Inst, Module};
 use dream_opt::optimize;
 
 fn setting(name: &str, default: u64) -> u64 {
@@ -23,8 +23,15 @@ fn count(default: u64) -> u64 {
 fn plain(c: &Case) -> Result<(), String> {
     check_natives(c, BACKENDS)
 }
+fn has_its_instructions(f: &Function) -> bool {
+    f.insts.iter().all(|n| match n.op {
+        Inst::Digest(op, x, _) => machine_knows(op, f.ty(x)),
+        Inst::Sha(op, ..) => machine_hashes().contains(&op),
+        _ => true,
+    })
+}
 fn is_known(c: &Case) -> bool {
-    !sees_addresses(&c.module) && Source::Corners.expected(c).is_ok()
+    !sees_addresses(&c.module) && c.module.bodies.iter().flatten().all(has_its_instructions) && Source::Corners.expected(c).is_ok()
 }
 fn for_the_host(m: &mut Module) {
     optimize(m, &common::options());
