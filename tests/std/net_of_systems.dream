@@ -1,6 +1,7 @@
 use std.address.{Address, Ip}
 use std.alloc.SharedArena
 use std.cores.Cores
+use std.intrinsics.on_macos
 use std.net.{Handle, Listener, OsNet, Post, Setting, Socket}
 use std.os.{File, IoError, OsFs}
 use std.process.OsProc
@@ -359,7 +360,7 @@ fn read_before_there_is_room()
 {
     let (near, far) = Net.pair()?
     defer { Net.close(move near); Net.close(move far) }
-    let much = [1u8].repeat(80_000)
+    let much = [1u8].repeat(if on_macos() { 7_000 } else { 80_000 })
     expect Net.write(near, much)? == much.len
     var block = [0u8; 64]
     expect Io.within(millis(1), || Net.read(near, mut block)?)? is None
@@ -439,6 +440,55 @@ test "a write that waits for a peer that has finished ends at its deadline" {
             expect ended is None
         }
     }
+}
+
+fn has_no_room(socket: Socket)
+    needs Net, Io
+    fails IoError, Cancelled
+{
+    let much = [1u8; 100_000]
+    let ended = Io.within(millis(20), || { loop { Net.write(socket, much)? } })?
+    expect ended is None
+}
+
+fn have_no_room(path: str)
+    needs Net, Io
+    fails IoError, Cancelled
+{
+    let (one, other) = Net.pair()?
+    defer { Net.close(move one); Net.close(move other) }
+    has_no_room(one)?
+    has_no_room(other)?
+    for is_local in [false, true] {
+        let door = if is_local { Net.listen_at(path)? } else { Net.listen(Address.local(0))? }
+        defer Net.unlisten(move door)
+        let near = if is_local {
+            Net.connect_at(path)?
+        } else {
+            Net.connect(Net.listens_at(door)?)?
+        }
+        defer Net.close(move near)
+        let far = Net.accept(door)?
+        defer Net.close(move far)
+        has_no_room(near)?
+        has_no_room(far)?
+    }
+}
+
+test "a write into a socket without room ends at its deadline, whatever way the socket came" {
+    if on_windows() { return }
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        for by_epoll in [false, true] {
+            provide Io = if by_epoll { TaskIo.on_epoll() } else { TaskIo.new() }
+            provide Net = OsNet {}
+            have_no_room("{root}/door")?
+        }
+        provide Io = Cores.new(2)
+        provide Alloc = SharedArena.new()
+        provide Net = OsNet {}
+        have_no_room("{root}/door")?
+    })?
 }
 
 test "a file for a peer that has ended its side and reads nothing waits quietly" {
