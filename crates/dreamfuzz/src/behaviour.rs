@@ -46,6 +46,10 @@ impl Behaviour {
         let bare = |l: &str| if l.starts_with("panic: ") { l.rsplit_once(" at ").map_or(l, |x| x.0).to_owned() } else { l.to_owned() };
         Behaviour { stderr: text.lines().map(bare).collect::<Vec<_>>().join("\n").into_bytes(), ..self.clone() }
     }
+    fn differs_by_places_in_std(&self, other: &Behaviour) -> bool {
+        let names_std = |b: &Behaviour| String::from_utf8_lossy(&b.stderr).lines().any(|l| l.starts_with("panic: ") && l.contains(" at std/"));
+        names_std(self) != names_std(other) && self.without_places().stderr == other.without_places().stderr
+    }
     pub fn difference(&self, other: &Behaviour) -> Option<Difference> {
         let ends_alike = match (&self.end, &other.end) {
             (End::Trap(code), End::Exit(PANICKED)) => other.trap_said().starts_with(reason(*code)),
@@ -57,9 +61,24 @@ impl Behaviour {
         if self.stdout != other.stdout {
             return Some(first_other_line("stdout", &self.stdout, &other.stdout));
         }
-        if !matches!(self.end, End::Trap(_)) && self.stderr != other.stderr {
+        if !matches!(self.end, End::Trap(_)) && self.stderr != other.stderr && !self.differs_by_places_in_std(other) {
             return Some(first_other_line("stderr", &self.stderr, &other.stderr));
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_is_the_same_when_one_of_two_names_its_place_in_std() {
+        let said = |stderr: &str| Behaviour { stdout: vec![], stderr: stderr.into(), end: End::Exit(PANICKED) };
+        let (ours, of_std) = (said("panic: nobody comes at a.dream:7:5\n"), said("panic: nobody comes at std/rt.dream:82:5\n"));
+        assert!(ours.difference(&of_std).is_none() && of_std.difference(&ours).is_none());
+        assert!(ours.difference(&said("panic: nobody comes at a.dream:8:5\n")).is_some());
+        assert!(ours.difference(&said("panic: somebody comes at std/rt.dream:82:5\n")).is_some());
+        assert!(of_std.difference(&said("panic: nobody comes at std/rt.dream:83:5\n")).is_some());
     }
 }
