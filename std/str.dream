@@ -4,8 +4,8 @@ use std.cpu.is_known_newer_cpu
 use std.float.{digits, digits_in, eight_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
-    ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr, simd_shuffle_bytes, slice_from_raw,
-    slice_ptr, str_bytes, str_from_bytes
+    on_wasm, ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr, simd_shuffle_bytes,
+    slice_from_raw, slice_ptr, str_bytes, str_from_bytes
 }
 use std.memory.ready
 use std.num.Int
@@ -1216,6 +1216,18 @@ fn check_utf8(b: [u8], from: usize) -> (usize, bool)
         let (end, is_right) = check_wide(b, from)
         if !is_right { return (end, false) }
         i = end
+    }
+    if on_wasm() {
+        let pairs = pairs<16>()
+        var wrong: Simd<u8, 16> = Simd.splat(0)
+        while b.len - i >= 16
+            invariant 3 <= i && i <= b.len
+        {
+            let (before, here) = (simd_load<u8, 16>(p.add(i - 3)), simd_load<u8, 16>(p.add(i)))
+            if (before | here).mask() != 0 { wrong = wrong | mistakes(pairs, p.add(i - 3)) }
+            i += 16
+        }
+        return (i, wrong.lanes_eq(Simd.splat(0)).mask() == 0xffff)
     }
     let pairs = pairs<32>()
     var wrong: Simd<u8, 32> = Simd.splat(0)
