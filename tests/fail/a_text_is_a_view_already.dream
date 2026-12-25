@@ -1,0 +1,10 @@
+fn words(text: str) -> Vec<str>
+    needs Alloc
+{
+    var found: Vec<str> = []
+    for w in text.split(' ') { found.push(w.as_str()) }
+    found.push(text.as_str)
+    found
+}
+
+fn main() {}

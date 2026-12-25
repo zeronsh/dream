@@ -1,0 +1,17 @@
+error[E0112]: `str` has no field or method `as_str`
+ --> tests/fail/a_text_is_a_view_already.dream:5:45
+  |
+5 |     for w in text.split(' ') { found.push(w.as_str()) }
+  |                                             ^^^^^^
+  = it is a `str` already
+  = try: for w in text.split(' ') { found.push(w) }
+
+error[E0112]: `str` has no field or method `as_str`
+ --> tests/fail/a_text_is_a_view_already.dream:6:21
+  |
+6 |     found.push(text.as_str)
+  |                     ^^^^^^
+  = it is a `str` already
+  = try: found.push(text)
+
+2 errors; `dream explain E0112` tells more

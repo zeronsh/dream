@@ -432,6 +432,14 @@ impl<'a> Fcx<'a> {
                 _ => d,
             });
         }
+        if t == Ty::STR && name.sym.as_str() == "as_str" && !on_type {
+            let d = d.note("it is a `str` already");
+            let called = Span::new(name.span.lo - 1, name.span.hi + if given.is_some() { 2 } else { 0 });
+            return self.diags.push(if [".as_str()", ".as_str"].contains(&self.cx.sm.text(called)) { d.replace(called, "") } else { d });
+        }
+        if name.sym.as_str() == "into_iter" && !on_type && self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == "iter") {
+            return self.diags.push(d.note("`.iter()` goes through what it holds").replace(name.span, "iter"));
+        }
         if word.is_none()
             && let Some((o, _)) = t.as_adt()
             && !self.cx.in_std(o)
