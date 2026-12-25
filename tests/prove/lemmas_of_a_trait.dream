@@ -1,0 +1,104 @@
+trait Few {
+    ghost fn f(self, x: usize) -> usize
+    ghost fn small(self, x: usize)
+        ensures self.f(x) < 5
+}
+ghost fn as_a_call<G: Few>(g: G, x: usize) ensures g.f(x) < 5 { g.small(x) }
+ghost fn as_a_reason<G: Few>(g: G, x: usize) { assert g.f(x) < 5 by g.small(x) }
+ghost fn for_each<G: Few>(g: G) { assert forall x in 0..9: g.f(x) < 5 by g.small(x) }
+fn in_a_program<G: Few>(g: G, x: usize) { assert g.f(x) < 5 by g.small(x) }
+
+struct Three { }
+impl Few for Three {
+    ghost fn f(self, x: usize) -> usize { 3 }
+    ghost fn small(self, x: usize) { }
+}
+fn known(t: Three, x: usize) { assert t.f(x) < 5 by t.small(x) }
+
+trait Kept {
+    ghost fn f(self, x: usize) -> usize
+    ghost fn small(self, x: usize)
+        ensures self.f(x) < 5
+}
+struct Seven { }
+impl Kept for Seven {
+    ghost fn f(self, x: usize) -> usize { 7 }
+    ghost fn small(self, x: usize) { }
+}
+
+trait Given {
+    ghost fn f(self, x: usize) -> usize
+        ensures result < 5
+}
+struct Same { }
+impl Given for Same {
+    ghost fn f(self, x: usize) -> usize { x }
+}
+ghost fn of_a_result<G: Given>(g: G, x: usize) { assert g.f(x) < 5 }
+
+trait Asks {
+    ghost fn f(self, x: usize) -> usize
+    ghost fn small(self, x: usize)
+        requires x < 10
+        ensures self.f(x) < 5
+}
+struct Six { }
+impl Asks for Six {
+    ghost fn f(self, x: usize) -> usize { if x < 10 { 3 } else { 7 } }
+    ghost fn small(self, x: usize) { }
+}
+struct Five { }
+impl Asks for Five {
+    ghost fn f(self, x: usize) -> usize { if x < 5 { 3 } else { 7 } }
+    ghost fn small(self, x: usize)
+        requires x < 5
+    { }
+}
+ghost fn asked<G: Asks>(g: G, x: usize) requires x < 10 ensures g.f(x) < 5 { g.small(x) }
+ghost fn not_asked<G: Asks>(g: G, x: usize) { g.small(x) }
+
+trait Round {
+    ghost fn f(self, x: usize) -> usize
+    ghost fn small(self, x: usize)
+        ensures self.f(x) < 5
+}
+ghost fn there<G: Round>(g: G, x: usize) ensures g.f(x) < 5 { g.small(x) }
+struct Ring { }
+impl Round for Ring {
+    ghost fn f(self, x: usize) -> usize { 7 }
+    ghost fn small(self, x: usize) { there(self, x) }
+}
+trait Again {
+    ghost fn f(self, x: usize) -> usize
+    ghost fn small(self, x: usize)
+        ensures self.f(x) < 5
+}
+ghost fn back<G: Again>(g: G, x: usize) ensures g.f(x) < 5 {
+    assert g.f(x) < 5 by g.small(x)
+}
+struct Loop { }
+impl Again for Loop {
+    ghost fn f(self, x: usize) -> usize { 7 }
+    ghost fn small(self, x: usize) {
+        assert self.f(x) < 5 by back(self, x)
+    }
+}
+
+trait Next { ghost fn f(self, x: usize) -> usize }
+struct More { }
+impl Next for More { ghost fn f(self, x: usize) -> usize { x + 1 } }
+ghost fn has_no_bound<G: Next>(g: G, x: usize) ensures g.f(x) <= usize.MAX { }
+
+trait Down {
+    ghost fn f(self, x: usize) -> usize
+    ghost fn small(self, x: usize)
+        ensures self.f(x) == 0
+}
+ghost fn lower<G: Down>(g: G, x: usize) ensures x == 0 || g.f(x - 1) == 0 { if x > 0 { g.small(x - 1) } }
+struct Less { }
+impl Down for Less {
+    ghost fn f(self, x: usize) -> usize { if x == 0 { 0 } else { self.f(x - 1) } }
+    ghost fn small(self, x: usize) { lower(self, x) }
+}
+
+fn main() {}

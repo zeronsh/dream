@@ -78,7 +78,7 @@ impl<'a> Fcx<'a> {
         let states = |d: DefId| self.cx.p.defs[d].kind == DefKind::Law || self.cx.p.fns[&d].flavor == FnFlavor::Ghost;
         let ok = match kind {
             ExprKind::Error => true,
-            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => states(def),
+            ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, .. } => states(def),
             _ => false,
         };
         if !ok {

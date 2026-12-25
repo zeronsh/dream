@@ -1282,16 +1282,22 @@ impl<'p> Ops<'p> {
         if sig.flavor != FnFlavor::Ghost {
             self.array_len(r, ret);
         }
-        if sig.flavor == FnFlavor::Ghost && self.depth < 3 && args.iter().all(|a| self.closed(*a)) && !self.ghost_calls && self.keeps_promise(def, targs, self.depth == 0) {
-            let mark = self.side.len();
-            let f = self.promise(def, targs, args, r);
-            self.side.truncate(mark);
-            let path = if self.family.contains(&def) { self.path.clone() } else { vec![] };
-            let path = self.ar.and(&path);
-            let f = self.ar.implies(path, f);
-            self.fact(f);
+        if sig.flavor == FnFlavor::Ghost && self.may_be_told(args) && self.keeps_promise(def, targs, self.depth == 0) {
+            self.told(def, targs, args, r, self.family.contains(&def));
         }
         r
+    }
+    fn may_be_told(&self, args: &[T]) -> bool {
+        self.depth < 3 && !self.ghost_calls && args.iter().all(|a| self.closed(*a))
+    }
+    fn told(&mut self, def: DefId, targs: Tys, args: &[T], result: T, only_here: bool) {
+        let mark = self.side.len();
+        let f = self.promise(def, targs, args, result);
+        self.side.truncate(mark);
+        let path = if only_here { self.path.clone() } else { vec![] };
+        let path = self.ar.and(&path);
+        let f = self.ar.implies(path, f);
+        self.fact(f);
     }
     fn reads_memory(&self, def: DefId, targs: Tys) -> bool {
         let shows = |t: Ty| crate::shared::shows_contents(self.sh.p, t, &mut dream_base::FxHashSet::default());
@@ -1299,13 +1305,17 @@ impl<'p> Ops<'p> {
         !self.sh.p.states_of_memory(def) && (!is_said && !self.sh.info(def).deterministic || self.sh.p.fns.get(&def).is_some_and(|s| s.params.iter().any(|q| shows(q.ty.subst(targs)))))
     }
     fn keeps_promise(&mut self, def: DefId, targs: Tys, smaller: bool) -> bool {
+        self.each_keeps_promise(def, targs, &[def], smaller)
+    }
+    fn each_keeps_promise(&mut self, def: DefId, targs: Tys, runs: &[DefId], smaller: bool) -> bool {
         let fine = match self.proving {
-            Some(_) if self.family.contains(&def) => smaller && self.in_body,
-            Some(p) => !self.sh.reaches(def, p),
+            Some(_) if runs.iter().any(|d| self.family.contains(d)) => smaller && self.in_body,
+            Some(p) => !runs.iter().any(|d| self.sh.reaches(*d, p)),
             None => true,
         };
         let p = self.sh.p;
-        fine && self.watch.is_none() && p.fns.get(&def).is_none_or(|s| self.orders_are_kept(&s.generics.bounds, targs)) && (!self.sh.info(def).recursive || crate::law::terminates(self.sh, def))
+        let ends = |d: &DefId| !self.sh.info(*d).recursive || crate::law::terminates(self.sh, *d);
+        fine && self.watch.is_none() && runs.iter().all(ends) && p.fns.get(&def).is_none_or(|s| self.orders_are_kept(&s.generics.bounds, targs))
     }
     fn promise(&mut self, def: DefId, targs: Tys, args: &[T], result: T) -> T {
         let mut all = vec![];
@@ -1484,8 +1494,17 @@ impl<'p> Ops<'p> {
             self.takes_over(r, ret, args);
             return r;
         }
-        let k = self.kind(ret);
-        self.app(Key::Fn(method, args_ty), args, k)
+        let sig = &p.fns[&method];
+        let is_ghost = sig.flavor == FnFlavor::Ghost;
+        let k = if is_ghost { self.math_kind(ret) } else { self.kind(ret) };
+        let r = self.app(Key::Fn(method, args_ty), args, k);
+        if is_ghost && sig.has_contracts && self.may_be_told(args) {
+            let runs = self.sh.may_run(method, args_ty);
+            if self.each_keeps_promise(method, args_ty, &runs, self.depth == 0) {
+                self.told(method, args_ty, args, r, runs.iter().any(|d| self.family.contains(d)));
+            }
+        }
+        r
     }
 }
 

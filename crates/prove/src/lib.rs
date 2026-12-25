@@ -342,7 +342,7 @@ impl<'p> Prover<'p> {
             out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together"));
             return;
         }
-        let proves = !body.ensures.is_empty() || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
+        let proves = !body.ensures.is_empty() || sh.contracts(def, &[]).iter().any(|s| s.def != def) || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
         if !proves && !(sh.speaks_of_parts(body) && shared::simple(body, body.value.0, true)) {
             return;
         }

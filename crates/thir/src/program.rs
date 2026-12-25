@@ -750,7 +750,11 @@ impl Program {
         let parent = self.defs[def].parent;
         let im = self.impls.get(&parent)?;
         let name = self.defs[def].name;
-        let own_args = |targs: Tys| targs.get(im.generics.params.len()..).unwrap_or(&[]);
+        let shared = im.generics.params.len();
+        let own: Vec<Ty> = match targs.get(shared..) {
+            Some(own) if !targs.is_empty() => own.to_vec(),
+            _ => self.fns.get(&def)?.generics.params.iter().enumerate().skip(shared).map(|(i, q)| Ty::param(i as u32, q.name)).collect(),
+        };
         let subst = |t: Ty| if targs.is_empty() { t } else { t.subst(targs) };
         match im.of {
             ImplOf::Inherent => None,
@@ -758,13 +762,13 @@ impl Program {
                 let m = self.trait_method(t.def, name)?;
                 let mut v = vec![subst(im.ty)];
                 v.extend(t.args.iter().map(|x| subst(*x)));
-                v.extend_from_slice(own_args(targs));
+                v.extend_from_slice(&own);
                 Some((m, crate::intern_tys(&v)))
             }
             ImplOf::Service(s, a) => {
                 let m = self.services.get(&s)?.methods.iter().find(|m| m.0 == name)?.1;
                 let mut v: Vec<Ty> = a.iter().map(|x| subst(*x)).collect();
-                v.extend_from_slice(own_args(targs));
+                v.extend_from_slice(&own);
                 Some((m, crate::intern_tys(&v)))
             }
         }
