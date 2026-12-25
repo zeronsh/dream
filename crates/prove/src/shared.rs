@@ -774,7 +774,7 @@ impl Own {
             match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.states_of_memory(def) => doing.unsteady = true,
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => {
-                    let ends = matches!(e.kind, ExprKind::Call { .. }) && sh.p.fns.get(&def).is_some_and(|s| s.ret == Ty::NEVER);
+                    let ends = matches!(e.kind, ExprKind::Call { .. }) && sh.p.fns.get(&def).is_some_and(FnSig::ends);
                     if seen.insert((def, ends)) {
                         next.push(if ends { Next::Ends(def) } else { Next::Goes(def) });
                     }

@@ -307,6 +307,12 @@ pub struct FnSig {
     pub c: Option<CFn>,
     pub place: Option<Box<(Symbol, u64)>>,
 }
+impl FnSig {
+    pub fn ends(&self) -> bool {
+        let mut calls = |t: Ty| matches!(t.kind(), TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Any(_) | TyKind::Param(..) | TyKind::Assoc { .. });
+        self.ret == Ty::NEVER && self.fails.is_empty() && !self.params.iter().any(|p| p.ty.any(&mut calls))
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Moment {
     #[default]
