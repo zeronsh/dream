@@ -30,7 +30,7 @@ impl Change {
     }
 }
 
-const FOR_LOOPS: [(&str, usize); 8] = [("loops-early", 1), ("loops", 1), ("hoist-calls", 1), ("join-nests", 2), ("settle-states", 1), ("leap", 1), ("split-known-states", 1), ("split-states", 1)];
+const FOR_LOOPS: [(&str, usize); 10] = [("part-loops", 1), ("join-states", 1), ("loops-early", 1), ("loops", 1), ("hoist-calls", 1), ("join-nests", 2), ("settle-states", 1), ("leap", 1), ("split-known-states", 1), ("split-states", 1)];
 
 #[derive(Clone, Copy)]
 pub struct Pass {
@@ -176,6 +176,9 @@ impl<'a> Body<'a> {
             return false;
         }
         if p.name == "promote" && self.f.slots.is_empty() {
+            return false;
+        }
+        if p.name == crate::abreast::ABREAST.name && self.cpu().vector_bytes() < crate::abreast::LEAST_VECTOR {
             return false;
         }
         if FOR_LOOPS.iter().any(|(name, least)| *name == p.name && self.loops().loops.len() < *least) {

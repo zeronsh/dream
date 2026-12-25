@@ -2865,7 +2865,8 @@ std.sort.scatter: inside(ptr_add(to, at as usize), 1)
 std.sort.scatter: within(to, at as usize)
 std.sort.sort_as: aligned(ptr_to_int(p))
 std.sort.sort_as: lent(ptr_cast(p), n)
-std.sort.sort_beside: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
+std.sort.sort_astray: lent(nth(aside, 0), min(astray, n))
+std.sort.sort_beside: Space keeps `inside(at, size) && mine(at, size)` when passed
 std.sort.sort_beside: lent(all, n)
 std.sort.sort_digits: room(space, few() + SPARE)
 std.sort.sort_few: room(p, n)

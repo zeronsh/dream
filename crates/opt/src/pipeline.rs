@@ -153,13 +153,14 @@ pub fn prepare(cx: &ModCx, id: FuncId, f: Function) -> Function {
 
 pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Function {
     let mut b = Body::after(cx, id, f, if was_prepared { TIDY } else { SCALAR });
-    if was_prepared && summarize::calls_itself(&b) && b.run(tail::TAIL_RECURSION) {
+    let calls_itself = summarize::calls_itself(&b);
+    if was_prepared && calls_itself && b.run(tail::TAIL_RECURSION) {
         b.run_all(SCALAR);
     }
     if was_prepared && !b.loops().loops.is_empty() {
         b.run_all(KNOWN);
     }
-    if b.run(inline::UNFOLD) {
+    if calls_itself && b.run(inline::UNFOLD) {
         b.run_all(SCALAR);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {

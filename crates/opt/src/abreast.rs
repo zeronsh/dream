@@ -4,6 +4,8 @@ use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::*;
 
+pub const LEAST_VECTOR: u32 = 32;
+
 pub const ABREAST: Pass = Pass { name: "abreast", run };
 
 const WIDTHS: [u32; 2] = [64, 32];
@@ -58,7 +60,7 @@ fn vector_store(f: &Function, i: InstId) -> Option<Type> {
 
 fn run(body: &mut Body) -> Change {
     let widest = body.cx.opts.cpu.vector_bytes();
-    if widest < 32 || body.f.attrs.scalar {
+    if widest < LEAST_VECTOR || body.f.attrs.scalar {
         return Change::None;
     }
     let cfg = body.cfg();
