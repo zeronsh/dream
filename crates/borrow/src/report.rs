@@ -360,6 +360,12 @@ impl<'a> Checker<'a> {
         {
             d.notes.push(format!("or say in the signature of `{callee}` what its error looks at, as in `fails .. from self`: then it holds nothing from `Alloc`"));
         }
+        if let Token::Loan { .. } = self.s.tokens.all[t as usize]
+            && let Some(callee) = self.fails_from_anywhere(e)
+            && let [d] = &mut self.diags[known..]
+        {
+            d.notes.push(format!("or say in the signature of `{callee}` what its error looks at: `fails .. from ()` when it only holds texts that are written in the program"));
+        }
     }
     fn fails_from_anywhere(&self, e: ExprId) -> Option<Symbol> {
         let ExprKind::Propagate { call, .. } = self.b.exprs[e].kind else { return None };

@@ -147,8 +147,9 @@ impl Parser<'_> {
         let mut names = vec![];
         if self.at(LParen) {
             if self.nth(1).kind == RParen {
-                self.bump();
-                return self.unexpected("the name of a parameter");
+                let open = self.bump().span();
+                let span = open.to(self.bump().span());
+                return Ok(self.ast.idents.extend([Name { sym: sym::EMPTY, span }]));
             }
             self.delimited(LParen, false, |p| p.ident(), |_, name| names.push(name))?;
         } else {

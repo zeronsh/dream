@@ -1,0 +1,46 @@
+enum Bad { Damaged(str), Full }
+
+fn put(name: str, n: i32) -> i32
+    fails Bad from ()
+{
+    if n > 3 { fail Bad.Damaged(name) }
+    n
+}
+
+fn title(of: str) -> str from () { of }
+
+fn count(of: str, mut into: Vec<str> from ())
+    needs Alloc
+{
+    into.push(of)
+}
+
+fn told(by: fn(str) -> str from ()) -> str { by("a") }
+
+service Names {
+    fn name(of: str) -> str from ()
+}
+
+fn unsaid(name: str, n: i32) -> i32
+    fails Bad
+{
+    if n > 3 { fail Bad.Damaged("too many") }
+    n
+}
+
+fn both(n: i32) -> i32
+    needs Alloc
+    fails Bad
+{
+    unsaid("a{n}.bin", n)?
+}
+
+fn main()
+    needs Alloc
+{
+    var all: Vec<str> = []
+    count(title("a"), mut all)
+    _ = put("a", 1) else { 0 }
+    _ = both(1) else { 0 }
+    _ = told(|s| s)
+}

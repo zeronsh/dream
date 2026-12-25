@@ -121,7 +121,9 @@ impl Reader<'_> {
                 Origin::ERROR => "the error".to_owned(),
                 i => name(i),
             };
-            out.add(Rule::Asks, format!("{into} looks into {}", name(o.from)), "");
+            let alloc = (o.from & Origin::ALLOC != 0).then(|| "`Alloc`".to_owned());
+            let named: Vec<String> = (0..Origin::MOST as u32).filter(|i| o.from >> i & 1 != 0).map(name).chain(alloc).collect();
+            out.add(Rule::Asks, format!("{into} looks into {}", if named.is_empty() { "nothing".to_owned() } else { named.join(", ") }), "");
         }
         if f.callbacks != Default::default() {
             out.add(Rule::Asks, format!("callbacks run {}", f.callbacks.told()), "");

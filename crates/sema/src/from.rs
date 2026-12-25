@@ -33,6 +33,15 @@ pub(crate) fn clauses(a: &Ast, params: &[Stated], [result, error]: [List<Ident>;
             diags.push(d.note("`from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds"));
             continue;
         }
+        if names[0].sym == sym::EMPTY {
+            if of_service {
+                let d = Diag::error("E0254", names[0].span, "a function of a service hands out what its handler gives it, so its `from` is never empty");
+                diags.push(d.note("`from self` says that it looks at nothing but the handler"));
+            } else {
+                out.push(Origin { into: s.into, from: if s.into >= Origin::ERROR { 0 } else { 1 << s.into } });
+            }
+            continue;
+        }
         let mut from = 0u32;
         let is_handler = |n: &Ident| of_service && s.into >= Origin::ERROR && n.sym == sym::SELF_VALUE;
         for (i, n) in names.iter().enumerate() {

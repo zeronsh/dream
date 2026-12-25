@@ -1,0 +1,66 @@
+enum Bad { Damaged(str), Full }
+
+fn put(name: str, n: i32) -> i32
+    fails Bad from ()
+{
+    if n > 3 { fail Bad.Damaged("too many") }
+    if name.is_empty() { fail Full }
+    n
+}
+
+fn both(n: i32) -> i32
+    needs Alloc
+    fails Bad from ()
+{
+    put("a{n}.bin", n)?
+}
+
+fn title(of: str) -> str from () { if of.len() > 3 { "long" } else { "short" } }
+
+fn count(of: str, mut into: Vec<str> from ())
+    needs Alloc
+{
+    into.push(title(of))
+}
+
+trait Named {
+    fn kind(self, of: str) -> str from ()
+}
+
+struct Dog
+
+impl Named for Dog {
+    fn kind(self, of: str) -> str from () { if of == "" { "nothing" } else { "dog" } }
+}
+
+fn asked<T: Named>(t: T) -> str
+    needs Alloc
+{
+    t.kind("made{1 + 1}")
+}
+
+fn told(by: fn(str) -> str from ()) -> str
+    needs Alloc
+{
+    by("made{2 + 2}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    match try both(5) {
+        Ok(n) => Out.println("{n}")
+        Err(Damaged(why)) => Out.println(why)
+        Err(Full) => Out.println("full")
+    }
+    let kind = {
+        let made = "a{5}".to_string()
+        title(made)
+    }
+    var all: Vec<str> = []
+    {
+        let made = "abcdef{5}".to_string()
+        count(made, mut all)
+    }
+    Out.println("{kind} {all[0]} {asked(Dog)} {told(title)} {told(|s| if s.len() > 1 { "more" } else { "less" })}")
+}

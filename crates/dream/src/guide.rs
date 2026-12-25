@@ -126,7 +126,7 @@ an index instead of a view. `let x = mut place` names a place: until the last us
 A function may return a view of its arguments, never of its locals. A struct may hold views (`text: str`); then it cannot
 outlive them. `from` says where views come from: `mut out: Vec<str> from line` lets a function keep views of `line` in `out`, and a result `str from text`
 is a view of `text` only, so the other arguments are free again. `from (a, b)` lists several, `from self` works too, also in `fn(..)` types and closures. Behind the errors it says the same of them:
-`fails Bad from text`. The list is complete: a result that may also hold text made here says `from (text, Alloc)`. In one call an argument that is `mut` or `move` may not overlap another argument: read what is needed into a `let` first.
+`fails Bad from text`, or `from ()` when it holds nothing but texts that are written in the program. The list is complete: a result that may also hold text made here says `from (text, Alloc)`. In one call an argument that is `mut` or `move` may not overlap another argument: read what is needed into a `let` first.
 A `linear` value must be used up exactly once on every path. `defer` runs its expression when the block ends, however it ends.", [
         ("let size = longest(b.lines).len", "a number, not a view: `b` is free again"),
         ("cut(text, \",\", mut parts)", "`parts` holds views of `text` now, not of the comma"),

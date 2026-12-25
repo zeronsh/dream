@@ -83,7 +83,7 @@ impl Origin {
     pub const MOST: usize = 31;
     pub const ALLOC: u32 = 1 << 31;
     pub fn in_types(from: &[Origin]) -> Vec<Origin> {
-        from.iter().filter(|o| o.into != Origin::ERROR).map(|o| Origin { from: o.from & !Origin::ALLOC, ..*o }).filter(|o| o.from != 0).collect()
+        from.iter().filter(|o| o.into != Origin::ERROR && o.from != Origin::ALLOC).map(|o| Origin { from: o.from & !Origin::ALLOC, ..*o }).collect()
     }
     pub fn is_given_back(self) -> bool {
         self.into >= Origin::ERROR

@@ -1,0 +1,49 @@
+error[E0504]: the error holds a view from `name`, which `from` does not list
+ --> tests/fail/what_comes_from_nothing_that_was_given.dream:6:21
+  |
+6 |     if n > 3 { fail Bad.Damaged(name) }
+  |                     ^^^^^^^^^^^^^^^^^
+  = the signature has to say it: `from name` after the type of the error; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fails Bad from name
+
+error[E0504]: the result holds a view from `of`, which `from` does not list
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:10:36
+   |
+10 | fn title(of: str) -> str from () { of }
+   |                                    ^^
+   = the signature has to say it: `from of` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn title(of: str) -> str from of { of }
+
+error[E0505]: this stores a view from `of` in `into`, which the caller keeps
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:15:5
+   |
+15 |     into.push(of)
+   |     ^^^^^^^^^^^^^
+   = the signature has to say it: `from of` after the type of `into`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn count(of: str, mut into: Vec<str> from of)
+
+error[E0254]: a function of a service hands out what its handler gives it, so its `from` is never empty
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:21:34
+   |
+21 |     fn name(of: str) -> str from ()
+   |                                  ^^
+   = `from self` says that it looks at nothing but the handler
+
+error[E0504]: the error would point into `this temporary value`, which ends here
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:35:5
+   |
+35 |     unsaid("a{n}.bin", n)?
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |            |
+   |            borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = or say in the signature of `unsaid` what its error looks at: `fails .. from ()` when it only holds texts that are written in the program
+
+error[E0504]: the closure's result would keep a view of `s`, which only lives during this call of the closure
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:45:18
+   |
+45 |     _ = told(|s| s)
+   |                  ^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0504` tells more
