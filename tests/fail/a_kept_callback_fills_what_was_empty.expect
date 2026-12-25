@@ -1,0 +1,27 @@
+error[E0519]: `push` may grow or free the memory of `g.words`, but it is from another `Alloc`
+  --> tests/fail/a_kept_callback_fills_what_was_empty.dream:12:9
+   |
+ 5 |     provide Alloc = Arena {}
+   |                     -------- the memory is from here
+...
+ 9 |         provide Alloc = Heap {}
+   |                         ------- the current `Alloc`
+...
+12 |         g.words.push("mine")
+   |         ^^^^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `g.words` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `k` and `go` would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_kept_callback_fills_what_was_empty.dream:15:16
+   |
+ 5 |     provide Alloc = Arena {}
+   |                     -------- the memory is from here
+...
+ 9 |         provide Alloc = Heap {}
+   |                         ------- the current `Alloc`
+...
+15 |         go(mut k, h)
+   |                ^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+2 errors; `dream explain E0519` tells more

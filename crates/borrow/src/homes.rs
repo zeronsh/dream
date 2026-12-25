@@ -267,10 +267,11 @@ impl<'a> Checker<'a> {
             }
             let from_caller = self.is_callback(op.ty) || self.fills(op.ty);
             let (own, made_here) = if from_caller { self.kept_by_handler() } else { (None, false) };
+            let is_value = !self.is_callback_operand(&op);
             let is_told = !from_caller || self.is_told_of_filling(op.val.home);
             let (sets, tokens) = (&self.s.sets, &self.s.tokens);
             let known = sets.get(op.val.home);
-            if known.is_empty() && self.p.is_trusted(self.def) {
+            if known.is_empty() && (is_value || self.p.is_trusted(self.def)) {
                 continue;
             }
             let foreign = sets.get(handed).iter().copied().find(|t| {
