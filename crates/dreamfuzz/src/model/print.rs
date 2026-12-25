@@ -533,7 +533,7 @@ impl Printer<'_> {
             }
             Stmt::Assign { place, op, value } => {
                 self.asked += 1;
-                if self.asked.is_multiple_of(2) && matches!(place.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Tuple(_)) && names_only_numbers_beside(value, root(place)) {
+                if self.asked.is_multiple_of(2) && !(op.is_none() && matches!(place.kind, Kind::Local(_))) && matches!(place.ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Tuple(_)) && names_only_numbers_beside(value, root(place)) {
                     self.passed_on_place(place);
                 } else {
                     self.expr(place, POSTFIX);
