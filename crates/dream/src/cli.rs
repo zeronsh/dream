@@ -654,6 +654,9 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             _ => Err("`dream explain` takes one code".into()),
         };
     }
+    if matches!(o.command, Command::Clean) && o.inputs.len() > 1 {
+        return Err("`dream clean` takes one directory".into());
+    }
     Ok(Request::Run(o))
 }
 
