@@ -175,6 +175,30 @@ class Program {
       throw this.breaks(problem)
     }
   }
+  while_lent(work) {
+    const turn = { is_over: false }
+    try {
+      return work(turn)
+    } finally {
+      turn.is_over = true
+    }
+  }
+  lent_out(turn, name, work) {
+    let runs = false
+    return (...given) => {
+      if (turn.is_over) throw new Error(`\`${name}\` was called after the function that it was given to had returned: a function of the program can be called only until then`)
+      if (runs) throw new Error(`\`${name}\` was called while it still runs`)
+      this.still()
+      const { room, used } = this
+      runs = true
+      try {
+        return work(...given)
+      } finally {
+        runs = false
+        this.back(room, used)
+      }
+    }
+  }
   later(ticket, tells, work) {
     const wake = (value, problem) => {
       if (this.ended) return

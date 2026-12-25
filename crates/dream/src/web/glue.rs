@@ -1,6 +1,6 @@
 use dream_base::Symbol;
 use dream_obj::Os;
-use dream_thir::{Body, CFn, CKind, Callee, DefId, ExprId, ExprKind, FloatTy, FnTy, IntTy, Intrinsic, Mode, Program, Ty, TyKind};
+use dream_thir::{Body, CFn, CKind, Callee, DefId, ExprId, ExprKind, FloatTy, FnSig, FnTy, GenericKind, IntTy, Intrinsic, Mode, Program, Ty, TyKind};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -18,13 +18,21 @@ enum Kind {
     Address,
 }
 
-#[derive(Clone, Copy)]
 enum Given {
     Value(Kind),
-    Listed(Kind),
-    Callback { of: &'static FnTy, user: usize },
+    Listed(Kind, bool),
+    Callback(Callback),
     User(usize),
 }
+
+struct Callback {
+    given: Vec<(Kind, bool)>,
+    answers: Kind,
+    place_of_user: usize,
+    user: usize,
+}
+
+const CALLABLE: &str = "a page can call `fn(..)` that takes numbers, `bool`, `str`, slices of numbers and pointers, and returns nothing, a number, `bool`, a pointer, `String` or a `Vec` of numbers";
 
 struct Import {
     module: String,
@@ -97,6 +105,77 @@ fn kind_of(p: &Program, t: Ty) -> Kind {
     }
 }
 
+fn function_of(sig: &FnSig, t: Ty) -> Option<&'static FnTy> {
+    match t.kind() {
+        TyKind::Fn(of) => Some(of),
+        TyKind::Param(i, _) => match sig.generics.params[i as usize].kind {
+            GenericKind::Implicit(of) => function_of(sig, of),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_for_callbacks(p: &Program, t: Ty) -> bool {
+    match kind_of(p, t) {
+        Kind::List(_) => match t.kind() {
+            TyKind::Slice(of) => is_plain_number(of),
+            TyKind::Adt(_, args) => is_plain_number(args[0]),
+            _ => false,
+        },
+        Kind::Address => matches!(t.kind(), TyKind::Ptr(_) | TyKind::View(_)),
+        _ => true,
+    }
+}
+
+impl Callback {
+    fn of(p: &Program, of: &FnTy, place_of_user: usize) -> Result<Callback, String> {
+        let refuse = |is_changed: bool, t: Ty| Err(format!("takes a callback with `{}{}`, which a page cannot hand over: {CALLABLE}", if is_changed { "mut " } else { "" }, p.ty_str(t)));
+        let mut given = vec![];
+        for &(mode, t) in of.params {
+            let kind = kind_of(p, t);
+            let is_changed = mode == Mode::Mut;
+            if !is_for_callbacks(p, t) || kind == Kind::Nothing || is_changed && !matches!(t.kind(), TyKind::Slice(_)) {
+                return refuse(is_changed, t);
+            }
+            given.push((kind, is_changed));
+        }
+        if !is_for_callbacks(p, of.ret) || matches!(of.ret.kind(), TyKind::Str | TyKind::Slice(_)) {
+            return refuse(false, of.ret);
+        }
+        Ok(Callback { given, answers: kind_of(p, of.ret), place_of_user, user: usize::MAX })
+    }
+    fn write(&self, name: &str) -> String {
+        let names: Vec<String> = (0..self.given.len()).map(|i| format!("x{i}")).collect();
+        let (mut before, mut passed, mut after) = (String::new(), vec![], String::new());
+        for (x, (kind, is_changed)) in names.iter().zip(&self.given) {
+            passed.push(match kind {
+                Kind::Text => {
+                    _ = write!(before, "const {x}$ = d.lend_text({x}), {x}$n = d.lent; ");
+                    format!("{x}$, {x}$n")
+                }
+                Kind::List(list) => {
+                    _ = write!(before, "const {x}$ = d.lend_list({list}, {x}), {x}$n = {x}.length; ");
+                    if *is_changed {
+                        _ = write!(after, "d.give_back({list}, {x}$, {x}); ");
+                    }
+                    format!("{x}$, {x}$n")
+                }
+                Kind::Truth => format!("{x} ? 1 : 0"),
+                _ => x.clone(),
+            });
+        }
+        passed.insert(self.place_of_user, format!("user{}", self.user));
+        let call = format!("d.back_in({name}, {})", passed.join(", "));
+        let (first, answer) = match self.answers {
+            Kind::Nothing => (call, "undefined".to_owned()),
+            Kind::Text | Kind::List(_) => (call, "d.taken()".to_owned()),
+            k => (format!("const answer = {call}"), k.from_dream("answer")),
+        };
+        format!("d.lent_out(turn, {name:?}, ({}) => {{ {before}{first}; {after}return {answer} }})", names.join(", "))
+    }
+}
+
 impl Kind {
     fn in_types(self) -> &'static str {
         match self {
@@ -122,6 +201,13 @@ fn inner(b: &Body, e: ExprId, wanted: Intrinsic) -> Option<ExprId> {
     match b.exprs[e].kind {
         ExprKind::Intrinsic { op, args, .. } if op == wanted => b.expr_lists[args].first().copied(),
         _ => None,
+    }
+}
+
+fn user_of(b: &Body, e: ExprId) -> ExprId {
+    match b.exprs[e].kind {
+        ExprKind::Intrinsic { args, .. } => b.expr_lists[args][1],
+        _ => unreachable!("only an intrinsic was found to be a callback"),
     }
 }
 
@@ -162,16 +248,16 @@ impl Import {
                 if waits && is_changed {
                     return refuse("fills a slice after it returned, when the memory may belong to something else: let it return the length and read what it has with a second function");
                 }
-                (from, Given::Listed(kind_of(p, b.exprs[text.unwrap_or(bytes)].ty)))
+                (from, Given::Listed(kind_of(p, b.exprs[text.unwrap_or(bytes)].ty), is_changed))
             } else if let Some(f) = inner(b, *e, Intrinsic::ForeignClosure) {
                 let from = place(f);
                 callbacks.extend(from.map(|i| (i, at)));
-                let TyKind::Fn(of) = from.map_or(Ty::ERROR, |i| sig.params[i].ty).kind() else { return refuse("takes a callback of a type that a page cannot call") };
-                (from, Given::Callback { of, user: usize::MAX })
+                let (Some(of), ExprKind::Int(how)) = (from.and_then(|i| function_of(sig, sig.params[i].ty)), b.exprs[user_of(b, *e)].kind) else { return refuse(&format!("takes a callback of a type that a page cannot call: {CALLABLE}")) };
+                (from, Given::Callback(Callback::of(p, of, how as usize & 0xff).map_err(|why| format!("`{name}` of `foreign \"{module}\"` {why}"))?))
             } else {
                 let address = inner(b, *e, Intrinsic::AddrOf).or(inner(b, *e, Intrinsic::AddrOfMut));
                 let from = place(address.unwrap_or(*e));
-                match address.and(from).filter(|i| matches!(sig.params[*i].ty.kind(), TyKind::Fn(_) | TyKind::Param(..))) {
+                match address.and(from).filter(|i| function_of(sig, sig.params[*i].ty).is_some()) {
                     Some(i) => (None, Given::User(i)),
                     None => (from, Given::Value(kind_of(p, b.exprs[*e].ty))),
                 }
@@ -181,8 +267,8 @@ impl Import {
         }
         let users: Vec<(usize, usize)> = all.iter().enumerate().filter_map(|(at, g)| if let Given::User(i) = g.1 { Some((i, at)) } else { None }).collect();
         for (i, at) in callbacks {
-            if let (Some((_, user)), Given::Callback { of, .. }) = (users.iter().find(|u| u.0 == i), all[at].1) {
-                all[at].1 = Given::Callback { of, user: *user };
+            if let (Some((_, user)), Given::Callback(c)) = (users.iter().find(|u| u.0 == i), &mut all[at].1) {
+                c.user = *user;
             }
         }
         if let Some(name) = whole_struct(p, answer) {
@@ -201,30 +287,41 @@ impl Import {
         let mut out = if self.waits { vec!["ticket".to_owned()] } else { vec![] };
         for (at, (name, given)) in self.given.iter().enumerate() {
             match given {
-                Given::Listed(_) => out.extend([format!("{name}$"), format!("{name}$n")]),
+                Given::Listed(..) => out.extend([format!("{name}$"), format!("{name}$n")]),
                 Given::User(_) => out.push(format!("user{at}")),
                 _ => out.push(name.clone()),
             }
         }
         out
     }
+    fn calls_back(&self) -> bool {
+        self.given.iter().any(|g| matches!(g.1, Given::Callback(_)))
+    }
+    fn copied(&self) -> String {
+        let one = |(name, given): &(String, Given)| match given {
+            Given::Listed(k, _) if *k != Kind::Text => format!("const {name}$c = d.list({}, {name}$, {name}$n).slice(); ", k.in_types()),
+            _ => String::new(),
+        };
+        self.given.iter().map(one).collect()
+    }
+    fn put_back(&self) -> String {
+        let one = |(name, given): &(String, Given)| match given {
+            Given::Listed(k, true) if *k != Kind::Text => format!("d.list({}, {name}$, {name}$n).set({name}$c); ", k.in_types()),
+            _ => String::new(),
+        };
+        self.given.iter().map(one).collect()
+    }
     fn gives(&self) -> Vec<String> {
         let one = |(name, given): &(String, Given)| {
             Some(match given {
                 Given::Value(k) => k.from_dream(name),
-                Given::Listed(Kind::Text) => format!("d.text({name}$, {name}$n)"),
-                Given::Listed(k) => {
+                Given::Listed(Kind::Text, _) => format!("d.text({name}$, {name}$n)"),
+                Given::Listed(..) if self.calls_back() => format!("{name}$c"),
+                Given::Listed(k, _) => {
                     let view = format!("d.list({}, {name}$, {name}$n)", k.in_types());
                     if self.waits { format!("{view}.slice()") } else { view }
                 }
-                Given::Callback { of, user } => {
-                    let names: Vec<String> = (0..of.params.len()).map(|i| format!("x{i}")).collect();
-                    let mut passed = names.clone();
-                    let before = self.given.iter().take(*user).filter(|g| !matches!(g.1, Given::User(_))).count();
-                    passed.insert(before.min(passed.len()), format!("user{user}"));
-                    passed.insert(0, name.clone());
-                    format!("({}) => d.back_in({})", names.join(", "), passed.join(", "))
-                }
+                Given::Callback(c) => c.write(name),
                 Given::User(_) => return None,
             })
         };
@@ -232,6 +329,10 @@ impl Import {
     }
     fn write(&self, page: &str, out: &mut String) {
         let call = format!("{page}.{}({})", self.name, self.gives().join(", "));
+        let call = match self.calls_back() {
+            true => format!("d.while_lent(turn => {{ {}try {{ return {call} }} finally {{ {}}} }})", self.copied(), self.put_back()),
+            false => call,
+        };
         let body = match (self.waits, self.throws) {
             (true, _) => format!("d.later(ticket, {}, () => {call})", self.throws),
             (false, true) => format!("d.tried(() => {call})"),
@@ -243,10 +344,10 @@ impl Import {
     fn type_line(&self) -> String {
         let one = |(name, given): &(String, Given)| {
             let t = match given {
-                Given::Value(k) | Given::Listed(k) => k.in_types().to_owned(),
-                Given::Callback { of, .. } => {
-                    let params: Vec<String> = of.params.iter().enumerate().map(|(i, _)| format!("x{i}: number")).collect();
-                    format!("({}) => number", params.join(", "))
+                Given::Value(k) | Given::Listed(k, _) => k.in_types().to_owned(),
+                Given::Callback(c) => {
+                    let params: Vec<String> = c.given.iter().enumerate().map(|(i, g)| format!("x{i}: {}", g.0.in_types())).collect();
+                    format!("({}) => {}", params.join(", "), c.answers.in_types())
                 }
                 Given::User(_) => return None,
             };

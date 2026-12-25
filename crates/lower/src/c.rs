@@ -3,7 +3,7 @@ use crate::cx::{Cx, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::{FxHashSet, Symbol};
+use dream_base::{Diag, FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
 use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
 use dream_obj::{Arch, CELLS_OF_JAVA, Form, Os, OWN_VARIABLES, OwnPlace, SELECTORS, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
@@ -458,7 +458,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let l = self.lay_of(f);
         let of = self.mono(of);
-        let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Served { user: user as u32 & 0xff, by_address: (user >> 8) as u32 }, args: intern_tys(&[l.ty, of]) });
+        let key = InstKey { def: DefId::NONE, part: Part::Served { user: user as u32 & 0xff, by_address: (user >> 8) as u32 }, args: intern_tys(&[l.ty, of]) };
+        if let Err((l, _)) = called(self.cx, key).agreement(self.cx) {
+            self.errors += 1;
+            let what = if self.cx.opts.target.is_wasm() { "numbers, `bool`, `str`, slices of numbers and pointers, and return a number, `bool`, a pointer, `String` or a `Vec` of numbers" } else { "numbers, `bool`, pointers, `CStr` and what is declared with `foreign struct`, and return one of these" };
+            let why = format!("a callback of `{}` has the type `{}`, which only Dream has: a callback can take {what}", self.cx.p.defs[self.frames[self.fr].def].name, self.cx.p.ty_str(l.ty));
+            self.cx.error_once(Diag::error("E0718", self.b.span, why));
+            self.b.trap(dream_ir::TrapCode::Unreachable);
+            return Place::Val(Vals::dead(1));
+        }
+        let (f, _) = self.cx.inst(key);
         Place::Val(Vals::of(&[self.b.ins(Inst::FuncAddr(f))]))
     }
     fn address_of_c(&mut self, key: InstKey) -> Place {

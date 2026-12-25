@@ -1,0 +1,127 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "./calls_page.js" {
+    fn each_name(f: fn(i32, user), user)
+    fn in_the_middle(n: i32, user, f: fn(i32, user, f64, bool) -> f64, more: f64) -> f64
+    fn wide(f: fn(i64, u64, user) -> u64, user) -> u64
+    fn narrow(f: fn(user, u8, u16, i16) -> i32, user) -> i32
+    fn named(f: fn(user, str, str) -> u32, user) -> u32
+    fn listed(f: fn([f32], user, mut [f64]) -> f64, user) -> f64
+    fn spelled(f: fn(i32, user) -> String, user) -> i32
+    fn doubled(f: fn(i32, user) -> Vec<i32>, user) -> i32
+    fn sorted(mut xs: [f64], by: fn(f64, f64, user) -> f64, user)
+    fn kept_for_later(f: fn(i32, user), user)
+    fn inside_itself(f: fn(i32, user), user)
+    fn once_more()
+    fn caught(f: fn(i32, user), user)
+    fn shorted(f: fn(i32, user) -> bool, user) -> bool
+    fn both(f: fn(f32, f64, user) -> f32, user) -> f32
+}
+
+pub foreign fn run() -> i32
+    needs Foreign
+{
+    var n = 0i32
+    each_name(|i| { n += i })
+    n
+}
+
+pub foreign fn several() -> f64
+    needs Foreign
+{
+    let by = 10.0
+    in_the_middle(3, |n, x, yes| if yes { n as f64 + x * by } else { 0.0 }, 0.5)
+}
+
+pub foreign fn of_wide() -> u64
+    needs Foreign
+{
+    var seen = 0i64
+    let got = wide(|a, b| { seen = a; b - 1 })
+    if seen == -5 { got } else { 0 }
+}
+
+pub foreign fn of_narrow() -> i32
+    needs Foreign
+{
+    let table = [7u8; 256]
+    narrow(|a, b, c| table[a as usize] as i32 + a as i32 * 1000 + (b as i32) + c as i32)
+}
+
+pub foreign fn of_texts() -> u32
+    needs Foreign, Alloc
+{
+    var all = String.new()
+    let got = named(|a, b| { all.push_str(a); all.push_str(b); (a.len() + b.len()) as u32 })
+    if all.starts_with("grüßebxxx") && all.len() == got as usize { got } else { 0 }
+}
+
+pub foreign fn of_lists() -> f64
+    needs Foreign
+{
+    listed(|xs, mut into| { into[0] = 40.0; xs[0] as f64 + xs[1] as f64 + into[2] })
+}
+
+pub foreign fn of_answers() -> i32
+    needs Foreign, Alloc
+{
+    spelled(|n| "ab".repeat(n as usize)) + doubled(|n| {
+        var all: Vec<i32> = []
+        for i in 0..n { all.push(i * 2) }
+        all
+    })
+}
+
+pub foreign fn of_sorted() -> f64
+    needs Foreign, Alloc
+{
+    var xs = [3.0, 1.0, 2.0]
+    var kept: Vec<Vec<u8>> = []
+    sorted(mut xs, |a, b| {
+        var more = Vec.with_capacity(100_000);
+        more.push(1u8);
+        kept.push(move more);
+        b - a
+    })
+    xs[0] * 100.0 + xs[1] * 10.0 + xs[2]
+}
+
+pub foreign fn keep() -> i32
+    needs Foreign
+{
+    var n = 0
+    kept_for_later(|i| { n += i })
+    n
+}
+
+pub foreign fn nest() -> i32
+    needs Foreign
+{
+    var n = 0
+    inside_itself(|i| { n += i; once_more(); n += i })
+    n
+}
+
+pub foreign fn break_in(n: i32) -> i32
+    needs Foreign
+{
+    var seen = 0
+    caught(|i| { seen = 10 / (n - i); if n > 5 { panic("in a callback") } })
+    seen
+}
+
+pub foreign fn of_truth() -> bool
+    needs Foreign
+{
+    shorted(|n| n < 0)
+}
+
+pub foreign fn of_floats() -> f32
+    needs Foreign
+{
+    both(|a, b| a * 2.0 + b as f32)
+}
+
+fn main() {}

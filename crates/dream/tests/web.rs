@@ -75,6 +75,45 @@ fn nothing_goes_on_after_a_panic_that_a_page_caught() {
 }
 
 #[test]
+fn a_page_calls_the_closures_that_it_is_given() {
+    let program = repository().join("tests/web/calls.dream");
+    std::thread::scope(|all| {
+        for more in [&["-O"][..], &[]] {
+            let program = &program;
+            all.spawn(move || {
+                let dir = scratch(if more.is_empty() { "calls-plain" } else { "calls" });
+                std::fs::copy(repository().join("tests/web/calls_page.js"), dir.join("calls_page.js")).unwrap();
+                build(program, &dir.join("calls.wasm"), more);
+                let types = std::fs::read_to_string(dir.join("calls.d.ts")).unwrap();
+                assert!(types.contains("  listed(f: (x0: Float32Array, x1: Float64Array) => number): number\n") && types.contains("  wide(f: (x0: bigint, x1: bigint) => bigint): bigint\n"), "{types}");
+                node("calls.mjs", &[&dir]);
+                std::fs::remove_dir_all(&dir).unwrap();
+            });
+        }
+    });
+}
+
+#[test]
+fn a_callback_of_a_type_that_no_page_has_is_refused_with_what_there_is() {
+    let dir = scratch("callbacks");
+    let cases = [
+        ("Option<i32>, user)", "|n| {}", "`Option<i32>`"),
+        ("i32, user) -> (i32, i32)", "|n| (n, n)", "`(i32, i32)`"),
+        ("[bool], user)", "|n| {}", "`[bool]`"),
+        ("mut i32, user)", "|mut n| { n = 1 }", "`mut i32`"),
+        ("i32, user) -> str", "|n| \"x\"", "`str`"),
+        ("char, user)", "|n| {}", "`char`"),
+    ];
+    for (of, closure, wanted) in cases {
+        let (_, said) = intermediate(&dir, &format!("@trusted\nforeign \"./page.js\" needs () {{ fn give(f: fn({of}, user) }}\nfn main() {{ give({closure}) }}"));
+        assert!(said.contains(wanted) && said.contains("slices of numbers and pointers") && said.lines().count() < 5, "{of}\n{said}");
+    }
+    let (_, said) = intermediate(&dir, "@trusted\nstruct Odd\nforeign \"./page.js\" needs () { fn give(f: fn(i32, user), user) }\nfn main() { give(|n| { if n > 1 { fail Odd } }) }");
+    assert!(said.contains("this callback can fail with `Odd`, which `give` cannot pass on"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn what_cannot_cross_is_refused() {
     let dir = scratch("refused");
     let cases = [
