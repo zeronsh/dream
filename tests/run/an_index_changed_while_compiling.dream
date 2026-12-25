@@ -1,0 +1,19 @@
+fn seventh(xs: [u64]) -> u64 {
+    let squares = comptime {
+        var t = [0usize; 4]
+        for i in 0..4 { t[i] = i * i }
+        t
+    }
+    let at = comptime {
+        var m = 1usize
+        if m == 1 { m += 6 }
+        m
+    }
+    if squares[3] != 9 { return 0 }
+    xs[at]
+}
+
+fn main() needs Out {
+    Out.println("{seventh([1, 2, 3, 4, 5, 6, 7, 8])}")
+    Out.println("{seventh([11, 22, 33])}")
+}

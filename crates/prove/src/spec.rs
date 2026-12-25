@@ -346,7 +346,7 @@ impl<'p> Ops<'p> {
                 self.memory.blind = blind;
                 v
             }
-            ExprKind::Comptime(a) => self.eval(fr, a),
+            ExprKind::Comptime(a) if crate::shared::simple(b, a) => self.eval(fr, a),
             _ => self.fresh(ty, sym::EMPTY),
         }
     }
