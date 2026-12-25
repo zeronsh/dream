@@ -214,6 +214,9 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
 }
 
 @inline
+fn joined(parts: (f64, f64)) -> f64 { parts.0 + parts.1 }
+
+@inline
 fn fast_two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b
     (s, a - s + b)
@@ -221,6 +224,11 @@ fn fast_two_sum(a: f64, b: f64) -> (f64, f64) {
 
 fn exp_m1(x: f64) -> f64 {
     if !(x.abs() < 708.0) { return if x < 0.0 { -1.0 } else { rare_exp(x, 0.0) } }
+    joined(exp_m1_pair(x)).copysign(x)
+}
+
+@inline
+fn exp_m1_pair(x: f64) -> (f64, f64) {
     let moved = x.mul_add(PER_LN2, SHIFT)
     let k = moved - SHIFT
     let near = (-k).mul_add(STEP, x)
@@ -235,7 +243,7 @@ fn exp_m1(x: f64) -> f64 {
     let p_lo = part.mul_add(r, -p)
     let (first, first_lo) = two_sum(part, -1.0)
     let sum = first + p
-    (sum + (first - sum + p + (part.mul_add(low, p_lo) + first_lo))).copysign(x)
+    (sum, first - sum + p + (part.mul_add(low, p_lo) + first_lo))
 }
 
 const LN_CELLS: [[f64; 3]; 128] = [
@@ -636,10 +644,16 @@ fn log_special(x: f64) -> f64 {
 }
 
 @inline
-fn log_cell(bits: u64) -> (usize, f64, f64) {
+fn log_place(bits: u64) -> (usize, f64, i64) {
     let moved = bits -% 0x3fe6_5000_0000_0000
     let i = (moved >> 45) as usize & 127
-    (i, f64.from_bits(bits -% (moved & 0xfff0_0000_0000_0000)), (moved as i64 >> 52) as f64)
+    (i, f64.from_bits(bits -% (moved & 0xfff0_0000_0000_0000)), moved as i64 >> 52)
+}
+
+@inline
+fn log_cell(bits: u64) -> (usize, f64, f64) {
+    let (i, z, k) = log_place(bits)
+    (i, z, k as f64)
 }
 
 @inline
@@ -658,7 +672,7 @@ fn log_curve(r: f64, square: f64, factor: f64, low: f64) -> f64 {
 }
 
 @inline
-fn ln_shifted(x: f64, shift: f64) -> f64 {
+fn ln_shifted(x: f64, shift: f64) -> (f64, f64) {
     let (i, z, whole) = log_cell(x.to_bits())
     let [inverse, a, a_lo] = LN_CELLS[i]
     let k = whole + shift
@@ -666,14 +680,18 @@ fn ln_shifted(x: f64, shift: f64) -> f64 {
     let first = k.mul_add(0.6931471805598903, a)
     let sum = first + r
     let low = k.mul_add(5.497923018708371e-14, a_lo)
-    sum + (first - sum + r + log_curve(r, r * r, 1.0, low))
+    (sum, first - sum + r + log_curve(r, r * r, 1.0, low))
 }
 
-fn ln(x: f64) -> f64 { if is_common(x) { ln_shifted(x, 0.0) } else { rare_ln(x) } }
+fn ln(x: f64) -> f64 { if is_common(x) { joined(ln_shifted(x, 0.0)) } else { rare_ln(x) } }
 
 @noinline
 fn rare_ln(x: f64) -> f64 {
-    if x > 0.0 && x < 1.0 { ln_shifted(x * 18014398509481984.0, -54.0) } else { log_special(x) }
+    if x > 0.0 && x < 1.0 {
+        joined(ln_shifted(x * 18014398509481984.0, -54.0))
+    } else {
+        log_special(x)
+    }
 }
 
 @inline
@@ -685,7 +703,7 @@ fn log_scaled(
     factor_lo: f64,
     unit: f64,
     unit_lo: f64
-) -> f64 {
+) -> (f64, f64) {
     let (i, z, whole) = log_cell(x.to_bits())
     let [inverse, a, a_lo] = cells[i]
     let k = whole + shift
@@ -695,23 +713,27 @@ fn log_scaled(
     let sum = first + t
     let rest = first - sum + t + r.mul_add(factor, -t)
     let low = r.mul_add(factor_lo, k.mul_add(unit_lo, a_lo))
-    sum + (rest + log_curve(r, r * r, factor, low))
+    (sum, rest + log_curve(r, r * r, factor, low))
 }
 
 @inline
-fn log2_shifted(x: f64, shift: f64) -> f64 {
+fn log2_shifted(x: f64, shift: f64) -> (f64, f64) {
     log_scaled(x, shift, LOG2_CELLS, 1.4426950408889634, 2.0355273740931033e-17, 1.0, 0.0)
 }
 
-fn log2(x: f64) -> f64 { if is_common(x) { log2_shifted(x, 0.0) } else { rare_log2(x) } }
+fn log2(x: f64) -> f64 { if is_common(x) { joined(log2_shifted(x, 0.0)) } else { rare_log2(x) } }
 
 @noinline
 fn rare_log2(x: f64) -> f64 {
-    if x > 0.0 && x < 1.0 { log2_shifted(x * 18014398509481984.0, -54.0) } else { log_special(x) }
+    if x > 0.0 && x < 1.0 {
+        joined(log2_shifted(x * 18014398509481984.0, -54.0))
+    } else {
+        log_special(x)
+    }
 }
 
 @inline
-fn log10_shifted(x: f64, shift: f64) -> f64 {
+fn log10_shifted(x: f64, shift: f64) -> (f64, f64) {
     log_scaled(
         x,
         shift,
@@ -723,11 +745,15 @@ fn log10_shifted(x: f64, shift: f64) -> f64 {
     )
 }
 
-fn log10(x: f64) -> f64 { if is_common(x) { log10_shifted(x, 0.0) } else { rare_log10(x) } }
+fn log10(x: f64) -> f64 { if is_common(x) { joined(log10_shifted(x, 0.0)) } else { rare_log10(x) } }
 
 @noinline
 fn rare_log10(x: f64) -> f64 {
-    if x > 0.0 && x < 1.0 { log10_shifted(x * 18014398509481984.0, -54.0) } else { log_special(x) }
+    if x > 0.0 && x < 1.0 {
+        joined(log10_shifted(x * 18014398509481984.0, -54.0))
+    } else {
+        log_special(x)
+    }
 }
 
 fn ln_1p(x: f64) -> f64 {
@@ -736,7 +762,7 @@ fn ln_1p(x: f64) -> f64 {
     }
     if x.abs() < 1e-8 { return (x * x).mul_add(x.mul_add(0.3333333333333333, -0.5), x) }
     let (sum, rest) = two_sum(1.0, x)
-    ln_of_sum(sum, rest)
+    joined(ln_of_sum(sum, rest))
 }
 
 @inline
@@ -767,11 +793,10 @@ fn ln_rest(r: f64, first: f64, low: f64) -> (f64, f64) {
 }
 
 @inline
-fn ln_of_sum(x: f64, x_lo: f64) -> f64 {
+fn ln_of_sum(x: f64, x_lo: f64) -> (f64, f64) {
     let (i, z, k) = log_cell(x.to_bits())
     let down = f64.from_bits(0x3ff0_0000_0000_0000 +% z.to_bits() -% x.to_bits())
-    let (hi, lo) = ln_sum(i, z, k, x_lo * down)
-    hi + lo
+    ln_sum(i, z, k, x_lo * down)
 }
 
 @inline
@@ -825,7 +850,7 @@ fn rare_pow(x: f64, y: f64) -> f64 {
 }
 
 @inline
-fn cube_root(a: f64) -> f64 {
+fn cube_root(a: f64) -> (f64, f64) {
     let guess = f64.from_bits(0x553e_e800_0000_0000 - a.to_bits() / 3)
     let h = (-(a * guess)).mul_add(guess * guess, 1.0)
     let bend = (h * h).mul_add(
@@ -839,20 +864,20 @@ fn cube_root(a: f64) -> f64 {
     let t = (near * left).mul_add(left.mul_add(0.5555555555555556, 0.6666666666666666), near)
     let (p, p_lo) = exact_square(t)
     let over = p.mul_add(t, -a) + p_lo * t
-    over.mul_add(square * -0.3333333333333333, t)
+    (t, over * (square * -0.3333333333333333))
 }
 
 fn cbrt(x: f64) -> f64 {
     let size = x.abs()
     if !(size > 1e-270 && size < f64.INFINITY) { return rare_cbrt(x) }
-    cube_root(size).copysign(x)
+    joined(cube_root(size)).copysign(x)
 }
 
 @noinline
 fn rare_cbrt(x: f64) -> f64 {
     let size = x.abs()
     if size == 0.0 || !(size < f64.INFINITY) { return x }
-    (cube_root(size * power_of_two(300)) * power_of_two(-100)).copysign(x)
+    (joined(cube_root(size * power_of_two(300))) * power_of_two(-100)).copysign(x)
 }
 
 @inline
@@ -1109,25 +1134,34 @@ fn sine_near(n: u64, r: f64, r_lo: f64) -> (f64, f64) {
 fn sin(x: f64) -> f64 {
     if x.abs() < 1e-5 { return (x * x * x).mul_add(-0.16666666666666666, x).copysign(x) }
     let (n, r, r_lo) = reduce(x)
-    let (s, s_lo) = sine_near(n, r, r_lo)
-    s + s_lo
+    joined(sine_near(n, r, r_lo))
 }
 
 fn cos(x: f64) -> f64 {
     let (n, r, r_lo) = reduce(x)
-    let (s, s_lo) = sine_near(n +% 32, r, r_lo)
-    s + s_lo
+    joined(sine_near(n +% 32, r, r_lo))
+}
+
+fn sin_cos(x: f64) -> (f64, f64) {
+    if x.abs() < 1e-5 { return (sin(x), cos(x)) }
+    let (n, r, r_lo) = reduce(x)
+    (joined(sine_near(n, r, r_lo)), joined(sine_near(n +% 32, r, r_lo)))
 }
 
 fn tan(x: f64) -> f64 {
     if x.abs() < 1e-5 { return (x * x * x).mul_add(0.3333333333333333, x) }
+    joined(tan_pair(x))
+}
+
+@inline
+fn tan_pair(x: f64) -> (f64, f64) {
     let (n, r, r_lo) = reduce(x)
     let (s, s_lo) = sine_near(n, r, r_lo)
     let (wide, wide_lo) = sine_near(n +% 32, r, r_lo)
     let (c, c_lo) = fast_two_sum(wide, wide_lo)
     let q = s / c
     let rest = (-q).mul_add(c, s) + (-q).mul_add(c_lo, s_lo)
-    rest.mul_add(1.0 / c, q)
+    (q, rest * (1.0 / c))
 }
 
 const ATANS: [[f64; 10]; 65] = [
@@ -1474,25 +1508,30 @@ fn atan_cell(q: f64, q_lo: f64) -> (f64, f64, f64) {
 }
 
 @inline
-fn turned_atan(q: f64, q_lo: f64, turn: f64, base: f64, base_lo: f64) -> f64 {
+fn turned_atan(q: f64, q_lo: f64, turn: f64, base: f64, base_lo: f64) -> (f64, f64) {
     let (a, h, low) = atan_cell(q, q_lo)
     let first = turn.mul_add(a, base)
     let sum = turn.mul_add(h, first)
     let rest = turn.mul_add(h, first - sum) + base_lo
-    sum + turn.mul_add(low, rest)
+    (sum, turn.mul_add(low, rest))
+}
+
+@inline
+fn atan_pair(size: f64) -> (f64, f64) {
+    if size <= 1.0 {
+        let (a, h, low) = atan_cell(size, 0.0)
+        let sum = a + h
+        return (sum, a - sum + h + low)
+    }
+    let q = 1.0 / size
+    let q_lo = (-q).mul_add(size, 1.0) * q
+    turned_atan(q, q_lo, -1.0, QUARTERS[2].1, QUARTERS[2].2)
 }
 
 fn atan(x: f64) -> f64 {
     let size = x.abs()
-    if size <= 1.0 {
-        let (a, h, low) = atan_cell(size, 0.0)
-        let sum = a + h
-        return (sum + (a - sum + h + low)).copysign(x)
-    }
     if size > 1e19 { return HALF_PI_HI.copysign(x) }
-    let q = 1.0 / size
-    let q_lo = (-q).mul_add(size, 1.0) * q
-    turned_atan(q, q_lo, -1.0, QUARTERS[2].1, QUARTERS[2].2).copysign(x)
+    joined(atan_pair(size)).copysign(x)
 }
 
 const QUARTERS: [(f64, f64, f64); 4] = [
@@ -1510,10 +1549,15 @@ fn atan2(y: f64, x: f64) -> f64 {
     let big = if steep { b } else { a }
     let small = if steep { a } else { b }
     if !(big > 1e-270 && big < 1e270) { return far_atan2(y, x) }
+    joined(atan2_pair(small, big, x, steep)).copysign(y)
+}
+
+@inline
+fn atan2_pair(small: f64, big: f64, x: f64, steep: bool) -> (f64, f64) {
     let q = small / big
     let q_lo = (-q).mul_add(big, small) * (1.0 / big)
     let (turn, base, base_lo) = QUARTERS[(x.to_bits() >> 63) as usize | (steep as usize) << 1]
-    turned_atan(q, q_lo, turn, base, base_lo).copysign(y)
+    turned_atan(q, q_lo, turn, base, base_lo)
 }
 
 @noinline
@@ -1558,33 +1602,40 @@ fn half_angle(size: f64) -> (f64, f64) {
     (2.0 * s, 2.0 * (s * z).mul_add(asin_curve(z), s_lo))
 }
 
-fn asin(x: f64) -> f64 {
+@inline
+fn asin_pair(x: f64) -> (f64, f64) {
     let size = x.abs()
     if size < 0.5 {
         let z = x * x
-        return (x * z).mul_add(asin_curve(z), x)
+        return (size, size * z * asin_curve(z))
     }
-    if !(size <= 1.0) { return f64.NAN }
     let (a, a_lo) = half_angle(size)
     let (s, s_lo) = fast_two_sum(HALF_PI_HI, -a)
     let (t, t_lo) = fast_two_sum(s, -a_lo)
-    (t + (t_lo + (s_lo + HALF_PI_LO))).copysign(x)
+    (t, t_lo + (s_lo + HALF_PI_LO))
 }
 
-fn acos(x: f64) -> f64 {
+fn asin(x: f64) -> f64 {
+    if !(x.abs() <= 1.0) { return f64.NAN }
+    joined(asin_pair(x)).copysign(x)
+}
+
+@inline
+fn acos_pair(x: f64) -> (f64, f64) {
     let size = x.abs()
     if size < 0.5 {
         let z = x * x
         let (s, s_lo) = fast_two_sum(HALF_PI_HI, -x)
-        return s + (s_lo + (-x * z).mul_add(asin_curve(z), HALF_PI_LO))
+        return (s, s_lo + (-x * z).mul_add(asin_curve(z), HALF_PI_LO))
     }
-    if !(size <= 1.0) { return f64.NAN }
     let (a, a_lo) = half_angle(size)
-    if x > 0.0 { return a + a_lo }
+    if x > 0.0 { return (a, a_lo) }
     let (s, s_lo) = fast_two_sum(3.141592653589793, -a)
     let (t, t_lo) = fast_two_sum(s, -a_lo)
-    t + (t_lo + (s_lo + 1.2246467991473532e-16))
+    (t, t_lo + (s_lo + 1.2246467991473532e-16))
 }
+
+fn acos(x: f64) -> f64 { if x.abs() <= 1.0 { joined(acos_pair(x)) } else { f64.NAN } }
 
 @inline
 fn exact_square(x: f64) -> (f64, f64) {
@@ -1598,36 +1649,49 @@ fn root_of_pair(x: f64, x_lo: f64) -> (f64, f64) {
     (r, ((-r).mul_add(r, x) + x_lo) * (0.5 / x * r))
 }
 
+@inline
+fn asinh_pair(size: f64) -> (f64, f64) {
+    if size > 1e9 { return ln_pair(size, 1.0) }
+    let (p, p_lo) = exact_square(size)
+    let (s, s_lo) = two_sum(p, 1.0)
+    let (r, r_lo) = root_of_pair(s, s_lo + p_lo)
+    let (t, t_lo) = fast_two_sum(r, size)
+    ln_of_sum(t, t_lo + r_lo)
+}
+
 fn asinh(x: f64) -> f64 {
     let size = x.abs()
     if !(size > 1e-4) {
         let z = x * x
         return if size < 1e-9 { x } else { x - x * z * (0.16666666666666666 - 0.075 * z) }
     }
-    if size > 1e9 {
-        if !(size < f64.INFINITY) { return x }
-        let (hi, lo) = ln_pair(size, 1.0)
-        return (hi + lo).copysign(x)
-    }
-    let (p, p_lo) = exact_square(size)
-    let (s, s_lo) = two_sum(p, 1.0)
-    let (r, r_lo) = root_of_pair(s, s_lo + p_lo)
-    let (t, t_lo) = fast_two_sum(r, size)
-    ln_of_sum(t, t_lo + r_lo).copysign(x)
+    if !(size < f64.INFINITY) { return x }
+    joined(asinh_pair(size)).copysign(x)
 }
 
-fn acosh(x: f64) -> f64 {
-    if !(x > 1.0 && x < 1e9) {
-        if !(x >= 1.0) { return f64.NAN }
-        if x == 1.0 || x == f64.INFINITY { return x.ln() }
-        let (hi, lo) = ln_pair(x, 1.0)
-        return hi + lo
-    }
+@inline
+fn acosh_pair(x: f64) -> (f64, f64) {
+    if x > 1e9 { return ln_pair(x, 1.0) }
     let (p, p_lo) = exact_square(x)
     let (s, s_lo) = fast_two_sum(p - 1.0, p_lo)
     let (r, r_lo) = root_of_pair(s, s_lo)
     let (t, t_lo) = fast_two_sum(x, r)
     ln_of_sum(t, t_lo + r_lo)
+}
+
+fn acosh(x: f64) -> f64 {
+    if !(x > 1.0 && x < f64.INFINITY) { return if x >= 1.0 { x.ln() } else { f64.NAN } }
+    joined(acosh_pair(x))
+}
+
+@inline
+fn twice_atanh_pair(size: f64) -> (f64, f64) {
+    let (n, n_lo) = fast_two_sum(1.0, size)
+    let (d, d_lo) = fast_two_sum(1.0, -size)
+    let inverse = 1.0 / d
+    let q = n * inverse
+    let q_lo = ((-q).mul_add(d, n) + (-q).mul_add(d_lo, n_lo)) * inverse
+    ln_of_sum(q, q_lo)
 }
 
 fn atanh(x: f64) -> f64 {
@@ -1637,12 +1701,7 @@ fn atanh(x: f64) -> f64 {
         let z = x * x
         return if size < 1e-9 { x } else { x + x * z * (0.3333333333333333 + 0.2 * z) }
     }
-    let (n, n_lo) = fast_two_sum(1.0, size)
-    let (d, d_lo) = fast_two_sum(1.0, -size)
-    let inverse = 1.0 / d
-    let q = n * inverse
-    let q_lo = ((-q).mul_add(d, n) + (-q).mul_add(d_lo, n_lo)) * inverse
-    (0.5 * ln_of_sum(q, q_lo)).copysign(x)
+    (0.5 * joined(twice_atanh_pair(size))).copysign(x)
 }
 
 struct Halves {
@@ -1711,34 +1770,35 @@ fn rare_half_exp(size: f64) -> f64 {
 fn sinh(x: f64) -> f64 {
     let size = x.abs()
     if !(size < 708.0) { return rare_half_exp(size).copysign(x) }
-    let (s, s_lo) = sinh_pair(halves(size))
-    (s + s_lo).copysign(x)
+    joined(sinh_pair(halves(size))).copysign(x)
 }
 
 fn cosh(x: f64) -> f64 {
     let size = x.abs()
     if !(size < 708.0) { return rare_half_exp(size) }
-    let (s, s_lo) = cosh_pair(halves(size))
-    s + s_lo
+    joined(cosh_pair(halves(size)))
 }
 
 fn tanh(x: f64) -> f64 {
     let size = x.abs()
     if !(size < 22.0) { return if size != size { x } else { 1.0.copysign(x) } }
+    joined(tanh_pair(size)).copysign(x)
+}
+
+@inline
+fn tanh_pair(size: f64) -> (f64, f64) {
     let h = halves(size)
     let (s, s_lo) = sinh_pair(h)
     let (wide, wide_lo) = cosh_pair(h)
     let (c, c_lo) = fast_two_sum(wide, wide_lo)
     let q = s / c
     let rest = (-q).mul_add(c, s) + (-q).mul_add(c_lo, s_lo)
-    rest.mul_add(1.0 / c, q).copysign(x)
+    (q, rest * (1.0 / c))
 }
 
 fn exp10(x: f64) -> f64 {
     if !(x.abs() < 290.0) { return rare_exp10(x) }
-    let (_, part, p, low) = exp10_parts(x, ~0)
-    let sum = part + p
-    sum + (part - sum + p + low)
+    joined(exp10_pair(x))
 }
 
 fn exp2(x: f64) -> f64 {
@@ -1812,6 +1872,889 @@ fn nearest_rest(x: f64, y: f64) -> f64 {
     f64.from_bits(near.to_bits() ^ x.to_bits() & 1 << 63)
 }
 
+@inline
+fn exp_sum_pair(x: f64, x_lo: f64) -> (f64, f64) {
+    let (moved, r) = exp_steps(x, x_lo)
+    let (part, part_lo) = exp_cell(moved.to_bits())
+    (part, part * exp_curve(r, r * r, part_lo + r))
+}
+
+@inline
+fn exp2_pair(x: f64) -> (f64, f64) {
+    let (moved, r) = exp2_steps(x)
+    let (part, part_lo) = exp_cell(moved.to_bits())
+    (part, part * exp2_curve(r, part_lo))
+}
+
+@inline
+fn exp10_pair(x: f64) -> (f64, f64) {
+    let (_, part, p, low) = exp10_parts(x, ~0)
+    let sum = part + p
+    (sum, part - sum + p + low)
+}
+
+const DOUBT: u64 = 8192
+
+@inline
+fn is_sure(y: f64, doubt: u64) -> bool {
+    ((y.to_bits() +% doubt) -% 0x1000_0000 & 0x1fff_ffff) > 2 * doubt
+}
+
+@inline
+fn single(parts: (f64, f64)) -> f32 {
+    let (sum, rest) = fast_two_sum(parts.0, parts.1)
+    let bits = sum.to_bits()
+    if rest == 0.0 || bits & 1 == 1 { return sum as f32 }
+    f64.from_bits(if (rest > 0.0) == (sum > 0.0) { bits + 1 } else { bits - 1 }) as f32
+}
+
+@inline
+fn exp_quick(place: u64, r: f64) -> f64 {
+    let (part, _) = exp_cell(place)
+    let ends = r.mul_add(2.6466435144431065e-08, 1.4662269805058764e-05)
+    (r * r).mul_add(ends, r.mul_add(0.005415212348123576, 1.0)) * part
+}
+
+fn exp_single(x: f32) -> f32 {
+    let v = x as f64
+    let moved = v.mul_add(PER_LN2, SHIFT)
+    let y = exp_quick(moved.to_bits(), v.mul_add(PER_LN2, SHIFT - moved))
+    if x.abs() < 87.0 && is_sure(y, DOUBT) { y as f32 } else { careful_exp(v) }
+}
+
+@noinline
+fn careful_exp(v: f64) -> f32 {
+    if !(v.abs() < 104.0) {
+        return if v > 0.0 { f32.INFINITY } else if v < 0.0 { 0.0 } else { v as f32 }
+    }
+    single(exp_sum_pair(v, 0.0))
+}
+
+fn exp10_single(x: f32) -> f32 {
+    let v = x as f64
+    let moved = v.mul_add(425.20679614558236, SHIFT)
+    let y = exp_quick(moved.to_bits(), v.mul_add(425.20679614558236, SHIFT - moved))
+    if x.abs() < 37.0 && is_sure(y, DOUBT) { y as f32 } else { careful_exp10(v) }
+}
+
+@noinline
+fn careful_exp10(v: f64) -> f32 {
+    if v.abs() < 280.0 { single(exp10_pair(v)) } else { exp10(v) as f32 }
+}
+
+@inline
+fn exp2_near(moved: f64, r: f64) -> f64 {
+    let (part, _) = exp_cell(moved.to_bits())
+    let ends = r.mul_add(0.0555041373960139, 0.24022662848608278)
+    (r * r).mul_add(ends, r.mul_add(0.6931471805598177, 1.0)) * part
+}
+
+fn exp2_single(x: f32) -> f32 {
+    let v = x as f64
+    let (moved, r) = exp2_steps(v)
+    let y = exp2_near(moved, r)
+    if x.abs() < 126.0 && is_sure(y, DOUBT) { y as f32 } else { careful_exp2(v) }
+}
+
+@noinline
+fn careful_exp2(v: f64) -> f32 {
+    if v.abs() < 1000.0 { single(exp2_pair(v)) } else { exp2(v) as f32 }
+}
+
+@inline
+fn grown(v: f64, steps: f64) -> (f64, f64, f64) {
+    let moved = v.mul_add(steps, SHIFT)
+    let r = v.mul_add(steps, SHIFT - moved)
+    let (part, _) = exp_cell(moved.to_bits())
+    let ends = r.mul_add(3.5830336213509036e-11, 2.646643116473044e-08)
+    let curve = (r * r).mul_add(ends, r.mul_add(1.4662262387639325e-05, 0.005415212348124268))
+    (part, part * r, curve)
+}
+
+fn exp_m1_single(x: f32) -> f32 {
+    let (part, p, curve) = grown(x as f64, PER_LN2)
+    let y = p.mul_add(curve, part - 1.0)
+    if x.abs().to_bits() -% 1 < 0x42ae_0000 && is_sure(y, DOUBT) {
+        y as f32
+    } else {
+        careful_exp_m1(x as f64)
+    }
+}
+
+@noinline
+fn careful_exp_m1(v: f64) -> f32 {
+    if v.abs() < 700.0 { single(exp_m1_pair(v)).copysign(v as f32) } else { exp_m1(v) as f32 }
+}
+
+const LOGS: [[f64; 4]; 128] = [
+    [1.4296875, -0.3574558889218038, -0.5156998382840424, -0.1552411200825611],
+    [1.421875, -0.3519764231571782, -0.5077946401986962, -0.15286141833720643],
+    [1.4140625, -0.34646676734620857, -0.4998458870832054, -0.15046860522131614],
+    [1.40625, -0.3409265869705932, -0.4918530963296747, -0.1480625354554377],
+    [1.3984375, -0.3353555419211378, -0.4838157772642564, -0.14564306133202481],
+    [1.390625, -0.329753286372468, -0.47573343096639775, -0.1432100326610256],
+    [1.3828125, -0.324119468654212, -0.4676055500829974, -0.14076329671393825],
+    [1.375, -0.3184537311185346, -0.45943161863729726, -0.13830269816628146],
+    [1.3671875, -0.3127557100038969, -0.4512111118323288, -0.13582807903842609],
+    [1.36328125, -0.3098944777228647, -0.44708322620965224, -0.13458546164733035],
+    [1.35546875, -0.3041473354672967, -0.4387918525782609, -0.13208950947902415],
+    [1.34765625, -0.2983669725517973, -0.4304525516655314, -0.12957912976142455],
+    [1.33984375, -0.29255300268637746, -0.4220647661728123, -0.12705415473092094],
+    [1.33203125, -0.2867050328039543, -0.41362792902417245, -0.12451441368064815],
+    [1.328125, -0.2837681731306446, -0.4093909361377018, -0.12323895173040557],
+    [1.3203125, -0.2778684510034563, -0.4008794362821843, -0.12067673496580517],
+    [1.3125, -0.27193371548364176, -0.3923174227787603, -0.11809931207799448],
+    [1.3046875, -0.26596354849713794, -0.38370429247405224, -0.11550650149971492],
+    [1.30078125, -0.26296504550088134, -0.37937836707126216, -0.11420426819447031],
+    [1.29296875, -0.2569409308975004, -0.3706874068072177, -0.11158802846386917],
+    [1.28515625, -0.25088030628580943, -0.3619437737352415, -0.10895593263812474],
+    [1.28125, -0.24783616390458127, -0.3575520046180837, -0.10763387839982952],
+    [1.2734375, -0.24171993688714516, -0.34872815423107756, -0.10497763475608944],
+    [1.265625, -0.2355660713127669, -0.33985000288462475, -0.10230504489476258],
+    [1.26171875, -0.23247487874309405, -0.3353903546939249, -0.10096255701925333],
+    [1.25390625, -0.22626367865045338, -0.32642948712230313, -0.09826506709302252],
+    [1.25, -0.22314355131420976, -0.32192809488736235, -0.09691001300805642],
+    [1.2421875, -0.21687393830061436, -0.31288295528435534, -0.09418715467258312],
+    [1.23828125, -0.21372432939771813, -0.3083390301394073, -0.09281929690590193],
+    [1.23046875, -0.2073951943460706, -0.29920801838727884, -0.09007058847775094],
+    [1.2265625, -0.2042155414286909, -0.294620748891627, -0.08868968276136537],
+    [1.21875, -0.19782574332991987, -0.28540221886224837, -0.08591462870659324],
+    [1.21484375, -0.19461546769967167, -0.28077077013060253, -0.08452042371498794],
+    [1.20703125, -0.188163832418183, -0.27146302790437454, -0.08171851411298509],
+    [1.203125, -0.184922338494012, -0.2667865406949014, -0.0803107511885947],
+    [1.1953125, -0.1784076574728183, -0.25738784269265175, -0.07748146116973044],
+    [1.19140625, -0.17513433212784915, -0.25266543245024864, -0.07605987403493628],
+    [1.18359375, -0.16855536102980667, -0.2431739834729509, -0.07320266319045544],
+    [1.1796875, -0.16524957289530717, -0.2384047393250789, -0.07176697764530107],
+    [1.17578125, -0.16193282026931324, -0.23361967675970205, -0.0703265302819938],
+    [1.16796875, -0.15526612891112396, -0.22400167419810504, -0.06743122301258009],
+    [1.1640625, -0.15191604202584197, -0.21916852046216156, -0.06597629876440567],
+    [1.16015625, -0.14855469432313714, -0.2143191208007658, -0.06451648400536279],
+    [1.15234375, -0.14179791186025734, -0.2045711442492036, -0.061582050666313434],
+    [1.1484375, -0.13840232285911913, -0.1996723448363644, -0.06010736510030773],
+    [1.14453125, -0.13499516453750482, -0.19475685442224788, -0.0586276550422599],
+    [1.13671875, -0.12814582269193003, -0.18487534290828386, -0.05565302367405773],
+    [1.1328125, -0.12470347850095724, -0.17990909001493446, -0.054158032587106525],
+    [1.12890625, -0.12124924363286968, -0.1749256825006788, -0.0526578774446983],
+    [1.12109375, -0.11430477128005863, -0.1649069266756878, -0.049641931422142765],
+    [1.1171875, -0.11081436634029011, -0.1598713367783894, -0.048126067817193446],
+    [1.11328125, -0.10731173578908805, -0.15481810905210402, -0.04660489469666064],
+    [1.109375, -0.10379679368164356, -0.14974711950468206, -0.045078374735188116],
+    [1.1015625, -0.09672962645855111, -0.13955135239879354, -0.04200914300751153],
+    [1.09765625, -0.0931772248541833, -0.1344263202209261, -0.04046635459323033],
+    [1.09375, -0.08961215868968714, -0.12928301694496647, -0.03891806603036966],
+    [1.08984375, -0.08603433734180316, -0.12412131182918758, -0.037364237961747995],
+    [1.0859375, -0.08244366921107459, -0.11894107272350743, -0.03580483060622672],
+    [1.08203125, -0.07884006170777602, -0.11374216604918833, -0.03423980375259899],
+    [1.07421875, -0.07159365318700882, -0.10328780841202195, -0.03109272851841309],
+    [1.0703125, -0.06795066190850775, -0.09803208296052672, -0.029510597508538402],
+    [1.06640625, -0.06429435070539725, -0.09275714091985245, -0.027922681728906475],
+    [1.0625, -0.06062462181643484, -0.0874628412503394, -0.02632893872234915],
+    [1.05859375, -0.056941376400138424, -0.08214904135387156, -0.024729325562556168],
+    [1.0546875, -0.053244514518812285, -0.0768155970508309, -0.02312379884713775],
+    [1.05078125, -0.04953393512227663, -0.07146236255662415, -0.021512314690558417],
+    [1.04296875, -0.04207121392068706, -0.06069593168755394, -0.01827129605272566],
+    [1.0390625, -0.0383188643021366, -0.0552824355011896, -0.016641671319217427],
+    [1.03515625, -0.034552381506659735, -0.049848549450561525, -0.015005908624958288],
+    [1.03125, -0.030771658666753687, -0.044394119358453436, -0.013363961557981502],
+    [1.02734375, -0.026976587698202076, -0.03891898929230235, -0.011715783177908307],
+    [1.0234375, -0.02316705928153438, -0.03342300153745028, -0.010061326007895895],
+    [1.01953125, -0.019342962843130935, -0.027905996569884482, -0.008400542026431401],
+    [1.015625, -0.015504186535965254, -0.02236781302845451, -0.006733382658968403],
+    [1.01171875, -0.011650617219975274, -0.01680828768655389, -0.005059798769402266],
+    [1.0078125, -0.007782140442054949, -0.01122725542325412, -0.003379740651380597],
+    [1.00390625, -0.003898640415657323, -0.005624549193878107, -0.0016931580194449755],
+    [1.0, 0.0, 0.0, 0.0],
+    [0.9921875, 0.007843177461025893, 0.011315313227834146, 0.0034062486919115022],
+    [0.984375, 0.015748356968139168, 0.02272007650008353, 0.006839424530305466],
+    [0.9765625, 0.023716526617316044, 0.034215715337912955, 0.010299956639811952],
+    [0.96875, 0.0317486983145803, 0.04580368961312479, 0.013788284485633297],
+    [0.9609375, 0.039845908547199674, 0.057485494660760125, 0.017304858208470435],
+    [0.955078125, 0.045962135564635756, 0.06630934504776627, 0.019961101852210512],
+    [0.94921875, 0.05211600113901402, 0.0751874963942191, 0.022633691713537376],
+    [0.94140625, 0.06038051098890748, 0.08711066377003839, 0.026222922736981177],
+    [0.93359375, 0.06871389254805181, 0.09913319201925144, 0.029842064363711878],
+    [0.927734375, 0.07500982100486657, 0.10821629678168981, 0.032576351350964185],
+    [0.921875, 0.0813456394539524, 0.11735695063815874, 0.03532796234174298],
+    [0.9140625, 0.08985632912186105, 0.12963528041659547, 0.039024107901706725],
+    [0.90625, 0.09844007281325252, 0.14201900487242788, 0.04275198042094989],
+    [0.90234375, 0.10275973395776894, 0.14825095858394247, 0.04462798541970525],
+    [0.89453125, 0.11145544092532282, 0.16079621190305607, 0.048404482971961565],
+    [0.888671875, 0.11802720608855737, 0.17027726491394138, 0.05125856431871835],
+    [0.8828125, 0.1246424452072766, 0.1798210375848123, 0.05413152616444864],
+    [0.876953125, 0.1313017372972535, 0.18942836525885307, 0.05702361997250758],
+    [0.87109375, 0.13800567301944372, 0.19910010007969528, 0.05993510226368889],
+    [0.865234375, 0.14475485499437216, 0.20883711144498168, 0.0628662347527612],
+    [0.859375, 0.15154989812720093, 0.2186402864753404, 0.06581728448964333],
+    [0.853515625, 0.15839142994391764, 0.22851053049940162, 0.06878852400540891],
+    [0.84765625, 0.16528009093910292, 0.2384487675555207, 0.07178023146332005],
+    [0.841796875, 0.17221653493576, 0.24845594091090187, 0.07479269081509915],
+    [0.8359375, 0.179201429457711, 0.25853301359885306, 0.07782619196265872],
+    [0.83203125, 0.18388527877013736, 0.26529037977416176, 0.07986036187311184],
+    [0.826171875, 0.1909524459932298, 0.27548614688005024, 0.08292959360078841],
+    [0.8203125, 0.1980699137620938, 0.28575448233387735, 0.0860206705779303],
+    [0.81640625, 0.20284319251475147, 0.29264086791911725, 0.08809367920079555],
+    [0.810546875, 0.21004610480880948, 0.3030324737657129, 0.09122186426373805],
+    [0.8046875, 0.2173012756899814, 0.31349947281678164, 0.09437274494269617],
+    [0.80078125, 0.2221674653411543, 0.320519900494554, 0.09648610425609526],
+    [0.794921875, 0.2295114395969128, 0.33111501573375296, 0.09967555175061071],
+    [0.7890625, 0.2369097470783577, 0.34178851724820525, 0.1028885958652258],
+    [0.78515625, 0.24187253642048673, 0.34894830882107136, 0.10504390789136069],
+    [0.78125, 0.24686007793152578, 0.3561438102252753, 0.10720996964786837],
+    [0.775390625, 0.2543883443523174, 0.36700480285704223, 0.1104794542127157],
+    [0.771484375, 0.2594388601383859, 0.3742911569355347, 0.11267286534937053],
+    [0.765625, 0.26706278524904525, 0.38529015588479176, 0.11598389395537351],
+    [0.76171875, 0.27217788591581565, 0.3926696862503893, 0.11820535394933156],
+    [0.7578125, 0.27731928541623435, 0.4000871578128723, 0.12043823538162352],
+    [0.75390625, 0.2824872555746769, 0.4075429627319196, 0.12268265630407581],
+    [0.748046875, 0.2902896358588618, 0.4187994180750429, 0.126071187007208],
+    [0.744140625, 0.2955252499128068, 0.42635281250667795, 0.12834498530021146],
+    [0.740234375, 0.30078841995708144, 0.4339459618289083, 0.13063075100775842],
+    [0.736328125, 0.30607943759149703, 0.44157928673133573, 0.1329286107700379],
+    [0.73046875, 0.31406882762497584, 0.4531055401123633, 0.1363983587753506],
+    [0.7265625, 0.3194307707663612, 0.4608411888919686, 0.13872702109393326],
+    [0.72265625, 0.32482161940123766, 0.46861853948368787, 0.14106823690883577],
+    [0.71875, 0.33024168687057687, 0.4764380439429871, 0.1434221423023131]
+]
+
+@inline
+fn ln_quick(v: f64, tail: f64) -> f64 {
+    let (i, z, k) = log_cell(v.to_bits())
+    ln_near(i, z, k, tail)
+}
+
+@inline
+fn ln_near(i: usize, z: f64, k: f64, tail: f64) -> f64 {
+    let [inverse, a, _, _] = LOGS[i]
+    let r = z.mul_add(inverse, -1.0)
+    (r * r).mul_add(ln_bend(r), k.mul_add(0.6931471805599453, a) + (r + tail))
+}
+
+@inline
+fn single_cell(x: f32) -> (usize, f64, f64) {
+    let bits = x.to_bits()
+    let moved = bits -% 0x3f32_8000
+    let z = f32.from_bits(bits -% (moved & 0xff80_0000))
+    ((moved >> 16) as usize & 127, z as f64, (moved as i32 >> 23) as f64)
+}
+
+@inline
+fn ln_bend(r: f64) -> f64 {
+    let ends = r.mul_add(0.2000065794214935, -0.2500057862833608)
+    (r * r).mul_add(ends, r.mul_add(0.3333333332609346, -0.49999999996001193))
+}
+
+@inline
+fn is_positive(x: f32) -> bool { x.to_bits() -% 0x0080_0000 < 0x7f00_0000 }
+
+fn ln_single(x: f32) -> f32 {
+    let (i, z, k) = single_cell(x)
+    let y = ln_near(i, z, k, -0.0)
+    if is_positive(x) && is_sure(y, DOUBT) { y as f32 } else { careful_ln(x as f64) }
+}
+
+@noinline
+fn careful_ln(v: f64) -> f32 { if is_common(v) { single(ln_pair(v, 0.0)) } else { ln(v) as f32 } }
+
+fn log2_single(x: f32) -> f32 {
+    let (i, z, k) = single_cell(x)
+    let [inverse, _, a, _] = LOGS[i]
+    let r = z.mul_add(inverse, -1.0)
+    let square = r * r
+    let ends = r.mul_add(0.28854850027655327, -0.3606821080645506)
+    let curve = square.mul_add(ends, r.mul_add(0.4808983468585385, -0.7213475203867912))
+    let y = square.mul_add(curve, r.mul_add(1.4426950408889634, k + a))
+    if is_positive(x) && is_sure(y, DOUBT) { y as f32 } else { careful_log2(x as f64) }
+}
+
+@noinline
+fn careful_log2(v: f64) -> f32 {
+    if is_common(v) { single(log2_shifted(v, 0.0)) } else { log2(v) as f32 }
+}
+
+fn log10_single(x: f32) -> f32 {
+    let (i, z, k) = single_cell(x)
+    let [inverse, _, _, a] = LOGS[i]
+    let r = z.mul_add(inverse, -1.0)
+    let square = r * r
+    let ends = r.mul_add(0.08686175378709911, -0.10857613342674727)
+    let curve = square.mul_add(ends, r.mul_add(0.14476482726964157, -0.21714724093425933))
+    let first = r.mul_add(0.4342944819032518, k.mul_add(0.3010299956639812, a))
+    let y = square.mul_add(curve, first)
+    if is_positive(x) && is_sure(y, DOUBT) { y as f32 } else { careful_log10(x as f64) }
+}
+
+@noinline
+fn careful_log10(v: f64) -> f32 {
+    if is_common(v) { single(log10_shifted(v, 0.0)) } else { log10(v) as f32 }
+}
+
+fn ln_1p_single(x: f32) -> f32 {
+    let v = x as f64
+    let u = 1.0 + v
+    let y = ln_quick(u, v - (u - 1.0))
+    if x > -1.0 && x < 1e15 && x != 0.0 && is_sure(y, DOUBT) { y as f32 } else { careful_ln_1p(v) }
+}
+
+@noinline
+fn careful_ln_1p(v: f64) -> f32 {
+    if v >= 1e18 && v < f64.INFINITY { return single(ln_pair(v, 0.0)) }
+    if !(v > -1.0 && v < 1e18) || v == 0.0 { return ln_1p(v) as f32 }
+    if v.abs() < 1e-8 { return single((v, v * v * v.mul_add(0.3333333333333333, -0.5))) }
+    let (sum, rest) = two_sum(1.0, v)
+    single(ln_of_sum(sum, rest))
+}
+
+const CUBE_CELLS: [[f64; 2]; 128] = [
+    [1.4296875, 0.8876728970987044],
+    [1.421875, 0.8892957030824742],
+    [1.4140625, 0.8909304415100526],
+    [1.40625, 0.8925772667762261],
+    [1.3984375, 0.8942363361455932],
+    [1.390625, 0.8959078098223003],
+    [1.3828125, 0.8975918510218726],
+    [1.375, 0.8992886260452183],
+    [1.3671875, 0.9009983043548849],
+    [1.36328125, 0.9018580360829359],
+    [1.35546875, 0.9035873941744387],
+    [1.34765625, 0.9053300935625084],
+    [1.33984375, 0.9070863154103997],
+    [1.33203125, 0.9088562444162888],
+    [1.328125, 0.9097464078103813],
+    [1.3203125, 0.9115372518176524],
+    [1.3125, 0.9133422807925885],
+    [1.3046875, 0.9151616925348423],
+    [1.30078125, 0.9160768548371808],
+    [1.29296875, 0.91791822030423],
+    [1.28515625, 0.919774480608222],
+    [1.28125, 0.9207082624481095],
+    [1.2734375, 0.9225872641140548],
+    [1.265625, 0.9244816991341797],
+    [1.26171875, 0.9254347737257581],
+    [1.25390625, 0.9273527787435453],
+    [1.25, 0.9283177667225557],
+    [1.2421875, 0.9302598597613352],
+    [1.23828125, 0.9312370241979858],
+    [1.23046875, 0.9332037397002688],
+    [1.2265625, 0.9341933520427396],
+    [1.21875, 0.9361852415532605],
+    [1.21484375, 0.9371875819779044],
+    [1.20703125, 0.9392052148619718],
+    [1.203125, 0.9402205726417087],
+    [1.1953125, 0.9422645368410574],
+    [1.19140625, 0.9432932107330925],
+    [1.18359375, 0.9453641135615827],
+    [1.1796875, 0.946406412215667],
+    [1.17578125, 0.947453322817268],
+    [1.16796875, 0.9495611235858867],
+    [1.1640625, 0.9506220866176568],
+    [1.16015625, 0.9516878073381442],
+    [1.15234375, 0.9538336721168745],
+    [1.1484375, 0.9549138923742065],
+    [1.14453125, 0.955999022730998],
+    [1.13671875, 0.9581841709565745],
+    [1.1328125, 0.9592842685598959],
+    [1.12890625, 0.9603894357452584],
+    [1.12109375, 0.9626151434404845],
+    [1.1171875, 0.9637357674365815],
+    [1.11328125, 0.9648616280017261],
+    [1.109375, 0.9659927681090335],
+    [1.1015625, 0.9682710613781924],
+    [1.09765625, 0.9694183030452972],
+    [1.09375, 0.9705710012810347],
+    [1.08984375, 0.9717292016654413],
+    [1.0859375, 0.9728929503244244],
+    [1.08203125, 0.9740622939382904],
+    [1.07421875, 0.9764179555762279],
+    [1.0703125, 0.9776043698120018],
+    [1.06640625, 0.9787965714443089],
+    [1.0625, 0.9799946100592892],
+    [1.05859375, 0.9811985358522513],
+    [1.0546875, 0.9824083996374364],
+    [1.05078125, 0.9836242528579775],
+    [1.04296875, 0.9860741365832528],
+    [1.0390625, 0.9873082732111309],
+    [1.03515625, 0.9885486115419968],
+    [1.03125, 0.9897952063199055],
+    [1.02734375, 0.9910481129818768],
+    [1.0234375, 0.9923073876693426],
+    [1.01953125, 0.9935730872398266],
+    [1.015625, 0.994845269278865],
+    [1.01171875, 0.99612399211217],
+    [1.0078125, 0.9974093148180464],
+    [1.00390625, 0.9987012972400653],
+    [1.0, 1.0],
+    [0.9921875, 1.002617812991244],
+    [0.984375, 1.0052632548388718],
+    [0.9765625, 1.0079368399158986],
+    [0.96875, 1.010639096385713],
+    [0.9609375, 1.0133705666866129],
+    [0.955078125, 1.0154386756204472],
+    [0.94921875, 1.0175237711585172],
+    [0.94140625, 1.0203307475070031],
+    [0.93359375, 1.0231689561397501],
+    [0.927734375, 1.0253184770715191],
+    [0.921875, 1.027486175864546],
+    [0.9140625, 1.030405186365903],
+    [0.90625, 1.0333576528936508],
+    [0.90234375, 1.0348466429256558],
+    [0.89453125, 1.037850568753353],
+    [0.888671875, 1.0401265641318547],
+    [0.8828125, 1.0424226567135484],
+    [0.876953125, 1.044739159124148],
+    [0.87109375, 1.0470763909833067],
+    [0.865234375, 1.0494346791093965],
+    [0.859375, 1.051814357731718],
+    [0.853515625, 1.054215768710464],
+    [0.84765625, 1.0566392617647702],
+    [0.841796875, 1.0590851947092164],
+    [0.8359375, 1.061553933699145],
+    [0.83203125, 1.063212614418122],
+    [0.826171875, 1.065720200626925],
+    [0.8203125, 1.06825161203893],
+    [0.81640625, 1.0699526525108733],
+    [0.810546875, 1.0725246639757526],
+    [0.8046875, 1.0751215861328614],
+    [0.80078125, 1.0768669164469677],
+    [0.794921875, 1.079506306701655],
+    [0.7890625, 1.0821717651927492],
+    [0.78515625, 1.0839634435721037],
+    [0.78125, 1.0857670466379625],
+    [0.775390625, 1.088495116011208],
+    [0.771484375, 1.090329146633635],
+    [0.765625, 1.0931035330127938],
+    [0.76171875, 1.0949689010219321],
+    [0.7578125, 1.0968470674831474],
+    [0.75390625, 1.0987381868612769],
+    [0.748046875, 1.1015994971424583],
+    [0.744140625, 1.1035236923143086],
+    [0.740234375, 1.1054614025138627],
+    [0.736328125, 1.1074127947414425],
+    [0.73046875, 1.1103659095087872],
+    [0.7265625, 1.1123522570514095],
+    [0.72265625, 1.114352894917861],
+    [0.71875, 1.1163680039992963]
+]
+
+const CUBE_TURNS: [u64; 3] = [0xfff0_0000_0000_0000, 0xfff4_28a2_f98d_728b, 0xfff9_65fe_a53d_6e3d]
+
+fn cbrt_single(x: f32) -> f32 {
+    let bits = x.abs().to_bits()
+    let moved = bits -% 0x3f32_8000
+    let z = f32.from_bits(bits -% (moved & 0xff80_0000)) as f64
+    let [inverse, root] = CUBE_CELLS[(moved >> 16) as usize & 127]
+    let r = z.mul_add(inverse, -1.0)
+    let e = ((moved as i32 >> 23) + 3072) as u32
+    let third = e / 3
+    let turn = CUBE_TURNS[(e - third * 3) as usize]
+    let t = root * f64.from_bits(turn +% (third as u64 << 52))
+    let ends = r.mul_add(-0.041153344410462804, 0.06172944282345519)
+    let curve = (r * r).mul_add(ends, r.mul_add(-0.11111111109921538, 0.3333333333260917))
+    let y = (t * r).mul_add(curve, t)
+    if is_positive(x.abs()) && is_sure(y, DOUBT) {
+        (y as f32).copysign(x)
+    } else {
+        careful_cbrt(x)
+    }
+}
+
+@noinline
+fn careful_cbrt(x: f32) -> f32 {
+    if x == 0.0 || !(x.abs() < f32.INFINITY) { return x }
+    single(cube_root(x.abs() as f64)).copysign(x)
+}
+
+@inline
+fn turn_of(x: f32) -> (u64, f64, f64) {
+    if !(x.abs() < 1e5) { return far_turn_of(x) }
+    let v = x as f64
+    let moved = v.mul_add(20.371832715762604, SHIFT)
+    let n = SHIFT - moved
+    let near = n.mul_add(SLICE, v)
+    (moved.to_bits(), near, n.mul_add(SLICE_LO, near))
+}
+
+const WINDOWS: [(u64, u64); 13] = [
+    (0xa2f9_836e_4e44_1529, 0xfc27_57d1_f534_ddc0),
+    (0xf983_6e4e_4415_29fc, 0x2757_d1f5_34dd_c0db),
+    (0x836e_4e44_1529_fc27, 0x57d1_f534_ddc0_db62),
+    (0x6e4e_4415_29fc_2757, 0xd1f5_34dd_c0db_6295),
+    (0x4e44_1529_fc27_57d1, 0xf534_ddc0_db62_9599),
+    (0x4415_29fc_2757_d1f5, 0x34dd_c0db_6295_993c),
+    (0x1529_fc27_57d1_f534, 0xddc0_db62_9599_3c43),
+    (0x29fc_2757_d1f5_34dd, 0xc0db_6295_993c_4390),
+    (0xfc27_57d1_f534_ddc0, 0xdb62_9599_3c43_9041),
+    (0x2757_d1f5_34dd_c0db, 0x6295_993c_4390_41fe),
+    (0x57d1_f534_ddc0_db62, 0x9599_3c43_9041_fe51),
+    (0xd1f5_34dd_c0db_6295, 0x993c_4390_41fe_5163),
+    (0xf534_ddc0_db62_9599, 0x3c43_9041_fe51_63ab)
+]
+
+@noinline
+fn far_turn_of(x: f32) -> (u64, f64, f64) {
+    if x.abs() < 1e9 {
+        let v = x as f64
+        let moved = v.mul_add(20.371832715762604, SHIFT)
+        let n = SHIFT - moved
+        let r = n.mul_add(SLICE_LO, n.mul_add(SLICE, v))
+        return (moved.to_bits(), r, r)
+    }
+    if !(x.abs() < f32.INFINITY) { return (0, f64.NAN, f64.NAN) }
+    let bits = x.to_bits()
+    let at = (bits >> 23 & 255) - 152
+    let (a, b) = WINDOWS[(at >> 3) as usize]
+    let m = (bits & 0x007f_ffff | 0x0080_0000) as u64 << (at & 7)
+    let (low, carry) = m.mul_full(b)
+    let top = m *% a +% carry
+    let high = (top << 7 | low >> 57) as i64
+    let r =
+        ((low << 7) as f64).mul_add(1.4425486003435943e-40, high as f64 * 2.6610324844426207e-21)
+    let n = (top >> 57) + (high as u64 >> 63)
+    if x < 0.0 { (0 -% n, -r, -r) } else { (n, r, r) }
+}
+
+@inline
+fn sine_quick(n: u64, near: f64, r: f64) -> f64 {
+    let a = SINES[(n & 127) as usize][0]
+    let b = SINES[(n +% 32 & 127) as usize][0]
+    let square = near * near
+    let odd = square.mul_add(0.008333166711408355, -0.16666666663558946)
+    let even = square.mul_add(0.04166550031642706, -0.49999999978246046)
+    b.mul_add((near * square).mul_add(odd, r), (a * square).mul_add(even, a))
+}
+
+fn sin_single(x: f32) -> f32 {
+    if x.abs() < 0.75 {
+        let v = x as f64
+        let z = v * v
+        let ends = z.mul_add(2.7215892395988675e-06, -0.00019839659574605746)
+        let curve = (z * z).mul_add(ends, z.mul_add(0.0083333303374932, -0.16666666649336143))
+        let y = v * z.mul_add(curve, 1.0)
+        return if is_sure(y, 65536) { y as f32 } else { careful_sin(x) }
+    }
+    let (n, near, r) = turn_of(x)
+    let y = sine_quick(n, near, r)
+    if is_sure(y, DOUBT) { y as f32 } else { careful_sin(x) }
+}
+
+@noinline
+fn careful_sin(x: f32) -> f32 {
+    if x == 0.0 { return x }
+    let (n, r, r_lo) = reduce(x as f64)
+    single(sine_near(n, r, r_lo))
+}
+
+fn cos_single(x: f32) -> f32 {
+    let (n, near, r) = turn_of(x)
+    let y = sine_quick(n +% 32, near, r)
+    if is_sure(y, DOUBT) { y as f32 } else { careful_cos(x) }
+}
+
+@noinline
+fn careful_cos(x: f32) -> f32 {
+    let (n, r, r_lo) = reduce(x as f64)
+    single(sine_near(n +% 32, r, r_lo))
+}
+
+fn sin_cos_single(x: f32) -> (f32, f32) {
+    let (n, near, r) = turn_of(x)
+    let s = sine_quick(n, near, r)
+    let c = sine_quick(n +% 32, near, r)
+    if x != 0.0 && is_sure(s, DOUBT) && is_sure(c, DOUBT) {
+        (s as f32, c as f32)
+    } else {
+        (careful_sin(x), careful_cos(x))
+    }
+}
+
+fn tan_single(x: f32) -> f32 {
+    let (n, near, r) = turn_of(x)
+    let y = sine_quick(n, near, r) / sine_quick(n +% 32, near, r)
+    if x != 0.0 && is_sure(y, DOUBT) { y as f32 } else { careful_tan(x) }
+}
+
+@noinline
+fn careful_tan(x: f32) -> f32 { if x == 0.0 { x } else { single(tan_pair(x as f64)) } }
+
+@inline
+fn asin_bend(z: f64) -> f64 {
+    let w = z * z
+    let v = w * w
+    let a = w.mul_add(
+        z.mul_add(0.030382872512157585, 0.04464282855770986),
+        z.mul_add(0.07500000043466629, 0.16666666666438176)
+    )
+    let b = w.mul_add(
+        z.mul_add(0.01793374142104179, 0.012550956654710985),
+        z.mul_add(0.01754917552517769, 0.022354927723105735)
+    )
+    let c = z.mul_add(0.03153996331548503, -0.007343977115220155)
+    v.mul_add(v.mul_add(c, b), a)
+}
+
+fn asin_single(x: f32) -> f32 {
+    let size = x.abs() as f64
+    let y = if size < 0.5 {
+        let z = size * size
+        size * z.mul_add(asin_bend(z), 1.0)
+    } else {
+        let z = size.mul_add(-0.5, 0.5)
+        (-(4.0 * z).sqrt()).mul_add(z.mul_add(asin_bend(z), 1.0), HALF_PI_HI)
+    }
+    if is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_asin(x) }
+}
+
+@noinline
+fn careful_asin(x: f32) -> f32 { single(asin_pair(x as f64)).copysign(x) }
+
+fn acos_single(x: f32) -> f32 {
+    let v = x as f64
+    let size = v.abs()
+    let y = if size < 0.5 {
+        let z = v * v
+        (-v).mul_add(z.mul_add(asin_bend(z), 1.0), HALF_PI_HI)
+    } else {
+        let z = size.mul_add(-0.5, 0.5)
+        let s = (4.0 * z).sqrt()
+        let bend = z.mul_add(asin_bend(z), 1.0)
+        if x > 0.0 { s * bend } else { (-s).mul_add(bend, 3.141592653589793) }
+    }
+    if is_sure(y, DOUBT) { y as f32 } else { careful_acos(v) }
+}
+
+@noinline
+fn careful_acos(v: f64) -> f32 { single(acos_pair(v)) }
+
+@inline
+fn atan_quick(q: f64) -> f64 {
+    let moved = q + 105553116266496.0
+    let i = moved.to_bits() as usize & 127
+    if i >= 65 { return f64.NAN }
+    let k = q - (moved - 105553116266496.0)
+    let [a, _, slope, c2, c3, c4, c5, _, _, _] = ATANS[i]
+    let square = k * k
+    let curve = square.mul_add(k.mul_add(c5, c4), k.mul_add(c3, c2))
+    square.mul_add(curve, k.mul_add(slope, a + k))
+}
+
+fn atan_single(x: f32) -> f32 {
+    let size = x.abs() as f64
+    let y = if size > 1.0 { HALF_PI_HI - atan_quick(1.0 / size) } else { atan_quick(size) }
+    if is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_atan(x) }
+}
+
+@noinline
+fn careful_atan(x: f32) -> f32 { single(atan_pair(x.abs() as f64)).copysign(x) }
+
+fn atan2_single(y: f32, x: f32) -> f32 {
+    let a = x.abs() as f64
+    let b = y.abs() as f64
+    let steep = b > a
+    let q = if steep { a / b } else { b / a }
+    let (turn, base, _) = QUARTERS[(x.to_bits() >> 31) as usize | (steep as usize) << 1]
+    let t = turn.mul_add(atan_quick(q), base)
+    if t > 1.2e-38 && is_sure(t, DOUBT) { (t as f32).copysign(y) } else { careful_atan2(y, x) }
+}
+
+@noinline
+fn careful_atan2(y: f32, x: f32) -> f32 {
+    let v = x as f64
+    let a = v.abs()
+    let b = y.abs() as f64
+    let steep = b > a
+    let big = if steep { b } else { a }
+    let small = if steep { a } else { b }
+    if !(big > 0.0 && big < f64.INFINITY && small == small) { return atan2(y as f64, v) as f32 }
+    single(atan2_pair(small, big, v, steep)).copysign(y)
+}
+
+@inline
+fn half_exps(size: f64) -> (f64, f64, f64, f64, f64) {
+    let moved = size.mul_add(PER_LN2, SHIFT)
+    let r = size.mul_add(PER_LN2, SHIFT - moved)
+    let (a, _) = exp_cell(moved.to_bits())
+    let (b, _) = exp_cell(0 -% moved.to_bits())
+    let square = r * r
+    let odd = square.mul_add(1.323321558236522e-08, 0.002707606174062134)
+    let ends = square.mul_add(1.7915167634411162e-11, 7.331131193819739e-06)
+    (a + b, a - b, r, odd, square.mul_add(ends, 0.5))
+}
+
+fn sinh_single(x: f32) -> f32 {
+    let (sum, gap, r, odd, even) = half_exps(x.abs() as f64)
+    let y = (sum * r).mul_add(odd, gap * even)
+    if x.abs() < 88.0 && is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_sinh(x) }
+}
+
+@noinline
+fn careful_sinh(x: f32) -> f32 {
+    let size = x.abs() as f64
+    if !(size < 700.0) { return sinh(x as f64) as f32 }
+    single(sinh_pair(halves(size))).copysign(x)
+}
+
+fn cosh_single(x: f32) -> f32 {
+    let (sum, gap, r, odd, even) = half_exps(x.abs() as f64)
+    let y = (gap * r).mul_add(odd, sum * even)
+    if x.abs() < 88.0 && is_sure(y, DOUBT) { y as f32 } else { careful_cosh(x) }
+}
+
+@noinline
+fn careful_cosh(x: f32) -> f32 {
+    let size = x.abs() as f64
+    if size < 700.0 { single(cosh_pair(halves(size))) } else { cosh(size) as f32 }
+}
+
+fn tanh_single(x: f32) -> f32 {
+    let (part, p, curve) = grown(x.abs() as f64, 2.0 * PER_LN2)
+    let y = p.mul_add(curve, part - 1.0) / p.mul_add(curve, part + 1.0)
+    if x.abs() < 20.0 && is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_tanh(x) }
+}
+
+@noinline
+fn careful_tanh(x: f32) -> f32 {
+    let size = x.abs() as f64
+    if !(size < 20.0) { return tanh(x as f64) as f32 }
+    single(tanh_pair(size)).copysign(x)
+}
+
+fn asinh_single(x: f32) -> f32 {
+    let size = x.abs() as f64
+    let z = size * size
+    let y = if size < 0.03125 {
+        let curve = (z * z).mul_add(
+            -0.04458595382673719,
+            z.mul_add(0.07499996782726233, -0.16666666666149862)
+        )
+        (size * z).mul_add(curve, size)
+    } else {
+        ln_quick(size + size.mul_add(size, 1.0).sqrt(), -0.0)
+    }
+    if size < f64.INFINITY && is_sure(y, DOUBT) {
+        (y as f32).copysign(x)
+    } else {
+        careful_asinh(x)
+    }
+}
+
+@noinline
+fn careful_asinh(x: f32) -> f32 {
+    let size = x.abs() as f64
+    if !(size < f64.INFINITY) { return x }
+    let z = size * size
+    let small = (size, size * z * z.mul_add(0.075, -0.16666666666666666))
+    single(if size < 1e-4 { small } else { asinh_pair(size) }).copysign(x)
+}
+
+fn acosh_single(x: f32) -> f32 {
+    let v = x as f64
+    let y = ln_quick(v + v.mul_add(v, -1.0).sqrt(), -0.0)
+    if x >= 1.0 && x < f32.INFINITY && is_sure(y, DOUBT) { y as f32 } else { careful_acosh(v) }
+}
+
+@noinline
+fn careful_acosh(v: f64) -> f32 {
+    if v > 1.0 && v < f64.INFINITY { single(acosh_pair(v)) } else { acosh(v) as f32 }
+}
+
+fn atanh_single(x: f32) -> f32 {
+    let size = x.abs() as f64
+    let y = if size < 0.03125 {
+        let z = size * size
+        let curve =
+            (z * z).mul_add(0.14306568932534594, z.mul_add(0.1999998819999849, 0.33333333335229653))
+        (size * z).mul_add(curve, size)
+    } else {
+        let (i, z, k) = log_place((1.0 + size).to_bits())
+        let (j, w, l) = log_place((1.0 - size).to_bits())
+        let [up, a, _, _] = LOGS[i]
+        let [down, b, _, _] = LOGS[j]
+        let r = z.mul_add(up, -1.0)
+        let t = w.mul_add(down, -1.0)
+        let far = ((k - l) as f64).mul_add(0.34657359027997264, (a - b) * 0.5)
+        let first = (r - t).mul_add(0.5, far)
+        let bend = (r * r * 0.5).mul_add(ln_bend(r), first)
+        (t * t * -0.5).mul_add(ln_bend(t), bend)
+    }
+    if size < 1.0 && is_sure(y, DOUBT) { (y as f32).copysign(x) } else { careful_atanh(x) }
+}
+
+@noinline
+fn careful_atanh(x: f32) -> f32 {
+    let size = x.abs() as f64
+    if !(size < 1.0) { return atanh(x as f64) as f32 }
+    let z = size * size
+    if size < 1e-4 {
+        return single((size, size * z * z.mul_add(0.2, 0.3333333333333333))).copysign(x)
+    }
+    let (t, t_lo) = twice_atanh_pair(size)
+    single((0.5 * t, 0.5 * t_lo)).copysign(x)
+}
+
+fn pow_single(x: f32, y: f32) -> f32 {
+    let (i, z, k) = single_cell(x)
+    let [inverse, _, a, _] = LOGS[i]
+    let r = z.mul_add(inverse, -1.0)
+    let square = r * r
+    let ends =
+        square.mul_add(-0.24045885021384192, r.mul_add(0.2885469948095853, -0.3606737600727596))
+    let start = r.mul_add(0.4808983468942952, -0.7213475204444822)
+    let near = square.mul_add(start, r.mul_add(1.4426950408889634, k + a))
+    let log = (square * square).mul_add(ends, near)
+    let v = y as f64
+    let p = log * v
+    let moved = log.mul_add(v, 52776558133248.0)
+    let t = exp2_near(moved, p - (moved - 52776558133248.0))
+    if is_positive(x) && p.abs() < 126.0 && is_sure(t, DOUBT) {
+        t as f32
+    } else {
+        careful_pow(x, y)
+    }
+}
+
+@noinline
+fn careful_pow(x: f32, y: f32) -> f32 {
+    let v = x as f64
+    let w = y as f64
+    let rough = pow(v, w)
+    let size = rough.abs()
+    if !(is_common(v.abs()) && w.abs() < 1e60 && size > 1e-60 && size < 1e60) {
+        return rough as f32
+    }
+    let (t, t_lo) = ln_pair(v.abs(), 0.0)
+    let (h, h_lo) = fast_two_sum(t, t_lo)
+    let p = h * w
+    let (sum, rest) = exp_sum_pair(p, h.mul_add(w, -p) + h_lo * w)
+    let whole = sum + rest
+    let left = sum - whole + rest
+    let near = if left.abs() < whole * 3.469446951953614e-18 {
+        whole as f32
+    } else {
+        single((sum, rest))
+    }
+    near.copysign(rough as f32)
+}
+
+fn hypot_single(x: f32, y: f32) -> f32 {
+    let a = x as f64
+    let b = y as f64
+    let sum = a * a + b * b
+    let t = sum.sqrt()
+    if sum < f64.INFINITY && is_sure(t, 4) { t as f32 } else { careful_hypot(a.abs(), b.abs()) }
+}
+
+@noinline
+fn careful_hypot(a: f64, b: f64) -> f32 {
+    if !(a < f64.INFINITY && b < f64.INFINITY) { return hypot(a, b) as f32 }
+    let big = max(a, b)
+    let small = min(a, b)
+    let near = (big * big + small * small).sqrt()
+    if near < 1.2e-38 { return near as f32 }
+    let middle = f64.from_bits(near.to_bits() & ~0x1fff_ffff | 0x1000_0000)
+    let over = big * big - middle * middle + small * small
+    single((middle, over * (0.5 / middle)))
+}
+
 impl f64 {
     pub fn exp(self) -> f64 { exp(self) }
     pub fn exp_m1(self) -> f64 { exp_m1(self) }
@@ -1867,7 +2810,7 @@ impl f64 {
     pub fn pow(self, exponent: f64) -> f64 { pow(self, exponent) }
     pub fn atan2(self, x: f64) -> f64 { atan2(self, x) }
     pub fn hypot(self, other: f64) -> f64 { hypot(self, other) }
-    pub fn sin_cos(self) -> (f64, f64) { (self.sin(), self.cos()) }
+    pub fn sin_cos(self) -> (f64, f64) { sin_cos(self) }
     pub fn round(self) -> f64 { (self + (0.5 - f64.EPSILON / 4.0).copysign(self)).trunc() }
     pub fn to_radians(self) -> f64 { self * 0.017453292519943295 }
     pub fn to_degrees(self) -> f64 { self * 57.29577951308232 }
@@ -1928,47 +2871,47 @@ fn card_hypot(x: f32, y: f32) -> f32 {
 impl f32 {
     pub fn exp(self) -> f32 {
         if on_card() { return unless_nan(self, card_call<(f32,), f32>("gpu.exp", (self,))) }
-        exp(self as f64) as f32
+        exp_single(self)
     }
     pub fn exp_m1(self) -> f32 {
         if on_card() { return small_exp_m1(self) }
-        exp_m1(self as f64) as f32
+        exp_m1_single(self)
     }
     pub fn exp2(self) -> f32 {
         if on_card() { return unless_nan(self, card_call<(f32,), f32>("gpu.exp2", (self,))) }
-        exp2(self as f64) as f32
+        exp2_single(self)
     }
     pub fn ln(self) -> f32 {
         if on_card() { return above_zero(self, card_call<(f32,), f32>("gpu.log", (self,))) }
-        ln(self as f64) as f32
+        ln_single(self)
     }
     pub fn ln_1p(self) -> f32 {
         if on_card() { return small_ln_1p(self) }
-        ln_1p(self as f64) as f32
+        ln_1p_single(self)
     }
     pub fn log2(self) -> f32 {
         if on_card() { return above_zero(self, card_call<(f32,), f32>("gpu.log2", (self,))) }
-        log2(self as f64) as f32
+        log2_single(self)
     }
     pub fn log10(self) -> f32 {
         if on_card() { return self.log2() * 0.30103 }
-        log10(self as f64) as f32
+        log10_single(self)
     }
     pub fn cbrt(self) -> f32 {
         if on_card() { return self.abs().pow(0.33333334).copysign(self) }
-        cbrt(self as f64) as f32
+        cbrt_single(self)
     }
     pub fn sin(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.sin", (self,)) }
-        sin(self as f64) as f32
+        sin_single(self)
     }
     pub fn cos(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.cos", (self,)) }
-        cos(self as f64) as f32
+        cos_single(self)
     }
     pub fn tan(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.tan", (self,)) }
-        tan(self as f64) as f32
+        tan_single(self)
     }
     pub fn asin(self) -> f32 {
         if on_card() {
@@ -1978,7 +2921,7 @@ impl f32 {
                 f32.NAN
             }
         }
-        asin(self as f64) as f32
+        asin_single(self)
     }
     pub fn acos(self) -> f32 {
         if on_card() {
@@ -1988,36 +2931,36 @@ impl f32 {
                 f32.NAN
             }
         }
-        acos(self as f64) as f32
+        acos_single(self)
     }
     pub fn atan(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.atan", (self,)) }
-        atan(self as f64) as f32
+        atan_single(self)
     }
     pub fn sinh(self) -> f32 {
         if on_card() { return card_call<(f32,), f32>("gpu.sinh", (self,)) }
-        sinh(self as f64) as f32
+        sinh_single(self)
     }
     pub fn cosh(self) -> f32 {
         if on_card() { return unless_nan(self, card_call<(f32,), f32>("gpu.cosh", (self,))) }
-        cosh(self as f64) as f32
+        cosh_single(self)
     }
     pub fn tanh(self) -> f32 {
         if on_card() {
             if self.abs() > 10.0 { return 1.0f32.copysign(self) }
             return card_call<(f32,), f32>("gpu.tanh", (self,))
         }
-        tanh(self as f64) as f32
+        tanh_single(self)
     }
     pub fn asinh(self) -> f32 {
         if on_card() { return card_asinh(self) }
-        asinh(self as f64) as f32
+        asinh_single(self)
     }
     pub fn acosh(self) -> f32 {
         if on_card() {
             return if self >= 1.0 { card_call<(f32,), f32>("gpu.acosh", (self,)) } else { f32.NAN }
         }
-        acosh(self as f64) as f32
+        acosh_single(self)
     }
     pub fn atanh(self) -> f32 {
         if on_card() {
@@ -2026,15 +2969,15 @@ impl f32 {
             }
             return unless_nan(self, card_call<(f32,), f32>("gpu.atanh", (self,)))
         }
-        atanh(self as f64) as f32
+        atanh_single(self)
     }
     pub fn exp10(self) -> f32 {
         if on_card() { return (self * 3.3219280949).exp2() }
-        exp10(self as f64) as f32
+        exp10_single(self)
     }
     pub fn pow(self, exponent: f32) -> f32 {
         if on_card() { return card_pow(self, exponent) }
-        pow(self as f64, exponent as f64) as f32
+        pow_single(self, exponent)
     }
     pub fn atan2(self, x: f32) -> f32 {
         if on_card() {
@@ -2048,13 +2991,16 @@ impl f32 {
             if x == 0.0 { return 1.5707964f32.copysign(self) }
             return card_call<(f32, f32), f32>("gpu.atan2", (self, x))
         }
-        atan2(self as f64, x as f64) as f32
+        atan2_single(self, x)
     }
     pub fn hypot(self, other: f32) -> f32 {
         if on_card() { return card_hypot(self.abs(), other.abs()) }
-        hypot(self as f64, other as f64) as f32
+        hypot_single(self, other)
     }
-    pub fn sin_cos(self) -> (f32, f32) { (self.sin(), self.cos()) }
+    pub fn sin_cos(self) -> (f32, f32) {
+        if on_card() { return (self.sin(), self.cos()) }
+        sin_cos_single(self)
+    }
     pub fn round(self) -> f32 { (self + (0.5f32 - f32.EPSILON / 4.0).copysign(self)).trunc() }
     pub fn to_radians(self) -> f32 { self * 0.017453292 }
     pub fn to_degrees(self) -> f32 { self * 57.29578 }
@@ -2246,4 +3192,62 @@ test "remainders at any distance" {
     expect (1.0 % 0.0).is_nan() && (f64.INFINITY % 1.0).is_nan() && (1.0 % f64.NAN).is_nan()
     expect 1.0 % f64.INFINITY == 1.0 && (-6.0 % 3.0).to_bits() == (-0.0).to_bits()
     expect 1e300.remainder(7.0) == 1.0 && f64.MAX.remainder(1.7e308) == 9.769313486231577e+306
+}
+
+test "an f32 is rounded once" {
+    for (x, wanted) in [(0x3288_85a3u32, 0x3fc9_0fdbu32), (0x3982_6222u32, 0x3fc9_07b5u32)] {
+        expect f32.from_bits(x).acos().to_bits() == wanted
+    }
+    for (x, wanted) in [(0x6558_90d3u32, 0x4254_d1f9u32), (0x6eb1_a8ecu32, 0x4284_5a89u32)] {
+        expect f32.from_bits(x).acosh().to_bits() == wanted
+    }
+    for (x, wanted) in [
+        (0x4bdd_65a5u32, 0x418f_034bu32),
+        (0x6558_90d3u32, 0x4254_d1f9u32),
+        (0x6eb1_a8ecu32, 0x4284_5a89u32)
+    ] { expect f32.from_bits(x).asinh().to_bits() == wanted }
+    for (x, wanted) in [(0x3d8d_6b23u32, 0x3d8d_31c3u32)] {
+        expect f32.from_bits(x).atan().to_bits() == wanted
+    }
+    for (x, wanted) in [(0x5f18_b878u32, 0x3f7f_14bbu32), (0x6115_cb11u32, 0x3f78_142fu32)] {
+        expect f32.from_bits(x).cos().to_bits() == wanted
+    }
+    for (x, wanted) in [(0x3b42_9d37u32, 0x3f80_4385u32), (0xbcf3_a937u32, 0x3f7a_c6b1u32)] {
+        expect f32.from_bits(x).exp2().to_bits() == wanted
+    }
+    for (x, wanted) in [
+        (0x3c41_3d3au32, 0xc08e_158fu32),
+        (0x4117_8febu32, 0x400f_e5e7u32),
+        (0x4c5d_65a5u32, 0x418f_034bu32),
+        (0x65d8_90d3u32, 0x4254_d1f9u32),
+        (0x6f31_a8ecu32, 0x4284_5a89u32)
+    ] { expect f32.from_bits(x).ln().to_bits() == wanted }
+    for (x, wanted) in [
+        (0x3540_0003u32, 0x353f_ffffu32),
+        (0x3710_001bu32, 0x370f_fff3u32),
+        (0x3efd_81adu32, 0x3ecd_eee1u32),
+        (0x4107_8febu32, 0x400f_e5e7u32),
+        (0x65d8_90d3u32, 0x4254_d1f9u32),
+        (0x6f31_a8ecu32, 0x4284_5a89u32)
+    ] { expect f32.from_bits(x).ln_1p().to_bits() == wanted }
+    for (x, wanted) in [(0x0efe_ee7au32, 0xc1e9_9d23u32)] {
+        expect f32.from_bits(x).log10().to_bits() == wanted
+    }
+    for (x, wanted) in [(0x4619_9998u32, 0xbeb1_fa5du32)] {
+        expect f32.from_bits(x).sin().to_bits() == wanted
+    }
+    for (x, wanted) in [(0x3a12_85ffu32, 0x3a12_85ffu32)] {
+        expect f32.from_bits(x).sinh().to_bits() == wanted
+    }
+    expect f32.from_bits(0x007f_ffff).atan2(2.0).to_bits() == 0x003f_ffff
+    expect 4097.0f32.pow(2.0) == 16785408.0 && 4099.0f32.pow(2.0) == 16801800.0
+    expect 261.0f32.pow(3.0) == 17779580.0 && 1166001.0f32.hypot(16805600.0) == 16846000.0
+    expect 1.0f32.pow(f32.INFINITY) == 1.0 && 1.0f32.pow(f32.NAN) == 1.0 && f32.NAN.pow(0.0) == 1.0
+    for x in [0.0f32, -0.0, 0.3, -2.0, 100.0, 1e30, 1e-38] {
+        let (s, c) = x.sin_cos()
+        expect s.to_bits() == x.sin().to_bits() && c.to_bits() == x.cos().to_bits()
+        let (s, c) = (x as f64).sin_cos()
+        expect s.to_bits() == (x as f64).sin().to_bits() &&
+            c.to_bits() == (x as f64).cos().to_bits()
+    }
 }
