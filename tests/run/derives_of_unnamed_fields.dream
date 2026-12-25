@@ -25,6 +25,12 @@ enum Shape {
 @derive(Clone, Eq, Ord, Hash, Debug, Default)
 struct Unit
 
+@derive(Clone, Eq, Debug, Pack, Sample)
+struct Place(i32, u32)
+
+@derive(Clone, Eq, Debug, Pack, Sample)
+struct Loose(u8, i64, u16)
+
 fn there_and_back<T: Json + Pack + Eq + Debug + Sample>(x: T)
     needs Alloc, Out
 {
@@ -56,7 +62,14 @@ fn main()
     there_and_back(two)
     Out.println("{two} {Shape.One(Obj(5))}")
     for bad in ["[\"a\"]", "[\"a\", 1, 2]", "\{\}"] { Out.println("{try json.parse<Named>(bad) is Err(_)}") }
+    let places: Vec<Place> = [Place(-1, 2), Place(3, 4)]
+    let packed = to_bytes(places)
+    Out.println("{packed:?} {try from_bytes<Vec<Place>>(packed) is Ok(y) && y == places}")
     for _ in 0..50 {
+        let many: Vec<Place> = Sample.sample(8)
+        assert try from_bytes<Vec<Place>>(to_bytes(many)) is Ok(y) && y == many
+        let others: Vec<Loose> = Sample.sample(8)
+        assert try from_bytes<Vec<Loose>>(to_bytes(others)) is Ok(y) && y == others
         let x: Named = Sample.sample(8)
         assert try json.parse<Named>(x.to_json()) is Ok(y) && y == x
     }

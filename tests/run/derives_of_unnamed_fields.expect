@@ -12,3 +12,4 @@ Two(Obj(1), Named("b", Obj(2))) {"Two":[1,["b",2]]} Shape.Two(Obj(1), Named("b".
 true
 true
 true
+[2, 255, 255, 255, 255, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0] true
