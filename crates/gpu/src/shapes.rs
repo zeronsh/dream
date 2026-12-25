@@ -169,7 +169,7 @@ impl Wholes {
             for o in open {
                 let is_apart = !stores && !o.stores || is_elsewhere(&o.at, &at) && {
                     let own = |k: usize| At { disp: o.at.disp - o.at.disp.rem_euclid(shape.as_ref().map_or(1, |s| s.stride as i32)) + shape.as_ref().map_or(0, |s| s.parts[o.part].at as i32) + k as i32, ..o.at };
-                    o.at.home != at.home || (0..o.lanes.len()).all(|k| o.lanes[k].is_none() || is_elsewhere(&own(k), &at))
+                    o.at.home != at.home || (0..o.lanes.len()).all(|k| o.stores && o.lanes[k].is_none() || is_elsewhere(&own(k), &at))
                 };
                 if is_apart { kept.push(o) } else { close(o, out) }
             }

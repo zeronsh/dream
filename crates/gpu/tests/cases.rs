@@ -919,3 +919,44 @@ b2(v8: i32):
 ";
     agrees(&format!("{start}{and_asks}{last}"));
 }
+
+#[test]
+fn an_element_is_not_read_as_a_whole_before_a_part_of_it_is_written() {
+    agrees(
+        "func @main(v0: ptr) export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = addr v0 + 192
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = cmp.slt v3, v1
+  v6 = zext.i64 v5
+  v7 = shl v6, v4
+  jump b1(v3)
+b1(v8: i64):
+  v9 = iconst.i64 3
+  v10 = cmp.ult v8, v9
+  br v10, b2, b6
+b2:
+  v11 = cmp.ult v3, v7
+  br v11, b3, b5
+b3:
+  jump b4(v3)
+b4(v12: i64):
+  v13 = sub v7, v12
+  v14 = sub v13, v4
+  v15 = addr v2 + v14 * 4 + 0
+  v16 = load.f32 v15 + 0 align 4
+  store v16, v2 + 0 align 4
+  v17 = ck.uadd v12, v4
+  v18 = cmp.ult v17, v7
+  br v18, b4(v17), b5
+b5:
+  v19 = add v8, v4
+  jump b1(v19)
+b6:
+  ret
+}
+",
+    );
+}
