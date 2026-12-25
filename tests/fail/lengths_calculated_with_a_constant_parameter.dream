@@ -1,0 +1,11 @@
+struct Pairs<const N: usize> {
+    items: [u8; N * 2]
+}
+
+fn zeros<const N: usize>() -> usize {
+    let same = [0u8; N]
+    let more = [0u8; N + 1]
+    same.len + more.len
+}
+
+fn main() {}

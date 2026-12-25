@@ -1,0 +1,15 @@
+error[E0221]: nothing can be calculated here with `N`, which is another number in each use: only `N` alone can be a length
+ --> tests/fail/lengths_calculated_with_a_constant_parameter.dream:2:17
+  |
+2 |     items: [u8; N * 2]
+  |                 ^
+  = take the length as a constant parameter of its own, or use a `Vec`, whose length may be any expression
+
+error[E0221]: nothing can be calculated here with `N`, which is another number in each use: only `N` alone can be a length
+ --> tests/fail/lengths_calculated_with_a_constant_parameter.dream:7:22
+  |
+7 |     let more = [0u8; N + 1]
+  |                      ^
+  = take the length as a constant parameter of its own, or use a `Vec`, whose length may be any expression
+
+2 errors; `dream explain E0221` tells more

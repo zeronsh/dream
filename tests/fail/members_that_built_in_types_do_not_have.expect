@@ -1,0 +1,36 @@
+error[E0112]: `[i32; 2]` has no field or method `lenght`
+ --> tests/fail/members_that_built_in_types_do_not_have.dream:3:18
+  |
+3 |     let _ = list.lenght
+  |                  ^^^^^^
+  = `dream api [T]` lists what it has
+
+error[E0112]: `({integer}, {integer})` has no field or method `first`
+ --> tests/fail/members_that_built_in_types_do_not_have.dream:5:18
+  |
+5 |     let _ = pair.first
+  |                  ^^^^^
+
+error[E0112]: `closure in main` has no field or method `arguments`
+ --> tests/fail/members_that_built_in_types_do_not_have.dream:7:19
+  |
+7 |     let _ = three.arguments
+  |                   ^^^^^^^^^
+
+error[E0112]: `Option<{integer}>` has no field or method `value`
+ --> tests/fail/members_that_built_in_types_do_not_have.dream:8:21
+  |
+8 |     let _ = Some(3).value
+  |                     ^^^^^
+  = this may be `None`: get an integer with `?`, `else { .. }` or `match`
+  = `dream api Option` lists what it has
+
+error[E0112]: `Option<str>` has no field or method `value`
+ --> tests/fail/members_that_built_in_types_do_not_have.dream:9:23
+  |
+9 |     let _ = Some("a").value
+  |                       ^^^^^
+  = this may be `None`: get the `str` with `?`, `else { .. }` or `match`
+  = `dream api Option` lists what it has
+
+5 errors; `dream explain E0112` tells more

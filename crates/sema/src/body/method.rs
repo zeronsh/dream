@@ -451,7 +451,7 @@ impl<'a> Fcx<'a> {
             && o == self.cx.lang.option
             && o.is_some()
         {
-            d = if word.is_some() { d } else { d.note(format!("this may be `None`: get the `{}` with `?`, `else {{ .. }}` or `match`", self.show(args[0]))) };
+            d = if word.is_some() { d } else { d.note(format!("this may be `None`: get {} with `?`, `else {{ .. }}` or `match`", if self.s.infer.kind(args[0]).is_some() { self.show(args[0]) } else { format!("the `{}`", self.show(args[0])) })) };
         }
         if name.sym.as_str() == "iter" && self.iter_item_direct(t).is_some() {
             let after = self.cx.sm.text(Span::new(name.span.lo, name.span.hi + 3));
@@ -515,7 +515,7 @@ impl<'a> Fcx<'a> {
             None => match best.get().inspect(|b| if given.is_some() && !self.cx.inherent.keys().any(|k| k.1 == *b) { self.cx.sm.unread.looked_for_everywhere() }) {
                 Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
                 Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
-                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Tuple(_)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..) | TyKind::Array(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
+                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Tuple(..) | TyKind::Closure(..)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..) | TyKind::Array(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
                 None => d,
             },
         });

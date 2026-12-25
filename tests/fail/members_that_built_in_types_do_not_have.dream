@@ -1,0 +1,10 @@
+fn main() {
+    let list = [1i32, 2]
+    let _ = list.lenght
+    let pair = (1, 2)
+    let _ = pair.first
+    let three = || 3
+    let _ = three.arguments
+    let _ = Some(3).value
+    let _ = Some("a").value
+}
