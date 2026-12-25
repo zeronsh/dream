@@ -1263,19 +1263,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.with_scratch(x, |s| s.eval(x, None));
             }
             Action::Release { ty, addr } => self.release_handler(ty, addr),
-            Action::GiveBack(b) => self.give_back(b),
-            Action::Dispose(b) => self.dispose_of(b.place, b.lay),
-            Action::EndIfMade { made, value } => self.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.dispose_of(value.place, value.lay) }),
-            Action::DisposeRest { list, from } => self.dispose_rest(list, from),
-            Action::Drop(l) => {
-                self.if_alive(l, |s| {
+            Action::GiveBack(b) => self.marked(Mark::LetsGo, |s| s.give_back(b)),
+            Action::Dispose(b) => self.marked(Mark::LetsGo, |s| s.dispose_of(b.place, b.lay)),
+            Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.dispose_of(value.place, value.lay) })),
+            Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
+            Action::Drop(l) => self.marked(Mark::LetsGo, |s| {
+                s.if_alive(l, |s| {
                     let b = s.bind_of(l);
                     if s.frees_all() && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
-                });
-            }
+                })
+            }),
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
             Action::EndState { frame, size, align } => self.end_state(frame, size, align),
-            Action::TakeBack { from, when, .. } => self.take_back(from, when),
+            Action::TakeBack { from, when, .. } => self.marked(Mark::LetsGo, |s| s.take_back(from, when)),
             Action::EndTurn { at, own, ty } => self.end_turn(at, own, ty),
         }
         self.frames[frame].env = e;

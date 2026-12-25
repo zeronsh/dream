@@ -4,7 +4,7 @@ use crate::ssa::Sites;
 use dream_base::FxHashMap;
 use dream_base::written::base_name;
 use dream_base::{Span, Symbol, sym};
-use dream_ir::Slot;
+use dream_ir::{Block, Slot};
 use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Mode, PatId, PatKind, StmtKind, Tys};
 
 #[derive(Clone, Debug)]
@@ -17,6 +17,8 @@ pub struct Home {
     pub off: i32,
     pub through: Option<i32>,
     pub alive: Option<Slot>,
+    pub site: u32,
+    pub since: (Block, u32),
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +52,7 @@ pub enum Mark {
     Enters,
     Returns,
     Fails,
+    LetsGo,
 }
 
 #[derive(Default)]
@@ -67,6 +70,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let name = self.body().locals[l].name;
         if !base_name(name).is_empty() && !lay.lazy() && !lay.zero() {
             self.keep_presence(l);
+            if self.b.f.blocks[self.b.cur].insts.is_empty() && !self.b.dead() {
+                self.keep_sign();
+            }
             self.keep(l, name, place, lay);
         }
     }
@@ -156,7 +162,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         if self.cx.opts.record {
             let alive = self.frames[self.fr].homes.as_ref().and_then(|h| h.alive.get(&l).copied());
-            self.found.push(Home { frame: self.frames[self.fr].kept, local: l, name, lay, slot, off, through, alive });
+            let since = (self.b.cur, self.b.f.blocks[self.b.cur].insts.len() as u32);
+            self.found.push(Home { frame: self.frames[self.fr].kept, local: l, name, lay, slot, off, through, alive, site: self.b.site, since });
         }
     }
 
@@ -187,11 +194,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return act(self);
         }
         let site = self.b.site;
-        self.visits.push(Visit { frame: self.fr, from: site, at: self.b.span, callback: false, mark });
+        self.visits.push(Visit { frame: self.fr, from: site, at: self.b.span, callback: false, ret: 0, mark });
         self.b.site = self.visits.len() as u32 - 1;
         let r = act(self);
         self.b.site = site;
         r
+    }
+
+    pub fn keep_entry(&mut self, before: usize) {
+        if self.frames[self.fr].homes.is_none() || self.b.dead() || self.b.f.insts.len() > before {
+            return;
+        }
+        self.marked(Mark::Enters, |s| s.keep_sign());
+    }
+
+    fn keep_sign(&mut self) {
+        let slot = self.b.slot(1, 1);
+        let one = self.b.iconst(dream_ir::Type::I8, 1);
+        self.store(Addr::slot(slot), one);
     }
 
     pub fn keep_result(&mut self, place: Place, lay: Lay, mark: Mark) {
@@ -201,9 +221,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.marked(mark, |s| {
             let l = LocalId(s.body().locals.len() as u32 + (mark == Mark::Fails) as u32);
             if lay.zero() || lay.lazy() || matches!(place, Place::Known(_)) {
-                let slot = s.b.slot(1, 1);
-                let one = s.b.iconst(dream_ir::Type::I8, 1);
-                return s.store(Addr::slot(slot), one);
+                return s.keep_sign();
             }
             let kept = if lay.ssa {
                 Place::Val(s.read(place, lay))
@@ -222,11 +240,37 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
     }
 
-    pub fn visit(&mut self, frame: usize, callback: bool) -> u32 {
-        if !self.cx.opts.record {
+    pub fn keep_failures(&mut self, place: Place, lay: Lay, target: usize) {
+        if !self.keeps_homes {
+            return;
+        }
+        let (frame, site, span) = (self.fr, self.b.site, self.b.span);
+        let own = self.frames[frame].visit;
+        let mut at = own;
+        loop {
+            let v = self.visits[at as usize];
+            if v.mark == Mark::Body {
+                if target > v.ret {
+                    break;
+                }
+                if !v.callback || at == own {
+                    (self.fr, self.b.site) = (v.frame, at);
+                    self.keep_result(place, lay, Mark::Fails);
+                }
+            }
+            if v.from == at {
+                break;
+            }
+            (at, self.b.span) = (v.from, v.at);
+        }
+        (self.fr, self.b.site, self.b.span) = (frame, site, span);
+    }
+
+    pub fn visit(&mut self, frame: usize, callback: bool, ret: usize) -> u32 {
+        if !self.cx.opts.record && !self.keeps_homes {
             return 0;
         }
-        self.visits.push(Visit { frame, from: self.b.site, at: self.b.span, callback, mark: Mark::Body });
+        self.visits.push(Visit { frame, from: self.b.site, at: self.b.span, callback, ret, mark: Mark::Body });
         self.visits.len() as u32 - 1
     }
 

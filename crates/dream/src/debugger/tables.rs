@@ -8,10 +8,10 @@ use dream_base::par::par_map;
 use dream_base::written::base_name;
 use dream_base::{SourceMap, Span};
 use dream_fast::{Origin, Origins, Trap};
-use dream_ir::{FuncId, Slot};
+use dream_ir::{Block, FuncId, Function, InstId, Slot, Term};
 use dream_lower::{Home, Inside, Mark, Presence, Memory as _, Record, Recorded, scopes};
 use dream_store::Store;
-use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Program};
+use dream_thir::{Body, DefId, ExprId, ExprKind, LocalId, Program, StmtKind};
 use dream_x64::obj::Code;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -56,17 +56,20 @@ pub struct Place {
 pub struct Variable {
     pub name: &'static str,
     pub value: String,
+    pub is_there: bool,
     pub argument: bool,
     pub local: LocalId,
-    pub bound_at: Option<Span>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Moment {
     Enter,
     Before(Span),
+    Binds(u32),
     Return,
     Fail,
+    Leave,
+    LetsGo,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +77,7 @@ pub struct Stop {
     pub at: u64,
     pub place: Place,
     pub moment: Moment,
+    pub turn: usize,
 }
 
 impl Tables {
@@ -214,51 +218,100 @@ impl Tables {
             let function = FuncId(k as u32);
             let (Some((_, origins)), Some(record), Some(start)) = (code, self.record(function), self.start_of(function)) else { continue };
             let body = self.recorded.module.bodies[function].as_ref().unwrap();
-            let mut latest: HashMap<u32, Span> = HashMap::new();
+            let seats = seats(body, &origins.places);
             let mut statements: HashMap<DefId, Vec<Span>> = HashMap::new();
+            let mut levels: HashMap<(u32, Span), Vec<(u32, Span)>> = HashMap::new();
+            let begun: Vec<Vec<(u32, Span)>> = seats.iter().map(|s| levels.entry(site(record, body, s.origin)).or_insert_with_key(|k| self.begun(record, *k, &mut statements)).clone()).collect();
+            let before = latest_before(body, record, &seats, &begun);
+            let mut binds: Vec<Vec<u32>> = vec![vec![]; seats.len()];
+            for (h, home) in record.homes.iter().enumerate().filter(|h| h.1.since.0.is_some() && self.is_told(record, h.1)) {
+                let Some(first) = seats.iter().position(|s| s.block == home.since.0) else { continue };
+                let done = seats[first..].iter().take_while(|s| s.block == home.since.0 && s.index < home.since.1).count();
+                binds[first + done.saturating_sub(1)].push(h as u32);
+            }
+            let mut latest = Latest::default();
             let mut marked: Option<(Mark, u32, Span)> = None;
+            let mut turn = 0;
+            let mut freeing = None;
             let mut add = |offset: u32, inside: u32, at: Span, moment: Moment| {
-                if wanted(&record.inside[inside as usize], moment) {
-                    found.push(Stop { at: start + offset as u64, place: Place { function, inside, at }, moment });
+                turn += 1;
+                if !(record.wraps && inside == 0) && wanted(&record.inside[inside as usize], moment) {
+                    found.push(Stop { at: start + offset as u64, place: Place { function, inside, at }, moment, turn });
                 }
             };
-            for (offset, origin) in &origins.places {
-                let (inside, at) = match *origin {
-                    Origin::Inst(i) => (record.insts.get(i.0 as usize).copied().unwrap_or(0), body.spans[i]),
-                    Origin::Term(b) => (record.terms.get(b.0 as usize).copied().unwrap_or(0), body.blocks[b].term_span),
-                };
+            for (n, seat) in seats.iter().enumerate() {
+                if n == 0 || seats[n - 1].block != seat.block {
+                    latest = before[seat.block.0 as usize].clone().unwrap_or_default();
+                }
+                let (inside, at) = site(record, body, seat.origin);
                 let visit = &record.inside[inside as usize];
-                let now = (visit.mark != Mark::Body).then_some((visit.mark, visit.from, at));
+                let now = (!matches!(visit.mark, Mark::Body | Mark::LetsGo)).then_some((visit.mark, visit.from, at));
                 if let Some((mark, of, at)) = marked
                     && now.is_none_or(|n| (n.0, n.1) != (mark, of))
                 {
-                    let moment = match mark {
-                        Mark::Returns => Moment::Return,
-                        Mark::Fails => Moment::Fail,
-                        _ => Moment::Enter,
-                    };
-                    add(*offset, of, at, moment);
+                    add(seat.at, of, at, moment_of(mark));
+                    latest.mark(mark, of);
                 }
                 marked = now;
-                let mut chain = vec![(inside, at)];
-                while let Some((i, _)) = chain.last().filter(|c| c.0 != 0) {
-                    let i = &record.inside[*i as usize];
-                    chain.push((i.from, i.at));
+                let freed = around(record, inside).into_iter().find(|i| record.inside[*i as usize].mark == Mark::LetsGo);
+                if let Some(of) = freed.filter(|f| freeing != Some(*f)).map(|f| record.inside[f as usize].from) {
+                    add(seat.at, of, at, Moment::LetsGo);
                 }
-                for (inside, at) in chain.into_iter().rev() {
-                    let visit = &record.inside[inside as usize];
-                    if visit.mark != Mark::Body || at.is_none() || !self.is_shown(visit.def) {
-                        continue;
+                freeing = freed;
+                for of in latest.left(record, body, seat.origin, inside) {
+                    add(seat.at, of, at, Moment::Leave);
+                }
+                let bind = |add: &mut dyn FnMut(u32, u32, Span, Moment), is_done: bool| {
+                    for h in &binds[n] {
+                        let home = &record.homes[*h as usize];
+                        if (seat.index >= home.since.1) == is_done {
+                            add(seat.at, home.site, self.program.body(record.inside[home.site as usize].def).unwrap().locals[home.local].span, Moment::Binds(*h));
+                        }
                     }
-                    let all = statements.entry(visit.def).or_insert_with(|| self.program.body(visit.def).map_or(vec![], statements_of));
-                    let Some(statement) = all.iter().filter(|s| self.within(**s, at)).min_by_key(|s| self.sources.extent(**s)).copied() else { continue };
-                    if latest.insert(inside, statement) != Some(statement) {
-                        add(*offset, inside, statement, Moment::Before(statement));
+                };
+                bind(&mut add, true);
+                for (inside, statement) in &begun[n] {
+                    let is_new = latest.begun.insert(*inside, *statement) != Some(*statement);
+                    if is_new && (!latest.ended.contains(inside) || defers(self.program, record.inside[*inside as usize].def)) {
+                        add(seat.at, *inside, *statement, Moment::Before(*statement));
                     }
                 }
+                bind(&mut add, false);
             }
         }
         found
+    }
+
+    fn begun(&self, record: &Record, site: (u32, Span), statements: &mut HashMap<DefId, Vec<Span>>) -> Vec<(u32, Span)> {
+        let mut chain = vec![site];
+        while let Some((i, _)) = chain.last().filter(|c| c.0 != 0) {
+            let i = &record.inside[*i as usize];
+            chain.push((i.from, i.at));
+        }
+        let frees = chain.iter().position(|c| record.inside[c.0 as usize].mark == Mark::LetsGo);
+        chain.truncate(frees.unwrap_or(chain.len()));
+        let mut found = vec![];
+        for (inside, at) in chain.into_iter().rev() {
+            let visit = &record.inside[inside as usize];
+            if visit.mark != Mark::Body || at.is_none() || !self.is_shown(visit.def) {
+                continue;
+            }
+            let all = statements.entry(visit.def).or_insert_with(|| self.program.body(visit.def).map_or(vec![], statements_of));
+            found.extend(all.iter().filter(|s| self.within(**s, at)).min_by_key(|s| self.sources.extent(**s)).map(|s| (inside, *s)));
+        }
+        found
+    }
+
+    fn is_told(&self, record: &Record, h: &Home) -> bool {
+        let visit = &record.inside[h.site as usize];
+        let body = self.program.body(visit.def).filter(|_| visit.mark == Mark::Body && visit.frame == h.frame && self.is_shown(visit.def));
+        body.is_some_and(|b| (h.local.0 as usize) < b.locals.len() && !self.sources.is_made_by_std(b.locals[h.local].span))
+    }
+
+    pub fn bound(&self, frame: &Frame, place: &Place, home: u32, memory: &Memory, room: usize) -> Option<Variable> {
+        let h = &self.record(place.function)?.homes[home as usize];
+        let (value, is_there) = self.value(frame, place.function, h, memory, room)?;
+        Some(Variable { name: base_name(h.name), value, is_there, argument: false, local: h.local })
     }
 
     pub fn result(&self, frame: &Frame, place: &Place, memory: &Memory, fails: bool, room: usize) -> Option<String> {
@@ -272,6 +325,14 @@ impl Tables {
         let mut now = [Presence::There as u8];
         memory.read(self.slot(frame, function, h.alive?)?, &mut now);
         [(Presence::Empty, "<no value>"), (Presence::Moved, "<moved>")].into_iter().find(|p| p.0 as u8 == now[0]).map(|p| p.1)
+    }
+
+    fn value(&self, frame: &Frame, function: FuncId, h: &Home, memory: &Memory, room: usize) -> Option<(String, bool)> {
+        if let Some(why) = self.absence(frame, function, h, memory) {
+            return Some((why.into(), false));
+        }
+        let shown = self.recorded.show(h, self.address(frame, function, h)?, memory, room);
+        Some((shown.unwrap_or_else(|| "?".into()), true))
     }
 
     fn address(&self, frame: &Frame, function: FuncId, h: &Home) -> Option<u64> {
@@ -319,6 +380,10 @@ impl Tables {
         self.program.body(self.record(place.function)?.inside[place.inside as usize].def)
     }
 
+    pub fn defers(&self, place: &Place) -> bool {
+        defers(self.program, self.inside(place).def)
+    }
+
     pub fn name(&self, place: &Place) -> String {
         let def = self.record(place.function).map_or(DefId::NONE, |r| r.inside[place.inside as usize].def);
         let whole = self.program.path(def);
@@ -347,27 +412,133 @@ impl Tables {
             if !argument && out.iter().any(|o| o.1.name == name && scopes[o.0 as usize].lo >= scopes[h.local.0 as usize].lo) {
                 continue;
             }
-            let value = match self.absence(frame, place.function, h, memory) {
-                Some(why) => Some(why.into()),
-                None => {
-                    let Some(address) = self.address(frame, place.function, h) else { continue };
-                    self.recorded.show(h, address, memory, room)
-                }
-            };
-            out.push((h.local.0, Variable { name, value: value.unwrap_or_else(|| "?".into()), argument, local: h.local, bound_at: self.bound_by_loop(body, h.local) }));
+            let Some((value, is_there)) = self.value(frame, place.function, h, memory, room) else { continue };
+            out.push((h.local.0, Variable { name, value, is_there, argument, local: h.local }));
         }
         out.sort_by_key(|v| v.0);
         out.into_iter().map(|v| v.1).collect()
     }
 
-    fn bound_by_loop(&self, body: &Body, l: LocalId) -> Option<Span> {
-        let at = body.locals[l].span;
-        body.exprs.iter().any(|e| matches!(e.kind, ExprKind::For { pat, .. } if self.within(body.pats[pat].span, at))).then_some(at)
-    }
-
     fn within(&self, outer: Span, inner: Span) -> bool {
         self.sources.holds(outer, inner.lo) && self.sources.holds(outer, inner.hi.saturating_sub(1).max(inner.lo))
     }
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Latest {
+    begun: HashMap<u32, Span>,
+    ended: Vec<u32>,
+}
+
+impl Latest {
+    fn mark(&mut self, mark: Mark, of: u32) {
+        self.begun.remove(&of);
+        self.ended.retain(|e| *e != of);
+        if mark != Mark::Enters {
+            self.ended.push(of);
+        }
+    }
+
+    fn left(&mut self, record: &Record, body: &Function, origin: Origin, inside: u32) -> Vec<u32> {
+        if self.ended.is_empty() {
+            return vec![];
+        }
+        let around = around(record, inside);
+        let ends = matches!(origin, Origin::Term(b) if matches!(body.blocks[b].term, Term::Ret(_) | Term::Fail(_)));
+        let (left, stay) = self.ended.iter().partition(|e| ends || !around.contains(e));
+        self.ended = stay;
+        left
+    }
+
+    fn shared_with(&self, other: &Latest) -> Latest {
+        let begun = self.begun.iter().filter(|(k, v)| other.begun.get(k) == Some(v)).map(|(k, v)| (*k, *v)).collect();
+        Latest { begun, ended: self.ended.iter().copied().filter(|e| other.ended.contains(e)).collect() }
+    }
+}
+
+fn around(record: &Record, inside: u32) -> Vec<u32> {
+    let mut around = vec![inside];
+    while let Some(i) = around.last().filter(|i| **i != 0) {
+        around.push(record.inside[*i as usize].from);
+    }
+    around
+}
+
+fn defers(program: &Program, def: DefId) -> bool {
+    program.body(def).is_some_and(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Defer(_))))
+}
+
+struct Seat {
+    at: u32,
+    origin: Origin,
+    block: Block,
+    index: u32,
+}
+
+fn seats(body: &Function, places: &[(u32, Origin)]) -> Vec<Seat> {
+    let insts: HashMap<InstId, (Block, u32)> = body.blocks.iter_enumerated().flat_map(|(b, d)| d.insts.iter().zip(0..).map(move |(i, n)| (*i, (b, n)))).collect();
+    let mut ended = vec![false; body.blocks.len()];
+    let mut found: Vec<Seat> = vec![];
+    for (at, origin) in places {
+        let (block, index) = match origin {
+            Origin::Inst(i) => insts[i],
+            Origin::Term(b) => (*b, u32::MAX),
+        };
+        if let Some(last) = found.last().filter(|l| l.block != block) {
+            ended[last.block.0 as usize] = true;
+        }
+        if !ended[block.0 as usize] {
+            found.push(Seat { at: *at, origin: *origin, block, index });
+        }
+    }
+    found
+}
+
+fn site(record: &Record, body: &Function, origin: Origin) -> (u32, Span) {
+    match origin {
+        Origin::Inst(i) => (record.insts.get(i.0 as usize).copied().unwrap_or(0), body.spans[i]),
+        Origin::Term(b) => (record.terms.get(b.0 as usize).copied().unwrap_or(0), body.blocks[b].term_span),
+    }
+}
+
+fn moment_of(mark: Mark) -> Moment {
+    match mark {
+        Mark::Returns => Moment::Return,
+        Mark::Fails => Moment::Fail,
+        _ => Moment::Enter,
+    }
+}
+
+fn latest_before(body: &Function, record: &Record, seats: &[Seat], begun: &[Vec<(u32, Span)>]) -> Vec<Option<Latest>> {
+    let mut within: Vec<std::ops::Range<usize>> = vec![0..0; body.blocks.len()];
+    for (n, s) in seats.iter().enumerate() {
+        let range = &mut within[s.block.0 as usize];
+        *range = if range.is_empty() { n } else { range.start }..n + 1;
+    }
+    let mut before: Vec<Option<Latest>> = vec![None; body.blocks.len()];
+    before[Function::ENTRY.0 as usize] = Some(Latest::default());
+    let mut waiting = vec![Function::ENTRY];
+    while let Some(b) = waiting.pop() {
+        let mut now = before[b.0 as usize].clone().unwrap();
+        for n in within[b.0 as usize].clone() {
+            let inside = site(record, body, seats[n].origin).0;
+            let visit = &record.inside[inside as usize];
+            now.left(record, body, seats[n].origin, inside);
+            if !matches!(visit.mark, Mark::Body | Mark::LetsGo) {
+                now.mark(visit.mark, visit.from);
+            }
+            now.begun.extend(begun[n].iter().copied());
+        }
+        body.successors(b, |t| {
+            let there = &mut before[t.block.0 as usize];
+            let both = there.as_ref().map_or_else(|| now.clone(), |old| old.shared_with(&now));
+            if there.as_ref() != Some(&both) {
+                *there = Some(both);
+                waiting.push(t.block);
+            }
+        });
+    }
+    before
 }
 
 fn statements_of(body: &Body) -> Vec<Span> {

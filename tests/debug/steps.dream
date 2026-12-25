@@ -1,0 +1,81 @@
+enum Shape { Dot, Line(i32), Box { w: u8, h: u8 } }
+
+fn area(s: Shape) -> i64 {
+    match s {
+        Dot => 0
+        Line(n) if n < 0 => -(n as i64)
+        Line(n) => n as i64
+        Box { w, h } => w as i64 * h as i64
+    }
+}
+
+fn late(n: i64) -> i64 {
+    var x = n
+    defer { x += 100 }
+    if x > 5 { return x }
+    x += 1
+    x
+}
+
+@inline
+fn tenth(n: u8) -> u8 {
+    let c = n / 10
+    c
+}
+
+fn turns(names: Vec<String>) -> usize {
+    var most = 0usize
+    var i = 0
+    while i < 3 {
+        i += 1
+        if i == 2 { continue }
+        let twice = i * 2
+    }
+    for name in names {
+        if name.len > most { most = name.len }
+    }
+    most
+}
+
+fn five() -> i64 { let five = 5; five }
+enum Bad { Odd(i32) }
+
+@inline
+fn half(n: i32) -> i32
+    fails Bad
+{
+    let rest = n % 2
+    if rest == 1 { fail Bad.Odd(n) }
+    n / 2
+}
+
+fn quarter(n: i32) -> i32
+    fails Bad
+{
+    let first = half(n)?
+    let second = half(first)?
+    second
+}
+
+fn spaces(n: i32, text: str) -> i32 {
+    var found = n
+    for b in text.bytes() {
+        if b == b' ' { found += 1 }
+    }
+    found
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let areas = area(Shape.Dot) +
+        area(Shape.Line(-4)) +
+        area(Shape.Line(5)) +
+        area(Shape.Box { w: 3, h: 4 })
+    let ends = late(1) + late(9)
+    let names: Vec<String> = ["a".to_string(), "bcd".to_string()]
+    Out.println("{areas} {ends} {tenth(204)} {turns(names)} {five()} {five()}")
+    let quarters = [quarter(8) else { 0 }, quarter(6) else { 9 }]
+    let last = quarter(5) catch { Bad.Odd(n) => n }
+    Out.println("{quarters[0]} {quarters[1]} {last} {spaces(1, "a b")}")
+}

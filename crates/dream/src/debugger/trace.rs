@@ -28,6 +28,9 @@ struct Call {
 struct Known {
     values: HashMap<LocalId, String>,
     last: Option<Span>,
+    binds: Vec<(u32, Span)>,
+    end: Option<String>,
+    has_let_go: bool,
 }
 
 pub struct Trace {
@@ -85,6 +88,7 @@ impl Trace {
                 stops.entry(s.at).or_default().push((k, s));
             }
         }
+        stops.values_mut().for_each(|s| s.sort_by_key(|s| s.1.turn));
         let entered = stops.values().flatten().filter(|s| s.1.moment == Moment::Enter).map(|s| (s.1.place.function.0, s.1.place.inside)).collect();
         Ok(Trace {
             entered,
@@ -145,51 +149,61 @@ impl Trace {
         let name = level_name(t, &stop.place);
         let k = match known {
             Some(k) if stop.moment != Moment::Enter => k,
-            None if stop.moment != Moment::Enter && self.entered.contains(&(call.function, call.inside)) => return,
+            None if matches!(stop.moment, Moment::Leave | Moment::LetsGo) || stop.moment != Moment::Enter && self.entered.contains(&(call.function, call.inside)) => return,
             _ => {
                 self.calls.retain(|c| c.0 != call);
                 let place = Place { at: t.body_start(&stop.place), ..stop.place };
                 let arguments: Vec<Variable> = t.variables(frame, &place, memory, ROOM).into_iter().filter(|v| v.argument).collect();
                 let whence = if first { format!(" at {}", position(t, t.program.defs[t.inside(&stop.place).def].span)) } else { String::new() };
                 self.say(depth(self), format!("{}{whence}", heading(t, &stop.place, &arguments.iter().map(shown).collect::<Vec<_>>().join(", "))));
-                self.calls.push((call, Known { values: arguments.into_iter().map(|v| (v.local, v.value)).collect(), last: None }));
+                self.calls.push((call, Known { values: arguments.into_iter().map(|v| (v.local, v.value)).collect(), last: None, binds: vec![], end: None, has_let_go: false }));
                 self.calls.len() - 1
             }
         };
         let depth = depth(self);
-        let now = match (stop.moment, self.calls[k].1.last) {
-            (Moment::Enter, _) => return,
-            (Moment::Before(s), _) => Place { at: s, ..stop.place },
-            (_, Some(last)) => Place { at: last, ..stop.place },
-            _ => stop.place,
-        };
-        let line = |s: Span| t.sources.loc(s.lo).map_or(0, |l| l.line);
-        let mut changed: Vec<(u32, String)> = vec![];
         let known = &mut self.calls[k].1;
-        for v in t.variables(frame, &now, memory, ROOM) {
-            if known.values.get(&v.local) == Some(&v.value) {
-                continue;
-            }
-            let at = v.bound_at.or(known.last).map_or(0, line);
-            match changed.last_mut() {
-                Some((l, text)) if *l == at => *text += &format!(", {}", shown(&v)),
-                _ => changed.push((at, shown(&v))),
-            }
-            known.values.insert(v.local, v.value);
+        let line = |s: Span| t.sources.loc(s.lo).map_or(0, |l| l.line);
+        let mut changed: Vec<(u32, Variable)> = vec![];
+        match stop.moment {
+            Moment::Enter => return,
+            Moment::Binds(home) => return known.binds.push((home, stop.place.at)),
+            _ => {}
         }
-        if let Moment::Before(s) = stop.moment {
-            known.last = Some(s);
+        let bound: Vec<(u32, Variable)> = known.binds.drain(..).filter_map(|(home, at)| Some((line(at), t.bound(frame, &stop.place, home, memory, ROOM)?))).collect();
+        let now = if let Moment::Before(s) = stop.moment { Some(s) } else { None };
+        for at in [known.last.filter(|_| !known.has_let_go), now].into_iter().flatten() {
+            for v in t.variables(frame, &Place { at, ..stop.place }, memory, ROOM) {
+                if !changed.iter().chain(&bound).any(|c| c.1.local == v.local) {
+                    changed.push((known.last.map_or(0, line), v));
+                }
+            }
         }
-        for (at, text) in changed {
+        known.last = now.or(known.last);
+        known.has_let_go = stop.moment == Moment::LetsGo || known.has_let_go && now.is_none();
+        changed.extend(bound);
+        changed.retain(|(_, v)| v.is_there && known.values.insert(v.local, v.value.clone()).as_ref() != Some(&v.value));
+        while let Some(at) = changed.first().map(|c| c.0) {
+            let (mut here, others): (Vec<_>, Vec<_>) = changed.into_iter().partition(|c| c.0 == at);
+            changed = others;
+            here.sort_by_key(|c| c.1.local.0);
+            let text = here.iter().map(|c| shown(&c.1)).collect::<Vec<_>>().join(", ");
             self.say(depth, if at == 0 { text } else { format!("{at}: {text}") });
         }
-        if !matches!(stop.moment, Moment::Return | Moment::Fail) {
+        let end = match stop.moment {
+            Moment::Return => t.result(frame, &stop.place, memory, false, ROOM).map_or(format!("{name} returns"), |v| format!("{name} returns {v}")),
+            Moment::Fail => t.result(frame, &stop.place, memory, true, ROOM).map_or(format!("{name} fails"), |v| format!("{name} fails with {v}")),
+            Moment::Leave => match self.calls[k].1.end.take() {
+                Some(end) => end,
+                None => return,
+            },
+            _ => return,
+        };
+        if stop.moment != Moment::Leave && t.defers(&stop.place) {
+            self.calls[k].1.end = Some(end);
             return;
         }
-        let fails = stop.moment == Moment::Fail;
-        let value = t.result(frame, &stop.place, memory, fails, ROOM);
         self.calls.remove(k);
-        self.say(depth - 1, format!("{name} {}{}", if fails { "fails" } else { "returns" }, value.map_or(String::new(), |v| format!(" {}{v}", if fails { "with " } else { "" }))));
+        self.say(depth - 1, end);
     }
 
     pub fn finish(&self) {

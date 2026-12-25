@@ -170,6 +170,7 @@ pub struct Visit {
     pub from: u32,
     pub at: dream_base::Span,
     pub callback: bool,
+    pub ret: usize,
     pub mark: crate::homes::Mark,
 }
 
@@ -1111,9 +1112,7 @@ where
                     Vals::EMPTY
                 }
             };
-            if target <= self.frames[self.fr].ret {
-                self.keep_result(p, from, Mark::Fails);
-            }
+            self.keep_failures(p, from, target);
             return self.exit(Exit::Fail(target), &args);
         }
         let Scope::Catch { next, .. } = self.scopes[target] else {

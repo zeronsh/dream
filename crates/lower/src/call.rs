@@ -618,7 +618,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => dream_base::Span::NONE,
         };
         let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(crate::homes::Kept::default);
-        let visit = self.visit(self.frames.len(), false);
+        let visit = self.visit(self.frames.len(), false, ret);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
         let holds = self.cx.facts_hold(def, args);
         if !holds && body.value.0.is_some() && dream_thir::holds(self.cx.bodies.facts(def), body.value.0, fact::NEEDS_LAWS) {
@@ -657,13 +657,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let body = self.body();
         let mut backs = vec![];
-        for (p, o) in body.params.iter().zip(ops) {
-            let mut o = *o;
-            if self.needs_home(self.fr, *p, &o) {
-                backs.push(self.give_home(&mut o));
+        let before = self.b.f.insts.len();
+        self.marked(Mark::Enters, |s| {
+            for (p, o) in body.params.iter().zip(ops) {
+                let mut o = *o;
+                if s.needs_home(s.fr, *p, &o) {
+                    backs.push(s.give_home(&mut o));
+                }
+                s.declare(*p, o.place, o.lay, o.mode == Mode::Move);
             }
-            self.marked(Mark::Enters, |s| s.declare(*p, o.place, o.lay, o.mode == Mode::Move));
-        }
+        });
+        self.keep_entry(before);
         let r = self.eval_body(d);
         self.keep_result(r, l, Mark::Returns);
         self.small_depth -= small as u32;
@@ -784,7 +788,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let frame = if l.ty.has(flags::CLOSURE | flags::OPAQUE) { self.copy_frame(frame) } else { frame };
-        let visit = self.visit(frame, true);
+        let visit = self.visit(frame, true, ret);
         let f = &mut self.frames[frame];
         let saved = (f.ret, f.fail, f.out, f.env, f.yields, f.visit);
         (f.ret, f.fail, f.out, f.env, f.yields, f.visit) = (ret, on_fail, on_fail, env, None, visit);

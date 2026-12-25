@@ -283,6 +283,10 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
     if let Some(r) = &record {
         r.made.terms.iter().for_each(|(b, at)| ends[b.0 as usize] = *at);
     }
+    let mut bound: FxHashMap<Block, Vec<usize>> = FxHashMap::default();
+    if let Some(r) = &record {
+        r.homes.iter().enumerate().for_each(|(k, h)| bound.entry(h.since.0).or_default().push(k));
+    }
     room.late.clear();
     room.moved.clear();
     let mut nb = Block(0);
@@ -292,7 +296,14 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
         }
         let mut c = Block(i);
         loop {
-            for i in &f.blocks[c].insts {
+            let homes = bound.remove(&c).unwrap_or_default();
+            let mut next = homes.iter().copied().peekable();
+            for (k, i) in f.blocks[c].insts.iter().enumerate() {
+                if let Some(r) = &mut record {
+                    while let Some(h) = next.next_if(|h| r.homes[*h].since.1 as usize <= k) {
+                        r.homes[h].since = (nb, out.blocks[nb].insts.len() as u32);
+                    }
+                }
                 let node = &f.insts[*i];
                 let keep = node.op.has_effect() || node.results().any(|v| room.fates[v.0 as usize].live);
                 if !keep || node.op == Inst::Nop {
@@ -312,6 +323,9 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
                 if let Some(r) = &mut record {
                     r.insts.push(r.made.insts[i.0 as usize]);
                 }
+            }
+            if let Some(r) = &mut record {
+                next.for_each(|h| r.homes[h].since = (nb, out.blocks[nb].insts.len() as u32));
             }
             let next = room.spots[c.0 as usize].next;
             if next.is_none() {
@@ -337,6 +351,9 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
             r.terms.push(ends[c.0 as usize]);
         }
         nb.0 += 1;
+    }
+    if let Some(r) = &mut record {
+        bound.values().flatten().for_each(|h| r.homes[*h].since = (Block::NONE, 0));
     }
     settle_moved(room);
     for k in 0..room.late.len() {

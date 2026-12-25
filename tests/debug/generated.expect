@@ -12,9 +12,11 @@ in main() at generated.dream:32:27
 $ run generated.dream --trace double
 double(count = 1) at generated.dream:20:4
   19: before = 2
+  21: twice = 2
 double returns 2
 double(count = 2)
   19: before = 3
+  21: twice = 4
 double returns 4
 panic: index out of bounds at generated.dream:32:27
   the index is 3, the length is 3
