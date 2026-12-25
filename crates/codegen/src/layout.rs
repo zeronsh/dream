@@ -782,18 +782,47 @@ impl PartialEq for Candidate {
 }
 impl Eq for Candidate {}
 
+fn find(c: &mut [u32], mut x: u32) -> u32 {
+    while c[x as usize] != x {
+        c[x as usize] = c[c[x as usize] as usize];
+        x = c[x as usize];
+    }
+    x
+}
+
+fn lay_ways_between(edges: &[(f32, u32, u32)], chain: &mut [u32], next: &mut [u32], prev: &mut [u32]) {
+    let mut leaving: Vec<u32> = (0..edges.len() as u32).collect();
+    leaving.sort_by_key(|e| edges[*e as usize].1);
+    let weight = |a: u32, b: u32| {
+        let from = leaving.partition_point(|e| edges[*e as usize].1 < a);
+        leaving[from..].iter().map(|e| edges[*e as usize]).take_while(|e| e.1 == a).filter(|e| e.2 == b).map(|e| e.0).sum::<f32>()
+    };
+    for &(w, a, b) in edges {
+        let after = next[a as usize];
+        if b == 0 || after == NONE || prev[b as usize] != NONE || find(chain, a) == find(chain, b) {
+            continue;
+        }
+        let mut last = b;
+        while next[last as usize] != NONE {
+            last = next[last as usize];
+        }
+        let back = weight(last, after);
+        if back > 0.0 && w + back > weight(a, after) {
+            next[a as usize] = b;
+            prev[b as usize] = a;
+            next[last as usize] = after;
+            prev[after as usize] = last;
+            let (x, y) = (find(chain, a), find(chain, b));
+            chain[y as usize] = x;
+        }
+    }
+}
+
 fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32> {
     let n = nodes.len();
     let mut next = vec![NONE; n];
     let mut prev = vec![NONE; n];
     let mut chain: Vec<u32> = (0..n as u32).collect();
-    fn find(c: &mut [u32], mut x: u32) -> u32 {
-        while c[x as usize] != x {
-            c[x as usize] = c[c[x as usize] as usize];
-            x = c[x as usize];
-        }
-        x
-    }
     for &(_, a, b) in edges {
         if b == 0 || next[a as usize] != NONE || prev[b as usize] != NONE {
             continue;
@@ -806,6 +835,7 @@ fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32
         prev[b as usize] = a;
         chain[y as usize] = x;
     }
+    lay_ways_between(edges, &mut chain, &mut next, &mut prev);
     let mut weight = vec![0.0f32; n];
     let mut out_edges: Vec<Vec<(f32, u32)>> = vec![vec![]; n];
     for &(w, a, b) in edges {

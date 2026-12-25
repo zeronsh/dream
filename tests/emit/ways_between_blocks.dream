@@ -1,0 +1,21 @@
+@noinline
+fn moved(mut slots: [u8], from: usize, mask: usize) -> usize {
+    var at = from
+    var steps = 0usize
+    while slots[at & mask] != 0 {
+        if slots[at & mask] == 9 { slots[at & mask] = 1; break }
+        steps += 1
+        at += steps
+    }
+    slots[at & mask] = 7
+    at & mask
+}
+
+fn main()
+    needs Out
+{
+    var slots = [3u8; 64]
+    slots[17] = 0
+    slots[30] = 9
+    Out.println("{moved(mut slots, 2, 63)} {moved(mut slots, 5, 63)}")
+}
