@@ -1,7 +1,7 @@
 @trusted
 
 use std.alloc.{Alloc, Heap}
-use std.intrinsics.{int_to_ptr, slice_ptr}
+use std.intrinsics.{dispose, int_to_ptr, slice_ptr}
 
 struct Keeper { at: usize = 0, len: usize = 0 }
 
@@ -59,3 +59,30 @@ test "an address goes along" {
     }
 }
 fn name_len() -> i32 { 17 }
+
+struct Note { text: String }
+struct Page { text: String }
+fn free_note(n: Note)
+    needs Alloc
+{
+    dispose(n)
+}
+fn noted(f: fn(Note))
+    needs Alloc
+{
+    f(Note { text: "a note of {name_len()} letters" })
+}
+fn paged(f: fn(Page))
+    needs Alloc
+{
+    f(Page { text: "a page of {name_len()} letters" })
+}
+
+test "a callback that frees a note says nothing of one that is lent a page" {
+    provide Alloc = Heap {}
+    for _ in 0..3 {
+        noted(free_note)
+        noted(|n| free_note(n))
+        paged(|p| { expect p.text.len > 10 })
+    }
+}

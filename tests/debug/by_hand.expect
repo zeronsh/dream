@@ -1,10 +1,10 @@
 $ test --accept-assume by_hand.dream
 FAILED what a function read through a pointer stays where it is
   by_hand.dream:43: 3 blocks made here and never given back, 71 bytes
-2 passed, 1 failed
+3 passed, 1 failed
 --- exit status 1
 $ test -O --accept-assume by_hand.dream
-3 passed, 0 failed
+4 passed, 0 failed
 --- exit status 0
 $ check --accept-assume by_hand.dream
 by_hand.dream:45:13: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends

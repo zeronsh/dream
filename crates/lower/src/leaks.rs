@@ -71,6 +71,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let f = &self.frames[self.fr];
+        if self.cx.opts.tells_leaks == Told::WhatStays && f.info.raw.as_ref().is_some_and(|r| r.is_freed_by_hand()) {
+            return;
+        }
         let name = self.cx.p.defs[f.def].name;
         let why = match self.current_alloc() {
             Some(record) if !self.cx.takes_single_values_back(record) => return,

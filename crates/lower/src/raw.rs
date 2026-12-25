@@ -7,8 +7,12 @@ use dream_thir::*;
 pub struct Raw {
     locals: BitSet,
     values: BitSet,
+    is_freed_by_hand: bool,
 }
 impl Raw {
+    pub fn is_freed_by_hand(&self) -> bool {
+        self.is_freed_by_hand
+    }
     pub fn has_local(&self, l: LocalId) -> bool {
         self.locals.contains(l.0 as usize)
     }
@@ -34,6 +38,7 @@ pub fn values_seen_by_pointers(hands: &Hands, b: &Body, generics: Option<&Generi
             s.found.values.insert(e.0 as usize);
         }
     }
+    s.found.is_freed_by_hand = hands.free_in(&s.named, b);
     s.found
 }
 

@@ -516,7 +516,7 @@ impl Scan<'_> {
         }
     }
     fn is_lang(&self, d: DefId, name: &str) -> bool {
-        self.program.lang.get(name) == Some(d)
+        (self.program.defs[d].name.as_str() == name || name.contains('.')) && self.program.lang.get(name) == Some(d)
     }
     fn is_buffer(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, _) if self.is_lang(d, "Vec") || self.is_lang(d, "String"))

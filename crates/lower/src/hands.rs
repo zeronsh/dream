@@ -3,7 +3,8 @@ use crate::scan::{children, root_local, stmt_children};
 use dream_base::{FxHashMap, List};
 use dream_thir::*;
 
-const LAST: usize = 62;
+const LAST: usize = 61;
+const OF_A_CALLBACK: u64 = 1 << 62;
 const SOMEWHERE: u64 = 1 << 63;
 
 fn bit(param: usize) -> u64 {
@@ -32,11 +33,14 @@ impl Hand {
 #[derive(Default, Debug)]
 pub struct Hands {
     of: FxHashMap<DefId, Hand>,
-    a_callback_frees: bool,
+    freed_in_callbacks: Vec<DefId>,
+    containers: Vec<DefId>,
+    alloc: Option<DefId>,
 }
 impl Hands {
     pub fn of_program(p: &Program) -> Hands {
-        let mut hands = Hands::default();
+        let containers = ["Vec", "String", "Option", "Map", "Deque", "Box"].iter().filter_map(|name| p.lang.get(name)).collect();
+        let mut hands = Hands { containers, alloc: p.lang.get("Alloc"), ..Hands::default() };
         let ours: Vec<(DefId, &Body)> = p.fns.iter_from(p.library.fns).filter(|(d, _)| is_ours(p, **d)).filter_map(|(d, _)| Some((*d, p.body(*d)?))).collect();
         let mut callers: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
         for (i, (_, b)) in ours.iter().enumerate() {
@@ -50,7 +54,14 @@ impl Hands {
         let mut waiting: Vec<usize> = (0..ours.len()).rev().filter(|i| crate::scan::is_by_hand(ours[*i].1)).collect();
         while let Some(i) = waiting.pop() {
             let (d, b) = ours[i];
-            let hand = hand_of(p, d, b, &hands);
+            let (hand, freed) = hand_of(p, d, b, &hands);
+            let known = hands.freed_in_callbacks.len();
+            hands.freed_in_callbacks.extend(freed);
+            hands.freed_in_callbacks.sort_unstable_by_key(|d| d.0);
+            hands.freed_in_callbacks.dedup();
+            if hands.freed_in_callbacks.len() != known {
+                waiting.extend(callers.get(&DefId::NONE).into_iter().flatten());
+            }
             for d in [Some(d), declared(p, d)].into_iter().flatten() {
                 let old = hands.of(d).unwrap_or_default();
                 let new = old.and(hand);
@@ -59,35 +70,34 @@ impl Hands {
                     waiting.extend(callers.get(&d).into_iter().flatten());
                 }
             }
-            if waiting.is_empty() && !hands.a_callback_frees && ours.iter().any(|(_, b)| hands.frees_in_a_callback(p, b)) {
-                hands.a_callback_frees = true;
-                waiting.extend(callers.get(&DefId::NONE).into_iter().flatten());
-            }
         }
         hands
     }
     fn of(&self, d: DefId) -> Option<Hand> {
         self.of.get(&d).copied()
     }
-    fn frees_in_a_callback(&self, p: &Program, b: &Body) -> bool {
-        b.exprs.iter().any(|x| match x.kind {
-            ExprKind::FnItem(d, _) => self.of(d).is_some_and(|h| h.frees | h.keeps != 0),
-            ExprKind::Closure(c) => self.frees_below(p, b, b.closures[c].body),
-            _ => false,
-        })
-    }
-    fn frees_below(&self, p: &Program, b: &Body, e: ExprId) -> bool {
-        let mut found = match b.exprs[e].kind {
-            ExprKind::Intrinsic { op: Intrinsic::Dispose, .. } => true,
-            ExprKind::Call { callee: Callee::Service { method, .. }, .. } if p.lang.get("Alloc") == Some(p.defs[method].parent) && p.defs[method].name.as_str() == "free" => true,
-            ExprKind::Call { callee, .. } => self.at(callee).is_some_and(|h| h.frees | h.keeps != 0),
-            _ => false,
-        };
-        children(b, e, &mut |x| found = found || self.frees_below(p, b, x));
-        found
-    }
     pub fn may_be_freed_by(&self, known: &Callbacks, b: &Body, f: ExprId) -> bool {
-        self.a_callback_frees && known.of(b, f).is_none()
+        let freed = &self.freed_in_callbacks;
+        if freed.is_empty() || known.of(b, f).is_some() {
+            return false;
+        }
+        let Some(params) = known.params(b.exprs[f].ty) else { return true };
+        let is_freed = |t: Ty| {
+            let kind = kind_of(t);
+            kind.is_none() || freed.contains(&kind) || freed.contains(&DefId::NONE)
+        };
+        params.iter().any(|(_, t)| !holds_none(*t) && is_freed(*t))
+    }
+    pub fn free_in(&self, known: &Callbacks, b: &Body) -> bool {
+        b.exprs.iter().any(|x| {
+            let ExprKind::Call { callee, args, .. } = x.kind else { return false };
+            let of_args = |a: &Arg| self.of_callback(known, b, a.value).is_some_and(|h| h.frees != 0) || known.is_one(b.exprs[a.value].ty) && self.may_be_freed_by(known, b, a.value);
+            let is_freeing = match callee {
+                Callee::Value(f) => self.of_callback(known, b, f).is_some_and(|h| h.frees != 0) || self.may_be_freed_by(known, b, f),
+                _ => self.at(callee).is_some_and(|h| h.frees != 0),
+            };
+            is_freeing || b.args[args].iter().any(of_args)
+        })
     }
     pub fn of_callback(&self, known: &Callbacks, b: &Body, f: ExprId) -> Option<Hand> {
         if let Some(Callback::Function(d)) = known.of(b, f) { self.of(d) } else { None }
@@ -96,12 +106,12 @@ impl Hands {
         callee_of(callee).and_then(|d| self.of(d))
     }
     pub fn touch(&self, b: &Body) -> bool {
-        !self.of.is_empty() && called(b).any(|d| if d.is_none() { self.a_callback_frees } else { self.of.contains_key(&d) })
+        !self.of.is_empty() && called(b).any(|d| if d.is_none() { !self.freed_in_callbacks.is_empty() } else { self.of.contains_key(&d) })
     }
     pub fn differ(&self, o: &Hands) -> Vec<DefId> {
         let of_both = self.of.keys().chain(o.of.keys());
         let mut found: Vec<DefId> = of_both.copied().filter(|d| self.of(*d) != o.of(*d)).collect();
-        if self.a_callback_frees != o.a_callback_frees {
+        if self.freed_in_callbacks != o.freed_in_callbacks {
             found.push(DefId::NONE);
         }
         found
@@ -137,12 +147,12 @@ pub enum Callback {
 #[derive(Default)]
 pub struct Callbacks {
     named: Vec<(LocalId, Callback)>,
-    given: Vec<u32>,
+    given: Vec<(u32, Ty)>,
 }
 impl Callbacks {
     pub fn named_in(b: &Body, generics: Option<&Generics>) -> Callbacks {
-        let is_implicit = |g: &GenericParam| matches!(g.kind, GenericKind::Implicit(t) if matches!(t.kind(), TyKind::Fn(_)));
-        let given = generics.map_or(vec![], |g| g.params.iter().zip(0..).filter(|(g, _)| is_implicit(g)).map(|x| x.1).collect());
+        let implicit = |(g, i): (&GenericParam, u32)| if let GenericKind::Implicit(t) = g.kind && matches!(t.kind(), TyKind::Fn(_)) { Some((i, t)) } else { None };
+        let given = generics.map_or(vec![], |g| g.params.iter().zip(0..).filter_map(implicit).collect());
         let mut known = Callbacks { given, named: vec![] };
         for s in &b.stmts.raw {
             if let StmtKind::Let { pat, init, .. } = s.kind
@@ -167,7 +177,12 @@ impl Callbacks {
         }
     }
     pub fn is_one(&self, t: Ty) -> bool {
-        matches!(t.erase_views().kind(), TyKind::Fn(_) | TyKind::Closure(..)) || matches!(t.erase_views().kind(), TyKind::Param(k, _) if self.given.contains(&(k as u32)))
+        matches!(t.erase_views().kind(), TyKind::Fn(_) | TyKind::Closure(..)) || matches!(t.erase_views().kind(), TyKind::Param(k, _) if self.given.iter().any(|x| x.0 == k))
+    }
+    fn params(&self, t: Ty) -> Option<&'static [(Mode, Ty)]> {
+        let t = t.erase_views();
+        let written = if let TyKind::Param(k, _) = t.kind() { self.given.iter().find(|x| x.0 == k)?.1 } else { t };
+        if let TyKind::Fn(f) = written.kind() { Some(f.params) } else { None }
     }
     pub fn closure(&self, b: &Body, e: ExprId) -> Option<ClosureId> {
         if let Some(Callback::Closure(c)) = self.of(b, e) { Some(c) } else { None }
@@ -219,29 +234,59 @@ struct Walk<'a> {
     hand: Hand,
 }
 
-fn hand_of(p: &Program, d: DefId, b: &Body, hands: &Hands) -> Hand {
-    let mut w = Walk { p, hands, b, named: Callbacks::named_in(b, p.fns.get(&d).map(|s| &s.generics)), locals: vec![Origin::default(); b.locals.len()], changed: true, hand: Hand::default() };
+fn hand_of(p: &Program, d: DefId, b: &Body, hands: &Hands) -> (Hand, Vec<DefId>) {
+    let generics = p.fns.get(&d).map(|s| &s.generics);
+    let mut w = Walk { p, hands, b, named: Callbacks::named_in(b, generics), locals: vec![Origin::default(); b.locals.len()], changed: true, hand: Hand::default() };
     let mut memory = SOMEWHERE;
     for (i, l) in b.params.iter().enumerate() {
         let (t, kind) = (b.locals[*l].ty, b.locals[*l].kind);
         if kind == LocalKind::Param(Mode::Move) {
             continue;
         }
-        let holds_none = is_number(t) || matches!(t.kind(), TyKind::Ptr(_));
+        let holds_none = holds_none(t);
         if !holds_none && (is_a_loan(t) || !w.owns_nothing(t, &mut vec![])) {
             memory |= bit(i);
         }
         w.locals[l.0 as usize] = if holds_none { Origin { lent: 0, raw: bit(i) } } else { Origin { lent: bit(i), raw: 0 } };
     }
-    while std::mem::take(&mut w.changed) {
-        if b.value.0.is_some() {
-            let given = w.go(b.value.0);
-            w.give(given);
+    let lent_to_closures: Vec<&ClosureParam> = b.closures.raw.iter().flat_map(|c| &c.params).filter(|p| !holds_none(b.locals[p.local].ty)).collect();
+    lent_to_closures.iter().for_each(|p| w.lend_to_a_callback(p));
+    w.go_until_nothing_changes();
+    let is_open = p.defs[d].is_pub || declared(p, d).is_some();
+    let params = !(SOMEWHERE | OF_A_CALLBACK);
+    let gives = if is_open { w.hand.gives & params } else { w.hand.gives & !OF_A_CALLBACK };
+    let copies = gives & memory != 0 && !w.owns_nothing(p.fns[&d].ret, &mut vec![]);
+    let mut freed = vec![];
+    if (w.hand.frees | w.hand.keeps) & OF_A_CALLBACK != 0 {
+        let is_freed = |p: &&&ClosureParam| {
+            let mut w = Walk { p: w.p, hands, b, named: Callbacks::named_in(b, generics), locals: vec![Origin::default(); b.locals.len()], changed: true, hand: Hand::default() };
+            w.lend_to_a_callback(p);
+            w.go_until_nothing_changes();
+            (w.hand.frees | w.hand.keeps) & OF_A_CALLBACK != 0
+        };
+        freed.extend(lent_to_closures.iter().filter(is_freed).map(|p| kind_of(b.locals[p.local].ty)));
+    }
+    for x in &b.exprs.raw {
+        if let ExprKind::FnItem(d, _) = x.kind
+            && let Some(hand) = hands.of(d)
+        {
+            let lent = p.fns[&d].params.iter().zip(0..).filter(|(_, i)| (hand.frees | hand.keeps) & bit(*i) != 0);
+            freed.extend(lent.filter(|(x, _)| !holds_none(x.ty)).map(|(x, _)| kind_of(x.ty)));
         }
     }
-    let is_open = p.defs[d].is_pub || declared(p, d).is_some();
-    let gives = if is_open { w.hand.gives & !SOMEWHERE } else { w.hand.gives };
-    Hand { frees: w.hand.frees & !SOMEWHERE, keeps: if is_open { 0 } else { w.hand.keeps & !SOMEWHERE }, gives, copies: gives & memory != 0 && !w.owns_nothing(p.fns[&d].ret, &mut vec![]) }
+    (Hand { frees: w.hand.frees & params, keeps: if is_open { 0 } else { w.hand.keeps & params }, gives, copies }, freed)
+}
+
+fn kind_of(t: Ty) -> DefId {
+    match t.kind() {
+        TyKind::View(t) | TyKind::MutRef(t) => kind_of(t),
+        TyKind::Adt(d, _) => d,
+        _ => DefId::NONE,
+    }
+}
+
+fn holds_none(t: Ty) -> bool {
+    is_number(t) || matches!(t.kind(), TyKind::Ptr(_))
 }
 
 fn has_no_room(t: Ty) -> bool {
@@ -253,6 +298,18 @@ pub fn is_a_loan(t: Ty) -> bool {
 }
 
 impl Walk<'_> {
+    fn lend_to_a_callback(&mut self, p: &ClosureParam) {
+        self.add(p.local, Origin { lent: OF_A_CALLBACK, raw: 0 });
+        self.bind(p.pat, Origin { lent: OF_A_CALLBACK, raw: 0 });
+    }
+    fn go_until_nothing_changes(&mut self) {
+        while std::mem::take(&mut self.changed) {
+            if self.b.value.0.is_some() {
+                let given = self.go(self.b.value.0);
+                self.give(given);
+            }
+        }
+    }
     fn ty(&self, e: ExprId) -> Ty {
         self.b.exprs[e].ty
     }
@@ -281,7 +338,7 @@ impl Walk<'_> {
                     return true;
                 }
                 seen.push(t);
-                let is_a_container = ["Vec", "String", "Option", "Map", "Deque", "Box"].iter().any(|name| self.p.lang.get(name) == Some(d));
+                let is_a_container = self.hands.containers.contains(&d);
                 seen.len() < 64 && args.iter().all(|t| self.shows_nothing(*t, seen)) && (is_a_container || self.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.shows_nothing(f.ty.subst(args), seen))))
             }
             _ => false,
@@ -487,7 +544,7 @@ impl Walk<'_> {
             return self.act(e, op, &given);
         }
         if let Callee::Service { method, .. } = callee
-            && self.p.lang.get("Alloc") == Some(self.p.defs[method].parent)
+            && self.hands.alloc == Some(self.p.defs[method].parent)
         {
             given.iter().for_each(|x| self.free(x.raw));
         }
