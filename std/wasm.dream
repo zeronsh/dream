@@ -474,14 +474,14 @@ fn free_ticket(t: ptr<Ticket>) {
 }
 
 @internal
-pub fn is_room_left(at: usize, more: usize) -> bool {
+pub fn is_room_left(at: usize, more: u64) -> bool {
     let words = thread_ptr()
     let start = words.add(SCRATCH_START_WORD).load()
     let half = words.add(MIDDLE_WORD).load()
     if !is_for_texts(at) { return true }
     let end = half + (half - start)
     let room = (if at < half { half } else { end }) - at
-    room > LEFT_OVER && more <= room - LEFT_OVER
+    room > LEFT_OVER && more <= (room - LEFT_OVER) as u64
 }
 
 @internal

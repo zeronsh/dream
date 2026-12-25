@@ -197,6 +197,11 @@ impl Select<'_> {
 
     pub fn mem_copy(&mut self, d: Value, s: Value, n: Value) {
         if let Some(count) = self.f.as_iconst(n).filter(|n| (0..=LARGEST_INLINE_COPY).contains(n)) {
+            if let Some(Inst::GlobalAddr(g, o)) = self.f.def_inst(s)
+                && !self.m.globals[g].writable
+            {
+                return self.copy_of_data(d, g, o, count as u32);
+            }
             let (to, from) = (self.hold_apart(d), self.hold_apart(s));
             let parts = pieces(count as u32);
             let mut read: Vec<Var> = vec![];
@@ -216,6 +221,16 @@ impl Select<'_> {
         self.emit(s);
         self.emit_low(n);
         self.put(memory_copy);
+    }
+    fn copy_of_data(&mut self, d: Value, g: GlobalId, o: i32, count: u32) {
+        let to = self.hold_apart(d);
+        for (at, size) in fewest(count) {
+            let near = self.near(to);
+            let k = size.trailing_zeros() as usize;
+            self.op(Op::Global(g, o.wrapping_add(at as i32)));
+            self.op(Op::Mem([i32_load8_u, i32_load16_u, i32_load, i64_load, v128_load][k], 0, 0));
+            self.op(Op::Mem([i32_store8, i32_store16, i32_store, i64_store, v128_store][k], near + at, 0));
+        }
     }
     pub fn mem_set(&mut self, d: Value, b: Value, n: Value) {
         if let Some(count) = self.f.as_iconst(n).filter(|n| (0..=LARGEST_INLINE_COPY).contains(n))
@@ -388,6 +403,23 @@ pub fn pieces(count: u32) -> Vec<(u32, u32)> {
         let size = 1 << (count - at).min(16).ilog2();
         parts.push((at, size));
         at += size;
+    }
+    parts
+}
+
+fn fewest(count: u32) -> Vec<(u32, u32)> {
+    let mut parts: Vec<_> = (0..count / 16).map(|k| (k * 16, 16)).collect();
+    let (at, rest) = (count / 16 * 16, count % 16);
+    if rest != 0 {
+        let size = if rest.is_power_of_two() { rest } else { (rest.next_power_of_two()).min(count.next_power_of_two() / 2) };
+        if rest == 3 && count == 3 || size > count {
+            parts.extend(pieces(rest).into_iter().map(|(k, size)| (at + k, size)));
+        } else {
+            for k in 0..rest.div_ceil(size) {
+                let start = (at + k * size).min(count - size);
+                parts.push((start, size));
+            }
+        }
     }
     parts
 }

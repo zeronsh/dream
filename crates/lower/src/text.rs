@@ -11,9 +11,12 @@ const OTHER_WORD: i32 = 6;
 const ROOM_FOR_TEXTS: i64 = 4 << 20;
 const LEFT_OVER: i64 = 128 << 10;
 const INLINE_LITERAL: usize = 32;
+const INLINE_LITERAL_IN_WASM: usize = 8;
 const LONGEST_DECIMAL: usize = 21;
 const LONGEST_INT: usize = 80;
 const MOST_PADDING: u64 = 64;
+const LONGEST_FLOAT: usize = 400;
+const FEW_BYTES: usize = 4;
 const KIND_SHIFT: u32 = 26;
 const KIND: u64 = 0xff << KIND_SHIFT;
 const ONLY_WHERE: u64 = 0x1f_ffff | 3 << 21 | KIND | 0xffff << 34;
@@ -22,6 +25,9 @@ pub struct Writer {
     thread: Value,
     at: Option<Value>,
     dirty: bool,
+    covered: bool,
+    unchecked: bool,
+    by_calls: bool,
 }
 
 enum Piece {
@@ -80,15 +86,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn append_parts(&mut self, parts: List<InterpPart>) {
         let pieces = self.pieces(parts);
-        self.append(pieces);
+        self.append(pieces, false);
     }
-    fn append(&mut self, pieces: Vec<Piece>) {
+    fn append(&mut self, pieces: Vec<Piece>, has_room: bool) {
         if self.b.dead() {
             return;
         }
         let mut w = self.writer();
-        for p in pieces {
-            match p {
+        let checks_ahead = self.cx.opts.target.is_wasm() && !has_room && !w.by_calls;
+        let mut covered = 0;
+        for (i, p) in pieces.iter().enumerate() {
+            if checks_ahead && i >= covered {
+                covered = i + self.check_ahead(&mut w, &pieces[i..]);
+            }
+            w.covered = has_room || i < covered;
+            match *p {
                 Piece::Text(s) => self.write_literal(&mut w, s.as_str().as_bytes()),
                 Piece::Value { op, spec } => self.write_value(&mut w, op, spec),
             }
@@ -97,6 +109,44 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         self.flush(&mut w);
+    }
+    fn check_ahead(&mut self, w: &mut Writer, pieces: &[Piece]) -> usize {
+        let bounded: Vec<i64> = pieces.iter().map_while(|p| self.most_bytes(p)).collect();
+        let texts: Vec<Value> = pieces[..bounded.len()].iter().filter_map(|p| self.count_of_text(p)).collect();
+        let known: i64 = bounded.iter().sum();
+        if known == 0 && texts.is_empty() {
+            return bounded.len();
+        }
+        let at = self.position(w);
+        let mut more = self.b.i64(known);
+        for n in texts {
+            let n = self.b.wide(n);
+            more = self.b.bin(B::Add, more, n);
+        }
+        self.check_room(at, Some(more));
+        bounded.len()
+    }
+    fn most_bytes(&mut self, p: &Piece) -> Option<i64> {
+        let most = match *p {
+            Piece::Text(s) => Some(s.as_str().len()),
+            Piece::Value { op, spec } => {
+                let l = self.through(op.place, op.lay).1;
+                let longest = self.longest_of(l.ty, spec);
+                longest.or_else(|| (spec.is_none() && matches!(l.ty.kind(), TyKind::Float(_))).then_some(LONGEST_FLOAT))
+            }
+        };
+        most.map(|n| n as i64)
+    }
+    fn count_of_text(&mut self, p: &Piece) -> Option<Value> {
+        let Piece::Value { op, spec: None } = *p else { return None };
+        let (p, l) = self.through(op.place, op.lay);
+        if l.ty == Ty::STR {
+            return Some(self.read(p, l)[1]);
+        }
+        self.is_string(l.ty).then(|| {
+            let (p, l) = self.field(p, l, 0);
+            self.elements(p, l).1
+        })
     }
     pub fn room_for(&mut self, parts: List<InterpPart>) -> Option<usize> {
         let parts = &self.body().interp[parts];
@@ -111,20 +161,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         })
     }
     fn longest_text(&mut self, value: ExprId, spec: Symbol) -> Option<usize> {
-        let plain = spec == dream_base::sym::EMPTY;
         let mut ty = self.lay_of(value).ty;
         while let TyKind::View(t) = ty.kind() {
             ty = t;
         }
+        let spec = if spec == dream_base::sym::EMPTY { None } else { Some(format_spec(spec.as_str())?) };
+        self.longest_of(ty, spec)
+    }
+    fn longest_of(&self, ty: Ty, spec: Option<u64>) -> Option<usize> {
         match ty.kind() {
             TyKind::Int(_) => {
-                let width = if plain { 0 } else { format_spec(spec.as_str())? >> 34 & 0xffff };
-                (width <= MOST_PADDING).then_some(if plain { LONGEST_DECIMAL } else { LONGEST_INT + width as usize * 4 })
+                let width = spec.map_or(0, |s| s >> 34 & 0xffff);
+                (width <= MOST_PADDING).then_some(if spec.is_none() { LONGEST_DECIMAL } else { LONGEST_INT + width as usize * 4 })
             }
-            TyKind::Bool if plain => Some("false".len()),
-            TyKind::Char if plain => Some(4),
-            TyKind::Str if plain => Some(0),
-            _ if plain && self.is_string(ty) => Some(0),
+            TyKind::Bool if spec.is_none() => Some("false".len()),
+            TyKind::Char if spec.is_none() => Some(4),
+            TyKind::Str if spec.is_none() => Some(0),
+            _ if spec.is_none() && self.is_string(ty) => Some(0),
             _ => None,
         }
     }
@@ -171,7 +224,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 op.place = Place::Val(Vals::of(&[self.b.select(own, moved, at), n]));
             }
         }
-        self.append(pieces);
+        self.append(pieces, true);
         self.call_def(self.cx.lang.fmt_end_in, &[], vec![bytes, number(outer)], unit, None, out);
     }
     fn hold(&mut self, op: &mut Operand) -> bool {
@@ -189,35 +242,39 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn writer(&mut self) -> Writer {
         let thread = self.b.ins(Inst::ThreadPtr);
-        Writer { thread, at: None, dirty: false }
+        let by_calls = self.cx.opts.target.is_wasm() && self.abi.attrs.small;
+        Writer { thread, at: None, dirty: false, covered: false, unchecked: false, by_calls }
     }
     pub fn flush(&mut self, w: &mut Writer) {
         if let Some(at) = w.at.take()
             && w.dirty
             && !self.b.dead()
         {
-            self.check_room(at, None);
+            if w.unchecked {
+                self.check_room(at, None);
+            }
             let n = self.b.number_of(at);
             self.b.store(n, w.thread, self.b.word_at(WRITE_WORD), Mem::natural(self.b.word()));
         }
-        w.dirty = false;
+        (w.dirty, w.unchecked) = (false, false);
     }
     fn check_room(&mut self, at: Value, more: Option<Value>) {
         if !self.cx.opts.target.is_wasm() {
             return;
         }
-        let (size, wide) = (self.lay(Ty::USIZE), Type::I64);
+        let wide = Type::I64;
         let at = self.b.number_of(at);
-        let (more, mask) = (more.unwrap_or_else(|| self.b.size(0)), self.b.size(ROOM_FOR_TEXTS - 1));
-        let (into, most) = (self.b.bin(B::And, at, mask), self.b.iconst(wide, ROOM_FOR_TEXTS - LEFT_OVER));
-        let (into, count) = (self.b.wide(into), self.b.wide(more));
-        let end = self.b.bin(B::Add, into, count);
+        let mask = self.b.size(ROOM_FOR_TEXTS - 1);
+        let into = self.b.bin(B::And, at, mask);
+        let (into, most) = (self.b.wide(into), self.b.iconst(wide, ROOM_FOR_TEXTS - LEFT_OVER));
+        let end = more.map_or(into, |more| self.b.bin(B::Add, into, more));
         let is_far = self.b.cmp(Cc::Ugt, end, most);
         let (far, on) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(far);
         self.b.branch(is_far, far, on, dream_ir::Hint::Unlikely);
         self.b.seal(far);
-        let ops = [at, more].map(|v| Operand { place: Place::Val(Vals::of(&[v])), lay: size, mode: Mode::Read }).to_vec();
+        let more = more.unwrap_or_else(|| self.b.i64(0));
+        let ops = [(at, Ty::USIZE), (more, Ty::U64)].map(|(v, ty)| Operand { place: Place::Val(Vals::of(&[v])), lay: self.lay(ty), mode: Mode::Read }).to_vec();
         let unit = self.lay(Ty::UNIT);
         self.call_def(self.cx.lang.fmt_check_room, &[], ops, unit, None, 0);
         self.b.goto(on, &[]);
@@ -235,17 +292,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if s.is_empty() || self.b.dead() {
             return;
         }
+        if w.by_calls {
+            return self.append_by_call(s);
+        }
         let at = self.position(w);
-        if s.len() > INLINE_LITERAL {
-            let n = self.b.size(s.len() as i64);
-            self.check_room(at, Some(n));
-            let v = self.bytes_value(s);
+        let is_wasm = self.cx.opts.target.is_wasm();
+        if s.len() > if is_wasm { INLINE_LITERAL_IN_WASM } else { INLINE_LITERAL } {
             let n = self.b.i64(s.len() as i64);
+            if s.len() > INLINE_LITERAL && !w.covered {
+                self.check_room(at, Some(n));
+            }
+            let v = self.bytes_value(s);
             self.b.emit(Inst::MemCopy(at, v[0], n, 0));
         } else {
             let mut k = 0;
             while k < s.len() {
-                let n = [8, 4, 2, 1].into_iter().find(|n| k + n <= s.len()).unwrap();
+                let mut n = [8, 4, 2, 1].into_iter().find(|n| k + n <= s.len()).unwrap();
+                if is_wasm && s.len() == 7 && k == 4 {
+                    (k, n) = (3, 4);
+                }
                 let mut x = [0; 8];
                 x[..n].copy_from_slice(&s[k..k + n]);
                 let ty = Type::int_of_bytes(n as u32);
@@ -256,17 +321,41 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         w.at = Some(self.b.addr(at, Value::NONE, 1, s.len() as i32));
         w.dirty = true;
+        w.unchecked |= !w.covered;
+    }
+    fn append_by_call(&mut self, s: &[u8]) {
+        if s.len() <= FEW_BYTES && !s.contains(&0) {
+            let mut x = [0; 4];
+            x[..s.len()].copy_from_slice(s);
+            let x = self.b.iconst(Type::I32, i32::from_le_bytes(x) as i64);
+            self.call_append(self.cx.lang.fmt_append_few, Vals::of(&[x]), Ty::U32);
+        } else {
+            let v = self.bytes_value(s);
+            self.call_append(self.cx.lang.fmt_append, v, Ty::STR);
+        }
+    }
+    fn call_append(&mut self, def: DefId, v: Vals, ty: Ty) {
+        let op = Operand { place: Place::Val(v), lay: self.lay(ty), mode: Mode::Read };
+        let unit = self.lay(Ty::UNIT);
+        self.call_def(def, &[], vec![op], unit, None, 0);
     }
     fn write_bytes(&mut self, w: &mut Writer, p: Value, n: Value) {
         if self.b.dead() {
             return;
         }
+        if w.by_calls {
+            let v = self.pair(p, n);
+            return self.call_append(self.cx.lang.fmt_append, v, Ty::STR);
+        }
         let at = self.position(w);
-        self.check_room(at, Some(n));
         let n = self.b.wide(n);
+        if !w.covered {
+            self.check_room(at, Some(n));
+        }
         self.b.emit(Inst::MemCopy(at, p, n, 0));
         w.at = Some(self.b.addr(at, n, 1, 0));
         w.dirty = true;
+        w.unchecked |= !w.covered;
     }
 
     fn is_string(&self, t: Ty) -> bool {
@@ -459,7 +548,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         let start = self.begin_text();
-        self.append(pieces);
+        self.append(pieces, false);
         if scratch {
             return Place::Val(self.end_text(start));
         }

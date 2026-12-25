@@ -208,17 +208,50 @@ impl Fmt {
 fn ensure_room(at: usize, more: usize) {
     const ROOM: usize = wasm.ROOM_FOR_TEXTS
     if on_wasm() && (at & (ROOM - 1)) as u64 + more as u64 > (ROOM - wasm.LEFT_OVER) as u64 {
-        check_room(at, more)
+        check_room(at, more as u64)
     }
 }
 
 @lang("fmt.check_room")
 @cold
 @noinline
-fn check_room(at: usize, more: usize) {
+fn check_room(at: usize, more: u64) {
     if !wasm.is_room_left(at, more) {
         rt.panic("a text is longer than the 4 MiB there are for one on this target")
     }
+}
+
+@lang("fmt.append")
+@noinline
+fn append(text: str) {
+    var out = Fmt.of_thread()
+    if text.len -% 8 > 24 {
+        out.write(text)
+        return
+    }
+    let (to, from, n) = (out.tail(), slice_ptr(str_bytes(text)), text.len)
+    if n > 16 {
+        loose_cast<u8, u64>(to).store(loose_cast<u8, u64>(from).load())
+        loose_cast<u8, u64>(to.add(8)).store(loose_cast<u8, u64>(from.add(8)).load())
+        loose_cast<u8, u64>(to.add(n - 16)).store(loose_cast<u8, u64>(from.add(n - 16)).load())
+    } else {
+        loose_cast<u8, u64>(to).store(loose_cast<u8, u64>(from).load())
+    }
+    loose_cast<u8, u64>(to.add(n - 8)).store(loose_cast<u8, u64>(from.add(n - 8)).load())
+    out.advance_to(to.add(n))
+}
+
+@lang("fmt.append_few")
+@noinline
+fn append_few(bytes: u32) {
+    var out = Fmt.of_thread()
+    var (to, rest) = (out.tail(), bytes)
+    while rest != 0 {
+        to.store(rest as u8)
+        to = to.add(1)
+        rest >>= 8
+    }
+    out.advance_to(to)
 }
 
 @inline
