@@ -603,7 +603,8 @@ fn what_new_writes_is_formatted() {
 fn reduce_works_beside_folders_that_nobody_may_read_and_in_the_folder_for_passing_files() {
     use std::os::unix::fs::PermissionsExt;
     let dir = fresh("reduced");
-    std::fs::write(dir.join("bad.dream"), "fn main() {\n    let x = missing\n}\n\nfn other() {}\n").unwrap();
+    let text = "fn main() {\n    let x = missing\n}\n\nfn other() {}\n";
+    std::fs::write(dir.join("bad.dream"), text).unwrap();
     std::fs::create_dir(dir.join("locked")).unwrap();
     std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0)).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["reduce", "bad.dream", "--", "dream", "check", "bad.dream"]).current_dir(&dir).env("TMPDIR", &dir).output().unwrap();
@@ -613,4 +614,5 @@ fn reduce_works_beside_folders_that_nobody_may_read_and_in_the_folder_for_passin
     for _ in 0..2 {
         succeeds(&dir, &["reduce", "bad.dream", "-o", "small.dream", "--", "dream", "check", "bad.dream"]);
     }
+    assert_eq!(std::fs::read_to_string(dir.join("bad.dream")).unwrap(), text);
 }
