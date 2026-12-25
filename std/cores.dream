@@ -3320,7 +3320,7 @@ pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
     let slot = addr_of_mut(mut problem)
     let depth = enter_scope()
     var tasks = Tasks.of_party(p.address(), slot.address(), this_task(), depth)
-    tasks.at = addr_of(tasks).address()
+    tasks.at[0] = addr_of(tasks).address()
     let outcome = try body(mut tasks)
     let body_failed = outcome is Err(_) && !is_cancelled()
     if outcome is Err(_) { cancel_party(p) }

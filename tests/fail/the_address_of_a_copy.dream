@@ -1,0 +1,36 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut}
+
+struct Gate { turn: u32 = 0 }
+struct Around { gate: Gate = Gate {} }
+trait Placed { fn where_(self) -> usize }
+
+impl Gate {
+    fn at(self) -> usize { addr_of(self.turn).address() }
+    fn at_mut(mut self) -> usize { addr_of_mut(mut self.turn).address() }
+    fn whole(self) -> usize { addr_of(self).address() }
+}
+impl Around { fn at(self) -> usize { addr_of(self.gate.turn).address() } }
+impl Placed for Gate { fn where_(self) -> usize { addr_of(self.turn).address() } }
+fn behind(p: any Placed) -> usize { p.where_() }
+fn number(mut x: u32) -> usize { addr_of_mut(mut x).address() }
+
+struct Named { turn: u32 = 0, name: String }
+fn meant(g: Gate) -> u32 { let own = g; addr_of(own.turn).load() }
+fn many<T>(x: T) -> usize { addr_of(x).address() }
+fn handed_to_c(g: Gate) -> usize { addr_of(g).address() }
+
+fn main()
+    needs Out, Alloc
+{
+    var g = Gate {}
+    let r = Around {}
+    var n = 0u32
+    let by = |x: Gate| addr_of(x.turn).address()
+    let own = || addr_of(g.turn).address()
+    Out.println("{own() != 0} {meant(g)} {many(g) + handed_to_c(g) != 0}")
+    Out.println("{g.at() + g.at_mut() + g.whole() + r.at() + behind(g) + number(mut n) + by(g)}")
+    let all: Vec<Named> = [Named { name: "a".to_string() }]
+    for x in all { Out.println("{addr_of(x.turn).address()} {x.name}") }
+}

@@ -1,0 +1,9 @@
+error[E0726]: `self` is a copy here, so this is not the address that its owner knows
+ --> tests/fail/codes/E0726.dream:8:44
+  |
+8 |     fn is_open(self) -> bool { atomic_load(addr_of(self.turn)) == 0 }
+  |                                            ^^^^^^^^^^^^^^^^^^
+  = a `Gate` is small enough to be handed over in registers; a type that holds an array never is, so what needs one address for all, such as a lock, is kept in one: `turn: [u32; 1]`
+  = where the address of a copy will do, say so with a variable of its own: `let own = self`
+
+1 error; `dream explain E0726` tells more

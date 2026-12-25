@@ -1,0 +1,56 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut}
+
+service Clock { fn at() -> usize }
+struct Ticks { turn: [u32; 1] = [0] }
+@root
+impl Clock for Ticks { fn at(self) -> usize { addr_of(self.turn[0]).address() } }
+@noinline
+fn asked() -> usize needs Clock { Clock.at() }
+
+struct Gate { turn: u32 = 0 }
+struct Wide { turn: [u32; 1] = [0] }
+struct Around { gate: Wide = Wide {} }
+trait Placed { fn where_(self) -> usize }
+impl Placed for Wide { fn where_(self) -> usize { addr_of(self.turn[0]).address() } }
+impl Wide {
+    @noinline
+    fn at(self) -> usize { addr_of(self.turn[0]).address() }
+    @noinline
+    fn at_mut(mut self) -> usize { self.turn[0] += 1; addr_of_mut(mut self.turn[0]).address() }
+    fn at_in(self) -> usize { addr_of(self.turn[0]).address() }
+    @noinline
+    fn whole(self) -> usize { addr_of(self).address() }
+}
+impl Around {
+    @noinline
+    fn at(self) -> usize { self.gate.at() }
+}
+@noinline
+fn through<P: Placed>(p: P) -> usize { p.where_() }
+@noinline
+fn behind(p: any Placed) -> usize { p.where_() }
+struct Named { turn: u32, name: String }
+@noinline
+fn meant_too(g: Named) -> u32 { let own = g; addr_of(own.turn).load() }
+@noinline
+fn meant(g: Gate) -> u32 { let own = g; addr_of(own.turn).load() }
+
+fn main()
+    needs Out, Alloc
+{
+    var g = Wide {}
+    let own = addr_of(g.turn[0]).address()
+    let r = Around {}
+    Out.println("{own == g.at()} {own == g.at_in()} {own == g.at_mut()} {own == g.whole()} {own == through(g)} {own == behind(g)}")
+    Out.println("{addr_of(r.gate.turn[0]).address() == r.at()}")
+    let by = |x: Wide| addr_of(x.turn[0]).address()
+    let seen = || addr_of(g.turn[0]).address()
+    Out.println("{own == by(g)} {own == seen()} {meant(Gate { turn: 7 })} {meant_too(Named { turn: 8, name: "a".to_string() })}")
+    let all: Vec<Wide> = [Wide {}, Wide {}]
+    for i in 0..2 { Out.println("{all[i].at() == addr_of(all[i]).address()}") }
+    let ticks = Ticks {}
+    provide Clock = ticks
+    Out.println("{Clock.at() == Clock.at()} {asked() == Clock.at()}")
+}

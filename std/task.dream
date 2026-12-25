@@ -2721,14 +2721,14 @@ pub service Io {
         let slot = addr_of_mut(mut problem)
         let depth = enter_scope()
         var tasks = Tasks {
-            at: 0,
+            at: [0],
             group: int_to_ptr<Group>(g.address()),
             problem: int_to_ptr<Option<E>>(slot.address()),
             owner: this_task(),
             depth,
             borrows: []
         }
-        tasks.at = addr_of(tasks).address()
+        tasks.at[0] = addr_of(tasks).address()
         let outcome = try body(mut tasks)
         let body_failed = outcome is Err(_) && !is_cancelled()
         if outcome is Err(_) { cancel_group(g) }
@@ -2833,7 +2833,7 @@ pub linear struct Task<T, E> {
 
 @sealed
 pub struct Tasks<E> {
-    at: usize
+    at: [usize; 1]
     group: ptr<Group>
     problem: ptr<Option<E>>
     owner: usize
@@ -2847,7 +2847,7 @@ impl<E> Tasks<E> {
     @internal
     pub fn of_party(group: usize, problem: usize, owner: usize, depth: u32) -> Tasks<E> {
         Tasks {
-            at: 0,
+            at: [0],
             group: int_to_ptr<Group>(group),
             problem: int_to_ptr<Option<E>>(problem),
             owner,
@@ -2858,7 +2858,7 @@ impl<E> Tasks<E> {
     @overlapping
     @keeps
     pub fn spawn(mut self, body: once fn() fails E) {
-        if self.at != addr_of(self).address() {
+        if self.at[0] != addr_of(self).address() {
             panic("the tasks of a scope cannot be moved to another scope")
         }
         let given = addr_of(body)
@@ -2883,7 +2883,7 @@ impl<E> Tasks<E> {
                 }
             }
             let group = self.group.address()
-            cores.spawn_in(group, addr_of(run), fn_addr(run), stack_need(run), given, self.at)
+            cores.spawn_in(group, addr_of(run), fn_addr(run), stack_need(run), given, self.at[0])
             return
         }
         let run = || {
@@ -2904,7 +2904,7 @@ impl<E> Tasks<E> {
             stack_need(run),
             given.address(),
             size_at(given),
-            self.at
+            self.at[0]
         )
     }
 }

@@ -6,7 +6,7 @@ use crate::fx::*;
 use crate::lanes::Lanes;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::Symbol;
+use dream_base::{Diag, Symbol, sym};
 use dream_ir::{Conv, DigestOp, Param, Sig, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, ShaOp, RmwOp, TrapCode, Type, UnOp as U, Value};
 use dream_obj::{Arch, Form, Os};
 use dream_sema::resolve;
@@ -186,6 +186,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
             I::AddrOf | I::AddrOfMut => {
+                if let Some(copy) = self.copied_in_registers(args[0]) {
+                    self.refuse_address_of_a_copy(copy);
+                }
                 let (p, al) = self.operand(args[0]);
                 let p = self.settle(p, al);
                 if self.b.dead() {
@@ -1230,5 +1233,40 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.load(word, p, 0, Mem::natural(word))
         };
         Place::Val(Vals::of(&[r]))
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn copied_in_registers(&mut self, given: ExprId) -> Option<LocalId> {
+        let refers = |t: Ty| matches!(t.kind(), TyKind::View(_) | TyKind::MutRef(_));
+        let (mut e, mut t) = (given, self.type_of(given));
+        let is_written = self.body().exprs[given].span != self.b.span;
+        if !is_written || refers(t) || self.lay(t).zero() {
+            return None;
+        }
+        while let ExprKind::Field(x, _) = self.kind(e) {
+            (e, t) = (x, self.type_of(x));
+            if refers(t) {
+                return None;
+            }
+        }
+        let ExprKind::Local(l) = self.kind(e) else { return None };
+        let local = &self.body().locals[l];
+        let is_part_or_self = e != given || local.name == sym::SELF_VALUE;
+        if !is_part_or_self || !self.lay(t).ssa || matches!(local.ty.kind(), TyKind::Param(..)) {
+            return None;
+        }
+        let body = self.body();
+        let is_named_alone = || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(body.pats[pat].kind, PatKind::Bind { local, .. } if local == l)));
+        (local.kind == LocalKind::Param(Mode::Read) || local.kind == LocalKind::Borrow && !is_named_alone()).then_some(l)
+    }
+    fn refuse_address_of_a_copy(&mut self, l: LocalId) {
+        let local = &self.body().locals[l];
+        let (name, ty) = (local.name, self.cx.p.ty_str(local.ty));
+        let d = Diag::error("E0726", self.b.span, format!("`{name}` is a copy here, so this is not the address that its owner knows"))
+            .note(format!("a `{ty}` is small enough to be handed over in registers; a type that holds an array never is, so what needs one address for all, such as a lock, is kept in one: `turn: [u32; 1]`"))
+            .note(format!("where the address of a copy will do, say so with a variable of its own: `let own = {name}`"));
+        self.errors += 1;
+        self.cx.warn_once(d);
     }
 }

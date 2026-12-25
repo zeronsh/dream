@@ -1,0 +1,16 @@
+@trusted
+
+use std.intrinsics.{addr_of, atomic_load}
+
+struct Gate { turn: u32 = 0 }
+
+impl Gate {
+    fn is_open(self) -> bool { atomic_load(addr_of(self.turn)) == 0 }
+}
+
+fn main()
+    needs Out
+{
+    let gate = Gate {}
+    Out.println("{gate.is_open()}")
+}

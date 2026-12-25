@@ -648,7 +648,7 @@ struct Handlers {
 
 @sealed
 pub struct Lines {
-    at: usize
+    at: [usize; 1]
     handlers: usize
     borrows: [move fn(); 0]
     invariant aligned<Handlers>(handlers) && lasting(int_to_ptr<Handlers>(handlers), 1)
@@ -671,7 +671,7 @@ impl Lines {
     @parallel
     @keeps
     pub fn on<const LINE: u32>(mut self, handler: fn()) {
-        if self.at != addr_of(self).address() {
+        if self.at[0] != addr_of(self).address() {
             panic("the interrupts of a scope cannot be moved to another scope")
         }
         let is_free = if on_arm() {
@@ -711,8 +711,8 @@ pub fn interrupts<T, E>(body: once fn(mut Lines) -> T fails E) -> T
     let came = hold_back()
     var handlers = Handlers {}
     let held = place_until_called(mut handlers)
-    var lines = Lines { at: 0, handlers: held.address(), borrows: [] }
-    lines.at = addr_of(lines).address()
+    var lines = Lines { at: [0], handlers: held.address(), borrows: [] }
+    lines.at[0] = addr_of(lines).address()
     let before = [line_now(1), line_now(2)]
     let outcome = try body(mut lines)
     hold_back()
