@@ -1719,6 +1719,15 @@ pub fn seek(fd: usize, position: usize) -> isize {
     }
 }
 
+pub fn only_appends(fd: usize) -> bool {
+    if on_windows() { return false }
+    if on_bsd() {
+        c_call("fcntl", fd, 3, 0, 0, 0, 0) & 8 != 0
+    } else {
+        linux(72, fd, 3, 0, 0, 0, 0) & 0o2000 != 0
+    }
+}
+
 pub fn place_in(fd: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
     if on_bsd() { long(c_call("lseek", fd, 0, 1, 0, 0, 0)) } else { linux(8, fd, 0, 1, 0, 0, 0) }
@@ -1782,22 +1791,34 @@ pub fn become(fd: usize, other: usize) -> isize {
     }
 }
 
+@internal
+@inline
+pub fn as_told_by_a_sync(result: isize) -> isize {
+    const DEVICE_FAILED: isize = -5
+    if result == INTERRUPTED { DEVICE_FAILED } else { result }
+}
+
 @inline
 pub fn sync(fd: usize) -> isize {
     if on_windows() { return windows.sync(fd) }
     if on_bsd() {
-        if on_macos() && c_call("fcntl", fd, 51, 0, 0, 0, 0) as i32 != -1 { return 0 }
-        short(c_call("fsync", fd, 0, 0, 0, 0, 0))
+        const TO_THE_DISK_ITSELF: usize = 51
+        if on_macos() {
+            let done = short(c_call("fcntl", fd, TO_THE_DISK_ITSELF, 0, 0, 0, 0))
+            let is_unknown = done == -45 || done == -25 || done == -22
+            if !is_unknown { return as_told_by_a_sync(min(done, 0)) }
+        }
+        as_told_by_a_sync(short(c_call("fsync", fd, 0, 0, 0, 0, 0)))
     } else {
-        linux(74, fd, 0, 0, 0, 0, 0)
+        as_told_by_a_sync(linux(74, fd, 0, 0, 0, 0, 0))
     }
 }
 
 @inline
 pub fn sync_data(fd: usize) -> isize {
     if on_windows() { return windows.sync(fd) }
-    if on_freebsd() { return c_call("fdatasync", fd, 0, 0, 0, 0, 0) }
-    if on_macos() { sync(fd) } else { linux(75, fd, 0, 0, 0, 0, 0) }
+    if on_freebsd() { return as_told_by_a_sync(c_call("fdatasync", fd, 0, 0, 0, 0, 0)) }
+    if on_macos() { sync(fd) } else { as_told_by_a_sync(linux(75, fd, 0, 0, 0, 0, 0)) }
 }
 
 @inline
@@ -2752,7 +2773,7 @@ pub fn rename_to_free(from: usize, to: usize) -> isize {
 @cold
 fn rename_folder(from: usize, to: usize) -> isize {
     const NOT_EMPTY: isize = -39
-    let made = linux(258, HERE, to, 0o700, 0, 0, 0)
+    let made = create_folder(to, 0o700)
     if made < 0 { return made }
     let result = rename(from, to)
     if result < 0 { remove_folder(to) }

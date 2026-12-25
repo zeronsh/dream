@@ -81,6 +81,8 @@ outside std.darwin: tcgetattr@c
 outside std.darwin: tcsetattr@c
 outside std.darwin: waitpid@c
 outside std.darwin: write@c
+outside std.freebsd: __acl_get_file
+outside std.freebsd: __acl_set_file
 outside std.freebsd: __sysctl
 outside std.freebsd: clock_gettime
 outside std.freebsd: cpuset_getaffinity
@@ -188,6 +190,10 @@ outside std.sys: a call of Linux
 outside std.sys: accept
 outside std.sys: accept4
 outside std.sys: access
+outside std.sys: acl_free
+outside std.sys: acl_get_file
+outside std.sys: acl_init
+outside std.sys: acl_set_file
 outside std.sys: asm cache_lines_on_arm d795f1b1
 outside std.sys: asm renew_on_arm 7b0f54e3
 outside std.sys: bind
@@ -766,9 +772,11 @@ outside std.windows: NtQueryAttributesFile@ntdll
 outside std.windows: NtQueryDirectoryFile@ntdll
 outside std.windows: NtQueryInformationByName@ntdll
 outside std.windows: NtQueryInformationFile@ntdll
+outside std.windows: NtQuerySecurityObject@ntdll
 outside std.windows: NtQueryVolumeInformationFile@ntdll
 outside std.windows: NtResumeProcess@ntdll
 outside std.windows: NtSetInformationFile@ntdll
+outside std.windows: NtSetSecurityObject@ntdll
 outside std.windows: NtSuspendProcess@ntdll
 outside std.windows: OpenProcessToken@advapi32
 outside std.windows: PeekConsoleInputW@kernel32
@@ -3810,6 +3818,13 @@ std.windows.job_of_workers: inside(word, 1)
 std.windows.job_of_workers: ready(word, 1)
 std.windows.join_port: ready(facts, 1)
 std.windows.join_port: ready(facts, 1) && inside(facts, 1)
+std.windows.keep_list_of_rights: aligned(room)
+std.windows.keep_list_of_rights: inside(control, 1)
+std.windows.keep_list_of_rights: ready(control, 1)
+std.windows.keep_streams: aligned(entry)
+std.windows.keep_streams: ready(int_to_ptr(entry + 26), 1)
+std.windows.keep_streams: ready(int_to_ptr(entry + 4), 1)
+std.windows.keep_streams: ready(int_to_ptr(entry), 1)
 std.windows.launch_with: aligned(child)
 std.windows.launch_with: aligned(memory + line_bytes)
 std.windows.launch_with: aligned(memory)

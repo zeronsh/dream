@@ -338,6 +338,11 @@ impl Request {
     }
     @inline
     @internal
+    pub fn goes_on(self) -> bool {
+        self.extra == AT_ITS_PLACE && (self.waits_for_others() || self.code == WRITE_PARTS)
+    }
+    @inline
+    @internal
     pub fn syncs(self) -> bool { self.then_sync || self.code == SYNC }
     @inline
     @internal
@@ -396,8 +401,7 @@ impl Request {
             _ => panic("an operation without a system call")
         }
         if !self.then_sync || written < 0 { return written }
-        var synced = sys.sync_data(fd)
-        while synced == sys.INTERRUPTED { synced = sys.sync_data(fd) }
+        let synced = sys.sync_data(fd)
         if synced < 0 { synced } else { written }
     }
     @internal

@@ -269,7 +269,7 @@ fn a_call_that_was_interrupted_or_not_ready_is_made_again_and_nothing_is_done_tw
     prepare(&folder);
     let program = build(&folder, &own.join("tests/system/interrupted.dream"));
     for (error, may_fail) in [
-        (INTERRUPTED, (|n| [0, 1, 17, 18, 20, 73, 74, 75, 77, 257, 285, 296, 326, 328].contains(&n)) as fn(i64) -> bool),
+        (INTERRUPTED, (|n| [0, 1, 17, 18, 20, 73, 77, 257, 285, 296, 326, 328].contains(&n)) as fn(i64) -> bool),
         (NOT_READY, |n| [0, 1].contains(&n)),
     ] {
         let (expected, calls) = failing_once(&program, &folder.join("whole"), None, may_fail);
@@ -456,7 +456,7 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
         let said = refusing_once(&program, &[what, way], &place, Some((k, how)), counts).0;
         let is_written = ["file", "log"].contains(&file.as_str()) || file.contains('.') || what == "copy_over" && file == "old";
         let is_the_last_word = [74, 75].contains(&number) || number == 3 && is_written;
-        let is_done_again = name == "signal" && number != 3;
+        let is_done_again = name == "signal" && ![3, 74, 75].contains(&number);
         let found = if said == "done" && is_the_last_word && !is_done_again { Err("the last word of the system was not told".into()) } else { judge(&place, what, &said) };
         let _ = std::fs::remove_dir_all(&place);
         found.map_or_else(|e| format!("{what} {way}, call {k} ({} of {file:?}) with {name}: said {said:?}, {e}", named(&BTreeMap::from([(number, 1)]))), |()| String::new())

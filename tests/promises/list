@@ -353,6 +353,7 @@ never_loses std.map.Map<K, V>.reserve V by tests/run/promises/linear_values_in_c
 never_loses std.map.Map<K, V>.with_capacity V by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.mem.replace T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.mem.swap T by tests/run/promises/linear_values_come_out_once.dream
+never_loses std.os.Fs.with_temporary_dir T by tests/std/system_files.dream
 never_loses std.refs.Slots<T>.get_mut T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.refs.Slots<T>.insert T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.refs.Slots<T>.remove T by tests/run/promises/linear_values_in_collections_come_out_once.dream

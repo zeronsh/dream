@@ -56,6 +56,9 @@ test "a temporary folder that stays is told, what the work itself said comes fir
     expect stays == (done is Err(PermissionDenied | NotEmpty)) && stays == !(done is Ok(_))
     let gone = Fs.with_temporary_dir(|root| { Fs.remove_all(root)?; 7 })?
     expect gone == 7
+    let file = Fs.with_temporary_dir(|root| Fs.open("{root}/file", Write)?)?
+    defer Fs.close(move file)
+    Fs.write_all(file, b"still open")?
 }
 
 test "nothing there is not the same as no answer" {

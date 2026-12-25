@@ -2413,7 +2413,12 @@ pub fn keep_rights(from: usize, to: usize) -> isize {
     } else if room < 0 {
         room
     } else {
-        keep_between(old as usize, new as usize, room as usize)
+        let words = 2 * ROOM_TO_KEEP / 4
+        keep_between(
+            old as usize,
+            new as usize,
+            mut mut_slice_from_raw(int_to_ptr<u32>(room as usize), words)
+        )
     }
     if room > 0 { unmap(room as usize, 2 * ROOM_TO_KEEP) }
     if new >= 0 { close(new as usize) }
@@ -2431,7 +2436,7 @@ fn open_when_others_let(path: usize, access: usize) -> isize {
     DENIED
 }
 
-fn keep_between(old: usize, new: usize, room: usize) -> isize {
+fn keep_between(old: usize, new: usize, mut room: [u32]) -> isize {
     const HIDDEN_OF_THE_SYSTEM_OR_NOT_IN_THE_INDEX: u32 = 0x2006
     const ENCRYPTED: u32 = 0x4000
     var before: Known = blank()
@@ -2446,37 +2451,37 @@ fn keep_between(old: usize, new: usize, room: usize) -> isize {
         let result = change_facts_of(new, [0, 0, 0, 0, facts as u64])
         if result < 0 { return result }
     }
-    let result = keep_streams(old, new, room)
+    let result = keep_streams(old, new, mut room)
     if result < 0 { return result }
-    keep_list_of_rights(old, new, room)
+    keep_list_of_rights(old, new, mut room)
 }
 
-fn keep_streams(old: usize, new: usize, room: usize) -> isize {
+fn keep_streams(old: usize, new: usize, mut room: [u32]) -> isize {
     const STREAMS: usize = 22
     const LENGTH_OF_CONTENT_ITSELF: usize = 14
+    const TWO_COLONS: u32 = 0x3a_003a
     var results = [0usize; 2]
     let into = addr_of_mut(mut results)
-    let status = windows_call("NtQueryInformationFile@ntdll", [
+    let at = slice_ptr(room).address()
+    let result = checked(windows_call("NtQueryInformationFile@ntdll", [
         old,
         into.address(),
-        room,
+        at,
         ROOM_TO_KEEP,
         STREAMS
-    ])
-    let result = checked(status)
+    ]))
     if result == NOT_VALID || result == NOT_SUPPORTED { return 0 }
     if result < 0 { return result }
     if into.load()[1] == 0 { return 0 }
-    var entry = room
+    var entry = 0usize
     loop {
-        let next = int_to_ptr<u32>(entry).load() as usize
-        let len = int_to_ptr<u32>(entry + 4).load() as usize
-        if len != LENGTH_OF_CONTENT_ITSELF || int_to_ptr<u16>(entry + 26).load() != b':' as u16 {
-            let result = copy_stream(old, new, entry + 24, len, room + ROOM_TO_KEEP)
+        let (next, len) = (room[entry] as usize, room[entry + 1] as usize)
+        if len != LENGTH_OF_CONTENT_ITSELF || room[entry + 6] != TWO_COLONS {
+            let result = copy_stream(old, new, at + entry * 4 + 24, len, at + ROOM_TO_KEEP)
             if result < 0 { return result }
         }
         if next == 0 { return 0 }
-        entry += next
+        entry += next / 4
     }
 }
 
@@ -2508,7 +2513,7 @@ fn copy_stream(old: usize, new: usize, name: usize, len: usize, room: usize) -> 
     result
 }
 
-fn keep_list_of_rights(old: usize, new: usize, room: usize) -> isize {
+fn keep_list_of_rights(old: usize, new: usize, mut room: [u32]) -> isize {
     const LIST_OF_RIGHTS: usize = 4
     const IS_INHERITED: u32 = 0x400_0000
     const KEEP_IT_SO: u32 = 0x100_0000
@@ -2516,15 +2521,15 @@ fn keep_list_of_rights(old: usize, new: usize, room: usize) -> isize {
     let result = checked(windows_call("NtQuerySecurityObject@ntdll", [
         old,
         LIST_OF_RIGHTS,
-        room,
+        slice_ptr(room).address(),
         ROOM_TO_KEEP,
         addr_of_mut(mut needed).address()
     ]))
     if result == NOT_SUPPORTED { return 0 }
     if result < 0 { return result }
-    let control = int_to_ptr<u32>(room)
-    if control.load() & IS_INHERITED != 0 { control.store(control.load() | KEEP_IT_SO) }
-    checked(windows_call("NtSetSecurityObject@ntdll", [new, LIST_OF_RIGHTS, room]))
+    if room[0] & IS_INHERITED != 0 { room[0] |= KEEP_IT_SO }
+    let rights = slice_ptr(room).address()
+    checked(windows_call("NtSetSecurityObject@ntdll", [new, LIST_OF_RIGHTS, rights]))
 }
 
 const RENAME: usize = 65
