@@ -252,6 +252,21 @@ fn main()
 }
 
 #[test]
+fn a_file_may_give_the_name_of_its_folder_to_something_else() {
+    let dir = fresh("folder-names");
+    std::fs::create_dir_all(dir.join("src/tools/mapper")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join("src").join(name), text).unwrap();
+    write("tools/mapper/main.dream", "pub fn two() -> i32 { 2 }\n");
+    write("tools.dream", "use tools.mapper.main as mapper\n\npub fn four() -> i32 { mapper.two() * 2 }\n");
+    write("main.dream", "use tools\nuse tools.mapper.main as other\n\nfn main() needs Out { Out.println(\"{tools.four()} {other.two()} {tools.mapper.main.two()}\") }\n");
+    assert_eq!(succeeds(&dir, &["run"]), "4 2 2\n");
+    write("tools.dream", "pub use tools.mapper.main as mapper\n\npub fn four() -> i32 { mapper.two() * 2 }\n");
+    let failed = dream(&dir, &["check"]);
+    let said = String::from_utf8_lossy(&failed.stderr);
+    assert!(said.contains("`pub use` gives others a second `mapper` beside the module `tools.mapper`"), "{said}");
+}
+
+#[test]
 fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
     let dir = fresh("files");
     let write = |name: &str, text: &str| {

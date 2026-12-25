@@ -35,7 +35,8 @@ impl Use {
             if new.is_none() {
                 continue;
             }
-            if slot.is_some() && *slot != new {
+            let is_below = ns == MODULE && *slot == e.below && !self.exported;
+            if slot.is_some() && *slot != new && !is_below {
                 clash = Some(*slot);
                 continue;
             }
@@ -308,8 +309,7 @@ impl<'a> Collector<'a> {
         if parent.is_some() {
             let ps = self.cx.module_scope[&parent];
             let n = self.cx.known.scopes[ps].names.entry(name).or_insert(Names::NONE);
-            n.module = d;
-            n.exported |= MODULE;
+            n.has_below(d);
         }
         d
     }
@@ -688,7 +688,12 @@ impl<'a> Collector<'a> {
         clash.map(|c| self.twice(u, c))
     }
     fn twice(&self, u: &Use, before: DefId) -> Diag {
-        let old = self.cx.p.defs[before].span;
+        let d = &self.cx.p.defs[before];
+        if d.kind == DefKind::Module && d.parent == self.cx.scopes[u.scope].module {
+            let name = u.tree.alias.sym;
+            return Diag::error("E0100", u.tree.alias.span, format!("`pub use` gives others a second `{name}` beside the module `{}`", self.cx.p.path(before))).note("import it under another name with `as`");
+        }
+        let old = d.span;
         Diag::error("E0100", u.tree.alias.span, format!("`{}` is already defined in this module", u.tree.alias.sym)).label(old, "defined here").note("import it under another name with `as`")
     }
     fn find_use(&self, u: &Use, mut asked: Option<&mut Vec<(ScopeId, Symbol)>>) -> Result<Names, Option<Diag>> {
@@ -727,7 +732,7 @@ impl<'a> Collector<'a> {
                     early |= ask(s, first.sym);
                     s = cx.scopes[s].parent;
                 }
-                let n = if sibling.is_some() { cx.scopes[cx.module_scope[&sibling]].names.get(&first.sym).copied().unwrap_or(Names::NONE) } else { Names::NONE };
+                let n = if sibling.is_some() { cx.scopes[cx.module_scope[&sibling]].names.get(&first.sym).copied().unwrap_or(Names::NONE).of_a_path() } else { Names::NONE };
                 let n = if n.module.is_some() { n } else { cx.lookup(u.scope, first.sym, MODULE | TY) };
                 if n.module.is_some() && u.prefix.len() > 1 {
                     n.module
@@ -756,7 +761,7 @@ impl<'a> Collector<'a> {
                 cx.offer(Place::Import, cx.names_of(home, cur, TY | VAL | MODULE));
             }
             let early = ask(scope, seg.sym);
-            let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
+            let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE).of_a_path();
             let n = if is_shown(cur) { all } else { all.only_exported() };
             if n.module.is_some()
                 && !is_made

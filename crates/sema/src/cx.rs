@@ -16,6 +16,7 @@ pub struct Names {
     pub ty: DefId,
     pub val: DefId,
     pub module: DefId,
+    pub below: DefId,
     pub variant: (DefId, u32),
     pub exported: u8,
 }
@@ -24,9 +25,22 @@ pub const VAL: u8 = 2;
 pub const MODULE: u8 = 4;
 pub const VARIANT: u8 = 8;
 impl Names {
-    pub const NONE: Names = Names { ty: DefId::NONE, val: DefId::NONE, module: DefId::NONE, variant: (DefId::NONE, 0), exported: 0 };
+    pub const NONE: Names = Names { ty: DefId::NONE, val: DefId::NONE, module: DefId::NONE, below: DefId::NONE, variant: (DefId::NONE, 0), exported: 0 };
     pub fn is_empty(&self) -> bool {
         self.ty.is_none() && self.val.is_none() && self.module.is_none() && self.variant.0.is_none()
+    }
+    pub fn has_below(&mut self, module: DefId) {
+        if self.module.is_none() || self.module == self.below {
+            self.module = module;
+        }
+        self.below = module;
+        self.exported |= MODULE;
+    }
+    pub fn of_a_path(mut self) -> Names {
+        if self.below.is_some() {
+            self.module = self.below;
+        }
+        self
     }
     pub fn only_exported(mut self) -> Names {
         if self.exported & TY == 0 {

@@ -444,8 +444,7 @@ impl<'a> Collector<'a> {
             if parent >= first && parent.is_some() {
                 let scope = self.cx.module_scope[&parent];
                 let n = self.cx.known.scopes[scope].names.entry(name).or_insert(Names::NONE);
-                n.module = *m;
-                n.exported |= MODULE;
+                n.has_below(*m);
             }
             self.cx.known.p.trust(*m, false, GivesBack::Nothing);
             self.cx.known.p.defs[*m].small = false;

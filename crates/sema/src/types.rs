@@ -367,7 +367,7 @@ impl Cx<'_> {
             self.offer(Place::Member, self.names_of(home, module, TY | VAL | MODULE | VARIANT));
         }
         let sc = &self.scopes[self.module_scope[&module]];
-        let all = sc.names.get(&name.sym).copied().unwrap_or(Names::NONE);
+        let all = sc.names.get(&name.sym).copied().unwrap_or(Names::NONE).of_a_path();
         let mut n = if home == module { all } else { all.only_exported() };
         if n.module.is_some()
             && let Some(d) = self.hidden_module(writer, n.module, name)
