@@ -46,6 +46,7 @@ const RMDIR: i64 = 84;
 const LINK: i64 = 86;
 const UNLINK: i64 = 87;
 const FCHMOD: i64 = 91;
+const FCHOWN: i64 = 93;
 const STATFS: i64 = 137;
 const AFFINITY: i64 = 204;
 const GETDENTS: i64 = 217;
@@ -330,7 +331,7 @@ impl Host for Terminal {
                 let (from, to) = (path(mem, b)?, path(mem, d)?);
                 really(LINK, &[from.as_ptr() as i64, to.as_ptr() as i64])
             }
-            CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
+            CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCHOWN | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
             MMAP => {
                 let at = mem.alloc(b as u64, PAGE)?;
                 let mut bytes = vec![0; b as usize];
