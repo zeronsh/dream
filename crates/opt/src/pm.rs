@@ -30,7 +30,7 @@ impl Change {
     }
 }
 
-const FOR_LOOPS: [(&str, usize); 10] = [("part-loops", 1), ("join-states", 1), ("loops-early", 1), ("loops", 1), ("hoist-calls", 1), ("join-nests", 2), ("settle-states", 1), ("leap", 1), ("split-known-states", 1), ("split-states", 1)];
+const FOR_LOOPS: [(&str, usize); 11] = [("part-loops", 1), ("join-states", 1), ("loops-early", 1), ("loops", 1), ("hoist-calls", 1), ("join-nests", 2), ("settle-states", 1), ("leap", 1), ("split-known-states", 1), ("split-states", 1), ("join-stores", 1)];
 
 #[derive(Clone, Copy)]
 pub struct Pass {
@@ -182,6 +182,9 @@ impl<'a> Body<'a> {
             return false;
         }
         if FOR_LOOPS.iter().any(|(name, least)| *name == p.name && self.loops().loops.len() < *least) {
+            return false;
+        }
+        if p.name == crate::stores::JOIN_STORES.name && !crate::stores::has_work(self) {
             return false;
         }
         if p.name == crate::views::READ_IN_PLACE.name && (self.f.slots.is_empty() || !crate::views::fills_a_slot(&self.f)) {

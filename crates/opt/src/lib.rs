@@ -45,6 +45,7 @@ pub mod sink;
 pub mod ssa;
 pub mod states;
 pub mod steps;
+pub mod stores;
 pub mod summary;
 pub mod tables;
 mod twins;
