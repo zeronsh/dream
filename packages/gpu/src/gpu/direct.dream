@@ -1135,11 +1135,14 @@ impl Gpu {
         needs Foreign
     {
         let c = self.core
-        change(c, |mut c| c.at = (c.at + 1) % IN_FLIGHT)
-        let at = look(c).at
-        if look(c).slots[at].is_open {
+        if look(c).slots.iter().all(|s| s.is_open) {
             panic("more than {IN_FLIGHT} lists of commands were begun and not sent")
         }
+        let at = change(c, |mut c| {
+            c.at = (c.at + 1) % IN_FLIGHT
+            while c.slots[c.at].is_open { c.at = (c.at + 1) % IN_FLIGHT }
+            c.at
+        })
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
         bury(c)

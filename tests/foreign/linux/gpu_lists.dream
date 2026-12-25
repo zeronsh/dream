@@ -1,0 +1,36 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.Gpu
+
+@shader.kernel(8)
+fn grown(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var early = gpu.buffer([1u32; 8])
+    defer early.close()
+    var late = gpu.buffer([0u32; 8])
+    defer late.close()
+    for round in 0..3u32 {
+        var first = gpu.begin().compute()
+        first.run(Grown.with(8, mut early, round))
+        for by in 0..7u32 {
+            var other = gpu.begin().compute()
+            other.run(Grown.with(8, mut late, by))
+            other.end().send()
+        }
+        first.end().send()
+    }
+    var got = [0u32; 8]
+    gpu.read(early, mut got)
+    Out.println("{got:?}")
+    gpu.read(late, mut got)
+    Out.println("{got:?}")
+}

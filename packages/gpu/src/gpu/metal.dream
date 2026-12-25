@@ -532,13 +532,14 @@ impl Gpu {
     pub fn begin(self) -> Commands
         needs Foreign
     {
-        let at = change(self.ring, |mut r| {
-            r.at = (r.at + 1) % IN_FLIGHT
-            r.at
-        })
-        if look(self.ring).slots[at].is_open {
+        if look(self.ring).slots.iter().all(|s| s.is_open) {
             panic("more than {IN_FLIGHT} lists of commands were begun and not sent")
         }
+        let at = change(self.ring, |mut r| {
+            r.at = (r.at + 1) % IN_FLIGHT
+            while r.slots[r.at].is_open { r.at = (r.at + 1) % IN_FLIGHT }
+            r.at
+        })
         finish(self.ring, at)
         change(self.ring, |mut r| r.slots[at].is_open = true)
         let Some(own) = self.queue.commandBuffer() else { panic("the GPU takes no more work") }
