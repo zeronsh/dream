@@ -1,0 +1,13 @@
+struct Point { x: f32 = 1.0, y: f32 = 2.0 }
+
+impl Point {
+    fn both(self) -> [f32; 2] { [self.x, self.y] }
+}
+
+fn main()
+    needs Out
+{
+    let p = Point {}
+    for mut c in mut p.both() { c *= 0.5 }
+    Out.println("{p.x} {p.y}")
+}

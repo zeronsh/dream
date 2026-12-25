@@ -1,0 +1,8 @@
+warning[W0527]: nothing sees the changes to `c`: what `both` returns ends with the loop
+  --> tests/fail/codes/W0527.dream:11:22
+   |
+11 |     for mut c in mut p.both() { c *= 0.5 }
+   |                      ^^^^^^^^
+   = put it into a `var` first, and loop over that with `mut`; or let the function return the place of its items, as in `-> mut [T]`
+
+1 warning

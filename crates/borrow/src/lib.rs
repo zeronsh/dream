@@ -15,6 +15,7 @@ mod inner;
 mod jump;
 mod kept;
 mod linear;
+mod lost;
 mod path;
 mod pattern;
 mod pin;
