@@ -1,0 +1,70 @@
+fn frees(mut names: Vec<Option<Vec<u64>>>) needs Alloc {
+    var all = names.iter_mut()
+    if all.next() is Some(Some(move s)) {
+        s.free()
+    }
+}
+
+fn replaces(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+    var all = names.iter_mut()
+    if all.next() is Some(mut a @ Some(mut s)) {
+        a = None
+        Out.println("{s:?}")
+    }
+}
+
+fn reads(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+    var all = names.iter_mut()
+    if all.next() is Some(mut a @ Some(s)) {
+        a = None
+        Out.println("{s:?}")
+    }
+}
+
+fn both(mut names: Vec<Option<Vec<u64>>>) -> (mut Option<Vec<u64>>, usize) {
+    (names[0], 1)
+}
+
+fn beside(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+    match both(mut names) {
+        (mut a @ Some(mut s), _) => {
+            a = None
+            Out.println("{s:?}")
+        }
+        _ => {}
+    }
+}
+
+struct Pair { words: Vec<u64>, count: u64 }
+
+fn in_a_loop(mut pairs: Vec<Pair>) needs Alloc {
+    for Pair { move words, .. } in pairs.iter_mut() {
+        words.free()
+    }
+}
+
+fn beside_a_number(mut pairs: Vec<Pair>) needs Alloc {
+    for (Pair { move words, .. }, _) in pairs.iter_mut().zip(0..3) {
+        words.free()
+    }
+}
+
+fn whole_in_a_loop(mut pairs: Vec<Pair>) needs Out, Alloc {
+    for mut p @ Pair { mut words, .. } in pairs.iter_mut() {
+        p = Pair { words: [], count: 0 }
+        Out.println("{words:?}")
+    }
+}
+
+fn all_items(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+    match names.iter_mut() {
+        [Some(move s)] => s.free()
+        [mut a @ Some(s), _] => {
+            a = None
+            Out.println("{s:?}")
+        }
+        _ => {}
+    }
+}
+
+fn main() {}

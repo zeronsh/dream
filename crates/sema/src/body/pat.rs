@@ -61,7 +61,11 @@ impl<'a> Fcx<'a> {
         let t = self.s.infer.shallow(ty);
         let inner = self.see_through(t);
         let viewed = matches!(t.kind(), TyKind::View(_));
-        let within = if viewed { By::Value } else { by };
+        let within = match by {
+            _ if viewed => By::Value,
+            By::Value if matches!(t.kind(), TyKind::MutRef(_)) => By::Borrow,
+            by => by,
+        };
         let head = match kind {
             P::Bind { name, .. } => Some(name),
             P::Path(path) | P::TupleVariant { path, .. } | P::Record { path, .. } => self.ast.segs[path.segs].last().map(|s| s.name),

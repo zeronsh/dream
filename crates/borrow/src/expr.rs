@@ -1091,7 +1091,7 @@ impl<'a> Checker<'a> {
             c.open();
             let item = if owned { c.item_place(iter, item.val) } else { item };
             let item = c.behind_a_place(item, item.val, given_item, owned);
-            c.bind(pat, item, owned);
+            c.bind(pat, item, owned && !given_item.is_some_and(crate::pattern::is_lent));
             c.stated_at_the_head(invariants);
             let known = c.facts.len();
             if source == IterSource::Range {
@@ -1109,7 +1109,7 @@ impl<'a> Checker<'a> {
         }
         v
     }
-    fn item_given_by(&self, t: Ty) -> Option<Ty> {
+    pub fn item_given_by(&self, t: Ty) -> Option<Ty> {
         if !matches!(t.kind(), TyKind::Param(..)) {
             return self.item_of(t);
         }
