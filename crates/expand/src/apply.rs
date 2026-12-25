@@ -1,6 +1,6 @@
 use crate::declared::ItemInfo;
 use crate::eval::{Ctl, Evaluator, Limits, R};
-use crate::quote::input;
+use crate::quote::{input, taken};
 use crate::settle::{MarkMap, Marks, Names, Settler, Sizes, import_items};
 use crate::value::*;
 use crate::world::{Def, ItemRef, ModId, Module, World};
@@ -273,6 +273,7 @@ impl Evaluator<'_> {
     fn run_macro(&mut self, r: ItemRef, input: Value) -> R<Code> {
         self.maker = self.world.item(r).name.span.lo;
         let f = self.function(r);
+        let input = if let Value::Tokens(t) = input { Value::Tokens(taken(t, f.module)) } else { input };
         let v = self.call(&f, vec![input])?;
         self.result_code(v)
     }
@@ -291,8 +292,8 @@ impl Evaluator<'_> {
             }
             self.site = attribute.span;
             let end = ast.tokens.get(attribute.arguments.end as usize).filter(|_| attribute.arguments != TokenRange::default()).map_or(attribute.span, |t| t.span());
-            let args = Value::Tokens(input(&ast.tokens, attribute.arguments, end));
             let f = self.function(step.with);
+            let args = Value::Tokens(taken(input(&ast.tokens, attribute.arguments, end), f.module));
             let given = Value::Item(now.clone());
             let made = self.on_its_own(|ev| {
                 let v = ev.call(&f, vec![args, given])?;
@@ -570,7 +571,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     }
     b.finish();
     let again = std::mem::take(&mut b.again);
-    import_items(&mut ast, &state.names.imports, &mut state.imported);
+    import_items(&mut ast, &state.names, &mut state.imported);
     state.sites = again;
     state.sites.extend(find_sites(&ast, &from));
     if !state.is_done() {
@@ -635,7 +636,7 @@ impl Builder<'_, '_> {
             silence(self.ast, m.site);
             return None;
         }
-        let mut s = Settler { world: self.world, marks: Marks { here: &m.marks, before: &self.state.marks }, names: &mut self.state.names, call: ModId(self.state.file), diags: vec![] };
+        let mut s = Settler { world: self.world, marks: Marks { here: &m.marks, before: &self.state.marks }, names: &mut self.state.names, call: ModId(self.state.file), site: m.piece.site, diags: vec![] };
         s.run(self.ast, &from);
         for d in std::mem::take(&mut s.diags) {
             if !self.diags.iter().any(|x| x.msg == d.msg && x.span == d.span) {

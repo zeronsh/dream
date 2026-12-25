@@ -1,7 +1,7 @@
 use crate::declared::{ItemInfo, Sort};
 use crate::eval::{Evaluator, R};
 use crate::native::Nat;
-use crate::quote::{input, list_iter};
+use crate::quote::{input, list_iter, taken};
 use dream_base::written::{base_name, token_is, token_text};
 use crate::value::*;
 use crate::world::{Def, ItemRef, ModId};
@@ -216,7 +216,8 @@ pub fn read_item(ast: &Ast, item: ItemId) -> ItemSource {
 
 impl Evaluator<'_> {
     fn attrs(&mut self, toks: &[Token], attrs: &[(Token, TokenRange)]) -> Value {
-        Value::list(attrs.iter().map(|(n, r)| Value::Attr(Rc::new(AttrInfo { name: Symbol::intern(base_name(n.sym())), args: input(toks, *r, n.span()), span: n.span() }))).collect())
+        let by = self.taker();
+        Value::list(attrs.iter().map(|(n, r)| Value::Attr(Rc::new(AttrInfo { name: Symbol::intern(base_name(n.sym())), args: taken(input(toks, *r, n.span()), by), span: n.span() }))).collect())
     }
     pub fn type_value(&mut self, r: ItemRef) -> Value {
         let ast = self.world.ast(r);

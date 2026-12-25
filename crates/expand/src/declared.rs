@@ -1,6 +1,6 @@
 use crate::eval::{Ctl, Evaluator, R};
 use crate::native::Nat;
-use crate::quote::input;
+use crate::quote::{input, taken, taken_by};
 use dream_base::generated::quoted;
 use dream_base::written::{base_name, render, token_text};
 use crate::reflect::{Scan, unit};
@@ -418,7 +418,11 @@ impl Evaluator<'_> {
         }
         Value::Code(Code::new(out))
     }
+    pub fn taker(&self) -> ModId {
+        self.running.unwrap_or(self.here)
+    }
     fn path_of_item(&mut self, i: &ItemInfo) -> Value {
+        let by = self.taker();
         let name = Symbol::intern(i.name());
         let tight = |k: TokenKind, s: Symbol| Token { ws: false, ..Token::synth(k, s, Span::NONE) };
         Value::Code(match &i.within {
@@ -426,10 +430,10 @@ impl Evaluator<'_> {
                 let home = self.type_of_tokens(&target.rc.tokens, TokenRange { start: target.lo, end: target.hi }, i.module);
                 let Value::Type(t) = home else { return Value::Code(Code::default()) };
                 let owner = t.item.map_or(i.module, |r| ModId(r.file));
-                let head = self.marked(t.name, owner);
+                let head = taken_by(self.marked(t.name, owner), by);
                 Code::new(vec![Piece::Quoted(tight(TokenKind::Ident, head)), Piece::Quoted(tight(TokenKind::Dot, sym::EMPTY)), Piece::Quoted(tight(TokenKind::Ident, name))])
             }
-            None => Code::new(vec![Piece::Quoted(tight(TokenKind::Ident, self.marked(name, i.module)))]),
+            None => Code::new(vec![Piece::Quoted(tight(TokenKind::Ident, taken_by(self.marked(name, i.module), by)))]),
         })
     }
     fn own_type(&mut self, i: &Rc<ItemInfo>) -> Value {
@@ -455,7 +459,7 @@ impl Evaluator<'_> {
             "is_linear" => Value::Bool(p.linear),
             "is_method" => Value::Bool(p.params.first().is_some_and(|p| p.name.sym() == sym::SELF_VALUE)),
             "span" => Value::Span(i.span()),
-            "attrs" => Value::list(p.attrs.iter().map(|a| Value::Attr(Rc::new(AttrInfo { name: Symbol::intern(a.called()), args: input(i.toks(), a.args, a.name.span()), span: a.name.span() }))).collect()),
+            "attrs" => Value::list(p.attrs.iter().map(|a| Value::Attr(Rc::new(AttrInfo { name: Symbol::intern(a.called()), args: taken(input(i.toks(), a.args, a.name.span()), self.taker()), span: a.name.span() }))).collect()),
             "generics" => Value::list(p.generic_names.iter().map(|g| Value::str(token_text(g))).collect()),
             "params" => self.param_values(i),
             "result" => match p.result.is_empty() {

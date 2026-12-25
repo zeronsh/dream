@@ -6,7 +6,7 @@ use crate::world::ModId;
 use dream_ast::token::{TokenKind, link_brackets};
 use dream_ast::{Token, TokenRange};
 use dream_base::generated::quoted;
-use dream_base::written::render;
+use dream_base::written::{TAKEN_BY, render};
 use dream_base::{Span, Symbol, sym};
 use std::rc::Rc;
 
@@ -260,7 +260,7 @@ impl Evaluator<'_> {
             Value::Parser(t) => Code::new(vec![Piece::Slice((**t).clone(), Lead::default())]),
             Value::Token(t) if !t.kind.is_open() => Code::new(vec![Piece::Token(Token { nl: false, ws: false, ..**t })]),
             Value::Type(t) => {
-                Code::new(vec![Piece::Slice(t.code.clone(), Lead::default())])
+                Code::new(vec![Piece::Slice(taken(t.code.clone(), self.taker()), Lead::default())])
             }
             Value::Field(f) => self.identifier(f.name.as_str())?,
             Value::VariantInfo(f) => self.identifier(f.name.as_str())?,
@@ -524,6 +524,23 @@ fn inline(out: &mut Vec<Piece>, inner: Vec<Piece>, lead: Lead) {
         }
     }
     out.append(&mut inner);
+}
+
+pub fn taken_by(s: Symbol, by: ModId) -> Symbol {
+    let text = s.as_str();
+    if !text.contains('#') || text.rsplit_once(TAKEN_BY).is_some_and(|(_, last)| last.parse() == Ok(by.0)) {
+        return s;
+    }
+    Symbol::intern(&format!("{text}{TAKEN_BY}{}", by.0))
+}
+pub fn taken(t: Tokens, by: ModId) -> Tokens {
+    let is_marked = |t: &Token| t.kind == TokenKind::Ident && t.sym().as_str().contains('#');
+    if !t.items().iter().any(is_marked) {
+        return t;
+    }
+    let mut tokens = t.rc.tokens.clone();
+    tokens[t.lo as usize..t.hi as usize].iter_mut().filter(|t| is_marked(t)).for_each(|t| t.val = taken_by(t.sym(), by).0);
+    Tokens { rc: Rc::new(TokenText::new(tokens, t.rc.end)), lo: t.lo, hi: t.hi }
 }
 
 pub fn input(toks: &[Token], range: TokenRange, end: Span) -> Tokens {

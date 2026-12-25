@@ -6,6 +6,18 @@ pub fn base_name(s: Symbol) -> &'static str {
     let t = s.as_str();
     t.split_once('#').map_or(t, |p| p.0)
 }
+pub const TAKEN_BY: char = '^';
+pub const ONLY_NAMED: char = '~';
+
+pub fn names_without_right(s: Symbol) -> bool {
+    s.as_str().split_once('#').is_some_and(|(_, home)| home.starts_with(ONLY_NAMED) || home.contains(TAKEN_BY))
+}
+pub fn as_written(s: Symbol) -> Symbol {
+    match s.as_str().split_once(TAKEN_BY) {
+        Some((first, _)) if first.contains('#') => Symbol::intern(first),
+        _ => s,
+    }
+}
 pub fn token_text(t: &Token) -> &'static str {
     use TokenKind::*;
     match t.kind {

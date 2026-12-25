@@ -1,0 +1,56 @@
+error[E0111]: there is no `own_at#~std.shader` in scope
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:26:1
+   |
+26 | @shader.kernel(64)
+   | ^^^^^^^^^^^^^^^^^^
+   = in the code made by `@kernel`:
+   |     ones(own_at(index, g.count), mut my_share(b1, index, g.n1))
+   |          ^^^^^^
+
+error[E0103]: `seen_as` is internal to std
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:41:27
+   |
+41 |     let text: view str = (as_text!{})(n)
+   |                           ^^^^^^^^^^
+
+error[E0111]: there is no `seen_as#~std.jni` in scope
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:41:27
+   |
+41 |     let text: view str = (as_text!{})(n)
+   |                           ^^^^^^^^^^
+   = in the code made by `as_text!`:
+   |     seen_as
+   |     ^^^^^^^
+
+error[E0103]: `float_from_bits` is internal to std
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:43:19
+   |
+43 |     Out.println("{as_char!{}}")
+   |                   ^^^^^^^^^^
+
+error[E0111]: there is no `float_from_bits#~std.intrinsics` in scope
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:43:19
+   |
+43 |     Out.println("{as_char!{}}")
+   |                   ^^^^^^^^^^
+   = in the code made by `as_char!`:
+   |     float_from_bits<u32, char>(0xffff_ffff)
+   |     ^^^^^^^^^^^^^^^
+
+error[E0103]: only std can build `Task` from its fields
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:44:13
+   |
+44 |     let t = task!{}
+   |             ^^^^^^^
+   = in the code made by `task!` (tests/fail/a_macro_takes_the_names_of_others.dream:23:40):
+   |     Task<i64, never> { fiber: 4096, borrows: [] }
+   |     ^^^^^^^^^^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: `own_at` is internal to std
+  --> tests/fail/a_macro_takes_the_names_of_others.dream:45:19
+   |
+45 |     Out.println("{picked!{}.index}")
+   |                   ^^^^^^^^^
+
+7 errors; `dream explain E0111` tells more
