@@ -1,0 +1,13 @@
+error[E0502]: `work` points into a value that has moved
+  --> tests/fail/packages/a_graphics_card_is_not_closed_before_its_work_is_sent.dream:18:5
+   |
+14 |     var work = gpu.begin().compute()
+   |                --- `work` points into `gpu` since here
+...
+17 |     gpu.close()
+   |     --- `gpu` is moved away here
+18 |     work.end().send()
+   |     ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+1 error; `dream explain E0502` tells more

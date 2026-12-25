@@ -1,0 +1,19 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn ones(at: At, mut here: u32) { here = 1 }
+
+fn main()
+    needs Foreign
+{
+    let gpu = Gpu.open() else { return }
+    var line = gpu.buffer([1u32, 2, 3])
+    var work = gpu.begin().compute()
+    work.run(Ones.with(3, mut line))
+    line.close()
+    gpu.close()
+    work.end().send()
+}

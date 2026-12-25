@@ -87,6 +87,7 @@ const ROOMS: usize = 10
 const PUSHED: usize = 128
 const TROUBLE: usize = 7
 const WATCHED: usize = 128
+const MOST_LOOSE: usize = 64
 const MOST_GROUPS: usize = 65535
 
 const STAGES: u32 =
@@ -210,6 +211,16 @@ struct Upload {
     from: usize = 0
 }
 
+impl Upload {
+    fn meets(self, other: Upload) -> bool {
+        self.image.at == other.image.at &&
+            self.x < other.x + other.width &&
+            other.x < self.x + self.width &&
+            self.y < other.y + other.height &&
+            other.y < self.y + self.height
+    }
+}
+
 struct Face {
     image: VkImage
     view_of: VkImageView
@@ -267,6 +278,7 @@ struct Core {
     slots: [Slot; IN_FLIGHT] = [Slot {}, Slot {}, Slot {}]
     at: usize = 0
     serial: u64 = 0
+    alive: usize = 1
     dying: Vec<Dying> = []
     made: Vec<Made> = []
     uploads: Vec<Upload> = []
@@ -275,7 +287,7 @@ struct Core {
 }
 
 @sealed
-pub linear struct Gpu { core: usize, thread: Confined = Confined {} }
+pub linear struct Gpu { core: usize, own: [ptr<u8>; 0] = [], thread: Confined = Confined {} }
 
 @sealed
 pub linear struct Shaders {
@@ -333,6 +345,7 @@ pub linear struct Pass {
     height: u32
     width: u32
     format: Format
+    into: VkImageView
 }
 
 @sealed
@@ -723,6 +736,47 @@ fn drop_later(core: usize, thing: Thing) {
     change(core, |mut c| c.dying.push(Dying { thing, after: c.serial }))
 }
 
+fn is_made(core: usize) { change(core, |mut c| c.alive += 1) }
+
+fn is_closed(core: usize)
+    needs Foreign
+{
+    let alive = change(core, |mut c| {
+        c.alive -= 1
+        c.alive
+    })
+    if alive == 0 { end(core) }
+}
+
+fn end(c: usize)
+    needs Foreign
+{
+    for i in 0..IN_FLIGHT { finish(c, i) }
+    bury(c)
+    let (calls, device) = (calls_of(c), look(c).device)
+    for m in look(c).made { destroy(c, Pipeline(m.at)) }
+    for s in look(c).slots {
+        for chunk in s.chunks {
+            destroy(c, Buffer(chunk.buffer))
+            destroy(c, Memory(chunk.memory))
+        }
+        for p in s.sets { calls.vkDestroyDescriptorPool.call((device, p, 0usize)) }
+        calls.vkDestroyCommandPool.call((device, s.pool, 0usize))
+        calls.vkDestroyFence.call((device, s.fence, 0usize))
+    }
+    calls.vkDestroyPipelineLayout.call((device, look(c).layout, 0usize))
+    calls.vkDestroyDescriptorSetLayout.call((device, look(c).set_layout, 0usize))
+    calls.vkDestroySampler.call((device, look(c).near, 0usize))
+    calls.vkDestroySampler.call((device, look(c).smooth, 0usize))
+    calls.vkDestroyDevice.call((device, 0usize))
+    calls.vkDestroyInstance.call((look(c).instance, 0usize))
+    change(c, |mut c| c.heap.release())
+}
+
+fn belongs(core: usize, to: usize) {
+    if core != to { panic("this belongs to another `Gpu`") }
+}
+
 fn destroy(c: usize, thing: Thing)
     needs Foreign
 {
@@ -874,8 +928,15 @@ fn put_uploads(core: usize, slot: usize) -> bool
         ))
     }
     fence_all(c, list, [])
-    for u in look(c).uploads {
+    var first_loose = 0
+    for k in 0..look(c).uploads.len {
+        let u = look(c).uploads[k]
         if u.is_new { continue }
+        let others = look(c).uploads[first_loose..k]
+        if others.len >= MOST_LOOSE || others.iter().any(|o| o.meets(u)) {
+            fence_all(c, list, [])
+            first_loose = k
+        }
         let part = VkBufferImageCopy {
             bufferOffset: (from + u.from) as u64,
             imageSubresource: VkImageSubresourceLayers {
@@ -1059,45 +1120,33 @@ impl Gpu {
     {
         self.wait()
         let Gpu { core, .. } = move self
-        let c = core
-        bury(c)
-        let (calls, device) = (calls_of(c), look(c).device)
-        for m in look(c).made { destroy(c, Pipeline(m.at)) }
-        for s in look(c).slots {
-            for chunk in s.chunks {
-                destroy(c, Buffer(chunk.buffer))
-                destroy(c, Memory(chunk.memory))
-            }
-            for p in s.sets { calls.vkDestroyDescriptorPool.call((device, p, 0usize)) }
-            calls.vkDestroyCommandPool.call((device, s.pool, 0usize))
-            calls.vkDestroyFence.call((device, s.fence, 0usize))
-        }
-        calls.vkDestroyPipelineLayout.call((device, look(c).layout, 0usize))
-        calls.vkDestroyDescriptorSetLayout.call((device, look(c).set_layout, 0usize))
-        calls.vkDestroySampler.call((device, look(c).near, 0usize))
-        calls.vkDestroySampler.call((device, look(c).smooth, 0usize))
-        calls.vkDestroyDevice.call((device, 0usize))
-        calls.vkDestroyInstance.call((look(c).instance, 0usize))
-        change(c, |mut c| c.heap.release())
+        is_closed(core)
     }
     pub fn shaders(self, words: [u32]) -> Shaders
         needs Foreign
         fails Problem
     {
-        Shaders { module_: module_of(self.core, words)?, core: self.core, group: group_in(words) }
+        let module_ = module_of(self.core, words)?
+        is_made(self.core)
+        Shaders { module_, core: self.core, group: group_in(words) }
     }
     pub fn pipeline(self, vertex: Shaders, fragment: Shaders, plan: Plan = Plan {}) -> Pipeline
         needs Foreign
         fails Problem
     {
+        belongs(vertex.core, self.core)
+        belongs(fragment.core, self.core)
         let at = pipeline_from(self.core, vertex.module_, fragment.module_, plan)?
+        is_made(self.core)
         Pipeline { at, core: self.core }
     }
     pub fn kernel(self, shaders: Shaders, name: CStr = "main") -> Kernel
         needs Foreign
         fails Problem
     {
+        belongs(shaders.core, self.core)
         let at = kernel_from(self.core, shaders.module_, name)?
+        is_made(self.core)
         Kernel { at, core: self.core, group: shaders.group }
     }
     pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
@@ -1105,17 +1154,20 @@ impl Gpu {
     {
         let chunk = make_chunk(self.core, max(items.len * size_of<T>() + 3 & ~3, 4))
         int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
+        is_made(self.core)
         Buffer { chunk, core: self.core, len: items.len, of: [] }
     }
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
+        belongs(buffer.core, self.core)
         self.wait()
         into.copy_from(slice_from_raw(int_to_ptr<T>(buffer.chunk.at), buffer.len))
     }
     pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T])
         needs Foreign
     {
+        belongs(buffer.core, self.core)
         if items.len > buffer.len { panic("{items.len} items do not fit into {buffer.len} places") }
         self.wait()
         int_to_ptr<T>(buffer.chunk.at).copy_from(slice_ptr(items), items.len)
@@ -1140,6 +1192,7 @@ impl Gpu {
         }
         provide Alloc = in_heap(heap_of(self.core))
         change(c, |mut c| c.uploads.push(Upload { image, is_new: true }))
+        is_made(c)
         Texture {
             image,
             view_of: view_of(c, image, format.number()),
@@ -1154,6 +1207,7 @@ impl Gpu {
         needs Foreign, Alloc
     {
         let c = self.core
+        belongs(texture.core, c)
         let commands = self.begin()
         let list = look(c).slots[commands.slot].commands
         let bytes = texture.width * texture.height * texture.format.bytes()
@@ -1174,9 +1228,10 @@ impl Gpu {
         let c = self.core
         provide Alloc = in_heap(heap_of(self.core))
         change(c, |mut c| c.fronts.push(Front { surface }))
+        is_made(c)
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         let c = self.core
@@ -1411,6 +1466,7 @@ impl Pipeline {
     {
         let Pipeline { at, core, .. } = move self
         drop_later(core, Pipeline(at))
+        is_closed(core)
     }
 }
 
@@ -1420,6 +1476,7 @@ impl Kernel {
     {
         let Kernel { at, core, group, .. } = move self
         drop_later(core, Pipeline(at))
+        is_closed(core)
     }
 }
 
@@ -1430,6 +1487,7 @@ impl<T> Buffer<T> {
         let Buffer { chunk, core, len, of, .. } = move self
         drop_later(core, Buffer(chunk.buffer))
         drop_later(core, Memory(chunk.memory))
+        is_closed(core)
     }
 }
 
@@ -1468,6 +1526,7 @@ impl Texture {
         drop_later(core, View(view_of))
         drop_later(core, Image(image))
         drop_later(core, Memory(memory))
+        is_closed(core)
     }
 }
 
@@ -1873,6 +1932,7 @@ impl Layer {
     {
         let Layer { core, number, .. } = move self
         drop_faces(core, number)
+        is_closed(core)
     }
 }
 
@@ -1889,8 +1949,9 @@ impl Commands {
         width: usize,
         height: usize,
         format: Format,
-        clear: [f64; 4]?
-    ) -> Pass
+        clear: [f64; 4]?,
+        picture: usize?
+    ) -> Pass from self
         needs Foreign
     {
         let c = self.gpu.core
@@ -1923,35 +1984,45 @@ impl Commands {
         }
         calls.vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
         calls.vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(area)))
-        Pass { commands: move self, given: Given {}, width, height, format }
+        let Commands { gpu, slot, .. } = move self
+        Pass {
+            commands: Commands { gpu, slot, picture },
+            given: Given {},
+            width,
+            height,
+            format,
+            into
+        }
     }
-    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
+        belongs(into.core, self.gpu.core)
         fence_all(self.gpu.core, self.list(), [])
-        (move self).draw_into(into.view_of, into.width, into.height, into.format, clear)
+        let picture = self.picture
+        (move self).draw_into(into.view_of, into.width, into.height, into.format, clear, picture)
     }
-    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
         let c = into.core
+        belongs(c, self.gpu.core)
         let f = look(c).fronts[into.front]
         let face = f.faces[into.face]
         let (width, height) = (f.width, f.height)
         let keeps = clear is None && self.picture == Some(into.face)
         let before = if keeps { VK_IMAGE_LAYOUT_GENERAL } else { VK_IMAGE_LAYOUT_UNDEFINED }
         fence_all(c, self.list(), [turned(face.image, before, VK_IMAGE_LAYOUT_GENERAL)])
-        var own = move self
-        own.picture = Some(into.face)
-        (move own).draw_into(
+        (move self).draw_into(
             face.view_of,
             width,
             height,
             Color,
-            if keeps { None } else { Some(clear.or([0.0; 4])) }
+            if keeps { None } else { Some(clear.or([0.0; 4])) },
+            Some(into.face)
         )
     }
-    pub fn compute(move self) -> Work
+    pub fn compute(move self) -> Work from self
         needs Foreign
     {
         Work { commands: move self, given: Given { stores: true } }
@@ -2225,6 +2296,7 @@ fn give_all<G>(
     let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
     for i in 0..buffers {
         if facts[5 + i] == 0 { continue }
+        if places[i].holder is Card { belongs(places[i].owner, core) }
         given.buffers[side * 4 + i] = match places[i].holder {
             Card => VkDescriptorBufferInfo {
                 buffer: VkBuffer { at: places[i].first as u64 },
@@ -2234,6 +2306,7 @@ fn give_all<G>(
         }
     }
     for i in 0..pictures {
+        belongs(places[buffers + i].owner, core)
         given.images[side * 4 + i] = VkImageView { at: places[buffers + i].first as u64 }
     }
     if facts[1] == 255 { return }
@@ -2340,7 +2413,7 @@ fn refused() -> never { panic("this graphics card refuses a function made for it
 
 impl<T> Held<T> for Buffer<T> {
     fn read_on_card(self) -> Place {
-        Place.on_card(self.chunk.buffer.at as usize, self.chunk.bytes)
+        Place.on_card(self.chunk.buffer.at as usize, self.chunk.bytes, self.core)
     }
     fn count_on_card(self) -> usize { self.len }
 }
@@ -2350,7 +2423,20 @@ impl<T> Kept<T> for Buffer<T> {
 }
 
 impl Shown for Texture {
-    fn picture_on_card(self) -> Place { Place.on_card(self.view_of.at as usize, 0) }
+    fn picture_on_card(self) -> Place { Place.on_card(self.view_of.at as usize, 0, self.core) }
+}
+
+fn few_enough(vertices: usize, copies: usize) {
+    let most = u32.MAX as usize
+    if vertices > most || copies > most {
+        panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
+    }
+}
+
+fn not_drawn_into(given: Given, into: VkImageView) {
+    for image in given.images {
+        if image.at == into.at { panic("a texture is read while it is drawn into") }
+    }
 }
 
 fn check_place(at: usize, count: usize) {
@@ -2361,6 +2447,7 @@ impl Pass {
     pub fn use_pipeline(self, pipeline: Pipeline)
         needs Foreign
     {
+        belongs(pipeline.core, self.commands.gpu.core)
         let calls = calls_of(self.commands.gpu.core)
         calls.vkCmdBindPipeline.call((
             self.commands.list(),
@@ -2378,6 +2465,7 @@ impl Pass {
     }
     pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>) {
         check_place(at, PLACES)
+        belongs(buffer.core, self.commands.gpu.core)
         self.given.buffers[at] = VkDescriptorBufferInfo {
             buffer: buffer.chunk.buffer,
             range: buffer.chunk.bytes as u64
@@ -2386,6 +2474,7 @@ impl Pass {
     }
     pub fn give_texture(mut self, at: usize, texture: Texture) {
         check_place(at, PLACES)
+        belongs(texture.core, self.commands.gpu.core)
         self.given.images[at] = texture.view_of
         self.given.is_changed = true
     }
@@ -2408,6 +2497,8 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        few_enough(vertices, copies)
+        not_drawn_into(self.given, self.into)
         let calls = calls_of(self.commands.gpu.core)
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, false)
         let list = self.commands.list()
@@ -2426,6 +2517,7 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        few_enough(vertices, copies)
         self.given.is_changed = true
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let calls = calls_of(c)
@@ -2435,6 +2527,7 @@ impl Pass {
         var pushed = [0u8; PUSHED]
         give_all(c, slot, mut given, mut pushed, points.shader, points.places, points.given, 0)
         give_all(c, slot, mut given, mut pushed, colors.shader, colors.places, colors.given, 1)
+        not_drawn_into(given, self.into)
         bind(c, slot, mut given, false)
         push(c, list, pushed)
         calls.vkCmdSetPrimitiveTopology.call((list, shape))
@@ -2474,7 +2567,7 @@ impl Pass {
     {
         self.send_drawn(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, vertices, copies)
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         let Pass { commands, .. } = move self
@@ -2494,6 +2587,7 @@ impl Work {
     }
     pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>) {
         check_place(at, PLACES)
+        belongs(buffer.core, self.commands.gpu.core)
         self.given.buffers[at] = VkDescriptorBufferInfo {
             buffer: buffer.chunk.buffer,
             range: buffer.chunk.bytes as u64
@@ -2502,6 +2596,7 @@ impl Work {
     }
     pub fn give_texture(mut self, at: usize, texture: Texture) {
         check_place(at, DRAWN_PLACES)
+        belongs(texture.core, self.commands.gpu.core)
         self.given.images[at] = texture.view_of
         self.given.is_changed = true
     }
@@ -2530,6 +2625,7 @@ impl Work {
     {
         if count == 0 { return }
         let c = self.commands.gpu.core
+        belongs(kernel.core, c)
         let calls = calls_of(c)
         let list = self.commands.list()
         fence_all(c, list, [])
@@ -2545,7 +2641,7 @@ impl Work {
             1u32
         ))
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         let Work { commands, .. } = move self

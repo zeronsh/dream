@@ -235,7 +235,7 @@ impl Gpu {
             Layer { vulkan: Some(g.layer(surface(window))) }
         }
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         if on_macos() {
@@ -408,7 +408,7 @@ impl Layer {
 }
 
 impl Commands {
-    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
         if on_macos() {
@@ -434,7 +434,7 @@ impl Commands {
             Pass { vulkan: Some(c.draw(t, clear)) }
         }
     }
-    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
         if on_macos() {
@@ -647,7 +647,7 @@ impl Pass {
             }
         }
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         if on_macos() {

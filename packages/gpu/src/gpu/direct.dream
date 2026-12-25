@@ -28,6 +28,7 @@ const FIRST_VIEWS: u32 = 256
 const TABLE: u32 = 8
 const COUNT: u32 = 9
 const WRITTEN: u32 = 10
+const DRAWN_INTO: str = "a texture is read while it is drawn into"
 const FOR_TARGETS: i32 = 4
 const FOR_WORK: i32 = 8
 const GIVEN: i32 = 0xc0
@@ -350,7 +351,7 @@ struct Core {
 }
 
 @sealed
-pub linear struct Gpu { core: usize, thread: Confined = Confined {} }
+pub linear struct Gpu { core: usize, own: [ptr<u8>; 0] = [], thread: Confined = Confined {} }
 
 @sealed
 pub linear struct Pipeline { at: usize, core: usize, thread: Confined = Confined {} }
@@ -1042,7 +1043,7 @@ impl Gpu {
         needs Foreign
     {
         let c = self.core
-        let bytes = max(items.len * size_of<T>(), 4)
+        let bytes = max(items.len * size_of<T>() + 3 & ~3, 4)
         let chunk = make_chunk(c, bytes, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
         int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
         Buffer { chunk, core: self.core, len: items.len, of: [] }
@@ -1050,12 +1051,14 @@ impl Gpu {
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
+        belongs(buffer.core, self.core)
         self.wait()
         into.copy_from(slice_from_raw(int_to_ptr<T>(buffer.chunk.at), buffer.len))
     }
     pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T])
         needs Foreign
     {
+        belongs(buffer.core, self.core)
         if items.len > buffer.len { panic("{items.len} items do not fit into {buffer.len} places") }
         self.wait()
         int_to_ptr<T>(buffer.chunk.at).copy_from(slice_ptr(items), items.len)
@@ -1088,6 +1091,7 @@ impl Gpu {
         needs Foreign, Alloc
     {
         let c = self.core
+        belongs(texture.core, c)
         let commands = self.begin()
         let list = commands.list()
         let row = texture.width * texture.format.bytes()
@@ -1131,7 +1135,7 @@ impl Gpu {
         change(c, |mut c| c.fronts.push(Front { surface }))
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         let c = self.core
@@ -1510,8 +1514,9 @@ impl Commands {
         rest: i32,
         width: usize,
         height: usize,
-        clear: [f64; 4]?
-    ) -> Pass
+        clear: [f64; 4]?,
+        drawn: usize
+    ) -> Pass from self
         needs Foreign
     {
         let c = self.gpu.core
@@ -1535,31 +1540,34 @@ impl Commands {
         dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
         set_edges(list, 0, 0, width, height)
         dx.graphics_command_list_set_graphics_root_signature(list, look(c).root)
-        Pass { commands: move self, given: Given {}, into, width, height }
+        let Commands { gpu, slot, .. } = move self
+        Pass { commands: Commands { gpu, slot, drawn }, given: Given {}, into, width, height }
     }
-    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
-        (move self).draw_into(into.resource, GIVEN, into.width, into.height, clear)
+        belongs(into.core, self.gpu.core)
+        let drawn = self.drawn
+        (move self).draw_into(into.resource, GIVEN, into.width, into.height, clear, drawn)
     }
-    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
+        belongs(into.core, self.gpu.core)
         chain_of(into.core, into.front)
         let f = look(into.core).fronts[into.front]
         let (face, width, height) = (f.faces[into.face], f.width, f.height)
         let keeps = clear is None && self.drawn == face
-        var own = move self
-        own.drawn = face
-        (move own).draw_into(
+        (move self).draw_into(
             face,
             0,
             width,
             height,
-            if keeps { None } else { Some(clear.or([0.0; 4])) }
+            if keeps { None } else { Some(clear.or([0.0; 4])) },
+            face
         )
     }
-    pub fn compute(move self) -> Work
+    pub fn compute(move self) -> Work from self
         needs Foreign
     {
         let list = self.list()
@@ -1600,6 +1608,17 @@ fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
     dx.graphics_command_list_rs_set_scissor_rects(list, 1, addr_of(edges).address())
 }
 
+fn belongs(core: usize, to: usize) {
+    if core != to { panic("this belongs to another `Gpu`") }
+}
+
+fn few_enough(vertices: usize, copies: usize) {
+    let most = u32.MAX as usize
+    if vertices > most || copies > most {
+        panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
+    }
+}
+
 fn check_place(at: usize, count: usize) {
     if at >= count { panic("a shader has the places 0 to {count - 1}, not {at}") }
 }
@@ -1608,6 +1627,7 @@ impl Pass {
     pub fn use_pipeline(self, pipeline: Pipeline)
         needs Foreign
     {
+        belongs(pipeline.core, self.commands.gpu.core)
         dx.graphics_command_list_set_pipeline_state(self.commands.list(), pipeline.at)
     }
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
@@ -1626,6 +1646,7 @@ impl Pass {
         needs Foreign
     {
         check_place(at, PLACES)
+        belongs(buffer.core, self.commands.gpu.core)
         turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
             self.commands.list(),
@@ -1635,9 +1656,8 @@ impl Pass {
     }
     pub fn give_texture(mut self, at: usize, texture: Texture) {
         check_place(at, PLACES)
-        if texture.resource == self.into {
-            panic("a texture is given to the shaders that draw into it")
-        }
+        belongs(texture.core, self.commands.gpu.core)
+        if texture.resource == self.into { panic(DRAWN_INTO) }
         self.given.images[at] = texture.resource
         self.given.is_changed = true
     }
@@ -1654,6 +1674,7 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        few_enough(vertices, copies)
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, false)
         let list = self.commands.list()
         dx.graphics_command_list_ia_set_primitive_topology(list, shape)
@@ -1669,7 +1690,7 @@ impl Pass {
     {
         self.paint(5, vertices, copies)
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         let Pass { commands, .. } = move self
@@ -1695,6 +1716,7 @@ impl Work {
         needs Foreign
     {
         check_place(at, PLACES)
+        belongs(buffer.core, self.commands.gpu.core)
         self.given.buffers[at] = buffer.chunk.resource
         dx.graphics_command_list_set_compute_root_unordered_access_view(
             self.commands.list(),
@@ -1704,6 +1726,7 @@ impl Work {
     }
     pub fn give_texture(mut self, at: usize, texture: Texture) {
         check_place(at, DRAWN_PLACES)
+        belongs(texture.core, self.commands.gpu.core)
         if !texture.is_written { panic("kernels of this GPU cannot write into this texture") }
         self.given.images[at] = texture.resource
         self.given.is_changed = true
@@ -1712,6 +1735,7 @@ impl Work {
         needs Foreign
     {
         if count == 0 { return }
+        belongs(kernel.core, self.commands.gpu.core)
         let (core, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         for i in 0..PLACES {
             if self.given.buffers[i] != 0 { turn(core, slot, self.given.buffers[i], FOR_WORK, 0) }
@@ -1734,7 +1758,7 @@ impl Work {
             1
         )
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         let Work { commands, .. } = move self
