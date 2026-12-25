@@ -411,10 +411,20 @@ impl Writer {
         needs Alloc
     {
         let b = value.bytes()
-        if plain_end(b, 0) == b.len {
-            self.text.push_between(b'"', value, b'"')
+        if for_size() {
+            if plain_end(b, 0) == b.len {
+                self.text.push_between(b'"', value, b'"')
+            } else {
+                self.string_by_bytes(b)
+            }
+            return
+        }
+        self.text.reserve(b.len + ROOM_BEHIND)
+        let end = put_plain(mut self.text.spare(), b)
+        if end == b.len {
+            self.text.fill(end + 2)
         } else {
-            self.string_with_escapes(value)
+            self.string_with_escapes(b, end)
         }
     }
     fn group(mut self, value: Value)
@@ -436,7 +446,7 @@ impl Writer {
                 Deeper => for _ in 0..levels.len { levels.push(whole) }
                 Special => {
                     let (text, mark) = levels[depth].next_text()
-                    self.string_with_escapes(text)
+                    self.string(text)
                     if mark is Some(b) { self.text.push_byte(b) }
                 }
             }
@@ -444,35 +454,166 @@ impl Writer {
         self.text.push_byte(close)
     }
     @noinline
-    fn string_with_escapes(mut self, value: str)
+    fn string_by_bytes(mut self, b: [u8])
         needs Alloc
     {
-        let b = value.bytes()
-        self.text.reserve(b.len + 2)
         self.text.push_byte(b'"')
-        var at = 0usize
-        loop {
-            let end = plain_end(b, at)
-            self.text.push_str(str_from_bytes(b[at..end]))
-            if end == b.len { break }
-            self.escape(b[end])
-            at = end + 1
+        for c in b {
+            self.text.reserve(8)
+            let is_plain = c >= b' ' && c != b'"' && c != b'\\'
+            let shown = if is_plain { c as u64 | 1 << 56 } else { ESCAPES[c as usize] }
+            self.text.spare().write<u64>(0, shown)
+            self.text.fill((shown >> 56) as usize)
         }
         self.text.push_byte(b'"')
     }
-    @cold
-    fn escape(mut self, b: u8)
+    @noinline
+    fn string_with_escapes(mut self, b: [u8], plain: usize)
         needs Alloc
+        requires plain <= b.len
     {
-        self.text.push_byte(b'\\')
-        match b {
-            b'"' | b'\\' => self.text.push_byte(b)
-            b'\n' => self.text.push_byte(b'n')
-            b'\r' => self.text.push_byte(b'r')
-            b'\t' => self.text.push_byte(b't')
-            _ => self.text.push_str("u{b:04x}")
+        self.text.fill(plain + 1)
+        var at = plain
+        while b.len - at >= WINDOW
+            invariant at <= b.len
+        {
+            self.text.reserve(ROOM_FOR_ESCAPES)
+            self.text.fill(put_escaped(mut self.text.spare(), b[at..], STEP))
+            at += STEP
         }
+        let count = b.len - at
+        let last = last_window(b)
+        let rest = last[min(b.len, WINDOW) - min(count, WINDOW)..]
+        self.text.reserve(ROOM_FOR_ESCAPES * 2)
+        self.text.fill(put_escaped(mut self.text.spare(), rest, min(count, STEP)))
+        if count > STEP {
+            self.text.fill(put_escaped(mut self.text.spare(), rest[STEP..], count - STEP))
+        }
+        self.text.push_byte(b'"')
     }
+}
+
+const STEP: usize = 32
+const WINDOW: usize = 2 * STEP
+const LONGEST_ESCAPE: usize = 6
+const ROOM_FOR_ESCAPES: usize = (LONGEST_ESCAPE + 1) * STEP
+const ROOM_BEHIND: usize = 10
+const NO_BYTES: [u8; 4] = [0; 4]
+
+comptime fn escapes() -> [u64; 93] {
+    let digits = "0123456789abcdef".bytes()
+    var t = [0u64; 93]
+    for b in 0..32usize {
+        let (high, low) = (digits[b / 16] as u64, digits[b % 16] as u64)
+        t[b] = 0x3030_755c | high << 32 | low << 40 | 6 << 56
+    }
+    for (b, letter) in [(8, 0), (10, b'n'), (13, b'r'), (9, b't'), (34, b'"'), (92, b'\\')] {
+        if letter != 0 { t[b] = 0x5c | (letter as u64) << 8 | 2 << 56 }
+    }
+    t
+}
+
+const ESCAPES: [u64; 93] = comptime escapes()
+
+@inline
+fn needs_escape(v: Simd<u8, 32>) -> Simd<u8, 32> {
+    v.lanes_eq(Simd.splat(b'"')) |
+        v.lanes_eq(Simd.splat(b'\\')) |
+        v.min(Simd.splat(0x1f)).lanes_eq(v)
+}
+
+fn put_plain(mut all: [u8], b: [u8]) -> usize
+    ensures result <= b.len
+{
+    let n = b.len
+    let room = mut all[..n + ROOM_BEHIND]
+    room[0] = b'"'
+    if n < 8 {
+        let four = if n >= 4 { b } else { NO_BYTES }
+        let some = if n > 0 { b } else { NO_BYTES[..1] }
+        let few = some[0] as u64 |
+            (some[some.len / 2] as u64) << (n / 2 * 8) as u32 |
+            (some[some.len - 1] as u64) << (max(n, 1) * 8 - 8) as u32
+        let far = (max(n, 4) * 8 - 32) as u32
+        let word = few | four.read<u32>(0) as u64 | (four.read<u32>(four.len - 4) as u64) << far
+        let missing = 0x2020_2020_2020_2020u64 << (n * 8) as u32
+        room.write<u64>(1, word)
+        let hits = needs_escape(Simd<u64, 4>.splat(word | missing).view_as<u8, 32>()).mask()
+        if hits != 0 { return 0 }
+        room[n + 1] = b'"'
+        return n
+    }
+    if n <= STEP {
+        let half = n / 16 * 8
+        let words: [u64; 4] = [
+            b.read<u64>(0),
+            b.read<u64>(half),
+            b.read<u64>(n - 8 - half),
+            b.read<u64>(n - 8)
+        ]
+        if needs_escape(Simd<u64, 4>.load(words).view_as<u8, 32>()).mask() != 0 { return 0 }
+        room.write<u64>(1, words[0])
+        room.write<u64>(1 + half, words[1])
+        room.write<u64>(n - 7 - half, words[2])
+        room.write<u64>(n - 7, words[3])
+        room[n + 1] = b'"'
+        return n
+    }
+    var at = 0usize
+    while n - at > STEP
+        invariant at <= n
+    {
+        let v: Simd<u8, 32> = Simd.load(b[at..])
+        if needs_escape(v).mask() != 0 { return at }
+        v.store(mut room[at + 1..])
+        at += STEP
+    }
+    let v: Simd<u8, 32> = Simd.load(b[n - STEP..])
+    if needs_escape(v).mask() != 0 { return at }
+    v.store(mut room[n - STEP + 1..])
+    room[n + 1] = b'"'
+    n
+}
+
+@inline
+fn last_window(b: [u8]) -> [u8; 160] {
+    var last = [0u8; 160]
+    let n = b.len
+    if n >= STEP {
+        let far = min(n, WINDOW) - STEP
+        Simd<u8, 32>.load(b[n - far - STEP..]).store(mut last)
+        Simd<u8, 32>.load(b[n - STEP..]).store(mut last[far..])
+    } else if n >= 8 {
+        let half = n / 16 * 8
+        last.write<u64>(0, b.read<u64>(0))
+        last.write<u64>(half, b.read<u64>(half))
+        last.write<u64>(n - 8 - half, b.read<u64>(n - 8 - half))
+        last.write<u64>(n - 8, b.read<u64>(n - 8))
+    } else {
+        last.write<u64>(0, b.read_padded(0))
+    }
+    last
+}
+
+fn put_escaped(mut all: [u8], bytes: [u8], count: usize) -> usize {
+    let room = mut all[..ROOM_FOR_ESCAPES]
+    let b = bytes[..WINDOW]
+    let v: Simd<u8, 32> = Simd.load(b)
+    var hits = needs_escape(v).mask() as u64 & (1 << count as u32) - 1
+    v.store(mut room)
+    var (from, at) = (0usize, 0usize)
+    while hits != 0 {
+        let k = hits.trailing_zeros() as usize
+        Simd<u8, 32>.load(b[from..][..STEP]).store(mut room[at..][..STEP])
+        at += k - from
+        let escape = ESCAPES[b[k] as usize]
+        room.write<u64>(at, escape)
+        at += (escape >> 56) as usize
+        from = k + 1
+        hits &= hits - 1
+    }
+    if from > 0 { Simd<u8, 32>.load(b[from..][..STEP]).store(mut room[at..][..STEP]) }
+    at + count - from
 }
 
 struct Number {
@@ -539,7 +680,9 @@ impl Reader {
         self.block = 0
         if !self.index.is_shut() {
             self.index.fill(self.text)
-            if self.checked != usize.MAX && !self.is_text() || self.index.wrong { self.index.shut() }
+            if self.checked != usize.MAX && !self.is_text() || self.index.wrong {
+                self.index.shut()
+            }
         }
         if self.index.is_shut() { fail self.mistake() }
         self.start = self.index.from
@@ -559,15 +702,23 @@ impl Reader {
     fn more(mut self)
         fails JsonError
     {
+        var block = self.block
         while self.left == 0 {
-            self.block += 1
-            if self.block < self.index.blocks {
-                self.start = self.index.from + 64 * self.block
-                self.left = self.index.tokens_of(self.block)
-            } else {
-                if self.index.ended { fail UnexpectedEnd { at: self.text.len } }
-                self.fill()?
+            block += 1
+            while block < self.index.blocks {
+                let left = self.index.tokens_of(block)
+                if left != 0 {
+                    self.block = block
+                    self.start = self.index.from + 64 * block
+                    self.left = left
+                    return
+                }
+                block += 1
             }
+            self.block = block
+            if self.index.ended { fail UnexpectedEnd { at: self.text.len } }
+            self.fill()?
+            block = 0
         }
     }
     @inline
@@ -684,14 +835,50 @@ impl Reader {
         needs Alloc
         fails JsonError
     {
-        var from = part.find(b'\\') else { return str_from_bytes(part) }
-        var text = String.with_capacity(part.len)
-        text.push_str(str_from_bytes(part[..from]))
-        while from < part.len {
-            let (c, end) = escape(part, from + 1)?
-            text.push(c)
-            from = min(plain_end(part, end), part.len)
-            text.push_str(str_from_bytes(part[min(end, from)..from]))
+        let from = part.find(b'\\') else { return str_from_bytes(part) }
+        var text = String.with_capacity(part.len + STEP)
+        var at = 0usize
+        if for_size() {
+            while at < part.len {
+                if part[at] == b'\\' {
+                    let (c, end) = escape(part, at + 1)?
+                    text.push(c)
+                    at = end
+                } else {
+                    text.spare()[0] = part[at]
+                    text.fill(1)
+                    at += 1
+                }
+            }
+            return text.leak()
+        }
+        if from >= STEP {
+            text.push_str(str_from_bytes(part[..from]))
+            at = from
+        }
+        while part.len - at >= TEXT_WINDOW
+            invariant at <= part.len
+        {
+            let Some((read, written)) = put_unescaped(mut text.spare(), part[at..], STEP) else {
+                fail wrong_escape(part)
+            }
+            text.fill(written)
+            at += min(read, part.len - at)
+        }
+        if at < part.len {
+            var last = [0u8; 2 * TEXT_WINDOW]
+            let count = part.len - at
+            last[..count].copy_from(part[at..])
+            var done = 0usize
+            while done < count {
+                let Some((read, written)) =
+                    put_unescaped(mut text.spare(), last[done..], min(count - done, STEP)) else {
+                        fail wrong_escape(part)
+                    }
+                text.fill(written)
+                done += read
+            }
+            if done > count { fail wrong_escape(part) }
         }
         text.leak()
     }
@@ -952,6 +1139,108 @@ fn float_of(text: [u8], n: Number) -> f64
     }
     if !x.is_finite() { fail BadNumber { at: n.start } }
     x
+}
+
+const LONGEST_PAIR: usize = 12
+const TEXT_WINDOW: usize = 2 * STEP + LONGEST_PAIR
+
+comptime fn values_of_hex_digits() -> [u8; 256] {
+    var t = [0xffu8; 256]
+    for (i, b) in "0123456789abcdef".bytes().iter().enumerate() {
+        t[b as usize] = i as u8
+        if i >= 10 { t[b as usize - 32] = i as u8 }
+    }
+    t
+}
+
+const HEX_VALUES: [u8; 256] = comptime values_of_hex_digits()
+
+comptime fn meanings() -> [u8; 256] {
+    var t = [0u8; 256]
+    for (letter, b) in [
+        (b'"', 34),
+        (b'\\', 92),
+        (b'/', 47),
+        (b'b', 8),
+        (b'f', 12),
+        (b'n', 10),
+        (b'r', 13),
+        (b't', 9)
+    ] {
+        t[letter as usize] = b
+    }
+    t
+}
+
+const MEANINGS: [u8; 256] = comptime meanings()
+
+@inline
+fn four_hex(b: [u8]) -> u32
+    requires b.len >= 4
+{
+    let digit = |i: usize| HEX_VALUES[b[i] as usize] as u32
+    let (high, low) = (digit(0) << 12 | digit(1) << 8, digit(2) << 4 | digit(3))
+    if (digit(0) | digit(1) | digit(2) | digit(3)) > 15 { u32.MAX } else { high | low }
+}
+
+fn put_unescaped(mut room: [u8], bytes: [u8], count: usize) -> Option<(usize, usize)> {
+    let b = bytes[..TEXT_WINDOW]
+    let v: Simd<u8, 32> = Simd.load(b)
+    v.store(mut room[..STEP])
+    var hits = v.lanes_eq(Simd.splat(b'\\')).mask() as u64 & (1 << count as u32) - 1
+    var (from, at) = (0usize, 0usize)
+    while hits != 0 {
+        let k = hits.trailing_zeros() as usize
+        at += k - from
+        let letter = b[k + 1]
+        if letter == b'u' {
+            let x = four_hex(b[k + 2..][..4])
+            if x > 0xffff { return None }
+            let last = (0x80 | x & 63) << 8
+            let long = 0xe0 | x >> 12 | (0x80 | x >> 6 & 63) << 8 | last << 8
+            let word = if x < 0x80 { x } else if x < 0x800 { 0xc0 | x >> 6 | last } else { long }
+            from = k + 6
+            if x >> 11 == 27 {
+                let y = four_hex(b[k + 8..][..4])
+                if x >= 0xdc00 || b.read<u16>(k + 6) != 0x755c || y >> 10 != 55 { return None }
+                let c = 0x10000 + (x - 0xd800 << 10) + (y - 0xdc00)
+                room.write<u32>(
+                    at,
+                    0xf0 |
+                        c >> 18 |
+                        (0x80 | c >> 12 & 63) << 8 |
+                        (0x80 | c >> 6 & 63) << 16 |
+                        (0x80 | c & 63) << 24
+                )
+                at += 4
+                from = k + LONGEST_PAIR
+            } else {
+                room.write<u32>(at, word)
+                at += 1 + (x >= 0x80) as usize + (x >= 0x800) as usize
+            }
+        } else {
+            let meant = MEANINGS[letter as usize]
+            if meant == 0 { return None }
+            room[at] = meant
+            at += 1
+            from = k + 2
+        }
+        Simd<u8, 32>.load(b[from..][..STEP]).store(mut room[at..][..STEP])
+        hits &= u64.MAX << from as u32
+    }
+    if from >= count { Some((from, at)) } else { Some((count, at + count - from)) }
+}
+
+@cold
+fn wrong_escape(b: [u8]) -> JsonError {
+    var at = 0usize
+    while b[min(at, b.len)..].find(b'\\') is Some(k) {
+        match try escape(b, min(at + k + 1, b.len)) {
+            Ok((_, end)) => at = end
+            Err(e) => return e
+        }
+    }
+    BadText { at }
 }
 
 fn escape(b: [u8], at: usize) -> (char, usize)
@@ -1510,7 +1799,7 @@ impl Json for f64 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        if self.is_finite() { out.raw("{self:?}") } else { out.raw("null") }
+        if self.is_finite() { out.text.push_str("{self:?}") } else { out.raw("null") }
     }
     fn read(mut from: Reader) -> f64
         needs Alloc
@@ -1524,7 +1813,7 @@ impl Json for f32 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        if self.is_finite() { out.raw("{self:?}") } else { out.raw("null") }
+        if self.is_finite() { out.text.push_str("{self:?}") } else { out.raw("null") }
     }
     fn read(mut from: Reader) -> f32
         needs Alloc
@@ -1538,7 +1827,7 @@ impl Json for i8 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> i8
         needs Alloc
@@ -1552,7 +1841,7 @@ impl Json for i16 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> i16
         needs Alloc
@@ -1566,7 +1855,7 @@ impl Json for i32 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> i32
         needs Alloc
@@ -1580,7 +1869,7 @@ impl Json for i64 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> i64
         needs Alloc
@@ -1594,7 +1883,7 @@ impl Json for isize {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> isize
         needs Alloc
@@ -1608,7 +1897,7 @@ impl Json for u8 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> u8
         needs Alloc
@@ -1622,7 +1911,7 @@ impl Json for u16 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> u16
         needs Alloc
@@ -1636,7 +1925,7 @@ impl Json for u32 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> u32
         needs Alloc
@@ -1650,7 +1939,7 @@ impl Json for u64 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> u64
         needs Alloc
@@ -1664,7 +1953,7 @@ impl Json for usize {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        out.raw("{self}")
+        out.text.push_str("{self}")
     }
     fn read(mut from: Reader) -> usize
         needs Alloc
@@ -2262,4 +2551,92 @@ test "exponents of any length" {
     }
     expect parse<f64>("0.0e9223372036854775808")? == 0.0 &&
         parse<f64>("1.5e-9223372036854775809")? == 0.0
+}
+
+fn quoted_by_hand(text: str) -> String
+    needs Alloc
+{
+    var out: String = "\""
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\"")
+            '\\' => out.push_str("\\\\")
+            '\n' => out.push_str("\\n")
+            '\r' => out.push_str("\\r")
+            '\t' => out.push_str("\\t")
+            _ if c < ' ' => out.push_str("\\u{c as u32:04x}")
+            _ => out.push(c)
+        }
+    }
+    out.push('"')
+    out
+}
+
+fn check_text(text: str)
+    needs Alloc
+{
+    let quoted = text.to_json()
+    expect quoted == quoted_by_hand(text)
+    expect try parse<String>(quoted) is Ok(back) && back == text
+}
+
+test "texts of every length with an escape at every place" {
+    provide Alloc = Arena.new(1 << 20)
+    let letters = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(5)
+    for length in 0..=100usize {
+        check_text(letters[..length])
+        for place in 0..length {
+            if length > 70 && (length + place) % 8 != 0 { continue }
+            let mark = ["\"", "\\", "\n", "\u{1f}", "\u{0}"][(place + length) % 5]
+            check_text("{letters[..place]}{mark}{letters[place + 1..length]}")
+            if place % 16 == length % 16 {
+                check_text("{letters[..place]}{mark.repeat(length - place)}")
+                check_text("{mark.repeat(place)}{letters[place..length]}")
+            }
+        }
+    }
+}
+
+test "every character as an escape of four digits" {
+    provide Alloc = Arena.new(1 << 20)
+    var written: String = "\""
+    var meant: String = ""
+    for code in 0..0x110000u32 {
+        if code > 0x1000 && code % 211 != 0 && code & 0x3fff < 0x3ffc { continue }
+        let c = char.from_u32(code) else { continue }
+        meant.push(c)
+        if code < 0x10000 {
+            if code % 2 == 0 {
+                written.push_str("\\u{code:04x}")
+            } else {
+                written.push_str("\\u{code:04X}")
+            }
+        } else {
+            let rest = code - 0x10000
+            written.push_str("\\u{0xd800 + (rest >> 10):04x}\\u{0xdc00 + (rest & 0x3ff):04X}")
+        }
+        if code % 5 == 0 {
+            written.push('é')
+            meant.push('é')
+        }
+    }
+    written.push('"')
+    expect try parse<String>(written) is Ok(back) && back == meant
+    check_text(meant)
+}
+
+test "escapes that mean nothing" {
+    provide Alloc = Arena.new(1 << 20)
+    let wrong = [
+        "\\ud83d", "\\ude00", "\\u12", "\\u12g4", "\\u", "\\x", "\\0", "\\ud83d\\n",
+        "\\ud83d\\u0041", "\\ud83dxxxxxx", "\\ud83d\\ud83d", "\n", "\t"
+    ]
+    for before in 0..36usize {
+        for part in wrong {
+            for after in [0usize, 5, 100] {
+                let text = "\"{"x".repeat(before)}\\n{part}{"y".repeat(after)}\""
+                expect try parse<String>(text) is Err(BadText { .. } | UnexpectedEnd { .. })
+            }
+        }
+    }
 }

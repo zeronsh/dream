@@ -23,7 +23,7 @@ std.fuzz 306
 std.host 55
 std.io 26
 std.jni 49
-std.json 5
+std.json 3
 std.jsonindex 9
 std.leaks 27
 std.line 1
