@@ -16,7 +16,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn frees_here(&self) -> bool {
         let f = &self.frames[self.fr];
-        self.frees_all() && f.info.plain && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
+        f.info.plain && self.frees_all() && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
     }
     pub fn holds_parts(&mut self, l: Lay) -> bool {
         self.frees_here() && self.cx.owns(l.ty) != Owns::Nothing

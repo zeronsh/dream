@@ -64,7 +64,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !self.cx.p.is_std(d) || self.cx.p.defs[d].kind == DefKind::Test || self.cx.bodies.body(d).is_some_and(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))))
     }
     pub fn tell_kept(&mut self, span: Span, what: &str, ty: Ty) {
-        if !self.tells_leaks() || self.b.dead() || self.cx.owns(ty) == Owns::Nothing || !self.is_of_the_user(self.frames[self.fr].def) {
+        if self.b.dead() || self.cx.owns(ty) == Owns::Nothing || !self.tells_leaks() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         if self.holds_nothing(ty) {
@@ -102,7 +102,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !allocates && !sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.tells_leaks() && self.frames[self.fr].info.lent.contains(e.0 as usize) {
+        if self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
         }
     }
@@ -116,7 +116,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         crate::told::tell(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));
     }
     pub fn tell_kept_text(&mut self, e: ExprId, scratch: bool) {
-        if !self.tells_leaks() || scratch || self.type_of(e) != Ty::STR || !self.frees_all() {
+        if scratch || self.type_of(e) != Ty::STR || !self.tells_leaks() || !self.frees_all() {
             return;
         }
         let (b, info) = (self.body(), self.frames[self.fr].info);
