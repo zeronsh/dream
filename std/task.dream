@@ -29,7 +29,7 @@ use std.rt.{c_bytes, env_block, map_memory, patience, refuse, unmap_memory}
 use std.sync.{Atomic, Confined, OfTasks, end_turn, take_turn}
 use std.sys
 use std.thread.has_started_others
-use std.time.{Duration, Instant, seconds}
+use std.time.{Duration, Instant, millis, seconds}
 use std.wasm
 use std.windows.{
     Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
@@ -65,6 +65,10 @@ const WORKER_WORD: usize = 236
 const CORES: usize = 1
 const CALLED: usize = 1
 const SURELY_FITS: usize = 4096
+const LINE: usize = 64
+const COLOURS: usize = 16
+const ROOM_OF_FIBER: usize = 320
+const AWAKENED: usize = 32
 
 pub enum Cancelled {
     Cancelled
@@ -118,11 +122,14 @@ pub struct Fiber {
     kept_size: [usize; 2]
     kept_class: [u32; 2]
     floor: usize
+    alarm: Timer = Timer { deadline: 0 }
+    timed: usize = 0
     invariant (next == 0 || lasting(fiber_at(next), 1)) &&
         (previous == 0 || lasting(fiber_at(previous), 1))
     invariant (group_next == 0 || lasting(fiber_at(group_next), 1)) &&
         (group_previous == 0 || lasting(fiber_at(group_previous), 1))
     invariant waiter == 0 || lasting(fiber_at(waiter), 1)
+    invariant timed == 0 || lasting(timer_at(timed), 1)
     invariant queue == 0 || lasting(int_to_ptr<Queue>(queue), 1)
     invariant lasting(int_to_ptr<Loop>(home), 1)
 }
@@ -177,11 +184,11 @@ pub struct Timer {
     left: usize = 0
     right: usize = 0
     up: usize = 0
-    fiber: usize
+    fiber: usize = 0
     depth: u32 = NOT_CUT
     invariant (left == 0 || lasting(timer_at(left), 1)) &&
         (right == 0 || lasting(timer_at(right), 1))
-    invariant (up == 0 || lasting(timer_at(up), 1)) && fiber != 0 && lasting(fiber_at(fiber), 1)
+    invariant (up == 0 || lasting(timer_at(up), 1)) && (fiber == 0 || lasting(fiber_at(fiber), 1))
 }
 
 enum Driver {
@@ -214,6 +221,7 @@ pub struct Loop {
     hearers: Queue = Queue { first: 0, last: 0 }
     streak: u32 = 0
     timers: usize = 0
+    timed: usize = 0
     watches: usize = 0
     watching: usize = 0
     events: usize = 0
@@ -312,7 +320,13 @@ fn fetch_ahead(next: usize)
 {
     let (after, stack) = (fiber_at(next).peek().next, fiber_at(next).peek().stack_at)
     prefetch(fiber_at(after))
+    if unlikely(fiber_at(next).peek().phase == COMPLETE) { return fetch_awakened(stack) }
     for i in 0..4usize { prefetch(int_to_ptr<u8>(stack +% i * 128 -% 128)) }
+}
+
+@noinline
+fn fetch_awakened(stack: usize) {
+    for i in 0..AWAKENED { prefetch(int_to_ptr<u8>(stack +% i * LINE)) }
 }
 
 fn unlink(at: usize)
@@ -406,7 +420,7 @@ impl Loop {
         }
         self.clock
     }
-    fn drop_timer(mut self, at: usize)
+    fn disarm(mut self, at: usize)
         requires lasting(timer_at(at), 1)
     {
         let t = timer_at(at)
@@ -422,6 +436,74 @@ impl Loop {
             addr_of(timer_at(up).place().right).store(rest)
         }
         addr_of(t.place().deadline).store(0)
+    }
+    fn arm(mut self, at: usize, deadline: u64)
+        requires lasting(timer_at(at), 1) && at != 0
+    {
+        let t = timer_at(at)
+        let armed = t.peek().deadline
+        if armed != 0 && armed <= deadline { return }
+        self.disarm(at)
+        addr_of(t.place().left).store(0)
+        addr_of(t.place().right).store(0)
+        addr_of(t.place().deadline).store(deadline)
+        let top = meld(self.timers, at)
+        self.timers = top
+        if top != 0 { addr_of(timer_at(top).place().up).store(0) }
+    }
+    fn stop_counting(mut self, at: usize)
+        requires lasting(timer_at(at), 1) && at != 0
+    {
+        let t = timer_at(at)
+        let (fiber, after) = (t.peek().fiber, t.peek().left)
+        if fiber == 0 { return }
+        let first = addr_of(fiber_at(fiber).place().timed)
+        var before = first.load()
+        if before == at {
+            first.store(after)
+        } else {
+            while before != 0 && timer_at(before).peek().left != at
+                invariant before == 0 || lasting(timer_at(before), 1)
+            {
+                before = timer_at(before).peek().left
+            }
+            if before != 0 { addr_of(timer_at(before).place().left).store(after) }
+        }
+        addr_of(t.place().deadline).store(0)
+        self.timed -= 1
+    }
+    fn drop_timer(mut self, at: usize)
+        requires lasting(timer_at(at), 1) && at != 0
+    {
+        let t = timer_at(at)
+        if t.peek().deadline == 0 { return }
+        self.stop_counting(at)
+        let fiber = t.peek().fiber
+        if self.is_virtual && fiber != 0 { self.go_off(fiber, 0) }
+    }
+    fn go_off(mut self, fiber: usize, now: u64)
+        requires lasting(fiber_at(fiber), 1) && fiber != 0
+    {
+        let f = fiber_at(fiber)
+        var (at, first, any) = (f.peek().timed, FOREVER, false)
+        while at != 0
+            invariant at == 0 || lasting(timer_at(at), 1)
+        {
+            let (deadline, depth) = (timer_at(at).peek().deadline, timer_at(at).peek().depth)
+            let after = timer_at(at).peek().left
+            if deadline <= now {
+                self.stop_counting(at)
+                if depth != NOT_CUT { self.cut(fiber, depth) }
+                any = true
+            } else {
+                first = min(first, deadline)
+            }
+            at = after
+        }
+        let alarm = addr_of(f.place().alarm).address()
+        self.disarm(alarm)
+        if f.peek().timed != 0 { self.arm(alarm, first) }
+        if any && self.is_waiting(fiber) { self.wake(fiber) }
     }
     fn wake(mut self, at: usize)
         requires lasting(fiber_at(at), 1) && at != 0
@@ -469,10 +551,10 @@ impl Loop {
         }
     }
     fn poll(mut self) {
-        if self.timers == 0 && self.watching == 0 && (self.resting == 0 || !has_started_others()) {
+        if self.timed == 0 && self.watching == 0 && (self.resting == 0 || !has_started_others()) {
             panic("every task is waiting for another one")
         }
-        if self.timers == 0 { self.look(FOREVER) } else { wait_for_first_timer(mut self) }
+        if self.timed == 0 { self.look(FOREVER) } else { wait_for_first_timer(mut self) }
     }
     fn pick_by_rank(mut self) -> usize {
         let order = order_at(self.dice)
@@ -537,7 +619,7 @@ impl Loop {
     fn has_run_for_long(mut self) -> bool {
         let cycles = sys.cycles()
         let long = self.is_virtual || cycles -% self.looked_at > sys.patience()
-        if long && self.watching == 0 && self.timers == 0 { self.looked_at = cycles }
+        if long && self.watching == 0 && self.timed == 0 { self.looked_at = cycles }
         long
     }
     fn look(mut self, limit: u64) -> bool {
@@ -848,22 +930,33 @@ fn link_in(end: usize) -> ptr<usize>
 
 @only_with(add_timer)
 fn expire(mut me: Loop) {
-    if me.timers == 0 { return }
+    if me.timed == 0 { return }
     let now = me.soon()
     while me.timers != 0 && me.first_deadline() <= now {
-        let t = timer_at(me.timers)
-        let (fiber, depth) = (t.peek().fiber, t.peek().depth)
-        me.drop_timer(me.timers)
-        if depth != NOT_CUT { me.cut(fiber, depth) }
-        if me.is_waiting(fiber) { me.wake(fiber) }
+        let fiber = timer_at(me.timers).peek().fiber
+        if fiber != 0 { me.go_off(fiber, now) } else { me.disarm(me.timers) }
     }
 }
 
 fn add_timer(mut me: Loop, at: usize)
     requires lasting(timer_at(at), 1) && at != 0
 {
-    me.timers = meld(me.timers, at)
-    addr_of(timer_at(me.timers).place().up).store(0)
+    let t = timer_at(at)
+    let fiber = t.peek().fiber
+    if fiber == 0 { return }
+    let f = fiber_at(fiber)
+    addr_of(t.place().left).store(f.peek().timed)
+    addr_of(f.place().timed).store(at)
+    addr_of(f.place().alarm.fiber).store(fiber)
+    me.timed += 1
+    me.arm(addr_of(f.place().alarm).address(), t.peek().deadline)
+}
+
+@only_with(add_timer)
+fn end_alarm(mut me: Loop, at: usize)
+    requires lasting(fiber_at(at), 1)
+{
+    me.disarm(addr_of(fiber_at(at).place().alarm).address())
 }
 
 @only_with(add_timer)
@@ -947,7 +1040,7 @@ fn pick_by_chance(mut me: Loop, mut found: usize) { found = me.pick() }
 
 impl Loop {
     @inline
-    fn is_quiet(self) -> bool { self.others == 0 && self.timers == 0 }
+    fn is_quiet(self) -> bool { self.others == 0 && self.timed == 0 }
     @inline
     fn is_alone_in_real_time(self) -> bool { self.others == 0 && !self.is_virtual }
 }
@@ -968,7 +1061,7 @@ impl Fiber {
 @inline
 pub fn room_beyond_need() -> usize {
     const FOR_REPORTS_OF_FAULTS: usize = 12288
-    if on_windows() { FOR_REPORTS_OF_FAULTS } else if on_x64() { 512 } else { 1024 }
+    if on_windows() { FOR_REPORTS_OF_FAULTS } else if on_x64() { 576 } else { 1088 }
 }
 
 @internal
@@ -1128,7 +1221,7 @@ pub fn next_ready(l: ptr<Loop>) -> usize
     ensures result != 0 && lasting(fiber_at(result), 1)
 {
     work_on(l, |mut me| {
-        if me.watching != 0 || me.timers != 0 || me.dice != 0 {
+        if me.watching != 0 || me.timed != 0 || me.dice != 0 {
             me.glance()
         } else if me.inbox != 0 {
             hear_others(mut me)
@@ -1546,11 +1639,13 @@ fn begin_with(
     let l = active_loop()
     let room = (kept_len + 15) & ~15
     let (memory, class) = work_on(l, |mut s| s.stack_for(if need == 0 { 0 } else { need + room }))
-    let at = memory + (1usize << (class & 63)) - 256
+    let end = memory + (1usize << (class & 63))
+    let apart = if class & 64 == 0 { 0 } else { memory / 4096 % COLOURS * LINE }
+    assert size_of<Fiber>() + 8 <= ROOM_OF_FIBER
+    let at = end - ROOM_OF_FIBER - apart
     let info_at = at - 32 - room
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
-    let first =
-        sys.prepare_stack(info_at, memory, memory + (1usize << (class & 63)), fn_addr(enter_task))
+    let first = sys.prepare_stack(info_at, memory, end, fn_addr(enter_task))
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
     let (lent, ends) = (scratch_here(), ends_of_texts())
@@ -1627,6 +1722,7 @@ fn enter_task(at: usize) -> usize
         }
     }
     unlink(at)
+    work_on(l, |mut s| end_alarm(mut s, at))
     addr_of(l.place().others).store(l.peek().others - 1)
     drop_kept(f, 0)
     drop_kept(f, 1)
@@ -1804,6 +1900,7 @@ fn retire(at: usize)
     let f = fiber_at(at)
     let l = int_to_ptr<Loop>(f.peek().home)
     unlink(at)
+    work_on(l, |mut s| end_alarm(mut s, at))
     addr_of(l.place().others).store(l.peek().others - 1)
     for i in 0..2usize {
         drop_kept(f, i)
@@ -2083,7 +2180,7 @@ pub fn perform_both(first: Request, move second: Request) -> (isize, isize) {
 fn attempt_alone(request: Request) -> isize {
     if is_cancelled() { return sys.cancelled() }
     let l = active_loop()
-    if on_windows() || l.peek().others != 0 || l.peek().timers != 0 { return sys.again() }
+    if on_windows() || l.peek().others != 0 || l.peek().timed != 0 { return sys.again() }
     request.at_length()
 }
 
@@ -2121,7 +2218,7 @@ pub fn rest_after_long_work()
     stop_if_cancelled()?
     if moves() { return cores.give_way_after_long_work() }
     let l = active_loop()
-    if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 { return }
+    if !on_windows() && l.peek().others == 0 && l.peek().timed == 0 { return }
     rest_in_loop(l)
 }
 
@@ -3395,6 +3492,31 @@ test "a cancelled task runs its defers and reports it" {
         Io.now().since(start).as_secs() == 0
 }
 
+test "a limit that was not needed does not cut what comes later" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    expect Io.within(millis(10), || 1)? == Some(1)
+    let slept = Io.within(seconds(1), || { Io.sleep(millis(30))?; 2 })?
+    expect slept == Some(2) && Io.now().since(start) == millis(30)
+    let inner = Io.within(millis(50), || {
+        expect Io.within(millis(5), || Io.sleep(seconds(1))?)? is None
+        Io.within(millis(20), || {})?
+        Io.sleep(seconds(1))?
+    })?
+    expect inner is None && Io.now().since(start) == millis(80)
+    let outer_first = Io.within(millis(5), || Io.within(millis(50), || Io.sleep(seconds(1))?)?)?
+    expect outer_first is None && Io.now().since(start) == millis(85)
+}
+
+test "with the real clock a limit holds beside one that ended before it" {
+    provide Io = TaskIo.new()
+    for _ in 0..3 {
+        expect Io.within(millis(1), || 1)? == Some(1)
+        expect Io.within(seconds(5), || { Io.sleep(millis(3))?; 2 })? == Some(2)
+        expect Io.within(millis(2), || Io.sleep(seconds(5))?)? is None
+    }
+}
+
 test "a scope waits for its tasks" {
     provide Io = TaskIo.with_fake_time()
     let start = Io.now()
@@ -3782,7 +3904,7 @@ pub fn is_alone() -> bool {
     if me == 0 { return true }
     if moves() { return is_below_c() }
     let l = active_loop().peek()
-    let others = l.ready.first | l.later.first | l.timers | l.watching | l.resting
+    let others = l.ready.first | l.later.first | l.timed | l.watching | l.resting
     me == owner_of_stack() && (others == 0 || is_below_c())
 }
 
@@ -3826,7 +3948,7 @@ impl Loop {
             return Some(Rest { wait: 0, events: -1 })
         }
         var wait = FOREVER
-        if self.timers != 0 { until_first_timer(self, mut wait) }
+        if self.timed != 0 { until_first_timer(self, mut wait) }
         let watches = self.watching > 0 || self.bell_is_heard
         Some(Rest { wait, events: if watches { self.events as isize - 1 } else { -1 } })
     }
@@ -3904,7 +4026,7 @@ pub fn invite(code: usize, given: usize) {
         scratch_start: ends_of_texts(),
         kept: [0, 0],
         kept_size: [0, 0],
-        kept_class: [0, 0]
+        kept_class: [0, 0],
     })
     active_loop().change(|mut s| s.take_guest(at, memory))
     thread_ptr().add(STACK_WORD).store(at)

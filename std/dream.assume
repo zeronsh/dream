@@ -3209,7 +3209,6 @@ std.task.Tasks<E>.spawn: ready(shared, 1)
 std.task.Tasks<E>.spawn: within(int_to_ptr(outcome_here()), 3)
 std.task.active_loop: aligned(ptr_load(ptr_add(thread_ptr(), LOOP_WORD)))
 std.task.active_loop: ensures lasting(result, 1)
-std.task.add_timer: inside(addr_of(ptr_load(timer_at(me.timers)).3), 1)
 std.task.answer_to: ready(f, 1)
 std.task.asker_of: ensures result != 0 && lasting(fiber_at(result), 1)
 std.task.begin_with: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
