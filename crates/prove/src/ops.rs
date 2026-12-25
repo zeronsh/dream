@@ -808,6 +808,7 @@ impl<'p> Ops<'p> {
                 }
             }
             BinOp::And | BinOp::Or => {
+                let (a, b) = if op == BinOp::And && !i.signed() { (self.masked(i, a, b), self.masked(i, b, a)) } else { (a, b) };
                 let r = self.ar.bit(if op == BinOp::And { Op::BitAnd } else { Op::BitOr }, a, b);
                 if i == IntTy::Usize {
                     self.rounds_by_a_mask(r, a, b);
@@ -817,6 +818,11 @@ impl<'p> Ops<'p> {
             BinOp::Xor => self.ar.bit(Op::BitXor, a, b),
             _ => unreachable!(),
         }
+    }
+    fn masked(&mut self, i: IntTy, a: T, mask: T) -> T {
+        let most = int_bounds(i).1;
+        let is_open_above = |k: i128| k > 0 && k <= most && k | ((1 << k.trailing_zeros()) - 1) == most;
+        if self.ar.as_int(mask).is_some_and(is_open_above) { self.ar.wrap(i, a) } else { a }
     }
     pub fn binary(&mut self, op: BinOp, ov: Overflow, a: T, b: T, operand: Ty, result: Ty, math: bool) -> T {
         use BinOp::*;

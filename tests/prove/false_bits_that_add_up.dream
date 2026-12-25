@@ -1,0 +1,44 @@
+fn the_low_reaches_the_high(a: u16, b: u16) {
+    assert (a as u32) << 8 | b as u32 == (a as u32) * 256 + b as u32
+}
+
+
+fn xor_reaches_the_high(a: u32, b: u32) {
+    if a < 100 && b <= 8 { assert (a << 3) ^ b == a * 8 + b }
+}
+
+fn the_low_is_negative(a: i32, b: i32) {
+    if a > 0 && a < 100 && b < 8 && b > -8 { assert a << 3 | b == a * 8 + b }
+}
+
+fn a_high_part_is_cut(x: u16) {
+    assert (x << 8) / 256 == x
+}
+
+fn cut_too_late(x: u32) {
+    assert (x *% 24) as u8 as u32 == x % 32 * 8
+}
+
+fn cut_at_the_top(x: u64) {
+    assert x << 1 >> 1 == x
+}
+
+fn aligned_is_not_above(x: i64) {
+    if x < 1000 && x > -1000 { assert (x + 15) & ~15 > x }
+}
+
+fn a_mask_with_a_hole(x: u32) {
+    assert x & ~5 == x - x % 8
+}
+
+fn aligned_below_zero(x: i64) {
+    if x < 0 && x > -1000 { assert x & ~15 == x / 16 * 16 }
+}
+
+fn a_mask_is_open_above(x: u8) {
+    assert (x +% 200) & 0xf0 == (x +% 200) / 32 * 32
+}
+
+fn main() {
+    the_low_reaches_the_high(1, 256)
+}

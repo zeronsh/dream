@@ -674,6 +674,13 @@ impl Solver {
             }
         }
     }
+    fn joined(&mut self, ar: &Arena, t: T) {
+        for second in [false, true] {
+            if ar.lowest_bit(ar.arg(t, second as usize)).is_some() {
+                self.later(Rule::Joined(t, second), self.cur_gen);
+            }
+        }
+    }
     fn on_node(&mut self, ar: &mut Arena, t: T) {
         let g = self.cur_gen;
         let first = if ar.args(t).is_empty() { t } else { ar.arg(t, 0) };
@@ -743,8 +750,12 @@ impl Solver {
                 self.later(Rule::OrAbove(t, false), g);
                 self.later(Rule::OrAbove(t, true), g);
                 self.later(Rule::OrBelow(t), g);
+                self.joined(ar, t);
             }
-            Op::BitXor => self.later(Rule::XorBelow(t), g),
+            Op::BitXor => {
+                self.later(Rule::XorBelow(t), g);
+                self.joined(ar, t);
+            }
             Op::Len => match ar.op(first) {
                 Op::Sub => self.later(Rule::LenSub(t), g),
                 Op::Rep => self.later(Rule::LenRep(t), g),

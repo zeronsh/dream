@@ -1,0 +1,59 @@
+fn half(x: i64) -> i64
+    requires x >= 0
+    ensures result <= x && result == x / 2
+{ x >> 1 }
+
+fn aligned(x: i64) -> i64
+    requires x >= 0 && x < 1000000
+    ensures result >= x && result < x + 16 && result % 16 == 0
+{ (x + 15) & ~15 }
+
+fn aligned_below(x: i64) -> i64
+    ensures result <= x && x - result < 16 && result % 16 == 0
+{ x & ~15 }
+
+fn aligned_without_a_sign(x: usize) -> usize
+    requires x > 0
+    ensures result < x && result % 8 == 0
+{ (x - 1) & ~7 }
+
+fn is_odd(x: i64) -> bool
+    ensures result == (x % 2 != 0)
+{ x & 1 == 1 }
+
+fn twice_beside_itself(x: u32) -> u32
+    requires x < 256
+    ensures result == x * 257
+{ x << 8 | x }
+
+fn a_pair(a: u8, b: u8) -> u16
+    ensures result / 256 == a as u16 && result % 256 == b as u16
+{ (a as u16) << 8 | b as u16 }
+
+fn a_pair_apart(a: u8, b: u8) -> u16
+    ensures result / 256 == a as u16 && result % 256 == b as u16
+{ (a as u16) << 8 ^ b as u16 }
+
+fn a_wide_pair(lo: u32, hi: u32) -> u64
+    ensures result >> 32 == hi as u64 && result as u32 == lo
+{ hi as u64 << 32 | lo as u64 }
+
+fn the_third_byte(x: u32) -> u8
+    ensures result as u32 == x / 65536 % 256
+{ (x >> 16) as u8 }
+
+fn without_the_low(x: u32) -> u32
+    ensures result == x / 4096 * 4096
+{ x >> 12 << 12 }
+
+fn turned(x: u16) -> u16
+    ensures result / 256 == x % 256 && result % 256 == x / 256
+{ x << 8 | x >> 8 }
+
+fn even(x: u32) -> u32
+    ensures result & 1 == 0
+{ x & ~1 }
+
+fn main() {
+    assert half(9) == 4
+}

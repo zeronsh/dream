@@ -77,7 +77,13 @@ impl Solver {
                 if !apart.is_empty() {
                     return Some(apart);
                 }
-                *self.splits.entry(t).or_default() += 1;
+                let tried = self.splits.entry(t).or_default();
+                *tried += 1;
+                if *tried > SPLITS_AT_FIRST
+                    && let Some(apart) = self.split_apart(ar, v as u32)
+                {
+                    return Some(vec![apart]);
+                }
                 let k = ar.int(x.floor()?);
                 return Some(vec![Lemma::Split(ar.le(t, k), true)]);
             }
@@ -85,6 +91,17 @@ impl Solver {
         Some(vec![])
     }
 
+    fn split_apart(&mut self, ar: &mut Arena, v: u32) -> Option<Lemma> {
+        let others = self.sx.whole_part(v)?;
+        let mut whole = self.aterm[v as usize];
+        for (u, c) in others {
+            whole = ar.combine(whole, -c, self.aterm[u as usize]);
+        }
+        let x = self.arith_value(ar, whole)?;
+        let k = ar.int(x.floor()?);
+        let split = ar.le(whole, k);
+        (!x.is_int() && !self.var_of.contains_key(&split)).then_some(Lemma::Split(split, true))
+    }
     fn whole_numbers_apart(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
         let mut out = vec![];
         for v in 0..self.atoms.len() {

@@ -19,7 +19,7 @@ std.fakenet 43
 std.float 6
 std.fmt 16
 std.freebsd 17
-std.fuzz 306
+std.fuzz 305
 std.host 55
 std.io 26
 std.jni 49
@@ -33,7 +33,7 @@ std.mem 3
 std.memory 1
 std.net 5
 std.objc 30
-std.orders 451
+std.orders 450
 std.os 26
 std.pack 5
 std.paging 17
@@ -56,7 +56,7 @@ std.states 26
 std.str 15
 std.string 3
 std.sync 7
-std.sys 172
+std.sys 167
 std.tape 22
 std.task 193
 std.thread 77
@@ -69,4 +69,4 @@ std.wasi 51
 std.wasm 78
 std.watch 23
 std.win32 6
-std.windows 540
+std.windows 535

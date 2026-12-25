@@ -3,6 +3,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 pub const NONE: u32 = u32::MAX;
+const MOST_APART: usize = 4;
 const HUGE: i128 = 1 << 96;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -132,6 +133,11 @@ impl Simplex {
     }
     pub fn bounds(&self, v: u32) -> (Option<Bound>, Option<Bound>) {
         (self.vars[v as usize].lo, self.vars[v as usize].hi)
+    }
+    pub fn whole_part(&self, v: u32) -> Option<Vec<(u32, i128)>> {
+        let row = self.vars[v as usize].row;
+        let part: Vec<(u32, i128)> = self.rows.get(row as usize)?.cs.iter().filter(|c| c.1.is_int()).map(|c| Some((c.0, c.1.floor()?))).collect::<Option<_>>()?;
+        (1..=MOST_APART).contains(&part.len()).then_some(part)
     }
     pub fn mark(&self) -> usize {
         self.undo.len()

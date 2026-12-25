@@ -747,7 +747,7 @@ impl Arena {
         }
         (k.unsigned_abs() <= COEF_LIMIT.unsigned_abs() << 20).then_some(())
     }
-    fn combine(&mut self, a: T, c: i128, b: T) -> T {
+    pub fn combine(&mut self, a: T, c: i128, b: T) -> T {
         let r = self.combine_of(a, c, b);
         if self.made.is_some() {
             self.note(Made::Sum(a, c, b), r);
@@ -958,7 +958,23 @@ impl Arena {
         if inner != a {
             return self.wrap(t, inner);
         }
+        if !t.signed()
+            && l >= 0
+            && let Some(by) = self.lowest_bit(a).filter(|by| *by < 1 << t.bits())
+        {
+            let (part, most) = (self.int(by), self.int((1 << t.bits()) / by));
+            let part = self.div(a, part);
+            let kept = self.rem(part, most);
+            return self.scale(by, kept);
+        }
         self.intern(Op::Wrap, K::MATH, t as u64, &[a], lo, hi)
+    }
+    pub fn lowest_bit(&self, t: T) -> Option<i128> {
+        if self.op(t) != Op::Lin {
+            return None;
+        }
+        let bits = std::iter::once(self.lin_const(t)).chain(self.lin_coefs(t).iter().copied()).filter(|k| *k != 0).map(i128::trailing_zeros).min()?;
+        (1..=64).contains(&bits).then(|| 1 << bits)
     }
     fn modulo(&mut self, bits: u32, a: T) -> T {
         let l = self.lin(a);
@@ -1079,6 +1095,11 @@ impl Arena {
                     let m = self.int(1 << k.trailing_zeros());
                     let many = self.div(a, m);
                     return self.scale(1 << k.trailing_zeros(), many);
+                }
+                Op::BitAnd if k < 0 && k > -(1 << 63) && -k & (-k - 1) == 0 => {
+                    let low = self.int(-k - 1);
+                    let rest = self.bit(op, a, low);
+                    return self.combine(a, -1, rest);
                 }
                 Op::BitOr | Op::BitXor if k == 0 => return a,
                 Op::Shl if (0..64).contains(&k) => return self.scale(1 << k, a),

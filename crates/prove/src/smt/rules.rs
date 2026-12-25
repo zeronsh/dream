@@ -26,6 +26,7 @@ pub enum Rule {
     AndBelow(T, bool),
     OrAbove(T, bool),
     OrBelow(T),
+    Joined(T, bool),
     XorBelow(T),
     Bit(T, T, u8),
     Masked(T, bool, bool),
@@ -175,6 +176,11 @@ pub fn bit_parts(ar: &Arena, u: T) -> u8 {
 
 pub fn wrap_quotient(ar: &mut Arena, w: T) -> T {
     let (x, ty) = (ar.arg(w, 0), ar.payload(w));
+    let of = int_ty_of(ty);
+    if !of.signed() && ar.range(x).0 >= 0 {
+        let whole = ar.int(1 << of.bits());
+        return ar.div(x, whole);
+    }
     ar.app(WRAP_QUOTIENT - ty, &[x], K::MATH)
 }
 
@@ -298,6 +304,12 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             let (x, y) = (b.ar.arg(t, 0), b.ar.arg(t, 1));
             let s = b.ar.add(x, y);
             b.when_nonneg(x).when_nonneg(y).le(t, s);
+        }
+        Rule::Joined(t, second) => {
+            let (high, low) = (b.ar.arg(t, second as usize), b.ar.arg(t, !second as usize));
+            let Some(end) = b.ar.lowest_bit(high) else { return vec![Arena::TRUE] };
+            let (end, both) = (b.k(end), b.ar.add(high, low));
+            b.when_nonneg(low).when_lt(low, end).eq(t, both);
         }
         Rule::Bit(half, u, part) => {
             let Some((w, j)) = bit_of(b.ar, half) else { return vec![Arena::TRUE] };
