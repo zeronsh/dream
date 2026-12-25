@@ -314,7 +314,7 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
     }
     let first = command.spawn().unwrap().id() as i32;
     let (mut inside, mut calls, mut answered): (BTreeMap<i32, Option<i64>>, Vec<(i64, String)>, _) = (BTreeMap::new(), vec![], false);
-    let mut turned = None;
+    let mut turned: Option<(i32, usize, i64)> = None;
     loop {
         let mut raw = 0;
         let pid = if inside.is_empty() { first } else { -1 };
@@ -342,9 +342,8 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
             signal = stopped as usize;
         } else if stopped == TRAP && known && !is_event {
             if state.take().is_some() {
-                if turned == Some(pid) {
-                    let Some((_, Refusal::Error(error))) = refused else { unreachable!() };
-                    set(RESULT, error);
+                if let Some((_, register, value)) = turned.filter(|t| t.0 == pid) {
+                    set(register, value);
                     turned = None;
                 }
             } else if word(RESULT) == ENTERS {
@@ -356,11 +355,14 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
                     if let Some((_, how)) = refused.filter(|r| r.0 == calls.len() && !answered) {
                         answered = true;
                         match how {
-                            Refusal::Error(_) => {
+                            Refusal::Error(error) => {
                                 set(NUMBER, -1);
-                                turned = Some(pid);
+                                turned = Some((pid, RESULT, error));
                             }
-                            Refusal::Short => set(LENGTH, (word(LENGTH) / 3).max(1)),
+                            Refusal::Short => {
+                                turned = Some((pid, LENGTH, word(LENGTH)));
+                                set(LENGTH, (word(LENGTH) / 3).max(1));
+                            }
                         }
                     }
                     calls.push((number, if names_a_path { String::new() } else { file.file_name().unwrap().to_string_lossy().into_owned() }));
