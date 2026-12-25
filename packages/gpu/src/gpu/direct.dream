@@ -375,7 +375,9 @@ struct Core {
     staged: Vec<u8> = []
     fronts: Vec<Front> = []
     made: Vec<Made> = []
+    owned: Vec<usize> = []
     told: Vec<Told> = []
+    tell: Option<static fn(usize, usize)> = None
     card_root: usize = 0
 }
 
@@ -946,18 +948,14 @@ fn end(c: usize)
 {
     await_number(c, look(c).sent)
     for d in look(c).dying { com_release(d.thing) }
-    for m in look(c).made { com_release(m.at) }
-    for t in look(c).told { com_release(t.room.resource) }
+    for thing in look(c).owned { com_release(thing) }
     for s in look(c).slots {
         for chunk in s.chunks { com_release(chunk.resource) }
-        for thing in [s.views, s.uploads, s.list, s.allocator] {
-            com_release(thing)
-        }
+        for thing in [s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
     }
     let k = look(c)
     for thing in [
-        k.root, k.work_root, k.card_root, k.nothing, k.targets, k.fence, k.queue, k.device,
-        k.adapter, k.factory
+        k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter, k.factory
     ] {
         com_release(thing)
     }
@@ -992,7 +990,7 @@ impl Gpu {
     {
         let c = self.core
         await_number(c, look(c).sent)
-        for i in 0..IN_FLIGHT { if !look(c).slots[i].is_open { look_at_troubles(c, i) } }
+        for i in 0..IN_FLIGHT { if !look(c).slots[i].is_open { tell(c, i) } }
     }
     pub fn close(move self)
         needs Foreign
@@ -1235,7 +1233,7 @@ impl Gpu {
         })
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
-        look_at_troubles(c, at)
+        tell(c, at)
         bury(c)
         while look(c).slots[at].chunks.len > 1 {
             let old = change(c, |mut c| c.slots[at].chunks.remove(0))
@@ -1737,8 +1735,9 @@ impl Shown for Texture {
     fn picture_on_card(self) -> Place { Place.on_card(self.resource, 0, self.core) }
 }
 
+fn tell(c: usize, slot: usize) { if look(c).tell is Some(tell) { tell(c, slot) } }
+
 fn look_at_troubles(c: usize, slot: usize) {
-    if slot >= look(c).told.len { return }
     let count = change(c, |mut c| {
         let count = c.told[slot].watches
         c.told[slot].watches = 0
@@ -1755,9 +1754,11 @@ fn watch(c: usize, slot: usize, shader: Shader) -> u64
 {
     provide Alloc = in_heap(heap_of(c))
     while look(c).told.len < IN_FLIGHT { change(c, |mut c| c.told.push(Told {})) }
+    change(c, |mut c| c.tell = Some(look_at_troubles))
     if look(c).told[slot].room.resource == 0 {
         let room = make_chunk(c, WATCHED * 4, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
         change(c, |mut c| c.told[slot].room = room)
+        owns(c, room.resource)
     }
     let (count, room) = (look(c).told[slot].watches, look(c).told[slot].room)
     for i in 0..count {
@@ -1805,6 +1806,7 @@ fn card_root(c: usize) -> usize
     all[PICTURES as usize] = Parameter { kind: 0, a: 1, c: addr_of(range).address() as u64 }
     let root = signed(look(c).device, write, all[..])
     change(c, |mut c| c.card_root = root)
+    owns(c, root)
     root
 }
 
@@ -1820,6 +1822,12 @@ fn known(c: usize, first: usize, second: usize, format: Format, blend: shader.Bl
 fn keep(c: usize, made: Made) {
     provide Alloc = in_heap(heap_of(c))
     change(c, |mut c| c.made.push(made))
+    owns(c, made.at)
+}
+
+fn owns(c: usize, thing: usize) {
+    provide Alloc = in_heap(heap_of(c))
+    change(c, |mut c| c.owned.push(thing))
 }
 
 fn refused(code: i32) -> never {
@@ -1985,11 +1993,10 @@ fn check_place(at: usize, count: usize) {
 fn orders(mut _commands: Commands) -> usize { _commands.list() }
 
 impl Pass {
-    pub fn use_pipeline(mut self, pipeline: Pipeline)
+    pub fn use_pipeline(self, pipeline: Pipeline)
         needs Foreign
     {
         belongs(pipeline.core, self.commands.gpu.core)
-        self.by_hand()
         dx.graphics_command_list_set_pipeline_state(self.commands.list(), pipeline.at)
     }
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
@@ -1997,7 +2004,6 @@ impl Pass {
     {
         check_place(at, PLACES)
         if items.len * size_of<T>() == 0 { return }
-        self.by_hand()
         let place = self.commands.put(items)
         self.given.read[at] = place
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
@@ -2011,7 +2017,6 @@ impl Pass {
     {
         check_place(at, PLACES)
         belongs(buffer.core, self.commands.gpu.core)
-        self.by_hand()
         self.given.read[at] = buffer.chunk.place
         turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
@@ -2099,6 +2104,7 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        self.by_hand()
         few_enough(vertices, copies)
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, false)
         let list = self.commands.list()
