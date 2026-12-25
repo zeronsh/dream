@@ -95,7 +95,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
     build_as(cx, s, attrs, Conv::Dream)
 }
 fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
-    let ret_words = words(cx.layout(s.ret));
+    let ret_words = if cx.opts.card { vec![] } else { words(cx.layout(s.ret)) };
     build_with(cx, s, attrs, conv, ret_words)
 }
 fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Word>) -> FnAbi {
