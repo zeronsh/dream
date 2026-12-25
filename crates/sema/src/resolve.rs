@@ -142,6 +142,15 @@ fn search_impl(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args: Tys
     None
 }
 
+pub fn is_for(p: &Program, env: &[Bound], im: DefId, t: Ty) -> bool {
+    let im = &p.impls[&im];
+    let mut binds = vec![UNBOUND; im.generics.params.len()];
+    if t.has(flags::INFER) || !match_ty(im.ty, t, &mut binds) || binds.contains(&UNBOUND) {
+        return true;
+    }
+    im.generics.bounds.iter().all(|b| holds_in(p, env, b.ty.subst(&binds), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, &binds) }, 0))
+}
+
 pub fn methods_for(p: &Program, trait_: DefId, t: Ty, name: Symbol) -> Vec<(DefId, Tys)> {
     let found = |d: DefId| {
         let im = &p.impls[&d];

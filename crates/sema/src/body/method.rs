@@ -453,7 +453,16 @@ impl<'a> Fcx<'a> {
         {
             i.methods.iter().for_each(|m| best.offer(m.0));
         }
-        self.cx.inherent.iter().filter(|(k, of)| heads.contains(&k.0) && !of.iter().all(|m| self.is_a_part_of_std(m.1))).for_each(|(k, _)| best.offer(k.1));
+        let held = match t.kind() {
+            TyKind::Array(x, n) => match self.s.infer.kind(x) {
+                Some(Kind::Int) => Ty::new(TyKind::Array(Ty::I64, n)),
+                Some(Kind::Float) => Ty::new(TyKind::Array(Ty::F64, n)),
+                _ => t,
+            },
+            _ => t,
+        };
+        let is_there = |m: &(DefId, DefId)| !self.is_a_part_of_std(m.1) && crate::resolve::is_for(&self.cx.p, &self.generics.bounds, m.0, held);
+        self.cx.inherent.iter().filter(|(k, of)| heads.contains(&k.0) && of.iter().any(is_there)).for_each(|(k, _)| best.offer(k.1));
         if let Some((d, _)) = t.as_adt() {
             self.cx.sm.unread.offer(dream_base::unread::Hint::Member { of: self.cx.p.defs[d].name }, |_, name, _| best.offer(name));
         }
