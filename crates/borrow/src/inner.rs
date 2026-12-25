@@ -108,7 +108,7 @@ impl<'a> Checker<'a> {
             let all = v.all(&mut self.s.sets);
             let own = self.s.sets.get(all).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l));
             if let Some(own) = own {
-                self.report_stored(own, l, span);
+                self.report_stored(own, l, DEEP, span);
             }
         }
     }

@@ -2,4 +2,5 @@ Some("two") None three Some("four") Some("four")
 ["one", "three"] ["one", "three"]
 refused: one
 Some("deep")
+Some("two") None Some("three") None
 Some("far")

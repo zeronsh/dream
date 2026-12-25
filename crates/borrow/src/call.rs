@@ -1138,7 +1138,7 @@ impl<'a> Checker<'a> {
             }
             for (slot, set) in all.into_iter().enumerate() {
                 if a.explicit >> slot & 1 == 0 && let Some(t) = self.first_forbidden(set, a.from[slot], false) {
-                    self.report_escape(t, self.span(op.expr), "the callback's argument");
+                    self.report_escape(t, DEEP, self.span(op.expr), "the callback's argument");
                 }
             }
         }
@@ -1501,7 +1501,7 @@ impl<'a> Checker<'a> {
         let owner = self.b.locals[local].ty;
         slot as usize == OWNED && seen.never_looks_into(self.p, owner) && !(self.p.is_trusted(self.def) && flow::keeps_own_address(self.p, owner))
     }
-    fn permitted(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
+    pub fn permitted(&self, t: u32, mask: Sources, in_closure: bool) -> bool {
         match self.s.tokens.all[t as usize] {
             Token::Caller { alloc } => in_closure || self.allows_service_memory(mask, alloc),
             Token::Region { handler } => in_closure && (!self.born_in_run(handler.0) || self.allows_given(handler, mask)),
@@ -1561,7 +1561,7 @@ impl<'a> Checker<'a> {
             }
             let seen = if slot == OWNED { None } else { self.all_it_views(out) };
             if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !self.permitted(*t, mask, false) && !self.lies_where_none_is_viewed(*t, seen.as_ref())) {
-                return if failing { self.report_error_escape(t, e) } else { self.report_escape(t, self.result_span(e), "the result") };
+                return if failing { self.report_error_escape(t, slot, e) } else { self.report_escape(t, slot, self.result_span(e), "the result") };
             }
         }
     }
@@ -1617,7 +1617,7 @@ impl<'a> Checker<'a> {
         let sink = if failing { r.body.error } else { r.body.result };
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             if let Some(t) = self.first_forbidden(set, sink[slot], true) {
-                return if failing { self.report_error_escape(t, e) } else { self.report_escape(t, self.result_span(e), "the closure's result") };
+                return if failing { self.report_error_escape(t, slot, e) } else { self.report_escape(t, slot, self.result_span(e), "the closure's result") };
             }
         }
         let c = &self.b.closures[self.runs.last().unwrap().closure];
@@ -1647,7 +1647,7 @@ impl<'a> Checker<'a> {
         }
         if !in_closure && let Some(sources) = self.flow.and_then(|f| f.sources(own as u32)) {
             if let Some(t) = self.unlisted([v.top, v.deep], sources | 1 << own) {
-                return self.report_stored(t, l, span);
+                return self.report_stored(t, l, DEEP, span);
             }
         }
         let checked_at_the_end = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
@@ -1666,7 +1666,7 @@ impl<'a> Checker<'a> {
                 refused.retain(|t| !self.lies_where_none_is_viewed(*t, seen.as_ref()));
             }
             if let Some(t) = refused.iter().find(|t| in_closure && matches!(self.s.tokens.all[**t as usize], Token::Loan { .. })).or(refused.first()) {
-                return self.report_stored(*t, l, span);
+                return self.report_stored(*t, l, if is_owned { OWNED } else { DEEP }, span);
             }
         }
     }

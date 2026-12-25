@@ -309,9 +309,9 @@ impl<'a> Checker<'a> {
         }
         self.report(d.note("a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan").note("keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`"));
     }
-    pub fn report_error_escape(&mut self, t: u32, e: ExprId) {
+    pub fn report_error_escape(&mut self, t: u32, slot: usize, e: ExprId) {
         let known = self.diags.len();
-        self.report_escape(t, self.result_span(e), "the error");
+        self.report_escape(t, slot, self.result_span(e), "the error");
         if let Token::Loan { .. } = self.s.tokens.all[t as usize]
             && let Some(way) = self.owned_field(e)
             && let [d] = &mut self.diags[known..]
@@ -357,18 +357,43 @@ impl<'a> Checker<'a> {
         let place = if variant.tuple { format!("`{}({ty})`", variant.name) } else { format!("`{}: {ty}` in `{}`", variant.fields[field].name, variant.name) };
         Some(format!("an error outlives the function, so it owns what it tells: declare {place} and fill it with a copy (`{copy}`)"))
     }
-    pub fn report_escape(&mut self, t: u32, span: Span, what: &str) {
+    fn would_help(&mut self, t: u32, into: u32, slot: usize) -> bool {
+        let Some(from) = self.source_bit(t) else { return false };
+        let (contract, is_handler) = Flows::contract(self.p, self.def);
+        if is_handler && from == 1 {
+            return false;
+        }
+        let mut said = self.p.sig(self.def).from.to_vec();
+        match said.iter_mut().find(|o| o.into == into) {
+            Some(o) => o.from |= from,
+            None => said.push(Origin { into, from }),
+        }
+        let handler = is_handler.then(|| self.p.sig(self.def));
+        let allocates = self.p.lang.items.get(&sym::ALLOC) == Some(&self.p.defs[contract].parent);
+        let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.p.sig(contract), &said, handler, allocates);
+        let sink = match into {
+            Origin::RESULT if flow.item != [0; 3] => flow.item,
+            Origin::RESULT => flow.result,
+            Origin::ERROR => flow.error,
+            i => flow.params.get(i as usize).copied().unwrap_or_default(),
+        };
+        let mask = if into < Origin::ERROR && slot != flow::OWNED { sink[flow::TOP] | sink[flow::DEEP] } else { sink[slot] };
+        self.permitted(t, mask, false)
+    }
+    pub fn report_escape(&mut self, t: u32, slot: usize, span: Span, what: &str) {
         let into = match what {
             "the result" => Some(Origin::RESULT),
             "the error" if self.runs.is_empty() => Some(Origin::ERROR),
             _ => None,
         };
+        let helps = into.is_some_and(|into| self.would_help(t, into, slot));
         if let Some(into) = into
+            && helps
             && self.flow.and_then(|f| f.sources(into)).is_some_and(|s| self.source_bit(t).is_some_and(|b| s & b == 0))
         {
             return self.report_unlisted(into, t, span);
         }
-        if what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_none() && self.source_of(t).is_some() && self.may_be_a_view_unsaid() {
+        if helps && what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_none() && self.source_of(t).is_some() && self.may_be_a_view_unsaid() {
             return self.report_unlisted(Origin::RESULT, t, span);
         }
         let d = match self.s.tokens.all[t as usize] {
@@ -395,12 +420,16 @@ impl<'a> Checker<'a> {
             Token::Region { handler } => {
                 Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.b.locals[handler].span, "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
             }
-            Token::Param { local, slot } => {
+            Token::Param { local, slot: held } => {
                 let name = self.root_text(local.0);
                 if self.closure_param(local).is_some() {
                     Diag::error("E0504", span, format!("{what} would keep a view of `{name}`, which only lives during this call of the closure")).note("return an owned copy (`.clone()`, `.to_string()`)")
-                } else if self.is_handler_self(local) && slot as usize == flow::PLACE {
+                } else if self.is_handler_self(local) && held as usize == flow::PLACE {
                     Diag::error("E0504", span, format!("{what} would point into the handler, whose next call may change it")).note("a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`")
+                } else if self.is_handler_self(local) {
+                    Diag::error("E0504", span, format!("{what} would hand out what belongs to the handler")).note("a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`: hand out a copy (`.clone()`, `.to_string()`)")
+                } else if !helps {
+                    Diag::error("E0504", span, format!("{what} would hand out what belongs to `{name}`")).note("no `from` in the signature allows it: hand out a copy (`.clone()`, `.to_string()`)")
                 } else {
                     Diag::error("E0504", span, format!("{what} takes a view from `{name}` that the signature does not announce")).note(format!("callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `{name}` shares with others is given away only by a signature that says `from {name}` (for a method of a trait, the one in the trait)"))
                 }
@@ -439,7 +468,9 @@ impl<'a> Checker<'a> {
         let holder = self.p.ty_str(crate::shared::content(holder));
         self.report(Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables"));
     }
-    pub fn report_stored(&mut self, t: u32, l: LocalId, span: Span) {
+    pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
+        let own = self.param_index(l);
+        let helps = self.checks_contract || own.is_none() || own == self.source_of(t) || own.is_some_and(|own| self.would_help(t, own as u32, slot));
         if matches!(self.s.tokens.all[t as usize], Token::Region { .. }) && self.diags.iter().any(|d| d.code == "E0519") {
             return;
         }
@@ -458,13 +489,14 @@ impl<'a> Checker<'a> {
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
+                Some(_) if !helps => d.note("no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index"),
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
                 None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
-        if matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == l.0) {
+        if !helps || matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == l.0) {
             return self.report(d);
         }
         self.report_unannounced(d, self.param_index(l).map_or(Origin::RESULT, |i| i as u32), t);

@@ -4,17 +4,30 @@ struct Unknown { cell: str }
 
 impl Sheet {
     fn cell(self, r: usize, c: usize) -> Option<str> { self.rows.at(r)?.cells.at(c) }
-    fn title(self, name: str) -> str from self { self.titles.get(name).map(|x| x[0]) else { "none" } }
+    fn title(self, name: str) -> str from self {
+        self.titles.get(name).map(|x| x[0]) else { "none" }
+    }
     fn last(self) -> Option<str> { self.rows.last()?.cells.last() }
     fn first_cells(self) -> Iter<str> {
         for i in 0..self.rows.len {
             if self.rows.at(i) is Some(r) && r.cells.at(0) is Some(c) { yield c }
         }
     }
-    fn refused(self) -> usize fails Unknown {
+    fn refused(self) -> usize
+        fails Unknown
+    {
         if self.rows.at(0) is Some(r) { fail Unknown { cell: r.name } }
         0
     }
+}
+
+fn cell_of(rows: Vec<Vec<str>>, r: usize, c: usize) -> Option<str> { rows.at(r)?.at(c) }
+
+fn found_in(titles: Map<str, Vec<str>>, name: str) -> Option<str> {
+    for (title, cells) in titles {
+        if title == name { return cells.at(0) }
+    }
+    None
 }
 
 fn deep_in(s: Vec<Vec<Vec<str>>>) -> Option<str> { s.at(0)?.at(0)?.at(0) }
@@ -62,6 +75,8 @@ fn main()
     s.refused() catch { e => Out.println("refused: {e.cell}") }
     let nested: Vec<Vec<Vec<str>>> = [[["deep"]]]
     Out.println("{deep_in(nested):?}")
+    let rows: Vec<Vec<str>> = [["one", "two"], ["three"]]
+    Out.println("{cell_of(rows, 0, 1):?} {cell_of(rows, 2, 0):?} {found_in(s.titles, "three"):?} {found_in(s.titles, "x"):?}")
     var inner: Map<str, str> = Map.new()
     inner.insert("b", "far")
     var outer: Map<str, Map<str, str>> = Map.new()

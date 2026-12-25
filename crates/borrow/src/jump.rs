@@ -33,7 +33,7 @@ impl Checker<'_> {
             if let Some(t) = self.first_forbidden(set, !0, false) {
                 match op.place {
                     Some(pl) if slot == PLACE && matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == pl.root) => self.report_lent(&pl, op.mode, span),
-                    _ => self.report_escape(t, span, "what the jump takes along"),
+                    _ => self.report_escape(t, DEEP, span, "what the jump takes along"),
                 }
                 return false;
             }

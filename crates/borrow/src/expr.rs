@@ -1013,7 +1013,7 @@ impl<'a> Checker<'a> {
             r != NOWHERE && self.kind_of(r) != Some(LocalKind::MutBorrow) && (self.locals[from..].contains(&r) || self.scratch[text..].contains(&r))
         });
         if let Some(t) = escaping {
-            self.report_escape(t, span, "the loop");
+            self.report_escape(t, flow::DEEP, span, "the loop");
         }
     }
 
