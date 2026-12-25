@@ -977,7 +977,7 @@ pub fn turning(t: &mut Text) {
     let r = t.wide(red, &last);
     t.end(&r);
     t.main("");
-    let words = [within(of, start + step * turns), start, t.r.range(1, 5) as i64];
+    let words = [within(of, start.wrapping_add(step.wrapping_mul(turns))), start, t.r.range(1, 5) as i64];
     let mut sum = call(t, 0, 512, &words);
     if stores {
         for k in 0..64 {
