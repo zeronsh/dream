@@ -223,8 +223,6 @@ impl Props {
             if let Some(ft) = crate::flow::callback_type(q.ty, &sig.generics) {
                 let handed = ft.params.iter().any(|q| q.0 != Mode::Read && self.surely_grows(p, q.1));
                 bits |= if handed { GIVES_GROWN } else { 0 };
-            } else if q.mode != Mode::Read && self.surely_grows(p, q.ty) {
-                bits |= CHANGES_GROWN;
             }
         }
         bits

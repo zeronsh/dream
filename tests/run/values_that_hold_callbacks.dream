@@ -1,7 +1,7 @@
 use std.alloc.Arena
 
 struct Namer { f: move fn(i64) -> String }
-struct Hitter { f: move fn(mut Vec<i64>) }
+struct Hitter { f: move fn(mut Vec<i64>) needs Alloc }
 struct Plain { n: i64 }
 struct Doc { l: Vec<i64>, calls: Vec<move fn(mut Doc)> }
 
@@ -28,10 +28,22 @@ fn show_any(t: any Label, mut out: Vec<String>)
     out.push(move s)
 }
 
-trait Hit { fn hit(self, mut v: Vec<i64>) }
-impl Hit for Hitter { fn hit(self, mut v: Vec<i64>) { (self.f)(mut v) } }
-impl Hit for Plain { fn hit(self, mut v: Vec<i64>) { v.truncate(self.n as usize) } }
-fn all<T: Hit>(t: [T], mut v: Vec<i64>) { for x in t { x.hit(mut v) } }
+trait Hit { fn hit(self, mut v: Vec<i64>) needs Alloc }
+impl Hit for Hitter { fn hit(self, mut v: Vec<i64>) needs Alloc { (self.f)(mut v) } }
+fn all<T: Hit>(t: [T], mut v: Vec<i64>) needs Alloc { for x in t { x.hit(mut v) } }
+
+trait Cut { fn cut(self, mut v: Vec<i64>) }
+impl Cut for Plain { fn cut(self, mut v: Vec<i64>) { v.truncate(self.n as usize) } }
+fn cut_all<T: Cut>(t: [T]) -> i64 {
+    provide Alloc = Arena.new(4096)
+    var v = [1, 2, 3].to_vec()
+    for x in t {
+        v.push(8)
+        x.cut(mut v)
+    }
+    v.push(7)
+    v.len as i64 * 10 + v[0]
+}
 
 impl Doc {
     fn fire(mut self) {
@@ -83,10 +95,7 @@ fn main()
     names.push(move b)
     {
         provide Alloc = Arena.new(4096)
-        var w = [1, 2, 3].to_vec()
-        all(plain[..], mut w)
-        w.push(7)
-        Out.println("{w:?} {lengths(names[..])}")
+        Out.println("{cut_all(plain[..])} {lengths(names[..])}")
         var d = Doc { l: [], calls: [] }
         d.calls.push(move |mut d| d.l.push(k))
         run(mut d)

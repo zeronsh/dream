@@ -1,3 +1,10 @@
+error[E0519]: `self.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:18:44
+   |
+18 |     fn fill(self, mut out: Vec<String>) { (self.f)(mut out) }
+   |                                            ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
 error[E0519]: `push` may grow or free the memory of `s`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
   --> tests/fail/a_kept_callback_hands_out_memory_of_another_alloc.dream:74:5
    |
@@ -134,4 +141,4 @@ error[E0519]: `h` and `grows_hidden` would grow or free the same memory with dif
     |                          ^
     = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
-12 errors; `dream explain E0519` tells more
+13 errors; `dream explain E0519` tells more
