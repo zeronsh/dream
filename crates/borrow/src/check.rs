@@ -854,7 +854,13 @@ impl<'a> Checker<'a> {
     pub fn allows_service_memory(&self, mask: Sources, alloc: bool) -> bool {
         mask & if alloc { flow::ALLOC } else { flow::SERVICES } != 0 || !self.checks_contract && mask & flow::PARAMETRIC != 0 || self.sig.is_none() || self.runs_while_compiling()
     }
+    pub fn ends_with_the_iterator(&self, param: usize) -> bool {
+        self.sig.filter(|s| s.generator.is_some()).and_then(|s| s.params.get(param).map(|q| flow::lives_in_the_iterator(self.p, &s.generics, q.mode, q.ty))).unwrap_or(false)
+    }
     pub fn allowed(&self, mask: Sources, param: usize, slot: usize) -> bool {
+        if slot == flow::PLACE && self.ends_with_the_iterator(param) {
+            return false;
+        }
         mask & flow::source(param, slot) != 0
             || self.sig.is_some_and(|s| s.flavor == FnFlavor::Macro)
             || self.checks_contract && slot == flow::TOP && mask & flow::source(param, flow::DEEP) != 0
