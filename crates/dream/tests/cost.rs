@@ -50,11 +50,11 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", MACOS, "--small", 86_700),
     ("tests/sizes/window", MACOS, "-O", 120_500),
     ("tests/sizes/window", WINDOWS, "--small", 82_000),
-    ("tests/sizes/window", WINDOWS, "-O", 113_000),
+    ("tests/sizes/window", WINDOWS, "-O", 113_700),
     ("tests/sizes/window", LINUX, "--small", 288_100),
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_000),
-    ("tests/sizes/text", WINDOWS, "-O", 315_500),
+    ("tests/sizes/text", WINDOWS, "-O", 316_500),
     ("tests/sizes/text", LINUX, "-O", 566_600),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];

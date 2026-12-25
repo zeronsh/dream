@@ -46,6 +46,8 @@ mod rebuild;
 mod rights;
 mod reduce;
 pub mod space;
+#[cfg(test)]
+mod spared;
 mod tested;
 mod state;
 mod timing;
