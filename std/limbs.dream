@@ -1947,6 +1947,60 @@ pub fn reciprocal_of_two(d1: u64, d0: u64) -> u64
 }
 
 @internal
+@inline
+pub fn divide_three(u2: u64, u1: u64, u0: u64, d1: u64, d0: u64, v: u64) -> (u64, u64, u64) {
+    let (p0, p1) = mul_wide(u2, v)
+    let (l, c) = add_carry(p0, u1, false)
+    var x = p1 +% u2 +% c as u64
+    var r1 = u1 -% x *% d1
+    let (t0, t1) = mul_wide(d0, x)
+    x +%= 1
+    let (a0, b0) = sub_borrow(u0, t0, false)
+    let (a1, _) = sub_borrow(r1, t1, b0)
+    let (s0, b1) = sub_borrow(a0, d0, false)
+    let (s1, _) = sub_borrow(a1, d1, b1)
+    r1 = s1
+    var r0 = s0
+    if r1 >= l {
+        x -%= 1
+        let (y0, c0) = add_carry(r0, d0, false)
+        let (y1, _) = add_carry(r1, d1, c0)
+        r0 = y0
+        r1 = y1
+    }
+    if r1 > d1 || r1 == d1 && r0 >= d0 {
+        x +%= 1
+        let (y0, c0) = sub_borrow(r0, d0, false)
+        let (y1, _) = sub_borrow(r1, d1, c0)
+        r0 = y0
+        r1 = y1
+    }
+    (x, r1, r0)
+}
+
+@internal
+@checked
+pub fn divide_two_limbs(mut q: [u64], a: [u64], d: [u64]) -> (u64, u64)
+    requires d.len == 2 && a.len == q.len + 1 && a.len >= 2 && d[1] > 0
+{
+    let s = d[1].leading_zeros()
+    let over = |high: u64, low: u64| if s == 0 { high } else { high <<% s | low >>% 64 - s }
+    let (d1, d0) = (over(d[1], d[0]), d[0] <<% s)
+    let v = reciprocal_of_two(d1 | 1 << 63, d0)
+    var i = q.len
+    let above = a[i]
+    var r1 = if s == 0 { 0 } else { above >>% 64 - s }
+    var r0 = over(above, a[i - 1])
+    if s == 0 { r0 = above }
+    while i > 0 {
+        i -= 1
+        let low = if s == 0 { a[i] } else if i > 0 { over(a[i], a[i - 1]) } else { a[i] <<% s }
+        (q[i], r1, r0) = divide_three(r1, r0, low, d1, d0, v)
+    }
+    if s == 0 { (r0, r1) } else { (r0 >>% s | r1 <<% 64 - s, r1 >>% s) }
+}
+
+@internal
 @checked
 pub fn divide_short(mut q: [u64], mut u: [u64], d: [u64], v: u64) -> bool
     requires d.len >= 2 && u.len == q.len + d.len
@@ -1970,32 +2024,7 @@ pub fn divide_short(mut q: [u64], mut u: [u64], d: [u64], v: u64) -> bool
             q[i] = u64.MAX
             continue
         }
-        let (p0, p1) = mul_wide(u2, v)
-        let (l, c) = add_carry(p0, u1, false)
-        var x = p1 +% u2 +% c as u64
-        var r1 = u1 -% x *% d1
-        let (t0, t1) = mul_wide(d0, x)
-        x +%= 1
-        let (a0, b0) = sub_borrow(u0, t0, false)
-        let (a1, _) = sub_borrow(r1, t1, b0)
-        let (s0, b1) = sub_borrow(a0, d0, false)
-        let (s1, _) = sub_borrow(a1, d1, b1)
-        r1 = s1
-        var r0 = s0
-        if r1 >= l {
-            x -%= 1
-            let (y0, c0) = add_carry(r0, d0, false)
-            let (y1, _) = add_carry(r1, d1, c0)
-            r0 = y0
-            r1 = y1
-        }
-        if r1 > d1 || r1 == d1 && r0 >= d0 {
-            x +%= 1
-            let (y0, c0) = sub_borrow(r0, d0, false)
-            let (y1, _) = sub_borrow(r1, d1, c0)
-            r0 = y0
-            r1 = y1
-        }
+        var (x, r1, r0) = divide_three(u2, u1, u0, d1, d0, v)
         let c = sub_times(mut u[i..i + n - 2], d[..n - 2], x)
         let (y0, c0) = sub_borrow(r0, c, false)
         let (y1, c1) = sub_borrow(r1, 0, c0)

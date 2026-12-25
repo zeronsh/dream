@@ -14,7 +14,7 @@ pub struct Natural {
 const TEXT_IN_HALVES: usize = 30
 const PARSE_IN_HALVES: usize = 60
 const GCD_IN_HALVES: usize = 2000
-const WIDE_TURN: usize = 64
+const WIDE_TURN: usize = 6
 const HALVES_BY_WORDS: usize = 25600
 
 @noinline
@@ -198,8 +198,12 @@ impl Natural {
             return (Natural.from_limbs(move q), Natural.of(r))
         }
         let n = d.len
-        let s = d[n - 1].leading_zeros()
         var q: Vec<u64> = [0; a.len - n + 1]
+        if n == 2 && d[1] > 0 {
+            let (low, high) = limbs.divide_two_limbs(mut q, a, d)
+            return (Natural.from_limbs(move q), if high > 0 { Natural { near: [0], far: [low, high] } } else { Natural.of(low) })
+        }
+        let s = d[n - 1].leading_zeros()
         var u: Vec<u64> = [0; a.len + 1]
         if s == 0 {
             u[..a.len].copy_from(a)
@@ -1488,6 +1492,7 @@ fn turn_of(top: (u64, u64, u64, u64)) -> Turn {
     var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
     var odd = false
     while yh >= 2 {
+        if xh < 1 << 32 { return turn_of_rest(xh << 32 | xl >> 32, yh << 32 | yl >> 32, Turn { a, b, c, d, odd }) }
         let (l, f) = xl.borrowing_sub(yl, false)
         var (rh, low) = (xh - yh - f as u64, l)
         var q = 1u64
@@ -1526,6 +1531,36 @@ fn turn_of(top: (u64, u64, u64, u64)) -> Turn {
         xl = yl
         yh = rh
         yl = low
+        a = c
+        b = d
+        c = e
+        d = f
+        odd = !odd
+    }
+    Turn { a, b, c, d, odd }
+}
+
+fn turn_of_rest(first: u64, second: u64, before: Turn) -> Turn {
+    var (x, y) = (first, second)
+    var Turn { a, b, c, d, odd } = before
+    while y >= 1 << 33 {
+        var (r, e, f) = (x -% y, a +% c, b +% d)
+        var left = 3
+        while left > 0 && r >= y {
+            r -= y
+            e +%= c
+            f +%= d
+            left -= 1
+        }
+        if r >= y {
+            let q = r / y
+            r -%= q *% y
+            e +%= q *% c
+            f +%= q *% d
+        }
+        if r < 1 << 33 { break }
+        x = y
+        y = r
         a = c
         b = d
         c = e
