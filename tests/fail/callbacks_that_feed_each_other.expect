@@ -61,15 +61,6 @@ error[E0502]: `kept` points into memory that no longer exists
    |                   ^^^^
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-error[E0519]: `push` may grow or free the memory of `kept`, but it is from the `Alloc` around the current one
-  --> tests/fail/callbacks_that_feed_each_other.dream:90:19
-   |
-89 |     provide Alloc = Arena(4096)
-   |                     ----------- the current `Alloc`
-90 |     hand(|move x| kept.push(move x), || "a{1}")
-   |                   ^^^^
-   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `kept` inside of it, or go on with a copy (`.clone()`)
-
 error[E0505]: this stores memory of this `provide` block in `kept`, which the caller keeps
   --> tests/fail/callbacks_that_feed_each_other.dream:90:19
    |
@@ -130,4 +121,4 @@ error[E0502]: `kept` points into memory that no longer exists
     |                   ^^^^
     = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-11 errors; `dream explain E0502` tells more
+10 errors; `dream explain E0502` tells more

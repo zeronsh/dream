@@ -17,7 +17,7 @@ error[E0519]: `add` and this call would grow or free the same memory with differ
 11 |     var w: Vec<String> = ["a".to_string()]
 12 |     add(mut w)
    |     ^^^
-   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0505]: this stores memory of this `provide` block in `all`, which the caller keeps
   --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:16:5

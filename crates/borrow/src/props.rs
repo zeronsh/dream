@@ -21,8 +21,9 @@ pub const REFS: u32 = 1 << 15;
 pub const LINKS: u32 = 1 << 16;
 pub const VIEWS_BEHIND: u32 = 1 << 17;
 pub const PASSES: u32 = 1 << 18;
-pub const HANDS: u32 = 1 << 19;
-pub const FILLS: u32 = 1 << 20;
+pub const GIVES_GROWN: u32 = 1 << 19;
+pub const CHANGES_GROWN: u32 = 1 << 20;
+pub const HOLDS_RUNS: u32 = GIVES_GROWN | CHANGES_GROWN;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
@@ -48,12 +49,12 @@ pub struct Props {
 fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HANDS | FILLS)
+    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HANDS | FILLS)
+    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 
 impl Props {
@@ -113,7 +114,7 @@ impl Props {
             TyKind::Str => V0,
             TyKind::Slice(x) | TyKind::View(x) => {
                 let content = self.of(p, x);
-                V0 | behind_view(content) | if content & (SHARED | HANDS) != 0 { content & GROWS } else { 0 }
+                V0 | behind_view(content) | if content & SHARED != 0 { content & GROWS } else { 0 }
             }
             TyKind::MutRef(x) => {
                 let content = self.of(p, if let TyKind::Slice(item) = x.kind() { item } else { x });
@@ -141,7 +142,7 @@ impl Props {
                     r = r & !STORES_LINEAR | LINEAR;
                 }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
-                    r = r & !(if r & HANDS != 0 { CHANNELS } else { GROWS | CHANNELS }) | REFS;
+                    r = r & !(GROWS | CHANNELS) | REFS;
                     r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
                 } else if handle && !exclusive && self.keeps_only_cells(p, a) {
                     r = r & !(GROWS | CHANNELS) | REFS | LINKS;
@@ -152,19 +153,18 @@ impl Props {
                 r
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => 0,
-            TyKind::Fn(f) => UNKNOWN_CONTENT | CONFINED | self.hands_its_own(p, f.needs, f.ret, f.fails, f.params.iter().copied()),
+            TyKind::Fn(f) => UNKNOWN_CONTENT | CONFINED | self.of_runs(p, f),
             TyKind::Any(_) => {
                 let hidden = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | RAW } else { 0 };
                 let links = if hidden == 0 { REFS | LINKS } else { 0 };
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
-                let hands = dream_sema::any::parts(match t.kind() { TyKind::Any(any) => any, _ => &[] }).fold(0, |all, (d, _)| all | self.trait_hands_its_own(p, d, 0));
-                UNKNOWN_CONTENT & !hidden | links | shared | hands | CONFINED
+                UNKNOWN_CONTENT & !hidden | links | shared | CONFINED | self.behind_bounds(p, t)
             }
-            TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
+            TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE | HOLDS_RUNS,
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, dream_sema::resolve::normalize(p, o.item.subst(args))));
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
-                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & LINEAR | self.takes_over(p, f, args) & LINEAR
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS) | self.takes_over(p, f, args) & LINEAR
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
             TyKind::Param(..) | TyKind::Assoc { .. } => {
@@ -173,29 +173,71 @@ impl Props {
                 let views = if is_owned { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | memory } else { 0 };
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
-                let traits: Vec<DefId> = self.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_.def).chain(dream_sema::resolve::promised(p, t).map(|b| b.def)).collect();
-                let hands = traits.into_iter().fold(0, |all, d| all | self.trait_hands_its_own(p, d, 0));
-                UNKNOWN_CONTENT & !views | GENERIC | shared | hands | if linear { LINEAR } else { 0 }
+                UNKNOWN_CONTENT & !views | GENERIC | shared | self.behind_bounds(p, t) | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }
     }
-    fn hands_its_own(&mut self, p: &Program, needs: Tys, ret: Ty, fails: Tys, params: impl Iterator<Item = (Mode, Ty)>) -> u32 {
-        let alloc = p.lang.items.get(&sym::ALLOC).copied();
-        if needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
+    fn of_runs(&mut self, p: &Program, f: &FnTy) -> u32 {
+        if f.needs.iter().any(|s| is_alloc(p, *s)) {
             return 0;
         }
-        let fills = params.fold(false, |all, q| all | (self.of(p, q.1) & GROWS != 0 && (q.0 == Mode::Mut || self.of(p, q.1) & SHARED != 0)));
-        let gives = self.of(p, ret) & GROWS != 0 || fails.iter().any(|t| self.of(p, *t) & GROWS != 0);
-        if fills { HANDS | FILLS } else if gives { HANDS } else { 0 }
+        let gives = std::iter::once(&f.ret).chain(f.fails).any(|t| self.of(p, *t) & GROWS != 0);
+        let changes = f.params.iter().any(|(mode, t)| {
+            let t = if let (Mode::Mut, TyKind::Slice(x)) = (mode, t.kind()) { x } else { *t };
+            let k = self.of(p, t);
+            k & HOLDS_RUNS != 0 || *mode != Mode::Read && k & GROWS != 0
+        });
+        let gives = if gives { GIVES_GROWN } else { 0 };
+        gives | if changes { CHANGES_GROWN } else { 0 }
     }
-    pub fn trait_hands_its_own(&mut self, p: &Program, d: DefId, depth: u32) -> u32 {
-        let Some(tr) = p.traits.get(&d) else { return 0 };
-        let mut bits = 0;
-        for sig in tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).filter(|sig| sig.has_self && sig.params.first().is_some_and(|q| q.mode == Mode::Read && !dream_sema::resolve::is_copy_in(p, &sig.generics.bounds, q.ty))) {
-            bits |= self.hands_its_own(p, intern_tys(&sig.needs), sig.ret, intern_tys(&sig.fails), std::iter::empty());
+    fn behind_bounds(&mut self, p: &Program, t: Ty) -> u32 {
+        let traits = match t.kind() {
+            TyKind::Any(any) => dream_sema::any::parts(any).map(|x| x.0).collect(),
+            _ => self.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_.def).chain(dream_sema::resolve::promised(p, t).map(|b| b.def)).collect(),
+        };
+        self.of_traits(p, traits)
+    }
+    pub fn of_traits(&mut self, p: &Program, mut traits: Vec<DefId>) -> u32 {
+        let (mut next, mut bits) = (0, 0);
+        while let Some(d) = traits.get(next).copied() {
+            next += 1;
+            let Some(tr) = p.traits.get(&d) else { continue };
+            for s in &tr.supers {
+                if !traits.contains(&s.def) {
+                    traits.push(s.def);
+                }
+            }
+            for sig in tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).filter(|s| s.has_self) {
+                bits |= self.of_method(p, sig);
+            }
         }
-        if depth == 8 { bits } else { tr.supers.iter().fold(bits, |all, s| all | self.trait_hands_its_own(p, s.def, depth + 1)) }
+        bits
+    }
+    fn of_method(&mut self, p: &Program, sig: &FnSig) -> u32 {
+        if sig.needs.iter().any(|s| is_alloc(p, *s)) {
+            return 0;
+        }
+        let mut bits = if std::iter::once(&sig.ret).chain(&sig.fails).any(|t| self.surely_grows(p, *t)) { GIVES_GROWN } else { 0 };
+        for q in sig.params.iter().skip(1) {
+            if let Some(ft) = crate::flow::callback_type(q.ty, &sig.generics) {
+                let handed = ft.params.iter().any(|q| q.0 != Mode::Read && self.surely_grows(p, q.1));
+                bits |= if handed { GIVES_GROWN } else { 0 };
+            } else if q.mode != Mode::Read && self.surely_grows(p, q.ty) {
+                bits |= CHANGES_GROWN;
+            }
+        }
+        bits
+    }
+    fn surely_grows(&mut self, p: &Program, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::View(_) => false,
+            TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => self.surely_grows(p, x),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.surely_grows(p, *t)),
+            TyKind::Opaque(f, _) => p.opaque.get(&f).is_none_or(|o| self.surely_grows(p, o.item)),
+            TyKind::Adt(d, args) => self.of(p, Ty::adt(d, &vec![Ty::UNIT; args.len()])) & GROWS != 0 || args.iter().any(|t| self.surely_grows(p, *t)),
+            _ => self.of(p, t) & GROWS != 0,
+        }
     }
     fn field(&mut self, p: &Program, written: Ty, args: Tys, handle: bool) -> u32 {
         match written.kind() {
@@ -235,6 +277,9 @@ impl Props {
     }
 }
 
+fn is_alloc(p: &Program, service: Ty) -> bool {
+    matches!(service.kind(), TyKind::Service(d, _) if p.lang.items.get(&sym::ALLOC) == Some(&d))
+}
 pub fn holds_a_ref(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
     if seen.contains(&t) {
         return false;

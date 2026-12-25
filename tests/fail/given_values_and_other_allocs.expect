@@ -103,7 +103,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
     |
 124 |     f(G.get())
     |     ^
-    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0519]: `push` may grow or free the memory of `all`, but it belongs to a service
    --> tests/fail/given_values_and_other_allocs.dream:137:31
@@ -138,7 +138,7 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
 ...
 148 |     f(move v)
     |     ^
-    = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 error[E0502]: `all` points into memory that no longer exists
    --> tests/fail/given_values_and_other_allocs.dream:155:19

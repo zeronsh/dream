@@ -345,7 +345,7 @@ impl<'a> Checker<'a> {
         }
         let k = self.props(t);
         let pick = |s: Set, bit: u32| if k & bit != 0 { s } else { Set::EMPTY };
-        let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS) };
+        let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS | props::HOLDS_RUNS) };
         if !out.deep.is_empty() && k & props::VIEWS_BEHIND == 0 {
             out.deep = self.regions(out.deep);
         }
@@ -429,7 +429,8 @@ impl<'a> Checker<'a> {
     pub fn as_view(&mut self, pl: &Place, content: Ty, exclusive: bool) -> Val {
         let top = self.borrow(pl, exclusive);
         let deep = self.kept_behind(pl.val, content);
-        Val { owned: Set::EMPTY, top, deep, home: if exclusive || self.props(content) & props::HANDS != 0 { pl.val.home } else { Set::EMPTY } }
+        let is_followed = exclusive || self.props(content) & props::HOLDS_RUNS != 0;
+        Val { owned: Set::EMPTY, top, deep, home: if is_followed { pl.val.home } else { Set::EMPTY } }
     }
     pub fn kept_behind(&mut self, v: Val, content: Ty) -> Set {
         if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }
@@ -825,7 +826,7 @@ impl<'a> Checker<'a> {
         let k = self.props(t);
         let mut slot = |bit: u32, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
         let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY };
-        let val = Val { home: if k & props::GROWS != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
+        let val = Val { home: if k & (props::GROWS | props::HOLDS_RUNS) != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
         let val = if mode == Mode::Move && k & props::SHARED != 0 && k & props::PASSES == 0 {
             let known = self.known_when_shared(t);
             self.join(val, known)

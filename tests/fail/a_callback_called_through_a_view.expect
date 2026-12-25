@@ -8,6 +8,6 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
 ...
 8 |     f(mut w, "a")
   |     ^
-  = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+  = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
 
 1 error; `dream explain E0519` tells more

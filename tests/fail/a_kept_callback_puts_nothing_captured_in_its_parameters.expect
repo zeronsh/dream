@@ -117,11 +117,4 @@ error[E0505]: this callback may store a view it captured in argument 1, which th
    |          ^
    = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
 
-error[E0519]: `b` and `only` would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
-  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:48:10
-   |
-48 |     only(b, mut g)
-   |          ^
-   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
-
-18 errors; `dream explain E0505` tells more
+17 errors; `dream explain E0505` tells more
