@@ -693,6 +693,13 @@ fn a_file_with_the_name_of_a_package_is_renamed_before_dream_fix_goes_on() {
 }
 
 #[test]
+fn what_std_has_by_now_can_go() {
+    let p = Place::new("twice");
+    p.write("app/main.dream", "use std.time.Duration\n\nimpl Neg for Duration { fn neg(self) -> Duration { Duration.ZERO - self } }\n\nfn main() {}\n");
+    p.fails("app", &["check", "main.dream"], &["E0232", "main.dream:3:6", "std has this one, so yours can go: remove it"]);
+}
+
+#[test]
 fn programs_mean_the_same_when_their_code_is_in_a_package() {
     let p = Place::new("moved");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");

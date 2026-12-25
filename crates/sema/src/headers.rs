@@ -938,6 +938,7 @@ impl Cx<'_> {
                     ImplOf::Inherent => sym::EMPTY,
                 };
                 let d = Diag::error("E0232", self.impl_span(second), format!("`{what}` is implemented twice for `{}`", self.show(self.p.impls[&second].ty)));
+                let d = if self.in_std(first) && !self.in_std(second) { d.note("std has this one, so yours can go: remove it") } else { d };
                 both.reverse();
                 found.push((both, (second, d.label(self.impl_span(first), "first implemented here"))));
             }
