@@ -1,0 +1,97 @@
+error[E0504]: the result takes a view from `words` that the signature does not announce
+ --> tests/fail/text_from_numbers_that_change.dream:9:34
+  |
+9 | fn unsaid(words: [u32]) -> str { text(words) }
+  |                                  ^^^^^^^^^^^
+  = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+
+error[E0504]: the result takes a view from `words` that the signature does not announce
+  --> tests/fail/text_from_numbers_that_change.dream:20:44
+   |
+20 |     fn unsaid(self, words: [u32]) -> str { text(words) }
+   |                                            ^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+
+error[E0504]: the result takes a view from `words` that the signature does not announce
+  --> tests/fail/text_from_numbers_that_change.dream:24:9
+   |
+24 |         [text(words)]
+   |         ^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+
+error[E0504]: the result takes a view from `words` that the signature does not announce
+  --> tests/fail/text_from_numbers_that_change.dream:40:52
+   |
+40 |     fn unsaid(self, words: [u32]) -> Option<str> { Some(text(words)) }
+   |                                                    ^^^^^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+
+error[E0502]: `t` points into something that has changed
+  --> tests/fail/text_from_numbers_that_change.dream:55:17
+   |
+53 |     let t = text(words)
+   |                  ----- `t` points into `words` since here
+54 |     words.push(1)
+   |     ----- `push` may change `words` here
+55 |     Out.println(t)
+   |                 ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `t` points into something that has changed
+  --> tests/fail/text_from_numbers_that_change.dream:64:17
+   |
+62 |     let t = page.said(words)
+   |                       ----- `t` points into `words` since here
+63 |     words.push(1)
+   |     ----- `push` may change `words` here
+64 |     Out.println(t)
+   |                 ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `t` points into something that has changed
+  --> tests/fail/text_from_numbers_that_change.dream:73:17
+   |
+71 |     let t = Texts.said(words)
+   |                        ----- `t` points into `words` since here
+72 |     words.push(1)
+   |     ----- `push` may change `words` here
+73 |     Out.println(t)
+   |                 ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `t` points into memory that no longer exists
+  --> tests/fail/text_from_numbers_that_change.dream:85:17
+   |
+81 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+82 |         let words: Vec<u32> = [0x64636261]
+83 |         t = Texts.said(words)
+   |         --------------------- `the block's memory` ends with this block
+84 |     }
+85 |     Out.println(t)
+   |                 ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `r` points into something that has changed
+  --> tests/fail/text_from_numbers_that_change.dream:94:8
+   |
+92 |     let r = try Texts.refused(words)
+   |                               ----- `r` points into `words` since here
+93 |     words.push(1)
+   |     ----- `push` may change `words` here
+94 |     if r is Err(l) { Out.println(l.text) }
+   |        ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `l` points into something that has changed
+   --> tests/fail/text_from_numbers_that_change.dream:104:17
+    |
+102 |     Texts.put(words, mut l)
+    |               ----- `l` points into `words` since here
+103 |     words.push(1)
+    |     ----- `push` may change `words` here
+104 |     Out.println(l.text)
+    |                 ^^^^^^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+10 errors; `dream explain E0504` tells more

@@ -564,24 +564,30 @@ impl Builder<'_> {
         Flow { hands_out, params, ..flow }
     }
 
-    fn unable(&mut self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
+    fn unable(&mut self, sig: &Signature, generics: &Generics, out: Ty, into: u32) -> [Sources; 3] {
+        let named = Origin::of(&sig.from, into).unwrap_or(0);
         let wanted = Viewed::of(self.p, out);
         let mut r = [0; 3];
         let hides_addresses = self.props.of(self.p, out) & props::COPIED_OWNERS != 0;
         for (i, q) in sig.params.iter().enumerate() {
             let offered = Viewed::of(self.p, q.1);
+            let is_named = i < 32 && named >> i & 1 != 0;
             if !hides_addresses && wanted.never_looks_into(self.p, q.1) {
                 r[TOP] |= source(i, OWNED);
                 r[DEEP] |= source(i, OWNED);
             }
             for (slot, wanted) in [(TOP, &wanted.top), (DEEP, &wanted.deep)] {
-                let supplied = |m: Ty| wanted.iter().any(|w| contains(self.p, m, *w, *w != Ty::STR));
+                let supplied = |m: Ty| wanted.iter().any(|w| contains(self.p, m, *w, is_named || *w != Ty::STR));
                 if callback_type(q.1, generics).is_some() && !wanted.contains(&Ty::ERROR) {
                     r[slot] |= source(i, PLACE) | source(i, TOP);
                     continue;
                 }
                 if !supplied(q.1) {
                     r[slot] |= source(i, PLACE);
+                }
+                let is_the_handler = i == 0 && sig.handler.is_some();
+                if !is_the_handler && !wanted.is_empty() && ![q.1].iter().chain(&offered.top).chain(&offered.deep).any(|m| supplied(*m)) {
+                    r[slot] |= source(i, DEEP);
                 }
                 if !offered.top.iter().any(|m| supplied(*m)) {
                     r[slot] |= source(i, TOP);
@@ -736,7 +742,7 @@ impl Builder<'_> {
         let mut shares = |t: Ty| self.props.of(self.p, t) & props::COPIED_OWNERS != 0;
         let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
         let grown = (0..n).filter(|i| sig.params[*i].0 == Mode::Mut).fold(0, |a, i| a | source(i, OWNED));
-        let mut error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails)) } else { [0; 3] }, error_shares);
+        let mut error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails), Origin::ERROR) } else { [0; 3] }, error_shares);
         let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
         let callbacks_given = (0..n).filter(|i| sig.params[*i].0 == Mode::Move && is_kept(sig.params[*i].1)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
         let mut params: Vec<Sink> = Vec::with_capacity(n);
@@ -811,7 +817,7 @@ impl Builder<'_> {
                 _ => (sig.params[i].1, false),
             };
             let s = self.shape(&cx, content);
-            let unable = if s.generics() == 0 { self.unable(sig, generics, content) } else { [0; 3] };
+            let unable = if s.generics() == 0 { self.unable(sig, generics, content, i as u32) } else { [0; 3] };
             let given = sources_of(o.from & !(1 << i)) & all | listed(o.from) & sig.ambient;
             let owned = sink(&s, None, unable, true)[OWNED] & given;
             let taken = |slot: usize| if s.generics() != 0 || s.explicit >> slot & 1 != 0 { given & !unable[slot] } else { 0 };
@@ -822,7 +828,7 @@ impl Builder<'_> {
             let its = if sig.params[i].0 == Mode::Move { own } else { 0 };
             params[i] = [kept[OWNED] | owned & !own | its & ALL_OWNED, kept[TOP] | views[0] | its, kept[DEEP] | views[1] | its];
         }
-        let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] }, result_shares);
+        let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret, Origin::RESULT) } else { [0; 3] }, result_shares);
         if sig.handler.is_some() && ret.generics() != 0 {
             let held = source(0, TOP) | source(0, DEEP);
             let owned = if sig.ambient & ALLOC == 0 { source(0, OWNED) | held } else { 0 };
@@ -831,7 +837,7 @@ impl Builder<'_> {
         let mut item = [0; 3];
         if let Some(t) = item_ty {
             let each = self.shape(&cx, t);
-            item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t) } else { [0; 3] }, true);
+            item = sink(&each, None, if each.explicit & VIEWS != 0 { self.unable(sig, generics, t, Origin::RESULT) } else { [0; 3] }, true);
             result = [all & REGIONS, all, item[0] | item[1] | item[2]];
         }
         let widened = |s: Sink, of: &Shape, set: u32| {
