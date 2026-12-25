@@ -1,0 +1,33 @@
+func @f(v0: ptr, v1: ptr, v2: i64, v3: i64) -> i64 {
+b0:
+  v4 = iconst.i64 1
+  jump b1(v3, v3)
+b1(v5: i64, v6: i64):
+  v7 = addr v0 + v5 * 4 + 0
+  v8 = load.i16 v7 + 0 align 2
+  v9 = zext.i64 v8
+  v10 = add v6, v9
+  v11 = addr v0 + v5 * 4 + 0
+  v12 = load.i16 v11 + 2 align 2
+  v13 = sext.i64 v12
+  v14 = add v10, v13
+  v15 = add v5, v4
+  v16 = cmp.ult v15, v2
+  br v16, b1(v15, v10), b2
+b2:
+  ret v14
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 -36028247271538560
+  store v1, v0 + 296 align 8
+  v2 = iconst.ptr 0
+  v3 = iconst.i64 106
+  v4 = blackbox v3
+  v5 = iconst.i64 0
+  v6 = call @f(v0, v2, v4, v5)
+  ret v6
+}
+
+entry @main
