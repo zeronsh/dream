@@ -389,6 +389,7 @@ fn as_gnu_writes_it(line: &str) -> String {
     }
     let Some((before, place)) = line.split_once('[') else { return line.into() };
     let Some((place, after)) = place.split_once(']') else { return line.into() };
+    let before = before.strip_suffix("ds:").unwrap_or(before);
     let terms = place.replace(" + ", "+").replace(" - ", "-");
     let scaled = |term: &str| match term.split_once('*') {
         Some((scale, index)) if scale.starts_with(|c: char| c.is_ascii_digit()) => format!("{index}*{scale}"),
