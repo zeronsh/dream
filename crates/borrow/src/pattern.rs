@@ -94,7 +94,7 @@ impl<'a> Checker<'a> {
                 }
                 let given = self.item_given_by(q.ty);
                 for x in &self.b.pat_lists[items] {
-                    let val = self.items_of(pl.val, q.ty, self.b.pats[*x].ty);
+                    let val = self.items_for(*x, pl.val, q.ty);
                     let item = self.behind_a_place(Place { val, ..pl }, val, given, true);
                     self.bind(*x, item, !given.is_some_and(is_lent));
                 }

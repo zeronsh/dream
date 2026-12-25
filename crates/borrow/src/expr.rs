@@ -1069,7 +1069,7 @@ impl<'a> Checker<'a> {
                 };
                 self.runs_within(v, self.ty(iter), iter);
                 held.val = v;
-                item.val = self.items_of(v, self.ty(iter), self.b.pats[pat].ty);
+                item.val = self.items_for(pat, v, self.ty(iter));
             }
         }
         self.s.state.declare(cell, held);
@@ -1156,6 +1156,10 @@ impl<'a> Checker<'a> {
             }
         }
         self.expr(iter)
+    }
+    pub fn items_for(&mut self, pat: PatId, v: Val, t: Ty) -> Val {
+        let lent = self.item_given_by(t).filter(|t| crate::pattern::is_lent(*t));
+        self.items_of(v, t, lent.unwrap_or(self.b.pats[pat].ty))
     }
     pub fn items_of(&mut self, v: Val, t: Ty, item: Ty) -> Val {
         let views = if matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..)) { v.deep } else { v.views(&mut self.s.sets) };

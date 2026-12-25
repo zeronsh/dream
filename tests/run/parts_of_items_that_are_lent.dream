@@ -1,0 +1,28 @@
+use std.alloc.Heap
+
+struct Pair { words: Vec<u64>, count: u64 }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var pairs: Vec<Pair> = [Pair { words: [8, 33], count: 1 }, Pair { words: [12, 53], count: 1 }]
+    match pairs.iter_mut() {
+        [Pair { mut words, .. }, Pair { words: others, mut count }] => {
+            words.push(others[0])
+            count = 9
+        }
+        _ => {}
+    }
+    pairs.push(Pair { words: [1], count: 2 })
+    match pairs.iter_mut() {
+        [mut first, _, Pair { mut words, .. }] => {
+            first.count = 4
+            words.push(first.words[0])
+        }
+        _ => {}
+    }
+    for Pair { mut words, count } in pairs.iter_mut() {
+        words.push(count)
+    }
+    pairs.reverse()
+    for p in pairs { Out.println("{p.words:?} {p.count}") }
+}
