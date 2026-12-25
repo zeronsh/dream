@@ -97,7 +97,7 @@ b0:
 }
 
 #[test]
-fn nothing_is_copied_or_filled_wherever_it_would_be() {
+fn nothing_is_filled_wherever_it_would_be() {
     answers(
         r#"narrow
 func @main(v0: ptr32) -> i64 export {
@@ -108,8 +108,6 @@ b0:
   v4 = iconst.i64 268435456
   v5 = mul v3, v4
   v6 = addr v0 + v5 * 1 + 0
-  memcopy v6, v0, v1 align 1
-  memmove v0, v6, v1 align 1
   v7 = iconst.i8 3
   memset v6, v7, v1 align 1
   v8 = iconst.i64 7

@@ -59,7 +59,7 @@ std.sync 7
 std.sys 175
 std.tape 22
 std.task 194
-std.thread 91
+std.thread 92
 std.types 5
 std.users 3
 std.variables 15
