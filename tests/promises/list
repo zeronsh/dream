@@ -300,6 +300,8 @@ keeps std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
 moves actor.mail.Mailbox<M>.receive by packages/actor/src/actor/mail.dream
 moves actor.mail.Mailbox<M>.take_first by packages/actor/src/actor/mail.dream
 moves actor.take_pending by packages/actor/src/actor.dream
+moves std.lock.Lock by tests/run/generic_functions_over_what_hands_out_values.dream
+moves std.task.Channel by tests/run/generic_functions_over_what_hands_out_values.dream
 moves std.task.Channel<T>.receive by tests/run/buffers_through_channels.dream
 moves std.task.Channel<T>.receive_now by std/task.dream
 moves std.task.Channel<T>.take_one by std/task.dream
