@@ -248,7 +248,7 @@ impl<'a> Fcx<'a> {
         }
         let d = Diag::error("E0303", span, format!("this call can fail with {}, which is not handled", names.join(" or ")));
         let file = self.cx.sm.file(self.ast.file.0);
-        let after = file.text.get(span.hi.saturating_sub(file.base) as usize..).unwrap_or("");
+        let after = if span.is_made() { "" } else { file.text.get((self.cx.sm.settled_span(span).hi - file.base) as usize..).unwrap_or("") };
         let of_a_result = [".unwrap()", ".expect(", ".unwrap_or", ".is_ok", ".is_err", ".map_err(", ".ok()"].iter().find(|m| after.starts_with(**m));
         let looked_at = after.trim_start().trim_start_matches(['{', ' ', '\n']);
         let as_result = ["Ok(", "Err(", "is Ok", "is Err"].iter().any(|m| looked_at.starts_with(m));

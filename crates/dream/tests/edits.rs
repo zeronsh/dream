@@ -1691,7 +1691,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 35] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 36] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1952,6 +1952,10 @@ fn main() {}
     "a type stands behind its trait for the first time",
     "trait Shape {\n    fn area(self) -> i64\n    fn name(self) -> str\n}\nstruct Square { a: i64 }\nimpl Shape for Square {\n    fn area(self) -> i64 { self.a * self.a }\n    fn name(self) -> str { \"square\" }\n}\nstruct Strip { a: i64 }\nimpl Shape for Strip {\n    fn area(self) -> i64 { self.a }\n    fn name(self) -> str { \"strip\" }\n}\n\nfn total(all: Vec<any Shape>) -> i64 {\n    var sum = 0\n    for x in all { sum += x.area() }\n    sum\n}\n\nfn show(all: Vec<any Shape>)\n    needs Out\n{\n    for x in all { Out.println(x.name()) }\n}\n\nfn main()\n    needs Out, Alloc\n{\n    let all: Vec<any Shape> = [Square { a: 2 }, Square { a: 3 }]\n    show(all)\n    Out.println(\"{total(all)}\")\n}\n",
     "trait Shape {\n    fn area(self) -> i64\n    fn name(self) -> str\n}\nstruct Square { a: i64 }\nimpl Shape for Square {\n    fn area(self) -> i64 { self.a * self.a }\n    fn name(self) -> str { \"square\" }\n}\nstruct Strip { a: i64 }\nimpl Shape for Strip {\n    fn area(self) -> i64 { self.a }\n    fn name(self) -> str { \"strip\" }\n}\n\nfn total(all: Vec<any Shape>) -> i64 {\n    var sum = 0\n    for x in all { sum += x.area() }\n    sum\n}\n\nfn show(all: Vec<any Shape>)\n    needs Out\n{\n    for x in all { Out.println(x.name()) }\n}\n\nfn main()\n    needs Out, Alloc\n{\n    let all: Vec<any Shape> = [Square { a: 2 }, Strip { a: 3 }]\n    show(all)\n    Out.println(\"{total(all)}\")\n}\n",
+), (
+    "what stands behind a call that can fail is read from the text",
+    "fn owner(name: str) -> u32\n    fails String\n    needs Alloc\n{\n    if name.len > 3 { fail name.to_string() }\n    7\n}\n\ntest \"owners\" {\n    expect try owner(\"nobody\") is Err(_)\n}\n\nfn main() {}\n",
+    "fn owner(name: str) -> u32\n    fails String\n    needs Alloc\n{\n    if name.len > 3 { fail name.to_string() }\n    7\n}\n\ntest \"owners\" {\n    expect owner(\"nobody\") is Err(_)\n}\n\nfn main() {}\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
