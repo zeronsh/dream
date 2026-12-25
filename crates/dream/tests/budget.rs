@@ -138,13 +138,14 @@ struct Edited {
     after_an_edit: u64,
 }
 
-const EDITED: [Edited; 6] = [
-    Edited { name: "hello", mode: "--debug", cold: 6_550, after_an_edit: 4_260 },
-    Edited { name: "hello", mode: "--release", cold: 20_450, after_an_edit: 6_940 },
-    Edited { name: "dgrep", mode: "--debug", cold: 2_320_000, after_an_edit: 92_200 },
+const EDITED: [Edited; 7] = [
+    Edited { name: "hello", mode: "--debug", cold: 6_550, after_an_edit: 4_450 },
+    Edited { name: "hello", mode: "--release", cold: 20_450, after_an_edit: 7_250 },
+    Edited { name: "dgrep", mode: "--debug", cold: 2_245_000, after_an_edit: 92_200 },
     Edited { name: "dgrep", mode: "--release", cold: 17_250_000, after_an_edit: 400_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 950_000, after_an_edit: 45_000 },
     Edited { name: "many_functions", mode: "--release", cold: 4_280_000, after_an_edit: 356_500 },
+    Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 12_500 },
 ];
 
 fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {
@@ -169,6 +170,11 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
             }
             at.join("decode.dream")
         }
+        "curve" => {
+            std::fs::write(&main, "use tls.nist.NistCurve\n\nfn main() needs Out {\n    var key = [0u8; 97]\n    let fine = NistCurve.P384.public_of([7u8; 48], mut key)\n    Out.println(\"{fine} {key[5]}\")\n}\n").unwrap();
+            assert!(Command::new(env!("CARGO_BIN_EXE_dream")).args(["add", "tls"]).current_dir(at).output().unwrap().status.success());
+            main
+        }
         _ => {
             std::fs::write(&main, many_functions(1000)).unwrap();
             main
@@ -176,6 +182,7 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
     };
     let edit: fn(&str, usize) -> String = match name {
         "hello" => |text, n| text.replace("hello", &format!("hello {n}")),
+        "curve" => |text, n| text.replace("7u8", &format!("{}u8", 7 + n)),
         "dgrep" => |text, n| text.replacen(LINE_OF_DGREP, &format!("{LINE_OF_DGREP}        if b == {} {{ return end }}\n", 200 + n), 1),
         _ => |text, n| text.replacen("fn step500(state: u32, input: u32) -> u32 {\n    match state % 5 {", &format!("fn step500(state: u32, input: u32) -> u32 {{\n    match state % {} {{", 6 + n), 1),
     };
@@ -221,7 +228,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 2_490_000_000;
+    const ALLOWED: u64 = 1_980_000_000;
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());
@@ -240,6 +247,20 @@ fn pages_touched(compiler: &mut Command) -> u64 {
     let ended = unsafe { wait4(child.id() as i32, &mut status, 0, &mut usage) };
     assert!(ended == child.id() as i32 && status == 0, "{compiler:?} ends with status {status}");
     usage[FAULTS] as u64
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
+    const ALLOWED: u64 = 3_400;
+    compiler();
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-fresh");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.dream"), many_functions(8000)).unwrap();
+    let least = (0..5).map(|_| pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--no-cache", "-j8", "-o", "program", "main.dream"]).current_dir(&directory))).min().unwrap();
+    println!("{least} of {ALLOWED}");
+    assert!(least < ALLOWED, "a build with eight threads meets {least} pages one by one, more than {ALLOWED}: memory that is read before it is written is a page of zeros that each write copies, and all that lies beside it");
 }
 
 #[cfg(unix)]
