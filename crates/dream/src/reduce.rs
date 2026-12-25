@@ -40,17 +40,25 @@ struct Trial {
     patience: Duration,
 }
 
-fn copy(from: &Path, to: &Path, room: &mut u64) -> std::io::Result<()> {
+fn unless_forbidden<T>(done: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match done {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(None),
+        done => done.map(Some),
+    }
+}
+
+fn copy(from: &Path, to: &Path, scratch: &Path, room: &mut u64) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
+    let Some(entries) = unless_forbidden(std::fs::read_dir(from))? else { return Ok(()) };
+    for entry in entries {
         let entry = entry?;
         let (kind, name) = (entry.file_type()?, entry.file_name());
-        if kind.is_dir() && !LEFT_OUT.iter().any(|b| name == *b) {
-            copy(&entry.path(), &to.join(&name), room)?;
+        if kind.is_dir() && !LEFT_OUT.iter().any(|b| name == *b) && !dream_base::system::whole(&entry.path()).is_ok_and(|p| p == scratch) {
+            copy(&entry.path(), &to.join(&name), scratch, room)?;
         } else if kind.is_file() {
             let size = entry.metadata()?.len();
             *room = room.checked_sub(size).ok_or_else(|| std::io::Error::other("the directory of the program is too large to copy: put the program into a directory of its own"))?;
-            std::fs::copy(entry.path(), to.join(&name))?;
+            unless_forbidden(std::fs::copy(entry.path(), to.join(&name)))?;
         }
     }
     Ok(())
@@ -284,8 +292,10 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
 fn reduce(o: &Options, text: &str, name: &Path, home: &Path, command: Vec<OsString>, scratch: &Path) -> Result<(String, String), String> {
     let began = Instant::now();
     let places: Vec<PathBuf> = (0..AT_ONCE).map(|i| scratch.join(i.to_string())).collect();
+    std::fs::create_dir_all(scratch).map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
+    let whole = dream_base::system::whole(scratch).map_err(|e| format!("cannot find {}: {e}", scratch.display()))?;
     for p in &places {
-        copy(home, p, &mut MOST_COPIED.clone()).map_err(|e| format!("cannot copy {}: {e}", home.display()))?;
+        copy(home, p, &whole, &mut MOST_COPIED.clone()).map_err(|e| format!("cannot copy {}: {e}", home.display()))?;
     }
     let first = run_in(&places[0], &command, LONGEST)?;
     let patience = LEAST_WAIT.max(began.elapsed() * 10);

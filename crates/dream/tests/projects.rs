@@ -574,3 +574,16 @@ fn what_new_writes_is_formatted() {
     assert_eq!(succeeds(&dir, &["fmt", "--check", "hello", "numbers"]), "");
     assert_eq!(succeeds(&dir.join("hello"), &["run"]), "Hello, world!\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn reduce_works_beside_folders_that_nobody_may_read_and_in_the_folder_for_passing_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = fresh("reduced");
+    std::fs::write(dir.join("bad.dream"), "fn main() {\n    let x = missing\n}\n\nfn other() {}\n").unwrap();
+    std::fs::create_dir(dir.join("locked")).unwrap();
+    std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0)).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["reduce", "bad.dream", "--", "dream", "check", "bad.dream"]).current_dir(&dir).env("TMPDIR", &dir).output().unwrap();
+    std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("other"), "{o:?}");
+}
