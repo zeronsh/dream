@@ -524,3 +524,32 @@ b2:
         agree(m.clone(), main, bytes).unwrap();
     }
 }
+
+#[test]
+fn a_vector_is_extended_or_repeated_by_the_load_that_reads_it() {
+    let text = r#"
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i16x4 v0 + 0 align 2
+  v2 = load.i16x4 v0 + 8 align 2
+  v3 = load.f32 v0 + 16 align 4
+  v4 = load.i8 v0 + 20 align 1
+  v5 = sext.i32x4 v1
+  v6 = zext.i32x4 v2
+  v7 = mul v5, v6
+  store v7, v0 + 32 align 4
+  v8 = splat.f32x4 v3
+  store v8, v0 + 48 align 4
+  v9 = sext.i64 v4
+  ret v9
+}
+"#;
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    agree(m.clone(), main, (0..64).map(|i| (i * 37 + 11) as u8).collect()).unwrap();
+    let bytes = assembled(&m, main, 64).unwrap();
+    let has = |code: &[u8]| bytes.windows(code.len()).any(|w| w == code);
+    for joined in [&[0xfd, 3, 1][..], &[0xfd, 4, 1], &[0xfd, 9, 2], &[0x30, 0]] {
+        assert!(has(joined), "{joined:x?} is missing");
+    }
+}

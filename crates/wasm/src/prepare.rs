@@ -6,7 +6,7 @@ use dream_ir::{BinOp, Block, Builder, CastOp, Cc, Def, Function, Hint, Inst, Ins
 use crate::pairs::join_products;
 use crate::module::Options;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const LARGEST_VECTOR: u32 = 16;
 const FEWEST_TABLE_CASES: usize = 4;
@@ -37,8 +37,47 @@ pub fn prepare(f: &Function, options: &Options) -> Function {
     count_from_the_lowest(&mut f, options.first_address() as i64);
     join_products(&mut f, options.features.has(Feature::RelaxedSimd));
     remove_dead(&mut f);
+    extend_where_it_is_loaded(&mut f);
     f.compact();
     f
+}
+
+pub fn extends_a_load(f: &Function, op: &Inst) -> Option<Value> {
+    let from = match *op {
+        Inst::Cast(CastOp::Zext | CastOp::Sext, to, a) if to.is_vector() => (f.ty(a).bytes() == 8 && to.scalar_bytes() == 2 * f.ty(a).scalar_bytes()).then_some(a)?,
+        Inst::Cast(CastOp::Sext, _, a) => a,
+        Inst::Cast(CastOp::Zext, Type::I64, a) => a,
+        Inst::Splat(_, a) => a,
+        _ => return None,
+    };
+    (f.ty(from).scalar() != Type::B1 && matches!(f.def_inst(from), Some(Inst::Load(..)))).then_some(from)
+}
+
+fn extend_where_it_is_loaded(f: &mut Function) {
+    let mut uses = vec![0u32; f.values.len()];
+    for b in f.blocks.iter() {
+        for &i in &b.insts {
+            f.operands(&f.insts[i].op, |v| uses[v.0 as usize] += 1);
+        }
+        f.term_operands(&b.term, |v| uses[v.0 as usize] += 1);
+    }
+    let joins = |f: &Function, i: InstId| {
+        let from = extends_a_load(f, &f.insts[i].op)?;
+        let Def::Inst(load, _) = f.values[from].def else { return None };
+        (uses[from.0 as usize] == 1).then_some(load)
+    };
+    for b in f.blocks.ids() {
+        let insts = &f.blocks[b].insts;
+        let mut behind: HashMap<InstId, InstId> = insts.iter().filter_map(|i| Some((joins(f, *i)?, *i))).collect();
+        if behind.is_empty() {
+            continue;
+        }
+        let here: HashSet<InstId> = insts.iter().copied().collect();
+        behind.retain(|load, _| here.contains(load));
+        let moved: HashSet<InstId> = behind.values().copied().collect();
+        let insts = std::mem::take(&mut f.blocks[b].insts);
+        f.blocks[b].insts = insts.into_iter().filter(|i| !moved.contains(i)).flat_map(|i| [Some(i), behind.get(&i).copied()]).flatten().collect();
+    }
 }
 
 fn lower_switches(f: &mut Function) {

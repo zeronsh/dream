@@ -2,6 +2,7 @@ use crate::code::{Code, Fun, Num, Op, Var};
 use crate::helpers::Helper;
 use crate::module::Options;
 use crate::op::*;
+use crate::prepare::extends_a_load;
 use crate::shape::Shape;
 use dream_base::{IndexVec, List, Span};
 use dream_cpu::Feature;
@@ -687,12 +688,18 @@ impl Arrange<'_, '_> {
             return;
         }
         let Some(k) = self.position(i) else { return };
-        if self.s.left[v] != 0 || n.count != 1 || depth > DEEPEST_TREE || !self.can_move(k, order_of(&n.op)) {
+        if self.s.left[v] != 0 || n.count != 1 || depth > DEEPEST_TREE || !self.can_move(k, order_of(&n.op)) || self.leaves_its_load(&n.op) {
             return;
         }
         self.placed[k] = true;
         self.s.place[v] = if self.s.uses[v] == 1 { Place::Stack } else { Place::Tee };
         self.operands(&n.op, depth + 1);
+    }
+    fn leaves_its_load(&mut self, op: &Inst) -> bool {
+        let f = self.s.f;
+        let Some(from) = extends_a_load(f, op).filter(|v| self.s.left[*v] == 1) else { return false };
+        let Def::Inst(i, _) = f.values[from].def else { return false };
+        self.position(i).is_some_and(|k| !self.can_move(k, order_of(&f.insts[i].op)))
     }
     fn can_move(&mut self, k: usize, order: Order) -> bool {
         let placed = &self.placed;
