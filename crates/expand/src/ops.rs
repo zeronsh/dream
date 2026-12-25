@@ -9,6 +9,28 @@ use std::cmp::Ordering;
 use std::fmt::Write;
 use std::rc::Rc;
 
+fn differ(op: BinOp, a: i128, b: i128, r: i128) -> IntTys {
+    let small = i8::MIN as i128..=i8::MAX as i128;
+    let narrowest = IntTy::I8.bits() as i128;
+    match op {
+        BinOp::Shl | BinOp::WShl | BinOp::Shr | BinOp::WShr => {
+            if a >= 0 && r <= *small.end() && (0..narrowest).contains(&b) {
+                return IntTys::NONE;
+            }
+            IntTys::which(|t| {
+                let by = b & (t.bits() as i128 - 1);
+                let there = if matches!(op, BinOp::Shl | BinOp::WShl) { t.truncate(a << by) } else { a >> by };
+                !t.holds(a) || matches!(op, BinOp::Shl | BinOp::Shr) && by != b || there != r
+            })
+        }
+        BinOp::SAdd | BinOp::SSub => {
+            let exact = if op == BinOp::SAdd { a + b } else { a - b };
+            IntTys::which(|t| !t.holds(a) || !t.holds(b) || exact.clamp(t.min(), t.max()) != r)
+        }
+        _ => IntTys::too_small(a).and(IntTys::too_small(b)).and(IntTys::too_small(r)),
+    }
+}
+
 impl Evaluator<'_> {
     pub fn unary(&mut self, op: UnOp, v: Value) -> R<Value> {
         Ok(match (op, v) {
@@ -19,8 +41,9 @@ impl Evaluator<'_> {
                 if !i.ty.holds(r) {
                     return self.trapped(format!("-{} overflows {}", i.wide(), i.ty.name()));
                 }
-                Value::typed(r, i.ty)
+                if i.ty == IntTy::Lit { Value::open(r, i.differs_in) } else { Value::typed(r, i.ty) }
             }
+            (UnOp::BitNot, Value::Int(i)) if i.ty == IntTy::Lit => Value::open(!i.wide(), i.differs_in.and(IntTys::which(|t| !t.signed() || !t.holds(i.wide())))),
             (UnOp::BitNot, Value::Int(i)) => Value::typed(i.ty.truncate(!i.wide()), i.ty),
             (_, v) => {
                 let what = v.describe();
@@ -84,7 +107,22 @@ impl Evaluator<'_> {
         if x.ty != y.ty && x.ty != FloatTy::Lit && y.ty != FloatTy::Lit {
             return self.trapped(format!("`{}` needs two values of one type, found {} and {}", op.as_str(), x.ty.name(), y.ty.name()));
         }
+        if ty == FloatTy::F32 && (x.differs_in_f32 || y.differs_in_f32) {
+            return self.computed_otherwise(FloatTy::Lit.name(), ty.name());
+        }
         let (a, b) = (Float::new(x.v, ty).v, Float::new(y.v, ty).v);
+        if ty == FloatTy::Lit
+            && let Some((wide, short)) = match op {
+                BinOp::Add => Some((a + b, a as f32 + b as f32)),
+                BinOp::Sub => Some((a - b, a as f32 - b as f32)),
+                BinOp::Mul => Some((a * b, a as f32 * b as f32)),
+                BinOp::Div => Some((a / b, a as f32 / b as f32)),
+                BinOp::Rem => Some((a % b, a as f32 % b as f32)),
+                _ => None,
+            }
+        {
+            return Ok(Value::Float(Float { v: wide, ty, differs_in_f32: x.differs_in_f32 || y.differs_in_f32 || (wide as f32).to_bits() != short.to_bits() && !wide.is_nan() }));
+        }
         Ok(match op {
             BinOp::Eq => Value::Bool(a == b),
             BinOp::Ne => Value::Bool(a != b),
@@ -107,6 +145,11 @@ impl Evaluator<'_> {
         let ty = if shift { x.ty } else { ty };
         if !shift && x.ty != y.ty && x.ty != IntTy::Lit && y.ty != IntTy::Lit {
             return self.trapped(format!("`{}` needs two values of one type, found {} and {}", op.as_str(), x.ty.name(), y.ty.name()));
+        }
+        for one in [x, y] {
+            if one.ty == IntTy::Lit && one.differs_in.has(ty) {
+                return self.computed_otherwise(one.ty.name(), ty.name());
+            }
         }
         let (a, b) = (x.wide(), y.wide());
         let r = match op {
@@ -152,7 +195,10 @@ impl Evaluator<'_> {
         if !ty.holds(r) {
             return self.trapped(format!("{a} {} {b} overflows {}", op.as_str(), ty.name()));
         }
-        Ok(Value::typed(r, ty))
+        Ok(if ty == IntTy::Lit { Value::open(r, if shift { x.differs_in } else { x.differs_in.and(y.differs_in) }.and(differ(op, a, b, r))) } else { Value::typed(r, ty) })
+    }
+    fn computed_otherwise<T>(&mut self, before: &str, now: &str) -> R<T> {
+        self.trapped(format!("this number was computed as {before}, and only then was it known to be {now}, which gives another number: write the type where its variable begins, `var x: {now} = ..`"))
     }
 
     pub fn cast(&mut self, v: Value, t: &TyLite) -> R<Value> {
@@ -178,9 +224,13 @@ impl Evaluator<'_> {
                 if !to.holds(i.wide()) {
                     return self.trapped(format!("{} does not fit in {}", i.wide(), to.name()));
                 }
+                if i.differs_in.has(*to) {
+                    return self.computed_otherwise(i.ty.name(), to.name());
+                }
                 Value::typed(i.wide(), *to)
             }
             (Value::Int(i), TyLite::Float(to)) if i.ty == IntTy::Lit => Value::float(i.wide() as f64, *to),
+            (Value::Float(f), TyLite::Float(FloatTy::F32)) if f.ty == FloatTy::Lit && f.differs_in_f32 => return self.computed_otherwise(f.ty.name(), FloatTy::F32.name()),
             (Value::Float(f), TyLite::Float(to)) if f.ty == FloatTy::Lit => Value::float(f.v, *to),
             (Value::List(l), TyLite::List(el)) if **el == TyLite::Code => Value::List(List { code: true, ..l }),
             (Value::List(mut l), TyLite::List(el)) if el.matters() => {

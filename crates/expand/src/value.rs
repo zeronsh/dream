@@ -93,11 +93,39 @@ impl IntTy {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+const GIVEN: [IntTy; 10] = [IntTy::I8, IntTy::I16, IntTy::I32, IntTy::I64, IntTy::Isize, IntTy::U8, IntTy::U16, IntTy::U32, IntTy::U64, IntTy::Usize];
+const HELD_BY_ALL: std::ops::RangeInclusive<i128> = 0..=i8::MAX as i128;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct IntTys(u16);
+impl IntTys {
+    pub const NONE: IntTys = IntTys(0);
+    pub fn has(self, t: IntTy) -> bool {
+        self.0 >> t as u16 & 1 != 0
+    }
+    pub fn and(self, other: IntTys) -> IntTys {
+        IntTys(self.0 | other.0)
+    }
+    pub fn which(mut is_one: impl FnMut(IntTy) -> bool) -> IntTys {
+        IntTys(GIVEN.iter().filter(|t| is_one(**t)).fold(0, |all, t| all | 1 << *t as u16))
+    }
+    pub fn too_small(v: i128) -> IntTys {
+        if HELD_BY_ALL.contains(&v) { IntTys::NONE } else { IntTys::which(|t| !t.holds(v)) }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Int {
     pub bits: i64,
     pub ty: IntTy,
+    pub differs_in: IntTys,
 }
+impl PartialEq for Int {
+    fn eq(&self, other: &Int) -> bool {
+        self.bits == other.bits && self.ty == other.ty
+    }
+}
+impl Eq for Int {}
 impl Int {
     #[inline]
     pub fn wide(self) -> i128 {
@@ -131,10 +159,11 @@ impl FloatTy {
 pub struct Float {
     pub v: f64,
     pub ty: FloatTy,
+    pub differs_in_f32: bool,
 }
 impl Float {
     pub fn new(v: f64, ty: FloatTy) -> Float {
-        Float { v: if ty == FloatTy::F32 { v as f32 as f64 } else { v }, ty }
+        Float { v: if ty == FloatTy::F32 { v as f32 as f64 } else { v }, ty, differs_in_f32: false }
     }
     pub fn bits(self) -> Value {
         if self.ty == FloatTy::F32 { Value::typed((self.v as f32).to_bits() as i128, IntTy::U32) } else { Value::typed(self.v.to_bits() as i128, IntTy::U64) }
@@ -671,13 +700,16 @@ impl Value {
         }
     }
     pub fn int(v: i64) -> Value {
-        Value::Int(Int { bits: v, ty: IntTy::Lit })
+        Value::Int(Int { bits: v, ty: IntTy::Lit, differs_in: IntTys::NONE })
     }
     pub fn usize(v: usize) -> Value {
-        Value::Int(Int { bits: v as i64, ty: IntTy::Usize })
+        Value::Int(Int { bits: v as i64, ty: IntTy::Usize, differs_in: IntTys::NONE })
     }
     pub fn typed(v: i128, ty: IntTy) -> Value {
-        Value::Int(Int { bits: v as i64, ty })
+        Value::Int(Int { bits: v as i64, ty, differs_in: IntTys::NONE })
+    }
+    pub fn open(v: i128, differs_in: IntTys) -> Value {
+        Value::Int(Int { bits: v as i64, ty: IntTy::Lit, differs_in })
     }
     pub fn float(v: f64, ty: FloatTy) -> Value {
         Value::Float(Float::new(v, ty))

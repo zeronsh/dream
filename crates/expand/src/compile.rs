@@ -6,7 +6,7 @@ use dream_ast::token::TokenKind;
 use dream_ast::*;
 use dream_base::written::base_name;
 use dream_base::{List as Range, Span, Symbol, sym};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 pub type N = u32;
@@ -34,6 +34,13 @@ impl TyLite {
     }
     fn element(&self) -> TyLite {
         if let TyLite::List(t) = self { TyLite::clone(t) } else { TyLite::Any }
+    }
+    fn is_of_numbers(&self) -> bool {
+        match self {
+            TyLite::Int(_) | TyLite::Float(_) => true,
+            TyLite::List(t) | TyLite::Option(t) => t.is_of_numbers(),
+            _ => false,
+        }
     }
     fn adt(&self) -> Option<AdtId> {
         match self {
@@ -166,8 +173,24 @@ pub struct Src<'s> {
     pub toks: &'s [Token],
 }
 
+type Name = (Symbol, u32);
+
+#[derive(Default)]
+struct Later {
+    known: dream_base::FxHashMap<Name, TyLite>,
+    found: dream_base::FxHashMap<Name, TyLite>,
+}
+
+fn is_shift(op: BinOp) -> bool {
+    matches!(op, BinOp::Shl | BinOp::Shr | BinOp::WShl | BinOp::WShr)
+}
+fn is_test(op: BinOp) -> bool {
+    matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or | BinOp::Implies)
+}
+
 struct Ctx {
     names: Vec<(Symbol, u32)>,
+    open: dream_base::FxHashMap<u32, Name>,
     slots: u32,
     nodes: Vec<Node>,
     spans: Vec<Span>,
@@ -180,7 +203,7 @@ struct Ctx {
 }
 impl Ctx {
     fn new(owned: bool) -> Ctx {
-        Ctx { names: vec![], slots: 0, nodes: vec![], spans: vec![], owned, captures: vec![], tys: Default::default(), labels: vec![], next_label: 0, yields: false }
+        Ctx { names: vec![], open: Default::default(), slots: 0, nodes: vec![], spans: vec![], owned, captures: vec![], tys: Default::default(), labels: vec![], next_label: 0, yields: false }
     }
 }
 
@@ -210,6 +233,7 @@ pub struct Compiler<'c, 'w> {
     fails: Vec<AdtId>,
     names: crate::settle::Names,
     inner_quote: usize,
+    later: Rc<RefCell<Later>>,
 }
 
 #[derive(Clone, Copy)]
@@ -222,14 +246,28 @@ enum Target {
 
 impl<'c, 'w> Compiler<'c, 'w> {
     pub fn new(ev: &'c mut Evaluator<'w>, module: ModId) -> Compiler<'c, 'w> {
-        Compiler { ev, module, self_ty: None, self_head: None, cx: vec![Ctx::new(false)], want: TyLite::Any, guessing: 0, hints: vec![], ret: TyLite::Any, fails: vec![], names: Default::default(), inner_quote: 0 }
+        Compiler { ev, module, self_ty: None, self_head: None, cx: vec![Ctx::new(false)], want: TyLite::Any, guessing: 0, hints: vec![], ret: TyLite::Any, fails: vec![], names: Default::default(), inner_quote: 0, later: Default::default() }
     }
 
-    pub fn function(ev: &'c mut Evaluator<'w>, r: ItemRef) -> Rc<Func> {
+    pub fn function(ev: &mut Evaluator<'w>, r: ItemRef) -> Rc<Func> {
+        const MOST_ROUNDS: u32 = 16;
+        let later: Rc<RefCell<Later>> = Default::default();
+        for _ in 1..MOST_ROUNDS {
+            let f = Compiler::function_once(ev, r, later.clone());
+            let Later { known, found } = &mut *later.borrow_mut();
+            if found.is_empty() {
+                return f;
+            }
+            known.extend(found.drain());
+        }
+        Compiler::function_once(ev, r, later)
+    }
+    fn function_once(ev: &'c mut Evaluator<'w>, r: ItemRef, later: Rc<RefCell<Later>>) -> Rc<Func> {
         let world = ev.world;
         let ast = world.ast(r);
         let item = &ast.items[r.item];
         let mut c = Compiler::new(ev, ModId(r.file));
+        c.later = later;
         if let Some(i) = world.impl_of(r)
             && let ItemKind::Impl { generics, ty, .. } = ast.items[i.item].kind
         {
@@ -479,23 +517,58 @@ impl<'c, 'w> Compiler<'c, 'w> {
             _ => TyLite::Any,
         }
     }
+    fn settle(&mut self, n: N, t: &TyLite) {
+        if !t.is_of_numbers() {
+            return;
+        }
+        let last = self.cx.len() - 1;
+        let list = |b: N| vec![(b, TyLite::List(Rc::new(t.clone())))];
+        let same = |of: &[N]| of.iter().map(|x| (*x, t.clone())).collect::<Vec<_>>();
+        let (cx, slot) = match &self.cx[last].nodes[n as usize] {
+            Node::Local(s) => (last, *s),
+            Node::Up(d, s) => (last - *d as usize, *s),
+            inner => {
+                let parts = match inner {
+                    Node::Index(b, _) => list(*b),
+                    Node::Unary(UnOp::Neg | UnOp::BitNot, x) => same(&[*x]),
+                    Node::Binary(op, x, _) if is_shift(*op) => same(&[*x]),
+                    Node::Binary(op, x, y) if !is_test(*op) => same(&[*x, *y]),
+                    Node::If(_, x, Some(y)) => same(&[*x, *y]),
+                    Node::Block { tail: Some(x), .. } => same(&[*x]),
+                    Node::Match(_, arms, _) => same(&arms.iter().map(|a| a.body).collect::<Vec<_>>()),
+                    Node::Variant { adt: AdtId::OPTION, args, .. } if let TyLite::Option(of) = t => args.iter().map(|x| (*x, TyLite::clone(of))).collect(),
+                    Node::List(xs) if let TyLite::List(of) = t => xs.iter().map(|x| (*x, TyLite::clone(of))).collect(),
+                    _ => return,
+                };
+                return parts.into_iter().for_each(|(x, t)| self.settle(x, &t));
+            }
+        };
+        if let Some(name) = self.cx[cx].open.remove(&slot) {
+            self.later.borrow_mut().found.insert(name, t.clone());
+        }
+    }
     fn coerced(&mut self, n: N, t: TyLite) -> N {
         if !t.matters() {
             return n;
         }
+        self.settle(n, &t);
         let c = self.cur();
         if let (Node::Const(Value::Int(i)), TyLite::Int(to)) = (&c.nodes[n as usize], &t)
             && i.ty == IntTy::Lit
             && to.holds(i.wide())
         {
-            c.nodes[n as usize] = Node::Const(Value::Int(Int { bits: i.bits, ty: *to }));
+            c.nodes[n as usize] = Node::Const(Value::Int(Int { ty: *to, ..*i }));
             return n;
         }
         let s = c.spans[n as usize];
         self.push(Node::Coerce(n, t), s)
     }
     fn numbered(&mut self, n: N, t: &TyLite) -> N {
-        if matches!(t, TyLite::Int(_)) { self.coerced(n, t.clone()) } else { n }
+        if matches!(t, TyLite::Int(_)) {
+            return self.coerced(n, t.clone());
+        }
+        self.settle(n, t);
+        n
     }
     fn typed(&mut self, slot: u32, t: TyLite) {
         if t != TyLite::Any {
@@ -598,7 +671,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
         let tys: Vec<TyLite> = params.iter().map(|p| Compiler::new(self.ev, ModId(r.file)).ty(Src { ast, toks: &ast.tokens }, p.ty)).collect();
         let args = src.ast.args[l].iter().enumerate().map(|(i, a)| {
             let at = if a.name.sym == sym::EMPTY { Some(i) } else { params.iter().position(|p| p.name.sym == a.name.sym) };
-            let node = self.expr_as(src, a.value, at.and_then(|i| tys.get(i)).unwrap_or(&TyLite::Any));
+            let t = at.and_then(|i| tys.get(i)).unwrap_or(&TyLite::Any);
+            let node = self.expr_as(src, a.value, t);
+            self.settle(node, t);
             ArgN { mode: a.mode, name: a.name.sym, node }
         });
         args.collect()
@@ -778,7 +853,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
                     _ => IntTy::Lit,
                 };
                 let ty = IntTy::named(suffix.as_str()).unwrap_or(known);
-                Node::Const(Value::Int(Int { bits: value as i64, ty }))
+                Node::Const(Value::Int(Int { bits: value as i64, ty, differs_in: IntTys::NONE }))
             }
             ExprKind::Float { bits, single, suffix } => {
                 let known = if let TyLite::Float(t) = want { t } else { FloatTy::Lit };
@@ -800,8 +875,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             ExprKind::Path(p) => return self.path_expr(src, e, p, want),
             ExprKind::Unary(op, x) => Node::Unary(op, again(self, x)),
             ExprKind::Binary(op, a, b) => {
-                let is_shift = matches!(op, BinOp::Shl | BinOp::Shr | BinOp::WShl | BinOp::WShr);
-                let is_test = matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or | BinOp::Implies);
+                let (is_shift, is_test) = (is_shift(op), is_test(op));
                 let of = match self.guess(src, a) {
                     TyLite::Any if !is_shift => self.guess(src, b),
                     t => t,
@@ -814,8 +888,13 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 Node::Binary(op, l, self.numbered(r, &of))
             }
             ExprKind::Assign { op, place, value } => {
-                let of = if matches!(op, Some(BinOp::Shl | BinOp::Shr | BinOp::WShl | BinOp::WShr)) { TyLite::Any } else { self.guess(src, place) };
+                let shifts = op.is_some_and(is_shift);
+                let of = if shifts { TyLite::Any } else { self.guess(src, place) };
                 let place = self.expr(src, place);
+                if of == TyLite::Any && !shifts {
+                    let met = self.guess(src, value);
+                    self.settle(place, &met);
+                }
                 let value = self.expr_as(src, value, &of);
                 Node::Assign(op, place, self.numbered(value, &of))
             }
@@ -847,9 +926,22 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 if let Some(t) = self.target(src, recv) {
                     return self.static_call(src, t, name.sym, args, span);
                 }
+                let outer = recv;
                 let recv = self.expr(src, recv);
                 let nat = native::find(name.sym);
+                let given = src.ast.args[args].last().map(|a| a.value);
                 let mut args = self.args(src, args);
+                if matches!(nat, Nat::push | Nat::insert)
+                    && let (Some(x), Some(a)) = (given, args.last_mut())
+                {
+                    match self.guess(src, outer).element() {
+                        TyLite::Any => {
+                            let t = self.guess(src, x);
+                            self.settle(recv, &TyLite::List(Rc::new(t)));
+                        }
+                        t => a.node = self.coerced(a.node, t),
+                    }
+                }
                 if nat == Nat::to_int {
                     let asked = match src.ast.generic_args[targs].first() {
                         Some(GenericArg::Ty(t)) => self.ty(src, *t),
@@ -1067,7 +1159,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         self.ret = self.ty(src, f.ret);
         self.fails = src.ast.ty_lists[f.fails].iter().filter_map(|t| self.ty(src, *t).adt()).collect();
         let params = self.params(src, f.params);
-        let body = if f.body.is_none() { self.trap(it.span, "this function has no body") } else { self.expr(src, f.body) };
+        let body = if f.body.is_none() { self.trap(it.span, "this function has no body") } else { self.body(src, f.body) };
         let c = self.cx.pop().unwrap();
         let makes_code = self.ret == TyLite::Code;
         self.ret = saved.0;
@@ -1100,7 +1192,11 @@ impl<'c, 'w> Compiler<'c, 'w> {
             StmtKind::Expr(e) => Stm::Expr(self.expr(src, e)),
             StmtKind::Ghost(_) | StmtKind::Let { ghost: true, .. } => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
             StmtKind::Let { pat, ty, init, els, place: named, .. } => {
-                let t = self.ty(src, ty);
+                let named_so = if let PatKind::Bind { name, .. } = src.ast.pats[pat].kind { Some((name.sym, name.span.lo)) } else { None };
+                let t = match self.ty(src, ty) {
+                    TyLite::Any => named_so.and_then(|name| self.later.borrow().known.get(&name).cloned()).unwrap_or(TyLite::Any),
+                    t => t,
+                };
                 let known = if t == TyLite::Any { init.some().map_or(t.clone(), |i| self.guess(src, i)) } else { t.clone() };
                 let init = init.some().map(|i| {
                     let n = self.expr_as(src, i, &t);
@@ -1111,6 +1207,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
                     && !named
                 {
                     let s = self.declare(name.sym);
+                    if ty.is_none() && matches!(&known, TyLite::Any | TyLite::List(_)) && !known.is_of_numbers() && !self.later.borrow().known.contains_key(&(name.sym, name.span.lo)) {
+                        self.cur().open.insert(s, (name.sym, name.span.lo));
+                    }
                     self.typed(s, known);
                     return Stm::Local(s, init);
                 }

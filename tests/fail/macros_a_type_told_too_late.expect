@@ -1,0 +1,19 @@
+error[E0310]: `numbers_early!` stopped: this number was computed as i64, and only then was it known to be u8, which gives another number: write the type where its variable begins, `var x: u8 = ..`
+  --> tests/fail/macros_a_type_told_too_late.dream:25:19
+   |
+ 7 |     let told: (u8, i64) = pair
+   |                           ---- while running this
+...
+25 |     Out.println("{numbers_early! {}}")
+   |                   ^^^^^^^^^^^^^^^^^
+
+error[E0310]: `floats_early!` stopped: this number was computed as f64, and only then was it known to be f32, which gives another number: write the type where its variable begins, `var x: f32 = ..`
+  --> tests/fail/macros_a_type_told_too_late.dream:26:19
+   |
+15 |     let told: (f32, i64) = pair
+   |                            ---- while running this
+...
+26 |     Out.println("{floats_early! {}}")
+   |                   ^^^^^^^^^^^^^^^^
+
+2 errors; `dream explain E0310` tells more

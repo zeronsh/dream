@@ -1,0 +1,27 @@
+use std.macros.{Code, Tokens}
+
+fn numbers() -> u8 {
+    var a = 200
+    a = (a +% 100) / 3
+    let pair = (a, 1)
+    let told: (u8, i64) = pair
+    told.0
+}
+
+fn floats() -> bool {
+    var x = 0.0
+    for _ in 0..10 { x += 0.1 }
+    let pair = (x, 1)
+    let told: (f32, i64) = pair
+    told.0 > 1.0
+}
+
+macro numbers_early(_input: Tokens) -> Code { let n = numbers(); quote { $n } }
+macro floats_early(_input: Tokens) -> Code { let b = floats(); quote { $b } }
+
+fn main()
+    needs Out
+{
+    Out.println("{numbers_early! {}}")
+    Out.println("{floats_early! {}}")
+}
