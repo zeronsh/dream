@@ -986,3 +986,21 @@ fn fixes_are_not_offered_for_a_text_that_has_changed() {
     assert_eq!(ask(&mut c), before);
     c.finish();
 }
+
+#[test]
+fn a_module_that_exists_only_in_the_editor_is_seen_when_it_is_opened_and_missed_when_it_is_closed() {
+    let mut c = Client::ready("only-typed", EVERYTHING);
+    let main = "use tools.later.count\n\nfn main() needs Out {\n    Out.println(\"{count()}\")\n}\n";
+    c.save("main.dream", main);
+    c.save("tools/main.dream", "fn main() {}\n");
+    c.open("main.dream", main);
+    told(&mut c, "main.dream", |all| !all.is_empty());
+    c.pending.clear();
+    c.open("tools/later.dream", "pub fn count() -> u32 { 3 }\n");
+    told(&mut c, "main.dream", |all| all.is_empty());
+    c.pending.clear();
+    let closed = object(&[("textDocument", c.document("tools/later.dream"))]);
+    c.notify("textDocument/didClose", closed);
+    told(&mut c, "main.dream", |all| !all.is_empty());
+    c.finish();
+}

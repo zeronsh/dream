@@ -391,6 +391,7 @@ impl<W: Write> Server<W> {
                 let uri = d.get("uri").text().unwrap_or("").to_owned();
                 let document = Document { uri, path: path.clone(), version: d.get("version").clone(), text, revision: self.count, home, program, tokens: None };
                 self.documents.insert(path.clone(), document);
+                self.schedule_all_if_only_typed(&path);
                 self.changed(&path, Duration::ZERO)
             }
             ("textDocument/didChange", Some(path)) => {
@@ -415,6 +416,7 @@ impl<W: Write> Server<W> {
                 }
                 self.left(&d.program)?;
                 self.schedule_others(&path, &d.program, Duration::ZERO);
+                self.schedule_all_if_only_typed(&path);
                 Ok(())
             }
             ("workspace/didChangeWatchedFiles", _) if !self.concerned(params.get("changes").list()) => Ok(()),
@@ -478,6 +480,11 @@ impl<W: Write> Server<W> {
     fn schedule_others(&mut self, path: &Path, than: &Path, pause: Duration) {
         let others: Vec<PathBuf> = self.programs.iter().filter(|p| p.0 != than && p.1.files.contains(path)).map(|p| p.0.clone()).collect();
         others.iter().for_each(|other| self.schedule(other, pause));
+    }
+    fn schedule_all_if_only_typed(&mut self, path: &Path) {
+        if !path.is_file() {
+            self.programs.keys().cloned().collect::<Vec<_>>().iter().for_each(|p| self.schedule(p, Duration::ZERO));
+        }
     }
     fn saw_other_texts(&self, program: &Program) -> bool {
         program.files.iter().any(|f| self.documents.get(f).map(|d| d.revision) != program.revisions.get(f).copied())
