@@ -1,6 +1,5 @@
 wasi examples/actors/main.dream: tasks that move between cores
 wasi examples/library/main.dream: Net
-wasi examples/log_stats.dream: what a page cannot do
 wasi examples/search/main.dream: Proc
 wasi tests/guide/actors.dream: tasks that move between cores
 wasi tests/guide/assembly.dream: instructions of another processor

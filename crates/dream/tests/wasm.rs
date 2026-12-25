@@ -240,3 +240,10 @@ fn levels_of_processors_change_no_result() {
         }
     }
 }
+
+#[test]
+fn the_streams_of_a_program_are_opened_by_their_names() {
+    for way in WAYS.iter().filter(|w| w.0 == "wasi") {
+        assert_eq!(runs(&repository().join("tests/run/design/everyday_syntax.dream"), *way), Ok(None));
+    }
+}

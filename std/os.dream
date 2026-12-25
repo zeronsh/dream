@@ -1565,7 +1565,7 @@ fn file_beside_the_streams(fd: usize) -> File
 fn above_the_streams(fd: usize) -> usize
     fails IoError
 {
-    if on_windows() { return fd }
+    if on_windows() || on_wasm() { return fd }
     let moved = sys.duplicate_above(fd, 3)
     sys.close(fd)
     check(moved)?
