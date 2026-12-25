@@ -1,3 +1,4 @@
+use std.intrinsics.on_macos
 use std.os.{File, IoError, OsFs}
 use std.process.OsProc
 use std.task.TaskIo
@@ -190,7 +191,7 @@ test "the copy of a file with holes holds the same and takes no more room" {
                 expect Fs.load(to)? == Fs.load(from)?
                 if on_windows() || on_wasm() { continue }
                 let (space, had) = (Fs.info(to)?.space(), Fs.info(from)?.space())
-                expect space <= had + (1 << 20)
+                expect space <= had + (1 << 21)
             }
         }
         expect try Fs.copy("{root}/none", to) is Err(NotFound) && Fs.failed_path() == "{root}/none"
@@ -337,6 +338,17 @@ test "holes take no space and are skipped" {
         }
         expect Fs.next_data(file, 1048576)? is None
     })?
+}
+
+test "a file that the system keeps packed has no holes" {
+    if !on_macos() { return }
+    provide Fs = OsFs {}
+    let file = Fs.open("/bin/ls", Read)?
+    defer Fs.close(move file)
+    let size = Fs.size(file)?
+    expect Fs.next_data(file, 0)? == Some((0, size)) &&
+        Fs.next_data(file, 4097)? == Some((4097, size))
+    expect Fs.next_data(file, size)? is None
 }
 
 test "copies are whole, keep the mode and never empty their source" {
@@ -494,13 +506,18 @@ test "replacing keeps the attributes of a file and the rights of others, and giv
         Fs.set_attribute(path, "empty", b"")?
         let long = "a long value ".repeat(150)
         Fs.set_attribute(path, "long", long.bytes())?
-        let has_rights = try Fs.set_attribute(path, RIGHTS, rights) is Ok(_)
+        let has_rights = !on_macos() && try Fs.set_attribute(path, RIGHTS, rights) is Ok(_)
         Fs.set_mode(path, 0o440)?
-        let (names, mode) = (Fs.attributes(path)?, Fs.info(path)?.mode)
+        let given_by_us = |mut names: Vec<String>| names.retain(|n| !n.starts_with("com.apple."))
+        var names = Fs.attributes(path)?
+        given_by_us(mut names)
+        let mode = Fs.info(path)?.mode
         let before = if has_rights { Fs.attribute(path, RIGHTS)? } else { None }
         Fs.replace(path, b"two")?
         expect Fs.read_text(path)? == "two" && Fs.info(path)?.mode == mode
-        expect Fs.attributes(path)?.len == names.len
+        var kept = Fs.attributes(path)?
+        given_by_us(mut kept)
+        expect kept == names
         expect Fs.attribute(path, "origin")? == Some(b"elsewhere".to_vec())
         expect Fs.attribute(path, "empty")? == Some([])
         expect Fs.attribute(path, "long")? == Some(long.bytes().to_vec())

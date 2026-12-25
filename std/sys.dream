@@ -2839,10 +2839,24 @@ pub fn next_stretch(fd: usize, from: usize, of_data: bool) -> isize {
     if on_windows() { return windows.next_stretch(fd, from, of_data) }
     let what = if of_data == on_macos() { 4usize } else { 3 }
     if on_bsd() {
-        long(c_call("lseek", fd, from, what, 0, 0, 0))
+        let found = long(c_call("lseek", fd, from, what, 0, 0, 0))
+        if on_macos() && is_past_the_last(found) {
+            return stretch_of_packed(fd, from, of_data, found)
+        }
+        found
     } else {
         linux(8, fd, from, what, 0, 0, 0)
     }
+}
+
+@cold
+fn stretch_of_packed(fd: usize, from: usize, of_data: bool, found: isize) -> isize {
+    const IS_PACKED: u64 = 0x20
+    var facts = [0u64; 18]
+    if describe_file(fd, addr_of_mut(mut facts).address()) < 0 { return found }
+    let (size, flags) = (facts[12], facts[14] >> 32)
+    if flags & IS_PACKED == 0 || from as u64 >= size { return found }
+    if of_data { from as isize } else { size as isize }
 }
 
 pub fn is_past_the_last(result: isize) -> bool { result == -6 }

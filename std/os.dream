@@ -1857,7 +1857,7 @@ fn copy_all(source: File, target: File, about: Info, is_file: bool, had: u64)
     provide Fs = OsFs {}
     if on_macos() && had > 0 { Fs.cut(target, 0)? }
     let has_holes = about.size -| about.space() >= WORTH_LOOKING_FOR_HOLES
-    let knows_holes = !on_macos() && !on_windows() && !on_wasm()
+    let knows_holes = !on_windows() && !on_wasm()
     if has_holes && knows_holes && is_file && about.kind is Regular {
         if copy_without_holes(source, target, about.size, had)? { return }
     }
@@ -1907,7 +1907,7 @@ fn copy_without_holes(source: File, target: File, size: u64, had: u64) -> bool
         let end = min(check(stretch_from(from, next as usize, false))? as u64, size)
         Fs.seek(source, start)?
         if start > 0 { Fs.seek(target, start)? }
-        let copied = pour(source, target, end - start, true)?
+        let copied = pour(source, target, end - start, !on_macos())?
         if copied < end - start {
             whole = start + copied
             break
