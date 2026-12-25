@@ -1,5 +1,7 @@
+import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,12 +17,42 @@ def rustc(*args):
     return subprocess.run(["rustc", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def build(host, where, flag):
+def build(host, where, flag, *more):
     without_places = [f"--remap-path-prefix={ROOT}=dream", f"--remap-path-prefix={Path.home()}=home"]
-    flags = f"target.{host}.rustflags={json.dumps([flag, *without_places])}"
+    flags = f"target.{host}.rustflags={json.dumps([flag, *more, *without_places])}"
     command = ["cargo", "build", "--release", "-p", "dream", "--bin", "dream", "--target", host, "--config", flags]
     subprocess.run([*command, "--target-dir", str(where)], cwd=ROOT, check=True)
-    return where / host / "release" / "dream"
+    return where / host / "release" / ("dream.exe" if "windows" in host else "dream")
+
+
+LEAVE = """
+extern int __llvm_profile_dump(void);
+int __stdcall __real_TerminateProcess(void *, unsigned);
+int __stdcall __wrap_TerminateProcess(void *process, unsigned code) {
+  if (process == (void *)-1) __llvm_profile_dump();
+  return __real_TerminateProcess(process, code);
+}
+"""
+
+
+def runtime_for_windows(sources):
+    unit = TARGET / "runtime"
+    shutil.rmtree(unit, ignore_errors=True)
+    shutil.copytree(sources / "lib" / "profile", unit)
+    platform = unit / "InstrProfilingPlatformWindows.c"
+    text = platform.read_text()
+    for part, name in (("n", "Names"), ("c", "Counters"), ("b", "Bitmap")):
+        begin = f'COMPILER_RT_SECTION(".lprf{part}$A") {name}Start'
+        text = re.sub(re.escape(begin) + r"[^;]*;", begin + "[16] __attribute__((aligned(16))) = {0};", text)
+        text = text.replace(f"&{name}Start + 1", f"{name}Start + 16")
+    platform.write_text(text)
+    (unit / "InstrLeave.c").write_text(LEAVE)
+    files = [f for f in unit.glob("Instr*.c*") if not re.search("Platform(?!Windows)", f.name)] + [unit / "WindowsMMap.c"]
+    flags = ["-O2", "-fvisibility=hidden", "-fno-builtin", "-DCOMPILER_RT_HAS_ATOMICS=1", f"-I{sources / 'include'}"]
+    subprocess.run(["x86_64-w64-mingw32-gcc", *flags, "-c", *files], cwd=unit, check=True)
+    library = unit / "runtime.a"
+    subprocess.run(["x86_64-w64-mingw32-ar", "rcs", library, *unit.glob("*.o")], check=True)
+    return library
 
 
 def train(compiler, profiles):
@@ -42,18 +74,45 @@ def train(compiler, profiles):
             list(pool.map(compile_both_ways, enumerate(sorted(programs))))
 
 
+def merged(host, profiles):
+    merge = os.environ.get("LLVM_PROFDATA") or Path(rustc("--print", "sysroot")) / "lib" / "rustlib" / host / "bin" / "llvm-profdata"
+    if not Path(merge).exists():
+        sys.exit("the toolchain has no llvm-profdata: rustup component add llvm-tools, or name one in LLVM_PROFDATA")
+    subprocess.run([merge, "merge", "-o", TARGET / "all.profdata", profiles], check=True)
+    return TARGET / "all.profdata"
+
+
+def for_windows(sources):
+    libraries = ["-Wl,--wrap=TerminateProcess", runtime_for_windows(sources), "-lmingwex", "-lmsvcrt", "-lkernel32", "-lmingwex", "-lgcc", "-lmsvcrt"]
+    os.environ["RUSTC_BOOTSTRAP"] = "1"
+    return ["-Zno-profiler-runtime", f"-Clink-args={' '.join(map(str, libraries))}"]
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    modes = parser.add_subparsers(dest="mode")
+    measuring = modes.add_parser("measure", help="only the compiler that counts, for a Windows machine")
+    measuring.add_argument("sources", type=Path, help="compiler-rt of the LLVM that rustc has")
+    training = modes.add_parser("train", help="on that machine: run it")
+    training.add_argument("compiler", type=Path)
+    training.add_argument("profiles", type=Path)
+    using = modes.add_parser("use", help="the compiler for Windows from the profiles that came back")
+    using.add_argument("profiles", type=Path)
+    a = parser.parse_args()
+    if a.mode == "train":
+        a.profiles.mkdir(parents=True, exist_ok=True)
+        return train(a.compiler.resolve(), a.profiles.resolve())
     host = next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
-    merge = Path(rustc("--print", "sysroot")) / "lib" / "rustlib" / host / "bin" / "llvm-profdata"
-    if not merge.exists():
-        sys.exit("the toolchain has no llvm-profdata: rustup component add llvm-tools")
+    windows = "x86_64-pc-windows-gnu"
+    if a.mode == "measure":
+        return print(build(windows, TARGET / "measured", "-Cprofile-generate=profiles", *for_windows(a.sources.resolve())))
+    if a.mode == "use":
+        return print(build(windows, TARGET, f"-Cprofile-use={merged(host, a.profiles)}"))
     profiles = TARGET / "profiles"
     shutil.rmtree(profiles, ignore_errors=True)
     profiles.mkdir(parents=True)
     train(build(host, TARGET / "measured", f"-Cprofile-generate={profiles}"), profiles)
-    merged = TARGET / "all.profdata"
-    subprocess.run([merge, "merge", "-o", merged, profiles], check=True)
-    print(build(host, TARGET, f"-Cprofile-use={merged}"))
+    print(build(host, TARGET, f"-Cprofile-use={merged(host, profiles)}"))
 
 
 main()
