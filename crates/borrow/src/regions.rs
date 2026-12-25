@@ -35,6 +35,10 @@ impl Borrow<'_> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default()));
         if out.diags.iter().any(|d| d.is_error() && d.code != "E0519") { BitSet::default() } else { out.undisturbed }
     }
+    pub fn copied_before(&self, def: DefId) -> BitSet {
+        let Some(body) = self.flows.bodies.body(def) else { return BitSet::default() };
+        self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default())).copied_before
+    }
     fn homes_in(&self, def: DefId, body: &Body) -> Option<Homes> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, ..Asks::default() }));
         out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))

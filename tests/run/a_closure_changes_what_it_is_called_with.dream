@@ -1,0 +1,343 @@
+struct Big { xs: [i64; 25], k: i32 }
+struct Deep { list: Vec<Big>, one: Big, other: Big, pair: (Big, Big) }
+struct Text { name: String, words: Vec<String> }
+fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
+
+fn deep() -> Deep
+    needs Alloc
+{
+    Deep { list: [big(2)], one: big(2), other: big(3), pair: (big(2), big(3)) }
+}
+
+@noinline
+fn apply(c: Big, f: fn()) -> i32 { f(); c.k }
+
+@noinline
+fn apply_last(f: fn(), c: Big) -> i32 { f(); c.k }
+
+@noinline
+fn apply_to(c: Big, f: fn(Big) -> i32) -> i32 { f(c) }
+
+@noinline
+fn through(f: fn(Big) -> i32, c: Big) -> i32 { f(c) }
+
+@noinline
+fn once_to(c: Big, f: once fn()) -> i32 { f(); c.k }
+
+@noinline
+fn id(n: i32) -> i32 { n }
+
+impl Big {
+    @noinline
+    fn after(self, f: fn()) -> i32 { f(); self.k }
+}
+
+struct Holder<F> { f: F }
+service Keep { fn put(c: Big) -> i32 }
+struct Keeper { v: mut Vec<Big> }
+impl Keep for Keeper { fn put(mut self, c: Big) -> i32 { self.v[0].k = 900; c.k } }
+
+fn element()
+    needs Out, Alloc
+{
+    var v = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    Out.println("element {go(v[0])}")
+}
+
+fn element_vec()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    Out.println("element_vec {go(v[0])}")
+}
+
+fn whole_copy()
+    needs Out, Alloc
+{
+    var v = big(2)
+    let go = |c: Big| { v.k = 900; c.k }
+    Out.println("whole_copy {go(v)}")
+}
+
+fn part_of_part()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: [i64; 25]| { d.list[0].xs[1] = 900; c[1] }
+    Out.println("part_of_part {go(d.list[0].xs)}")
+}
+
+fn part_whole_replaced()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: Big| { d = deep(); d.list[0].k = 900; d.one.k = 900; c.k }
+    Out.println("part_whole_replaced {go(d.one)}")
+}
+
+fn list_pushed()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: Big| {
+        for i in 0..200 { d.list.push(big(900)) }
+        let again: Vec<Big> = [big(900 + d.list.len as i32)]
+        c.k + again[0].k - 1101
+    }
+    Out.println("list_pushed {go(d.list[0])}")
+}
+
+fn struct_field()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: Big| { d.one.k = 900; c.k }
+    Out.println("struct_field {go(d.one)}")
+}
+
+fn other_field()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: Big| { d.other.k = 900; c.k }
+    Out.println("other_field {go(d.one)}")
+}
+
+fn tuple_field()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: Big| { d.pair.0.k = 900; c.k }
+    Out.println("tuple_field {go(d.pair.0)}")
+}
+
+fn boxed()
+    needs Out, Alloc
+{
+    var b = Box(big(2))
+    let go = |c: Big| { b.k = 900; c.k }
+    Out.println("boxed {go(b)}")
+}
+
+fn receiver_name()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("receiver_name {v[0].after(f)}")
+}
+
+fn by_name()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("by_name {apply(v[0], f)}")
+}
+
+fn by_name_last()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("by_name_last {apply_last(f, v[0])}")
+}
+
+fn by_name_arg()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = |c: Big| { v[0].k = 900; c.k }
+    Out.println("by_name_arg {apply_to(v[0], f)}")
+}
+
+fn by_name_arg_last()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = |c: Big| { v[0].k = 900; c.k }
+    Out.println("by_name_arg_last {through(f, v[0])}")
+}
+
+fn inside()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let outer = |c: Big| {
+        let inner = || v[0].k = 900
+        inner()
+        c.k
+    }
+    Out.println("inside {outer(v[0])}")
+}
+
+fn inside_called()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let inner = || v[0].k = 900
+    let outer = |c: Big| { inner(); c.k }
+    Out.println("inside_called {outer(v[0])}")
+}
+
+fn inside_part()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let outer = || {
+        let inner = |c: Big| { v[0].k = 900; c.k }
+        inner(v[0])
+    }
+    Out.println("inside_part {outer()}")
+}
+
+fn param_of_outer()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let outer = |c: Big| {
+        let inner = |e: Big| { v[0].k = 900; e.k }
+        inner(c)
+    }
+    Out.println("param_of_outer {outer(v[0])}")
+}
+
+fn let_part()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: (Big, Big)| {
+        let e = c.0
+        d.pair.0.k = 900
+        e.k
+    }
+    Out.println("let_part {go(d.pair)}")
+}
+
+fn in_a_loop()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(0)]
+    var s = 0
+    let go = |c: Big| { v[0].k += 1; c.k }
+    for i in 0..3 { s += go(v[0]) }
+    Out.println("in_a_loop {s}")
+}
+
+fn two_args()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(1), big(1)]
+    let go = |c: Big, e: Big| { v[0].k = 900; v[1].k = 900; c.k + e.k }
+    Out.println("two_args {go(v[0], v[1])}")
+}
+
+fn arg_of_call()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    Out.println("arg_of_call {id(go(v[0]))}")
+}
+
+fn let_named_part()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    let x = v[0]
+    Out.println("let_named_part {go(x)}")
+}
+
+fn if_arg()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    Out.println("if_arg {go(if v.len > 0 { v[0] } else { big(3) })}")
+}
+
+fn scalar()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |c: i32| { d.one.k = 900; c }
+    Out.println("scalar {go(d.one.k)}")
+}
+
+fn option_part()
+    needs Out, Alloc
+{
+    var o: Big? = Some(big(2))
+    let go = |c: Big?| {
+        o = Some(big(900));
+        match c {
+            Some(x) => x.k
+            None => 0
+        }
+    }
+    Out.println("option_part {go(o)}")
+}
+
+fn array_whole()
+    needs Out, Alloc
+{
+    var a = [2i64; 40]
+    let go = |c: [i64; 40]| { a[3] = 900; c[3] }
+    Out.println("array_whole {go(a)}")
+}
+
+fn mut_other()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |mut c: Big| { d.other.k = 900; c.k }
+    Out.println("mut_other {go(mut d.one)}")
+}
+
+fn task_scope()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    let t = || go(v[0])
+    Out.println("task_scope {t()}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    element()
+    element_vec()
+    whole_copy()
+    part_of_part()
+    part_whole_replaced()
+    list_pushed()
+    struct_field()
+    other_field()
+    tuple_field()
+    boxed()
+    receiver_name()
+    by_name()
+    by_name_last()
+    by_name_arg()
+    by_name_arg_last()
+    inside()
+    inside_called()
+    inside_part()
+    param_of_outer()
+    let_part()
+    in_a_loop()
+    two_args()
+    arg_of_call()
+    let_named_part()
+    if_arg()
+    scalar()
+    option_part()
+    array_whole()
+    mut_other()
+    task_scope()
+}

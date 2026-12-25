@@ -54,6 +54,7 @@ pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
     fn undisturbed(&self, def: DefId) -> dream_base::BitSet;
+    fn copied_before(&self, def: DefId) -> dream_base::BitSet;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn stays(&self, t: Ty) -> bool;
@@ -78,6 +79,9 @@ impl Regions for Lazily<'_> {
     fn undisturbed(&self, def: DefId) -> dream_base::BitSet {
         self.checker().undisturbed(def)
     }
+    fn copied_before(&self, def: DefId) -> dream_base::BitSet {
+        self.checker().copied_before(def)
+    }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         self.checker().homes_within(def, block)
     }
@@ -100,6 +104,7 @@ pub struct Turns<'a> {
     habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
     names: Kept<Undisturbed>,
+    copied_before: Kept<dream_base::BitSet>,
     paths: Kept<Paths, Code>,
     waits: Cached<Code, bool>,
     paths_of_texts: Kept<Paths, Code>,
@@ -145,7 +150,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_texts: Mutex::default(), lends: Mutex::default(), paths_of_hands: Mutex::default(), keeps_by_hand: Mutex::default(), some_keep_by_hand: Mutex::default(), kept_by_hand: Mutex::default(), owns: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), copied_before: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_texts: Mutex::default(), lends: Mutex::default(), paths_of_hands: Mutex::default(), keeps_by_hand: Mutex::default(), some_keep_by_hand: Mutex::default(), kept_by_hand: Mutex::default(), owns: Mutex::default() }
     }
 }
 
@@ -375,6 +380,12 @@ impl<'a> Cx<'a> {
         once_for(&self.turns.names, d, || match self.bodies.body(d).filter(|b| names::holds_names(b)) {
             Some(b) => Undisturbed::of(b, self.turns.regions.undisturbed(d)),
             None => Undisturbed::default(),
+        })
+    }
+    pub fn copied_before(&self, d: DefId) -> Arc<dream_base::BitSet> {
+        once_for(&self.turns.copied_before, d, || match self.bodies.body(d).is_some_and(|b| b.closures.iter().any(|c| c.captures.iter().any(|x| x.mode == Mode::Mut))) {
+            true => self.turns.regions.copied_before(d),
+            false => dream_base::BitSet::default(),
         })
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {

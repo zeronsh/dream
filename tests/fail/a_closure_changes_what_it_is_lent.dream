@@ -1,0 +1,213 @@
+struct Big { xs: [i64; 25], k: i32 }
+struct Deep { list: Vec<Big>, one: Big, other: Big, pair: (Big, Big) }
+struct Text { name: String, words: Vec<String> }
+fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
+
+fn deep() -> Deep
+    needs Alloc
+{
+    Deep { list: [big(2)], one: big(2), other: big(3), pair: (big(2), big(3)) }
+}
+
+@noinline
+fn apply(c: Big, f: fn()) -> i32 { f(); c.k }
+
+@noinline
+fn apply_last(f: fn(), c: Big) -> i32 { f(); c.k }
+
+@noinline
+fn apply_to(c: Big, f: fn(Big) -> i32) -> i32 { f(c) }
+
+@noinline
+fn through(f: fn(Big) -> i32, c: Big) -> i32 { f(c) }
+
+@noinline
+fn once_to(c: Big, f: once fn()) -> i32 { f(); c.k }
+
+@noinline
+fn id(n: i32) -> i32 { n }
+
+impl Big {
+    @noinline
+    fn after(self, f: fn()) -> i32 { f(); self.k }
+}
+
+struct Holder<F> { f: F }
+service Keep { fn put(c: Big) -> i32 }
+struct Keeper { v: mut Vec<Big> }
+impl Keep for Keeper { fn put(mut self, c: Big) -> i32 { self.v[0].k = 900; c.k } }
+
+fn whole_list()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Vec<Big>| { v.clear(); c.len }
+    Out.println("{go(v)}")
+}
+
+fn whole_mut()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |mut c: Vec<Big>| { v.clear(); c.len }
+    Out.println("{go(mut v)}")
+}
+
+fn mut_reads()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |mut c: Vec<Big>| { c.clear(); v.len }
+    Out.println("{go(mut v)}")
+}
+
+fn mut_part()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |mut c: Vec<Big>| { c.clear(); d.list.len }
+    Out.println("{go(mut d.list)}")
+}
+
+fn text()
+    needs Out, Alloc
+{
+    var t = "ab".to_string()
+    let go = |c: str| { t.push_str("xyzxyzxyzxyzxyzxyz"); c.len }
+    Out.println("{go(t)}")
+}
+
+fn text_string()
+    needs Out, Alloc
+{
+    var t = "ab".to_string()
+    let go = |c: String| { t.push_str("xyzxyzxyzxyz"); c.len }
+    Out.println("{go(t)}")
+}
+
+fn text_in_list()
+    needs Out, Alloc
+{
+    var t = Text { name: "ab".to_string(), words: ["ab".to_string()] }
+    let go = |c: String| { t.words.clear(); c.len }
+    Out.println("{go(t.words[0])}")
+}
+
+fn slice()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: [Big]| { v[0].k = 900; c[0].k }
+    Out.println("{go(v[..])}")
+}
+
+fn receiver_inline()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    Out.println("{v[0].after(|| v[0].k = 900)}")
+}
+
+fn once_name()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("{once_to(v[0], f)}")
+}
+
+fn once_inline()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    Out.println("{once_to(v[0], || v[0].k = 900)}")
+}
+
+fn nested_calls()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big, n: i32| { v[0].k += 900; c.k + n * 0 }
+    Out.println("{go(v[0], go(v[0], 1))}")
+}
+
+fn beside_call()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = || { v[0].k = 900; 0 }
+    let see = |c: Big, n: i32| c.k + n
+    Out.println("{see(v[0], go())}")
+}
+
+fn held()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let h = Holder { f: |c: Big| { v[0].k = 900; c.k } }
+    Out.println("{(h.f)(v[0])}")
+}
+
+fn match_arg()
+    needs Out, Alloc
+{
+    var v: Vec<Big>? = Some([big(2)])
+    let go = |c: Big| {
+        v = None;
+        let w: Vec<Big> = [big(900)]
+        c.k + w[0].k - 900
+    }
+    match v {
+        Some(x) => Out.println("{go(x[0])}")
+        None => {}
+    }
+}
+
+fn for_item()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: Big| { v[0].k = 900; c.k }
+    for x in v { Out.println("{go(x)}") }
+}
+
+fn move_owns()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    var w = big(5)
+    let go = move |c: Big| { w.k += 900; c.k }
+    Out.println("{go(v[0])}")
+}
+
+fn handler()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    provide Keep = Keeper { v: mut v }
+    Out.println("{Keep.put(v[0])}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    whole_list()
+    whole_mut()
+    mut_reads()
+    mut_part()
+    text()
+    text_string()
+    text_in_list()
+    slice()
+    receiver_inline()
+    once_name()
+    once_inline()
+    nested_calls()
+    beside_call()
+    held()
+    match_arg()
+    for_item()
+    move_owns()
+    handler()
+}

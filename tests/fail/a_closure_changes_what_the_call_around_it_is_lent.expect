@@ -1,0 +1,237 @@
+error[E0503]: `v` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:131:22
+    |
+131 |     Out.println("{go(v)}")
+    |                   -- ^
+    |                   |
+    |                   a closure that may change `v` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:139:22
+    |
+139 |     Out.println("{go(v)}")
+    |                   -- ^
+    |                   |
+    |                   a closure that may change `v` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:147:23
+    |
+147 |     Out.println("{gen(v[0], f, |g| g())}")
+    |                       ^^^^         - a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `f` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:147:29
+    |
+147 |     Out.println("{gen(v[0], f, |g| g())}")
+    |                             ^      - a closure that may change `f` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:155:23
+    |
+155 |     Out.println("{tup(v[0], (move f, 1), |g| g())}")
+    |                       ^^^^        - a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: this value changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:155:29
+    |
+154 |     let f = || v[0].k = 900
+    |             --------------- this value points into `v` since here
+155 |     Out.println("{tup(v[0], (move f, 1), |g| g())}")
+    |                             ^^^^^^^^^^^      - a closure that may change `v` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:163:24
+    |
+163 |     Out.println("{held(v[0], Holder { f: move f }, |g| g())}")
+    |                        ^^^^                   - a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: this value changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:163:30
+    |
+162 |     let f = || v[0].k = 900
+    |             --------------- this value points into `v` since here
+163 |     Out.println("{held(v[0], Holder { f: move f }, |g| g())}")
+    |                              ^^^^^^^^^^^^^^^^^^^^      - a closure that may change `v` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:172:24
+    |
+172 |     Out.println("{held(v[0], h, |g| g())}")
+    |                        ^^^^         - a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `h` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:172:30
+    |
+170 |     let f = || v[0].k = 900
+    |             --------------- `h` borrows `v[0]` exclusively here
+171 |     let h = Holder { f: move f }
+172 |     Out.println("{held(v[0], h, |g| g())}")
+    |                        -     ^
+    |                        |
+    |                        `v[0]` is used directly here, which ends the exclusive borrow
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: `h` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:172:30
+    |
+172 |     Out.println("{held(v[0], h, |g| g())}")
+    |                              ^      - a closure that may change `h` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `it` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:180:35
+    |
+179 |     var it = [1i32, 2].iter().map(|n| { v[0].k += 900; n })
+    |                                   ------------------------ `it` borrows `v[0]` exclusively here
+180 |     Out.println("{steps(v[0], mut it)}")
+    |                         -         ^^
+    |                         |
+    |                         `v[0]` is used directly here, which ends the exclusive borrow
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `it` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:189:35
+    |
+187 |     let g = |move n: i32| { v[0].k += 900; n }
+    |             ---------------------------------- `it` borrows `v[0]` exclusively here
+188 |     var it = [1i32, 2].iter().map(g)
+189 |     Out.println("{steps(v[0], mut it)}")
+    |                         -         ^^
+    |                         |
+    |                         `v[0]` is used directly here, which ends the exclusive borrow
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: `go` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:197:19
+    |
+196 |     let go = |mut c: Big| { c.k = 900; d.one.k }
+    |              ----------------------------------- `go` points into `d.one.k` since here
+197 |     Out.println("{go(mut d.one)}")
+    |                   ^^     ----- `d.one.k` is borrowed as `mut` here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `d.one` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:205:26
+    |
+205 |     Out.println("{go(mut d.one)}")
+    |                   --     ^^^^^
+    |                   |
+    |                   a closure that may change `d.one` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `go` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:213:19
+    |
+212 |     let go = |move c: Vec<Big>| { c.len + v.len }
+    |              ------------------------------------ `go` points into `v.len` since here
+213 |     Out.println("{go(move v)}")
+    |                   ^^      - `v.len` is moved away here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `go` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:221:19
+    |
+220 |     let go = |mut c: String| { c.push_str("xyzxyzxyzxyzxyzxyz"); t.len }
+    |              ----------------------------------------------------------- `go` points into `t` since here
+221 |     Out.println("{go(mut t)}")
+    |                   ^^     - `t` is borrowed as `mut` here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `s` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:228:22
+    |
+228 |     Io.scope(|mut s| {
+    |                      ^
+229 |         s.spawn(|| { v[0].k = 900 })
+    |                 ------------------- `s` borrows `v[0]` exclusively here
+230 |         Out.println("{slow(v[0])}")
+    |                            - `v[0]` is used directly here, which ends the exclusive borrow
+    = tasks that change one value share it in a lock: `let v[0] = Lock.new(..)` with `use std.lock.Lock`, then `v[0].change |mut x| { .. }`
+
+error[E0502]: `s` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:239:22
+    |
+238 |     let f = || { v[0].k = 900 }
+    |             ------------------- `s` borrows `v[0]` exclusively here
+239 |     Io.scope(|mut s| {
+    |                      ^
+240 |         s.spawn(f)
+241 |         Out.println("{slow(v[0])}")
+    |                            - `v[0]` is used directly here, which ends the exclusive borrow
+    = tasks that change one value share it in a lock: `let v[0] = Lock.new(..)` with `use std.lock.Lock`, then `v[0].change |mut x| { .. }`
+
+error[E0513]: `f` may change what it captured, but several runs of it overlap
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:250:52
+    |
+250 |     Io.scope(|mut s| { Out.println("{begins(mut s, f, v[0])}") })
+    |                                                    ^
+    = if `f` is a parameter, mark this function `@overlapping` so that callers know
+
+error[E0513]: `f` may change what it captured, but several runs of it overlap
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:258:63
+    |
+258 |     Io.scope(|mut s| { Out.println("{begins_last(mut s, v[0], f)}") })
+    |                                                               ^
+    = if `f` is a parameter, mark this function `@overlapping` so that callers know
+
+error[E0502]: `ds` changes while a `for` loop is running over it
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:266:29
+    |
+265 |     for mut x in mut ds {
+    |                      -- `ds` borrows `ds` exclusively here
+    |                      |
+    |                      the loop reads it here before every iteration
+266 |         let go = |c: Big| { ds[0].one.k = 900; c.k }
+    |                             ^^ `ds` is used directly here, which ends the exclusive borrow
+    = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `x` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:267:26
+    |
+265 |     for mut x in mut ds {
+    |                      -- `x` borrows `ds` exclusively here
+266 |         let go = |c: Big| { ds[0].one.k = 900; c.k }
+    |                             -- `ds` is used directly here, which ends the exclusive borrow
+267 |         Out.println("{go(x.one)}")
+    |                          ^^^^^
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: `x.one` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:267:26
+    |
+265 |     for mut x in mut ds {
+    |                      -- `x.one` borrows `ds` exclusively here
+266 |         let go = |c: Big| { ds[0].one.k = 900; c.k }
+267 |         Out.println("{go(x.one)}")
+    |                       -- ^^^^^
+    |                       |
+    |                       a closure that may change `ds` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `d.list` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:276:24
+    |
+276 |     Out.println("{lens(d.list, f)}")
+    |                        ^^^^^^  - a closure that may change `d.list` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v` is passed as `mut` while the same call also gets `v`
+   --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:283:41
+    |
+283 |     Out.println("{slice_and_list(v, mut v)}")
+    |                                  -      ^
+    |                                  |
+    |                                  read by the same call here
+    = copy what the call needs from `v` into a `let` first, or pass separate fields
+
+26 errors; `dream explain E0503` tells more

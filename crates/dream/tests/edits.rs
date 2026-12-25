@@ -914,6 +914,23 @@ fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean
 }
 
 #[test]
+fn a_closure_that_begins_and_ceases_to_change_what_it_is_given_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-changing-closure");
+    let text = "struct Big { xs: [i64; 25], k: i64 }\n\n@noinline\nfn read(b: Big) -> i64 { b.k + b.xs[3] }\n\n@noinline\nfn given(b: Big, f: fn(Big) -> i64) -> i64 { f(b) }\n\n@noinline\nfn total(mut all: Vec<Big>, n: i64) -> i64 {\n    let go = |b: Big| {\n        {body}\n        read(b) + n\n    }\n    go(all[0]) + given(all[0], go)\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var all: Vec<Big> = [Big { xs: [2; 25], k: 3 }]\n    for i in 0..3i64 { Out.println(\"{total(mut all, i)}\") }\n    Out.println(\"{all[0].k}\")\n}\n";
+    let (reads, changes, replaces) = ("let _ = all[0].k", "all[0].k += 90", "all[0] = Big { xs: [9; 25], k: n }");
+    for how in &MODES[..3] {
+        for (i, body) in [reads, changes, reads, replaces, changes, "let _ = n", replaces].iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.replace("{body}", body))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-impls-that-wait");
     let trusted = |name: &str| std::fs::read_to_string(repository().join("tests/programs/trusted/coroutines_that_wait_behind_any").join(name)).unwrap();

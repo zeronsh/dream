@@ -103,6 +103,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.let_go(loose);
         ops
     }
+    pub fn kept_from_changes(&mut self, e: ExprId, p: Place, l: Lay) -> Place {
+        if let Place::Mem(a) = p
+            && !l.ssa
+            && !a.temp
+            && !self.b.dead()
+            && self.cx.copied_before(self.frames[self.fr].def).contains(e.0 as usize)
+        {
+            let t = self.temp(l);
+            self.copy(t, a, l, false);
+            return Place::Mem(t);
+        }
+        p
+    }
     fn assigns(&self, e: ExprId, budget: &mut u32) -> bool {
         if *budget == 0 || matches!(self.kind(e), ExprKind::Assign { .. }) {
             return true;
@@ -144,7 +157,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = match p {
                     Place::Known(_) => p,
                     _ if l.ssa => Place::Val(self.read(p, l)),
-                    _ => p,
+                    _ => self.kept_from_changes(e, p, l),
                 };
                 Operand { place: p, lay: l, mode }
             }

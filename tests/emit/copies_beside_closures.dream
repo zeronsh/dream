@@ -1,0 +1,51 @@
+struct Big { xs: [i64; 40], k: i64 }
+struct Pair { one: Big, two: Big, list: Vec<Big> }
+
+@noinline
+fn read(b: Big, n: i64) -> i64 { b.k + b.xs[n as usize % 40] }
+
+@noinline
+fn given(b: Big, f: fn(Big) -> i64) -> i64 { f(b) + f(b) }
+
+@noinline
+fn another_part(mut p: Pair) -> i64 {
+    let go = |b: Big| {
+        p.two.k += 1
+        read(b, p.two.k)
+    }
+    given(p.one, go)
+}
+
+@noinline
+fn only_read(p: Pair) -> i64 {
+    let go = |b: Big| read(b, p.one.k)
+    given(p.one, go) + given(p.list[0], go)
+}
+
+@noinline
+fn with_a_name(mut p: Pair) -> i64 {
+    let held = p.one
+    let go = |b: Big| {
+        p.one.k += 1
+        read(b, p.one.k)
+    }
+    given(held, go)
+}
+
+@noinline
+fn the_same_part(mut p: Pair) -> i64 {
+    let go = |b: Big| {
+        p.one.k += 1
+        read(b, p.one.k)
+    }
+    given(p.one, go)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let big = |k: i64| Big { xs: [k; 40], k }
+    var p = Pair { one: big(1), two: big(2), list: [big(3)] }
+    Out.println("{another_part(mut p)} {only_read(p)} {with_a_name(mut p)} {the_same_part(mut p)}")
+}
