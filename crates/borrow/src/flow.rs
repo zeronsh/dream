@@ -1131,16 +1131,16 @@ impl<'p> Flows<'p> {
     }
 }
 
+pub fn lives_in_the_iterator(p: &Program, generics: &Generics, mode: Mode, t: Ty) -> bool {
+    mode == Mode::Read && dream_sema::resolve::is_copy_in(p, &generics.bounds, t)
+}
+
 fn is_open(t: Ty) -> bool {
     !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Ptr(_) | TyKind::Error)
 }
 pub fn keeps_own_address(p: &Program, t: Ty) -> bool {
     let is_address = |t: Ty| matches!(t.kind(), TyKind::Ptr(_));
     let mut work = vec![t];
-pub fn lives_in_the_iterator(p: &Program, generics: &Generics, mode: Mode, t: Ty) -> bool {
-    mode == Mode::Read && dream_sema::resolve::is_copy_in(p, &generics.bounds, t)
-}
-
     let mut next = 0;
     while let Some(&t) = work.get(next) {
         let of_std = match t.kind() {
