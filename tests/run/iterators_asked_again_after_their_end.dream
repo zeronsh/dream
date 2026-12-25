@@ -1,0 +1,119 @@
+use std.iter.from_fn
+
+service Ask { fn get(x: i64) -> i64 }
+struct Plus { k: i64 }
+impl Ask for Plus { fn get(self, x: i64) -> i64 { x + self.k } }
+
+@noinline
+fn next<T>(mut it: Iter<T>) -> Option<T> { it.next() }
+
+fn told(xs: [i64]) -> Iter<i64> needs Ask { for x in xs { yield Ask.get(x) } }
+fn odd(xs: [i64]) -> Iter<i64> { for x in xs { if x & 1 == 1 { yield x } } }
+fn sums(xs: [i64]) -> Iter<i64> {
+    var sum = 0
+    for x in xs {
+        sum += x
+        if sum % 3 != 0 { yield sum }
+    }
+}
+fn doubled(move it: Iter<i64>) -> Iter<i64> { for x in move it { yield x * 2 } }
+fn given(move xs: Vec<i64>) -> Iter<i64> { for x in xs { yield x } }
+fn both(n: i64) -> Iter<i64> {
+    for i in 0..n { yield i; yield -i }
+}
+fn ends(xs: [i64]) -> Iter<i64> {
+    yield 100
+    for x in xs { yield x }
+    yield 200
+}
+fn grid(n: i64) -> Iter<(i64, i64)> {
+    for i in 0..n { for j in 0..i { yield (i, j) } }
+}
+fn said(xs: [i64]) -> Iter<i64> needs Out {
+    for x in xs { yield x }
+    Out.println("over")
+}
+fn until(mut left: i64) -> Iter<i64> {
+    while left > 0 {
+        left -= 1
+        yield left
+    }
+}
+fn stack(n: usize) -> Iter<usize> {
+    var todo = [0usize; 16]
+    var depth = 1usize
+    while depth > 0 {
+        depth -= 1
+        let at = todo[depth & 15]
+        if at < n {
+            todo[depth & 15] = 2 * at + 2
+            todo[(depth + 1) & 15] = 2 * at + 1
+            depth += 2
+            yield at
+        }
+    }
+}
+fn guarded(xs: [i64], mut open: i64) -> Iter<i64> {
+    for x in xs {
+        open += 1
+        defer open -= x
+        if x % 5 != 0 { yield x }
+    }
+}
+fn wide(xs: [i64]) -> Iter<[i64; 9]> {
+    for x in xs { if x > 1 { yield [x; 9] } }
+}
+
+fn show<T: Debug>(name: str, move it: Iter<T>) needs Out {
+    var it = move it
+    Out.print(name)
+    var ended = 0
+    for _ in 0..40 {
+        if next(mut it) is Some(x) {
+            if ended > 0 { Out.print(" again") }
+            Out.print(" {x:?}")
+        } else {
+            ended += 1
+            if ended == 3 { break }
+        }
+    }
+    Out.println(" .")
+}
+
+fn main() needs Out, Alloc {
+    let xs = [3, 5, 8, 12, 7, 10]
+    let none: [i64; 0] = []
+    provide Ask = Plus { k: 40 }
+    show("told", told(xs))
+    show("told", told(none))
+    show("odd", odd(xs))
+    show("sums", sums(xs))
+    show("doubled", doubled(sums(xs)))
+    show("given", given([4, 5, 6]))
+    show("both", both(3))
+    show("ends", ends(xs))
+    show("ends", ends(none))
+    show("grid", grid(4))
+    show("said", said(xs))
+    show("stack", stack(9))
+    show("wide", wide([1, 2, 1, 3, 1]).map(|w| w[8] + w[0]))
+    show("chained", xs.iter().map(|x| x + 7).filter(|x| x & 3 != 0).enumerate())
+    show("taken", odd(xs).chain(sums(xs)).take(5))
+    show("skipped", xs.iter().skip(2).step_by(2))
+    show("zipped", xs.iter().zip(both(2)))
+    var calls = 0
+    show("from", from_fn(|| { calls += 1; if calls % 4 == 0 { None } else { Some(calls) } }))
+    Out.println("{calls}")
+    var left = 3
+    {
+        var it = until(mut left)
+        Out.println("{next(mut it):?} {next(mut it):?} {next(mut it):?} {next(mut it):?} {next(mut it):?}")
+    }
+    Out.println("{left}")
+    var open = 0
+    for turns in 0..9 {
+        var it = guarded(xs, mut open)
+        for _ in 0..turns { Out.print("{next(mut it) else { -1 }} ") }
+    }
+    Out.println("{open}")
+}

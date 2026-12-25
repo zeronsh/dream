@@ -118,7 +118,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         let Some(b) = node.block else { return None };
         let d = &f.blocks[b];
         let at = a.before.partition_point(|x| x.0 < d.insts.start);
-        let quiet = a.before.get(at).is_none_or(|x| x.0 != d.insts.start);
+        let quiet = a.before.get(at).is_none_or(|x| x.0 != d.insts.start || x.1 == x.2);
         let jump = d.insts.len() == 1 && f.insts[d.insts.start as usize].op == M::Op::JMP;
         if n != 0 && jump && quiet && node.enter.is_none() && node.leave.is_none() { Some(target[d.succs.range().start]) } else { None }
     };

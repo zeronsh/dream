@@ -411,6 +411,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let key = InstKey { def, part: Part::Next, args };
                 let ol = self.lay(self.cx.next_result(def, args));
+                if self.suspends.state.is_some() {
+                    let id = self.cx.inst(key).0;
+                    self.suspends.asked.push(id);
+                }
                 (self.call_inst(key, &[Operand { place: p, lay: l, mode: Mode::Mut }], &[], ol, None, out), ol)
             }
             (Some((m, args)), _) => {
@@ -440,6 +444,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let some = self.b.join(0);
         self.switch_variant(r, ol, &[(1, some)], Some(brk));
         self.b.seal(some);
+        if self.suspends.state.is_some() && !self.b.dead() {
+            self.suspends.given.push(self.b.cur);
+        }
         if self.b.dead() {
             self.b.seal(cont);
         } else {

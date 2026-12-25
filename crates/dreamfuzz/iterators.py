@@ -234,6 +234,22 @@ fn held(move it: Iter<i64>) -> i64 {
     for x in move i { h = (h ^ x) *% 31 }
     h
 }
+@noinline
+fn pulled(mut it: Iter<i64>) -> Option<i64> { it.next() }
+fn asked(move it: Iter<i64>) -> i64 {
+    var h = 7
+    var i = move it
+    var ended = 0
+    while ended < 3 {
+        if pulled(mut i) is Some(x) {
+            if ended > 0 { return -1 }
+            h = (h ^ x) *% 31
+        } else {
+            ended += 1
+        }
+    }
+    h
+}
 '''
 def hsh(l):
     h=7
@@ -260,10 +276,11 @@ def one(seed):
         body+=f'@noinline\nfn f{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = {t}.fold(7, |a, x| (a ^ x) *% 31)\n    got +% open.load() *% 1000003\n}}\n'
         body+=f'@noinline\nfn g{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = held({t})\n    got +% open.load() *% 1000003\n}}\n'
         body+=f'@noinline\nfn e{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = left({t}, k, open)\n    got +% (open.load() & (1 << 40) - 1) *% 1000003\n}}\n'
+        body+=f'@noinline\nfn a{i}(xs: [i64], ys: [i64], k: i64) -> i64\n    needs Alloc\n{{\n    let open = Atomic.new(0)\n    let got = asked({t})\n    got +% open.load() *% 1000003\n}}\n'
         for e in envs:
             a=lambda l:('['+', '.join(f'{x}' for x in l)+']') if l else 'none'
             c=f'{a(e["xs"])}, {a(e["ys"])}, {e["k"]}'
-            main+=f'    Out.println("{{f{i}({c})}} {{g{i}({c})}} {{e{i}({c})}}")\n'; exp.append(f'{fold(f(e))} {hsh(f(e))} {lft(f(e),e["k"])}')
+            main+=f'    Out.println("{{f{i}({c})}} {{g{i}({c})}} {{e{i}({c})}} {{a{i}({c})}}")\n'; exp.append(f'{fold(f(e))} {hsh(f(e))} {lft(f(e),e["k"])} {fold(f(e))}')
     p=f'{W}/{seed}';open(p+'.dream','w').write(body+'fn main()\n    needs Out, Alloc\n{\n    let none: [i64; 0] = []\n'+main+'}\n')
     for m in ('--debug','--release'):
         b=subprocess.run([D,'build',m,'-j','1','--no-cache','-o',p+m,p+'.dream'],capture_output=True,text=True)
@@ -281,7 +298,7 @@ def one(seed):
     os.remove(p+'.dream')
 if len(sys.argv)!=3: sys.exit('usage: iterators.py FIRST_SEED COUNT')
 a,n=int(sys.argv[1]),int(sys.argv[2])
-with ThreadPoolExecutor(8) as ex: res=[x for x in ex.map(one,range(a,a+n)) if x]
+with ThreadPoolExecutor(int(os.environ.get("JOBS") or 8)) as ex: res=[x for x in ex.map(one,range(a,a+n)) if x]
 rejected=res.count('rejected');res=[x for x in res if x!='rejected']
 print(len(res),'bad and',rejected,'rejected of',n)
 for x in res[:6]: print(*x)

@@ -408,7 +408,7 @@ where
         let Some(b) = n.block.filter(|_| bare && n.enter.is_none() && n.frame != FrameState::Starts) else { return false };
         let d = &self.f.blocks[b];
         let at = self.a.before.partition_point(|x| x.0 < d.insts.start);
-        d.insts.len() == 1 && self.f.insts[d.insts.start as usize].op == M::Op::RET && self.a.before.get(at).is_none_or(|x| x.0 != d.insts.start)
+        d.insts.len() == 1 && self.f.insts[d.insts.start as usize].op == M::Op::RET && self.a.before.get(at).is_none_or(|x| x.0 != d.insts.start || x.1 == x.2)
     }
     pub fn jump(&mut self, t: u32, next: Option<u32>) {
         if next != Some(t) {

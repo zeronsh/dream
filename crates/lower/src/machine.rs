@@ -5,21 +5,23 @@ use crate::layout::*;
 use crate::ssa::*;
 use crate::told::apart;
 use dream_base::{BitSet, FxHashMap, List};
-use dream_ir::{BinOp, Block, Cc, Def, Function, Hint, Inst, Mem, Slot, Target, Term, TrapCode, Type, Value, visit_direct};
+use dream_ir::{BinOp, Block, Cc, Def, FuncId, Function, Hint, Inst, Mem, Slot, Target, Term, TrapCode, Type, Value, visit_direct};
 use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
 pub const DONE: i64 = -1;
 pub const LEAVING: i64 = 1 << 30;
-const MOVED: i64 = -2;
+pub const MOVED: i64 = -2;
 
 #[derive(Default)]
 pub struct Suspends {
     pub state: Option<Addr>,
     pub points: Vec<(Block, Block)>,
     pub homes: Vec<(Value, u32)>,
-    pub closing: Vec<u32>,
+    pub closing: Vec<(u32, Block)>,
+    pub given: Vec<Block>,
+    pub asked: Vec<FuncId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -36,6 +38,7 @@ pub struct Machine {
     pub reads: Reads,
     pub warnings: Vec<dream_base::Diag>,
     pub closes: bool,
+    pub stateless: bool,
 }
 
 thread_local! {
@@ -157,7 +160,6 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     fx.b.cur = entry;
     let home = cx.stays(ty).then(|| hl.size.next_multiple_of(cx.pointer().bytes() as u64));
     let state = fx.load(state_at, Type::I32);
-    let state = home.map_or(state, |at| fx.state_at_home(me, at as i32, state));
     let when_moved = home.map(|_| fx.say_moved());
     fx.b.cur = entry;
     let closing = std::mem::take(&mut fx.suspends.closing);
@@ -165,15 +167,20 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     fx.finish_machine(state_at);
     let to = |block| Target { block, args: List::EMPTY };
     let points = std::mem::take(&mut fx.suspends.points);
-    let mut cases: Vec<(i64, Target)> = std::iter::once(start).chain(points.iter().map(|p| p.1)).enumerate().map(|(i, b)| (i as i64, to(b))).collect();
-    cases.extend(closing.iter().map(|k| (LEAVING | *k as i64, to(points[*k as usize - 1].1))));
+    let mut cases: Vec<(i64, Target)> = points.iter().enumerate().map(|(i, p)| (i as i64 + 1, to(p.1))).collect();
+    cases.push((0, to(start)));
+    cases.extend(closing.iter().map(|(k, leave)| (LEAVING | *k as i64, to(*leave))));
     cases.extend(when_moved.map(|b| (MOVED, to(b))));
     fx.b.cur = entry;
     let cases = fx.b.f.cases.extend(cases);
     fx.b.term(Term::Switch { val: state, cases, default: to(over) });
 
     let mut homes = std::mem::take(&mut fx.suspends.homes);
-    let mut tracked: Vec<Block> = std::iter::once(start).chain(points.iter().flat_map(|p| [p.0, p.1])).collect();
+    let left = closing.iter().flat_map(|(k, leave)| [points[*k as usize - 1].0, *leave]);
+    let mut tracked: Vec<Block> = std::iter::once(start).chain(points.iter().flat_map(|p| [p.0, p.1])).chain(left).collect();
+    let ways = tracked.len();
+    tracked.append(&mut fx.suspends.given);
+    let asked = std::mem::take(&mut fx.suspends.asked);
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
     let mut f = finish(f, &forward, &mut tracked, &mut homes);
@@ -183,38 +190,46 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
         (size, align) = (at + word as u64, align.max(word));
     }
     let me = |f: &Function| f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
-    let mut init = if tracked[0].is_some() {
-        let mut r = Rotation { state: hl.fields()[0].off as i32, me: me(&f), homes: &homes, size: &mut size, align: &mut align };
-        r.rotate(&mut f, &mut tracked)
+    let mut init = if tracked[0].is_some() && home.is_none() {
+        let stays_apart = |k: usize| k >= points.len() || closing.iter().any(|c| c.0 as usize == k + 1);
+        let mut r = Rotation { state: hl.fields()[0].off as i32, me: me(&f), homes: &homes, size: &mut size, align: &mut align, stays_apart: &stays_apart };
+        r.rotate(&mut f, &mut tracked[..ways])
     } else {
         vec![]
     };
+    let given = tracked.split_off(ways);
     let mut tracked: Vec<Block> = tracked[1..].chunks(2).filter(|c| c[0].is_some()).flatten().copied().collect();
+    let ways = tracked.len();
+    tracked.extend(given);
     if !init.is_empty() {
         f = finish(f, &FxHashMap::default(), &mut tracked, &mut homes);
     }
-    let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
+    let pairs: Vec<(Block, Block)> = tracked[..ways].chunks(2).map(|c| (c[0], c[1])).collect();
     init.extend(home.map(|at| (at as u32, Init::Bits(Inst::Iconst(cx.pointer(), 0)))));
     let me = me(&f);
-    let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), warnings: vec![], closes: !closing.is_empty() })
+    let (mut f, mut size, align) = split(f, &pairs, &homes, me, size, align);
+    let state = hl.fields()[0].off as i32;
+    let out = abi.ret_ptr.map(|i| f.blocks[Function::ENTRY].params[i as usize]);
+    let stateless = home.is_none() && !cx.is_boxed(ty) && crate::rest::ends_again(&mut f, crate::rest::Own { me, out, state, given: &tracked[ways..], asked: &asked });
+    if !stateless {
+        let usual = crate::rest::keep_known_states(&mut f, me, state);
+        let at = home.map_or(Function::ENTRY, |at| crate::rest::start_at_home(&mut f, me, at as i32, cx.pointer()));
+        crate::rest::usual_first(&mut f, at, &usual);
+    }
+    let mut f = finish(f, &FxHashMap::default(), &mut [], &mut vec![]);
+    let is_last = hl.fields().iter().skip(1).all(|l| l.lay.zero() || l.off < state as u32);
+    let spare = (hl.size as u32 - state as u32) / align * align;
+    if stateless && is_last && spare > 0 && size > hl.size && crate::rest::close_gap(&mut f, me, hl.size as u32, spare) {
+        size -= spare as u64;
+        init.iter_mut().for_each(|(at, _)| *at -= spare);
+    }
+    Some(Machine { init, stateless, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), warnings: vec![], closes: !closing.is_empty() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn set_state(&mut self, me: Addr, k: i64) {
         let v = self.b.iconst(Type::I32, k);
         self.store(me, v);
-    }
-    fn state_at_home(&mut self, me: Addr, at: i32, state: Value) -> Value {
-        let word = self.cx.pointer();
-        let (here, mem) = (self.pointer(me), Mem::natural(word).with(Mem::DEREF));
-        let home = self.b.load(word, here, at, mem);
-        let none = self.b.iconst(word, 0);
-        let (is_new, is_same) = (self.b.cmp(Cc::Eq, home, none), self.b.cmp(Cc::Eq, home, here));
-        let fine = self.b.bin(BinOp::Or, is_new, is_same);
-        self.b.store(here, here, at, mem);
-        let moved = self.b.iconst(Type::I32, MOVED);
-        self.b.select(fine, state, moved)
     }
     fn say_moved(&mut self) -> Block {
         let block = self.b.fresh_block();
@@ -267,17 +282,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.scopes[2..].iter().any(|s| matches!(s, Scope::Defer { action, .. } if !matches!(action, Action::Drop(_)))) {
             return;
         }
-        self.suspends.closing.push(k as u32);
-        let state = self.load(self.suspends.state.unwrap(), Type::I32);
-        let bit = self.b.iconst(Type::I32, LEAVING);
-        let bit = self.b.bin(BinOp::And, state, bit);
-        let zero = self.b.iconst(Type::I32, 0);
-        let left = self.b.cmp(Cc::Ne, bit, zero);
-        let (leave, go_on) = (self.b.join(0), self.b.join(0));
-        self.b.branch(left, leave, go_on, Hint::None);
-        self.b.seal(leave);
+        self.suspends.closing.push((k as u32, to));
+        let before = self.b.mark();
         self.exit(Exit::Return(1), &[]);
-        self.b.seal(go_on);
+        self.b.rollback(before);
+        self.suspends.points.last_mut().unwrap().1 = self.b.fresh_block();
     }
     pub fn closes(&mut self, l: Lay) -> bool {
         l.ty.has(flags::OPAQUE) && {
@@ -362,8 +371,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let il = self.solid(il);
         self.tell_kept_iterator(il.ty);
         let d = self.temp(il).kept();
-        let zero = self.b.iconst(Type::I32, 0);
-        self.store(d.add(il.fields()[0].off), zero);
+        let machine = (!is_unfinished(il.ty) && !self.cx.is_boxed(il.ty)).then(|| self.cx.machine(il.ty));
+        if !machine.as_ref().is_some_and(|m| m.stateless) {
+            let zero = self.b.iconst(Type::I32, 0);
+            self.store(d.add(il.fields()[0].off), zero);
+        }
         for (i, (b, mode)) in params.iter().enumerate() {
             let (p, fl) = self.field(Place::Mem(d), il, 1 + i as u32);
             let Place::Mem(at) = p else { unreachable!() };
@@ -385,8 +397,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             self.store(at, v);
         }
-        let init = if is_unfinished(il.ty) || self.cx.is_boxed(il.ty) { vec![] } else { self.cx.machine(il.ty).init.clone() };
-        for (off, init) in init {
+        for (off, init) in machine.map_or(vec![], |m| m.init.clone()) {
             let v = match init {
                 Init::Bits(op) => self.b.ins(op),
                 Init::Field(ty, from) => self.load(d.add(from), ty),
@@ -462,11 +473,12 @@ struct Rotation<'r> {
     homes: &'r [(Value, u32)],
     size: &'r mut u64,
     align: &'r mut u32,
+    stays_apart: &'r dyn Fn(usize) -> bool,
 }
 impl Rotation<'_> {
     fn rotate(&mut self, f: &mut Function, tracked: &mut [Block]) -> Vec<(u32, Init)> {
         let first = chain(f, tracked[0], self.homes);
-        let chains: Vec<Option<Chain>> = tracked[1..].chunks(2).map(|c| c[0].is_some().then(|| chain(f, c[1], &[]))).collect();
+        let chains: Vec<Option<Chain>> = tracked[1..].chunks(2).enumerate().map(|(k, c)| (c[0].is_some() && !(self.stays_apart)(k)).then(|| chain(f, c[1], &[]))).collect();
         let shared = |c: &Chain| c.steps.iter().find(|s| first.steps.iter().any(|x| x.block == s.block)).map(|s| s.block);
         let Some(head) = chains.iter().flatten().find_map(shared) else { return vec![] };
         let entry = first.steps.iter().find(|s| s.block == head).unwrap();
@@ -617,16 +629,13 @@ impl Split<'_> {
 fn split(f: Function, pairs: &[(Block, Block)], homes: &[(Value, u32)], me: Value, size: u64, align: u32) -> (Function, u64, u32) {
     let homes: FxHashMap<Value, u32> = homes.iter().copied().collect();
     let n = f.blocks.len();
-    let resume_of: FxHashMap<Block, Block> = pairs.iter().copied().collect();
     let mut succ: Vec<Vec<Block>> = vec![vec![]; n];
     for (b, d) in f.blocks.iter_enumerated() {
         if b != Function::ENTRY {
             successors(&f, &d.term, |t| succ[b.0 as usize].push(t.block));
         }
-        if let Some(r) = resume_of.get(&b) {
-            succ[b.0 as usize].push(*r);
-        }
     }
+    pairs.iter().for_each(|(from, to)| succ[from.0 as usize].push(*to));
     let nv = f.values.len();
     let is_entry_param = |v: Value| matches!(f.values[v].def, Def::Param(b, _) if b == Function::ENTRY);
     let mut gen_: Vec<BitSet> = (0..n).map(|_| BitSet::new(nv)).collect();

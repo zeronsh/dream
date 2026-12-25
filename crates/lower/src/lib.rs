@@ -37,6 +37,7 @@ mod names;
 mod pat;
 mod points;
 mod refill;
+mod rest;
 mod scan;
 mod show;
 mod ssa;

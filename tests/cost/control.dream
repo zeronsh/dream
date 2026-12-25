@@ -326,6 +326,85 @@ fn held_two_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
 }
 
 @noinline
+fn asked(mut it: Iter<i64>) -> Option<i64> { it.next() }
+
+fn sums_from(a: i64, b: i64) -> Iter<i64> {
+    var (x, y, z, u, v) = (a, b, 2, 3, 4)
+    loop {
+        yield x
+        (x, y, z, u, v) = (y, z, u, v, x +% y)
+    }
+}
+
+fn mixed_below(n: usize, k: i64) -> Iter<i64> {
+    var h = k
+    for i in 0..n {
+        h = h *% 5 ^ i as i64
+        if h & 3 != 0 { yield h }
+    }
+}
+
+struct Sums { x: i64, y: i64, z: i64, u: i64, v: i64 }
+
+struct Below { at: usize, end: usize, h: i64 }
+
+@noinline
+fn next_sum(mut p: Sums) -> Option<i64> {
+    let x = p.x
+    p.x = p.y
+    p.y = p.z
+    p.z = p.u
+    p.u = p.v
+    p.v = x +% p.x
+    Some(x)
+}
+
+@noinline
+fn next_below(mut p: Below) -> Option<i64> {
+    var i = p.at
+    var h = p.h
+    while i < p.end {
+        h = h *% 5 ^ i as i64
+        i += 1
+        if h & 3 != 0 {
+            p.at = i
+            p.h = h
+            return Some(h)
+        }
+    }
+    p.at = i
+    None
+}
+
+fn resumed_sums_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var it = sums_from(k, 1)
+    for _ in 0..xs.len { h = (h ^ (asked(mut it) else { 0 })) *% 31 }
+    h
+}
+
+fn resumed_sums_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var p = Sums { x: k, y: 1, z: 2, u: 3, v: 4 }
+    for _ in 0..xs.len { h = (h ^ (next_sum(mut p) else { 0 })) *% 31 }
+    h
+}
+
+fn resumed_filter_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var it = mixed_below(xs.len, k)
+    while asked(mut it) is Some(x) { h = (h ^ x) *% 31 }
+    h
+}
+
+fn resumed_filter_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    var p = Below { at: 0, end: xs.len, h: k }
+    while next_below(mut p) is Some(x) { h = (h ^ x) *% 31 }
+    h
+}
+
+@noinline
 fn seldom_arm(h: i64, x: i64) -> i64 { if x > 0 { seldom_arm(h ^ x, x / 3) +% h } else { h ^ x } }
 
 fn seldom_arms_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
