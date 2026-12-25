@@ -1851,7 +1851,7 @@ std.fuzz.keep_corpus: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.fuzz.keep_corpus: Vec keeps `owned(ptr, cap)` when passed
 std.fuzz.keep_corpus: aligned(e.at)
 std.fuzz.keep_corpus: ready(int_to_ptr(e.at), e.len)
-std.fuzz.leave_out: inside(addr_of(ptr_load(board()).14), 1)
+std.fuzz.leave_out: inside(addr_of(ptr_load(board()).15), 1)
 std.fuzz.load_corpus: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.fuzz.load_corpus: Vec keeps `owned(ptr, cap)` when passed
 std.fuzz.new_worker: Worker keeps `lasting(shared.slot(me), 1)` when built
