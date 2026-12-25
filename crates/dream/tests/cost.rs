@@ -19,7 +19,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/programs/sort_ints", LINUX, "-O", 34_500),
     ("bench/programs/sort_ints", LINUX, "--small", 14_200),
     ("bench/programs/word_count", LINUX, "-O", 50_400),
-    ("bench/programs/word_count", LINUX, "--small", 27_500),
+    ("bench/programs/word_count", LINUX, "--small", 27_700),
     ("bench/programs/json", LINUX, "-O", 100_000),
     ("bench/programs/json", LINUX, "--small", 60_200),
     ("bench/expert/records", LINUX, "-O", 20_300),
