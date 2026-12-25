@@ -1,0 +1,5 @@
+seen.by_as: ready(addr_of(task) as ptr<usize>, 1)
+seen.number_of: aligned(t.at)
+seen.number_of: ready(int_to_ptr(t.at), 1)
+seen.seen_as: aligned(ptr_to_int(addr_of(from)))
+seen.seen_as: ready(ptr_cast(addr_of(from)), 1)
