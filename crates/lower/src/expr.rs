@@ -64,6 +64,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.eval(e, Some(d));
     }
     pub fn eval(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
+        if let Some(d) = dst.filter(|d| d.loose)
+            && let l = self.lay_of(e)
+            && !l.ssa
+        {
+            let made = self.eval(e, None);
+            self.put(d, made, l);
+            return Place::Mem(d);
+        }
         let r = self.eval_where_it_stands(e, dst);
         let Place::Mem(a) = r else { return r };
         let l = self.lay_of(e);
@@ -1802,6 +1810,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Place::Val(vals.iter().flat_map(|v| v.iter().copied()).collect());
         }
         let d = self.place_to_build_in(e, l, dst.filter(|_| base.is_none()));
+        let place_of = |i: usize| Addr { loose: d.loose || !is_enum && l.fields()[i].is_loose_in(l), ..d.add(lay_at(i).1) };
         let mut done = vec![false; count];
         let base_first = base.is_some() && self.is_plain_place(base) && inits.iter().all(|i| self.changes_nothing(i.value));
         if base_first {
@@ -1812,19 +1821,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let loose = self.loose.len();
         order::turns(body, e, &mut |k, turn, x| {
             if let Some(i) = inits.get(k) {
-                let (fl, off) = lay_at(i.field as usize);
+                let (fl, at) = (lay_at(i.field as usize).0, place_of(i.field as usize));
                 if turn == Turn::Place {
                     let v = self.init_value(i, fl);
-                    self.store_all(d.add(off), fl, &v);
+                    self.store_all(at, fl, &v);
                 } else {
-                    self.eval_held(x, d.add(off));
+                    self.eval_held(x, at);
                 }
                 done[i.field as usize] = true;
             } else if !base_first {
                 let (p, bl) = self.operand(x);
                 for (k, done) in done.iter_mut().enumerate().filter(|(_, done)| !**done) {
                     let (q, ql) = self.field(p, bl, k as u32);
-                    self.put(d.add(lay_at(k).1), q, ql);
+                    self.put(place_of(k), q, ql);
                     *done = true;
                 }
             }

@@ -748,7 +748,7 @@ where
     pub fn field(&mut self, p: Place, l: Lay, i: u32) -> (Place, Lay) {
         let f = &l.fields()[i as usize];
         let p = match p {
-            Place::Mem(a) if (l.align | f.off).trailing_zeros() < f.lay.align.trailing_zeros() => Place::Mem(Addr { loose: true, ..a }),
+            Place::Mem(a) if f.is_loose_in(l) => Place::Mem(Addr { loose: true, ..a }),
             Place::Mem(a) if matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) => Place::Mem(Addr { header: true, ..a }),
             _ => p,
         };

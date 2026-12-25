@@ -39,6 +39,15 @@ fn interpreted_programs_may_make_long_texts() {
 }
 
 #[test]
+fn interpreted_programs_make_large_values_in_packed_fields() {
+    let program = "tests/run/large_values_made_in_packed_fields";
+    let root = cases().join("../..");
+    let expected = std::fs::read_to_string(root.join(format!("{program}.expect"))).unwrap();
+    let said = ran(&root, &format!("run --interp {program}.dream"));
+    assert!(said.ends_with(&format!("--- output\n{expected}--- exit status 0\n")), "{said}");
+}
+
+#[test]
 #[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");

@@ -1,0 +1,113 @@
+@trusted
+
+foreign struct Row { a: [f32; 16] }
+@align(16)
+foreign struct Row16 { a: [f32; 16] }
+@align(32)
+foreign struct Row32 { a: [f32; 16] }
+@align(64)
+foreign struct Row64 { a: [f32; 64] }
+foreign struct V4 { a: Simd<f32, 4>, b: [Simd<f32, 4>; 7] }
+foreign struct V8 { a: Simd<f32, 8>, b: [Simd<f32, 8>; 3] }
+foreign struct V16 { a: Simd<f32, 16>, b: [Simd<f32, 16>; 3] }
+@packed
+foreign struct Rows { tag: u8, a: Row, b: Row16, c: Row32, d: Row64, tail: u8 }
+@packed
+foreign struct Lanes { tag: u8, a: V4, b: V8, c: V16, d: Simd<f32, 16>, tail: u8 }
+
+@noinline
+fn row(k: f32) -> Row { Row { a: [k; 16] } }
+@noinline
+fn row16(k: f32) -> Row16 {
+    var w = Row16 { a: [k; 16] }
+    for i in 0..16 { w.a[i] = w.a[i] * k + i as f32 }
+    w
+}
+@noinline
+fn row32(k: f32) -> Row32 {
+    var w = Row32 { a: [k; 16] }
+    for i in 0..16 { w.a[i] = w.a[i] * k + i as f32 }
+    w
+}
+@noinline
+fn row64(k: f32) -> Row64 {
+    var w = Row64 { a: [0.0; 64] }
+    for i in 0..64 { w.a[i] += k * i as f32 }
+    w
+}
+@noinline
+fn copied(w: Row64) -> Row64 { w }
+@noinline
+fn zeros() -> Row64 { Row64 { a: [0.0; 64] } }
+@noinline
+fn rows(k: f32) -> Rows { Rows { tag: 1, a: row(k), b: row16(k), c: row32(k), d: row64(k), tail: 2 } }
+@noinline
+fn literals(k: f32) -> Rows {
+    Rows { tag: 1, a: Row { a: [k; 16] }, b: Row16 { a: [k + 1.0; 16] }, c: if k > 1.0 { Row32 { a: [k; 16] } } else { row32(k) }, d: Row64 { a: [k; 64] }, tail: 2 }
+}
+@noinline
+fn changed(o: Rows, k: f32) -> Rows { Rows { b: Row16 { a: [k; 16] }, ..o } }
+@noinline
+fn sum(o: Rows) -> f32 {
+    let (a, b, c, d) = (o.a, o.b, o.c, o.d)
+    var s = o.tag as f32 + o.tail as f32
+    for x in a.a { s += x }
+    for x in b.a { s += x }
+    for x in c.a { s += x }
+    for x in d.a { s += x }
+    s
+}
+
+@noinline
+fn v4(k: f32) -> V4 {
+    var v = V4 { a: Simd.splat(k), b: [Simd.splat(k); 7] }
+    for i in 0..7 { v.b[i] = v.b[i] * v.a + Simd.splat(i as f32) }
+    v
+}
+@noinline
+fn v8(k: f32) -> V8 {
+    var v = V8 { a: Simd.splat(k), b: [Simd.splat(k); 3] }
+    for i in 0..3 { v.b[i] = v.b[i] * v.a + Simd.splat(i as f32) }
+    v
+}
+@noinline
+fn v16(k: f32) -> V16 {
+    var v = V16 { a: Simd.splat(k), b: [Simd.splat(k); 3] }
+    for i in 0..3 { v.b[i] = v.b[i] * v.a + Simd.splat(i as f32) }
+    v
+}
+@noinline
+fn copied16(v: V16) -> V16 { v }
+@noinline
+fn lanes(k: f32) -> Lanes { Lanes { tag: 1, a: v4(k), b: v8(k), c: v16(k), d: Simd.splat(k), tail: 2 } }
+@noinline
+fn sum_of_lanes(o: Lanes) -> f32 {
+    let (a, b, c, d) = (o.a, o.b, o.c, o.d)
+    a.a.sum() + a.b[1].sum() + a.b[6].sum() + b.a.sum() + b.b[2].sum() + c.a.sum() + c.b[2].sum() + d.sum() + o.tag as f32 + o.tail as f32
+}
+
+fn main()
+    needs Out
+{
+    var r = rows(2.0)
+    let three = [rows(1.0), rows(3.0), r]
+    Out.println("{sum(r)} {sum(three[0])} {sum(three[1])} {sum(three[2])}")
+    r.d = copied(three[1].d)
+    Out.print("{sum(r)}")
+    r.d = zeros()
+    r.c = row32(1.0)
+    Out.println(" {sum(r)}")
+
+    var w = literals(2.0)
+    Out.print("{sum(w)} {sum(literals(1.0))} {sum(changed(w, 1.0))}")
+    w.c = Row32 { a: [5.0; 16] }
+    w.d = if w.tag == 1 { Row64 { a: [1.0; 64] } } else { row64(1.0) }
+    Out.println(" {sum(w)}")
+
+    var l = lanes(2.0)
+    let more = [lanes(1.0), lanes(3.0), l]
+    Out.println("{sum_of_lanes(l)} {sum_of_lanes(more[0])} {sum_of_lanes(more[1])} {sum_of_lanes(more[2])}")
+    l.c = copied16(more[1].c)
+    l.a = v4(9.0)
+    Out.println("{sum_of_lanes(l)}")
+}

@@ -45,6 +45,11 @@ pub struct FieldLay {
     pub first: u8,
     pub leaves: Box<[Leaf]>,
 }
+impl FieldLay {
+    pub fn is_loose_in(&self, whole: Lay) -> bool {
+        (whole.align | self.off).trailing_zeros() < self.lay.align.trailing_zeros()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct VariantLay {
