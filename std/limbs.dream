@@ -2,6 +2,7 @@ use std.alloc.Alloc
 use std.intrinsics.{add_carry, mul_wide, sub_borrow}
 use std.transform
 
+const TILES: usize = 16
 const KARATSUBA: usize = 28
 const KARATSUBA_SQUARE: usize = 56
 const TRANSFORM: usize = 240
@@ -1637,6 +1638,43 @@ fn square_short(mut r: [u64], a: [u64])
 }
 
 @checked
+fn multiply_tiles(mut r: [u64], a: [u64], b: [u64])
+    requires r.len == a.len + b.len && b.len >= 8 && a.len >= 8
+{
+    let (n, m) = (a.len, b.len)
+    let whole = n & ~7
+    let last = a[whole..]
+    r.fill(0)
+    var j = 0
+    while j + 8 <= m {
+        var row = [0u64; 8]
+        row.copy_from(b[j..j + 8])
+        var high = [0u64; 8]
+        var k = 0
+        while k + 8 <= n {
+            add_tile<8>(mut r[j + k..j + k + 15], a[k..k + 8], row, mut high)
+            k += 8
+        }
+        let at = j + whole
+        _ = match n & 7 {
+            1 => end_of_tiles<1>(mut r[at..at + 9], last, row, high)
+            2 => end_of_tiles<2>(mut r[at..at + 10], last, row, high)
+            3 => end_of_tiles<3>(mut r[at..at + 11], last, row, high)
+            4 => end_of_tiles<4>(mut r[at..at + 12], last, row, high)
+            5 => end_of_tiles<5>(mut r[at..at + 13], last, row, high)
+            6 => end_of_tiles<6>(mut r[at..at + 14], last, row, high)
+            7 => end_of_tiles<7>(mut r[at..at + 15], last, row, high)
+            _ => add_block_to<8>(mut r[at..at + 8], high)
+        }
+        j += 8
+    }
+    while j < m {
+        r[j + n] = add_times(mut r[j..j + n], a, b[j])
+        j += 1
+    }
+}
+
+@checked
 fn multiply_base(mut r: [u64], a: [u64], b: [u64])
     requires r.len == a.len + b.len && b.len > 0
 {
@@ -1652,6 +1690,7 @@ fn multiply_base(mut r: [u64], a: [u64], b: [u64])
             _ => {}
         }
     }
+    if b.len >= TILES && a.len >= TILES { return multiply_tiles(mut r, a, b) }
     multiply_short(mut r, a, b)
 }
 
