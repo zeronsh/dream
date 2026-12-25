@@ -120,7 +120,7 @@ impl Parser<'_> {
             return self.func(FnFlavor::Normal);
         }
         if self.at(LBrace) {
-            let d = Diag::error("E0017", word, "a `foreign` block names its library: `foreign \"c\" { .. }`");
+            let d = Diag::error("E0717", word, "a `foreign` block names its library: `foreign \"c\" { .. }`");
             self.report(d);
             return Err(());
         }
@@ -186,7 +186,7 @@ impl Parser<'_> {
             }
             KwType if self.nth(1).kind == Ident && matches!(self.nth(2).kind, LBrace | Lt) && !self.nth(2).nl => {
                 if library.is_block {
-                    return self.err("E0017", t.span(), "a type of a library has no fields that are known here: `type Name` alone, or `struct Name { .. }` where C shows them");
+                    return self.err("E0717", t.span(), "a type of a library has no fields that are known here: `type Name` alone, or `struct Name { .. }` where C shows them");
                 }
                 mark = Some(C_KEPT);
                 self.record(false)?
@@ -291,7 +291,7 @@ impl Parser<'_> {
         let clause = self.ast.ty_lists[needs].first().or(self.ast.ty_lists[fails].first()).copied();
         if let Some(t) = clause {
             let s = self.ast.tys[t].span;
-            return self.err("E0017", s, "the type of a C function has no clauses: C knows neither services nor errors");
+            return self.err("E0717", s, "the type of a C function has no clauses: C knows neither services nor errors");
         }
         if self.as_written {
             return Ok(written);
@@ -320,7 +320,7 @@ impl Parser<'_> {
                 (Given::Value, _) => p.ty,
                 (Given::Changed, _) => self.made_ty(sym::PTR, &[p.ty], at.span),
                 (Given::Address, TyKind::View(inner)) => self.made_ty(sym::PTR, &[inner], at.span),
-                _ => return self.err("E0017", at.span, "a function that may be missing is called through its address, which takes only what C has: write `ptr<T>` for memory and `foreign fn(..)` for a callback"),
+                _ => return self.err("E0717", at.span, "a function that may be missing is called through its address, which takes only what C has: write `ptr<T>` for memory and `foreign fn(..)` for a callback"),
             });
         }
         let s = name.span;
@@ -354,7 +354,7 @@ impl Parser<'_> {
                 return Ok(None);
             }
             if let Some(s) = variadic {
-                return p.err("E0017", s, "`...` stands at the end of the parameters");
+                return p.err("E0717", s, "`...` stands at the end of the parameters");
             }
             let first = p.span();
             let is_out = p.at_word(sym::OUT_WORD) && p.nth(1).kind == Ident;
@@ -381,7 +381,7 @@ impl Parser<'_> {
             {
                 let (at, rest) = p.without_user(ty, params)?;
                 if callback.replace(name).is_some() {
-                    return p.err("E0017", name.span, "C passes one `user` pointer, which can carry one callback");
+                    return p.err("E0720", name.span, "C passes one `user` pointer, which can carry one callback");
                 }
                 ty = rest;
                 given.push((name, Given::Callback(at)));
@@ -413,7 +413,7 @@ impl Parser<'_> {
         for (name, how) in &mut given {
             if let Given::User(carried) = how {
                 let Some(c) = callback else {
-                    return self.err("E0017", name.span, "`user` is the pointer that C passes on to a callback: a parameter of the type `fn(user, ..)` belongs to it");
+                    return self.err("E0720", name.span, "`user` is the pointer that C passes on to a callback: a parameter of the type `fn(user, ..)` belongs to it");
                 };
                 *carried = c;
             }
@@ -421,7 +421,7 @@ impl Parser<'_> {
         if let Some(c) = callback
             && !given.iter().any(|g| matches!(g.1, Given::User(_)))
         {
-            return self.err("E0017", c.span, format!("where does C take the pointer that it passes to `{}`? write `user` in its place among the parameters", c.sym));
+            return self.err("E0720", c.span, format!("where does C take the pointer that it passes to `{}`? write `user` in its place among the parameters", c.sym));
         }
         if let Some(span) = variadic
             && !self.as_written
@@ -456,7 +456,7 @@ impl Parser<'_> {
                             failures.push(Failure { ty, cond: self.made_call(at_home("has_thrown", C), &[], s) });
                             continue;
                         }
-                        return self.err("E0017", s, "C does not say when a function fails: write the condition, as in `fails Status when result != Status.OK`");
+                        return self.err("E0717", s, "C does not say when a function fails: write the condition, as in `fails Status when result != Status.OK`");
                     }
                     failures.push(Failure { ty, cond: self.in_head(|p| p.expr())? });
                 }
@@ -474,7 +474,7 @@ impl Parser<'_> {
         }
         if self.at(LBrace) {
             let s = self.span();
-            return self.err("E0017", s, format!("`{}` is written in C and has no body here; a function of Dream that C calls is declared outside of the block, with `foreign fn`", name.sym));
+            return self.err("E0717", s, format!("`{}` is written in C and has no body here; a function of Dream that C calls is declared outside of the block, with `foreign fn`", name.sym));
         }
         if !self.cur.nl && !matches!(self.peek(), RBrace | Eof | Semi) {
             return self.unexpected("the next declaration on a line of its own");
@@ -483,11 +483,11 @@ impl Parser<'_> {
         let waits = needs.is_some_and(|l| self.ast.ty_lists[l].iter().any(|t| matches!(self.ast.tys[*t].kind, TyKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| n.sym == sym::IO))));
         let refused = if variadic.is_some() { Some("takes any number of arguments") } else { callback.map(|_| "calls back") };
         if let Some(why) = refused.filter(|_| waits) {
-            return self.err("E0017", name.span, format!("`{}` {why}, so it cannot run beside the other tasks: leave out `needs Io`", name.sym));
+            return self.err("E0717", name.span, format!("`{}` {why}, so it cannot run beside the other tasks: leave out `needs Io`", name.sym));
         }
         let is_optional = self.is_optional(attrs);
         if is_optional && (variadic.is_some() || !(failures.is_empty() && requires.is_empty() && ensures.is_empty())) {
-            return self.err("E0017", name.span, format!("`{}` may be missing, so its name gives its address or `None`: it takes no `...` and has no clauses", name.sym));
+            return self.err("E0717", name.span, format!("`{}` may be missing, so its name gives its address or `None`: it takes no `...` and has no clauses", name.sym));
         }
         if self.as_written {
             let params = self.ast.params.extend(written);
@@ -520,7 +520,7 @@ impl Parser<'_> {
         let is_user = |a: &Ast, p: &FnTyParam| matches!(a.tys[p.ty].kind, TyKind::Path(path) if a.single_ident(path).is_some_and(|n| n.sym == sym::USER));
         let all = self.ast.fn_ty_params[params].to_vec();
         let Some(at) = all.iter().position(|p| is_user(self.ast, p)) else {
-            return self.err("E0017", span, "C calls the address of a function: write `foreign fn(..)` for its type, or `fn(user, ..)` where C passes on a pointer of the caller, which then carries a closure");
+            return self.err("E0720", span, "C calls the address of a function: write `foreign fn(..)` for its type, or `fn(user, ..)` where C passes on a pointer of the caller, which then carries a closure");
         };
         if self.as_written {
             return Ok((0, ty));

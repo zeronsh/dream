@@ -18,7 +18,7 @@ impl Parser<'_> {
         let name = self.ident()?;
         match register(arch, name.sym.as_str()) {
             Some(r) => Ok(r),
-            None => self.err("E0017", name.span, format!("`{}` is not a register of {}", name.sym, arch.name())),
+            None => self.err("E0908", name.span, format!("`{}` is not a register of {}", name.sym, arch.name())),
         }
     }
     fn bound(&mut self, arch: Arch) -> R<Option<Reg>> {
@@ -28,7 +28,7 @@ impl Parser<'_> {
         self.bump();
         let arch = self.ident()?;
         let Some(arch) = Arch::from_name(arch.sym.as_str()) else {
-            return self.err("E0017", arch.span, "assembly is written for one kind of processor: `asm x64 fn`, `asm arm64 fn` or `asm riscv64 fn`");
+            return self.err("E0908", arch.span, "assembly is written for one kind of processor: `asm x64 fn`, `asm arm64 fn` or `asm riscv64 fn`");
         };
         self.expect(KwFn)?;
         let name = self.ident()?;
@@ -77,13 +77,13 @@ impl Parser<'_> {
         for (k, r) in results.iter().enumerate() {
             let own = r.name.sym.as_str();
             match operands.iter().position(|o| o.name == own) {
-                Some(i) if operands[i].output.is_some() => return self.err("E0017", r.name.span, format!("`{own}` is returned twice")),
+                Some(i) if operands[i].output.is_some() => return self.err("E0908", r.name.span, format!("`{own}` is returned twice")),
                 Some(i) => {
                     if !matches!(given.get(i), Some((_, Given::Value))) {
-                        return self.err("E0017", r.name.span, format!("`{own}` is given as an address, so it cannot be returned as a value"));
+                        return self.err("E0908", r.name.span, format!("`{own}` is given as an address, so it cannot be returned as a value"));
                     }
                     if operands[i].reg.is_some() && r.reg.is_some() && operands[i].reg != r.reg {
-                        return self.err("E0017", r.name.span, format!("`{own}` comes in one register and leaves in another: give the result a name of its own"));
+                        return self.err("E0908", r.name.span, format!("`{own}` comes in one register and leaves in another: give the result a name of its own"));
                     }
                     operands[i].reg = operands[i].reg.or(r.reg);
                     operands[i].output = Some(k as u8);
@@ -121,7 +121,7 @@ impl Parser<'_> {
                         {
                             let name = self.ident()?;
                             if o.output.is_some() {
-                                return self.err("E0017", name.span, format!("`{}` is returned, so it is known to change", name.sym));
+                                return self.err("E0908", name.span, format!("`{}` is returned, so it is known to change", name.sym));
                             }
                             o.output = Some(used_up as u8);
                             spent += 1;
@@ -145,7 +145,7 @@ impl Parser<'_> {
                     let t = self.bump();
                     match token_text(&t).replace('_', "").parse::<u32>() {
                         Ok(n) if t.kind == Int && n > 0 && n <= 1 << 16 => stack = n,
-                        _ => return self.err("E0017", s, "`stack` takes the number of bytes below the stack pointer that are used at most, up to 65536"),
+                        _ => return self.err("E0908", s, "`stack` takes the number of bytes below the stack pointer that are used at most, up to 65536"),
                     }
                 }
                 _ => break,

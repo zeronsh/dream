@@ -177,18 +177,18 @@ impl Parser<'_> {
                 continue;
             };
             if let Err(before) = is_known {
-                return self.err("E0017", bits.span, format!("where these bits lie depends on the size of `{}`, and the size of its type is not known here: only numbers, pointers and arrays of them stand before bits", before.sym));
+                return self.err("E0717", bits.span, format!("where these bits lie depends on the size of `{}`, and the size of its type is not known here: only numbers, pointers and arrays of them stand before bits", before.sym));
             }
-            let Some(of) = number_of(self, f.ty) else { return self.err("E0017", span, "bits are read as a whole number or a `bool`: `@bits(3) kind: u32`") };
+            let Some(of) = number_of(self, f.ty) else { return self.err("E0717", span, "bits are read as a whole number or a `bool`: `@bits(3) kind: u32`") };
             let width = match self.ast.expr_lists[bits.args] {
                 [e] => if let ExprKind::Int { value, .. } = self.ast.exprs[e].kind { Some(value) } else { None },
                 _ => None,
             };
             let most = if of.name == "bool" { 1 } else { of.bytes * 8 };
-            let Some(width) = width.filter(|w| *w <= most) else { return self.err("E0017", bits.span, format!("`@bits` takes how many bits C gives the field, at most {most} of `{}`", of.name)) };
+            let Some(width) = width.filter(|w| *w <= most) else { return self.err("E0717", bits.span, format!("`@bits` takes how many bits C gives the field, at most {most} of `{}`", of.name)) };
             let is_named = f.name.sym != sym::UNDERSCORE;
             if width == 0 && is_named {
-                return self.err("E0017", f.name.span, "0 bits begin a new unit and hold nothing: write `@bits(0) _: u32`");
+                return self.err("E0717", f.name.span, "0 bits begin a new unit and hold nothing: write `@bits(0) _: u32`");
             }
             let first = pen.put(of.bytes * 8, width, is_packed, false);
             differs |= width > 0 && windows.put(of.bytes * 8, width, is_packed, true) != first;
@@ -228,10 +228,10 @@ impl Parser<'_> {
         }
         let counts = |eight: u64| whole.iter().any(|(from, to)| *from < (eight + 1) * 64 && *to > eight * 64);
         if end <= 128 && stands.iter().filter_map(|s| s.as_ref().err()).any(|u| !counts(u.start / 64)) {
-            return self.err("E0017", name.span, "C passes these bits, which have no name, in other registers than bits that have one: give them a name");
+            return self.err("E0717", name.span, "C passes these bits, which have no name, in other registers than bits that have one: give them a name");
         }
         if let Some((span, of)) = hidden.filter(|h| h.1.bytes > align.max(largest)) {
-            return self.err("E0017", span, format!("because of this field C aligns the struct to {} bytes on ARM and to less on x86-64, so one declaration cannot be right for both", of.bytes));
+            return self.err("E0717", span, format!("because of this field C aligns the struct to {} bytes on ARM and to less on x86-64, so one declaration cannot be right for both", of.bytes));
         }
 
         let units: Vec<&Unit> = stands.iter().filter_map(|s| s.as_ref().err()).collect();

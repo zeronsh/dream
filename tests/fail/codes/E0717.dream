@@ -1,0 +1,13 @@
+@trusted
+
+use std.c.Foreign
+
+foreign struct Mode {
+    @bits(33) kind: u32
+}
+
+foreign "c" {
+    fn printf(..., format: ptr<u8>) -> i32
+}
+
+fn main() {}

@@ -100,7 +100,7 @@ pub fn format_range(id: FileId, file: &SourceFile, range: Range<usize>) -> Resul
 fn verify(id: FileId, file: &SourceFile, ast: &Ast, problems: &[Diag], text: &str) -> Result<(), Diag> {
     let refusal = |at: usize| {
         let at = ast.tokens.get(at).map_or(Span::NONE, |t| t.span());
-        Diag::error("E0017", at, "formatting would change what this means, so the file was left alone")
+        Diag::error("E0999", at, "formatting would change what this means, so the file was left alone")
     };
     let mut lexed = lexer::lex(text, file.base);
     if let Some(at) = first_change(&ast.tokens, &lexed.tokens) {

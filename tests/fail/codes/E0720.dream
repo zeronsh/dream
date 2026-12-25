@@ -3,15 +3,15 @@
 use std.c.Foreign
 
 foreign "c" {
-    fn atexit(run: foreign fn()) -> i32
+    fn signal(number: i32, run: foreign fn(i32)) -> usize
 }
 
-fn goodbye() {}
+fn goodbye(number: i32) {}
 
 fn main()
     needs Foreign
 {
     var count = 0
-    atexit(goodbye)
-    atexit(|| count += 1)
+    signal(2, goodbye)
+    signal(2, |number| count += number)
 }

@@ -1,0 +1,7 @@
+error[E0021]: `[value; count]` takes one value
+ --> tests/fail/codes/E0021.dream:2:22
+  |
+2 |     let xs = [1, 2; 3]
+  |                      ^
+
+1 error; `dream explain E0021` tells more

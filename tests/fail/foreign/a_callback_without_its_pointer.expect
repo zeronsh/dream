@@ -1,7 +1,7 @@
-error[E0017]: where does C take the pointer that it passes to `run`? write `user` in its place among the parameters
+error[E0720]: where does C take the pointer that it passes to `run`? write `user` in its place among the parameters
  --> tests/fail/foreign/a_callback_without_its_pointer.dream:4:13
   |
 4 |     fn each(run: fn(i32, user))
   |             ^^^
 
-1 error; `dream explain E0017` tells more
+1 error; `dream explain E0720` tells more

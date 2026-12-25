@@ -1,31 +1,31 @@
-error[E0017]: `@bits` takes how many bits C gives the field, at most 32 of `u32`
+error[E0717]: `@bits` takes how many bits C gives the field, at most 32 of `u32`
  --> tests/fail/foreign/bits_that_c_does_not_have.dream:4:5
   |
 4 |     @bits(33) kind: u32
   |     ^^^^^^^^^
 
-error[E0017]: 0 bits begin a new unit and hold nothing: write `@bits(0) _: u32`
+error[E0717]: 0 bits begin a new unit and hold nothing: write `@bits(0) _: u32`
  --> tests/fail/foreign/bits_that_c_does_not_have.dream:8:14
   |
 8 |     @bits(0) kind: u32
   |              ^^^^
 
-error[E0017]: bits are read as a whole number or a `bool`: `@bits(3) kind: u32`
+error[E0717]: bits are read as a whole number or a `bool`: `@bits(3) kind: u32`
   --> tests/fail/foreign/bits_that_c_does_not_have.dream:12:20
    |
 12 |     @bits(2) kind: f32
    |                    ^^^
 
-error[E0017]: where these bits lie depends on the size of `a`, and the size of its type is not known here: only numbers, pointers and arrays of them stand before bits
+error[E0717]: where these bits lie depends on the size of `a`, and the size of its type is not known here: only numbers, pointers and arrays of them stand before bits
   --> tests/fail/foreign/bits_that_c_does_not_have.dream:17:5
    |
 17 |     @bits(2) kind: u32
    |     ^^^^^^^^
 
-error[E0017]: because of this field C aligns the struct to 4 bytes on ARM and to less on x86-64, so one declaration cannot be right for both
+error[E0717]: because of this field C aligns the struct to 4 bytes on ARM and to less on x86-64, so one declaration cannot be right for both
   --> tests/fail/foreign/bits_that_c_does_not_have.dream:22:17
    |
 22 |     @bits(2) _: u32
    |                 ^^^
 
-5 errors; `dream explain E0017` tells more
+5 errors; `dream explain E0717` tells more

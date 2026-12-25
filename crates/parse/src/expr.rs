@@ -721,7 +721,7 @@ impl Parser<'_> {
         self.within(false, |p| p.separated(RBracket, false, |p| {
             let is_place = p.at(KwMut);
             let e = p.tuple_part()?;
-            if !is_place && p.exprs.len() == from && p.eat(Semi) {
+            if !is_place && count.is_none() && p.eat(Semi) {
                 count = p.expr()?;
             }
             Ok(e)

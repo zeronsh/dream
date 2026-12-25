@@ -1,0 +1,13 @@
+error[E0717]: `@bits` takes how many bits C gives the field, at most 32 of `u32`
+ --> tests/fail/codes/E0717.dream:6:5
+  |
+6 |     @bits(33) kind: u32
+  |     ^^^^^^^^^
+
+error[E0717]: `...` stands at the end of the parameters
+  --> tests/fail/codes/E0717.dream:10:15
+   |
+10 |     fn printf(..., format: ptr<u8>) -> i32
+   |               ^^^
+
+2 errors; `dream explain E0717` tells more
