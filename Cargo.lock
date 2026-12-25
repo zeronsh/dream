@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "dream"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "dream-a64"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-ir",
@@ -44,26 +44,26 @@ dependencies = [
 
 [[package]]
 name = "dream-asm"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "dream-ast"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
 ]
 
 [[package]]
 name = "dream-base"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "dream-bench"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "dream-borrow"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "dream-codegen"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-a64",
  "dream-asm",
@@ -94,11 +94,11 @@ dependencies = [
 
 [[package]]
 name = "dream-cpu"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "dream-expand"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "dream-fast"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-a64",
  "dream-asm",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "dream-fmt"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "dream-gpu"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-interp",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "dream-highlight"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "dream-index"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "dream-interp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-ir",
@@ -171,14 +171,14 @@ dependencies = [
 
 [[package]]
 name = "dream-ir"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
 ]
 
 [[package]]
 name = "dream-link"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-a64",
  "dream-base",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "dream-lower"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-asm",
  "dream-ast",
@@ -208,7 +208,7 @@ dependencies = [
 
 [[package]]
 name = "dream-obj"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-cpu",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "dream-opt"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-a64",
  "dream-asm",
@@ -230,14 +230,14 @@ dependencies = [
 
 [[package]]
 name = "dream-package"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
 ]
 
 [[package]]
 name = "dream-parse"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-asm",
  "dream-ast",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "dream-prove"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-expand",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "dream-rv64"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-ir",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "dream-sema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-ast",
  "dream-base",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "dream-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-ir",
@@ -286,14 +286,14 @@ dependencies = [
 
 [[package]]
 name = "dream-thir"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
 ]
 
 [[package]]
 name = "dream-validate"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-asm",
  "dream-base",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "dream-wasm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-cpu",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "dream-x64"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream-base",
  "dream-ir",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "dreamfuzz"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dream",
  "dream-base",
