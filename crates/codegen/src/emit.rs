@@ -1,7 +1,7 @@
 use crate::flags;
 use crate::flow::Flow;
 use crate::frame::{self, Frame};
-use crate::layout::{FrameState, Layout, NONE, Node, Place, Terminal, layout};
+use crate::layout::{Apart, FrameState, Layout, NONE, Node, Place, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 use dream_base::{BitSet, Span};
@@ -27,6 +27,9 @@ pub trait Assembler: 'static {
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
     fn wall(&mut self) {}
     fn ends_here(&mut self) {}
+    fn gap(&mut self) {}
+    fn before_apart(&mut self) {}
+    fn set_apart(&mut self, _: Apart) {}
 }
 
 const RARE: f32 = 0.05;
@@ -60,6 +63,8 @@ pub struct Emitter<'a, M: Machine> {
     rest: std::ops::Range<u32>,
     asked: BitSet,
     tails: Vec<Tail>,
+    apart: bool,
+    returns: Vec<(u8, Label)>,
 }
 
 pub trait Emit<M: Machine> {
@@ -117,6 +122,8 @@ where
         rest: 0..0,
         asked: flags::repeated(f, fl, a, &lay),
         tails: vec![],
+        apart: false,
+        returns: vec![],
     };
     e.begin();
     e.run(&lay);
@@ -181,10 +188,14 @@ where
         self.plan(lay);
         let mut ends: Vec<(u32, Label)> = vec![];
         let mut unframed = false;
+        self.apart = lay.nodes.iter().any(|n| n.apart != Apart::No);
         for k in 0..lay.order.len() {
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
+            if self.apart && k > 0 && !lay.falls_into(lay.order[k - 1], n) {
+                self.asm.gap();
+            }
             if node.leads && !self.small {
                 self.asm.align_ahead();
             }
@@ -287,7 +298,23 @@ where
                     self.loc[..n].copy_from_slice(&a.loc[ins.range()]);
                 }
                 self.rest = i + 1..d.insts.end;
+                let last = ins.op == M::Op::TAIL_CALL_IND && node.apart != Apart::No;
+                if last {
+                    self.asm.before_apart();
+                }
+                if ins.op == M::Op::RET && node.freq <= RARE && self.apart && self.framed && self.frame.size > 0 {
+                    if let Some((_, first)) = self.returns.iter().find(|r| r.0 == ins.sub) {
+                        self.asm.jump(*first);
+                        break;
+                    }
+                    let first = self.asm.label();
+                    self.asm.bind(first);
+                    self.returns.push((ins.sub, first));
+                }
                 self.inst(ins);
+                if last {
+                    self.asm.set_apart(node.apart);
+                }
                 if ins.op.leaves() {
                     if self.cold || ins.op == M::Op::RET && (self.small || node.freq <= RARE) {
                         self.asm.ends_here();
@@ -336,11 +363,17 @@ where
                     }
                     return;
                 }
+                if node.apart != Apart::No {
+                    self.asm.before_apart();
+                }
                 let known = self.tables.iter().rfind(|t| t.0 == b).map(|t| t.1);
                 if !known.is_some_and(|table| self.table_again(x, table)) {
                     let targets: Vec<Label> = f.blocks[b].succs.range().map(|s| self.label(lay.target[s])).collect();
                     let table = self.table(x, targets);
                     self.tables.push((b, table));
+                }
+                if node.apart != Apart::No {
+                    self.asm.set_apart(node.apart);
                 }
             }
         }

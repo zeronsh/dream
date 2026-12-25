@@ -193,6 +193,7 @@ impl Machine for X64 {
     const FILLS: Option<i64> = Some(1 << 20);
     const COPIES: Option<i64> = None;
     const JUMPS_THROUGH_MEMORY: bool = true;
+    const TELLS_JUMPS_APART: bool = true;
     fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
         expand::expand(f, cpu, way > 0)
     }

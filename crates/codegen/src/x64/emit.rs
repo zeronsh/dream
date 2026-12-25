@@ -1,5 +1,6 @@
 use super::{MASK_TEMP, MInst, Op, X64};
 use crate::emit::{Assembler, Emit};
+use crate::layout::Apart;
 use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, UpperHalves, cc};
 use crate::resolve::{Loc, Step, Tie, tie};
 use crate::x64::timing::{USED, feature, load};
@@ -84,6 +85,19 @@ impl Assembler for Asm {
     }
     fn ends_here(&mut self) {
         self.ends_here();
+    }
+    fn gap(&mut self) {
+        self.gap();
+    }
+    fn before_apart(&mut self) {
+        self.before_apart();
+    }
+    fn set_apart(&mut self, apart: Apart) {
+        self.set_apart(match apart {
+            Apart::GoesElsewhere => 0b0001,
+            Apart::GoesOn => 0b1110,
+            Apart::Unknown | Apart::No => 0b1111,
+        });
     }
     fn mark_prologue(&mut self) {
         let l = self.label();

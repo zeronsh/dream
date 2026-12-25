@@ -1094,6 +1094,13 @@ where
         if self.is_rare(cond) {
             return 0.02;
         }
+        if f.sig.conv == Conv::Chain {
+            let goes_on = |x: Block| matches!(f.blocks[x].term, Term::TailCall(Callee::Indirect(..), _));
+            let ends = |x: Block| matches!(f.blocks[x].term, Term::Ret(_));
+            if goes_on(then) && ends(els) || ends(then) && goes_on(els) {
+                return if goes_on(then) { 0.9 } else { 0.1 };
+            }
+        }
         let l = self.loops.of[b];
         if l.is_some() {
             let (ti, ei) = (self.loops.contains(l, then), self.loops.contains(l, els));

@@ -554,7 +554,16 @@ struct LoopAlign {
     log2: u8,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ApartJump {
+    last: u32,
+    kinds: u8,
+    lengthens: bool,
+}
+
 const AHEAD: i8 = -1;
+const APART: i8 = -2;
+const MOST_APART: i8 = 12;
 const BLOCKS_OF_THREAD: i32 = 0x58;
 const LIMITS_OF_STACK: [i32; 3] = [0x08, 0x10, 0x1478];
 const LINE_LOG2: u8 = 6;
@@ -621,6 +630,8 @@ pub struct Asm {
     pub knows_starts: bool,
     ends: Vec<Label>,
     jumps: Vec<Jump>,
+    gap: Option<u32>,
+    apart: Vec<ApartJump>,
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -1547,12 +1558,35 @@ impl Asm {
         let at = self.buf.len();
         let pad = at.wrapping_neg() & ((1 << log2) - 1);
         self.nops(pad);
+        self.gap = None;
         self.last_align = self.pos();
         self.align_log2 = self.align_log2.max(log2);
         self.fixes.push(Fix { at: at as u32, label: pad as u32, kind: FixKind::Align, extra: log2 as i8, saved: (1i32 << log2) as i8 - 1 });
     }
 
+    pub fn gap(&mut self) {
+        self.last_align = self.pos();
+        self.gap = Some(self.fixes.len() as u32);
+        self.fixes.push(Fix { at: self.pos(), label: 0, kind: FixKind::Align, extra: 0, saved: 0 });
+    }
+    pub fn before_apart(&mut self) {
+        if self.gap.is_none() {
+            self.gap();
+        }
+    }
+    pub fn set_apart(&mut self, kinds: u8) {
+        let gap = self.gap.take().expect("there is room before a jump that is told apart");
+        let last = self.pos() - 1;
+        let f = &mut self.fixes[gap as usize];
+        f.extra = APART;
+        f.saved = MOST_APART;
+        let alone = &self.buf[f.at as usize..];
+        let lengthens = matches!(alone, [0xff, form, ..] | [0x40..=0x4f, 0xff, form, ..] if form >> 3 & 7 == 4);
+        self.apart.push(ApartJump { last, kinds, lengthens });
+    }
+
     pub fn align_ahead(&mut self) {
+        self.gap = None;
         self.last_align = self.pos();
         self.fixes.push(Fix { at: self.pos(), label: 0, kind: FixKind::Align, extra: AHEAD, saved: LINE as i8 - 1 });
     }
@@ -1781,6 +1815,8 @@ impl Asm {
         self.fixed = 0;
         self.ends.clear();
         self.jumps.clear();
+        self.gap = None;
+        self.apart.clear();
     }
 
     pub fn wall(&mut self) {
@@ -1793,7 +1829,7 @@ impl Asm {
         self.ends.push(l);
     }
     fn endings(&self) -> Option<Box<Endings>> {
-        if self.ends.is_empty() {
+        if self.ends.is_empty() || !self.apart.is_empty() {
             return None;
         }
         let own = |r: &&Reloc| matches!(r.target, RelocTarget::Rodata(_) | RelocTarget::Code(_));
@@ -1943,7 +1979,7 @@ impl Asm {
     }
 
     fn relaxed(&mut self) -> Vec<u8> {
-        let Asm { buf, fixes, labels, slack, loops, starts, align_log2, .. } = self;
+        let Asm { buf, fixes, labels, slack, loops, starts, align_log2, apart, .. } = self;
         let n = fixes.len();
         let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p || f.at == p && f.kind == FixKind::Align && f.label == 0);
         let mut ahead: FxHashMap<u32, u32> = FxHashMap::default();
@@ -2004,7 +2040,7 @@ impl Asm {
             assert!(end != UNBOUND, "label {} was never bound", x.end.0);
             let within = fixes[x.fix as usize + 1..].iter().take_while(|f| f.at < end);
             let size = match end.checked_sub(f.at + f.label) {
-                Some(size) if within.clone().all(|f| f.kind != FixKind::Align) => size as usize - within.map(Fix::less).sum::<usize>(),
+                Some(size) if within.clone().all(|f| f.kind != FixKind::Align || f.saved == 0) => size as usize - within.map(Fix::less).sum::<usize>(),
                 _ => usize::MAX,
             };
             let mut p = Placement { log2: x.log2, size, waits: [0; PLACES] };
@@ -2056,7 +2092,10 @@ impl Asm {
         let mut out: Vec<u8> = Vec::with_capacity(buf.len());
         let mut src = 0;
         let shift = slack;
-        for (i, f) in fixes.iter_mut().enumerate() {
+        let mut apart = apart.iter();
+        let mut before = None;
+        for i in 0..n {
+            let f = fixes[i];
             let at = f.at as usize;
             out.extend_from_slice(&buf[src..at]);
             shift[i] = at as i32 - out.len() as i32;
@@ -2072,6 +2111,21 @@ impl Asm {
                     src = at + near;
                 }
                 FixKind::Align => {
+                    if f.extra == APART {
+                        let jump = apart.next().expect("every gap that is used has its jump");
+                        let less: usize = fixes[i + 1..].iter().take_while(|x| x.at < jump.last).map(Fix::less).sum();
+                        let size = (jump.last - f.at) as usize - less + 1;
+                        let own = (out.len() + size - 1) >> 2 & 3;
+                        let may = |kind: usize| jump.kinds >> kind & 1 != 0;
+                        let more = (0..4).find(|k| may((own + k) % 4) && before != Some((own + k) % 4)).or_else(|| (0..4).find(|k| may((own + k) % 4))).unwrap_or(0);
+                        before = Some((own + more) % 4);
+                        let pad = more * 4;
+                        let within = if jump.lengthens { pad.min(LONGEST as usize - size) } else { 0 };
+                        push_nops(&mut out, pad - within);
+                        out.extend(std::iter::repeat_n(DS, within));
+                        src = at;
+                        continue;
+                    }
                     let pad = if f.extra == AHEAD {
                         ahead.get(&(i as u32)).map_or(0, |(p, between)| padding(out.len() + between, p.log2, Some(*p)))
                     } else {

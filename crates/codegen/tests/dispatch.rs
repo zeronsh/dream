@@ -269,3 +269,67 @@ fn what_a_loop_only_carries_is_stored_where_it_changes() {
     }
     assert!(stores <= 32, "{stores} stores to the frame");
 }
+
+#[cfg(target_arch = "x86_64")]
+fn steps(arms: usize, all_go_elsewhere: bool, seed: u64) -> String {
+    let r = &mut Rng::new(seed);
+    let mut t = Text::new("func @run(v0: ptr, v1: ptr) -> i64 noinline", 2);
+    let (zero, one) = (t.number(0), t.number(1));
+    let (head, over) = (t.block(), t.block());
+    let all: Vec<usize> = (0..arms).map(|_| t.block()).collect();
+    t.act(format!("jump b{head}(v{zero})"));
+    let pc = t.open(head, 1)[0];
+    let place = t.put(format!("addr v0 + v{pc}*8"));
+    let op = t.put(format!("load.i64 v{place} + 0 align 8"));
+    let next = t.put(format!("add v{pc}, v{one}"));
+    let list = all.iter().enumerate().map(|(k, b)| format!("{k}: b{b}")).collect::<Vec<_>>().join(", ");
+    t.act(format!("switch v{op} [{list}, else b{over}]"));
+    for (k, b) in all.iter().enumerate() {
+        t.open(*b, 0);
+        let mut x = t.put(format!("load.i64 v1 + {} align 8", 8 * k));
+        for _ in 0..1 + r.below(4) {
+            let n = t.number([5, 300, 0x12345678][r.below(3)] + k as i64);
+            x = t.put(format!("{} v{x}, v{n}", ["add", "xor", "mul"][r.below(3)]));
+        }
+        t.act(format!("store v{x}, v1 + {} align 8", 8 * k));
+        if k % 4 == 3 {
+            let (goes, stays) = (t.block(), t.block());
+            let asks = t.put(format!("cmp.slt v{x}, v{zero}"));
+            t.act(format!("br v{asks}, b{goes}, b{stays}"));
+            t.open(goes, 0);
+            let by = t.put("load.i64 v1 + 800 align 8".into());
+            let to = t.put(format!("add v{next}, v{by}"));
+            t.act(format!("jump b{head}(v{to})"));
+            t.open(stays, 0);
+        }
+        let to = if all_go_elsewhere { t.put(format!("load.i64 v1 + {} align 8", 808 + 8 * k)) } else { next };
+        t.act(format!("jump b{head}(v{to})"));
+    }
+    t.open(over, 0);
+    t.act(format!("ret v{pc}"));
+    let mut text = String::new();
+    t.end(&mut text);
+    text
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn the_jumps_of_a_loop_that_dispatches_lie_apart_wherever_its_arms_end() {
+    for (arms, all_go_elsewhere, seed) in [(12, false), (12, true), (40, false)].into_iter().flat_map(|(a, all)| (0..24).map(move |s| (a, all, s))) {
+        let m = parse_module(&steps(arms, all_go_elsewhere, seed)).unwrap();
+        let code = common::compile_all(&m, dream_cpu::Cpu::baseline(), 0)[m.find("run").unwrap().0 as usize].clone().unwrap();
+        assert!(code.align_log2 >= 4);
+        let through_table = |r: &&dream_obj::Reloc| code.bytes[r.offset as usize - 3..][..2] == [0xff, 0x24];
+        let kinds: Vec<u32> = code.relocs.iter().filter(through_table).map(|r| (r.offset + 3) / 4 % 4).collect();
+        let of = |kind: u32| kinds.iter().filter(|k| **k == kind).count();
+        let tests = arms / 4;
+        let told = format!("{arms} arms, seed {seed}: {kinds:?}");
+        assert_eq!(kinds.len(), arms + tests + 1, "each way has a jump of its own: {told}");
+        assert!(kinds.windows(2).all(|w| w[0] != w[1] || w[0] == 0 && !all_go_elsewhere), "neighbours are told apart: {told}");
+        if all_go_elsewhere {
+            assert!((0..4).all(|k| of(k) > 0), "no kind means anything here: {told}");
+        } else {
+            assert!((tests..=tests + 1).contains(&of(0)), "those that go elsewhere are told by the first kind: {told}");
+        }
+    }
+}

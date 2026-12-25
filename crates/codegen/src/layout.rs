@@ -2,6 +2,7 @@ use crate::flow::{Flow, NO_LOOP};
 use crate::frame::{Needs, is_short_tail};
 use crate::mir::*;
 use crate::resolve::Allocation;
+use dream_base::{FxHashMap, FxHashSet};
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
@@ -38,12 +39,31 @@ pub struct Node {
     pub repeats: u32,
     pub frame: FrameState,
     pub freq: f32,
+    pub apart: Apart,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Apart {
+    No,
+    Unknown,
+    GoesOn,
+    GoesElsewhere,
 }
 
 pub struct Layout {
     pub nodes: Vec<Node>,
     pub order: Vec<u32>,
     pub target: Vec<u32>,
+}
+
+impl Layout {
+    pub fn falls_into(&self, n: u32, next: u32) -> bool {
+        match self.nodes[n as usize].term {
+            Terminal::None | Terminal::Table => false,
+            Terminal::Jump(t) => t == next,
+            Terminal::Branch(t, e) => t == next || e == next,
+        }
+    }
 }
 
 pub const NONE: u32 = u32::MAX;
@@ -60,10 +80,14 @@ const LONGEST_TEST: usize = 6;
 const LONGEST_TESTS: usize = 12;
 const SMALL_CHANCE: f32 = 0.2;
 const REPEAT_FREQUENCY: f32 = 1.0;
+const MOST_ELSEWHERE: usize = 3;
+const MOST_SPREAD: usize = 16;
+const LONGEST_WAY: usize = 6;
+const MOST_LOOKED_AT: usize = 64;
 
 pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs, small: bool) -> Layout {
     let nb = f.blocks.len();
-    let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq: d.freq }).collect();
+    let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq: d.freq, apart: Apart::No }).collect();
     let mut target: Vec<u32> = f.succs.raw.iter().map(|s| s.block.0).collect();
     for (b, d) in f.blocks.iter_enumerated() {
         let single = d.succs.len() == 1;
@@ -83,7 +107,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
                 target[s] = (own + same.unwrap_or(nodes.len() - own)) as u32;
                 match same {
                     Some(k) => nodes[own + k].freq += freq,
-                    None => nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq }),
+                    None => nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq, apart: Apart::No }),
                 }
             }
         }
@@ -160,6 +184,10 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     let order = place(&nodes, &edges, &reached);
     let mut out = Layout { nodes, order, target };
     mark_aligned(&mut out, &edges, fl);
+    tell_apart(&mut out);
+    if M::TELLS_JUMPS_APART && !small && f.chained() {
+        tell_handlers_apart(f, fl, &mut out);
+    }
     out
 }
 
@@ -245,7 +273,7 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, targe
     }
     if mixed {
         let edge = nodes.len() as u32;
-        nodes.push(Node { block: None, enter: None, leave: None, term: Terminal::Jump(start), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Starts, freq });
+        nodes.push(Node { block: None, enter: None, leave: None, term: Terminal::Jump(start), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Starts, freq, apart: Apart::No });
         for i in (0..edge as usize).filter(|i| !framed[*i]) {
             redirect(f, nodes, target, i, |_, t| if t == start { edge } else { t });
         }
@@ -285,11 +313,15 @@ fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, t
             continue;
         }
         let same = |s: FrameState| (s == FrameState::None) == (state == FrameState::None);
-        let ways = own_ways(f, nodes, target, head.0, |s| same(s));
+        let mut entered = vec![];
+        let ways = own_ways(f, nodes, target, head.0, |s| same(s), &mut entered);
         if ways.len() < FEWEST_HANDLERS || ways.len() * size > MOST_REPEATED {
             continue;
         }
-        for &(i, second, freq) in &ways[1..] {
+        let steers = M::TELLS_JUMPS_APART.then(|| Steers::new(f, fl, head, table));
+        let goes: Vec<Apart> = ways.iter().map(|w| steers.as_ref().map_or(Apart::No, |s| s.of(&entered, nodes, w.0, w.1))).collect();
+        nodes[table.0 as usize].apart = goes[0];
+        for (&(i, second, freq), goes) in ways[1..].iter().zip(&goes[1..]) {
             let first = nodes.len() as u32;
             aim(&mut nodes[i as usize], second, first);
             nodes.push(Node { freq, ..nodes[head.0 as usize].clone() });
@@ -300,6 +332,221 @@ fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, t
                 }
                 nodes.push(Node { freq, ..nodes[table.0 as usize].clone() });
             }
+            nodes.last_mut().unwrap().apart = *goes;
+        }
+    }
+}
+
+struct Steers<'a, M: Machine> {
+    f: &'a MFunc<M>,
+    fl: &'a Flow,
+    head: MBlock,
+    made: FxHashMap<VReg, Made>,
+    index: Vec<usize>,
+    own: Option<VReg>,
+    changing: Vec<VReg>,
+}
+
+const OWN: u8 = 1;
+const LOADED: u8 = 2;
+const OTHER: u8 = 4;
+const UNKNOWN: u8 = 8;
+
+#[derive(Clone, Copy)]
+enum Made {
+    Inst(u32),
+    Param(MBlock, usize),
+}
+
+fn makers<M: Machine>(f: &MFunc<M>) -> FxHashMap<VReg, Made> {
+    let mut made = FxHashMap::default();
+    for (b, d) in f.blocks.iter_enumerated() {
+        made.extend(f.regs[d.params].iter().enumerate().map(|(k, v)| (*v, Made::Param(b, k))));
+        for i in d.insts.clone() {
+            let ins = &f.insts[i as usize];
+            made.extend(f.opnds(ins)[..ins.ndefs as usize].iter().map(|o| (o.v, Made::Inst(i))));
+        }
+    }
+    made
+}
+
+impl<'a, M: Machine> Steers<'a, M> {
+    fn new(f: &'a MFunc<M>, fl: &'a Flow, head: MBlock, table: MBlock) -> Self {
+        let mut s = Steers { f, fl, head, made: makers(f), index: vec![], own: None, changing: vec![] };
+        let jump = f.blocks[table].insts.end as usize - 1;
+        let mut work = vec![f.ops[f.insts[jump].ops as usize].v];
+        let mut seen = FxHashSet::default();
+        while let Some(v) = work.pop() {
+            if !seen.insert(v) || seen.len() > MOST_LOOKED_AT {
+                continue;
+            }
+            match s.made.get(&v) {
+                Some(Made::Param(b, k)) if *b == head => s.index.push(*k),
+                Some(Made::Inst(i)) if [head, table].iter().any(|b| f.blocks[*b].insts.contains(i)) => work.extend(s.uses(*i)),
+                _ => {}
+            }
+        }
+        s
+    }
+    fn uses(&self, i: u32) -> impl Iterator<Item = VReg> {
+        let ins = &self.f.insts[i as usize];
+        self.f.opnds(ins)[ins.ndefs as usize..].iter().map(|o| o.v)
+    }
+    fn of(&self, entered: &[(u32, u32, bool)], nodes: &[Node], node: u32, second: bool) -> Apart {
+        let edge = |n: u32, second: bool| match nodes[n as usize].block {
+            Some(b) => Some(self.f.blocks[b].succs.range().start + second as usize),
+            None => nodes[n as usize].leave.map(|s| s as usize),
+        };
+        let above = entered.iter().find(|e| e.0 == node).and_then(|e| edge(e.1, e.2));
+        let mut way: Vec<usize> = above.into_iter().chain(edge(node, second)).collect();
+        if way.is_empty() {
+            return Apart::GoesElsewhere;
+        }
+        let mut last = self.f.succs.raw[*way.last().unwrap()].block;
+        while last != self.head && way.len() < LONGEST_WAY {
+            let Some(s) = self.f.blocks[last].succs.range().next() else { break };
+            way.push(s);
+            last = self.f.succs.raw[s].block;
+        }
+        if last != self.head {
+            return Apart::GoesElsewhere;
+        }
+        let (into, before) = way.split_last().unwrap();
+        let args = &self.f.regs[self.f.succs.raw[*into].args];
+        let goes_on = self.index.iter().all(|k| {
+            let mut left = MOST_LOOKED_AT;
+            self.follows(args[*k], before, &mut left) == OWN
+        });
+        if goes_on { Apart::GoesOn } else { Apart::GoesElsewhere }
+    }
+    fn hands_on(&mut self, last: &MInst<M>) -> Apart {
+        let f = self.f;
+        let all = f.opnds(last);
+        let mut work: Vec<VReg> = match last.has(MInst::<M>::HAS_MEM) {
+            true => [last.mbase, last.mindex].iter().filter(|k| **k != NO_OPND).map(|k| all[*k as usize].v).collect(),
+            false => all.last().map(|o| o.v).into_iter().collect(),
+        };
+        let mut seen = FxHashSet::default();
+        let mut handed: &[Opnd] = &[];
+        while let Some(v) = work.pop() {
+            if !seen.insert(v) {
+                continue;
+            }
+            if seen.len() > MOST_LOOKED_AT {
+                return Apart::Unknown;
+            }
+            match self.made.get(&v) {
+                Some(Made::Param(b, k)) => work.extend(self.fl.preds(*b).iter().map(|p| f.regs[f.succs.raw[p.1 as usize].args][*k])),
+                Some(Made::Inst(i)) if f.insts[*i as usize].op == M::Op::ARGS => handed = f.opnds(&f.insts[*i as usize]),
+                Some(Made::Inst(i)) => work.extend(self.uses(*i)),
+                None => {}
+            }
+        }
+        let own = |o: &Opnd| handed.iter().find(|own| own.con == Con::Fixed && own.arg == o.arg).map(|own| own.v);
+        let given: Vec<(Option<VReg>, VReg)> = all.iter().filter(|o| o.con == Con::Fixed).map(|o| (own(o), self.copied(o.v))).collect();
+        self.changing = given.iter().filter(|(own, now)| *own != Some(*now)).filter_map(|g| g.0).collect();
+        let mut goes = Apart::Unknown;
+        let mut constant = false;
+        for (own, now) in given {
+            if own == Some(now) {
+                continue;
+            }
+            self.own = own;
+            let steers = seen.contains(&now) || own.is_some_and(|own| seen.contains(&own));
+            match self.follows(now, &[], &mut { MOST_LOOKED_AT }) {
+                0 => constant = true,
+                _ if !steers => {}
+                OWN => goes = Apart::GoesOn,
+                x if x & UNKNOWN != 0 || x & (OWN | LOADED) == LOADED => {}
+                _ => return Apart::GoesElsewhere,
+            }
+        }
+        if goes == Apart::Unknown && constant { Apart::GoesElsewhere } else { goes }
+    }
+    fn copied(&self, mut v: VReg) -> VReg {
+        while let Some(Made::Inst(i)) = self.made.get(&v) && self.f.insts[*i as usize].op == M::Op::COPY {
+            v = self.uses(*i).next().unwrap();
+        }
+        v
+    }
+    fn sources(&self, v: VReg) -> Option<Vec<VReg>> {
+        let mut seen = FxHashSet::default();
+        let mut own = vec![];
+        let mut work = vec![v];
+        while let Some(v) = work.pop() {
+            if !seen.insert(v) {
+                continue;
+            }
+            match self.made.get(&v) {
+                Some(&Made::Param(b, k)) if b != self.head => {
+                    if seen.len() + self.fl.preds(b).len() > MOST_LOOKED_AT {
+                        return None;
+                    }
+                    work.extend(self.fl.preds(b).iter().map(|p| self.f.regs[self.f.succs.raw[p.1 as usize].args][k]));
+                }
+                _ => own.push(v),
+            }
+        }
+        Some(own)
+    }
+    fn follows(&self, v: VReg, before: &[usize], left: &mut usize) -> u8 {
+        if *left == 0 {
+            return UNKNOWN;
+        }
+        *left -= 1;
+        let Some(made) = self.made.get(&v) else { return 0 };
+        match *made {
+            Made::Param(b, k) if b == self.head => if self.index.contains(&k) { OWN } else { OTHER },
+            Made::Param(b, k) => {
+                if let Some(at) = before.iter().rposition(|s| self.f.succs.raw[*s].block == b) {
+                    return self.follows(self.f.regs[self.f.succs.raw[before[at]].args][k], &before[..at], left);
+                }
+                let Some(sources) = self.sources(v) else { return UNKNOWN };
+                let all: Vec<u8> = sources.into_iter().map(|v| self.follows(v, &[], left)).collect();
+                if all.iter().all(|x| *x == OWN) { OWN } else { all.iter().fold(OTHER, |a, b| a | b) }
+            }
+            Made::Inst(i) => {
+                let ins = &self.f.insts[i as usize];
+                if ins.op == M::Op::ARGS {
+                    return if self.own == Some(v) { OWN } else if self.changing.contains(&v) { OTHER } else { 0 };
+                }
+                if ins.op.is_call() || ins.op.is_machine() {
+                    return UNKNOWN;
+                }
+                let reads = ins.has(MInst::<M>::READS);
+                let itself = if reads { LOADED } else { 0 } | if ins.reads_flags() { OTHER } else { 0 };
+                let place = |k: usize| reads && ins.has(MInst::<M>::HAS_MEM) && (k == ins.mbase as usize || k == ins.mindex as usize);
+                let uses = self.f.opnds(ins).iter().enumerate().skip(ins.ndefs as usize).filter(|o| !place(o.0));
+                uses.fold(itself, |parts, (_, o)| parts | self.follows(o.v, before, left))
+            }
+        }
+    }
+}
+
+fn tell_handlers_apart<M: Machine>(f: &MFunc<M>, fl: &Flow, l: &mut Layout) {
+    let mut steers = Steers { f, fl, head: MBlock(u32::MAX), made: makers(f), index: vec![], own: None, changing: vec![] };
+    for n in &mut l.nodes {
+        let Some(b) = n.block else { continue };
+        let last = &f.insts[f.blocks[b].insts.end as usize - 1];
+        if last.op == M::Op::TAIL_CALL_IND {
+            n.apart = steers.hands_on(last);
+        }
+    }
+}
+
+fn tell_apart(l: &mut Layout) {
+    let mut tables: FxHashMap<MBlock, (usize, usize)> = FxHashMap::default();
+    let jumps: Vec<u32> = l.order.iter().copied().filter(|n| l.nodes[*n as usize].apart != Apart::No).collect();
+    for node in jumps.iter().map(|n| &l.nodes[*n as usize]) {
+        let (elsewhere, all) = tables.entry(node.block.unwrap()).or_default();
+        *elsewhere += (node.apart == Apart::GoesElsewhere) as usize;
+        *all += 1;
+    }
+    for n in jumps {
+        let node = &mut l.nodes[n as usize];
+        let (elsewhere, all) = tables[&node.block.unwrap()];
+        if elsewhere == 0 || elsewhere * MOST_ELSEWHERE > all {
+            node.apart = if all <= MOST_SPREAD { Apart::Unknown } else { Apart::No };
         }
     }
 }
@@ -327,7 +574,7 @@ fn ways_into<M: Machine>(f: &MFunc<M>, nodes: &[Node], reached: &[bool], to: u32
     out
 }
 
-fn own_ways<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &[u32], head: u32, same: impl Fn(FrameState) -> bool) -> Vec<(u32, bool, f32)> {
+fn own_ways<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &[u32], head: u32, same: impl Fn(FrameState) -> bool, entered: &mut Vec<(u32, u32, bool)>) -> Vec<(u32, bool, f32)> {
     let short = |n: &Node| n.enter.is_none() && n.frame != FrameState::Starts && n.block.is_some_and(|b| b.0 != 0 && f.blocks[b].insts.len() <= LONGEST_SHARED);
     let reached = reachable(nodes, f, target);
     for (i, _, _) in ways_into(f, nodes, &reached, head, &same) {
@@ -339,8 +586,10 @@ fn own_ways<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &[u32], hea
             continue;
         }
         let from_table = f.blocks.iter_enumerated().any(|(b, d)| nodes[b.0 as usize].term == Terminal::Table && target[d.succs.range()].contains(&i));
+        entered.extend(into.first().filter(|_| !from_table).map(|w| (i, w.0, w.1)));
         for &(from, second, freq) in into.iter().skip(!from_table as usize) {
             let copy = nodes.len() as u32;
+            entered.push((copy, from, second));
             aim(&mut nodes[from as usize], second, copy);
             nodes.push(Node { freq, ..nodes[i as usize].clone() });
             nodes[i as usize].freq = (nodes[i as usize].freq - freq).max(0.0);
