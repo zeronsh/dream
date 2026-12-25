@@ -7,6 +7,7 @@ use crate::fx::*;
 use crate::homes::Record;
 use crate::layout::*;
 use crate::ssa::*;
+use crate::told::apart;
 use dream_base::{FxHashMap, IndexVec};
 use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Mem, Sig, Sym, Type};
 use dream_obj::{AT_LOAD, AT_UNLOAD, Form, Os, OwnPlace, WORDS_OF_LIBC_ON_FREEBSD};
@@ -19,10 +20,11 @@ pub struct Compiled {
     pub uses: Vec<Sym>,
     pub reads: Reads,
     pub record: Option<Box<Record>>,
+    pub warnings: Vec<dream_base::Diag>,
 }
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
-    let (mut c, reads) = separately(|| translate(cx, cache, key));
+    let ((mut c, reads), warnings) = apart(|| separately(|| translate(cx, cache, key)));
     if c.f.passes_wide(dream_ir::Type::MAX_PASSED_BYTES) {
         c.f = c.f.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES);
         c.sigs = c.sigs.iter().map(|s| s.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES)).collect();
@@ -63,17 +65,17 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         }
         uses.extend(cx.places().map(|(def, _)| dream_ir::Sym::Func(cx.inst(InstKey { def, part: Part::Fn, args: &[] }).0)));
     }
-    Compiled { reads, uses, ..c }
+    Compiled { reads, uses, warnings, ..c }
 }
 
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if let Part::Block(op) = key.part {
-        return Compiled { f: op.function(), sigs: vec![], uses: vec![], reads: Reads::default(), record: None };
+        return Compiled { f: op.function(), sigs: vec![], uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
     }
     let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));
     if key.part == Part::State || key.part == Part::Next && !cx.is_boxed(iterator()) {
         let m = cx.machine(iterator());
-        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), uses: vec![], reads: Reads::default(), record: None };
+        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
     }
     lower_body(cx, cache, key, false).or_else(|| lower_body(cx, cache, key, true)).unwrap()
 }
@@ -121,7 +123,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let (f, forward) = b.take();
     let choices = (cx.opts.choices && record.is_none()).then_some(crate::choose::Choices { sources: cx.sources });
     let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], choices, record.as_deref_mut());
-    Some(Compiled { f, sigs, uses: vec![], reads: Reads::default(), record })
+    Some(Compiled { f, sigs, uses: vec![], reads: Reads::default(), record, warnings: vec![] })
 }
 
 #[derive(Clone, Copy, PartialEq)]

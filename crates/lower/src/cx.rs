@@ -404,10 +404,7 @@ impl<'a> Cx<'a> {
     pub fn word(&self) -> i64 {
         self.pointer().bytes() as i64
     }
-    pub fn warn(&self, d: Diag) {
-        self.diags.lock().unwrap().push(d);
-    }
-    pub fn warn_once(&self, d: Diag) {
+    pub fn error_once(&self, d: Diag) {
         let mut all = self.diags.lock().unwrap();
         if !all.iter().any(|x| x.span == d.span && x.msg == d.msg) {
             all.push(d);
@@ -577,11 +574,15 @@ impl<'a> Cx<'a> {
     pub fn known_machine(&self, ty: Ty) -> Option<Arc<crate::machine::Machine>> {
         let m = self.t.machines.lock().unwrap().get(&ty).cloned()?;
         replay(&m.reads);
+        m.warnings.iter().cloned().for_each(crate::told::tell);
         Some(m)
     }
     pub fn machine(&self, ty: Ty) -> Arc<crate::machine::Machine> {
         self.layout(ty);
-        self.known_machine(ty).unwrap_or_else(|| self.keep_machine(ty, crate::machine::alone(ty, || crate::machine::build(self, ty))))
+        self.known_machine(ty).unwrap_or_else(|| {
+            self.keep_machine(ty, crate::machine::alone(ty, || crate::machine::build(self, ty)));
+            self.known_machine(ty).expect("it was just kept")
+        })
     }
     pub fn tests(&self) -> Vec<DefId> {
         note(Read::tests());

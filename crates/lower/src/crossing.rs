@@ -181,7 +181,7 @@ fn look(cx: &Cx<'_>, ty: Ty, hidden: Option<&[(Ty, Ty)]>, span: Span) -> bool {
             Diag::error(CODE, at, format!("`{name}` cannot be used by a task that may move to another core")).note(format!("{why}, and the tasks of `Cores` run on several: {way}"))
         }
     };
-    cx.warn_once(d);
+    cx.error_once(d);
     false
 }
 

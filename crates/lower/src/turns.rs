@@ -1124,7 +1124,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let head = Span::new(at.lo, b.exprs[e].span.lo.max(at.lo + 1));
         let d = Diag::warning("W0524", head, "this loop never ends and what its turns allocate stays: `provide Alloc = Heap {}` before it gives back what is dropped or replaced");
         let d = d.note(format!("an `Arena` gives the memory of a turn back when nothing outlives it, but {why}"));
-        self.cx.warn(d.note("`provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy"));
+        crate::told::tell(d.note("`provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy"));
     }
     fn fails_late(&mut self, e: ExprId) -> bool {
         let (cx, b) = (self.cx, self.body());

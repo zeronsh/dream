@@ -1,10 +1,10 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Roles, Shared, StackNeeds, Tables};
 use crate::hands::Hands;
 use crate::entry::{self, Compiled};
-use crate::{Opts, run_queue};
+use crate::{Lowered, Opts, Warnings, in_order, run_queue, warnings_of};
 use dream_obj::Target;
 use dream_base::alloc::with_room;
-use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
 use dream_thir::{DefId, Program, Ty, TyKind};
@@ -26,6 +26,7 @@ pub struct Kept {
     dependents: Vec<(Read, Dependent)>,
     reached: FxHashSet<DefId>,
     watched: bool,
+    warnings: Warnings,
 }
 
 pub struct Test {
@@ -50,6 +51,7 @@ pub struct Again {
     pub functions: Vec<(FuncId, Function)>,
     pub order: Option<(Vec<FuncId>, Vec<GlobalId>)>,
     pub renamed: bool,
+    pub warnings: Vec<Diag>,
 }
 
 #[derive(Clone, Copy)]
@@ -158,6 +160,41 @@ pub struct Checked {
     reads: Vec<(FuncId, Reads)>,
     dependents: Vec<(Read, Dependent)>,
     opts: Opts,
+    uses: Vec<Sym>,
+    starts: Vec<u32>,
+    known: Known,
+}
+
+pub(crate) struct Known {
+    pub roots: Vec<FuncId>,
+    pub of_constants: usize,
+    pub warnings: Warnings,
+}
+
+fn uses_in<'k>(uses: &'k [Sym], starts: &[u32], f: FuncId) -> &'k [Sym] {
+    let i = f.0 as usize;
+    if i + 1 >= starts.len() { &[] } else { &uses[starts[i] as usize..starts[i + 1] as usize] }
+}
+
+fn all_reached<'k>(cx: &Cx, roots: impl Iterator<Item = FuncId>, gone: &BitSet, uses: impl Fn(FuncId) -> &'k [Sym]) -> Option<BitSet> {
+    let (globals, needs) = (cx.t.globals.lock().unwrap(), cx.t.stack_needs.lock().unwrap());
+    let (mut functions, mut data) = (BitSet::new(cx.inst_count()), BitSet::new(globals.list.len()));
+    let mut work: Vec<Sym> = roots.map(Sym::Func).collect();
+    while let Some(s) = work.pop() {
+        match s {
+            Sym::Func(f) if gone.contains(f.0 as usize) => {
+                let key = cx.inst_of(f).key;
+                work.push(Sym::Func(*cx.t.insts[Tables::shard(&key)].lock().unwrap().get(&key)?));
+            }
+            Sym::Func(f) if functions.insert(f.0 as usize) => work.extend_from_slice(uses(f)),
+            Sym::Global(g) if data.insert(g.0 as usize) => {
+                work.extend(globals.list[g.0 as usize].relocs.iter().map(|r| r.1));
+                work.extend(needs.function(g).map(Sym::Func));
+            }
+            _ => {}
+        }
+    }
+    Some(functions)
 }
 
 fn calls_what_is_gone(cx: &Cx) -> bool {
@@ -166,9 +203,30 @@ fn calls_what_is_gone(cx: &Cx) -> bool {
 }
 
 impl Checked {
-    pub(crate) fn new(cx: Cx, units: Vec<(FuncId, Reads)>) -> Checked {
+    pub(crate) fn new(cx: Cx, mut bodies: Lowered, known: Known) -> Checked {
+        bodies.sort_unstable_by_key(|b| b.0);
+        let (mut uses, mut starts) = (vec![], Vec::with_capacity(cx.inst_count() + 1));
+        for (f, c) in &bodies {
+            starts.resize(f.0 as usize + 1, uses.len() as u32);
+            uses.extend_from_slice(&c.uses);
+        }
+        starts.resize(cx.inst_count() + 1, uses.len() as u32);
         let Cx { shared, t, lang, opts, .. } = cx;
-        Checked { shared, lang, t, reads: units, dependents: vec![], opts }
+        Checked { shared, lang, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known }
+    }
+
+    fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet) -> Option<Vec<Diag>> {
+        let made = warnings_of(bodies);
+        if made.is_empty() && known.warnings.is_empty() {
+            return Some(vec![]);
+        }
+        let again: FxHashMap<FuncId, &Compiled> = bodies.iter().map(|(f, c)| (*f, &**c)).collect();
+        let stays = |f: FuncId| !gone.contains(f.0 as usize);
+        let roots = known.roots.into_iter().filter(|f| stays(*f)).chain(roots.iter().copied());
+        let reached = all_reached(cx, roots, gone, |f| again.get(&f).map_or_else(|| uses_in(old.0, old.1, f), |c| &c.uses))?;
+        let (told, unreached): (Warnings, Warnings) = known.warnings.into_iter().filter(|w| stays(w.0) && !again.contains_key(&w.0)).chain(made).partition(|w| reached.contains(w.0.0 as usize));
+        let is_certain = known.of_constants == 0 && cx.t.behind.lock().unwrap().is_empty();
+        (unreached.is_empty() || is_certain).then(|| in_order(told.into_iter().map(|w| w.1).collect()))
     }
 
     pub fn settle(&mut self) {
@@ -187,7 +245,7 @@ impl Checked {
         gather(&mut self.dependents);
     }
 
-    pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<()> {
+    pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<Vec<Diag>> {
         let behind = self.t.behind.get_mut().unwrap();
         if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
             return None;
@@ -227,20 +285,23 @@ impl Checked {
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
         }
         constants.retain(|k| k.1.is_empty());
+        let known = cx.inst_count();
         crate::check_constants(&cx, &crate::constants_of(p, sources, bodies.iter().copied(), &constants), true);
-        crate::check_instances(&cx, p, sources, bodies.iter().copied());
+        self.known.of_constants += cx.inst_count() - known;
+        let roots = crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
-        run_queue(&cx);
+        let mut again = run_queue(&cx);
         let is_clean = cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
-        std::mem::forget(cx);
-        is_clean.then_some(())
+        let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone) } else { None };
+        std::mem::forget((cx, again));
+        told
     }
 }
 
 impl Kept {
-    pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
+    pub(crate) fn new(cx: Cx, n: Numbering, warnings: Warnings) -> Kept {
         let Cx { shared, t, opts, lang, omits, .. } = cx;
-        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched }
+        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, warnings }
     }
 
     pub fn tests(&self, p: &Program) -> Vec<Test> {
@@ -330,11 +391,7 @@ impl Kept {
     }
 
     fn of(&self, f: FuncId) -> &[Sym] {
-        let i = f.0 as usize;
-        if i + 1 >= self.starts.len() {
-            return &[];
-        }
-        &self.uses[self.starts[i] as usize..self.starts[i + 1] as usize]
+        uses_in(&self.uses, &self.starts, f)
     }
 
     pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], with_order: bool) -> Option<Again> {
@@ -478,6 +535,10 @@ impl Kept {
                 }
             }
         }
+        let is_told = |f: FuncId| visited.contains(f.0 as usize);
+        let kept = std::mem::take(&mut self.warnings).into_iter().filter(|(f, _)| is_told(*f) && !made.contains_key(f)).map(|w| w.1);
+        let new = made.iter().filter(|(f, _)| is_told(**f)).flat_map(|(_, c)| c.warnings.iter().cloned());
+        let warnings = in_order(kept.chain(new).collect());
         let mut done: Vec<(FuncId, Function)> = vec![];
         let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
         for (f, c) in made {
@@ -501,7 +562,7 @@ impl Kept {
         }
         crate::say_who_enters(&mut globals, is_entered);
         module.globals.raw = globals;
-        Some(Again { tests, functions: done, order, renamed })
+        Some(Again { tests, functions: done, order, renamed, warnings })
     }
 
 }

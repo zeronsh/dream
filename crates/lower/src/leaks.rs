@@ -85,14 +85,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let ty = self.cx.p.ty_str(ty);
         let head = format!("the memory of {what}, a `{ty}`, is not given back to the `Heap` before that ends");
-        self.cx.warn_once(Diag::warning("W0526", span, head).note(why));
+        crate::told::tell(Diag::warning("W0526", span, head).note(why));
     }
     pub fn tell_not_lent(&mut self, call: ExprId, def: DefId) {
         if !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         let head = format!("what `{}` drops here is not given back to the `Heap` before that ends", self.cx.p.defs[def].name);
-        self.cx.warn_once(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
+        crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
     }
     fn holds_nothing(&self, ty: Ty) -> bool {
         let TyKind::Opaque(d, args) = ty.kind() else { return false };
@@ -113,7 +113,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));
         let Some(span) = self.maker().filter(|_| is_heap) else { return };
         let head = "what this iterator holds is not given back to the `Heap` before that ends";
-        self.cx.warn_once(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));
+        crate::told::tell(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));
     }
     pub fn tell_kept_text(&mut self, e: ExprId, scratch: bool) {
         if !self.tells_leaks() || scratch || self.type_of(e) != Ty::STR || !self.frees_all() {
@@ -125,7 +125,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let head = "the memory of this text is not given back to the `Heap` before that ends";
-        self.cx.warn_once(Diag::warning("W0526", b.exprs[e].span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
+        crate::told::tell(Diag::warning("W0526", b.exprs[e].span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
     }
     pub fn tell_kept_locals(&mut self, locals: &[LocalId]) {
         if !self.tells_leaks() {
@@ -149,7 +149,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             {
                 let (name, whole, part) = (local.name, self.cx.p.ty_str(ty), self.cx.p.ty_str(lasting));
                 let head = format!("the memory of `{name}`, a `{whole}`, is not given back to the `Heap` before that ends");
-                self.cx.warn_once(Diag::warning("W0526", local.span, head).note(format!("a `{part}` can be known elsewhere as well and stays until the allocator ends")));
+                crate::told::tell(Diag::warning("W0526", local.span, head).note(format!("a `{part}` can be known elsewhere as well and stays until the allocator ends")));
             }
         }
     }

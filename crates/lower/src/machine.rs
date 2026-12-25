@@ -3,6 +3,7 @@ use crate::finish::{finish, successors};
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
+use crate::told::apart;
 use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::{BinOp, Block, Cc, Def, Function, Hint, Inst, Mem, Slot, Target, Term, TrapCode, Type, Value, visit_direct};
 use dream_thir::reads::{Reads, tracked};
@@ -33,6 +34,7 @@ pub struct Machine {
     pub f: Function,
     pub sigs: Vec<dream_ir::Sig>,
     pub reads: Reads,
+    pub warnings: Vec<dream_base::Diag>,
     pub closes: bool,
 }
 
@@ -87,8 +89,8 @@ pub fn captured(cx: &Cx, def: DefId, args: Tys) -> Vec<Ty> {
 }
 
 pub fn build(cx: &Cx, ty: Ty) -> Machine {
-    let (m, reads) = tracked(|| construct(cx, ty, false).or_else(|| construct(cx, ty, true)).unwrap());
-    Machine { reads, ..m }
+    let ((m, reads), warnings) = apart(|| tracked(|| construct(cx, ty, false).or_else(|| construct(cx, ty, true)).unwrap()));
+    Machine { reads, warnings, ..m }
 }
 fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let TyKind::Opaque(def, args) = ty.kind() else { panic!("not an iterator type") };
@@ -195,7 +197,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     init.extend(home.map(|at| (at as u32, Init::Bits(Inst::Iconst(cx.pointer(), 0)))));
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
-    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), closes: !closing.is_empty() })
+    Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), warnings: vec![], closes: !closing.is_empty() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {

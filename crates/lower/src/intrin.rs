@@ -1267,6 +1267,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             .note(format!("a `{ty}` is small enough to be handed over in registers; a type that holds an array never is, so what needs one address for all, such as a lock, is kept in one: `turn: [u32; 1]`"))
             .note(format!("where the address of a copy will do, say so with a variable of its own: `let own = {name}`"));
         self.errors += 1;
-        self.cx.warn_once(d);
+        self.cx.error_once(d);
     }
 }

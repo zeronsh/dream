@@ -42,6 +42,7 @@ mod show;
 mod ssa;
 mod stops;
 mod text;
+mod told;
 mod turns;
 mod watch;
 
@@ -52,7 +53,7 @@ pub use homes::{Home, Inside, Mark, Presence, Record, scopes};
 pub use kept::{Checked, Kept, Test};
 pub use points::{Event, Point, Points};
 pub use show::{Memory, Recorded};
-use kept::Numbering;
+use kept::{Known, Numbering};
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
 use dream_obj::{Form, OwnPlace, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
@@ -95,19 +96,22 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
         }
         cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
     }
-    let bodies = run_to_the_end(&mut cx, root);
+    let mut bodies = run_to_the_end(&mut cx, root);
+    let warnings = warnings_of(&mut bodies);
     forbidden::check(&cx, &bodies, sources);
     check_lengths(&cx, p, sources);
-    let diags = found(&cx);
-    if diags.iter().any(|d| d.is_error()) {
-        return (Module::default(), None, diags);
+    let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
+    if !errors.is_empty() {
+        return (Module::default(), None, in_order(errors.into_iter().chain(warnings.into_iter().map(|w| w.1)).collect()));
     }
     let Assembled { mut module, numbering, .. } = assemble(&cx, bodies, root);
+    let warnings: Warnings = warnings.into_iter().map(|(f, d)| (numbering.func[f.0 as usize], d)).filter(|w| w.0.is_some()).collect();
+    let told = in_order(warnings.iter().map(|w| w.1.clone()).collect());
     if cx.opts.target.is_bare() {
         module.image = consts::image_shape(&cx);
     }
-    let kept = (diags.is_empty() && !cx.opts.target.os.is_ios() && !cx.opts.target.is_bare() && cx.cards.lock().unwrap().is_empty()).then(|| Kept::new(cx, numbering));
-    (module, kept, diags)
+    let kept = (!cx.opts.target.os.is_ios() && !cx.opts.target.is_bare() && cx.cards.lock().unwrap().is_empty()).then(|| Kept::new(cx, numbering, warnings));
+    (module, kept, told)
 }
 
 pub fn scalar_size(t: dream_thir::Ty) -> u64 {
@@ -173,8 +177,13 @@ pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a S
     Some(Recorded { cx, module, records })
 }
 
-fn found(cx: &Cx) -> Vec<Diag> {
-    let mut diags = std::mem::take(&mut *cx.diags.lock().unwrap());
+pub(crate) type Warnings = Vec<(FuncId, Diag)>;
+
+pub(crate) fn warnings_of(bodies: &mut Lowered) -> Warnings {
+    bodies.iter_mut().flat_map(|(f, c)| std::mem::take(&mut c.warnings).into_iter().map(|d| (*f, d))).collect()
+}
+
+pub(crate) fn in_order(mut diags: Vec<Diag>) -> Vec<Diag> {
     diags.sort_by(|a, b| (a.span, a.code, &a.msg).cmp(&(b.span, b.code, &b.msg)));
     diags.dedup_by(|a, b| a.span == b.span && a.code == b.code && a.msg == b.msg);
     diags
@@ -194,35 +203,40 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_le
         check_constants(&cx, &constants, false);
     }
     check_lengths(&cx, p, sources);
-    check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
-    let bodies = run_queue(&cx);
+    let of_constants = cx.inst_count();
+    let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
+    let mut bodies = run_queue(&cx);
+    let warnings = warnings_of(&mut bodies);
     forbidden::check(&cx, &bodies, sources);
-    let units = bodies.into_iter().map(|(f, c)| (f, c.reads)).collect();
-    let diags = found(&cx);
-    let kept = (diags.is_empty() && !target.os.is_ios() && cx.cards.lock().unwrap().is_empty()).then(|| Checked::new(cx, units));
+    let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
+    let has_errors = !errors.is_empty();
+    let diags = in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect());
+    let kept = (!has_errors && !target.os.is_ios() && cx.cards.lock().unwrap().is_empty()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
     (diags, kept)
 }
 
-pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>) {
+pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>) -> Vec<FuncId> {
     let of: Vec<DefId> = of.collect();
     let is_called = |d: &DefId| p.fns.get(d).is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && p.body(*d).is_some() && !is_generic(p, *d) && is_users(p, sources, *d);
     let of_c: Vec<DefId> = of.iter().copied().filter(is_called).collect();
+    let mut roots = vec![];
     for main in p.main.iter().chain(&p.mains) {
-        cx.inst(InstKey { def: *main, part: Part::Entry, args: &[] });
+        roots.push(cx.inst(InstKey { def: *main, part: Part::Entry, args: &[] }).0);
     }
     if p.main.is_none() {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
         let is_of_program = |d: DefId| sources.packages.has_programs() && sources.packages.member_of(&p.path(d)).is_some_and(|m| m.program.is_some());
         for d in of.into_iter().filter(|d| !is_of_program(*d) && p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
-            cx.inst(cx.whole(d, &[]));
+            roots.push(cx.inst(cx.whole(d, &[])).0);
         }
     }
     for d in of_c {
-        cx.inst(InstKey { def: d, part: Part::Called, args: &[] });
+        roots.push(cx.inst(InstKey { def: d, part: Part::Called, args: &[] }).0);
     }
     if !cx.tests().is_empty() {
-        cx.inst(InstKey { def: DefId::NONE, part: Part::TestEntry, args: &[] });
+        roots.push(cx.inst(InstKey { def: DefId::NONE, part: Part::TestEntry, args: &[] }).0);
     }
+    roots
 }
 
 fn is_generic(p: &Program, d: DefId) -> bool {

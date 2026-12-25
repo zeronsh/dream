@@ -761,6 +761,14 @@ fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));
 }
 
+#[test]
+fn builds_after_edits_of_programs_that_give_memory_back_equal_clean_builds() {
+    let corpus: Vec<Sources> = corpus_files().iter().map(|p| alone(p)).filter(|s| s[0].1.contains("Alloc = Heap {}")).collect();
+    assert!(corpus.len() > 20);
+    campaign("edits-heap", 40, 12, &ITEM_MODES, in_a_file(edit_body), |i| corpus[i % corpus.len()].clone());
+    campaign("edits-heap-items", 20, 12, &ITEM_MODES, edit_items, |i| corpus[i % corpus.len()].clone());
+}
+
 const HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE: &str = "bit_fields.dream";
 
 #[test]
@@ -909,6 +917,52 @@ fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean
             assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
             wait_for_new_states(&dir);
         }
+    }
+    remove(&dir);
+}
+
+#[test]
+fn a_warning_of_lowering_is_told_after_each_edit_and_only_what_was_edited_is_lowered_again() {
+    let dir = fresh("edits-warnings-of-lowering");
+    let text = "{top}struct Entry { name: String, number: u32 }\n\n@noinline\nfn line(n: usize) -> {line}\n\n@noinline\nfn shown<T: Display>(of: T) -> str\n    needs Alloc\n{\n    \"{of} shown\"\n}\n\n@noinline\nfn sunk(move all: Vec<Entry>) -> usize { all.len }\n\nfn lines(n: usize) -> Iter<usize>\n    needs Alloc\n{\n    for i in 0..n {\n        let names: Vec<String> = [\"{i}\", \"two\"]\n        yield names.len\n    }\n}\n\n@noinline\nfn other(n: usize) -> usize { {other} }\n\nfn main()\n    needs Out\n{\n    provide Alloc = {alloc} {}\n    var sum = 0usize\n    for n in lines(3) { sum += n }\n    Out.println(\"{line(sum)} {other(3)} {sunk([Entry { name: \"x\", number: 1 }])}\")\n    {more}\n}\n";
+    let main = |top: &str, line: &str, other: &str, alloc: &str, more: &str| text.replace("{top}", top).replace("{line}", line).replace("{other}", other).replace("{alloc}", alloc).replace("{more}", more);
+    let (kept, given_back) = ("str\n    needs Alloc\n{\n    \"{n} entries\"\n}", "String\n    needs Alloc\n{\n    \"{n} entries\".to_string()\n}");
+    let (twice, once, none) = ("Out.println(\"{shown(7u8)} {shown(true)}\")", "Out.println(\"{shown(true)}\")", "{}");
+    let above = "fn above() -> usize { 1 }\n\n";
+    let steps = [
+        (main("", kept, "n * 2", "Heap", twice), 3, false),
+        (main("", kept, "n * 3", "Heap", twice), 3, true),
+        (main(above, kept, "n * 3", "Heap", twice), 3, true),
+        (main(above, given_back, "n * 3", "Heap", twice), 2, true),
+        (main("", kept, "n * 3", "Heap", once), 3, true),
+        (main("", kept, "n * 3", "Heap", none), 2, true),
+        (main("", kept, "n * 3", "Heap", twice), 3, true),
+        (main("", kept, "n * 3", "Arena", twice), 0, true),
+        (main("", kept, "n * 2", "Arena", twice), 0, true),
+        (main("", kept, "n * 2", "Heap", twice), 3, true),
+    ];
+    for how in [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"][..]] {
+        for (i, (text, warnings, is_edit)) in steps.iter().enumerate() {
+            let tests = "\ntest \"lines\" {\n    provide Alloc = Heap {}\n    assert line(3).len > 0\n    assert shown(true).len > 0\n}\n";
+            save(&dir, &vec![("main.dream".into(), text.clone() + if how[0] == "test" { tests } else { "" })]);
+            let clean = build(&dir, how, "--no-cache", "clean");
+            let reused = build(&dir, how, "--cache=store", "program");
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(reused.quick == *is_edit, "{how:?}, step {i}: {}", reused.describe());
+            assert!(how[0] == "test" || clean.diagnostics.contains("W0526") == (*warnings > 0) && (*warnings == 0 || clean.diagnostics.contains(&format!("{warnings} warnings"))), "{how:?}, step {i}: {}", clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    std::fs::remove_dir_all(dir.join("store")).unwrap();
+    for n in 5..7 {
+        save(&dir, &vec![("main.dream".into(), main("", kept, &format!("n * {n}"), "Heap", twice))]);
+        std::thread::sleep(Duration::from_millis(40));
+        let run = command(&COMPILER, &dir, &["build", "main.dream", "--debug", "--cache=store", "--time", "-o", "program"]).output().unwrap();
+        let text = String::from_utf8(run.stderr).unwrap();
+        let lowered = text.lines().find(|l| l.starts_with("lower")).unwrap_or_default();
+        assert!(n == 5 || lowered.contains(" 1 functions"), "{text}");
+        wait_for_new_states(&dir);
     }
     remove(&dir);
 }

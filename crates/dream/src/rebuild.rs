@@ -12,7 +12,7 @@ use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
-use crate::{generate, tested};
+use crate::{diagnostics, generate, tested};
 use dream_ast::{TokenKind, Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
@@ -812,10 +812,15 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if program.tests != had_tests {
         reads.push(Read::tests());
     }
+    let tell = |warnings: Vec<Diag>| {
+        diagnostics::separate();
+        diagnostics::hold(warnings.into_iter().map(|d| d.settled(sources)).collect(), &real);
+    };
     let Generated { module, code, pieces, lowered, optimized } = match std::mem::replace(lowered, Lowered::Nothing) {
         Lowered::Program(generated) => Box::leak(generated),
         Lowered::Checked(kept) => {
-            if timings.phase("lower", || kept.redo(program, sources, o.target, &changed, &headers, &reads)).is_some() {
+            if let Some(warnings) = timings.phase("lower", || kept.redo(program, sources, o.target, &changed, &headers, &reads)) {
+                tell(warnings);
                 return Ok(Some(Built::Printed));
             }
             return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
@@ -840,31 +845,36 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     for (f, body) in &functions {
         verify(|| dream_ir::verify::function(module, body).map_err(|e| format!("in {}: {e}", module.decls[*f].name)))?;
     }
-    let changed: Vec<FuncId> = match (optimized, lowered.order) {
-        (Some(optimized), Some((functions_in_order, globals))) => {
-            let order = dream_opt::Order { functions: functions_in_order, globals };
-            let again = timings.phase("optimize", || optimized.redo(module, &generate::opt_options(o), functions, &order));
-            let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.target, o.cpu.get(), o.small));
-            timings.work(changed.len(), "functions");
-            backend::keep_promises(module, o.target, o.engine, code)?;
-            changed
-        }
-        _ => {
-            let again = timings.phase("codegen", || backend::compile_again(module, o.target, &functions));
-            code.resize_with(module.decls.len(), || None);
-            for ((f, _), c) in functions.iter().zip(again) {
-                code[f.0 as usize] = Some(c);
+    let link = || {
+        let changed: Vec<FuncId> = match (optimized, lowered.order) {
+            (Some(optimized), Some((functions_in_order, globals))) => {
+                let order = dream_opt::Order { functions: functions_in_order, globals };
+                let again = timings.phase("optimize", || optimized.redo(module, &generate::opt_options(o), functions, &order));
+                let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.target, o.cpu.get(), o.small));
+                timings.work(changed.len(), "functions");
+                backend::keep_promises(module, o.target, o.engine, code)?;
+                changed
             }
-            functions.iter().map(|f| f.0).collect()
-        }
+            _ => {
+                let again = timings.phase("codegen", || backend::compile_again(module, o.target, &functions));
+                code.resize_with(module.decls.len(), || None);
+                for ((f, _), c) in functions.iter().zip(again) {
+                    code[f.0 as usize] = Some(c);
+                }
+                functions.iter().map(|f| f.0).collect()
+            }
+        };
+        let linked = Linked::of(o, module, output)?;
+        let made = Program { target: o.target, module, code, sources, needs: linked.needs() };
+        timings.phase("index", || pieces.update(&made, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
+        generate::link(o, &made, pieces, output, timings)
     };
-    let linked = Linked::of(o, module, output)?;
-    let made = Program { target: o.target, module, code, sources, needs: linked.needs() };
-    timings.phase("index", || pieces.update(&made, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
-    let made = generate::link(o, &made, pieces, output, timings)?;
-    if std::fs::metadata(output).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize)) {
+    let made = link();
+    if made.is_ok() && std::fs::metadata(output).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize)) {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }
+    tell(lowered.warnings);
+    let made = made?;
     if o.command == Command::Test && job.project.is_of_all() {
         timings.phase("tests", || tested::note(o, checked.program(), &lowered.tests, module, code, &made))?;
     }

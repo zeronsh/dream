@@ -130,7 +130,7 @@ impl<'a> Cx<'a> {
     fn refuse(&self, span: Span, r: Refusal) {
         let at = if r.span.is_none() { span } else { self.sources.called(r.span) };
         let d = Diag::error(REFUSED, at, format!("this function runs on the graphics card, but {}", r.message));
-        self.warn_once(if at == span { d } else { d.label(span, "the function for the graphics card") });
+        self.error_once(if at == span { d } else { d.label(span, "the function for the graphics card") });
     }
 
     fn is_told(&self, span: Span) -> bool {
