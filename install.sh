@@ -58,7 +58,7 @@ wanted=$(sed -n "s/^\([0-9a-f]\{64\}\)  $archive\$/\1/p" "$work/SHA256SUMS")
 tar -xzf "$work/$archive" -C "$work"
 "$work/dream" --version >/dev/null || stop "the compiler does not run on this machine"
 mkdir -p "$home/bin"
-rm -f "$home/bin/dream.std" "$home/bin/dream.std32"
+rm -f "$home/bin/dream.std" "$home/bin/dream.std32" "$home/bin"/dream.std.[0-9]* "$home/bin"/dream.std32.[0-9]*
 mv "$work/dream" "$home/bin/dream.new"
 mv "$home/bin/dream.new" "$home/bin/dream"
 "$home/bin/dream" make-std </dev/null >/dev/null 2>&1 &

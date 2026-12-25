@@ -52,11 +52,14 @@ fn a_release_is_installed_once_and_a_damaged_one_never() {
     let at = std::env::temp_dir().join(format!("dream-install-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     let home = at.join("a home");
-    std::fs::create_dir_all(&home).unwrap();
+    let left_by_others = ["dream.std", "dream.std32", "dream.std.4711", "dream.std32.4711"].map(|n| home.join(".dream/bin").join(n));
+    std::fs::create_dir_all(home.join(".dream/bin")).unwrap();
     let release = released(&at);
     for _ in 0..2 {
+        left_by_others.iter().for_each(|f| std::fs::write(f, "of another compiler").unwrap());
         let out = install(&home, &release);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        left_by_others.iter().for_each(|f| assert!(std::fs::read(f).is_err() || std::fs::metadata(f).unwrap().len() > 100, "{}", f.display()));
     }
     let program = home.join(".dream/bin/dream");
     assert!(did(Command::new(&program).arg("--version")).stdout.starts_with(b"dream "));
