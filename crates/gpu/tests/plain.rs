@@ -1,5 +1,5 @@
 mod common;
-use common::slices::{Said, generate, plainly};
+use common::slices::{Said, generate, plainly, two_places};
 use common::{Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
@@ -112,4 +112,19 @@ fn edges_as_metal_do_what_is_defined() {
 #[test]
 fn natives_as_metal_do_what_is_defined() {
     campaign("natives", Campaign::native(0, 0));
+}
+
+#[test]
+fn an_element_is_read_again_after_a_byte_of_it_is_written() {
+    let (_, failed) = failures("bytes", 192, 80, &|seed| {
+        let (byte, before, twice) = (seed % 16, (seed / 16 % 4) as usize, seed / 64 % 3);
+        let loads: Vec<String> = (0..4).map(|k| format!("v3{k} = load.i32 v20 + {} align 4\n  ", k * 4)).collect();
+        let body = format!("{}v34 = iconst.i8 9\n  store v34, v21 + {byte}\n  {}", loads[..before].concat(), loads[before..].concat());
+        let (other, j) = [("v2", 1), ("v2", 2), ("v3", 1)][twice as usize];
+        match plainly(&two_places(body.trim_end(), other, 1, j))? {
+            Said::Same => Ok(true),
+            Said::Skipped(why) => Err(format!("left out: {why}")),
+        }
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

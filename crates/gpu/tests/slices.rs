@@ -430,3 +430,43 @@ b1:
         }
     });
 }
+
+const TWO_PLACES: [(&str, bool); 5] = [
+    ("v30 = load.i32 v20 + 0 align 4\n  store v0, v21 + 4 align 4\n  v31 = load.i32 v20 + 4 align 4\n  v32 = load.i32 v20 + 8 align 4\n  v33 = load.i32 v20 + 12 align 4", false),
+    ("v30 = load.i32 v20 + 0 align 4\n  v31 = load.i32 v20 + 4 align 4\n  v32 = load.i32 v20 + 8 align 4\n  store v0, v21 + 12 align 4\n  v33 = load.i32 v20 + 12 align 4", false),
+    ("v30 = load.i32 v21 + 0 align 4\n  v31 = load.i32 v21 + 12 align 4\n  store v30, v20 + 0 align 4\n  store v31, v20 + 4 align 4\n  store v0, v21 + 4 align 4\n  store v31, v20 + 8 align 4\n  store v30, v20 + 12 align 4\n  v32 = add v30, v31\n  v33 = add v30, v0", true),
+    ("v30 = iconst.i32 71\n  v31 = iconst.i32 72\n  store v30, v20 + 0 align 4\n  store v31, v20 + 4 align 4\n  v32 = load.i32 v21 + 4 align 4\n  store v30, v20 + 8 align 4\n  store v31, v20 + 12 align 4\n  v33 = load.i32 v21 + 12 align 4", true),
+    ("v30 = iconst.i32 71\n  v31 = iconst.i32 72\n  store v30, v20 + 0 align 4\n  v32 = load.i32 v21 + 0 align 4\n  store v31, v20 + 4 align 4\n  store v30, v20 + 8 align 4\n  store v31, v20 + 12 align 4\n  v33 = load.i32 v21 + 4 align 4", true),
+];
+
+#[test]
+fn an_element_is_not_read_or_written_as_a_whole_across_a_place_that_may_be_in_it() {
+    for (body, _) in TWO_PLACES {
+        for (i, j) in (0..3).flat_map(|i| (0..3).map(move |j| (i, j))) {
+            stays_inside(common::slices::two_places(body, "v2", i, j));
+            stays_inside(common::slices::two_places(body, "v3", i, j));
+        }
+    }
+}
+
+#[test]
+fn an_element_is_read_and_written_as_a_whole_across_another_buffer() {
+    const LOAD: u32 = 61;
+    const STORE: u32 = 62;
+    let count = |body: &str, other: &str, wanted: u32| {
+        let k = common::slices::two_places(body, other, 0, 0);
+        let w = whole(&k).unwrap();
+        let (s, _) = w.given(&k.given).unwrap();
+        let (mut at, mut all) = (5, 0);
+        while at < s.words.len() {
+            all += (s.words[at] & 0xffff == wanted) as u32;
+            at += (s.words[at] >> 16) as usize;
+        }
+        all
+    };
+    for (body, stores) in TWO_PLACES {
+        let of = if stores { STORE } else { LOAD };
+        let (same, another) = (count(body, "v2", of), count(body, "v3", of));
+        assert!(another + 3 <= same, "{another} and {same} in\n{body}");
+    }
+}

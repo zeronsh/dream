@@ -1358,3 +1358,34 @@ pub fn kernel(text: &str, count: u32, group: u32, slices: &[(Use, u32, &[u8])], 
     knows_what_is_given(&mut module, entry, given.len());
     Kernel { entry, module, slices, given: given.iter().flat_map(|w| w.to_le_bytes()).collect(), count, group, turns: true }
 }
+
+pub fn two_places(body: &str, other: &str, i: u32, j: u32) -> Kernel {
+    let text = format!(
+        "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4, v4: ptr noalias nonnull align 4) {{
+b0:
+  v5 = load.i32 v1 + 0 align 4
+  v6 = cmp.ult v0, v5
+  br v6, b1, b2
+b1:
+  v7 = load.i32 v1 + 16 align 4
+  v8 = load.i32 v1 + 20 align 4
+  v9 = zext.i64 v7
+  v10 = zext.i64 v8
+  v20 = addr v2 + v9 * 16 + 0
+  v21 = addr {other} + v10 * 16 + 0
+  {body}
+  v40 = zext.i64 v0
+  v41 = addr v4 + v40 * 16 + 0
+  store v30, v41 + 0 align 4
+  store v31, v41 + 4 align 4
+  store v32, v41 + 8 align 4
+  store v33, v41 + 12 align 4
+  jump b2
+b2:
+  ret
+}}
+"
+    );
+    let own: Vec<u8> = (0..12u32).flat_map(|k| (k + 100).to_le_bytes()).collect();
+    kernel(&text, 1, 1, &[(Use::Own, 16, &own), (Use::Own, 16, &own), (Use::Own, 16, &own)], &[i, j])
+}
