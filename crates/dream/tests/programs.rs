@@ -6,6 +6,11 @@ use std::path::{Path, PathBuf};
 
 const UNFINISHED: &str = "not part of this compiler yet";
 
+fn needs_cards(ran: &Ran) -> Option<Verdict> {
+    let is_refused = cfg!(windows) && ran.stderr.contains("functions for graphics cards are not made for x86_64-windows yet");
+    is_refused.then(|| Verdict::Skipped("functions for graphics cards are not made for Windows yet".into()))
+}
+
 fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict {
     let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
@@ -49,6 +54,9 @@ fn is_rejected(path: &Path) -> Verdict {
     if ran.exit == 0 && expected.starts_with("== error") {
         let output = scratch().join(relative.replace('/', "-"));
         ran = with(&["build", relative, "--no-cache", "-o", output.to_str().unwrap()]);
+    }
+    if let Some(skipped) = needs_cards(&ran) {
+        return skipped;
     }
     if ran.stderr.contains(UNFINISHED) {
         return Verdict::Pending;
@@ -269,6 +277,9 @@ fn tests_pass(path: &Path) -> Verdict {
         let _ = std::fs::remove_file(&output);
         if ran.stderr.contains(UNFINISHED) {
             return Verdict::Pending;
+        }
+        if let Some(skipped) = needs_cards(&ran) {
+            return skipped;
         }
         if ran.exit != 0 {
             return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr));
