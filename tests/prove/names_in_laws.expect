@@ -1,0 +1,23 @@
+1: law open
+4: E0704 cannot prove this law
+7: law open
+10: E0704 cannot prove this law
+13: law open
+15: E0713 this speaks about a division that may be by zero
+19: law open
+21: E0713 this speaks about a part that may not exist
+25: law open
+27: E0713 this speaks about a part that may not exist
+31: law open
+33: E0713 this speaks about a shift that may be too wide
+37: law proven
+43: law open
+46: E0704 cannot prove this law
+49: law open
+52: E0704 cannot prove this law
+55: law open
+58: E0704 cannot prove this law
+61: law proven
+68: law proven
+74: law proven
+91: open assert

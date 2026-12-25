@@ -1,0 +1,98 @@
+law one_less {
+    any x: u64
+    let less = x - 1
+    x != 0
+}
+
+law one_more {
+    any x: u64
+    let more = x + 18446744073709551615
+    x == 0
+}
+
+law a_part {
+    any x: u64
+    let part = 10 / x
+    x != 0
+}
+
+law an_element {
+    any xs: [u8], i: usize
+    let one = xs[i]
+    i < xs.len
+}
+
+law a_slice {
+    any xs: [u8]
+    let some = xs[1..3]
+    xs.len >= 3
+}
+
+law a_shift {
+    any x: u64
+    let far = 1u64 << x
+    x < 64
+}
+
+law what_is_inside {
+    any o: Option<u64>
+    let inside = o.unwrap()
+    o != None
+}
+
+law less_in_one_case {
+    any o: Option<u8>
+    let less = match o { Some(q) => q - 1, None => 0 }
+    o != Some(0)
+}
+
+law not_seven {
+    any x: u64
+    let least = 0 - x - 1
+    x == 7
+}
+
+law changed {
+    any x: u64
+    var less = x - 1
+    x != 0
+}
+
+law under_a_condition {
+    any x: u64
+    let less = if x > 0 { x - 1 } else { 0 }
+    less <= x
+    x > 0 implies less + 1 == x
+}
+
+law a_part_under_a_condition {
+    any x: u64, y: u64
+    let part = if y > 0 { x / y } else { 0 }
+    part <= x
+}
+
+law a_pair {
+    any x: u32, y: u32
+    let (low, high) = (min(x, y), max(x, y))
+    low <= high
+    low as u64 + high as u64 == x as u64 + y as u64
+}
+
+fn first(xs: [u8]) -> u8 {
+    assert xs.len != 0 by one_less(xs.len as u64)
+    xs[0]
+}
+
+fn known(x: u64, y: u64) {
+    assert (if y > 0 { x / y } else { 0 }) <= x by a_part_under_a_condition(x, y)
+}
+
+fn unwrapped(o: Option<u64>) {
+    assert o != None by what_is_inside(o)
+}
+
+fn main() {
+    unwrapped(Some(3))
+    let _ = first([1])
+    known(7, 2)
+}
