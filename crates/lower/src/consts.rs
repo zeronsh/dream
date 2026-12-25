@@ -5,12 +5,12 @@ use crate::cx::*;
 use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
-use dream_base::{Diag, FxHashMap, List, SourceMap, Span};
+use dream_base::{Diag, FxHashMap, List, SourceMap, Span, Symbol};
 use dream_interp::comptime::{self, Case, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
 use crate::Assembled;
-use dream_thir::reads::{replay, tracked};
+use dream_thir::reads::{Reads, replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -305,12 +305,9 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
     Ok(out)
 }
 
-pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<dream_ir::GlobalId> {
-    if let Some(r) = cx.cached_const(key) {
-        return r;
-    }
+fn image_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<(Image, Arc<Reads>)> {
     let known = cx.shared.images.lock().unwrap().get(&key).cloned();
-    let (image, reads) = match known {
+    Some(match known {
         Some((image, reads)) => {
             replay(&reads);
             (image, reads)
@@ -334,7 +331,13 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
             };
             cx.shared.images.lock().unwrap().entry(key).or_insert((r, Arc::new(reads))).clone()
         }
-    };
+    })
+}
+pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<dream_ir::GlobalId> {
+    if let Some(r) = cx.cached_const(key) {
+        return r;
+    }
+    let (image, reads) = image_of(cx, key, ty, span)?;
     if image.is_none() {
         cx.lacks_a_constant.store(true, Ordering::Relaxed);
     }
@@ -411,7 +414,71 @@ fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     place(cx, image, &mut ids, &mut vec![], 0)
 }
 
+pub enum Known {
+    Int(i128),
+    Float(f64),
+    Str(Symbol),
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn constant_in_a_pattern(&mut self, e: ExprId) -> Option<Known> {
+        let body = self.body();
+        match body.exprs[e].kind {
+            ExprKind::Str(s) => return Some(Known::Str(s)),
+            _ if let Some(v) = self.const_int(e) => return Some(Known::Int(v)),
+            _ if let Some(v) = self.const_float(e) => return Some(Known::Float(v)),
+            _ => {}
+        }
+        let (image, at) = self.image_behind(e)?;
+        let word = |at: usize, n: usize| {
+            let mut all = [0u8; 8];
+            all[..n].copy_from_slice(image[0].data.get(at..at + n)?);
+            Some(u64::from_le_bytes(all))
+        };
+        let ty = self.mono(body.exprs[e].ty);
+        let l = self.cx.layout(ty);
+        let size = l.size as usize;
+        match ty.kind() {
+            TyKind::Int(i) if i.signed() => {
+                let unused = 64 - i.bits();
+                Some(Known::Int(((word(at, size)? << unused) as i64 >> unused) as i128))
+            }
+            TyKind::Int(_) | TyKind::Bool | TyKind::Char => Some(Known::Int(word(at, size)? as i128)),
+            TyKind::Float(FloatTy::F32) => Some(Known::Float(f32::from_bits(word(at, size)? as u32) as f64)),
+            TyKind::Float(FloatTy::F64) => Some(Known::Float(f64::from_bits(word(at, size)?))),
+            _ if ty == Ty::STR => {
+                let (text, long) = (at + l.comps[0].off as usize, word(at + l.comps[1].off as usize, l.comps[1].ty.bytes() as usize)? as usize);
+                if long == 0 {
+                    return Some(Known::Str(Symbol::intern("")));
+                }
+                let (_, link, add) = image[0].links.iter().find(|x| x.0 as usize == text)?;
+                let ConstLink::Blob(k) = link else { return None };
+                let from = *add as usize;
+                Some(Known::Str(Symbol::intern(std::str::from_utf8(image[*k].data.get(from..from + long)?).ok()?)))
+            }
+            _ => None,
+        }
+    }
+    fn image_behind(&mut self, e: ExprId) -> Option<(Arc<ConstImage>, usize)> {
+        let x = self.body().exprs[e];
+        match x.kind {
+            ExprKind::Const(d, args) => {
+                let (d, args) = self.cx.given(d, self.mono_list(args));
+                let ty = self.mono(x.ty);
+                let (image, _) = image_of(self.cx, (d, args, WHOLE), ty, x.span)?;
+                if image.is_none() {
+                    self.cx.lacks_a_constant.store(true, Ordering::Relaxed);
+                }
+                Some((image?, 0))
+            }
+            ExprKind::Field(of, i) => {
+                let (image, at) = self.image_behind(of)?;
+                let l = self.cx.layout(self.mono(self.body().exprs[of].ty));
+                Some((image, at + l.fields()[i as usize].off as usize))
+            }
+            _ => None,
+        }
+    }
     pub fn constant(&mut self, d: DefId, args: Tys, l: Lay) -> Place {
         let (d, args) = self.cx.given(d, args);
         if self.b.dead() {

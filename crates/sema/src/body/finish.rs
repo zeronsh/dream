@@ -30,6 +30,7 @@ impl<'a> Fcx<'a> {
         }
         self.keep_behind();
         self.captures();
+        self.know_constants_in_patterns();
         self.cover();
         if !self.cx.in_std(self.owner) {
             self.keep_out_of_std();
@@ -479,6 +480,27 @@ impl<'a> Fcx<'a> {
                 let method = self.final_callee(Callee::Trait { method: m, self_ty: x.ty, args });
                 self.body.interp.raw[i] = InterpPart::Expr { value, spec, method };
             }
+        }
+    }
+
+    fn know_constants_in_patterns(&mut self) {
+        let mut named: Vec<ExprId> = vec![];
+        for p in self.body.pats.iter() {
+            match p.kind {
+                PatKind::Lit(e) => named.push(e),
+                PatKind::Range { lo, hi, .. } => named.extend([lo, hi].into_iter().filter(|e| e.is_some())),
+                _ => {}
+            }
+        }
+        for e in named {
+            let x = self.body.exprs[e];
+            let ExprKind::Const(d, []) = x.kind else { continue };
+            let Some(n) = self.cx.constant_in_a_pattern(d, x.span, x.ty) else { continue };
+            self.body.exprs[e].kind = match x.ty.kind() {
+                TyKind::Bool => ExprKind::Bool(n != 0),
+                TyKind::Char => ExprKind::Char(n as u32),
+                _ => ExprKind::Int(n),
+            };
         }
     }
 

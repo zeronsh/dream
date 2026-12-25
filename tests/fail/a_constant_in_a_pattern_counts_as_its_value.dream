@@ -1,0 +1,34 @@
+enum Order { First, Second, Third }
+
+const THIRD: u32 = Order.Third as u32
+const LAST: u8 = 250 + 5
+const WORST: u8 = 200 + 100
+
+fn gap(a: u8) -> bool {
+    match a {
+        0..=253 => false
+        LAST => true
+    }
+}
+
+fn twice(a: u32) -> u32 {
+    match a {
+        0..=THIRD => 1
+        2 => 2
+        THIRD => 3
+        _ => 4
+    }
+}
+
+fn wrong(a: u8) -> bool {
+    match a {
+        WORST => true
+        _ => false
+    }
+}
+
+fn main() {
+    _ = gap(1)
+    _ = twice(1)
+    _ = wrong(1)
+}

@@ -1,3 +1,4 @@
+use crate::consts::Known;
 use crate::expr::latin;
 use crate::fx::*;
 use crate::layout::*;
@@ -556,29 +557,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Test::Variant(ts.iter().position(|t| *t == ty).expect("error case is not in the set") as u32)
             }
             PatKind::Lit(e) => {
-                if let Some(v) = self.const_int(e) {
-                    return Test::Int(v);
+                if let ExprKind::Bytes(s) = b.exprs[e].kind {
+                    return Test::Bytes(s);
                 }
-                match b.exprs[e].kind {
-                    ExprKind::Str(s) => Test::Str(s),
-                    ExprKind::Bytes(s) => Test::Bytes(s),
-                    _ => match self.const_float(e) {
-                        Some(f) => Test::Float(f.to_bits()),
-                        None => {
-                            self.unsupported("a pattern with this kind of constant");
-                            Test::Int(0)
-                        }
-                    },
+                match self.constant_in_a_pattern(e) {
+                    Some(Known::Int(v)) => Test::Int(v),
+                    Some(Known::Float(f)) => Test::Float(f.to_bits()),
+                    Some(Known::Str(s)) => Test::Str(s),
+                    None => {
+                        self.unknown_constant();
+                        Test::Int(0)
+                    }
                 }
             }
             PatKind::Range { lo, hi, inclusive } => {
                 if l.comps[0].ty.is_float() {
-                    let lo = if lo.is_some() { self.const_float(lo).unwrap_or(f64::NAN) } else { f64::NEG_INFINITY };
-                    let hi = if hi.is_some() { self.const_float(hi).unwrap_or(f64::NAN) } else { f64::INFINITY };
+                    let lo = if lo.is_some() { self.float_bound(lo) } else { f64::NEG_INFINITY };
+                    let hi = if hi.is_some() { self.float_bound(hi) } else { f64::INFINITY };
                     return Test::FloatRange(lo.to_bits(), hi.to_bits(), inclusive);
                 }
-                let lo = if lo.is_some() { self.const_int(lo).unwrap_or(0) } else { i128::MIN };
-                let hi = match hi.some().map(|h| self.const_int(h).unwrap_or(0)) {
+                let lo = if lo.is_some() { self.bound(lo) } else { i128::MIN };
+                let hi = match hi.some().map(|h| self.bound(h)) {
                     Some(h) if inclusive => h,
                     Some(h) => h - 1,
                     None => i128::MAX,
@@ -591,6 +590,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Test::Int(0)
             }
         }
+    }
+    fn bound(&mut self, e: ExprId) -> i128 {
+        if let Some(Known::Int(v)) = self.constant_in_a_pattern(e) {
+            return v;
+        }
+        self.unknown_constant();
+        0
+    }
+    fn float_bound(&mut self, e: ExprId) -> f64 {
+        if let Some(Known::Float(v)) = self.constant_in_a_pattern(e) {
+            return v;
+        }
+        self.unknown_constant();
+        0.0
+    }
+    fn unknown_constant(&mut self) {
+        if !self.cx.lacks_a_constant.load(std::sync::atomic::Ordering::Relaxed) {
+            return self.unsupported("a pattern with this kind of constant");
+        }
+        self.errors += 1;
+        self.b.trap(TrapCode::Unreachable);
     }
     pub fn const_float(&self, e: ExprId) -> Option<f64> {
         match self.kind(e) {
