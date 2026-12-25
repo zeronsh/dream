@@ -2,6 +2,7 @@
 mod places;
 
 use places::{address_of, whole};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -572,6 +573,45 @@ fn every_package_in_the_repository_holds_its_own_tests() {
             p.succeeds(&name, more);
         }
     }
+}
+
+fn public_functions(source: &str) -> BTreeMap<String, String> {
+    let (mut found, mut of, mut at) = (BTreeMap::new(), "", 0);
+    for line in source.split_inclusive('\n') {
+        let start = at + line.len() - line.trim_start().len();
+        at += line.len();
+        if let Some(head) = line.strip_prefix("impl") {
+            of = head.trim_start_matches("<T>").split(['<', '{']).next().unwrap().trim();
+        }
+        let Some(rest) = line.trim_start().strip_prefix("pub fn ") else { continue };
+        let of = if line.starts_with(' ') { of } else { "" };
+        let mut depth = 0;
+        let end = source[start..].find(|c| {
+            depth += matches!(c, '(' | '[') as i32 - matches!(c, ')' | ']') as i32;
+            c == '{' && depth == 0
+        });
+        let words: Vec<&str> = source[start..start + end.unwrap()].split_whitespace().collect();
+        let head = words.join(" ").replace("( ", "(").replace(" )", ")");
+        found.insert(format!("{of}.{}", rest.split(['(', '<']).next().unwrap()), head);
+    }
+    found
+}
+
+#[test]
+fn a_program_for_one_graphics_card_compiles_for_all() {
+    const CODE_OF_THE_CARD: [&str; 6] = ["Gpu.shaders", "Gpu.pipeline", "Gpu.pipeline_of", "Gpu.kernel", "Gpu.kernel_of", "Shaders.close"];
+    const NOT_ON_DIRECT3D: [&str; 3] = ["Pass.paint", "Pass.paint_strip", "Work.run"];
+    let [vulkan, metal, direct] = ["vulkan", "metal", "direct"].map(|host| {
+        let file = format!("{}/../../packages/gpu/src/gpu/{host}.dream", env!("CARGO_MANIFEST_DIR"));
+        let mut all = public_functions(&std::fs::read_to_string(file).unwrap());
+        all.retain(|name, _| !CODE_OF_THE_CARD.contains(&&name[..]));
+        all
+    });
+    assert!(vulkan.len() > 30 && vulkan["Work.run"].ends_with("(mut self, what: Run<G>) needs Foreign"), "{vulkan:#?}");
+    assert_eq!(vulkan, metal);
+    let mut most = vulkan;
+    most.retain(|name, _| !NOT_ON_DIRECT3D.contains(&&name[..]));
+    assert_eq!(most, direct);
 }
 
 fn copy(from: &Path, to: &Path) {

@@ -1911,9 +1911,11 @@ impl Layer {
         let count = look(c).fronts[self.number].faces.len
         for step in 1..count + 1 {
             let i = (look(c).fronts[self.number].last + step) % count
-            if !look(c).fronts[self.number].surface.is_busy(
-                look(c).fronts[self.number].faces[i].buffer
-            ) {
+            if !look(c)
+                .fronts[self.number]
+                .surface
+                .is_busy(look(c).fronts[self.number].faces[i].buffer)
+            {
                 return Some(self.picture(i))
             }
         }
@@ -2037,6 +2039,7 @@ impl Commands {
         needs Foreign
     {
         let Picture { core, front, face, .. } = move picture
+        belongs(core, self.gpu.core)
         let c = core
         let f = look(c).fronts[front]
         let (surface, width, height, is_direct, shared) = (
@@ -2463,7 +2466,9 @@ impl Pass {
         self.given.buffers[at] = self.commands.put(items)
         self.given.is_changed = true
     }
-    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>) {
+    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+        needs Foreign
+    {
         check_place(at, PLACES)
         belongs(buffer.core, self.commands.gpu.core)
         self.given.buffers[at] = VkDescriptorBufferInfo {
@@ -2472,7 +2477,9 @@ impl Pass {
         }
         self.given.is_changed = true
     }
-    pub fn give_texture(mut self, at: usize, texture: Texture) {
+    pub fn give_texture(mut self, at: usize, texture: Texture)
+        needs Foreign
+    {
         check_place(at, PLACES)
         belongs(texture.core, self.commands.gpu.core)
         self.given.images[at] = texture.view_of
@@ -2585,7 +2592,9 @@ impl Work {
         self.given.buffers[at] = self.commands.put(items)
         self.given.is_changed = true
     }
-    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>) {
+    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+        needs Foreign
+    {
         check_place(at, PLACES)
         belongs(buffer.core, self.commands.gpu.core)
         self.given.buffers[at] = VkDescriptorBufferInfo {
@@ -2594,7 +2603,9 @@ impl Work {
         }
         self.given.is_changed = true
     }
-    pub fn give_texture(mut self, at: usize, texture: Texture) {
+    pub fn give_texture(mut self, at: usize, texture: Texture)
+        needs Foreign
+    {
         check_place(at, DRAWN_PLACES)
         belongs(texture.core, self.commands.gpu.core)
         self.given.images[at] = texture.view_of

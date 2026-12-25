@@ -40,3 +40,14 @@ fn functions_run_on_a_card() {
         }
     });
 }
+
+#[test]
+fn programs_for_a_card_compile_for_a_mac() {
+    let dir = folder("card-of-a-mac", &repository().join("tests/foreign/linux"));
+    par_map(PROGRAMS.len(), 3, |i| {
+        let (file, on_mac) = (format!("{}.dream", PROGRAMS[i]), format!("{}_on_a_mac.dream", PROGRAMS[i]));
+        let text = std::fs::read_to_string(dir.join(&file)).unwrap();
+        std::fs::write(dir.join(&on_mac), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
+        good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", &on_mac, "-o", PROGRAMS[i]]), &on_mac);
+    });
+}

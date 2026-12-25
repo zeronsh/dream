@@ -76,14 +76,14 @@ fn main()
     gpu.read(numbers, mut back)
     Out.println("{back:?}")
 
-    var small = gpu.texture(3, 3, Coverage)
+    let small = gpu.texture(3, 3, Coverage)
     defer small.close()
     small.write(1, 1, 2, 2, [1, 2, 3, 4])
     Out.println("{gpu.read_texture(small):?}")
 
     let window = Screen.open(Wish { size: Size { width: 200.0, height: 100.0 }, is_hidden: true })?
     defer Screen.close(move window)
-    var layer = gpu.layer(surface(window))
+    let layer = gpu.layer(surface(window))
     defer layer.close()
     var shown = 0
     for i in 0..6 {
