@@ -135,6 +135,11 @@ pub fn part_named<'s>(space: &'s Workspace, name: &str) -> Result<Option<&'s Par
     }
 }
 
+pub fn are_members(names: &[std::ffi::OsString]) -> bool {
+    let Ok(Some(space)) = Workspace::around(Path::new(""), true) else { return false };
+    names.iter().all(|n| n.to_str().is_some_and(|n| space.parts.iter().any(|p| p.name == n)))
+}
+
 pub fn with_names(o: &Options) -> Result<Options, String> {
     let mut o = o.clone();
     let takes_names = is_command_for_all(o.command) || matches!(o.command, Command::Run | Command::Bench);
@@ -152,7 +157,7 @@ pub fn with_names(o: &Options) -> Result<Options, String> {
     }
     let place = |p: &Part| space.root.join(p.path_to_name_it());
     match o.command {
-        Command::Test => {
+        Command::Test if o.inputs.is_empty() => {
             for name in names {
                 let Some(p) = part_named(&space, &name)? else { break };
                 o.inputs.push(place(p));

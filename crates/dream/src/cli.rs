@@ -504,7 +504,10 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.words.push(text);
                 continue;
             }
-            if matches!(command, Command::Test | Command::Check) && o.inputs.iter().chain([&(&arg).into()]).all(|f| crate::driver::is_package(f) || f.is_dir() && dream_package::workspace::root_around(f).is_ok_and(|r| r.is_some())) {
+            if matches!(command, Command::Test | Command::Check) && o.inputs.iter().filter(|i| i.exists()).chain([&(&arg).into()]).all(|f| crate::driver::is_package(f) || f.is_dir() && dream_package::workspace::root_around(f).is_ok_and(|r| r.is_some())) {
+                if !o.program_args.is_empty() && crate::space::are_members(&o.program_args) {
+                    o.inputs.extend(o.program_args.drain(..).map(PathBuf::from));
+                }
                 o.inputs.push(arg.into());
                 continue;
             }

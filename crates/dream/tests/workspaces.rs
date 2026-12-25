@@ -491,3 +491,14 @@ fn what_one_program_implements_is_unknown_to_the_others() {
     p.fails("", &["build", "."], &["apps/desk/main.dream", "Named"]);
     p.succeeds("", &["build", "shop"]);
 }
+
+#[test]
+fn a_member_may_be_named_beside_a_folder() {
+    let p = Place::new("named_beside");
+    p.package("core", &CORE.replace("half(4) == 2", "half(4) == 3"));
+    for args in [["test", "core", "apps/shop"], ["test", "core", "packages/web"]] {
+        let o = p.dream("", &args);
+        assert!(o.status.code() == Some(1) && said(&o).contains("FAILED core: half"), "{args:?}: {}", said(&o));
+    }
+    assert!(p.succeeds("", &["test", "page", "."]).contains("1 passed, 0 failed"));
+}
