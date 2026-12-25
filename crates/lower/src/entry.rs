@@ -76,7 +76,7 @@ fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         let card = cx.cards.lock().unwrap().get(&key.def).cloned().flatten().unwrap();
         replay(&card.reads);
         let f = card.early.clone().unwrap();
-        return Compiled { f, sigs: vec![], uses: vec![], reads: Reads::default(), record: None };
+        return Compiled { f, sigs: vec![], uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
     }
     let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));
     if key.part == Part::State || key.part == Part::Next && !cx.is_boxed(iterator()) {
