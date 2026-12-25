@@ -249,11 +249,34 @@ fn each_package(o: &Options) -> Result<ExitCode, String> {
     Ok(ExitCode::from(EXIT_FAILURE))
 }
 
+fn is_kept_by_the_compiler(name: &str) -> bool {
+    name.starts_with("state-") || ["store", "apart", "editor", "fuzz", "fuzzing", "orders", "coverage"].contains(&name) || Command::ALL.iter().any(|c| c.name() == name)
+}
+
+fn check_that_all_is_ours(directory: &Path) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(directory) else { return Ok(()) };
+    let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    let why = match names.iter().find(|n| !is_kept_by_the_compiler(n)) {
+        Some(odd) => format!("`{odd}` in it does not come from the compiler"),
+        None if names.is_empty() || names.iter().any(|n| n == "store" || n.starts_with("state-")) => return Ok(()),
+        None => "it has no definition store".into(),
+    };
+    Err(format!("nothing is deleted: {} was not made for `--cache` alone, {why}", directory.display()))
+}
+
 fn clean(o: &Options) -> Result<ExitCode, String> {
+    let place = o.inputs.first().cloned().unwrap_or_default();
+    if !place.as_os_str().is_empty() && !place.is_dir() {
+        return Err(format!("{} is no folder", place.display()));
+    }
     let directory = match &o.cache {
         Cache::At(d) => d.clone(),
-        _ => o.inputs.first().cloned().unwrap_or_default().join(".dream"),
+        _ => place.join(".dream"),
     };
+    if matches!(o.cache, Cache::At(_)) {
+        check_that_all_is_ours(&directory)?;
+    }
     match std::fs::remove_dir_all(&directory) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot delete {}: {e}", directory.display())),
         _ => Ok(ExitCode::SUCCESS),

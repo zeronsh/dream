@@ -526,3 +526,21 @@ fn a_command_line_that_names_too_little_or_too_much_ends_with_2() {
         }
     }
 }
+
+#[test]
+fn clean_deletes_only_what_the_compiler_made() {
+    let dir = fresh("cleaned");
+    std::fs::write(dir.join("main.dream"), HELLO).unwrap();
+    std::fs::create_dir_all(dir.join("mine/test")).unwrap();
+    std::fs::write(dir.join("mine/test/notes"), "precious").unwrap();
+    fails(&dir, &["clean", "--cache", "mine"], 1, "nothing is deleted");
+    std::fs::write(dir.join("mine/keep"), "precious").unwrap();
+    succeeds(&dir, &["run", "--cache", "mine", "main.dream"]);
+    fails(&dir, &["clean", "--cache", "mine"], 1, "`keep` in it");
+    assert!(dir.join("mine/keep").is_file() && dir.join("mine/test/notes").is_file());
+    succeeds(&dir, &["run", "--cache", "store", "main.dream"]);
+    succeeds(&dir, &["clean", "--cache", "store"]);
+    assert!(!dir.join("store").exists());
+    fails(&dir, &["clean", "nowhere"], 1, "nowhere is no folder");
+    fails(&dir, &["clean", "mine", "store"], 2, "takes one directory");
+}
