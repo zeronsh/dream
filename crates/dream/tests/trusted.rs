@@ -87,6 +87,12 @@ fn a_build_can_refuse_what_was_only_assumed() {
         let (ok, text) = said(&["run", &format!("--no-assume{modules}"), "main.dream"]);
         assert!(ok == fine && fine != text.contains("error[E0715]"), "{modules}: {text}");
     }
+    std::fs::remove_file(dir.join("dream.assume")).unwrap();
+    for (modules, code) in [("=main", "error[E0714]"), ("=lib", "error[E0715]"), ("", "error[E0715]")] {
+        let (ok, text) = said(&["run", &format!("--no-assume{modules}"), "main.dream"]);
+        assert!(!ok && text.contains(code) && text.matches("error[").count() == 1, "{modules}: {text}");
+    }
+    assert!(said(&["run", "--accept-assume", "main.dream"]).0);
     let text = std::fs::read_to_string(dir.join("lib/raw.dream")).unwrap();
     std::fs::write(dir.join("lib/raw.dream"), text.replace(".load()", ".add(1).load()")).unwrap();
     let (ok, text) = said(&["run", "main.dream"]);
