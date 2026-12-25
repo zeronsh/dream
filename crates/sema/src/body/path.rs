@@ -398,17 +398,17 @@ impl<'a> Fcx<'a> {
             && !sig.needs.is_empty()
             && targs.is_empty()
         {
-            return self.eta(Value::Fn(d), ft, span);
+            return self.eta(Value::Fn(d), None, ft, span);
         }
         let mut inst = self.fresh_args(&sig.generics);
         self.explicit_args(d, sig, &mut inst, targs, span);
         self.require_of_a_value(sig, &inst, span);
         self.check_ghost(d, sig, span);
         let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
-        if !sig.needs.is_empty() {
+        if !sig.needs.is_empty() || sig.intrinsic.is_some() {
             let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &Origin::in_types(&sig.from));
             let TyKind::Fn(ft) = ty.kind() else { unreachable!() };
-            return self.eta(Value::Fn(d), ft, span);
+            return self.eta(Value::Fn(d), Some(inst), ft, span);
         }
         let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &Origin::in_types(&sig.from));
         self.push(ExprKind::FnItem(d, intern_tys(&inst)), ty, span)

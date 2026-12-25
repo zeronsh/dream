@@ -1,0 +1,20 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, is_copy, ptr_to_int, size_of}
+
+fn through(f: fn(ptr<u32>) -> usize, p: ptr<u32>) -> usize { f(p) }
+fn of_nothing(f: fn() -> usize) -> usize { f() }
+fn any_kind<T>(f: fn(ptr<T>) -> usize, p: ptr<T>) -> usize { f(p) + size_of<T>() }
+
+fn main()
+    needs Alloc, Out
+{
+    let f = ptr_to_int<u32>
+    let p = int_to_ptr<u32>(4096)
+    Out.println("{f(p)} {through(ptr_to_int, p)} {through(ptr_to_int<u32>, p)} {any_kind(ptr_to_int, p)}")
+    Out.println("{of_nothing(size_of<u64>)} {of_nothing(size_of<(u8, u32)>)}")
+    let copies = is_copy<String>
+    Out.println("{copies()}")
+    let places = [p, int_to_ptr<u32>(8)]
+    for n in places.iter().map(|q| f(q)) { Out.println("{n}") }
+}

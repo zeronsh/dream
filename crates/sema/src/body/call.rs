@@ -1028,7 +1028,7 @@ impl<'a> Fcx<'a> {
                 made
             }
             _ => match self.function_value(e) {
-                Some(f) => self.eta(f, ft, span),
+                Some(f) => self.eta(f, None, ft, span),
                 None => self.expr(e, NO),
             },
         };
@@ -1122,7 +1122,7 @@ impl<'a> Fcx<'a> {
             _ => None,
         }
     }
-    pub fn eta(&mut self, f: Value, ft: &'static FnTy, span: Span) -> ExprId {
+    pub fn eta(&mut self, f: Value, inst: Option<Vec<Ty>>, ft: &'static FnTy, span: Span) -> ExprId {
         let before = self.diags.len();
         let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
         let mut params = vec![];
@@ -1137,7 +1137,7 @@ impl<'a> Fcx<'a> {
         let v = match f {
             Value::Fn(d) => {
                 let sig = &self.cx.p.fns[&d];
-                let inst = self.fresh_args(&sig.generics);
+                let inst = inst.unwrap_or_else(|| self.fresh_args(&sig.generics));
                 if sig.params.len() != ids.len() {
                     self.count_error(d, sig, 0, ids.len(), span);
                     self.error(span)
