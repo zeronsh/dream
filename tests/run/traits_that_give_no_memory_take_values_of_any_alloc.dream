@@ -1,0 +1,67 @@
+trait Count {
+    fn count(self) -> usize
+    fn names(self) -> [String]
+    fn step(mut self) -> u64
+    fn set(mut self, mut to: u64)
+    fn each(self, f: fn(str))
+}
+
+trait Twin {
+    type Key
+    fn key(self) -> Self.Key
+    fn twin(mut self) -> Option<Self>
+}
+
+struct Words {
+    all: Vec<String>
+    n: u64
+}
+
+impl Count for Words {
+    fn count(self) -> usize { self.all.len }
+    fn names(self) -> [String] { self.all }
+    fn step(mut self) -> u64 {
+        self.n += 1
+        self.n
+    }
+    fn set(mut self, mut to: u64) { swap(mut self.n, mut to) }
+    fn each(self, f: fn(str)) {
+        for word in self.all { f(word) }
+    }
+}
+
+impl Twin for Words {
+    type Key = u64
+    fn key(self) -> u64 { self.n }
+    fn twin(mut self) -> Option<Words> { None }
+}
+
+fn told<E: Count>(mut e: E) -> String
+    needs Alloc
+{
+    var out: String = "{e.count()} {e.step()}"
+    var at = 9u64
+    e.set(mut at)
+    e.each(|word| out.push_str(word))
+    for name in e.names() { out.push_str(name) }
+    out.push_str("{at}")
+    out
+}
+
+fn keyed<E: Twin>(mut e: E) -> usize
+    needs Alloc
+{
+    let keys: Vec<E.Key> = [e.key(), e.key()]
+    let is_alone = e.twin().is_none()
+    keys.len + is_alone as usize
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var words = Words { all: ["a{1}", "b{2}"], n: 0 }
+    words.all.push("c{3}")
+    provide Alloc = Heap {}
+    for _ in 0..2 { Out.println("{told(mut words)} {keyed(mut words)}") }
+    Out.println("{words.all:?} {words.n}")
+}

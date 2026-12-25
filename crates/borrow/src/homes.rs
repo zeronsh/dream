@@ -5,7 +5,10 @@ use crate::sets::Set;
 use crate::state::{Cell, Val};
 use crate::token::{NOWHERE, Token};
 use dream_base::{Span, sym};
+use dream_sema::resolve;
 use dream_thir::*;
+
+const MOST_BOUNDS: usize = 64;
 
 impl<'a> Checker<'a> {
     pub fn grows(&mut self, t: Ty, mode: Mode) -> bool {
@@ -74,12 +77,12 @@ impl<'a> Checker<'a> {
         sig.is_some_and(|s| Builder { p: self.p, props: &mut self.s.props }.needs_alloc(s))
     }
 
-    fn is_handed_over(&self, needs: &[Ty]) -> bool {
-        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
-        needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
     pub fn has_alloc(&mut self) -> bool {
         self.needs_alloc(self.sig) || self.provides.iter().any(|x| self.is_alloc(x.0))
     }
+    fn is_handed_over(&self, needs: &[Ty]) -> bool {
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
     }
     pub fn hands_alloc(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
         self.needs_alloc(sig) || matches!(callee, Callee::Value(_)) && self.is_handed_over(self.handed_over(callee, sig))
@@ -414,7 +417,7 @@ impl<'a> Checker<'a> {
                     TyKind::Adt(_, args) => args.iter().any(|a| self.may_grow(*a, g)),
                     _ => self.may_grow(b, g),
                 },
-                _ => g.bounds.iter().filter(|b| b.ty == declared).any(|b| self.grows_through(b.trait_, g, 0)),
+                _ => self.grows_through_bounds(declared, g, &mut vec![]),
             },
             TyKind::Fn(ft) if ft.kind != FnKind::Address => self.may_grow(ft.ret, g) || ft.fails.iter().any(|t| self.may_grow(*t, g)) || ft.params.iter().any(|q| q.0 != Mode::Read && self.may_grow(q.1, g)),
             TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => self.may_grow(x, g),
@@ -426,12 +429,54 @@ impl<'a> Checker<'a> {
             _ => self.props(declared) & props::GROWS != 0,
         }
     }
-    fn grows_through(&mut self, t: TraitRef, g: &Generics, depth: u32) -> bool {
+    fn grows_through_bounds(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
+        let known: Vec<TraitRef> = g.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_).chain(resolve::promised(self.p, t)).collect();
+        known.into_iter().any(|b| self.grows_through(t, b, g, seen))
+    }
+    fn grows_through(&mut self, of: Ty, t: TraitRef, g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
         if self.p.lang.items.get(&sym::ITER) == Some(&t.def) {
             return t.args.iter().any(|a| self.may_grow(*a, g));
         }
-        let Some(tr) = self.p.traits.get(&t.def) else { return true };
-        depth > 8 || tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| self.needs_alloc(Some(sig)) && (sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig))) || tr.supers.iter().any(|s| self.grows_through(*s, g, depth + 1))
+        if seen.contains(&(of, t)) {
+            return false;
+        }
+        let Some(tr) = self.p.traits.get(&t.def).filter(|_| seen.len() < MOST_BOUNDS) else { return true };
+        seen.push((of, t));
+        let full: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
+        tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| match self.needs_alloc(Some(sig)) {
+            true => sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig),
+            false => self.gives_grown(sig, &full, g, seen),
+        }) || tr.supers.iter().any(|s| self.grows_through(of, TraitRef { def: s.def, args: subst_tys(s.args, &full) }, g, seen))
+    }
+    fn gives_grown(&mut self, sig: &FnSig, full: &[Ty], g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
+        let filled = |q: &(Mode, Ty)| match (q.0, q.1.kind()) {
+            (Mode::Read, _) => None,
+            (Mode::Mut, TyKind::Slice(x)) => Some(x),
+            _ => Some(q.1),
+        };
+        let mut given: Vec<Ty> = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).collect();
+        for q in sig.params.iter().skip(sig.has_self as usize) {
+            match flow::callback_type(q.ty, &sig.generics) {
+                Some(ft) => given.extend(ft.params.iter().filter_map(filled)),
+                None if q.mode == Mode::Mut => given.extend(filled(&(q.mode, q.ty))),
+                None => {}
+            }
+        }
+        let mut args = full.to_vec();
+        args.resize(sig.generics.params.len().max(full.len()), Ty::UNIT);
+        given.into_iter().any(|t| self.is_grown(resolve::normalize_in(self.p, &g.bounds, t.subst(&args)), g, seen))
+    }
+    fn is_grown(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
+        match t.kind() {
+            TyKind::Param(..) | TyKind::Assoc { .. } => self.grows_through_bounds(t, g, seen),
+            TyKind::View(_) | TyKind::Slice(_) => false,
+            TyKind::MutRef(x) => self.is_grown(if let TyKind::Slice(item) = x.kind() { item } else { x }, g, seen),
+            TyKind::Array(x, _) => self.is_grown(x, g, seen),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.is_grown(*t, g, seen)),
+            TyKind::Opaque(f, args) => self.p.opaque.get(&f).is_none_or(|o| self.is_grown(resolve::normalize_in(self.p, &g.bounds, o.item.subst(args)), g, seen)),
+            TyKind::Adt(d, args) => self.props(Ty::adt(d, &vec![Ty::UNIT; args.len()])) & props::GROWS != 0 || args.iter().any(|t| self.is_grown(*t, g, seen)),
+            _ => self.props(t) & props::GROWS != 0,
+        }
     }
 
     pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {
