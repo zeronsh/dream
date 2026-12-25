@@ -1,5 +1,5 @@
 use std.derive.{rebuild, variant_pattern}
-use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix, short_f64}
+use std.float.{digits, f64_from_decimal, more_digits, parse_f32, parse_f64_prefix, short_f64}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{ctz, str_from_bytes}
 use std.jsonindex.{
@@ -730,6 +730,19 @@ impl Reader {
             return x
         }
         self.long_float()?
+    }
+    fn single(mut self) -> f32
+        fails JsonError
+    {
+        let at = self.start_of_number()?
+        let near = self.float()?
+        var x = near as f32
+        if near.to_bits() & 0x0fff_ffff == 0 && x as f64 != near && at < self.text.len {
+            let n = number_at(self.text, at)?
+            x = parse_f32(self.text[at..n.end]) else { x }
+        }
+        if !x.is_finite() { fail BadNumber { at } }
+        x
     }
     @noinline
     fn long_float(mut self) -> f64
@@ -1485,9 +1498,7 @@ impl Json for f32 {
         needs Alloc
         fails JsonError
     {
-        let x = from.float()? as f32
-        if !x.is_finite() { fail BadNumber { at: from.place() } }
-        x
+        from.single()?
     }
 }
 
@@ -1929,6 +1940,23 @@ test "numbers of every length" {
     for text in ["1.12345678x", "1.1234567:", "1.12345678e", "1.1234567/9"] {
         expect try Value.parse(text) is Err(_)
     }
+}
+
+test "a number is rounded to an f32 once" {
+    for (text, bits) in [
+        ("1.000000059604644775390626", 0x3f80_0001u32),
+        ("1.000000059604644775390625", 0x3f80_0000),
+        ("1.000000178813934326171874", 0x3f80_0001),
+        ("-1.000000178813934326171875", 0xbf80_0002),
+        ("7.006492321624085354618e-46", 0),
+        ("7.006492321624085354619e-46", 1),
+        ("340282356779733661637539395458142568447", 0x7f7f_ffff),
+        ("0.1", 0x3dcc_cccd)
+    ] {
+        expect parse<f32>(text)?.to_bits() == bits && text.to_f32()?.to_bits() == bits
+        expect parse<Vec<f32>>("[{text},{text}]")?[1].to_bits() == bits
+    }
+    expect try parse<f32>("340282356779733661637539395458142568448") is Err(BadNumber { at: 0 })
 }
 
 test "blanks and skipped values" {
