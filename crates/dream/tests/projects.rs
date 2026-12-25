@@ -565,3 +565,12 @@ fn a_program_never_takes_the_place_of_a_source_or_of_a_file_of_the_user() {
     succeeds(&dir, &["build", "tool.dream"]);
     assert_eq!(Command::new(dir.join("tool")).output().unwrap().stdout, b"again\n");
 }
+
+#[test]
+fn what_new_writes_is_formatted() {
+    let dir = fresh("new_is_formatted");
+    succeeds(&dir, &["new", "hello"]);
+    succeeds(&dir, &["new", "--package", "numbers"]);
+    assert_eq!(succeeds(&dir, &["fmt", "--check", "hello", "numbers"]), "");
+    assert_eq!(succeeds(&dir.join("hello"), &["run"]), "Hello, world!\n");
+}

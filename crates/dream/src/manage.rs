@@ -41,7 +41,7 @@ impl Home {
         if parts.is_empty() { ".".into() } else { parts.join("/") }
     }
 }
-const PROGRAM: &str = "fn greeting(name: str) -> String needs Alloc { \"Hello, {name}!\" }\n\nfn main() needs Out, Alloc {\n    Out.println(greeting(\"world\"))\n}\n\ntest \"a greeting has the name\" {\n    assert greeting(\"you\") == \"Hello, you!\"\n}\n";
+const PROGRAM: &str = "fn greeting(name: str) -> String\n    needs Alloc\n{\n    \"Hello, {name}!\"\n}\n\nfn main()\n    needs Out, Alloc\n{\n    Out.println(greeting(\"world\"))\n}\n\ntest \"a greeting has the name\" {\n    assert greeting(\"you\") == \"Hello, you!\"\n}\n";
 
 fn write_new(file: &Path, text: &str) -> Result<(), String> {
     if let Some(folder) = file.parent() {
