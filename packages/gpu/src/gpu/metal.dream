@@ -656,6 +656,7 @@ impl Texture {
         if bytes.len < row * height {
             panic("{bytes.len} bytes are too few for {width} x {height}")
         }
+        for i in 0..IN_FLIGHT { finish(self.core, i) }
         let area = Region { x, y, z: 0, width, height, depth: 1 }
         self.own.replaceRegion(area, 0, slice_ptr(bytes), row)
     }
