@@ -1,0 +1,22 @@
+fn short(mut frame: Vec<u8>, x: Simd<u8, 16>) {
+    x.store(mut frame[0..16])
+    x.store(mut frame[16..32])
+    x.store(mut frame[32..48])
+    x.store(mut frame[48..64])
+    x.store(mut frame[64..80])
+    x.store(mut frame[80..96])
+    x.store(mut frame[96..112])
+    x.store(mut frame[112..128])
+    x.store(mut frame[128..144])
+    x.store(mut frame[144..160])
+    x.store(mut frame[160..176])
+    x.store(mut frame[176..192])
+    x.store(mut frame[192..207])
+}
+
+fn main()
+    needs Alloc
+{
+    var frame: Vec<u8> = [0; 512]
+    short(mut frame, Simd.splat(7))
+}

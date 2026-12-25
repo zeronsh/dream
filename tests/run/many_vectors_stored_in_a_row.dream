@@ -1,0 +1,65 @@
+fn cleared(mut frame: Vec<u8>, at: u32, x: Simd<u8, 16>) {
+    if frame.len < 1024 { return }
+    x.store(mut frame[at as usize + 0..at as usize + 16])
+    x.store(mut frame[at as usize + 16..at as usize + 32])
+    x.store(mut frame[at as usize + 32..at as usize + 48])
+    x.store(mut frame[at as usize + 48..at as usize + 64])
+    x.store(mut frame[at as usize + 64..at as usize + 80])
+    x.store(mut frame[at as usize + 80..at as usize + 96])
+    x.store(mut frame[at as usize + 96..at as usize + 112])
+    x.store(mut frame[at as usize + 112..at as usize + 128])
+    x.store(mut frame[at as usize + 128..at as usize + 144])
+    x.store(mut frame[at as usize + 144..at as usize + 160])
+    x.store(mut frame[at as usize + 160..at as usize + 176])
+    x.store(mut frame[at as usize + 176..at as usize + 192])
+    x.store(mut frame[at as usize + 192..at as usize + 208])
+    x.store(mut frame[at as usize + 208..at as usize + 224])
+    x.store(mut frame[at as usize + 224..at as usize + 240])
+    x.store(mut frame[at as usize + 240..at as usize + 256])
+    x.store(mut frame[at as usize + 256..at as usize + 272])
+    x.store(mut frame[at as usize + 272..at as usize + 288])
+    x.store(mut frame[at as usize + 288..at as usize + 304])
+    x.store(mut frame[at as usize + 304..at as usize + 320])
+    x.store(mut frame[at as usize + 320..at as usize + 336])
+    x.store(mut frame[at as usize + 336..at as usize + 352])
+    x.store(mut frame[at as usize + 352..at as usize + 368])
+    x.store(mut frame[at as usize + 368..at as usize + 384])
+}
+
+fn halves(mut frame: [u8], x: Simd<u8, 16>) {
+    let part = mut frame[64..576]
+    x.store(mut part[0..16])
+    x.store(mut part[32..48])
+    x.store(mut part[64..80])
+    x.store(mut part[96..112])
+    x.store(mut part[128..144])
+    x.store(mut part[160..176])
+    x.store(mut part[192..208])
+    x.store(mut part[224..240])
+    x.store(mut part[256..272])
+    x.store(mut part[288..304])
+    x.store(mut part[320..336])
+    x.store(mut part[352..368])
+    x.store(mut part[384..400])
+    x.store(mut part[416..432])
+    x.store(mut part[448..464])
+    x.store(mut part[480..496])
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    var frame: Vec<u8> = [1; 1024]
+    cleared(mut frame, args.len as u32, Simd.splat(7))
+    halves(mut frame, Simd.splat(3))
+    var (ones, threes, sevens) = (0, 0, 0)
+    for b in frame {
+        match b {
+            1 => ones += 1
+            3 => threes += 1
+            7 => sevens += 1
+            _ => panic("nobody wrote this")
+        }
+    }
+    Out.println("{frame.len} {ones} {threes} {sevens}")
+}

@@ -52,6 +52,8 @@ pub struct Frame<'p> {
     pub lent_out: Vec<(Place, Ty)>,
     pub chosen: Vec<PatId>,
 }
+const MOST_LAYERS: usize = 7;
+
 impl<'p> Frame<'p> {
     pub fn now(&self) -> Frame<'p> {
         let Frame { ref env, ref old, ref alias, ref lent_out, .. } = *self;
@@ -519,7 +521,10 @@ impl<'p> Ops<'p> {
             Proj::Sub(a, b) => {
                 let old = if rest.is_empty() { new } else { self.get(v, first) };
                 let x = self.put(old, rest, new);
-                let (pre, post) = self.ar.split_seq(v, a, b);
+                let n = self.ar.seq_len_valid(v);
+                let below = if self.layers(v) < MOST_LAYERS { v } else { self.of_the_same_length(v, n) };
+                let z = self.ar.int(0);
+                let (pre, post) = (self.ar.sub_seq(below, z, a), self.ar.sub_seq(below, b, n));
                 let y = self.ar.cat(x, post);
                 self.ar.cat(pre, y)
             }
@@ -535,6 +540,25 @@ impl<'p> Ops<'p> {
                 changed
             }
         }
+    }
+    fn of_the_same_length(&mut self, list: T, len: T) -> T {
+        let k = self.ar.node(list).k;
+        let other = self.ar.sym(k, sym::EMPTY);
+        let n = self.ar.seq_len(other);
+        let same = self.ar.eq(n, len);
+        self.fact(same);
+        other
+    }
+    pub fn is_written_in_parts(&self, list: T) -> bool {
+        self.layers(if self.ar.op(list) == Op::Sub { self.ar.arg(list, 0) } else { list }) > 0
+    }
+    fn layers(&self, list: T) -> usize {
+        let (mut below, mut n) = (list, 0);
+        while self.ar.op(below) == Op::Cat && self.ar.op(self.ar.arg(below, 0)) == Op::Sub && n < MOST_LAYERS {
+            below = self.ar.arg(self.ar.arg(below, 0), 0);
+            n += 1;
+        }
+        n
     }
     pub fn read(&mut self, fr: &Frame<'p>, p: &Place) -> T {
         let mut v = self.local(fr, p.root);

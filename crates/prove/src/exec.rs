@@ -1101,6 +1101,13 @@ impl<'a, 'p> Exec<'a, 'p> {
             o.range_need(l, h, n);
             JUNK
         });
+        let s = self.o.seq_of(v, t);
+        if self.o.is_written_in_parts(s) {
+            let part = self.o.ar.sub_seq(s, l, h);
+            let (made, plain) = (self.o.ar.seq_len(part), self.o.ar.sub(h, l));
+            let f = self.o.ar.eq(made, plain);
+            self.assume(f);
+        }
         if self.o.bare(t) == Ty::STR {
             self.check(e, fact::BETWEEN_CHARS, |o| {
                 for at in [l, h] {

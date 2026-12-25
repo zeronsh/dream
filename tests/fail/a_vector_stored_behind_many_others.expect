@@ -1,0 +1,13 @@
+error[E0700]: cannot prove what `store` requires
+  --> tests/fail/a_vector_stored_behind_many_others.dream:14:5
+   |
+14 |     x.store(mut frame[192..207])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> std/simd.dream:28:18
+   |
+28 |         requires xs.len >= N
+   |                  ----------- required here
+   = missing: `frame[192..207].len >= N`
+   = the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step
+
+1 error; `dream explain E0700` tells more

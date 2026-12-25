@@ -1,0 +1,44 @@
+fn set(mut p: [u8], x: u8)
+    requires p.len == 4
+    ensures p.len == 4 && p[0] == x
+{
+    p[0] = x
+}
+
+fn seven(mut v: [u8])
+    requires v.len == 64
+{
+    set(mut v[0..4], 0)
+    set(mut v[4..8], 1)
+    set(mut v[8..12], 2)
+    set(mut v[12..16], 3)
+    set(mut v[16..20], 4)
+    set(mut v[20..24], 5)
+    set(mut v[24..28], 6)
+    assert v[0] == 0
+    assert v[4] == 1
+    assert v[20] == 5
+    assert v[24] == 6
+    assert v[25] == 0
+    assert v.len == 64
+}
+
+fn nine(mut v: [u8])
+    requires v.len == 64
+{
+    set(mut v[0..4], 0)
+    set(mut v[4..8], 1)
+    set(mut v[8..12], 2)
+    set(mut v[12..16], 3)
+    set(mut v[16..20], 4)
+    set(mut v[20..24], 5)
+    set(mut v[24..28], 6)
+    set(mut v[28..32], 7)
+    set(mut v[32..36], 8)
+    assert v[0] == 0
+    assert v[4] == 1
+    assert v[28] == 7
+    assert v[32] == 8
+    assert v[33] == 0
+    assert v.len == 64
+}
