@@ -2149,11 +2149,12 @@ fn work_on_all(dir: &Path, how: &str, is_kept: bool) -> (OfAll, bool) {
     let is_quick = text.contains("\ncompare ");
     let out = String::from_utf8(o.stdout).unwrap();
     let mut said = String::new();
+    let into = format!(".dream{}build: ", std::path::MAIN_SEPARATOR);
     for l in text.lines().filter(|l| !is_of_a_table(l)).chain(out.lines()) {
         let counts: Vec<u32> = l.split(", ").filter_map(|p| p.split(' ').next()?.parse().ok()).collect();
         said += &match &counts[..] {
             [passed, failed, rest @ ..] if l.contains(" passed, ") => format!("{} hold, {failed} failed\n", passed + rest.iter().sum::<u32>()),
-            _ => format!("{}\n", l.split(".dream/build: ").next().unwrap()),
+            _ => format!("{}\n", l.split(&into).next().unwrap()),
         };
     }
     let built = dir.join(".dream/build");

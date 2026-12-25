@@ -554,10 +554,16 @@ fn a_program_never_takes_the_place_of_a_source_or_of_a_file_of_the_user() {
     std::fs::write(dir.join("tool"), "#!/bin/sh\n").unwrap();
     fails(&dir, &["build", "main.dream", "-o", "main.dream"], 1, "is a source");
     fails(&dir, &["build", "main.dream", "-o", "other.dream"], 1, "is a source");
-    fails(&dir, &["build", "plain"], 1, "is a source");
+    if cfg!(windows) {
+        succeeds(&dir, &["build", "plain"]);
+        std::fs::write(dir.join("tool.exe"), "#!/bin/sh\n").unwrap();
+    } else {
+        fails(&dir, &["build", "plain"], 1, "is a source");
+    }
     fails(&dir, &["build", "tool.dream"], 1, "is no program");
     ["main.dream", "other.dream", "plain", "tool.dream"].iter().for_each(|name| holds(name, HELLO));
     holds("tool", "#!/bin/sh\n");
+    let _ = std::fs::remove_file(dir.join("tool.exe"));
     std::fs::remove_file(dir.join("tool")).unwrap();
     succeeds(&dir, &["build", "tool.dream"]);
     std::fs::write(dir.join("tool.dream"), HELLO.replace("hello", "again")).unwrap();
