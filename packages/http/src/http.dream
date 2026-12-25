@@ -1007,22 +1007,29 @@ impl Reply {
     {
         if self.broken { return }
         self.send_until(self.filled)?
-        Net.finish(self.socket)?
-        Io.within(self.settings.body_time, || {
-            var ended = false
-            while !ended {
-                let came = Io.within(SILENCE, || {
-                    var got = 0usize
-                    while !ended && got < LEAST_FLOW {
-                        let n = Net.read(self.socket, mut self.out.space())?
-                        ended = n == 0
-                        got += n
-                    }
-                })?
-                if came is None { break }
-            }
-        })?
+        read_to_silence(self.socket, mut self.out.space(), self.settings.body_time)?
     }
+}
+
+fn read_to_silence(socket: Socket, mut into: [u8], limit: Duration)
+    needs Net, Io
+    fails IoError, Cancelled
+{
+    Net.finish(socket)?
+    Io.within(limit, || {
+        var ended = false
+        while !ended {
+            let came = Io.within(SILENCE, || {
+                var got = 0usize
+                while !ended && got < LEAST_FLOW {
+                    let n = Net.read(socket, mut into)?
+                    ended = n == 0
+                    got += n
+                }
+            })?
+            if came is None { break }
+        }
+    })?
 }
 
 fn status_for(e: HttpError) -> u16 {
@@ -1159,15 +1166,7 @@ fn converse_on_streams(
             )?
         )?
     }
-    try Net.finish(socket)
-    Io.within(millis(500), || {
-        var left = 65536usize
-        loop {
-            let n = Net.read(socket, mut from.bytes)?
-            if n == 0 || n >= left { break }
-            left -= n
-        }
-    })?
+    read_to_silence(socket, mut from.bytes, settings.body_time)?
 }
 
 fn answer_stream(

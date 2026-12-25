@@ -499,3 +499,27 @@ test "a request that is malformed does not free another one from its deadline" {
         expect talk(at, both, seconds(50))?.starts_with("reset 3:1 reset 1:8 ")
     })?
 }
+
+test "what was answered before a connection ends arrives though the other side sends on" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings { streams: true }, |at| {
+        let socket = Net.connect(at)?
+        defer Net.close(move socket)
+        var all = PREFACE.to_vec()
+        all.extend(frame(SETTINGS, 0, 0, []))
+        all.extend(get(1, "/"))
+        Net.write_all(socket, all)?
+        Io.sleep(millis(10))?
+        Net.write_all(socket, frame(WINDOW, 0, 0, [0, 0, 0, 0]))?
+        for _ in 0..100 {
+            Net.write_all(socket, frame(DATA, 0, 3, b"x".repeat(10000)))?
+            Io.sleep(millis(20))?
+        }
+        var got: Vec<u8> = []
+        Net.read_to_end(socket, mut got, 10000)?
+        let told = describe(got)
+        expect told.contains("1=Hello, World!. ") && told.contains("leave")
+    })?
+}
