@@ -1,0 +1,40 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.{addr_of_mut, black_box}
+use std.lock.Lock
+use std.task.TaskIo
+use std.thread.{outside, threads}
+
+foreign "c" {
+    fn pthread_self() -> usize
+    fn pthread_get_stackaddr_np(thread: usize) -> usize
+    fn pthread_get_stacksize_np(thread: usize) -> usize
+}
+
+fn is_on_the_stack_of_the_system() -> bool
+    needs Foreign
+{
+    var here = [0u64; 4]
+    let at = black_box(addr_of_mut(mut here)).address()
+    let end = pthread_get_stackaddr_np(pthread_self())
+    at < end && at >= end - pthread_get_stacksize_np(pthread_self())
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    provide Io = TaskIo.new()
+    Out.println("first thread {is_on_the_stack_of_the_system()}")
+    Out.println("outside {outside(|| is_on_the_stack_of_the_system())}")
+    let there = Lock.new(0u32)
+    threads(|mut group| {
+        for _ in 0..4 {
+            group.start(|| { if is_on_the_stack_of_the_system() { there.change(|mut n| n += 1) } })
+        }
+    })
+    Out.println("threads {there.read(|n| n)}")
+    var sum = 0u64
+    for i in 0..2000u64 { sum += outside(|| i) }
+    Out.println("{sum}")
+}

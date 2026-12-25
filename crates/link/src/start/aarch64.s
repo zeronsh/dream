@@ -596,6 +596,10 @@ Lin_pthread:
     ldp x9, x0, [x0, #8]
     mov x28, #0
     blr x9
+.if FORM != 0 && !LINUX
+    mov x0, #0
+    bl Lset_thread
+.endif
     ldp x27, x28, [sp, #16]
     ldp x29, x30, [sp], #32
     mov x0, #0
