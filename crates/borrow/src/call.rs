@@ -321,7 +321,12 @@ impl<'a> Checker<'a> {
             self.access(&pl, Access::Borrow, self.span(f));
             self.siblings = usize::MAX;
         }
+        let reported = self.diags.len();
         self.activate(e, first);
+        if first > base && self.diags.len() == reported {
+            let op = self.pending[base];
+            self.check_operand(&op);
+        }
         if matches!(self.b.exprs[e].kind, ExprKind::Call { jumps: true, .. }) {
             self.check_jump(e, first);
         }

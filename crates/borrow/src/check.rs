@@ -166,6 +166,7 @@ pub struct Checker<'a> {
     pub names: BitSet,
     pub given: BitSet,
     pub disturbed: BitSet,
+    pub copied_before: BitSet,
     pub touched: Touched,
     pub passed: ExprId,
     pub loops: Vec<Loop>,
@@ -275,6 +276,7 @@ impl<'a> Checker<'a> {
             names: BitSet::default(),
             given: BitSet::default(),
             disturbed: BitSet::default(),
+            copied_before: BitSet::default(),
             touched: Touched::Unknown,
             passed: ExprId::NONE,
             loops: vec![],
@@ -521,10 +523,29 @@ impl<'a> Checker<'a> {
         self.ran_now = ran;
         self.ran_through = through;
         for (_, root, path) in changed {
+            self.copy_beside(root, path);
             self.kill(root, path, Death::Ran, span);
         }
         self.ran_now.clear();
         self.ran_through.clear();
+    }
+    fn copy_beside(&mut self, root: u32, path: Path) {
+        for k in self.siblings.min(self.pending.len())..self.pending.len() {
+            let op = self.pending[k];
+            if let Some(p) = op.place
+                && op.poison == 0
+                && op.mode == Mode::Read
+                && !op.sliced
+                && p.root == root
+                && p.path.overlaps(path)
+                && self.is_copy(op.ty)
+            {
+                self.copied_before.insert(op.expr.0 as usize);
+                let val = self.load(&p, op.expr);
+                let copied = self.temp_place(op.expr, val);
+                (self.pending[k].place, self.pending[k].val) = (Some(copied), val);
+            }
+        }
     }
     fn gone_at(&self, gone: Set, path: Path, store: bool) -> Option<Gone> {
         self.s.sets.get(gone).iter().map(|g| self.s.tokens.gone[*g as usize]).find(|g| if store { g.path != path && g.path.covers(path) } else { g.path.overlaps(path) })
@@ -652,7 +673,8 @@ impl<'a> Checker<'a> {
                 _ => s.tokens.hit_apart_from(&s.sets, place, root, path, death, through, false),
             };
             let mut hit = lent.or_else(|| [op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through, false)));
-            if hit.is_none() && k < self.siblings && let Some(p) = op.place && (op.mode != Mode::Mut || p.behind) && p.root == root && p.path.overlaps(path) && death != Death::Read {
+            let may_be_hit = if k < self.siblings { op.mode != Mode::Mut || op.place.is_some_and(|p| p.behind) } else { death == Death::Ran };
+            if hit.is_none() && may_be_hit && let Some(p) = op.place && p.root == root && p.path.overlaps(path) && death != Death::Read {
                 hit = Some(ITSELF);
             }
             if let Some(t) = hit {

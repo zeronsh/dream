@@ -1,0 +1,310 @@
+use std.task.{TaskIo, Tasks}
+use std.time.Duration
+
+struct Big { xs: [i64; 25], k: i32 }
+struct Deep { list: Vec<Big>, one: Big, other: Big, pair: (Big, Big) }
+struct Text { name: String, words: Vec<String> }
+fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
+
+fn deep() -> Deep
+    needs Alloc
+{
+    Deep { list: [big(2)], one: big(2), other: big(3), pair: (big(2), big(3)) }
+}
+
+@noinline
+fn apply(c: Big, f: fn()) -> i32 { f(); c.k }
+
+@noinline
+fn apply_last(f: fn(), c: Big) -> i32 { f(); c.k }
+
+@noinline
+fn apply_to(c: Big, f: fn(Big) -> i32) -> i32 { f(c) }
+
+@noinline
+fn through(f: fn(Big) -> i32, c: Big) -> i32 { f(c) }
+
+@noinline
+fn once_to(c: Big, f: once fn()) -> i32 { f(); c.k }
+
+@noinline
+fn id(n: i32) -> i32 { n }
+
+impl Big {
+    @noinline
+    fn after(self, f: fn()) -> i32 { f(); self.k }
+}
+
+struct Holder<F> { f: F }
+service Keep { fn put(c: Big) -> i32 }
+struct Keeper { v: mut Vec<Big> }
+impl Keep for Keeper { fn put(mut self, c: Big) -> i32 { self.v[0].k = 900; c.k } }
+@noinline
+fn named(c: Big, f: fn(Big, i32) -> i32, n: i32 = 0) -> i32 { f(c, n) }
+
+@noinline
+fn with_default(c: Big, f: fn(), d: i32 = 0) -> i32 { f(); c.k + d }
+
+@noinline
+fn gen<T>(c: Big, f: T, g: fn(T)) -> i32 { g(f); c.k }
+
+@noinline
+fn gcopy<T: Copy>(c: T, f: fn(T) -> i32) -> i32 { f(c) }
+
+@noinline
+fn tup<T>(c: Big, t: (T, i32), g: fn(T)) -> i32 { g(t.0); c.k }
+
+@noinline
+fn held<T>(c: Big, t: Holder<T>, g: fn(T)) -> i32 { g(t.f); c.k }
+
+@noinline
+fn steps<I: Iter<i32>>(c: Big, mut it: I) -> i32 {
+    let n = it.next() else { return 0 };
+    c.k + n - n
+}
+
+@noinline
+fn one(c: Big) -> i32 { c.k }
+
+fn first(o: [Big]) -> Big? { if o.len > 0 { Some(o[0]) } else { None } }
+@noinline
+fn lens(c: Vec<Big>, f: fn()) -> usize { f(); c.len }
+
+@noinline
+fn of_param(mut d: Deep) -> i32 {
+    let go = |c: Big| { d.one.k = 900; c.k }
+    go(d.one)
+}
+
+@noinline
+fn of_param_list(mut d: Deep) -> i32
+    needs Alloc
+{
+    let go = |c: Big| { d.list = [big(900)]; c.k }
+    go(d.list[0])
+}
+
+@noinline
+fn in_gen<T: Copy>(x: T, y: T) -> T {
+    var h = x
+    let go = |c: T| { h = y; c }
+    go(h)
+}
+
+@noinline
+fn slow(c: Big) -> i32
+    needs Io
+{
+    Io.sleep(Duration { nanos: 1000 }) catch { _ => {} }
+    c.k
+}
+
+@overlapping
+fn begins<E>(mut s: Tasks<E> from f, f: fn(), c: Big) -> i32
+    needs Io, Alloc
+{
+    s.spawn(f)
+    slow(c)
+}
+
+@overlapping
+fn begins_last<E>(mut s: Tasks<E> from f, c: Big, f: fn()) -> i32
+    needs Io, Alloc
+{
+    s.spawn(f)
+    slow(c)
+}
+
+@noinline
+fn slice_and_list(c: [Big], mut l: Vec<Big>) -> i32 { l[0].k = 900; c[0].k }
+
+@noinline
+fn view_and_list(c: view Big, mut l: Vec<Big>) -> i32 { l[0].k = 900; c.k }
+
+fn twice(f: fn(Big)) { f(big(1)) }
+
+fn array_as_slice()
+    needs Out, Alloc
+{
+    var v = [big(2), big(3)]
+    let go = |c: [Big]| { v[0].k = 900; c[0].k }
+    Out.println("{go(v)}")
+}
+
+fn vec_as_slice()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |c: [Big]| { v[0].k = 900; c[0].k }
+    Out.println("{go(v)}")
+}
+
+fn generic()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("{gen(v[0], f, |g| g())}")
+}
+
+fn in_tuple()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("{tup(v[0], (move f, 1), |g| g())}")
+}
+
+fn in_struct()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    Out.println("{held(v[0], Holder { f: move f }, |g| g())}")
+}
+
+fn in_struct_named()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || v[0].k = 900
+    let h = Holder { f: move f }
+    Out.println("{held(v[0], h, |g| g())}")
+}
+
+fn iterator()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    var it = [1i32, 2].iter().map(|n| { v[0].k += 900; n })
+    Out.println("{steps(v[0], mut it)}")
+}
+
+fn iterator_go()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let g = |move n: i32| { v[0].k += 900; n }
+    var it = [1i32, 2].iter().map(g)
+    Out.println("{steps(v[0], mut it)}")
+}
+
+fn mut_part_copy()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |mut c: Big| { c.k = 900; d.one.k }
+    Out.println("{go(mut d.one)}")
+}
+
+fn mut_whole_changed()
+    needs Out, Alloc
+{
+    var d = deep()
+    let go = |mut c: Big| { d.one.k = 900; c.k }
+    Out.println("{go(mut d.one)}")
+}
+
+fn moved_whole()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    let go = |move c: Vec<Big>| { c.len + v.len }
+    Out.println("{go(move v)}")
+}
+
+fn string_read()
+    needs Out, Alloc
+{
+    var t = "ab".to_string()
+    let go = |mut c: String| { c.push_str("xyzxyzxyzxyzxyzxyz"); t.len }
+    Out.println("{go(mut t)}")
+}
+
+fn scope_spawn()
+    needs Out, Alloc, Io
+{
+    var v: Vec<Big> = [big(2)]
+    Io.scope(|mut s| {
+        s.spawn(|| { v[0].k = 900 })
+        Out.println("{slow(v[0])}")
+    })
+}
+
+fn scope_go()
+    needs Out, Alloc, Io
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || { v[0].k = 900 }
+    Io.scope(|mut s| {
+        s.spawn(f)
+        Out.println("{slow(v[0])}")
+    })
+}
+
+fn scope_arg()
+    needs Out, Alloc, Io
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || { v[0].k = 900 }
+    Io.scope(|mut s| { Out.println("{begins(mut s, f, v[0])}") })
+}
+
+fn scope_arg_last()
+    needs Out, Alloc, Io
+{
+    var v: Vec<Big> = [big(2)]
+    let f = || { v[0].k = 900 }
+    Io.scope(|mut s| { Out.println("{begins_last(mut s, v[0], f)}") })
+}
+
+fn through_owner()
+    needs Out, Alloc
+{
+    var ds: Vec<Deep> = [deep()]
+    for mut x in mut ds {
+        let go = |c: Big| { ds[0].one.k = 900; c.k }
+        Out.println("{go(x.one)}")
+    }
+}
+
+fn generic_not_copy()
+    needs Out, Alloc
+{
+    var d = deep()
+    let f = || d.list.clear()
+    Out.println("{lens(d.list, f)}")
+}
+
+fn fn_slice()
+    needs Out, Alloc
+{
+    var v: Vec<Big> = [big(2)]
+    Out.println("{slice_and_list(v, mut v)}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.with_fake_time()
+    array_as_slice()
+    vec_as_slice()
+    generic()
+    in_tuple()
+    in_struct()
+    in_struct_named()
+    iterator()
+    iterator_go()
+    mut_part_copy()
+    mut_whole_changed()
+    moved_whole()
+    string_read()
+    scope_spawn()
+    scope_go()
+    scope_arg()
+    scope_arg_last()
+    through_owner()
+    generic_not_copy()
+    fn_slice()
+}

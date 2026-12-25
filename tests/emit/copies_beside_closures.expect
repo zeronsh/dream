@@ -1,0 +1,8 @@
+== release ir copies_beside_closures.another_part
+lacks slot
+== release ir copies_beside_closures.only_read
+lacks slot
+== release ir copies_beside_closures.with_a_name
+count 1 slot 
+== release ir copies_beside_closures.the_same_part
+count 1 slot 

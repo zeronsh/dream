@@ -32,7 +32,7 @@ mod state;
 mod token;
 
 use check::{Checker, Shared};
-use dream_base::{Diag, Span, Symbol};
+use dream_base::{BitSet, Diag, Span, Symbol};
 use dream_base::par::par_map;
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
@@ -186,6 +186,7 @@ struct Outcome {
     outlived: Option<u32>,
     homes: Option<regions::Homes>,
     undisturbed: Undisturbed,
+    copied_before: BitSet,
 }
 #[derive(Clone, Copy, Default)]
 struct Asks {
@@ -240,5 +241,5 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     }
     c.announce();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed() }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before) }
 }

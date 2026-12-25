@@ -1,0 +1,167 @@
+error[E0503]: `v` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:45:22
+   |
+45 |     Out.println("{go(v)}")
+   |                   -- ^
+   |                   |
+   |                   a closure that may change `v` runs here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:53:26
+   |
+53 |     Out.println("{go(mut v)}")
+   |                   --     ^
+   |                   |
+   |                   a closure that may change `v` runs here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `go` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:61:19
+   |
+60 |     let go = |mut c: Vec<Big>| { c.clear(); v.len }
+   |              -------------------------------------- `go` points into `v.len` since here
+61 |     Out.println("{go(mut v)}")
+   |                   ^^     - `v.len` is borrowed as `mut` here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `go` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:69:19
+   |
+68 |     let go = |mut c: Vec<Big>| { c.clear(); d.list.len }
+   |              ------------------------------------------- `go` points into `d.list.len` since here
+69 |     Out.println("{go(mut d.list)}")
+   |                   ^^     ------ `d.list.len` is borrowed as `mut` here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `t` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:77:22
+   |
+77 |     Out.println("{go(t)}")
+   |                   -- ^
+   |                   |
+   |                   a closure that may change `t` runs here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `t` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:85:22
+   |
+85 |     Out.println("{go(t)}")
+   |                   -- ^
+   |                   |
+   |                   a closure that may change `t` runs here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `t.words[0]` changes while the expression around it is still being evaluated
+  --> tests/fail/a_closure_changes_what_it_is_lent.dream:93:22
+   |
+93 |     Out.println("{go(t.words[0])}")
+   |                   -- ^^^^^^^^^^
+   |                   |
+   |                   a closure that may change `t.words[0]` runs here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[..]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:101:22
+    |
+101 |     Out.println("{go(v[..])}")
+    |                   -- ^^^^^ `v[..]` points into `v` since here
+    |                   |
+    |                   a closure that may change `v` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:108:19
+    |
+108 |     Out.println("{v[0].after(|| v[0].k = 900)}")
+    |                   ^^^^          ------------ `v[0]` is overwritten here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:116:27
+    |
+116 |     Out.println("{once_to(v[0], f)}")
+    |                           ^^^^  - a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:123:27
+    |
+123 |     Out.println("{once_to(v[0], || v[0].k = 900)}")
+    |                           ^^^^     ------------ `v[0]` is overwritten here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:131:22
+    |
+131 |     Out.println("{go(v[0], go(v[0], 1))}")
+    |                      ^^^^  -- a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:140:23
+    |
+140 |     Out.println("{see(v[0], go())}")
+    |                       ^^^^  -- a closure that may change `v[0]` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `h` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:148:20
+    |
+147 |     let h = Holder { f: |c: Big| { v[0].k = 900; c.k } }
+    |                         ------------------------------ `h` borrows `v[0]` exclusively here
+148 |     Out.println("{(h.f)(v[0])}")
+    |                    ^^^  - `v[0]` is used directly here, which ends the exclusive borrow
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `x` points into something that has changed
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:161:37
+    |
+160 |     match v {
+    |           - `x` points into `v` since here
+161 |         Some(x) => Out.println("{go(x[0])}")
+    |                                  -- ^^^^
+    |                                  |
+    |                                  a closure that may change `v` runs here
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: `x[0]` changes while the expression around it is still being evaluated
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:161:37
+    |
+160 |     match v {
+    |           - `x[0]` points into `v` since here
+161 |         Some(x) => Out.println("{go(x[0])}")
+    |                                  -- ^^^^
+    |                                  |
+    |                                  a closure that may change `v` runs here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `v` changes while a `for` loop is running over it
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:171:32
+    |
+171 |     for x in v { Out.println("{go(x)}") }
+    |              -                 ^^ a closure that may change `v` runs here
+    |              |
+    |              `v` points into `v` since here
+    |              the loop reads it here before every iteration
+    = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0517]: a `move` closure cannot change `w`, which it captured
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:179:30
+    |
+178 |     var w = big(5)
+    |         - captured from here
+179 |     let go = move |c: Big| { w.k += 900; c.k }
+    |                              ^^^^^^^^^^
+    = stored callbacks may be called through read-only values: start with `var w = w` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+
+error[E0502]: the handler of `Keep` is no longer the only access to what it borrows
+   --> tests/fail/a_closure_changes_what_it_is_lent.dream:188:28
+    |
+187 |     provide Keep = Keeper { v: mut v }
+    |                                    - the handler of `Keep` borrows `v` exclusively here
+188 |     Out.println("{Keep.put(v[0])}")
+    |                            ^ `v` is used directly here, which ends the exclusive borrow
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+19 errors; `dream explain E0503` tells more
