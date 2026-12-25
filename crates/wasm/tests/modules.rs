@@ -414,3 +414,66 @@ b0:
         }
     }
 }
+
+#[test]
+fn a_product_and_a_sum_are_rounded_once() {
+    let text = r#"
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 0
+  jump b1(v2, v1, v2)
+b1(v3: i64, v4: i64, v5: i64):
+  v6 = iconst.i64 6364136223846793005
+  v7 = iconst.i64 1442695040888963407
+  v8 = mul v4, v6
+  v9 = add v8, v7
+  v10 = mul v9, v6
+  v11 = add v10, v7
+  v12 = iconst.i64 -9079256848778919937
+  v13 = iconst.i64 4539628424389459968
+  v14 = and v9, v12
+  v15 = or v14, v13
+  v16 = bitcast.f64 v15
+  v17 = and v11, v12
+  v18 = or v17, v13
+  v19 = bitcast.f64 v18
+  v20 = fmul v16, v19
+  v21 = bitcast.i64 v20
+  v22 = iconst.i64 3
+  v23 = and v3, v22
+  v24 = iconst.i64 -9223372036854775807
+  v25 = add v21, v24
+  v26 = sub v25, v23
+  v27 = iconst.i64 2
+  v28 = lshr v3, v27
+  v29 = and v28, v22
+  v30 = iconst.i64 0
+  v31 = cmp.eq v29, v30
+  v32 = iconst.i64 52
+  v33 = and v3, v32
+  v34 = shl v33, v32
+  v35 = sub v21, v34
+  v36 = select v31, v26, v35
+  v37 = bitcast.f64 v36
+  v38 = fma v16, v19, v37
+  v39 = bitcast.i64 v38
+  v40 = mul v5, v6
+  v41 = xor v40, v39
+  v42 = iconst.i64 1
+  v43 = add v3, v42
+  v44 = iconst.i64 4000
+  v45 = cmp.ult v43, v44
+  br v45, b1(v43, v11, v41), b2
+b2:
+  ret v41
+}
+"#;
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    for seed in [1, 77] {
+        let mut bytes = vec![0; 256];
+        bytes[0] = seed;
+        agree(m.clone(), main, bytes).unwrap();
+    }
+}

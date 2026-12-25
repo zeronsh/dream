@@ -199,7 +199,58 @@ fn rare_exp(x: f64, x_lo: f64) -> f64 {
     scale_up(part, part * exp_curve(r, r * r, part_lo + r), step_of(moved) >> 7)
 }
 
-fn exp(x: f64) -> f64 {
+@inline
+fn upper(a: f64) -> f64 { f64.from_bits(a.to_bits() & 0xffff_ffff_f800_0000) }
+
+@inline
+fn rest_of_product(a: f64, b: f64, p: f64) -> f64 {
+    let ah = upper(a)
+    let bh = upper(b)
+    let al = a - ah
+    let bl = b - bh
+    ah * bh - p + ah * bl + al * bh + al * bl
+}
+
+@inline
+fn halves_of(a: f64) -> (f64, f64) {
+    let high = f64.from_bits(a.to_bits() +% (1 << 26) & 0xffff_ffff_f800_0000)
+    (high, a - high)
+}
+
+@inline
+fn exact_rest(a: f64, b: f64, p: f64) -> f64 {
+    let (ah, al) = halves_of(a)
+    let (bh, bl) = halves_of(b)
+    ah * bh - p + ah * bl + al * bh + al * bl
+}
+
+@inline
+fn exp_by(place: u64, r: f64, doubt: f64) -> (f64, f64) {
+    let (part, part_lo) = exp_cell(place)
+    let square = r * r
+    let ends = r * 0.008333335854014995 + 0.04166668084902572
+    let curve =
+        square * (square * ends + (r * 0.16666666666665886 + 0.4999999999999678)) + (part_lo + r)
+    let p = part * curve
+    let e = p.abs() * 7.3e-16 + part * doubt
+    (part + (p - e), part + (p + e))
+}
+
+@inline
+fn quick_exp(x: f64) -> f64 {
+    let moved = x * PER_LN2 + SHIFT
+    let k = moved - SHIFT
+    let r = x - k * STEP - k * STEP_LO
+    let (low, high) = exp_by(moved.to_bits(), r, 1.4e-20)
+    if low == high && r.abs() < 0.002707 && x.abs() < 690.0 { low } else { exact_exp(x) }
+}
+
+fn exp(x: f64) -> f64 { if on_wasm() { quick_exp(x) } else { exp_of(x) } }
+
+@noinline
+fn exact_exp(x: f64) -> f64 { exp_of(x) }
+
+fn exp_of(x: f64) -> f64 {
     if !(x.abs() < 708.0) { return rare_exp(x, 0.0) }
     let (moved, r) = exp_steps(x, 0.0)
     let (part, part_lo) = exp_cell(moved.to_bits())
@@ -683,7 +734,36 @@ fn ln_shifted(x: f64, shift: f64) -> (f64, f64) {
     (sum, first - sum + r + log_curve(r, r * r, 1.0, low))
 }
 
-fn ln(x: f64) -> f64 { if is_common(x) { joined(ln_shifted(x, 0.0)) } else { rare_ln(x) } }
+@inline
+fn quick_ln(x: f64) -> f64 {
+    let (i, z, k) = log_cell(x.to_bits())
+    let [inverse, a, a_lo] = LN_CELLS[i]
+    let r = product_less_one(z, inverse)
+    let first = k * 0.6931471805598903 + a
+    let sum = first + r
+    let square = r * r
+    let ends = square * (r * 0.1428639460199118 - 0.16667274435506688) +
+        (r * 0.19999999986969486 - 0.24999999991578056)
+    let middle = square * (r * 0.3333333333333341 - 0.5000000000000003)
+    let rest =
+        first - sum + r + (square * square * ends + (middle + (k * 5.497923018708371e-14 + a_lo)))
+    let e = square * 4.5e-16 + rest.abs() * 3.5e-16 + 1.4e-26
+    let low = sum + (rest - e)
+    if low == sum + (rest + e) && is_common(x) { low } else { exact_ln(x) }
+}
+
+@inline
+fn product_less_one(z: f64, inverse: f64) -> f64 {
+    let whole = upper(z)
+    whole * inverse - 1.0 + (z - whole) * inverse
+}
+
+fn ln(x: f64) -> f64 { if on_wasm() { quick_ln(x) } else { ln_of(x) } }
+
+@noinline
+fn exact_ln(x: f64) -> f64 { ln_of(x) }
+
+fn ln_of(x: f64) -> f64 { if is_common(x) { joined(ln_shifted(x, 0.0)) } else { rare_ln(x) } }
 
 @noinline
 fn rare_ln(x: f64) -> f64 {
@@ -808,7 +888,46 @@ fn ln_pair(x: f64, shift: f64) -> (f64, f64) {
     ln_rest(z.mul_add(inverse, -1.0), first, k.mul_add(5.497923018708371e-14, a_lo))
 }
 
-fn pow(x: f64, y: f64) -> f64 {
+@inline
+fn quick_pow(x: f64, y: f64) -> f64 {
+    if y == 2.0 { return x * x }
+    let (i, z, k) = log_cell(x.to_bits())
+    let [inverse, a, a_lo] = LN_CELLS[i]
+    let r = product_less_one(z, inverse)
+    let first = k * 0.6931471805598903 + a
+    let square = r * r
+    let h = square * -0.5
+    let cube = r * square
+    let (s, s_lo) = fast_two_sum(first, r)
+    let (t, t_lo) = fast_two_sum(s, h)
+    let curve = square * square * (r * -0.12500648419316188 + 0.1428630829482773) +
+        (square * (r * -0.16666666653209858 + 0.19999999990425676) +
+            (r * -0.2500000000000009 + 0.33333333333333376))
+    let low = k * 5.497923018708371e-14 + a_lo
+    let rh = upper(r)
+    let rl = r - rh
+    let tail = (rh * rh - square + (rh + r) * rl) * -0.5
+    let rest = s_lo + t_lo + (cube * curve + (tail + low))
+    let (m, m_lo) = fast_two_sum(t, rest)
+    let p = m * y
+    let p_lo = rest_of_product(m, y, p) + m_lo * y
+    let moved = p * PER_LN2 + SHIFT
+    let n = moved - SHIFT
+    let near = p - n * STEP + (p_lo - n * STEP_LO)
+    let (low_end, high_end) = exp_by(moved.to_bits(), near, (cube * y).abs() * 4.5e-16 + 1.4e-20)
+    if low_end == high_end && near.abs() < 0.002707 && p.abs() < 690.0 && is_common(x) {
+        low_end
+    } else {
+        exact_pow(x, y)
+    }
+}
+
+fn pow(x: f64, y: f64) -> f64 { if on_wasm() { quick_pow(x, y) } else { pow_of(x, y) } }
+
+@noinline
+fn exact_pow(x: f64, y: f64) -> f64 { pow_of(x, y) }
+
+fn pow_of(x: f64, y: f64) -> f64 {
     if y == 2.0 { return x * x }
     if !is_common(x) { return rare_pow(x, y) }
     let (t, t_lo) = ln_pair(x, 0.0)
@@ -891,12 +1010,35 @@ fn root_of_squares(big: f64, small: f64) -> f64 {
 }
 
 @inline
+fn quick_root_of_squares(big: f64, small: f64) -> f64 {
+    let p = big * big
+    let q = small * small
+    let s = p + q
+    let h = s.sqrt()
+    let square = h * h
+    let parts = exact_rest(big, big, p) + exact_rest(small, small, q)
+    let rest = s - square - exact_rest(h, h, square) + (p - s + q + parts)
+    let c = rest * (h * (0.5 / s))
+    let e = c.abs() * 2.3e-16
+    let low = h + (c - e)
+    if low == h + (c + e) { low } else { exact_root_of_squares(big, small) }
+}
+
+@noinline
+fn exact_root_of_squares(big: f64, small: f64) -> f64 { root_of_squares(big, small) }
+
+@inline
+fn common_hypot(big: f64, small: f64) -> f64 {
+    if on_wasm() { quick_root_of_squares(big, small) } else { root_of_squares(big, small) }
+}
+
+@inline
 fn hypot(x: f64, y: f64) -> f64 {
     let a = x.abs()
     let b = y.abs()
     let big = if a > b { a } else { b }
     let small = if a > b { b } else { a }
-    if big > 1e-130 && big < 1e150 { root_of_squares(big, small) } else { far_hypot(big, small) }
+    if big > 1e-130 && big < 1e150 { common_hypot(big, small) } else { far_hypot(big, small) }
 }
 
 @noinline
@@ -1133,19 +1275,91 @@ fn sine_near(n: u64, r: f64, r_lo: f64) -> (f64, f64) {
     (s, (a * square).mul_add(even, t * square * odd) + ends)
 }
 
-fn sin(x: f64) -> f64 {
+const SLICE_LOW_BITS: f64 = 1.8990919947725615e-12
+
+@inline
+fn quick_reduce(x: f64) -> (u64, f64, f64) {
+    let moved = x * 20.371832715762604 + SHIFT
+    let n = moved - SHIFT
+    let near = x - n * SLICE_IN_32_BITS - n * SLICE_LOW_BITS
+    let w = n * SLICE_LO
+    let r = near - w
+    (moved.to_bits(), r, near - r - w)
+}
+
+@inline
+fn quick_sine_near(n: u64, r: f64, r_lo: f64) -> (f64, f64) {
+    let [a, a_lo] = SINES[(n & 127) as usize]
+    let [b, b_lo] = SINES[(n +% 32 & 127) as usize]
+    let square = r * r
+    let odd =
+        square * (square * -0.00019840950972962575 + 0.008333333332219877) - 0.16666666666666655
+    let even = square * (square * -0.0013888601907901576 + 0.041666666656645576) - 0.499999999999999
+    let t = b * r
+    let (s, s_lo) = fast_two_sum(a, t)
+    let ends = s_lo + rest_of_product(b, r, t) + (b * r_lo + (r * b_lo + a_lo))
+    let low = a * square * even + t * square * odd + ends
+    let e = square * (a.abs() + t.abs()) * 5.5e-16 + 2e-27
+    (s + (low - e), s + (low + e))
+}
+
+@inline
+fn is_near(x: f64, r: f64) -> bool { x.abs() < 1e5 && r.abs() < 0.02454 }
+
+@inline
+fn quick_sin(x: f64) -> f64 {
+    let (n, r, r_lo) = quick_reduce(x)
+    let (low, high) = quick_sine_near(n, r, r_lo)
+    if low == high && is_near(x, r) && x.abs() >= 1e-5 { low } else { exact_sin(x) }
+}
+
+@inline
+fn quick_cos(x: f64) -> f64 {
+    let (n, r, r_lo) = quick_reduce(x)
+    let (low, high) = quick_sine_near(n +% 32, r, r_lo)
+    if low == high && is_near(x, r) { low } else { exact_cos(x) }
+}
+
+@inline
+fn quick_sin_cos(x: f64) -> (f64, f64) {
+    let (n, r, r_lo) = quick_reduce(x)
+    let (low, high) = quick_sine_near(n, r, r_lo)
+    let (other, other_high) = quick_sine_near(n +% 32, r, r_lo)
+    if low == high && other == other_high && is_near(x, r) && x.abs() >= 1e-5 {
+        (low, other)
+    } else {
+        exact_sin_cos(x)
+    }
+}
+
+fn sin(x: f64) -> f64 { if on_wasm() { quick_sin(x) } else { sin_of(x) } }
+
+fn cos(x: f64) -> f64 { if on_wasm() { quick_cos(x) } else { cos_of(x) } }
+
+fn sin_cos(x: f64) -> (f64, f64) { if on_wasm() { quick_sin_cos(x) } else { sin_cos_of(x) } }
+
+@noinline
+fn exact_sin(x: f64) -> f64 { sin_of(x) }
+
+fn sin_of(x: f64) -> f64 {
     if x.abs() < 1e-5 { return (x * x * x).mul_add(-0.16666666666666666, x).copysign(x) }
     let (n, r, r_lo) = reduce(x)
     joined(sine_near(n, r, r_lo))
 }
 
-fn cos(x: f64) -> f64 {
+@noinline
+fn exact_cos(x: f64) -> f64 { cos_of(x) }
+
+fn cos_of(x: f64) -> f64 {
     let (n, r, r_lo) = reduce(x)
     joined(sine_near(n +% 32, r, r_lo))
 }
 
-fn sin_cos(x: f64) -> (f64, f64) {
-    if x.abs() < 1e-5 { return (sin(x), cos(x)) }
+@noinline
+fn exact_sin_cos(x: f64) -> (f64, f64) { sin_cos_of(x) }
+
+fn sin_cos_of(x: f64) -> (f64, f64) {
+    if x.abs() < 1e-5 { return (exact_sin(x), exact_cos(x)) }
     let (n, r, r_lo) = reduce(x)
     (joined(sine_near(n, r, r_lo)), joined(sine_near(n +% 32, r, r_lo)))
 }
@@ -1519,6 +1733,56 @@ fn turned_atan(q: f64, q_lo: f64, turn: f64, base: f64, base_lo: f64) -> (f64, f
 }
 
 @inline
+fn quick_turned_atan(q: f64, q_lo: f64, turn: f64, base: f64, base_lo: f64) -> (f64, f64) {
+    let moved = q + 105553116266496.0
+    let h = q - (moved - 105553116266496.0)
+    let [a, a_lo, slope, c2, c3, c4, c5, c6, c7, c8] =
+        ATANS[min(moved.to_bits() as usize & 127, 64)]
+    let k = h + q_lo
+    let square = k * k
+    let ends = square * (square * c8 + (k * c7 + c6)) + (k * c5 + c4)
+    let bend = square * (square * ends + (k * c3 + c2))
+    let tilt = k * slope
+    let first = turn * a + base
+    let sum = turn * h + first
+    let rest = turn * h + (first - sum) + base_lo + turn * (bend + (tilt + (q_lo + a_lo)))
+    let e = (tilt.abs() + square * (c2.abs() + k.abs())) * 1.25e-15 + sum.abs() * 1e-30
+    (sum + (rest - e), sum + (rest + e))
+}
+
+@inline
+fn quick_atan(x: f64) -> f64 {
+    let size = x.abs()
+    let steep = size > 1.0
+    let inverse = 1.0 / size
+    let q = if steep { inverse } else { size }
+    let p = q * size
+    let q_lo = if steep { (1.0 - p - exact_rest(q, size, p)) * q } else { 0.0 }
+    let (turn, base, base_lo) = QUARTERS[(steep as usize) << 1]
+    let (low, high) = quick_turned_atan(q, q_lo, turn, base, base_lo)
+    if low == high && size < 1e19 { low.copysign(x) } else { exact_atan(x) }
+}
+
+@inline
+fn quick_atan2(y: f64, x: f64) -> f64 {
+    let a = x.abs()
+    let b = y.abs()
+    let steep = b > a
+    let big = if steep { b } else { a }
+    let small = if steep { a } else { b }
+    let q = small / big
+    let p = q * big
+    let q_lo = (small - p - exact_rest(q, big, p)) * (1.0 / big)
+    let (turn, base, base_lo) = QUARTERS[(x.to_bits() >> 63) as usize | (steep as usize) << 1]
+    let (low, high) = quick_turned_atan(q, q_lo, turn, base, base_lo)
+    if low == high && big < 1e150 && (small > 1e-130 || small == 0.0 && big > 1e-130) {
+        low.copysign(y)
+    } else {
+        exact_atan2(y, x)
+    }
+}
+
+@inline
 fn atan_pair(size: f64) -> (f64, f64) {
     if size <= 1.0 {
         let (a, h, low) = atan_cell(size, 0.0)
@@ -1530,7 +1794,12 @@ fn atan_pair(size: f64) -> (f64, f64) {
     turned_atan(q, q_lo, -1.0, QUARTERS[2].1, QUARTERS[2].2)
 }
 
-fn atan(x: f64) -> f64 {
+fn atan(x: f64) -> f64 { if on_wasm() { quick_atan(x) } else { atan_of(x) } }
+
+@noinline
+fn exact_atan(x: f64) -> f64 { atan_of(x) }
+
+fn atan_of(x: f64) -> f64 {
     let size = x.abs()
     if size > 1e19 { return HALF_PI_HI.copysign(x) }
     joined(atan_pair(size)).copysign(x)
@@ -1543,8 +1812,13 @@ const QUARTERS: [(f64, f64, f64); 4] = [
     (1.0, 1.5707963267948966, 6.123233995736766e-17)
 ]
 
+fn atan2(y: f64, x: f64) -> f64 { if on_wasm() { quick_atan2(y, x) } else { atan2_of(y, x) } }
+
+@noinline
+fn exact_atan2(y: f64, x: f64) -> f64 { atan2_of(y, x) }
+
 @inline
-fn atan2(y: f64, x: f64) -> f64 {
+fn atan2_of(y: f64, x: f64) -> f64 {
     let a = x.abs()
     let b = y.abs()
     let steep = b > a
@@ -1573,7 +1847,7 @@ fn far_atan2(y: f64, x: f64) -> f64 {
     let k = if max(x.abs(), y.abs()) > 1.0 { power_of_two(-200) } else { power_of_two(300) }
     if x == 0.0 || y.abs() == f64.INFINITY { return HALF_PI_HI.copysign(y) }
     if x.abs() == f64.INFINITY { return (if left { 3.141592653589793 } else { 0.0 }).copysign(y) }
-    atan2(y * k, x * k)
+    exact_atan2(y * k, x * k)
 }
 
 @inline
@@ -3258,4 +3532,55 @@ test "an f32 is rounded once" {
         expect s.to_bits() == (x as f64).sin().to_bits() &&
             c.to_bits() == (x as f64).cos().to_bits()
     }
+}
+
+fn any_number(mut state: u64, low: i64, high: i64) -> f64 {
+    state = (state ^ state >> 31) *% 0x7fb5d329728ea185 +% 0x9e3779b97f4a7c15
+    let e = low + (state >> 53) as i64 % (high - low)
+    let number = (1.0 + (state & 0xf_ffff_ffff) as f64 / 68719476736.0) * power_of_two(e)
+    if state >> 40 & 1 == 1 { -number } else { number }
+}
+
+test "the quick ways of WebAssembly round to the same bits as the exact ones" {
+    var state = 7u64
+    var wrong = 0
+    let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || a != a && b != b
+    for i in 0..3000usize {
+        let x = any_number(mut state, -18, 18)
+        let y = any_number(mut state, -8, 8)
+        let (s, c) = quick_sin_cos(x)
+        let beside = (i as f64 - 1500.0) * 0.04908738521234052 + any_number(mut state, -60, -6)
+        let step = (i as f64 - 1500.0) * 0.0027076061741126977 + any_number(mut state, -60, -9)
+        let is_same = same(quick_sin(x), exact_sin(x)) &&
+            same(quick_cos(x), exact_cos(x)) &&
+            same(quick_sin(beside), exact_sin(beside)) &&
+            same(quick_cos(beside), exact_cos(beside)) &&
+            same(s, exact_sin(x)) &&
+            same(c, exact_cos(x)) &&
+            same(quick_exp(y), exact_exp(y)) &&
+            same(quick_exp(step), exact_exp(step)) &&
+            same(quick_ln(x.abs()), exact_ln(x.abs())) &&
+            same(quick_ln(1.0 + step), exact_ln(1.0 + step)) &&
+            same(quick_pow(x.abs(), y), exact_pow(x.abs(), y)) &&
+            same(quick_atan(x), exact_atan(x)) &&
+            same(quick_atan2(x, y), exact_atan2(x, y)) &&
+            same(quick_root_of_squares(x.abs() + y.abs(), y), root_of_squares(x.abs() + y.abs(), y))
+        if !is_same { wrong += 1 }
+    }
+    let odd = [
+        0.0, -0.0, 1.0, -1.0, 1e-300, 5e-324, 1e300, -1e300, f64.INFINITY, -f64.INFINITY, f64.NAN
+    ]
+    for x in odd {
+        let is_same = same(quick_sin(x), exact_sin(x)) &&
+            same(quick_cos(x), exact_cos(x)) &&
+            same(quick_exp(x), exact_exp(x)) &&
+            same(quick_ln(x), exact_ln(x)) &&
+            same(quick_atan(x), exact_atan(x))
+        if !is_same { wrong += 1 }
+        for y in odd {
+            if !same(quick_pow(x, y), exact_pow(x, y)) { wrong += 1 }
+            if !same(quick_atan2(x, y), exact_atan2(x, y)) { wrong += 1 }
+        }
+    }
+    expect wrong == 0
 }

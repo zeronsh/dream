@@ -489,10 +489,75 @@ impl Write<'_> {
         let lost = self.some(lost);
         self.or(kept, lost)
     }
+    fn two_sum(&mut self, a: Value, b: Value) -> [Value; 2] {
+        let s = self.b.bin(BinOp::FAdd, a, b);
+        let t = self.b.bin(BinOp::FSub, s, a);
+        let u = self.b.bin(BinOp::FSub, s, t);
+        let from_a = self.b.bin(BinOp::FSub, a, u);
+        let from_b = self.b.bin(BinOp::FSub, b, t);
+        [s, self.b.bin(BinOp::FAdd, from_a, from_b)]
+    }
+    fn halves(&mut self, a: Value) -> [Value; 2] {
+        let bits = self.b.cast(CastOp::Bitcast, Type::I64, a);
+        let near = self.by(BinOp::Add, bits, 1 << 26);
+        let high = self.by(BinOp::And, near, -1 << 27);
+        let high = self.b.cast(CastOp::Bitcast, Type::F64, high);
+        [high, self.b.bin(BinOp::FSub, a, high)]
+    }
+    fn fma64_of_common_sizes(&mut self, x: Value, y: Value, z: Value) {
+        const LEAST_PRODUCT: i64 = 1023 - 900;
+        const SIZES: i64 = 1800;
+        let [common, sure, rare] = self.blocks();
+        let product = self.b.bin(BinOp::FMul, x, y);
+        let exponent = |s: &mut Self, v: Value| {
+            let bits = s.b.cast(CastOp::Bitcast, Type::I64, v);
+            let e = s.by(BinOp::LShr, bits, 52);
+            s.by(BinOp::And, e, 0x7ff)
+        };
+        let e = exponent(self, product);
+        let e = self.by(BinOp::Sub, e, LEAST_PRODUCT);
+        let first = self.is(Cc::Ult, e, SIZES);
+        let e = exponent(self, z);
+        let second = self.is(Cc::Ult, e, LEAST_PRODUCT + SIZES);
+        let both = self.b.bin(BinOp::And, first, second);
+        self.b.br(both, common, &[], rare, &[]);
+        self.go(common);
+        let [xh, xl] = self.halves(x);
+        let [yh, yl] = self.halves(y);
+        let whole = self.b.bin(BinOp::FMul, xh, yh);
+        let mut rest = self.b.bin(BinOp::FSub, whole, product);
+        for (a, b) in [(xh, yl), (xl, yh), (xl, yl)] {
+            let part = self.b.bin(BinOp::FMul, a, b);
+            rest = self.b.bin(BinOp::FAdd, rest, part);
+        }
+        let [t, t_lo] = self.two_sum(z, rest);
+        let [v, v_lo] = self.two_sum(product, t);
+        let [low, lost] = self.two_sum(t_lo, v_lo);
+        let bits = self.b.cast(CastOp::Bitcast, Type::I64, low);
+        let sign = self.b.cast(CastOp::Bitcast, Type::I64, lost);
+        let sign = self.b.bin(BinOp::Xor, sign, bits);
+        let sign = self.by(BinOp::AShr, sign, 63);
+        let by = self.by(BinOp::Or, sign, 1);
+        let nudged = self.add(bits, by);
+        let zero = self.b.f64(0.0);
+        let is_exact = self.b.ins(Inst::Fcmp(Fcc::Eq, lost, zero));
+        let last = self.by(BinOp::And, bits, 1);
+        let is_odd = self.is(Cc::Ne, last, 0);
+        let stays = self.b.bin(BinOp::Or, is_exact, is_odd);
+        let odd = self.select(stays, bits, nudged);
+        let odd = self.b.cast(CastOp::Bitcast, Type::F64, odd);
+        let r = self.b.bin(BinOp::FAdd, v, odd);
+        let c = self.b.ins(Inst::Fcmp(Fcc::Eq, r, r));
+        self.b.br(c, sure, &[], rare, &[]);
+        self.go(sure);
+        self.b.ret(&[r]);
+        self.go(rare);
+    }
     fn fma64(&mut self) {
         const NOT_A_NUMBER: i64 = 0x7ff - 0x3ff - 52 - 1;
         use Type as T;
         let [x, y, z] = [0, 1, 2].map(|k| self.b.param(k));
+        self.fma64_of_common_sizes(x, y, z);
         let [plain, finite, third, itself, alone, whole] = self.blocks();
         let [xm, xe, xs] = self.parts(x);
         let [ym, ye, ys] = self.parts(y);
