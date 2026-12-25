@@ -1,0 +1,49 @@
+@derive(Clone, Eq, Debug)
+struct Obj(u32)
+
+enum A { X, Y }
+const Y: u32 = A.Y as u32
+
+struct Ui<M> { items: Vec<M> = [] }
+impl<M: Clone> Ui<M> {
+    fn el(mut self, inside: fn(mut Ui<M>))
+        needs Alloc
+    {
+        inside(mut self)
+    }
+}
+
+trait Pages {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+}
+
+struct One { shown: u32 = 0 }
+impl Pages for One {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+    {
+        self.shown += 1
+        ui.items.push(self.shown)
+    }
+}
+
+fn shell<G: Pages>(mut ui: Ui<u32>, mut pages: G)
+    needs Alloc
+{
+    ui.el() |mut ui| { pages.view(mut ui) }
+}
+
+fn is_y(a: u32) -> u32 { match a { Y => 1, _ => 0 } }
+
+fn main()
+    needs Out, Alloc
+{
+    let one = Obj(5)
+    Out.println("{one:?} {one == one.clone()} {one == Obj(6)} {is_y(1)} {is_y(0)}")
+    var ui: Ui<u32> = Ui {}
+    var pages = One {}
+    shell(mut ui, mut pages)
+    shell(mut ui, mut pages)
+    Out.println("{ui.items:?} {pages.shown}")
+}

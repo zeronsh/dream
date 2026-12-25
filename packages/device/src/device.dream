@@ -1,5 +1,6 @@
 @trusted
 
+use std.derive.{made_of, member}
 use std.intrinsics.{
     addr_of_mut, atomic_xchg, int_to_ptr, on_arm, privileged, size_of, volatile_load, volatile_store
 }
@@ -283,7 +284,7 @@ pub comptime fn derive_registers(t: Type) -> Code
     quote {
         impl Registers for $t {
             fn placed(window: Window) -> $t {
-                $t { $(t.fields.iter().map(|f| quote { $(Code.ident(f.name)): window.place($(places[f.index])) }).collect().join(",")) }
+                $(made_of(t, places.iter().map(|at| quote { window.place($at) }).collect()))
             }
             fn bytes() -> usize {
                 var end = 0usize
@@ -313,7 +314,7 @@ comptime fn bits_of(f: Field) -> Bits
     let ends = bits.args.parts("..")
     let from = ends[0].code()
     Bits {
-        name: Code.ident(f.name)
+        name: member(f)
         ty: f.ty
         shift: from
         mask: if ends.len == 1 {
@@ -338,7 +339,7 @@ pub comptime fn derive_word(t: Type) -> Code
         impl Word for $t {
             @inline
             fn of_bits(bits: u64) -> $t {
-                $t { $(fields.iter().map(|b| quote { $(b.name): $(if b.ty.name == "bool" { quote { bits >> $(b.shift) & 1 == 1 } } else { quote { (bits >> $(b.shift) & ($(b.mask))) as $(b.ty) } }) }).collect().join(",")) }
+                $(made_of(t, fields.iter().map(|b| if b.ty.name == "bool" { quote { bits >> $(b.shift) & 1 == 1 } } else { quote { (bits >> $(b.shift) & ($(b.mask))) as $(b.ty) } }).collect()))
             }
             @inline
             fn bits(self) -> u64 {

@@ -31,6 +31,16 @@ pub comptime fn rebuild(t: Type, v: Variant, values: Vec<Code>) -> Code {
     quote { $t.$name { $(named.join(",")) } }
 }
 
+pub comptime fn member(f: Field) -> Code {
+    if f.name == "{f.index}" { Code.int(f.index as i64) } else { Code.ident(f.name) }
+}
+
+pub comptime fn made_of(t: Type, values: Vec<Code>) -> Code {
+    if t.fields.len > 0 && t.fields[0].name == "0" { return quote { $t($(values.join(","))) } }
+    let named = t.fields.iter().map(|f| quote { $(member(f)): $(values[f.index]) }).collect()
+    quote { $t { $(named.join(",")) } }
+}
+
 pub comptime fn derive_eq(t: Type) -> Code {
     if t.kind is Enum && t.variants.len == 0 {
         return quote {
@@ -56,7 +66,7 @@ pub comptime fn derive_eq(t: Type) -> Code {
     quote {
         impl Eq for $t {
             fn eq(self, other: $t) -> bool {
-                $(all_equal(t.fields.iter().map(|f| quote { self.$(Code.ident(f.name)) == other.$(Code.ident(f.name)) }).collect()))
+                $(all_equal(t.fields.iter().map(|f| quote { self.$(member(f)) == other.$(member(f)) }).collect()))
             }
         }
     }
@@ -106,7 +116,7 @@ pub comptime fn derive_ord(t: Type) -> Code {
         impl Ord for $t {
             fn cmp(self, other: $t) -> Ordering {
                 $for f in t.fields {
-                    let order = self.$(Code.ident(f.name)).cmp(other.$(Code.ident(f.name)))
+                    let order = self.$(member(f)).cmp(other.$(member(f)))
                     if !(order is Equal) { return order }
                 }
                 Equal
@@ -135,7 +145,7 @@ pub comptime fn derive_hash(t: Type) -> Code {
     quote {
         impl Hash for $t {
             fn hash(self, mut h: Hasher) {
-                $for f in t.fields { self.$(Code.ident(f.name)).hash(mut h) }
+                $for f in t.fields { self.$(member(f)).hash(mut h) }
             }
         }
     }
@@ -180,7 +190,7 @@ pub comptime fn derive_debug(t: Type) -> Code {
     quote {
         impl Debug for $t {
             fn debug(self, mut out: Fmt) {
-                $(debug_fields(t.name, t.fields, |f| quote { self.$(Code.ident(f.name)) }))
+                $(debug_fields(t.name, t.fields, |f| quote { self.$(member(f)) }))
             }
         }
     }
@@ -239,7 +249,7 @@ pub comptime fn derive_display(t: Type) -> Code
     quote {
         impl Display for $t {
             fn fmt(self, mut out: Fmt) {
-                $(shown(t.attr("display"), t.name, t.fields, t.span, |f| quote { self.$(Code.ident(f.name)) })?)
+                $(shown(t.attr("display"), t.name, t.fields, t.span, |f| quote { self.$(member(f)) })?)
             }
         }
     }
@@ -266,7 +276,7 @@ pub comptime fn derive_clone(t: Type) -> Code {
             fn clone(self) -> $t
                 needs Alloc
             {
-                $t { $for f in t.fields { $(Code.ident(f.name)): self.$(Code.ident(f.name)).clone(), } }
+                $(made_of(t, t.fields.iter().map(|f| quote { self.$(member(f)).clone() }).collect()))
             }
         }
     }
@@ -277,6 +287,13 @@ pub comptime fn derive_default(t: Type) -> Code {
         return quote {
             impl Default for $t {
                 fn default() -> $t { $t.$(Code.ident(t.variants[0].name)) }
+            }
+        }
+    }
+    if t.fields.len > 0 && t.fields[0].name == "0" {
+        return quote {
+            impl Default for $t {
+                fn default() -> $t { $(made_of(t, t.fields.iter().map(|_| quote { default_of() }).collect())) }
             }
         }
     }

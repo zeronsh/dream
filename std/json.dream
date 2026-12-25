@@ -1,4 +1,4 @@
-use std.derive.{rebuild, variant_pattern}
+use std.derive.{made_of, member, rebuild, variant_pattern}
 use std.float.{digits, f64_from_decimal, more_digits, parse_f32, parse_f64_prefix, short_f64}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{ctz, for_size, str_from_bytes}
@@ -2150,42 +2150,41 @@ comptime fn read_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
     }
 }
 
+comptime fn write_parts(fields: [Field], value: fn(Field) -> Code) -> Code {
+    if fields.len == 0 || fields[0].name != "0" { return write_fields(fields, value) }
+    if fields.len == 1 { return quote { $(value(fields[0])).write(mut out) } }
+    quote {
+        out.begin_list()
+        $for f in fields {
+            out.item()
+            $(value(f)).write(mut out)
+        }
+        out.end_list()
+    }
+}
+
 comptime fn write_variant(v: Variant) -> Code {
     if v.fields.len == 0 { return quote { out.string($(v.name)) } }
-    let body = if v.fields[0].name != "0" {
-        write_fields(v.fields, |f| Code.ident("a{f.index}"))
-    } else if v.fields.len == 1 {
-        quote { $(Code.ident("a0")).write(mut out) }
-    } else {
-        quote {
-            out.begin_list()
-            $for f in v.fields {
-                out.item()
-                $(Code.ident("a{f.index}")).write(mut out)
-            }
-            out.end_list()
-        }
-    }
     quote {
         out.begin_object()
         $(known_key(v.name))
-        $body
+        $(write_parts(v.fields, |f| Code.ident("a{f.index}")))
         out.end_object()
     }
 }
 
-comptime fn read_variant(t: Type, v: Variant) -> Code {
-    if v.fields[0].name != "0" { return read_fields(v.fields, |values| rebuild(t, v, values)) }
-    if v.fields.len == 1 { return rebuild(t, v, [quote { read_as<$(v.fields[0].ty)>(mut from)? }]) }
-    let slots = v.fields.iter().map(|f| Code.ident("part{f.index}")).collect()
+comptime fn read_parts(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
+    if fields.len == 0 || fields[0].name != "0" { return read_fields(fields, build) }
+    if fields.len == 1 { return build([quote { read_as<$(fields[0].ty)>(mut from)? }]) }
+    let slots = fields.iter().map(|f| Code.ident("part{f.index}")).collect()
     quote {
         from.begin_list()?
-        $for f in v.fields {
+        $for f in fields {
             if !from.next_item()? { fail Unexpected { at: from.place(), wanted: "another item" } }
             let $(slots[f.index]) = read_as<$(f.ty)>(mut from)?
         }
         if from.next_item()? { fail Unexpected { at: from.place(), wanted: "`]`" } }
-        $(rebuild(t, v, slots.iter().map(|s| quote { move $s }).collect()))
+        $(build(slots.iter().map(|s| quote { move $s }).collect()))
     }
 }
 
@@ -2218,7 +2217,7 @@ pub comptime fn derive_json(t: Type) -> Code {
                         from.begin_object()?
                         let name = from.next_key()? else { fail UnknownVariant { at: from.place() } }
                         let value = match name {
-                            $for v in full { $(v.name) => { $(read_variant(t, v)) } }
+                            $for v in full { $(v.name) => { $(read_parts(v.fields, |values| rebuild(t, v, values))) } }
                             _ => fail UnknownVariant { at: from.place() }
                         }
                         if from.next_key()? is Some(_) { fail Unexpected { at: from.place(), wanted: "one variant" } }
@@ -2233,13 +2232,13 @@ pub comptime fn derive_json(t: Type) -> Code {
             fn write(self, mut out: Writer)
                 needs Alloc
             {
-                $(write_fields(t.fields, |f| quote { self.$(Code.ident(f.name)) }))
+                $(write_parts(t.fields, |f| quote { self.$(member(f)) }))
             }
             fn read(mut from: Reader) -> $t
                 needs Alloc
                 fails JsonError
             {
-                $(read_fields(t.fields, |values| quote { $t { $for f in t.fields { $(Code.ident(f.name)): $(values[f.index]), } } }))
+                $(read_parts(t.fields, |values| made_of(t, values)))
             }
         }
     }

@@ -1,4 +1,4 @@
-use std.derive.{rebuild, variant_pattern}
+use std.derive.{made_of, member, rebuild, variant_pattern}
 use std.intrinsics.{
     int_to_ptr, addr_of, is_copy, loose_cast, size_of, slice_from_raw, slice_ptr, type_name
 }
@@ -788,13 +788,13 @@ pub comptime fn derive_pack(t: Type) -> Code {
             fn pack(self, mut out: Packer)
                 needs Alloc
             {
-                $for f in t.fields { pack_as(self.$(Code.ident(f.name)), mut out) }
+                $for f in t.fields { pack_as(self.$(member(f)), mut out) }
             }
             fn unpack(mut from: Unpacker) -> $t
                 needs Alloc
                 fails PackError
             {
-                $(unpack_fields(t.fields, |values| quote { $t { $for f in t.fields { $(Code.ident(f.name)): $(values[f.index]), } } }))
+                $(unpack_fields(t.fields, |values| made_of(t, values)))
             }
             fn shape(mut out: Shape)
                 needs Alloc

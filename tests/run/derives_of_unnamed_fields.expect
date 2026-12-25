@@ -1,0 +1,14 @@
+3 Obj(3) a at Obj(7) Named("a", Obj(7))
+Obj(0) Named("", Obj(0)) Nothing Unit
+true true true true
+true false
+Pair("x", "y") true true
+Obj(3) 3 Obj(3)
+Named("a", Obj(7)) ["a",7] Named("a".to_string(), Obj(7))
+Nothing "Nothing" Shape.Nothing
+One(Obj(1)) {"One":1} Shape.One(Obj(1))
+Two(Obj(1), Named("b", Obj(2))) {"Two":[1,["b",2]]} Shape.Two(Obj(1), Named("b".to_string(), Obj(2)))
+1/b at Obj(2) 5
+true
+true
+true

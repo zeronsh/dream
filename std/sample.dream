@@ -1,4 +1,4 @@
-use std.derive.{rebuild, variant_pattern}
+use std.derive.{made_of, member, rebuild, variant_pattern}
 use std.intrinsics.{
     addr_of_mut, int_to_ptr, mul_wide, on_windows, size_of, slice_ptr, str_bytes, thread_ptr
 }
@@ -438,12 +438,12 @@ pub comptime fn derive_sample(t: Type) -> Code {
             fn sample(size: usize) -> $t
                 needs Alloc, Rand
             {
-                $t { $for f in t.fields { $(Code.ident(f.name)): sample_as<$(f.ty)>(size), } }
+                $(made_of(t, t.fields.iter().map(|f| quote { sample_as<$(f.ty)>(size) }).collect()))
             }
             fn write_code(self, mut out: String)
                 needs Alloc
             {
-                $(write_fields(t.name, t.fields, |f| quote { self.$(Code.ident(f.name)) }))
+                $(write_fields(t.name, t.fields, |f| quote { self.$(member(f)) }))
             }
         }
     }

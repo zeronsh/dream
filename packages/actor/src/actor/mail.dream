@@ -3,7 +3,7 @@
 use std.cells.{Cell, block_of, cell_at, give_up, leave_cell, put_back_from, take_cell}
 use std.cores.moves
 use std.crew.{Slip, drop_in, is_let_go}
-use std.derive.{variant_ignored, variant_pattern}
+use std.derive.{member, variant_ignored, variant_pattern}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_observe,
     atomic_peek, atomic_publish, atomic_put, atomic_store, atomic_xchg, int_to_ptr, pause, size_of,
@@ -171,7 +171,7 @@ pub comptime fn derive_letter(t: Type) -> Code {
     quote {
         impl<$for g in t.generics { $(Code.ident(g)), }> Letter for $t {
             fn undelivered(move self) {
-                $for f in t.fields { $if has_answer(f) { self.$(Code.ident(f.name)).decline() } }
+                $for f in t.fields { $if has_answer(f) { self.$(member(f)).decline() } }
             }
         }
     }

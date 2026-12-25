@@ -1,0 +1,63 @@
+use std.hash.hash_of
+use std.json
+use std.json.Json
+use std.pack.{Pack, from_bytes, to_bytes}
+use std.sample.Sample
+
+@derive(Clone, Eq, Ord, Hash, Debug, Display, Default, Json, Pack, Sample)
+struct Obj(u32)
+
+@derive(Clone, Eq, Ord, Hash, Debug, Display, Default, Json, Pack, Sample)
+@display("{0} at {1:?}")
+struct Named(String, Obj)
+
+@derive(Clone, Eq, Ord, Hash, Debug)
+struct Pair<T>(T, T)
+
+@derive(Clone, Eq, Ord, Hash, Debug, Display, Default, Json, Pack, Sample)
+enum Shape {
+    Nothing
+    One(Obj)
+    @display("{0}/{1}")
+    Two(Obj, Named)
+}
+
+@derive(Clone, Eq, Ord, Hash, Debug, Default)
+struct Unit
+
+fn there_and_back<T: Json + Pack + Eq + Debug + Sample>(x: T)
+    needs Alloc, Out
+{
+    let text = x.to_json()
+    let again = try json.parse<T>(text)
+    assert again is Ok(y) && y == x
+    let unpacked = try from_bytes<T>(to_bytes(x))
+    assert unpacked is Ok(z) && z == x
+    var code = String.new()
+    x.write_code(mut code)
+    Out.println("{x:?} {text} {code}")
+}
+
+fn main()
+    needs Alloc, Out, Rand
+{
+    let named = Named("a".to_string(), Obj(7))
+    Out.println("{Obj(3)} {Obj(3):?} {named} {named:?}")
+    Out.println("{Obj.default():?} {Named.default():?} {Shape.default():?} {Unit.default():?}")
+    Out.println("{Obj(1) < Obj(2)} {Obj(1) == Obj(1)} {named == named.clone()} {named < Named("a".to_string(), Obj(8))}")
+    Out.println("{hash_of(Obj(1)) == hash_of(Obj(1))} {hash_of(Obj(1)) == hash_of(Obj(2))}")
+    let pair = Pair("x".to_string(), "y".to_string())
+    Out.println("{pair:?} {pair == pair.clone()} {Pair(1, 2) < Pair(1, 3)}")
+    there_and_back(Obj(3))
+    there_and_back(named)
+    there_and_back(Shape.Nothing)
+    there_and_back(Shape.One(Obj(1)))
+    let two = Shape.Two(Obj(1), Named("b".to_string(), Obj(2)))
+    there_and_back(two)
+    Out.println("{two} {Shape.One(Obj(5))}")
+    for bad in ["[\"a\"]", "[\"a\", 1, 2]", "\{\}"] { Out.println("{try json.parse<Named>(bad) is Err(_)}") }
+    for _ in 0..50 {
+        let x: Named = Sample.sample(8)
+        assert try json.parse<Named>(x.to_json()) is Ok(y) && y == x
+    }
+}

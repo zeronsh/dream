@@ -546,6 +546,7 @@ pub comptime fn derive_wgsl(t: Type) -> Code
     var at = 0usize
     var widest = 4usize
     for f in t.fields {
+        if f.name == "0" { fail MacroError { msg: "a shader reads a field by its name: give the fields of `{t.name}` names", span: f.span } }
         let s = spot_of(t, f)?
         let place = (at + s.align - 1) / s.align * s.align
         if place != at {
