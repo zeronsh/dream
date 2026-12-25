@@ -8,7 +8,7 @@ fn elsewhere(mut commands: Commands) { commands.slot = 7 }
 
 fn beyond(mut pass: Pass) { pass.width = 1 << 14 }
 
-fn larger(mut layer: Layer) { layer.width = 0 }
+fn larger(mut layer: Layer) { layer.seen = 0 }
 
 fn taken_apart(
     move shaders: Shaders,
