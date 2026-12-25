@@ -19,16 +19,6 @@ pub const FORM_SWITCHES: Pass = Pass { name: "form-switches", run: form_switches
 pub const MERGE_TAILS: Pass = Pass { name: "merge-tails", run: merge_tails };
 pub const PART_WAYS: Pass = Pass { name: "part-ways", run: part_ways };
 
-fn invoke_lead(f: &Function, cx: &ModCx, p: Block, to: Block) -> usize {
-    match f.blocks[p].term {
-        Term::Invoke { callee, ok, .. } => {
-            let s = cx.m.callee_sig(callee);
-            if ok.block == to { s.rets.len() } else { s.errs.as_ref().map_or(0, |e| e.len()) }
-        }
-        _ => 0,
-    }
-}
-
 fn clean(body: &mut Body) -> Change {
     let mut changed = stop_after_noreturn(body) | branches_to_checks(&mut body.f) | cases_that_never_are(&mut body.f);
     if changed {
@@ -240,7 +230,7 @@ fn bypass_empty(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
             }
             last = p;
             let direct = matches!(f.blocks[p].term, Term::Jump(_));
-            if !direct && !t.args.is_empty() || invoke_lead(f, cx, p, b) > 0 {
+            if !direct && !t.args.is_empty() || crate::loops::edit::invoke_results(f, cx.m, p, b) > 0 {
                 continue;
             }
             if !t.args.is_empty() {

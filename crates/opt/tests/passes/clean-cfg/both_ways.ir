@@ -1,0 +1,15 @@
+func @f(v0: i64) fails i16, i8 {
+b0:
+  ret
+}
+
+func @both_ways_lead_to_one_block(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i16 0
+  v2 = iconst.i8 0
+  invoke @f(v0) ok b1(v1, v2) err b1
+b1(v3: i16, v4: i8):
+  jump b2
+b2:
+  ret v0
+}

@@ -60,13 +60,8 @@ pub fn invoke_results(f: &Function, m: &Module, b: Block, to: Block) -> usize {
     match f.blocks[b].term {
         Term::Invoke { callee, ok, err, .. } => {
             let s = m.callee_sig(callee);
-            if ok.block == to {
-                s.rets.len()
-            } else if err.block == to {
-                s.errs.as_ref().map_or(0, |e| e.len())
-            } else {
-                0
-            }
+            let given = if ok.block == to { s.rets.len() } else { 0 };
+            if err.block == to { given.max(s.errs.as_ref().map_or(0, |e| e.len())) } else { given }
         }
         _ => 0,
     }
