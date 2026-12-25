@@ -176,11 +176,6 @@ pub fn bit_parts(ar: &Arena, u: T) -> u8 {
 
 pub fn wrap_quotient(ar: &mut Arena, w: T) -> T {
     let (x, ty) = (ar.arg(w, 0), ar.payload(w));
-    let of = int_ty_of(ty);
-    if !of.signed() && ar.range(x).0 >= 0 {
-        let whole = ar.int(1 << of.bits());
-        return ar.div(x, whole);
-    }
     ar.app(WRAP_QUOTIENT - ty, &[x], K::MATH)
 }
 
