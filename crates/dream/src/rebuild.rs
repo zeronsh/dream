@@ -630,7 +630,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if still_moves_tasks(state, &shape, &texts.vanished) != moves_tasks {
         return Ok(None);
     }
-    let is_apart = |m: &crate::space::Merged| state.found.headers.iter().any(|h| h.1.code == dream_sema::APART) || m.is_apart_for_tests(o, &state.loaded, state.first_file);
+    let is_apart = |m: &crate::space::Merged| m.finds_apart(&state.found.headers) || m.is_apart_for_tests(o, &state.loaded, state.first_file);
     if job.project.merged().is_some_and(is_apart) {
         return Ok(None);
     }

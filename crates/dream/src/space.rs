@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const STEP: &str = "DREAM_STEP";
 const BESIDE: &str = "DREAM_STEP_BESIDE";
@@ -30,6 +31,8 @@ const APART: &str = "apart";
 const IN_A_CIRCLE: &str = "E0725";
 const TESTS: &str = " tests";
 pub const PLAN_AGAIN: u8 = 75;
+const NOT_BEGUN: u8 = 76;
+static HAS_BEGUN: AtomicBool = AtomicBool::new(false);
 
 pub struct Merged {
     pub space: Workspace,
@@ -83,7 +86,14 @@ impl Merged {
         self.parts.iter().for_each(|p| _ = h.str(&p.file).u64(p.is_program() as u64));
         format!("workspace-{:016x}", h.finish().0)
     }
+    pub fn finds_apart(&self, found: &[(DefId, Diag)]) -> bool {
+        HAS_BEGUN.store(true, Ordering::Relaxed);
+        found.iter().any(|f| f.1.code == APART_IN_CHECKS)
+    }
     pub fn note_apart(&self, o: &Options, found: &[(DefId, Diag)]) -> bool {
+        if !self.finds_apart(found) {
+            return false;
+        }
         let all: BTreeSet<&str> = found.iter().filter(|f| f.1.code == APART_IN_CHECKS).filter_map(|f| f.1.msg.find('@').map(|at| &f.1.msg[at..])).collect();
         all.into_iter().filter_map(|g| self.part_of(g)).filter(|p| self.note(o, p, true)).count() > 0
     }
@@ -455,7 +465,14 @@ pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<Exit
     }
     if is_a_step || all.len() == 1 && all[0].merged.is_some() && all[0].target.is_empty() {
         let merged = if all.is_empty() { None } else { all.swap_remove(0).merged };
-        return driver::compile(o, Some(merged.ok_or("there is nothing to do")?));
+        let result = driver::compile(o, Some(merged.ok_or("there is nothing to do")?));
+        return match result {
+            Err(e) if is_a_step && !HAS_BEGUN.load(Ordering::Relaxed) => {
+                crate::diagnostics::failure(&e);
+                Ok(ExitCode::from(NOT_BEGUN))
+            }
+            result => result,
+        };
     }
     let program = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
     let (mut done, mut failed) = (vec![], vec![]);
@@ -484,6 +501,9 @@ pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<Exit
                 (all, noted) = planned_again(o)?;
                 times += 1;
                 continue 'planned;
+            }
+            if process::status_of(status) == NOT_BEGUN as i32 {
+                return Ok(ExitCode::from(EXIT_FAILURE));
             }
             done.push(step.does());
             if !status.success() {

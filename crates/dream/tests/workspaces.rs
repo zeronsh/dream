@@ -241,6 +241,18 @@ fn what_was_noted_of_a_member_holds_only_as_long_as_it_is_true() {
             assert_eq!(incremental, without_counts(p.dream("", &[how, "."])), "{how} after `{before}` became `{after}`");
         }
     }
+    p.write("apps/desk/main.dream", &desk);
+    p.succeeds("", &["check", "."]);
+    std::fs::remove_file(p.folder.join("packages/web/src/web.dream")).unwrap();
+    for how in ["check", "build", "test"] {
+        let incremental = said(&p.dream("", &[how, "."]));
+        assert!(incremental.contains("cannot read packages/web/src/web.dream") && !incremental.contains("apps/desk"), "{incremental}");
+        let _ = std::fs::remove_dir_all(&kept);
+        std::fs::rename(p.folder.join(".dream"), &kept).unwrap();
+        assert_eq!(incremental, said(&p.dream("", &[how, "."])), "{how} without the main file of a package");
+        let _ = std::fs::remove_dir_all(p.folder.join(".dream"));
+        std::fs::rename(&kept, p.folder.join(".dream")).unwrap();
+    }
 }
 
 #[test]
