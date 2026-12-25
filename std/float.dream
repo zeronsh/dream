@@ -3,11 +3,11 @@ use std.fmt.{
     ten_to_the, write_u64, zero_fill
 }
 use std.intrinsics.{
-    for_size, int_to_ptr, loose_cast, mul_wide, ptr_set, simd_load, simd_shuffle_bytes, simd_store,
-    slice_ptr
+    for_size, int_to_ptr, loose_cast, mul_wide, on_wasm, powers_table, ptr_set, simd_load,
+    simd_shuffle_bytes, simd_store, slice_ptr, unlikely
 }
 use std.mem.Loose
-use std.memory.inside
+use std.memory.{inside, ready}
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
@@ -49,14 +49,31 @@ struct Decimal {
 }
 
 @inline
-fn power_low(k: i32) -> u64 {
-    slice_ptr(POWERS_OF_FIVE).add(((k -% LOWEST) as u32 *% 2) as usize).load()
+fn power(k: i32) -> ptr<u64>
+    ensures ready(result, 2)
+{
+    let at = ((k -% LOWEST) as u32 *% 2) as usize
+    if !on_wasm() { return slice_ptr(POWERS_OF_FIVE).add(at) }
+    let place = powers_table().add(at)
+    if unlikely(place.add(1).load() == 0) { keep_power(place, k) }
+    place
+}
+
+@cold
+@noinline
+fn keep_power(place: ptr<u64>, k: i32)
+    requires inside(place, 2)
+{
+    let (low, high) = power_in_steps(k)
+    place.store(low)
+    place.add(1).store(high)
 }
 
 @inline
-fn power_high(k: i32) -> u64 {
-    slice_ptr(POWERS_OF_FIVE).add(((k -% LOWEST) as u32 *% 2 +% 1) as usize).load()
-}
+fn power_low(k: i32) -> u64 { power(k).load() }
+
+@inline
+fn power_high(k: i32) -> u64 { power(k).add(1).load() }
 
 const STEP_WORDS: usize = 6
 
@@ -99,7 +116,9 @@ fn power_in_steps(k: i32) -> (u64, u64) {
 
 @inline
 fn power_of_ten(k: i32) -> (u64, u64) {
-    if for_size() { power_in_steps(k) } else { (power_low(k), power_high(k)) }
+    if for_size() { return power_in_steps(k) }
+    let p = power(k)
+    (p.load(), p.add(1).load())
 }
 
 @inline
@@ -121,14 +140,16 @@ struct Parted {
 fn part_double(c: u64, q: i32) -> Parted {
     let ten = (q * 1262611 >> 22) + 1
     let up = (q + (-ten * 1741647 >> 19) + 12) as u32
-    let (_, under) = mul_wide(power_low(-ten), c << up)
-    let (low, high) = mul_wide(power_high(-ten), c << up)
+    let p = power(-ten)
+    let above = p.add(1).load()
+    let (_, under) = mul_wide(p.load(), c << up)
+    let (low, high) = mul_wide(above, c << up)
     let (middle, carry) = low.overflowing_add(under)
     let top = high +% carry as u64
     Parted {
         whole: top >> 11
         rest: top << 53 | middle >> 11
-        half: power_high(-ten) >> (12 -% up)
+        half: above >> (12 -% up)
         ten
     }
 }
@@ -137,8 +158,9 @@ fn part_double(c: u64, q: i32) -> Parted {
 fn part_single(c: u64, q: i32) -> Parted {
     let ten = (q * 1262611 >> 22) + 1
     let up = (q + (-ten * 1741647 >> 19) + 41) as u32
-    let (_, top) = mul_wide(power_high(-ten), c << up)
-    Parted { whole: top >> 40, rest: top << 24, half: power_high(-ten) >> (41 -% up), ten }
+    let above = power_high(-ten)
+    let (_, top) = mul_wide(above, c << up)
+    Parted { whole: top >> 40, rest: top << 24, half: above >> (41 -% up), ten }
 }
 
 struct Digits {
@@ -581,8 +603,9 @@ fn rounded_digits(c: u64, q: i32, count: usize) -> Option<(u64, i32)>
     loop {
         let power = count as i32 - 1 - ten
         if power < LOWEST || power > HIGHEST { return None }
-        let (_, low) = mul_wide(x, power_low(power))
-        let (middle, high) = mul_wide(x, power_high(power))
+        let (below, above) = power_of_ten(power)
+        let (_, low) = mul_wide(x, below)
+        let (middle, high) = mul_wide(x, above)
         let (rest, carry) = middle.overflowing_add(low)
         let top = high +% carry as u64
         let shift = -1 - two - (power * 1741647 >> 19)

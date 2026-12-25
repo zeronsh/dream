@@ -661,6 +661,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),
+            I::PowersTable => self.powers_table(),
             I::OrderTable => self.order_table(),
             I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => {
                 let known = if self.cx.opts.target.os == Os::MacOs { EVERY_MAC } else { EVERY_APPLE_PROCESSOR };

@@ -1,5 +1,6 @@
 use std.cpu.{
-    AES, AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, SHA512, on_cpu_with, on_newer_cpu
+    AES, AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, SHA512, on_cpu_with,
+    on_newer_cpu
 }
 use std.memory.{agreed, aligned, alone, apart, inside, is_text, lasting, ready, within}
 
@@ -605,6 +606,7 @@ pub fn foreign_closure<F>(f: F, user: i32) -> ptr<u8>
 
 @intrinsic("on_libc")
 pub fn on_libc() -> bool
+
 @intrinsic("in_library")
 pub fn in_library() -> bool
 
@@ -712,6 +714,11 @@ pub fn order_table() -> ptr<usize>
 
 @intrinsic("cover_table")
 pub fn cover_table() -> ptr<usize>
+
+@intrinsic("powers_table")
+pub fn powers_table() -> ptr<u64>
+    ensures lasting(result, 1334)
+    ensures ready(result, 1334)
 
 @intrinsic("switch_stack")
 pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize

@@ -1,0 +1,23 @@
+const TEXT: str = comptime "{0.1} {1e300} {5e-324}"
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println(TEXT)
+    var x = 0x9e3779b97f4a7c15u64
+    var sum = 0u64
+    for i in 0..3000usize {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+        let f = f64.from_bits(x)
+        let g = f32.from_bits(x as u32)
+        let line = "{f} {g} {f:.3} {f:e}"
+        if i < 4 { Out.println(line) }
+        for b in line.bytes() { sum = (sum ^ b as u64) *% 1099511628211 }
+        if "{f}".to_f64() is Some(y) {
+            if y.to_bits() != x && !f.is_nan() { Out.println("lost {x}") }
+        }
+    }
+    Out.println("{sum:x} {f64.MAX} {f64.MIN}")
+}

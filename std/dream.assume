@@ -95,6 +95,8 @@ outside std.host: memory_of_the_host ensures result != 0 && mine(int_to_ptr(resu
 outside std.host: std.c.CStr.at
 outside std.host: std.c.foreign fn(..) -> R.at
 outside std.intrinsics: own_place ensures lasting(result, 1)
+outside std.intrinsics: powers_table ensures lasting(result, 1334)
+outside std.intrinsics: powers_table ensures ready(result, 1334)
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
 outside std.jni: free
 outside std.jni: malloc
@@ -1491,10 +1493,13 @@ std.fakenet.Kept<T>.see: ready(self.at(), 1)
 std.fakenet.give_back_kept: owned(ptr_cast(k.at()), size_of())
 std.fakenet.give_back_kept: ready(k.at(), 1)
 std.fakenet.keep: aligned(ptr_to_int(alloc(size_of(), 16)))
-std.float.power_high: ready(ptr_add(slice_ptr(POWERS_OF_FIVE), ((k -% LOWEST) as u32 *% 2 +% 1) as usize), 1)
-std.float.power_high: within(slice_ptr(POWERS_OF_FIVE), ((k -% LOWEST) as u32 *% 2 +% 1) as usize)
-std.float.power_low: ready(ptr_add(slice_ptr(POWERS_OF_FIVE), ((k -% LOWEST) as u32 *% 2) as usize), 1)
-std.float.power_low: within(slice_ptr(POWERS_OF_FIVE), ((k -% LOWEST) as u32 *% 2) as usize)
+std.float.power: ensures ready(result, 2)
+std.float.power: ensures ready(result, 2)
+std.float.power: inside(place, 2)
+std.float.power: ready(ptr_add(place, 1), 1)
+std.float.power: within(place, 1)
+std.float.power: within(powers_table(), at)
+std.float.power: within(slice_ptr(POWERS_OF_FIVE), at)
 std.float.round_text_up: inside(at, 1)
 std.float.round_text_up: inside(at, 1)
 std.float.round_text_up: inside(from, 1)

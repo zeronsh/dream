@@ -618,7 +618,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | ThreadPtr | OwnPlaceOfThread | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | CpuFeatures | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | ThreadPtr | OwnPlaceOfThread | WatchTable | CoverTable | PowersTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | CpuFeatures | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 
@@ -632,7 +632,7 @@ enum Touch {
 }
 pub fn changes_contents(op: Intrinsic) -> bool {
     use Intrinsic::*;
-    !matches!(op, ThreadPtr | WatchTable | CoverTable | StackNeed | EntryStack | CycleCount | Pause | BlackBox | IsAssociative | RefPlace) && (matches!(op, Dispose | SpentBuffer) || matches!(touch(op), Touch::Writes | Touch::Varies | Touch::Acts))
+    !matches!(op, ThreadPtr | WatchTable | CoverTable | PowersTable | StackNeed | EntryStack | CycleCount | Pause | BlackBox | IsAssociative | RefPlace) && (matches!(op, Dispose | SpentBuffer) || matches!(touch(op), Touch::Writes | Touch::Varies | Touch::Acts))
 }
 
 fn touch(op: Intrinsic) -> Touch {

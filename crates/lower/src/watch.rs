@@ -10,6 +10,7 @@ const TABLE_BYTES: u64 = 65536 * 16 + 16;
 pub const COVER_TABLE: &str = "std.fuzz.table";
 pub const COVER_BYTES: u64 = 64;
 pub const ORDER_TABLE: &str = "std.orders.table";
+const POWERS_BYTES: u64 = 1334 * 8;
 const LAST_CHAR: i64 = 0x10_ffff;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -32,6 +33,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.b.iconst(self.b.pointer(), 0);
         }
         let g = self.cx.global(Global { name: COVER_TABLE.into(), zeroed: COVER_BYTES, align_log2: 6, writable: true, ..Global::default() });
+        self.b.ins(Inst::GlobalAddr(g, 0))
+    }
+
+    pub fn powers_table(&mut self) -> Value {
+        let g = self.cx.global(Global { name: "std.float.powers".into(), zeroed: POWERS_BYTES, align_log2: 4, writable: true, ..Global::default() });
         self.b.ins(Inst::GlobalAddr(g, 0))
     }
 
