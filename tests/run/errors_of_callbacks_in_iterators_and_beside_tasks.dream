@@ -1,0 +1,81 @@
+use std.task.{Cancelled, TaskIo}
+
+enum Bad { Bad(i64) }
+
+struct Other { at: i64 }
+
+fn drain(move it: Iter<i64>) -> i64
+    needs Out
+{
+    defer Out.println("drained")
+    var t = 0
+    for x in move it { t += x }
+    t
+}
+
+fn taken(n: i64) -> i64
+    needs Out
+    fails Bad
+{
+    drain((0..5i64).iter().map(|x| { if x == n { fail Bad(x) }; x })?.take(3))
+}
+
+fn counted(n: i64) -> Iter<i64>
+    needs Out
+    fails Bad
+{
+    defer Out.println("counted")
+    for i in 0..n { yield i }
+    fail Bad(n)
+}
+
+fn pulled(n: i64) -> i64
+    needs Out
+    fails Bad
+{
+    var it = counted(n)?.filter(|x| x != 1)
+    var t = 0
+    while it.next() is Some(x) { t += x }
+    t
+}
+
+fn beside(x: i64, f: fn(i64) -> i64) -> i64
+    needs Io
+{
+    let r = f(x)
+    let (a, b) = Io.both(|| x + 1, || 5)
+    Io.scope(|mut tasks| { tasks.spawn(|| { x + 1 }); 3 }) + r + a + b
+}
+
+fn within(f: fn(i64) -> i64 fails Bad, Other) -> i64
+    fails Bad
+{
+    f(1) else { return 5 }
+    7
+}
+
+fn handed_on(x: i64, f: fn(i64) -> i64) -> i64 {
+    within(|k: i64| { if x == 1 { fail Other { at: k } }; if x == 2 { f(k) } else { k } }) else {
+        x
+    }
+}
+
+fn unused(x: i64, f: fn(i64) -> i64) -> i64 {
+    var it = (0..5i64).iter().scan(x, |mut sum, k| { sum += k; Some(sum) }).take(3)
+    var t = 0
+    while it.next() is Some(k) { t += k }
+    t + f(t)
+}
+
+fn main()
+    needs Out
+{
+    provide Io = TaskIo.with_fake_time()
+    for n in 0..5 { Out.println("{taken(n) else { -1 }}") }
+    Out.println("{pulled(3) catch { Bad(n) => n + 100 }}")
+    for n in 0..3 {
+        Out.println("{beside(1, |k| { if n == k { fail Bad(3) }; k }) else { 8 }}")
+        Out.println("{handed_on(n, |_| fail "text") else { 3 }}")
+        Out.println("{unused(n, |k| { if n == 1 { fail Bad(k) }; k }) catch { Bad(k) => -k }}")
+    }
+}

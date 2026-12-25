@@ -1,0 +1,26 @@
+enum E { A(i64) }
+
+fn num(n: i64) -> Iter<i64>
+    needs Out
+    fails E
+{
+    defer Out.println("num")
+    for i in 0..n { yield i }
+    fail A(n)
+}
+
+fn a(n: i64) -> i64
+    needs Out
+{
+    var it = num(n) else { return 50 }
+    defer Out.println("a")
+    var t = 0
+    while it.next() is Some(x) { t += x }
+    t
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{a(3)}")
+}
