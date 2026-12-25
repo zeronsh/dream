@@ -8,6 +8,7 @@ wasi tests/guide/foreign.dream: functions of C
 wasi tests/guide/program.dream: Proc
 wasi tests/run/a_crowd_at_one_lock.dream: threads
 wasi tests/run/a_scope_of_threads_is_passed_on.dream: threads
+wasi tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move between cores
 wasi tests/run/child_after_closed_input.dream: Proc
 wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
@@ -45,6 +46,7 @@ web tests/programs/adapter_array.dream: In
 web tests/programs/anagrams.dream: In
 web tests/run/a_crowd_at_one_lock.dream: threads
 web tests/run/a_scope_of_threads_is_passed_on.dream: threads
+web tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move between cores
 web tests/run/an_arena_of_tasks_with_files_nobody_announces.dream: what a page cannot do
 web tests/run/child_after_closed_input.dream: Fs, Proc
 web tests/run/children_and_kept_files.dream: Fs, Proc

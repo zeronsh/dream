@@ -1,12 +1,12 @@
 error[E0103]: `Blank` is private to module `std.room`
-  --> tests/fail/room_made_by_hand.dream:1:15
-   |
- 1 | use std.room.{Blank, Room}
-   |               ^^^^^
-  --> std/room.dream:10:8
-   |
-10 | struct Blank<T, const N: usize> {
-   |        ----- add `pub` here to use it from other modules
+ --> tests/fail/room_made_by_hand.dream:1:15
+  |
+1 | use std.room.{Blank, Room}
+  |               ^^^^^
+ --> std/room.dream:9:8
+  |
+9 | struct Blank<T, const N: usize> {
+  |        ----- add `pub` here to use it from other modules
 
 error[E0103]: the fields of `Blank` are private to its package
  --> tests/fail/room_made_by_hand.dream:3:46
