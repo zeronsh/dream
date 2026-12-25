@@ -1320,6 +1320,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
     }
     fn miscounted(&self, a: AdtId, v: u32, found: usize) -> Option<String> {
         let info = &self.ev.world.adt(a).variants[v as usize];
+        if info.shape == VariantShape::Unit {
+            return Some(format!("`{}` carries no data", info.name));
+        }
         let wanted = info.names.len();
         (found != wanted).then(|| format!("`{}` takes {wanted} value{}, found {found}", info.name, if wanted == 1 { "" } else { "s" }))
     }
