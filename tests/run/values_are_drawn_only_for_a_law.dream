@@ -3,6 +3,6 @@ use std.sample.drawn
 fn main()
     needs Out, Alloc
 {
-    Out.print("before")
+    Out.println("before")
     Out.print("{drawn<Vec<u64>>().len}")
 }

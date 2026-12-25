@@ -536,8 +536,11 @@ sealed std.index.Index by std/index.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
 sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
 sealed std.jni.Own by std/jni.dream
+sealed std.json.Opened by tests/fail/a_reader_of_json_is_made_by_std.dream
+sealed std.json.Reader by tests/run/a_reader_of_json_used_out_of_turn.dream
 sealed std.jsonindex.Cell by std/jsonindex.dream
 sealed std.jsonindex.Fields by std/jsonindex.dream
+sealed std.jsonindex.Index by std/json.dream
 sealed std.jsonindex.Items by std/jsonindex.dream
 sealed std.jsonindex.Shelf by std/jsonindex.dream
 sealed std.line.Line by std/line.dream
