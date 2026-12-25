@@ -25,6 +25,7 @@ pub const GIVES_GROWN: u32 = 1 << 19;
 pub const CHANGES_GROWN: u32 = 1 << 20;
 pub const TASKS: u32 = 1 << 21;
 pub const TASKS_BEHIND: u32 = 1 << 22;
+pub const MAY_BE_TASKS: u32 = 1 << 23;
 pub const HOLDS_RUNS: u32 = GIVES_GROWN | CHANGES_GROWN;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
@@ -57,12 +58,12 @@ fn tasks_behind(content: u32) -> u32 {
 fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 
 impl Props {
@@ -181,7 +182,7 @@ impl Props {
                 let views = if is_owned { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | memory } else { 0 };
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
-                UNKNOWN_CONTENT & !views | GENERIC | shared | self.behind_bounds(p, t) | if linear { LINEAR } else { 0 }
+                UNKNOWN_CONTENT & !views | GENERIC | if is_owned { 0 } else { MAY_BE_TASKS } | shared | self.behind_bounds(p, t) | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }

@@ -1,0 +1,54 @@
+service Log {
+    fn put(n: usize)
+        needs Out
+}
+
+struct Lines {}
+
+impl Log for Lines {
+    fn put(self, n: usize)
+        needs Out
+    {
+        Out.println("{n} of them")
+    }
+}
+
+struct Answer<T: Owned + Copy> { first: T, last: T }
+
+impl<T: Owned + Copy> Answer<T> {
+    fn take(self, mut into: [T])
+        needs Log, Out
+    {
+        Log.put(into.len)
+        into[0] = self.first
+        into[into.len - 1] = self.last
+    }
+}
+
+fn answer<T: Owned + Copy>(from: [T]) -> Answer<T>
+    needs Log, Out
+{
+    Log.put(from.len)
+    Answer { first: from[from.len - 1], last: from[0] }
+}
+
+fn read<T: Owned + Copy>(from: [T], mut into: [T], also: fn(mut [T]))
+    needs Log, Out
+{
+    let own = answer(from)
+    own.take(mut into)
+    also(mut into)
+}
+
+fn main()
+    needs Out
+{
+    var least = [0.0f32; 4]
+    var counts = [0u8; 2]
+    {
+        provide Log = Lines {}
+        read([1.5, 2.5, 3.5], mut least, |mut all| all[1] = 9.0)
+        read([7, 8], mut counts, |mut all| Log.put(all[0] as usize))
+    }
+    Out.println("{least:?} {counts:?}")
+}

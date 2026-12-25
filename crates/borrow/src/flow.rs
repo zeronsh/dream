@@ -501,16 +501,27 @@ impl Builder<'_> {
     }
     pub fn holds_run(&mut self, t: Ty) -> bool {
         let k = self.props.of(self.p, t);
-        k & (props::V0 | props::V1) != 0 && k & (props::TASKS | props::GENERIC) != 0
+        k & (props::V0 | props::V1) != 0 && k & (props::TASKS | props::MAY_BE_TASKS) != 0
     }
     pub fn starts_tasks(&mut self, t: Ty) -> bool {
         self.props.of(self.p, t) & props::TASKS != 0
     }
     pub fn holds_run_behind(&mut self, t: Ty) -> bool {
-        self.props.of(self.p, t) & (props::TASKS_BEHIND | props::GENERIC) != 0
+        self.props.of(self.p, t) & (props::TASKS_BEHIND | props::MAY_BE_TASKS) != 0
+    }
+    fn any_holds_run(&mut self, mut given: impl Iterator<Item = Ty> + Clone, generics: &Generics) -> bool {
+        if !given.clone().any(|t| self.holds_run(t)) {
+            return false;
+        }
+        if !generics.bounds.iter().any(|b| dream_sema::owned::asks(self.p, b.trait_.def)) {
+            return true;
+        }
+        let mut told = self.props.within(generics.bounds.clone());
+        given.any(|t| Builder { p: self.p, props: &mut told }.holds_run(t))
     }
     fn gives_run(&mut self, sig: &FnSig) -> bool {
-        self.holds_run(sig.ret) || sig.generator.is_some_and(|t| self.holds_run(t)) || sig.fails.iter().any(|t| self.holds_run(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && self.holds_run(q.ty))
+        let changed = sig.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| q.ty);
+        self.any_holds_run([sig.ret].into_iter().chain(sig.generator).chain(sig.fails.iter().copied()).chain(changed), &sig.generics)
     }
     fn ambient(&mut self, needs: &[Ty], gives_task: bool, gives_run: bool) -> Sources {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
@@ -562,7 +573,8 @@ impl Builder<'_> {
         flow
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
-        let gives_run = self.holds_run(ft.ret) || ft.fails.iter().any(|t| self.holds_run(*t)) || ft.params.iter().any(|q| q.0 == Mode::Mut && self.holds_run(q.1));
+        let changed = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1);
+        let gives_run = self.any_holds_run([ft.ret].into_iter().chain(ft.fails.iter().copied()).chain(changed), generics);
         let ambient = self.ambient(ft.needs, true, gives_run);
         let hands_out = ft.needs.iter().any(|s| self.hands_out(*s));
         let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.to_vec() }, generics);

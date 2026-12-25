@@ -847,7 +847,7 @@ impl<'a> Checker<'a> {
         *into = self.s.sets.union(*into, views);
     }
     fn tied(&mut self, v: Val, t: Ty, site: &Site) -> Val {
-        let mut b = Builder { p: self.p, props: &mut self.s.props };
+        let mut b = Builder { p: self.p, props: self.props_for(t) };
         let ties = if site.ties.is_empty() || !b.holds_task(t) { Set::EMPTY } else { site.ties };
         let runs = if site.runs.is_empty() || !b.holds_run(t) { Set::EMPTY } else { site.runs };
         let deep = if runs.is_empty() || !b.holds_run_behind(t) { Set::EMPTY } else { runs };
@@ -914,7 +914,7 @@ impl<'a> Checker<'a> {
         let mut given = vec![t, fails];
         given.extend(self.pending[first..].iter().filter(|op| op.mode == Mode::Mut).map(|op| op.ty));
         let gives_task = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_task(*t));
-        let gives_run = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_run(*t));
+        let gives_run = given.iter().any(|t| Builder { p: self.p, props: self.props_for(*t) }.holds_run(*t));
         let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task, gives_run);
         if links {
             self.link_through_values(e, callee, contract, first, &site);
