@@ -51,7 +51,7 @@ fn what_dies_gives_its_memory_back() {
 
 #[test]
 fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
-    let cases = ["map", "list", "lists", "aligned", "shapes", "boxes", "json", "recursion", "deep", "alternation", "generators", "tasks", "failing"];
+    let cases = ["map", "list", "lists", "aligned", "shapes", "boxes", "json", "recursion", "deep", "alternation", "generators", "tasks", "failing", "beside_a_look", "beside_a_list", "beside_a_type"];
     for mode in ["--debug", "--release"] {
         let program = built("turns", mode);
         par_for(cases.len(), 1, |i| {

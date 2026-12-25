@@ -290,6 +290,9 @@ impl<'a> Checker<'a> {
                     None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
                 };
                 if holds_runs || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) {
+                    if self.is_left_as_it_was(callee, &op, i) {
+                        continue;
+                    }
                     return self.report_foreign_memory(&op, foreign, is_callback || holds_runs);
                 }
             }

@@ -187,14 +187,123 @@ fn failing(n: usize) -> usize
     counts[3]
 }
 
+struct Picture { rows: Vec<u32> }
+
+struct Look { rows: [u32] }
+
+struct Desk { kept: Vec<u32> = [], line: Vec<u32> = [], names: Vec<String> = [], count: usize = 0 }
+
+fn picture(i: usize) -> Picture
+    needs Alloc
+{
+    Picture { rows: [i as u32; 800] }
+}
+
+@noinline
+fn shown(l: Look, mut into: Picture, mut desk: Desk) {
+    for i in 0..min(into.rows.len, l.rows.len) { into.rows[i] = l.rows[i] +% 1 }
+    if desk.kept.len > 0 { desk.kept[0] = into.rows[0] }
+}
+
+fn beside_a_look(n: usize) -> usize
+    needs Alloc
+{
+    var desk = Desk { kept: [0; 10] }
+    for i in 0..n {
+        let p = picture(i)
+        var whole = picture(i)
+        shown(Look { rows: p.rows }, mut whole, mut desk)
+        desk.count += p.rows.len
+    }
+    desk.count + desk.kept[0] as usize
+}
+
+fn one(d: [u32], n: u32) -> Vec<u32>
+    needs Alloc
+{
+    var all: Vec<u32> = []
+    for x in d { all.push(x + n) }
+    all
+}
+
+fn each(d: [u32], mut desk: Desk) -> Vec<Vec<u32>>
+    needs Alloc
+{
+    var made: Vec<Vec<u32>> = []
+    made.push(one(d, 1))
+    made
+}
+
+fn beside_a_list(n: usize) -> usize
+    needs Alloc
+{
+    var desk = Desk {}
+    let d: Vec<u32> = [0; 100]
+    for i in 0..n {
+        let made = each(d, mut desk)
+        desk.count += made[0].len + i % 2
+    }
+    desk.count
+}
+
+trait Sees {
+    fn sees(mut self, d: [u32]) -> usize
+        needs Alloc
+}
+
+impl Sees for Desk {
+    fn sees(mut self, d: [u32]) -> usize
+        needs Alloc
+    {
+        let made = each(d, mut self)
+        self.count += 1
+        self.kept.sort()
+        for mut x in mut self.kept { x +%= made[0][0] }
+        self.names.len + self.kept.len
+    }
+}
+
+fn twice(run: fn(usize)) {
+    run(1)
+    run(2)
+}
+
+fn seen<T: Sees>(mut t: T, d: [u32], depth: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    twice(|x| { n += x })
+    if depth == 0 { t.sees(d) + n } else { seen(mut t, d, depth - 1) }
+}
+
+fn beside_a_type(n: usize) -> usize
+    needs Alloc
+{
+    var desk = Desk { kept: [3, 1, 2] }
+    for i in 0..5usize { desk.names.push("name {i}") }
+    let d: Vec<u32> = [0; 100]
+    var sum = 0usize
+    for i in 0..n {
+        sum += seen(mut desk, d, i % 3)
+        if i == n / 2 { desk.names.clear() }
+    }
+    sum + desk.count
+}
+
 fn main(args: [str])
     needs Out, Alloc, Io
 {
     let n = (args[2].to_u64() else { 0 }) as usize
-    var sum = if args[1] == "failing" { failing(n) } else { 0 }
+    var sum = match args[1] {
+        "failing" => failing(n)
+        "beside_a_look" => beside_a_look(n)
+        "beside_a_list" => beside_a_list(n)
+        "beside_a_type" => beside_a_type(n)
+        _ => 0
+    }
     for i in 0..n {
         sum += match args[1] {
-            "failing" => 1
+            "failing" | "beside_a_look" | "beside_a_list" | "beside_a_type" => 1
             "map" => a_map(i)
             "list" => a_list(i)
             "lists" => lists_in_lists(i)

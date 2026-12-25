@@ -1081,7 +1081,8 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default() }
+    changes: Slots<(Vec<crate::calm::Changes>, Reads)>,
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n) }
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
         let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().of_traits(p, vec![*t]) != 0;
@@ -1104,6 +1105,15 @@ impl<'p> Flows<'p> {
             replay(reads);
             *skipped
         })
+    pub fn changes(&self, d: DefId) -> Option<&[crate::calm::Changes]> {
+        self.changes.get(d.0 as usize).map(|(found, reads)| {
+            replay(reads);
+            &found[..]
+        })
+    }
+    pub fn set_changes(&self, d: DefId, found: Vec<crate::calm::Changes>, reads: Reads) {
+        self.changes.set(d.0 as usize, (found, reads));
+    }
     }
     pub fn set_skipped(&self, d: DefId, skipped: u64, reads: Reads) {
         self.skipped.set(d.0 as usize, (skipped, reads));

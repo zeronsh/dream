@@ -1,0 +1,140 @@
+struct Desk {
+    kept: Vec<u32> = [],
+    names: Vec<String> = [],
+    more: Vec<Vec<u32>> = [],
+    last: Option<String> = None,
+    count: usize = 0
+}
+
+fn lists(n: u32) -> Vec<Vec<u32>>
+    needs Alloc
+{
+    [[n; 60], [n + 1; 10]]
+}
+
+fn place(mut d: Desk, i: usize) -> mut Vec<u32> { d.more[i] }
+
+fn twice(run: fn(u32)) {
+    run(1)
+    run(2)
+}
+
+trait Keeps {
+    fn keep(mut self, n: u32)
+        needs Alloc
+}
+
+impl Keeps for Desk {
+    fn keep(mut self, n: u32)
+        needs Alloc
+    {
+        let x = lists(n)
+        self.names.push("kept behind a trait {x[0][1]}")
+    }
+}
+
+fn general<T: Keeps>(mut t: T, n: u32)
+    needs Alloc
+{
+    t.keep(n)
+}
+
+fn deep(mut d: Desk, n: u32, depth: usize)
+    needs Alloc
+{
+    let x = lists(n)
+    if depth == 0 {
+        d.last = Some("last {x[1][0]} of the turns")
+    } else {
+        deep(mut d, n, depth - 1)
+    }
+}
+
+fn way(which: usize, mut d: Desk, n: u32) -> usize
+    needs Alloc
+{
+    var x = lists(n)
+    match which {
+        0 => d.kept.push(x[0][0])
+        1 => d.more.push(x[1].to_vec())
+        2 => twice(|k| { twice(|m| { d.more.push([n + k * m; 12]) }) })
+        3 => place(mut d, 0).push(n)
+        4 => { place(mut d, 1) = [n; 15] }
+        5 => {
+            let names = mut d.names
+            names.push("through a place {n}")
+        }
+        6 => for mut m in mut d.more { m.push(n) }
+        7 => swap(mut d.more, mut x)
+        8 => match d.last {
+            Some(mut t) => t.push_str(" and {n}")
+            None => {}
+        }
+        9 => general(mut d, n)
+        10 => deep(mut d, n, 3)
+        11 => { d.names = ["fresh {n}", "second {n}"] }
+        12 => {
+            let old = d.names.pop()
+            let y = lists(n)
+            return if old is Some(t) { t.len + y[1].len } else { 0 }
+        }
+        13 => d.names.truncate(3)
+        14 => if d.more.len > 4 {
+            let m = d.more.swap_remove(2)
+            return m[0] as usize + x[0].len
+        }
+        15 => {
+            let old = replace(mut d.kept, [])
+            d.count += old.len
+        }
+        16 => d.more.clear()
+        _ => {
+            d.count += x[0][3] as usize
+            for mut v in mut d.kept { v += 1 }
+        }
+    }
+    0
+}
+
+fn told(d: Desk, sum: usize)
+    needs Out
+{
+    var s = sum
+    for t in d.names { for b in t.bytes() { s = (s * 31 + b as usize) % 1_000_003 } }
+    for t in d.more { for x in t { s = (s * 31 + x as usize) % 1_000_003 } }
+    for x in d.kept { s = (s * 31 + x as usize) % 1_000_003 }
+    let last = if d.last is Some(t) { t.len } else { 0 }
+    Out.println("{s} {d.names.len} {d.more.len} {d.kept.len} {last} {d.count}")
+}
+
+fn turns(first: usize, second: usize)
+    needs Alloc, Out
+{
+    var desk = Desk { kept: [1, 2], more: [[1, 5], [2, 3], [4]], last: Some("none"), names: ["a"] }
+    for k in 0..9usize { desk.names.push("name number {k} of the desk") }
+    var sum = 0usize
+    for n in 0..12u32 {
+        let own = lists(n)
+        if desk.more.len < 2 { desk.more = [[7, 7], [8]] }
+        sum += way(first, mut desk, own[0][2])
+        if n % 2 == 1 {
+            let more = lists(n * 2)
+            sum += way(second, mut desk, more[0][3]) + own[1][1] as usize
+        }
+    }
+    told(desk, sum)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for first in 0..18usize { turns(first, (first * 7 + 3) % 18) }
+    {
+        provide Alloc = Heap {}
+        for first in 0..18usize { turns(first, (first * 5 + 1) % 18) }
+    }
+    {
+        provide Alloc = Arena {}
+        for first in 0..18usize { turns(first, (first * 11 + 5) % 18) }
+    }
+}
