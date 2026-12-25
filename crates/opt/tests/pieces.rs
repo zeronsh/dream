@@ -1,6 +1,6 @@
 use dream_interp::{Machine, Outcome, Val, rng::Rng};
 use dream_ir::{parse::parse_module, verify};
-use dream_opt::{Opts, optimize_with, pieces::JOIN_CONSTANTS, pieces::JOIN_PIECES};
+use dream_opt::{Opts, optimize_with, pieces::JOIN_CONSTANTS, pieces::JOIN_PIECES, pieces::JOIN_ZEROS};
 use std::fmt::Write;
 
 const ROOM: usize = 40;
@@ -43,6 +43,49 @@ impl Text {
         }
         if part < size { self.put(format!("trunc.i{} v{v}", part * 8)) } else { v }
     }
+}
+
+fn clearing(r: &mut Rng) -> String {
+    let mut t = Text { text: format!("func @f(v0: i64, v1: i64, v2: i32, v3: i16) -> i64 small {{\n slot s0 {ROOM} align 8\nb0:\n"), next: 4 };
+    let place = t.put("slotaddr s0+0".into());
+    let far = t.put(format!("addr v{place} + v0 * 4 + 0"));
+    for k in 0..ROOM / 8 {
+        let x = t.put(format!("iconst.i64 {}", (k as i64 + 3).wrapping_mul(0x0123_4567_89ab_cdef)));
+        writeln!(t.text, " store v{x}, v{place} + {} align 8", k * 8).unwrap();
+        writeln!(t.text, " v{} = load.i8 v{place} + 0 align 1", t.next).unwrap();
+        t.next += 1;
+    }
+    for _ in 0..1 + r.below(4) {
+        let base = if r.below(3) == 0 { far } else { place };
+        let end = if base == far { ROOM / 2 } else { ROOM };
+        let mut stores = vec![];
+        let mut at = r.below(3) * 4;
+        while at < end {
+            let size = [8, 8, 4, 2, 1][r.below(5)].min(1 << (end - at).trailing_zeros().min(3));
+            let v = match r.below(12) {
+                0 if size == 8 => 1,
+                1 if size == 4 => 2,
+                2 if size == 2 => 3,
+                3 => t.put(format!("iconst.i{} {}", size * 8, 1 + r.below(99))),
+                _ => t.put(format!("iconst.i{} 0", size * 8)),
+            };
+            if r.below(16) != 0 {
+                stores.push((v, at));
+            }
+            at += size;
+        }
+        for k in (1..stores.len()).rev().filter(|_| r.below(2) == 0).collect::<Vec<_>>() {
+            stores.swap(k, r.below(k + 1));
+        }
+        for (v, at) in stores {
+            writeln!(t.text, " store v{v}, v{base} + {at} align 1").unwrap();
+            if r.below(24) == 0 {
+                let x = t.put(format!("load.i64 v{place} + {} align 1", r.below(ROOM - 8)));
+                writeln!(t.text, " store v{x}, v{place} + {} align 1", r.below(ROOM - 8)).unwrap();
+            }
+        }
+    }
+    ending(t)
 }
 
 fn cutting(r: &mut Rng) -> String {
@@ -90,6 +133,11 @@ fn cutting(r: &mut Rng) -> String {
             }
         }
     }
+    ending(t)
+}
+
+fn ending(mut t: Text) -> String {
+    let place = 4;
     let mut sum = 0;
     for k in 0..ROOM / 8 {
         let x = t.put(format!("load.i64 v{place} + {} align 8", k * 8));
@@ -101,19 +149,18 @@ fn cutting(r: &mut Rng) -> String {
     t.text
 }
 
-#[test]
-fn pieces_of_a_word_arrive_where_they_were_stored() {
+fn arrive(make: fn(&mut Rng) -> String, passes: &[dream_opt::Pass]) {
     let count = std::env::var("DREAM_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
     let mut joined = 0;
     for seed in 0..count {
-        let text = cutting(&mut Rng::new(seed));
+        let text = make(&mut Rng::new(seed));
         let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         verify::module(&m).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let f = m.find("f").unwrap();
         let mut better = false;
-        for pass in [JOIN_PIECES, JOIN_CONSTANTS] {
+        for pass in passes {
             let mut after = m.clone();
-            optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[pass]);
+            optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[*pass]);
             better |= after.to_string().matches("store").count() < text.matches("store").count();
             for (far, a, b, c) in [(0, 0x1122_3344_5566_7788, 0x99aa_bbcc_u32 as i32, 0x7def), (1, -0x0f1e_2d3c_4b5a_6978, 0x1234_5678, -2), (2, 0x80, -0x7f80, 0x80)] {
                 let run = |m| match Machine::new(m).call(f, &[Val::i64(far), Val::i64(a), Val::i32(b), Val::i16(c)]) {
@@ -125,7 +172,17 @@ fn pieces_of_a_word_arrive_where_they_were_stored() {
         }
         joined += better as u64;
     }
-    assert!(joined * 2 > count, "only {joined} of {count} programs have pieces to join");
+    assert!(joined * 2 > count, "only {joined} of {count} programs have something to join");
+}
+
+#[test]
+fn pieces_of_a_word_arrive_where_they_were_stored() {
+    arrive(cutting, &[JOIN_PIECES, JOIN_CONSTANTS]);
+}
+
+#[test]
+fn rows_of_zeros_arrive_where_they_were_stored() {
+    arrive(clearing, &[JOIN_ZEROS]);
 }
 
 #[test]
@@ -152,7 +209,7 @@ b0:
     let m = parse_module(text).unwrap();
     verify::module(&m).unwrap();
     let f = m.find("f").unwrap();
-    for pass in [JOIN_PIECES, JOIN_CONSTANTS] {
+    for pass in [JOIN_PIECES, JOIN_CONSTANTS, JOIN_ZEROS] {
         let mut after = m.clone();
         optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[pass]);
         for m in [&m, &after] {

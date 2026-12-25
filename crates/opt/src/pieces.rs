@@ -3,14 +3,25 @@ use crate::fold::sext;
 use crate::moves::{part, shared, special};
 use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet};
+use dream_cpu::Arch;
 use dream_ir::*;
 
-pub const JOIN_PIECES: Pass = Pass { name: "join-pieces", run: |b| run(b, false) };
-pub const JOIN_CONSTANTS: Pass = Pass { name: "join-constants", run: |b| run(b, true) };
+pub const JOIN_PIECES: Pass = Pass { name: "join-pieces", run: |b| run(b, What::Pieces) };
+pub const JOIN_CONSTANTS: Pass = Pass { name: "join-constants", run: |b| run(b, What::Constants) };
+pub const JOIN_ZEROS: Pass = Pass { name: "join-zeros", run: |b| run(b, What::Zeros) };
 
 const DEEPEST: usize = 8;
 const FAR: i64 = 1 << 62;
 const FAR_IN_WORDS: i64 = 1 << 30;
+const ROW: u32 = 16;
+const LONGEST_RUN: usize = 256;
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Pieces,
+    Constants,
+    Zeros,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Byte {
@@ -29,18 +40,33 @@ struct Store {
 enum Whole {
     Constant(i64),
     Cut { from: Value, first: u32, bytes: u32, swapped: bool },
+    Zeros,
 }
 
-fn stored(f: &Function, i: InstId) -> bool {
-    matches!(f.insts[i].op, Inst::Store(v, ..) if part(f.ty(v)) && f.ty(v).is_int())
+fn stored(f: &Function, i: InstId, what: What) -> bool {
+    let fits = |ty: Type| if what == What::Zeros { !ty.is_vector() && ty.bytes() <= 8 } else { part(ty) && ty.is_int() };
+    matches!(f.insts[i].op, Inst::Store(v, ..) if fits(f.ty(v)))
 }
 
 pub fn stores_parts(f: &Function) -> bool {
-    f.blocks.iter().any(|b| b.insts.iter().filter(|i| stored(f, **i)).nth(1).is_some())
+    several(f, What::Pieces)
+}
+fn is_zero(f: &Function, v: Value) -> bool {
+    f.as_iconst(v) == Some(0) || matches!(f.def_inst(v), Some(Inst::Fconst(_, 0)))
+}
+pub fn stores_zeros(body: &Body) -> bool {
+    let (f, cpu) = (&body.f, body.cx.opts.cpu);
+    let has_rows = cpu.arch == Arch::X64 && cpu.vector_bytes() >= ROW && !f.attrs.scalar;
+    let zero = |i: &InstId| matches!(f.insts[*i].op, Inst::Store(v, ..) if stored(f, *i, What::Zeros) && is_zero(f, v));
+    has_rows && f.blocks.iter().any(|b| (b.cold || body.is_small()) && b.insts.iter().filter(|i| zero(i)).nth(1).is_some())
+}
+fn several(f: &Function, what: What) -> bool {
+    f.blocks.iter().any(|b| b.insts.iter().filter(|i| stored(f, **i, what)).nth(1).is_some())
 }
 
-fn run(body: &mut Body, constants: bool) -> Change {
-    if !stores_parts(&body.f) {
+fn run(body: &mut Body, what: What) -> Change {
+    let all_small = body.is_small();
+    if what == What::Zeros && !stores_zeros(body) || !several(&body.f, what) {
         return Change::None;
     }
     let cfg = body.cfg();
@@ -48,7 +74,7 @@ fn run(body: &mut Body, constants: bool) -> Change {
     let far = if f.attrs.narrow { FAR_IN_WORDS } else { FAR };
     let mut changed = false;
     for &b in &cfg.rpo {
-        if f.blocks[b].insts.iter().filter(|i| stored(f, **i)).nth(1).is_none() {
+        if what == What::Zeros && !all_small && !f.blocks[b].cold || f.blocks[b].insts.iter().filter(|i| stored(f, **i, what)).nth(1).is_none() {
             continue;
         }
         let mut found = vec![];
@@ -56,20 +82,20 @@ fn run(body: &mut Body, constants: bool) -> Change {
         for i in &f.blocks[b].insts {
             let op = &f.insts[*i].op;
             match *op {
-                Inst::Store(value, p, off, ref m) if stored(f, *i) && !special(m) && (-far..far).contains(&place(f, p, off).at()) => {
+                Inst::Store(value, p, off, ref m) if stored(f, *i, what) && !special(m) && (-far..far).contains(&place(f, p, off).at()) => {
                     let place = place(f, p, off);
                     let same = run.first().is_none_or(|s| s.place == place.beyond(s.at - place.at()));
                     let (at, bytes) = (place.at(), f.ty(value).bytes());
-                    if !same || run.iter().any(|s| at < s.at + s.bytes as i64 && s.at < at + bytes as i64) {
-                        join(f, &mut run, constants, &mut found);
+                    if !same || run.len() == LONGEST_RUN || run.iter().any(|s| at < s.at + s.bytes as i64 && s.at < at + bytes as i64) {
+                        join(f, &mut run, what, &mut found);
                     }
                     run.push(Store { inst: *i, value, place, at, bytes });
                 }
-                _ if op.reads_mem() || op.writes_mem() || op.has_effect() => join(f, &mut run, constants, &mut found),
+                _ if op.reads_mem() || op.writes_mem() || op.has_effect() => join(f, &mut run, what, &mut found),
                 _ => {}
             }
         }
-        join(f, &mut run, constants, &mut found);
+        join(f, &mut run, what, &mut found);
         if found.is_empty() {
             continue;
         }
@@ -79,7 +105,7 @@ fn run(body: &mut Body, constants: bool) -> Change {
     Change::insts(changed)
 }
 
-fn join(f: &Function, run: &mut Vec<Store>, constants: bool, found: &mut Vec<(Vec<InstId>, InstId, Whole)>) {
+fn join(f: &Function, run: &mut Vec<Store>, what: What, found: &mut Vec<(Vec<InstId>, InstId, Whole)>) {
     if run.len() < 2 {
         run.clear();
         return;
@@ -91,10 +117,16 @@ fn join(f: &Function, run: &mut Vec<Store>, constants: bool, found: &mut Vec<(Ve
         let mut next = 0;
         let mut bytes = 0;
         let mut best = None;
-        while let Some(s) = rest.get(next).filter(|s| s.at == rest[0].at + bytes as i64 && bytes + s.bytes <= 8) {
+        let most = if what == What::Zeros { ROW } else { 8 };
+        while let Some(s) = rest.get(next).filter(|s| s.at == rest[0].at + bytes as i64 && bytes + s.bytes <= most) {
             bytes += s.bytes;
             next += 1;
-            if next > 1 && matches!(bytes, 2 | 4 | 8) && let Some(w) = whole(f, &rest[..next], bytes, constants) {
+            if what == What::Zeros {
+                if !is_zero(f, s.value) {
+                    break;
+                }
+                best = (bytes == ROW).then_some((next, Whole::Zeros));
+            } else if next > 1 && matches!(bytes, 2 | 4 | 8) && let Some(w) = whole(f, &rest[..next], bytes, what == What::Constants) {
                 best = Some((next, w));
             }
         }
@@ -189,12 +221,13 @@ fn whole(f: &Function, stores: &[Store], bytes: u32, constants: bool) -> Option<
 fn replace(f: &mut Function, b: Block, found: Vec<(Vec<InstId>, InstId, Whole)>) {
     let mut gone: FxHashSet<InstId> = FxHashSet::default();
     let mut after: FxHashMap<InstId, Vec<InstId>> = FxHashMap::default();
+    let mut new_zeros: Option<(InstId, Value)> = None;
     for (stores, last, whole) in found {
         let span = f.spans[stores[0]];
         let Inst::Store(_, p, off, m) = f.insts[stores[0]].op else { unreachable!() };
         let mem = shared(f, &stores, m.align_log2);
         let bytes = stores.iter().map(|i| if let Inst::Store(v, ..) = f.insts[*i].op { f.ty(v).bytes() } else { 0 }).sum();
-        let ty = Type::int_of_bytes(bytes);
+        let ty = if bytes > 8 { Type::I64.vec(2) } else { Type::int_of_bytes(bytes) };
         let new = after.entry(last).or_default();
         let mut make = |f: &mut Function, op: Inst, ty: Type| {
             let i = f.make_inst(op, &[ty], span);
@@ -203,6 +236,13 @@ fn replace(f: &mut Function, b: Block, found: Vec<(Vec<InstId>, InstId, Whole)>)
         };
         let value = match whole {
             Whole::Constant(c) => make(f, Inst::Iconst(ty, c), ty),
+            Whole::Zeros if new_zeros.is_some_and(|(at, _)| at == last) => new_zeros.unwrap().1,
+            Whole::Zeros => {
+                let c = f.consts.push(vec![0; ROW as usize].into());
+                let v = make(f, Inst::Vconst(ty, c), ty);
+                new_zeros = Some((last, v));
+                v
+            }
             Whole::Cut { from, first, bytes, swapped } => {
                 let (all, cut) = (f.ty(from), Type::int_of_bytes(bytes));
                 let mut v = from;

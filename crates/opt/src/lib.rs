@@ -100,6 +100,7 @@ impl Opts<'_> {
         o.level = var("DREAM_OPT_LEVEL").and_then(|l| l.parse().ok()).unwrap_or(o.level);
         o.verify = checks_itself();
         o.cpu = var("DREAM_CPU").and_then(|n| Cpu::named(&n)).unwrap_or(o.cpu);
+        o.small = var("DREAM_OPT_SMALL").is_some();
         o
     }
 }

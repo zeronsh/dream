@@ -33,6 +33,7 @@ pub const ALL: &[Pass] = &[
     bytes::JOIN_LOADS,
     pieces::JOIN_PIECES,
     pieces::JOIN_CONSTANTS,
+    pieces::JOIN_ZEROS,
     balance::BALANCE,
     balance::RESIDUES,
     pack::PACK,
@@ -179,6 +180,9 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
         b.run(keys::CARRY_KEYS);
     }
     b.run_all(LAST);
+    if pieces::stores_zeros(&b) {
+        b.run(pieces::JOIN_ZEROS);
+    }
     if b.f.sig.conv == Conv::Chain {
         b.run_all(&[control::PART_WAYS, control::CLEAN_CFG]);
     }
