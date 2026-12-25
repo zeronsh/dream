@@ -2,7 +2,7 @@ use dream_cpu::Cpu;
 use dream_interp::diff::*;
 use dream_interp::fuzz::Case;
 use dream_interp::rng::Rng;
-use dream_ir::{FuncId, Function, Module};
+use dream_ir::{FuncId, Function, Inst, Mem, Module};
 use dream_opt::{Opts, loops, optimize, optimize_with, pipeline};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -10,7 +10,7 @@ use std::time::Instant;
 #[global_allocator]
 static HEAP: dream_base::alloc::ThreadHeap = dream_base::alloc::ThreadHeap;
 
-const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|laws|corners|mutants|all COUNT [FIRST]";
+const USAGE: &str = "usage: optfuzz whole|loops|passes|all programs|kernels|edges|laws|rings|corners|mutants|all COUNT [FIRST]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,7 +38,7 @@ fn main() {
                 let turn = at / CHUNK;
                 for f in c.run(&|c| test(*kind, way, turn, c, &defined)) {
                     bad += 1;
-                    println!("{} {source} {} culprit: {}\n{f}\n", way.name, options(turn).cpu.name, culprit(*kind, way, turn, &f.reduced));
+                    println!("{} {source} {} culprit: {}\n{f}\n", way.name, options(turn, narrow).cpu.name, culprit(*kind, way, turn, &f.reduced));
                 }
                 at += n;
             }
@@ -57,8 +57,15 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
-const SOURCES: [(&str, Source); 6] =
-    [("laws", Source::Laws), ("programs", Source::Programs), ("kernels", Source::Kernels), ("edges", Source::Edges), ("corners", Source::Corners), ("mutants", Source::Mutants)];
+const SOURCES: [(&str, Source); 7] = [
+    ("laws", Source::Laws),
+    ("programs", Source::Programs),
+    ("kernels", Source::Kernels),
+    ("edges", Source::Edges),
+    ("rings", Source::Rings),
+    ("corners", Source::Corners),
+    ("mutants", Source::Mutants),
+];
 
 #[derive(Clone, Copy)]
 struct Way {
@@ -72,11 +79,13 @@ const WAYS: [Way; 3] = [
     Way { name: "passes", run: some_passes },
 ];
 
-fn options(turn: u64) -> Opts<'static> {
-    const CPUS: [&str; 6] = ["x86-64-v3", "znver5", "x86-64-v3", "apple-m1", "cortex-a72", "neoverse-v2"];
+fn options(turn: u64, narrow: bool) -> Opts<'static> {
+    const WIDE: [&str; 8] = ["x86-64-v3", "znver5", "x86-64-v3", "apple-m1", "cortex-a72", "neoverse-v2", "rva23", "rv64gc"];
+    const NARROW: [&str; 4] = ["wasm", "x86-64-v3", "wasm-relaxed", "wasm"];
+    let cpus = if narrow { &NARROW[..] } else { &WIDE };
     let mut o = Opts { verify: true, small: turn % 5 == 2, ..Opts::from_env() };
     if std::env::var_os("DREAM_CPU").is_none() {
-        o.cpu = Cpu::named(CPUS[turn as usize % CPUS.len()]).unwrap();
+        o.cpu = Cpu::named(cpus[turn as usize % cpus.len()]).unwrap();
     }
     o
 }
@@ -106,16 +115,38 @@ fn some_passes(m: &mut Module, seed: u64, opts: &Opts) {
     optimize_with(m, opts, &passes);
 }
 
+fn fitting(c: &Case, cpu: &Cpu) -> Option<Case> {
+    if cpu.has_vectors() {
+        return Some(c.clone());
+    }
+    let mut m = c.module.clone();
+    for f in m.bodies.iter_mut().flatten() {
+        for n in f.insts.iter_mut() {
+            match &mut n.op {
+                Inst::Digest(..) | Inst::Sha(..) => return None,
+                Inst::Load(.., m) | Inst::Store(.., m) => m.flags &= !Mem::VOLATILE,
+                _ => {}
+            }
+        }
+    }
+    m.without_vectors();
+    dream_ir::verify::module(&m).ok()?;
+    Some(Case { module: m, ..c.clone() })
+}
+
 fn test(source: Source, way: &Way, turn: u64, c: &Case, defined: &AtomicU64) -> Result<(), String> {
+    let opts = options(turn, c.module.narrow);
+    let Some(c) = &fitting(c, opts.cpu) else { return Ok(()) };
     let Ok(before) = source.expected(c) else { return Ok(()) };
     defined.fetch_add(1, Ordering::Relaxed);
     let mut m = c.module.clone();
-    (way.run)(&mut m, turn, &options(turn));
+    (way.run)(&mut m, turn, &opts);
     dream_ir::verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
     source.compare(&before, &m, c)
 }
 
 fn culprit(source: Source, way: &Way, turn: u64, c: &Case) -> String {
+    let Some(c) = &fitting(c, options(turn, c.module.narrow).cpu) else { return "none".into() };
     let step = |m: &Module, id: FuncId, _: &str, before: &Function, after: &Function| {
         let with = |f: &Function| {
             let mut m = m.clone();
@@ -124,7 +155,7 @@ fn culprit(source: Source, way: &Way, turn: u64, c: &Case) -> String {
         };
         source.compare(&run(&with(before), c.entry, &c.mem, FUZZ_LIMITS), &with(after), c)
     };
-    let opts = Opts { validate: Some(&step), ..options(turn) };
+    let opts = Opts { validate: Some(&step), ..options(turn, c.module.narrow) };
     match guarded("the optimizer", || (way.run)(&mut c.module.clone(), turn, &opts)) {
         Err(e) => e.lines().next().unwrap_or_default().to_string(),
         Ok(()) => format!("no single pass of `{}`", way.name),
