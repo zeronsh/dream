@@ -1,4 +1,5 @@
 use super::summarize::{term_weight, weight};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 const MAX_HEAD: u32 = 16;
@@ -19,16 +20,16 @@ fn targets(f: &Function, b: Block) -> Option<[Option<Block>; 2]> {
     }
 }
 
-fn block_size(f: &Function, b: Block) -> u32 {
-    f.blocks[b].insts.iter().map(|i| weight(&f.insts[*i].op)).sum::<u32>() + term_weight(&f.blocks[b].term)
+fn block_size(f: &Function, claims: &Claims, b: Block) -> u32 {
+    claims.work(f, b).map(|i| weight(&f.insts[i].op)).sum::<u32>() + term_weight(&f.blocks[b].term)
 }
 
-fn way_out(f: &Function, from: Block) -> Option<u32> {
+fn way_out(f: &Function, claims: &Claims, from: Block) -> Option<u32> {
     let (mut seen, mut size) = (vec![from], 0);
     let mut at = 0;
     while let Some(&b) = seen.get(at) {
         at += 1;
-        size += block_size(f, b);
+        size += block_size(f, claims, b);
         if size > MAX_HEAD {
             return None;
         }
@@ -47,12 +48,13 @@ fn way_out(f: &Function, from: Block) -> Option<u32> {
 fn may_be_repeated(f: &Function, b: Block) -> bool {
     f.blocks[b].insts.iter().all(|i| match f.insts[*i].op {
         Inst::Load(.., m) => !m.has(Mem::VOLATILE),
-        Inst::Check(..) => true,
+        Inst::Check(..) | Inst::Assume(_) => true,
         op => op.is_pure(),
     })
 }
 
 fn find(f: &Function) -> Option<Head> {
+    let claims = Claims::of(f);
     let mut found: Option<Head> = None;
     let (mut b, mut size) = (Function::ENTRY, 0);
     for _ in 0..MAX_TESTS {
@@ -60,12 +62,12 @@ fn find(f: &Function) -> Option<Head> {
         if !may_be_repeated(f, b) || then.block <= b || els.block <= b {
             break;
         }
-        let (slow_is_then, out) = match (way_out(f, then.block), way_out(f, els.block)) {
+        let (slow_is_then, out) = match (way_out(f, &claims, then.block), way_out(f, &claims, els.block)) {
             (Some(n), None) => (false, n),
             (None, Some(n)) => (true, n),
             _ => break,
         };
-        size += block_size(f, b) + out;
+        size += block_size(f, &claims, b) + out;
         if size > MAX_HEAD {
             break;
         }

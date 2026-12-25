@@ -1,9 +1,10 @@
 use crate::cfg::reverse_postorder;
+use crate::claims::Claims;
 use crate::*;
 
 impl Function {
     pub fn live_insts(&self) -> usize {
-        self.blocks.iter().map(|b| b.insts.len() + 1).sum()
+        Claims::of(self).live(self)
     }
 
     pub fn map_targets(&mut self, b: Block, mut f: impl FnMut(Target) -> Target) {

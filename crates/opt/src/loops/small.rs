@@ -55,7 +55,7 @@ pub fn run(f: &mut Function, k: &mut Known) -> bool {
 fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
     let shape = n.shape[top].as_ref()?;
     let blocks = &n.loops.loops[top].blocks;
-    let size: usize = blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+    let size: usize = n.size(f, top);
     if size > MAX_SIZE || blocks.len() > MAX_BLOCKS || n.cold.contains(shape.header.0 as usize) {
         return None;
     }

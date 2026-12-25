@@ -195,7 +195,7 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
         for l in n.loops.loops.ids() {
             let Some(shape) = &n.shape[l] else { continue };
             let lp = &n.loops.loops[l];
-            let size: usize = lp.blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+            let size: usize = n.size(f, l);
             if !shape.innermost || skip.contains(&shape.header) || n.cold.contains(shape.header.0 as usize) || size > SPLIT_SIZE || lp.blocks.len() > SPLIT_BLOCKS {
                 continue;
             }

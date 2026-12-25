@@ -5,6 +5,7 @@ use crate::fold;
 use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet, List};
 use dream_ir::cfg::Cfg;
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 const FARTHEST: usize = 48;
@@ -204,6 +205,7 @@ fn note_facts(f: &Function, op: Inst, b: Block, known: &mut Most) {
 
 struct Join<'a> {
     f: &'a mut Function,
+    claims: Claims,
     cfg: &'a Cfg,
     known: Most,
     passed: Passed,
@@ -268,7 +270,7 @@ impl Join<'_> {
 
     fn group(&self, home: Block, b: Block, first: Guard) -> Option<Group> {
         let mut same = vec![first];
-        for (at, i) in self.f.blocks[b].insts.iter().enumerate().skip(first.at + 1).take(FARTHEST) {
+        for (at, i) in self.f.blocks[b].insts.iter().enumerate().skip(first.at + 1).filter(|(_, i)| !self.claims.has(**i)).take(FARTHEST) {
             if !may_lie_between(&self.f.insts[*i].op) {
                 break;
             }
@@ -414,7 +416,7 @@ fn run(body: &mut Body) -> Change {
         return Change::None;
     }
     let cfg = body.cfg();
-    let mut j = Join { f: &mut body.f, cfg: &cfg, known: Most::default(), passed: Passed::default(), changed: false };
+    let mut j = Join { claims: Claims::of(&body.f), f: &mut body.f, cfg: &cfg, known: Most::default(), passed: Passed::default(), changed: false };
     for &b in &cfg.rpo {
         if !j.f.blocks[b].cold {
             j.block(b);

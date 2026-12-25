@@ -1,5 +1,6 @@
 use crate::pm::{Body, Change, Pass};
 use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 pub const JOIN_STORES: Pass = Pass { name: "join-stores", run };
@@ -9,9 +10,10 @@ const MOST_AFTER: usize = 16;
 
 fn run(body: &mut Body) -> Change {
     let (cfg, loops) = (body.cfg(), body.loops());
+    let claims = Claims::of(&body.f);
     let mut changed = false;
     for &b in &cfg.rpo {
-        while meets(&body.f, &cfg, &loops, b) && join(&mut body.f, b, &cfg.preds[b]) {
+        while meets(&body.f, &claims, &cfg, &loops, b) && join(&mut body.f, &claims, b, &cfg.preds[b]) {
             changed = true;
         }
     }
@@ -20,27 +22,28 @@ fn run(body: &mut Body) -> Change {
 
 pub fn has_work(body: &mut Body) -> bool {
     let (cfg, loops) = (body.cfg(), body.loops());
-    cfg.rpo.iter().any(|b| meets(&body.f, &cfg, &loops, *b))
+    let claims = Claims::of(&body.f);
+    cfg.rpo.iter().any(|b| meets(&body.f, &claims, &cfg, &loops, *b))
 }
 
-fn meets(f: &Function, cfg: &Cfg, loops: &Loops, b: Block) -> bool {
+fn meets(f: &Function, claims: &Claims, cfg: &Cfg, loops: &Loops, b: Block) -> bool {
     let ways = &cfg.preds[b];
     let inner = loops.of[b].is_some() && loops.loops[loops.of[b]].header != b;
     inner
         && !f.blocks[b].cold
         && (2..=MOST_WAYS).contains(&ways.len())
-        && ways.iter().all(|p| matches!(f.blocks[*p].term, Term::Jump(_)) && !f.blocks[*p].cold && loops.of[*p] == loops.of[b] && last_store(f, *p).is_some())
+        && ways.iter().all(|p| matches!(f.blocks[*p].term, Term::Jump(_)) && !f.blocks[*p].cold && loops.of[*p] == loops.of[b] && last_store(f, claims, *p).is_some())
 }
 
-fn last_store(f: &Function, b: Block) -> Option<usize> {
+fn last_store(f: &Function, claims: &Claims, b: Block) -> Option<usize> {
     let insts = &f.blocks[b].insts;
     let quiet = |i: InstId| f.insts[i].op.is_pure() || matches!(f.insts[i].op, Inst::Nop | Inst::Assume(_) | Inst::Valid(..));
-    let k = (insts.len().saturating_sub(MOST_AFTER)..insts.len()).rev().find(|k| !quiet(insts[*k]))?;
+    let k = (0..insts.len()).rev().filter(|k| !claims.has(insts[*k])).take(MOST_AFTER).find(|k| !quiet(insts[*k]))?;
     matches!(f.insts[insts[k]].op, Inst::Store(..)).then_some(k)
 }
 
-fn join(f: &mut Function, b: Block, ways: &[Block]) -> bool {
-    let Some(found) = ways.iter().map(|p| last_store(f, *p).map(|k| (*p, k))).collect::<Option<Vec<_>>>() else { return false };
+fn join(f: &mut Function, claims: &Claims, b: Block, ways: &[Block]) -> bool {
+    let Some(found) = ways.iter().map(|p| last_store(f, claims, *p).map(|k| (*p, k))).collect::<Option<Vec<_>>>() else { return false };
     let store = |f: &Function, (p, k): (Block, usize)| match f.insts[f.blocks[p].insts[k]].op {
         Inst::Store(v, at, off, m) => (v, at, off, m),
         _ => unreachable!(),

@@ -107,7 +107,7 @@ impl<'a> Simplifier<'a> {
             }
             f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
         }
-        let live = f.live_insts();
+        let live = cfg.rpo.iter().map(|b| f.blocks[*b].insts.len() + 1).sum();
         Simplifier {
             cx,
             m: cx.m,

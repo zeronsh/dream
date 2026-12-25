@@ -1,6 +1,7 @@
 use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 pub const JOIN_NESTS: Pass = Pass { name: "join-nests", run };
@@ -16,7 +17,9 @@ fn run(body: &mut Body) -> Change {
             break;
         }
         let cfg = body.cfg();
-        let Some((outer, inner)) = loops.loops.ids().find_map(|l| Some((loops.loops[l].header, continued(&body.f, &cfg, &loops, l)?))) else { break };
+        let claims = Claims::such(&body.f, |b, _| loops.of[b].is_some() && loops.loops[loops.of[b]].header == b);
+        let Some((outer, inner)) = loops.loops.ids().find_map(|l| Some((loops.loops[l].header, continued(&body.f, &claims, &cfg, &loops, l)?))) else { break };
+        claims.forget(&mut body.f);
         join(&mut body.f, &cfg, outer, inner);
         body.invalidate(Change::Cfg);
         changed = true;
@@ -24,10 +27,10 @@ fn run(body: &mut Body) -> Change {
     Change::cfg(changed)
 }
 
-fn continued(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Block> {
+fn continued(f: &Function, claims: &Claims, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Block> {
     let h = loops.loops[l].header;
     let Term::Jump(t) = f.blocks[h].term else { return None };
-    if !f.blocks[h].insts.is_empty() || t.block == h {
+    if claims.size(f, &[h]) > 0 || t.block == h {
         return None;
     }
     let inner = loops.loops.ids().find(|i| loops.loops[*i].parent == l && loops.loops[*i].header == t.block)?;

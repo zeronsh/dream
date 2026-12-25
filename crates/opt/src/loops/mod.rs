@@ -25,8 +25,10 @@ pub mod ways;
 use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashSet;
 use dream_cpu::Cpu;
-use dream_ir::{Function, Module};
+use dream_ir::claims::Claims;
+use dream_ir::{Block, Function, Inst, InstId, Module, Value};
 use known::Known;
+use scev::Scev;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
 pub const PART: Pass = Pass { name: "part-loops", run: |b| {
@@ -112,8 +114,42 @@ fn small(b: &mut Body, k: &mut Known) -> bool {
     c | canon::simplify(f, k)
 }
 
+fn forget_claims(f: &mut Function, k: &mut Known) -> bool {
+    let n = k.nest(f);
+    if n.facts.is_empty() || n.loops.loops.is_empty() {
+        return false;
+    }
+    let chosen = |b: Block| n.loops.of[b].is_some() && n.loops.loops[n.loops.of[b]].header != b;
+    let mut carried: Vec<Value> = n.cfg.rpo.iter().filter(|b| chosen(**b)).flat_map(|b| &f.blocks[*b].params).copied().collect();
+    let mut s = Scev::new(f, &n);
+    for l in n.loops.loops.ids() {
+        s.focus(l);
+        for &p in &f.blocks[n.loops.loops[l].header].params {
+            let steps = s.poly(p).split_iter(l).is_some_and(|(start, step)| n.invariant(l, &start) && n.invariant(l, &step));
+            if !steps {
+                carried.push(p);
+            }
+        }
+    }
+    let mut bends = |b: Block, i: InstId| {
+        let (l, Inst::Assume(c)) = (n.loops.of[b], f.insts[i].op) else { return false };
+        let Some(Inst::Cmp(_, x, y)) = f.def_inst(c).filter(|_| l.is_some()) else { return false };
+        s.focus(l);
+        let made = |v: &&Value| !matches!(f.def_inst(**v), Some(Inst::Load(..)));
+        [x, y].iter().filter(made).any(|v| s.poly(*v).split_iter(l).is_none_or(|(start, step)| !n.invariant(l, &start) || !n.invariant(l, &step)))
+    };
+    let about = Claims::about(f, &carried);
+    let claims = Claims::such(f, |b, i| about.has(i) || bends(b, i));
+    let changed = claims.forget(f);
+    if changed {
+        k.insts();
+    }
+    changed
+}
+
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
+    c |= forget_claims(f, k);
     c |= room::run(f, k, m);
     c |= shares::run(f, k);
     c |= small::run(f, k);

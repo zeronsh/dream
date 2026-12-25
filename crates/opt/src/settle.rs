@@ -3,7 +3,9 @@ use crate::pm::{Body, Change, Pass};
 use crate::states::{condition, eval, taken, targets};
 use dream_base::{BitSet, FxHashMap};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::claims::Claims;
 use dream_ir::*;
+use std::cell::OnceCell;
 
 pub const SETTLE_STATES: Pass = Pass { name: "settle-states", run };
 
@@ -18,7 +20,8 @@ fn run(body: &mut Body) -> Change {
             break;
         }
         let cfg = body.cfg();
-        let Some(plan) = loops.loops.ids().find_map(|l| plan(&body.f, &cfg, &loops, l)) else { break };
+        let claims = OnceCell::new();
+        let Some(plan) = loops.loops.ids().find_map(|l| plan(&body.f, &claims, &cfg, &loops, l)) else { break };
         apply(&mut body.f, &cfg, &plan);
         body.invalidate(Change::Cfg);
         changed = true;
@@ -40,7 +43,7 @@ struct Plan {
     edges: Vec<Edge>,
 }
 
-fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
+fn plan(f: &Function, claims: &OnceCell<Claims>, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
     let header = loops.loops[l].header;
     let params = &f.blocks[header].params;
     if params.is_empty() || cfg.preds[header].iter().any(|p| matches!(f.blocks[*p].term, Term::Invoke { .. })) {
@@ -65,7 +68,7 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
             inside.insert(v.0 as usize);
         });
     }
-    let look = Look { f, cfg, params, inside: &inside };
+    let look = Look { f, cfg, claims, params, inside: &inside };
     'blocks: for &b in &loops.loops[l].blocks {
         let Some(c) = condition(f, b).filter(|c| constant(f, *c).is_none()) else { continue };
         let chosen: Vec<Option<Target>> = known.iter().map(|env| eval(f, env, c, 0).map(|k| taken(f, f.blocks[b].term, c, k))).collect();
@@ -101,6 +104,7 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Plan> {
 }
 
 struct Look<'a> {
+    claims: &'a OnceCell<Claims>,
     f: &'a Function,
     cfg: &'a Cfg,
     params: &'a [Value],
@@ -109,9 +113,10 @@ struct Look<'a> {
 impl Look<'_> {
     fn meeting(&self, from: Block, arm: Target) -> Option<Block> {
         let bd = &self.f.blocks[arm.block];
-        let light = |i: &InstId| matches!(self.f.insts[*i].op, Inst::Valid(..)) || self.f.insts[*i].count == 1 && self.f.insts[*i].op.is_pure() && !self.f.insts[*i].op.may_ub();
+        let claims = || self.claims.get_or_init(|| Claims::of(self.f));
+        let light = |i: &InstId| claims().has(*i) || matches!(self.f.insts[*i].op, Inst::Valid(..)) || self.f.insts[*i].count == 1 && self.f.insts[*i].op.is_pure() && !self.f.insts[*i].op.may_ub();
         match bd.term {
-            Term::Jump(t) if self.cfg.preds[arm.block] == [from] && bd.params.is_empty() && bd.insts.len() <= MAX_ARM && bd.insts.iter().all(light) => Some(t.block),
+            Term::Jump(t) if self.cfg.preds[arm.block] == [from] && bd.params.is_empty() && claims().size(self.f, &[arm.block]) <= MAX_ARM && bd.insts.iter().all(light) => Some(t.block),
             _ => None,
         }
     }

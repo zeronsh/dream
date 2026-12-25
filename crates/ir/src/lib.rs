@@ -2,6 +2,7 @@
 pub mod blocks;
 pub mod build;
 pub mod cfg;
+pub mod claims;
 pub mod compact;
 pub mod edit;
 pub mod entries;

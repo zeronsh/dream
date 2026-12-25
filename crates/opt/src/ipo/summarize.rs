@@ -6,6 +6,7 @@ use crate::loops::{canon, licm::finite, scev::Scev};
 use crate::pm::Body;
 use crate::summary::{Codes, Summary, Touch};
 use dream_ir::cfg::Cfg;
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 pub const MAX_INLINE_SIZE: u32 = 500;
@@ -205,15 +206,16 @@ fn calls_unfinished(body: &Body) -> bool {
 }
 
 fn measure(f: &Function) -> Cost {
+    let claims = Claims::of(f);
     let entry = &f.blocks[Function::ENTRY].params;
-    let mut c = Cost { size: 0, live: f.live_insts(), gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false, head: heads::size(f), ways: None };
+    let mut c = Cost { size: 0, live: claims.live(f), gains: vec![Gain::default(); entry.len()], slot_bytes: f.slots.iter().map(|s| s.size as u64).sum(), recursive: false, head: heads::size(f), ways: None };
     let mut from: Vec<u32> = vec![u32::MAX; f.values.len()];
     entry.iter().enumerate().for_each(|(k, v)| from[v.0 as usize] = k as u32);
     let mut escaped = vec![false; entry.len()];
     let mut sizes = Vec::with_capacity(f.blocks.len());
-    for bd in f.blocks.iter() {
+    for (b, bd) in f.blocks.iter_enumerated() {
         let mut size = 0;
-        for &i in &bd.insts {
+        for i in claims.work(f, b) {
             let node = &f.insts[i];
             size += weight(&node.op);
             let mut gain = |v: Value, g: Gain| {

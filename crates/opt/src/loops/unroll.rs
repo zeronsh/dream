@@ -5,6 +5,7 @@ use crate::clone::Cloner;
 use dream_base::{FxHashMap, FxHashSet};
 use dream_cpu::{Arch, Cpu, Kind, Width};
 use dream_ir::cfg::LoopId;
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 const FULL_SIZE: usize = 128;
@@ -28,8 +29,9 @@ const TURNED_SIZE: usize = 400;
 const WORTH_HANDED: usize = 25;
 const FRESH_CLASSES: usize = 256;
 
-fn weight(f: &Function, i: InstId) -> usize {
+fn weight(f: &Function, claims: &Claims, i: InstId) -> usize {
     match f.insts[i].op {
+        _ if claims.has(i) => 0,
         Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::Addr { .. } | Inst::SlotAddr(..) | Inst::GlobalAddr(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Nop | Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
         Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) => 8,
         Inst::Ck(..) => 2,
@@ -168,7 +170,8 @@ pub fn full_on_a_card(f: &mut Function, k: &mut Known) -> bool {
 
 pub fn size(f: &Function) -> usize {
     let is_gone = |b: &&BlockData| b.insts.is_empty() && matches!(b.term, Term::Unreachable);
-    f.blocks.iter().filter(|b| !is_gone(b)).map(|b| 1 + b.insts.iter().map(|i| weight(f, *i)).sum::<usize>()).sum()
+    let claims = Claims::of(f);
+    f.blocks.iter().filter(|b| !is_gone(b)).map(|b| 1 + b.insts.iter().map(|i| weight(f, &claims, *i)).sum::<usize>()).sum()
 }
 
 pub fn has_known_turns(f: &Function, known: &mut Known) -> bool {
@@ -219,7 +222,7 @@ fn slanted(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, us
     if !blocks.iter().all(plain) {
         return None;
     }
-    let size = |of: LoopId| -> usize { blocks.iter().filter(|b| n.loops.of[**b] == of).flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, *i)).sum() };
+    let size = |of: LoopId| -> usize { blocks.iter().filter(|b| n.loops.of[**b] == of).flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, &n.claims, *i)).sum() };
     let (at, turns) = shape.exits.iter().filter_map(|e| Some((e.0, s.exit_trip(l, e.0)?.known?))).min_by_key(|t| t.1)?;
     if !(2..=MAX_COPIES).contains(&turns) {
         return None;
@@ -356,7 +359,7 @@ pub fn full_up_to(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) ->
 pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
     let shape = n.shape[l].as_ref()?;
     let blocks = &n.loops.loops[l].blocks;
-    let size: usize = blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, *i)).sum();
+    let size: usize = blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, &n.claims, *i)).sum();
     if size * 2 > MOST_TURNS_SIZE || !is_plain(f, blocks) {
         return None;
     }
@@ -378,7 +381,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             }
             let is_rare = f.attrs.cold || n.cold.contains(shape.header.0 as usize);
             let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);
-            let size: usize = insts().map(|i| weight(f, *i)).sum();
+            let size: usize = insts().map(|i| weight(f, &n.claims, *i)).sum();
             if size > FULL_VECTOR_SIZE && !matches!(f.blocks[shape.latch].term, Term::Br { .. }) {
                 continue;
             }
@@ -433,7 +436,7 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
         Inst::Un(UnOp::FSqrt, a) => if f.ty(a).bytes() == 8 { Kind::FSqrtS64 } else { Kind::FSqrt32 },
         Inst::Un(UnOp::Popcnt, _) => Kind::Popcnt,
         Inst::Digest(DigestOp::ExtractBits | DigestOp::DepositBits, ..) => Kind::Pdep,
-        _ => return weight(f, i),
+        _ => return weight(f, &Claims::default(), i),
     };
     cpu.latency(k, Width::B16) as usize
 }
@@ -480,7 +483,7 @@ fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize, j
 
 pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool {
     let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied());
-    let size: usize = insts().map(|i| weight(f, i)).sum();
+    let size: usize = insts().map(|i| weight(f, &n.claims, i)).sum();
     let critical = growth_per_turn(f, n, l, cpu, 2, usize::max);
     critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !insts().any(|i| matches!(f.insts[i].op, Inst::Call(..)))
 }
@@ -535,7 +538,7 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..) | Inst::Ck(..))) {
         return 1;
     }
-    let size: usize = insts.iter().map(|i| weight(f, *i)).sum();
+    let size: usize = insts.iter().map(|i| weight(f, &n.claims, *i)).sum();
     if parts == 4 && size > BRANCHING_TURN {
         return 1;
     }

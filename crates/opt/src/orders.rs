@@ -3,6 +3,7 @@ use crate::fold;
 use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashMap;
 use dream_ir::cfg::Cfg;
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 pub const JOIN_ORDERS: Pass = Pass { name: "join-orders", run };
@@ -60,6 +61,7 @@ struct Path {
 
 struct Walk<'a> {
     f: &'a Function,
+    claims: &'a Claims,
     cfg: &'a Cfg,
     signs: &'a FxHashMap<Pair, Option<bool>>,
     home: &'a FxHashMap<Value, Block>,
@@ -166,7 +168,7 @@ impl Walk<'_> {
     fn enters(&self, b: Block, path: &Path) -> bool {
         let bd = &self.f.blocks[b];
         let passes = |i: &InstId| self.f.insts[*i].op.is_pure() || matches!(self.f.insts[*i].op, Inst::Assume(_) | Inst::Valid(..) | Inst::Nop);
-        !path.blocks.contains(&b) && !bd.cold && bd.insts.len() <= MAX_INSTS && !self.cfg.dominates(b, self.from) && bd.insts.iter().all(passes)
+        !path.blocks.contains(&b) && !bd.cold && self.claims.size(self.f, &[b]) <= MAX_INSTS && !self.cfg.dominates(b, self.from) && bd.insts.iter().all(passes)
     }
     fn walk(&mut self, t: Target, mut path: Path, mut stops: Vec<Exit>) -> Tree {
         let args: Option<Vec<Value>> = self.f.vals[t.args].iter().map(|v| self.resolve(*v, &path)).collect();
@@ -424,6 +426,7 @@ fn run(body: &mut Body) -> Change {
         }
     }
     let cfg = body.cfg();
+    let claims = Claims::of(&body.f);
     let mut taken: FxHashMap<Block, Block> = FxHashMap::default();
     let mut renamed: FxHashMap<Value, (Block, Value)> = FxHashMap::default();
     let mut users = None;
@@ -434,7 +437,7 @@ fn run(body: &mut Body) -> Change {
             continue;
         }
         let Term::Br { cond, then, els, .. } = f.blocks[b].term else { unreachable!() };
-        let mut w = Walk { f, cfg: &cfg, signs: &signs, home: &home, from: b, region: vec![], steps: 0 };
+        let mut w = Walk { f, cfg: &cfg, claims: &claims, signs: &signs, home: &home, from: b, region: vec![], steps: 0 };
         let tree = w.branch(cond, then, els, Path { level: true, ..Path::default() }, vec![]);
         let Tree::Order { sides, .. } = &tree else { continue };
         let (Tree::Leaf(yes), Tree::Leaf(no)) = (&sides[0], &sides[2]) else { continue };

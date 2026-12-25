@@ -58,7 +58,7 @@ pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
 fn push(s: &Scev, l: LoopId, m: &Module) -> Option<Push> {
     let shape = s.n.shape[l].as_ref().filter(|x| x.innermost && x.exits.len() == 1 && x.exits[0].0 == x.latch)?;
     let (f, blocks) = (s.f, &s.n.loops.loops[l].blocks);
-    if s.n.cold.contains(shape.header.0 as usize) || blocks.len() > MAX_BLOCKS || blocks.iter().map(|b| f.blocks[*b].insts.len()).sum::<usize>() > MAX_SIZE {
+    if s.n.cold.contains(shape.header.0 as usize) || blocks.len() > MAX_BLOCKS || s.n.size(f, l) > MAX_SIZE {
         return None;
     }
     let grown = |b: Block| match f.blocks[b].insts[..] {

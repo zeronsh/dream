@@ -6,6 +6,7 @@ use crate::summary::{Summary, Touch};
 use dream_base::{BitSet, FxHashMap, List, Span, par};
 use dream_cpu::Arch;
 use dream_ir::cfg::Cfg;
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 const MAX_CELLS: usize = 4;
@@ -88,8 +89,9 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
     let entry = &f.blocks[Function::ENTRY].params;
     let own = |c: Callee| c == Callee::Func(id);
     let mut out = Scan { sites: vec![], dead: 0, cells: vec![], rets: vec![Seen::Never; f.sig.rets.len()], tail_calls: false };
-    for bd in f.blocks.iter() {
-        for &i in &bd.insts {
+    let claims = Claims::of(f);
+    for (b, bd) in f.blocks.iter_enumerated() {
+        for i in claims.work(f, b) {
             match f.insts[i].op {
                 Inst::Call(c, l) if own(c) => f.vals[l].iter().enumerate().filter(|(k, v)| entry[*k] != **v).for_each(|(_, v)| {
                     used.insert(v.0 as usize);
@@ -702,6 +704,28 @@ impl Edit<'_> {
     }
 }
 
+fn forget_what_is_dropped(f: &mut Function, own: Option<&Change>, changes: &[Option<&Change>]) {
+    let mut gone: Vec<Value> = vec![];
+    if let Some(c) = own {
+        gone.extend(f.blocks[Function::ENTRY].params.iter().zip(&c.params).filter(|p| *p.1 == Fate::Drop).map(|p| *p.0));
+    }
+    let rets = |c: Callee| if let Callee::Func(g) = c { changes[g.0 as usize].map_or(&[][..], |c| &c.rets) } else { &[] };
+    let mut drop = |values: &mut dyn Iterator<Item = Value>, c: Callee| gone.extend(values.zip(rets(c)).filter(|r| *r.1 == Ret::Drop).map(|r| r.0));
+    for bd in f.blocks.iter() {
+        for i in &bd.insts {
+            if let Inst::Call(c, _) = f.insts[*i].op {
+                drop(&mut f.insts[*i].results(), c);
+            }
+        }
+        if let Term::Invoke { callee, ok, .. } = bd.term {
+            drop(&mut f.blocks[ok.block].params.iter().copied(), callee);
+        }
+    }
+    if !gone.is_empty() {
+        Claims::about(f, &gone).forget(f);
+    }
+}
+
 pub fn apply(f: &mut Function, id: FuncId, changes: &[Option<&Change>]) -> bool {
     let affected = |c: Callee| matches!(c, Callee::Func(g) if changes[g.0 as usize].is_some());
     let own = changes[id.0 as usize];
@@ -711,6 +735,7 @@ pub fn apply(f: &mut Function, id: FuncId, changes: &[Option<&Change>]) -> bool 
     if own.is_none() && !calls {
         return false;
     }
+    forget_what_is_dropped(f, own, changes);
     let mut e = Edit { f, repl: FxHashMap::default(), front: vec![] };
     if calls {
         e.sites(changes);

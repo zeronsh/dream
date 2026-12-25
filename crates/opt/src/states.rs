@@ -7,6 +7,7 @@ use crate::vec::Costs;
 use crate::{fold, ssa};
 use dream_base::{BitSet, FxHashMap, List};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 use std::rc::Rc;
 
@@ -367,7 +368,8 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, way: Way, given: &Giv
     if way == Way::Known && entries.iter().all(|e| x.nodes[e.2].env.is_empty()) {
         return None;
     }
-    let size = |b: Block| f.blocks[b].insts.len() + 1;
+    let claims = Claims::of(f);
+    let size = |b: Block| claims.size(f, &[b]) + 1;
     let whole = lp.blocks.iter().map(|b| size(*b)).sum::<usize>();
     let limit = if way == Way::Direct { whole + whole / 2 + DIRECT_GROWTH } else { whole * 2 + MAX_GROWTH };
     let (mut done, mut total) = (0, 0);

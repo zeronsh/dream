@@ -67,7 +67,7 @@ fn candidate(s: &mut Scev, l: LoopId) -> Option<Work> {
     let (f, n) = (s.f, s.n);
     let shape = n.shape[l].as_ref().filter(|x| x.innermost && !n.cold.contains(x.header.0 as usize))?;
     let blocks = &n.loops.loops[l].blocks;
-    let size: usize = blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+    let size: usize = n.size(f, l);
     let insts = || blocks.iter().flat_map(|b| &f.blocks[*b].insts).copied();
     if size > MOST_SIZE || blocks.len() > MOST_BLOCKS || !insts().any(|i| matches!(f.insts[i].op, Inst::Check(c, _) if place_of(s, l, c).is_some())) {
         return None;

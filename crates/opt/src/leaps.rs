@@ -2,6 +2,7 @@ use crate::pm::{Body, Change, Pass};
 use crate::simplify::is_leaf;
 use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 pub const LEAP: Pass = Pass { name: "leap", run };
@@ -18,7 +19,18 @@ fn run(body: &mut Body) -> Change {
             break;
         }
         let cfg = body.cfg();
-        let Some(leap) = loops.loops.ids().find_map(|l| countdown(&body.f, &cfg, &loops, l)) else { break };
+        let Some(leap) = loops.loops.ids().find_map(|l| {
+            if !may_count_down(&body.f, &loops, l) {
+                return None;
+            }
+            let claims = Claims::such(&body.f, |b, _| loops.contains(l, b));
+            if claims.are_none() {
+                return countdown(&body.f, &cfg, &loops, l);
+            }
+            let mut plain = body.f.clone();
+            claims.forget(&mut plain);
+            countdown(&plain, &cfg, &loops, l).inspect(|_| body.f = plain)
+        }) else { break };
         apply(&mut body.f, &cfg, &leap);
         body.invalidate(Change::Cfg);
         changed = true;
@@ -67,6 +79,15 @@ fn guard(f: &Function, loops: &Loops, l: LoopId, b: Block) -> Option<(Guard, Tar
     };
     let place = params.iter().position(|p| *p == at)?;
     end.is_none_or(|v| !defined_in(f, loops, l, v)).then_some((Guard { place, end, signed }, stays, leaves))
+}
+
+fn may_count_down(f: &Function, loops: &Loops, l: LoopId) -> bool {
+    let header = loops.loops[l].header;
+    let waits = |b: &Block| match f.blocks[*b].term {
+        Term::Br { cond, .. } => matches!(f.def_inst(cond), Some(Inst::Cmp(Cc::Eq | Cc::Ne, x, z)) if f.as_iconst(z) == Some(0) && f.blocks[header].params.contains(&x)),
+        _ => false,
+    };
+    loops.loops[l].blocks.iter().any(waits) && guard(f, loops, l, header).is_some()
 }
 
 fn countdown(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<Leap> {

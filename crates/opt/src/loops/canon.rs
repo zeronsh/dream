@@ -3,6 +3,7 @@ use super::known::Known;
 use crate::clone::Cloner;
 use dream_base::{BitSet, FxHashMap, IndexVec, List};
 use dream_ir::cfg::{Cfg, Edges, LoopId, Loops};
+use dream_ir::claims::Claims;
 use std::rc::Rc;
 use dream_ir::*;
 
@@ -282,6 +283,7 @@ impl Canon<'_> {
         steps(x) && fixed(y) || steps(y) && fixed(x)
     }
     fn rotate(&mut self) {
+        let claims = Claims::of(self.f);
         let mut home: FxHashMap<Value, u32> = FxHashMap::default();
         let mut fixes: Vec<(Block, Block, Vec<(Value, Value)>)> = vec![];
         for id in self.loops.loops.ids() {
@@ -297,8 +299,8 @@ impl Canon<'_> {
                 continue;
             }
             let Term::Jump(entry) = self.f.blocks[pre].term else { continue };
-            let live = self.f.blocks[h].insts.iter().filter(|i| self.f.insts[**i].op != Inst::Nop);
-            if live.clone().count() > ROTATE_LIMIT || live.clone().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Privileged(..))) {
+            let live: Vec<InstId> = claims.work(self.f, h).filter(|i| self.f.insts[*i].op != Inst::Nop).collect();
+            if live.len() > ROTATE_LIMIT || live.iter().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Privileged(..))) {
                 continue;
             }
             if self.preds.of(body).len() != 1 {

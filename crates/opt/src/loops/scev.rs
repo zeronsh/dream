@@ -3,6 +3,7 @@ use super::known::Callees;
 use super::poly::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,6 +25,7 @@ pub struct Nest {
     pub facts: Vec<(Block, Value)>,
     pub valid: Vec<(Block, Value, Value, u32)>,
     pub cold: BitSet,
+    pub claims: Claims,
     pub callees: Rc<Callees>,
     trips: RefCell<FxHashMap<(LoopId, Block), Option<Trip>>>,
     entry: RefCell<FxHashMap<LoopId, Rc<Vec<Fact>>>>,
@@ -75,7 +77,10 @@ impl Nest {
             }
         }
         let cold = cold_blocks(f, &cfg);
-        Nest { cfg, loops, shape, home, facts, valid, cold, callees, trips: RefCell::default(), entry: RefCell::default() }
+        Nest { cfg, loops, shape, home, facts, valid, cold, claims: Claims::of(f), callees, trips: RefCell::default(), entry: RefCell::default() }
+    }
+    pub fn size(&self, f: &Function, l: LoopId) -> usize {
+        self.claims.size(f, &self.loops.loops[l].blocks)
     }
     fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
         let ps = &cfg.preds[header];

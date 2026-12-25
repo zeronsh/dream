@@ -5,6 +5,7 @@ use crate::ipo::summarize::classify;
 use crate::pm::{Body, Change, Pass};
 use dream_asm::Template;
 use dream_base::{FxHashMap, List, Span};
+use dream_ir::claims::Claims;
 use dream_ir::*;
 
 pub const TAIL_RECURSION: Pass = Pass { name: "tail-recursion", run: loop_back };
@@ -117,6 +118,17 @@ fn combined(f: &Function, b: Block) -> Option<Site> {
     (pending.adds.last() == Some(last) && hands_back(f, b, &mut results, 1, false, MAX_HOPS)).then_some(Site { block: b, callee, args, pending: Some(pending) })
 }
 
+fn goes_to_the_end(f: &Function, mut b: Block) -> bool {
+    (0..=MAX_HOPS).any(|_| match f.blocks[b].term {
+        Term::Ret(_) | Term::Fail(_) | Term::TailCall(..) => true,
+        Term::Jump(t) => {
+            b = t.block;
+            false
+        }
+        _ => false,
+    })
+}
+
 fn sites(body: &mut Body, wanted: impl Fn(&Site) -> bool) -> Vec<Site> {
     let cfg = body.cfg();
     let mut found: Vec<Site> = cfg.rpo.iter().filter_map(|b| site(&body.f, body.cx.m, *b)).filter(wanted).collect();
@@ -162,12 +174,13 @@ fn loop_back(body: &mut Body) -> Change {
     if !body.f.sig.conv.is_own() {
         return Change::None;
     }
+    let claims = Claims::such(&body.f, |b, _| goes_to_the_end(&body.f, b));
+    let whole = (!claims.are_none()).then(|| body.f.clone());
+    claims.forget(&mut body.f);
     let found = sites(body, |s| s.callee == Callee::Func(id));
-    if found.is_empty() {
-        return Change::None;
-    }
     let promised = body.f.sig.params.iter().any(|p| p.has(Param::NOALIAS) || p.has(Param::READONLY));
-    if promised && found.iter().any(|s| matches!(body.f.blocks[s.block].term, Term::TailCall(..))) {
+    if found.is_empty() || promised && found.iter().any(|s| matches!(body.f.blocks[s.block].term, Term::TailCall(..))) {
+        whole.into_iter().for_each(|f| body.f = f);
         return Change::None;
     }
     let cfg = body.cfg();

@@ -7,6 +7,7 @@ use crate::simplify::is_leaf;
 use crate::ssa;
 use dream_base::{BitSet, FxHashMap, FxHashSet, List};
 use dream_ir::cfg::Cfg;
+use dream_ir::claims::Claims;
 use dream_ir::*;
 use std::rc::Rc;
 
@@ -415,6 +416,7 @@ enum Known {
 
 struct Threader<'a> {
     f: &'a Function,
+    claims: &'a Claims,
     cfg: &'a Cfg,
     home: std::cell::OnceCell<Vec<Block>>,
 }
@@ -426,7 +428,7 @@ impl Threader<'_> {
     fn settles(&self, b: Block, args: List<Value>, p: Block) -> bool {
         let f = self.f;
         let (mut all, mut known) = (0, 0);
-        for &i in &f.blocks[b].insts {
+        for i in self.claims.work(f, b) {
             let n = &f.insts[i];
             if is_leaf(&n.op) {
                 continue;
@@ -686,10 +688,11 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
         edges: Vec<(Block, u32, Target)>,
     }
     let mut plans: Vec<Plan> = vec![];
-    let mut budget = f.live_insts() / 3 + 64;
+    let claims = Claims::of(f);
+    let mut budget = claims.live(f) / 3 + 64;
     {
         let f = &*f;
-        let t = Threader { f, cfg, home: Default::default() };
+        let t = Threader { f, claims: &claims, cfg, home: Default::default() };
         let fans = Fans::of(f, &cfg.rpo);
         for &b in &cfg.rpo[1..] {
             let bd = &f.blocks[b];
@@ -698,11 +701,11 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
                 Term::Switch { val, .. } => (val, true),
                 _ => (Value::NONE, false),
             };
-            if !depends || cfg.preds[b].len() < 2 || bd.insts.len() > MAX_THREADED || bd.insts.len() > budget {
+            if !depends || cfg.preds[b].len() < 2 || claims.size(f, &[b]) > MAX_THREADED.min(budget) {
                 continue;
             }
             let copyable = |i: &InstId| !matches!(f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Privileged(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..));
-            if !bd.insts.iter().all(copyable) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p)) || stores_then_selects(f, cfg, b) {
+            if !bd.insts.iter().all(copyable) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p)) || stores_then_selects(f, &claims, cfg, b) {
                 continue;
             }
             let mut edges = vec![];
@@ -733,7 +736,7 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
                 });
             }
             if !edges.is_empty() && (!whole || edges.len() == cfg.preds[b].len()) {
-                budget -= bd.insts.len();
+                budget -= claims.size(f, &[b]);
                 plans.push(Plan { block: b, edges });
             }
         }
@@ -777,10 +780,11 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
 }
 
 fn split_returns(f: &mut Function, cfg: &Cfg) -> bool {
-    let shared = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Ret(_)) && !f.blocks[b].params.is_empty() && (2..=MAX_THREADED).contains(&f.blocks[b].insts.len());
+    let claims = Claims::of(f);
+    let shared = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Ret(_)) && !f.blocks[b].params.is_empty() && (2..=MAX_THREADED).contains(&claims.size(f, &[b]));
     let mut plans: Vec<(Block, Block, u32)> = vec![];
     for &b in cfg.rpo.iter().filter(|b| cfg.preds[**b].len() > 1 && shared(f, **b)) {
-        let t = Threader { f, cfg, home: Default::default() };
+        let t = Threader { f, claims: &claims, cfg, home: Default::default() };
         for &p in &cfg.preds[b] {
             let mut index = 0;
             f.successors(p, |to| {
@@ -806,19 +810,19 @@ fn split_returns(f: &mut Function, cfg: &Cfg) -> bool {
     !plans.is_empty()
 }
 
-fn stores_then_selects(f: &Function, cfg: &Cfg, b: Block) -> bool {
+fn stores_then_selects(f: &Function, claims: &Claims, cfg: &Cfg, b: Block) -> bool {
     let Term::Br { then, els, .. } = f.blocks[b].term else { return false };
     let cheap = |arm: Target, other: Target| {
         let bd = &f.blocks[arm.block];
         let Term::Jump(t) = bd.term else { return false };
-        t.block == other.block && bd.params.is_empty() && cfg.preds[arm.block].len() == 1 && t.args.len() == 1 && speculation_cost(f, arm.block).is_some_and(|c| c <= 1)
+        t.block == other.block && bd.params.is_empty() && cfg.preds[arm.block].len() == 1 && t.args.len() == 1 && speculation_cost(f, claims, arm.block).is_some_and(|c| c <= 1)
     };
     f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Store(..))) && (cheap(then, els) || cheap(els, then))
 }
 
-fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
+fn speculation_cost(f: &Function, claims: &Claims, b: Block) -> Option<u32> {
     let mut cost = 0;
-    for &i in &f.blocks[b].insts {
+    for i in claims.work(f, b) {
         let op = &f.insts[i].op;
         if !op.is_pure() || op.may_ub() || f.insts[i].count != 1 {
             return None;
@@ -839,7 +843,7 @@ fn speculation_cost(f: &Function, b: Block) -> Option<u32> {
     Some(cost)
 }
 
-fn counts_without_branch(f: &mut Function, cfg: &Cfg, b: Block) -> Option<Block> {
+fn counts_without_branch(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block) -> Option<Block> {
     let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term else { return None };
     if f.blocks[b].cold {
         return None;
@@ -848,7 +852,8 @@ fn counts_without_branch(f: &mut Function, cfg: &Cfg, b: Block) -> Option<Block>
         let bd = &f.blocks[arm.block];
         let Term::Jump(on) = bd.term else { continue };
         let single = matches!(cfg.preds[arm.block], [_]) && bd.params.is_empty() && arm.block != b && on.block == other.block && on.block != b;
-        let Some((&counted, leaves)) = bd.insts.split_last() else { continue };
+        let work: Vec<InstId> = claims.work(f, arm.block).collect();
+        let Some((&counted, leaves)) = work.split_last() else { continue };
         let Inst::Ck(op @ (CkOp::SAdd | CkOp::UAdd | CkOp::SSub | CkOp::USub), x, k) = f.insts[counted].op else { continue };
         if !single || f.ty(x).is_vector() || f.as_iconst(k).is_none() || !leaves.iter().all(|i| is_leaf(&f.insts[*i].op)) {
             continue;
@@ -942,9 +947,9 @@ fn hoist_common(f: &mut Function, cfg: &Cfg) -> bool {
     true
 }
 
-fn common_stores(f: &mut Function, x: Block, y: Block, join: Block) -> bool {
+fn common_stores(f: &mut Function, claims: &Claims, x: Block, y: Block, join: Block) -> bool {
     let last_store = |f: &Function, b: Block| {
-        let at = f.blocks[b].insts.iter().rposition(|i| !f.insts[*i].op.is_pure() || f.insts[*i].op.may_ub())?;
+        let at = f.blocks[b].insts.iter().rposition(|i| !claims.has(*i) && (!f.insts[*i].op.is_pure() || f.insts[*i].op.may_ub()))?;
         matches!(f.insts[f.blocks[b].insts[at]].op, Inst::Store(..)).then_some(at)
     };
     let mut sunk = vec![];
@@ -959,11 +964,12 @@ fn common_stores(f: &mut Function, x: Block, y: Block, join: Block) -> bool {
         f.blocks[y].insts.remove(j);
         sunk.push((a, v, w, p, at, m));
     }
-    if sunk.is_empty() || speculation_cost(f, x).is_none() || speculation_cost(f, y).is_none() {
+    if sunk.is_empty() || speculation_cost(f, claims, x).is_none() || speculation_cost(f, claims, y).is_none() {
         std::mem::swap(&mut f.blocks[x].insts, &mut inside.0);
         std::mem::swap(&mut f.blocks[y].insts, &mut inside.1);
         return false;
     }
+    [x, y].iter().for_each(|b| f.blocks[*b].insts.retain(|i| !claims.has(*i)));
     for (i, v, w, p, at, m) in sunk {
         let stored = if v == w {
             v
@@ -1026,6 +1032,7 @@ fn common_ring(a: Ring, b: Ring, all: u64) -> Option<Ring> {
 }
 
 fn branches_to_ranges(f: &mut Function, cfg: &Cfg) -> bool {
+    let claims = Claims::of(f);
     let mut changed = false;
     for &b in cfg.rpo.iter().rev() {
         let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term else { continue };
@@ -1039,7 +1046,7 @@ fn branches_to_ranges(f: &mut Function, cfg: &Cfg) -> bool {
             let (goes, on) = if same(e) { (t, true) } else if same(t) { (e, false) } else { continue };
             let made_here = |i: &InstId| is_leaf(&f.insts[*i].op) || f.insts[*i].first == second;
             let (Some((x, r)), Some((y, s))) = (ring_of(f, cond, truth), ring_of(f, second, on)) else { continue };
-            if x != y || goes.block == other.block || r.more == 0 && s.more == 0 || !f.blocks[m].insts.iter().all(made_here) {
+            if x != y || goes.block == other.block || r.more == 0 && s.more == 0 || !claims.work(f, m).all(|i| made_here(&i)) {
                 continue;
             }
             let ty = f.ty(x);
@@ -1050,7 +1057,7 @@ fn branches_to_ranges(f: &mut Function, cfg: &Cfg) -> bool {
             let Some(r) = common_ring(r, s, all) else { continue };
             let span = f.blocks[b].term_span;
             let moved = std::mem::take(&mut f.blocks[m].insts);
-            f.blocks[b].insts.extend(moved);
+            f.blocks[b].insts.extend(moved.into_iter().filter(|i| !claims.has(*i)));
             let mut put = |op: Inst, ty: Type| {
                 let i = f.make_inst(op, &[ty], span);
                 f.blocks[b].insts.push(i);
@@ -1088,17 +1095,18 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
     let width = body.cpu().dispatch as u32;
     let f = &mut body.f;
     let mut changed = hoist_common(f, &cfg) | joined;
+    let claims = Claims::of(f);
     let mut consumed = BitSet::new(f.blocks.len());
     let steering = steering_params(f, &cfg);
     for &b in cfg.rpo.iter().rev() {
         if consumed.contains(b.0 as usize) {
             continue;
         }
-        if last && !f.blocks[b].cold && choose_arms(f, &cfg, b, &steering, &mut consumed) {
+        if last && !f.blocks[b].cold && choose_arms(f, &claims, &cfg, b, &steering, &mut consumed) {
             changed = true;
             continue;
         }
-        if last && let Some(arm) = counts_without_branch(f, &cfg, b) {
+        if last && let Some(arm) = counts_without_branch(f, &claims, &cfg, b) {
             consumed.insert(arm.0 as usize);
             changed = true;
             continue;
@@ -1113,13 +1121,13 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             };
             let arm = |f: &Function, t: Target| -> Option<(Target, u32)> {
                 match f.blocks[t.block].term {
-                    Term::Jump(j) if alone(f, t) => Some((j, speculation_cost(f, t.block)?)),
+                    Term::Jump(j) if alone(f, t) => Some((j, speculation_cost(f, &claims, t.block)?)),
                     _ => None,
                 }
             };
             let (a, c) = (arm(f, then), arm(f, els));
             let (a, c) = match (f.blocks[then.block].term, f.blocks[els.block].term) {
-                (Term::Jump(j), Term::Jump(k)) if a.is_none() && c.is_none() && hint == Hint::None && meets(f, then, els, j, k) && common_stores(f, then.block, els.block, j.block) => {
+                (Term::Jump(j), Term::Jump(k)) if a.is_none() && c.is_none() && hint == Hint::None && meets(f, then, els, j, k) && common_stores(f, &claims, then.block, els.block, j.block) => {
                     changed = true;
                     (arm(f, then), arm(f, els))
                 }
@@ -1167,7 +1175,7 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             for a in &arms {
                 let insts = std::mem::take(&mut f.blocks[*a].insts);
                 f.blocks[*a].term = Term::Unreachable;
-                f.blocks[b].insts.extend(insts);
+                f.blocks[b].insts.extend(insts.into_iter().filter(|i| !claims.has(*i)));
                 consumed.insert(a.0 as usize);
             }
             let mut args = f.vals[x.args].to_vec();
@@ -1204,7 +1212,7 @@ fn key_test(f: &Function, b: Block) -> Option<(Value, i64, Target, Target)> {
     Some(if cc == Cc::Eq { (x, k, then, els) } else { (x, k, els, then) })
 }
 
-fn choose_arms(f: &mut Function, cfg: &Cfg, b: Block, steering: &[Value], consumed: &mut BitSet) -> bool {
+fn choose_arms(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block, steering: &[Value], consumed: &mut BitSet) -> bool {
     let mut tests = vec![];
     let (x, cases, default) = match f.blocks[b].term {
         Term::Switch { val, cases, default } => (val, f.cases[cases].to_vec(), default),
@@ -1217,7 +1225,7 @@ fn choose_arms(f: &mut Function, cfg: &Cfg, b: Block, steering: &[Value], consum
                 && miss.args.is_empty()
                 && matches!(cfg.preds[miss.block], [_])
                 && f.blocks[miss.block].params.is_empty()
-                && f.blocks[miss.block].insts.iter().all(|i| is_leaf(&f.insts[*i].op) || matches!(f.insts[*i].op, Inst::Cmp(..)))
+                && claims.work(f, miss.block).all(|i| is_leaf(&f.insts[i].op) || matches!(f.insts[i].op, Inst::Cmp(..)))
             {
                 tests.push(miss.block);
                 if !cases.iter().any(|c| c.0 == k) {
@@ -1238,7 +1246,7 @@ fn choose_arms(f: &mut Function, cfg: &Cfg, b: Block, steering: &[Value], consum
         let alone = matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && t.block != b && !consumed.contains(t.block.0 as usize) && !tests.contains(&t.block);
         match f.blocks[t.block].term {
             Term::Jump(j) if alone && !arms.contains(&t.block) => {
-                let Some(more) = speculation_cost(f, t.block) else { return false };
+                let Some(more) = speculation_cost(f, claims, t.block) else { return false };
                 cost += more;
                 arms.push(t.block);
                 ways.push(j);
@@ -1260,7 +1268,7 @@ fn choose_arms(f: &mut Function, cfg: &Cfg, b: Block, steering: &[Value], consum
     for a in tests.into_iter().chain(arms) {
         let insts = std::mem::take(&mut f.blocks[a].insts);
         f.blocks[a].term = Term::Unreachable;
-        f.blocks[b].insts.extend(insts);
+        f.blocks[b].insts.extend(insts.into_iter().filter(|i| !claims.has(*i)));
         consumed.insert(a.0 as usize);
     }
     let span = f.blocks[b].term_span;
@@ -1322,6 +1330,7 @@ const HANDLERS: usize = 6;
 const LONGEST_DECODING: usize = 64;
 
 fn steering_params(f: &Function, cfg: &Cfg) -> Vec<Value> {
+    let claims = Claims::of(f);
     let mut found = vec![];
     for &b in &cfg.rpo {
         let next = match f.blocks[b].term {
@@ -1332,7 +1341,7 @@ fn steering_params(f: &Function, cfg: &Cfg) -> Vec<Value> {
         let mut wanted: Vec<(Value, bool)> = vec![(next, false)];
         let (mut b, mut seen) = (b, 0);
         loop {
-            seen += f.blocks[b].insts.len();
+            seen += claims.size(f, &[b]);
             if seen > LONGEST_DECODING {
                 break;
             }
@@ -1500,11 +1509,12 @@ fn part_ways(body: &mut Body) -> Change {
 }
 
 fn rest_from(f: &Function, cfg: &Cfg, to: Block) -> Option<Vec<Block>> {
+    let claims = Claims::of(f);
     let mut rest = vec![to];
     let (mut k, mut size) = (0, 0);
     while k < rest.len() {
         let b = rest[k];
-        size += f.blocks[b].insts.len();
+        size += claims.size(f, &[b]);
         if size > LONGEST_REST || rest.len() > MOST_IN_REST {
             return None;
         }

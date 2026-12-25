@@ -30,7 +30,7 @@ pub fn run(f: &mut Function, k: &mut Known) -> bool {
 fn candidate(f: &Function, n: &Nest, l: LoopId) -> Option<Block> {
     let shape = n.shape[l].as_ref().filter(|s| s.innermost && !n.cold.contains(s.header.0 as usize))?;
     let blocks = &n.loops.loops[l].blocks;
-    let size: usize = blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
+    let size: usize = n.size(f, l);
     if size > MAX_SIZE || blocks.len() > MAX_BLOCKS {
         return None;
     }
