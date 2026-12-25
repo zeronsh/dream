@@ -36,6 +36,7 @@ fn shelves(n: usize) -> Vec<Shelf>
 fn use_it(s: str) -> usize { s.len }
 fn lend<T, R>(x: T, act: fn(T) -> R) -> R { act(x) }
 fn lend_mut<T, R>(mut x: T, act: fn(mut T) -> R) -> R { act(mut x) }
+fn lend_all<T>(x: [T], act: fn(T)) { for y in x { act(y) } }
 fn free_shelf(s: Shelf)
     needs Alloc
 { dispose(s) }
@@ -95,9 +96,14 @@ def gen(r):
                 a=name("a"); return f"{p}if {e} is Some({a}) {{\n{give(depth-1,'Shelf',a,ind+1)}{p}}}\n"
             if ty=="(Shelf, String)": return give(depth-1,"Shelf",e+".0",ind)+give(depth-1,"String",e+".1",ind)
             return h()
-        return r.choice([h,h,cl,part,part,alias])()
+        def named():
+            f=name("f"); b=give(depth-1,ty,"y",ind+1)
+            return r.choice([f"{p}let {f} = |y: {ty}| {{\n{b}{p}}}\n{p}{f}({e})\n",f"{p}lend({e}, |y| free_any(y))\n",f"{p}let {f} = |y: {ty}| free_any(y)\n{p}lend({e}, {f})\n"]+([f"{p}let {f} = free_shelf\n{p}{f}({e})\n",f"{p}lend({e}, free_shelf)\n"] if ty=="Shelf" else [])+([f"{p}lend_all({e}, free_shelf)\n",f"{p}lend_all({e}, |y| {{\n{give(depth-1,'Shelf','y',ind+1)}{p}}})\n"] if ty=="Vec<Shelf>" else []))
+        def bound():
+            v=name("m"); return f"{p}match {e} {{ {v} => {{\n{give(depth-1,ty,v,ind+1)}{p}}} }}\n"
+        return r.choice([h,h,cl,part,part,alias,named,named,bound])()
     def e_len(ty,e): return {"Shelf":f"{e}.names.len","String":f"use_it({e})","Vec<Shelf>":f"{e}.len","Room":f"{e}.b.len"}.get(ty,"1")
-    mk={"Shelf":lambda:f"shelf({r.randrange(5)})","String":lambda:f'"text {{{r.randrange(99)}}}"',"Vec<Shelf>":lambda:f"shelves({r.randrange(5)})"}
+    mk={"Shelf":lambda:f"shelf({r.randrange(5)})","String":lambda:f'"text {{{r.randrange(99)}}}".to_string()',"Vec<Shelf>":lambda:f"shelves({r.randrange(5)})"}
     mk["Room"]=lambda:f"Room {{ a: {mk['Shelf']()}, b: {mk['Vec<Shelf>']()}, c: {mk['String']()} }}"
     mk["Kind"]=lambda:r.choice([f"One({mk['Shelf']()})",f"Many({mk['Vec<Shelf>']()})",f"Text {{ s: {mk['String']()} }}","Not"])
     mk["Shelf?"]=lambda:r.choice([f"Some({mk['Shelf']()})",f"if one() == 1 {{ Some({mk['Shelf']()}) }} else {{ None }}"])
@@ -109,7 +115,9 @@ def gen(r):
             ty=r.choice(list(mk)); v=name("v"); kind=r.choice(["let","var"])
             b+=f"        {kind} {v}: {ty} = {mk[ty]()}\n"
             d=r.random()
-            if d<.25: b+=f"        {'expect '+e_len(ty,v)+' < 1000'}\n"
+            if d<.12:
+                b=b[:b.rindex("        "+kind)]+(give(0,ty,mk[ty](),2) if r.random()<.5 else f"        lend({mk[ty]()}, |y| {{\n{give(2,ty,'y',3)}        }})\n")
+            elif d<.3: b+=f"        {'expect '+e_len(ty,v)+' < 1000'}\n"
             elif d<.5 and kind=="var":
                 b+=give(r.randrange(1,5),ty,v,2); b+=f"        {v} = {mk[ty]()}\n"+(give(2,ty,v,2) if r.random()<.5 else "")
             else: b+=give(r.randrange(1,5),ty,v,2)

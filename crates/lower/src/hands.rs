@@ -18,6 +18,9 @@ pub struct Hand {
     copies: bool,
 }
 impl Hand {
+    pub fn touches_any(self) -> bool {
+        self.frees | self.keeps | self.gives != 0
+    }
     fn and(self, o: Hand) -> Hand {
         Hand { frees: self.frees | o.frees, keeps: self.keeps | o.keeps, gives: self.gives | o.gives, copies: self.copies || o.copies }
     }
@@ -67,6 +70,10 @@ impl Hands {
     pub fn at(&self, callee: Callee) -> Option<Hand> {
         callee_of(callee).and_then(|d| self.of(d))
     }
+    pub fn of_values<'a>(&'a self, b: &'a Body) -> impl Iterator<Item = Hand> + 'a {
+        let named = |x: &Expr| if let ExprKind::FnItem(d, _) = x.kind { self.of(d) } else { None };
+        b.exprs.raw.iter().filter(|_| !self.of.is_empty()).filter_map(named)
+    }
     pub fn touch(&self, b: &Body) -> bool {
         !self.of.is_empty() && called(b).any(|d| self.of.contains_key(&d))
     }
@@ -88,7 +95,11 @@ fn callee_of(callee: Callee) -> Option<DefId> {
 }
 
 pub fn called(b: &Body) -> impl Iterator<Item = DefId> + '_ {
-    b.exprs.raw.iter().filter_map(|x| if let ExprKind::Call { callee, .. } = x.kind { callee_of(callee) } else { None })
+    b.exprs.raw.iter().filter_map(|x| match x.kind {
+        ExprKind::Call { callee, .. } => callee_of(callee),
+        ExprKind::FnItem(d, _) => Some(d),
+        _ => None,
+    })
 }
 
 fn declared(p: &Program, d: DefId) -> Option<DefId> {
@@ -151,6 +162,13 @@ fn hand_of(p: &Program, d: DefId, b: &Body, hands: &Hands) -> Hand {
 
 fn has_no_room(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Float(_) | TyKind::Tuple([]) | TyKind::Int(IntTy::U8 | IntTy::I8 | IntTy::U16 | IntTy::I16))
+}
+
+pub fn is_a_named_function(b: &Body, mut e: ExprId) -> bool {
+    while let ExprKind::Coerce(_, x) = b.exprs[e].kind {
+        e = x;
+    }
+    matches!(b.exprs[e].ty.kind(), TyKind::Closure(..) | TyKind::Fn(..)) && !matches!(b.exprs[e].kind, ExprKind::Closure(_))
 }
 
 pub fn is_a_loan(t: Ty) -> bool {
@@ -394,6 +412,17 @@ impl Walk<'_> {
         for (a, o) in args.iter().zip(&given) {
             if !is_number(self.ty(a.value)) {
                 all = all.and(*o);
+            }
+        }
+        let passes_one_on = args.iter().any(|a| is_a_named_function(b, a.value));
+        if passes_one_on || matches!(callee, Callee::Value(_)) {
+            for p in b.closures.raw.iter().flat_map(|c| &c.params) {
+                self.add(p.local, all);
+                self.bind(p.pat, all);
+            }
+            for hand in self.hands.of_values(b) {
+                self.free(if hand.frees != 0 { all.all() } else { 0 });
+                self.keep(if hand.keeps != 0 { all.all() } else { 0 });
             }
         }
         for a in args {

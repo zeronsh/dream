@@ -1,5 +1,5 @@
 use crate::scan::{children, root_local};
-use crate::hands::{Hands, is_a_loan};
+use crate::hands::{Hands, is_a_loan, is_a_named_function};
 use dream_base::BitSet;
 use dream_thir::*;
 
@@ -161,9 +161,7 @@ impl Search<'_> {
     }
     fn goes_back(&mut self, into: &[LocalId], from: ExprId) {
         if into.iter().any(|l| self.found.has_local(*l) && !(self.shows_nothing)(self.b.locals[*l].ty)) {
-            let mut shown = vec![];
-            self.shown_in(from, &mut shown);
-            shown.into_iter().for_each(|l| self.mark(l));
+            self.mark_shown_in(from);
         }
     }
     fn binds(&mut self, pat: PatId, from: ExprId) {
@@ -180,9 +178,7 @@ impl Search<'_> {
     fn goes_back_from_loans(&mut self, bound: &[LocalId], from: ExprId) {
         let is_lent = |l: &LocalId| self.found.has_local(*l) && matches!(self.b.locals[*l].kind, LocalKind::Borrow | LocalKind::MutBorrow | LocalKind::Param(Mode::Read | Mode::Mut));
         if bound.iter().any(is_lent) {
-            let mut shown = vec![];
-            self.shown_in(from, &mut shown);
-            shown.into_iter().for_each(|l| self.mark(l));
+            self.mark_shown_in(from);
         }
     }
     fn flow(&mut self, e: ExprId) {
@@ -218,10 +214,44 @@ impl Search<'_> {
                     self.binds(*pat, *x);
                 }
             }
-            ExprKind::Call { args, .. } => self.flow_of_a_call(e, &b.args[args]),
+            ExprKind::Call { callee, args, .. } => {
+                if matches!(callee, Callee::Value(_)) || b.args[args].iter().any(|a| is_a_named_function(b, a.value)) {
+                    self.flow_of_a_value(&b.args[args]);
+                }
+                self.flow_of_a_call(e, &b.args[args]);
+            }
             _ => {}
         }
         children(b, e, &mut |x| self.flow(x));
+    }
+    fn flow_of_a_value(&mut self, args: &[Arg]) {
+        let (b, hands) = (self.b, self.hands);
+        let bound: Vec<LocalId> = b.closures.raw.iter().flat_map(|c| &c.params).flat_map(|p| self.bound_by(p)).collect();
+        let is_by_hand = hands.of_values(b).any(|h| h.touches_any());
+        for a in args {
+            self.goes_back_from_loans(&bound, a.value);
+            if is_by_hand {
+                self.mark_shown_in(a.value);
+            }
+        }
+    }
+    fn bound_by(&self, p: &ClosureParam) -> Vec<LocalId> {
+        let mut bound = vec![p.local];
+        if p.pat.is_some() {
+            crate::pat::locals_of(self.b, p.pat, &mut bound);
+        }
+        bound
+    }
+    fn mark_values(&mut self, e: ExprId) {
+        self.found.values.insert(e.0 as usize);
+        let b = self.b;
+        children(b, e, &mut |x| self.mark_values(x));
+    }
+    fn mark_shown_in(&mut self, from: ExprId) {
+        self.mark_values(from);
+        let mut shown = vec![];
+        self.shown_in(from, &mut shown);
+        shown.into_iter().for_each(|l| self.mark(l));
     }
     fn flow_of_a_call(&mut self, e: ExprId, args: &[Arg]) {
         let b = self.b;
@@ -241,10 +271,7 @@ impl Search<'_> {
             }
             let ExprKind::Closure(c) = b.exprs[x].kind else { continue };
             for p in &b.closures[c].params {
-                let mut bound = vec![p.local];
-                if p.pat.is_some() {
-                    crate::pat::locals_of(b, p.pat, &mut bound);
-                }
+                let bound = self.bound_by(p);
                 args.iter().filter(|o| o.value != a.value).for_each(|o| self.goes_back_from_loans(&bound, o.value));
                 if !gives && !of_a_pointer {
                     continue;

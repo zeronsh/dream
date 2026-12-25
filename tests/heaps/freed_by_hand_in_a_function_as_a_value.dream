@@ -1,0 +1,74 @@
+@trusted
+
+use std.intrinsics.dispose
+
+struct Shelf { names: Vec<String> = [] }
+
+fn shelf_of(n: usize) -> Shelf
+    needs Alloc
+{
+    Shelf { names: ["book {n}", "more {n}"] }
+}
+
+fn give_back(s: Shelf)
+    needs Alloc
+{
+    dispose(s)
+}
+
+fn each(v: [Shelf], act: fn(Shelf))
+    needs Alloc
+{
+    for x in v { act(x) }
+}
+
+fn with(s: Shelf, act: fn(Shelf))
+    needs Alloc
+{
+    act(s)
+}
+
+fn pass(v: Vec<Shelf>)
+    needs Alloc
+{
+    each(v, give_back)
+}
+
+test "a list" {
+    provide Alloc = Heap {}
+    let v = [shelf_of(1), shelf_of(2)]
+    each(v, give_back)
+}
+
+test "one" {
+    provide Alloc = Heap {}
+    let s = shelf_of(1)
+    with(s, give_back)
+}
+
+test "named" {
+    provide Alloc = Heap {}
+    let s = shelf_of(1)
+    let f = give_back
+    f(s)
+}
+
+test "a closure" {
+    provide Alloc = Heap {}
+    let s = shelf_of(1)
+    let f = |x: Shelf| give_back(x)
+    f(s)
+}
+
+test "passed" {
+    provide Alloc = Heap {}
+    let v = [shelf_of(1), shelf_of(2)]
+    pass(v)
+}
+
+test "choice" {
+    provide Alloc = Heap {}
+    let v = [shelf_of(1), shelf_of(2)]
+    let act = if v.len == 2 { give_back } else { panic("no") }
+    for x in v { act(x) }
+}
