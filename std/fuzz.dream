@@ -297,7 +297,7 @@ pub fn shows() -> bool { board().peek().shows }
 pub fn leave_out() { addr_of(board().place().is_left_out).store(true) }
 
 @internal
-pub fn drawn<T: Sample>() -> T
+pub fn drawn<T: Sample + Owned>() -> T
     needs Alloc
 {
     let tape = tape_address()
