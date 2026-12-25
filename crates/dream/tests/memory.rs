@@ -208,6 +208,13 @@ fn a_server_of_the_package_http_stays_small() {
             }
         }
         *seen = peak(server.id());
+        for stream in &streams {
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+        }
+        for stream in &mut streams {
+            let left = stream.read(&mut [0; 64]).unwrap();
+            assert_eq!(left, 0, "the server sent more than was asked for");
+        }
     }
     server.kill().unwrap();
     server.wait().unwrap();
