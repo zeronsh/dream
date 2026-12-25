@@ -726,6 +726,73 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
     }
+    fn is_promised(&self, whole: Ty, i: u32) -> bool {
+        fn speaks(b: &Body, e: ExprId, i: u32) -> bool {
+            match b.exprs[e].kind {
+                ExprKind::Closure(_) => return true,
+                ExprKind::Local(l) => return l == b.params[0] || b.params.get(i as usize + 1) == Some(&l),
+                ExprKind::Field(x, j) if matches!(b.exprs[x].kind, ExprKind::Local(l) if l == b.params[0]) => return i == j,
+                _ => {}
+            }
+            let mut found = false;
+            children(b, e, &mut |x| found = found || speaks(b, x, i));
+            found
+        }
+        let TyKind::Adt(d, _) = self.o.bare(whole).kind() else { return false };
+        let sh = self.o.sh;
+        sh.p.adts[&d].invariant.and_then(|def| sh.p.contract(def)).is_some_and(|b| b.raw_requires.iter().chain(&b.requires).any(|c| speaks(b, *c, i)))
+    }
+    fn lent_unseen(&mut self, at: Span) {
+        self.oblige(Arena::FALSE, Why::Unsupported(at, "this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name"));
+    }
+    fn part_lent(&mut self, place: ExprId) {
+        let b = self.fr.body;
+        if !self.guarded || self.o.memory.on && self.leads_to_memory(place) {
+            return;
+        }
+        let (mut at, mut promised) = (place, false);
+        while let ExprKind::Field(a, _) | ExprKind::Index(a, _) | ExprKind::Slice { base: a, .. } | ExprKind::Coerce(_, a) = b.exprs[at].kind {
+            let t = self.fr.ty(a);
+            promised = promised || matches!(b.exprs[at].kind, ExprKind::Field(_, i) if self.is_promised(t, i));
+            if promised && matches!(t.kind(), TyKind::MutRef(_)) {
+                return self.lent_unseen(b.exprs[place].span);
+            }
+            at = a;
+        }
+    }
+    fn opened(&mut self, pat: PatId, place: Option<&Place>, from: ExprId) {
+        let b = self.fr.body;
+        if !self.guarded || !b.lends(pat) {
+            return;
+        }
+        if from.is_some() && place.is_none() {
+            self.part_lent(from);
+        }
+        if self.lends_a_part(pat, false, place.is_some()) {
+            self.lent_unseen(b.pats[pat].span);
+        }
+    }
+    fn lends_a_part(&self, pat: PatId, within: bool, seen: bool) -> bool {
+        if pat.is_none() {
+            return false;
+        }
+        let b = self.fr.body;
+        let q = b.pats[pat];
+        let any = |all: &[PatId], seen: bool| all.iter().any(|p| self.lends_a_part(*p, within, seen));
+        match q.kind {
+            PatKind::Bind { local, sub } => within && !seen && b.locals[local].kind == LocalKind::MutBorrow || self.lends_a_part(sub, within, seen),
+            PatKind::Struct { fields } => {
+                let t = self.fr.subst(q.ty);
+                b.field_pats[fields].iter().any(|f| self.lends_a_part(f.1, within || self.is_promised(t, f.0), seen))
+            }
+            PatKind::Variant { fields, .. } => b.field_pats[fields].iter().any(|f| any(&[f.1], seen)),
+            PatKind::Tuple(l) | PatKind::Or(l) => any(&b.pat_lists[l], seen),
+            PatKind::IterSeq { items, .. } => any(&b.pat_lists[items], false),
+            PatKind::ErrorCase { pat, .. } => any(&[pat], false),
+            PatKind::Seq { before, rest, after, .. } => any(&b.pat_lists[before], seen) || any(&b.pat_lists[after], seen) || any(&[rest], seen),
+            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => false,
+        }
+    }
     fn carried_in(&mut self, e: ExprId) -> bool {
         let mut found = self.o.carries(self.fr.ty(e));
         children(self.fr.body, e, &mut |c| found = found || self.carried_in(c));
@@ -1148,6 +1215,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                     Some(p) => self.o.read(&self.fr, p),
                     None => ev!(self, a),
                 };
+                let from = if mode == Mode::Mut { a } else { ExprId::NONE };
+                self.opened(p, if counts { None } else { place.as_ref() }, from);
                 let c = self.o.pattern(&mut self.fr, p, v, if counts { None } else { place.as_ref() });
                 if counts && let Some(pl) = place {
                     self.stepped(&pl, v, self.fr.ty(a), x.span);
@@ -1331,6 +1400,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                     Some(p) if b.arms[arms].iter().any(|a| b.steps(a.pat)) => (self.stepped(&p, v, self.fr.ty(scrut), x.span), None),
                     place => (v, place),
                 };
+                if mode == Mode::Mut && place.is_none() && b.arms[arms].iter().any(|a| b.lends(a.pat)) {
+                    self.part_lent(scrut);
+                }
                 self.flush();
                 let base = self.at;
                 let mut exits = vec![];
@@ -1577,6 +1649,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             if k == order::CALLEE {
                 return;
             }
+            if turn == Turn::Place && place.is_none() && !matches!(b.exprs[e].kind, ExprKind::Assign { .. } | ExprKind::AssignOp { .. }) {
+                self.part_lent(x);
+            }
             if out.len() <= k {
                 out.resize_with(k + 1, empty);
             }
@@ -1611,6 +1686,9 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn arms(&mut self, base: u32, arms: &[Arm], v: T, place: Option<&Place>, exhaustive: bool, exits: &mut Vec<Exit>) {
         let mut at = base;
         let mut stale = vec![];
+        for a in arms {
+            self.opened(a.pat, place, ExprId::NONE);
+        }
         for (a, way) in crate::spec::ways(self.fr.body, arms) {
             let last = exhaustive && a.guard.is_none() && std::ptr::eq(a, arms.last().unwrap());
             let mark = self.fr.log.len();
@@ -1688,6 +1766,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 if self.dead {
                     return;
                 }
+                self.opened(pat, place.as_ref(), init);
                 let c = self.o.pattern(&mut self.fr, pat, v, place.as_ref());
                 self.begins(pat);
                 self.flush();
@@ -2058,6 +2137,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.trust_local(p.local);
             if p.pat.is_some() {
                 let place = Place { root: p.local, proj: vec![] };
+                self.opened(p.pat, (p.mode == Mode::Mut).then_some(&place), ExprId::NONE);
                 let c = self.o.pattern(&mut self.fr, p.pat, v, (p.mode == Mode::Mut).then_some(&place));
                 self.assume(c);
             }
@@ -2770,6 +2850,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                     Some(p) => self.o.read(&self.fr, p),
                     None => ev!(self, it),
                 };
+                let known = place.as_ref().filter(|_| mode == Mode::Mut && matches!(source, IterSource::Slice | IterSource::Array));
+                self.opened(pat, known, if mode == Mode::Mut { it } else { ExprId::NONE });
                 iter = Some((pat, it, source, place, v));
             }
             _ => unreachable!(),
