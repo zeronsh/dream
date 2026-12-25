@@ -25,6 +25,8 @@ const WAIT_OR_WAKE: i64 = 1;
 const WAIT: i64 = 0;
 const CHANGED_BEFORE: i64 = -11;
 const TIME_IS_UP: i64 = -110;
+const SIGNAL_ACTION: i64 = 13;
+const CUT_FILE: i64 = 7;
 const PREAD: i64 = 17;
 const PWRITE: i64 = 18;
 const WRITEV: i64 = 20;
@@ -402,6 +404,7 @@ impl Host for Terminal {
                 if d != 0 { facts(mem, d, SIZE_OF_LIMITS, |p| really(n, &[0, b, wanted, p]))? } else { really(n, &[0, b, wanted, 0]) }
             }
             LIMITS => NOT_OFFERED,
+            SIGNAL_ACTION if a == CUT_FILE && c == 0 => 0,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
             FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 | OPENAT2 => NOT_OFFERED,
