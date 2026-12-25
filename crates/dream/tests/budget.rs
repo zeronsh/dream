@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 mod instructions;
 #[path = "common/measured.rs"]
 mod measured;
+#[path = "common/states.rs"]
+mod states;
 
 struct Budget {
     name: &'static str,
@@ -127,6 +129,94 @@ fn compiling_stays_within_its_budget() {
         println!("executed instructions are only counted on Linux and x86-64");
     }
     assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
+}
+
+struct Edited {
+    name: &'static str,
+    mode: &'static str,
+    cold: u64,
+    after_an_edit: u64,
+}
+
+const EDITED: [Edited; 6] = [
+    Edited { name: "hello", mode: "--debug", cold: 6_550, after_an_edit: 4_260 },
+    Edited { name: "hello", mode: "--release", cold: 20_450, after_an_edit: 6_940 },
+    Edited { name: "dgrep", mode: "--debug", cold: 2_320_000, after_an_edit: 92_200 },
+    Edited { name: "dgrep", mode: "--release", cold: 17_250_000, after_an_edit: 400_000 },
+    Edited { name: "many_functions", mode: "--debug", cold: 950_000, after_an_edit: 45_000 },
+    Edited { name: "many_functions", mode: "--release", cold: 4_280_000, after_an_edit: 356_500 },
+];
+
+fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {
+    const LINE_OF_DGREP: &str = "        if b & 0xc0 == 0x80 { continue }\n";
+    let _ = std::fs::remove_dir_all(at);
+    std::fs::create_dir_all(at).unwrap();
+    let main = at.join("main.dream");
+    let edited = match name {
+        "hello" => {
+            std::fs::write(&main, "fn main() needs Out { Out.println(\"hello\") }\n").unwrap();
+            main
+        }
+        "dgrep" => {
+            for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep")).unwrap() {
+                let file = file.unwrap().path();
+                if file.is_file() {
+                    std::fs::copy(&file, at.join(file.file_name().unwrap())).unwrap();
+                }
+            }
+            for package in ["regex", "walk"] {
+                assert!(Command::new(env!("CARGO_BIN_EXE_dream")).args(["add", package]).current_dir(at).output().unwrap().status.success());
+            }
+            at.join("decode.dream")
+        }
+        _ => {
+            std::fs::write(&main, many_functions(1000)).unwrap();
+            main
+        }
+    };
+    let edit: fn(&str, usize) -> String = match name {
+        "hello" => |text, n| text.replace("hello", &format!("hello {n}")),
+        "dgrep" => |text, n| text.replacen(LINE_OF_DGREP, &format!("{LINE_OF_DGREP}        if b == {} {{ return end }}\n", 200 + n), 1),
+        _ => |text, n| text.replacen("fn step500(state: u32, input: u32) -> u32 {\n    match state % 5 {", &format!("fn step500(state: u32, input: u32) -> u32 {{\n    match state % {} {{", 6 + n), 1),
+    };
+    let text = std::fs::read_to_string(&edited).unwrap();
+    assert!(edit(&text, 1) != text, "{name} has nothing to edit");
+    (edited, text, edit)
+}
+
+#[test]
+fn builds_and_builds_after_an_edit_stay_within_their_budget() {
+    let measured = par_map(EDITED.len(), 1, |i| {
+        let row = &EDITED[i];
+        let at = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("budget-edited-{i}"));
+        let (file, text, edit) = edited_program(row.name, &at);
+        let [main, output, store] = [at.join("main.dream"), at.join("program"), at.join("store")].map(|p| p.to_str().unwrap().to_owned());
+        let args = |cache: &'static str| ["build".to_string(), row.mode.into(), "--target=x86_64-linux".into(), "-j1".into(), format!("{cache}{}", if cache.ends_with('=') { &store } else { "" }), "-o".into(), output.clone(), main.clone()];
+        let build = |cache: &'static str, prepare: &mut dyn FnMut()| {
+            let args = args(cache);
+            let (done, count) = compiler().run_after(&args.each_ref().map(|a| a.as_str()), prepare);
+            assert!(done.status.success(), "{} {}\n{}", row.name, row.mode, String::from_utf8_lossy(&done.stderr));
+            count
+        };
+        let cold = build("--no-cache", &mut || {});
+        build("--cache=", &mut || _ = std::fs::remove_dir_all(&store));
+        let mut number = 0;
+        let edited = build("--cache=", &mut || {
+            states::wait_for_new_states(&at);
+            number += 1;
+            std::fs::write(&file, edit(&text, number)).unwrap();
+        });
+        (cold, edited)
+    });
+    let mut table = format!("{:<28} {:>21} {:>21}\n", "thousands: used / allowed", "cold", "after an edit");
+    let mut is_over = false;
+    for (row, (cold, edited)) in EDITED.iter().zip(measured) {
+        let show = |n: Option<u64>| n.map_or("?".into(), |n| (n / 1000).to_string());
+        writeln!(table, "{:<16} {:<11} {:>10} {:>10} {:>10} {:>10}", row.name, row.mode, show(cold), row.cold, show(edited), row.after_an_edit).unwrap();
+        is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > row.after_an_edit * 1000);
+    }
+    println!("{table}");
+    assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it\n{table}", file!());
 }
 
 #[test]

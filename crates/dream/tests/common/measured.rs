@@ -59,13 +59,19 @@ impl Compiler {
     }
 
     pub fn run(&self, args: &[&str]) -> (Output, Option<u64>) {
+        self.run_after(args, || {})
+    }
+    pub fn run_after(&self, args: &[&str], mut prepare: impl FnMut()) -> (Output, Option<u64>) {
         let args = [args, &["--time"]].concat();
-        let run = || self.command(&[], &args).output().unwrap();
-        let (done, processor) = if self.counts == Counts::Processor { super::instructions::counted(run) } else { (run(), None) };
+        let mut run = || {
+            prepare();
+            self.command(&[], &args).output().unwrap()
+        };
+        let (done, processor) = if self.counts == Counts::Processor { super::instructions::counted(&mut run) } else { (run(), None) };
         let told = String::from_utf8_lossy(&done.stderr);
         if done.status.success() {
-            let std = told.lines().find(|l| l.starts_with("std ")).unwrap_or_else(|| panic!("no time of std\n{told}"));
-            assert!(std.split_whitespace().count() == 3, "std was read again within what is counted: {std}");
+            let std = told.lines().find(|l| l.starts_with("std "));
+            assert!(std.is_none_or(|std| std.split_whitespace().count() == 3), "std was read again within what is counted: {std:?}");
         }
         let count = match self.counts {
             Counts::Processor => processor,
