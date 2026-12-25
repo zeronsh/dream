@@ -429,13 +429,25 @@ pub fn vec_drain_front_freeing<T>(mut v: Vec<T>, count: usize)
 pub fn vec_retain_freeing<T>(mut v: Vec<T>, keep: fn(T) -> bool)
     needs Alloc
 {
-    var kept = 0usize
-    for i in 0..v.len {
-        if !keep(v[i]) { continue }
-        if kept != i { v.swap(kept, i) }
-        kept += 1
+    let (p, n) = (v.ptr, v.len)
+    var (kept, seen) = (0usize, 0usize)
+    defer {
+        p.add(kept).move_from(p.add(seen), n -% seen)
+        v.len = kept +% (n -% seen)
     }
-    vec_truncate_freeing(mut v, kept)
+    while seen < n
+        invariant kept <= seen && seen <= n
+        invariant ready(p, kept)
+        invariant ready(p.add(seen), n -% seen)
+    {
+        if keep(p.add(seen).peek()) {
+            p.add(kept).move_from(p.add(seen), 1)
+            kept +%= 1
+        } else {
+            dispose(p.add(seen).peek())
+        }
+        seen +%= 1
+    }
 }
 
 @lang("Vec.dispose")

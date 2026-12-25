@@ -1,0 +1,25 @@
+enum Stopped { Early }
+
+fn counted(mut left: usize)
+    fails Stopped
+{
+    if left == 0 { fail Early }
+    left -= 1
+}
+
+fn left_after(limit: usize) -> String
+    needs Alloc
+{
+    var names: Vec<String> = []
+    for i in 0..8u32 { names.push("{i / 2}") }
+    var left = limit
+    names.retain(|x| { counted(mut left)?; x == "2" }) catch { Early => {} }
+    "{names:?}"
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for limit in 0..9usize { Out.println(left_after(limit)) }
+}
