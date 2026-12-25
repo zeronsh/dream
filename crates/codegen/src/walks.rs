@@ -3,6 +3,7 @@ use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 
 const MOST_WALKS: usize = 8;
+const MOST_BESIDE_COUNTERS: usize = 3;
 const DEEPEST: u32 = 6;
 const MOST_BITS_A_STEP: u32 = 10;
 
@@ -282,11 +283,21 @@ impl Walks {
         match self.f.insts[inst].op {
             Inst::Addr { index, .. } if index.is_none() => 0.0,
             Inst::Addr { scale: 1 | 2 | 4 | 8, .. } if self.reach.folds => 0.0,
+            Inst::Addr { scale, .. } if self.reach.folds && matches!(scale, 3 | 5 | 9) => 1.0,
+            Inst::Addr { .. } if self.reach.folds => 2.0,
             Inst::Addr { scale: 1, .. } => 1.0,
             Inst::Addr { scale: 2 | 4 | 8, .. } if self.reach.scales => 1.0,
             Inst::Addr { scale, .. } if scale.is_power_of_two() => 2.0,
             _ => 3.0,
         }
+    }
+    fn ways_out(&self, l: LoopId) -> usize {
+        let leaves = |b: &Block| {
+            let mut found = false;
+            self.f.successors(*b, |t| found |= !self.loops.contains(l, t.block) && !self.f.blocks[t.block].cold);
+            found && !self.f.blocks[*b].cold
+        };
+        self.loops.loops[l].blocks.iter().filter(|b| leaves(b)).count()
     }
 
     fn walk(&mut self, l: LoopId) -> bool {
@@ -326,7 +337,9 @@ impl Walks {
         let gain = |w: &Walk| w.saved - 1.0;
         let mut worth = dying.len() as f32 + walks.iter().map(gain).sum::<f32>();
         let is_kept = |c: Option<Value>| dying.iter().any(|k| Some(counters[*k].value) == c);
-        let pays = |w: &Walk| is_kept(w.form.counter) || !self.reach.folds && gain(w) > 0.0;
+        let few = !self.reach.folds || walks.len() <= MOST_BESIDE_COUNTERS;
+        let least = if self.reach.folds && self.ways_out(l) > 1 { 1.0 } else { 0.0 };
+        let pays = |w: &Walk| is_kept(w.form.counter) || few && gain(w) > least;
         if !walks.iter().all(pays) {
             walks.retain(pays);
             worth = dying.len() as f32 + walks.iter().map(gain).sum::<f32>();
