@@ -1,0 +1,61 @@
+struct Counted {
+    n: i64
+    l: Vec<i64>
+}
+
+fn shift(mut i: usize, mut c: Counted) -> mut Counted {
+    i = 90000000
+    c
+}
+
+fn small(k: usize, mut c: Counted) -> mut Counted
+    requires k < 10
+{
+    c
+}
+
+fn at(l: Vec<i64>, i: usize) -> i64
+    requires i < l.len
+{
+    l[i]
+}
+
+fn named(l: Vec<i64>, mut c: Counted) -> i64 {
+    var i = 1usize
+    if i >= l.len { return 0 }
+    let x: mut i64 = mut shift(mut i, mut c).n
+    x = 3
+    at(l, i)
+}
+
+fn held(l: Vec<i64>, mut c: Counted) -> i64 {
+    var i = 1usize
+    if i >= l.len { return 0 }
+    let x: Option<mut i64> = Some(mut shift(mut i, mut c).n)
+    at(l, i)
+}
+
+fn beside(l: Vec<i64>, mut c: Counted) -> i64 {
+    var i = 1usize
+    if i >= l.len { return 0 }
+    let x: (mut i64, i64) = (mut shift(mut i, mut c).n, 2)
+    at(l, i)
+}
+
+fn asked(k: usize, mut c: Counted) {
+    let x: mut i64 = mut small(k, mut c).n
+    x = 3
+}
+
+fn given(k: usize, mut c: Counted) -> mut i64 { small(k, mut c).n }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var c = Counted { n: 1, l: [1, 2] }
+    let l: Vec<i64> = [5, 6, 7]
+    asked(20, mut c)
+    given(20, mut c) = 4
+    Out.println("{named(l, mut c)} {held(l, mut c)} {beside(l, mut c)}")
+}

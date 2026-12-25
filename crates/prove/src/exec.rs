@@ -1180,6 +1180,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                         self.write(&p, n, x.span);
                     }
                     None => {
+                        ev!(self, a);
                         self.changed_unseen(a);
                         self.written_at_a_place(a, None, x.span);
                     }

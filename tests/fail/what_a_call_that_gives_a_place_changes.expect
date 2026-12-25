@@ -1,0 +1,56 @@
+error[E0700]: cannot prove what `at` requires
+  --> tests/fail/what_a_call_that_gives_a_place_changes.dream:28:5
+   |
+18 |     requires i < l.len
+   |              --------- required here
+...
+28 |     at(l, i)
+   |     ^^^^^^^^
+   = missing: `i < l.len`
+   = counterexample, as far as is known here: i = 2, l.len = 2
+
+error[E0700]: cannot prove what `at` requires
+  --> tests/fail/what_a_call_that_gives_a_place_changes.dream:35:5
+   |
+18 |     requires i < l.len
+   |              --------- required here
+...
+35 |     at(l, i)
+   |     ^^^^^^^^
+   = missing: `i < l.len`
+   = counterexample, as far as is known here: i = 2, l.len = 2
+
+error[E0700]: cannot prove what `at` requires
+  --> tests/fail/what_a_call_that_gives_a_place_changes.dream:42:5
+   |
+18 |     requires i < l.len
+   |              --------- required here
+...
+42 |     at(l, i)
+   |     ^^^^^^^^
+   = missing: `i < l.len`
+   = counterexample, as far as is known here: i = 2, l.len = 2
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/what_a_call_that_gives_a_place_changes.dream:46:26
+   |
+12 |     requires k < 10
+   |              ------ required here
+...
+46 |     let x: mut i64 = mut small(k, mut c).n
+   |                          ^^^^^^^^^^^^^^^
+   = missing: `k < 10`
+   = counterexample, as far as is known here: k = 10
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/what_a_call_that_gives_a_place_changes.dream:50:49
+   |
+12 |     requires k < 10
+   |              ------ required here
+...
+50 | fn given(k: usize, mut c: Counted) -> mut i64 { small(k, mut c).n }
+   |                                                 ^^^^^^^^^^^^^^^
+   = missing: `k < 10`
+   = counterexample, as far as is known here: k = 10
+
+5 errors; `dream explain E0700` tells more
