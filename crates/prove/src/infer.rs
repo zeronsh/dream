@@ -1,10 +1,10 @@
 use crate::ctx::*;
 use crate::ops::Ops;
 use crate::term::{Arena, INF, Lin, NEG_INF, Op, Sort, T, gcd};
-use dream_base::FxHashSet;
+use dream_base::{FxHashMap, FxHashSet};
 
 const MOST_PLACES: usize = 16;
-const CANDIDATES: usize = 48;
+const CANDIDATES: usize = 56;
 const ENTRY_FACTS: usize = 24;
 const PATHS: usize = 12;
 const PAIRED: usize = 5;
@@ -335,17 +335,26 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
     equalities(ar, l, &first, &mut out);
     paced(ar, l, &first, &mut out);
     shapes(ar, l, inner, &first, &mut out);
-    let sure = out.len();
+    let mut spoken_of = FxHashSet::default();
+    let mut stack: Vec<T> = l.hints.iter().chain(&l.wanted).copied().collect();
+    while let Some(t) = stack.pop() {
+        if spoken_of.insert(t) {
+            stack.extend_from_slice(ar.args(t));
+        }
+    }
+    let mut guessed: FxHashMap<T, usize> = FxHashMap::default();
     for i in 0..l.leaves.len().min(PAIRED) {
         for j in 0..i {
             let (d, e) = (ar.sub(l.leaves[i], l.leaves[j]), ar.sub(first[i], first[j]));
-            out.push(ar.le(d, e));
-            out.push(ar.le(e, d));
-            out.push(ar.le(l.leaves[i], l.leaves[j]));
-            out.push(ar.le(l.leaves[j], l.leaves[i]));
+            let pair = [ar.le(d, e), ar.le(e, d), ar.le(l.leaves[i], l.leaves[j]), ar.le(l.leaves[j], l.leaves[i])];
+            let named = [i, j].iter().filter(|k| spoken_of.contains(&l.leaves[**k])).count();
+            for (c, worth) in pair.iter().zip([1, 1, 0, 0]) {
+                let known = guessed.entry(*c).or_default();
+                *known = (*known).max(2 * named + worth);
+            }
+            out.extend(pair);
         }
     }
-    let mut guessed: FxHashSet<T> = out[sure..].iter().copied().collect();
     let start: Vec<(T, T)> = first.iter().copied().zip(l.leaves.iter().copied()).filter(|x| ar.as_int(x.0).is_none()).collect();
     let mut at = l.before;
     for _ in 0..ENTRY_FACTS {
@@ -381,13 +390,15 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
     out.retain(|c| unique.insert(*c));
     let most = CANDIDATES.max(l.whole.len());
     let mut over = out.len().saturating_sub(most);
-    guessed.retain(|c| !seen.contains(c) && !wanted.contains(c));
+    guessed.retain(|c, _| !seen.contains(c) && !wanted.contains(c));
     out.reverse();
-    out.retain(|c| {
-        let goes = over > 0 && guessed.contains(c);
-        over -= goes as usize;
-        !goes
-    });
+    for worth in 0..=5 {
+        out.retain(|c| {
+            let goes = over > 0 && guessed.get(c).is_some_and(|n| *n == worth);
+            over -= goes as usize;
+            !goes
+        });
+    }
     out.reverse();
     out.truncate(most);
     (out, wanted)

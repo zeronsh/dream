@@ -1,0 +1,33 @@
+use std.refs.{Cells, Ref}
+
+struct Node {
+    next: [Ref<Node>?; 3]
+    seen: u32
+    weight: u32
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let n = if args.at(1) is Some(a) { a.to_usize() else { 0 } } else { 2000000 }
+    let nodes = Cells.new(n, Node { next: [None; 3], seen: 0, weight: 0 })
+    var line: Vec<Ref<Node>> = [nodes.at(0); n + 16]
+    var (total, reached) = (0u64, 0usize)
+    for round in 1..=3u32 {
+        var (first, last) = (0usize, 1usize)
+        line[0].seen = round
+        while first < last {
+            let x = line[first]
+            first += 1
+            if last - first > 16 { line[first + 15].prefetch() }
+            total +%= (x.weight ^ round) as u64
+            for k in 0..3usize {
+                let y = x.next[k] else { continue }
+                if y.seen != round {
+                    line[last] = y
+                    last += 1
+                }
+            }
+        }
+    }
+}
