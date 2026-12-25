@@ -8,3 +8,7 @@
 32: E0701 cannot prove this `ensures`
 37: law open
 39: E0704 cannot prove this law
+42: law open
+44: E0704 cannot prove this law
+47: law open
+49: E0704 cannot prove this law

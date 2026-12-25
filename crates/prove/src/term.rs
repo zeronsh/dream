@@ -773,8 +773,9 @@ impl Arena {
         let (ra, rb) = (self.range(a), self.range(b));
         let (mut lo, mut hi) = (NEG_INF, INF);
         if rb.0 > 0 {
-            lo = if ra.0 >= 0 { 0 } else { (1 - rb.1.min(INF - 1)).max(ra.0) };
-            hi = if ra.1 <= 0 { 0 } else { (rb.1.min(INF - 1) - 1).min(ra.1) };
+            let most = if rb.1 == INF { INF } else { rb.1 - 1 };
+            lo = if ra.0 >= 0 { 0 } else if most == INF { ra.0 } else { ra.0.max(-most) };
+            hi = if ra.1 <= 0 { 0 } else { ra.1.min(most) };
         }
         self.intern(Op::Rem, K::MATH, 0, &[a, b], lo, hi)
     }
@@ -1781,9 +1782,20 @@ mod tests {
         assert!(ar.range(part).1 >= -(1 << 108) && ar.range(part).0 == NEG_INF, "{:?}", ar.range(part));
     }
     #[test]
+    fn what_is_left_of_a_part_without_a_largest_size() {
+        let mut ar = Arena::new();
+        let [x, y] = ["x", "y"].map(|n| ar.sym(K::NAT, Symbol::intern(n)));
+        let by = ar.add_k(y, 1);
+        let left = ar.rem(x, by);
+        assert_eq!(ar.range(left), (0, INF));
+        let minus = ar.neg(x);
+        let left = ar.rem(minus, by);
+        assert_eq!(ar.range(left), (NEG_INF, 0));
+    }
+    #[test]
     fn less_than_the_largest_number_by_nothing() {
         let mut ar = Arena::new();
-        let mut from = |ar: &mut Arena| {
+        let from = |ar: &mut Arena| {
             let x = ar.sym(K::NAT, Symbol::intern("x"));
             ar.add_k(x, 1 << 63)
         };

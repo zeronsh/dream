@@ -38,3 +38,13 @@ law least_of_two_products {
     any x: u64, y: u64, z: u64, w: u64
     (0 - ((x + HALF * HALF / 2) * (y + HALF * HALF / 2) + (z + HALF * HALF / 2) * (w + HALF * HALF / 2) - 1)) / 1024 <= 0 - HALF * HALF * HALF * 2097152
 }
+
+law left_of_a_product {
+    any x: u64, y: u64, z: u64, w: u64, u: u64, v: u64
+    x * y % (z * w + 1) < (u + HALF * HALF / 2) * (v + HALF * HALF / 2) * 2
+}
+
+law left_of_a_negative_product {
+    any x: u64, y: u64, z: u64, w: u64, u: u64, v: u64
+    0 - (0 - x * y) % (z * w + 1) < (u + HALF * HALF / 2) * (v + HALF * HALF / 2) * 2
+}
