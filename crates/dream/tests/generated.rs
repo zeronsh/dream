@@ -51,3 +51,14 @@ fn packages_of_many_modules_give_what_their_model_gives() {
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
+
+#[test]
+fn places_out_of_lists_that_change_give_what_their_model_gives() {
+    let folder = std::env::temp_dir().join(format!("dream-places-{}", std::process::id()));
+    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/places.py"));
+    python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", 8).to_string());
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
+    run(python, "a program differs from its model");
+    std::fs::remove_dir_all(folder).unwrap();
+}
