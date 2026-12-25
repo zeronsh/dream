@@ -267,6 +267,7 @@ pub linear struct Pass {
     width: usize
     height: usize
     format: Format
+    into: usize
 }
 
 @sealed
@@ -529,7 +530,7 @@ impl Gpu {
         v.setWantsLayer(true)
         Layer { own: move own, view: keep(v), surface, width: 0, height: 0 }
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         let at = change(self.ring, |mut r| {
@@ -704,7 +705,12 @@ impl Commands {
         })
         (troubles, count * 16)
     }
-    fn draw_into(move self, texture: view MTLTexture, format: Format, clear: [f64; 4]?) -> Pass
+    fn draw_into(
+        move self,
+        texture: view MTLTexture,
+        format: Format,
+        clear: [f64; 4]?
+    ) -> Pass from self
         needs Foreign
     {
         let plan = MTLRenderPassDescriptor.new()
@@ -727,20 +733,21 @@ impl Commands {
             commands: move self,
             width: texture.width(),
             height: texture.height(),
-            format
+            format,
+            into: addr_of(texture).address()
         }
     }
-    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
         (move self).draw_into(into.own.get(), into.format, clear)
     }
-    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
+    pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
         (move self).draw_into(into.own.texture(), Color, clear)
     }
-    pub fn compute(move self) -> Work
+    pub fn compute(move self) -> Work from self
         needs Foreign
     {
         let Some(encoder) = self.own.computeCommandEncoder() else {
@@ -971,7 +978,9 @@ impl Pass {
             }
         }
         for i in 0..pictures {
-            let texture = object<MTLTexture>(places[buffers + i].first)
+            let first = places[buffers + i].first
+            if first == self.into { panic("a texture is read while it is drawn into") }
+            let texture = object<MTLTexture>(first)
             if side == 0 {
                 self.encoder.setVertexTexture(texture, 8 + i)
             } else {
@@ -1048,7 +1057,7 @@ impl Pass {
     {
         if vertices > 0 && copies > 0 { self.encoder.drawPrimitives(STRIP, 0, vertices, copies) }
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         let Pass { encoder, commands, .. } = move self
@@ -1137,7 +1146,7 @@ impl Work {
             depth: 1
         })
     }
-    pub fn end(move self) -> Commands
+    pub fn end(move self) -> Commands from self
         needs Foreign
     {
         let Work { encoder, commands } = move self

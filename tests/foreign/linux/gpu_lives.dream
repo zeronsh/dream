@@ -1,0 +1,103 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics, Corner, Picture, Placed}
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn more(at: At, mut here: u32, by: u32) { here += at.index % 2 + by }
+
+@shader.kernel(64)
+fn lengths(at: At, mut here: u32, all: [u32], bytes: [u8], some: Atomics<u32>) {
+    here = all.len as u32 * 100 + bytes.len as u32 * 10 + some.len as u32
+}
+
+@shader.vertex
+fn whole(c: Corner) -> Placed<[f32; 2]> {
+    let (x, y) = ((c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0)
+    Placed { at: [x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0], seen: [x, y] }
+}
+
+@shader.fragment
+fn painted(at: [f32; 2], picture: Picture) -> [f32; 4] { picture.sample_nearest(at) }
+
+fn run<G>(gpu: Gpu, what: shader.Run<G>)
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    work.run(what)
+    work.end().send()
+}
+
+fn closed_first()
+    needs Foreign, Out
+{
+    let gpu = Gpu.open() else { return }
+    var some = gpu.buffer([0u32; 1000])
+    let picture = gpu.texture(8, 8)
+    run(gpu, More.with(1000, mut some, 1))
+    gpu.close()
+    picture.close()
+    some.close()
+    Out.println("the card is closed before its buffers")
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    closed_first()
+
+    var back = [0u32; 1000]
+    for i in 0..50usize {
+        var next = gpu.buffer([i as u32; 1000])
+        run(gpu, More.with(1000, mut next, 2))
+        run(gpu, More.with(1000, mut next, 2))
+        if i % 10 == 9 {
+            gpu.read(next, mut back)
+            Out.println("{i} {back.iter().sum()}")
+        }
+        next.close()
+    }
+
+    var gone = gpu.buffer([5u32; 1000])
+    var list = gpu.begin().compute()
+    list.run(More.with(1000, mut gone, 1))
+    gone.close()
+    for i in 0..5u32 {
+        var next = gpu.buffer([i; 1000])
+        gpu.write(mut next, back)
+        next.close()
+    }
+    list.end().send()
+
+    let nothing: Vec<u32> = []
+    let bytes: Vec<u8> = []
+    var none = gpu.buffer(nothing)
+    defer none.close()
+    var three = gpu.buffer([7u32, 8, 9])
+    defer three.close()
+    var few = [0u32; 3]
+    run(gpu, Lengths.with(0, mut none, nothing, bytes, mut three))
+    run(gpu, Lengths.with(0, mut three, nothing, bytes, mut none))
+    gpu.read(three, mut few)
+    Out.println("{few:?}")
+    run(gpu, Lengths.with(3, mut three, nothing, bytes, mut none))
+    gpu.read(three, mut few)
+    Out.println("{few:?}")
+
+    let picture = gpu.texture(8, 8)
+    defer picture.close()
+    picture.write(0, 0, 8, 8, [1u8; 256])
+    picture.write(2, 2, 6, 6, [2u8; 256])
+    picture.write(3, 3, 1, 1, [3u8; 4])
+    let all = gpu.read_texture(picture)
+    Out.println("{all[27 * 4]} {all[18 * 4]} {all[0]}")
+
+    var pass = gpu.begin().draw(picture)
+    pass.paint(Whole.with(), Painted.with(picture), 3)
+    pass.end().send()
+}

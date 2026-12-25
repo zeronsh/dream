@@ -7,13 +7,13 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 4] = ["shaders", "shader_math", "shader_bytes", "shader_trouble"];
+const PROGRAMS: [&str; 6] = ["shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_trouble"];
 
 #[test]
 fn functions_run_on_a_card() {
     let validates = std::path::Path::new("/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json").exists();
-    par_map(8, 3, |i| {
-        let (name, optimized) = (PROGRAMS[i % 4], i >= 4);
+    par_map(12, 3, |i| {
+        let (name, optimized) = (PROGRAMS[i % 6], i >= 6);
         let dir = folder(&format!("card-{i}"), &repository().join("tests/foreign/linux"));
         let file = format!("{name}.dream");
         if cfg!(target_os = "macos") {

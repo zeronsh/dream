@@ -1,0 +1,34 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn more(at: At, mut here: u32) { here += at.index }
+
+fn run<G>(gpu: Gpu, what: shader.Run<G>)
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    work.run(what)
+    work.end().send()
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let first = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer first.close()
+    let second = Gpu.open() else { return }
+    defer second.close()
+    var some = first.buffer([1u32; 3])
+    defer some.close()
+    var back = [0u32; 3]
+    run(first, More.with(3, mut some))
+    first.read(some, mut back)
+    Out.println("{back:?}")
+    run(second, More.with(3, mut some))
+}
