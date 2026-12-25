@@ -1581,6 +1581,7 @@ fn large_at(at: usize) -> Large
 }
 
 const SIZE_CLASSES: usize = 41
+const LARGEST_IN_LISTS: usize = 32768
 const LARGE: usize = 41
 
 @lang("Heap")
@@ -1591,13 +1592,30 @@ pub struct Heap {
     pages: Arena = Arena {}
 }
 
+const CLASSES_OF_SMALL: [u8; 65] = comptime classes_of_small()
+
+fn classes_of_small() -> [u8; 65] {
+    var classes = [0u8; 65]
+    for i in 1..65usize { classes[i] = class_between(i * 16) as u8 }
+    classes
+}
+
+fn class_between(bytes: usize) -> usize {
+    let last = bytes - 1
+    let shift = usize.BITS as usize - 3 - (last | 64).leading_zeros() as usize
+    (shift - 4) * 4 + (last >> shift as u32) + 1
+}
+
 @inline
 fn size_class(size: usize, align: usize) -> usize {
-    if align > 64 || size > 32768 { return LARGE }
-    let bytes = if align <= 16 { size } else { max(size, align).next_power_of_two() }
-    if bytes <= 128 { return (bytes + 15) / 16 }
-    let top = usize.BITS as usize - 1 - (bytes - 1).leading_zeros() as usize
-    9 + (top - 7) * 4 + (((bytes - 1) >> (top - 2)) & 3)
+    if size <= 1024 && align <= 16 { return CLASSES_OF_SMALL[(size + 15) / 16] as usize }
+    longer_class(size, align)
+}
+
+@noinline
+fn longer_class(size: usize, align: usize) -> usize {
+    if align > 64 || size > LARGEST_IN_LISTS { return LARGE }
+    class_between(if align <= 16 { size } else { max(size, align).next_power_of_two() })
 }
 
 @inline
@@ -1881,11 +1899,19 @@ test "long blocks start on a line of the cache" {
 }
 
 test "size classes grow tightly" {
+    expect size_class(0, 8) == 0 && size_class(0, 64) == 4
+    for (size, align) in [(0usize, 128usize), (1, 128), (32769, 1), (usize.MAX, 8)] {
+        expect size_class(size, align) == LARGE
+    }
     for size in 1..=32768usize {
         let class = size_class(size, 8)
         expect class < SIZE_CLASSES
         expect class_size(class) >= size
         expect class_size(class - 1) < size
+        for align in [16usize, 32, 64] {
+            let wider = size_class(size, align)
+            expect class_size(wider) >= size && (align == 16 || class_size(wider) % align == 0)
+        }
     }
 }
 
