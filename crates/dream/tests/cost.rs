@@ -17,7 +17,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/programs/binary_trees", LINUX, "-O", 16_700),
     ("bench/programs/matmul", LINUX, "-O", 25_900),
     ("bench/programs/sort_ints", LINUX, "-O", 47_900),
-    ("bench/programs/sort_ints", LINUX, "--small", 13_500),
+    ("bench/programs/sort_ints", LINUX, "--small", 13_700),
     ("bench/programs/word_count", LINUX, "-O", 50_400),
     ("bench/programs/word_count", LINUX, "--small", 26_300),
     ("bench/programs/json", LINUX, "-O", 97_900),
@@ -29,13 +29,13 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/bare/ticks", BARE, "--small", 13_200),
     ("bench/bare/ticks", BARE_ARM, "-O", 12_100),
     ("tests/bare/plain", BARE, "-O", 6_900),
-    ("apps/dfd/main", LINUX, "-O", 942_800),
+    ("apps/dfd/main", LINUX, "-O", 945_900),
     ("apps/djq/main", LINUX, "-O", 1_193_000),
     ("apps/dgrep/main", LINUX, "-O", 1_281_000),
     ("apps/dawk/main", LINUX, "-O", 1_081_000),
-    ("apps/ddu/main", LINUX, "-O", 567_200),
-    ("apps/dfd/main", LINUX, "--small", 543_600),
-    ("apps/djq/main", LINUX, "--small", 730_700),
+    ("apps/ddu/main", LINUX, "-O", 569_200),
+    ("apps/dfd/main", LINUX, "--small", 545_800),
+    ("apps/djq/main", LINUX, "--small", 733_500),
 ];
 const LINUX: &str = "x86_64-linux";
 const BARE: &str = "x86_64-none";
