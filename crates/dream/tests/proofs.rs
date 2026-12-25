@@ -65,6 +65,15 @@ fn a_project_keeps_what_was_found_and_builds_the_same_along_it() {
 
     assert!(p.built(".", &["--no-cache"]) == alone);
     assert_eq!(p.kept("."), Some(kept.clone()), "a build along the file does not change it");
+    for args in [&[][..], &["--release"]] {
+        p.built(".", args);
+        std::fs::remove_file(p.0.join(FILE)).unwrap();
+        p.built(".", args);
+        let again = p.kept(".");
+        let _ = std::fs::remove_file(p.0.join(FILE));
+        p.built(".", &[&["--no-cache"], args].concat());
+        assert_eq!(again, p.kept("."), "a build after the file was deleted writes it as a clean one does");
+    }
     std::fs::remove_file(p.0.join(FILE)).unwrap();
     std::fs::read_dir(p.0.join(".dream")).unwrap().flatten().filter(|e| e.file_name() != "store").for_each(|e| std::fs::remove_file(e.path()).unwrap());
     assert!(p.built(".", &[]) == alone);

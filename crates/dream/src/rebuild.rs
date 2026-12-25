@@ -8,7 +8,7 @@ use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts
 use crate::front::{Judge, Judged};
 use crate::modules::{Found, Loaded, Loader, Stamp, imports, package_of};
 use crate::packages::{self, Access};
-use crate::proofs::Trailed;
+use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
@@ -593,8 +593,9 @@ pub fn look(job: &Job, state: &mut State, cursor: Option<(&Path, usize)>) -> Opt
 }
 
 pub fn rebuild(job: &Job, state: &mut State, timings: &mut Timings, stamps: &mut Vec<Stamp>) -> Result<Option<Built>, String> {
-    let Some(texts) = timings.phase("compare", || changed_files(state, job, stamps)) else { return Ok(None) };
     let proofs = Trailed::new(job.o, job.project, &state.loaded.sources.packages);
+    let compared = timings.phase("compare", || if as_they_are(&proofs.files) == state.trails { changed_files(state, job, stamps) } else { None });
+    let Some(texts) = compared else { return Ok(None) };
     let built = rebuild_with(job, state, texts, timings, stamps, &proofs.trails)?;
     let Some(built) = built else { return Ok(None) };
     let built = Ok(built);

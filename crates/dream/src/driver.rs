@@ -381,7 +381,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     let lacks_std = library.loaded.asts.is_empty() && !project.reads_std(o);
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
-    let ledgers = project.ledgers();
+    let mut ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
         Some(next) => {
@@ -406,6 +406,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
             Loading::Broken => return Err(process::start_over(WHOLE_BUILD)),
             Loading::State(state) => {
                 std::mem::forget(library);
+                ledgers.extend(proofs::Trailed::new(o, &project, &state.loaded.sources.packages).files);
                 let read = stamps_of(&ledgers);
                 let mut stamps = vec![];
                 let job = rebuild::Job { o, project: &project, files: &files, texts: &texts, ledger: ledger_kept, store: store.as_ref(), output: &output };
@@ -470,9 +471,11 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     }
     let o = &foreign::formed(o, &asts[main..], sources)?;
     let place = place.filter(|_| o.target.form != Form::Library);
+    let proofs = proofs::Trailed::new(o, &project, &sources.packages);
+    let proofs_files = proofs.files.clone();
+    ledgers.extend(proofs_files.iter().cloned());
     let read = stamps_of(&ledgers);
     let mut results = None;
-    let proofs = proofs::Trailed::new(o, &project, &sources.packages);
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
     let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std, trails: Some(&proofs.trails) };
     let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
@@ -494,7 +497,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         None => built?,
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
-        let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], read: None });
+        let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], trails: proofs::as_they_are(&proofs_files), read: None });
         let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
         if let Some(next) = next {
             place.save_next(next, state, try_out);

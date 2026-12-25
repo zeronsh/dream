@@ -66,6 +66,7 @@ pub struct State {
     pub ranks: Vec<u128>,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
+    pub trails: Hash128,
     pub read: Option<Read>,
 }
 
@@ -159,19 +160,20 @@ pub struct Made {
     pub began: Duration,
     pub roots: Vec<(PathBuf, String)>,
     pub given: Vec<PathBuf>,
+    pub trails: Hash128,
     pub read: Option<Read>,
 }
 
 impl State {
     pub fn of(made: Made) -> State {
-        let Made { loaded, names, first_file, expanded, results, began, roots, given, read } = made;
+        let Made { loaded, names, first_file, expanded, results, began, roots, given, trails, read } = made;
         let Results { checked, found, left_out, borrows, proofs, lowered } = results;
         let (more, missed) = checked.looked_into();
         let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed.iter().chain(missed).copied().filter(|f| *f as usize >= first_file).collect(), read: expanded.looked_up, ..Macros::default() };
         loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
-        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, ranks: vec![], roots, given, read }
+        State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, ranks: vec![], roots, given, trails, read }
     }
     fn settle(&mut self) {
         dream_base::alloc::start_afresh();

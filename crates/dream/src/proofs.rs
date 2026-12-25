@@ -2,6 +2,7 @@ use crate::cli::Options;
 use crate::driver::{Built, Project};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
+use dream_base::{Hash128, StableHasher};
 use dream_prove::trails::Trails;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -13,6 +14,7 @@ const MARKS_OF_A_PROJECT: [&str; 3] = ["dream.toml", "dream.assume", FILE];
 #[derive(Default)]
 pub struct Trailed {
     pub trails: Trails,
+    pub files: Vec<PathBuf>,
     path: Option<PathBuf>,
     before: Arc<OnceLock<Arc<str>>>,
     is_std: bool,
@@ -33,6 +35,12 @@ fn add_std(trails: &mut Trails, place: Option<&Path>) {
         Some(path) => trails.add("std", "std", move || read(&path)),
         None => trails.add("std", "std", || OF_STD.into()),
     }
+}
+
+pub fn as_they_are(files: &[PathBuf]) -> Hash128 {
+    let mut h = StableHasher::default();
+    files.iter().for_each(|f| _ = h.str(&read(f)));
+    h.finish()
 }
 
 fn read_in(files: &Package) -> Option<Box<dyn FnOnce() -> Arc<str> + Send>> {
@@ -57,14 +65,17 @@ impl Trailed {
             out.trails.add("", "", move || before.get_or_init(|| read(&from)).clone());
         }
         for m in &packages.members {
+            out.files.extend(m.files.root().filter(|_| m.files.kept().is_none()).map(|r| r.join(FILE)));
             if let Some(text) = read_in(&m.files) {
                 out.trails.add(&m.global, &m.name, text);
             }
         }
         if !out.is_std {
+            out.files.extend(project.std.as_ref().map(|p| p.join(FILE)));
             add_std(&mut out.trails, project.std.as_deref());
         }
         out.path = Some(path).filter(|_| project.merged().is_none());
+        out.files.extend(out.path.clone());
         out
     }
 
