@@ -1906,7 +1906,7 @@ impl Gen<'_> {
             }
         }
         if self.c.long_signatures && self.r.chance(35) && of_c(&sig) {
-            sig.conv = self.r.pick(&[Conv::SysV, Conv::SysV, Conv::SysV, Conv::Win64]);
+            sig.conv = self.r.pick(if is(Family::A64) { &[Conv::Aapcs, Conv::Apple] } else { &[Conv::SysV, Conv::SysV, Conv::SysV, Conv::Win64][..] });
         }
         let id = self.m.declare(format!("f{}", self.protos.len()), sig.clone(), FuncAttrs::default());
         self.reset(sig.clone());
@@ -2157,5 +2157,5 @@ pub fn mutate(seed: u64, m: &mut Module) {
 fn of_c(sig: &Sig) -> bool {
     let words = sig.rets.iter().filter(|t| t.is_gpr()).count();
     let fits = words <= 2 && sig.rets.len() - words <= 2;
-    is(Family::X64) && sig.conv == Conv::Dream && sig.errs.is_none() && fits && !sig.params.iter().any(|p| p.has(Param::CTX))
+    !is(Family::Rv64) && sig.conv == Conv::Dream && sig.errs.is_none() && fits && !sig.params.iter().any(|p| p.has(Param::CTX))
 }
