@@ -1,5 +1,7 @@
 use crate::cli::{Color, Style};
+use dream_base::packages::Member;
 use dream_base::{Diag, FxHashSet, SourceMap, render};
+use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,6 +26,7 @@ struct State {
     std: Option<PathBuf>,
     std_is_used: bool,
     std_fails: bool,
+    of_others: BTreeSet<String>,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -94,7 +97,7 @@ pub fn release() -> bool {
     failed
 }
 
-static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new() });
+static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new(), of_others: BTreeSet::new() });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -142,12 +145,24 @@ pub fn report(diags: &[Diag], sources: &SourceMap) -> bool {
     failed
 }
 
+fn fetched(d: &Diag, sources: &SourceMap) -> Option<String> {
+    let Member { name, version, from, files, .. } = sources.packages.member_of(sources.module_at(d.span.lo)).filter(|m| d.is_error() && !m.is_vouched_for)?;
+    let folder = files.kept()?.path("");
+    Some(format!("{name} {version} is somebody else's, fetched from {from}, so `dream fix` leaves it alone: `dream update` takes a newer version if there is one; to repair it yourself, copy {} to a folder of yours, write `{name} = {{ path = \"FOLDER\" }}` below `[dependencies]` in `dream.toml`, and `dream fix` works on it", folder.display()))
+}
+
 fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     if diags.is_empty() {
         return false;
     }
-    let diags = arrange(diags, sources);
+    let mut diags = arrange(diags, sources);
     let mut s = state();
+    for d in &mut diags {
+        if let Some(told) = fetched(d, sources) {
+            d.fix.clear();
+            if s.style == Style::Json { d.notes.push(told) } else { _ = s.of_others.insert(told) }
+        }
+    }
     let mut out = String::new();
     let most = match s.style {
         Style::Brief => MOST_SHOWN_BRIEFLY,
@@ -233,6 +248,7 @@ pub fn count_anew() {
     let s = &mut *state();
     (s.hidden, s.fixable, s.errors, s.warnings) = (0, 0, 0, 0);
     s.shown.clear();
+    s.of_others.clear();
 }
 
 pub fn summarize() {
@@ -258,7 +274,8 @@ fn summary(s: &State) -> String {
     let fixes = if s.fixable == 0 || s.style == Style::Text { String::new() } else { format!("; `dream fix` repairs {}", s.fixable) };
     let more = s.first_error.map_or(String::new(), |code| format!("; `dream explain {code}` tells more"));
     let std = if s.std_fails || s.internal { other_std(s) } else { None }.map_or(String::new(), |told| format!("note: {told}\n"));
-    format!("{hidden}{counts}{fixes}{more}\n{std}")
+    let others: String = s.of_others.iter().map(|told| format!("note: {told}\n")).collect();
+    format!("{hidden}{counts}{fixes}{more}\n{others}{std}")
 }
 
 pub fn std_is_at(directory: &Path, is_used: bool) {

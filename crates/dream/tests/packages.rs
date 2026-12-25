@@ -600,6 +600,22 @@ fn programs_of_an_older_dream_are_repaired_and_only_their_imports_change() {
 }
 
 #[test]
+fn who_uses_a_package_written_for_an_older_dream_is_told_what_helps() {
+    let p = Place::new("older-package");
+    p.package("older", "0.1.0", "", &[("src/older.dream", "use std.regex.Regex\n\npub fn finds(t: str) -> bool needs Alloc {\n    let r = regex! { a+ }\n    r.is_match(t)\n}\n")]);
+    let commit = p.commit("older", Some("v0.1.0"));
+    p.write("app/src/main.dream", "use older\n\nfn main()\n    needs Out, Alloc\n{\n    Out.println(\"{older.finds(\"baa\")}\")\n}\n");
+    p.write("app/dream.toml", &format!("[dependencies]\nolder = {{ git = \"{}\", commit = \"{commit}\" }}\n", p.address("older")));
+    for command in ["check", "fix"] {
+        let told = p.fails("app", &[command, "--diagnostics=brief"], &["E0101", "older 0.1.0 is somebody else's, fetched from file://", "`dream update` takes a newer version", "older = { path = \"FOLDER\" }"]);
+        assert!(!told.contains("`dream fix` repairs") && !told.contains("  fix: "), "{told}");
+    }
+    assert!(!p.read("app/dream.toml").contains("regex"));
+    let json = p.fails("app", &["check", "--json"], &["older 0.1.0 is somebody else's"]);
+    assert!(json.contains("\"fix\":[]") && !json.contains("\"replacement\""), "{json}");
+}
+
+#[test]
 fn a_package_that_the_compiler_no_longer_brings_is_named_with_the_place_where_it_is() {
     let p = Place::new("no-longer");
     p.write("app/src/main.dream", "fn main() {}\n");
