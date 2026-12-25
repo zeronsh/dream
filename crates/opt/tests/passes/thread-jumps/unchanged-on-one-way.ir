@@ -1,0 +1,28 @@
+func @main(v0: ptr noalias deref 24 align 8, v1: i64) -> i64 {
+b0:
+  v2 = load.i64 v0 + 0 align 8
+  v3 = load.i64 v0 + 8 align 8
+  v4 = cmp.ult v2, v1
+  br v4, b1, b2
+b1:
+  jump b3(v2, v3)
+b2:
+  v5 = call @refill(v0)
+  v6 = load.i64 v0 + 8 align 8
+  jump b3(v5, v6)
+b3(v7: i64, v8: i64):
+  store v7, v0 + 16 align 8
+  v9 = cmp.ne v3, v8
+  br v9, b4, b5
+b4:
+  v10 = call @refill(v0)
+  jump b5
+b5:
+  ret v7
+}
+func @refill(v0: ptr) -> i64 noinline {
+b0:
+  v1 = load.i64 v0 + 8 align 8
+  store v1, v0 + 0 align 8
+  ret v1
+}

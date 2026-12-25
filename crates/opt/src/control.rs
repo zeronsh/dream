@@ -619,6 +619,9 @@ pub fn evaluate(f: &Function, op: &Inst, k: impl Fn(Value) -> Option<u64>) -> Op
 }
 
 pub fn ordered_by_parts(f: &Function, cc: Cc, x: Value, y: Value) -> Option<bool> {
+    if x == y {
+        return Some(matches!(cc, Cc::Eq | Cc::Ule | Cc::Uge | Cc::Sle | Cc::Sge));
+    }
     let below = |x: Value, y: Value| matches!(f.def_inst(x), Some(Inst::Bin(BinOp::And, p, q)) if p == y || q == y) || matches!(f.def_inst(y), Some(Inst::Bin(BinOp::Or, p, q)) if p == x || q == x);
     match cc {
         Cc::Ule | Cc::Ugt if below(x, y) => Some(cc == Cc::Ule),
