@@ -1,6 +1,6 @@
 use dream_a64::decode::decode;
 use dream_codegen::{Ctx, compile, expand};
-use dream_cpu::{Cpu, Feature};
+use dream_cpu::{Arch, Cpu, Feature};
 use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
@@ -648,4 +648,16 @@ fn a_table_is_found_from_the_far_end_of_a_long_loop() {
     let all = names("apple-m1", &format!("declare @other({types}) -> i64\nfunc @main(v0: i64) -> i64 {{\nb0:\n{numbers}  jump b1(v0)\nb1(v1: i64):\n  switch v1 [{cases}else b99]\n{blocks}b99:\n  ret v1\n}}\n"));
     assert!(all.len() > 1 << 18, "{}", all.len());
     assert_eq!(all.iter().filter(|l| l.starts_with("br x")).count(), CASES + 1);
+}
+
+#[test]
+fn programs_that_reach_what_random_ones_do_not_are_compiled_for_every_model() {
+    for text in include_str!("reaching.ir").split("\n===\n") {
+        let m = parse_module(text).unwrap();
+        for cpu in Cpu::all(Arch::A64) {
+            for (id, f) in m.bodies.iter_enumerated().filter_map(|(id, f)| Some((id, f.as_ref()?))) {
+                compile(&m, id, f, &Ctx { cpu, check: true, target: Target::A64_LINUX, ..Ctx::default() });
+            }
+        }
+    }
 }

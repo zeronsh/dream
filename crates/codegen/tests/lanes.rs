@@ -278,3 +278,16 @@ fn what_is_prepared_for_a_machine_is_a_sound_program() {
     }
     assert!(changed.iter().all(|n| *n > 100), "{changed:?}");
 }
+
+#[test]
+fn programs_that_reach_what_random_ones_do_not() {
+    let one = |text: &str| {
+        let m = parse_module(text).unwrap();
+        let main = m.find("main").unwrap();
+        for seed in 0..4 {
+            agree(m.clone(), main, (0..1024u64).map(|i| ((i + 3) * (seed * 2 + 0x9d) >> 3) as u8).collect()).unwrap();
+        }
+    };
+    let all = move || include_str!("reaching.ir").split("\n===\n").for_each(one);
+    std::thread::Builder::new().stack_size(1 << 26).spawn(all).unwrap().join().unwrap();
+}

@@ -1,0 +1,1268 @@
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32x4 v0 + 124 align 1
+  v2 = iconst.i32 0
+  v3 = splat.i32x4 v2
+  v4 = vconst.i32x4 x00000000000000000000000000000000
+  v5 = vconst.i32x4 x00000000000000000000000000000000
+  v6 = iconst.i64 0
+  jump b1(v1, v3, v4, v5, v6)
+b1(v7: i32x4, v8: i32x4, v9: i32x4, v10: i32x4, v11: i64):
+  v12 = addr v0 + v11
+  v13 = load.i8x16 v12 + 0 align 1
+  v14 = shuffle v13, v13, x0001020304050607
+  v15 = sext.i16x8 v14
+  v16 = shuffle v15, v15, x00010203
+  v17 = sext.i32x4 v16
+  v18 = add v7, v17
+  v19 = shuffle v13, v13, x0001020304050607
+  v20 = sext.i16x8 v19
+  v21 = shuffle v20, v20, x04050607
+  v22 = sext.i32x4 v21
+  v23 = add v8, v22
+  v24 = shuffle v13, v13, x08090a0b
+  v25 = sext.i32x4 v24
+  v26 = add v25, v9
+  v27 = shuffle v13, v13, x08090a0b0c0d0e0f
+  v28 = sext.i16x8 v27
+  v29 = shuffle v28, v28, x04050607
+  v30 = sext.i32x4 v29
+  v31 = add v10, v30
+  v32 = iconst.i64 16
+  v33 = add v11, v32
+  v34 = iconst.i64 16
+  v35 = cmp.ult v33, v34
+  br v35, b1(v18, v23, v26, v31, v33), b2
+b2:
+  v36 = add v23, v18
+  v37 = add v26, v36
+  v38 = add v31, v37
+  v39 = reduce.add v38
+  store v39, v0 + 264 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  jump b1
+b1:
+  v1 = vconst.i64x2 x00000000000000000000000000000000
+  v2 = vconst.i64x2 x00000000000000000000000000000000
+  v3 = load.i64x2 v0 + 200 align 1
+  v4 = load.i64x2 v0 + 80 align 1
+  v5 = load.i64x2 v0 + 8 align 1
+  jump b2
+b2:
+  v6 = load.i64x2 v0 + 16 align 1
+  v7 = load.i64x2 v0 + 200 align 1
+  jump b3
+b3:
+  v8 = load.i64x2 v0 + 209 align 1
+  v9 = iconst.i64 0
+  jump b4(v1, v2, v3, v4, v5, v6, v7, v8, v9)
+b4(v10: i64x2, v11: i64x2, v12: i64x2, v13: i64x2, v14: i64x2, v15: i64x2, v16: i64x2, v17: i64x2, v18: i64):
+  v19 = addr v0 + v18
+  v20 = load.i8x16 v19 + 0 align 1
+  v21 = shuffle v20, v20, x0001020304050607
+  v22 = zext.i16x8 v21
+  v23 = shuffle v22, v22, x04050607
+  v24 = zext.i32x4 v23
+  v25 = shuffle v24, v24, x0203
+  v26 = zext.i64x2 v25
+  v27 = add v26, v10
+  v28 = shuffle v20, v20, x08090a0b0c0d0e0f
+  v29 = zext.i16x8 v28
+  v30 = shuffle v29, v29, x04050607
+  v31 = zext.i32x4 v30
+  v32 = shuffle v31, v31, x0203
+  v33 = zext.i64x2 v32
+  v34 = add v33, v11
+  v35 = shuffle v20, v20, x08090a0b0c0d0e0f
+  v36 = zext.i16x8 v35
+  v37 = shuffle v36, v36, x00010203
+  v38 = zext.i32x4 v37
+  v39 = shuffle v38, v38, x0001
+  v40 = zext.i64x2 v39
+  v41 = add v40, v12
+  v42 = shuffle v20, v20, x08090a0b0c0d0e0f
+  v43 = shuffle v42, v42, x04050607
+  v44 = zext.i16x4 v43
+  v45 = shuffle v44, v44, x0001
+  v46 = zext.i64x2 v45
+  v47 = add v13, v46
+  v48 = shuffle v20, v20, x0001020304050607
+  v49 = zext.i16x8 v48
+  v50 = shuffle v49, v49, x00010203
+  v51 = zext.i32x4 v50
+  v52 = shuffle v51, v51, x0203
+  v53 = zext.i64x2 v52
+  v54 = add v14, v53
+  v55 = shuffle v20, v20, x0001020304050607
+  v56 = zext.i16x8 v55
+  v57 = shuffle v56, v56, x0001
+  v58 = zext.i32x2 v57
+  v59 = zext.i64x2 v58
+  v60 = add v59, v15
+  v61 = shuffle v20, v20, x08090a0b0c0d0e0f
+  v62 = zext.i16x8 v61
+  v63 = shuffle v62, v62, x00010203
+  v64 = zext.i32x4 v63
+  v65 = shuffle v64, v64, x0203
+  v66 = zext.i64x2 v65
+  v67 = add v16, v66
+  v68 = shuffle v20, v20, x0001020304050607
+  v69 = zext.i16x8 v68
+  v70 = shuffle v69, v69, x04050607
+  v71 = zext.i32x4 v70
+  v72 = shuffle v71, v71, x0001
+  v73 = zext.i64x2 v72
+  v74 = add v73, v17
+  v75 = iconst.i64 16
+  v76 = add v18, v75
+  v77 = iconst.i64 48
+  v78 = cmp.ult v76, v77
+  br v78, b4(v27, v34, v41, v47, v54, v60, v67, v74, v76), b5
+b5:
+  v79 = add v27, v34
+  v80 = add v79, v41
+  v81 = add v47, v80
+  v82 = add v81, v54
+  v83 = add v82, v60
+  v84 = add v83, v67
+  v85 = add v84, v74
+  v86 = reduce.add v85
+  store v86, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 {
+b0:
+  v36 = load.i16x4 v0 + 136
+  v37 = zext.i32x4 v36
+  v38 = load.i32 v0 + 56
+  v39 = load.i32 v0 + 220
+  v40 = xor v38, v39
+  v41 = iconst.i32 3
+  v42 = and v40, v41
+  v43 = iconst.i32 3
+  v44 = sub v43, v42
+  v45 = splat.i32x4 v44
+  v46 = mul v45, v37
+  store v46, v0 + 296 align 8
+  v47 = iconst.i64 0
+  ret v47
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v60 = addr v0 + 590
+  v61 = iconst.i64 33
+  v62 = iconst.i8 0
+  memset v60, v62, v61
+  v67 = load.i32x2 v0 + 48
+  v68 = load.i32x2 v0 + 224
+  v69 = xor v67, v68
+  v70 = zext.i64x2 v69
+  v71 = load.i64 v0 + 0
+  v72 = iconst.i64 63
+  v73 = lshr v71, v72
+  v74 = splat.i64x2 v73
+  v75 = mul v70, v74
+  v76 = load.i64x2 v0 + 32
+  v77 = add v76, v75
+  store v77, v0 + 320 align 8
+  v78 = iconst.i64 0
+  ret v78
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64x2 v0 + 53 align 1
+  v2 = load.i64x2 v0 + 200 align 1
+  v3 = load.i64x2 v0 + 136 align 1
+  v4 = iconst.i64 0
+  v5 = splat.i64x2 v4
+  v6 = iconst.i64 0
+  jump b1(v1, v2, v3, v5, v6)
+b1(v7: i64x2, v8: i64x2, v9: i64x2, v10: i64x2, v11: i64):
+  v12 = addr v0 + v11
+  v13 = load.i16x8 v12 + 0 align 1
+  v14 = shuffle v13, v13, x04050607
+  v15 = sext.i32x4 v14
+  v16 = shuffle v15, v15, x0203
+  v17 = sext.i64x2 v16
+  v18 = add v7, v17
+  v19 = shuffle v13, v13, x0203
+  v20 = sext.i32x2 v19
+  v21 = sext.i64x2 v20
+  v22 = add v8, v21
+  v23 = shuffle v13, v13, x04050607
+  v24 = zext.i32x4 v23
+  v25 = shuffle v24, v24, x0001
+  v26 = sext.i64x2 v25
+  v27 = add v9, v26
+  v28 = shuffle v13, v13, x04050607
+  v29 = sext.i32x4 v28
+  v30 = shuffle v29, v29, x0203
+  v31 = sext.i64x2 v30
+  v32 = add v31, v10
+  v33 = iconst.i64 8
+  v34 = add v11, v33
+  v35 = iconst.i64 56
+  v36 = cmp.ult v34, v35
+  br v36, b1(v18, v22, v27, v32, v34), b2
+b2:
+  v37 = add v18, v22
+  jump b3
+b3:
+  v38 = add v27, v37
+  v39 = add v32, v38
+  v40 = reduce.add v39
+  store v40, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+global $g0 align 1 writable x zero 1024
+func @main(v0: ptr) -> i64 {
+  slot s0 256 align 32
+  slot s1 32768 align 4
+  slot s2 16777280 align 32
+b0:
+  v1 = slotaddr s0
+  v2 = blackbox v1
+  v3 = iconst.i64 0
+  v4 = blackbox v3
+  v5 = addr v2 + v4
+  v6 = addr v5 + 0
+  v7 = addr v0 + 165
+  v8 = iconst.i64 64
+  memcopy v6, v7, v8
+  v9 = addr v5 + 64
+  v10 = addr v0 + 106
+  v11 = iconst.i64 64
+  memcopy v9, v10, v11
+  v12 = addr v5 + 128
+  v13 = addr v0 + 62
+  v14 = iconst.i64 64
+  memcopy v12, v13, v14
+  v15 = addr v5 + 192
+  v16 = addr v0 + 87
+  v17 = iconst.i64 8
+  memcopy v15, v16, v17
+  v18 = slotaddr s1
+  v19 = blackbox v18
+  v20 = iconst.i64 32568
+  v21 = blackbox v20
+  v22 = addr v19 + v21
+  v23 = addr v22 + 0
+  v24 = addr v0 + 98
+  v25 = iconst.i64 64
+  memcopy v23, v24, v25
+  v26 = addr v22 + 64
+  v27 = addr v0 + 17
+  v28 = iconst.i64 64
+  memcopy v26, v27, v28
+  v29 = addr v22 + 128
+  v30 = addr v0 + 28
+  v31 = iconst.i64 64
+  memcopy v29, v30, v31
+  v32 = addr v22 + 192
+  v33 = addr v0 + 142
+  v34 = iconst.i64 8
+  memcopy v32, v33, v34
+  v35 = slotaddr s2
+  v36 = blackbox v35
+  v37 = iconst.i64 8388640
+  v38 = blackbox v37
+  v39 = addr v36 + v38
+  v40 = addr v39 + 0
+  v41 = addr v0 + 72
+  v42 = iconst.i64 64
+  memcopy v40, v41, v42
+  v43 = addr v39 + 64
+  v44 = addr v0 + 25
+  v45 = iconst.i64 64
+  memcopy v43, v44, v45
+  v46 = addr v39 + 128
+  v47 = addr v0 + 32
+  v48 = iconst.i64 64
+  memcopy v46, v47, v48
+  v49 = addr v39 + 192
+  v50 = addr v0 + 107
+  v51 = iconst.i64 8
+  memcopy v49, v50, v51
+  v52 = global $g0
+  v53 = blackbox v52
+  v54 = iconst.i64 824
+  v55 = blackbox v54
+  v56 = addr v53 + v55
+  v57 = addr v56 + 0
+  v58 = addr v0 + 177
+  v59 = iconst.i64 64
+  memcopy v57, v58, v59
+  v60 = addr v56 + 64
+  v61 = addr v0 + 97
+  v62 = iconst.i64 64
+  memcopy v60, v61, v62
+  v63 = addr v56 + 128
+  v64 = addr v0 + 1
+  v65 = iconst.i64 64
+  memcopy v63, v64, v65
+  v66 = addr v56 + 192
+  v67 = addr v0 + 166
+  v68 = iconst.i64 8
+  memcopy v66, v67, v68
+  v97 = global $g0 + 1073741816
+  v110 = iconst.i64 9223372033633550841
+  v111 = blackbox v110
+  v112 = addr v97 + v111
+  v98 = ptrtoint.i64 v112
+  v99 = iconst.i64 2147483648
+  v100 = add v98, v99
+  v101 = inttoptr.ptr v100
+  v102 = iconst.i64 2
+  v103 = blackbox v102
+  v104 = iconst.i64 3
+  v105 = shl v103, v104
+  v106 = iconst.i64 -9223372036854775808
+  v107 = add v105, v106
+  v108 = addr v101 + v107 * 7
+  v109 = addr v108 + 247
+  v113 = load.i16x4 v109 align 1
+  store v113, v0 + 277 align 1
+  v125 = addr v5 + 0
+  v126 = addr v0 + 720
+  v127 = iconst.i64 64
+  memcopy v126, v125, v127
+  v128 = addr v5 + 64
+  v129 = addr v0 + 784
+  v130 = iconst.i64 64
+  memcopy v129, v128, v130
+  v131 = addr v5 + 128
+  v132 = addr v0 + 848
+  v133 = iconst.i64 64
+  memcopy v132, v131, v133
+  v134 = addr v5 + 192
+  v135 = addr v0 + 912
+  v136 = iconst.i64 8
+  memcopy v135, v134, v136
+  v137 = addr v22 + 0
+  v138 = addr v0 + 920
+  v139 = iconst.i64 64
+  memcopy v138, v137, v139
+  v140 = iconst.i64 0
+  ret v140
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v900 = iconst.i64 0
+  jump b1(v900)
+b1(v901: i64):
+  v902 = addr v0 + v901*16
+  v1 = load.i16x8 v902 + 70 align 1
+  v3 = load.i16x8 v902 + 207 align 1
+  v4 = vconst.i16x8 xc475c475c475c475c475c475c475c475
+  v5 = load.i16x8 v902 + 178 align 1
+  v6 = load.f64x2 v902 + 119 align 1
+  v9 = iconst.i16 0
+  v10 = splat.i16x8 v9
+  v11 = load.i16x8 v902 + 180 align 1
+  v12 = load.i16x8 v902 + 73 align 1
+  v13 = load.i16x8 v902 + 134 align 1
+  v14 = load.f64x2 v902 + 155 align 1
+  v15 = load.f64x2 v902 + 193 align 1
+  v16 = load.f64x2 v902 + 107 align 1
+  v17 = vconst.i16x8 xfefffeff0200080001000f0002001100
+  v18 = load.i16x8 v902 + 16 align 1
+  v19 = vconst.i16x8 xff7fff7fff7fff7fff7fff7fff7fff7f
+  v21 = load.i16x8 v902 + 36 align 1
+  v22 = load.i16x8 v902 + 66 align 1
+  v27 = load.i16x8 v902 + 73 align 1
+  v28 = load.f64x2 v902 + 176 align 1
+  v29 = load.f64x2 v902 + 173 align 1
+  v30 = load.i16x8 v902 + 102 align 1
+  v31 = load.i16x8 v902 + 148 align 1
+  v32 = trunc.i8x8 v10
+  v33 = trunc.i8x8 v31
+  v34 = shuffle v32, v33, x000102030405060708090a0b0c0d0e0f
+  v35 = load.i8x16 v902 + 35 align 1
+  v36 = extract v35, 10
+  v37 = insert v34, v36, 9
+  v38 = fma v29, v28, v16
+  v39 = extract v31, 6
+  v40 = insert v19, v39, 0
+  v41 = extract v37, 3
+  v42 = insert v37, v41, 0
+  v43 = vconst.i8x16 x01010101010101010101010101010101
+  v44 = rotr v42, v43
+  v45 = fmul v6, v14
+  v46 = load.i8x16 v902 + 205 align 1
+  v47 = xor v34, v37
+  v48 = trunc.i8x8 v10
+  v49 = trunc.i8x8 v40
+  v50 = shuffle v48, v49, x000102030405060708090a0b0c0d0e0f
+  v51 = cmp.sle v34, v50
+  v52 = select v51, v50, v50
+  v53 = load.f64x2 v902 + 96 align 1
+  v54 = fma v53, v16, v15
+  v55 = xor v13, v40
+  v56 = xor v40, v55
+  v57 = vconst.i8x16 x04040404040404040404040404040404
+  v58 = rotr v34, v57
+  v59 = add v18, v56
+  v61 = fmax v45, v54
+  v62 = popcnt v59
+  v63 = add v59, v62
+  v64 = add v5, v18
+  v65 = add v64, v13
+  v66 = xor v65, v21
+  v67 = add v40, v66
+  v68 = add v67, v1
+  v69 = xor v31, v68
+  v70 = xor v69, v3
+  v71 = xor v11, v70
+  v72 = xor v71, v27
+  v73 = xor v19, v72
+  v74 = xor v10, v73
+  v75 = add v74, v63
+  v76 = xor v75, v30
+  v77 = add v4, v76
+  v78 = add v77, v56
+  v79 = add v78, v12
+  v80 = add v79, v17
+  v81 = xor v22, v80
+  v82 = add v59, v81
+  store v82, v902 + 256 align 1
+  store v61, v902 + 336 align 1
+  store v38, v902 + 400 align 1
+  v83 = xor v42, v47
+  v84 = xor v37, v83
+  v85 = add v50, v84
+  v86 = xor v85, v58
+  v87 = add v86, v44
+  v88 = add v87, v35
+  v89 = xor v52, v88
+  v90 = xor v46, v89
+  v91 = xor v90, v34
+  store v91, v902 + 464 align 1
+  v903 = iconst.i64 1
+  v904 = add v901, v903
+  v905 = iconst.i64 2
+  v906 = cmp.ult v904, v905
+  br v906, b1(v904), b2
+b2:
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = vconst.f64x4 x0000000000006040cdccccccfcffef4000000000000070400000000000007040
+  v2 = fptosi.b1x4 v1
+  v3 = load.i8x4 v0 + 32 align 1
+  v4 = trunc.b1x4 v3
+  v5 = load.i8 v0 + 52 align 1
+  v6 = trunc.b1 v5
+  v7 = insert v4, v6, 0
+  v8 = or v2, v7
+  v9 = sitofp.f64x4 v8
+  store v9, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = load.i64 v0 + 160
+  v2 = load.i64 v0 + 104
+  v3 = sub v1, v2
+  v7 = iconst.i64 0
+  v8 = iconst.i64 3
+  v9 = load.i16 v0 + 56
+  v10 = load.i16 v0 + 150
+  v11 = sub v9, v10
+  jump b1(v7, v3, v11)
+b1(v12: i64, v13: i64, v14: i16):
+  v15 = addr v0 + v12 * 8
+  v16 = load.i64 v15
+  v17 = iconst.i64 30
+  v18 = rotl v13, v17
+  v19 = xor v18, v16
+  v20 = trunc.i16 v19
+  v21 = sub v14, v20
+  v25 = load.i64 v0 + 216
+  v26 = iconst.i64 31
+  v27 = lshr v25, v26
+  v28 = trunc.i32 v27
+  v29 = zext.i64 v28
+  store v29, v0 + 256
+  v30 = iconst.i64 1
+  v31 = add v12, v30
+  v32 = cmp.ne v31, v8
+  br v32, b1(v31, v19, v21), b2
+b2:
+  ret v19
+}
+===
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 5
+  v2 = iconst.i64 11
+  v3 = blackbox v2
+  v4 = addr v0 + -64
+  v5 = iconst.i64 1
+  v9 = iconst.i64 0
+  jump b1(v1, v9)
+b1(v10: i64, v11: i64):
+  v12 = addr v4 + v10 * 24
+  store v11, v12 + 8 align 1
+  v13 = add v10, v5
+  v14 = cmp.eq v3, v13
+  br v14, b3(v11, v11), b1(v13, v11)
+b3(v15: i64, v16: i64):
+  ret v15
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v900 = iconst.i64 0
+  jump b1(v900)
+b1(v901: i64):
+  v902 = addr v0 + v901*16
+  v1 = vconst.i64x2 x0000000000000000ffffffffffffff7f
+  v2 = iconst.i64 2147483648
+  v3 = splat.i64x2 v2
+  v4 = iconst.i64 2147483648
+  v5 = splat.i64x2 v4
+  v6 = add v1, v3
+  v7 = vconst.i64x2 x20000000000000002000000000000000
+  v8 = ashr v6, v7
+  v9 = bitcast.f32x4 v8
+  v10 = load.i64x2 v902 + 166 align 1
+  v11 = vconst.i64x2 x00000080000000000000008000000000
+  v12 = vconst.i64x2 x00000080000000000000008000000000
+  v13 = add v10, v11
+  v14 = vconst.i64x2 x20000000000000002000000000000000
+  v15 = ashr v13, v14
+  v16 = bitcast.f32x4 v15
+  v17 = shuffle v9, v16, x00020406
+  store v17, v902 + 256 align 1
+  v903 = iconst.i64 1
+  v904 = add v901, v903
+  v905 = iconst.i64 2
+  v906 = cmp.ult v904, v905
+  br v906, b1(v904), b2
+b2:
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v2 = load.i32x4 v0 + 1 align 1
+  v4 = load.i32x4 v0 + 153 align 1
+  v5 = load.i32x4 v0 + 108 align 1
+  v6 = mul v4, v5
+  v7 = sub v5, v6
+  v8 = umax v7, v7
+  v21 = load.i32x4 v0 + 92 align 1
+  v22 = popcnt v4
+  v23 = add v7, v22
+  v24 = cmp.sge v8, v23
+  v25 = select v24, v8, v23
+  v27 = xor v5, v25
+  v28 = xor v27, v21
+  v29 = add v28, v4
+  v30 = add v2, v29
+  v31 = add v30, v8
+  v32 = xor v7, v31
+  v33 = add v23, v32
+  store v33, v0 + 272 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64x2 v0 + 216 align 1
+  v2 = vconst.i64x2 x00000080000000000000008000000000
+  v3 = vconst.i64x2 x00000080000000000000008000000000
+  v4 = add v1, v2
+  v5 = vconst.i64x2 x20000000000000002000000000000000
+  v6 = ashr v4, v5
+  v7 = bitcast.f32x4 v6
+  v8 = load.i64x2 v0 + 153 align 1
+  v9 = vconst.i64x2 x20000000000000002000000000000000
+  v10 = lshr v8, v9
+  v11 = bitcast.f32x4 v10
+  v12 = shuffle v7, v11, x00020406
+  store v12, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 1
+  v2 = iconst.i64 3
+  v3 = blackbox v2
+  v4 = addr v0 + 49
+  v5 = iconst.i64 1
+  v9 = iconst.i64 0
+  jump b1(v1, v9)
+b1(v10: i64, v11: i64):
+  v13 = addr v4 + v10 * 7
+  v14 = load.f64 v13 align 1
+  v15 = bitcast.i64 v14
+  v16 = xor v11, v15
+  v17 = addr v4 + v10 * 7 + -8
+  v19 = bitcast.f64 v16
+  store v19, v17 + -6 align 1
+  v21 = addr v4 + v10 * 7
+  v22 = load.i8 v21 + 1 align 1
+  v23 = zext.i64 v22
+  v24 = add v16, v23
+  v25 = addr v4 + v10 * 7
+  v26 = load.i8 v25 align 1
+  v27 = zext.i64 v26
+  v28 = xor v24, v27
+  v29 = add v10, v5
+  v30 = cmp.ult v29, v3
+  br v30, b1(v29, v28), b3(v28, v9)
+b3(v31: i64, v32: i64):
+  ret v31
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i16x8 v0 + 95 align 1
+  jump b1
+b1:
+  v8 = cmp.sle v1, v1
+  v9 = movemask v8
+  v10 = load.i16x8 v0 + 110 align 1
+  v11 = movemask v10
+  v12 = and v9, v11
+  v13 = iconst.i32 0
+  v14 = and v12, v13
+  v15 = iconst.i32 0
+  v16 = iconst.i32 0
+  v17 = cmp.ne v14, v15
+  br v17, b2(v14, v16), b3(v16)
+b2(v18: i32, v19: i32):
+  v21 = ctz v18
+  v22 = iconst.i32 31
+  v23 = mul v19, v22
+  v24 = add v23, v21
+  v25 = iconst.i32 1
+  v26 = sub v18, v25
+  v27 = and v18, v26
+  v28 = cmp.ne v27, v15
+  br v28, b2(v27, v24), b3(v24)
+b3(v20: i32):
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v32 = iconst.i8 4
+  v33 = load.i64 v0 + 240
+  v34 = trunc.i8 v33
+  v35 = iconst.i8 -16
+  v36 = and v34, v35
+  v37 = lshr v36, v32
+  v38 = sext.i64 v37
+  store v38, v0 + 280
+  v73 = load.f32x4 v0 + 96 align 8
+  v74 = load.f32x4 v0 + 64 align 8
+  v75 = extract v74, 1
+  v76 = splat.f32x4 v75
+  v77 = fma v76, v73, v73
+  store v77, v0 + 320 align 8
+  v78 = iconst.i64 0
+  ret v78
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i16x4 v0 + 35 align 1
+  v2 = movemask v1
+  jump b1
+b1:
+  v10 = iconst.i32 7
+  v11 = cmp.eq v2, v10
+  br v11, b2, b3
+b2:
+  jump b4(v2)
+b3:
+  v13 = ctz v2
+  jump b4(v13)
+b4(v12: i32):
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i16x8 v0 + 94 align 1
+  v2 = movemask v1
+  v3 = load.i8x8 v0 + 60 align 1
+  v4 = load.i8x8 v0 + 99 align 1
+  v5 = vconst.i8x8 x0000000000000000
+  v6 = vconst.i8x8 x0000000000000000
+  v7 = vconst.i8x8 x2626262626262626
+  v8 = cmp.ne v3, v5
+  v9 = sext.i16x8 v8
+  v10 = movemask v9
+  v11 = iconst.i32 0
+  v12 = not v2
+  v13 = iconst.i32 255
+  v14 = and v12, v13
+  v15 = iconst.i32 -1
+  v16 = xor v10, v15
+  v17 = iconst.i32 51
+  v18 = and v16, v17
+  v19 = iconst.i32 1
+  v20 = sub v14, v19
+  v21 = and v20, v14
+  v22 = iconst.i32 -1
+  v23 = add v10, v22
+  v24 = and v10, v23
+  v25 = cmp.ne v14, v11
+  v28 = iconst.i32 0
+  br v25, b1(v14, v28), b3(v28)
+b1(v26: i32, v27: i32):
+  v29 = ctz v26
+  v30 = iconst.i32 7
+  v31 = mul v27, v30
+  v32 = iconst.i32 1
+  v33 = add v29, v32
+  v34 = add v31, v33
+  v35 = iconst.i32 -1
+  v36 = add v26, v35
+  v37 = and v26, v36
+  v38 = cmp.ne v37, v11
+  br v38, b1(v37, v34), b3(v34)
+b3(v39: i32):
+  store v39, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8x16 v0 + 20 align 1
+  v2 = load.i8x16 v0 + 93 align 1
+  v3 = load.i8x16 v0 + 225 align 1
+  v4 = vconst.i8x16 x70707070707070707070707070707070
+  jump b1
+b1:
+  v5 = uaddsat v2, v4
+  v6 = shufbytes v3, v5
+  v7 = iconst.i8 -16
+  v8 = splat.i8x16 v7
+  v9 = add v2, v8
+  v10 = vconst.i8x16 x70707070707070707070707070707070
+  v11 = uaddsat v9, v10
+  v12 = shufbytes v3, v11
+  v13 = or v6, v12
+  store v13, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v900 = iconst.i64 0
+  jump b1(v900)
+b1(v901: i64):
+  v902 = addr v0 + v901*16
+  jump b2
+b2:
+  v7 = load.i16x8 v902 + 21 align 1
+  v8 = vconst.i16x8 x00400040004000400040004000400040
+  v9 = add v7, v8
+  v10 = vconst.i16x8 x0f000f000f000f000f000f000f000f00
+  v11 = lshr v9, v10
+  v12 = load.i8x8 v902 + 124 align 1
+  v13 = trunc.i8x8 v11
+  v14 = shuffle v12, v13, x000102030405060708090a0b0c0d0e0f
+  store v14, v902 + 320 align 1
+  v903 = iconst.i64 1
+  v904 = add v901, v903
+  v905 = iconst.i64 2
+  v906 = cmp.ult v904, v905
+  br v906, b1(v904), b3
+b3:
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @g(v0: ptr) -> i64 noinline {
+b0:
+  v1 = load.f64x2 v0 + 0 align 1
+  v2 = load.f64x2 v0 + 8 align 1
+  v3 = load.f64x2 v0 + 16 align 1
+  v4 = load.f64x2 v0 + 24 align 1
+  v5 = load.f64x2 v0 + 32 align 1
+  v6 = load.f64x2 v0 + 40 align 1
+  v7 = load.f64x2 v0 + 48 align 1
+  v8 = load.f64x2 v0 + 56 align 1
+  v9 = load.f64x2 v0 + 64 align 1
+  v10 = load.f64x2 v0 + 72 align 1
+  v11 = load.f64x2 v0 + 80 align 1
+  v12 = load.f64x2 v0 + 88 align 1
+  v13 = load.f64x2 v0 + 96 align 1
+  v14 = load.f64x2 v0 + 104 align 1
+  v15 = load.f64x2 v0 + 112 align 1
+  v16 = load.f64x2 v0 + 120 align 1
+  v17 = load.f64x2 v0 + 128 align 1
+  v18 = load.f64x2 v0 + 136 align 1
+  v19 = load.f64x2 v0 + 144 align 1
+  v20 = load.f64x2 v0 + 152 align 1
+  v21 = load.f64x2 v0 + 160 align 1
+  v22 = load.f64x2 v0 + 168 align 1
+  v23 = load.f64x2 v0 + 176 align 1
+  v24 = load.f64x2 v0 + 184 align 1
+  v25 = load.f64x2 v0 + 192 align 1
+  v26 = load.f64x2 v0 + 200 align 1
+  v27 = load.f64x2 v0 + 208 align 1
+  v28 = load.f64x2 v0 + 216 align 1
+  v29 = load.f64x2 v0 + 224 align 1
+  v30 = load.f64x2 v0 + 232 align 1
+  v31 = load.f64x2 v0 + 240 align 1
+  v40 = fadd v1, v4
+  v41 = fadd v2, v11
+  v42 = fadd v3, v18
+  v43 = fadd v4, v25
+  v44 = fadd v5, v1
+  v45 = fadd v6, v8
+  v46 = fadd v7, v15
+  v47 = fadd v8, v22
+  v48 = fadd v9, v29
+  v49 = fadd v10, v5
+  v50 = fadd v11, v12
+  v51 = fadd v12, v19
+  v52 = fadd v13, v26
+  v53 = fadd v14, v2
+  v54 = fadd v15, v9
+  v55 = fadd v16, v16
+  v56 = fadd v17, v23
+  v57 = fadd v18, v30
+  v58 = fadd v19, v6
+  v59 = fadd v20, v13
+  v60 = fadd v21, v20
+  v61 = fadd v22, v27
+  v62 = fadd v23, v3
+  v63 = fadd v24, v10
+  v64 = fadd v25, v17
+  v65 = fadd v26, v24
+  v66 = fadd v27, v31
+  v67 = fadd v28, v7
+  v68 = fadd v29, v14
+  v69 = fadd v30, v21
+  v70 = fadd v31, v28
+  v80 = fmul v40, v45
+  v81 = fmul v41, v56
+  v200 = iconst.i64 3
+  ret v200
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = splat.i32x2 v1
+  v3 = iconst.i32 1
+  v4 = splat.i32x2 v3
+  v5 = load.i32x4 v0 + 44 align 1
+  v6 = load.i32x4 v0 + 151 align 1
+  v7 = load.i32x4 v0 + 40 align 1
+  v8 = load.i32x4 v0 + 4 align 1
+  v9 = load.i32x4 v0 + 76 align 1
+  v10 = vconst.i32x2 xbf2aa14f10000000
+  v11 = load.i32x4 v0 + 101 align 1
+  v12 = load.i32x2 v0 + 118 align 1
+  v13 = load.i32x4 v0 + 184 align 1
+  v14 = load.i32x4 v0 + 184 align 1
+  v15 = load.i32x2 v0 + 202 align 1
+  v16 = vconst.i32x4 xfffffffffeffffff0200000021000000
+  v17 = vconst.i32x2 x0000008000000080
+  v18 = vconst.i32x4 xfffffffffeffffffffffff7f7fcd7007
+  v19 = load.i32x2 v0 + 160 align 1
+  v20 = load.i32x2 v0 + 0 align 1
+  v21 = vconst.i32x4 x21000000210000002100000021000000
+  v22 = load.i32x2 v0 + 98 align 1
+  v23 = load.i32x2 v0 + 124 align 1
+  v24 = load.i32x2 v0 + 88 align 1
+  v25 = load.i32x2 v0 + 228 align 1
+  v26 = load.i32x2 v0 + 132 align 1
+  v27 = or v21, v21
+  v28 = call @g(v0)
+  v29 = extract v14, 2
+  v30 = insert v14, v29, 0
+  v31 = smin v19, v26
+  v32 = call @g(v0)
+  v33 = shuffle v8, v8, x0203
+  v34 = sext.i64x2 v33
+  v35 = shuffle v30, v30, x0203
+  v36 = sext.i64x2 v35
+  v37 = mul v34, v36
+  v38 = load.i64x2 v0 + 79 align 1
+  v39 = add v38, v37
+  v40 = vconst.i32x2 x0700000007000000
+  v41 = lshr v31, v40
+  v42 = vconst.i32x2 x0700000007000000
+  v43 = lshr v31, v42
+  v44 = add v31, v41
+  v45 = mul v24, v4
+  v46 = sub v44, v45
+  v47 = call @g(v0)
+  v48 = cmp.uge v30, v21
+  v49 = select v48, v30, v48
+  v50 = xor v30, v49
+  v51 = xor v49, v50
+  v52 = xor v2, v17
+  v53 = xor v26, v52
+  v54 = add v4, v53
+  v55 = add v54, v10
+  v56 = xor v55, v20
+  v57 = add v19, v56
+  v58 = xor v57, v25
+  v59 = xor v15, v58
+  v60 = xor v46, v59
+  v61 = xor v24, v60
+  v62 = xor v61, v44
+  v63 = add v23, v62
+  v64 = xor v12, v63
+  v65 = xor v64, v31
+  v66 = add v22, v65
+  store v66, v0 + 256 align 1
+  v67 = xor v11, v51
+  v68 = xor v67, v6
+  v69 = add v16, v68
+  v70 = add v30, v69
+  v71 = add v49, v70
+  v72 = add v71, v8
+  v73 = add v13, v72
+  v74 = xor v27, v73
+  v75 = add v18, v74
+  v76 = add v75, v9
+  v77 = add v5, v76
+  v78 = xor v21, v77
+  v79 = xor v78, v14
+  v80 = add v7, v79
+  v81 = xor v38, v39
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v75 = load.i8x8 v0 + 32
+  v76 = load.i8x8 v0 + 208
+  v77 = xor v75, v76
+  v78 = sext.i16x8 v77
+  v82 = load.i8 v0 + 154
+  v83 = not v82
+  v84 = zext.i16 v83
+  v85 = splat.i16x8 v84
+  v86 = mul v85, v78
+  v87 = load.i16x8 v0 + 0
+  v88 = add v86, v87
+  store v88, v0 + 344 align 8
+  v121 = iconst.i64 0
+  ret v121
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v900 = iconst.i64 0
+  jump b1(v900)
+b1(v901: i64):
+  v902 = addr v0 + v901*16
+  v2 = load.i8x16 v902 + 176 align 1
+  v3 = bitcast.i16x8 v2
+  v4 = bitcast.i16x8 v2
+  v5 = shuffle v3, v4, x0e0f000102030405
+  v6 = bitcast.i64x2 v2
+  v7 = bitcast.i64x2 v5
+  v8 = shuffle v6, v7, x0100
+  v9 = bitcast.i16x8 v8
+  v10 = bitcast.i16x8 v8
+  v11 = shuffle v9, v10, x0405060708090a0b
+  store v11, v902 + 272 align 1
+  v903 = iconst.i64 1
+  v904 = add v901, v903
+  v905 = iconst.i64 2
+  v906 = cmp.ult v904, v905
+  br v906, b1(v904), b2
+b2:
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 120
+  v2 = load.i64 v0 + 16
+  v3 = or v1, v2
+  v4 = load.i32 v0 + 136
+  v5 = trunc.i16 v4
+  v6 = iconst.i16 -1
+  v7 = cmp.ule v5, v6
+  br v7, b1, b2 likely
+b1:
+  jump b3(v3)
+b2:
+  v11 = load.i32 v0 + 216
+  v12 = load.i32 v0 + 52
+  v13 = mul v11, v12
+  v14 = ctz v13
+  v15 = load.i64 v0 + 144
+  v16 = iconst.i64 35
+  v17 = add v15, v16
+  v18 = trunc.i32 v17
+  v19 = iconst.i32 255
+  v20 = and v18, v19
+  v21 = iconst.i32 8
+  v22 = shl v20, v21
+  v23 = or v22, v14
+  v24 = zext.i64 v23
+  store v24, v0 + 256
+  v25 = iconst.i64 1
+  jump b3(v25)
+b3(v26: i64):
+  ret v26
+b4:
+  v37 = iconst.i64 77
+  ret v37
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v4 = load.i64x2 v0 + 232 align 1
+  v5 = iconst.i64 32
+  v6 = splat.i64x2 v5
+  v7 = ashr v4, v6
+  v8 = load.i32x2 v0 + 84 align 1
+  v9 = trunc.i32x2 v7
+  v10 = shuffle v8, v9, x00010203
+  store v10, v0 + 288 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v29 = iconst.b1 0
+  v46 = iconst.b1 1
+  v47 = xor v29, v46
+  v66 = load.i64 v0 + 200
+  v67 = sext.i64 v47
+  v68 = and v66, v67
+  store v68, v0 + 336
+  v147 = iconst.i64 0
+  ret v147
+}
+===
+func @main(v0: ptr) -> i64 {
+b0:
+  v38 = addr v0 + 300
+  v40 = addr v0 + 700
+  v41 = iconst.i64 5
+  memcopy v40, v38, v41
+  v78 = load.i64 v0 + 160
+  v79 = load.i64 v0 + 112
+  v80 = shl v78, v79
+  v81 = load.i64 v0 + 248
+  v82 = iconst.i64 26
+  v83 = lshr v81, v82
+  v84 = trunc.b1 v83
+  v85 = load.i64 v0 + 184
+  v86 = iconst.i64 9
+  v87 = lshr v85, v86
+  v88 = trunc.b1 v87
+  v89 = cmp.ult v84, v88
+  v90 = zext.i64 v89
+  v91 = iconst.i64 127
+  v92 = and v80, v91
+  v93 = iconst.i64 1
+  v94 = shl v92, v93
+  v95 = or v90, v94
+  store v95, v0 + 392
+  v131 = iconst.i64 0
+  ret v131
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i16x4 v0 + 144 align 1
+  v2 = vconst.i16x4 x0800080008000800
+  v3 = rotl v1, v2
+  store v3, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64x2 v0 + 105 align 1
+  v2 = vconst.i64x2 xffffffffffffffffffffffffffffffff
+  v3 = and v1, v2
+  v4 = load.i64x2 v0 + 56 align 1
+  v5 = mul v3, v4
+  store v5, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64x2 v0 + 174 align 1
+  v2 = vconst.i64x2 x20000000000000002000000000000000
+  v3 = rotr v1, v2
+  store v3, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8x16 v0 + 57 align 1
+  v2 = load.i8x16 v0 + 190 align 1
+  v3 = shuffle v1, v2, x08090a0b0c0d0e0f
+  v4 = load.i8x16 v0 + 144 align 1
+  v5 = load.i8x16 v0 + 5 align 1
+  v6 = shuffle v4, v4, x08090a0b0c0d0e0f
+  v7 = zext.i16x8 v3
+  v8 = zext.i16x8 v6
+  v9 = sub v7, v8
+  store v9, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  jump b1
+b1:
+  v5 = load.i8x2 v0 + 114 align 1
+  v6 = zext.i64x2 v5
+  v7 = load.i32 v0 + 48 align 1
+  v8 = splat.i32x4 v7
+  v9 = shuffle v8, v8, x0002
+  v10 = zext.i64x2 v9
+  v11 = mul v10, v6
+  store v11, v0 + 256 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v900 = iconst.i64 0
+  jump b1(v900)
+b1(v901: i64):
+  v902 = addr v0 + v901*16
+  v1 = load.i8x32 v902 + 62 align 1
+  v2 = vconst.i8x32 x0505050505050505050505050505050505050505050505050505050505050505
+  v3 = lshr v1, v2
+  v4 = load.i8x32 v902 + 52 align 1
+  v5 = shufbytes v4, v3
+  store v5, v902 + 256 align 1
+  v903 = iconst.i64 1
+  v904 = add v901, v903
+  v905 = iconst.i64 2
+  v906 = cmp.ult v904, v905
+  br v906, b1(v904), b2
+b2:
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  jump b1
+b1:
+  v7 = load.i16x4 v0 + 86 align 1
+  v8 = sext.i32x4 v7
+  v9 = abs v8
+  v11 = vconst.i32x4 x1f0000001f0000001f0000001f000000
+  jump b2
+b2:
+  v12 = shl v9, v11
+  store v12, v0 + 288 align 1
+  v999 = iconst.i64 0
+  ret v999
+}
+===
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 64
+  v2 = load.i64 v0 + 128
+  v3 = xor v1, v2
+  v7 = iconst.i64 0
+  v8 = iconst.i64 8
+  v9 = load.i64 v0 + 32
+  v10 = load.i64 v0 + 32
+  v11 = add v9, v10
+  jump b1(v7, v3, v11)
+b1(v12: i64, v13: i64, v14: i64):
+  v15 = addr v0 + v12 * 8
+  v16 = load.i64 v15
+  v17 = cmp.eq v13, v16
+  v18 = iconst.i64 1
+  v19 = add v13, v18
+  v20 = select v17, v19, v13
+  v21 = umin v14, v20
+  v25 = load.i64 v0 + 64
+  v26 = clz v25
+  v27 = iconst.i64 31
+  v28 = lshr v26, v27
+  v29 = trunc.i32 v28
+  v30 = zext.i64 v29
+  store v30, v0 + 256
+  v31 = iconst.i64 1
+  v32 = add v12, v31
+  v33 = cmp.ult v32, v8
+  br v33, b1(v32, v20, v21), b2
+b2:
+  ret v20
+}
+===
+global $g0 align 4 writable x zero 64
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = global $g0
+  v2 = blackbox v1
+  v3 = iconst.i64 32
+  v4 = blackbox v3
+  v5 = addr v2 + v4
+  v6 = addr v5 + 0
+  v7 = addr v0 + 58
+  v8 = iconst.i64 32
+  memcopy v6, v7, v8
+  v30 = global $g0 + 1048576
+  v38 = iconst.i64 -316565743
+  v39 = blackbox v38
+  v40 = addr v30 + v39
+  v31 = addr v40 + 33486375
+  v32 = iconst.i16 17218
+  v33 = blackbox v32
+  v34 = zext.i64 v33
+  v35 = iconst.i64 2
+  v36 = shl v34, v35
+  v37 = addr v31 + v36 * 4095
+  v41 = load.i32 v0 + 6 align 1
+  store v41, v37 align 1
+  v76 = addr v5 + 0
+  v77 = addr v0 + 720
+  v78 = iconst.i64 32
+  memcopy v77, v76, v78
+  v79 = iconst.i64 0
+  ret v79
+}
