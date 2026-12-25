@@ -216,3 +216,29 @@ fn the_status_that_the_system_gives_is_handed_on_whole() {
         }
     });
 }
+
+#[test]
+#[cfg(windows)]
+fn a_file_that_another_program_reads_is_written_once_it_is_free() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const MAY_BE_READ_AND_WRITTEN_BUT_NOT_REPLACED: u32 = 3;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("a.dream");
+    std::fs::write(&source, "fn  a( ){ }").unwrap();
+    let held = std::fs::File::options().read(true).share_mode(MAY_BE_READ_AND_WRITTEN_BUT_NOT_REPLACED).open(&source).unwrap();
+    let formats = || Command::new(env!("CARGO_BIN_EXE_dream")).arg("fmt").arg(&source).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let refused = formats().wait_with_output().unwrap();
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("cannot write "), "{refused:?}");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "fn  a( ){ }");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let mut formats = formats();
+    while std::fs::read_dir(&dir).unwrap().count() == 1 && formats.try_wait().unwrap().is_none() {}
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    drop(held);
+    let done = formats.wait_with_output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "fn a() {}\n");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}

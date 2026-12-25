@@ -7,6 +7,7 @@ use dream_fmt::Formatted;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 fn sources_under(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if !path.is_dir() {
@@ -116,11 +117,24 @@ fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize)) -> R
     Ok(Formatted { text: dream_fmt::apply(&file.text, &edits), problems: dream_parse::parse_file(id, file).1 })
 }
 
+fn replace_once_free(new: &Path, target: &Path) -> std::io::Result<()> {
+    const PATIENCE: Duration = Duration::from_millis(480);
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    let begin = Instant::now();
+    loop {
+        match std::fs::rename(new, target) {
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION)) && begin.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(5)),
+            done => return done,
+        }
+    }
+}
+
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    let target = dream_base::system::whole(&path).unwrap_or_else(|_| path.to_path_buf());
+    let target = Some(path).filter(|p| p.is_symlink()).and_then(|p| dream_base::system::whole(p).ok()).unwrap_or_else(|| path.to_path_buf());
     let partial = target.with_extension(format!("dream-{}", std::process::id()));
     let permissions = std::fs::metadata(&target).map(|m| m.permissions());
-    let written = std::fs::write(&partial, text).and_then(|()| permissions.map_or(Ok(()), |p| std::fs::set_permissions(&partial, p))).and_then(|()| std::fs::rename(&partial, &target));
+    let written = std::fs::write(&partial, text).and_then(|()| permissions.map_or(Ok(()), |p| std::fs::set_permissions(&partial, p))).and_then(|()| replace_once_free(&partial, &target));
     written.map_err(|e| {
         let _ = std::fs::remove_file(&partial);
         format!("cannot write {}: {e}", path.display())
