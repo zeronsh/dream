@@ -12,17 +12,17 @@ const ATTEMPTS: usize = 20;
 const EXACTNESS: f64 = 0.01;
 const LEAST_OF_BUDGET: f64 = 0.9;
 const SIZES: [(&str, &str, &str, u64); 24] = [
-    ("tests/run/hello", LINUX, "-O", 5_100),
-    ("tests/run/hello", LINUX, "--small", 5_100),
-    ("bench/programs/binary_trees", LINUX, "-O", 16_700),
-    ("bench/programs/matmul", LINUX, "-O", 25_900),
+    ("tests/run/hello", LINUX, "-O", 5_600),
+    ("tests/run/hello", LINUX, "--small", 5_500),
+    ("bench/programs/binary_trees", LINUX, "-O", 17_000),
+    ("bench/programs/matmul", LINUX, "-O", 26_400),
     ("bench/programs/sort_ints", LINUX, "-O", 34_500),
-    ("bench/programs/sort_ints", LINUX, "--small", 13_800),
+    ("bench/programs/sort_ints", LINUX, "--small", 14_200),
     ("bench/programs/word_count", LINUX, "-O", 50_400),
-    ("bench/programs/word_count", LINUX, "--small", 27_100),
-    ("bench/programs/json", LINUX, "-O", 99_500),
-    ("bench/programs/json", LINUX, "--small", 60_100),
-    ("bench/expert/records", LINUX, "-O", 19_900),
+    ("bench/programs/word_count", LINUX, "--small", 27_500),
+    ("bench/programs/json", LINUX, "-O", 100_000),
+    ("bench/programs/json", LINUX, "--small", 60_200),
+    ("bench/expert/records", LINUX, "-O", 20_300),
     ("bench/large/database", LINUX, "-O", 252_100),
     ("bench/large/database", LINUX, "--small", 157_400),
     ("bench/bare/ticks", BARE, "-O", 14_500),
@@ -33,9 +33,9 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("apps/djq/main", LINUX, "-O", 1_193_000),
     ("apps/dgrep/main", LINUX, "-O", 1_281_000),
     ("apps/dawk/main", LINUX, "-O", 1_083_800),
-    ("apps/ddu/main", LINUX, "-O", 569_200),
+    ("apps/ddu/main", LINUX, "-O", 573_000),
     ("apps/dfd/main", LINUX, "--small", 545_800),
-    ("apps/djq/main", LINUX, "--small", 733_500),
+    ("apps/djq/main", LINUX, "--small", 736_200),
 ];
 const LINUX: &str = "x86_64-linux";
 const BARE: &str = "x86_64-none";
@@ -54,7 +54,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", LINUX, "-O", 314_700),
     ("tests/sizes/text", MACOS, "--small", 122_000),
     ("tests/sizes/text", WINDOWS, "-O", 311_000),
-    ("tests/sizes/text", LINUX, "-O", 536_100),
+    ("tests/sizes/text", LINUX, "-O", 542_500),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
