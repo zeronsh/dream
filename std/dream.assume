@@ -291,6 +291,7 @@ outside std.sys: posix_openpt
 outside std.sys: posix_spawn
 outside std.sys: posix_spawn_file_actions_addchdir_np
 outside std.sys: posix_spawn_file_actions_adddup2
+outside std.sys: posix_spawn_file_actions_addinherit_np
 outside std.sys: posix_spawn_file_actions_destroy
 outside std.sys: posix_spawn_file_actions_init
 outside std.sys: posix_spawnattr_destroy
@@ -3019,7 +3020,7 @@ std.sync.Atomic<T>.free: owned(ptr_cast(self.cell), max(size_of(), 8))
 std.sync.Atomic<T>.new: aligned(ptr_to_int(alloc(max(size_of(), 8), 8)))
 std.sync.Atomics<T>.at: Atomic keeps `lasting(cell, 1)` when built
 std.sys.be_child: aligned(at)
-std.sys.be_child: inside(addr_of(ptr_load(launch).9), 1)
+std.sys.be_child: inside(addr_of(ptr_load(launch).10), 1)
 std.sys.be_child: lent(launch, 1)
 std.sys.bytes_from: ready(int_to_ptr(at + i), 1)
 std.sys.describe_as_linux_does: inside(int_to_ptr(into), 1)

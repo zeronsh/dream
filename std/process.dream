@@ -1631,6 +1631,20 @@ fn exercise_files()
     expect try Proc.start(["true"], files: [Piped]) is Err(NotSupported)
 }
 
+test "a child is given a file that stands in its place already" {
+    if on_windows() { return }
+    provide Proc = OsProc {}
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_to(file, 0, b"the file")?
+    let files = (3..file.fd + 1).map(|_| Given(file)).collect()
+    let place = if file.fd < 10 { "<&{file.fd}" } else { "/dev/fd/{file.fd}" }
+    let child = Proc.start(["sh", "-c", "cat {place}"], out: Piped, files: files)?
+    let said = try Fs.read_all(child.out())
+    expect Proc.wait(move child)? == Code(0) && said? == "the file"
+}
+
 test "a child is given a file that stands where one of its streams will be" {
     if on_windows() { return }
     provide Proc = OsProc {}
