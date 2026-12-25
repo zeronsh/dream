@@ -419,6 +419,10 @@ fn holds<'p>(o: &mut Ops<'p>, fr: &mut Frame<'p>, e: ExprId) -> (T, T) {
     let conds: Vec<T> = needs.iter().map(|n| n.1).collect();
     (v, o.ar.and(&conds))
 }
+fn named<'p>(o: &mut Ops<'p>, fr: &mut Frame<'p>, pat: PatId, init: ExprId) -> [T; 2] {
+    let (v, ok) = holds(o, fr, init);
+    [ok, o.pattern(fr, pat, v, None)]
+}
 pub fn statement<'p>(o: &mut Ops<'p>, def: DefId, targs: Tys, vals: &[T]) -> Option<T> {
     if o.sh.p.laws.get(&def).is_some_and(|l| l.sampled) {
         return None;
@@ -430,17 +434,15 @@ pub fn statement<'p>(o: &mut Ops<'p>, def: DefId, targs: Tys, vals: &[T]) -> Opt
     }
     let ExprKind::Block { stmts, .. } = b.exprs[b.value.0].kind else { return None };
     let fits = o.fits(b, targs, vals);
-    let mut all = vec![];
+    let (mut all, mut given) = (vec![], vec![]);
     for s in &b.stmts[stmts] {
         match s.kind {
             StmtKind::Expr(e) => {
                 let (v, ok) = holds(o, &mut fr, e);
+                let ok = o.ar.and(&[&given[..], &[ok]].concat());
                 all.push(o.ar.implies(ok, v));
             }
-            StmtKind::Let { pat, init, .. } if init.is_some() => {
-                let v = o.eval(&mut fr, init);
-                o.pattern(&mut fr, pat, v, None);
-            }
+            StmtKind::Let { pat, init, .. } if init.is_some() => given.extend(named(o, &mut fr, pat, init)),
             _ => {}
         }
     }
@@ -459,17 +461,24 @@ pub fn prove_law<'p>(o: &mut Ops<'p>, engine: &mut Engine, def: DefId) -> (Vec<D
     }
     x.flush();
     b.params.iter().for_each(|l| x.trust_local(*l));
-    let mut stated = vec![];
+    let (mut stated, mut given) = (vec![], vec![]);
     if let ExprKind::Block { stmts, .. } = b.exprs[b.value.0].kind {
         for s in &b.stmts[stmts] {
-            if let StmtKind::Expr(e) = s.kind {
-                let (v, ok) = holds(x.o, &mut x.fr, e);
-                x.exists(e);
-                let goal = x.o.ar.implies(ok, v);
-                stated.push(e);
-                x.owes(goal, Why::Law(s.span), |own| Some(Clause { given: vec![ok], ..Clause::of(own, e, Named::Alike) }));
-            } else {
-                x.stmt(s);
+            match s.kind {
+                StmtKind::Expr(e) => {
+                    let (v, ok) = holds(x.o, &mut x.fr, e);
+                    x.exists(e);
+                    let ok = x.o.ar.and(&[&given[..], &[ok]].concat());
+                    let goal = x.o.ar.implies(ok, v);
+                    stated.push(e);
+                    x.owes(goal, Why::Law(s.span), |own| Some(Clause { given: vec![ok], ..Clause::of(own, e, Named::Alike) }));
+                }
+                StmtKind::Let { pat, init, .. } if init.is_some() => {
+                    x.exists(init);
+                    given.extend(named(x.o, &mut x.fr, pat, init));
+                    x.flush();
+                }
+                _ => x.stmt(s),
             }
         }
     }

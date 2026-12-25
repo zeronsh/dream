@@ -1,9 +1,11 @@
 use super::fuzz::Rand;
 use super::program::{describe, load, prove_only_the_program, root};
+use crate::recall::{SPLIT, Trail, WAYS, Won};
 use crate::Options;
-use crate::trails::Trails;
+use crate::trails::{Trails, read_digits, write_digits};
 use dream_base::par::par_map;
 use dream_base::Diag;
+use std::fmt::Write;
 use std::path::PathBuf;
 
 fn all_programs() -> Vec<(PathBuf, String)> {
@@ -122,4 +124,51 @@ fn a_trail_of_a_function_that_is_gone_is_dropped() {
     let kept = format!("{first}other.module.f AA\nzebra.f AA\n");
     let second = along("main", &text("second"), Some(&kept), options).kept.unwrap();
     assert!(second.contains("main.second ") && !second.contains("main.first ") && second.contains("other.module.f AA") && second.contains("zebra.f AA"), "{second}");
+}
+
+fn forged(kept: &str, r: &mut Rand) -> String {
+    let trails: Vec<(&str, Trail)> = kept.lines().map(|l| l.rsplit_once(' ').unwrap()).map(|(at, t)| (at, Trail::decode(&read_digits(t).unwrap()).unwrap())).collect();
+    let goals: Vec<u32> = trails.iter().flat_map(|t| t.1.won.iter().map(|w| w.1.goal)).collect();
+    let mut out = String::new();
+    for (at, trail) in &trails {
+        let mut now = Trail::default();
+        let others: Vec<u32> = (0..4).map(|_| goals[r.below(goals.len() as u64) as usize]).collect();
+        for goal in trail.won.iter().map(|w| w.1.goal).chain(others) {
+            for way in 0..WAYS.len() as u8 {
+                let like = r.below(trail.won.len().max(1) as u64) as usize;
+                let facts = trail.won.get(like).map_or(vec![], |w| w.1.facts.iter().copied().filter(|_| r.below(3) > 0).collect());
+                let plan = match r.below(4) {
+                    0 => vec![SPLIT, way, way],
+                    1 => vec![SPLIT, way],
+                    _ => vec![way],
+                };
+                now.won.push((3, Won { goal, plan, facts }));
+            }
+        }
+        writeln!(out, "{at} {}", write_digits(&now.and(Trail::default()).encode())).unwrap();
+    }
+    out
+}
+
+#[test]
+fn a_forged_file_proves_nothing() {
+    let options = Options { optimize: true, ..Options::default() };
+    let all: Vec<(PathBuf, String)> = all_programs().into_iter().filter(|f| ["false", "broken", "damaged"].iter().any(|n| f.0.file_name().unwrap().to_string_lossy().starts_with(n))).collect();
+    let open = |t: &Tried| -> Vec<String> { t.said.lines().map(str::to_owned).collect() };
+    let each = par_map(all.len(), 1, |i| {
+        let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let mut r = Rand(i as u64 + 1);
+        let first = along(file, text, Some(""), options);
+        let kept = first.kept.clone().unwrap();
+        let wrong = (0..4).filter_map(|_| {
+            let forged = forged(&kept, &mut r);
+            let now = along(file, text, Some(&forged), options);
+            let proven: Vec<String> = open(&first).into_iter().filter(|l| !open(&now).contains(l)).collect();
+            (!proven.is_empty() || now.errors != first.errors).then(|| format!("{file}: open before and not now: {proven:?} with\n{forged}"))
+        });
+        (wrong.collect::<Vec<_>>(), kept.lines().count())
+    });
+    assert!(each.iter().map(|e| e.1).sum::<usize>() > 40);
+    let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

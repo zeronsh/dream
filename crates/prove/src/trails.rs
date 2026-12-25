@@ -11,7 +11,7 @@ const WORTH_A_CHANGE: u64 = 1 << 24;
 const EACH_BYTE: u64 = 1 << 8;
 const NARROW: &str = " 32";
 
-fn write_digits(data: &[u8]) -> String {
+pub(crate) fn write_digits(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len() * 4 / 3 + 3);
     for c in data.chunks(3) {
         let v = (c[0] as u32) << 16 | (c.get(1).copied().unwrap_or(0) as u32) << 8 | c.get(2).copied().unwrap_or(0) as u32;
@@ -19,7 +19,7 @@ fn write_digits(data: &[u8]) -> String {
     }
     out
 }
-fn read_digits(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_digits(text: &str) -> Option<Vec<u8>> {
     let value = |b: u8| match b {
         b'A'..=b'Z' => Some(b - b'A'),
         b'a'..=b'z' => Some(b - b'a' + 26),

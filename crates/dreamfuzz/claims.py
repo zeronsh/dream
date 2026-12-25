@@ -800,7 +800,7 @@ def batch(seed):
     r.setstate(state)
     checked = numbered(text_of(functions, r, False))
     (KEEP / f"{name}_run.dream").write_text(checked)
-    code, said = run("run", f"{name}_run.dream")
+    code, said = run("run", "--no-cache", f"{name}_run.dream")
     if code is None:
         return seed, len(asked), len(asked - open_at), dropped, [f"runs on {name}"]
     found = {int(m) for m in re.findall(r"^FALSE (\d+)", said, re.M)}
