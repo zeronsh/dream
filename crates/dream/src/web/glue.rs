@@ -1,4 +1,5 @@
 use dream_base::Symbol;
+use dream_obj::Os;
 use dream_thir::{Body, CFn, CKind, Callee, DefId, ExprId, ExprKind, FloatTy, FnTy, IntTy, Intrinsic, Mode, Program, Ty, TyKind};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -40,6 +41,7 @@ struct Export {
     given: Vec<(String, Kind, bool)>,
     answers: Kind,
     fails: bool,
+    whole: Option<Symbol>,
 }
 
 #[derive(Default)]
@@ -63,8 +65,17 @@ fn list_of(t: Ty) -> &'static str {
     }
 }
 
+fn is_for_a_page(p: &Program, d: DefId) -> bool {
+    p.system_of_export(d).map_or(!p.is_std(d), |system| system.as_str() == Os::Web.name())
+}
+
 fn is_plain_number(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(_) | TyKind::Float(_))
+}
+
+fn whole_struct(p: &Program, t: Ty) -> Option<Symbol> {
+    let TyKind::Adt(d, _) = t.kind() else { return None };
+    matches!(p.adts[&d].c, Some(CKind::Struct | CKind::Packed | CKind::Union)).then(|| p.defs[d].name)
 }
 
 fn kind_of(p: &Program, t: Ty) -> Kind {
@@ -174,6 +185,9 @@ impl Import {
                 all[at].1 = Given::Callback { of, user: *user };
             }
         }
+        if let Some(name) = whole_struct(p, answer) {
+            return refuse(&format!("returns a whole `{name}`, which JavaScript has no value for: let it fill `mut into: [f64]` or return its numbers one by one"));
+        }
         let has_thrown = p.lang.get("c.has_thrown");
         let throws = b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if Some(def) == has_thrown));
         let answers = kind_of(p, answer);
@@ -252,7 +266,7 @@ impl Export {
             let kind = if matches!(x.ty.kind(), TyKind::View(_)) || x.mode == Mode::Mut && is_plain_number(x.ty) { Kind::Address } else { kind_of(p, x.ty) };
             (named(x.name.as_str()), kind, x.mode == Mode::Mut)
         });
-        Export { symbol: symbol.as_str().to_owned(), given: given.collect(), answers: kind_of(p, sig.ret), fails: !sig.fails.is_empty() }
+        Export { symbol: symbol.as_str().to_owned(), given: given.collect(), answers: kind_of(p, sig.ret), fails: !sig.fails.is_empty(), whole: whole_struct(p, sig.ret) }
     }
     fn is_plain(&self) -> bool {
         let lies_in_memory = |k: Kind| matches!(k, Kind::Text | Kind::List(_));
@@ -263,6 +277,10 @@ impl Export {
         _ = writeln!(out, "  app[{:?}] = ({params}) => {{\n    d.still()\n    try {{\n      {answer}\n    }} catch (problem) {{\n      throw d.breaks(problem)\n    }}\n  }}", self.symbol);
     }
     fn write(&self, at: usize, out: &mut String) {
+        if let Some(name) = self.whole {
+            _ = writeln!(out, "  app[{:?}] = () => {{\n    throw new TypeError(\"`{}` returns a whole `{name}`, which JavaScript has no value for\")\n  }}", self.symbol, self.symbol);
+            return;
+        }
         _ = writeln!(out, "  const f{at} = d.exports[{:?}]", self.symbol);
         let params: Vec<&str> = self.given.iter().map(|g| g.0.as_str()).collect();
         let params = params.join(", ");
@@ -321,8 +339,8 @@ impl Glue {
         for d in p.defs.ids() {
             match p.fns.get(&d).and_then(|s| s.c) {
                 Some(CFn::Imported) => glue.imports.extend(Import::of(p, d, &is_asked)?),
-                Some(CFn::Called { .. }) => glue.exports.extend(p.export(d).map(|symbol| Export::of(p, d, symbol))),
-                Some(CFn::Own { .. }) | None => {}
+                Some(CFn::Called { .. }) if is_for_a_page(p, d) => glue.exports.extend(p.export(d).map(|symbol| Export::of(p, d, symbol))),
+                Some(CFn::Called { .. } | CFn::Own { .. }) | None => {}
             }
         }
         Ok(glue)
@@ -349,7 +367,7 @@ impl Glue {
     }
     pub fn types(&self) -> String {
         let mut out = String::from("export interface App {\n  readonly done: Promise<number>\n  readonly memory: WebAssembly.Memory\n");
-        self.exports.iter().for_each(|x| _ = writeln!(out, "{}", x.type_line()));
+        self.exports.iter().filter(|x| x.whole.is_none()).for_each(|x| _ = writeln!(out, "{}", x.type_line()));
         out.push_str("}\n\n");
         for (module, all) in self.modules() {
             let name: String = module.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
