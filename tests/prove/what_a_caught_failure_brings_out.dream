@@ -1,0 +1,98 @@
+use std.sync.{Atomic, Atomics}
+use std.lock.Lock
+
+enum Stop { End(usize) }
+enum Nothing {}
+struct Holds { a: Atomic<usize> }
+
+trait Num {
+    fn now(self) -> usize
+}
+
+struct One {}
+
+impl Num for One {
+    fn now(self) -> usize { 1 }
+}
+
+impl Num for Holds {
+    fn now(self) -> usize { self.a.load() }
+}
+
+fn of_an_atomic(a: Atomic<usize>) -> never
+    fails Stop
+{
+    fail End(a.load())
+}
+
+fn of_some(a: Atomics<usize>) -> never
+    fails Stop
+{
+    fail End(a.at(0).load())
+}
+
+fn of_a_lock(a: Lock<usize>) -> never
+    fails Stop
+{
+    fail End(a.read(|v| v))
+}
+
+fn of_a_part(s: Holds) -> never
+    fails Stop
+{
+    fail End(s.now())
+}
+
+fn of_any(n: any Num) -> never
+    fails Stop
+{
+    fail End(n.now())
+}
+
+fn further(a: Atomic<usize>) -> never
+    fails Stop
+{
+    of_an_atomic(a)?
+}
+
+fn of_nothing(a: Atomic<usize>) -> Nothing
+    fails Stop
+{
+    fail End(a.load())
+}
+
+fn of_a_number(n: usize) -> never
+    fails Stop
+{
+    fail End(n / 2)
+}
+
+fn give(n: u8) {}
+
+fn an_atomic(a: Atomic<usize>) -> usize { of_an_atomic(a) catch { End(n) => n } }
+fn some(a: Atomics<usize>) -> usize { of_some(a) catch { End(n) => n } }
+fn a_lock(a: Lock<usize>) -> usize { of_a_lock(a) catch { End(n) => n } }
+fn a_part(s: Holds) -> usize { of_a_part(s) catch { End(n) => n } }
+fn any_one(n: any Num) -> usize { of_any(n) catch { End(n) => n } }
+fn from_further(a: Atomic<usize>) -> usize { further(a) catch { End(n) => n } }
+
+fn nothing(a: Atomic<usize>) -> usize {
+    let r = try of_nothing(a)
+    if r is Err(End(n)) { n } else { 0 }
+}
+
+fn a_number(n: usize) -> usize { of_a_number(n) catch { End(n) => n } }
+
+fn picks(a: Atomic<usize>, all: Atomics<usize>, l: Lock<usize>, s: Holds, n: any Num, xs: [u8]) {
+    if an_atomic(a) < xs.len { give(xs[an_atomic(a)]) }
+    if some(all) < xs.len { give(xs[some(all)]) }
+    if a_lock(l) < xs.len { give(xs[a_lock(l)]) }
+    if a_part(s) < xs.len { give(xs[a_part(s)]) }
+    if any_one(n) < xs.len { give(xs[any_one(n)]) }
+    if from_further(a) < xs.len { give(xs[from_further(a)]) }
+    if nothing(a) < xs.len { give(xs[nothing(a)]) }
+}
+
+fn picks_what_stays(i: usize, xs: [u8]) {
+    if a_number(i) < xs.len { give(xs[a_number(i)]) }
+}
