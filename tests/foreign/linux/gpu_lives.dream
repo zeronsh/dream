@@ -20,15 +20,6 @@ fn whole(c: Corner) -> Placed<[f32; 2]> {
 @shader.fragment
 fn painted(at: [f32; 2], picture: Picture) -> [f32; 4] { picture.sample_nearest(at) }
 
-@shader.kernel(64)
-fn darkest(at: At, mut here: f32, picture: Picture) {
-    here = 1.0
-    for i in 0..4000u32 {
-        let spot = at.index + i
-        here = here.min(picture.texel(spot % 16, spot / 16 % 16)[1])
-    }
-}
-
 fn run<G>(gpu: Gpu, what: shader.Run<G>)
     needs Foreign
 {
@@ -105,17 +96,6 @@ fn main()
     picture.write(3, 3, 1, 1, [3u8; 4])
     let all = gpu.read_texture(picture)
     Out.println("{all[27 * 4]} {all[18 * 4]} {all[0]}")
-
-    let seen = gpu.texture(16, 16)
-    defer seen.close()
-    var least = [0.0f32; 4096]
-    var darkness = gpu.buffer(least)
-    defer darkness.close()
-    seen.write(0, 0, 16, 16, [255u8; 1024])
-    run(gpu, Darkest.with(4096, mut darkness, seen))
-    seen.write(0, 0, 16, 16, [0u8; 1024])
-    gpu.read(darkness, mut least)
-    Out.println("{least.iter().min():?}")
 
     var pass = gpu.begin().draw(picture)
     pass.paint(Whole.with(), Painted.with(picture), 3)

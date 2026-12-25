@@ -1,0 +1,41 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Picture}
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn darkest(at: At, mut here: f32, picture: Picture) {
+    here = 1.0
+    for i in 0..4000u32 {
+        let spot = at.index + i
+        here = here.min(picture.texel(spot % 16, spot / 16 % 16)[1])
+    }
+}
+
+fn run<G>(gpu: Gpu, what: shader.Run<G>)
+    needs Foreign
+{
+    var work = gpu.begin().compute()
+    work.run(what)
+    work.end().send()
+}
+
+fn main()
+    needs Foreign, Alloc, Out
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let seen = gpu.texture(16, 16)
+    defer seen.close()
+    var least = [0.0f32; 4096]
+    var darkness = gpu.buffer(least)
+    defer darkness.close()
+    seen.write(0, 0, 16, 16, [255u8; 1024])
+    run(gpu, Darkest.with(4096, mut darkness, seen))
+    seen.write(0, 0, 16, 16, [0u8; 1024])
+    gpu.read(darkness, mut least)
+    Out.println("{least.iter().min():?}")
+}
