@@ -75,20 +75,24 @@ pub fn executed(log: &Path, mut each: impl FnMut(u64, u32)) {
 pub fn on_a_processor_with_nothing(program: &Path, judge: &dyn Fn(&str, &dyn Fn(&[&str], &str) -> Ran) -> Result<(), String>) -> Result<(), String> {
     let Some(changed) = without_features(program) else { return Ok(()) };
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let log = program.with_extension(format!("{}.log", NEXT.fetch_add(1, Ordering::Relaxed)));
-    let name = log.to_str().unwrap();
-    let variables = [("QEMU_CPU", OLDEST), ("QEMU_LOG", "in_asm"), ("QEMU_LOG_FILENAME", name)];
+    let logs = program.with_extension(format!("{}.logs", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&logs);
+    std::fs::create_dir(&logs).unwrap();
+    let one_of_each_process = logs.join("%d");
+    let variables = [("QEMU_CPU", OLDEST), ("QEMU_LOG", "in_asm"), ("QEMU_LOG_FILENAME", one_of_each_process.to_str().unwrap())];
     let mut result = judge("a processor without optional instructions", &|args, stdin| emulated(&changed, args, stdin, &variables));
-    if log.exists() {
-        executed(&log, |at, word| {
+    let written: Vec<_> = std::fs::read_dir(&logs).unwrap().map(|e| e.unwrap().path()).collect();
+    for log in &written {
+        executed(log, |at, word| {
             if let (Ok(()), Some(what)) = (&result, optional(word)) {
                 result = Err(format!("{}: {what} at {at:#x} is executed although the processor does not have it", program.display()));
             }
         });
-        std::fs::remove_file(&log).unwrap();
-    } else if result.is_ok() {
+    }
+    if written.is_empty() && result.is_ok() {
         result = Err(format!("{}: the emulator wrote no log", program.display()));
     }
+    std::fs::remove_dir_all(&logs).unwrap();
     std::fs::remove_file(&changed).unwrap();
     result
 }
