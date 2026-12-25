@@ -1744,7 +1744,6 @@
                 "members": [
                   { "type": "SYMBOL", "name": "type_identifier" },
                   { "type": "SYMBOL", "name": "identifier" },
-                  { "type": "SYMBOL", "name": "bracketed" },
                   { "type": "SYMBOL", "name": "any_type" }
                 ]
               }

@@ -356,7 +356,7 @@
         },
         { "match": "\\bshared\\b(?=\\s+[A-Z])", "name": "keyword.control.dream" },
         {
-          "match": "\\bfrom\\b(?=\\s+[a-z_(])(?!\\s+(?:as|else|implies|in|is)\\b)",
+          "match": "\\bfrom\\b(?=\\s+(?:[a-z_(]|Alloc\\b))(?!\\s+(?:as|else|implies|in|is)\\b)",
           "name": "keyword.control.dream"
         },
         { "match": "\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", "name": "keyword.control.dream" },

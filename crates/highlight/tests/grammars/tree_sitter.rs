@@ -143,7 +143,7 @@ pub fn grammar() -> Json {
         ("_last_dot", token(prec(1, pattern("\\.[ \\t]*\\n")))),
         ("once_type", prec(2, seq(vec![text("once"), text("fn")]))),
         ("static_type", prec(2, seq(vec![text("static"), text("fn")]))),
-        ("view_type", prec(2, choice(vec![seq(vec![as_text(sym("_view"), "view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "parenthesized", "any_type"]))]), seq(vec![text("view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "any_type"]))])]))),
+        ("view_type", prec(2, choice(vec![seq(vec![as_text(sym("_view"), "view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "parenthesized", "any_type"]))]), seq(vec![text("view"), choice(symbols(&["type_identifier", "identifier", "any_type"]))])]))),
         ("_view", token(prec(1, pattern("view[ \\t]+")))),
         ("any_type", prec(2, seq(vec![text("any"), sym("type_identifier")]))),
         ("needs_clause", listed("needs", vec![sym("type_identifier"), text(","), sym("shared_type")])),
