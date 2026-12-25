@@ -4,6 +4,7 @@ pub type Block = [u32; WORDS];
 
 const HASH_BITS: u32 = 13;
 const MOST: usize = 255;
+const LEAST: usize = 4;
 const NOT_WORTH_IT: usize = WORDS * 15 / 16;
 
 pub struct Packer {
@@ -48,6 +49,10 @@ impl Packer {
                 continue;
             }
             let len = 2 + block[at + 2..].iter().zip(&block[before + 2..]).take_while(|(a, b)| a == b).count();
+            if len < LEAST {
+                at += 1;
+                continue;
+            }
             put(out, &block[done..at], len, at - before);
             at += len;
             done = at;
