@@ -1,0 +1,95 @@
+struct Reader {
+    words: Vec<u64>
+    at: usize
+    invariant self.at < self.words.len
+}
+
+impl Reader {
+    fn now(self) -> u64 { self.words[self.at] }
+}
+
+fn first(mut all: Vec<Reader>) -> mut Reader
+    requires all.len > 0
+{
+    all[0]
+}
+
+fn far(mut at: usize) { at = 70000 }
+
+fn a_part_is_handed_on(mut all: Vec<Reader>)
+    requires all.len > 0
+{
+    far(mut first(mut all).at)
+}
+
+fn a_part_is_emptied(mut all: Vec<Reader>)
+    requires all.len > 0
+{
+    first(mut all).words.clear()
+}
+
+fn a_part_is_taken(mut all: Vec<Reader>)
+    requires all.len > 0
+{
+    _ = take(mut first(mut all).words)
+}
+
+fn a_part_gets_a_name(mut all: Vec<Reader>)
+    requires all.len > 0
+{
+    let at = mut first(mut all).at
+    at = 70000
+}
+
+fn behind_an_option(mut all: Vec<Reader>) {
+    (all.last_mut() else { return }).words.clear()
+}
+
+fn a_loop_opens_an_item(mut all: Vec<Reader>) {
+    for Reader { mut at, .. } in all.iter_mut() { at = 70000 }
+}
+
+fn a_match_opens_an_item(mut all: Vec<Reader>) {
+    match all.last_mut() {
+        Some(Reader { mut words, .. }) => words.clear()
+        None => {}
+    }
+}
+
+fn a_row_opens_an_item(mut all: Vec<Reader>) {
+    match all.iter_mut() {
+        [Reader { mut at, .. }, _] => { at = 70000 }
+        _ => {}
+    }
+}
+
+fn a_test_opens_an_item(mut all: Vec<Reader>) {
+    if all.last_mut() is Some(mut whole @ Reader { mut at, .. }) {
+        at = 70000
+        whole.words.clear()
+    }
+}
+
+fn a_list_of_places(mut all: Vec<Reader>)
+    requires all.len > 0
+{
+    let places = [mut all[0]]
+    let at = mut places[0].at
+    at = 70000
+}
+
+fn main() needs Out {
+    provide Alloc = Arena.new(4096)
+    var all: Vec<Reader> = [Reader { words: [1, 2], at: 1 }]
+    if all.len > 0 { a_part_is_handed_on(mut all) }
+    if all.len > 0 { a_part_is_emptied(mut all) }
+    if all.len > 0 { a_part_is_taken(mut all) }
+    if all.len > 0 { a_part_gets_a_name(mut all) }
+    if all.len > 0 { a_list_of_places(mut all) }
+    behind_an_option(mut all)
+    a_loop_opens_an_item(mut all)
+    a_match_opens_an_item(mut all)
+    a_row_opens_an_item(mut all)
+    a_test_opens_an_item(mut all)
+    for r in all { Out.println("{r.now()}") }
+}

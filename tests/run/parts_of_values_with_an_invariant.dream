@@ -1,0 +1,55 @@
+use std.alloc.Heap
+
+struct Reader {
+    words: Vec<u64>
+    at: usize
+    name: String
+    invariant self.at < self.words.len
+}
+
+struct Shelf { best: Reader, count: u64 }
+
+impl Reader {
+    fn now(self) -> u64 { self.words[self.at] }
+}
+
+fn made(word: u64) -> Reader
+    needs Alloc
+{
+    Reader { words: [word, word + 1], at: 1, name: "r{word}" }
+}
+
+fn far(mut at: usize) { at = 70000 }
+
+fn first(mut all: Vec<Shelf>) -> mut Shelf
+    requires all.len > 0
+{
+    all[0]
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var all: Vec<Reader> = [made(1), made(5)]
+    for mut r in all.iter_mut() { r.at = 0 }
+    if all.last_mut() is Some(mut r) { r.words.push(9) }
+    let last = mut all.last_mut().unwrap()
+    last.at = last.words.len - 1
+    for Reader { mut name, .. } in all.iter_mut() { name.push_str("!") }
+    all.last_mut().unwrap().name.push_str("?")
+    for r in all { Out.println("{r.name} {r.now()}") }
+    if all.pop() is Some(Reader { mut words, mut at, .. }) {
+        words.clear()
+        far(mut at)
+        Out.println("{words.len} {at}")
+    }
+    made(3).words.clear()
+    far(mut made(3).at)
+    var shelves: Vec<Shelf> = [Shelf { best: made(7), count: 1 }]
+    if shelves.len > 0 {
+        let shelf = mut first(mut shelves)
+        shelf.count += 2
+    }
+    for Shelf { mut count, .. } in shelves.iter_mut() { count += 1 }
+    if shelves.len > 0 { first(mut shelves).best.name.push_str("#") }
+    for s in shelves { Out.println("{s.best.name} {s.best.now()} {s.count}") }
+}

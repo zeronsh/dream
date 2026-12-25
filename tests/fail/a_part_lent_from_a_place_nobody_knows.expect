@@ -1,0 +1,73 @@
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:22:13
+   |
+22 |     far(mut first(mut all).at)
+   |             ^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:28:5
+   |
+28 |     first(mut all).words.clear()
+   |     ^^^^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:34:18
+   |
+34 |     _ = take(mut first(mut all).words)
+   |                  ^^^^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:40:18
+   |
+40 |     let at = mut first(mut all).at
+   |                  ^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:45:5
+   |
+45 |     (all.last_mut() else { return }).words.clear()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:49:9
+   |
+49 |     for Reader { mut at, .. } in all.iter_mut() { at = 70000 }
+   |         ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:54:9
+   |
+54 |         Some(Reader { mut words, .. }) => words.clear()
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:61:9
+   |
+61 |         [Reader { mut at, .. }, _] => { at = 70000 }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:67:26
+   |
+67 |     if all.last_mut() is Some(mut whole @ Reader { mut at, .. }) {
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0710]: cannot prove the `invariant` of the `Reader` changed here through a view, which must keep it at every step
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:69:9
+   |
+ 4 |     invariant self.at < self.words.len
+   |               ------------------------ this must hold
+...
+69 |         whole.words.clear()
+   |         ^^^^^^^^^^^^^^^^^^^
+   = missing: `whole.at < whole.words.len`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: whole.words.len = 0
+
+error[E0708]: this lends a part of a value with an `invariant`, and the prover cannot follow where that value lies: give the whole value a name first (`let x = mut ..`, `for mut x in ..`) and change the part through that name
+  --> tests/fail/a_part_lent_from_a_place_nobody_knows.dream:77:18
+   |
+77 |     let at = mut places[0].at
+   |                  ^^^^^^^^^^^^
+
+11 errors; `dream explain E0708` tells more

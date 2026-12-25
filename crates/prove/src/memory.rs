@@ -5010,7 +5010,7 @@ impl<'p> Exec<'_, 'p> {
             }
         }
     }
-    fn leads_to_memory(&self, e: ExprId) -> bool {
+    pub fn leads_to_memory(&self, e: ExprId) -> bool {
         let b = self.fr.body;
         match b.exprs[e].kind {
             ExprKind::Field(x, _) => self.leads_to_memory(x),
