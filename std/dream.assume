@@ -212,6 +212,7 @@ outside std.sys: extattr_set_file
 outside std.sys: faccessat
 outside std.sys: fchmod
 outside std.sys: fchmodat
+outside std.sys: fchown
 outside std.sys: fchownat
 outside std.sys: fcntl
 outside std.sys: fcopyfile
