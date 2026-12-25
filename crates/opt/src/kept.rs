@@ -10,7 +10,7 @@ use crate::ipo::summarize::Cost;
 use crate::pipeline::{complete, middle, prepare};
 use dream_ir::compact::pack;
 use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
-use crate::summary::{Summaries, Summary};
+use crate::summary::{Machines, Summaries, Summary};
 use crate::versions::{Version, Versions};
 use crate::Opts;
 use dream_base::{BitSet, IndexVec, StableHasher, par};
@@ -90,6 +90,7 @@ struct Graph {
 #[derive(Clone, Default)]
 struct Records {
     order: Order,
+    machines: Machines,
     graphs: [Option<Arc<Graph>>; 4],
     lowered: Merged,
     middle: Middle,
@@ -300,7 +301,7 @@ impl Stages<'_> {
         self.m.homes = lowered.home.iter().map(|h| finished.home[h.0 as usize]).collect();
         let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
         let handed = self.hand_over(&finished.kept);
-        Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished, handed }
+        Records { order: Order::default(), machines: Machines::default(), graphs, lowered, middle, rounds, last, finished, handed }
     }
 
     fn hand_over(&mut self, of: &[Version]) -> Handed {
@@ -355,7 +356,7 @@ impl Stages<'_> {
         let rehomed = self.rehomed_globals(lowered);
         let inputs: Vec<Mutex<Option<Function>>> = if !self.versions.are_new() { vec![] } else { given.iter().map(|v| Mutex::new(v.is_some().then(|| self.versions.lend(*v)))).collect() };
         let packed: Vec<OnceLock<Box<[u8]>>> = if self.records() { (0..n).map(|_| OnceLock::new()).collect() } else { vec![] };
-        let summaries = Summaries::of_declared(self.m);
+        let summaries = self.before.map_or_else(|| Summaries::of_declared(self.m), |b| Summaries::after(self.m, &b.machines));
         let progress = Progress { done: (0..n).map(|_| OnceLock::new()).collect(), before: before.map(|b| b.0), versions: self.versions };
         let inliner = Inliner { graph, finished: &progress };
         let mut news = News { some: rehomed.iter().next().is_some(), summaries: BitSet::new(n), globals: rehomed.clone() };
@@ -659,6 +660,7 @@ impl Kept {
         let components = calls.components();
         self.places = places(&components, m.decls.len()).0;
         self.records.graphs[3] = Some(Arc::new(Graph { given: self.records.finished.kept.clone(), calls, components }));
+        self.records.machines = Machines::among(m);
         self.records.order = Order { functions: m.decls.ids().collect(), globals: m.globals.ids().collect() };
         for (body, v) in m.bodies.iter_mut().zip(&self.records.finished.kept) {
             if let Some(f) = body.take() {

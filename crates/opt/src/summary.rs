@@ -64,10 +64,30 @@ impl Summary {
 }
 
 #[derive(Clone, Default)]
+pub struct Machines {
+    of: usize,
+    functions: Vec<FuncId>,
+}
+impl Machines {
+    pub fn among(m: &Module) -> Machines {
+        Machines { of: m.decls.len(), functions: m.decls.ids().filter(|f| Template::is_name(&m.decls[*f].name)).collect() }
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct Summaries(Vec<OnceLock<Summary>>);
 impl Summaries {
     pub fn of_declared(m: &Module) -> Summaries {
-        Summaries(m.decls.iter().map(|d| Summary::of_machine(&d.name).map_or_else(OnceLock::new, OnceLock::from)).collect())
+        Summaries::after(m, &Machines::default())
+    }
+    pub fn after(m: &Module, known: &Machines) -> Summaries {
+        let all = Summaries((0..m.decls.len()).map(|_| OnceLock::new()).collect());
+        for f in known.functions.iter().copied().chain((known.of..m.decls.len()).map(|f| FuncId(f as u32))) {
+            if let Some(s) = Summary::of_machine(&m.decls[f].name) {
+                all.set(f, s);
+            }
+        }
+        all
     }
     pub fn get(&self, g: FuncId) -> &Summary {
         static UNKNOWN: Summary = Summary::UNKNOWN;
