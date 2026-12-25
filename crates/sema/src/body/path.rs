@@ -261,7 +261,9 @@ impl<'a> Fcx<'a> {
             Ok(d) => return self.diags.push(d),
             Err(d) => d,
         };
-        let owners: Vec<String> = self.cx.p.adts.iter().filter(|(_, a)| a.is_enum && a.variants.iter().any(|v| v.name == name.sym)).filter(|(d, _)| !self.cx.in_std(**d) || self.cx.lookup(self.scope, self.cx.p.defs[**d].name, TY).ty == **d).map(|(d, _)| format!("`{}.{}`", self.cx.name(*d), name.sym)).take(3).collect();
+        let mut owners: Vec<String> = self.cx.p.adts.iter().filter(|(_, a)| a.is_enum && a.variants.iter().any(|v| v.name == name.sym)).filter(|(d, _)| !self.cx.in_std(**d) || self.cx.lookup(self.scope, self.cx.p.defs[**d].name, TY).ty == **d).map(|(d, _)| format!("`{}.{}`", self.cx.name(*d), name.sym)).collect();
+        owners.sort();
+        owners.truncate(3);
         let d = if owners.is_empty() { did_you_mean(d, best.get()) } else { d.note(format!("write {}", owners.join(" or "))) };
         let d = if self.self_ty.is_some() && self.has_member(name.sym) { d.note(format!("write `self.{}`", name.sym)) } else { d };
         self.diags.push(d);

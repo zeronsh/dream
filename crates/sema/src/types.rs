@@ -453,7 +453,8 @@ impl Cx<'_> {
                     return if self.knows_impls { crate::resolve::normalize_in(&self.p, &env.generics.bounds, given) } else { given };
                 }
                 _ => {
-                    let all: Vec<String> = asked.iter().map(|t| format!("`{}`", self.name(*t))).collect();
+                    let mut all: Vec<String> = asked.iter().map(|t| format!("`{}`", self.name(*t))).collect();
+                    all.sort();
                     diags.push(Diag::error("E0241", name.span, format!("`{}` is ambiguous: `{}` may have one from each of {}", name.sym, self.show(of), all.join(" and "))));
                     return Ty::ERROR;
                 }
