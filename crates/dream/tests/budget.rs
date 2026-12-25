@@ -1,10 +1,13 @@
+use dream_base::par::par_map;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 #[path = "common/instructions.rs"]
 mod instructions;
-use instructions::counted;
+#[path = "common/measured.rs"]
+mod measured;
 
 struct Budget {
     name: &'static str,
@@ -14,11 +17,11 @@ struct Budget {
 }
 
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "word_count", visits: 510_000, size: 50_400, instructions: 735_000_000 },
-    Budget { name: "sort_strings", visits: 331_000, size: 35_500, instructions: 390_000_000 },
-    Budget { name: "json", visits: 1_206_000, size: 103_600, instructions: 1_440_000_000 },
-    Budget { name: "matmul", visits: 276_700, size: 26_220, instructions: 595_000_000 },
-    Budget { name: "many_functions", visits: 508_000, size: 47_600, instructions: 665_000_000 },
+    Budget { name: "word_count", visits: 510_000, size: 50_400, instructions: 550_000_000 },
+    Budget { name: "sort_strings", visits: 331_000, size: 35_500, instructions: 340_000_000 },
+    Budget { name: "json", visits: 1_206_000, size: 103_600, instructions: 1_165_000_000 },
+    Budget { name: "matmul", visits: 276_700, size: 26_220, instructions: 490_000_000 },
+    Budget { name: "many_functions", visits: 508_000, size: 47_600, instructions: 545_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {
@@ -88,20 +91,21 @@ struct Spent {
     passes: String,
 }
 
+fn compiler() -> &'static measured::Compiler {
+    static COMPILER: OnceLock<measured::Compiler> = OnceLock::new();
+    COMPILER.get_or_init(|| measured::Compiler::with_std_prepared(Path::new(env!("CARGO_BIN_EXE_dream")), &Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-compiler")))
+}
+
 fn build(name: &str) -> Spent {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget");
     std::fs::create_dir_all(&directory).unwrap();
     let (source, program) = (source(name, &directory), directory.join(name));
-    let compiler = || {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
-        c.args(["build", "-O", "--target=x86_64-linux", "-j1", "--no-cache", "-o"]).arg(&program).arg(&source).env("DREAM_VERIFY", "0");
-        c
-    };
-    let listed = compiler().env("DREAM_TIME_PASSES", "1").output().unwrap();
+    let args = ["build", "-O", "--target=x86_64-linux", "-j1", "--no-cache", "-o", program.to_str().unwrap(), source.to_str().unwrap()];
+    let listed = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).env("DREAM_VERIFY", "0").env("DREAM_TIME_PASSES", "1").output().unwrap();
     let passes = String::from_utf8(listed.stderr).unwrap();
     assert!(listed.status.success(), "{name} does not compile\n{passes}");
     let visits = passes.lines().filter_map(|l| l.split_whitespace().nth(5)?.parse::<u64>().ok()).sum();
-    let (done, instructions) = counted(|| compiler().output().unwrap());
+    let (done, instructions) = compiler().run(&args);
     assert!(done.status.success());
     Spent { visits, size: std::fs::metadata(&program).unwrap().len(), instructions, passes }
 }
@@ -110,8 +114,8 @@ fn build(name: &str) -> Spent {
 fn compiling_stays_within_its_budget() {
     let mut table = format!("{:<16} {:>21} {:>21} {:>23}\n", "used / allowed", "instructions visited", "bytes of program", "millions executed");
     let mut over = String::new();
-    for b in &BUDGETS {
-        let spent = build(b.name);
+    let all = par_map(BUDGETS.len(), 1, |i| build(BUDGETS[i].name));
+    for (b, spent) in BUDGETS.iter().zip(all) {
         let (executed, allowed) = (spent.instructions.map_or("?".into(), |n| (n / 1_000_000).to_string()), b.instructions / 1_000_000);
         writeln!(table, "{:<16} {:>10} {:>10} {:>10} {:>10} {executed:>11} {allowed:>11}", b.name, spent.visits, b.visits, spent.size, b.size).unwrap();
         if spent.visits > b.visits || spent.size > b.size || spent.instructions.is_some_and(|n| n > b.instructions) {
@@ -120,20 +124,16 @@ fn compiling_stays_within_its_budget() {
     }
     println!("{table}");
     if table.contains('?') {
-        println!("executed instructions are not counted here: sysctl kernel.perf_event_paranoid=1 allows it");
+        println!("executed instructions are only counted on Linux and x86-64");
     }
     assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
 }
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 3_200_000_000;
-    let checked = || {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
-        c.args(["check", "--no-cache", "-j1", "--target=x86_64-linux"]).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream")).env("DREAM_VERIFY", "0").output().unwrap()
-    };
-    assert!(checked().status.success());
-    let (done, instructions) = counted(checked);
+    const ALLOWED: u64 = 2_400_000_000;
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
+    let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());
     println!("{instructions:?} of {ALLOWED}");
     assert!(instructions.is_none_or(|n| n < ALLOWED), "a check of apps/dgrep takes {instructions:?} instructions, more than {ALLOWED}");
@@ -155,6 +155,7 @@ fn pages_touched(compiler: &mut Command) -> u64 {
 #[cfg(unix)]
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
+    compiler();
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-keep");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();

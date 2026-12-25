@@ -36,6 +36,11 @@ mod counting {
         (file >= 0).then(|| unsafe { std::os::fd::FromRawFd::from_raw_fd(file as i32) })
     }
 
+    #[allow(dead_code)]
+    pub fn are_counted() -> bool {
+        counter().is_some()
+    }
+
     pub fn counted<T>(mut run: impl FnMut() -> T) -> (T, Option<u64>) {
         let mut counts: Vec<u64> = vec![];
         for _ in 0..ATTEMPTS {
@@ -57,7 +62,14 @@ mod counting {
     }
 }
 #[cfg(target_os = "linux")]
-pub use counting::counted;
+#[allow(unused_imports)]
+pub use counting::{are_counted, counted};
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+pub fn are_counted() -> bool {
+    false
+}
 
 #[cfg(not(target_os = "linux"))]
 pub fn counted<T>(mut run: impl FnMut() -> T) -> (T, Option<u64>) {

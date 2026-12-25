@@ -1,0 +1,77 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const WITHOUT_LOOPS_IN_ONE_INSTRUCTION: &str = "glibc.cpu.x86_rep_movsb_threshold=1000000000:glibc.cpu.x86_rep_stosb_threshold=1000000000";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Counts {
+    Processor,
+    Valgrind,
+    Nothing,
+}
+
+pub struct Compiler {
+    path: PathBuf,
+    counts: Counts,
+}
+
+fn has_valgrind() -> bool {
+    Command::new("valgrind").arg("--version").output().is_ok_and(|v| v.status.success())
+}
+
+impl Compiler {
+    pub fn with_std_prepared(path: &Path, place: &Path) -> Compiler {
+        let counts = match () {
+            _ if !cfg!(all(target_os = "linux", target_arch = "x86_64")) => Counts::Nothing,
+            _ if super::instructions::are_counted() => Counts::Processor,
+            _ if has_valgrind() => Counts::Valgrind,
+            _ => panic!("nothing counts the work of the compiler here: `sysctl kernel.perf_event_paranoid=1` allows it to the processor, the package `valgrind` does it without"),
+        };
+        let _ = std::fs::remove_dir_all(place);
+        std::fs::create_dir_all(place).unwrap();
+        let program = place.join("nothing.dream");
+        std::fs::write(&program, "fn main() {}\n").unwrap();
+        let prepared = |compiler: Compiler| {
+            let done = compiler.command(&["--instr-atstart=no"], &["check", "--no-cache", program.to_str().unwrap()]).env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
+            assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+            compiler
+        };
+        let compiler = prepared(Compiler { path: path.to_owned(), counts: if counts == Counts::Valgrind { Counts::Nothing } else { counts } });
+        if counts != Counts::Valgrind {
+            return compiler;
+        }
+        let own = place.join("dream");
+        std::fs::copy(path, &own).unwrap();
+        prepared(Compiler { path: own, counts })
+    }
+
+    fn command(&self, how: &[&str], args: &[&str]) -> Command {
+        let mut command = match self.counts {
+            Counts::Valgrind => {
+                let mut c = Command::new("valgrind");
+                c.args(["--tool=callgrind", "--callgrind-out-file=/dev/null"]).args(how).arg(&self.path);
+                c
+            }
+            _ => Command::new(&self.path),
+        };
+        command.args(args).env("DREAM_VERIFY", "0").env("GLIBC_TUNABLES", WITHOUT_LOOPS_IN_ONE_INSTRUCTION);
+        command
+    }
+
+    pub fn run(&self, args: &[&str]) -> (Output, Option<u64>) {
+        let args = [args, &["--time"]].concat();
+        let run = || self.command(&[], &args).output().unwrap();
+        let (done, processor) = if self.counts == Counts::Processor { super::instructions::counted(run) } else { (run(), None) };
+        let told = String::from_utf8_lossy(&done.stderr);
+        if done.status.success() {
+            let std = told.lines().find(|l| l.starts_with("std ")).unwrap_or_else(|| panic!("no time of std\n{told}"));
+            assert!(std.split_whitespace().count() == 3, "std was read again within what is counted: {std}");
+        }
+        let count = match self.counts {
+            Counts::Processor => processor,
+            Counts::Valgrind => Some(told.lines().find_map(|l| l.split_once("Collected :")?.1.trim().parse().ok()).unwrap_or_else(|| panic!("valgrind counts nothing\n{told}"))),
+            Counts::Nothing => None,
+        };
+        (done, count)
+    }
+}
