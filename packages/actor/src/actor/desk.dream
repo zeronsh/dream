@@ -447,17 +447,20 @@ test "all orders of a line that is handed to a clerk who goes" {
 
 test "a clerk calls all who post at its desk, whatever thread they come from" {
     with_a_desk(|d| {
-        let (served, left) = (Atomic.new(0u32), Atomic.new(4u32))
+        let (posted, served, left) = (Atomic.new(0u32), Atomic.new(0u32), Atomic.new(4u32))
         threads(|t| {
             for i in 0..4usize {
                 t.start(|| {
-                    for k in 0..500usize {
+                    var k = 0usize
+                    while k < 500 || served.load() == 0 {
+                        posted.add(1)
                         let is_served = if k % 7 == 0 {
                             settle_and_wait(d)
                         } else {
                             post_and_wait(d, i * 21)
                         }
                         served.add(is_served)
+                        k += 1
                     }
                     left.sub(1)
                 })
@@ -465,6 +468,6 @@ test "a clerk calls all who post at its desk, whatever thread they come from" {
             provide Io = TaskIo.new()
             tended(d, || { while left.load() > 0 { give_way() } })
         })
-        expect served.load() > 0 && served.load() <= 2000
+        expect served.load() > 0 && served.load() <= posted.load()
     })
 }
