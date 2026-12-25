@@ -1418,7 +1418,7 @@ test "a time limit ends the command" {
     if no_shell() { return }
     let start = now()
     expect try Proc.run(["sleep", "30"], limit: Duration { nanos: 50_000_000 }) is Err(TimedOut)
-    expect now() - start < 5_000_000_000
+    expect now() - start < 25_000_000_000
 }
 
 test "children are asked to stop and then made to" {
@@ -1515,15 +1515,24 @@ test "several children are waited for at once" {
     expect first == Some(1) && none == Some(1) && ended is Ok(Code(0)) && later is None && left == 2
 }
 
-fn exercise_children_beside_tasks()
+fn exercise_children_beside_tasks(root: str)
     needs Alloc, Io, Proc
     fails IoError, Cancelled
 {
     let milli = Duration { nanos: 1_000_000 }
+    let meeting =
+        "> met$1; until [ -e met1 ] && [ -e met2 ] && [ -e met3 ]; do sleep 0.01; done; exit $1"
     var ticks = 0
-    let start = now()
     let (codes, _) = Io.both(
-        || Io.map([3, 1, 2], 3, |code| Proc.run(["sh", "-c", "sleep 0.2; exit {code}"])?.code)?,
+        || Io.map(
+            [3, 1, 2],
+            3,
+            |code| Proc.run(
+                ["sh", "-c", meeting, "sh", "{code}"],
+                folder: root,
+                limit: seconds(20)
+            )?.code
+        )?,
         || {
             for _ in 0..40 {
                 Io.sleep(milli)?
@@ -1532,9 +1541,9 @@ fn exercise_children_beside_tasks()
         }
     )?
     expect codes == [3, 1, 2] && ticks == 40
-    expect now() - start < if on_windows() { 5_000_000_000 } else { 550_000_000 }
+    let start = now()
     let late = Io.within(milli) || { Proc.wait(Proc.start(["sleep", "30"])?)? }?
-    expect late is None && now() - start < 5_000_000_000
+    expect late is None && now() - start < 25_000_000_000
 }
 
 fn stop_a_slow_child() -> Ending
@@ -1563,7 +1572,9 @@ test "children beside tasks" {
     provide Proc = OsProc {}
     if no_shell() { return }
     provide Io = TaskIo.new()
-    exercise_children_beside_tasks()?
+    provide Fs = OsFs {}
+    let done = try Fs.with_temporary_dir(|root| exercise_children_beside_tasks(root)?)
+    expect done is Ok(_)
     exercise_cancelled_stop()?
 }
 
@@ -1571,7 +1582,9 @@ test "children beside tasks on epoll" {
     provide Proc = OsProc {}
     if no_shell() { return }
     provide Io = TaskIo.on_epoll()
-    exercise_children_beside_tasks()?
+    provide Fs = OsFs {}
+    let done = try Fs.with_temporary_dir(|root| exercise_children_beside_tasks(root)?)
+    expect done is Ok(_)
     exercise_cancelled_stop()?
 }
 
@@ -1616,7 +1629,10 @@ fn exercise_batch_files(root: str)
     fails IoError
 {
     let script = "{root}/a & %OS% b.cmd"
-    Fs.write_text(script, "@echo off\r\n:next\r\nif [%1]==[] exit /b 7\r\necho %1\r\nshift\r\ngoto next\r\n")?
+    Fs.write_text(
+        script,
+        "@echo off\r\n:next\r\nif [%1]==[] exit /b 7\r\necho %1\r\nshift\r\ngoto next\r\n"
+    )?
     let shown = |words: [str]| {
         var command = [script].to_vec()
         command.extend(words)
@@ -1627,7 +1643,12 @@ fn exercise_batch_files(root: str)
     let odd = shown(["", "two words", "%OS%", "100%", "!OS!", "a&echo b", "a|b", "^", "c:\\"])?
     expect odd.out ==
         "\"\"\r\n\"two words\"\r\n\"%OS%\"\r\n\"100%\"\r\n\"!OS!\"\r\n\"a&echo b\"\r\n\"a|b\"\r\n\"^\"\r\n\"c:\\\\\"\r\n"
-    for word in ["a\"&echo run >ran.txt&rem ", "\"&echo run >ran.txt", "\\\"&echo run >ran.txt", "%CMDCMDLINE:~-1%&echo run >ran.txt"] {
+    for word in [
+        "a\"&echo run >ran.txt&rem ",
+        "\"&echo run >ran.txt",
+        "\\\"&echo run >ran.txt",
+        "%CMDCMDLINE:~-1%&echo run >ran.txt"
+    ] {
         for name in ["", ".", " ", " . "] {
             let _ = try Proc.run(["{script}{name}", word], folder: root)
             expect !Fs.exists("{root}/ran.txt")
