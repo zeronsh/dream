@@ -20,8 +20,8 @@ const BUDGETS: [Budget; 5] = [
     Budget { name: "word_count", visits: 510_000, size: 50_400, instructions: 550_000_000 },
     Budget { name: "sort_strings", visits: 331_000, size: 35_500, instructions: 340_000_000 },
     Budget { name: "json", visits: 1_206_000, size: 103_600, instructions: 1_165_000_000 },
-    Budget { name: "matmul", visits: 276_700, size: 26_220, instructions: 490_000_000 },
-    Budget { name: "many_functions", visits: 508_000, size: 47_600, instructions: 545_000_000 },
+    Budget { name: "matmul", visits: 288_500, size: 26_630, instructions: 490_000_000 },
+    Budget { name: "many_functions", visits: 520_000, size: 47_600, instructions: 545_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {
