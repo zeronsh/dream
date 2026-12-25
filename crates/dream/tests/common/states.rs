@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 pub fn wait_for_new_states(dir: &Path) {
-    let files = ["store", ".dream/store"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
+    let files = ["store", ".dream"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
         if !cfg!(windows) {
             let Ok(file) = std::fs::File::open(&p) else { return };
