@@ -159,9 +159,20 @@ impl Isel<'_, X64> {
                 }
             }
         }
+        let z = self.constant(Remat::Zero, w as u8);
+        if w == 32 {
+            for (x_at, n) in (1..32).filter(|n| *n != 16).flat_map(|n| [(32, n), (0, n)]) {
+                let slid = |i: usize| (x_at..x_at + 32).contains(&(i + n)).then(|| (0, (i + n) as u8 & 31));
+                if picks.iter().enumerate().all(|(i, p)| *p == slid(i)) {
+                    let both: Vec<Pick> = (0..w).map(|i| Some(((i + n) / 32, (i + n) as u8 & 31))).collect();
+                    let (low, high) = if x_at == 0 { (x, z) } else { (z, x) };
+                    assert!(self.slide_over_both(d, low, high, &both));
+                    return true;
+                }
+            }
+        }
         let t = self.vec(w as u8);
         self.permute(t, x, &picks);
-        let z = self.constant(Remat::Zero, w as u8);
         let merged: Vec<Pick> = picks.iter().enumerate().map(|(i, p)| Some((p.is_none() as usize, i as u8))).collect();
         assert!(self.blend(d, t, z, &merged));
         true
@@ -230,6 +241,146 @@ impl Isel<'_, X64> {
                 }
             });
         }
+    }
+
+    fn looked_up_in(&self, v: Value) -> Option<(Value, Value)> {
+        let Some(Inst::ShuffleBytes(table, at)) = self.takes(v) else { return None };
+        match self.def(at)? {
+            Inst::Bin(BinOp::UAddSat, x, past) if self.splat_const(past).is_some_and(|c| c & 0xff == 0x70) => Some((table, x)),
+            _ => None,
+        }
+    }
+    fn lookups(&self, v: Value, found: &mut Vec<(Value, Value)>) -> bool {
+        match self.takes(v) {
+            Some(Inst::Bin(BinOp::Or, a, b)) => self.lookups(a, found) && self.lookups(b, found),
+            Some(Inst::ShuffleBytes(..)) if found.len() < 8 => self.looked_up_in(v).is_some_and(|l| (found.push(l), true).1),
+            _ => false,
+        }
+    }
+    fn block_of(&self, table: Value, w: usize) -> Option<(Value, usize)> {
+        if w == 16 {
+            return Some((table, 0));
+        }
+        let Some(Inst::Shuffle(x, y, m)) = self.def(table) else { return None };
+        let (picks, ty) = (&self.f.consts[m], self.ty(x));
+        let first = picks[0] as usize;
+        let of_one = ty == self.ty(table) && first % 16 == 0 && picks.iter().enumerate().all(|(k, p)| *p as usize == first + k % 16);
+        of_one.then_some(if first < w { (x, first) } else { (y, first - w) })
+    }
+    fn most_in_lanes(&self, v: Value) -> u8 {
+        let constant = |v: Value| match self.def(v) {
+            Some(Inst::Vconst(_, c)) => self.f.consts[c].iter().copied().max(),
+            _ => self.splat_const(v).map(|x| x as u8),
+        };
+        match self.def(v) {
+            Some(Inst::Vconst(..) | Inst::Splat(..)) => constant(v).unwrap_or(u8::MAX),
+            Some(Inst::Bin(BinOp::And | BinOp::UMin, a, b)) => constant(a).unwrap_or(u8::MAX).min(constant(b).unwrap_or(u8::MAX)),
+            Some(Inst::Bin(BinOp::LShr, _, n)) => self.splat_const(n).map_or(u8::MAX, |n| u8::MAX >> (n & 7)),
+            _ => u8::MAX,
+        }
+    }
+    fn numbers_of_lanes(&self, at: Value) -> Option<(Value, usize)> {
+        let Inst::Bin(BinOp::Add, first, inside) = self.def(at)? else { return None };
+        let Inst::Bin(BinOp::Shl, each, by) = self.def(first)? else { return None };
+        let Inst::Vconst(_, c) = self.def(inside)? else { return None };
+        let Inst::Shuffle(lanes, _, m) = self.def(each)? else { return None };
+        let size = 1usize << (self.splat_const(by)? & 7);
+        let in_order = |c: ConstId, f: &dyn Fn(usize) -> usize| self.f.consts[c].iter().enumerate().all(|(k, b)| *b as usize == f(k));
+        (matches!(size, 4 | 8) && in_order(c, &|k| k % size) && in_order(m, &|k| k / size)).then_some((lanes, size))
+    }
+    fn table_of_words(&mut self, r: Value, table: Value, at: Value) -> bool {
+        let Some((lanes, size)) = self.numbers_of_lanes(at) else { return false };
+        let w = self.ty(r).bytes() as u8;
+        let count = w as usize / size;
+        let most = self.most_in_lanes(lanes) as usize;
+        let always_inside = most < count;
+        let by_lanes = size == 4 && most < 64 && self.ty(lanes).bytes() <= 16;
+        let (d, x) = (self.reg(r), self.reg(table));
+        let i = self.vec(w);
+        if by_lanes {
+            let lanes = self.reg(lanes);
+            self.v2(vop::VPMOVZXBD, w, i, lanes);
+        } else {
+            let bytes = self.reg(at);
+            self.vshift(VShift::Drl, w, i, bytes, 2);
+        }
+        if always_inside {
+            self.v3(vop::VPERMD, w, d, i, x);
+            return true;
+        }
+        let (found, inside) = (self.vec(w), self.vec(w));
+        self.v3(vop::VPERMD, w, found, i, x);
+        if by_lanes {
+            let limit = self.splat_bytes(&(count as u32).to_le_bytes(), w);
+            self.v3(vop::VPCMPGTD, w, inside, limit, i);
+        } else {
+            let bytes = self.reg(at);
+            if most * size + size - 1 < 128 {
+                let limit = self.splat_bytes(&[w], w);
+                self.v3(vop::VPCMPGTB, w, inside, limit, bytes);
+            } else {
+                let (last, least) = (self.splat_bytes(&[w - 1], w), self.vec(w));
+                self.v3(vop::VPMINUB, w, least, bytes, last);
+                self.v3(vop::VPCMPEQB, w, inside, least, bytes);
+            }
+        }
+        self.v3(vop::VPAND, w, d, found, inside);
+        true
+    }
+    pub fn table_of_blocks(&mut self, r: Value, a: Value, b: Value) -> bool {
+        let ty = self.ty(r);
+        let w = ty.bytes() as usize;
+        let by_bytes = self.wide && self.has(vop::VPERMB);
+        if w < 16 || !by_bytes && w != 32 || self.parts_of(ty) != 1 {
+            return false;
+        }
+        let mut found = vec![];
+        if !self.lookups(a, &mut found) || !self.lookups(b, &mut found) {
+            return false;
+        }
+        let blocks = w / 16;
+        if found.len() != blocks && (found.len() != 2 * blocks || !by_bytes) {
+            return false;
+        }
+        let behind = |x: Value, start: Value| match self.def(x) {
+            _ if x == start => Some(0),
+            Some(Inst::Bin(BinOp::Add, y, c)) if y == start => self.splat_const(c).map(|c| (c as u8).wrapping_neg() as usize),
+            _ => None,
+        };
+        let sources = |start: Value| -> Option<[Option<Value>; 2]> {
+            let (mut from, mut seen) = ([None; 2], 0u8);
+            for &(table, x) in &found {
+                let place = behind(x, start)?;
+                let (source, first) = self.block_of(table, w)?;
+                let side = from.get_mut(place / w)?;
+                if place % w != first || seen >> (place / 16) & 1 != 0 || side.is_some_and(|s| s != source) {
+                    return None;
+                }
+                seen |= 1 << (place / 16);
+                *side = Some(source);
+            }
+            (from[0].is_some() && from[1].is_some() == (found.len() > blocks)).then_some(from)
+        };
+        let Some((at, [Some(first), second])) = found.iter().find_map(|l| Some((l.1, sources(l.1)?))) else { return false };
+        if !by_bytes {
+            return self.table_of_words(r, first, at);
+        }
+        let limit = found.len() * 16;
+        let always_inside = (self.most_in_lanes(at) as usize) < limit;
+        let (d, x, i) = (self.reg(r), self.reg(first), self.reg(at));
+        let (op, d, uses) = match second {
+            None => (MInst { vop: vop::VPERMB, ..MInst::new(Op::V3, w as u8) }, Opnd::reg(d), vec![Opnd::reg(i), Opnd::reg(x)]),
+            Some(y) => {
+                let y = self.reg(y);
+                (MInst { vop: vop::VPERMT2B, ..MInst::new(Op::VTernary, w as u8) }, Opnd::tied(d, 1), vec![Opnd::reg(x), Opnd::reg(i).late(), Opnd::reg(y).late()])
+            }
+        };
+        if always_inside {
+            self.push(op, &[d], &uses);
+        } else {
+            self.v3_where_no_bit(op, d, &uses, i, !(limit as u8 - 1));
+        }
+        true
     }
 
     pub fn wide_shuffle(&mut self, r: Value, a: Value, b: Value, m: ConstId) {

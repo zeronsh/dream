@@ -363,7 +363,7 @@ impl Gen<'_> {
         let (s, n) = (ty.scalar(), ty.lanes() as usize);
         let (a, b) = (self.val(ty), self.val(ty));
         let (l, k) = (self.r.below(n) as u8, self.r.below(n) as u8);
-        match self.r.below(17) {
+        match self.r.below(18) {
             0 => {
                 let x = self.raw(Inst::Extract(a, l));
                 self.ins(Inst::Insert(a, x, l));
@@ -423,6 +423,7 @@ impl Gen<'_> {
             11 | 12 => self.narrowed_lanes(),
             13 | 14 => self.bytes_from_everywhere(),
             15 => self.places_in_a_block(),
+            16 => self.tables_in_blocks(),
             _ => {
                 let (x, y) = (self.constant(ty), self.constant(ty));
                 let idx = (0..n).map(|_| self.r.below(2 * n) as u8).collect();
@@ -477,6 +478,67 @@ impl Gen<'_> {
             let x = self.val(t);
             self.ins(Inst::Bin(BinOp::Xor, v, x));
         }
+    }
+
+    fn tables_in_blocks(&mut self) {
+        let sizes: Vec<u32> = [16, 32, 32, 64, 64].into_iter().filter(|w| *w <= self.widest()).collect();
+        let w = self.r.pick(&sizes);
+        let t = Type::I8.vec(w);
+        let sides = if w == 16 { 2 } else { 1 + self.r.below(2) as u32 };
+        let sources = [self.val(t), self.val(t)];
+        let size = self.r.pick(&[1u32, 1, 1, 2, 4, 4, 8]);
+        let all = sides * w;
+        let at = if size == 1 {
+            let x = self.val(t);
+            let (op, k) = self.r.pick(&[(BinOp::And, all as u64 - 1), (BinOp::And, all as u64 * 2 - 1), (BinOp::UMin, all as u64), (BinOp::UMin, all as u64 - 1), (BinOp::LShr, 2), (BinOp::LShr, 1), (BinOp::Or, 0)]);
+            let k = self.lanes_const(t, |_| k);
+            self.raw(Inst::Bin(op, x, k))
+        } else {
+            let lanes = Type::I8.vec(w / size);
+            let x = if lanes.bytes() >= 16 {
+                self.val(lanes)
+            } else {
+                let (x, c) = (self.val(Type::I8.vec(16)), self.f.consts.push((0..lanes.lanes() as u8).collect()));
+                self.raw(Inst::Shuffle(x, x, c))
+            };
+            let (op, k) = self.r.pick(&[(BinOp::UMin, (all / size) as u64), (BinOp::UMin, (all / size) as u64), (BinOp::And, (all / size) as u64 - 1), (BinOp::And, 255)]);
+            let k = self.lanes_const(lanes, |_| k);
+            let x = self.raw(Inst::Bin(op, x, k));
+            let wrong = self.r.chance(4).then(|| self.r.below(w as usize));
+            let c = self.f.consts.push((0..w).map(|k| if wrong == Some(k as usize) { 0 } else { (k / size) as u8 }).collect());
+            let each = self.raw(Inst::Shuffle(x, x, c));
+            let by = self.lanes_const(t, |_| size.trailing_zeros() as u64);
+            let first = self.raw(Inst::Bin(BinOp::Shl, each, by));
+            let bytes = (0..w).map(|k| if wrong == Some((k ^ 1) as usize) { 9 } else { (k % size) as u8 }).collect();
+            let inside = self.f.consts.push(bytes);
+            let inside = self.raw(Inst::Vconst(t, inside));
+            self.raw(Inst::Bin(BinOp::Add, first, inside))
+        };
+        let mut parts = vec![];
+        for k in 0..all / 16 {
+            let source = sources[(k * 16 / w) as usize ^ self.r.chance(3) as usize];
+            let block = if self.r.chance(3) { self.r.below(w as usize / 16) as u32 } else { k % (w / 16) } * 16;
+            let table = if w == 16 {
+                source
+            } else {
+                let c = self.f.consts.push((0..w).map(|i| (block + i % 16) as u8).collect());
+                self.raw(Inst::Shuffle(source, source, c))
+            };
+            let before = if self.r.chance(3) { self.r.below(256) as u64 } else { (k as u64 * 16).wrapping_neg() & 255 };
+            let before = self.lanes_const(t, |_| before);
+            let past = if self.r.chance(3) { self.r.pick(&[0x60, 0x71, 0]) } else { 0x70 };
+            let past = self.lanes_const(t, |_| past);
+            let at = if k == 0 { at } else { self.raw(Inst::Bin(BinOp::Add, at, before)) };
+            let at = self.raw(Inst::Bin(BinOp::UAddSat, at, past));
+            parts.push(self.raw(Inst::ShuffleBytes(table, at)));
+        }
+        while parts.len() > 1 {
+            let x = parts.swap_remove(self.r.below(parts.len()));
+            let k = self.r.below(parts.len());
+            parts[k] = self.raw(Inst::Bin(BinOp::Or, x, parts[k]));
+        }
+        let x = self.val(t);
+        self.ins(Inst::Bin(BinOp::Xor, parts[0], x));
     }
 
     fn places_in_a_block(&mut self) {

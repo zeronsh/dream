@@ -307,6 +307,9 @@ impl Isel<'_, X64> {
         if o == BinOp::Xor && sb == 8 && ty.is_vector() && self.turned_squares(r, a, b) {
             return;
         }
+        if o == BinOp::Or && ty.scalar() == Type::I8 && self.table_of_blocks(r, a, b) {
+            return;
+        }
         if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) || self.sum_with_product(r, o, a, b) {
             return;
         }

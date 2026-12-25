@@ -1,4 +1,4 @@
-use std.cpu.likely
+use std.cpu.{has_newer_cpu, likely}
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
     ctz, for_size, popcnt, ptr_cast, prim_abs, prim_ceil, prim_floor, prim_round, prim_sqrt,
@@ -763,4 +763,61 @@ test "scanning" {
             bytes[n] = b'a'
         }
     }
+}
+
+@newer_cpu
+@noinline
+fn by_numbers_wide<T: Int, I: Int, const N: usize>(
+    a: Simd<T, N>,
+    b: Simd<T, N>,
+    at: Simd<I, N>
+) -> (Simd<T, N>, Simd<T, N>) {
+    (a.permute(at), a.pick(b, at))
+}
+
+fn check_by_numbers<T: Int, I: Int, const N: usize>(mut state: u64) {
+    let next = || {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        state >> 24
+    }
+    for round in 0..60u64 {
+        let most = [N as u64, 2 * N as u64, 2 * N as u64 + 9, u64.MAX][(round % 4) as usize]
+        var (a, b, at) = ([T.wrap_from(0); N], [T.wrap_from(0); N], [I.wrap_from(0); N])
+        for i in 0..N {
+            a[i] = T.wrap_from(next())
+            b[i] = T.wrap_from(next())
+            at[i] = I.wrap_from(next() % most & 127)
+        }
+        let (x, y, from) = (Simd<T, N>.load(a), Simd<T, N>.load(b), Simd<I, N>.load(at))
+        var found = (x.permute(from), x.pick(y, from))
+        if round % 2 == 1 && has_newer_cpu() { found = by_numbers_wide(x, y, from) }
+        for i in 0..N {
+            let k = at[i].widen() as usize
+            let one = if k < N { a[k] } else { T.wrap_from(0) }
+            let two = if k < N { a[k] } else if k < 2 * N { b[k - N] } else { T.wrap_from(0) }
+            expect found.0.lane(i) == one && found.1.lane(i) == two
+        }
+        let by = (round % (N as u64 + 1)) as usize
+        let moved = x.slide(y, by)
+        for i in 0..N { expect moved.lane(i) == if i + by < N { a[i + by] } else { b[i + by - N] } }
+    }
+}
+
+test "lanes taken by number" {
+    var state = 77u64
+    check_by_numbers<u8, u8, 16>(mut state)
+    check_by_numbers<u8, u8, 32>(mut state)
+    check_by_numbers<u8, u8, 64>(mut state)
+    check_by_numbers<u8, u8, 8>(mut state)
+    check_by_numbers<u16, u16, 8>(mut state)
+    check_by_numbers<u16, u8, 16>(mut state)
+    check_by_numbers<u16, u16, 32>(mut state)
+    check_by_numbers<u32, u32, 4>(mut state)
+    check_by_numbers<u32, u32, 8>(mut state)
+    check_by_numbers<u32, u8, 8>(mut state)
+    check_by_numbers<i32, u32, 16>(mut state)
+    check_by_numbers<u64, u64, 2>(mut state)
+    check_by_numbers<u64, u64, 4>(mut state)
+    check_by_numbers<u64, u8, 4>(mut state)
+    check_by_numbers<i64, u64, 8>(mut state)
 }

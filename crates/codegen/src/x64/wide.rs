@@ -422,6 +422,12 @@ impl Isel<'_, X64> {
         self.v3(op, w, d, a, b);
         self.mask_last(k, None);
     }
+    pub fn v3_where_no_bit(&mut self, i: MInst, d: Opnd, uses: &[Opnd], at: VReg, bits: u8) {
+        let (k, bits) = (self.knew(), self.splat_bytes(&[bits], i.size));
+        self.v3(VPTESTNMB, i.size, k, at, bits);
+        self.push(i, &[d], uses);
+        self.mask_last(k, None);
+    }
     pub fn shift_const_over(&mut self, o: BinOp, sb: u32, w: u8, d: VReg, x: VReg, n: u8, bits: u64, under: VReg) {
         let k = self.mask_const(bits, w as u32 / sb);
         self.shift_const(o, sb, w, d, x, n);

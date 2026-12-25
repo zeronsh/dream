@@ -62,14 +62,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.permuted(v[0], at)
             }
             I::SimdPick => {
-                let index = self.b.ty(v[2]);
-                let past = self.b.iconst(index.scalar(), ty.lanes() as i64);
-                let past = self.b.ins(Inst::Splat(index, past));
-                let second = self.b.bin(BinOp::Sub, v[2], past);
-                let (p, q) = (self.lane_numbers(v[2], ty.lanes()), self.lane_numbers(second, ty.lanes()));
-                let (x, y) = (self.permuted(v[0], p), self.permuted(v[1], q));
+                let lanes = self.lane_numbers(v[2], 2 * ty.lanes());
+                let at = self.byte_numbers(lanes, ty, 2 * ty.lanes());
                 let bytes = Type::I8.vec(ty.bytes());
-                let (x, y) = (self.recast(x, bytes), self.recast(y, bytes));
+                let past = self.every(bytes, ty.bytes() as i64);
+                let second = self.b.bin(BinOp::Sub, at, past);
+                let (x, y) = (self.recast(v[0], bytes), self.recast(v[1], bytes));
+                let (x, y) = (self.bytes_at(x, at), self.bytes_at(y, second));
                 let both = self.b.bin(BinOp::Or, x, y);
                 self.recast(both, ty)
             }
@@ -117,33 +116,39 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         x
     }
 
-    fn lane_numbers(&mut self, index: Value, lanes: u32) -> Value {
+    fn lane_numbers(&mut self, index: Value, most: u32) -> Value {
         let ty = self.b.ty(index);
         if ty.scalar() == Type::I8 {
             return index;
         }
-        let past = self.every(ty, lanes as i64);
+        let past = self.every(ty, most as i64);
         let within = self.b.bin(BinOp::UMin, index, past);
-        self.b.cast(CastOp::Trunc, Type::I8.vec(lanes), within)
+        self.b.cast(CastOp::Trunc, Type::I8.vec(ty.lanes()), within)
     }
     fn permuted(&mut self, v: Value, lane: Value) -> Value {
         let ty = self.b.ty(v);
+        let bytes = self.recast(v, Type::I8.vec(ty.bytes()));
+        let at = self.byte_numbers(lane, ty, ty.lanes());
+        let found = self.bytes_at(bytes, at);
+        self.recast(found, ty)
+    }
+    fn byte_numbers(&mut self, lane: Value, ty: Type, most: u32) -> Value {
         let (size, whole) = (ty.scalar_bytes() as u8, ty.bytes());
-        let bytes = self.recast(v, Type::I8.vec(whole));
-        let at = if size == 1 {
-            lane
-        } else {
-            let lanes = self.b.ty(lane);
-            let past = self.every(lanes, ty.lanes() as i64);
-            let within = self.b.bin(BinOp::UMin, lane, past);
-            let each = self.shuffled(within, within, (0..whole as u8).map(|k| k / size));
-            let by = self.every(Type::I8.vec(whole), size.trailing_zeros() as i64);
-            let first = self.b.bin(BinOp::Shl, each, by);
-            let inside: Vec<u8> = (0..whole as u8).map(|k| k % size).collect();
-            let inside = self.b.vconst(Type::I8.vec(whole), &inside);
-            self.b.bin(BinOp::Add, first, inside)
-        };
-        let found = if whole > BLOCK {
+        if size == 1 {
+            return lane;
+        }
+        let past = self.every(self.b.ty(lane), most as i64);
+        let within = self.b.bin(BinOp::UMin, lane, past);
+        let each = self.shuffled(within, within, (0..whole as u8).map(|k| k / size));
+        let by = self.every(Type::I8.vec(whole), size.trailing_zeros() as i64);
+        let first = self.b.bin(BinOp::Shl, each, by);
+        let inside: Vec<u8> = (0..whole as u8).map(|k| k % size).collect();
+        let inside = self.b.vconst(Type::I8.vec(whole), &inside);
+        self.b.bin(BinOp::Add, first, inside)
+    }
+    fn bytes_at(&mut self, bytes: Value, at: Value) -> Value {
+        let whole = self.b.ty(bytes).bytes();
+        if whole > BLOCK {
             let mut all = None;
             for first in (0..whole).step_by(BLOCK as usize) {
                 let part = self.shuffled(bytes, bytes, (0..whole).map(|k| (k % BLOCK + first) as u8));
@@ -161,8 +166,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let at = self.shuffled(at, zero, (0..BLOCK as u8).map(|k| k.min(whole as u8)));
             let found = self.looked_up(table, at);
             self.shuffled(found, found, 0..whole as u8)
-        };
-        self.recast(found, ty)
+        }
     }
     fn looked_up(&mut self, table: Value, at: Value) -> Value {
         let ty = self.b.ty(at);

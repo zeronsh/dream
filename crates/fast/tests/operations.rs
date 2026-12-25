@@ -486,6 +486,78 @@ fn every_lane(b: &mut Builder, ty: Type, k: u64) -> Value {
 }
 
 #[test]
+fn slides_beside_zeros() {
+    for (one, lanes) in [(Type::I8, 16u32), (Type::I8, 32), (Type::I16, 16), (Type::I32, 8), (Type::I64, 4)] {
+        let ty = one.vec(lanes);
+        for start in 0..2 * lanes {
+            patterns("slides beside zeros", 6, ty, 1, &|b, v, r| {
+                let zero = every_lane(b, ty, 0);
+                let mut mask: Vec<u8> = (0..lanes).map(|i| ((start + i) % (2 * lanes)) as u8).collect();
+                if r.chance(30) {
+                    mask[r.below(lanes as usize)] = r.below(2 * lanes as usize) as u8;
+                }
+                let c = b.f.consts.push(mask.into());
+                let (x, y) = if r.chance(50) { (v[0], zero) } else { (zero, v[0]) };
+                b.ins(Inst::Shuffle(x, y, c))
+            });
+        }
+    }
+}
+
+#[test]
+fn tables_of_blocks() {
+    let half = Type::I8.vec(32);
+    let picks = |b: &mut Builder, x: Value, y: Value, from: Vec<u8>| {
+        let c = b.f.consts.push(from.into());
+        b.ins(Inst::Shuffle(x, y, c))
+    };
+    for (w, sides, size) in [16u32, 32, 64].into_iter().flat_map(|w| [1, 2].into_iter().flat_map(move |s| [1u32, 2, 4, 8].map(|e| (w, s, e)))) {
+        patterns("tables of blocks", 40, half, 6, &|b, v, r| {
+            let t = Type::I8.vec(w);
+            let whole = |b: &mut Builder, k: usize| picks(b, v[k], v[k + 1], (0..w as u8).collect());
+            let sources = [whole(b, 0), whole(b, if r.chance(20) { 0 } else { 2 })];
+            let (x, all) = (whole(b, 4), sides * w);
+            let at = if size == 1 {
+                let (op, k) = r.pick(&[(BinOp::And, all as u64 - 1), (BinOp::And, 2 * all as u64 - 1), (BinOp::UMin, all as u64), (BinOp::LShr, 1), (BinOp::Or, 0)]);
+                let k = every_lane(b, t, k);
+                b.bin(op, x, k)
+            } else {
+                let lanes = Type::I8.vec(w / size);
+                let x = picks(b, x, x, (0..lanes.lanes() as u8).collect());
+                let (op, k) = r.pick(&[(BinOp::UMin, all / size), (BinOp::And, all / size - 1), (BinOp::And, 2 * all / size - 1), (BinOp::Or, 0)]);
+                let k = every_lane(b, lanes, k as u64);
+                let x = b.bin(op, x, k);
+                let each = picks(b, x, x, (0..w).map(|k| (k / size) as u8).collect());
+                let by = every_lane(b, t, size.trailing_zeros() as u64);
+                let first = b.bin(BinOp::Shl, each, by);
+                let inside: Vec<u8> = (0..w).map(|k| (k % size) as u8).collect();
+                let inside = b.vconst(t, &inside);
+                b.bin(BinOp::Add, first, inside)
+            };
+            let wrong = (r.below(12), r.below(all as usize / 16) as u32);
+            let mut found: Option<Value> = None;
+            for k in 0..all / 16 {
+                let is = |n: usize| wrong == (n, k);
+                let source = sources[(k * 16 / w) as usize ^ is(0) as usize];
+                let block = if is(1) { 0 } else { k % (w / 16) } * 16;
+                let table = if w == 16 { source } else { picks(b, source, source, (0..w).map(|i| (block + i % 16) as u8).collect()) };
+                let before = every_lane(b, t, if is(2) { 1 } else { (k as u64 * 16).wrapping_neg() });
+                let past = every_lane(b, t, if is(3) { 0x71 } else { 0x70 });
+                let at = if k == 0 && !is(2) { at } else { b.bin(BinOp::Add, at, before) };
+                let at = b.bin(BinOp::UAddSat, at, past);
+                let part = b.ins(Inst::ShuffleBytes(table, at));
+                found = Some(found.map_or(part, |x| if r.chance(50) { b.bin(BinOp::Or, x, part) } else { b.bin(BinOp::Or, part, x) }));
+            }
+            let found = found.unwrap();
+            if w < 64 {
+                return found;
+            }
+            let (low, high) = (picks(b, found, found, (0..32).collect()), picks(b, found, found, (32..64).rev().collect()));
+            b.bin(BinOp::Xor, low, high)
+        });
+    }
+}
+#[test]
 fn differences_that_stop_at_zero() {
     for ty in integers(16).into_iter().chain(integers(8)).chain(integers(32)) {
         patterns("differences", 60, ty, 2, &|b, v, r| {
