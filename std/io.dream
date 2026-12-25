@@ -172,6 +172,7 @@ impl Out for OsOut {
     @inline
     fn print(mut self, text: str) { self.put(text.bytes()) }
     fn write(mut self, bytes: [u8]) { self.put(bytes) }
+    @noinline
     fn flush(mut self) {
         if self.buffer == 0 { return }
         let count = count_before(self.buffer)
