@@ -1,7 +1,8 @@
 use std.host.gives_memory
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
-    on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
+    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, for_size, int_to_ptr, on_bsd,
+    on_cores, on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of, slice_ptr, thread_ptr,
+    watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory
@@ -452,6 +453,25 @@ impl Arena {
         q
     }
     @noinline
+    fn free_apart(mut self, p: ptr<u8>, taken: usize)
+        requires taken >= SMALLEST_HOLE && taken % 8 == 0
+        requires mine(p, taken) && p.address() % 8 == 0
+    {
+        self.free_here(p, taken)
+    }
+    @inline
+    fn free_here(mut self, p: ptr<u8>, taken: usize)
+        requires taken >= SMALLEST_HOLE && taken % 8 == 0
+        requires mine(p, taken) && p.address() % 8 == 0
+    {
+        let at = p.address()
+        if at +% taken == self.pos && at != self.hole.to {
+            self.pos = at
+        } else {
+            self.free_inside(p, taken)
+        }
+    }
+    @noinline
     fn free_inside(mut self, p: ptr<u8>, size: usize)
         requires size >= SMALLEST_HOLE && mine(p, size)
     {
@@ -553,13 +573,8 @@ impl Alloc for Arena {
     fn free(mut self, p: ptr<u8>, size: usize, align: usize)
         requires mine(p, room_for(size)) && p.address() % 8 == 0
     {
-        let at = p.address()
         let taken = room_for(size)
-        if at +% taken == self.pos && at != self.hole.to {
-            self.pos = at
-        } else {
-            self.free_inside(p, taken)
-        }
+        if for_size() { self.free_apart(p, taken) } else { self.free_here(p, taken) }
     }
     @noinline
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {

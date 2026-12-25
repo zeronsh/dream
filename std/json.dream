@@ -1,7 +1,7 @@
 use std.derive.{rebuild, variant_pattern}
 use std.float.{digits, f64_from_decimal, more_digits, parse_f32, parse_f64_prefix, short_f64}
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{ctz, str_from_bytes}
+use std.intrinsics.{ctz, for_size, str_from_bytes}
 use std.jsonindex.{
     AFTER_PLAIN, Cell, DEEPEST, Index, LINKS, LONGEST_QUICK, Level, Nesting, Shelf, plain_end,
     print_some, quick_scalar, read_as_tree
@@ -72,7 +72,7 @@ pub fn parse<T: Json>(text: str) -> T
     needs Alloc
     fails JsonError
 {
-    var from = Reader { text: text.bytes() }
+    var from = Reader.over(text.bytes(), usize.MAX)
     let value = T.read(mut from)?
     from.finish()?
     value
@@ -82,7 +82,7 @@ pub fn parse_bytes<T: Json>(bytes: [u8]) -> T
     needs Alloc
     fails JsonError
 {
-    var from = Reader { text: bytes, checked: 0 }
+    var from = Reader.over(bytes, 0)
     let value = T.read(mut from)?
     from.finish()?
     value
@@ -321,25 +321,39 @@ impl Writer {
         self.fresh = false
         self.text.push_byte(bracket)
     }
+    @noinline
+    fn open_apart(mut self, bracket: u8)
+        needs Alloc
+        requires bracket < 0x80
+    {
+        self.open(bracket)
+    }
+    @noinline
+    fn close_apart(mut self, bracket: u8)
+        needs Alloc
+        requires bracket < 0x80
+    {
+        self.close(bracket)
+    }
     pub fn begin_object(mut self)
         needs Alloc
     {
-        self.open(b'\{')
+        if for_size() { self.open_apart(b'\{') } else { self.open(b'\{') }
     }
     pub fn end_object(mut self)
         needs Alloc
     {
-        self.close(b'\}')
+        if for_size() { self.close_apart(b'\}') } else { self.close(b'\}') }
     }
     pub fn begin_list(mut self)
         needs Alloc
     {
-        self.open(b'[')
+        if for_size() { self.open_apart(b'[') } else { self.open(b'[') }
     }
     pub fn end_list(mut self)
         needs Alloc
     {
-        self.close(b']')
+        if for_size() { self.close_apart(b']') } else { self.close(b']') }
     }
     pub fn item(mut self)
         needs Alloc
@@ -360,9 +374,25 @@ impl Writer {
     pub fn known_key(mut self, quoted: str)
         needs Alloc
     {
+        if for_size() { return self.member(quoted) }
         self.item()
         self.raw(quoted)
-        if self.indent > 0 { self.text.push_byte(b' ') }
+        if self.indent > 0 { self.space() }
+    }
+    @noinline
+    fn member(mut self, quoted: str)
+        needs Alloc
+    {
+        self.item()
+        self.raw(quoted)
+        if self.indent > 0 { self.space() }
+    }
+    @cold
+    @noinline
+    fn space(mut self)
+        needs Alloc
+    {
+        self.text.push_byte(b' ')
     }
     pub fn field<T: Json>(mut self, name: str, value: T)
         needs Alloc
@@ -483,6 +513,8 @@ fn leave_stack(mut from: Reader)
 }
 
 impl Reader {
+    @noinline
+    fn over(text: [u8], checked: usize) -> Reader { Reader { text, checked } }
     fn finish(mut self)
         needs Alloc
         fails JsonError
