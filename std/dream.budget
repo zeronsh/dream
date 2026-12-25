@@ -16,8 +16,8 @@ std.crew 12
 std.dice 13
 std.fakedisk 3
 std.fakenet 43
-std.float 25
-std.fmt 17
+std.float 6
+std.fmt 16
 std.freebsd 17
 std.fuzz 306
 std.host 55
@@ -51,7 +51,7 @@ std.shared 15
 std.sim 15
 std.simd 4
 std.slice 10
-std.sort 44
+std.sort 38
 std.states 26
 std.str 15
 std.string 3

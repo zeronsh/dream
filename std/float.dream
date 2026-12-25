@@ -6,7 +6,7 @@ use std.intrinsics.{
     for_size, int_to_ptr, loose_cast, mul_wide, on_wasm, powers_table, ptr_set, simd_load,
     simd_shuffle_bytes, simd_store, slice_ptr, unlikely
 }
-use std.mem.Loose
+use std.mem.{Loose, swap}
 use std.memory.{inside, lasting, ready}
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
@@ -19,8 +19,13 @@ struct Format {
     highest: i64
     tie_low: i64
     tie_high: i64
-    invariant 1 <= bias && bias <= 1075 && infinite - bias <= 972 && infinite <= 2047 && mantissa_bits <= 52 &&
-        LOWEST as i64 <= lowest && highest <= HIGHEST as i64
+    invariant 1 <= bias &&
+        bias <= 1075 &&
+        infinite - bias <= 972 &&
+        infinite <= 2047 &&
+        mantissa_bits <= 52 &&
+        LOWEST as i64 <= lowest &&
+        highest <= HIGHEST as i64
 }
 
 const DOUBLE: Format = Format {
@@ -515,23 +520,25 @@ fn write_padded(mut out: Fmt, x: u64, width: usize) {
 }
 
 fn round_text_up(mut out: Fmt, start: usize) {
-    var p = out.mark()
-    while p > start {
-        p -= 1
-        let at = int_to_ptr<u8>(p)
-        let b = at.load()
+    let text = mut out.written(start)
+    for i in (0..text.len).rev() {
+        let b = text[i]
         if b == b'.' { continue }
         if b != b'9' {
-            at.store(b + 1)
+            text[i] = b + 1
             return
         }
-        at.store(b'0')
+        text[i] = b'0'
     }
-    let from = int_to_ptr<u8>(start)
-    let end = out.mark()
-    from.add(1).move_from(from, end - start)
-    from.store(b'1')
-    out.advance_to(int_to_ptr<u8>(end + 1))
+    make_room_at(mut out, start, 0, b'1')
+}
+
+fn make_room_at(mut out: Fmt, start: usize, place: usize, b: u8)
+    requires b < 0x80
+{
+    out.byte(b)
+    var next = b
+    for x in mut out.written(start)[place..] { swap(mut x, mut next) }
 }
 
 fn write_fixed(mut out: Fmt, c: u64, q: i32, precision: usize) {
@@ -614,8 +621,8 @@ fn write_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
     let top = rest.limbs[rest.len - 1]
     if top < 0x8000_0000 { return }
     rest.limbs[rest.len - 1] = top & 0x7fff_ffff
-    let last = int_to_ptr<u8>(out.mark() - 1).load()
-    if rest.trimmed() > 0 || last & 1 == 1 { round_text_up(mut out, start) }
+    let text = out.written(start)
+    if rest.trimmed() > 0 || text[text.len - 1] & 1 == 1 { round_text_up(mut out, start) }
 }
 
 const MOST_DIGITS: usize = 17
@@ -681,17 +688,15 @@ fn write_scientific_slowly(mut out: Fmt, c: u64, q: i32, precision: usize) {
     }
     let start = out.mark()
     write_exact(mut out, c, q, if q < 0 { -q as usize } else { 0 })
-    let text = int_to_ptr<u8>(start)
-    let end = out.mark() - start
-    var whole = 0usize
-    while whole < end && text.add(whole).load() != b'.' { whole += 1 }
+    let text = mut out.written(start)
+    let whole = text.iter().position(|b| b == b'.') else { text.len }
     var n = 0usize
-    var first = end
-    for i in 0..end {
-        let b = text.add(i).load()
+    var first = text.len
+    for i in 0..text.len {
+        let b = text[i]
         if b == b'.' || n == 0 && b == b'0' { continue }
         if n == 0 { first = i }
-        text.add(n).store(b)
+        text[n] = b
         n += 1
     }
     var exponent = if first < whole {
@@ -700,27 +705,20 @@ fn write_scientific_slowly(mut out: Fmt, c: u64, q: i32, precision: usize) {
         whole as i32 - first as i32
     }
     let keep = precision + 1
-    if n > keep {
-        let next = text.add(keep).load()
-        var sticky = false
-        for i in keep + 1..n { sticky = sticky || text.add(i).load() != b'0' }
-        out.advance_to(text.add(keep))
-        if next > b'5' || next == b'5' && (sticky || text.add(keep - 1).load() & 1 == 1) {
-            round_text_up(mut out, start)
-        }
+    let goes_up = n > keep && {
+        let sticky = text[keep + 1..n].iter().any(|b| b != b'0')
+        text[keep] > b'5' || text[keep] == b'5' && (sticky || text[precision] & 1 == 1)
+    }
+    out.advance_to(int_to_ptr<u8>(start + min(n, keep)))
+    if goes_up {
+        round_text_up(mut out, start)
         if out.mark() - start > keep {
             exponent += 1
-            out.advance_to(text.add(keep))
+            out.advance_to(int_to_ptr<u8>(start + keep))
         }
-    } else {
-        out.advance_to(text.add(n))
-        out.repeat('0', keep - n)
     }
-    if precision > 0 {
-        text.add(2).move_from(text.add(1), precision)
-        text.add(1).store(b'.')
-        out.advance_to(text.add(keep + 1))
-    }
+    if n < keep { out.repeat('0', keep - n) }
+    if precision > 0 { make_room_at(mut out, start, 1, b'.') }
     write_exponent(mut out, exponent)
 }
 

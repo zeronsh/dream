@@ -836,14 +836,16 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     while open {
         open = false
         for d in 0..size {
-            let (from, to) = (heads[d & 255] as usize, ends[d & 255] as usize)
+            let (from, to) = (heads[d & 255] as usize, min(ends[d & 255] as usize, n))
             if from >= to { continue }
             open = true
             for i in from..to {
                 let at = p.add(i)
                 let e = digit(order_number(at.peek().it, order), shift, mask) & 255
-                let home = p.add(heads[e] as usize)
+                let there = heads[e] as usize
+                if there >= n { return }
                 heads[e] +%= 1
+                let home = p.add(there)
                 let held = at.load()
                 at.move_from(home, 1)
                 home.store(held)
@@ -853,17 +855,16 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     if shift == 0 { return }
     var (start, end) = (0usize, 0usize)
     for d in 0..size
-        invariant end <= n
+        invariant start <= end && end <= n
     {
-        let next = min(ends[d & 255] as usize, n)
+        let next = max(end, min(ends[d & 255] as usize, n))
         if next - start > piece<T>() || end - start > 1000 {
             if end > start { sort_digits(p.add(start), end - start, space, order) }
             start = end
         }
         end = next
     }
-    let left = end - start
-    sort_digits(p.add(start), left, space, order)
+    sort_digits(p.add(start), end - start, space, order)
 }
 
 fn sort_digits_stable<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)

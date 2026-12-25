@@ -1,7 +1,7 @@
 use std.alloc.Arena
 use std.intrinsics.{
-    for_size, int_to_ptr, loose_cast, on_wasm, ptr_set, simd_shuffle_bytes, simd_store,
-    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
+    for_size, int_to_ptr, loose_cast, mut_slice_from_raw, on_wasm, ptr_set, simd_shuffle_bytes,
+    simd_store, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr
 }
 use std.memory.{inside, lasting, ready}
 use std.num.Int
@@ -128,6 +128,13 @@ impl Fmt {
     {
         str_from_bytes(slice_from_raw(int_to_ptr<u8>(mark), self.mark() -% mark))
     }
+    @inline
+    @internal
+    pub fn written(mut self, mark: usize) -> mut [u8]
+        requires lasting(int_to_ptr<u8>(mark), TO_THE_GUARD)
+    {
+        mut_slice_from_raw(int_to_ptr<u8>(mark), self.mark() -% mark)
+    }
     @lang("Fmt.write")
     @inline
     pub fn write(mut self, text: str) {
@@ -247,13 +254,8 @@ fn append(text: str) {
 fn append_few(bytes: u32) {
     var out = Fmt.of_thread()
     let to = out.tail()
-    var (n, rest) = (0usize, bytes)
-    while rest != 0 && n < 4 {
-        to.add(n).store(rest as u8)
-        n += 1
-        rest >>= 8
-    }
-    out.advance_to(to.add(n))
+    loose_cast<u8, u32>(to).store(bytes)
+    out.advance_to(to.add((39 - bytes.leading_zeros() as usize) / 8))
 }
 
 @inline
@@ -538,10 +540,14 @@ fn write_radix(mut out: Fmt, x: u64, bits_per_digit: u32, letters: u8) {
     out.advance_to(to.add(count as usize))
 }
 
-fn put_hex_digits(to: ptr<u8>, value: u64, count: usize, step: u16) {
+fn put_hex_digits(to: ptr<u8>, value: u64, count: usize, step: u16)
+    requires inside(to, count)
+{
     var x = value
     var at = count
-    while at >= 2 {
+    while at >= 2
+        invariant at <= count
+    {
         at -= 2
         loose_cast<u8, u16>(to.add(at)).store(hex_pair(x, step))
         x >>= 8
