@@ -808,17 +808,9 @@ fn write_float_with(
     if spec.plus() && !negative && !(exponent == format.infinite && fraction != 0) {
         out.byte(b'+')
     }
-    if exponent == format.infinite {
+    let finite = exponent != format.infinite
+    if !finite {
         write_infinite(mut out, negative, fraction)
-    } else if spec.precision().is_none && !scientific {
-        let whole = spec.kind() == b'?'
-        if format.mantissa_bits == DOUBLE.mantissa_bits {
-            let b = (negative as u64) << 63 | (exponent as u64) << 52 | fraction
-            write_double(mut out, b, whole)
-        } else {
-            let b = (negative as u64) << 31 | (exponent as u64) << 23 | fraction
-            write_single(mut out, b as u32, whole)
-        }
     } else {
         if negative { out.byte(b'-') }
         let c = if exponent == 0 { fraction } else { fraction | 1 << format.mantissa_bits }
@@ -834,7 +826,16 @@ fn write_float_with(
             }
         }
     }
-    if spec.zero() && exponent != format.infinite {
+    pad_number(mut out, start, spec, finite)
+}
+
+fn is_shortest(spec: Spec) -> bool { spec.precision().is_none && spec.kind() != b'e' }
+
+@inline
+fn pad_number(mut out: Fmt, start: usize, spec: Spec, finite: bool)
+    requires lasting(int_to_ptr<u8>(start), isize.MAX as usize)
+{
+    if spec.zero() && finite {
         let first = int_to_ptr<u8>(start).load()
         zero_fill(
             mut out,
@@ -847,10 +848,23 @@ fn write_float_with(
     }
 }
 
+@noinline
+fn write_short_double(mut out: Fmt, x: f64, spec: Spec) {
+    let b = x.to_bits()
+    let start = out.mark()
+    if spec.plus() && b >> 63 == 0 && !x.is_nan() { out.byte(b'+') }
+    write_double(mut out, b, spec.kind() == b'?')
+    pad_number(mut out, start, spec, x.is_finite())
+}
+
 impl Display for f64 {
     fn fmt(self, mut out: Fmt) { write_double(mut out, self.to_bits(), false) }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
+        if is_shortest(spec) {
+            write_short_double(mut out, self, spec)
+            return
+        }
         write_float_with(
             mut out,
             b >> 63 == 1,
@@ -912,10 +926,23 @@ impl Debug for f64 {
     fn debug(self, mut out: Fmt) { write_double(mut out, self.to_bits(), true) }
 }
 
+@noinline
+fn write_short_single(mut out: Fmt, x: f32, spec: Spec) {
+    let b = x.to_bits()
+    let start = out.mark()
+    if spec.plus() && b >> 31 == 0 && !x.is_nan() { out.byte(b'+') }
+    write_single(mut out, b, spec.kind() == b'?')
+    pad_number(mut out, start, spec, x.is_finite())
+}
+
 impl Display for f32 {
     fn fmt(self, mut out: Fmt) { write_single(mut out, self.to_bits(), false) }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
+        if is_shortest(spec) {
+            write_short_single(mut out, self, spec)
+            return
+        }
         write_float_with(
             mut out,
             b >> 31 == 1,
