@@ -1,0 +1,137 @@
+use std.os.IoError
+use std.time.millis
+
+enum Bad { Odd(u32), Even }
+struct Worse { n: u64, name: String }
+
+@overlapping
+fn raced<R, E>(body: once fn() -> R fails E) -> R
+    needs Io
+    fails E, IoError
+{
+    Io.race(
+        || { Io.sleep(millis(5000))?; fail IoError.Cancelled },
+        || { let r = body()?; move r }
+    )?
+}
+
+@overlapping
+fn raced_first<R, E>(body: once fn() -> R fails E) -> R
+    needs Io
+    fails E, IoError
+{
+    Io.race(
+        || { let r = body()?; move r },
+        || { Io.sleep(millis(5000))?; fail IoError.Cancelled }
+    )?
+}
+
+@overlapping
+fn in_time<R, E>(body: once fn() -> R fails E) -> R
+    needs Io
+    fails E, IoError
+{
+    let r = Io.within(millis(5000), || { let r = body()?; move r })? else { fail IoError.Cancelled }
+    move r
+}
+
+@overlapping
+fn beside<R, E>(body: once fn() -> R fails E) -> R
+    needs Io
+    fails E, IoError
+{
+    let (r, _) = Io.both(|| { let r = body()?; move r }, || { Io.sleep(millis(0))? })?
+    move r
+}
+
+@overlapping
+fn for_each<R, E>(body: fn() -> R fails E) -> R
+    needs Io, Alloc
+    fails E, IoError
+{
+    Io.each(0..3, 2) |i| {
+        Io.sleep(millis(0))?
+        if i == 1 { body()? }
+    }?
+    let r = body()?
+    move r
+}
+
+fn in_a_closure<R, E>(body: once fn() -> R fails E) -> R
+    needs Io
+    fails E, IoError
+{
+    let f = || { Io.sleep(millis(0))?; let r = body()?; move r }
+    f()?
+}
+
+fn told_apart<R, E>(body: once fn() -> R fails E) -> R
+    needs Io, Out
+    fails E, IoError
+{
+    let f = || { Io.sleep(millis(0))?; let r = body()?; move r }
+    f() catch {
+        Cancelled.Cancelled => { Out.print("cancelled "); fail IoError.Cancelled }
+        e => { Out.print("own "); fail e }
+    }
+}
+
+fn odd(n: u32) -> u32 fails Bad {
+    if n % 2 == 1 { fail Bad.Odd(n) }
+    n
+}
+fn worse(n: u32) -> u32 needs Alloc fails Worse {
+    if n > 8 { fail Worse { n: n as u64 * 3, name: "a name of {n} that lies in memory of its own" } }
+    n
+}
+fn cancelled(n: u32) -> u32 fails IoError {
+    if n > 1 { fail IoError.Cancelled }
+    n
+}
+
+enum How { Raced, RacedFirst, InTime, Beside, ForEach, InAClosure, ToldApart }
+
+@overlapping
+fn run<R, E>(how: How, body: fn() -> R fails E) -> R
+    needs Io, Alloc, Out
+    fails E, IoError
+{
+    match how {
+        Raced => raced(body)?
+        RacedFirst => raced_first(body)?
+        InTime => in_time(body)?
+        Beside => beside(body)?
+        ForEach => for_each(body)?
+        InAClosure => in_a_closure(body)?
+        ToldApart => told_apart(body)?
+    }
+}
+
+fn all(how: How)
+    needs Out, Io, Alloc
+{
+    let never = run(how, || 5u32) catch { _ => 1 }
+    let none = run(how, || odd(4)?) catch { _ => 2 }
+    let one = run(how, || odd(5)?) catch { Bad.Odd(n) => 200 + n, Bad.Even => 3, IoError => 4 }
+    let waits = run(how, || { Io.sleep(millis(0))?; 6u32 }) catch { _ => 5 }
+    let same = run(how, || cancelled(3)?) catch { IoError.Cancelled => 300, IoError => 6 }
+    let two = run(how, || { let x = worse(9)?; odd(x)? }) catch {
+        Bad => 7
+        IoError => 8
+        w @ Worse { .. } => 400 + w.n as u32 + w.name.len as u32
+    }
+    let other = run(how, || { let x = worse(3)?; odd(x)? }) catch { Bad.Odd(n) => 500 + n, Bad.Even => 9, IoError => 10, Worse { .. } => 11 }
+    let mixed = run(how, || { let x = cancelled(1)?; worse(9 + x)? }) catch { IoError => 12, Worse { n, .. } => 600 + n as u32 }
+    let three = run(how, || { Io.sleep(millis(0))?; let x = cancelled(5)?; let y = worse(x)?; odd(y)? }) catch {
+        Bad => 13
+        IoError.Cancelled => 700
+        IoError => 14
+        Worse { .. } => 15
+        _ => 16
+    }
+    Out.println("{never} {none} {one} {waits} {same} {two} {other} {mixed} {three}")
+}
+
+fn main() needs Out, Io, Alloc {
+    for how in [How.Raced, How.RacedFirst, How.InTime, How.Beside, How.ForEach, How.InAClosure, How.ToldApart] { all(how) }
+}

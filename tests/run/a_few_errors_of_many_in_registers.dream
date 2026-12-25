@@ -1,0 +1,73 @@
+enum E0 {
+    V00(u8, u16, String)
+    V01
+    V02((u8, u32))
+    V03
+}
+enum E1 { V10, V11, Made1(u32) }
+enum E2 { V20(u16) }
+enum E4 { V40((u8, u32), bool) }
+@noinline
+fn f2(n: u32) -> u64
+    fails E0, E1, E2
+{
+    if n == 0 { fail E0.V01 }
+    if n == 1 { fail E1.Made1(77) }
+    if n == 2 { fail E2.V20(78) }
+    if n == 3 { fail E0.V02((7, 79)) }
+    n as u64
+}
+fn g0<R, E>(n: u32, body: once fn() -> R fails E) -> R
+    fails E, E2, E4
+{
+    let f = || { if n == 6 { fail E4.V40((153, 22), false) }; let r = body()?; move r }
+    f() catch { e @ E4 => fail e, e => fail e }
+}
+fn main() needs Out, Alloc {
+    for n in 0..8u32 {
+        let got = g0(n, || f2(n)?) catch {
+            e @ E0 => match e { V00(a, b, c) => 1, V01 => 2, V02(p) => 1000 + p.1 as u64, V03 => 3 }
+            e @ E1 => match e { V10 => 4, V11 => 5, Made1(n) => 2000 + n as u64 }
+            E2.V20(n) => 3000 + n as u64
+            E4.V40(p, b) => 4000 + p.1 as u64
+        }
+        Out.print("{got} ")
+    }
+    Out.println("")
+    lower()
+}
+
+enum L0 { A(u64), B }
+enum L1 { C(u8), D(String, u64) }
+enum L2 { F(u16), G }
+@noinline
+fn low(n: u32) -> u64
+    fails L0, L1, L2
+    needs Alloc
+{
+    if n == 0 { fail L0.A(10) }
+    if n == 1 { fail L0.B }
+    if n == 2 { fail L1.C(12) }
+    if n == 3 { fail L1.D("text {n}".to_string(), 13) }
+    if n == 4 { fail L2.F(14) }
+    if n == 5 { fail L2.G }
+    n as u64
+}
+fn first<E>(n: u32, body: once fn() -> u64 fails E) -> u64
+    fails E, L0
+{
+    let g = || { if n == 6 { fail L0.A(66) }; let r = body()?; r }
+    g() catch { L0.A(k) => k + 100, e => fail e }
+}
+fn lower() needs Out, Alloc {
+    for n in 0..8u32 {
+        let got = first(n, || low(n)?) catch {
+            e @ L1 => match e { C(x) => 1000 + x as u64, D(t, x) => 2000 + x + t.len as u64 }
+            e @ L2 => match e { F(x) => 3000 + x as u64, G => 4000 }
+            L0.A(k) => k
+            L0.B => 5000
+        }
+        Out.print("{got} ")
+    }
+    Out.println("")
+}

@@ -885,21 +885,33 @@ where
             self.set_tag(d, to, k);
             return Place::Mem(d);
         }
-        if to.ssa && !from.ssa {
+        let homes = if to.ssa && from.ssa { homes_of(to, from) } else { None };
+        if to.ssa && homes.is_none() {
             let d = self.temp(to);
             self.put(d, p, from);
             return Place::Val(self.load_all(d, to));
         }
-        if to.ssa {
+        if let Some(homes) = homes {
             let v = self.read(p, from);
             let mut out: Vec<Option<Value>> = vec![None; to.n()];
-            for (c, x) in from.comps.iter().zip(v.iter()) {
-                let k = to.comps.iter().position(|s| s.off <= c.off && c.off < s.off + s.ty.bytes()).expect("a slot of the narrower set has no home");
-                self.pack_into(&mut out, to, Leaf { comp: k as u8, shift: ((c.off - to.comps[k].off) * 8) as u8, ty: c.ty }, *x);
+            for (home, x) in homes.into_iter().zip(v.iter()) {
+                self.pack_into(&mut out, to, home, *x);
             }
             return Place::Val(self.packed(&out, to));
         }
         let d = dst.unwrap_or_else(|| self.temp(to));
+        self.put(d, p, from);
+        Place::Mem(d)
+    }
+    pub fn narrow_errors(&mut self, p: Place, from: Lay, to: Lay) -> Place {
+        let p = self.settle(p, from);
+        if matches!(p, Place::Mem(_)) || self.b.dead() {
+            return p;
+        }
+        if to.ssa && let Some(leaves) = homes_of(from, to) {
+            return self.project(p, &leaves, 0, None);
+        }
+        let d = self.temp(from);
         self.put(d, p, from);
         Place::Mem(d)
     }
@@ -1136,4 +1148,11 @@ where
         self.envs.push(EnvNode { service, ty, addr, parent });
         self.envs.len() as u32 - 1
     }
+}
+
+fn homes_of(set: Lay, inside: Lay) -> Option<Vec<Leaf>> {
+    inside.comps.iter().map(|c| {
+        let k = set.comps.iter().position(|s| s.off <= c.off && c.off + c.ty.bytes() <= s.off + s.ty.bytes())?;
+        Some(Leaf { comp: k as u8, shift: ((c.off - set.comps[k].off) * 8) as u8, ty: c.ty })
+    }).collect()
 }
