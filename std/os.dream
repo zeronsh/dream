@@ -523,7 +523,7 @@ pub service Fs {
     {
         let folder = Fs.open(path)?
         defer Fs.close(move folder)
-        Fs.sync(folder)?
+        Fs.sync(folder) catch { e => fail blamed_on(path, e) }
     }
     fn allocate(file: File, size: u64)
         fails IoError
@@ -539,27 +539,38 @@ pub service Fs {
         needs Alloc
         fails IoError
     {
-        Fs.replace_with(path, |file| Fs.write_all(file, bytes)?)?
+        Fs.replace_with(
+            path,
+            |file| Fs.write_all(file, bytes) catch { e => fail blamed_on(path, e) }
+        )?
     }
     fn replace_with<E>(path: str, write: once fn(File) fails E)
         needs Alloc
         fails E, IoError
     {
-        let (path, mode) = target_of_change(path)?
-        let (file, fresh) = open_beside(path, mode)?
+        let (path, before) = target_of_change(path)?
+        let (file, fresh) = open_beside(path, before)?
         let written = try write(file)
-        let settled = if written is Ok(_) { try settle(file, mode) } else { Ok(()) }
+        let settled = if written is Ok(_) { try settle(file, before) } else { Ok(()) }
         Fs.close(move file)
-        if written is Err(_) || settled is Err(_) { Fs.remove(fresh) else {} }
-        written?
-        settled?
-        if try Fs.rename(fresh, path) is Err(e) {
-            Fs.remove(fresh) else {}
-            fail e
+        let moved = if written is Ok(_) && settled is Ok(_) {
+            try Fs.put_in_place(fresh, path)
+        } else {
+            settled
         }
-        let folder = parent(path).or("")
-        Fs.sync_folder(if folder == "" { "." } else { folder })?
+        if written is Err(_) || moved is Err(_) { forget_name(fresh) }
+        written?
+        moved catch { e => fail blamed_on(path, e) }
     }
+    @internal
+    fn put_in_place(fresh: str, path: str)
+        fails IoError
+    {
+        Fs.rename(fresh, path)?
+        Fs.sync_folder(folder_of(path))?
+    }
+    @internal
+    fn give_to(file: File, owner: u32, group: u32) -> bool { true }
     @internal
     fn unguessable() -> u64 { 0 }
     fn open_with(path: str, mode: Mode, permissions: u32) -> File
@@ -1223,41 +1234,89 @@ fn beside(path: str, number: u64) -> String
     join(parent(path).or(""), ".{number:x}")
 }
 
-fn target_of_change(path: str) -> (String, Option<u32>)
-    needs Fs, Alloc
-    fails IoError
-{
-    let info = Fs.link_info(path) catch {
-        NotFound => return (path.to_string(), None)
-        e => fail e
-    }
-    if info.kind != Link { return (path.to_string(), Some(info.mode)) }
-    let there = Fs.real_path(path)?
-    let mode = Fs.info(there)?.mode
-    (move there, Some(mode))
+fn folder_of(path: str) -> str {
+    let folder = parent(path).or("")
+    if folder == "" { "." } else { folder }
 }
 
-fn open_beside(path: str, mode: Option<u32>) -> (File, String)
+fn blamed_on(path: str, error: IoError) -> IoError {
+    blame(path.bytes(), error)
+    error
+}
+
+fn forget_name(path: str)
+    needs Fs
+{
+    Fs.remove(path) else {}
+}
+
+fn target_of_change(path: str) -> (String, Option<Info>)
     needs Fs, Alloc
     fails IoError
 {
-    let permissions = if mode is Some(_) { ONLY_FOR_US } else { 0o666 }
+    const MOST_LINKS: usize = 40
+    var place = path.to_string()
+    for _ in 0..MOST_LINKS {
+        let info = Fs.link_info(place) catch {
+            NotFound => return (move place, None)
+            e => fail e
+        }
+        if info.kind is Link {
+            match try Fs.real_path(place) {
+                Ok(there) => {
+                    let info = Fs.info(there)?
+                    return (move there, Some(as_file(path, info)?))
+                }
+                Err(NotFound) => {
+                    let further = Fs.read_link(place)?
+                    place = join(parent(place).or(""), further)
+                    continue
+                }
+                Err(e) => fail e
+            }
+        }
+        return (move place, Some(as_file(path, info)?))
+    }
+    fail blamed_on(path, TooManyLinks)
+}
+
+fn as_file(path: str, info: Info) -> Info
+    fails IoError
+{
+    match info.kind {
+        Regular => info
+        Directory => fail blamed_on(path, IsADirectory)
+        _ => fail blamed_on(path, NotSupported)
+    }
+}
+
+fn open_beside(path: str, before: Option<Info>) -> (File, String)
+    needs Fs, Alloc
+    fails IoError
+{
+    let permissions = if before is Some(_) { ONLY_FOR_US } else { 0o666 }
     for i in 0..TRIES {
         let fresh = beside(path, Fs.unguessable() +% i)
         match move try Fs.open_with(fresh, CreateNew, permissions) {
             Ok(file) => return (move file, move fresh)
             Err(AlreadyExists) => {}
-            Err(e) => fail e
+            Err(e) => fail blamed_on(path, e)
         }
     }
-    fail AlreadyExists
+    fail blamed_on(path, AlreadyExists)
 }
 
-fn settle(file: File, mode: Option<u32>)
+fn settle(file: File, before: Option<Info>)
     needs Fs
     fails IoError
 {
-    if mode is Some(mode) {
+    const FOR_THE_OWNER_ONLY: u32 = 0o6000
+    if before is Some(info) {
+        let mode = if Fs.give_to(file, info.owner, info.group) {
+            info.mode
+        } else {
+            info.mode & ~FOR_THE_OWNER_ONLY
+        }
         Fs.set_mode_of(file, mode) catch { NotSupported => {}, e => fail e }
     }
     Fs.sync(file)?
@@ -1662,7 +1721,29 @@ impl Fs for OsFs {
     fn set_mode_of(self, file: File, mode: u32)
         fails IoError
     {
-        check(sys.set_mode_of_file(file.fd as usize, mode))?
+        retrying(|| sys.set_mode_of_file(file.fd as usize, mode))?
+    }
+    fn give_to(self, file: File, owner: u32, group: u32) -> bool {
+        const AS_IT_IS: u32 = 0xffff_ffff
+        let give = |owner: u32| try retrying(|| {
+            sys.set_owner_of_file(file.fd as usize, owner, group)
+        }) is Ok(_)
+        if give(owner) { return true }
+        give(AS_IT_IS)
+        false
+    }
+    fn put_in_place(self, fresh: str, path: str)
+        fails IoError
+    {
+        if on_windows() {
+            self.rename(fresh, path)?
+            provide Fs = OsFs {}
+            return Fs.sync_folder(folder_of(path))?
+        }
+        let folder = self.open(folder_of(path), Read)?
+        defer self.close(move folder)
+        self.rename(fresh, path)?
+        self.sync(folder)?
     }
     fn set_owner(self, path: str, owner: Option<u32>, group: Option<u32>, of_link: bool)
         fails IoError
