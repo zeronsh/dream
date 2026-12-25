@@ -117,6 +117,10 @@ impl<'a> Fcx<'a> {
         );
         self.error(from)
     }
+    fn is_given_by_a_call(&self, init: ExprId) -> bool {
+        let lent = self.lent_by_call(init);
+        lent != init && !self.is_place(lent)
+    }
     fn stmt_diverges(&self, s: &Stmt) -> bool {
         match s.kind {
             StmtKind::Expr(e) => self.body.exprs[e].ty == Ty::NEVER,
@@ -204,6 +208,12 @@ impl<'a> Fcx<'a> {
                     && let PatKind::Bind { local, .. } = self.body.pats[p].kind
                 {
                     self.looked_at.push(local);
+                }
+                if borrows && !place && want == NO && els.is_none()
+                    && let PatKind::Bind { local, sub: PatId::NONE } = self.body.pats[p].kind
+                    && self.is_given_by_a_call(init)
+                {
+                    self.body.copies.push(CopyAt { local, from: init, at: Span::new(span.lo, self.ast.exprs[at].span.lo) });
                 }
                 let mode = if place || borrows && (self.body.lends(p) || els.is_some() && self.body.steps(p)) {
                     Mode::Mut

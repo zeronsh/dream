@@ -83,3 +83,113 @@ fn bounds(lo: ExprId, hi: ExprId, from: usize, f: &mut dyn FnMut(usize, Turn, Ex
 fn turn(mode: Mode) -> Turn {
     if mode == Mode::Mut { Turn::Place } else { Turn::Value }
 }
+
+pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
+    let opt = |x: ExprId, f: &mut dyn FnMut(ExprId)| {
+        if x.is_some() {
+            f(x)
+        }
+    };
+    use ExprKind::*;
+    match b.exprs[e].kind {
+        Error | Int(_) | Float(_) | Bool(_) | Char(_) | Str(_) | Bytes(_) | Wide(_) | Local(_) | Const(..) | ConstParam(_) | FnItem(..) | Continue { .. } => {}
+        Interp { parts, .. } => {
+            for p in &b.interp[parts] {
+                if let InterpPart::Expr { value, .. } = p {
+                    f(*value);
+                }
+            }
+        }
+        Coerce(Coercion::ToGhost, _) => {}
+        Unary(_, _, a) | Cast(a) | Coerce(_, a) | Field(a, _) | Len(a) | Repeat(a, _) | Yield(a) | PropagateOption(a) | ToResult(a) | Comptime(a) | Old(a) | Is(a, ..) => f(a),
+        Binary(_, _, x, y) | Logic(_, x, y) | Index(x, y) | VecRepeat(x, y) => {
+            f(x);
+            f(y);
+        }
+        Slice { base, lo, hi, .. } => {
+            f(base);
+            opt(lo, f);
+            opt(hi, f);
+        }
+        Adt { fields, base, .. } => {
+            b.field_inits[fields].iter().for_each(|i| f(i.value));
+            opt(base, f);
+        }
+        Tuple(l) | Array(l) | VecLit(l) | Intrinsic { args: l, .. } => b.expr_lists[l].iter().for_each(|x| f(*x)),
+        Range { lo, hi, .. } => {
+            opt(lo, f);
+            opt(hi, f);
+        }
+        Call { callee, args, .. } => {
+            if let Callee::Value(v) = callee {
+                f(v);
+            }
+            b.args[args].iter().for_each(|a| f(a.value));
+        }
+        Block { stmts, tail } => {
+            for s in &b.stmts[stmts] {
+                stmt_children(s, f);
+            }
+            opt(tail, f);
+        }
+        If { cond, then, els } => {
+            f(cond);
+            f(then);
+            opt(els, f);
+        }
+        Match { scrut: value, arms, .. } | Catch { value, arms } | CatchResult { value, arms } => {
+            f(value);
+            for a in &b.arms[arms] {
+                opt(a.guard, f);
+                f(a.body);
+            }
+        }
+        Loop { body, .. } => f(body),
+        While { cond, body, .. } => {
+            f(cond);
+            f(body);
+        }
+        For { iter, body, .. } => {
+            f(iter);
+            f(body);
+        }
+        Break { value, .. } | Return(value) => opt(value, f),
+        Fail { value, .. } => f(value),
+        Propagate { call, .. } => f(call),
+        PropagateResult { value, .. } => f(value),
+        ElseFail { value, block } | ElseOption { value, block } | ElseResult { value, block } => {
+            f(value);
+            f(block);
+        }
+        Closure(c) => {
+            b.closures[c].copies.iter().for_each(|x| f(x.1));
+            f(b.closures[c].body);
+        }
+        Assign { place, value } | AssignOp { place, value, .. } => {
+            f(place);
+            f(value);
+        }
+        Quant { lo, hi, body, .. } => {
+            if lo.is_some() {
+                f(lo);
+                f(hi);
+            }
+            f(body);
+        }
+    }
+}
+
+pub fn stmt_children(s: &Stmt, f: &mut dyn FnMut(ExprId)) {
+    match s.kind {
+        StmtKind::Let { init, els, .. } => {
+            if init.is_some() {
+                f(init);
+            }
+            if els.is_some() {
+                f(els);
+            }
+        }
+        StmtKind::Ghost(_) => {}
+        StmtKind::Expr(e) | StmtKind::Defer(e) | StmtKind::Expect(e) | StmtKind::Assume(e) | StmtKind::Assert { cond: e, .. } | StmtKind::Provide { value: e, .. } => f(e),
+    }
+}

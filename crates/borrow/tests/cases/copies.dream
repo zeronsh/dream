@@ -1,0 +1,146 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, int_to_ptr}
+
+fn held_at<T>(at: u64) -> mut T { int_to_ptr<T>(at as usize).place() }
+fn address<T>(mut x: T) -> u64 { addr_of_mut(mut x).address() as u64 }
+
+struct Big { words: [u64; 4] = [7; 4], n: u64 = 7 }
+struct Other { a: i32 = 1 }
+
+fn change(at: u64) { held_at<Big>(at).n = 100 }
+fn far(at: u64) { change(at) }
+fn change_other(at: u64) { held_at<Other>(at).a = 100 }
+
+fn w0528_by_a_call(at: u64) -> u64 {
+    let a = held_at<Big>(at)
+    far(at)
+    a.n
+}
+fn typed(at: u64) -> u64 {
+    let b: Big = held_at<Big>(at)
+    far(at)
+    b.n
+}
+fn read_before(at: u64) -> u64 {
+    let c = held_at<Big>(at)
+    let n = c.n
+    far(at)
+    n
+}
+fn another_type(at: u64) -> u64 {
+    let d = held_at<Big>(at)
+    change_other(at)
+    d.n
+}
+fn w0528_through_a_name(at: u64) -> u64 {
+    let e = held_at<Big>(at)
+    let m = mut held_at<Big>(at)
+    m.words[1] = 3
+    e.n
+}
+fn w0528_where_it_lies() -> u64 {
+    var big = Big {}
+    let at = address(mut big)
+    let f = held_at<Big>(at)
+    big.n = 4
+    f.n
+}
+fn another_variable() -> u64 {
+    var big = Big {}
+    var second = Big {}
+    let g = held_at<Big>(address(mut big))
+    second.n = 4
+    g.n + second.n
+}
+fn w0528_in_a_loop(at: u64) -> u64 {
+    var sum = 0u64
+    let h = held_at<Big>(at)
+    for i in 0..4u64 {
+        sum += h.n
+        far(at)
+    }
+    sum
+}
+fn each_turn(at: u64) -> u64 {
+    var sum = 0u64
+    for i in 0..4u64 {
+        let k = held_at<Big>(at)
+        sum += k.n
+        far(at)
+    }
+    sum
+}
+fn one_way(at: u64, x: bool) -> u64 {
+    let l = held_at<Big>(at)
+    if x { far(at); return 1 }
+    l.n
+}
+fn a_number(at: u64) -> u64 {
+    let old = held_at<u64>(at)
+    held_at<u64>(at) = old + 1
+    old
+}
+fn lent(mut big: Big) -> mut Big { big }
+fn of_the_caller(mut big: Big) -> u64 {
+    let o = lent(mut big)
+    lent(mut big).n = 9
+    o.n
+}
+fn poke(at: u64) { int_to_ptr<u64>(at as usize).store(3) }
+fn w0528_through_a_pointer(at: u64) -> u64 {
+    let p = held_at<Big>(at)
+    poke(at)
+    p.n
+}
+fn a_pointer_names_its_place(at: ptr<Big>) -> u64 {
+    let q = at.place()
+    at.place().n = 3
+    q.n
+}
+fn raise(mut n: u64) { n += 1 }
+fn w0528_lent_to_a_call(at: u64) -> u64 {
+    let r = held_at<Big>(at)
+    raise(mut held_at<Big>(at).n)
+    r.n
+}
+struct Hold { at: u64 }
+impl Hold {
+    fn big(self) -> mut Big { held_at<Big>(self.at) }
+}
+fn w0528_from_a_handle(h: Hold) -> u64 {
+    let s = h.big()
+    h.big().n = 3
+    s.n
+}
+fn each(f: fn(u64)) { f(1) }
+fn w0528_by_a_closure(at: u64) -> u64 {
+    let t = held_at<Big>(at)
+    each(|n| held_at<Big>(at).n = n)
+    t.n
+}
+fn w0528_of_any_type<T: Copy>(at: u64, x: T) -> [T; 2] {
+    let u = held_at<[T; 2]>(at)
+    held_at<T>(at) = x
+    u
+}
+fn after_the_last_look(at: u64) -> u64 {
+    let v = held_at<Big>(at)
+    defer far(at)
+    v.n
+}
+fn a_list_beside_it(at: u64) -> u64
+    needs Alloc
+{
+    let w = held_at<Big>(at)
+    var all: Vec<Big> = Vec.new()
+    all.push(w)
+    all[0].n = 5
+    w.n
+}
+fn w0528_named_as_a_place(at: u64) -> u64 {
+    let x = held_at<Big>(at)
+    far(at)
+    let y = mut held_at<Big>(at)
+    x.n + y.n
+}

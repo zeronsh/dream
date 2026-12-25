@@ -410,3 +410,38 @@ fn every_word_of_the_block_of_a_thread_has_one_name() {
     names.retain(|_, n| n.len() > 1);
     assert!(names.is_empty(), "{names:?}");
 }
+
+#[test]
+fn a_copy_of_a_place_that_changes_is_told_and_can_name_the_place() {
+    let dir = folder("copied");
+    let cell = "@trusted\n\nuse std.intrinsics.{addr_of_mut, int_to_ptr}\n\npub fn held_at<T>(at: u64) -> mut T { int_to_ptr<T>(at as usize).place() }\n\npub fn address<T>(mut x: T) -> u64 { addr_of_mut(mut x).address() as u64 }\n";
+    let main = "use cell.{address, held_at}\n\nstruct Big { words: [u64; 8] = [7; 8] }\n\nfn main()\n    needs Out\n{\n    var big = Big {}\n    let at = address(mut big)\n    let seen = held_at<Big>(at)\n    held_at<Big>(at).words[0] = 100\n    Out.println(\"{seen.words[0]}\")\n}\n";
+    std::fs::write(dir.join("cell.dream"), cell).unwrap();
+    let ran = || {
+        let o = dream(&dir, &["run", "--accept-assume", "main.dream"]);
+        (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    std::fs::write(dir.join("main.dream"), main.replace("let seen", "let seen: Big")).unwrap();
+    let (shown, told) = ran();
+    assert!(shown == "7\n" && !told.contains("W0528"), "{shown}{told}");
+    std::fs::write(dir.join("main.dream"), main).unwrap();
+    let (shown, told) = ran();
+    let wanted = "\
+warning[W0528]: this gives a place, of which `seen` is a copy
+  --> main.dream:10:16
+   |
+10 |     let seen = held_at<Big>(at)
+   |                ^^^^^^^^^^^^^^^^
+11 |     held_at<Big>(at).words[0] = 100
+   |     ------------------------------- the place may change here
+12 |     Out.println(\"{seen.words[0]}\")
+   |                   ---- and `seen` still has what was there before
+   = `let seen = mut ..` names the place itself; where a copy is meant, its type says so: `let seen: Big = ..`
+   = try: let seen = mut held_at<Big>(at)
+";
+    assert!(shown == "7\n" && told.contains(wanted), "{shown}{told}");
+    assert!(dream(&dir, &["fix", "main.dream"]).status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), main.replace("= held_at", "= mut held_at"));
+    let (shown, told) = ran();
+    assert!(shown == "100\n" && !told.contains("W0528"), "{shown}{told}");
+}

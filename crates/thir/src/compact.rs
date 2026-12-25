@@ -49,7 +49,7 @@ impl Bodies {
 
 macro_rules! each_part {
     ($do:ident) => {
-        $do! { locals pats exprs stmts expr_lists pat_lists args arms field_inits field_pats interp params requires ensures raw_requires raw_ensures result_local value closures asks sinks needs_at }
+        $do! { locals pats exprs stmts expr_lists pat_lists args arms field_inits field_pats interp params requires ensures raw_requires raw_ensures result_local value closures asks sinks needs_at copies }
     };
 }
 
@@ -156,6 +156,7 @@ compact_fields! {
     Bound { ty, trait_ }
     TraitRef { def, args }
     SinkAt { into, at }
+    CopyAt { local, from, at }
 }
 impl Compact for Local {
     fn put(&self, w: &mut Writer) {

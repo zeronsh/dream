@@ -6,6 +6,7 @@ mod beside;
 mod call;
 mod calm;
 mod check;
+mod copied;
 mod expr;
 mod flow;
 mod given;
@@ -77,6 +78,9 @@ impl<'p> Borrow<'p> {
         let Some(body) = self.flows.bodies.body(def) else { return Checked::default() };
         self.with_shared(|shared| {
             let Outcome { mut diags, moves, .. } = check_body(self.program, &self.flows, shared, def, body);
+            if !body.copies.is_empty() && !diags.iter().any(Diag::is_error) {
+                copied::warn_of_copies(self.program, &self.flows, &mut shared.props, def, body, &mut diags);
+            }
             if !body.asks.is_empty() && !diags.iter().any(Diag::is_error) {
                 self.warn_unneeded(shared, def, body, &mut diags);
             }

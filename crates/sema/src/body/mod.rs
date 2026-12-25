@@ -74,6 +74,7 @@ fn exact_body(w: &mut Body) -> Box<Body> {
     out.asks = std::mem::take(&mut w.asks);
     out.sinks = std::mem::take(&mut w.sinks);
     out.needs_at = std::mem::take(&mut w.needs_at);
+    out.copies = std::mem::take(&mut w.copies);
     out
 }
 

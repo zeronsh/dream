@@ -59,6 +59,7 @@ impl Body {
             c.needs.iter_mut().chain(&mut c.fails).chain(c.given.iter_mut().map(|g| &mut g.0)).for_each(|t| *t = f(*t));
         }
         b.asks.clear();
+        b.copies.clear();
         b.needs_at.iter_mut().for_each(|n| n.0 = f(n.0));
         b
     }

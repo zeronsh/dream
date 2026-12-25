@@ -251,7 +251,7 @@ fn find_changes(p: &Program, flows: &Flows<'_>, props: &mut Props, f: DefId) -> 
     }
 }
 
-fn called(p: &Program, callee: Callee, targs: Tys) -> Option<(DefId, Tys)> {
+pub fn called(p: &Program, callee: Callee, targs: Tys) -> Option<(DefId, Tys)> {
     match callee {
         Callee::Fn { def, args } => Some((def, subst_tys(args, targs))),
         Callee::Trait { method, args, .. } => {
