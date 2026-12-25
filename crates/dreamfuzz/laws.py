@@ -164,7 +164,7 @@ def batch(seed):
         return len(laws), len(proven), [f"stops {name}_run: {code} {said[-300:]}"]
     false = {(int(a), int(b)) for a, b in re.findall(r"^FALSE (\d+) (\d+)", said, re.M)}
     told = [f"FALSE PROOF {name}.dream: law l{i}: {laws[i].lines} so {laws[i].claims[k]}" for i, k in sorted(false & proven)]
-    if not told:
+    if not told and not os.environ.get("ALL"):
         for end in (".dream", "_run.dream"):
             (KEEP / f"{name}{end}").unlink(missing_ok=True)
     return len(laws), len(proven), told
