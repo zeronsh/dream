@@ -1253,14 +1253,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[frame].names = names;
         self.go(fr);
     }
+    fn alloc_of_env(&self) -> (Option<Ty>, bool) {
+        let env = self.frames[self.fr].env;
+        let (last, record, takes_back) = self.alloc_of_env.get();
+        if last == env {
+            return (record, takes_back);
+        }
+        let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
+        let takes_back = record.is_some_and(|r| self.cx.takes_single_values_back(r));
+        self.alloc_of_env.set((env, record, takes_back));
+        (record, takes_back)
+    }
     pub fn current_alloc(&self) -> Option<Ty> {
-        self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])))
+        self.alloc_of_env().0
+    }
+    pub fn alloc_takes_back(&self) -> bool {
+        self.alloc_of_env().1
     }
     pub fn gives_back(&self) -> bool {
         self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
     }
     fn gives_back_what(&self, is_made_here: bool) -> bool {
-        self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.takes_single_values_back(record)))
+        self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.alloc_takes_back())
     }
     fn viewer(&self, s: &Stmt) -> Option<LocalId> {
         let StmtKind::Let { pat, .. } = s.kind else { return None };

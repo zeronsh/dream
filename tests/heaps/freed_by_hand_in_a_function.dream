@@ -1,0 +1,115 @@
+@trusted
+
+use std.alloc.{Alloc, Heap}
+use std.intrinsics.dispose
+
+struct Shelf { names: Vec<String> = [], last: String? = None }
+
+impl Shelf {
+    fn add(mut self, name: str)
+        needs Alloc
+    {
+        self.names.push(name.to_string())
+    }
+    fn close(self)
+        needs Alloc
+    {
+        dispose(self.names)
+    }
+}
+
+fn give_back(shelf: Shelf)
+    needs Alloc
+{
+    dispose(shelf)
+}
+fn pass_on(shelf: Shelf, depth: u32)
+    needs Alloc
+{
+    if depth > 0 { back(shelf, depth - 1) } else { give_back(shelf) }
+}
+fn back(shelf: Shelf, depth: u32)
+    needs Alloc
+{
+    pass_on(shelf, depth)
+}
+
+fn shelf_of(count: usize) -> Shelf
+    needs Alloc
+{
+    var shelf = Shelf {}
+    for i in 0..count { shelf.add("book {i}") }
+    shelf
+}
+
+trait Ends {
+    fn end(self)
+        needs Alloc
+}
+impl Ends for Shelf {
+    fn end(self)
+        needs Alloc
+    {
+        give_back(self)
+    }
+}
+fn end_it<T: Ends>(x: T)
+    needs Alloc
+{
+    x.end()
+}
+
+fn each_of(names: Vec<Shelf>)
+    needs Alloc
+{
+    for x in names { give_back(x) }
+}
+
+test "a function frees what it was only lent" {
+    provide Alloc = Heap {}
+    for i in 0..5usize {
+        let shelf = shelf_of(i)
+        give_back(shelf)
+        let other = shelf_of(i)
+        pass_on(other, 3)
+        give_back(shelf_of(2))
+    }
+}
+
+test "a method and a trait do it" {
+    provide Alloc = Heap {}
+    for i in 0..5usize {
+        let shelf = shelf_of(i)
+        shelf.close()
+        let other = shelf_of(i)
+        other.end()
+        let third = shelf_of(i)
+        end_it(third)
+    }
+}
+
+test "a part of a value" {
+    provide Alloc = Heap {}
+    for i in 0..5usize {
+        let two = (shelf_of(i), shelf_of(1))
+        give_back(two.0)
+        give_back(two.1)
+        let some = if i % 2 == 0 { Some(shelf_of(i)) } else { None }
+        match some {
+            Some(x) => give_back(x)
+            None => {}
+        }
+    }
+}
+
+test "each of a list" {
+    provide Alloc = Heap {}
+    for i in 0..5usize {
+        let shelves = [shelf_of(i), shelf_of(1)]
+        each_of(shelves)
+        var again = shelf_of(i)
+        give_back(again)
+        again = shelf_of(3)
+        give_back(again)
+    }
+}

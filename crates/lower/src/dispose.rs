@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn frees_all(&self) -> bool {
-        self.cx.opts.returning != Returning::Never && self.current_alloc().is_some_and(|record| self.cx.takes_single_values_back(record))
+        self.cx.opts.returning != Returning::Never && self.alloc_takes_back()
     }
     pub fn frees_here(&self) -> bool {
         let f = &self.frames[self.fr];

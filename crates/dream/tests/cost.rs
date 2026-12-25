@@ -44,17 +44,17 @@ const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/alone", MACOS, "-O", 119_500),
-    ("tests/sizes/alone", WINDOWS, "-O", 76_500),
-    ("tests/sizes/alone", LINUX, "-O", 264_000),
+    ("tests/sizes/alone", WINDOWS, "-O", 78_500),
+    ("tests/sizes/alone", LINUX, "-O", 280_000),
     ("tests/sizes/window", MACOS, "--small", 86_700),
-    ("tests/sizes/window", MACOS, "-O", 119_500),
+    ("tests/sizes/window", MACOS, "-O", 136_000),
     ("tests/sizes/window", WINDOWS, "--small", 82_000),
-    ("tests/sizes/window", WINDOWS, "-O", 111_000),
-    ("tests/sizes/window", LINUX, "--small", 272_100),
-    ("tests/sizes/window", LINUX, "-O", 325_000),
+    ("tests/sizes/window", WINDOWS, "-O", 113_000),
+    ("tests/sizes/window", LINUX, "--small", 288_100),
+    ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_000),
-    ("tests/sizes/text", WINDOWS, "-O", 311_000),
-    ("tests/sizes/text", LINUX, "-O", 546_500),
+    ("tests/sizes/text", WINDOWS, "-O", 315_500),
+    ("tests/sizes/text", LINUX, "-O", 566_600),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [

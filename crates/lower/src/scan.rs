@@ -46,6 +46,7 @@ pub struct Info {
     pub plain: bool,
     pub raw: Option<crate::raw::Raw>,
     pub lasting: BitSet,
+    pub asked: Vec<DefId>,
     pub face: Face,
 }
 
@@ -358,7 +359,7 @@ pub fn is_by_hand(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
 
-pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: DefId) -> Info {
+pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, target: Target, card: bool, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
@@ -370,8 +371,13 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: Def
     }
     s.pin_what_holds_pinned_parts();
     s.info.plain = s.info.yields == 0 && !is_by_hand(b);
-    if s.info.yields == 0 && !s.info.plain && !p.is_std(d) && !p.frees_by_hand(d) && !disposes(b) {
-        let raw = crate::raw::values_seen_by_pointers(b, &|t| s.holds_no_view(t, &mut vec![]));
+    let asks = s.info.yields == 0 && crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
+    if asks {
+        s.info.asked = crate::hands::called(b).collect();
+        s.info.plain = s.info.plain && (s.info.asked.is_empty() || !hands().touch(b));
+    }
+    if asks && !s.info.plain {
+        let raw = crate::raw::values_seen_by_pointers(hands(), b, &|t| s.holds_no_view(t, &mut vec![]));
         s.info.plain = true;
         for (l, _) in b.locals.iter_enumerated().filter(|x| raw.has_local(x.0)) {
             s.info.released.remove(l.0 as usize);

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::cell::RefCell;
 use crate::homes::Mark;
 use crate::abi::FnAbi;
@@ -253,6 +254,7 @@ pub struct Fx<'a, 'c> {
     pub scopes: Vec<Scope>,
     pub known: Vec<Known>,
     pub envs: Vec<EnvNode>,
+    pub alloc_of_env: Cell<(u32, Option<Ty>, bool)>,
     pub pieces: Vec<Piece>,
     pub abi: &'static FnAbi,
     pub outs: Vec<Bind>,
@@ -300,6 +302,7 @@ where
             scopes: vec![],
             known: vec![],
             envs: vec![],
+            alloc_of_env: Cell::new((NO_ENV, None, false)),
             pieces: vec![],
             abi,
             outs: vec![],

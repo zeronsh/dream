@@ -1,4 +1,5 @@
 use crate::scan::{children, root_local};
+use crate::hands::{Hands, is_a_loan};
 use dream_base::BitSet;
 use dream_thir::*;
 
@@ -17,23 +18,15 @@ impl Raw {
 }
 
 struct Search<'a> {
+    hands: &'a Hands,
     b: &'a Body,
     shows_nothing: &'a dyn Fn(Ty) -> bool,
     found: Raw,
     changed: bool,
 }
 
-pub fn values_seen_by_pointers(b: &Body, shows_nothing: &dyn Fn(Ty) -> bool) -> Raw {
-    let mut s = Search { b, shows_nothing, found: Raw::default(), changed: false };
-    let roots: Vec<ExprId> = std::iter::once(b.value.0).filter(|e| e.is_some()).collect();
-    roots.iter().for_each(|e| s.look(*e, false));
-    loop {
-        s.changed = false;
-        roots.iter().for_each(|e| s.flow(*e));
-        if !s.changed {
-            break;
-        }
-    }
+pub fn values_seen_by_pointers(hands: &Hands, b: &Body, shows_nothing: &dyn Fn(Ty) -> bool) -> Raw {
+    let mut s = search(hands, b, shows_nothing);
     for (e, _) in b.exprs.iter_enumerated() {
         let written = if let ExprKind::Assign { place, .. } = b.exprs[e].kind { place } else { e };
         if s.is_from_a_pointer(written) || s.found.has(written) {
@@ -43,7 +36,20 @@ pub fn values_seen_by_pointers(b: &Body, shows_nothing: &dyn Fn(Ty) -> bool) -> 
     s.found
 }
 
-fn is_number(t: Ty) -> bool {
+fn search<'a>(hands: &'a Hands, b: &'a Body, shows_nothing: &'a dyn Fn(Ty) -> bool) -> Search<'a> {
+    let mut s = Search { hands, b, shows_nothing, found: Raw::default(), changed: false };
+    let roots: Vec<ExprId> = std::iter::once(b.value.0).filter(|e| e.is_some()).collect();
+    roots.iter().for_each(|e| s.look(*e, false));
+    loop {
+        s.changed = false;
+        roots.iter().for_each(|e| s.flow(*e));
+        if !s.changed {
+            return s;
+        }
+    }
+}
+
+pub fn is_number(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never)
 }
 
@@ -56,6 +62,9 @@ impl Search<'_> {
         let is_an_act = matches!(self.b.exprs[e].kind, Call { .. } | Intrinsic { .. } | Adt { .. } | Tuple(_) | Array(_) | VecLit(_) | VecRepeat(..) | Repeat(..) | Binary(..) | Assign { .. } | AssignOp { .. } | Slice { .. } | Cast(_) | Interp { .. } | Coerce(..) | Is(..) | Field(..) | Index(..));
         if self.is_pointer(e) || !is_an_act {
             return self.is_pointer(e);
+        }
+        if matches!(self.b.exprs[e].kind, Intrinsic { op: dream_thir::Intrinsic::Dispose, .. }) {
+            return true;
         }
         let mut found = false;
         children(self.b, e, &mut |x| found |= self.is_pointer(x));
@@ -77,6 +86,11 @@ impl Search<'_> {
         }
         let gives_a_pointer_to = if let TyKind::Ptr(t) = x.ty.kind() { Some(t) } else { None };
         let of_a_closure = matches!(x.kind, ExprKind::Closure(_));
+        if let ExprKind::Call { callee, args, .. } = x.kind
+            && let Some(hand) = self.hands.at(callee)
+        {
+            b.args[args].iter().enumerate().filter(|(i, a)| hand.touches(*i) && !is_number(b.exprs[a.value].ty)).for_each(|(_, a)| self.look(a.value, true));
+        }
         children(b, e, &mut |c| {
             let t = b.exprs[c].ty;
             let is_only_a_number = is_number(t) && gives_a_pointer_to != Some(t);
@@ -91,7 +105,7 @@ impl Search<'_> {
             Local(l) => self.found.has_local(l),
             _ if b.exprs[e].ty == Ty::NEVER => false,
             Call { callee, args, .. } => {
-                if self.uses_a_pointer(e) || matches!(callee, Callee::Value(f) if self.is_pointer(f)) {
+                if self.uses_a_pointer(e) || matches!(callee, Callee::Value(f) if self.is_pointer(f)) || self.hands.at(callee).is_some_and(|h| h.gives_a_copy()) && !is_a_loan(b.exprs[e].ty) {
                     return true;
                 }
                 b.args[args].iter().any(|a| match b.exprs[a.value].kind {
@@ -161,6 +175,15 @@ impl Search<'_> {
             crate::pat::locals_of(self.b, pat, &mut bound);
         }
         self.goes_back(&bound, from);
+        self.goes_back_from_loans(&bound, from);
+    }
+    fn goes_back_from_loans(&mut self, bound: &[LocalId], from: ExprId) {
+        let is_lent = |l: &LocalId| self.found.has_local(*l) && matches!(self.b.locals[*l].kind, LocalKind::Borrow | LocalKind::MutBorrow | LocalKind::Param(Mode::Read | Mode::Mut));
+        if bound.iter().any(is_lent) {
+            let mut shown = vec![];
+            self.shown_in(from, &mut shown);
+            shown.into_iter().for_each(|l| self.mark(l));
+        }
     }
     fn flow(&mut self, e: ExprId) {
         let b = self.b;
@@ -211,9 +234,6 @@ impl Search<'_> {
             self.goes_back(&changed, e);
         }
         let of_a_pointer = self.uses_a_pointer(e);
-        if !gives && !of_a_pointer {
-            return;
-        }
         for a in args {
             let mut x = a.value;
             while let ExprKind::Coerce(_, y) = b.exprs[x].kind {
@@ -221,6 +241,14 @@ impl Search<'_> {
             }
             let ExprKind::Closure(c) = b.exprs[x].kind else { continue };
             for p in &b.closures[c].params {
+                let mut bound = vec![p.local];
+                if p.pat.is_some() {
+                    crate::pat::locals_of(b, p.pat, &mut bound);
+                }
+                args.iter().filter(|o| o.value != a.value).for_each(|o| self.goes_back_from_loans(&bound, o.value));
+                if !gives && !of_a_pointer {
+                    continue;
+                }
                 if gives || b.locals[p.local].kind == LocalKind::Param(Mode::Move) {
                     self.mark(p.local);
                     self.mark_pattern(p.pat);

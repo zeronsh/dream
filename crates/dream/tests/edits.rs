@@ -938,6 +938,26 @@ fn a_text_that_begins_and_ends_to_reach_a_thread_is_built_as_in_a_clean_build() 
 }
 
 #[test]
+fn a_function_that_begins_and_ends_to_free_what_it_is_lent_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-by-hand");
+    let text = "@trusted\n\nuse std.intrinsics.dispose\n\nstruct Shelf { names: Vec<String> }\n\ntrait Ends {\n    fn end(self)\n        needs Alloc\n}\nstruct Other {}\n{impl}\n@noinline\nfn last(shelf: Shelf)\n    needs Alloc\n{\n    {last}\n}\n\n@noinline\nfn middle(shelf: Shelf)\n    needs Alloc\n{\n    last(shelf)\n}\n\n@noinline\nfn ended<T: Ends>(x: T)\n    needs Alloc\n{\n    x.end()\n}\n\nimpl Ends for Vec<u8> {\n    fn end(self)\n        needs Alloc\n    {\n        {vec}\n    }\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    for i in 0..3usize {\n        let shelf = Shelf { names: [\"name {i}\"] }\n        middle(shelf)\n        let bytes: Vec<u8> = [1, 2, 3]\n        ended(bytes)\n        {other}\n        Out.println(\"{shelf.names.len} {bytes.len}\")\n    }\n}\n";
+    let of_other = |body: &str| format!("impl Ends for Other {{\n    fn end(self)\n        needs Alloc\n    {{\n        {body}\n    }}\n}}\n");
+    let main = |other: &str, last: &str, vec: &str| text.replace("{impl}", other).replace("{other}", if other.is_empty() { "" } else { "ended(Other {})" }).replace("{last}", last).replace("{vec}", vec);
+    let (calm, frees) = (of_other("{}"), of_other("dispose(self)"));
+    let steps = [main(&calm, "{}", "{}"), main(&calm, "dispose(shelf)", "{}"), main(&calm, "dispose(shelf)", "dispose(self)"), main(&calm, "{}", "dispose(self)"), main(&frees, "{}", "{}"), main(&frees, "dispose(shelf.names)", "{}"), main(&calm, "{}", "{}"), main("", "{}", "{}"), main(&frees, "{}", "{}"), main("", "{}", "{}"), main("", "{}", "dispose(self)")];
+    for how in &MODES[..3] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-impls-that-wait");
     let trusted = |name: &str| std::fs::read_to_string(repository().join("tests/programs/trusted/coroutines_that_wait_behind_any").join(name)).unwrap();

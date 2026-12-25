@@ -1,4 +1,5 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Roles, Shared, StackNeeds, Tables};
+use crate::hands::Hands;
 use crate::entry::{self, Compiled};
 use crate::{Opts, run_queue};
 use dream_obj::Target;
@@ -83,14 +84,30 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
 fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed: &[Read]) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
     let shared = Arc::get_mut(shared)?;
+    let is_ours = |r: &Read| matches!(r.what(), What::Body(d) | What::Around(d) if crate::hands::is_ours(p, d));
+    let asked = match shared.hands.get() {
+        Some(old) if changed.iter().any(is_ours) => {
+            let new = Hands::of_program(p);
+            let differing = old.differ(&new);
+            shared.hands = new.into();
+            differing
+        }
+        _ => vec![],
+    };
+    let hands = &shared.hands;
+    let hands = || hands.get_or_init(|| Hands::of_program(p));
     for (summaries, target) in [(&mut shared.infos, target), (&mut shared.infos_while_compiling, Target::for_comptime(target.is_narrow()))] {
-        for r in changed {
+        let asking: Vec<Read> = if asked.is_empty() { vec![] } else { summaries.iter().filter(|(_, x)| asked.iter().any(|d| x.asked.contains(d))).map(|x| Read::body(DefId(x.0 as u32))).filter(|r| !changed.contains(r)).collect() };
+        for r in changed.iter().chain(&asking) {
             if let What::Body(d) = r.what()
                 && let Some(old) = summaries.get(d.0 as usize)
             {
-                let new = crate::scan::scan(p, p, target, false, d);
+                let new = crate::scan::scan(p, p, &hands, target, false, d);
                 if !old.looks_like(&new) {
                     all.push(Read::summary(d));
+                }
+                if *old != new && asking.contains(r) {
+                    all.push(*r);
                 }
                 if *old != new {
                     summaries.replace(d.0 as usize, new);
@@ -140,6 +157,7 @@ pub struct Checked {
     t: Tables,
     reads: Vec<(FuncId, Reads)>,
     dependents: Vec<(Read, Dependent)>,
+    opts: Opts,
 }
 
 fn calls_what_is_gone(cx: &Cx) -> bool {
@@ -149,8 +167,8 @@ fn calls_what_is_gone(cx: &Cx) -> bool {
 
 impl Checked {
     pub(crate) fn new(cx: Cx, units: Vec<(FuncId, Reads)>) -> Checked {
-        let Cx { shared, t, lang, .. } = cx;
-        Checked { shared, lang, t, reads: units, dependents: vec![] }
+        let Cx { shared, t, lang, opts, .. } = cx;
+        Checked { shared, lang, t, reads: units, dependents: vec![], opts }
     }
 
     pub fn settle(&mut self) {
@@ -174,9 +192,10 @@ impl Checked {
         if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
             return None;
         }
-        Arc::get_mut(&mut self.shared)?.take_in(p, sources, Opts::default());
+        let opts = Opts { target, without_program: p.main.is_none(), ..self.opts };
+        Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
         let changed = with_summaries(&mut self.shared, p, target, reads)?;
-        let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, self.lang.again(p), Roles::of(p), self.shared, self.t);
+        let cx = Cx::with(p, p, sources, opts, self.lang.again(p), Roles::of(p), self.shared, self.t);
         let old = cx.inst_count();
         cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));

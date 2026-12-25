@@ -148,6 +148,7 @@ pub struct Shared {
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
+    pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
 }
@@ -363,6 +364,7 @@ impl<'a> Cx<'a> {
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
+            hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
@@ -534,7 +536,7 @@ impl<'a> Cx<'a> {
     }
     fn scanned(&self, d: DefId) -> &crate::scan::Info {
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
-        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.target_of(d), self.opts.card, d)).0)
+        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p)), self.target_of(d), self.opts.card, d)).0)
     }
     fn runs_while_compiling(&self, d: DefId) -> bool {
         self.is_child && (d.is_none() || self.p.is_std(d) && self.p.fns.contains_key(&d) && !self.is_default(d))

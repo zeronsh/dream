@@ -1,0 +1,61 @@
+@trusted
+
+use std.alloc.{Alloc, Heap}
+use std.intrinsics.{int_to_ptr, slice_ptr}
+
+struct Keeper { at: usize = 0, len: usize = 0 }
+
+fn keep(mut k: Keeper, v: Vec<u8>) {
+    k.at = slice_ptr(v).address()
+    k.len = v.len
+}
+fn let_go(k: Keeper)
+    needs Alloc
+{
+    let p: ptr<u8> = int_to_ptr(k.at)
+    Alloc.free(p, k.len, 1)
+}
+
+fn look(names: Vec<String>, i: usize) -> String { slice_ptr(names).add(i).load() }
+fn look_again(names: Vec<String>) -> String {
+    let t = look(names, 0)
+    return t
+}
+fn look_into(mut to: String, names: Vec<String>) { to = slice_ptr(names).load() }
+fn free_bytes(v: Vec<u8>, at: usize)
+    needs Alloc
+{
+    let p: ptr<u8> = int_to_ptr(at)
+    Alloc.free(p, v.capacity(), 1)
+}
+test "a pointer outlives the call that was lent the list" {
+    provide Alloc = Heap {}
+    var k = Keeper {}
+    for i in 0..5usize {
+        let v: Vec<u8> = [7; 100 + i]
+        keep(mut k, v)
+        let_go(k)
+    }
+}
+
+test "what a function read through a pointer stays where it is" {
+    provide Alloc = Heap {}
+    let names: Vec<String> = ["a name of {name_len()} letters", "b{name_len()}"]
+    for _ in 0..3 {
+        let a = look(names, 0)
+        let b = look_again(names)
+        expect a == b && a.len > 10 && look(names, 1).len == 3
+    }
+    var c = String.new()
+    look_into(mut c, names)
+    expect c.len > 10
+}
+
+test "an address goes along" {
+    provide Alloc = Heap {}
+    for i in 1..5usize {
+        let v: Vec<u8> = [7; 100 + i]
+        free_bytes(v, slice_ptr(v).address())
+    }
+}
+fn name_len() -> i32 { 17 }
