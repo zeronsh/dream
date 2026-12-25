@@ -1,0 +1,18 @@
+const LOW: i32 = -2147483648
+const A: usize = 7
+struct Of<const N: i32> { x: i32 }
+impl<const N: i32> Of<N> {
+    fn n(self) -> i32 { N }
+}
+
+fn main()
+    needs Out
+{
+    let all: [u8; 100 + A - 9] = [0; 100 + A - 9]
+    let low: Of<{ -2147483648 }> = Of { x: 1 }
+    let high: Of<{ 0 - 1 - LOW }> = Of { x: 1 }
+    let rest: Of<{ -17 % 5 }> = Of { x: 1 }
+    let part: Of<{ -17 / 5 * -(-3) }> = Of { x: 1 }
+    Out.println("{all.len} {low.n()} {high.n()} {rest.n()} {part.n()}")
+    Out.println("{100 + A - 9} {LOW} {0 - 1 - LOW} {-17 % 5} {-17 / 5 * -(-3)}")
+}

@@ -944,17 +944,22 @@ impl Cx<'_> {
         let bad = || Diag::error("E0221", x.span, "this length must be a constant integer expression").note("literals, constants and the arithmetic operators can be used here");
         let wrong = |t: Ty| Diag::error("E0200", x.span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(t)));
         let go = |e| self.const_int(a, env, e, want, depth);
+        let holds = |n: i128| if let TyKind::Int(i) = want.kind() { (int_min(i)..=int_max(i)).contains(&n) } else { true };
+        let kept = |n: i128| if holds(n) { Ok(n) } else { Err(Diag::error("E0200", x.span, format!("the constant {n} does not fit in `{}`", self.show(want)))) };
         match x.kind {
             ExprKind::Bool(b) if want == Ty::BOOL => Ok(b as i128),
             ExprKind::Char(c) if want == Ty::CHAR => Ok(c as i128),
             ExprKind::Bool(_) | ExprKind::Char(_) => Err(wrong(if matches!(x.kind, ExprKind::Bool(_)) { Ty::BOOL } else { Ty::CHAR })),
             ExprKind::Int { .. } | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast(..) if want == Ty::BOOL || want == Ty::CHAR => Err(wrong(Ty::I64)),
             ExprKind::Int { suffix, .. } if primitive(suffix).is_some_and(|t| t != want) => Err(wrong(primitive(suffix).unwrap())),
-            ExprKind::Int { value, .. } => Ok(value as i128),
+            ExprKind::Int { value, .. } => kept(value as i128),
             ExprKind::Paren(e) => go(e),
             ExprKind::Comptime(e) if matches!(a.exprs[e].kind, ExprKind::Int { .. } | ExprKind::Path(_)) => go(e),
             ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => go(tail),
-            ExprKind::Unary(UnOp::Neg, e) => Ok(-go(e)?),
+            ExprKind::Unary(UnOp::Neg, e) => match a.exprs[e].kind {
+                ExprKind::Int { value, suffix } if suffix == sym::EMPTY => kept(-(value as i128)),
+                _ => kept(-go(e)?),
+            },
             ExprKind::Path(p) => self.const_path_int(a, env, p, want, depth),
             ExprKind::Field(..) => {
                 let mut segs = vec![];
@@ -994,18 +999,23 @@ impl Cx<'_> {
                     return self.computed(a, env, e, want);
                 }
                 let (l, r) = (go(l)?, go(r)?);
+                let stopped = |why: String| Diag::error("E0221", x.span, format!("computing this constant stopped: {why}"));
+                if r == 0 && matches!(op, BinOp::Div | BinOp::Rem) {
+                    return Err(stopped("division by zero".into()));
+                }
                 match op {
                     BinOp::Add => l.checked_add(r),
                     BinOp::Sub => l.checked_sub(r),
                     BinOp::Mul => l.checked_mul(r),
                     BinOp::Div => l.checked_div(r),
-                    BinOp::Rem => l.checked_rem(r),
+                    BinOp::Rem => Some(l % r).filter(|_| r != -1 || holds(-l)),
                     BinOp::BitAnd => Some(l & r),
                     BinOp::BitOr => Some(l | r),
                     BinOp::BitXor => Some(l ^ r),
                     _ => None,
                 }
-                .ok_or_else(bad)
+                .filter(|n| holds(*n))
+                .ok_or_else(|| stopped(format!("{l} {} {r} overflows {}", op.as_str(), self.show(want))))
             }
             _ => self.computed(a, env, e, want),
         }

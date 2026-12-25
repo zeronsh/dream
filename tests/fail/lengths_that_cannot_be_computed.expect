@@ -74,7 +74,7 @@ error[E0221]: computing this constant stopped: the service `Out` is not availabl
 30 |     let h = [0u8; talks()]
    |                   ^^^^^^^
 
-error[E0200]: the constant -2 does not fit in `usize`
+error[E0221]: computing this constant stopped: 0 - 2 overflows usize
   --> tests/fail/lengths_that_cannot_be_computed.dream:31:19
    |
 31 |     let i = [0u8; 0 - half(4)]

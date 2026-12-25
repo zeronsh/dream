@@ -1,0 +1,10 @@
+const A: usize = 7
+const LOW: i32 = -2147483648
+struct Of<const N: i32> { x: i32 }
+
+fn below(x: [u8; A - 9 + 100]) {}
+fn divided(x: [u8; 9 / (A - 7)]) {}
+fn beyond(x: Of<{ 2147483647 + 1 - 1 }>) {}
+fn turned(x: Of<{ LOW % -1 }>) {}
+fn negated(x: Of<{ -LOW - 1 }>) {}
+fn main() {}

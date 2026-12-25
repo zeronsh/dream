@@ -1,0 +1,31 @@
+error[E0221]: computing this constant stopped: 7 - 9 overflows usize
+ --> tests/fail/lengths_overflow_on_the_way.dream:5:18
+  |
+5 | fn below(x: [u8; A - 9 + 100]) {}
+  |                  ^^^^^
+
+error[E0221]: computing this constant stopped: division by zero
+ --> tests/fail/lengths_overflow_on_the_way.dream:6:20
+  |
+6 | fn divided(x: [u8; 9 / (A - 7)]) {}
+  |                    ^^^^^^^^^^^
+
+error[E0221]: computing this constant stopped: 2147483647 + 1 overflows i32
+ --> tests/fail/lengths_overflow_on_the_way.dream:7:19
+  |
+7 | fn beyond(x: Of<{ 2147483647 + 1 - 1 }>) {}
+  |                   ^^^^^^^^^^^^^^
+
+error[E0221]: computing this constant stopped: -2147483648 % -1 overflows i32
+ --> tests/fail/lengths_overflow_on_the_way.dream:8:19
+  |
+8 | fn turned(x: Of<{ LOW % -1 }>) {}
+  |                   ^^^^^^^^
+
+error[E0200]: the constant 2147483648 does not fit in `i32`
+ --> tests/fail/lengths_overflow_on_the_way.dream:9:20
+  |
+9 | fn negated(x: Of<{ -LOW - 1 }>) {}
+  |                    ^^^^
+
+5 errors; `dream explain E0221` tells more
