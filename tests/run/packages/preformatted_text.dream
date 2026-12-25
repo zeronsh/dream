@@ -1,0 +1,66 @@
+use html.{Html, html}
+
+struct User {
+    name: str
+    is_admin: bool
+}
+
+fn badge(u: User) -> Html
+    needs Alloc
+{
+    html! { <b title={u.name}>{u.name.len}</b> }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let users = [
+        User { name: "Ann & Bob", is_admin: true },
+        User { name: "<Eve>", is_admin: false }
+    ]
+    let title = "a \"b\""
+    let (to, none): (i32, Option<str>) = (3, None)
+    let page = html! {
+        <!DOCTYPE html>
+        <html lang=en>
+        <!-- gone -->
+        <head><meta charset="utf-8"><title>{title}</title>
+        <style> .a { color: #fff } </style></head>
+        <body id="b{to}" data-x={to} hidden={false} inert={true} class={none}>
+            Don't stop <a href="https://example.com/a?b=c">here</a>, or <i>there</i> &copy; now
+            if users.is_empty() { <p>nobody</p> } else if to == 3 { <p>{badge(users[0])}</p> } else { none }
+            for (i, u) in users.iter().enumerate() {
+                match u.is_admin {
+                    true => { <b>{i}: admin</b> }
+                    false => { <i>{i}: user</i> }
+                }
+            }
+            <br/><img src="x.png"> 1 &lt; 2
+            <pre>
+              a   b {to}
+
+                c  <b>  d
+             e </b> {to}  {to}
+            </pre>
+            <p>  a   b
+                c  </p>
+        </body>
+        </html>
+    }
+    Out.println("{page}")
+    let lines = ["  one", "two  "]
+    let form = html! {
+        <textarea>  for sale:
+            {title}
+              as new  </textarea><i> x  y </i>
+        <pre>
+        for l in lines { [{l}  {l.len}]
+            - }
+          if to > 2 { more  than two } else { less }
+          if to > 3 { much more }
+        end
+        </pre>
+    }
+    Out.println("{form}")
+}

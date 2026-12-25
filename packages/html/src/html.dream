@@ -290,7 +290,7 @@ impl<T: Markup> Markup for Vec<T> {
 pub macro html(input: Tokens) -> Code
     fails MacroError
 {
-    let page = Page.of(input)
+    let page = Page.of(input, None)
     var body = Output { code: [], text: String.new(), size: 0 }
     var reader = page
     reader.nodes("", Span.none(), mut body)?
@@ -333,6 +333,7 @@ struct Page {
     raw: str
     span: Span
     at: usize
+    margin: Option<usize>
 }
 
 comptime fn is_name_byte(b: u8) -> bool {
@@ -340,8 +341,8 @@ comptime fn is_name_byte(b: u8) -> bool {
 }
 
 impl Page {
-    comptime fn of(tokens: Tokens) -> Page {
-        Page { tokens, raw: tokens.raw(), span: tokens.span(), at: 0 }
+    comptime fn of(tokens: Tokens, margin: Option<usize>) -> Page {
+        Page { tokens, raw: tokens.raw(), span: tokens.span(), at: 0, margin }
     }
 
     comptime fn byte(self, ahead: usize) -> u8 {
@@ -363,6 +364,20 @@ impl Page {
             self.at += 1
         }
         lines
+    }
+    comptime fn keep(self, from: usize, mut out: Output) {
+        let margin = self.margin else { return }
+        let space = self.raw[from..self.at].bytes()
+        var left = 0usize
+        for b in space {
+            if b == b'\n' {
+                left = margin
+            } else if left > 0 {
+                left -= 1
+                continue
+            }
+            out.text.push(b as char)
+        }
     }
     comptime fn name(mut self) -> str {
         let from = self.at
@@ -397,6 +412,7 @@ impl Page {
         fails MacroError
     {
         var fresh = true
+        var is_start = parent == ""
         loop {
             let from = self.at
             let lines = self.skip_space()
@@ -406,11 +422,13 @@ impl Page {
                 }
                 return
             }
+            if !is_start { self.keep(from, mut out) }
+            is_start = false
             if self.sees("</") {
                 self.closing(parent)?
                 return
             }
-            let spaced = self.at > from && !lines && !fresh
+            let spaced = self.margin is None && self.at > from && !lines && !fresh
             if self.sees("<") {
                 if spaced { out.text.push_str(" ") }
                 self.element(mut out)?
@@ -479,6 +497,15 @@ impl Page {
             if b.is_space() {
                 let from = self.at
                 let lines = self.skip_space()
+                if self.margin is Some(_) {
+                    if self.done() { return }
+                    if lines && self.starts_control() {
+                        self.at = from
+                        return
+                    }
+                    self.keep(from, mut out)
+                    continue
+                }
                 if self.done() ||
                     self.sees("</") ||
                     self.sees("<") && lines ||
@@ -543,7 +570,7 @@ impl Page {
             let pattern = parser.pattern()?
             parser.expect("in")?
             let items = parser.until("\{")?
-            let body = content(parser.group()?)?
+            let body = content(parser.group()?, self.margin)?
             out.add(quote { for $pattern in $(whole_expr(items)?) { $body } })
         } else if word == "match" {
             let subject = parser.until("\{")?
@@ -557,15 +584,20 @@ impl Page {
                 if !arms.at("\{") {
                     fail arms.error("the markup of an arm goes between braces: `=> \{ .. \}`")
                 }
-                let body = content(arms.group()?)?
+                let body = content(arms.group()?, self.margin)?
                 arms.eat(",")
                 code.push(quote { $pattern $if guarded { if $guard } => { $body } })
             }
             out.add(quote { match $(whole_expr(subject)?) { $for a in code { $a } } })
         } else {
-            out.add(branches(mut parser)?)
+            out.add(branches(mut parser, self.margin)?)
         }
-        self.go_to(self.tokens.len - parser.rest().len)
+        let next = self.tokens.len - parser.rest().len
+        if self.margin is None {
+            self.go_to(next)
+        } else {
+            self.at = self.tokens.offset(next - 1) + self.tokens[next - 1].raw.len
+        }
         true
     }
 
@@ -639,7 +671,14 @@ impl Page {
                 self.at += length
                 self.closing(name)?
             } else {
+                let outside = self.margin
+                if outside is None && (name == "pre" || name == "textarea") {
+                    let rest = self.raw[self.at..]
+                    let end = rest.find("</{name}") else { rest.len }
+                    self.margin = Some(margin_of(rest[..end]))
+                }
                 self.nodes(name, opened, mut out)?
+                self.margin = outside
             }
         }
         out.text.push_str("</{name}>")
@@ -697,21 +736,39 @@ impl Page {
     }
 }
 
-comptime fn branches(mut parser: Parser) -> Code
+comptime fn margin_of(text: str) -> usize {
+    var margin = usize.MAX
+    var start = text.find('\n') else { return 0 }
+    loop {
+        start += 1
+        let rest = text[start..]
+        let next = rest.find('\n')
+        let line = rest[..next.or(rest.len)]
+        let content = line.trim_start().len
+        if content > 0 || next is None { margin = min(margin, line.len - content) }
+        start += next else { return margin }
+    }
+}
+
+comptime fn branches(mut parser: Parser, margin: Option<usize>) -> Code
     fails MacroError
 {
     let test = parser.until("\{")?
-    let body = content(parser.group()?)?
+    let body = content(parser.group()?, margin)?
     if !parser.eat("else") { return quote { if $(whole_expr(test)?) { $body } } }
-    let rest = if parser.eat("if") { branches(mut parser)? } else { content(parser.group()?)? }
+    let rest = if parser.eat("if") {
+        branches(mut parser, margin)?
+    } else {
+        content(parser.group()?, margin)?
+    }
     quote { if $(whole_expr(test)?) { $body } else { $rest } }
 }
 
-comptime fn content(tokens: Tokens) -> Code
+comptime fn content(tokens: Tokens, margin: Option<usize>) -> Code
     fails MacroError
 {
     if tokens.is_empty() { return quote {} }
-    var page = Page.of(tokens)
+    var page = Page.of(tokens, margin)
     var out = Output { code: [], text: String.new(), size: 0 }
     page.nodes("", Span.none(), mut out)?
     out.flush()
