@@ -8,7 +8,7 @@ use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
 use dream_sema::resolve;
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
-use dream_thir::reads::{Reads, replay, tracked};
+use dream_thir::reads::{Read, Reads, note, replay, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -411,9 +411,10 @@ impl<'a> Cx<'a> {
             return out.to((d, None));
         }
         out.to((method, None));
-        if !args.iter().any(|t| t.has(OPEN)) {
+        if !args.iter().any(|t| t.has(OPEN) || matches!(t.kind(), TyKind::Any(_))) {
             return;
         }
+        note(Read::around(p.defs[method].parent));
         let name = p.defs[method].name;
         for i in p.impls_of_trait.get(&p.defs[method].parent).into_iter().flatten() {
             if let Some(d) = p.impls[i].methods.get(&name) {

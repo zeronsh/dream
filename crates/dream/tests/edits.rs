@@ -914,6 +914,27 @@ fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean
 }
 
 #[test]
+fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-impls-that-wait");
+    let trusted = |name: &str| std::fs::read_to_string(repository().join("tests/programs/trusted/coroutines_that_wait_behind_any").join(name)).unwrap();
+    let text = "use turns.{beside, pause}\n\ntrait Rest { fn rest(self) }\n\nstruct Quiet {}\n\nimpl Rest for Quiet { fn rest(self) {} }\n\nstruct Pauses { n: usize }\n\n{impl}@noinline\nfn row(base: usize, i: usize) -> Vec<Vec<usize>>\n    needs Alloc\n{ [[base, i, base + i].to_vec(), [i, base].to_vec()] }\n\n@noinline\nfn make() -> any Rest\n    needs Alloc\n{ {it} }\n\n@noinline\nfn hidden() -> usize\n    needs Alloc\n{\n    var wrong = 0usize\n    for t in 0..30usize {\n        let all = row(5000, t)\n        make().rest()\n        if all[0][2] != 5000 + t || all[1][1] != 5000 { wrong += 1 }\n    }\n    wrong\n}\n\n@noinline\nfn open<T: Rest>(x: T) -> usize\n    needs Alloc\n{\n    var wrong = 0usize\n    for t in 0..30usize {\n        let all = row(5000, t)\n        x.rest()\n        if all[0][2] != 5000 + t || all[1][1] != 5000 { wrong += 1 }\n    }\n    wrong\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Arena {}\n    var wrong = 0usize\n    var mine: Vec<Vec<Vec<usize>>> = []\n    beside(100, || { mine.push(row(7000, mine.len)) }, || { wrong = hidden() + open({it}) })\n    var broken = 0usize\n    for (i, m) in mine.iter().enumerate() { if m[0][2] != 7000 + i || m[1][1] != 7000 { broken += 1 } }\n    Out.println(\"{wrong} {broken} {mine.len}\")\n}\n";
+    let main = |that_waits: &str, it: &str| text.replace("{impl}", that_waits).replace("{it}", it);
+    let (quiet, waits) = ("impl Rest for Pauses { fn rest(self) {} }\n\n", "impl Rest for Pauses { fn rest(self) { pause() } }\n\n");
+    let steps = [main("", "Quiet {}"), main(waits, "Quiet {}"), main(waits, "Pauses { n: 1 }"), main("", "Quiet {}"), main(quiet, "Pauses { n: 1 }"), main(waits, "Pauses { n: 1 }"), main(waits, "Quiet {}")];
+    for how in &MODES[..2] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone()), ("turns.dream".into(), trusted("turns.dream")), ("dream.assume".into(), trusted("dream.assume"))]);
+            let how = [how, &["--accept-assume"][..]].concat();
+            let (clean, reused) = (build(&dir, &how, "--no-cache", "clean"), build(&dir, &how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
     let dir = fresh("edits-no-more-c");
     let main = |body: &str| format!("fn main()\n    needs Out\n{{\n    {body}\n    Out.println(\"a\")\n}}\n");

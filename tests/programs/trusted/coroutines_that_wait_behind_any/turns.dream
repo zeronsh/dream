@@ -1,0 +1,30 @@
+@trusted
+
+use std.context
+use std.context.{Context, Room}
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr, int_to_ptr, thread_ptr}
+
+const PAIR_WORD: usize = 251
+
+pub fn pause() {
+    let pair = int_to_ptr<[usize; 2]>(thread_ptr().add(PAIR_WORD).load()).load()
+    context.switch(int_to_ptr<Context>(pair[1]), int_to_ptr<Context>(pair[0]))
+}
+
+pub fn beside(times: usize, each: fn(), other: fn()) {
+    let room = Room.new(65536) else { return }
+    var (main, side) = (Context.empty(), Context.empty())
+    let (here, there) = (addr_of_mut(mut main), addr_of_mut(mut side))
+    var pair = [here.address(), there.address()]
+    thread_ptr().add(PAIR_WORD).store(addr_of_mut(mut pair).address())
+    let run = || {
+        other()
+        loop { context.switch(there, here) }
+    }
+    there.store(room.begin(fn_addr(run), addr_of(run).address()))
+    for i in 0..times {
+        each()
+        context.switch(here, there)
+    }
+    room.free()
+}
