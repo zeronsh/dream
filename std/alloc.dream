@@ -1060,11 +1060,14 @@ impl SharedArena {
         SharedArena {}
     }
     @inline
-    fn stands(self) {
+    fn stands(self)
+        ensures lasting(self.table, 1)
+    {
         if self.table.address() == 0 { panic("this arena was released before") }
     }
     @inline
     fn slot_at(self, i: usize) -> ptr<Slot>
+        requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
         int_to_ptr<Slot>(addr_of(self.table.place().slots[i]).address())
@@ -1076,12 +1079,14 @@ impl SharedArena {
     }
     @inline
     fn likely_slot(self, me: usize) -> ptr<Slot>
+        requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
         self.slot_at((((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize)
     }
     @noinline
     fn find_slot(self, me: usize) -> ptr<Slot>
+        requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
         var i = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
@@ -1099,6 +1104,7 @@ impl SharedArena {
     @cold
     @noinline
     fn slot_of_many(self) -> ptr<Slot>
+        requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
         take_turn(addr_of(self.table.place().crowd))
@@ -1108,6 +1114,7 @@ impl SharedArena {
     }
     @inline
     fn leave(self, slot: ptr<Slot>)
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         if atomic_load(addr_of(slot.place().owner)) == OF_MANY {
@@ -1115,18 +1122,22 @@ impl SharedArena {
         }
     }
     fn stock(self, class: usize) -> ptr<Stock>
+        requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
         int_to_ptr<Stock>(addr_of(self.table.place().stocks[class]).address())
     }
     @inline
-    fn has_batch(self, class: usize) -> bool {
+    fn has_batch(self, class: usize) -> bool
+        requires lasting(self.table, 1)
+    {
         atomic_load(addr_of(self.table.place().has_stock)) != 0 &&
             atomic_load(addr_of(self.stock(class).place().first.at)) != 0
     }
     @cold
     @noinline
     fn take_batch(self, slot: ptr<Slot>, class: usize) -> usize
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         let bin = bin_of(self.bins(slot), class)
@@ -1155,6 +1166,7 @@ impl SharedArena {
     @cold
     @noinline
     fn end_batch(self, bin: ptr<Bin>, class: usize)
+        requires lasting(self.table, 1)
         requires lasting(bin, 1)
     {
         let (first, full) = (bin.peek().first, bin.peek().full)
@@ -1177,6 +1189,7 @@ impl SharedArena {
     @cold
     @noinline
     fn make_bins(self, slot: ptr<Slot>) -> Bins
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
         ensures result.at != 0 && lasting(int_to_ptr<Bin>(result.at), SHARED_CLASSES)
     {
@@ -1189,6 +1202,7 @@ impl SharedArena {
     }
     @inline
     fn bins(self, slot: ptr<Slot>) -> Bins
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
         ensures result.at != 0 && lasting(int_to_ptr<Bin>(result.at), SHARED_CLASSES)
     {
@@ -1198,6 +1212,7 @@ impl SharedArena {
     }
     @inline
     fn put(self, bins: Bins, class: usize, at: usize)
+        requires lasting(self.table, 1)
         requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
     {
         let bin = bin_of(bins, class)
@@ -1208,6 +1223,7 @@ impl SharedArena {
         addr_of(bin.place().left).store(bin.peek().left -% 1)
     }
     fn put_all(self, bins: Bins, from: usize, to: usize)
+        requires lasting(self.table, 1)
         requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
         requires from <= to
     {
@@ -1230,6 +1246,7 @@ impl SharedArena {
     }
     @inline
     fn carve(self, slot: ptr<Slot>, room: usize, edge: usize) -> usize
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         let p = (slot.peek().pos +% (edge - 1)) & ~(edge - 1)
@@ -1241,6 +1258,7 @@ impl SharedArena {
         self.refill(slot, room)
     }
     fn take_waiting(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         let bins = slot.peek().bins
@@ -1261,6 +1279,7 @@ impl SharedArena {
     @cold
     @noinline
     fn refill(self, slot: ptr<Slot>, room: usize) -> usize
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         var (p, bytes) = self.take_waiting(slot, room)
@@ -1289,7 +1308,9 @@ impl SharedArena {
     }
     @cold
     @noinline
-    fn take_apart(self, size: usize, align: usize) -> usize {
+    fn take_apart(self, size: usize, align: usize) -> usize
+        requires lasting(self.table, 1)
+    {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let offset = max(align, CHUNK_HEADER)
         let needed = max(size + offset, FIRST_CHUNK)
@@ -1304,18 +1325,24 @@ impl SharedArena {
         self.keep_apart(rested.at, had)
         rested.at + offset
     }
-    fn move_apart(self, chunk: Large, had: usize, wanted: usize) -> usize {
+    fn move_apart(self, chunk: Large, had: usize, wanted: usize) -> usize
+        requires lasting(self.table, 1)
+    {
         let moved = remap_memory(chunk.at, had, wanted)
         self.keep_apart(moved, wanted)
         moved
     }
-    fn keep_apart(self, chunk: usize, bytes: usize) {
+    fn keep_apart(self, chunk: usize, bytes: usize)
+        requires lasting(self.table, 1)
+    {
         let turn = addr_of(self.table.place().turn)
         take_turn(turn)
         add_large(addr_of(self.table.place().long), large_at(chunk), bytes)
         end_turn(turn)
     }
-    fn take_resting(self, needed: usize) -> (Large, usize) {
+    fn take_resting(self, needed: usize) -> (Large, usize)
+        requires lasting(self.table, 1)
+    {
         let resting = addr_of(self.table.place().resting)
         let spares = addr_of(self.table.place().spares)
         if atomic_load(spares) == 0 { return (Large { at: 0 }, 0) }
@@ -1344,7 +1371,9 @@ impl SharedArena {
     }
     @cold
     @noinline
-    fn give_apart(self, p: ptr<u8>, align: usize) {
+    fn give_apart(self, p: ptr<u8>, align: usize)
+        requires lasting(self.table, 1)
+    {
         let chunk = header_of(p, align)
         let bytes = chunk.bytes()
         let turn = addr_of(self.table.place().turn)
@@ -1364,7 +1393,9 @@ impl SharedArena {
     }
     @cold
     @noinline
-    fn grow_apart(self, p: ptr<u8>, new: usize, align: usize) -> usize {
+    fn grow_apart(self, p: ptr<u8>, new: usize, align: usize) -> usize
+        requires lasting(self.table, 1)
+    {
         let offset = max(align, CHUNK_HEADER)
         let chunk = header_of(p, align)
         let bytes = chunk.bytes()
@@ -1395,6 +1426,7 @@ impl SharedArena {
     }
     @noinline
     fn take_slowly(self, slot: ptr<Slot>, class: usize, size: usize, align: usize) -> usize
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         var at = 0usize
@@ -1450,6 +1482,7 @@ impl SharedArena {
     }
     @noinline
     fn give_slowly(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         self.give_to(slot, at, size, align)
@@ -1457,6 +1490,7 @@ impl SharedArena {
     }
     @inline
     fn give_to(self, slot: ptr<Slot>, at: usize, size: usize, align: usize)
+        requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
         let room = shared_room(size, align)
