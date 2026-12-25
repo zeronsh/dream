@@ -423,6 +423,57 @@ test "files are poured through children" {
     pour_through_children()?
 }
 
+fn rights_with(who: u32) -> Vec<u8>
+    needs Alloc
+{
+    const NOBODY: u32 = 0xffff_ffff
+    var rights: Vec<u8> = [2, 0, 0, 0]
+    for (tag, may, id) in [
+        (1u8, 6u8, NOBODY),
+        (2, 4, who),
+        (4, 4, NOBODY),
+        (16, 4, NOBODY),
+        (32, 0, NOBODY)
+    ] {
+        rights.extend([tag, 0, may, 0])
+        for shift in [0u32, 8, 16, 24] { rights.push((id >> shift) as u8) }
+    }
+    rights
+}
+
+test "replacing keeps the attributes of a file and the rights of others, and gives nobody new ones" {
+    const RIGHTS: str = "system.posix_acl_access"
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let (path, rights) = ("{root}/file", rights_with(1234))
+        Fs.write_text(path, "one")?
+        if try Fs.set_attribute(path, "origin", b"elsewhere") is Err(_) { return }
+        Fs.set_attribute(path, "empty", b"")?
+        let long = "a long value ".repeat(150)
+        Fs.set_attribute(path, "long", long.bytes())?
+        let has_rights = try Fs.set_attribute(path, RIGHTS, rights) is Ok(_)
+        Fs.set_mode(path, 0o440)?
+        let (names, mode) = (Fs.attributes(path)?, Fs.info(path)?.mode)
+        let before = if has_rights { Fs.attribute(path, RIGHTS)? } else { None }
+        Fs.replace(path, b"two")?
+        expect Fs.read_text(path)? == "two" && Fs.info(path)?.mode == mode
+        expect Fs.attributes(path)?.len == names.len
+        expect Fs.attribute(path, "origin")? == Some(b"elsewhere".to_vec())
+        expect Fs.attribute(path, "empty")? == Some([])
+        expect Fs.attribute(path, "long")? == Some(long.bytes().to_vec())
+        if !has_rights { return }
+        expect Fs.attribute(path, RIGHTS)? == before
+        Fs.write_text("{root}/private", "one")?
+        Fs.set_mode("{root}/private", 0o640)?
+        Fs.set_attribute(root, "system.posix_acl_default", rights)?
+        Fs.replace("{root}/private", b"two")?
+        expect Fs.attribute("{root}/private", RIGHTS)? is None
+        expect Fs.info("{root}/private")?.mode == 0o640
+        Fs.replace("{root}/new", b"one")?
+        expect Fs.attribute("{root}/new", RIGHTS)? is Some(_)
+    })?
+}
+
 test "attributes of files" {
     provide Fs = OsFs {}
     Fs.with_temporary_dir(|root| {

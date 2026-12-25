@@ -2,6 +2,7 @@
 
 use dream_base::par::par_map;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{CStr, CString};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,6 +27,29 @@ const ATTEMPTS: usize = 7;
 unsafe extern "C" {
     fn ptrace(request: i64, pid: i32, address: usize, data: usize) -> i64;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn setxattr(path: *const i8, name: *const i8, value: *const u8, size: usize, flags: i32) -> i32;
+    fn getxattr(path: *const i8, name: *const i8, value: *mut u8, size: usize) -> isize;
+}
+
+const KEPT: [&CStr; 2] = [c"user.origin", c"system.posix_acl_access"];
+
+fn mark(path: &Path) {
+    let path = CString::new(path.to_str().unwrap()).unwrap();
+    let rights: Vec<u8> = [(1u16, 6u16, u32::MAX), (2, 4, 1234), (4, 4, u32::MAX), (16, 6, u32::MAX), (32, 0, u32::MAX)].iter().flat_map(|(tag, may, who)| [&tag.to_le_bytes()[..], &may.to_le_bytes(), &who.to_le_bytes()].concat()).collect();
+    for (name, value) in KEPT.iter().zip([b"elsewhere".to_vec(), [&2u32.to_le_bytes()[..], &rights].concat()]) {
+        unsafe { setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr(), value.len(), 0) };
+    }
+}
+
+fn marks(path: &Path) -> Vec<Vec<u8>> {
+    let path = CString::new(path.to_str().unwrap()).unwrap();
+    let read = |name: &&CStr| {
+        let mut value = vec![0; 256];
+        let size = unsafe { getxattr(path.as_ptr(), name.as_ptr(), value.as_mut_ptr(), value.len()) };
+        value.truncate(size.max(0) as usize);
+        value
+    };
+    KEPT.iter().map(read).collect()
 }
 
 #[derive(Default)]
@@ -351,17 +375,21 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
 fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
     const WRITES: [i64; 2] = [1, 18];
     const ERRORS: [(&str, i64); 6] = [("no space", -28), ("quota", -122), ("file size limit", -27), ("device", -5), ("signal", -4), ("not ready", -11)];
-    let counts = |n: i64| [0, 1, 3, 5, 17, 18, 19, 20, 40, 72, 74, 75, 77, 82, 91, 93, 257, 262, 263, 264, 285, 296, 316, 326, 327, 328].contains(&n);
+    let counts = |n: i64| [0, 1, 3, 5, 17, 18, 19, 20, 40, 72, 74, 75, 77, 82, 91, 93, 188, 191, 194, 197, 257, 262, 263, 264, 285, 296, 316, 326, 327, 328].contains(&n);
     let own = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).canonicalize().unwrap().join("refused");
     prepare(&folder);
     let program = build(&folder, &own.join("tests/system/refused.dream"));
     let bytes: Vec<u8> = (0..150_000usize).map(|i| (i % 251) as u8).collect();
+    std::fs::write(folder.join("marked"), "").unwrap();
+    mark(&folder.join("marked"));
+    assert!(marks(&folder.join("marked")).iter().all(|m| !m.is_empty()), "this disk keeps no attributes");
     let set_up = |place: &Path| {
         let _ = std::fs::remove_dir_all(place);
         std::fs::create_dir_all(place).unwrap();
         std::fs::write(place.join("input"), &bytes).unwrap();
         std::fs::write(place.join("old"), "the old text").unwrap();
+        mark(&place.join("old"));
         std::fs::write(place.join("log"), "first line\n").unwrap();
     };
     let judge = |place: &Path, what: &str, said: &str| -> Result<(), String> {
@@ -381,6 +409,9 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
         }
         if read("input").as_ref() != Some(&bytes) || path != "log" && read("log").unwrap() != b"first line\n" || path != "old" && read("old").unwrap() != b"the old text" {
             return Err("another file was changed".into());
+        }
+        if marks(&place.join("old")) != marks(&folder.join("marked")) {
+            return Err("an attribute or the rights of others are gone".into());
         }
         match said {
             "done" if is_whole => Ok(()),

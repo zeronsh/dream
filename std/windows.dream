@@ -2399,6 +2399,134 @@ pub fn make_name(from: usize, to: usize) -> isize {
     result
 }
 
+const ROOM_TO_KEEP: usize = 1 << 16
+
+pub fn keep_rights(from: usize, to: usize) -> isize {
+    const TO_READ_RIGHTS: usize = TO_DELETE | 0x2_0080
+    const TO_CHANGE_RIGHTS: usize = 0x14_0180
+    let old = open_when_others_let(from, TO_READ_RIGHTS)
+    if old < 0 { return old }
+    let new = open_place(HERE, to, TO_CHANGE_RIGHTS, OPEN, FOR_BACKUP | WAITING)
+    let room = map_private(2 * ROOM_TO_KEEP)
+    let result = if new < 0 {
+        new
+    } else if room < 0 {
+        room
+    } else {
+        keep_between(old as usize, new as usize, room as usize)
+    }
+    if room > 0 { unmap(room as usize, 2 * ROOM_TO_KEEP) }
+    if new >= 0 { close(new as usize) }
+    close(old as usize)
+    result
+}
+
+fn open_when_others_let(path: usize, access: usize) -> isize {
+    const TURNS: usize = 100
+    for _ in 0..TURNS {
+        let file = open_place(HERE, path, access, OPEN, FOR_BACKUP | WAITING)
+        if file != DENIED { return file }
+        windows_call("Sleep@kernel32", [1])
+    }
+    DENIED
+}
+
+fn keep_between(old: usize, new: usize, room: usize) -> isize {
+    const HIDDEN_OF_THE_SYSTEM_OR_NOT_IN_THE_INDEX: u32 = 0x2006
+    const ENCRYPTED: u32 = 0x4000
+    var before: Known = blank()
+    var after: Known = blank()
+    let result = min(describe_open(old, mut before), describe_open(new, mut after))
+    if result < 0 { return result }
+    let (had, has) = (before.attributes(), after.attributes())
+    if had & ENCRYPTED > has & ENCRYPTED { return NOT_SUPPORTED }
+    let kept = HIDDEN_OF_THE_SYSTEM_OR_NOT_IN_THE_INDEX
+    if had & kept != has & kept {
+        let facts = max(has & 0x31a7 & ~kept | had & kept, 0x80)
+        let result = change_facts_of(new, [0, 0, 0, 0, facts as u64])
+        if result < 0 { return result }
+    }
+    let result = keep_streams(old, new, room)
+    if result < 0 { return result }
+    keep_list_of_rights(old, new, room)
+}
+
+fn keep_streams(old: usize, new: usize, room: usize) -> isize {
+    const STREAMS: usize = 22
+    const LENGTH_OF_CONTENT_ITSELF: usize = 14
+    var results = [0usize; 2]
+    let into = addr_of_mut(mut results)
+    let status = windows_call("NtQueryInformationFile@ntdll", [
+        old,
+        into.address(),
+        room,
+        ROOM_TO_KEEP,
+        STREAMS
+    ])
+    let result = checked(status)
+    if result == NOT_VALID || result == NOT_SUPPORTED { return 0 }
+    if result < 0 { return result }
+    if into.load()[1] == 0 { return 0 }
+    var entry = room
+    loop {
+        let next = int_to_ptr<u32>(entry).load() as usize
+        let len = int_to_ptr<u32>(entry + 4).load() as usize
+        if len != LENGTH_OF_CONTENT_ITSELF || int_to_ptr<u16>(entry + 26).load() != b':' as u16 {
+            let result = copy_stream(old, new, entry + 24, len, room + ROOM_TO_KEEP)
+            if result < 0 { return result }
+        }
+        if next == 0 { return 0 }
+        entry += next
+    }
+}
+
+fn copy_stream(old: usize, new: usize, name: usize, len: usize, room: usize) -> isize {
+    const IN_ANY_CASE: usize = 0x40
+    let open = |file: usize, access: usize, how: usize| {
+        let itself = [len * 0x1_0001, name]
+        let place = [48usize, file, slice_ptr(itself).address(), IN_ANY_CASE, 0, 0]
+        open_known(slice_ptr(place).address(), access, how, WAITING | NO_FOLDERS)
+    }
+    let source = open(old, TO_READ, OPEN)
+    if source < 0 { return max(source, -4095) }
+    let target = open(new, TO_WRITE, EMPTY_OR_CREATE)
+    var result = target
+    while result >= 0 {
+        let n = read_with(source as usize, room, ROOM_TO_KEEP, 0)
+        result = n
+        if n <= 0 { break }
+        var at = 0usize
+        while at < n as usize && result >= 0 {
+            result = write_with(target as usize, room + at, n as usize - at, 0)
+            if result == 0 { result = NOT_SUPPORTED }
+            at += max(result, 0) as usize
+        }
+    }
+    if result == 0 { result = sync(target as usize) }
+    if target >= 0 { close(target as usize) }
+    close(source as usize)
+    result
+}
+
+fn keep_list_of_rights(old: usize, new: usize, room: usize) -> isize {
+    const LIST_OF_RIGHTS: usize = 4
+    const IS_INHERITED: u32 = 0x400_0000
+    const KEEP_IT_SO: u32 = 0x100_0000
+    var needed = [0u32; 2]
+    let result = checked(windows_call("NtQuerySecurityObject@ntdll", [
+        old,
+        LIST_OF_RIGHTS,
+        room,
+        ROOM_TO_KEEP,
+        addr_of_mut(mut needed).address()
+    ]))
+    if result == NOT_SUPPORTED { return 0 }
+    if result < 0 { return result }
+    let control = int_to_ptr<u32>(room)
+    if control.load() & IS_INHERITED != 0 { control.store(control.load() | KEEP_IT_SO) }
+    checked(windows_call("NtSetSecurityObject@ntdll", [new, LIST_OF_RIGHTS, room]))
+}
+
 const RENAME: usize = 65
 
 pub fn rename_to_free(from: usize, to: usize) -> isize {

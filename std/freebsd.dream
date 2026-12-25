@@ -174,6 +174,20 @@ pub fn holds_file(process: u32, its: u32, ours: usize) -> bool {
     false
 }
 
+pub fn keep_rights(from: usize, to: usize) -> isize {
+    const NOT_SUPPORTED: isize = -45
+    for kind in [4usize, 2] {
+        var rights = [0u32; 1022]
+        rights[0] = (rights.len as u32 - 6) / 4
+        let at = addr_of_mut(mut rights).address()
+        let known = c_call("__acl_get_file", from, kind, at, 0, 0, 0)
+        if known == NOT_VALID || known == NOT_SUPPORTED { continue }
+        if known < 0 { return known }
+        return min(c_call("__acl_set_file", to, kind, at, 0, 0, 0), 0)
+    }
+    0
+}
+
 pub fn end_names_with_zero(at: usize, bytes: usize) {
     var i = 0usize
     var length = int_to_ptr<u8>(at).load() as usize

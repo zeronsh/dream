@@ -1,8 +1,8 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_bsd,
-    on_freebsd, on_macos, on_wasm, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr,
-    str_from_bytes, thread_ptr
+    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android,
+    on_bsd, on_freebsd, on_macos, on_wasm, on_windows, ptr_set, simd_load, slice_from_raw,
+    slice_ptr, str_from_bytes, thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -619,8 +619,13 @@ pub service Fs {
     {
         let (path, before) = target_of_change(path)?
         let (file, fresh) = open_beside(path, before)?
-        let written = try write(file)
-        let settled = if written is Ok(_) { try settle(file, before) } else { Ok(()) }
+        let likeness = try take_after(file, fresh, path, before)
+        let written = if likeness is Ok(_) { try write(file) } else { Ok(()) }
+        let settled = match likeness {
+            Ok(likeness) if written is Ok(_) => try settle(file, fresh, path, likeness)
+            Ok(_) => Ok(())
+            Err(e) => Err(e)
+        }
         let closed = try Fs.finish(move file)
         let settled = if settled is Ok(_) { closed } else { settled }
         let moved = if written is Ok(_) && settled is Ok(_) {
@@ -641,6 +646,18 @@ pub service Fs {
     }
     @internal
     fn give_to(file: File, owner: u32, group: u32) -> bool { true }
+    @internal
+    fn keep_attributes(from: str, to: str) -> bool
+        needs Alloc
+        fails IoError
+    {
+        false
+    }
+    @internal
+    fn keep_rights(from: str, to: str)
+        needs Alloc
+        fails IoError
+    {}
     @internal
     fn unguessable() -> u64 { 0 }
     fn open_with(path: str, mode: Mode, permissions: u32) -> File
@@ -1393,18 +1410,32 @@ fn open_beside(path: str, before: Option<Info>) -> (File, String)
     fail blamed_on(path, AlreadyExists)
 }
 
-fn settle(file: File, before: Option<Info>)
-    needs Fs
+struct Likeness {
+    mode: u32
+    has_late_rights: bool
+}
+
+fn take_after(file: File, fresh: str, path: str, before: Option<Info>) -> Option<Likeness>
+    needs Fs, Alloc
     fails IoError
 {
     const FOR_THE_OWNER_ONLY: u32 = 0o6000
-    if before is Some(info) {
-        let mode = if Fs.give_to(file, info.owner, info.group) {
-            info.mode
-        } else {
-            info.mode & ~FOR_THE_OWNER_ONLY
-        }
-        Fs.set_mode_of(file, mode) catch { NotSupported => {}, e => fail e }
+    let before = before else { return None }
+    let mode = if Fs.give_to(file, before.owner, before.group) {
+        before.mode
+    } else {
+        before.mode & ~FOR_THE_OWNER_ONLY
+    }
+    Some(Likeness { mode, has_late_rights: Fs.keep_attributes(path, fresh)? })
+}
+
+fn settle(file: File, fresh: str, path: str, likeness: Option<Likeness>)
+    needs Fs, Alloc
+    fails IoError
+{
+    if likeness is Some(likeness) {
+        Fs.set_mode_of(file, likeness.mode) catch { NotSupported => {}, e => fail e }
+        if likeness.has_late_rights { Fs.keep_rights(path, fresh)? }
     }
     Fs.sync(file)?
 }
@@ -1590,6 +1621,65 @@ fn place_for_temporary() -> str {
     }
     let named = OsEnv {}.get("TMPDIR").or("")
     if named.starts_with("/") { named.strip_suffix("/").or(named) } else { sys.usual_temporary() }
+}
+
+const RIGHTS: [u8] = b"system.posix_acl_access"
+const RIGHTS_OF_NFS: [u8] = b"system.nfs4_acl"
+
+fn grown_until_it_fits(first: usize, ask: fn(usize, usize) -> isize) -> (Vec<u8>, isize)
+    needs Alloc
+{
+    var room = first
+    loop {
+        var answer: Vec<u8> = Vec.with_capacity(room)
+        let size = ask(answer.spare().address(), answer.capacity())
+        if size == sys.INTERRUPTED { continue }
+        if size == TOO_SMALL {
+            room = answer.capacity() * 8
+            continue
+        }
+        if size > 0 {
+            assert size as usize <= answer.cap
+            answer.set_len(size as usize)
+        }
+        return (move answer, size)
+    }
+}
+
+fn attribute_of(path: SystemPath, name: SystemPath) -> Option<Vec<u8>>
+    needs Alloc
+    fails IoError
+{
+    let (value, size) = grown_until_it_fits(256, |into, room| {
+        sys.read_attribute(path.address(), name.address(), into, room)
+    })
+    if sys.is_missing_attribute(size) { return None }
+    check(size)?
+    Some(move value)
+}
+
+fn keep_attribute(from: SystemPath, to: SystemPath, name: [u8])
+    needs Alloc
+    fails IoError
+{
+    let name = SystemPath.of(name)?
+    let value = attribute_of(from, name)? else { return }
+    if attribute_of(to, name)? is Some(there) && there == value { return }
+    retrying(
+        || sys.write_attribute(to.address(), name.address(), slice_ptr(value).address(), value.len)
+    )?
+}
+
+fn is_made_by_the_system(name: [u8]) -> bool {
+    let made = [
+        "security.capability",
+        "security.ima",
+        "security.evm",
+        "com.apple.macl",
+        "com.apple.provenance",
+        "com.apple.rootless"
+    ]
+    made.iter().any(|m| name == m.bytes())
 }
 
 fn name_of_attribute(name: str) -> SystemPath
@@ -1961,6 +2051,61 @@ impl Fs for OsFs {
         give(AS_IT_IS)
         false
     }
+    fn keep_attributes(self, from: str, to: str) -> bool
+        needs Alloc
+        fails IoError
+    {
+        let (old, new) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
+        if on_windows() {
+            check(sys.keep_rights(old.address(), new.address()))?
+            return false
+        }
+        let (names, size) = grown_until_it_fits(1024, |into, room| {
+            sys.list_attributes(old.address(), into, room)
+        })
+        if size < 0 {
+            let error = IoError.from_errno(-size as i32)
+            if error is NotSupported { return false }
+            fail error
+        }
+        var (has_rights, has_rights_of_nfs) = (false, false)
+        for name in names.split(0) {
+            if name.is_empty() || is_made_by_the_system(name) { continue }
+            if name == RIGHTS {
+                has_rights = true
+            } else if name == RIGHTS_OF_NFS {
+                has_rights_of_nfs = true
+            } else {
+                keep_attribute(old, new, name)?
+            }
+        }
+        if on_bsd() {
+            check(sys.keep_rights(old.address(), new.address()))?
+        } else if has_rights {
+            keep_attribute(old, new, RIGHTS)?
+        } else {
+            let rights = SystemPath.of(RIGHTS)?
+            let done = loop {
+                let done = sys.remove_attribute(new.address(), rights.address())
+                if done != sys.INTERRUPTED { break done }
+            }
+            if !sys.is_missing_attribute(done) {
+                check(done) catch { NotSupported => 0, e => fail e }
+            }
+        }
+        has_rights_of_nfs || on_freebsd()
+    }
+    fn keep_rights(self, from: str, to: str)
+        needs Alloc
+        fails IoError
+    {
+        let (old, new) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
+        if on_freebsd() {
+            check(sys.keep_rights(old.address(), new.address()))?
+        } else {
+            keep_attribute(old, new, RIGHTS_OF_NFS)?
+        }
+    }
     fn put_in_place(self, fresh: str, path: str)
         fails IoError
     {
@@ -1993,52 +2138,33 @@ impl Fs for OsFs {
         fails IoError
     {
         let (path, name) = (SystemPath.of(path.bytes())?, name_of_attribute(name)?)
-        var value: Vec<u8> = Vec.with_capacity(256)
-        loop {
-            let request = Request {
-                code: READ_ATTRIBUTE,
-                fd: HERE,
-                at: path.address(),
-                payload: name.address(),
-                extra: value.spare().address(),
-                len: value.capacity()
-            }
-            let size = attempt_rarely(request)
-            if sys.is_missing_attribute(size) { return None }
-            if size == TOO_SMALL {
-                value = Vec.with_capacity(value.capacity() * 8)
-                continue
-            }
-            if size < 0 { fail failure_of(request, size) }
-            assert size as usize <= value.cap
-            value.set_len(size as usize)
-            return Some(move value)
+        let request = |extra: usize, len: usize| Request {
+            code: READ_ATTRIBUTE,
+            fd: HERE,
+            at: path.address(),
+            payload: name.address(),
+            extra,
+            len
         }
+        let (value, size) = grown_until_it_fits(256, |into, room| {
+            attempt_rarely(request(into, room))
+        })
+        if sys.is_missing_attribute(size) { return None }
+        if size < 0 { fail failure_of(request(0, 0), size) }
+        Some(move value)
     }
     fn attributes(self, path: str) -> Vec<String>
         needs Alloc
         fails IoError
     {
         let path = SystemPath.of(path.bytes())?
-        var names: Vec<u8> = Vec.with_capacity(1024)
-        loop {
-            let request = Request {
-                code: LIST_ATTRIBUTES,
-                fd: HERE,
-                at: path.address(),
-                extra: names.spare().address(),
-                len: names.capacity()
-            }
-            let size = attempt_rarely(request)
-            if size == TOO_SMALL {
-                names = Vec.with_capacity(names.capacity() * 8)
-                continue
-            }
-            if size < 0 { fail failure_of(request, size) }
-            assert size as usize <= names.cap
-            names.set_len(size as usize)
-            break
+        let request = |extra: usize, len: usize| {
+            Request { code: LIST_ATTRIBUTES, fd: HERE, at: path.address(), extra, len }
         }
+        let (names, size) = grown_until_it_fits(1024, |into, room| {
+            attempt_rarely(request(into, room))
+        })
+        if size < 0 { fail failure_of(request(0, 0), size) }
         var found: Vec<String> = []
         for name in names.split(0) {
             if name.len == 0 { continue }

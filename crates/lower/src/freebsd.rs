@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-const CALLS: [(&str, i64); 180] = [
+const CALLS: [(&str, i64); 182] = [
+    ("__acl_get_file", 347),
+    ("__acl_set_file", 348),
     ("__getcwd", 326),
     ("__realpathat", 574),
     ("__specialfd", 577),

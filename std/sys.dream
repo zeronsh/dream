@@ -2542,6 +2542,29 @@ pub fn list_attributes(path: usize, into: usize, len: usize) -> isize {
     }
 }
 
+pub fn keep_rights(from: usize, to: usize) -> isize {
+    if on_windows() { return windows.keep_rights(from, to) }
+    if on_freebsd() { return freebsd.keep_rights(from, to) }
+    if !on_macos() { return NOT_SUPPORTED }
+    const EXTENDED: usize = 0x100
+    const NOT_THERE: isize = 2
+    const LACKS_THEM: isize = 45
+    var rights = c_call("acl_get_file", from, EXTENDED, 0, 0, 0, 0) as usize
+    if rights == 0 {
+        let why = last_error()
+        if why == LACKS_THEM { return 0 }
+        if why != NOT_THERE { return -why }
+        let inherited = c_call("acl_get_file", to, EXTENDED, 0, 0, 0, 0) as usize
+        if inherited == 0 { return 0 }
+        c_call("acl_free", inherited, 0, 0, 0, 0, 0)
+        rights = c_call("acl_init", 1, 0, 0, 0, 0, 0) as usize
+        if rights == 0 { return -last_error() }
+    }
+    let result = short(c_call("acl_set_file", to, EXTENDED, rights, 0, 0, 0))
+    c_call("acl_free", rights, 0, 0, 0, 0, 0)
+    result
+}
+
 pub const LOCK_SHARED: usize = 1
 pub const LOCK_ALONE: usize = 2
 pub const LOCK_AT_ONCE: usize = 4
