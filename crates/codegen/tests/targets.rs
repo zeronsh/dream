@@ -403,6 +403,60 @@ fn clamping_and_narrowing_is_one_instruction() {
 }
 
 #[test]
+fn numbers_become_a_wide_vector_by_quarters() {
+    let mut r = Rng::new(7);
+    for (ty, size) in [("f32x8", 4), ("f64x4", 8), ("i32x8", 4), ("i64x4", 8), ("i16x16", 2), ("i8x32", 1), ("f32x16", 4), ("i32x16", 4), ("f64x8", 8)] {
+        let (one, lanes) = ty.split_once('x').unwrap();
+        let lanes: usize = lanes.parse().unwrap();
+        for turn in 0..24 {
+            let mut text = "func @main(v0: ptr) -> i64 export {\nb0:\n".to_string();
+            for k in 0..lanes {
+                let load = |ty: &str| format!("load.{ty} v0 + {} align 1", 3 * k);
+                text += &match (one, r.below(4)) {
+                    (_, 0) => format!("  v{} = {}.{one} {}\n", 100 + k, if one.starts_with('f') { "fconst" } else { "iconst" }, [0, 0, 1][r.below(3)]),
+                    ("i32", 1 | 2) => format!("  v{} = {}\n  v{} = fadd v{}, v{}\n  v{} = bitcast.i32 v{}\n", 200 + k, load("f32"), 300 + k, 200 + k, 200 + k, 100 + k, 300 + k),
+                    _ => format!("  v{} = {}\n", 100 + k, load(one)),
+                };
+            }
+            text += &match turn % 4 {
+                0 => format!("  v1 = vconst.{ty} x{}\n", "00".repeat(lanes * size)),
+                1 => format!("  v1 = vconst.{ty} x{}\n", (0..lanes * size).map(|k| format!("{:02x}", k % 100)).collect::<String>()),
+                2 => format!("  v2 = load.{one} v0 + 200 align 1\n  v1 = splat.{ty} v2\n"),
+                _ => format!("  v1 = load.{ty} v0 + 128 align 1\n"),
+            };
+            let skipped = if turn < 8 { 0 } else { 40 };
+            let (mut last, mut next) = (1, 400);
+            for k in 0..lanes {
+                let k = if turn % 3 == 0 { k } else { (k * 5 + turn) % lanes };
+                if r.below(100) < skipped {
+                    continue;
+                }
+                text += &format!("  v{next} = insert v{last}, v{}, {k}\n", 100 + k);
+                (last, next) = (next, next + 1);
+                if r.below(40) == 0 {
+                    text += &format!("  store v{last}, v0 + 320 align 1\n");
+                }
+            }
+            text += &format!("  store v{last}, v0 + 256 align 1\n  v3 = iconst.i64 0\n  ret v3\n}}\n");
+            for seed in 0..3u32 {
+                let bytes = (0..384u32).map(|k| (k.wrapping_mul(k + seed).wrapping_mul(2654435761) >> 13) as u8 & 0x3f).collect();
+                let m = parse_module(&text).unwrap();
+                let id = m.find("main").unwrap();
+                common::agree(m, id, bytes).unwrap_or_else(|e| panic!("{ty} {turn}: {e}\n{text}"));
+            }
+        }
+    }
+    let zero = format!("  v1 = vconst.i32x8 x{}\n  v2 = iconst.i32 0\n", "00".repeat(32));
+    let loads: String = (0..8).filter(|k| k % 4 != 3).map(|k| format!("  v{} = load.f32 v0 + {} align 4\n  v{} = fmul v{}, v{}\n  v{} = bitcast.i32 v{}\n", 10 + k, 4 * k, 20 + k, 10 + k, 10 + k, 30 + k, 20 + k)).collect();
+    let puts: String = (0..8).map(|k| format!("  v{} = insert v{}, v{}, {k}\n", 41 + k, if k == 0 { 1 } else { 40 + k }, if k % 4 == 3 { 2 } else { 30 + k })).collect();
+    let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{zero}{loads}{puts}  store v48, v0 + 64 align 4\n  v3 = iconst.i64 0\n  ret v3\n}}\n");
+    for cpu in ["x86-64-v3", "znver5"] {
+        let Some(code) = listing("quarters", cpu, &text) else { return };
+        assert!(code.matches("vinsertps").count() == 4 && code.matches("vinserti128").count() + code.matches("vinsertf128").count() == 1 && !code.contains("vmovd"), "{cpu}\n{code}");
+    }
+}
+
+#[test]
 fn whether_a_high_bit_is_set_is_asked_without_a_shift() {
     for (ty, bits) in [("i64x8", 64), ("i32x16", 32), ("i16x32", 16)] {
         for by in [1, bits / 2, bits - 1] {

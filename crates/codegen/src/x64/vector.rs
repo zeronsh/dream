@@ -1245,7 +1245,35 @@ impl Isel<'_, X64> {
             }
         }
     }
+    fn insert_into_zeros(&mut self, r: Value, a: Value, v: Value, lane: u32) -> bool {
+        if self.ty(a) != Type::F32.vec(4) {
+            return false;
+        }
+        let mut lanes = [None; 4];
+        lanes[lane as usize] = Some(v);
+        let mut from = a;
+        while let Some(Inst::Insert(a, x, k)) = self.takes(from) {
+            lanes[k as usize].get_or_insert(x);
+            from = a;
+        }
+        let (true, Some(first)) = (from != a && self.is_zero(from), lanes[0]) else { return false };
+        let zeros = (0..4).filter(|k| lanes[*k].is_none()).fold(0, |m, k| m | 1 << k);
+        let others: Vec<(usize, Value)> = (1..4).filter_map(|k| Some((k, lanes[k]?))).collect();
+        let mut x = self.reg(first);
+        for (n, &(k, v)) in others.iter().enumerate() {
+            let last = n + 1 == others.len();
+            let d = if last { self.reg(r) } else { self.vec(16) };
+            let y = self.rm(v);
+            let imm = (k << 4) as i32 | if last { zeros } else { 0 };
+            self.push_vrm(MInst { vop: vop::VINSERTPS, imm, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, 16) }, &[Opnd::reg(d)], &[Opnd::reg(x)], y);
+            x = d;
+        }
+        !others.is_empty()
+    }
     pub fn insert_apart(&mut self, r: Value, a: Value, v: Value, lane: u32) -> bool {
+        if self.insert_into_zeros(r, a, v, lane) {
+            return true;
+        }
         let Some(lanes) = self.lanes_apart(a, v, lane) else { return false };
         let d = self.reg(r);
         if let [a, b] = lanes[..] {

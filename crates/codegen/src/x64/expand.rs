@@ -16,6 +16,7 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
     let wide = has_masks(cpu) && (masked || f.has_wide_or_masked());
     let walks = walked(f, REACH);
     let placed = scaled_first(walks.as_ref().unwrap_or(f)).or(walks);
+    let placed = lanes_by_quarters(placed.as_ref().unwrap_or(f)).or(placed);
     let each = expand_each(placed.as_ref().unwrap_or(f), cpu, wide).or(placed);
     let together = check_conversions_together(each.as_ref().unwrap_or(f), wide).or(each);
     let checked = check_single_conversions(together.as_ref().unwrap_or(f));
@@ -108,6 +109,121 @@ fn check_single(f: &mut Function, b: Block, i: InstId) -> Block {
 
 const HALF: u32 = 16;
 const REACH: Reach = Reach { scales: true, folds: true, farthest: i32::MAX as i64 };
+const QUARTER: usize = 16;
+const FEWEST_LANES: usize = 3;
+
+fn puts_a_lane_far(f: &Function, i: InstId) -> bool {
+    matches!(f.insts[i].op, Inst::Insert(a, ..) if f.ty(a).bytes() as usize > QUARTER && f.ty(a).scalar() != Type::B1)
+}
+
+fn lanes_by_quarters(f: &Function) -> Option<Function> {
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().filter(|i| puts_a_lane_far(f, **i)).count() >= FEWEST_LANES).map(|b| b.0).collect();
+    if work.is_empty() {
+        return None;
+    }
+    let mut uses = vec![0u32; f.values.len()];
+    for d in f.blocks.iter() {
+        d.insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| uses[v.0 as usize] += 1));
+        f.term_operands(&d.term, |v| uses[v.0 as usize] += 1);
+    }
+    let mut new = f.clone();
+    let mut any = false;
+    for b in work {
+        let here: FxHashSet<InstId> = f.blocks[b].insts.iter().copied().filter(|i| puts_a_lane_far(f, *i)).collect();
+        let mut taken: FxHashSet<InstId> = FxHashSet::default();
+        for &i in f.blocks[b].insts.iter().rev().filter(|i| here.contains(i)) {
+            if taken.contains(&i) {
+                continue;
+            }
+            let ty = f.ty(f.insts[i].first);
+            let mut lanes = vec![None; ty.lanes() as usize];
+            let (mut at, mut chain) = (i, vec![]);
+            let base = loop {
+                let Inst::Insert(from, x, k) = f.insts[at].op else { unreachable!() };
+                lanes[k as usize].get_or_insert(x);
+                match f.values[from].def {
+                    Def::Inst(j, _) if here.contains(&j) && uses[from.0 as usize] == 1 => {
+                        chain.push(j);
+                        at = j;
+                    }
+                    _ => break from,
+                }
+            };
+            taken.extend(&chain);
+            let rest = match f.def_inst(base) {
+                Some(Inst::Vconst(_, c)) => f.consts[c].to_vec(),
+                Some(Inst::Splat(_, x)) => {
+                    lanes.iter_mut().for_each(|l| *l = l.or(Some(x)));
+                    vec![0; ty.bytes() as usize]
+                }
+                _ if lanes.iter().all(|l| l.is_some()) => vec![0; ty.bytes() as usize],
+                _ => continue,
+            };
+            if join_quarters(&mut new, b, i, lanes, rest) {
+                new.blocks[b].insts.retain(|j| !chain.contains(j));
+                any = true;
+            }
+        }
+    }
+    any.then_some(new)
+}
+
+fn join_quarters(f: &mut Function, b: Block, i: InstId, mut lanes: Vec<Option<Value>>, mut rest: Vec<u8>) -> bool {
+    let ty = f.ty(f.insts[i].first);
+    let size = ty.scalar_bytes() as usize;
+    for (k, lane) in lanes.iter_mut().enumerate() {
+        let known = match lane.and_then(|x| f.def_inst(x)) {
+            Some(Inst::Iconst(_, c)) => Some(c as u64),
+            Some(Inst::Fconst(_, c)) => Some(c),
+            _ => None,
+        };
+        if let Some(c) = known {
+            rest[k * size..(k + 1) * size].copy_from_slice(&c.to_le_bytes()[..size]);
+            *lane = None;
+        }
+    }
+    let set: Vec<Value> = lanes.iter().flatten().copied().collect();
+    if set.len() < FEWEST_LANES || set.iter().all(|x| *x == set[0]) {
+        return false;
+    }
+    let float = |x: Value| match f.def_inst(x) {
+        Some(Inst::Cast(CastOp::Bitcast, _, y)) if f.ty(y).is_float() && !f.ty(y).is_vector() => Some(y),
+        _ => None,
+    };
+    let own = match set.iter().map(|x| float(*x)).collect::<Option<Vec<Value>>>() {
+        Some(first) => {
+            lanes.iter_mut().for_each(|l| *l = l.and_then(float));
+            f.ty(first[0])
+        }
+        None => ty.scalar(),
+    };
+    let (whole, quarter) = (own.vec(ty.lanes()), own.vec((QUARTER / size) as u32));
+    let last = Builder::before(f, b, i, |x| {
+        let mut parts: Vec<Value> = lanes
+            .chunks(QUARTER / size)
+            .zip(rest.chunks(QUARTER))
+            .map(|(lanes, rest)| {
+                let full = lanes.iter().all(|l| l.is_some());
+                let start = if full { x.ins(Inst::Splat(quarter, lanes[0].unwrap())) } else { x.vconst(quarter, rest) };
+                lanes.iter().enumerate().skip(full as usize).filter_map(|(k, l)| Some((k, (*l)?))).fold(start, |v, (k, l)| x.ins(Inst::Insert(v, l, k as u8)))
+            })
+            .collect();
+        loop {
+            let lanes = x.f.ty(parts[0]).lanes() * 2;
+            let order = x.f.consts.push((0..lanes as u8).collect());
+            if parts.len() == 2 && whole == ty {
+                return Inst::Shuffle(parts[0], parts[1], order);
+            }
+            parts = parts.chunks(2).map(|c| x.ins(Inst::Shuffle(c[0], c[1], order))).collect();
+            if parts.len() == 1 {
+                return Inst::Cast(CastOp::Bitcast, ty, parts[0]);
+            }
+        }
+    });
+    f.insts[i].op = last;
+    true
+}
+
 const MOST_TOGETHER: u32 = 8;
 
 fn converts(f: &Function, i: InstId) -> Option<(Type, Type)> {
