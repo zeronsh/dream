@@ -122,7 +122,7 @@ impl Words<'_> {
         let (first, whole) = (self.first[s.0 as usize], self.f.slots[s].size as u64 / WORD);
         for k in at / WORD..(at + len).div_ceil(WORD).min(whole) {
             let to = first + k as usize;
-            let covered = k * WORD >= at && (k + 1) * WORD <= at + len && at.is_multiple_of(WORD);
+            let covered = at.is_multiple_of(WORD) && (k + 1) * WORD <= at + len;
             match if covered { from(self, (k - at / WORD) as usize) } else { From::Elsewhere } {
                 From::Number(c) => self.meet(to, Held::One(c)),
                 From::Word(w) => {

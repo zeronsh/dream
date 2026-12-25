@@ -18,6 +18,7 @@ b0:
 ";
 const WORDS: usize = 6;
 const SLOTS: usize = 4;
+const SHORT: usize = 12;
 const NUMBERS: [i64; 5] = [7, 7, 7, 7, 1 << 33 | 9];
 
 struct Text {
@@ -49,7 +50,7 @@ fn change(r: &mut Rng, t: &mut Text, taste: &Taste) {
     let base = 10 + slot;
     let word = r.below(WORDS);
     let own = |r: &mut Rng, w: usize| if taste.steady[slot][w] { 7 } else { NUMBERS[r.below(5)] };
-    match r.below(16) {
+    match r.below(18) {
         0 | 1 => {
             let k = own(r, word);
             let v = if !taste.steady[slot][word] && r.below(3) == 0 { taste.given } else { t.number(k) };
@@ -103,19 +104,31 @@ fn change(r: &mut Rng, t: &mut Text, taste: &Taste) {
             let p = t.put("load.ptr v0 + 0 align 8".into());
             t.line(format!("  store v{}, v{p} + 8 align 8", taste.given));
         }
+        16 if r.below(3) == 0 => {
+            let v = t.number(7);
+            t.line(format!("  store v{v}, v{base} + {} align 1", 8 * r.below(WORDS - 1) + 1 + r.below(7)));
+        }
+        17 if r.below(3) == 0 => {
+            let n = t.number(SHORT as i64);
+            t.line(format!("  memcopy v{base}, v{}, v{n} align 4", 10 + SLOTS));
+        }
         _ => {}
     }
 }
 
 fn program(r: &mut Rng) -> String {
     let mut t = Text { text: format!("{HELPERS}func @f(v0: ptr, v1: i64, v2: i64) -> i64 export {{\n"), next: 10 };
-    for k in 0..SLOTS {
+    t.line(format!("  slot s0 {SHORT} align 8"));
+    for k in 1..=SLOTS {
         t.line(format!("  slot s{k} {} align 8", 8 * WORDS + [0, 0, 0, 5][r.below(4)]));
     }
     t.line("b0:".into());
-    for k in 0..SLOTS {
+    for k in 1..=SLOTS {
         t.put(format!("slotaddr s{k}+0"));
     }
+    let short = t.put("slotaddr s0+0".into());
+    let (seven, nine) = (t.number(7), t.put("iconst.i32 9".into()));
+    t.line(format!("  store v{seven}, v{short} + 0 align 8\n  store v{nine}, v{short} + 8 align 4"));
     let even: [bool; WORDS] = std::array::from_fn(|_| r.below(3) > 0);
     let mut taste = Taste { steady: std::array::from_fn(|_| even), given: 1, turn: 0 };
     for (k, row) in taste.steady.iter().enumerate() {
