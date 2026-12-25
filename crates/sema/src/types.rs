@@ -900,6 +900,23 @@ impl Cx<'_> {
         }
         self.const_value(d, p.span, want, depth)
     }
+    pub fn constant_in_a_pattern(&self, d: DefId, span: Span, ty: Ty) -> Option<i128> {
+        if !matches!(ty.kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char) {
+            return None;
+        }
+        let ItemKind::Const { value, .. } = self.item(d).kind else { return None };
+        let n = self.const_value(d, span, ty, 0).ok()?;
+        if let TyKind::Int(i) = ty.kind()
+            && !(int_min(i)..=int_max(i)).contains(&n)
+        {
+            return None;
+        }
+        let a = self.ast(d);
+        if !matches!(a.exprs[value].kind, ExprKind::Int { .. } | ExprKind::Bool(_) | ExprKind::Char(_)) {
+            self.numbers.used.lock().unwrap().push(Number { ast: self.src[d].ast, expr: value, scope: self.src[d].scope, ty, value: n });
+        }
+        Some(n)
+    }
     fn const_value(&self, d: DefId, span: Span, want: Ty, depth: u32) -> Result<i128, Diag> {
         if depth > ALIAS_DEPTH {
             return Err(Diag::error("E0219", span, format!("constant `{}` refers to itself", self.name(d))));
@@ -942,6 +959,8 @@ impl Cx<'_> {
             ExprKind::Bool(b) if want == Ty::BOOL => Ok(b as i128),
             ExprKind::Char(c) if want == Ty::CHAR => Ok(c as i128),
             ExprKind::Bool(_) | ExprKind::Char(_) => Err(wrong(if matches!(x.kind, ExprKind::Bool(_)) { Ty::BOOL } else { Ty::CHAR })),
+            ExprKind::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or | BinOp::Implies, ..) | ExprKind::Unary(UnOp::Not, _) if want == Ty::BOOL => self.computed(a, env, e, want),
+            ExprKind::Cast(..) if want == Ty::CHAR => self.computed(a, env, e, want),
             ExprKind::Int { .. } | ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast(..) if want == Ty::BOOL || want == Ty::CHAR => Err(wrong(Ty::I64)),
             ExprKind::Int { suffix, .. } if primitive(suffix).is_some_and(|t| t != want) => Err(wrong(primitive(suffix).unwrap())),
             ExprKind::Int { value, .. } => Ok(value as i128),

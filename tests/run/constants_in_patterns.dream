@@ -1,0 +1,136 @@
+enum Order { First, Second, Third }
+
+const SECOND: u32 = Order.Second as u32
+const THIRD: u32 = Order.Third as u32
+const TEXT: str = "x"
+const LONGER: str = if THIRD == 2 { "yes" } else { "no" }
+const HALF: f64 = 1.5 + 1.0
+const TENTH: f32 = 0.1 + 0.2
+const LETTER: char = 'c'
+const LAST: u8 = 250 + 5
+const LOWEST: i8 = -100 - 28
+const TWELVE: u32 = triple(4)
+const FIFTEEN: u32 = triple(5)
+
+fn triple(x: u32) -> u32 { x * 3 }
+
+struct Page
+
+impl Page {
+    const SIZE: usize = 1 << 12
+}
+
+trait Coded {
+    const CODE: i32
+    const UPTO: i32
+}
+struct A
+struct B
+impl Coded for A {
+    const CODE: i32 = triple(1) as i32
+    const UPTO: i32 = -(triple(2) as i32)
+}
+impl Coded for B {
+    const CODE: i32 = 7
+    const UPTO: i32 = 9
+}
+
+fn one(a: u32) -> str {
+    match a {
+        SECOND => "second"
+        THIRD => "third"
+        TWELVE => "twelve"
+        _ => "other"
+    }
+}
+
+fn below(a: u32) -> u32 {
+    match a {
+        0..SECOND => 0
+        SECOND..=THIRD => 1
+        ..=TWELVE => 2
+        TWELVE..FIFTEEN => 3
+        FIFTEEN.. => 4
+    }
+}
+
+fn whole(a: u8) -> bool {
+    match a {
+        0..=254 => false
+        LAST => true
+    }
+}
+
+fn signed(a: i8) -> str {
+    match a {
+        LOWEST => "lowest"
+        -127..=127 => "above"
+    }
+}
+
+fn texts(a: str) -> u32 {
+    match a {
+        TEXT => 1
+        LONGER => 2
+        _ => 0
+    }
+}
+
+fn floats(a: f64) -> u32 {
+    match a {
+        HALF => 1
+        0.0..HALF => 2
+        _ => 0
+    }
+}
+
+fn narrow(a: f32) -> bool { a is TENTH }
+
+fn letters(a: char) -> u32 {
+    match a {
+        'a'..LETTER => 1
+        LETTER => 2
+        LETTER..='z' => 3
+        _ => 0
+    }
+}
+
+fn pages(a: usize) -> u32 {
+    match a {
+        Page.SIZE => 1
+        0..Page.SIZE => 0
+        _ => 2
+    }
+}
+
+fn coded<T: Coded>(a: i32) -> str {
+    match a {
+        T.CODE => "code"
+        T.UPTO..=0 => "up to"
+        _ => "-"
+    }
+}
+
+fn nested(a: Option<(u32, char)>) -> u32 {
+    match a {
+        Some((THIRD, LETTER)) => 1
+        Some((THIRD | TWELVE, _)) => 2
+        Some(_) => 3
+        None => 4
+    }
+}
+
+fn main()
+    needs Out
+{
+    for i in 0..4u32 { Out.print("{one(i)} {below(i)}, ") }
+    Out.println("{one(12)} {below(12)} {below(13)} {below(15)}")
+    Out.println("{whole(255)} {whole(254)} {signed(-128)} {signed(-127)}")
+    Out.println("{texts("x")} {texts("yes")} {texts("no")} {floats(2.5)} {floats(2.4)} {floats(2.6)}")
+    let (tenth, near): (f32, f32) = (0.1, 0.2)
+    Out.println("{narrow(tenth + near)} {letters('b')} {letters('c')} {letters('d')} {letters('A')}")
+    Out.println("{pages(4096)} {pages(4095)} {pages(4097)}")
+    for i in [3, -6, -7, 0] { Out.print("{coded<A>(i)} {coded<B>(i)}, ") }
+    Out.println("")
+    Out.println("{nested(Some((2, 'c')))} {nested(Some((2, 'd')))} {nested(Some((12, 'c')))} {nested(Some((1, 'c')))} {nested(None)}")
+}

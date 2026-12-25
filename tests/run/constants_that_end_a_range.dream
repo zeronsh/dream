@@ -1,0 +1,53 @@
+enum Order { First, Second, Third }
+
+const BASE: usize = 3
+const TOP: usize = comptime { BASE * 2 }
+const LENGTH: usize = "hello".len
+const THIRD: usize = Order.Third as usize
+const CALLED: usize = twice(3)
+const CHOSEN: usize = if BASE == 3 { 6 } else { 1 }
+const LARGER: usize = BASE.max(6)
+const BITS: usize = 4 | 2
+const FLIPPED: usize = 7 ^ 1
+const PAIR: (usize, usize) = (1, 6)
+const LIST: [usize; 3] = [1, 6, 2]
+const LISTED: usize = LIST[1]
+const PAIRED: usize = PAIR.1
+
+fn twice(x: usize) -> usize { x * 2 }
+
+fn beyond(xs: [u32], n: usize) -> u32
+    requires xs.len == 4 && n < 11
+{
+    match n {
+        0..=TOP => 7
+        _ => xs[n - TOP - 1]
+    }
+}
+
+fn upto(n: usize) -> u32 {
+    var found = 0u32
+    if n is 0..=TOP { found += 1 }
+    if n is 0..=LENGTH { found += 10 }
+    if n is 0..=THIRD { found += 100 }
+    if n is 0..=CALLED { found += 1000 }
+    if n is 0..=CHOSEN { found += 10000 }
+    if n is 0..LARGER { found += 100000 }
+    found
+}
+
+fn from(n: usize) -> u32 {
+    var found = 0u32
+    if n is BITS.. { found += 1 }
+    if n is FLIPPED.. { found += 10 }
+    if n is PAIRED.. { found += 100 }
+    if n is LISTED..=9 { found += 1000 }
+    found
+}
+
+fn main()
+    needs Out
+{
+    let xs = [10u32, 20, 30, 40]
+    for n in 0..11usize { Out.println("{n}: {beyond(xs, n)} {upto(n)} {from(n)}") }
+}
