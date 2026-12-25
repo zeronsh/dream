@@ -20,13 +20,16 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
 
 const MOST_TOGETHER: u32 = 8;
 
-fn converts(f: &Function, i: InstId) -> bool {
-    matches!(f.insts[i].op, Inst::Cast(CastOp::FpToSi, to, _) if to.is_vector() && to.scalar() == Type::I32)
+fn converts(f: &Function, i: InstId) -> Option<(Type, Type)> {
+    match f.insts[i].op {
+        Inst::Cast(CastOp::FpToSi, to, v) if to.is_vector() && to.scalar() == Type::I32 => Some((f.ty(v), to)),
+        _ => None,
+    }
 }
 
 fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
     let registers = |f: &Function, i: InstId| f.ty(f.insts[i].first).bytes().div_ceil(if wide { 64 } else { 32 });
-    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i)).map(|i| registers(f, *i)).sum::<u32>() > 1).map(|b| b.0).collect();
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i).is_some()).map(|i| registers(f, *i)).sum::<u32>() > 1).map(|b| b.0).collect();
     let mut new: Option<Function> = None;
     for b in work {
         let f = new.get_or_insert_with(|| f.clone());
@@ -41,7 +44,7 @@ fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
                 let op = &f.insts[i].op;
                 let mut waits = held && !op.is_pure();
                 f.operands(op, |v| waits |= waiting.contains(&v));
-                let member = converts(f, i) && open.first().is_none_or(|o: &InstId| f.ty(f.insts[*o].first) == f.ty(f.insts[i].first));
+                let member = converts(f, i).is_some_and(|t| open.first().is_none_or(|o: &InstId| converts(f, *o) == Some(t)));
                 if waits || member && count >= MOST_TOGETHER {
                     held |= !op.is_pure();
                     later.push(i);

@@ -2,8 +2,14 @@
 
 mod common;
 use common::{agree, valid};
+use dream_codegen::{Ctx, expand};
+use dream_cpu::{Arch, Cpu};
+use dream_interp::diff::Campaign;
+use dream_interp::fuzz::{Config, generate};
 use dream_interp::rng::Rng;
 use dream_ir::parse::parse_module;
+use dream_ir::{Type, verify};
+use dream_obj::Target;
 use std::fmt::Write;
 
 const SHAPES: [(&str, u32); 5] = [("i8x16", 16), ("i16x8", 8), ("i32x4", 4), ("i64x2", 2), ("i8x16", 16)];
@@ -213,4 +219,62 @@ b2:
         let mem = (0..2048u32).map(|k| (k.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
         agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{op}: {e}"));
     }
+}
+
+#[test]
+fn numbers_of_two_kinds_become_whole_each_with_a_limit_of_its_own() {
+    let text = "func @main(v0: ptr) -> i64 {
+b0:
+  v1 = load.f64x4 v0 + 0 align 8
+  v2 = load.f32x4 v0 + 32 align 4
+  v3 = load.f64x4 v0 + 48 align 8
+  v4 = load.f32x4 v0 + 80 align 4
+  v5 = fptosi.i32x4 v1
+  v6 = fptosi.i32x4 v2
+  v7 = fptosi.i32x4 v3
+  v8 = fptosi.i32x4 v4
+  store v5, v0 + 128 align 4
+  store v6, v0 + 144 align 4
+  store v7, v0 + 160 align 4
+  store v8, v0 + 176 align 4
+  v9 = iconst.i64 0
+  ret v9
+}
+";
+    let m = parse_module(text).unwrap();
+    let f = m.bodies.iter().flatten().next().unwrap();
+    let mut made = 0;
+    for cpu in Cpu::all(Arch::X64) {
+        let e = expand(f, &Ctx { cpu, ..Ctx::default() });
+        made += e.is_some() as u32;
+        e.iter().for_each(|e| verify::function(&m, e).unwrap_or_else(|why| panic!("{}: {why}", cpu.name)));
+    }
+    assert!(made > 2, "{made}");
+}
+
+#[test]
+fn what_is_prepared_for_a_machine_is_a_sound_program() {
+    let in_halves = |t: &Type| t.bytes() > 16;
+    let mut changed = [0; 2];
+    for seed in 0..1200 {
+        let (k, arch, target) = [(0, Arch::X64, Target::X64_LINUX), (1, Arch::Rv64, Target::RV64_LINUX)][seed as usize % 2];
+        let mut m = if seed % 3 == 0 { generate(seed, &Config { digests: false, stacks: false, ..Config::native(seed) }) } else { Campaign::kernels(seed, 1).case(seed) }.module;
+        if m.decls.iter().any(|d| d.sig.rets.iter().chain(d.sig.errs.iter().flatten()).any(in_halves) || d.sig.params.iter().any(|p| in_halves(&p.ty))) {
+            continue;
+        }
+        let all: Vec<&Cpu> = Cpu::all(arch).collect();
+        let cpu = all[seed as usize / 2 % all.len()];
+        if seed % 4 != 0 {
+            dream_opt::optimize(&mut m, &dream_opt::Opts { cpu, ..dream_opt::Opts::default() });
+        }
+        for f in m.bodies.iter().flatten() {
+            let Some(e) = expand(f, &Ctx { cpu, target, ..Ctx::default() }) else { continue };
+            if e.values.iter().any(|v| v.ty.bytes() > Type::MAX_BYTES) {
+                continue;
+            }
+            verify::function(&m, &e).unwrap_or_else(|why| panic!("seed {seed} for {}: {why}", cpu.name));
+            changed[k] += 1;
+        }
+    }
+    assert!(changed.iter().all(|n| *n > 100), "{changed:?}");
 }
