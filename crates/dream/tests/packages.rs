@@ -600,6 +600,14 @@ fn programs_of_an_older_dream_are_repaired_and_only_their_imports_change() {
 }
 
 #[test]
+fn a_package_that_the_compiler_no_longer_brings_is_named_with_the_place_where_it_is() {
+    let p = Place::new("no-longer");
+    p.write("app/src/main.dream", "fn main() {}\n");
+    p.write("app/dream.toml", "[dependencies]\nsignals = \"0.1.0\"\n");
+    p.fails("app", &["check"], &["`signals` came with dream 0.1.1", "packages/signals", "v0.1.1", "dream fix"]);
+}
+
+#[test]
 fn calls_of_an_older_std_are_written_as_today() {
     let p = Place::new("calls");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/old");

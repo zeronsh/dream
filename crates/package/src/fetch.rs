@@ -1,7 +1,7 @@
 use crate::git::{Address, Commit, Repository};
 use crate::official::Official;
 use crate::version::Line;
-use crate::{Content, Source, Store, Version, name};
+use crate::{Content, DESCRIPTION, Source, Store, Version, name};
 use dream_base::content::hex;
 use dream_base::sha256::Digest;
 use std::path::{Component, Path, PathBuf};
@@ -24,6 +24,8 @@ pub fn version_in(tag: &str, name: &str) -> Option<Version> {
     Version::parse(rest.strip_prefix('v').unwrap_or(rest))
 }
 
+const NO_LONGER: &[(&str, &str)] = &[("signals", "0.1.1")];
+
 impl Newest {
     pub fn within(self, now: &Commit) -> Commit {
         if self.tag.is_none() && self.commit == *now { now.clone() } else { self.commit }
@@ -39,6 +41,9 @@ impl Fetcher {
     }
     pub fn official(&self, wanted: &str) -> Result<&'static Official, String> {
         self.official.iter().find(|o| o.name == wanted).ok_or_else(|| {
+            if let Some((_, last)) = NO_LONGER.iter().find(|n| n.0 == wanted) {
+                return format!("the package `{wanted}` came with dream {last} and no longer does; to go on using it, copy `packages/{wanted}` of https://github.com/zeronsh/dream at the tag v{last} to a folder of yours, write `{wanted} = {{ path = \"FOLDER\" }}` below `[dependencies]` in `{DESCRIPTION}`, and run `dream fix` and `dream trust --accept {wanted}`");
+            }
             let guess = name::near(wanted, self.official.iter().map(|o| o.name)).map_or(String::new(), |n| format!("; did you mean `{n}`?"));
             let all: Vec<String> = self.official.iter().map(|o| format!("`{}`", o.name)).collect();
             format!("no package `{wanted}` comes with the compiler{guess}; there are {}; others need `path` or `git`", if all.is_empty() { "none".into() } else { all.join(", ") })
