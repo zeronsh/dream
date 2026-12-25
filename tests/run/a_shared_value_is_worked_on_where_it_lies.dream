@@ -1,0 +1,121 @@
+use std.shared.{Shared, SharedError}
+
+@ordered
+struct Table {
+    next: u64 = 0
+    count: u32 = 0
+    most: u32 = 0
+    words: [u32; 64] = [3; 64]
+    bytes: [u8; 40] = [1; 40]
+}
+
+fn push(mut t: Table, x: u32) {
+    t.words[(t.next % 64) as usize] = x
+    t.next += 1
+}
+fn raise(mut t: Table, by: u32) { for i in 0..64 { t.words[i] = t.words[i] +% by *% (i as u32) } }
+fn sum(t: Table) -> u64 {
+    var all = 0u64
+    for w in t.words { all += w as u64 }
+    all
+}
+fn largest(t: Table) -> (u32, usize) {
+    var (most, at) = (0, 0)
+    for i in 0..64 { if t.words[i] > most { (most, at) = (t.words[i], i) } }
+    (most, at)
+}
+fn both(t: Table) -> u64 {
+    var (all, odd) = (0u64, 0u64)
+    for w in t.words { all += w as u64 }
+    for w in t.words { odd ^= w as u64 *% 31 }
+    all ^ odd
+}
+fn followed(t: Table) -> u32 {
+    var (at, seen) = (0usize, 0u32)
+    for _ in 0..20 {
+        seen = seen *% 7 +% t.words[at]
+        at = (t.words[at] % 64) as usize
+    }
+    seen
+}
+fn slide(mut t: Table) { for i in 1..64 { t.words[i] = t.words[i] +% t.words[i - 1] } }
+fn turn(mut t: Table) {
+    let last = t.words[63]
+    for i in 1..64 { t.words[64 - i] = t.words[63 - i] }
+    t.words[0] = last
+}
+fn note(mut t: Table) {
+    let (most, _) = largest(t)
+    t.most = most
+    t.count += 1
+    for i in 0..40 { t.bytes[i] = (most >> (i as u32 % 4 * 8)) as u8 ^ t.bytes[39 - i] }
+}
+fn small(mut t: Table, limit: u32) -> u32
+    fails SharedError
+{
+    var n = 0
+    for i in 0..64 {
+        if t.words[i] < limit { continue }
+        t.words[i] = t.words[i] % limit
+        n += 1
+        if n > 50 { fail Abandoned }
+    }
+    n
+}
+fn is_same(a: Table, b: Table) -> bool {
+    a.next == b.next &&
+        a.count == b.count &&
+        a.most == b.most &&
+        a.words[..] == b.words[..] &&
+        a.bytes[..] == b.bytes[..]
+}
+
+fn work(path: str)
+    needs Fs, Out
+    fails IoError, SharedError
+{
+    let shared = Shared.open(path, Table {})?
+    defer shared.close()
+    var own = Table {}
+    var differ = 0
+    for round in 0..200u32 {
+        for k in 0..round % 9 {
+            shared.change(|mut t| push(mut t, round * 1000 + k))?
+            push(mut own, round * 1000 + k)
+        }
+        shared.change(|mut t| raise(mut t, round))?
+        raise(mut own, round)
+        if shared.read(|t| sum(t))? != sum(own) { differ += 1 }
+        if shared.read(|t| largest(t))? != largest(own) { differ += 1 }
+        if shared.read(|t| both(t))? != both(own) { differ += 1 }
+        if shared.read(|t| followed(t))? != followed(own) { differ += 1 }
+        if round % 3 == 0 {
+            shared.change(|mut t| slide(mut t))?
+            slide(mut own)
+        }
+        if round % 4 == 1 {
+            shared.change(|mut t| turn(mut t))?
+            turn(mut own)
+        }
+        shared.change(|mut t| note(mut t))?
+        note(mut own)
+        let limit = 50_000 + round * 7919
+        let (a, b) = (try shared.change(|mut t| small(mut t, limit)?), try small(mut own, limit))
+        match (a, b) {
+            (Ok(x), Ok(y)) => if x != y { differ += 1 }
+            (Err(_), Err(_)) => {}
+            _ => differ += 1
+        }
+        if !shared.read(|t| is_same(t, own))? { differ += 1 }
+        let copy = shared.read(|t| t.words)?
+        if copy[..] != own.words[..] { differ += 1 }
+    }
+    Out.println("{differ} {own.next} {own.count} {own.most} {sum(own)}")
+}
+
+fn main()
+    needs Alloc, Fs, Out
+    fails IoError, SharedError
+{
+    Fs.with_temporary_dir(|folder| work("{folder}/table")?)?
+}

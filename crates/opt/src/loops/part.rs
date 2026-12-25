@@ -175,7 +175,7 @@ fn spoiled(f: &Function, n: &Nest, alias: &Alias, s: &mut Scev, l: LoopId, often
             None => same &= !n.defined_in(l, v),
         });
         match op {
-            Inst::Load(ty, _, _, mem) if same && !mem.has(Mem::VOLATILE) => {
+            Inst::Load(ty, _, _, mem) if same && !mem.has(Mem::VOLATILE | Mem::ONCE) => {
                 let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                 let loc = alias.loc(s, &a);
                 same = certain || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc));

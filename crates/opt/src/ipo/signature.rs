@@ -205,7 +205,7 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
         f.vals[args].iter().copied().enumerate().filter(move |(k, v)| same((*k, v))).map(|(_, v)| v)
     };
     for (bd, uses) in f.blocks.iter().zip(&mut uses) {
-        for &i in &bd.insts {
+        for (pos, &i) in bd.insts.iter().enumerate() {
             let op = f.insts[i].op;
             let mut seen = |v: Value, access: Option<(Value, bool)>| {
                 let Root::Param(k) = ptrs.root(v) else { return };
@@ -225,7 +225,7 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                 }
                 Inst::Addr { .. } => continue,
                 Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => {
-                    seen(s, Some((n, false)));
+                    seen(s, Some((n, false)).filter(|_| !crate::held::copies_what_others_change(f, bd.insts.get(pos + 1))));
                     seen(d, Some((n, true)));
                     continue;
                 }
@@ -246,13 +246,13 @@ fn promotable(cx: &ModCx, id: FuncId, f: &Function) -> Vec<(usize, Vec<Cell>)> {
             let Root::Param(k) = ptrs.root(p) else { continue };
             let k = k as usize;
             let at = ptrs.offset(p).map(|o| o + off as i64);
-            whole[k] = whole[k].filter(|_| at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= f.sig.params[k].deref as i64) && !m.has(Mem::VOLATILE) && (!written || f.sig.params[k].has(Param::NOALIAS))).map(|w| w || written);
+            whole[k] = whole[k].filter(|_| at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= f.sig.params[k].deref as i64) && !m.has(Mem::VOLATILE | Mem::ONCE) && (!written || f.sig.params[k].has(Param::NOALIAS))).map(|w| w || written);
             if let Some(at) = at.filter(|at| *at >= 0) {
                 uses.push(Use { param: k, bytes: bytes_at(at, ty.bytes() as i64), written });
             }
             let Some(cells) = &mut found[k] else { continue };
             let sig = &f.sig.params[k];
-            let fits = ty.bytes() <= Type::MAX_PASSED_BYTES && at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= sig.deref as i64) && !m.has(Mem::VOLATILE) && (!written || sig.has(Param::NOALIAS));
+            let fits = ty.bytes() <= Type::MAX_PASSED_BYTES && at.is_some_and(|o| o >= 0 && o + ty.bytes() as i64 <= sig.deref as i64) && !m.has(Mem::VOLATILE | Mem::ONCE) && (!written || sig.has(Param::NOALIAS));
             let clash = |c: &Cell| at.is_some_and(|o| (c.off as i64, c.ty) != (o, ty) && o < c.off as i64 + c.ty.bytes() as i64 && (c.off as i64) < o + ty.bytes() as i64);
             if !fits || cells.iter().any(clash) {
                 found[k] = None;
@@ -551,7 +551,7 @@ impl Edit<'_> {
                 }
                 Fate::Cells(cells) => {
                     let param = self.f.sig.params[k];
-                    let slot = self.f.slots.push(SlotData { size: param.deref, align_log2: param.align_log2 });
+                    let slot = self.f.slots.push(SlotData { size: param.deref, align_log2: param.align_log2, lent: false });
                     slots[k] = Some(slot);
                     let at = self.leaf(Inst::SlotAddr(slot, 0));
                     self.repl.insert(p, at);

@@ -22,6 +22,20 @@ fn exercise(folder: str)
     Out.println("{mapped.read_from(19_997, mut some)} {some:?}")
     Out.println("{mapped.read_from(20_000, mut some)} {mapped.read_from(usize.MAX, mut some)}")
     Out.println("{mapped.load().len} {mapped.read_text()?.char_count()}")
+    var (sum, halves, most, last) = (0u64, 0u64, 0u8, 0)
+    for i in 0..mapped.len {
+        let byte = mapped.at(i)
+        sum += byte as u64
+        if byte > most { (most, last) = (byte, i) }
+    }
+    for i in 0..mapped.len / 2 {
+        halves += mapped.at(2 * i) as u64 | mapped.at(2 * i + 1) as u64 << 8
+    }
+    var (again, pairs) = (0u64, 0u64)
+    let all = mapped.load()
+    for b in all { again += b as u64 }
+    for i in 0..all.len / 2 { pairs += all[2 * i] as u64 | all[2 * i + 1] as u64 << 8 }
+    Out.println("{sum == again} {halves == pairs} {most} {last} {mapped.at(mapped.len - 1)}")
 
     Fs.save("{folder}/broken", [0xffu8; 10])?
     let other = Fs.open("{folder}/broken")?

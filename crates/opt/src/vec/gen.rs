@@ -33,6 +33,7 @@ pub(super) struct Gen<'a> {
     block_masks: FxHashMap<(Block, u32), Option<Parts>>,
     edge_masks: FxHashMap<(Block, Block, u32), Option<Parts>>,
     group_loads: FxHashMap<(u32, u32), Value>,
+    bits_loaded: FxHashMap<InstId, Parts>,
     ivs: FxHashMap<(Value, Type), Parts>,
     red_acc: Vec<Acc>,
     sums: Vec<(Value, Value)>,
@@ -373,8 +374,18 @@ impl Gen<'_> {
         let at = self.body.iter().rposition(|x| *x == i).filter(|_| !self.in_pre)?;
         let piece = ty.scalar().vec(to);
         let insts: Vec<InstId> = (0..ty.lanes() / to).map(|k| self.f.make_inst(Inst::Load(piece, p, off + (k * piece.bytes()) as i32, mem), &[piece], self.span)).collect();
-        self.body.splice(at..at, insts.iter().copied());
-        Some(insts.into_iter().map(|i| self.f.insts[i].first).collect())
+        let pieces: Parts = insts.iter().map(|i| self.f.insts[*i].first).collect();
+        if !mem.has(Mem::ONCE) {
+            self.body.splice(at..at, insts);
+            return Some(pieces);
+        }
+        let after = self.body.split_off(at);
+        self.body.extend(insts);
+        self.emit(|e| widen::regroup(e, pieces.clone(), ty.lanes()));
+        let joined = self.body.pop().unwrap();
+        self.f.insts[i].op = self.f.insts[joined].op;
+        self.body.extend(after);
+        Some(pieces)
     }
     fn sink_steps(&mut self, blocks: &[Block]) -> Vec<InstId> {
         let steps: Vec<Value> = self.phis.iter().map(|x| x.next).filter(|v| !self.f.ty(*v).is_vector()).collect();
@@ -530,7 +541,11 @@ impl Gen<'_> {
             }
             Inst::Cast(CastOp::Trunc, _, a) => self.lowest_bits(a, w, Cc::Ne),
             Inst::Load(..) => {
-                let bytes = self.load_vec(i);
+                let bytes = match self.bits_loaded.get(&i) {
+                    Some(known) => known.clone(),
+                    None => self.load_vec(i),
+                };
+                self.bits_loaded.insert(i, bytes.clone());
                 let zero = self.splat_const(Type::I8, lanes, 0);
                 bytes.into_iter().map(|x| self.ins(Inst::Cmp(Cc::Ne, x, zero))).collect()
             }
@@ -1958,6 +1973,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         block_masks: FxHashMap::default(),
         edge_masks: FxHashMap::default(),
         group_loads: FxHashMap::default(),
+        bits_loaded: FxHashMap::default(),
         ivs: FxHashMap::default(),
         red_acc: vec![Acc::default(); p.reds.len()],
         sums: vec![],

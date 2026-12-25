@@ -277,7 +277,7 @@ impl Again {
                 Inst::Bin(op, a, b) if f.ty(a) != Type::B1 => Key { kind: Kind::Bin, what: op as u64, of: self.pair(a, b) },
                 Inst::Cast(op, to, a) => Key { kind: Kind::Cast, what: two(op as u32, to.0 as u32), of: self.name(a) as u64 },
                 Inst::Addr { base, index, scale, disp } => Key { kind: Kind::Addr, what: two(scale, disp as u32), of: self.pair(base, index) },
-                Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => Key { kind: Kind::Load, what: two(ty.0 as u32, off as u32), of: two(self.name(p), self.writes) },
+                Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE | Mem::ONCE) => Key { kind: Kind::Load, what: two(ty.0 as u32, off as u32), of: two(self.name(p), self.writes) },
                 op => {
                     if op.has_effect() && !matches!(op, Inst::Assume(_) | Inst::Valid(..)) {
                         self.write();

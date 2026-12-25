@@ -803,7 +803,7 @@ impl Renamer<'_> {
     fn block(&mut self, b: Block, phis: &[Vec<(u32, Value)>]) {
         let insts = std::mem::take(&mut self.e.f.blocks[b].insts);
         self.e.out = Vec::with_capacity(insts.len());
-        for i in insts {
+        for (pos, &i) in insts.iter().enumerate() {
             let repl = std::mem::take(&mut self.repl);
             self.e.f.map_operands(i, |v| match repl.get(v.0 as usize) {
                 Some(r) if r.is_some() => *r,
@@ -844,7 +844,8 @@ impl Renamer<'_> {
                     let (pd, ps) = (self.promoted(d), self.promoted(s));
                     if pd || ps {
                         let len = self.e.f.as_iconst(n).unwrap_or(0) as u32;
-                        self.copy(d, s, len, align, pd, ps);
+                        let flags = if crate::held::copies_what_others_change(self.e.f, insts.get(pos + 1)) { Mem::ONCE } else { 0 };
+                        self.copy((d, s, len), Mem { align_log2: align, flags, alias: AliasId::NONE }, pd, ps);
                         continue;
                     }
                 }
@@ -913,7 +914,7 @@ impl Renamer<'_> {
         }
     }
 
-    fn copy(&mut self, d: Value, s: Value, len: u32, align: u8, pd: bool, ps: bool) {
+    fn copy(&mut self, (d, s, len): (Value, Value, u32), Mem { align_log2: align, flags, .. }: Mem, pd: bool, ps: bool) {
         let (db, sb) = (self.offset(d), self.offset(s));
         let shape = if ps { self.cells(s, 0, len) } else { self.cells(d, 0, len) };
         let from = if ps { sb } else { db };
@@ -926,7 +927,7 @@ impl Renamer<'_> {
                     (rel, self.value(c.var), written)
                 } else {
                     let known = align.min(rel.trailing_zeros().min(5) as u8);
-                    let mem = Mem { align_log2: known, flags: 0, alias: AliasId::NONE };
+                    let mem = Mem { align_log2: known, flags, alias: AliasId::NONE };
                     (rel, self.e.emit(Inst::Load(c.ty, s, rel as i32, mem)), true)
                 }
             })

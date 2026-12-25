@@ -249,7 +249,32 @@ pub struct Memory {
     written: Vec<(u32, usize, usize)>,
     growing: u32,
     children: Vec<bool>,
+    fleeting: Option<Fleeting>,
 }
+
+struct Fleeting {
+    alloc: usize,
+    by: u8,
+    at: std::ops::Range<usize>,
+    only: Vec<u32>,
+    changed: Vec<u8>,
+    last_seen: Vec<u8>,
+    reads: Vec<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shows<'a> {
+    AnotherEachTime,
+    Always(&'a [u8]),
+    Only(&'a [u32]),
+    AnotherAt(usize, u8),
+}
+
+pub fn another(was: u8, by: u8) -> u8 {
+    was.wrapping_mul(5).wrapping_add(by) | 1
+}
+pub const ANOTHER: u8 = 0x35;
+pub const ANY_READ: u32 = u32::MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -262,7 +287,7 @@ impl Memory {
         self.next += places;
     }
     pub fn new(limit: u64, narrow: bool) -> Memory {
-        Memory { narrow, starts: BTreeMap::new(), low: NARROW_DATA as u64, high: NARROW_INPUTS as u64, allocs: Table::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, written: vec![], growing: 0, children: vec![] }
+        Memory { narrow, starts: BTreeMap::new(), low: NARROW_DATA as u64, high: NARROW_INPUTS as u64, allocs: Table::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, written: vec![], growing: 0, children: vec![], fleeting: None }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -634,6 +659,44 @@ impl Memory {
         self.locate(p, 0, len, align_log2).map(|_| ())
     }
 
+    pub fn is_shared(&mut self, p: &impl Pointer, len: u64, shows: Shows) -> Res<()> {
+        let (alloc, _) = self.locate(p, 0, len, 0)?;
+        let none = vec![0; len as usize];
+        let changed = if let Shows::Always(seen) = shows { seen.to_vec() } else { none.clone() };
+        let only = if let Shows::Only(which) = shows { which.to_vec() } else { vec![ANY_READ; len as usize] };
+        let (at, by) = match shows {
+            Shows::AnotherEachTime => (0..len as usize, ANOTHER),
+            Shows::AnotherAt(byte, by) => (byte..byte + 1, by),
+            _ => (0..0, 0),
+        };
+        self.fleeting = Some(Fleeting { alloc, by, at, only, changed, last_seen: none, reads: vec![0; len as usize] });
+        Ok(())
+    }
+    pub fn seen(&mut self) -> (Vec<u8>, Vec<u32>) {
+        self.fleeting.take().map_or((vec![], vec![]), |x| (x.last_seen, x.reads))
+    }
+    fn change_after(&mut self, ix: usize, at: usize, n: usize, bytes: &mut [u8], undef: &mut [u8]) {
+        let Some(x) = self.fleeting.as_mut().filter(|x| x.alloc == ix) else { return };
+        for k in 0..n {
+            let now = &mut x.changed[at + k];
+            bytes[k] ^= *now;
+            if x.only[at + k] != ANY_READ && x.only[at + k] != x.reads[at + k] {
+                undef[k] = 0xff;
+            }
+            if x.at.contains(&(at + k)) {
+                x.last_seen[at + k] = *now;
+                *now = another(*now, x.by);
+            }
+            x.reads[at + k] += 1;
+        }
+    }
+    fn is_changed_by_others(&mut self, ix: usize, at: usize, n: usize) {
+        if let Some(x) = self.fleeting.as_mut().filter(|x| x.alloc == ix) {
+            (at..at + n).filter(|k| x.at.contains(k)).for_each(|k| x.changed[k] = 0x5b);
+            x.reads[at..at + n].iter_mut().for_each(|n| *n = (*n).max(1));
+        }
+    }
+
     pub fn load(&mut self, ty: Type, p: &impl Pointer, off: i64, align_log2: u8, ahead: bool) -> Res<Val> {
         let n = ty.bytes() as usize;
         let (id, at) = self.locate(p, off, n as u64, align_log2)?;
@@ -644,14 +707,23 @@ impl Memory {
         let a = &self.allocs.all[id];
         let lane = if ty.is_float() { ty.scalar_bytes() } else { 0 };
         self.split_nan |= !a.nans.is_empty() && nans_among(a, at, n).any(|(o, size)| size != lane || o < at as u32 || (o - at as u32) % size != 0);
+        let mut hidden = None;
         let mut v = Val::from_bytes(ty, &a.data[at..at + n]);
+        if self.fleeting.is_some() {
+            let (mut bytes, mut undef) = (a.data[at..at + n].to_vec(), a.undef[at..at + n].to_vec());
+            self.change_after(id, at, n, &mut bytes, &mut undef);
+            v = Val::from_bytes(ty, &bytes);
+            hidden = Some(undef);
+        }
+        let a = &self.allocs.all[id];
+        let undef = hidden.as_deref().unwrap_or(&a.undef[at..at + n]);
         if ahead && Self::contested(a, &self.tags, at, n, prov) {
             v.undef = Val::from_bytes(ty, &[0xff; Type::MAX_BYTES as usize][..n]).w;
             self.loaded_undefined = true;
             return Ok(v);
         }
-        if a.undef[at..at + n].iter().any(|u| *u != 0) {
-            v.undef = Val::from_bytes(ty, &a.undef[at..at + n]).w;
+        if undef.iter().any(|u| *u != 0) {
+            v.undef = Val::from_bytes(ty, undef).w;
             self.loaded_undefined = true;
         }
         if ty.scalar() == Type::B1 {
@@ -682,6 +754,10 @@ impl Memory {
                 (bytes[k], undef[k]) = (a.data[at + k], a.undef[at + k]);
             }
         }
+        if self.fleeting.is_some() {
+            let inside = n.min(a.data.len() - at);
+            self.change_after(ix, at, inside, &mut bytes[..inside], &mut undef[..inside]);
+        }
         let mut v = Val::from_bytes(ty, &bytes[..n]);
         v.undef = Val::from_bytes(ty, &undef[..n]).w;
         self.loaded_undefined = true;
@@ -697,7 +773,7 @@ impl Memory {
             }
             self.touch_changing(ix, at, n, p.prov, Access::Read, &|_| true)?;
         }
-        if !self.allocs.all[ix].nans.is_empty() {
+        if !self.allocs.all[ix].nans.is_empty() || self.fleeting.is_some() {
             return self.load(ty, &p, off, align_log2, ahead).map(|v| v.small());
         }
         let a = &self.allocs.all[ix];
@@ -729,6 +805,7 @@ impl Memory {
             let changed = (word_of(&a.data[at..at + n]) ^ v.w) | (word_of(&a.undef[at..at + n]) ^ v.undef);
             self.touch_changing(ix, at, n, p.prov, Access::Write, &|k| changed >> (8 * k) & 0xff != 0)?;
         }
+        self.is_changed_by_others(ix, at, n);
         let a = &mut self.allocs.all[ix];
         put_word(&mut a.data[at..at + n], v.w);
         put_word(&mut a.undef[at..at + n], v.undef);
@@ -752,6 +829,7 @@ impl Memory {
         } else {
             self.touch(id, at, n, prov, Access::Write)?;
         }
+        self.is_changed_by_others(id, at, n);
         let a = &mut self.allocs.all[id];
         a.data[at..at + n].copy_from_slice(&data[..n]);
         a.undef[at..at + n].copy_from_slice(&undef[..n]);
@@ -795,9 +873,11 @@ impl Memory {
         self.touch(sid, s, n, src.small().prov, Access::Read)?;
         self.touch(did, d, n, dst.small().prov, Access::Write)?;
         let a = &self.allocs.all[sid];
-        let (data, undef) = (a.data[s..s + n].to_vec(), a.undef[s..s + n].to_vec());
+        let (mut data, mut undef) = (a.data[s..s + n].to_vec(), a.undef[s..s + n].to_vec());
         let provs: Vec<(u32, u32)> = a.provs.range(s as u32..(s + n) as u32).filter(|(o, _)| **o as usize + word as usize <= s + n).map(|(o, t)| (*o, *t)).collect();
         let nans: Vec<(u32, u32)> = nans_among(a, s, n).collect();
+        self.change_after(sid, s, n, &mut data, &mut undef);
+        self.is_changed_by_others(did, d, n);
         let a = &mut self.allocs.all[did];
         a.data[d..d + n].copy_from_slice(&data);
         a.undef[d..d + n].copy_from_slice(&undef);
@@ -820,6 +900,7 @@ impl Memory {
         let (id, d) = self.locate(dst, 0, len, align_log2)?;
         let n = len as usize;
         self.touch(id, d, n, dst.small().prov, Access::Write)?;
+        self.is_changed_by_others(id, d, n);
         let a = &mut self.allocs.all[id];
         a.data[d..d + n].fill(byte.w as u8);
         a.undef[d..d + n].fill(byte.undef as u8);
@@ -868,7 +949,11 @@ impl Memory {
         if p.undef[xa..xa + n].iter().chain(&q.undef[ya..ya + n]).any(|u| *u != 0) {
             return Ok(None);
         }
-        Ok(Some(p.data[xa..xa + n].cmp(&q.data[ya..ya + n])))
+        let [mut x, mut y] = [&p.data[xa..xa + n], &q.data[ya..ya + n]].map(<[u8]>::to_vec);
+        let mut undef = vec![0; n];
+        self.change_after(xi, xa, n, &mut x, &mut undef);
+        self.change_after(yi, ya, n, &mut y, &mut undef);
+        Ok(undef.iter().all(|u| *u == 0).then(|| x.cmp(&y)))
     }
     pub fn peek(&self, p: u64, len: u64) -> Res<(Vec<u8>, Vec<u8>)> {
         let (id, at) = self.locate(&Val::ptr(p), 0, len, 0)?;

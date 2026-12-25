@@ -198,6 +198,15 @@ fn index_range(f: &Function, cfg: &Cfg, index: Value, b: Block) -> Option<(u64, 
     }
     (!known.is_empty() && known.umax <= FARTHEST_INDEX).then_some((known.umin, known.umax))
 }
+fn made_small(f: &Function, v: Value) -> Fact {
+    let ty = f.ty(v);
+    let constant = |k: Value| f.as_iconst(k).map(|k| Fact::constant(ty, k as u64));
+    match f.def_inst(v) {
+        Some(Inst::Bin(o @ (BinOp::URem | BinOp::And | BinOp::LShr), _, k)) => constant(k).map_or(Fact::top(ty), |k| Fact::bin(o, ty, &Fact::top(ty), &k)),
+        _ => Fact::top(ty),
+    }
+}
+
 fn guarded(f: &Function, cfg: &Cfg, v: Value, b: Block, onto: Option<Block>, moved: &mut Vec<(Cc, i64, u64)>) -> Fact {
     let ty = f.ty(v);
     if let Some(k) = f.as_iconst(v) {
@@ -207,8 +216,8 @@ fn guarded(f: &Function, cfg: &Cfg, v: Value, b: Block, onto: Option<Block>, mov
         Some(Inst::Cast(CastOp::Zext, _, x)) if Fact::tracks(f.ty(x)) => Some(x),
         _ => None,
     };
-    let mut wide = Fact::top(ty);
-    let mut inner = narrow.map(|x| Fact::top(f.ty(x)));
+    let mut wide = made_small(f, v);
+    let mut inner = narrow.map(|x| made_small(f, x));
     let mut learn = |from: Block, to: Block| {
         if let Term::Br { cond, then, els, .. } = &f.blocks[from].term
             && then.block != els.block
@@ -288,7 +297,7 @@ impl Memory<'_> {
                 let i = self.f.blocks[b].insts[k];
                 self.homes[i.0 as usize] = b;
                 match self.f.insts[i].op {
-                    Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => {
+                    Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE | Mem::ONCE) => {
                         self.loc(b, p, off, ty, m, true);
                     }
                     Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => {
@@ -379,7 +388,7 @@ impl Memory<'_> {
         let len = |f: &Function, n: Value| f.as_iconst(n).map_or(UNBOUNDED / 2, |n| n as u64);
         let bulk = |m: &Self, p: Value, n: u64| m.ptrs.place(m.f, p, 0, n, Mem::align(1));
         let e = match op {
-            Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => match self.ids.get(&(p, off as i64, ty.bytes() as u64)) {
+            Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => match self.ids.get(&(p, off as i64, ty.bytes() as u64)).filter(|_| !m.has(Mem::ONCE)) {
                 Some(&l) => Event::Load(l, i),
                 None => {
                     let place = self.ptrs.place(self.f, p, off as i64, ty.bytes() as u64, m);

@@ -293,7 +293,7 @@ pub struct Fx<'a, 'c> {
     pub made_in_branches: Vec<MadeInBranch>,
     pub keeps_next_ways: bool,
     pub suspends: crate::machine::Suspends,
-    pub apart: u8,
+    pub apart: u16,
     pub in_memory: bool,
     pub starts_over: bool,
     pub ends_program: bool,

@@ -49,7 +49,7 @@ impl FnCtx<'_> {
     }
     fn mem(&self, m: Mem) -> String {
         let mut s = format!(" align {}", 1u32 << m.align_log2);
-        for (bit, n) in [(Mem::VOLATILE, " volatile"), (Mem::INVARIANT, " invariant"), (Mem::DEREF, " deref"), (Mem::NONTEMPORAL, " nontemporal"), (Mem::APART, " apart"), (Mem::AHEAD, " ahead"), (Mem::HEADER, " header"), (Mem::PLAIN, " plain")] {
+        for (bit, n) in [(Mem::VOLATILE, " volatile"), (Mem::INVARIANT, " invariant"), (Mem::DEREF, " deref"), (Mem::NONTEMPORAL, " nontemporal"), (Mem::APART, " apart"), (Mem::AHEAD, " ahead"), (Mem::HEADER, " header"), (Mem::PLAIN, " plain"), (Mem::ONCE, " once")] {
             if m.has(bit) {
                 s += n;
             }
@@ -226,7 +226,7 @@ pub fn function(m: Option<&Module>, fname: &str, f: &Function) -> String {
     };
     let _ = writeln!(o, "func @{}({}){}{} {{", name(fname), ps.join(", "), sig_tail(&f.sig), attrs(&f.attrs));
     for (s, d) in f.slots.iter_enumerated() {
-        let _ = writeln!(o, "  slot {s} {} align {}", d.size, 1u32 << d.align_log2);
+        let _ = writeln!(o, "  slot {s} {} align {}{}", d.size, 1u32 << d.align_log2, if d.lent { " lent" } else { "" });
     }
     for (a, d) in f.alias.iter_enumerated() {
         let _ = write!(o, "  alias {a} domain {}", d.domain);

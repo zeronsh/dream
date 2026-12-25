@@ -7,11 +7,13 @@ wasi tests/guide/files.dream: Proc
 wasi tests/guide/foreign.dream: functions of C
 wasi tests/guide/program.dream: Proc
 wasi tests/guide/shaders.dream: a graphics card
+wasi tests/run/a_byte_beyond_a_mapped_file.dream: what a page cannot do
 wasi tests/run/a_callback_runs_on_another_thread.dream: threads
 wasi tests/run/a_connection_within_almost_a_second.dream: Net
 wasi tests/run/a_crowd_at_one_lock.dream: threads
 wasi tests/run/a_limit_of_an_answer_longer_than_the_system_counts.dream: Net
 wasi tests/run/a_scope_of_threads_is_passed_on.dream: threads
+wasi tests/run/a_shared_value_is_worked_on_where_it_lies.dream: what a page cannot do
 wasi tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move between cores
 wasi tests/run/a_thread_beside_a_callback_that_fails.dream: threads
 wasi tests/run/a_thread_reads_a_text_while_an_earlier_task_is_waited_for.dream: threads
@@ -63,11 +65,13 @@ web tests/guide/foreign.dream: functions of C
 web tests/guide/program.dream: In, Proc
 web tests/programs/adapter_array.dream: In
 web tests/programs/anagrams.dream: In
+web tests/run/a_byte_beyond_a_mapped_file.dream: Fs
 web tests/run/a_callback_runs_on_another_thread.dream: threads
 web tests/run/a_crowd_at_one_lock.dream: threads
 web tests/run/a_file_never_takes_the_place_of_a_closed_stream.dream: Fs, In
 web tests/run/a_question_to_a_lock_that_fails.dream: Fs
 web tests/run/a_scope_of_threads_is_passed_on.dream: threads
+web tests/run/a_shared_value_is_worked_on_where_it_lies.dream: Fs
 web tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move between cores
 web tests/run/a_thread_beside_a_callback_that_fails.dream: threads
 web tests/run/a_thread_reads_a_text_while_an_earlier_task_is_waited_for.dream: threads

@@ -1735,7 +1735,8 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 Def::Inst(i, 0) if self.inside(v) => match f.insts[i].op {
                     Inst::Load(..) => {
                         let m = p.mem[&i];
-                        return (m.stride != 0 && !m.masked && self.unconditional(p, m.block) && m.ty != Type::B1).then_some(chain);
+                        let alone = !m.mem.has(Mem::ONCE) || chain.iter().all(|v| self.users.get(v).is_some_and(|u| u.len() == 1));
+                        return (alone && m.stride != 0 && !m.masked && self.unconditional(p, m.block) && m.ty != Type::B1).then_some(chain);
                     }
                     Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, a) if f.ty(a) != Type::B1 => chain.push(a),
                     Inst::Bin(BinOp::And | BinOp::Add | BinOp::Shl | BinOp::LShr, a, b) if f.as_iconst(b).is_some() && changed == 0 => {

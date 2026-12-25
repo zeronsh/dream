@@ -203,7 +203,7 @@ pub(super) fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Turns> {
 }
 
 fn together(a: Mem, b: Mem) -> Mem {
-    if { a.alias } == { b.alias } && { a.flags } == { b.flags } { Mem { align_log2: a.align_log2.min(b.align_log2), ..a } } else { unclaimed(a) }
+    if { a.alias } == { b.alias } && { a.flags } == { b.flags } { Mem { align_log2: a.align_log2.min(b.align_log2), ..a } } else { unclaimed(a).with(b.flags & Mem::ONCE) }
 }
 
 fn keep_their_order(f: &Function, alias: &Alias, all: &[Access]) -> Option<()> {

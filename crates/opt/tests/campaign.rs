@@ -269,3 +269,49 @@ fn generated_scanners_go_from_state_to_state_without_a_test() {
     }
     assert!(direct > 200 && trapped > 20 && returned > 300, "{direct} split, {trapped} trapped, {returned} returned");
 }
+
+#[test]
+fn memory_that_others_change_is_read_once() {
+    let many = setting("DREAM_FUZZ", 6000);
+    let from = setting("DREAM_FUZZ_FROM", 0);
+    for (name, c) in [("kernels", kernels(from, many)), ("programs", programs(from, many)), ("laws", Campaign::laws(from, many)), ("rings", Campaign::rings(from, many)), ("tangles", Campaign::tangles(from, many))] {
+        let checked = std::sync::atomic::AtomicU64::new(0);
+        c.expect_clean(&|c| {
+            let is_checked = check_reads_once(c, &|m| {
+                optimize(m, &Opts { verify: true, ..Opts::from_env() });
+            })?;
+            checked.fetch_add(is_checked as u64, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        });
+        let checked = checked.into_inner();
+        eprintln!("{name}: {checked} of {many} read no byte twice");
+        assert!(checked > many / 50, "{name}: {checked}");
+    }
+}
+
+#[test]
+fn work_on_a_lent_copy_is_done_in_place() {
+    let many = setting("DREAM_FUZZ", 600);
+    let from = setting("DREAM_FUZZ_FROM", 0);
+    let in_place = std::sync::atomic::AtomicU64::new(0);
+    let c = |c: &dream_interp::fuzz::Case| {
+        let c = on_a_lent_copy(c);
+        let optimized = |m: &mut dream_ir::Module| _ = optimize(m, &Opts { verify: true, ..Opts::from_env() });
+        check_transform(&c, &optimized)?;
+        if check_reads_once(&c, &optimized)? {
+            let mut m = c.module.clone();
+            optimized(&mut m);
+            let copies = |m: &dream_ir::Module| m.bodies[c.entry].as_ref().unwrap().slots.iter().any(|s| s.lent);
+            in_place.fetch_add(!copies(&m) as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    };
+    let mut before = 0;
+    for (name, all) in [("kernels", kernels(from, many)), ("programs", programs(from, many)), ("rings", Campaign::rings(from, many)), ("tangles", Campaign::tangles(from, many))] {
+        all.expect_clean(&c);
+        let now = in_place.load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("{name}: {} of {many} in place", now - before);
+        before = now;
+    }
+    assert!(before > many / 10, "{before}");
+}

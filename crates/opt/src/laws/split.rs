@@ -116,7 +116,7 @@ pub fn lanes(f: &mut Function, site: &Site, k: u32) -> Vec<Vec<Slot>> {
     let at = bounds(f, site, k as i64);
     let others = site.others(f);
     let types: Vec<Vec<Type>> = site.reds.iter().map(|r| r.at.iter().map(|p| f.ty(at.entry[*p])).collect()).collect();
-    let slots: Vec<Vec<Slot>> = types.iter().map(|ts| ts.iter().map(|t| f.slots.push(SlotData { size: k * t.bytes(), align_log2: LANE_ALIGN })).collect()).collect();
+    let slots: Vec<Vec<Slot>> = types.iter().map(|ts| ts.iter().map(|t| f.slots.push(SlotData { size: k * t.bytes(), align_log2: LANE_ALIGN, lent: false })).collect()).collect();
     let mut e = Emit::new(f, span);
     let known: Vec<Option<Vec<Value>>> = site.reds.iter().zip(&types).map(|(r, ts)| identity(&mut e, r, ts)).collect();
     e.append_to(at.first);

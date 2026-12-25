@@ -200,7 +200,7 @@ fn readers(f: &Function, cfg: &Cfg, pointers: &Pointers) -> Vec<Held> {
                     if let Some(s) = whose(to) {
                         let place = range(s, 0, size).filter(|_| s.index.is_none());
                         let held = &mut slots[s.slot.0 as usize];
-                        held.is_lost |= place.is_none() || whose(from).is_some_and(|x| x.slot == s.slot);
+                        held.is_lost |= place.is_none() || whose(from).is_some_and(|x| x.slot == s.slot) || crate::held::copies_what_others_change(f, insts.get(pos + 1));
                         held.copies.push(Copied { at: i, block: b, pos, from, to: place.unwrap_or(Range::ALL), align_log2 });
                     }
                 }

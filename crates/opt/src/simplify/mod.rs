@@ -61,6 +61,7 @@ pub struct Simplifier<'a> {
     late: bool,
     changed: bool,
     cfg_changed: bool,
+    copies_what_others_change: bool,
 }
 
 fn numbers(from: Type, to: Type) -> bool {
@@ -133,6 +134,7 @@ impl<'a> Simplifier<'a> {
             late,
             changed: false,
             cfg_changed: false,
+            copies_what_others_change: false,
             f,
         }
     }
@@ -385,10 +387,11 @@ impl<'a> Simplifier<'a> {
         let insts = std::mem::take(&mut self.f.blocks[b].insts);
         self.out.reserve(insts.len());
         let mut stopped = false;
-        for &i in &insts {
+        for (pos, &i) in insts.iter().enumerate() {
             if self.f.insts[i].op == Inst::Nop {
                 continue;
             }
+            self.copies_what_others_change = crate::held::copies_what_others_change(self.f, insts.get(pos + 1));
             self.span = self.f.spans[i];
             if let Flow::Stop = self.visit(i) {
                 stopped = true;
@@ -608,6 +611,11 @@ impl<'a> Simplifier<'a> {
             }
             Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) if self.k(n) == Some(1) => {
                 let v = self.load(Type::I8, s);
+                if self.copies_what_others_change
+                    && let Some(Inst::Load(.., m)) = self.out.last().map(|i| &mut self.f.insts[*i].op)
+                {
+                    m.flags |= Mem::ONCE;
+                }
                 let (p, off) = self.address(d, 0);
                 self.changed = true;
                 self.update(i, Inst::Store(v, p, off, Mem::align(1)))

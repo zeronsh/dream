@@ -402,7 +402,7 @@ impl Mender<'_> {
             _ => {
                 let slot = *self.slot_of.entry(v).or_insert_with(|| {
                     let bytes = f.ty(v).bytes().max(4);
-                    let s = f.slots.push(dream_ir::SlotData { size: bytes, align_log2: bytes.trailing_zeros() as u8 });
+                    let s = f.slots.push(dream_ir::SlotData { size: bytes, align_log2: bytes.trailing_zeros() as u8, lent: false });
                     self.slots.push((v, s));
                     s
                 });

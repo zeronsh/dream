@@ -1,0 +1,27 @@
+use std.os.Mapped
+
+fn first(m: Mapped) -> u8
+    ensures result == m.at(0)
+{
+    m.at(0)
+}
+
+fn chosen(m: Mapped, xs: [u8]) -> u8
+    requires (m.at(0) as usize) < xs.len
+{
+    let i = m.at(0) as usize
+    xs[i]
+}
+
+fn judged(m: Mapped) -> u8 {
+    if m.len == 0 || m.at(0) >= 3 { return 0 }
+    chosen(m, "abc".bytes())
+}
+
+fn main()
+    needs Out
+{
+    let m = Mapped.none()
+    Out.println("{judged(m)} {first(m)}")
+    m.close()
+}

@@ -3156,6 +3156,10 @@ impl Mapped {
         let at = check(sys.map_file(file.fd as usize, len, whole && len <= MOST_AT_ONCE))?
         Mapped { at: int_to_ptr<u8>(at), len }
     }
+    @inline
+    pub fn at(self, index: usize) -> u8 {
+        addr_of(slice_from_raw(self.at, self.len)[index]).load_held()
+    }
     pub fn read_from(self, from: usize, mut into: [u8]) -> usize
         ensures result <= into.len
     {

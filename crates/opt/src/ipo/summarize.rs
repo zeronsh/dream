@@ -130,6 +130,7 @@ fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summ
                 _ => true,
             };
             match op {
+                Inst::Load(.., m) if m.has(Mem::ONCE) => (s.io, s.reads) = (true, Touch::Anything),
                 Inst::Load(_, p, _, m) if !m.has(Mem::VOLATILE) => s.reads = s.reads.union(touch(ptrs, p, false)),
                 Inst::Store(_, p, _, m) if !m.has(Mem::VOLATILE) => s.writes = s.writes.union(touch(ptrs, p, true)),
                 Inst::MaskLoad(_, _, p, ..) => s.reads = s.reads.union(touch(ptrs, p, false)),

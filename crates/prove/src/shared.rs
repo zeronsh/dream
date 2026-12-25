@@ -655,7 +655,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | ThreadPtr | OwnPlaceOfThread | WatchTable | CoverTable | PowersTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | CpuFeatures | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | HeldLoad | VolatileStore | Fence | FenceOf | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | ThreadPtr | OwnPlaceOfThread | WatchTable | CoverTable | PowersTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | CpuFeatures | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 
@@ -676,7 +676,7 @@ fn touch(op: Intrinsic) -> Touch {
     use Intrinsic::*;
     match op {
         AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileStore | Syscall | Privileged | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | Machine | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem => Touch::Acts,
-        AtomicLoad | AtomicPeek | AtomicObserve | VolatileLoad | RefPlace | ThreadPtr | OwnPlaceOfThread | WatchTable | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | ServiceData => Touch::Varies,
+        AtomicLoad | AtomicPeek | AtomicObserve | VolatileLoad | HeldLoad | RefPlace | ThreadPtr | OwnPlaceOfThread | WatchTable | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | ServiceData => Touch::Varies,
         PtrStore | PtrCopy | PtrMove | PtrSet | SimdStore => Touch::Writes,
         PtrLoad | PtrPeek | PtrEqBytes | PtrCmpBytes | SimdLoad => Touch::Reads,
         _ => Touch::Nothing,

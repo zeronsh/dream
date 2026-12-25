@@ -89,7 +89,7 @@ pub fn shared(f: &Function, all: &[InstId], align_log2: u8) -> Mem {
     });
     let one = mems.reduce(|a, b| {
         let (x, y) = (a.alias, b.alias);
-        Mem { flags: a.flags & b.flags, alias: if x == y { x } else { AliasId::NONE }, ..a }
+        Mem { flags: Mem::claims_of_both(a.flags, b.flags), alias: if x == y { x } else { AliasId::NONE }, ..a }
     });
     Mem { align_log2, ..one.unwrap() }
 }
@@ -176,7 +176,9 @@ impl Joiner<'_> {
             }
             return Some(freed - 1 + self.gain(&a, depth + 1, changed)? + self.gain(&b, depth + 1, changed)?);
         }
-        self.loaded(lanes).map(|_| freed - 1)
+        let all = self.loaded(lanes)?;
+        let read_once = |i: &InstId| matches!(self.f.insts[*i].op, Inst::Load(.., m) if m.has(Mem::ONCE));
+        (freed as usize == lanes.len() || !all.iter().any(read_once)).then_some(freed - 1)
     }
     fn chosen(&self, lanes: &[Value]) -> Option<(Value, Vec<Value>, Vec<Value>)> {
         let one = |v: &Value| if let Some(Inst::Select(c, a, b)) = self.f.def_inst(*v) { Some((c, a, b)) } else { None };

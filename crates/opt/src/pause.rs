@@ -496,7 +496,7 @@ impl<'a> Split<'a> {
     fn first(&self, again: FuncId) -> Function {
         let mut f = self.f.clone();
         f.slots = IndexVec::new();
-        let slot = f.slots.push(SlotData { size: self.size, align_log2: self.align_log2 });
+        let slot = f.slots.push(SlotData { size: self.size, align_log2: self.align_log2, lent: false });
         for n in f.insts.iter_mut() {
             if let Inst::SlotAddr(s, o) = &mut n.op {
                 (*s, *o) = (slot, (self.slots[*s] as i32).wrapping_add(*o));

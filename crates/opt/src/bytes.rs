@@ -103,7 +103,9 @@ fn block(f: &mut Function, b: Block, uses: &[u32]) -> bool {
         }
         let mut t = Tracer { f, loads: &loads, version, budget: BUDGET, passed: vec![] };
         let root = f.insts[insts[at]].first;
-        if let Some(j) = t.value(root).and_then(|bytes| join(f, uses, &bytes[..f.ty(root).bytes() as usize])) {
+        let joined = t.value(root).and_then(|bytes| join(f, uses, &bytes[..f.ty(root).bytes() as usize]));
+        let only_here = |i: &InstId| *i == insts[at] || uses[f.insts[*i].first.0 as usize] == 1;
+        if let Some(j) = joined.filter(|j| !matches!(j.load, Inst::Load(.., m) if m.has(Mem::ONCE)) || t.passed.iter().all(only_here)) {
             absorbed.extend(t.passed);
             found.push((at, j));
         }
@@ -214,7 +216,7 @@ fn join(f: &Function, uses: &[u32], bytes: &[Byte]) -> Option<Joined> {
     if !matches!(filled, 2 | 4 | 8) || bytes[filled..].iter().any(|b| *b != Byte::Zero) {
         return None;
     }
-    let mut flags = u8::MAX;
+    let mut flags = !Mem::ONCE;
     let mut alias = None;
     let mut places = vec![];
     let mut several = false;
@@ -227,7 +229,7 @@ fn join(f: &Function, uses: &[u32], bytes: &[Byte]) -> Option<Joined> {
         let here = place(f, p, off).beyond(k as i64);
         places.push((here, i, k));
         several |= i != places[0].1;
-        flags &= m.flags;
+        flags = Mem::claims_of_both(flags, m.flags);
         let class = m.alias;
         alias = Some(alias.map_or(class, |a| if a == class { a } else { AliasId::NONE }));
     }

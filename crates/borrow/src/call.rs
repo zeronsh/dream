@@ -1858,7 +1858,7 @@ impl<'a> Checker<'a> {
         }
         let v = match op {
             TableBehind => Val::NONE,
-            PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
+            PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | HeldLoad => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
             SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },
             _ => all,
         };

@@ -120,7 +120,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                         Inst::Check(_, c) => must && trap_ok && code.is_none_or(|x| x == c),
                         Inst::Ck(..) => must && trap_ok && code.is_none_or(|x| x == TrapCode::Overflow),
                         Inst::Assume(_) | Inst::Valid(..) => must && ub_ok,
-                        Inst::Load(ty, _, _, mem) if !mem.has(Mem::VOLATILE) => {
+                        Inst::Load(ty, _, _, mem) if !mem.has(Mem::VOLATILE | Mem::ONCE) => {
                             let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
                             let loc = alias.loc(&mut s, &a);
                             (must && ub_ok || ty.scalar() != Type::B1 && (mem.has(Mem::DEREF) || alias.dereferenceable(f, &loc) || s.mapped(l, &loc.addr, &loc.addr, None, ty.bytes()).is_some())) && (loc.frozen || {
@@ -217,7 +217,7 @@ fn same_loads(f: &mut Function, n: &Nest, pre: Block, known: usize) {
     let mut same: FxHashMap<Value, Value> = FxHashMap::default();
     for (at, i) in insts.iter().enumerate().skip(from) {
         let Inst::Load(ty, p, off, mem) = f.insts[*i].op else { continue };
-        if mem.has(Mem::VOLATILE) {
+        if mem.has(Mem::VOLATILE | Mem::ONCE) {
             continue;
         }
         let v = f.insts[*i].first;
@@ -324,7 +324,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
                 Inst::Store(v, p, off, mem) => (f.ty(v), p, off, mem),
                 _ => continue,
             };
-            if mem.has(Mem::VOLATILE | Mem::NONTEMPORAL) || n.defined_in(l, ptr) {
+            if mem.has(Mem::VOLATILE | Mem::NONTEMPORAL | Mem::ONCE) || n.defined_in(l, ptr) {
                 continue;
             }
             let addr = s.poly(ptr).plus(off as i64).wrapped(f.pointer().scalar_bits());

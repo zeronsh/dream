@@ -7,10 +7,12 @@ use crate::mutate::mutate;
 use crate::narrow::narrowed;
 use crate::reduce::reduce;
 use crate::rng::Rng;
+use crate::memory::{ANY_READ, Shows, another};
 use crate::val::*;
 use dream_base::par;
 use dream_ir::parse::parse_module;
-use dream_ir::{BinOp, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value, verify};
+use dream_base::Span;
+use dream_ir::{BinOp, Mem, Order, Param, SlotData, Term, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value, verify};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,10 +25,11 @@ const BETWEEN: u32 = 500_000;
 const OTHER_ALIGN_LOG2: u8 = 10;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Lies {
+enum Lies<'a> {
     First,
     Apart,
     Last,
+    Shared(Shows<'a>),
 }
 
 #[derive(Clone, Debug)]
@@ -39,6 +42,8 @@ pub struct Run {
     pub steps: u64,
     pub loaded_undefined: bool,
     pub split_nan: bool,
+    pub last_seen: Vec<u8>,
+    pub reads: Vec<u32>,
 }
 
 pub const MISSING_SYSCALL: i64 = 1 << 20;
@@ -56,7 +61,7 @@ pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
 fn run_with(m: &Module, f: FuncId, mem: &[u8], limits: Limits, input: Lies) -> Run {
     let mut k = match Machine::with(m, limits, Box::new(NoCalls)) {
         Ok(k) => k,
-        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false },
+        Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false, last_seen: vec![], reads: vec![] },
     };
     if input != Lies::First {
         k.mem.leave_out(BEFORE_THE_SLOTS);
@@ -68,12 +73,16 @@ fn run_with(m: &Module, f: FuncId, mem: &[u8], limits: Limits, input: Lies) -> R
     } else {
         k.buffer(mem, MEM_ALIGN).unwrap()
     };
+    if let Lies::Shared(shows) = input {
+        k.mem.is_shared(&p, mem.len() as u64, shows).unwrap();
+    }
     if input == Lies::Apart {
         k.mem.leave_out(77);
     }
     let (outcome, at) = k.call_located(f, &[p]);
+    let (last_seen, reads) = k.mem.seen();
     let (mem, undef) = k.read(p, mem.len() as u64).unwrap();
-    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined, split_nan: k.mem.split_nan }
+    Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined, split_nan: k.mem.split_nan, last_seen, reads }
 }
 
 pub fn val_refines(b: &Val, a: &Val) -> bool {
@@ -148,6 +157,92 @@ fn well_defined_within(c: &Case, limits: Limits) -> Result<Run, String> {
 
 pub fn check_transform(c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
     check_transform_of(Source::Programs, c, f)
+}
+fn is_read_once(f: &mut Function) {
+    for b in f.blocks.ids() {
+        let mut insts = vec![];
+        for i in std::mem::take(&mut f.blocks[b].insts) {
+            insts.push(i);
+            match &mut f.insts[i].op {
+                Inst::Load(.., m) => m.flags |= Mem::ONCE,
+                Inst::MemCopy(..) | Inst::MemMove(..) => insts.push(f.make_inst(Inst::Fence(Order::Relaxed), &[], Span::NONE)),
+                _ => {}
+            }
+        }
+        f.blocks[b].insts = insts;
+    }
+}
+pub fn on_a_lent_copy(c: &Case) -> Case {
+    let mut c = c.clone();
+    let f = c.module.bodies[c.entry].as_mut().unwrap();
+    let align_log2 = MEM_ALIGN.trailing_zeros() as u8;
+    let slot = f.slots.push(SlotData { size: c.mem.len() as u32, align_log2, lent: true });
+    let ptr = f.pointer();
+    let given = f.blocks[Function::ENTRY].params[0];
+    let [at, len] = [(Inst::SlotAddr(slot, 0), ptr), (Inst::Iconst(Type::I64, c.mem.len() as i64), Type::I64)].map(|(op, ty)| f.make_inst(op, &[ty], Span::NONE));
+    let [own, len_is] = [at, len].map(|i| f.insts[i].first);
+    for b in f.blocks.ids() {
+        for i in f.blocks[b].insts.clone() {
+            f.map_operands(i, |v| if v == given { own } else { v });
+        }
+        f.map_term_operands(b, |v| if v == given { own } else { v });
+        if matches!(f.blocks[b].term, Term::Ret(_)) {
+            let back = f.make_inst(Inst::MemCopy(given, own, len_is, align_log2), &[], Span::NONE);
+            f.blocks[b].insts.push(back);
+        }
+    }
+    let take = [Inst::MemCopy(own, given, len_is, align_log2), Inst::Fence(Order::Relaxed)].map(|op| f.make_inst(op, &[], Span::NONE));
+    f.blocks[Function::ENTRY].insts.splice(0..0, [at, len, take[0], take[1]]);
+    c
+}
+
+const BYTES_BY_OTHERS: [u8; 4] = [0x35, 0x01, 0x80, 0xfb];
+const MOST_STEPS_READ_ONCE: u64 = 20_000;
+pub fn check_reads_once(c: &Case, f: &dyn Fn(&mut Module)) -> Result<bool, String> {
+    let run = |m: &Module, shows: Shows| run_with(m, c.entry, &c.mem, Limits { fuel: MOST_STEPS_READ_ONCE * 4, ..FUZZ_LIMITS }, Lies::Shared(shows));
+    let before = run(&c.module, Shows::AnotherEachTime);
+    if before.steps > MOST_STEPS_READ_ONCE || before.reads.iter().any(|n| *n > 1) || before.outcome.is_ub() || before.outcome.is_inconclusive() {
+        return Ok(false);
+    }
+    let mut m = c.module.clone();
+    m.bodies.iter_mut().flatten().for_each(is_read_once);
+    let sigs = m.decls.iter_mut().map(|d| &mut d.sig).chain(m.bodies.iter_mut().flatten().map(|f| &mut f.sig)).chain(m.sigs.iter_mut());
+    sigs.flat_map(|s| &mut s.params).for_each(|p| p.flags &= !(Param::UNSHARED | Param::NOALIAS));
+    f(&mut m);
+    let after = run(&m, Shows::AnotherEachTime);
+    if refines(&before, &after).is_ok() || refines(&run(&c.module, Shows::Always(&after.last_seen)), &after).is_ok() {
+        return Ok(true);
+    }
+    let none = vec![0; c.mem.len()];
+    let (before, after) = (run(&c.module, Shows::Always(&none)), run(&m, Shows::Always(&none)));
+    refines(&before, &after)?;
+    let counts_only = |which: &[u32]| refines(&before, &run(&m, Shows::Only(which))).is_ok();
+    let first = after.reads.iter().map(|n| if *n > 1 { 0 } else { ANY_READ }).collect::<Vec<u32>>();
+    let last = after.reads.iter().map(|n| if *n > 1 { n - 1 } else { ANY_READ }).collect::<Vec<u32>>();
+    if counts_only(&last) || counts_only(&first) {
+        return Ok(true);
+    }
+    let as_if_once = |byte: usize, n: u32, by: u8| {
+        let after = run(&m, Shows::AnotherAt(byte, by));
+        let mut seen = none.clone();
+        (0..n).any(|_| {
+            let before = run(&c.module, Shows::Always(&seen));
+            let is_same = before.reads[byte] > 1 || refines(&before, &after).is_ok();
+            seen[byte] = another(seen[byte], by);
+            is_same
+        })
+    };
+    for (byte, n) in after.reads.iter().enumerate().filter(|x| *x.1 > 1) {
+        let mut which = vec![ANY_READ; c.mem.len()];
+        let counts_once = (0..*n).any(|nth| {
+            which[byte] = nth;
+            counts_only(&which)
+        });
+        if !counts_once && !BYTES_BY_OTHERS.iter().all(|by| as_if_once(byte, *n, *by)) {
+            return Err(format!("byte {byte} is read {n} times, and more than one of them counts"));
+        }
+    }
+    Ok(true)
 }
 pub fn check_transform_of(source: Source, c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
     let Ok(before) = source.expected(c) else { return Ok(()) };
@@ -244,7 +339,7 @@ fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     if matches!(got, Native::Trapped(_)) {
         return Ok(());
     }
-    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false };
+    let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false, last_seen: vec![], reads: vec![] };
     match bytes_refine(want, &after) {
         Some(i) => Err(format!("memory differs at byte {i}: interpreter {:02x?}, native {:02x?}", &want.mem[i / 8 * 8..i / 8 * 8 + 8], &after.mem[i / 8 * 8..i / 8 * 8 + 8])),
         None => Ok(()),

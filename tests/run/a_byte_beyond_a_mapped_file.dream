@@ -1,0 +1,25 @@
+use std.os.Mapped
+
+fn last(m: Mapped, beyond: usize) -> u8 { m.at(m.len + beyond) }
+
+fn look(folder: str)
+    needs Alloc, Fs, Out
+    fails IoError
+{
+    let path: String = "{folder}/three"
+    Fs.save(path, b"abc")?
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    Out.println("{mapped.at(0)} {mapped.at(2)}")
+    Out.flush()
+    Out.println("{last(mapped, folder.len)}")
+}
+
+fn main()
+    needs Alloc, Fs, Out
+    fails IoError
+{
+    Fs.with_temporary_dir(|folder| look(folder)?)?
+}

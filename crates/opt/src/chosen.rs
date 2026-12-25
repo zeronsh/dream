@@ -88,7 +88,7 @@ fn block(f: &mut Function, b: Block, mut known: Vec<Known>, multiples: &Multiple
             continue;
         }
         let Inst::Load(ty, p, off, m) = op else { continue };
-        if m.has(Mem::VOLATILE | Mem::NONTEMPORAL | Mem::AHEAD) || ty.is_vector() || ty == Type::B1 {
+        if m.has(Mem::VOLATILE | Mem::NONTEMPORAL | Mem::AHEAD | Mem::ONCE) || ty.is_vector() || ty == Type::B1 {
             continue;
         }
         if let Some((c, yes, no)) = chosen(f, multiples, &known, |t| t == ty, p, off) {

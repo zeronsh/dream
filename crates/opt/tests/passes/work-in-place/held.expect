@@ -1,0 +1,226 @@
+
+func @one_number_is_raised(v0: ptr) {
+b0:
+  v1 = addr v0 + 0
+  v2 = iconst.i64 64
+  v3 = iconst.i64 1
+  fence relaxed
+  v4 = load.i64 v1 + 8 align 8 once
+  v5 = add v4, v3
+  store v5, v1 + 8 align 8
+  fence relaxed
+  ret
+}
+
+func @every_number_is_read_once(v0: ptr) -> i64 {
+b0:
+  v1 = addr v0 + 0
+  v2 = iconst.i64 64
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 8
+  fence relaxed
+  jump b1(v3, v3)
+b1(v6: i64, v7: i64):
+  v8 = addr v1 + v6 * 8 + 0
+  v9 = load.i64 v8 + 0 align 8 once
+  v10 = add v7, v9
+  v11 = add v6, v4
+  v12 = cmp.ult v11, v5
+  br v12, b1(v11, v10), b2(v10)
+b2(v13: i64):
+  fence relaxed
+  ret v13
+}
+
+func @checked_and_then_read_again(v0: ptr) -> i64 {
+  slot s0 64 align 8 lent
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 64
+  v3 = iconst.i64 8
+  memcopy v1, v0, v2 align 8
+  fence relaxed
+  v4 = load.i64 v1 + 8 align 8
+  v5 = cmp.ult v4, v3
+  br v5, b1, b2
+b1:
+  v6 = load.i64 v1 + 8 align 8
+  ret v6
+b2:
+  ret v3
+}
+
+func @anywhere_after_something_was_read(v0: ptr, v1: i64) -> i64 {
+  slot s0 64 align 8 lent
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 64
+  v4 = iconst.i64 7
+  memcopy v2, v0, v3 align 8
+  fence relaxed
+  v5 = load.i64 v2 + 0 align 8
+  v6 = and v1, v4
+  v7 = addr v2 + v6 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  v9 = add v5, v8
+  ret v9
+}
+
+func @anywhere_behind_what_was_read(v0: ptr, v1: i64) -> i64 {
+b0:
+  v2 = addr v0 + 0
+  v3 = iconst.i64 64
+  v4 = iconst.i64 3
+  fence relaxed
+  v5 = load.i64 v2 + 0 align 8 once
+  v6 = and v1, v4
+  v7 = addr v2 + v6 * 8 + 8
+  v8 = load.i64 v7 + 0 align 8 once
+  v9 = add v5, v8
+  ret v9
+}
+
+func @written_and_never_given_back(v0: ptr, v1: i64) -> i64 {
+  slot s0 64 align 8 lent
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 64
+  memcopy v2, v0, v3 align 8
+  fence relaxed
+  store v1, v2 + 8 align 8
+  v4 = load.i64 v2 + 0 align 8
+  ret v4
+}
+
+func @given_back_on_one_way_only(v0: ptr, v1: i64, v2: b1) {
+  slot s0 64 align 8 lent
+b0:
+  v3 = slotaddr s0+0
+  v4 = iconst.i64 64
+  memcopy v3, v0, v4 align 8
+  fence relaxed
+  store v1, v3 + 8 align 8
+  br v2, b1, b2
+b1:
+  memcopy v0, v3, v4 align 8
+  fence relaxed
+  ret
+b2:
+  ret
+}
+
+func @read_after_it_was_given_back(v0: ptr, v1: i64) -> i64 {
+  slot s0 64 align 8 lent
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 64
+  memcopy v2, v0, v3 align 8
+  fence relaxed
+  store v1, v2 + 8 align 8
+  memcopy v0, v2, v3 align 8
+  fence relaxed
+  v4 = load.i64 v2 + 0 align 8
+  ret v4
+}
+
+func @read_after_others_were_told(v0: ptr) -> i64 {
+  slot s0 64 align 8 lent
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 64
+  memcopy v1, v0, v2 align 8
+  fence relaxed
+  fence relaxed
+  v3 = load.i64 v1 + 0 align 8
+  ret v3
+}
+
+func @the_address_is_kept(v0: ptr, v1: ptr) {
+  slot s0 64 align 8 lent
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 64
+  memcopy v2, v0, v3 align 8
+  fence relaxed
+  store v2, v1 + 0 align 8
+  ret
+}
+
+func @two_loops_over_the_same(v0: ptr) -> i64 {
+  slot s0 64 align 8 lent
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 64
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 8
+  memcopy v1, v0, v2 align 8
+  fence relaxed
+  jump b1(v3, v3)
+b1(v6: i64, v7: i64):
+  v8 = addr v1 + v6 * 8 + 0
+  v9 = load.i64 v8 + 0 align 8
+  v10 = add v7, v9
+  v11 = add v6, v4
+  v12 = cmp.ult v11, v5
+  br v12, b1(v11, v10), b2(v10)
+b2(v13: i64):
+  jump b3(v3, v13)
+b3(v14: i64, v15: i64):
+  v16 = addr v1 + v14 * 8 + 0
+  v17 = load.i64 v16 + 0 align 8
+  v18 = xor v15, v17
+  v19 = add v14, v4
+  v20 = cmp.ult v19, v5
+  br v20, b3(v19, v18), b4(v18)
+b4(v21: i64):
+  ret v21
+}
+
+func @what_a_turn_wrote_is_read_in_the_next(v0: ptr) {
+  slot s0 72 align 8 lent
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 72
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 8
+  memcopy v1, v0, v2 align 8
+  fence relaxed
+  jump b1(v3)
+b1(v6: i64):
+  v7 = addr v1 + v6 * 8 + 0
+  v8 = load.i64 v7 + 0 align 8
+  store v8, v7 + 8 align 8
+  v9 = add v6, v4
+  v10 = cmp.ult v9, v5
+  br v10, b1(v9), b2
+b2:
+  memcopy v0, v1, v2 align 8
+  fence relaxed
+  ret
+}
+
+func @a_whole_part_is_copied_out(v0: ptr, v1: ptr) {
+b0:
+  v2 = addr v0 + 0
+  v3 = iconst.i64 64
+  v4 = iconst.i64 32
+  fence relaxed
+  v5 = addr v0 + 16
+  memcopy v1, v5, v4 align 8
+  fence relaxed
+  ret
+}
+
+func @an_ordinary_copy_stays(v0: ptr) -> i64 {
+  slot s0 64 align 8
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 64
+  memcopy v1, v0, v2 align 8
+  fence relaxed
+  v3 = load.i64 v1 + 0 align 8
+  ret v3
+}

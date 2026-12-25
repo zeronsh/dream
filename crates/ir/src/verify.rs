@@ -271,6 +271,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
         }
         Store(_, p, _, a) => {
             ptr(p)?;
+            want(!a.has(Mem::ONCE), "a store that says how often it reads")?;
             want(!a.has(Mem::AHEAD), "a store made ahead")?;
             want(!a.has(Mem::HEADER), "a store that says what it reads")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")

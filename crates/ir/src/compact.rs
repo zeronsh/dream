@@ -184,7 +184,7 @@ compact_fields! {
     Mem { align_log2, flags, alias }
     Target { block, args }
     Param { ty, flags, align_log2, deref }
-    SlotData { size, align_log2 }
+    SlotData { size, align_log2, lent }
     AliasClass { domain, class, depth, parent, owned, mapped }
     FuncAttrs { inline, insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, grows, block, laws }
     Laws { hold, defined_alike, identity, name, undoes }

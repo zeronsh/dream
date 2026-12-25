@@ -458,7 +458,8 @@ impl P {
                 let n = self.id()?;
                 let size = self.int()? as u32;
                 let align_log2 = if self.eat_id("align") { self.align()? } else { 3 };
-                let s = f.slots.push(SlotData { size, align_log2 });
+                let lent = self.eat_id("lent");
+                let s = f.slots.push(SlotData { size, align_log2, lent });
                 slots.insert(n, s);
             } else if matches!(self.peek(), Tok::Id(w) if w == "alias") {
                 self.i += 1;
@@ -616,6 +617,8 @@ impl P {
                 m.flags |= Mem::HEADER;
             } else if self.eat_id("plain") {
                 m.flags |= Mem::PLAIN;
+            } else if self.eat_id("once") {
+                m.flags |= Mem::ONCE;
             } else if self.eat_id("alias") {
                 let a = self.id()?;
                 m.alias = a.strip_prefix('a').and_then(|n| n.parse().ok()).map_or_else(|| self.err("expected aN"), |n| Ok(AliasId(n)))?;

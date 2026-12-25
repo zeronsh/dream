@@ -346,29 +346,30 @@ impl PrivilegedOp {
 ops! { pub enum Hint { None = "", Likely = "likely", Unlikely = "unlikely" } }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[repr(packed(2))]
+#[repr(packed)]
 pub struct Mem {
     pub align_log2: u8,
-    pub flags: u8,
+    pub flags: u16,
     pub alias: AliasId,
 }
 impl Mem {
-    pub const VOLATILE: u8 = 1;
-    pub const INVARIANT: u8 = 2;
-    pub const DEREF: u8 = 4;
-    pub const NONTEMPORAL: u8 = 8;
-    pub const APART: u8 = 16;
-    pub const AHEAD: u8 = 32;
-    pub const HEADER: u8 = 64;
-    pub const PLAIN: u8 = 128;
-    pub const IN_PAGE: u8 = Mem::AHEAD | Mem::PLAIN;
+    pub const VOLATILE: u16 = 1;
+    pub const INVARIANT: u16 = 2;
+    pub const DEREF: u16 = 4;
+    pub const NONTEMPORAL: u16 = 8;
+    pub const APART: u16 = 16;
+    pub const AHEAD: u16 = 32;
+    pub const HEADER: u16 = 64;
+    pub const PLAIN: u16 = 128;
+    pub const ONCE: u16 = 256;
+    pub const IN_PAGE: u16 = Mem::AHEAD | Mem::PLAIN;
     pub const fn align(bytes: u32) -> Mem {
         Mem { align_log2: bytes.trailing_zeros() as u8, flags: 0, alias: AliasId::NONE }
     }
     pub fn natural(ty: Type) -> Mem {
         Mem::align(ty.bytes())
     }
-    pub fn with(mut self, flags: u8) -> Mem {
+    pub fn with(mut self, flags: u16) -> Mem {
         self.flags |= flags;
         self
     }
@@ -376,8 +377,11 @@ impl Mem {
         self.alias = a;
         self
     }
-    pub fn has(self, f: u8) -> bool {
+    pub fn has(self, f: u16) -> bool {
         self.flags & f != 0
+    }
+    pub fn claims_of_both(a: u16, b: u16) -> u16 {
+        a & b | (a | b) & Mem::ONCE
     }
     pub fn reads_beyond_in_page(self) -> bool {
         self.flags == Mem::IN_PAGE
@@ -544,6 +548,7 @@ impl Default for BlockData {
 pub struct SlotData {
     pub size: u32,
     pub align_log2: u8,
+    pub lent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -997,7 +997,7 @@ impl Emitter<'_> {
             });
             let mut m = all.next().unwrap();
             for x in all {
-                m.flags &= x.flags;
+                m.flags = Mem::claims_of_both(m.flags, x.flags);
                 m.alias = f.shared_alias(m.alias, x.alias);
             }
             m

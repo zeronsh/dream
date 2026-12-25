@@ -73,7 +73,7 @@ fn by_value(mut f: Function, all: &[Option<Lent>]) -> Function {
             f.sig.params.push(p);
             continue;
         };
-        let slot = f.slots.push(SlotData { size: p.deref, align_log2: p.align_log2 });
+        let slot = f.slots.push(SlotData { size: p.deref, align_log2: p.align_log2, lent: false });
         let i = f.make_inst(Inst::SlotAddr(slot, 0), &[p.ty], Span::NONE);
         first.push(i);
         let place = f.insts[i].first;

@@ -849,7 +849,7 @@ impl Ssa {
         self.ins(Inst::Fconst(ty, bits))
     }
     pub fn slot(&mut self, size: u64, align: u32) -> Slot {
-        self.f.slots.push(SlotData { size: size as u32, align_log2: align.trailing_zeros() as u8 })
+        self.f.slots.push(SlotData { size: size as u32, align_log2: align.trailing_zeros() as u8, lent: false })
     }
     pub fn slot_addr(&mut self, s: Slot, off: i32) -> Value {
         let k = (s.0 as usize + (off as usize >> 3)) & 7;

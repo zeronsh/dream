@@ -1,0 +1,32 @@
+
+func @reads(v0: ptr, v1: b1, v2: ptr readonly nonnull deref 64 align 8) chain -> i64 {
+  slot s0 96 align 32
+b0:
+  v3 = slotaddr s0+32
+  v4 = iconst.i64 32
+  v5 = slotaddr s0+0
+  memcopy v3, v2, v4 align 8
+  fence relaxed
+  v6 = load.i64x4 v5 + 32 align 32 once
+  v7 = load.i8 v5 + 51 align 1 once
+  v8 = zext.i64 v7
+  v9 = reduce.xor v6
+  v10 = xor v8, v9
+  ret v10
+}
+
+func @behind_a_pointer(v0: ptr) -> i64 {
+  slot s0 96 align 32
+b0:
+  v1 = slotaddr s0+32
+  v2 = iconst.i64 32
+  v3 = slotaddr s0+0
+  memcopy v1, v0, v2 align 8
+  fence relaxed
+  v4 = load.i64x4 v3 + 32 align 32 once
+  v5 = load.i8 v3 + 51 align 1 once
+  v6 = zext.i64 v5
+  v7 = reduce.xor v4
+  v8 = xor v6, v7
+  ret v8
+}

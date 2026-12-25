@@ -290,7 +290,7 @@ fn at_home(m: &Module, f: &mut Function) {
             let slot = homes.iter().find(|h| h.0 == g).map(|h| h.1).unwrap_or_else(|| {
                 let global = &m.globals[g];
                 let size = global.data.len() as u32 + global.zeroed as u32;
-                let slot = f.slots.push(SlotData { size, align_log2: global.align_log2.max(3) });
+                let slot = f.slots.push(SlotData { size, align_log2: global.align_log2.max(3), lent: false });
                 homes.push((g, slot));
                 slot
             });

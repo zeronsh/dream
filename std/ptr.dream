@@ -28,6 +28,11 @@ impl<T> ptr<T> {
     @raw
     pub fn store(self, move value: T)
         requires inside(self, 1)
+    @intrinsic("held_load")
+    @internal
+    @raw
+    pub fn load_held(self) -> T
+        requires ready(self, 1)
     @intrinsic("volatile_load")
     @raw
     pub fn load_volatile(self) -> T

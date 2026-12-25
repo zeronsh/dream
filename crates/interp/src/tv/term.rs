@@ -25,7 +25,7 @@ pub enum Claim {
     Class { domain: u32, class: u32, depth: u32 },
     Owned { domain: u32, class: u32 },
     Mapped { domain: u32, class: u32, depth: u32 },
-    Flag(u8),
+    Flag(u16),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Access {

@@ -118,6 +118,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy_as(d, Addr::ptr(p), l, 1, false);
                 return Place::Mem(d);
             }
+            I::HeldLoad => {
+                let p = self.scalar(args[0]);
+                self.watch_value(p, targs[0]);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                if l.ssa {
+                    return Place::Val(l.comps.iter().map(|c| self.b.load(c.ty, p, c.off as i32, Mem::natural(c.ty).with(Mem::ONCE))).collect());
+                }
+                let d = dst.unwrap_or_else(|| self.temp(l));
+                self.copy_as(d, Addr::ptr(p), l, l.align, false);
+                if let (Base::Slot(s), 0) = (d.base, d.off) {
+                    let slot = &mut self.b.f.slots[s];
+                    slot.lent = slot.size as u64 == l.size;
+                }
+                self.b.emit(Inst::Fence(Order::Relaxed));
+                return Place::Mem(d);
+            }
             I::Blank => return if l.ssa { self.dead_place(l) } else { Place::Mem(dst.unwrap_or_else(|| self.temp(l))) },
             I::Zeroed => {
                 if self.b.dead() {
@@ -805,7 +823,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::CardEarly | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::HeldLoad | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::CardEarly | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

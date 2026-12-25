@@ -1,0 +1,48 @@
+func @side_by_side(v0: ptr, v1: ptr) {
+b0:
+  v2 = load.f32x4 v0 + 0 align 4 once
+  v3 = load.f32x4 v0 + 16 align 4 once
+
+  v4 = fmax v2, v2
+  v5 = fmax v3, v3
+  store v4, v1 + 0 align 4
+  store v5, v1 + 16 align 4
+  ret
+}
+
+func @each_goes_to_a_second_place(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias) {
+b0:
+  v3 = load.f32x4 v0 + 0 align 4 once
+  store v3, v2 + 64 align 4
+  v4 = load.f32x4 v0 + 16 align 4 once
+  store v4, v2 + 128 align 4
+  v5 = fmax v3, v3
+  v6 = fmax v4, v4
+  store v5, v1 + 0 align 4
+  store v6, v1 + 16 align 4
+  ret
+}
+
+func @plain(v0: ptr, v1: ptr) {
+b0:
+  v2 = load.f32x4 v0 + 0 align 4
+  v3 = load.f32x4 v0 + 16 align 4
+  v4 = fmax v2, v2
+  v5 = fmax v3, v3
+  store v4, v1 + 0 align 4
+  store v5, v1 + 16 align 4
+  ret
+}
+
+func @plain_again(v0: ptr noalias, v1: ptr noalias, v2: ptr noalias) {
+b0:
+  v3 = load.f32x4 v0 + 0 align 4
+  store v3, v2 + 64 align 4
+  v4 = load.f32x4 v0 + 16 align 4
+  store v4, v2 + 128 align 4
+  v5 = fmax v3, v3
+  v6 = fmax v4, v4
+  store v5, v1 + 0 align 4
+  store v6, v1 + 16 align 4
+  ret
+}

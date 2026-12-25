@@ -1,0 +1,18 @@
+func @side_by_side(v0: ptr, v1: ptr) {
+b0:
+  v2 = load.i16 v0 + 0 align 2 once
+  v3 = load.i16 v0 + 2 align 2 once
+  store v2, v1 + 0 align 2
+  store v3, v1 + 2 align 2
+  ret
+}
+
+func @one_goes_to_a_second_place(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i16 v0 + 0 align 2 once
+  v4 = load.i16 v0 + 2 align 2 once
+  store v3, v1 + 0 align 2
+  store v4, v1 + 2 align 2
+  store v4, v2 + 8 align 2
+  ret
+}

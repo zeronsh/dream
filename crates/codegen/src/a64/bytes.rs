@@ -170,7 +170,7 @@ pub fn third(f: &Function, v: Value) -> Option<Third> {
         }
         let Def::Inst(i, _) = f.values[at.0].def else { return None };
         let Inst::Load(ty, p, off, m) = f.insts[i].op else { return None };
-        if loads.len() == 3 || ty.bytes() != WHOLE || ty.scalar() == Type::B1 || m.has(Mem::VOLATILE) || base != p && !loads.is_empty() {
+        if loads.len() == 3 || ty.bytes() != WHOLE || ty.scalar() == Type::B1 || m.has(Mem::VOLATILE | Mem::ONCE) || base != p && !loads.is_empty() {
             return None;
         }
         base = p;

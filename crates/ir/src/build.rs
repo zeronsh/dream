@@ -49,7 +49,7 @@ impl<'a> Builder<'a> {
         Target { block: b, args: self.list(args) }
     }
     pub fn slot(&mut self, size: u32, align: u32) -> Slot {
-        self.f.slots.push(SlotData { size, align_log2: align.trailing_zeros() as u8 })
+        self.f.slots.push(SlotData { size, align_log2: align.trailing_zeros() as u8, lent: false })
     }
     pub fn vconst(&mut self, ty: Type, bytes: &[u8]) -> Value {
         debug_assert_eq!(bytes.len(), ty.bytes() as usize);

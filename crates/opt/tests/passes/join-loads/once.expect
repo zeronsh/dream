@@ -1,0 +1,24 @@
+
+func @every_byte_counts_once(v0: ptr) -> i32 {
+b0:
+  v1 = load.i16 v0 + 0 align 1 once
+  v2 = load.i16 v0 + 2 align 1 once
+  v3 = zext.i32 v1
+  v4 = zext.i32 v2
+  v5 = iconst.i32 16
+  v6 = shl v4, v5
+  v7 = load.i32 v0 + 0 align 1 once
+  ret v7
+}
+
+func @a_half_is_used_beside_the_whole(v0: ptr) -> i32, i32 {
+b0:
+  v1 = load.i16 v0 + 0 align 1 once
+  v2 = load.i16 v0 + 2 align 1 once
+  v3 = zext.i32 v1
+  v4 = zext.i32 v2
+  v5 = iconst.i32 16
+  v6 = shl v4, v5
+  v7 = or v3, v6
+  ret v7, v6
+}

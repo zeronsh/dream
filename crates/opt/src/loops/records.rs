@@ -395,8 +395,8 @@ fn plan(s: &mut Scev, alias: &mut Alias, l: LoopId, records: Records) -> Option<
         let keys: Vec<InstId> = slice.iter().filter(|i| compared.contains(i)).copied().collect();
         let order = n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)).flat_map(|b| &f.blocks[*b].insts);
         let places: Vec<InstId> = order.filter(|i| wanted.contains(i)).copied().collect();
-        let plain = |i: &InstId| matches!(f.insts[*i].op, Inst::Load(_, _, _, m) if !m.has(Mem::VOLATILE)) || f.insts[*i].op.is_pure();
-        places.iter().all(plain).then_some(Fold { cc, key, keys, places })
+        let plain = |i: &InstId| matches!(f.insts[*i].op, Inst::Load(_, _, _, m) if !m.has(Mem::VOLATILE | Mem::ONCE)) || f.insts[*i].op.is_pure();
+        places.iter().chain(&keys).all(plain).then_some(Fold { cc, key, keys, places })
     });
     Some(Plan { l, shape, trip, records, steady, slice, fold, quiet, resumed })
 }
@@ -425,7 +425,7 @@ fn lift_constants(f: &mut Function, body: Block, before: Block) {
 fn copied(f: &mut Function, c: &mut Cloner, i: InstId, to: Block) {
     let i = c.inst(f, i);
     if let Inst::Load(_, _, _, m) = &mut f.insts[i].op {
-        *m = Mem { flags: m.flags & Mem::AHEAD, alias: AliasId::NONE, ..*m };
+        *m = Mem { flags: m.flags & (Mem::AHEAD | Mem::ONCE), alias: AliasId::NONE, ..*m };
     }
     f.blocks[to].insts.push(i);
 }

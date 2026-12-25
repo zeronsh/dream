@@ -737,8 +737,14 @@ impl<'a> Scev<'a> {
             if !holds(self, passes) {
                 return None;
             }
-            while passes > 1 && holds(self, passes - 1) {
-                passes -= 1;
+            let mut fewer = 0;
+            while passes - fewer > 1 {
+                let half = fewer + (passes - fewer) / 2;
+                if holds(self, half) {
+                    passes = half;
+                } else {
+                    fewer = half;
+                }
             }
         }
         u64::try_from(if is_next { passes.max(1) } else { passes + 1 }).ok()

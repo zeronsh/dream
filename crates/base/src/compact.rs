@@ -326,6 +326,7 @@ compact_fields! { TokenRange { start, end } }
 compact_numbers! {
     bool: |x| x as u64, |n| n != 0;
     u8: |x| x as u64, |n| n as u8;
+    u16: |x| x as u64, |n| n as u16;
     u32: |x| x as u64, |n| n as u32;
     Symbol: |x| x.0 as u64, |n| Symbol(n as u32);
     u64: |x| x, |n| n;

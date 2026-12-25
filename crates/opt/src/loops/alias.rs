@@ -22,7 +22,7 @@ pub struct Loc {
     pub alias: AliasId,
     pub frozen: bool,
     pub apart: bool,
-    pub kind: u8,
+    pub kind: u16,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,7 +32,7 @@ pub struct Access {
     pub size: Option<u64>,
     pub alias: AliasId,
     pub apart: bool,
-    pub kind: u8,
+    pub kind: u16,
     pub invariant: bool,
     pub write: bool,
 }

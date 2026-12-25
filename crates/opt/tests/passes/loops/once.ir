@@ -1,0 +1,32 @@
+func @kernel(v0: ptr, v1: ptr, v2: ptr, v3: ptr, v4: i64, v5: i64, v6: i16, v7: i32, v8: i64, v9: i8) -> i64, i32, i64 {
+b0:
+  v10 = iconst.i64 11
+  v11 = cmp.ult v4, v10
+  v12 = select v11, v4, v10
+  v13 = iconst.i64 0
+  v14 = iconst.i32 0
+  v15 = iconst.i64 1
+  v16 = cmp.ult v13, v12
+  br v16, b1, b3(v14)
+b1:
+  jump b2(v13, v14)
+b2(v17: i64, v18: i32):
+  v19 = addr v1 + v17 * 1 + 0
+  v20 = load.i8 v19 + 9 align 1 once
+  v21 = zext.i64 v20
+  v22 = addr v2 + v21 * 1 + 0
+  v23 = load.i8 v22 + 0 align 1 once
+  v24 = cmp.slt v20, v23
+  v25 = iconst.i64 7
+  v26 = trunc.i32 v25
+  v27 = iconst.i32 0
+  v28 = select v24, v26, v27
+  v29 = add v18, v28
+  v30 = ck.uadd v17, v15
+  v31 = cmp.ult v30, v12
+  br v31, b2(v30, v29), b3(v29)
+b3(v32: i32):
+  v33 = iconst.i64 0
+  v34 = iconst.i64 0
+  ret v33, v32, v34
+}

@@ -22,6 +22,7 @@ struct Access {
     inst: InstId,
     place: Place,
     write: bool,
+    once: bool,
 }
 
 struct Tuple {
@@ -109,7 +110,7 @@ fn groups(f: &Function, pointers: &Pointers, uses: &[u32], b: Block, widest: u32
             }
         };
         of.insert(i, all.len());
-        all.push(Access { at, inst: i, place: pointers.place(f, p, off as i64, size as u64, m), write });
+        all.push(Access { at, inst: i, place: pointers.place(f, p, off as i64, size as u64, m), write, once: m.has(Mem::ONCE) });
     }
     if all.len() > MOST_ACCESSES {
         return vec![];
@@ -279,7 +280,7 @@ impl Joiner<'_> {
         let mut near: Vec<(i64, i64, usize)> = vec![];
         for (k, a) in self.all.iter().enumerate().filter(|(_, a)| !a.write) {
             let (b, i, s, off) = a.place.parts();
-            if (b, i, s) == (base, index, scale) && off > at - step && off < at + whole && self.stays(a) {
+            if (b, i, s) == (base, index, scale) && off > at - step && off < at + whole && !a.once && self.stays(a) {
                 near.push((off, off + a.place.size as i64, k));
             }
         }
@@ -303,6 +304,9 @@ impl Joiner<'_> {
         Some((load, lane))
     }
 
+    fn is_made_once(&self, v: Value) -> bool {
+        matches!(self.f.def_inst(v), Some(Inst::Load(.., m)) if m.has(Mem::ONCE))
+    }
     fn gain(&self) -> f32 {
         let mut gone: FxHashMap<Value, u32> = FxHashMap::default();
         let mut open: Vec<Value> = self.group.iter().filter_map(|k| match self.f.insts[self.all[*k].inst].op {
@@ -326,6 +330,12 @@ impl Joiner<'_> {
                 _ => continue,
             };
             self.f.operands(&op, |x| open.push(x));
+        }
+        let mut again: FxHashSet<Value> = FxHashSet::default();
+        for v in self.tuples.iter().filter(|t| matches!(t.from, From::Load(_))).flat_map(|t| &t.old) {
+            if self.is_made_once(*v) && !(dead.contains(v) && again.insert(*v)) {
+                return f32::NEG_INFINITY;
+            }
         }
         let spent: f32 = self.tuples.iter().map(|t| match &t.from {
             From::Op(op, _) => heavy(op),
@@ -355,7 +365,7 @@ fn emit(f: &mut Function, b: Block, stores: &[InstId], tuples: Vec<Tuple>, repea
     let plain = |f: &Function, m: Mem, others: &mut dyn Iterator<Item = Mem>| {
         let mut all = m;
         for x in others {
-            all.flags &= x.flags;
+            all.flags = Mem::claims_of_both(all.flags, x.flags);
             all.alias = f.shared_alias(all.alias, x.alias);
         }
         all

@@ -770,7 +770,7 @@ where
     pub fn readable(&self, i: InstId) -> Option<(Value, i32)> {
         let ix = i.0 as usize;
         match self.f.insts[i].op {
-            Inst::Load(_, p, off, m) if self.inst_block[ix] == self.cur && self.epoch[ix] == self.cur_epoch && !m.has(Mem::VOLATILE) => Some((p, off)),
+            Inst::Load(_, p, off, m) if self.inst_block[ix] == self.cur && self.epoch[ix] == self.cur_epoch && !m.has(Mem::VOLATILE) => (!m.has(Mem::ONCE) || self.single(self.f.insts[i].first)).then_some((p, off)),
             _ => None,
         }
     }
