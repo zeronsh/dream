@@ -1,0 +1,26 @@
+fn below(p: usize) -> usize {
+    let (a, less) = ((3 | 108) ^ p).overflowing_sub(200)
+    let (b, _) = (51 ^ p).borrowing_sub((p << 1), less)
+    if ((85 -% 93) ^ a) <= (54 ^ 104) { 3 } else if ((53 -% 64) ^ b) > 1000 { 5 } else { 7 }
+}
+
+fn above(p: u8) -> usize {
+    let ((a, more), c) = ((250 ^ p).overflowing_add(9), (200 +% 100) ^ p.rotate_left(3))
+    let (b, _) = (a ^ 1).carrying_add((3 -% 7), more)
+    ((90 +% 200) ^ a) as usize % 11 + ((3 -% 9) ^ b) as usize % 13 + c as usize % 17 + 1
+}
+
+fn nearest(p: u16) -> usize {
+    let low = (65530 ^ p).min(9)
+    let high = 70.max(p)
+    ((3 -% 9) ^ low) as usize % 19 + ((10 -% 11) ^ high) as usize % 23 + 1
+}
+
+fn main()
+    needs Out
+{
+    let a = [0u8; below(5)]
+    let b = [0u8; above(1)]
+    let c = [0u8; nearest(2)]
+    Out.println("{a.len == below(5)} {b.len == above(1)} {c.len == nearest(2)}")
+}

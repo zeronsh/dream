@@ -653,6 +653,8 @@ impl<'a> Checker<'a> {
             let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);
             let own = if source == own || listed & own != 0 && listed != own { 0 } else { own };
             let sources = (listed | Origin::of(&self.stored, into).unwrap_or(0) | source) & !own;
+            let named = sources & !Origin::ALLOC;
+            let sources = if named != 0 && self.promised(into, Some(named)) == self.promised(into, Some(sources)) { named } else { sources };
             let text = self.clause(if sources == 0 { 1 << into } else { sources });
             self.diags[k].fix.push((at, text));
         }
@@ -1147,9 +1149,16 @@ impl<'a> Checker<'a> {
         }
     }
     fn takes_more_unsaid(&mut self, into: u32) -> bool {
-        let Some(sig) = self.sig else { return false };
-        let [unsaid, alone] = [&[][..], &[Origin { into, from: 1 << into }]].map(|from| flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(sig, from, None, false).params[into as usize]);
-        unsaid != alone
+        self.promised(into, None) != self.promised(into, Some(1 << into))
+    }
+    fn promised(&mut self, into: u32, sources: Option<u32>) -> Option<flow::Sink> {
+        let from: Vec<Origin> = sources.map(|from| Origin { into, from }).into_iter().collect();
+        let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.sig?, &from, None, false);
+        match into {
+            Origin::ERROR => Some(flow.error),
+            Origin::RESULT => Some(if flow.item != [0; 3] { flow.item } else { flow.result }),
+            _ => flow.params.get(into as usize).copied(),
+        }
     }
     pub fn warn_unused(&mut self) {
         if self.diags.iter().any(Diag::is_error) {

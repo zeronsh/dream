@@ -6,6 +6,10 @@ newtype_index!(pub struct T, "t");
 
 pub const INF: i128 = i128::MAX;
 pub const NEG_INF: i128 = i128::MIN;
+
+pub fn is_low_mask(k: i128) -> bool {
+    k > 0 && k < INF && (k + 1) & k == 0
+}
 const COEF_LIMIT: i128 = 1 << 100;
 const MOST_TERMS: usize = 64;
 const MOST_UNWRAPPED: usize = 64;
@@ -1075,23 +1079,23 @@ impl Arena {
         if let Some(k) = self.as_int(b) {
             match op {
                 Op::BitAnd if k == 0 => return b,
-                Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 && self.op(a) == Op::BitOr && self.as_int(self.arg(a, 1)).is_some() => {
+                Op::BitAnd if ra.0 >= 0 && is_low_mask(k) && self.op(a) == Op::BitOr && self.as_int(self.arg(a, 1)).is_some() => {
                     let [x, c] = [0, 1].map(|i| self.arg(a, i));
                     let (x, c) = (self.bit(op, x, b), self.bit(op, c, b));
                     return self.bit(Op::BitOr, x, c);
                 }
-                Op::BitAnd if ra.0 < 0 && ra.0 > -(1 << 64) && k > 0 && k < 1 << 60 && (k + 1) & k == 0 => {
+                Op::BitAnd if ra.0 < 0 && ra.0 > -(1 << 64) && k < 1 << 60 && is_low_mask(k) => {
                     let above = (-ra.0 + k) & !k;
                     let a = self.add_k(a, above);
                     let m = self.int(k + 1);
                     return self.rem(a, m);
                 }
-                Op::BitOr if ra.0 >= 0 && ra.1 < INF && ra.1 <= k && (k + 1) & k == 0 => return b,
-                Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 => {
+                Op::BitOr if ra.0 >= 0 && ra.1 < INF && ra.1 <= k && is_low_mask(k) => return b,
+                Op::BitAnd if ra.0 >= 0 && is_low_mask(k) => {
                     let m = self.int(k + 1);
                     return self.rem(a, m);
                 }
-                Op::BitAnd if ra.0 >= 0 && k > 0 && ra.1 < INF && ra.1 <= k | ((1 << k.trailing_zeros()) - 1) && ((k >> k.trailing_zeros()) + 1) & (k >> k.trailing_zeros()) == 0 => {
+                Op::BitAnd if ra.0 >= 0 && k > 0 && ra.1 < INF && ra.1 <= k | ((1 << k.trailing_zeros()) - 1) && is_low_mask(k >> k.trailing_zeros()) => {
                     let m = self.int(1 << k.trailing_zeros());
                     let many = self.div(a, m);
                     return self.scale(1 << k.trailing_zeros(), many);

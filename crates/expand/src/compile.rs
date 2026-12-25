@@ -647,9 +647,15 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             ExprKind::Index(b, i) if !matches!(src.ast.exprs[i].kind, ExprKind::Range { .. }) => self.guess(src, b).element(),
             ExprKind::Index(b, _) => self.guess(src, b),
-            ExprKind::Method { recv, name, .. } if self.target(src, recv).is_none() => match native::find(name.sym) {
+            ExprKind::Method { recv, name, args, .. } if self.target(src, recv).is_none() => match native::find(name.sym) {
                 Nat::iter | Nat::into_iter | Nat::to_vec | Nat::collect | Nat::clone | Nat::as_slice | Nat::filter | Nat::skip | Nat::take | Nat::rev | Nat::step_by | Nat::skip_while | Nat::take_while => self.guess(src, recv),
                 Nat::sum | Nat::product => self.guess(src, recv).element(),
+                Nat::abs | Nat::pow | Nat::signum | Nat::rotate_left | Nat::rotate_right | Nat::swap_bytes => self.number_of(src, &[recv]),
+                Nat::min | Nat::max | Nat::clamp => self.with_first(src, recv, args),
+                Nat::overflowing_add | Nat::overflowing_sub | Nat::overflowing_mul | Nat::carrying_add | Nat::borrowing_sub => match self.with_first(src, recv, args) {
+                    TyLite::Any => TyLite::Any,
+                    t => TyLite::Tuple(Rc::new(vec![t, TyLite::Any])),
+                },
                 _ => TyLite::Any,
             },
             ExprKind::Array(items) if !items.is_empty() => TyLite::List(Rc::new(self.guess(src, src.ast.expr_lists[items][0]))),
@@ -658,6 +664,30 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 _ => TyLite::Any,
             },
             _ => TyLite::Any,
+        }
+    }
+    fn with_first(&mut self, src: Src, recv: ExprId, args: Range<Arg>) -> TyLite {
+        match src.ast.args[args].first() {
+            Some(a) => self.number_of(src, &[recv, a.value]),
+            None => TyLite::Any,
+        }
+    }
+    fn number_of(&mut self, src: Src, of: &[ExprId]) -> TyLite {
+        of.iter().map(|e| self.guess(src, *e)).find(|t| *t != TyLite::Any).filter(|t| matches!(t, TyLite::Int(_))).unwrap_or(TyLite::Any)
+    }
+    fn learn(&mut self, src: Src, p: PatId, t: &TyLite) {
+        match (src.ast.pats[p].kind, t) {
+            (PatKind::Bind { name, .. }, TyLite::Int(_)) => {
+                if let Some(Node::Local(s)) = self.local(name.sym) {
+                    self.typed(s, t.clone());
+                }
+            }
+            (PatKind::Tuple(l), TyLite::Tuple(ts)) if src.ast.pat_lists[l].len() == ts.len() => {
+                for (p, t) in src.ast.pat_lists[l].iter().zip(ts.iter()) {
+                    self.learn(src, *p, t);
+                }
+            }
+            _ => {}
         }
     }
     fn args_as(&mut self, src: Src, l: Range<Arg>, r: ItemRef) -> Vec<ArgN> {
@@ -1213,7 +1243,9 @@ impl<'c, 'w> Compiler<'c, 'w> {
                     self.typed(s, known);
                     return Stm::Local(s, init);
                 }
-                Stm::Let { pat: self.pattern(src, pat), init, els, lends: named || lends(src.ast, pat) }
+                let to = self.pattern(src, pat);
+                self.learn(src, pat, &known);
+                Stm::Let { pat: to, init, els, lends: named || lends(src.ast, pat) }
             }
             StmtKind::Provide { service, value } => {
                 let v = self.expr(src, value);

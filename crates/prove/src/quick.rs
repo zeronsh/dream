@@ -387,7 +387,7 @@ impl Quick {
         for (x, y) in [(a, b), (b, a)] {
             if let Some(k) = ar.as_int(y) {
                 let (lo, hi) = self.range(ar, x);
-                if lo == k && k != NEG_INF {
+                if lo == k && k != NEG_INF && k != INF {
                     return self.narrow(ar, x, k + 1, hi);
                 }
                 if hi == k && k != INF {

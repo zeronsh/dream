@@ -490,7 +490,7 @@ def written_clauses_differ(path, text):
         return f"the fix broke it: {said}"
     if "W0523" in said:
         return f"a warning stays: {said}"
-    found, said = fixed(path, stripped(text))
+    found, said = fixed(path, stripped(needed))
     if "error" in said:
         return f"no clause was found: {said}"
     a, b = heads(needed), heads(found)

@@ -2120,7 +2120,7 @@ impl<'p> Ops<'p> {
         }
         for (y, m) in [(a, b), (b, a)] {
             let away = self.ar.sub(all, m);
-            let low = self.ar.as_int(away).filter(|k| *k > 0 && *k & (*k + 1) == 0).map(|k| self.ar.int(k + 1));
+            let low = self.ar.as_int(away).filter(|k| crate::term::is_low_mask(*k)).map(|k| self.ar.int(k + 1));
             for n in low.map_or_else(|| masks(self, away), |n| vec![n]) {
                 let power = self.is_power_of_two(n);
                 let left = self.ar.rem(r, n);
