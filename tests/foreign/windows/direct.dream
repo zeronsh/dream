@@ -57,6 +57,20 @@ const PLAIN: [u32; 61] = [
 @ordered
 struct Corner { at: [f32; 2], unused: [f32; 2] = [0.0; 2], color: [f32; 4] }
 
+fn closed_first()
+    needs Foreign, Out
+{
+    let gpu = Gpu.open() else { return }
+    let some = gpu.buffer([7u32; 100])
+    let picture = gpu.texture(4, 4)
+    picture.write(0, 0, 4, 4, [1u8; 64])
+    gpu.begin().draw(picture, Some([0.0, 0.0, 0.0, 1.0])).end().send()
+    gpu.close()
+    picture.close()
+    some.close()
+    Out.println("the card is closed before its buffers")
+}
+
 fn main()
     needs Foreign, Out, Alloc, Screen
     fails Problem, ScreenError
@@ -66,6 +80,7 @@ fn main()
         return
     }
     defer gpu.close()
+    closed_first()
     let plain = gpu.pipeline(SOURCE, Plan { vertex: "corner", fragment: "plain" })?
     defer plain.close()
     let doubled = gpu.kernel(SOURCE, "doubled")?
@@ -103,7 +118,7 @@ fn main()
     var work = gpu.begin().compute()
     work.give_buffer(0, numbers)
     work.give(1, [100u32])
-    work.run(doubled, 4)
+    work.dispatch(doubled, 4)
     work.end().send()
     var back = [0u32; 5]
     gpu.read(numbers, mut back)
@@ -122,7 +137,7 @@ fn main()
     var work = gpu.begin().compute()
     work.give_buffer(0, numbers)
     work.give(1, [1u32])
-    work.run(twice, 3)
+    work.dispatch(twice, 3)
     work.end().send()
     gpu.read(numbers, mut back)
     Out.println("{back:?}")

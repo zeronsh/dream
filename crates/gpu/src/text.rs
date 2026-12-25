@@ -21,6 +21,7 @@ struct Writer<'a> {
     names: Vec<u32>,
     needs_product: bool,
     needs_odd: bool,
+    turns: Vec<&'static str>,
     hides_numbers: bool,
     depth: usize,
 }
@@ -41,7 +42,7 @@ pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
             next += 1;
         }
     }
-    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, hides_numbers: false, depth: 1 };
+    let mut w = Writer { s, to, out: String::new(), names, needs_product: false, needs_odd: false, turns: vec![], hides_numbers: false, depth: 1 };
     w.body()?;
     let body = std::mem::take(&mut w.out);
     w.head(name);
@@ -120,6 +121,9 @@ impl Writer<'_> {
         if self.needs_product && to == Wgsl {
             o.push_str("fn high(a: u32, b: u32) -> u32 {\n  let p = (a & 65535u) * (b & 65535u);\n  let q = (a >> 16u) * (b & 65535u) + (p >> 16u);\n  let r = (a & 65535u) * (b >> 16u) + (q & 65535u);\n  return (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u);\n}\n");
             o.push_str("fn signed_high(a: u32, b: u32) -> u32 {\n  return high(a, b) - select(0u, b, (a >> 31u) != 0u) - select(0u, a, (b >> 31u) != 0u);\n}\n");
+        }
+        for turn in &self.turns {
+            _ = writeln!(o, "static inline float {turn}_of(float x) {{ return abs(x) < INFINITY ? {turn}(x) : NAN; }}");
         }
         if to == Wgsl {
             o.push_str(&self.samplers());
@@ -580,6 +584,27 @@ impl Writer<'_> {
         }
         Ok((format!("{name}({})", texts.join(", ")), TIGHT + 1))
     }
+    fn most(&self, x: Value, depth: usize) -> f64 {
+        let f = self.s.f;
+        let Some(op) = f.def_inst(x) else { return f64::INFINITY };
+        if depth == 8 {
+            return f64::INFINITY;
+        }
+        let most = |x| self.most(x, depth + 1);
+        let size = match op {
+            Inst::Fconst(_, bits) => f32::from_bits(bits as u32).abs() as f64,
+            Inst::Cast(CastOp::SiToFp, ..) => 2147483648.0,
+            Inst::Cast(CastOp::UiToFp, ..) => 4294967296.0,
+            Inst::Un(UnOp::FNeg | UnOp::FAbs | UnOp::FTrunc, a) => most(a),
+            Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FRound, a) => most(a) + 1.0,
+            Inst::Bin(BinOp::FAdd | BinOp::FSub, a, b) => most(a) + most(b),
+            Inst::Bin(BinOp::FMul, a, b) => most(a) * most(b),
+            Inst::Fma(a, b, c) => most(a) * most(b) + most(c),
+            Inst::Select(_, a, b) => most(a).max(most(b)),
+            _ => f64::INFINITY,
+        };
+        if size < 1e38 { size } else { f64::INFINITY }
+    }
     fn as_signed(&mut self, v: Value) -> Result<String, Refusal> {
         if let Some(k) = self.s.f.as_iconst(v) {
             return Ok(match (k as i32, self.to) {
@@ -872,6 +897,13 @@ impl Writer<'_> {
                 match (&name[..], self.to) {
                     ("dfdx", Wgsl) => self.call("dpdx", &args)?,
                     ("dfdy", Wgsl) => self.call("dpdy", &args)?,
+                    ("sin" | "cos" | "tan", Metal) if !self.most(args[0], 0).is_finite() => {
+                        let turn = ["sin", "cos", "tan"].into_iter().find(|t| *t == name).unwrap();
+                        if !self.turns.contains(&turn) {
+                            self.turns.push(turn);
+                        }
+                        self.call(&format!("{turn}_of"), &args)?
+                    }
                     ("atan2" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp" | "exp2" | "log" | "log2" | "pow" | "min" | "max" | "dfdx" | "dfdy", _) => self.call(&name, &args)?,
                     _ => return Err(no_such(&node.op)),
                 }

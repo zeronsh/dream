@@ -328,6 +328,7 @@ struct Front {
 
 struct Core {
     heap: Heap = Heap {}
+    alive: usize = 1
     factory: usize = 0
     adapter: usize = 0
     device: usize = 0
@@ -886,6 +887,37 @@ fn end_slot(core: usize, slot: usize)
     })
 }
 
+fn is_made(core: usize) { change(core, |mut c| c.alive += 1) }
+
+fn is_closed(core: usize)
+    needs Foreign
+{
+    let alive = change(core, |mut c| {
+        c.alive -= 1
+        c.alive
+    })
+    if alive == 0 { end(core) }
+}
+
+fn end(c: usize)
+    needs Foreign
+{
+    await_number(c, look(c).sent)
+    for d in look(c).dying { com_release(d.thing) }
+    for s in look(c).slots {
+        for chunk in s.chunks { com_release(chunk.resource) }
+        for thing in [s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
+    }
+    let k = look(c)
+    for thing in [
+        k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter, k.factory
+    ] {
+        com_release(thing)
+    }
+    windows_call("CloseHandle@kernel32", [k.event])
+    change(c, |mut c| c.heap.release())
+}
+
 impl Gpu {
     pub fn open() -> Gpu?
         needs Foreign
@@ -917,29 +949,8 @@ impl Gpu {
     pub fn close(move self)
         needs Foreign
     {
-        self.wait()
         let Gpu { core, .. } = move self
-        let c = core
-        for f in look(c).fronts {
-            if f.chain != 0 { panic("the GPU is closed before the layer of a window") }
-        }
-        for s in look(c).slots {
-            if s.is_open { panic("the GPU is closed before its commands were sent") }
-        }
-        for d in look(c).dying { com_release(d.thing) }
-        for s in look(c).slots {
-            for chunk in s.chunks { com_release(chunk.resource) }
-            for thing in [s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
-        }
-        let k = look(c)
-        for thing in [
-            k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter,
-            k.factory
-        ] {
-            com_release(thing)
-        }
-        windows_call("CloseHandle@kernel32", [k.event])
-        change(c, |mut c| c.heap.release())
+        is_closed(core)
     }
     fn compile(self, source: str, name: str, kind: CStr) -> usize
         needs Foreign, Alloc
@@ -1023,6 +1034,7 @@ impl Gpu {
             ),
             Pipeline
         )?
+        is_made(self.core)
         Pipeline { at, core: self.core }
     }
     pub fn kernel(self, shaders: str, name: str = "main") -> Kernel
@@ -1046,6 +1058,7 @@ impl Gpu {
         let bytes = max(items.len * size_of<T>() + 3 & ~3, 4)
         let chunk = make_chunk(c, bytes, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
         int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
+        is_made(self.core)
         Buffer { chunk, core: self.core, len: items.len, of: [] }
     }
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
@@ -1085,6 +1098,7 @@ impl Gpu {
         let resource = made.or_try(new_resource(device, Memory { kind: 1 }, shape, GIVEN)) else {
             panic("no memory on the GPU for a texture of {width} x {height}")
         }
+        is_made(self.core)
         Texture { resource, core: self.core, format, width, height, is_written }
     }
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
@@ -1133,6 +1147,7 @@ impl Gpu {
         let c = self.core
         provide Alloc = in_heap(heap_of(self.core))
         change(c, |mut c| c.fronts.push(Front { surface }))
+        is_made(self.core)
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
     pub fn begin(self) -> Commands from self
@@ -1184,6 +1199,7 @@ fn make_kernel(c: usize, code: Code, group: u32) -> Kernel
         ),
         Kernel
     )?
+    is_made(c)
     Kernel { at, core: c, group }
 }
 
@@ -1312,6 +1328,7 @@ impl Pipeline {
     {
         let Pipeline { at, core, .. } = move self
         drop_later(core, at)
+        is_closed(core)
     }
 }
 
@@ -1321,6 +1338,7 @@ impl Kernel {
     {
         let Kernel { at, core, .. } = move self
         drop_later(core, at)
+        is_closed(core)
     }
 }
 
@@ -1330,6 +1348,7 @@ impl<T> Buffer<T> {
     {
         let Buffer { chunk, core, .. } = move self
         drop_later(core, chunk.resource)
+        is_closed(core)
     }
 }
 
@@ -1364,6 +1383,7 @@ impl Texture {
         let Texture { resource, core, .. } = move self
         change(core, |mut c| c.uploads.retain(|u| u.resource != resource))
         drop_later(core, resource)
+        is_closed(core)
     }
 }
 
@@ -1473,6 +1493,7 @@ impl Layer {
         change(c, |mut c| c.fronts[self.number].is_out = true)
         let face =
             dx.swap_chain_get_current_back_buffer_index(look(c).fronts[self.number].chain) as usize
+        is_made(self.core)
         Some(Picture { core: self.core, front: self.number, face })
     }
     pub fn close(move self)
@@ -1484,9 +1505,11 @@ impl Layer {
         let f = look(c).fronts[number]
         let (chain, ready) = (f.chain, f.ready)
         change(c, |mut c| c.fronts[number].chain = 0)
-        if chain == 0 { return }
-        windows_call("CloseHandle@kernel32", [ready])
-        com_release(chain)
+        if chain != 0 {
+            windows_call("CloseHandle@kernel32", [ready])
+            com_release(chain)
+        }
+        is_closed(core)
     }
 }
 
@@ -1582,6 +1605,7 @@ impl Commands {
         needs Foreign
     {
         let Picture { core, front, .. } = move picture
+        belongs(core, self.gpu.core)
         let Commands { gpu, slot, .. } = move self
         let chain = chain_of(core, front)
         send_slot(gpu.core, slot)
@@ -1590,6 +1614,7 @@ impl Commands {
         must(code, "showing a picture")
         end_slot(gpu.core, slot)
         change(core, |mut c| c.fronts[front].is_out = false)
+        is_closed(core)
     }
 }
 
@@ -1620,6 +1645,8 @@ fn check_place(at: usize, count: usize) {
     if at >= count { panic("a shader has the places 0 to {count - 1}, not {at}") }
 }
 
+fn orders(mut _commands: Commands) -> usize { _commands.list() }
+
 impl Pass {
     pub fn use_pipeline(self, pipeline: Pipeline)
         needs Foreign
@@ -1639,19 +1666,21 @@ impl Pass {
             place
         )
     }
-    pub fn give_buffer<T>(self, at: usize, buffer: Buffer<T>)
+    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
         check_place(at, PLACES)
         belongs(buffer.core, self.commands.gpu.core)
         turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
-            self.commands.list(),
+            orders(mut self.commands),
             at as u32,
             buffer.chunk.place
         )
     }
-    pub fn give_texture(mut self, at: usize, texture: Texture) {
+    pub fn give_texture(mut self, at: usize, texture: Texture)
+        needs Foreign
+    {
         check_place(at, PLACES)
         belongs(texture.core, self.commands.gpu.core)
         if texture.resource == self.into { panic(DRAWN_INTO) }
@@ -1721,14 +1750,16 @@ impl Work {
             buffer.chunk.place
         )
     }
-    pub fn give_texture(mut self, at: usize, texture: Texture) {
+    pub fn give_texture(mut self, at: usize, texture: Texture)
+        needs Foreign
+    {
         check_place(at, DRAWN_PLACES)
         belongs(texture.core, self.commands.gpu.core)
         if !texture.is_written { panic("kernels of this GPU cannot write into this texture") }
         self.given.images[at] = texture.resource
         self.given.is_changed = true
     }
-    pub fn run(mut self, kernel: Kernel, count: usize)
+    pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign
     {
         if count == 0 { return }
