@@ -121,8 +121,8 @@ fn carried(s: &mut Scev, alias: &Alias, l: LoopId, shape: &LoopShape) -> Vec<Car
             let Some(d) = t.loc.addr.distance_from(&store.loc.addr, bits) else { return false };
             let Some(other) = t.loc.size else { return false };
             (0..=far).all(|k| {
-                let x = d as i128 + step as i128 * k as i128;
-                x >= size as i128 || x + other as i128 <= 0
+                let x = (d as i128 + step as i128 * k as i128).rem_euclid(1 << bits);
+                x >= size as i128 && x + other as i128 <= 1 << bits
             })
         });
         if !untouched {

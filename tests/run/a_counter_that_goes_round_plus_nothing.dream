@@ -1,0 +1,24 @@
+fn mix(start: u64, more: u64, n: u64) -> u64 {
+    if more > start +% more { return 1 }
+    var i = start
+    var h = 0 as u64
+    var k = 0 as u64
+    while k < n {
+        h = (h *% 31) ^ (i + more)
+        i +%= 1
+        k += 1
+    }
+    return h
+}
+
+fn main() needs Out {
+    var seed = 12345 as u64
+    for round in 0..12 {
+        seed = seed *% 6364136223846793005 +% 1442695040888963407
+        let more = ((seed >> 63) *% 8) as u64
+        let start = (((seed >> 62) & 1) as u64) *% (0 as u64 -% 3)
+        Out.println("{mix(start, more, round + 7)}")
+        Out.println("{mix(start, more, round + 9)}")
+        Out.println("{mix(start, more, round + 11)}")
+    }
+}

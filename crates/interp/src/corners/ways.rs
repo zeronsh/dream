@@ -1363,3 +1363,173 @@ pub fn known(t: &mut Text) {
     }
     t.end(&total);
 }
+
+fn edge(t: &mut Text, ty: &str) -> i64 {
+    let half = 1i64 << (bits(ty) - 1);
+    let at = t.r.pick(&[0, 0, 0, 0, half, half.wrapping_sub(1)]);
+    let near: i64 = t.r.pick(&[0, 0, 0, 1, 2, 3, 5, 8, 9, 13, 21, 40, -1, -2, -3, -4, -5, -8, -9, -13, -21, -40]);
+    within(ty, near.wrapping_add(at))
+}
+
+fn one_of(t: &mut Text, all: &[String]) -> String {
+    all[t.r.below(all.len())].clone()
+}
+
+fn lasts(t: &mut Text, x: &str, y: &str) -> String {
+    if t.r.chance(75) {
+        let op = t.r.pick(&["uadd", "uadd", "uadd", "usub", "usub", "sadd", "ssub", "umul", "smul"]);
+        let (x, y) = if t.r.chance(50) { (x, y) } else { (y, x) };
+        return t.v(format_args!("ck.{op} {x}, {y}"));
+    }
+    let cc = t.r.pick(&["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge", "ne"]);
+    let c = t.v(format_args!("cmp.{cc} {x}, {y}"));
+    t.line(format_args!("check.overflow {c}"));
+    t.v(format_args!("add {x}, {y}"))
+}
+
+pub fn lifted(t: &mut Text) {
+    begin(t, 1);
+    let of = t.r.pick(&["i64", "i64", "i64", "i64", "i32", "i8"]);
+    let one = t.int(of, 1);
+    let mut fixed: Vec<String> = vec![];
+    for k in 0..t.r.range(2, 5) {
+        let v = if t.r.chance(80) {
+            t.v(format_args!("load.{of} v0 + {} align {}", k * 8, bytes(of)))
+        } else {
+            let c = edge(t, of);
+            t.int(of, c)
+        };
+        fixed.push(v);
+    }
+    let zero = t.i64(0);
+    let [out, top, off] = t.labels();
+    let (from, by) = (one_of(t, &fixed), one_of(t, &fixed));
+    for _ in 0..t.r.range(1, 4) {
+        let told = t.r.chance(65);
+        let (x, y) = match t.r.chance(50) {
+            _ if !told => (one_of(t, &fixed), one_of(t, &fixed)),
+            true => (from.clone(), by.clone()),
+            false => (by.clone(), from.clone()),
+        };
+        let other = if t.r.chance(65) {
+            let op = t.r.pick(&["add", "add", "add", "sub"]);
+            t.v(format_args!("{op} {x}, {y}"))
+        } else {
+            one_of(t, &fixed)
+        };
+        let cc = t.r.pick(&["ule", "ule", "ult", "uge", "sle", "slt", "ne"]);
+        let c = t.v(format_args!("cmp.{cc} {x}, {other}"));
+        let [on] = t.labels();
+        t.line(format_args!("br {c}, {on}, {out}({zero})"));
+        t.open(&on);
+    }
+    let many = t.r.range(1, 4);
+    let steps: Vec<i64> = (0..many).map(|_| t.r.pick(&[1, 1, 1, 1, -1, -1, 2, 3, -2])).collect();
+    let first: Vec<String> = (0..many)
+        .map(|k| {
+            if k == 0 && t.r.chance(75) {
+                from.clone()
+            } else if t.r.chance(75) {
+                one_of(t, &fixed)
+            } else {
+                let c = edge(t, of);
+                t.int(of, c)
+            }
+        })
+        .collect();
+    let turns = t.r.range(1, 40) as i64;
+    let limit = if t.r.chance(60) {
+        t.i64(turns)
+    } else {
+        let x = t.v(format_args!("load.i64 v0 + 48 align 8"));
+        let m = t.i64(31);
+        let x = t.v(format_args!("and {x}, {m}"));
+        t.add(&x, &m)
+    };
+    t.line(format_args!("jump {top}({zero}, {zero}{})", first.iter().map(|v| format!(", {v}")).collect::<String>()));
+    let [k, s] = t.names();
+    let own: Vec<String> = (0..many).map(|_| t.name()).collect();
+    let mut params = vec![(k.as_str(), "i64"), (s.as_str(), "i64")];
+    params.extend(own.iter().map(|x| (x.as_str(), of)));
+    t.open_with(&top, &params);
+    let mut sum = s.clone();
+    let mut next: Vec<Option<String>> = vec![None; many];
+    let seven = t.i64(7);
+    for _ in 0..t.r.range(1, 4) {
+        let at = if t.r.chance(50) { 0 } else { t.r.below(many) };
+        let x = own[at].clone();
+        let y = match t.r.below(12) {
+            _ if at == 0 && t.r.chance(50) => by.clone(),
+            0 => {
+                let c = edge(t, of);
+                t.int(of, c)
+            }
+            1 => own[t.r.below(many)].clone(),
+            2 => {
+                let w = t.r.below(5) * 8;
+                t.v(format_args!("load.{of} v0 + {w} align {}", bytes(of)))
+            }
+            _ => one_of(t, &fixed),
+        };
+        let r = lasts(t, &x, &y);
+        let r = recast(t, &r, of, "i64");
+        let m = t.v(format_args!("mul {sum}, {seven}"));
+        sum = t.v(format_args!("xor {m}, {r}"));
+    }
+    for (at, d) in steps.iter().enumerate() {
+        let c = t.int(of, d.abs());
+        let op = match (d > &0, t.r.below(6)) {
+            (true, 0) => "ck.uadd",
+            (false, 0) => "ck.usub",
+            (true, 1) => "ck.sadd",
+            (false, 1) => "ck.ssub",
+            (true, _) => "add",
+            _ => "sub",
+        };
+        next[at] = Some(t.v(format_args!("{op} {}, {c}", own[at])));
+    }
+    let next: Vec<String> = next.into_iter().flatten().collect();
+    let up = t.i64(1);
+    let again = t.add(&k, &up);
+    let mut c = t.v(format_args!("cmp.ult {again}, {limit}"));
+    if t.r.chance(35) {
+        let at = t.r.below(many);
+        let far = one_of(t, &fixed);
+        let from = if t.r.chance(50) { &next[at] } else { &own[at] };
+        let cc = t.r.pick(&["ne", "ne", "ult", "ugt", "slt", "ule", "uge"]);
+        let d = t.v(format_args!("cmp.{cc} {from}, {far}"));
+        if t.r.chance(50) {
+            let [on] = t.labels();
+            t.line(format_args!("br {d}, {on}, {off}"));
+            t.open(&on);
+        } else {
+            c = t.v(format_args!("and {c}, {d}"));
+        }
+    }
+    t.line(format_args!("br {c}, {top}({again}, {sum}{}), {off}", next.iter().map(|v| format!(", {v}")).collect::<String>()));
+    t.open(&off);
+    if t.r.chance(40) {
+        let x = recast(t, &next[0].clone(), of, "i64");
+        let y = recast(t, &one, of, "i64");
+        let x = t.v(format_args!("mul {x}, {y}"));
+        sum = t.v(format_args!("xor {sum}, {x}"));
+    }
+    t.line(format_args!("jump {out}({sum})"));
+    let [r] = t.names();
+    t.open_with(&out, &[(&r, "i64")]);
+    t.end(&r);
+    t.main("");
+    let mut total = t.i64(0);
+    for round in 0..t.r.range(1, 5) as i64 {
+        for w in 0..7 {
+            let c = edge(t, of);
+            let c = t.i64(c);
+            t.line(format_args!("store {c}, v0 + {} align 8", w * 8));
+        }
+        let r = call(t, 0, 512, &[round]);
+        let by = t.i64(31);
+        let more = t.v(format_args!("mul {total}, {by}"));
+        total = t.add(&more, &r);
+    }
+    t.end(&total);
+}

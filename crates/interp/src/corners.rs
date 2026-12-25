@@ -12,7 +12,7 @@ mod ways;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 69] = [
+pub const KINDS: [(&str, fn(&mut Text)); 70] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -82,6 +82,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 69] = [
     ("turning", ways::turning),
     ("beyond", ways::beyond),
     ("known", ways::known),
+    ("lifted", ways::lifted),
 ];
 
 pub fn generate(seed: u64) -> Case {

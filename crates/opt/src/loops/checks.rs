@@ -150,7 +150,12 @@ fn growing_sum(s: &mut Scev, l: LoopId, x: &Poly, y: &Poly, trip: Option<&Trip>)
         return None;
     }
     let ((a, d), (b, e)) = (x.split_iter(l)?, y.split_iter(l)?);
-    if !matches!((d.as_const()?, e.as_const()?), (0, 1) | (1, 0)) || !s.n.invariant(l, &a) || !s.n.invariant(l, &b) {
+    let (fixed, first) = match (d.as_const()?, e.as_const()?) {
+        (0, 1) => (a, b),
+        (1, 0) => (b, a),
+        _ => return None,
+    };
+    if !s.n.invariant(l, &a) || !s.n.invariant(l, &b) {
         return None;
     }
     let start = a.add(&b)?;
@@ -160,7 +165,13 @@ fn growing_sum(s: &mut Scev, l: LoopId, x: &Poly, y: &Poly, trip: Option<&Trip>)
     if let Some(last) = trip.and_then(|t| last_value(&start, 1, t))
         && fits
     {
-        return Some(if s.prove(l, Cc::Ule, &start, &last) { Safe::Always } else { Safe::Iff(Cc::Ule, start, last, Some(limit)) });
+        if s.prove(l, Cc::Ule, &start, &last) {
+            return Some(Safe::Always);
+        }
+        let ascends = |s: &mut Scev| trip.and_then(|t| last_value(&first, 1, t)).is_some_and(|end| s.prove(l, Cc::Ule, &first, &end));
+        if ascends(s) || s.prove(l, Cc::Ult, &Poly::konst(0), &fixed) {
+            return Some(Safe::Iff(Cc::Ule, start, last, Some(limit)));
+        }
     }
     Some(Safe::AtLeast(limit))
 }
