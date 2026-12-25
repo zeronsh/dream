@@ -698,6 +698,13 @@ impl<'a> Fcx<'a> {
         let mark = self.undo.len();
         let known = self.diags.len();
         let p = self.pattern(pat, item, by);
+        if let ast::PatKind::Tuple(ps) = self.ast.pats[pat].kind
+            && ps.len() == 2
+            && !matches!(self.see_through(item).kind(), TyKind::Tuple(_))
+            && let Some(d) = self.diags[known..].iter_mut().find(|d| d.code == "E0200" && d.span == self.ast.pats[pat].span)
+        {
+            d.notes.push("the items with their places come from `.iter().enumerate()`: `for (i, x) in xs.iter().enumerate()`".into());
+        }
         if by == pat::By::Borrow && known == self.diags.len() && self.body.lends(p) {
             self.diags.push(Diag::error("E0205", ispan, "changing the elements needs exclusive access: write `mut` before the collection").insert_before(ispan, "mut "));
         }

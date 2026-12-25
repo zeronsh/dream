@@ -1,0 +1,6 @@
+fn main()
+    needs Out
+{
+    let xs = [3, 1, 2]
+    for (i, x) in xs { Out.println("{i} {x}") }
+}

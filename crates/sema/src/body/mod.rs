@@ -718,6 +718,10 @@ impl<'a> Fcx<'a> {
                 d = d.note("only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it");
             }
             _ if self.is_part_of_a_json_tree(w) => d = d.note(older::TREES_ARE_READ),
+            (TyKind::Adt(f, _), _) if self.cx.p.path(f) == "std.os.File" && self.is_text(g) => {
+                d = d.note("a file is opened first: `let file = Fs.open(path)?`; `Fs.read_text(path)` and `Fs.write_text(path, text)` take the path itself");
+            }
+            (TyKind::Slice(x), _) if x == Ty::U8 && self.is_text(g) => d = d.note("the bytes of a text are asked for: `.bytes()`").insert_after(span, ".bytes()"),
             _ if w.is_numeric() && g.is_numeric() => {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));
                 d = self.with_cast(d, span, w);
@@ -769,6 +773,9 @@ impl<'a> Fcx<'a> {
         self.diags.push(d);
     }
 
+    fn is_text(&self, t: Ty) -> bool {
+        t == Ty::STR || self.is_lang(t, self.cx.lang.string)
+    }
     fn made_from_items(&self, span: Span, want: Ty) -> Option<(&str, String)> {
         let items = self.cx.sm.text(span).strip_suffix(".collect()")?;
         let head = head_key(want)?;

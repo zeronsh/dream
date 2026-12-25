@@ -1,0 +1,11 @@
+error[E0216]: `Stack` takes 1 type argument, found 0
+ --> tests/fail/from_rust/an_impl_of_a_generic_type.dream:3:6
+  |
+1 | struct Stack<T> { items: Vec<T> }
+  |        ----- defined here
+2 | 
+3 | impl Stack {
+  |      ^^^^^
+  = in an `impl` for all of them: `impl<T> Stack<T>`
+
+1 error; `dream explain E0216` tells more

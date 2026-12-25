@@ -1,0 +1,16 @@
+error[E0200]: expected `File`, found `str`
+ --> tests/fail/from_rust/a_file_by_its_path.dream:2:14
+  |
+2 |     Fs.write("a.txt", "b {1}\n".repeat(2))?
+  |              ^^^^^^^
+  = a file is opened first: `let file = Fs.open(path)?`; `Fs.read_text(path)` and `Fs.write_text(path, text)` take the path itself
+
+error[E0200]: expected `[u8]`, found `String`
+ --> tests/fail/from_rust/a_file_by_its_path.dream:2:23
+  |
+2 |     Fs.write("a.txt", "b {1}\n".repeat(2))?
+  |                       ^^^^^^^^^^^^^^^^^^^
+  = the bytes of a text are asked for: `.bytes()`
+  = try: Fs.write("a.txt", "b {1}\n".repeat(2).bytes())?
+
+2 errors; `dream explain E0200` tells more

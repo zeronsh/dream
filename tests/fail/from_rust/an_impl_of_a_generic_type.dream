@@ -1,0 +1,7 @@
+struct Stack<T> { items: Vec<T> }
+
+impl Stack {
+    fn size(self) -> usize { self.items.len }
+}
+
+fn main() {}

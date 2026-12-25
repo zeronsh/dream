@@ -1,0 +1,8 @@
+error[E0200]: this pattern has 2 elements, but the value is an integer
+ --> tests/fail/from_rust/items_with_their_places.dream:5:9
+  |
+5 |     for (i, x) in xs { Out.println("{i} {x}") }
+  |         ^^^^^^
+  = the items with their places come from `.iter().enumerate()`: `for (i, x) in xs.iter().enumerate()`
+
+1 error; `dream explain E0200` tells more
