@@ -274,6 +274,7 @@ pub struct Index {
     escape: u64 = 0
     unicode: u64 = 0
     low_half: usize = usize.MAX
+    is_cut: bool = false
     word: u64 = 0
     word_ended: u64 = 0
     digit: u64 = 0
@@ -622,6 +623,7 @@ impl Index {
     }
 
     fn halves(mut self, b: [u8], at: usize) -> bool {
+        self.is_cut = b.len -| at < PAIR
         let x = hex(b, at) else { return false }
         if x < 0xd800 || x > 0xdfff { return true }
         if x >= 0xdc00 { return self.low_half == at }
@@ -870,6 +872,9 @@ impl Index {
                 rest |= 1 << (k as u32 +% 1 & 63)
             }
         }
+        if wrong != 0 && b.len -| self.next < 4 {
+            self.is_cut |= m.plain.get(min(self.blocks, BLOCKS) -| 1) >> 63 == 1
+        }
         wrong == 0
     }
 
@@ -1072,7 +1077,7 @@ impl Index {
         loop {
             self.fill(b)
             if self.done { return if self.wrong { Odd } else { Ends(self.end_of_value) } }
-            if self.ended { return Goes }
+            if self.ended || self.wrong && self.is_cut { return Goes }
             if self.wrong { return Odd }
             self.most = min(self.most * 2, BLOCKS)
         }
@@ -1108,6 +1113,8 @@ fn hex_digits<const W: usize>(v: Simd<u8, W>) -> Simd<u8, W> {
     let letters = (v | small) - Simd.splat(b'a')
     digits | letters.min(Simd.splat(5)).lanes_eq(letters)
 }
+
+const PAIR: usize = 11
 
 fn hex(b: [u8], u: usize) -> Option<u32> {
     if u >= b.len || b.len - u < 5 { return None }
@@ -1780,6 +1787,22 @@ test "the end of a value and of what is open" {
     ] {
         let text: String = "{wrong}{" ":2000}"
         expect end_of_value(text.bytes(), 0) is Odd
+    }
+}
+
+test "a value that is cut anywhere goes on" {
+    for blanks in 0..24usize {
+        let text: String = "[\"{"-".repeat(1000 + blanks)}\\ud83d\\ude00\\ud83d\\ude00\", -12.5e-3, true, \{\"\\n\": null\}]"
+        for end in 1000..text.len {
+            expect end_of_value(text.bytes()[..end], 0) is Goes
+        }
+        expect end_of_value(text.bytes(), 0) is Ends(at) && at == text.len
+        let words: String = "[\"{"-".repeat(1000 + blanks)}\",false,null,true]"
+        for end in 1000..words.len {
+            expect end_of_value(words.bytes()[..end], 0) is Goes
+        }
+        let short: String = "[\"{"-".repeat(1000 + blanks)}\\u00dd\"]"
+        expect end_of_value(short.bytes(), 0) is Ends(at) && at == short.len
     }
 }
 
