@@ -134,7 +134,7 @@ pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<Share
     }
     if target != Target::host() && kit(target.os).is_none() {
         let is_of_system = framework(name).is_some() || NUMBERED.iter().any(|n| n.0 == known(name));
-        let file = if is_of_system { names_in_the_system(name, target.os).swap_remove(0) } else { format!("@rpath/{}", if name.contains(".dylib") { name.to_owned() } else { format!("lib{name}.dylib") }) };
+        let file = if is_of_system { names_in_the_system(name, target.os).pop().unwrap() } else { format!("@rpath/{}", if name.contains(".dylib") { name.to_owned() } else { format!("lib{name}.dylib") }) };
         return Ok(SharedLibrary::unchecked(name, &file));
     }
     if target.os.is_ios() {

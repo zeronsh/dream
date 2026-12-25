@@ -681,3 +681,15 @@ fn a_program_that_names_functions_of_a_page_asks_for_no_library_of_c() {
         }
     });
 }
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn frameworks_of_macos_are_named_without_a_version_that_nobody_looked_up() {
+    let dir = folder("frameworks-from-elsewhere", &repository().join("tests/foreign/linux"));
+    let text = "@trusted\n\nuse std.c.Foreign\n\nforeign \"Foundation.framework\" {\n    fn NSTemporaryDirectory() -> usize\n}\n\nfn main()\n    needs Foreign, Out\n{\n    Out.println(\"{NSTemporaryDirectory()}\")\n}\n";
+    std::fs::write(dir.join("main.dream"), text).unwrap();
+    good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", "main.dream", "-o", "main"]), "main");
+    let made = std::fs::read(dir.join("main")).unwrap();
+    let has = |name: &[u8]| made.windows(name.len()).any(|w| w == name);
+    assert!(has(b"/System/Library/Frameworks/Foundation.framework/Foundation\0") && !has(b"/Versions/"));
+}
