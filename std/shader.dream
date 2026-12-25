@@ -7,6 +7,7 @@ use std.intrinsics.{
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
 use std.mem.{Plain, dangling}
+use std.memory.{aligned, lasting, ready}
 use std.num.Num
 use std.rt.{panic, report}
 pub use std.sync.Atomics
@@ -61,37 +62,44 @@ pub fn slope_y(value: f32) -> f32 { card_call<(f32,), f32>("gpu.dfdy", (value,))
 @sealed
 pub struct Room<T> { first: ptr<T> }
 
+@inline
+fn part<T>(first: ptr<T>, from: usize, count: usize) -> ptr<T>
+    ensures lasting(result, count) && ready(result, count)
+{
+    first.add(from)
+}
+
 @internal
 @inline
-pub fn whole<T>(room: Room<T>) -> view T from room { room.first.peek() }
+pub fn whole<T>(room: Room<T>) -> view T from room { part(room.first, 0, 1).peek() }
 
 @internal
 @inline
 pub fn mine<T>(room: Room<T>, index: u32) -> mut T from room {
-    room.first.add(index as usize).place()
+    part(room.first, index as usize, 1).place()
 }
 
 @internal
 @inline
 pub fn my_share<T>(room: Room<T>, index: u32, len: u32) -> mut [T] from room {
-    mut_slice_from_raw(room.first.add(index as usize *% len as usize), len as usize)
+    mut_slice_from_raw(part(room.first, index as usize *% len as usize, len as usize), len as usize)
 }
 
 @internal
 @inline
 pub fn all_of<T>(room: Room<T>, len: u32) -> [T] from room {
-    slice_from_raw(room.first, len as usize)
+    slice_from_raw(part(room.first, 0, len as usize), len as usize)
 }
 
 @internal
 @inline
 pub fn shared<T>(room: Room<T>, len: u32) -> Atomics<T> {
-    atomics_at(Cells { first: room.first, len: len as usize })
+    atomics_at(Cells { first: part(room.first, 0, len as usize), len: len as usize })
 }
 
 @internal
 @inline
-pub fn put<T>(room: Room<T>, move value: T) { room.first.store(move value) }
+pub fn put<T>(room: Room<T>, move value: T) { part(room.first, 0, 1).store(move value) }
 
 @internal
 @inline
@@ -137,10 +145,13 @@ pub struct Lanes<T, const N: usize> { of: Own<[T; N]> }
 
 @sealed
 @shared
-pub struct Shared<T, const N: usize> { first: ptr<T>, of: Own<[T; N]> }
+pub struct Shared<T, const N: usize> {
+    first: ptr<T>
+    of: Own<[T; N]>
+    invariant !on_card() || lasting(first, N)
+}
 
 @sealed
-@shared
 pub struct Tally<const N: usize> {
     places: Own<[u32]>
     invariant places.all.len == N
@@ -164,7 +175,9 @@ fn meet() { card_call<(), ()>("gpu.meet", ()) }
 
 @internal
 @inline
-fn room<T, const N: usize>() -> ptr<T> {
+fn room<T, const N: usize>() -> ptr<T>
+    ensures lasting(result, N)
+{
     card_call<(usize, usize), ptr<T>>("gpu.room", (N * size_of<T>(), size_of<T>()))
 }
 
@@ -203,7 +216,7 @@ impl<const N: usize> Group<N> {
             start()
             let own = run(self.own.all)
             meet()
-            addr_of_mut(mut all).cast<T>().store(own)
+            all[0] = own
         } else {
             for k in 0..N { all[k] = run(self.lane_at(k)) }
         }
@@ -287,7 +300,7 @@ impl<const N: usize> Group<N> {
             var step = 1usize
             while step < N {
                 start()
-                if me & (step * 2 -% 1) == 0 && (N & N -% 1 == 0 || me + step < N) {
+                if me & (step * 2 -% 1) == 0 && me + step < N {
                     first.add(me).store(join(first.add(me).load(), first.add(me + step).load()))
                 }
                 meet()
@@ -321,20 +334,14 @@ impl<const N: usize> Group<N> {
             var step = 1usize
             while step < N {
                 start()
-                if me & step != 0 {
-                    place
-                        .add(me)
-                        .store(join(
-                            place.add((me | step -% 1) -% step).load(),
-                            place.add(me).load()
-                        ))
+                let from = me & (0 -% step)
+                if from & step != 0 {
+                    place.add(me).store(join(place.add(from -% 1).load(), place.add(me).load()))
                 }
                 meet()
                 step *= 2
             }
-            addr_of_mut(mut all).cast<T>().store(
-                if me == 0 { first } else { join(first, place.add(me -% 1).load()) }
-            )
+            all[0] = if me == 0 { first } else { join(first, place.add(me -% 1).load()) }
             sum = join(first, place.add(N - 1).load())
         } else {
             for k in 0..N {
@@ -388,7 +395,7 @@ impl<const N: usize> Group<N> {
 impl<T: Plain, const N: usize> Lanes<T, N> {
     @inline
     pub fn at(self, lane: Lane<N>) -> T {
-        if on_card() { addr_of(self.of.all).cast<T>().load() } else { self.of.all[lane.index] }
+        self.of.all[if on_card() { 0 } else { lane.index as usize }]
     }
 }
 
@@ -413,7 +420,6 @@ impl<const N: usize> Tally<N> {
 }
 
 @sealed
-@shared
 pub struct Scatter<T> { places: Own<[T]> }
 
 @internal
@@ -537,11 +543,17 @@ pub fn bytes_at<G>(given: ptr<G>) -> [u8] { slice_from_raw(given.cast<u8>(), siz
 @raw
 pub fn given_at<G>(mut given: G) -> usize { addr_of_mut(mut given).address() }
 
-@raw
-pub fn word_at(address: usize) -> u32 { int_to_ptr<u32>(address).load() }
+fn word(address: usize) -> ptr<u32>
+    ensures aligned<u32>(address) && lasting(result, 1)
+{
+    int_to_ptr<u32>(address)
+}
 
 @raw
-pub fn put_word(address: usize, word: u32) { int_to_ptr<u32>(address).store(word) }
+pub fn word_at(address: usize) -> u32 { word(address).load() }
+
+@raw
+pub fn put_word(address: usize, value: u32) { word(address).store(value) }
 
 @raw
 pub fn trouble_of(troubles: str, number: u32) -> never {

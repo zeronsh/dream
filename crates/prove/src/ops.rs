@@ -1217,6 +1217,10 @@ impl<'p> Ops<'p> {
             }
             (Intrinsic::SizeOf, _) => self.size_of(targs[0]),
             (Intrinsic::AlignOf, _) => self.align_of(targs[0]),
+            (Intrinsic::OnCard, _) => {
+                let k = self.kind(ret);
+                self.app(Key::Prim(op.stated(), Ty::UNIT), &[], k)
+            }
             (Intrinsic::IsCopy | Intrinsic::IsLinear | Intrinsic::OwnsMemory | Intrinsic::IsHidden | Intrinsic::TypeName | Intrinsic::TypeTable, _) => {
                 let k = self.kind(ret);
                 self.app(Key::Prim(op.stated(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)

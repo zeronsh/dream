@@ -892,3 +892,30 @@ b0:
     agrees(text);
     has_orders(text, &[BITCAST, U_LESS_EQUAL, LOGICAL_AND]);
 }
+
+#[test]
+fn a_loop_that_begins_at_the_last_number_goes_round_past_it() {
+    let start = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8 v0 + 228 align 1
+  v2 = sext.i32 v1
+  v3 = iconst.i32 1
+  v4 = iconst.i32 2
+  jump b1(v2)
+b1(v5: i32):
+";
+    let last = "  v6 = add v5, v3
+  v7 = cmp.ult v6, v4
+  br v7, b1(v6), b2(v6)
+b2(v8: i32):
+  v9 = zext.i64 v8
+  ret v9
+}
+";
+    agrees(&format!("{start}{last}"));
+    let and_asks = "  v10 = iconst.i32 0
+  v11 = cmp.ne v5, v10
+  check.assert v11
+";
+    agrees(&format!("{start}{and_asks}{last}"));
+}

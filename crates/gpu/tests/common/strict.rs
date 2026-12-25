@@ -498,6 +498,13 @@ impl<'a> Code<'a> {
             let x = of(2);
             lane(&|k| Ok((f(x.w[k])?, all(x.no[k] != 0))))
         };
+        let carried = |f: &dyn Fn(u32, u32) -> u32| {
+            let (x, y) = (of(2), of(3));
+            lane(&|k| {
+                let no = x.no[k] | y.no[k];
+                Ok((f(x.w[k], y.w[k]), no | no.wrapping_neg()))
+            })
+        };
         let real = f32::from_bits;
         let floats = |f: &dyn Fn(f32, f32) -> f32| two(&|x, y| Ok(plain(f(real(x), real(y)))));
         let asks = |f: &dyn Fn(u32, u32) -> bool| two(&|x, y| Ok(f(x, y) as u32));
@@ -545,11 +552,11 @@ impl<'a> Code<'a> {
             124 | 83 => Ok(of(2)),
             126 => one(&|x| Ok(x.wrapping_neg())),
             127 => one(&|x| Ok(x ^ 1 << 31)),
-            128 => two(&|x, y| Ok(x.wrapping_add(y))),
+            128 => carried(&|x, y| x.wrapping_add(y)),
             129 => floats(&|x, y| x + y),
-            130 => two(&|x, y| Ok(x.wrapping_sub(y))),
+            130 => carried(&|x, y| x.wrapping_sub(y)),
             131 => floats(&|x, y| x - y),
-            132 => two(&|x, y| Ok(x.wrapping_mul(y))),
+            132 => carried(&|x, y| x.wrapping_mul(y)),
             133 => floats(&|x, y| x * y),
             134 | 137 => {
                 if (0..n).any(|k| of(3).no[k] != 0) {
@@ -651,9 +658,11 @@ impl<'a> Code<'a> {
                 let (x, at, many) = (of(2), of(3).w[0], of(4).w[0]);
                 let mask = field(at, many)?;
                 lane(&|k| {
-                    let part = (x.w[k] & mask).checked_shr(at).unwrap_or(0);
-                    let part = if op == 202 && many > 0 { ((part << (32 - many)) as i32 >> (32 - many)) as u32 } else { part };
-                    Ok((part, all(x.no[k] & mask != 0)))
+                    let part = |x: u32| {
+                        let part = (x & mask).checked_shr(at).unwrap_or(0);
+                        if op == 202 && many > 0 { ((part << (32 - many)) as i32 >> (32 - many)) as u32 } else { part }
+                    };
+                    Ok((part(x.w[k]), part(x.no[k])))
                 })
             }
             204 => {

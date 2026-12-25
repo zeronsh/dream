@@ -133,6 +133,28 @@ fn is_less(at: &mut Builder, x: Value, y: Value, holds: bool, signed: bool) -> V
     at.cmp(if holds { Cc::Slt } else { Cc::Sge }, all, zero)
 }
 
+fn may_begin_at_the_last_numbers(f: &Function, cfg: &Cfg, head: Block, inside: &[Block], b: Block) -> bool {
+    let Term::Br { cond, .. } = f.blocks[b].term else { return false };
+    let Some(Inst::Cmp(Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge, x, y)) = f.def_inst(cond) else { return false };
+    [x, y].into_iter().any(|asked| {
+        let (count, off) = plus(f, asked);
+        off != 0
+            && f.blocks[head].params.iter().position(|p| *p == count).is_some_and(|k| {
+                let mut is_known = true;
+                for p in cfg.preds[head].iter().filter(|p| !inside.contains(p)) {
+                    f.successors(*p, |t| is_known &= t.block != head || f.as_iconst(f.vals[t.args][k]).is_some());
+                }
+                !is_known
+            })
+    })
+}
+
+pub fn heads_that_may_begin_at_the_last_numbers(f: &Function) -> Vec<Block> {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    loops.loops.iter().filter(|l| l.blocks.iter().any(|b| may_begin_at_the_last_numbers(f, &cfg, l.header, &l.blocks, *b))).map(|l| l.header).collect()
+}
+
 pub fn ask_what_ends_past_the_words(f: &mut Function) {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);

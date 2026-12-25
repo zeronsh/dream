@@ -1,6 +1,7 @@
 use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::{At, Shape};
+use crate::past::heads_that_may_begin_at_the_last_numbers;
 use crate::tree::{Cond, Step};
 use dream_base::FxHashMap;
 use dream_ir::floats;
@@ -216,6 +217,8 @@ struct Sections {
     code: Vec<u32>,
 }
 
+const DONT_UNROLL: u32 = 2;
+
 struct Writer<'a> {
     s: &'a Shader<'a>,
     v: &'a Vulkan,
@@ -241,6 +244,7 @@ struct Writer<'a> {
     run: Block,
     whole_already: Vec<Value>,
     queries: bool,
+    stay_loops: Vec<Block>,
 }
 
 fn put(to: &mut Vec<u32>, op: u16, words: &[u32]) {
@@ -285,6 +289,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         run: Function::ENTRY,
         whole_already: vec![],
         queries: false,
+        stay_loops: heads_that_may_begin_at_the_last_numbers(s.f),
     };
     w.lib = w.id();
     let main = w.id();
@@ -675,7 +680,8 @@ impl Writer<'_> {
                     let (head, body, next, after) = (self.id(), self.id(), self.id(), self.id());
                     self.end(op::BRANCH, &[head]);
                     self.start(head);
-                    self.code(op::LOOP_MERGE, &[after, next, 0]);
+                    let stays = matches!(inner.first(), Some(Step::Run(b)) if self.stay_loops.contains(b));
+                    self.code(op::LOOP_MERGE, &[after, next, if stays { DONT_UNROLL } else { 0 }]);
                     self.end(op::BRANCH, &[body]);
                     self.start(body);
                     self.steps(inner, after)?;
