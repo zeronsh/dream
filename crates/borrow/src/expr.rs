@@ -7,7 +7,7 @@ use crate::props::{self, is_scalar};
 use crate::regions::Leaving;
 use crate::sets::Set;
 use crate::state::{Cell, Delta, Mark, Val};
-use crate::token::{Death, NOWHERE, Token};
+use crate::token::{Death, ITSELF, NOWHERE, Token};
 use dream_base::{List, Span, sym};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
@@ -256,6 +256,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Assign { place, .. } => self.assign(e, place, x.span),
             ExprKind::AssignOp { place, .. } => {
+                self.acts += 1;
                 order::turns(self.b, e, &mut |_, turn, x| {
                     if turn == Turn::Place {
                         let pl = self.place(x);
@@ -311,13 +312,54 @@ impl<'a> Checker<'a> {
     }
     fn both(&mut self, e: ExprId) {
         let base = self.pending.len();
+        let mut first = (ExprId::NONE, 0);
         order::turns(self.b, e, &mut |k, _, x| {
             let v = self.read(x);
-            if k == 0 && !v.is_none() {
-                self.hold(v, x);
+            if k == 0 {
+                first = (x, self.acts);
+                if !v.is_none() {
+                    self.hold(v, x);
+                }
             }
         });
+        if self.acts > first.1 {
+            self.copy_without_origin(first.0);
+        }
         self.collect(base);
+    }
+    fn copy_what_changed(&mut self, k: usize) {
+        let op = self.pending[k];
+        let token = self.events[op.poison as usize].token;
+        if op.poison != 0 && op.place.is_some_and(|p| token == ITSELF || self.s.sets.get(p.lent).contains(&token)) {
+            self.copied_before.insert(op.expr.0 as usize);
+            self.pending[k].poison = 0;
+        }
+    }
+    fn can_be_kept(&self, t: Ty) -> bool {
+        !is_scalar(t) && !matches!(t.kind(), TyKind::Slice(_) | TyKind::Str) && self.is_copy(t)
+    }
+    pub fn copy_without_origin(&mut self, mut e: ExprId) {
+        while let ExprKind::Coerce(Coercion::ArrayToSlice, x) = self.b.exprs[e].kind {
+            e = x;
+        }
+        if self.is_of_no_origin(e) && self.can_be_kept(self.ty(e)) {
+            self.copied_before.insert(e.0 as usize);
+        }
+    }
+    pub fn has_no_origin(&self, s: Set) -> bool {
+        self.s.sets.get(s).iter().all(|t| !matches!(self.s.tokens.all[*t as usize], Token::Loan { .. }))
+    }
+    fn is_of_no_origin(&self, mut e: ExprId) -> bool {
+        loop {
+            e = match self.b.exprs[e].kind {
+                ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) => x,
+                ExprKind::Local(l) => {
+                    let c = self.s.state.cells[l.0 as usize];
+                    return self.b.locals[l].kind == LocalKind::MutBorrow && self.has_no_origin(c.place) && self.has_no_origin(c.val.top);
+                }
+                _ => return self.of_no_origin.contains(e.0 as usize),
+            }
+        }
     }
 
     pub fn hold(&mut self, val: Val, e: ExprId) {
@@ -442,6 +484,8 @@ impl<'a> Checker<'a> {
                 self.hold_place(pl, Mode::Read, x);
             }
         });
+        (from..self.pending.len()).for_each(|k| self.copy_without_origin(self.pending[k].expr));
+        self.acts += (self.pending.len() > from) as u32;
         self.collect(from);
         if scratch && !self.runs_while_compiling() {
             let root = self.temp_root(e, true);
@@ -554,15 +598,30 @@ impl<'a> Checker<'a> {
         if self.reach && let Some(x) = self.iterated.iter().find(|x| self.b.is_inside(x.iter, place) || self.b.is_inside(place, x.iter)) {
             self.report_given_anew(x.iter, span);
         }
-        let mut target = None;
+        let (mut target, mut lent, mut acts) = (None, false, 0);
         self.stored_through = (self.ref_behind(place), None);
         order::turns(self.b, e, &mut |_, turn, x| {
             if turn == Turn::Place {
                 target = Some(self.place(x));
+            } else if self.is_place(x) && self.can_be_kept(self.ty(x)) {
+                let pl = self.place(x);
+                let v = self.take_value(&pl, x);
+                self.hold_place(Place { val: Val::NONE, ..pl }, Mode::Read, x);
+                self.hold(v, x);
+                (lent, acts) = (true, self.acts);
             } else {
                 self.operand_value(x);
             }
         });
+        if lent {
+            let k = self.pending.len() - 2;
+            self.copy_what_changed(k);
+            if self.acts > acts {
+                self.copy_without_origin(self.pending[k].expr);
+            }
+            self.pending.remove(k);
+        }
+        self.acts += 1;
         let pl = target.unwrap();
         let v = self.pending.last().unwrap().val;
         self.require_assignable(&pl, place);
@@ -1094,6 +1153,7 @@ impl<'a> Checker<'a> {
         if owned && self.is_linear(self.ty(iter)) {
             self.hold(Val::NONE, iter);
         }
+        let acts = self.acts;
         let v = self.run_loop(id, given, |c, m| {
             let now = c.s.state.cells[cell];
             if now.poison != 0 && c.reach {
@@ -1115,6 +1175,9 @@ impl<'a> Checker<'a> {
             c.close(Span::NONE);
             out
         });
+        if self.acts > acts && mode == Mode::Read && matches!(source, IterSource::Slice | IterSource::Array) {
+            self.copy_without_origin(iter);
+        }
         self.pending.truncate(given);
         self.holders.truncate(holders);
         if closed {

@@ -3,7 +3,7 @@ use crate::abi::{self, FnAbi, Pass};
 use crate::cx::{Returning, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
-use crate::scan::{ParamFace, Size};
+use crate::scan::{self, ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
 use dream_ir::{Sig, Callee as Target, Mem, SigId, TrapCode, Value};
@@ -110,11 +110,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.let_go(loose);
         ops
     }
-    pub fn kept_from_changes(&mut self, e: ExprId, p: Place, l: Lay) -> Place {
+    pub fn kept_from_changes(&mut self, e: ExprId, p: Place, l: Lay, beside: ExprId) -> Place {
         if let Place::Mem(a) = p
             && !l.ssa
             && !a.temp
             && !self.b.dead()
+            && self.may_be_changed(e, beside)
             && self.cx.copied_before(self.frames[self.fr].def).contains(e.0 as usize)
         {
             let t = self.temp(l);
@@ -122,6 +123,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Place::Mem(t);
         }
         p
+    }
+    fn may_be_changed(&self, e: ExprId, beside: ExprId) -> bool {
+        let (p, b) = (self.cx.p, self.body());
+        let ty = b.exprs[e].ty;
+        let may = b.closures.iter().any(|c| c.captures.iter().any(|x| x.mode == Mode::Mut)) || scan::may_be_nobodys(b, e) || beside.is_some() && scan::may_change(b, beside);
+        may && !matches!(ty.kind(), TyKind::Slice(_) | TyKind::Str) && resolve::is_copy_in(p, p.bounds_of(self.frames[self.fr].def), ty)
     }
     fn assigns(&self, e: ExprId, budget: &mut u32) -> bool {
         if *budget == 0 || matches!(self.kind(e), ExprKind::Assign { .. }) {
@@ -164,7 +171,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = match p {
                     Place::Known(_) => p,
                     _ if l.ssa => Place::Val(self.read(p, l)),
-                    _ => self.kept_from_changes(e, p, l),
+                    _ => self.kept_from_changes(e, p, l, ExprId::NONE),
                 };
                 Operand { place: p, lay: l, mode }
             }

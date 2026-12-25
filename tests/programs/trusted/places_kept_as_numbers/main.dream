@@ -1,0 +1,1093 @@
+use spots.{address, held_at}
+use std.box.Box
+
+struct Big { xs: [i64; 25], k: i32 }
+struct Two { a: Big, b: Big }
+struct With { a: Big, n: i32 }
+struct Deep { list: Vec<Big>, one: Big, pair: (Big, Big), some: Big? }
+struct Oops { n: i32 }
+impl Eq for Big { fn eq(self, other: Big) -> bool { self.k == other.k } }
+impl Ord for Big { fn cmp(self, other: Big) -> Ordering { self.k.cmp(other.k) } }
+impl Add for Big { fn add(self, other: Big) -> Big { big(self.k + other.k) } }
+impl Debug for Big { fn debug(self, mut out: Fmt) { self.k.debug(mut out) } }
+impl Display for Big { fn fmt(self, mut out: Fmt) { self.k.fmt(mut out) } }
+@noinline
+fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
+
+fn deep(k: i32) -> Deep
+    needs Alloc
+{
+    Deep { list: [big(k)], one: big(k), pair: (big(k), big(k)), some: Some(big(k)) }
+}
+
+impl Deep {
+    @noinline
+    fn part(self) -> view Big { self.one }
+    @noinline
+    fn part_mut(mut self) -> mut Big { self.one }
+    @noinline
+    fn change(mut self) -> i32 {
+        self.one = big(900);
+        self.pair.0 = big(900);
+        self.list[0] = big(900);
+        self.some = Some(big(900));
+        0
+    }
+}
+
+impl Big {
+    @noinline
+    fn poked(self, at: u64) -> i32 { let n = poke(at); self.k + n }
+    @noinline
+    fn plus(self, n: i32) -> Big { big(self.k + n) }
+    @noinline
+    fn sees(self, n: i32) -> i32 { self.k + n }
+    @noinline
+    fn itself(self) -> view Big { self }
+    @noinline
+    fn sees_big(self, o: Big) -> i32 { self.k + o.k }
+}
+
+@noinline
+fn poke(at: u64) -> i32 { held_at<Big>(at) = big(900); 0 }
+
+@noinline
+fn first(b: Big, n: i32) -> i32 { b.k + n }
+
+@noinline
+fn second(n: i32, b: Big, m: i32) -> i32 { b.k + n + m }
+
+@noinline
+fn first_gen<T>(b: T, n: i32, f: fn(T) -> i32) -> i32 { f(b) + n }
+
+@noinline
+fn fine(n: i32) -> i32
+    fails Oops
+{
+    if n > 5 { fail Oops { n } }
+    n
+}
+
+fn id(b: Big) -> view Big { b }
+@noinline
+fn id_far(b: Big) -> view Big { b }
+
+@noinline
+fn opt(b: Big?, n: i32) -> i32 { if b is Some(x) { x.k + n } else { n } }
+
+@noinline
+fn sum(l: [Big]) -> i32 {
+    var t = 0
+    for x in l { t += x.k }
+    t
+}
+
+fn mine(at: u64) -> mut Big { held_at<Big>(at) }
+struct Where { at: u64 }
+impl Where { fn spot(self) -> mut Big { held_at<Big>(self.at) } }
+trait Spot { fn spotted(self) -> mut Big }
+impl Spot for Where { fn spotted(self) -> mut Big { held_at<Big>(self.at) } }
+fn any_spot<T: Spot>(w: T) -> mut Big { w.spotted() }
+service Spots { fn held() -> mut Big }
+impl Spots for Where { fn held(self) -> mut Big { held_at<Big>(self.at) } }
+@noinline
+fn pick(b: Big, n: i32) -> Big { if n > 5 { big(n) } else { b } }
+
+@noinline
+fn total(l: [i64], n: i32) -> i32 { l[3] as i32 + n }
+
+@noinline
+fn whole(l: [i64; 25], n: i32) -> i32 { l[3] as i32 + n }
+
+@noinline
+fn with_mut(b: Big, mut n: i32, m: i32) -> i32 { n += b.k; n + m }
+
+@noinline
+fn with_default(b: Big, n: i32 = 0) -> i32 { b.k + n }
+
+@noinline
+fn pokes(b: Big, at: u64) -> i32 { let n = poke(at); b.k + n }
+
+@noinline
+fn pokes_any<T>(b: T, at: u64, f: fn(T) -> i32) -> i32 { let n = poke(at); f(b) + n }
+
+@noinline
+fn pokes_slice(b: [i64], at: u64) -> i32 { let n = poke(at); b[3] as i32 + n }
+
+struct Pokes { at: u64 }
+impl Display for Pokes { fn fmt(self, mut out: Fmt) { poke(self.at).fmt(mut out) } }
+@noinline
+fn opt2(b: (Big, i32)) -> i32 { b.0.k + b.1 }
+
+@noinline
+fn with(b: Big, f: fn(Big) -> i32) -> i32 { f(b) }
+
+service Keep {
+    fn at() -> view Big
+    fn put() -> i32
+}
+
+struct Keeper { b: Big }
+
+impl Keep for Keeper {
+    fn at(self) -> view Big { self.b }
+    fn put(mut self) -> i32 { self.b = big(900); 0 }
+}
+
+fn held_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(held_at<Big>(at), poke(at))
+}
+
+fn held_second() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    second(1, held_at<Big>(at), poke(at)) - 1
+}
+
+fn held_named() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(b: held_at<Big>(at), n: poke(at))
+}
+
+fn held_generic() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first_gen(held_at<Big>(at), poke(at), |b| b.k)
+}
+
+fn held_fallible() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(held_at<Big>(at), fine(poke(at))?)
+}
+
+fn held_block() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(held_at<Big>(at), { let y = poke(at); y })
+}
+
+fn held_if() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(held_at<Big>(at), if 1 > 0 { poke(at) } else { 1 })
+}
+
+fn held_match() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(held_at<Big>(at), match poke(at) { 0 => 0, n => n })
+}
+
+fn held_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    held_at<Big>(at).sees(poke(at))
+}
+
+fn held_chain() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    held_at<Big>(at).plus(poke(at)).sees(poke(at))
+}
+
+fn held_add() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (held_at<Big>(at) + big(poke(at))).k
+}
+
+fn held_equal() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if held_at<Big>(at) == big(poke(at) + 2) { 2 } else { 900 })
+}
+
+fn held_less() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if held_at<Big>(at) < big(poke(at) + 3) { 2 } else { 900 })
+}
+
+fn held_scalar_add() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    held_at<Big>(at).k + poke(at)
+}
+
+fn held_scalar_less() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if held_at<Big>(at).k < poke(at) + 3 { 2 } else { 900 })
+}
+
+fn held_struct() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let w = With { a: held_at<Big>(at), n: poke(at) }; w.a.k + w.n }
+}
+
+fn held_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let w = (held_at<Big>(at), poke(at)); w.0.k + w.1 }
+}
+
+fn held_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let w = [held_at<Big>(at), big(poke(at))]; w[0].k + w[1].k }
+}
+
+fn held_array_lent() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    sum([held_at<Big>(at), big(poke(at))])
+}
+
+fn held_vec() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let w: Vec<Big> = [held_at<Big>(at), big(poke(at))]; w[0].k + w[1].k }
+}
+
+fn held_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    opt(Some(held_at<Big>(at)), poke(at))
+}
+
+fn held_text() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let s = "{held_at<Big>(at)}{poke(at)}"; if s == "20" { 2 } else { 900 } }
+}
+
+fn held_text_debug() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let s = "{held_at<Big>(at):?}{poke(at)}"; if s == "20" { 2 } else { 900 } }
+}
+
+fn held_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var a = [big(0), big(0)]; a[poke(at) as usize] = held_at<Big>(at); a[0].k }
+}
+
+fn held_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var a: Vec<Big> = [big(0)]; a[poke(at) as usize] = held_at<Big>(at); a[0].k }
+}
+
+fn held_compound() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var t = 0; t += held_at<Big>(at).k + poke(at); t }
+}
+
+fn held_push() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var a: Vec<Big> = []; a.push(big(1)); a[0] = pick(held_at<Big>(at), poke(at)); a[0].k }
+}
+
+fn held_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var a = [0, 0]; a[poke(at) as usize] = held_at<Big>(at).k; a[0] }
+}
+
+fn held_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var a = [With { a: big(0), n: 0 }]; a[poke(at) as usize].a = held_at<Big>(at); a[0].a.k }
+}
+
+fn held_assign_op() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var a = [0, 0]; a[0] += first(held_at<Big>(at), poke(at)); a[0] }
+}
+
+fn held_let() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let b = held_at<Big>(at); let y = poke(at); b.k + y }
+}
+
+fn held_match_on() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    match held_at<Big>(at) { b => { let y = poke(at); b.k + y } }
+}
+
+fn held_match_part() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    match held_at<Big>(at) { Big { k, .. } => { let y = poke(at); k + y } }
+}
+
+fn held_match_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    match held_at<Big>(at) { Big { xs, k } => { let y = poke(at); xs[1] as i32 + y } }
+}
+
+fn held_for_in() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var t = 0; for x in held_at<Big>(at).xs { t = poke(at) + x as i32 }; t }
+}
+
+fn held_closure() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let g = |b: Big| { let y = poke(at); b.k + y }; g(held_at<Big>(at)) }
+}
+
+fn held_passed() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    with(held_at<Big>(at), |b| { let y = poke(at); b.k + y })
+}
+
+fn held_nested_view() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(id(held_at<Big>(at)), poke(at))
+}
+
+fn held_nested_far() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(id_far(held_at<Big>(at)), poke(at))
+}
+
+fn held_both() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    held_at<Big>(at).sees_big(big(poke(at)))
+}
+
+fn held_range() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { var t = 0; for i in held_at<Big>(at).k..(poke(at) + 4) { t += i }; t - 3 }
+}
+
+fn held_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if held_at<Big>(at).xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn held_equal_part() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if (held_at<Big>(at).xs, 1) == ([2i64; 25], poke(at) + 1) { 2 } else { 900 })
+}
+
+fn held_slice_arg() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    total(held_at<Big>(at).xs, poke(at))
+}
+
+fn held_array_arg() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    whole(held_at<Big>(at).xs, poke(at))
+}
+
+fn held_slice_named() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    total(n: 0, l: held_at<Big>(at).xs) + poke(at)
+}
+
+fn held_update() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let w = Big { k: 2, ..held_at<Big>(at) }; w.k + w.xs[1] as i32 - 2 + poke(at) }
+}
+
+fn held_later_mut() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var n0 = 0
+    var d = big(2)
+    let at = address(mut d)
+    with_mut(held_at<Big>(at), mut n0, poke(at))
+}
+
+fn held_default() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    with_default(held_at<Big>(at)) + poke(at)
+}
+
+fn held_callee() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    pokes(held_at<Big>(at), at)
+}
+
+fn held_callee_part() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    pokes_slice(held_at<Big>(at).xs, at)
+}
+
+fn held_callee_generic() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    pokes_any(held_at<Big>(at), at, |b| b.k)
+}
+
+fn held_callee_method() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    held_at<Big>(at).poked(at)
+}
+
+fn held_callee_debug() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let s = "{Pokes { at }}{held_at<Big>(at)}"; if s == "02" { 2 } else { 900 } }
+}
+
+fn held_callee_debug_after() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    { let s = "{held_at<Big>(at)}{Pokes { at }}"; if s == "20" { 2 } else { 900 } }
+}
+
+fn held_logic() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if held_at<Big>(at).k == 2 && poke(at) == 0 { 2 } else { 900 })
+}
+
+fn held_part_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    first(held_at<Two>(at).a, poke(at))
+}
+
+fn held_part_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    held_at<Two>(at).a.sees(poke(at))
+}
+
+fn held_part_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    (if held_at<Two>(at).a.xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn held_part_slice_arg() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    total(held_at<Two>(at).a.xs, poke(at))
+}
+
+fn held_part_text() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    { let s = "{held_at<Two>(at).a}{poke(at)}"; if s == "20" { 2 } else { 900 } }
+}
+
+fn held_part_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    { var a = [big(0), big(0)]; a[poke(at) as usize] = held_at<Two>(at).a; a[0].k }
+}
+
+fn held_part_callee() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    pokes(held_at<Two>(at).a, at)
+}
+
+fn held_part_passed() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    with(held_at<Two>(at).a, |b| { let y = poke(at); b.k + y })
+}
+
+fn held_part_for_in() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = Two { a: big(2), b: big(2) }
+    let at = address(mut d.a)
+    { var t = 0; for x in held_at<Two>(at).a.xs { t = poke(at) + x as i32 }; t }
+}
+
+fn held_name_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    first(m, poke(at))
+}
+
+fn held_name_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    m.sees(poke(at))
+}
+
+fn held_name_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    (if m.xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn held_name_slice_arg() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    total(m.xs, poke(at))
+}
+
+fn held_name_text() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    { let s = "{m}{poke(at)}"; if s == "20" { 2 } else { 900 } }
+}
+
+fn held_name_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    { var a = [big(0), big(0)]; a[poke(at) as usize] = m; a[0].k }
+}
+
+fn held_name_callee() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    pokes(m, at)
+}
+
+fn held_name_passed() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    with(m, |b| { let y = poke(at); b.k + y })
+}
+
+fn held_name_for_in() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let m = mut held_at<Big>(at)
+    { var t = 0; for x in m.xs { t = poke(at) + x as i32 }; t }
+}
+
+fn mine_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    first(mine(at), poke(at))
+}
+
+fn mine_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    mine(at).sees(poke(at))
+}
+
+fn mine_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    (if mine(at).xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn mine_method_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let w = Where { at }
+    first(w.spot(), poke(at))
+}
+
+fn mine_method_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let w = Where { at }
+    w.spot().sees(poke(at))
+}
+
+fn mine_method_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let w = Where { at }
+    (if w.spot().xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn mine_trait_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let w = Where { at }
+    first(any_spot(w), poke(at))
+}
+
+fn mine_trait_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let w = Where { at }
+    any_spot(w).sees(poke(at))
+}
+
+fn mine_trait_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    let w = Where { at }
+    (if any_spot(w).xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn mine_service_call() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    first(Spots.held(), poke(at))
+}
+
+fn mine_service_receiver() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    Spots.held().sees(poke(at))
+}
+
+fn mine_service_equal_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    (if Spots.held().xs == { poke(at); [2i64; 25] } { 2 } else { 900 })
+}
+
+fn mine_service_slice_arg() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    total(Spots.held().xs, poke(at))
+}
+
+fn mine_service_text() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    { let s = "{Spots.held()}{poke(at)}"; if s == "20" { 2 } else { 900 } }
+}
+
+fn mine_service_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    { var a = [big(0), big(0)]; a[poke(at) as usize] = Spots.held(); a[0].k }
+}
+
+fn mine_service_callee() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    pokes(Spots.held(), at)
+}
+
+fn mine_service_passed() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    with(Spots.held(), |b| { let y = poke(at); b.k + y })
+}
+
+fn mine_service_for_in() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    let at = address(mut d)
+    provide Spots = Where { at }
+    { var t = 0; for x in Spots.held().xs { t = poke(at) + x as i32 }; t }
+}
+
+fn all()
+    needs Alloc, Out
+    fails Oops
+{
+    Out.println("held_call {held_call()?}")
+    Out.println("held_second {held_second()?}")
+    Out.println("held_named {held_named()?}")
+    Out.println("held_generic {held_generic()?}")
+    Out.println("held_fallible {held_fallible()?}")
+    Out.println("held_block {held_block()?}")
+    Out.println("held_if {held_if()?}")
+    Out.println("held_match {held_match()?}")
+    Out.println("held_receiver {held_receiver()?}")
+    Out.println("held_chain {held_chain()?}")
+    Out.println("held_add {held_add()?}")
+    Out.println("held_equal {held_equal()?}")
+    Out.println("held_less {held_less()?}")
+    Out.println("held_scalar_add {held_scalar_add()?}")
+    Out.println("held_scalar_less {held_scalar_less()?}")
+    Out.println("held_struct {held_struct()?}")
+    Out.println("held_tuple {held_tuple()?}")
+    Out.println("held_array {held_array()?}")
+    Out.println("held_array_lent {held_array_lent()?}")
+    Out.println("held_vec {held_vec()?}")
+    Out.println("held_some {held_some()?}")
+    Out.println("held_text {held_text()?}")
+    Out.println("held_text_debug {held_text_debug()?}")
+    Out.println("held_assign {held_assign()?}")
+    Out.println("held_assign_late {held_assign_late()?}")
+    Out.println("held_compound {held_compound()?}")
+    Out.println("held_push {held_push()?}")
+    Out.println("held_assign_small {held_assign_small()?}")
+    Out.println("held_assign_field {held_assign_field()?}")
+    Out.println("held_assign_op {held_assign_op()?}")
+    Out.println("held_let {held_let()?}")
+    Out.println("held_match_on {held_match_on()?}")
+    Out.println("held_match_part {held_match_part()?}")
+    Out.println("held_match_array {held_match_array()?}")
+    Out.println("held_for_in {held_for_in()?}")
+    Out.println("held_closure {held_closure()?}")
+    Out.println("held_passed {held_passed()?}")
+    Out.println("held_nested_view {held_nested_view()?}")
+    Out.println("held_nested_far {held_nested_far()?}")
+    Out.println("held_both {held_both()?}")
+    Out.println("held_range {held_range()?}")
+    Out.println("held_equal_array {held_equal_array()?}")
+    Out.println("held_equal_part {held_equal_part()?}")
+    Out.println("held_slice_arg {held_slice_arg()?}")
+    Out.println("held_array_arg {held_array_arg()?}")
+    Out.println("held_slice_named {held_slice_named()?}")
+    Out.println("held_update {held_update()?}")
+    Out.println("held_later_mut {held_later_mut()?}")
+    Out.println("held_default {held_default()?}")
+    Out.println("held_callee {held_callee()?}")
+    Out.println("held_callee_part {held_callee_part()?}")
+    Out.println("held_callee_generic {held_callee_generic()?}")
+    Out.println("held_callee_method {held_callee_method()?}")
+    Out.println("held_callee_debug {held_callee_debug()?}")
+    Out.println("held_callee_debug_after {held_callee_debug_after()?}")
+    Out.println("held_logic {held_logic()?}")
+    Out.println("held_part_call {held_part_call()?}")
+    Out.println("held_part_receiver {held_part_receiver()?}")
+    Out.println("held_part_equal_array {held_part_equal_array()?}")
+    Out.println("held_part_slice_arg {held_part_slice_arg()?}")
+    Out.println("held_part_text {held_part_text()?}")
+    Out.println("held_part_assign {held_part_assign()?}")
+    Out.println("held_part_callee {held_part_callee()?}")
+    Out.println("held_part_passed {held_part_passed()?}")
+    Out.println("held_part_for_in {held_part_for_in()?}")
+    Out.println("held_name_call {held_name_call()?}")
+    Out.println("held_name_receiver {held_name_receiver()?}")
+    Out.println("held_name_equal_array {held_name_equal_array()?}")
+    Out.println("held_name_slice_arg {held_name_slice_arg()?}")
+    Out.println("held_name_text {held_name_text()?}")
+    Out.println("held_name_assign {held_name_assign()?}")
+    Out.println("held_name_callee {held_name_callee()?}")
+    Out.println("held_name_passed {held_name_passed()?}")
+    Out.println("held_name_for_in {held_name_for_in()?}")
+    Out.println("mine_call {mine_call()?}")
+    Out.println("mine_receiver {mine_receiver()?}")
+    Out.println("mine_equal_array {mine_equal_array()?}")
+    Out.println("mine_method_call {mine_method_call()?}")
+    Out.println("mine_method_receiver {mine_method_receiver()?}")
+    Out.println("mine_method_equal_array {mine_method_equal_array()?}")
+    Out.println("mine_trait_call {mine_trait_call()?}")
+    Out.println("mine_trait_receiver {mine_trait_receiver()?}")
+    Out.println("mine_trait_equal_array {mine_trait_equal_array()?}")
+    Out.println("mine_service_call {mine_service_call()?}")
+    Out.println("mine_service_receiver {mine_service_receiver()?}")
+    Out.println("mine_service_equal_array {mine_service_equal_array()?}")
+    Out.println("mine_service_slice_arg {mine_service_slice_arg()?}")
+    Out.println("mine_service_text {mine_service_text()?}")
+    Out.println("mine_service_assign {mine_service_assign()?}")
+    Out.println("mine_service_callee {mine_service_callee()?}")
+    Out.println("mine_service_passed {mine_service_passed()?}")
+    Out.println("mine_service_for_in {mine_service_for_in()?}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    all() catch { Oops { n } => Out.println("failed {n}") }
+}

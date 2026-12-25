@@ -310,6 +310,22 @@ pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
     }
 }
 
+pub fn may_be_nobodys(b: &Body, mut e: ExprId) -> bool {
+    loop {
+        match b.exprs[e].kind {
+            ExprKind::Local(l) => return b.locals[l].kind == LocalKind::MutBorrow && b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Call { .. }) && matches!(x.ty.kind(), TyKind::MutRef(_))),
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) => e = x,
+            ExprKind::Const(..) | ExprKind::Array(_) => return false,
+            _ => return true,
+        }
+    }
+}
+pub fn may_change(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Call { .. } | ExprKind::Assign { .. } | ExprKind::AssignOp { .. } | ExprKind::Interp { .. });
+    children(b, e, &mut |x| found = found || may_change(b, x));
+    found
+}
+
 pub fn assigns_to(b: &Body, e: ExprId, l: LocalId) -> bool {
     let mut found = matches!(b.exprs[e].kind, ExprKind::Assign { place, .. } if root_local(b, place) == Some(l));
     children(b, e, &mut |x| found = found || assigns_to(b, x, l));

@@ -1,0 +1,782 @@
+use std.box.Box
+
+struct Big { xs: [i64; 25], k: i32 }
+struct Two { a: Big, b: Big }
+struct With { a: Big, n: i32 }
+struct Deep { list: Vec<Big>, one: Big, pair: (Big, Big), some: Big? }
+struct Oops { n: i32 }
+impl Eq for Big { fn eq(self, other: Big) -> bool { self.k == other.k } }
+impl Ord for Big { fn cmp(self, other: Big) -> Ordering { self.k.cmp(other.k) } }
+impl Add for Big { fn add(self, other: Big) -> Big { big(self.k + other.k) } }
+impl Debug for Big { fn debug(self, mut out: Fmt) { self.k.debug(mut out) } }
+impl Display for Big { fn fmt(self, mut out: Fmt) { self.k.fmt(mut out) } }
+@noinline
+fn big(k: i32) -> Big { Big { xs: [k as i64; 25], k } }
+
+fn deep(k: i32) -> Deep
+    needs Alloc
+{
+    Deep { list: [big(k)], one: big(k), pair: (big(k), big(k)), some: Some(big(k)) }
+}
+
+impl Deep {
+    @noinline
+    fn part(self) -> view Big { self.one }
+    @noinline
+    fn part_mut(mut self) -> mut Big { self.one }
+    @noinline
+    fn change(mut self) -> i32 {
+        self.one = big(900);
+        self.pair.0 = big(900);
+        self.list[0] = big(900);
+        self.some = Some(big(900));
+        0
+    }
+}
+
+impl Big {
+    @noinline
+    fn plus(self, n: i32) -> Big { big(self.k + n) }
+    @noinline
+    fn sees(self, n: i32) -> i32 { self.k + n }
+    @noinline
+    fn itself(self) -> view Big { self }
+    @noinline
+    fn sees_big(self, o: Big) -> i32 { self.k + o.k }
+}
+
+@noinline
+fn first(b: Big, n: i32) -> i32 { b.k + n }
+
+@noinline
+fn second(n: i32, b: Big, m: i32) -> i32 { b.k + n + m }
+
+@noinline
+fn first_gen<T>(b: T, n: i32, f: fn(T) -> i32) -> i32 { f(b) + n }
+
+@noinline
+fn fine(n: i32) -> i32
+    fails Oops
+{
+    if n > 5 { fail Oops { n } }
+    n
+}
+
+fn id(b: Big) -> view Big { b }
+@noinline
+fn id_far(b: Big) -> view Big { b }
+
+@noinline
+fn opt(b: Big?, n: i32) -> i32 { if b is Some(x) { x.k + n } else { n } }
+
+@noinline
+fn sum(l: [Big]) -> i32 {
+    var t = 0
+    for x in l { t += x.k }
+    t
+}
+
+@noinline
+fn pick(b: Big, n: i32) -> Big { if n > 5 { big(n) } else { b } }
+
+@noinline
+fn total(l: [i64], n: i32) -> i32 { l[3] as i32 + n }
+
+@noinline
+fn whole(l: [i64; 25], n: i32) -> i32 { l[3] as i32 + n }
+
+@noinline
+fn with_mut(b: Big, mut n: i32, m: i32) -> i32 { n += b.k; n + m }
+
+@noinline
+fn with_default(b: Big, n: i32 = 0) -> i32 { b.k + n }
+
+@noinline
+fn opt2(b: (Big, i32)) -> i32 { b.0.k + b.1 }
+
+@noinline
+fn with(b: Big, f: fn(Big) -> i32) -> i32 { f(b) }
+
+service Keep {
+    fn at() -> view Big
+    fn put() -> i32
+}
+
+struct Keeper { b: Big }
+
+impl Keep for Keeper {
+    fn at(self) -> view Big { self.b }
+    fn put(mut self) -> i32 { self.b = big(900); 0 }
+}
+
+fn local_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a = [big(0), big(0)]; a[{ d = big(900); 0 } as usize] = d; a[0].k }
+}
+
+fn local_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a: Vec<Big> = [big(0)]; a[{ d = big(900); 0 } as usize] = d; a[0].k }
+}
+
+fn local_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a = [With { a: big(0), n: 0 }]; a[{ d = big(900); 0 } as usize].a = d; a[0].a.k }
+}
+
+fn local_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a = [0, 0]; a[{ d = big(900); 0 } as usize] = d.k; a[0] }
+}
+
+fn local_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a = [(big(0), 0)]; a[{ d = big(900); 0 } as usize].0 = d; a[0].0.k }
+}
+
+fn local_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a = [[0i64; 25]]; a[{ d = big(900); 0 } as usize] = d.xs; a[0][7] as i32 }
+}
+
+fn local_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    {
+        var a: [Big?; 1] = [None];
+        a[{ d = big(900); 0 } as usize] = Some(d);
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn local_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    { var a = [[big(0)]]; a[{ d = big(900); 0 } as usize][0] = d; a[0][0].k }
+}
+
+fn local_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = big(2)
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 { if i == 0 { a[({ d = big(900); 0 } + i) as usize] = d } };
+        a[0].k
+    }
+}
+
+fn field_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [big(0), big(0)]; a[{ d.one = big(900); 0 } as usize] = d.one; a[0].k }
+}
+
+fn field_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a: Vec<Big> = [big(0)]; a[{ d.one = big(900); 0 } as usize] = d.one; a[0].k }
+}
+
+fn field_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [With { a: big(0), n: 0 }]; a[{ d.one = big(900); 0 } as usize].a = d.one; a[0].a.k }
+}
+
+fn field_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [0, 0]; a[{ d.one = big(900); 0 } as usize] = d.one.k; a[0] }
+}
+
+fn field_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [(big(0), 0)]; a[{ d.one = big(900); 0 } as usize].0 = d.one; a[0].0.k }
+}
+
+fn field_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[0i64; 25]]; a[{ d.one = big(900); 0 } as usize] = d.one.xs; a[0][7] as i32 }
+}
+
+fn field_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a: [Big?; 1] = [None];
+        a[{ d.one = big(900); 0 } as usize] = Some(d.one);
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn field_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[big(0)]]; a[{ d.one = big(900); 0 } as usize][0] = d.one; a[0][0].k }
+}
+
+fn field_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 { if i == 0 { a[({ d.one = big(900); 0 } + i) as usize] = d.one } };
+        a[0].k
+    }
+}
+
+fn field_call_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [big(0), big(0)]; a[d.change() as usize] = d.one; a[0].k }
+}
+
+fn field_call_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a: Vec<Big> = [big(0)]; a[d.change() as usize] = d.one; a[0].k }
+}
+
+fn field_call_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [With { a: big(0), n: 0 }]; a[d.change() as usize].a = d.one; a[0].a.k }
+}
+
+fn field_call_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [0, 0]; a[d.change() as usize] = d.one.k; a[0] }
+}
+
+fn field_call_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [(big(0), 0)]; a[d.change() as usize].0 = d.one; a[0].0.k }
+}
+
+fn field_call_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[0i64; 25]]; a[d.change() as usize] = d.one.xs; a[0][7] as i32 }
+}
+
+fn field_call_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a: [Big?; 1] = [None];
+        a[d.change() as usize] = Some(d.one);
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn field_call_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[big(0)]]; a[d.change() as usize][0] = d.one; a[0][0].k }
+}
+
+fn field_call_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 { if i == 0 { a[(d.change() + i) as usize] = d.one } };
+        a[0].k
+    }
+}
+
+fn element_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [big(0), big(0)]; a[{ d.list[0] = big(900); 0 } as usize] = d.list[0]; a[0].k }
+}
+
+fn element_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a: Vec<Big> = [big(0)]; a[{ d.list[0] = big(900); 0 } as usize] = d.list[0]; a[0].k }
+}
+
+fn element_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a = [With { a: big(0), n: 0 }];
+        a[{ d.list[0] = big(900); 0 } as usize].a = d.list[0];
+        a[0].a.k
+    }
+}
+
+fn element_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [0, 0]; a[{ d.list[0] = big(900); 0 } as usize] = d.list[0].k; a[0] }
+}
+
+fn element_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [(big(0), 0)]; a[{ d.list[0] = big(900); 0 } as usize].0 = d.list[0]; a[0].0.k }
+}
+
+fn element_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[0i64; 25]]; a[{ d.list[0] = big(900); 0 } as usize] = d.list[0].xs; a[0][7] as i32 }
+}
+
+fn element_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a: [Big?; 1] = [None];
+        a[{ d.list[0] = big(900); 0 } as usize] = Some(d.list[0]);
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn element_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[big(0)]]; a[{ d.list[0] = big(900); 0 } as usize][0] = d.list[0]; a[0][0].k }
+}
+
+fn element_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 { if i == 0 { a[({ d.list[0] = big(900); 0 } + i) as usize] = d.list[0] } };
+        a[0].k
+    }
+}
+
+fn tuple_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [big(0), big(0)]; a[d.change() as usize] = d.pair.0; a[0].k }
+}
+
+fn tuple_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a: Vec<Big> = [big(0)]; a[d.change() as usize] = d.pair.0; a[0].k }
+}
+
+fn tuple_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [With { a: big(0), n: 0 }]; a[d.change() as usize].a = d.pair.0; a[0].a.k }
+}
+
+fn tuple_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [0, 0]; a[d.change() as usize] = d.pair.0.k; a[0] }
+}
+
+fn tuple_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [(big(0), 0)]; a[d.change() as usize].0 = d.pair.0; a[0].0.k }
+}
+
+fn tuple_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[0i64; 25]]; a[d.change() as usize] = d.pair.0.xs; a[0][7] as i32 }
+}
+
+fn tuple_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a: [Big?; 1] = [None];
+        a[d.change() as usize] = Some(d.pair.0);
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn tuple_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[big(0)]]; a[d.change() as usize][0] = d.pair.0; a[0][0].k }
+}
+
+fn tuple_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 { if i == 0 { a[(d.change() + i) as usize] = d.pair.0 } };
+        a[0].k
+    }
+}
+
+fn returned_mut_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [big(0), big(0)]; a[d.change() as usize] = d.part_mut(); a[0].k }
+}
+
+fn returned_mut_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a: Vec<Big> = [big(0)]; a[d.change() as usize] = d.part_mut(); a[0].k }
+}
+
+fn returned_mut_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [With { a: big(0), n: 0 }]; a[d.change() as usize].a = d.part_mut(); a[0].a.k }
+}
+
+fn returned_mut_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [0, 0]; a[d.change() as usize] = d.part_mut().k; a[0] }
+}
+
+fn returned_mut_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [(big(0), 0)]; a[d.change() as usize].0 = d.part_mut(); a[0].0.k }
+}
+
+fn returned_mut_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[0i64; 25]]; a[d.change() as usize] = d.part_mut().xs; a[0][7] as i32 }
+}
+
+fn returned_mut_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a: [Big?; 1] = [None];
+        a[d.change() as usize] = Some(d.part_mut());
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn returned_mut_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    { var a = [[big(0)]]; a[d.change() as usize][0] = d.part_mut(); a[0][0].k }
+}
+
+fn returned_mut_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var d = deep(2)
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 { if i == 0 { a[(d.change() + i) as usize] = d.part_mut() } };
+        a[0].k
+    }
+}
+
+fn slot_mut_assign() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [big(0), big(0)];
+        a[{ ds[0].k = 900; 0 } as usize] = (ds.at_mut(0) else { panic("none") });
+        a[0].k
+    }
+}
+
+fn slot_mut_assign_late() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a: Vec<Big> = [big(0)];
+        a[{ ds[0].k = 900; 0 } as usize] = (ds.at_mut(0) else { panic("none") });
+        a[0].k
+    }
+}
+
+fn slot_mut_assign_field() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [With { a: big(0), n: 0 }];
+        a[{ ds[0].k = 900; 0 } as usize].a = (ds.at_mut(0) else { panic("none") });
+        a[0].a.k
+    }
+}
+
+fn slot_mut_assign_small() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [0, 0];
+        a[{ ds[0].k = 900; 0 } as usize] = (ds.at_mut(0) else { panic("none") }).k;
+        a[0]
+    }
+}
+
+fn slot_mut_assign_tuple() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [(big(0), 0)];
+        a[{ ds[0].k = 900; 0 } as usize].0 = (ds.at_mut(0) else { panic("none") });
+        a[0].0.k
+    }
+}
+
+fn slot_mut_assign_array() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [[0i64; 25]];
+        a[{ ds[0].k = 900; 0 } as usize] = (ds.at_mut(0) else { panic("none") }).xs;
+        a[0][7] as i32
+    }
+}
+
+fn slot_mut_assign_some() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a: [Big?; 1] = [None];
+        a[{ ds[0].k = 900; 0 } as usize] = Some((ds.at_mut(0) else { panic("none") }));
+        if a[0] is Some(b) { b.k } else { 1 }
+    }
+}
+
+fn slot_mut_assign_twice() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [[big(0)]];
+        a[{ ds[0].k = 900; 0 } as usize][0] = (ds.at_mut(0) else { panic("none") });
+        a[0][0].k
+    }
+}
+
+fn slot_mut_assign_loop() -> i32
+    needs Alloc, Out
+    fails Oops
+{
+    var ds: Vec<Big> = [big(2)]
+    {
+        var a = [big(0), big(0)];
+        for i in 0..2 {
+            if i == 0 {
+                a[({ ds[0].k = 900; 0 } + i) as usize] = (ds.at_mut(0) else { panic("none") })
+            }
+        };
+        a[0].k
+    }
+}
+
+fn all()
+    needs Alloc, Out
+    fails Oops
+{
+    Out.println("local_assign {local_assign()?}")
+    Out.println("local_assign_late {local_assign_late()?}")
+    Out.println("local_assign_field {local_assign_field()?}")
+    Out.println("local_assign_small {local_assign_small()?}")
+    Out.println("local_assign_tuple {local_assign_tuple()?}")
+    Out.println("local_assign_array {local_assign_array()?}")
+    Out.println("local_assign_some {local_assign_some()?}")
+    Out.println("local_assign_twice {local_assign_twice()?}")
+    Out.println("local_assign_loop {local_assign_loop()?}")
+    Out.println("field_assign {field_assign()?}")
+    Out.println("field_assign_late {field_assign_late()?}")
+    Out.println("field_assign_field {field_assign_field()?}")
+    Out.println("field_assign_small {field_assign_small()?}")
+    Out.println("field_assign_tuple {field_assign_tuple()?}")
+    Out.println("field_assign_array {field_assign_array()?}")
+    Out.println("field_assign_some {field_assign_some()?}")
+    Out.println("field_assign_twice {field_assign_twice()?}")
+    Out.println("field_assign_loop {field_assign_loop()?}")
+    Out.println("field_call_assign {field_call_assign()?}")
+    Out.println("field_call_assign_late {field_call_assign_late()?}")
+    Out.println("field_call_assign_field {field_call_assign_field()?}")
+    Out.println("field_call_assign_small {field_call_assign_small()?}")
+    Out.println("field_call_assign_tuple {field_call_assign_tuple()?}")
+    Out.println("field_call_assign_array {field_call_assign_array()?}")
+    Out.println("field_call_assign_some {field_call_assign_some()?}")
+    Out.println("field_call_assign_twice {field_call_assign_twice()?}")
+    Out.println("field_call_assign_loop {field_call_assign_loop()?}")
+    Out.println("element_assign {element_assign()?}")
+    Out.println("element_assign_late {element_assign_late()?}")
+    Out.println("element_assign_field {element_assign_field()?}")
+    Out.println("element_assign_small {element_assign_small()?}")
+    Out.println("element_assign_tuple {element_assign_tuple()?}")
+    Out.println("element_assign_array {element_assign_array()?}")
+    Out.println("element_assign_some {element_assign_some()?}")
+    Out.println("element_assign_twice {element_assign_twice()?}")
+    Out.println("element_assign_loop {element_assign_loop()?}")
+    Out.println("tuple_assign {tuple_assign()?}")
+    Out.println("tuple_assign_late {tuple_assign_late()?}")
+    Out.println("tuple_assign_field {tuple_assign_field()?}")
+    Out.println("tuple_assign_small {tuple_assign_small()?}")
+    Out.println("tuple_assign_tuple {tuple_assign_tuple()?}")
+    Out.println("tuple_assign_array {tuple_assign_array()?}")
+    Out.println("tuple_assign_some {tuple_assign_some()?}")
+    Out.println("tuple_assign_twice {tuple_assign_twice()?}")
+    Out.println("tuple_assign_loop {tuple_assign_loop()?}")
+    Out.println("returned_mut_assign {returned_mut_assign()?}")
+    Out.println("returned_mut_assign_late {returned_mut_assign_late()?}")
+    Out.println("returned_mut_assign_field {returned_mut_assign_field()?}")
+    Out.println("returned_mut_assign_small {returned_mut_assign_small()?}")
+    Out.println("returned_mut_assign_tuple {returned_mut_assign_tuple()?}")
+    Out.println("returned_mut_assign_array {returned_mut_assign_array()?}")
+    Out.println("returned_mut_assign_some {returned_mut_assign_some()?}")
+    Out.println("returned_mut_assign_twice {returned_mut_assign_twice()?}")
+    Out.println("returned_mut_assign_loop {returned_mut_assign_loop()?}")
+    Out.println("slot_mut_assign {slot_mut_assign()?}")
+    Out.println("slot_mut_assign_late {slot_mut_assign_late()?}")
+    Out.println("slot_mut_assign_field {slot_mut_assign_field()?}")
+    Out.println("slot_mut_assign_small {slot_mut_assign_small()?}")
+    Out.println("slot_mut_assign_tuple {slot_mut_assign_tuple()?}")
+    Out.println("slot_mut_assign_array {slot_mut_assign_array()?}")
+    Out.println("slot_mut_assign_some {slot_mut_assign_some()?}")
+    Out.println("slot_mut_assign_twice {slot_mut_assign_twice()?}")
+    Out.println("slot_mut_assign_loop {slot_mut_assign_loop()?}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    all() catch { Oops { n } => Out.println("failed {n}") }
+}

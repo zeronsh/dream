@@ -236,6 +236,10 @@ impl<'a> Checker<'a> {
                 wanted.into_iter().for_each(|kind| self.check_reuse(a.value, kind));
             }
         });
+        if !matches!(callee, Callee::Fn { def, .. } if self.p.fns.get(&def).is_some_and(|f| f.intrinsic.is_some())) {
+            self.acts += 1;
+            list.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.copy_without_origin(a.value));
+        }
         let mut thrown = Val::NONE;
         if closures {
             let needs = self.handed_over(callee, sig);

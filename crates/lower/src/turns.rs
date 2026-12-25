@@ -403,10 +403,7 @@ impl<'a> Cx<'a> {
         })
     }
     pub fn copied_before(&self, d: DefId) -> Arc<BitSet> {
-        once_for(&self.turns.copied_before, d, || match self.bodies.body(d).is_some_and(|b| b.closures.iter().any(|c| c.captures.iter().any(|x| x.mode == Mode::Mut))) {
-            true => self.turns.regions.copied_before(d),
-            false => BitSet::default(),
-        })
+        once_for(&self.turns.copied_before, d, || self.turns.regions.copied_before(d))
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))

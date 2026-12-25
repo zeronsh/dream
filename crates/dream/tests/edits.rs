@@ -1079,6 +1079,29 @@ fn a_closure_that_begins_and_ceases_to_change_what_it_is_given_is_built_as_in_a_
 }
 
 #[test]
+fn a_place_of_nobody_that_is_lent_and_an_index_that_changes_what_is_assigned_are_built_as_in_clean_builds() {
+    let dir = fresh("edits-places-of-nobody");
+    let spots = std::fs::read_to_string(repository().join("tests/programs/trusted/places_kept_as_numbers/spots.dream")).unwrap();
+    let text = "use spots.{address, held_at}\n\nstruct Big { xs: [i64; 25], k: i64 }\n\n@noinline\nfn poke(at: u64) -> i64 {\n    held_at<Big>(at) = Big { xs: [900; 25], k: 900 }\n    0\n}\n\n{spot}\n\n@noinline\nfn first(b: Big, n: i64) -> i64 { b.k + b.xs[3] + n }\n\nfn main()\n    needs Out\n{\n    var seen = Big { xs: [2; 25], k: 2 }\n    var own = Big { xs: [3; 25], k: 3 }\n    let at = address(mut seen)\n    var row = [Big { xs: [0; 25], k: 0 }]\n    Out.println(\"{first({given}, {later})}\")\n    row[{index}] = own\n    Out.println(\"{row[0].k} {own.k}\")\n}\n";
+    let known = ("fn spot(mut own: Big) -> mut Big { own }", "spot(mut own)");
+    let unknown = ("fn spot(at: u64) -> mut Big { held_at(at) }", "spot(at)");
+    let main = |spot: (&str, &str), later: &str, index: &str| text.replace("{spot}", spot.0).replace("{given}", spot.1).replace("{later}", later).replace("{index}", index);
+    let changes = "{ own.k = 7; 0 }";
+    let steps = [main(known, "poke(at)", "0"), main(unknown, "poke(at)", "0"), main(unknown, "1", changes), main(known, "1", changes), main(known, "1", "poke(at) as usize"), main(unknown, "poke(at)", "0"), main(known, "poke(at)", "0")];
+    for how in &MODES[..2] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone()), ("spots.dream".into(), spots.clone())]);
+            let how = [how, &["--accept-assume"][..]].concat();
+            let (clean, reused) = (build(&dir, &how, "--no-cache", "clean"), build(&dir, &how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-impls-that-wait");
     let trusted = |name: &str| std::fs::read_to_string(repository().join("tests/programs/trusted/coroutines_that_wait_behind_any").join(name)).unwrap();

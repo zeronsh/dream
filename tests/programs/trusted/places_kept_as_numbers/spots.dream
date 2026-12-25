@@ -1,0 +1,15 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, int_to_ptr}
+use std.memory.{inside, ready}
+
+@inline
+fn spot<T>(at: u64) -> ptr<T>
+    ensures ready(result, 1) && inside(result, 1)
+{
+    int_to_ptr<T>(at as usize)
+}
+
+pub fn held_at<T>(at: u64) -> mut T { spot<T>(at).place() }
+
+pub fn address<T>(mut x: T) -> u64 { addr_of_mut(mut x).address() as u64 }
