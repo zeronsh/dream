@@ -4062,6 +4062,9 @@ pub fn receive_at_once(fd: usize, at: usize, len: usize) -> isize {
 }
 
 @inline
+pub fn sends_block() -> bool { on_macos() }
+
+@inline
 pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
     if on_freebsd() {
         c_call("sendto", fd, at, len, AT_ONCE_ON_FREEBSD | QUIETLY_ON_FREEBSD, 0, 0)
