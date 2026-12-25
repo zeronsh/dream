@@ -341,6 +341,7 @@ impl Mem {
     pub const AHEAD: u8 = 32;
     pub const HEADER: u8 = 64;
     pub const PLAIN: u8 = 128;
+    pub const IN_PAGE: u8 = Mem::AHEAD | Mem::PLAIN;
     pub const fn align(bytes: u32) -> Mem {
         Mem { align_log2: bytes.trailing_zeros() as u8, flags: 0, alias: AliasId::NONE }
     }
@@ -357,6 +358,9 @@ impl Mem {
     }
     pub fn has(self, f: u8) -> bool {
         self.flags & f != 0
+    }
+    pub fn reads_beyond_in_page(self) -> bool {
+        self.flags == Mem::IN_PAGE
     }
 }
 

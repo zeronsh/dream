@@ -266,7 +266,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
         Load(_, p, _, a) => {
             ptr(p)?;
             want(!a.has(Mem::AHEAD) || a.alias.is_none() && !a.has(Mem::INVARIANT | Mem::APART | Mem::VOLATILE), "a load made ahead claims something")?;
-            want(!a.has(Mem::PLAIN), "a load that says what it writes")?;
+            want(!a.has(Mem::PLAIN) || a.reads_beyond_in_page(), "a load that says what it writes")?;
             want(a.alias.is_none() || (a.alias.0 as usize) < f.alias.len(), "unknown alias class")
         }
         Store(_, p, _, a) => {

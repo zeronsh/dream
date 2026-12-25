@@ -769,7 +769,7 @@ impl<'m> Machine<'m> {
             }
             GlobalAddr(g, o) => self.globals[g.0 as usize].small().moved(o as i64),
             SlotAddr(s, o) => self.stack.slots[self.stack.frames.last().unwrap().slots + s.0 as usize].moved(o as i64),
-            Load(ty, p, o, m) if !ty.is_vector() && !m.has(Mem::VOLATILE) && !self.watch_pointers => {
+            Load(ty, p, o, m) if !ty.is_vector() && !m.has(Mem::VOLATILE) && !m.reads_beyond_in_page() && !self.watch_pointers => {
                 let p = reg(p);
                 let mut v = self.mem.load_small(ty, p, o as i64, m.align_log2, m.has(Mem::AHEAD))?;
                 if (m.flags & (Mem::INVARIANT | Mem::HEADER | Mem::APART) != 0 || !m.alias.is_none()) && !self.read_as(f, m, &p, o as i64, ty.bytes() as u64)? {
@@ -824,6 +824,7 @@ impl<'m> Machine<'m> {
                 }
                 return Ok(Flow::Next);
             }
+            Load(ty, p, o, m) if m.reads_beyond_in_page() => self.mem.load_in_page(ty, self.small(p), o as i64)?,
             Load(ty, p, o, m) => {
                 let p = self.small(p);
                 let mut v = self.mem.load(ty, &p, o as i64, m.align_log2, m.has(Mem::AHEAD))?;

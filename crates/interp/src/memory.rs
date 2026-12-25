@@ -147,6 +147,7 @@ impl Alloc {
 }
 
 const NEAR: usize = 1 << 24;
+const PAGE: u64 = 4096;
 const NOWHERE: u32 = u32::MAX;
 const KEPT_BUFFER: usize = 4096;
 
@@ -651,6 +652,24 @@ impl Memory {
         if ty.is_ptr() && !a.provs.is_empty() {
             v.prov = a.provs.get(&(at as u32)).copied().unwrap_or(0);
         }
+        Ok(v)
+    }
+    pub fn load_in_page(&mut self, ty: Type, p: Small, off: i64) -> Res<Val> {
+        let n = ty.bytes() as usize;
+        let (ix, at) = self.locate(&p, off, 1, 0)?;
+        let a = &self.allocs.all[ix];
+        if (a.base() + at as u64) % PAGE + n as u64 > PAGE {
+            return ub(format!("{n} bytes are read over the end of a page"));
+        }
+        let (mut bytes, mut undef) = ([0u8; Type::MAX_BYTES as usize], [0xffu8; Type::MAX_BYTES as usize]);
+        for k in 0..n.min(a.data.len() - at) {
+            if !Self::contested(a, &self.tags, at + k, 1, p.prov) {
+                (bytes[k], undef[k]) = (a.data[at + k], a.undef[at + k]);
+            }
+        }
+        let mut v = Val::from_bytes(ty, &bytes[..n]);
+        v.undef = Val::from_bytes(ty, &undef[..n]).w;
+        self.loaded_undefined = true;
         Ok(v)
     }
     #[inline]

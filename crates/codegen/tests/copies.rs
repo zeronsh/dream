@@ -82,3 +82,41 @@ fn what_is_shorter_than_a_vector_needs_no_code_for_more() {
         }
     }
 }
+
+#[test]
+fn bytes_are_compared_up_to_the_last_one_before_the_end_of_memory() {
+    for cpu in runnable() {
+        for (which, op) in ["v8 = memeq v5, v6, v4", "v8 = memcmp v5, v6, v4"].iter().enumerate() {
+            let given = ["  v9 = zext.i64 v8\n  ret v9\n", "  v9 = iconst.i32 0\n  v10 = cmp.sgt v8, v9\n  v11 = cmp.slt v8, v9\n  v12 = zext.i64 v10\n  v13 = zext.i64 v11\n  v14 = sub v12, v13\n  ret v14\n"][which];
+            let text = format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.i64 v0 + 0 align 8\n  v2 = load.i64 v0 + 8 align 8\n  v4 = load.i64 v0 + 16 align 8\n  v5 = addr v0 + v1 * 1\n  v6 = addr v0 + v2 * 1\n  {op}\n{given}}}\n");
+            let m = parse_module(&text).unwrap();
+            valid(&m);
+            let main = m.find("main").unwrap();
+            let code = compile_all(&m, cpu, 0);
+            let mut r = Rng::new(which as u64 + 9);
+            for turn in 0..3000 {
+                let n = if turn < 200 { turn / 2 } else { r.below([34, 70, 300][turn % 3]) };
+                let (first, last) = (24 + r.below(70), ROOM - n - if r.below(2) == 0 { 0 } else { r.below(40) });
+                let (p, q) = [(first, last), (last, first), (first, first + n + r.below(9))][r.below(3)];
+                let mut mem: Vec<u8> = (0..ROOM).map(|_| r.below(256) as u8).collect();
+                mem.copy_within(p..p + n, q);
+                if n > 0 && r.below(4) > 0 {
+                    for _ in 0..1 + r.below(2) {
+                        mem[q + r.below(n)] ^= 1 << r.below(8);
+                    }
+                }
+                for (k, v) in [p, q, n].iter().enumerate() {
+                    mem[8 * k..8 * k + 8].copy_from_slice(&(*v as u64).to_le_bytes());
+                }
+                let order = mem[p..p + n].cmp(&mem[q..q + n]) as i64;
+                let edge = if turn % 2 == 0 { Edge::Start } else { Edge::End };
+                let given = match run_code(&m, &code, main, &mut mem, edge) {
+                    Native::Returned(v) => v,
+                    other => panic!("{op} on {}: {n} bytes at {p} and {q}: {other:?}", cpu.name),
+                };
+                let wanted = if which == 1 { order } else { (order == 0) as i64 };
+                assert!(given == wanted, "{op} on {}: {n} bytes at {p} and {q}: {given}", cpu.name);
+            }
+        }
+    }
+}

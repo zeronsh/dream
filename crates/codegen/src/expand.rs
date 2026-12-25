@@ -7,6 +7,7 @@ use std::marker::PhantomData;
 const BYTES32: Type = Type::I8.vec(32);
 const BYTES16: Type = Type::I8.vec(16);
 const TWO: i64 = 64;
+const PAGE: i64 = 4096;
 
 pub fn expand_ops<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
     let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| d.insts.iter().any(|i| M::needs_expansion(f, cpu, wide, d.cold, &f.insts[*i].op))).map(|b| b.0).collect();
@@ -470,6 +471,67 @@ impl<M: Machine> Expander<'_, M> {
         self.b.switch_to(small);
     }
 
+    fn in_few_steps(&mut self, n: Value, large: Option<Block>, done: Block, none: &[Value], f: &mut dyn FnMut(&mut Self, Type, &[Option<(Value, i32)>]) -> Vec<Value>) {
+        let [middle, few, half, less, some] = std::array::from_fn(|_| self.b.block());
+        if let Some(large) = large {
+            let short = self.b.block();
+            self.at_least(n, 32, large, short);
+            self.b.switch_to(short);
+        }
+        self.at_least(n, 8, middle, few);
+        self.b.switch_to(middle);
+        let four = self.four_words(n);
+        let given = f(self, Type::I64, &four);
+        self.b.jump(done, &given);
+        self.b.switch_to(few);
+        self.at_least(n, 4, half, less);
+        self.b.switch_to(half);
+        let given = f(self, Type::I32, &[None, Some((n, -4))]);
+        self.b.jump(done, &given);
+        self.b.switch_to(less);
+        let zero = self.b.i64(0);
+        let c = self.b.cmp(Cc::Ne, n, zero);
+        self.b.br(c, some, &[], done, none);
+        self.b.switch_to(some);
+        let one = self.b.i64(1);
+        let second = self.b.bin(BinOp::LShr, n, one);
+        let given = f(self, Type::I8, &[None, Some((second, 0)), Some((n, -1))]);
+        self.b.jump(done, &given);
+    }
+    fn four_words(&mut self, n: Value) -> [Option<(Value, i32)>; 4] {
+        let (one, eight) = (self.b.i64(1), self.b.i64(8));
+        let second = self.b.bin(BinOp::LShr, n, one);
+        let second = self.b.bin(BinOp::And, second, eight);
+        let third = self.b.bin(BinOp::Sub, n, second);
+        [None, Some((second, 0)), Some((third, -8)), Some((n, -8))]
+    }
+    fn places(&mut self, p: Value, at: &[Option<(Value, i32)>]) -> Vec<Value> {
+        at.iter().map(|at| at.map_or(p, |(i, k)| self.b.addr(p, i, 1, k))).collect()
+    }
+    fn read_places(&mut self, ty: Type, p: Value, at: &[Option<(Value, i32)>]) -> Vec<Value> {
+        self.places(p, at).into_iter().map(|p| self.get(ty, p)).collect()
+    }
+    fn copy_places(&mut self, ty: Type, d: Value, s: Value, at: &[Option<(Value, i32)>]) {
+        let read = self.read_places(ty, s, at);
+        for (v, p) in read.into_iter().zip(self.places(d, at)) {
+            self.put(v, p);
+        }
+    }
+    fn up_to_128(&mut self, n: Value, done: Block, f: &mut dyn FnMut(&mut Self, &[Option<(Value, i32)>])) {
+        for lines in [1, 2] {
+            let (within, beyond) = (self.b.block(), self.b.block());
+            self.at_least(n, 64 * lines + 1, beyond, within);
+            self.b.switch_to(within);
+            let zero = self.b.i64(0);
+            let first = (0..lines as i32).map(|k| if k == 0 { None } else { Some((zero, 32 * k)) });
+            let last = (1..=lines as i32).rev().map(|k| Some((n, -32 * k)));
+            let at: Vec<_> = first.chain(last).collect();
+            f(self, &at);
+            self.b.jump(done, &[]);
+            self.b.switch_to(beyond);
+        }
+    }
+
     fn left_whole(&mut self, from: Option<i64>, n: Value, op: Inst, done: Block) {
         let Some(from) = from.filter(|&from| self.b.f.as_iconst(n).is_none_or(|k| k >= from)) else { return };
         let (long, loops) = (self.b.block(), self.b.block());
@@ -485,20 +547,27 @@ impl<M: Machine> Expander<'_, M> {
         let done = self.b.block();
         let large = (self.short != Some(n)).then(|| self.b.block());
         let zero = self.b.i64(0);
-        self.below_32(n, large, done, &mut |e, ty| {
-            let w = ty.bytes() as i32;
-            let (st, dt) = (e.at(s, n, w), e.at(d, n, w));
-            let (a, c) = (e.get(ty, s), e.get(ty, st));
-            e.put(a, d);
-            e.put(c, dt);
-        });
-        let one = self.b.block();
-        let c = self.b.cmp(Cc::Ne, n, zero);
-        self.b.br(c, one, &[], done, &[]);
-        self.b.switch_to(one);
-        let v = self.get(Type::I8, s);
-        self.put(v, d);
-        self.b.jump(done, &[]);
+        if M::MASKS {
+            self.in_few_steps(n, large, done, &[], &mut |e, ty, at| {
+                e.copy_places(ty, d, s, at);
+                vec![]
+            });
+        } else {
+            self.below_32(n, large, done, &mut |e, ty| {
+                let w = ty.bytes() as i32;
+                let (st, dt) = (e.at(s, n, w), e.at(d, n, w));
+                let (a, c) = (e.get(ty, s), e.get(ty, st));
+                e.put(a, d);
+                e.put(c, dt);
+            });
+            let one = self.b.block();
+            let c = self.b.cmp(Cc::Ne, n, zero);
+            self.b.br(c, one, &[], done, &[]);
+            self.b.switch_to(one);
+            let v = self.get(Type::I8, s);
+            self.put(v, d);
+            self.b.jump(done, &[]);
+        }
 
         let Some(large) = large else {
             self.b.switch_to(done);
@@ -507,6 +576,9 @@ impl<M: Machine> Expander<'_, M> {
         self.b.switch_to(large);
         if !overlap {
             self.left_whole(M::COPIES, n, Inst::MemCopy(d, s, n, 0), done);
+        }
+        if M::MASKS {
+            self.up_to_128(n, done, &mut |e, at| e.copy_places(BYTES32, d, s, at));
         }
         let (st, dt) = (self.at(s, n, 32), self.at(d, n, 32));
         let (head, tail) = (self.get(BYTES32, s), self.get(BYTES32, st));
@@ -649,30 +721,44 @@ impl<M: Machine> Expander<'_, M> {
         let done = self.b.block();
         let large = (self.short != Some(n)).then(|| self.b.block());
         let v = self.b.ins(Inst::Splat(BYTES32, c));
-        self.below_32(n, large, done, &mut |e, ty| {
-            let part = if ty == BYTES16 {
-                e.b.ins(Inst::Splat(BYTES16, c))
-            } else {
-                let lanes = e.b.cast(CastOp::Bitcast, ty.vec(32 / ty.bytes()), v);
-                e.b.ins(Inst::Extract(lanes, 0))
-            };
-            let dt = e.at(d, n, ty.bytes() as i32);
-            e.put(part, d);
-            e.put(part, dt);
-        });
-        let one = self.b.block();
-        let zero = self.b.i64(0);
-        let k = self.b.cmp(Cc::Ne, n, zero);
-        self.b.br(k, one, &[], done, &[]);
-        self.b.switch_to(one);
-        self.put(c, d);
-        self.b.jump(done, &[]);
+        let part_of = |e: &mut Self, ty: Type| {
+            let lanes = e.b.cast(CastOp::Bitcast, ty.vec(32 / ty.bytes()), v);
+            e.b.ins(Inst::Extract(lanes, 0))
+        };
+        if M::MASKS {
+            self.in_few_steps(n, large, done, &[], &mut |e, ty, at| {
+                let part = if ty == Type::I8 { c } else { part_of(e, ty) };
+                e.places(d, at).into_iter().for_each(|p| e.put(part, p));
+                vec![]
+            });
+        } else {
+            self.below_32(n, large, done, &mut |e, ty| {
+                let part = if ty == BYTES16 {
+                    e.b.ins(Inst::Splat(BYTES16, c))
+                } else {
+                    part_of(e, ty)
+                };
+                let dt = e.at(d, n, ty.bytes() as i32);
+                e.put(part, d);
+                e.put(part, dt);
+            });
+            let one = self.b.block();
+            let zero = self.b.i64(0);
+            let k = self.b.cmp(Cc::Ne, n, zero);
+            self.b.br(k, one, &[], done, &[]);
+            self.b.switch_to(one);
+            self.put(c, d);
+            self.b.jump(done, &[]);
+        }
         let Some(large) = large else {
             self.b.switch_to(done);
             return Inst::Nop;
         };
         self.b.switch_to(large);
         self.left_whole(M::FILLS, n, Inst::MemSet(d, c, n, 0), done);
+        if M::MASKS {
+            self.up_to_128(n, done, &mut |e, at| e.places(d, at).into_iter().for_each(|p| e.put(v, p)));
+        }
         let dt = self.at(d, n, 32);
         if M::FILLS != Some(TWO) {
             let back = self.b.i64(32);
@@ -696,34 +782,53 @@ impl<M: Machine> Expander<'_, M> {
         let r = self.b.f.add_param(done, Type::B1);
         let large = (self.short != Some(n)).then(|| self.b.block());
         let (zero, yes, no) = (self.b.i64(0), self.b.iconst(Type::B1, 1), self.b.iconst(Type::B1, 0));
-        self.below_32(n, large, done, &mut |e, ty| {
-            let w = ty.bytes() as i32;
-            let (pt, qt) = (e.at(p, n, w), e.at(q, n, w));
-            let (a, c) = (e.get(ty, p), e.get(ty, pt));
-            let (x, y) = (e.get(ty, q), e.get(ty, qt));
-            let (x, y) = (e.b.bin(BinOp::Xor, a, x), e.b.bin(BinOp::Xor, c, y));
-            let both = e.b.bin(BinOp::Or, x, y);
-            let k = if ty == BYTES16 && !M::MASKS {
-                e.all_zero(both)
-            } else if ty == BYTES16 {
-                let zeros = e.b.vconst(BYTES16, &[0; 16]);
-                let m = e.b.cmp(Cc::Eq, both, zeros);
-                let m = e.b.un(UnOp::MoveMask, m);
-                let full = e.b.iconst(Type::I32, 0xffff);
-                e.b.cmp(Cc::Eq, m, full)
-            } else {
-                let zero = e.b.iconst(ty, 0);
-                e.b.cmp(Cc::Eq, both, zero)
-            };
-            e.b.jump(done, &[k]);
-        });
-        let one = self.b.block();
-        let c = self.b.cmp(Cc::Ne, n, zero);
-        self.b.br(c, one, &[], done, &[yes]);
-        self.b.switch_to(one);
-        let (a, c) = (self.get(Type::I8, p), self.get(Type::I8, q));
-        let k = self.b.cmp(Cc::Eq, a, c);
-        self.b.jump(done, &[k]);
+        if M::MASKS {
+            if let Some(large) = large {
+                let short = self.b.block();
+                self.at_least(n, 32, large, short);
+                self.b.switch_to(short);
+            }
+            self.with_whole_vectors(p, q, n, done, yes, &mut |e, differ| {
+                let same = e.b.cmp(Cc::Eq, differ, zero);
+                e.b.br(same, done, &[yes], done, &[no]);
+            });
+            self.in_few_steps(n, None, done, &[yes], &mut |e, ty, at| {
+                let (a, c) = (e.read_places(ty, p, at), e.read_places(ty, q, at));
+                let differ: Vec<Value> = a.into_iter().zip(c).map(|(a, c)| e.b.bin(BinOp::Xor, a, c)).collect();
+                let any = differ.into_iter().reduce(|x, y| e.b.bin(BinOp::Or, x, y)).unwrap();
+                let none = e.b.iconst(ty, 0);
+                vec![e.b.cmp(Cc::Eq, any, none)]
+            });
+        } else {
+            self.below_32(n, large, done, &mut |e, ty| {
+                let w = ty.bytes() as i32;
+                let (pt, qt) = (e.at(p, n, w), e.at(q, n, w));
+                let (a, c) = (e.get(ty, p), e.get(ty, pt));
+                let (x, y) = (e.get(ty, q), e.get(ty, qt));
+                let (x, y) = (e.b.bin(BinOp::Xor, a, x), e.b.bin(BinOp::Xor, c, y));
+                let both = e.b.bin(BinOp::Or, x, y);
+                let k = if ty == BYTES16 && !M::MASKS {
+                    e.all_zero(both)
+                } else if ty == BYTES16 {
+                    let zeros = e.b.vconst(BYTES16, &[0; 16]);
+                    let m = e.b.cmp(Cc::Eq, both, zeros);
+                    let m = e.b.un(UnOp::MoveMask, m);
+                    let full = e.b.iconst(Type::I32, 0xffff);
+                    e.b.cmp(Cc::Eq, m, full)
+                } else {
+                    let zero = e.b.iconst(ty, 0);
+                    e.b.cmp(Cc::Eq, both, zero)
+                };
+                e.b.jump(done, &[k]);
+            });
+            let one = self.b.block();
+            let c = self.b.cmp(Cc::Ne, n, zero);
+            self.b.br(c, one, &[], done, &[yes]);
+            self.b.switch_to(one);
+            let (a, c) = (self.get(Type::I8, p), self.get(Type::I8, q));
+            let k = self.b.cmp(Cc::Eq, a, c);
+            self.b.jump(done, &[k]);
+        }
 
         let Some(large) = large else {
             self.b.switch_to(done);
@@ -736,6 +841,36 @@ impl<M: Machine> Expander<'_, M> {
         self.b.jump(done, &[yes]);
         self.b.switch_to(done);
         self.copy(r)
+    }
+
+    fn with_whole_vectors(&mut self, p: Value, q: Value, n: Value, done: Block, none: Value, f: &mut dyn FnMut(&mut Self, Value)) {
+        let [some, near_the_end, in_page] = std::array::from_fn(|_| self.b.block());
+        let zero = self.b.i64(0);
+        let c = self.b.cmp(Cc::Ne, n, zero);
+        self.b.br(c, some, &[], done, &[none]);
+        self.b.switch_to(some);
+        let within = self.b.i64(PAGE - 1);
+        let [x, y] = [p, q].map(|p| {
+            let p = self.b.cast(CastOp::PtrToInt, Type::I64, p);
+            self.b.bin(BinOp::And, p, within)
+        });
+        let furthest = self.b.bin(BinOp::UMax, x, y);
+        let last = self.b.i64(PAGE - 32);
+        let c = self.b.cmp(Cc::Ugt, furthest, last);
+        self.b.br(c, near_the_end, &[], in_page, &[]);
+        self.b.f.blocks[near_the_end].cold = true;
+        self.b.switch_to(in_page);
+        let [a, c] = [p, q].map(|p| self.b.ins(Inst::Load(BYTES32, p, 0, Mem::align(1).with(Mem::IN_PAGE))));
+        let m = self.b.cmp(Cc::Eq, a, c);
+        let m = self.b.un(UnOp::MoveMask, m);
+        let m = self.b.un(UnOp::Not, m);
+        let m = self.b.cast(CastOp::Zext, Type::I64, m);
+        let one = self.b.i64(1);
+        let bits = self.b.bin(BinOp::Shl, one, n);
+        let bits = self.b.bin(BinOp::Sub, bits, one);
+        let m = self.b.bin(BinOp::And, m, bits);
+        f(self, m);
+        self.b.switch_to(near_the_end);
     }
 
     fn scan(&mut self, p: Value, q: Value, last: Value, differ: &mut dyn FnMut(&mut Self, Value, Value)) {
@@ -794,7 +929,7 @@ impl<M: Machine> Expander<'_, M> {
         let r = self.b.f.add_param(done, Type::I32);
         let (large, small) = (self.b.block(), self.b.block());
         let equal = self.b.iconst(Type::I32, 0);
-        let top = self.b.block();
+        let top = if M::MASKS { done } else { self.b.block() };
         let (zero, eight) = (self.b.i64(0), self.b.i64(8));
         self.at_least(n, 32, large, small);
         self.b.switch_to(large);
@@ -814,27 +949,43 @@ impl<M: Machine> Expander<'_, M> {
         self.b.jump(done, &[equal]);
 
         self.b.switch_to(small);
+        if M::MASKS {
+            self.with_whole_vectors(p, q, n, done, equal, &mut |e, m| {
+                let differ = e.b.block();
+                let c = e.b.cmp(Cc::Eq, m, zero);
+                e.b.br(c, done, &[equal], differ, &[]);
+                e.b.switch_to(differ);
+                let k = e.b.un(UnOp::Ctz, m);
+                let (pk, qk) = (e.b.addr(p, k, 1, 0), e.b.addr(q, k, 1, 0));
+                let v = e.byte_order(pk, qk);
+                e.b.jump(done, &[v]);
+            });
+        }
         let (words, few, halves, bytes, some) = (self.b.block(), self.b.block(), self.b.block(), self.b.block(), self.b.block());
         self.at_least(n, 8, words, few);
         self.b.switch_to(words);
-        self.b.jump(top, &[zero]);
-        self.b.switch_to(top);
-        let i = self.b.f.add_param(top, Type::I64);
-        let (pi, qi) = (self.b.addr(p, i, 1, 0), self.b.addr(q, i, 1, 0));
-        let (a, c) = (self.get(Type::I64, pi), self.get(Type::I64, qi));
-        let same = self.b.cmp(Cc::Eq, a, c);
-        let (found, next) = (self.b.block(), self.b.block());
-        self.b.br(same, next, &[], found, &[]);
-        self.b.switch_to(next);
-        let last = self.b.bin(BinOp::Sub, n, eight);
-        let at_end = self.b.cmp(Cc::Eq, i, last);
-        let i = self.b.bin(BinOp::Add, i, eight);
-        let i = self.b.bin(BinOp::UMin, i, last);
-        self.b.br(at_end, done, &[equal], top, &[i]);
-        self.b.switch_to(found);
-        let (a, c) = (self.b.un(UnOp::Bswap, a), self.b.un(UnOp::Bswap, c));
-        let v = self.word_order(a, c);
-        self.b.jump(done, &[v]);
+        if M::MASKS {
+            self.order_of_words(p, q, n, equal, done);
+        } else {
+            self.b.jump(top, &[zero]);
+            self.b.switch_to(top);
+            let i = self.b.f.add_param(top, Type::I64);
+            let (pi, qi) = (self.b.addr(p, i, 1, 0), self.b.addr(q, i, 1, 0));
+            let (a, c) = (self.get(Type::I64, pi), self.get(Type::I64, qi));
+            let same = self.b.cmp(Cc::Eq, a, c);
+            let (found, next) = (self.b.block(), self.b.block());
+            self.b.br(same, next, &[], found, &[]);
+            self.b.switch_to(next);
+            let last = self.b.bin(BinOp::Sub, n, eight);
+            let at_end = self.b.cmp(Cc::Eq, i, last);
+            let i = self.b.bin(BinOp::Add, i, eight);
+            let i = self.b.bin(BinOp::UMin, i, last);
+            self.b.br(at_end, done, &[equal], top, &[i]);
+            self.b.switch_to(found);
+            let (a, c) = (self.b.un(UnOp::Bswap, a), self.b.un(UnOp::Bswap, c));
+            let v = self.word_order(a, c);
+            self.b.jump(done, &[v]);
+        }
 
         self.b.switch_to(few);
         self.at_least(n, 4, halves, bytes);
@@ -853,6 +1004,28 @@ impl<M: Machine> Expander<'_, M> {
         self.b.jump(done, &[v]);
         self.b.switch_to(done);
         self.copy(r)
+    }
+    fn order_of_words(&mut self, p: Value, q: Value, n: Value, equal: Value, done: Block) {
+        let [first, others @ ..] = self.four_words(n);
+        let (a, c) = (self.read_places(Type::I64, p, &[first])[0], self.read_places(Type::I64, q, &[first])[0]);
+        let same = self.b.cmp(Cc::Eq, a, c);
+        let (found, next) = (self.b.block(), self.b.block());
+        self.b.br(same, next, &[], found, &[]);
+        self.b.switch_to(found);
+        let (a, c) = (self.b.un(UnOp::Bswap, a), self.b.un(UnOp::Bswap, c));
+        let v = self.word_order(a, c);
+        self.b.jump(done, &[v]);
+        self.b.switch_to(next);
+        let (a, c) = (self.read_places(Type::I64, p, &others), self.read_places(Type::I64, q, &others));
+        let (x, y) = a.into_iter().zip(c).rev().reduce(|(x, y), (a, c)| {
+            let same = self.b.cmp(Cc::Eq, a, c);
+            (self.b.ins(Inst::Select(same, x, a)), self.b.ins(Inst::Select(same, y, c)))
+        }).unwrap();
+        let same = self.b.cmp(Cc::Eq, x, y);
+        let (x, y) = (self.b.un(UnOp::Bswap, x), self.b.un(UnOp::Bswap, y));
+        let v = self.word_order(x, y);
+        let v = self.b.ins(Inst::Select(same, equal, v));
+        self.b.jump(done, &[v]);
     }
     fn word_order(&mut self, a: Value, c: Value) -> Value {
         let below = self.b.cmp(Cc::Ult, a, c);
