@@ -1,5 +1,6 @@
-use std.os.{File, IoError, Mode, OsEnv, OsFs, Pages, temporary_folder}
+use std.os.{File, IoError, MemFs, Mode, OsEnv, OsFs, Pages, temporary_folder}
 use std.process.OsProc
+use std.rand.Random
 use std.sync.Atomic
 use std.task.{Cancelled, Channel, TaskIo}
 use std.time.{Duration, millis, seconds}
@@ -196,4 +197,68 @@ test "pages read past the memory of the system arrive whole" {
         })?
     }
     Fs.remove(path)?
+}
+
+fn told<T: Debug>(done: Result<T, IoError>) -> String
+    needs Alloc
+{
+    match done {
+        Ok(value) => "{value:?}"
+        Err(e) => "{e:?}"
+    }
+}
+
+fn one_step(root: str, dice: u64) -> String
+    needs Fs, Alloc
+{
+    const NAMES: [str; 8] = ["a", "b", "f", "f/a", "f/b", "f/f", "g", "f/f/a"]
+    let a: String = "{root}/{NAMES[(dice >> 8) as usize % 8]}"
+    let b: String = "{root}/{NAMES[(dice >> 16) as usize % 8]}"
+    let is_ready = |path: str| {
+        let above = path.rsplit_once('/').map(|p| p.0).or("")
+        Fs.is_dir(above)
+    }
+    if !is_ready(a) || !is_ready(b) { return "no folder" }
+    let text = "0123456789"[..(dice >> 24) as usize % 10]
+    match dice % 14 {
+        0 | 1 => told(try Fs.save(a, text.bytes()))
+        2 => told(try Fs.append_text(a, text))
+        3 => told(try Fs.copy(a, b))
+        4 | 5 => if a.starts_with("{b}/") {
+            "said in several ways"
+        } else {
+            told(try Fs.rename(a, b))
+        }
+        6 => told(try Fs.remove(a))
+        7 | 8 => told(try Fs.create_dir(a))
+        9 => told(try Fs.remove_dir(a))
+        10 => told(try Fs.read_text(a))
+        11 => told(try Fs.list(a))
+        12 => told(try Fs.replace(a, text.bytes()))
+        _ => "{Fs.exists(a)} {Fs.is_dir(a)} {told(try Fs.copy(a, a))}"
+    }
+}
+
+test "files in memory answer as those of the system do" {
+    if usize.BITS == 32 || (OsFs {}).exists("C:/Windows") { return }
+    let folder = folder_for("alike")
+    let system = OsFs {}
+    system.create_dir(folder)?
+    defer {
+        provide Fs = OsFs {}
+        Fs.remove_all(folder) else {}
+    }
+    provide Fs = MemFs {}
+    Fs.create_dir(folder)?
+    var random = Random.new(7)
+    for i in 0..3000 {
+        let dice = random.next()
+        let in_memory = one_step(folder, dice)
+        let on_disk = {
+            provide Fs = system
+            one_step(folder, dice)
+        }
+        let step = [i as u64, dice % 14, dice >> 8 & 7, dice >> 16 & 7]
+        expect in_memory == on_disk && step.len == 4
+    }
 }

@@ -877,6 +877,7 @@ pub service Fs {
     {
         let source = Fs.open(from)?
         defer Fs.close(move source)
+        if try Fs.info(to) is Ok(there) && Fs.info(from)?.is_same_file(there) { return }
         let target = Fs.open(to, Write)?
         defer Fs.close(move target)
         Fs.pour(source, target)?
@@ -2965,6 +2966,7 @@ struct Entry {
     bytes: Vec<u8>
     folder: bool
     is_gone: bool = false
+    number: u64 = 0
 }
 
 struct Handle {
@@ -2976,6 +2978,7 @@ struct Handle {
 pub struct MemFs {
     entries: Vec<Entry> = []
     handles: Vec<Handle> = []
+    made: u64 = 0
 }
 
 fn clean(path: str) -> str {
@@ -2987,10 +2990,12 @@ impl MemFs {
     pub fn add(mut self, path: str, text: str)
         needs Alloc
     {
+        self.made += 1
         self.entries.push(Entry {
             path: clean(path).to_string(),
             bytes: text.bytes().to_vec(),
-            folder: false
+            folder: false,
+            number: self.made
         })
     }
     pub fn text(self, path: str) -> Option<str> from self {
@@ -3061,6 +3066,7 @@ impl Fs for MemFs {
         needs Alloc
         fails IoError
     {
+        if bytes.len == 0 { return 0 }
         let i = file.place_in_memory()
         let h = self.handles[i]
         let size = self.entries[h.entry].bytes.len
@@ -3083,7 +3089,8 @@ impl Fs for MemFs {
         Info {
             size: e.bytes.len as u64,
             kind: if e.folder { Directory } else { Regular },
-            modified: Time.EPOCH
+            modified: Time.EPOCH,
+            inode: e.number
         }
     }
     fn size(self, file: File) -> u64
@@ -3125,35 +3132,45 @@ impl Fs for MemFs {
         needs Alloc
         fails IoError
     {
+        const NO_SENSE: i32 = 22
         let i = self.found(from)?
-        if self.place(to) is Some(j) && j != i { self.forget(j) }
+        let moves = self.entries[i].folder
+        let (old, new) = (clean(from), clean(to))
+        if moves && is_inside(new, old) { fail IoError.from_errno(NO_SENSE) }
+        if self.place(to) is Some(j) {
+            if j == i { return }
+            let stays = self.entries[j].folder
+            if stays && !moves { fail IsADirectory }
+            if moves && !stays { fail NotADirectory }
+            if stays && self.holds_any(new) { fail NotEmpty }
+            self.forget(j)
+        }
         let k = self.found(from)?
-        self.entries[k].path = clean(to).to_string()
+        self.entries[k].path = new.to_string()
+        if !moves { return }
+        for mut e in mut self.entries {
+            if !e.is_gone && is_inside(e.path, old) { e.path = "{new}{e.path.as_str()[old.len..]}" }
+        }
     }
     fn create_dir(mut self, path: str)
         needs Alloc
         fails IoError
     {
         if self.place(path) is Some(_) { fail AlreadyExists }
-        self.entries.push(Entry { path: clean(path).to_string(), bytes: [], folder: true })
+        self.made += 1
+        self.entries.push(Entry {
+            path: clean(path).to_string(),
+            bytes: [],
+            folder: true,
+            number: self.made
+        })
     }
     fn remove_dir(mut self, path: str)
         fails IoError
     {
         let i = self.found(path)?
         if !self.entries[i].folder { fail NotADirectory }
-        let folder = clean(path)
-        if self.entries
-            .iter()
-            .any(
-                |e| !e.is_gone &&
-                    e.path.len > folder.len &&
-                    e.path.starts_with(folder) &&
-                    e.path.bytes()[folder.len] == b'/'
-            )
-        {
-            fail NotEmpty
-        }
+        if self.holds_any(clean(path)) { fail NotEmpty }
         self.forget(i)
     }
     fn entries(self, path: str) -> Vec<DirEntry>
@@ -3161,6 +3178,7 @@ impl Fs for MemFs {
         fails IoError
     {
         let folder = clean(path)
+        if self.place(folder) is Some(i) && !self.entries[i].folder { fail NotADirectory }
         var found: Vec<DirEntry> = []
         for e in self.entries {
             if e.is_gone { continue }
@@ -3184,7 +3202,15 @@ impl Fs for MemFs {
     }
 }
 
+fn is_inside(path: str, folder: str) -> bool {
+    let rest = path.strip_prefix(folder) else { return false }
+    rest.starts_with("/")
+}
+
 impl MemFs {
+    fn holds_any(self, folder: str) -> bool {
+        self.entries.iter().any(|e| !e.is_gone && is_inside(e.path, folder))
+    }
     fn forget(mut self, i: usize)
         requires i < self.entries.len
     {
