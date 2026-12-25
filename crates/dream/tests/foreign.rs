@@ -176,7 +176,7 @@ fn a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits() {
     if !has("cc") {
         return;
     }
-    let from = repository().join("tests/foreign/library");
+    let (from, python) = (repository().join("tests/foreign/library"), has("python3"));
     par_map(4, 1, |i| {
         let dir = folder(&format!("carried-{i}"), &from);
         let library = format!("libcarried.{}", [SHARED, "a"][i / 2]);
@@ -193,6 +193,11 @@ fn a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits() {
             };
             let Some(o) = on(&[&count.to_string()]) else { continue };
             assert_eq!(good(o, "the host"), "ok\n", "{count} workers");
+            if python && i < 2 {
+                let mut program = Command::new("python3");
+                workers::with_workers(program.args(["carried.py", &format!("./{library}")]).current_dir(&dir), count);
+                assert_eq!(good(program.output().unwrap(), "the program in Python"), "ok\n", "{count} workers");
+            }
             for (words, wanted) in REFUSED_BY_CARRIED {
                 let o = on(words).unwrap();
                 let said = String::from_utf8_lossy(&o.stderr);

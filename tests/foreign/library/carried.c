@@ -128,6 +128,50 @@ static void wakes_all_who_sleep(void) {
     desk_free(other);
 }
 
+enum { ASKERS = 10, ROUNDS = 150 };
+static Desk *asked;
+static void *asks(void *arg) {
+    int kind = (int)((size_t)arg % 5), answer = 0;
+    int64_t n = 0;
+    while (!answer) {
+        switch (kind) {
+        case 0: answer = desk_add(asked, &n); break;
+        case 1: answer = desk_read(asked, &n); break;
+        case 2: answer = desk_when(asked, -7, &n); break;
+        case 3: answer = desk_within(asked, -7, &n); break;
+        case 4: answer = desk_add(asked, &n); if (!answer) answer = desk_when(asked, n, &n); break;
+        }
+    }
+    assert(answer == -1);
+    assert(desk_add(asked, &n) == -1 && desk_read(asked, &n) == -1);
+    assert(desk_when(asked, 1, &n) == -1 && desk_within(asked, 1, &n) == -1);
+    Desk *own = desk_new();
+    assert(!desk_add_to_other(own, &n) && n == 1 && !desk_under_another(own, &n) && n == 2 && !desk_read(own, &n) && n == 1);
+    desk_free(own);
+    return 0;
+}
+static void waits_a_little(void) {
+    static unsigned turn;
+    usleep(turn++ % 7 * 100);
+}
+static void breaks_while_others_ask(void) {
+    int64_t n;
+    pthread_t all[ASKERS];
+    times = 0;
+    desk_on_panic(hears_of_a_broken_lock);
+    for (int round = 0; round < ROUNDS; round++) {
+        asked = desk_new();
+        for (size_t i = 0; i < ASKERS; i++) pthread_create(&all[i], 0, asks, (void *)i);
+        waits_a_little();
+        int answer;
+        do answer = desk_hold(asked, waits_a_little, &n); while (!answer);
+        assert(answer == -1 && desk_under_another(asked, &n) == -1 && desk_add_to_other(asked, &n) == -1);
+        for (int i = 0; i < ASKERS; i++) pthread_join(all[i], 0);
+        desk_free(asked);
+    }
+    assert(times == ROUNDS * (5 * ASKERS + 2));
+}
+
 int main(int count, char **args) {
     int64_t n;
     host = pthread_self();
@@ -189,5 +233,6 @@ int main(int count, char **args) {
     }
     desk_free(other);
     for (int turn = 0; turn < 10; turn++) wakes_all_who_sleep();
+    breaks_while_others_ask();
     puts("ok");
 }

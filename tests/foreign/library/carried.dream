@@ -7,6 +7,7 @@ use std.host.{on_output, on_panic}
 use std.lock.{Lock, Once}
 use std.sync.Atomic
 use std.task.TaskIo
+use std.time.seconds
 use std.thread.{Threads, most_workers, par_workers, threads}
 
 pub foreign type Desk {
@@ -63,6 +64,45 @@ pub foreign fn desk_read(d: view Desk) -> i64
     fails Trouble
 {
     d.sum.read(|s| s)
+}
+
+pub foreign fn desk_when(d: view Desk, wanted: i64) -> i64
+    fails Trouble
+{
+    d.sum.change_when(|s| s == wanted, |mut s| {
+        s = 0
+        wanted
+    })
+}
+
+pub foreign fn desk_within(d: view Desk, wanted: i64) -> i64
+    fails Trouble
+{
+    d.sum
+        .change_within(seconds(100), |s| s == wanted, |mut s| {
+            s = 0
+            wanted
+        })
+        .or(-1)
+}
+
+pub foreign fn desk_under_another(d: view Desk) -> i64
+    fails Trouble
+{
+    d.other.change(|mut o| {
+        o += 1
+        d.sum.change(|mut s| s += 1)
+        o
+    })
+}
+
+pub foreign fn desk_add_to_other(d: view Desk) -> i64
+    fails Trouble
+{
+    d.other.change(|mut o| {
+        o += 1
+        o
+    })
 }
 
 pub foreign fn desk_once(d: view Desk) -> i64
