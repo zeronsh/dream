@@ -1,8 +1,8 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, foreign, int_to_ptr,
-    on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos, on_riscv, on_wasm,
-    on_web, on_windows, on_x64, ptr_set, publish, size_of, slice_ptr, switch_stack, syscall,
-    thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, foreign, in_library,
+    int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos,
+    on_riscv, on_wasm, on_web, on_windows, on_x64, ptr_set, publish, size_of, slice_ptr,
+    switch_stack, syscall, thread_ptr
 }
 use std.bare
 use std.freebsd
@@ -521,6 +521,126 @@ pub fn map_file(fd: usize, len: usize, whole: bool = false) -> isize
     const AT_ONCE_ON_FREEBSD: usize = 0x4_0000
     let there = if on_freebsd() && whole { 2 | AT_ONCE_ON_FREEBSD } else { 2 }
     map(len, 1, if whole { 2 | AT_ONCE } else { 2 }, there, fd)
+}
+
+const CUT_FILE: usize = 7
+const END_OF_CUT: usize = 128 + CUT_FILE
+const PC_OF_CUT: usize = if on_x64() { 21 } else if on_arm() { 55 } else { 22 }
+
+struct Told {
+    bytes: [u8; 1024] = [0; 1024]
+    len: usize = 0
+}
+
+impl Told {
+    @cold
+    @noinline
+    fn say(mut self, text: [u8]) {
+        for b in text {
+            self.bytes[self.len] = b
+            self.len += 1
+            if self.len == self.bytes.len { self.show() }
+        }
+    }
+    @cold
+    @noinline
+    fn say_address(mut self, x: usize) {
+        for i in 0..16usize {
+            let digit = (x >> (60 - i * 4) & 15) as u8
+            self.say([if digit < 10 { 48 + digit } else { 87 + digit }])
+        }
+    }
+    fn show(mut self) {
+        write(2, slice_ptr(self.bytes).address(), self.len)
+        self.len = 0
+    }
+}
+
+struct Place {
+    from: usize = 0
+    to: usize = 0
+    is_past: bool = false
+    words: u32 = 0
+    was_space: bool = true
+}
+
+impl Place {
+    fn holds(self, address: usize) -> bool { self.from <= address && address < self.to }
+    fn take(mut self, b: u8) {
+        if self.words == 0 && b != b' ' {
+            if b == b'-' {
+                self.is_past = true
+            } else {
+                let digit = (if b < 58 { b - 48 } else { b - 87 }) as usize
+                if self.is_past {
+                    self.to = self.to << 4 | digit
+                } else {
+                    self.from = self.from << 4 | digit
+                }
+            }
+        }
+        if b == b' ' && !self.was_space { self.words += 1 }
+        self.was_space = b == b' '
+    }
+    fn is_name(self, b: u8) -> bool {
+        self.words >= 5 && b != b' ' || self.words >= 5 && !self.was_space
+    }
+}
+
+@cold
+@noinline
+fn say_file_at(mut told: Told, address: usize) -> bool {
+    const PLACES: str = "/proc/self/maps\0"
+    let fd = linux(257, HERE, slice_ptr(PLACES.bytes()).address(), 0, 0, 0, 0)
+    if fd < 0 { return false }
+    var piece = [0u8; 512]
+    var place = Place {}
+    var found = false
+    loop {
+        let n = linux(0, fd as usize, addr_of_mut(mut piece).address(), piece.len, 0, 0, 0)
+        if n <= 0 { return found }
+        for b in piece[..min(n as usize, piece.len)] {
+            if b == 10 {
+                if found { return true }
+                place = Place {}
+                continue
+            }
+            if place.is_name(b) && place.holds(address) {
+                if !found { told.say(b"fatal: `") }
+                found = true
+                told.say([b])
+            }
+            place.take(b)
+        }
+    }
+}
+
+@cold
+@noinline
+fn end_over_cut_file(signal: usize, about: ptr<usize>, context: ptr<usize>)
+    requires lasting(about, 3) && lasting(context, PC_OF_CUT + 1)
+{
+    let address = about.add(2).load()
+    var told = Told {}
+    if say_file_at(mut told, address) {
+        told.say(b"` was cut while the program had it mapped, or could not be read any more\n")
+    } else {
+        told.say(b"fatal: signal 7 at pc 0x")
+        told.say_address(context.add(PC_OF_CUT).load())
+        told.say(b", address 0x")
+        told.say_address(address)
+        told.say(b"\n")
+    }
+    told.show()
+    linux(231, END_OF_CUT, 0, 0, 0, 0, 0)
+}
+
+pub fn tell_of_cut_files() {
+    if on_bsd() || on_windows() || on_wasm() || on_bare() || in_library() { return }
+    const TOLD_ON_THE_STACK_FOR_IT: usize = 0x0c00_0004
+    let code = fn_addr(end_over_cut_file)
+    let answer = [code, TOLD_ON_THE_STACK_FOR_IT, code, 0]
+    linux(13, CUT_FILE, slice_ptr(answer).address(), 0, 8, 0, 0)
 }
 
 @inline
@@ -4456,7 +4576,9 @@ pub fn outcome_of(message: [usize; 8]) -> (usize, bool) {
 }
 
 @inline
-pub fn was_cut_off(message: ptr<u64>) -> bool {
+pub fn was_cut_off(message: ptr<u64>) -> bool
+    requires ready(message, 7)
+{
     if on_bsd() {
         message.add(5).load() >> 32 & 0x10 != 0
     } else {

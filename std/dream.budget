@@ -34,7 +34,7 @@ std.memory 1
 std.net 5
 std.objc 30
 std.orders 451
-std.os 27
+std.os 26
 std.pack 5
 std.paging 17
 std.port 18
@@ -47,7 +47,7 @@ std.runloop 8
 std.sample 7
 std.seal 2
 std.shader 17
-std.shared 15
+std.shared 11
 std.sim 15
 std.simd 4
 std.slice 10
@@ -56,7 +56,7 @@ std.states 26
 std.str 15
 std.string 3
 std.sync 7
-std.sys 175
+std.sys 172
 std.tape 22
 std.task 194
 std.thread 78

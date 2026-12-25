@@ -3,11 +3,11 @@
 use std.memory.lasting
 use std.intrinsics.{
     addr_of, align_of, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, on_freebsd,
-    pause, size_of, unlikely
+    pause, publish, size_of, unlikely
 }
 use std.lock.{during, holds, refuse_second_time}
 use std.mem.Plain
-use std.os.{File, Fs, IoError, OsFs, check, retrying}
+use std.os.{File, Fs, IoError, OsFs, check, nobody_changes, retrying}
 use std.rt.patience
 use std.sys
 use std.task.{close_file, now_nanos}
@@ -134,6 +134,7 @@ impl<T: Plain> Shared<T> {
                 fail e
             }
         }
+        sys.tell_of_cut_files()
         (at, seat)
     }
     pub fn close(move self) {
@@ -205,21 +206,25 @@ impl<T: Plain> Shared<T> {
         self.leave(0)
         sys.wake_among(changes.address(), EVERYONE, true)
     }
-    fn is_ready(self, ready: fn(T) -> bool) -> bool
-        requires lasting(self.value, 1)
-    {
+    @inline
+    fn copied(self) -> T {
+        let own = self.value.load()
+        publish()
+        own
+    }
+    fn is_ready(self, own: T, ready: fn(T) -> bool) -> bool {
         var answered = false
         defer { if !answered { self.leave(0) } }
-        let answer = during(self.head.address(), || ready(self.value.place()))
+        let answer = during(self.head.address(), || ready(own))
         answered = true
         answer
     }
-    fn wait_until(self, ready: fn(T) -> bool, end: u64) -> bool
+    fn wait_until(self, ready: fn(T) -> bool, end: u64) -> Option<T>
         fails SharedError
-        requires lasting(self.value, 1)
     {
         self.enter_whole()?
-        while !self.is_ready(ready) {
+        var own = self.copied()
+        while !self.is_ready(own, ready) {
             let left = if end == FOREVER {
                 UNTIL_LOOKED
             } else {
@@ -229,16 +234,28 @@ impl<T: Plain> Shared<T> {
             let seen = changes.load()
             if left > 0 { addr_of(self.head.place().watched).store(1) }
             self.leave(0)
-            if left == 0 { return false }
+            if left == 0 { return None }
             sys.wait_among(changes.address(), seen, left, true)
             self.enter_whole()?
+            own = self.copied()
         }
-        true
+        Some(own)
     }
 
     @inline
-    pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
+    fn change_here<R, E>(self, given: T, body: once fn(mut T) -> R fails E) -> R
+        fails E
+    {
+        var own = given
+        let result = try during(self.head.address(), || body(mut own)?)
+        self.value.store(own)
+        self.leave_after_change()
+        result?
+    }
+    @inline
+    pub fn change_in_place<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E, SharedError
+        requires nobody_changes(self)
     {
         self.enter_whole()?
         let result = try during(self.head.address(), || body(mut self.value.place())?)
@@ -246,21 +263,37 @@ impl<T: Plain> Shared<T> {
         result?
     }
     @inline
-    pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
+    pub fn read_in_place<R, E>(self, body: once fn(T) -> R fails E) -> R
         fails E, SharedError
+        requires nobody_changes(self)
     {
         self.enter_whole()?
         let result = try during(self.head.address(), || body(self.value.place())?)
         self.leave(0)
         result?
     }
+    @inline
+    pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
+        fails E, SharedError
+    {
+        self.enter_whole()?
+        self.change_here(self.copied(), body)?
+    }
+    @inline
+    pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
+        fails E, SharedError
+    {
+        self.enter_whole()?
+        let own = self.copied()
+        let result = try during(self.head.address(), || body(own)?)
+        self.leave(0)
+        result?
+    }
     pub fn change_when<R, E>(self, ready: fn(T) -> bool, body: once fn(mut T) -> R fails E) -> R
         fails E, SharedError
     {
-        self.wait_until(ready, FOREVER)?
-        let result = try during(self.head.address(), || body(mut self.value.place())?)
-        self.leave_after_change()
-        result?
+        let own = self.wait_until(ready, FOREVER)? else { return self.change(body)? }
+        self.change_here(own, body)?
     }
     pub fn change_within<R, E>(
         self,
@@ -271,16 +304,16 @@ impl<T: Plain> Shared<T> {
         fails E, SharedError
     {
         let end = now_nanos() +| max(limit.nanos, 0) as u64
-        if !self.wait_until(ready, end)? { return None }
-        let result = try during(self.head.address(), || body(mut self.value.place())?)
-        self.leave_after_change()
-        Some(result?)
+        let own = self.wait_until(ready, end)? else { return None }
+        Some(self.change_here(own, body)?)
     }
     pub fn repair<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E
     {
         let whole = self.enter()
-        let result = try during(self.head.address(), || body(mut self.value.place())?)
+        var own = self.copied()
+        let result = try during(self.head.address(), || body(mut own)?)
+        self.value.store(own)
         if !whole && result is Err(_) { self.leave(ABANDONED) } else { self.leave_after_change() }
         result?
     }

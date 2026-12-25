@@ -26,6 +26,7 @@ wasi tests/run/kept_by_a_turn.dream: threads
 wasi tests/run/locks_in_a_ring.dream: threads
 wasi tests/run/locks_in_a_ring_of_readers.dream: threads
 wasi tests/run/made_up_sockets_are_not_sockets_of_the_system.dream: what a page cannot do
+wasi tests/run/mapped_files_are_read_out.dream: what a page cannot do
 wasi tests/run/nobody_has_a_name_with_a_zero.dream: Users
 wasi tests/run/packages/actors_in_short.dream: tasks that move between cores
 wasi tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores
@@ -81,6 +82,7 @@ web tests/run/kept_by_a_turn.dream: threads
 web tests/run/locks_in_a_ring.dream: threads
 web tests/run/locks_in_a_ring_of_readers.dream: threads
 web tests/run/made_up_sockets_are_not_sockets_of_the_system.dream: what a page cannot do
+web tests/run/mapped_files_are_read_out.dream: Fs
 web tests/run/nobody_has_a_name_with_a_zero.dream: Users
 web tests/run/only_files_of_the_system_are_mapped.dream: Fs
 web tests/run/opened_in_a_condition.dream: Fs

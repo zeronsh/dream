@@ -1,6 +1,6 @@
 use std.address.Address
 use std.net.Listener
-use std.os.{File, Mapped, Reader, Writer}
+use std.os.{File, Mapped, Reader, Writer, nobody_changes}
 use std.rand.system_random
 use std.time.seconds
 
@@ -98,6 +98,7 @@ fn files(what: str, reps: usize, folder: str) -> u64
         "map_large" => for _ in 0..reps {
             let mapped = whole(large)?
             var i = 0usize
+            assume nobody_changes(mapped)
             let bytes = mapped.bytes()
             while i < bytes.len {
                 sum += bytes[i] as u64

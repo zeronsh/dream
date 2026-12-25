@@ -361,6 +361,12 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
             d = d.label(m.span, if one { asked } else { "this part is not known to hold" });
         }
         d = d.note(format!("missing: `{}`{}", m.text, m.conditions));
+        if let Why::Requires { callee, .. } = f.obligation.why
+            && m.text.starts_with("nobody_changes(")
+            && p.path(callee).starts_with("std.")
+        {
+            d = d.note(LOOKED_AT_IN_ITS_PLACE);
+        }
         if m.never {
             d = d.note("it is false whenever this point is reached");
         }
@@ -373,6 +379,7 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
     }
     d
 }
+const LOOKED_AT_IN_ITS_PLACE: &str = "other programs can change or cut a file while this one looks at it in its place, so the safe way is to read out of it and to check the copy: `read_from`, `load` and `read_text` of `Mapped`, `read` and `change` of `Shared`; where it is certain that nobody changes or cuts the file as long as the view is used, say so before the call with `assume`, which is recorded in `dream.assume`";
 const GAVE_UP: &str = "the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step";
 
 fn in_general<'p>(o: &mut Ops<'p>, mut d: Diag, f: &Failure, scene: &Scene<'p>) -> Diag {

@@ -1,0 +1,62 @@
+use std.os.Mapped
+use std.shared.{Shared, SharedError}
+
+@ordered
+struct Table {
+    count: u64 = 2
+    words: [u64; 100] = [1; 100]
+}
+
+fn exercise(folder: str)
+    needs Alloc, Fs, Out
+    fails IoError, SharedError
+{
+    let path: String = "{folder}/letters"
+    Fs.write_text(path, "añb".repeat(5000))?
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    var some = [0u8; 6]
+    Out.println("{mapped.read_from(0, mut some)} {some:?}")
+    Out.println("{mapped.read_from(19_997, mut some)} {some:?}")
+    Out.println("{mapped.read_from(20_000, mut some)} {mapped.read_from(usize.MAX, mut some)}")
+    Out.println("{mapped.load().len} {mapped.read_text()?.char_count()}")
+
+    Fs.save("{folder}/broken", [0xffu8; 10])?
+    let other = Fs.open("{folder}/broken")?
+    defer Fs.close(move other)
+    let broken = Mapped.open(other)?
+    defer broken.close()
+    Out.println("{broken.load().len} {try broken.read_text():?}")
+    let none = Mapped.none()
+    Out.println("{none.load().len} {none.read_text()?.len} {none.read_from(0, mut some)}")
+    none.close()
+
+    let table = Shared.open("{folder}/table", Table {})?
+    defer table.close()
+    let again = Shared.open("{folder}/table", Table {})?
+    defer again.close()
+    table.change(|mut t| {
+        t.count += 1
+        t.words[99] = 40
+        Out.println("{t.count} {t.words[99]}")
+    })?
+    let failed = try table.change(|mut t| {
+        t.words[0] = 9
+        fail NotText
+    })
+    Out.println("{failed is Err(_)} {again.read(|t| t.count + t.words[0] + t.words[99])?}")
+    let added = again.change_when(|t| t.count == 3, |mut t| {
+        t.count += t.words[99]
+        t.count
+    })?
+    Out.println("{added} {table.read(|t| t.count)?}")
+}
+
+fn main()
+    needs Alloc, Fs, Out
+    fails IoError, SharedError
+{
+    Fs.with_temporary_dir(|folder| exercise(folder)?)?
+}

@@ -1,0 +1,42 @@
+use std.os.Mapped
+use std.shared.{Shared, SharedError}
+
+fn first(path: str) -> u8
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    mapped.bytes()[0]
+}
+
+fn length(path: str) -> usize
+    needs Fs
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    let mapped = Mapped.open(file)?
+    defer mapped.close()
+    mapped.text()?.len
+}
+
+fn turn(path: str)
+    needs Fs
+    fails IoError, SharedError
+{
+    let turns = Shared.open(path, 0u64)?
+    defer turns.close()
+    turns.change_in_place(|mut t| t += 1)?
+    turns.read_in_place(|t| t)?
+}
+
+fn main()
+    needs Out, Fs
+    fails IoError, SharedError
+{
+    turn("turns")?
+    Out.println("{first("a")?} {length("a")?}")
+}

@@ -1,0 +1,73 @@
+use std.os.{Mapped, OsFs, nobody_changes}
+use std.shared.{Shared, SharedError}
+use std.thread.threads
+
+fn cut(path: str)
+    needs Fs
+    fails IoError
+{
+    let file = Fs.create(path)?
+    Fs.close(move file)
+}
+
+fn mapped(path: str) -> Mapped
+    needs Fs
+    fails IoError
+{
+    Fs.save(path, [7u8; 65536])?
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Mapped.open(file)?
+}
+
+fn look(path: str) -> u8
+    needs Fs
+    fails IoError
+{
+    let map = mapped(path)?
+    defer map.close()
+    assume nobody_changes(map)
+    let view = map.bytes()
+    cut(path)?
+    view[60000]
+}
+
+fn read_out(path: str) -> u8
+    needs Fs
+    fails IoError
+{
+    let map = mapped(path)?
+    defer map.close()
+    var some = [0u8; 512]
+    cut(path)?
+    map.read_from(8192, mut some)
+    some[9]
+}
+
+fn change(path: str) -> u64
+    needs Fs
+    fails IoError, SharedError
+{
+    let value = Shared.open(path, 5u64)?
+    defer value.close()
+    cut(path)?
+    value.change(|mut x| { x += 1; x })?
+}
+
+fn main(args: [str])
+    needs Fs, Out
+    fails IoError, SharedError
+{
+    let (kind, path) = (args[1], args[2])
+    match kind {
+        "look" => Out.println("{look(path)?}")
+        "read" => Out.println("{read_out(path)?}")
+        "change" => Out.println("{change(path)?}")
+        _ => threads(
+            |mut t| t.start(|| {
+                provide Fs = OsFs {}
+                look(path)?
+            })
+        )?
+    }
+}

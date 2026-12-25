@@ -13,7 +13,7 @@ use regex.glob.GlobError
 use walk.ignore.{Rules, git_excludes_file}
 use std.lock.Lock
 use std.option.Option
-use std.os.{File, IoError, Mapped}
+use std.os.{File, IoError, Mapped, nobody_changes}
 use regex.pattern.{Matcher, Options, PatternError}
 use std.sync.Atomic
 use std.rt.cpu_count
@@ -65,6 +65,7 @@ impl Kept {
 struct Plan {
     job: Job
     mapped: bool
+    as_one: bool
     helpers: usize
     puts_off: bool
     lists: bool
@@ -312,6 +313,11 @@ fn shown_path(plan: Plan, path: [u8]) -> [u8] {
     if plan.strip && path.starts_with("./".bytes()) { path[2..] } else { path }
 }
 
+fn looked_at(mapped: Mapped) -> [u8] {
+    assume nobody_changes(mapped)
+    mapped.bytes()
+}
+
 fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, explicit: bool) -> bool
     needs Alloc, Fs, Err, Clock, Proc, Out
 {
@@ -329,7 +335,8 @@ fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, expli
             }
         }
         defer mapped.close()
-        let trouble = runner.worker.search_packed(plan.job, shown, mapped.bytes(), packing, binary)
+        let trouble =
+            runner.worker.search_packed(plan.job, shown, looked_at(mapped), packing, binary)
         if trouble is Some(text) { complain(plan, mut runner, path, text) }
     } else if plan.mapped && !plan.job.unzip {
         let mapped = Mapped.open(file) catch {
@@ -339,7 +346,11 @@ fn search_one(plan: Plan, mut runner: Runner, path: [u8], move file: File, expli
             }
         }
         defer mapped.close()
-        runner.worker.search_mapped(plan.job, shown, mapped.bytes(), binary)
+        runner.worker.search_mapped(plan.job, shown, looked_at(mapped), binary)
+    } else if plan.as_one && !plan.job.unzip {
+        runner.worker.search_as_one(plan.job, shown, file, binary) catch {
+            e => complain(plan, mut runner, path, "{e}")
+        }
     } else {
         runner.worker.puts_off = plan.puts_off && !explicit
         runner.worker.search_file(plan.job, shown, file, binary) catch {
@@ -698,7 +709,8 @@ fn main(args: [str])
         !(job.look.show is Json)
     var plan = Plan {
         job: move job,
-        mapped: flags.mapped.or(all_files) && !(flags.mapped == Some(false)),
+        mapped: flags.mapped.or(false),
+        as_one: flags.mapped is None && all_files,
         lists: flags.mode is Files,
         helpers: if !shares {
             1

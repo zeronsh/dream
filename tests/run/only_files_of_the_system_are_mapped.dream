@@ -8,7 +8,9 @@ fn first() -> u8
     defer Fs.close(move file)
     let mapped = Mapped.open(file)?
     defer mapped.close()
-    mapped.bytes()[50_000]
+    var one = [0u8]
+    mapped.read_from(50_000, mut one)
+    one[0]
 }
 
 fn main()
@@ -28,5 +30,5 @@ fn main()
     defer Fs.close(move file)
     let mapped = Mapped.open(file)?
     defer mapped.close()
-    Out.println("{mapped.bytes()[50_000]} {mapped.text()?.len}")
+    Out.println("{mapped.load()[50_000]} {mapped.read_text()?.len}")
 }

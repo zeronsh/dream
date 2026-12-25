@@ -2,7 +2,7 @@
 @small
 
 use std.intrinsics.{on_android, on_windows}
-use std.os.{File, FileKind, Mapped, OsEnv, OsFs}
+use std.os.{File, FileKind, Mapped, OsEnv, OsFs, nobody_changes}
 use ui.png.read_png
 use ui.typeface.{Face, Ink, Step, bounds}
 
@@ -48,6 +48,11 @@ struct Loaded {
     map: Mapped
     index: usize
     face: Face
+}
+
+fn looked_at(map: Mapped) -> [u8] {
+    assume nobody_changes(map)
+    map.bytes()
 }
 
 struct Cut {
@@ -182,7 +187,7 @@ impl Shelf {
         let Ok(file) = try Fs.open(self.entries[entry].path) else { return None }
         defer Fs.close(move file)
         let Ok(map) = try Mapped.open(file) else { return None }
-        let face = Face.read(map.bytes(), index as usize) else {
+        let face = Face.read(looked_at(map), index as usize) else {
             map.close()
             return None
         }
@@ -276,7 +281,7 @@ impl Shelf {
     fn glyph_in(self, face: u32, c: char) -> u16 {
         if face == NOTHING { return 0 }
         let l = self.loaded[face]
-        l.face.glyph_of(l.map.bytes(), c)
+        l.face.glyph_of(looked_at(l.map), c)
     }
 
     fn helper(mut self, c: char) -> u32
@@ -312,11 +317,7 @@ impl Shelf {
         needs Alloc
     {
         var out: Vec<Placed> = []
-        let (own, size, smear) = (
-            self.cuts[cut].face,
-            self.cuts[cut].size,
-            self.cuts[cut].smear
-        )
+        let (own, size, smear) = (self.cuts[cut].face, self.cuts[cut].size, self.cuts[cut].smear)
         var x = 0.0
         var at = 0usize
         var (before, before_face) = (0u16, NOTHING)
@@ -338,10 +339,10 @@ impl Shelf {
             let l = self.loaded[face]
             let k = size / l.face.units as f64
             if before_face == face && before != 0 {
-                x += l.face.kerning(l.map.bytes(), before, id) as f64 * k
+                x += l.face.kerning(looked_at(l.map), before, id) as f64 * k
             }
             out.push(Placed { cut: of, id, x, at: from })
-            x += l.face.advance(l.map.bytes(), id) as f64 * k + smear
+            x += l.face.advance(looked_at(l.map), id) as f64 * k + smear
             before = id
             before_face = face
         }
@@ -389,7 +390,7 @@ impl Shelf {
         let c = self.cuts[cut]
         if c.face == NOTHING { return Shape {} }
         let l = self.loaded[c.face]
-        let b = l.map.bytes()
+        let b = looked_at(l.map)
         let k = (c.size * scale / l.face.units as f64) as f32
         let smear = (c.smear * scale) as f32
         if !l.face.has_colors() {

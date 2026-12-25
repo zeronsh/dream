@@ -1,10 +1,11 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, is_linear, mut_slice_from_raw, on_android,
-    on_bsd, on_freebsd, on_macos, on_wasm, on_windows, ptr_set, simd_load, slice_from_raw,
+    on_bsd, on_freebsd, on_macos, on_wasm, on_windows, ptr_set, publish, simd_load, slice_from_raw,
     slice_ptr, str_from_bytes, thread_ptr
 }
 use std.map.Map
+use std.memory.{owned, ready}
 use std.option.Option
 use std.path.{file_name, join, parent}
 use std.rand.{Random, system_seed}
@@ -211,11 +212,12 @@ impl Display for IoError {
 
 impl Debug for IoError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 
-pub fn check(result: isize) -> usize
+pub fn check(given: isize) -> usize
     fails IoError
+    ensures given >= 0 && result == given as usize
 {
-    if result < 0 { fail IoError.from_errno(-result as i32) }
-    result as usize
+    if given < 0 { fail IoError.from_errno(-given as i32) }
+    given as usize
 }
 
 @inline
@@ -3130,10 +3132,14 @@ impl Tour {
     }
 }
 
+@lang("nobody_changes")
+pub ghost fn nobody_changes<V>(view: V) -> bool
+
 @sealed
 pub struct Mapped {
     at: ptr<u8> = int_to_ptr(0)
     len: usize = 0
+    invariant len == 0 || owned(at, len) && ready(at, len)
 }
 
 impl Mapped {
@@ -3146,21 +3152,42 @@ impl Mapped {
         if !Fs.on_disk() { fail NotSupported }
         let len = as_word(Fs.size(file)?)?
         if len == 0 { return Mapped {} }
-        Mapped {
-            at: int_to_ptr<u8>(check(sys.map_file(
-                file.fd as usize,
-                len,
-                whole && len <= MOST_AT_ONCE
-            ))?),
-            len
-        }
+        sys.tell_of_cut_files()
+        let at = check(sys.map_file(file.fd as usize, len, whole && len <= MOST_AT_ONCE))?
+        Mapped { at: int_to_ptr<u8>(at), len }
     }
-    pub fn bytes(self) -> [u8] {
+    pub fn read_from(self, from: usize, mut into: [u8]) -> usize
+        ensures result <= into.len
+    {
+        if from >= self.len { return 0 }
+        let n = min(self.len - from, into.len)
+        slice_ptr(into).copy_from(self.at.add(from), n)
+        publish()
+        n
+    }
+    pub fn load(self) -> Vec<u8>
+        needs Alloc
+    {
+        var all: Vec<u8> = Vec.with_capacity(self.len)
+        let n = self.read_from(0, mut all.spare_slice()[..self.len])
+        all.set_len(n)
+        all
+    }
+    pub fn read_text(self) -> String
+        needs Alloc
+        fails IoError
+    {
+        String.from_utf8(self.load()) else { fail NotText }
+    }
+    pub fn bytes(self) -> [u8]
+        requires nobody_changes(self)
+    {
         if self.len == 0 { return [] }
         slice_from_raw(self.at, self.len)
     }
     pub fn text(self) -> str
         fails IoError
+        requires nobody_changes(self)
     {
         str.from_utf8(self.bytes()) else { fail NotText }
     }
@@ -3793,7 +3820,7 @@ test "files on disk" {
     let file = Fs.open(path)?
     let mapped = Mapped.open(file)?
     Fs.close(move file)
-    expect mapped.text()? == "first\nsecond\n"
+    expect mapped.read_text()? == "first\nsecond\n"
     mapped.close()
     Fs.create_dir("{folder}/inner")?
     expect Fs.list(folder)? == ["a.txt", "inner"]

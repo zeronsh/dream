@@ -484,6 +484,32 @@ fn modules_of_std_and_packages() -> Vec<std::path::PathBuf> {
 }
 
 #[test]
+fn a_file_that_is_cut_while_it_is_mapped_is_named() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("files that are cut");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("cut.dream");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/files_that_are_cut.dream"), &source).unwrap();
+    let programs = ["--debug", "--release", "--small"].map(|mode| {
+        let program = folder.join(mode);
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "--accept-assume"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        program
+    });
+    let recorded = std::fs::read_to_string(folder.join("dream.assume")).unwrap();
+    assert_eq!(recorded.trim(), "cut.look: nobody_changes(map)");
+    for program in programs {
+        for kind in ["look", "read", "change", "beside"] {
+            let file = folder.join(format!("a {kind}.bin"));
+            let ran = Command::new(&program).arg(kind).arg(&file).output().unwrap();
+            let told = String::from_utf8_lossy(&ran.stderr);
+            let expected = format!("fatal: `{}` was cut while the program had it mapped, or could not be read any more\n", file.display());
+            assert!(told.starts_with(&expected) && ran.stdout.is_empty() && ran.status.code() == Some(128 + 7), "{} {kind}: {} {told}", program.display(), ran.status);
+        }
+    }
+}
+
+#[test]
 fn every_call_of_linux_by_number_has_a_number_on_other_machines() {
     let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let table = std::fs::read_to_string(std.join("sys.dream")).unwrap();

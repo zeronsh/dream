@@ -766,6 +766,7 @@ ui.pixels.Pixels.draw: ready(place, count)
 ui.pixels.Pixels.draw: ready(start, count)
 ui.pixels.Pixels.draw: within(ptr_cast(bytes.start()), sheet * count)
 ui.pixels.Pixels.drop_all: mine(int_to_ptr(self.plain), self.width as usize * self.height as usize * 4)
+ui.shelf.looked_at: nobody_changes(map)
 ui.window.FakeScreen.count: ready(s, 1)
 ui.window.FakeScreen.send: Vec keeps `inside(ptr, cap) && len <= cap` when left
 ui.window.FakeScreen.send: Vec keeps `owned(ptr, cap)` when left

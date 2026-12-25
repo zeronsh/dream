@@ -1,5 +1,5 @@
 use pattern.{Pattern, PatternError}
-use std.os.{IoError, Mapped}
+use std.os.IoError
 use walk.{Folder, read_folder}
 
 struct Options {
@@ -175,19 +175,24 @@ fn search_data(path: str, data: [u8], pattern: Pattern, options: Options) -> Rep
     report
 }
 
+fn with_data<R>(path: str, body: fn([u8]) -> R) -> R
+    needs Fs
+    fails IoError
+{
+    provide Alloc = Arena.new(4096)
+    body(Fs.load(path)?)
+}
+
 fn search_file(path: str, pattern: Pattern, options: Options) -> Found
     needs Alloc, Fs
 {
-    let file = Fs.open(path) catch {
-        e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) }
-    }
-    defer Fs.close(move file)
-    let mapped = Mapped.open(file) catch {
-        e => return Found { path: path.to_string(), text: String.new(), count: 0, problem: Some(e) }
-    }
-    defer mapped.close()
-    let report = search_data(path, mapped.bytes(), pattern, options)
-    Found { path: path.to_string(), text: move report.text, count: report.count, problem: None }
+    var found = Found { path: path.to_string(), text: String.new(), count: 0, problem: None }
+    with_data(path, |data| {
+        let report = search_data(path, data, pattern, options)
+        found.text = move report.text
+        found.count = report.count
+    }) catch { e => found.problem = Some(e) }
+    found
 }
 
 fn compiled(options: Options) -> Pattern

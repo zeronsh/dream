@@ -8,7 +8,7 @@ use std.gzip.Gunzip
 use std.zstd.Unzstd
 use printer.{FULL, Line, Look, Printer, Shown, end_of}
 use std.lock.Lock
-use std.os.{File, IoError, Mapped}
+use std.os.{File, IoError}
 use regex.pattern.{Cache, Matcher}
 use std.str.{count_byte, find_byte}
 use std.thread
@@ -57,7 +57,6 @@ struct Found {
 }
 
 struct Ledger {
-    text: [u8]
     size: usize
     binary: Binary
     binary_at: Option<u64>
@@ -73,23 +72,6 @@ impl Ledger {
             l.before += lines
             l.before - lines
         })
-    }
-}
-
-fn window_of(text: [u8], window: usize, end: u8) -> (usize, usize) {
-    let (first, next) = (window * WINDOW, (window + 1) * WINDOW)
-    let from = if first == 0 {
-        0
-    } else {
-        match text[first - 1..min(next - 1, text.len)].find(end) {
-            Some(i) => first + i
-            None => return (0, 0)
-        }
-    }
-    if next > text.len { return (from, text.len) }
-    match text[next - 1..].find(end) {
-        Some(i) => (from, next + i)
-        None => (from, text.len)
     }
 }
 
@@ -656,6 +638,36 @@ impl Worker {
         self.size = size
     }
 
+    pub fn search_as_one(mut self, job: Job, path: [u8], file: File, binary: Binary)
+        needs Alloc, Fs, Out, Clock
+        fails IoError
+    {
+        let began = if job.look.stats { Clock.now() } else { Instant { nanos: 0 } }
+        self.block.resize(FIRST_BLOCK, 0)
+        var n = 0usize
+        while n < self.block.len {
+            let more = Fs.read(file, mut self.block[n..])?
+            if more == 0 { break }
+            n += more
+        }
+        let form = form_of(self.block[..n], job.coding)
+        if job.blocks || !(form is Plain { skip: 0 }) || job.byte_limit < u64.MAX {
+            var text = self.block[..n].to_vec()
+            while n > 0 && text.len as u64 <= job.byte_limit {
+                n = Fs.read(file, mut self.block)?
+                text.extend(self.block[..n])
+            }
+            self.search_mapped(job, path, text, binary)
+            return
+        }
+        self.start(job, binary, true)
+        let first = take(mut self.block)
+        let stops = self.detects(first, 0, n)
+        self.block = move first
+        if !stops { self.stream(job, path, n, |mut into| Fs.read(file, mut into)?)? }
+        self.finish(job, path, began)
+    }
+
     pub fn gave_up(mut self) -> bool { replace(mut self.lost, false) || self.cache.gave_up() }
 
     pub fn was_put_off(mut self) -> bool { replace(mut self.put_off, false) }
@@ -698,40 +710,27 @@ impl Worker {
         }
     }
 
-    fn search_window(
-        mut self,
-        job: Job,
-        path: [u8],
-        file: File,
-        is_mapped: bool,
-        window: usize,
-        ledger: Ledger
-    )
+    fn search_window(mut self, job: Job, path: [u8], file: File, window: usize, ledger: Ledger)
         needs Alloc, Fs, Out, Clock
     {
         self.start(job, ledger.binary, true)
         self.printer.hold(ledger.target)
         self.binary_at = ledger.binary_at
-        let (from, to) = if is_mapped {
-            window_of(ledger.text, window, job.look.end)
-        } else {
-            self.read_window(file, window, ledger.size, job.look.end) catch {
-                e => {
-                    self.trouble = Some(e)
-                    (0, 0)
-                }
+        let (from, to) = self.read_window(file, window, ledger.size, job.look.end) catch {
+            e => {
+                self.trouble = Some(e)
+                (0, 0)
             }
         }
         let block = take(mut self.block)
-        let text = if is_mapped { ledger.text } else { block[..] }
         if job.counts_lines {
-            self.number = ledger.count(window, count_byte(text[from..to], job.look.end) as u64)
+            self.number = ledger.count(window, count_byte(block[from..to], job.look.end) as u64)
         }
         if from < to {
             self.at = from
             self.shown = from
             self.counted = from
-            self.scan(job, path, text[..to])
+            self.scan(job, path, block[..to])
             self.lost = self.lost || self.cache.gave_up()
         }
         self.block = move block
@@ -757,20 +756,11 @@ impl Worker {
         !stops && !(self.binary is Skip && self.binary_at is Some(_))
     }
 
-    fn search_windows(
-        mut self,
-        job: Job,
-        path: [u8],
-        file: File,
-        mapped: Mapped,
-        size: usize,
-        most: usize
-    )
+    fn search_windows(mut self, job: Job, path: [u8], file: File, size: usize, most: usize)
         needs shared Alloc, shared Fs, shared Out, shared Clock
     {
         let ledger = Ledger {
-            text: mapped.bytes()
-            size: mapped.len
+            size
             binary: self.binary
             binary_at: self.binary_at
             target: self.printer.target.clone()
@@ -785,13 +775,12 @@ impl Worker {
         thread.threads(|mut t| {
             var worker = Worker {}
             var own = Found {}
-            var (next, is_alone, is_mapped) = (0usize, most > 1, mapped.len == size)
+            var (next, is_alone) = (0usize, most > 1)
             while next < ledger.windows.len() {
                 var own_window = ledger.windows.take()
                 let needed = match own_window {
                     Some(i) => {
-                        worker.search_window(job, path, file, is_mapped, i, ledger)
-                        if is_mapped { mapped.forget(i * WINDOW, WINDOW) }
+                        worker.search_window(job, path, file, i, ledger)
                         ledger.windows.must_be_seen(i)
                     }
                     None => ledger.windows.len()
@@ -823,12 +812,11 @@ impl Worker {
                 if spent < PROBE { continue }
                 is_alone = false
                 let helpers = helpers_worth(spent, ledger, most)
-                is_mapped = is_mapped && helpers == 0
                 for _ in 0..helpers {
                     t.start(|| {
                         var worker = Worker {}
                         while ledger.windows.take() is Some(window) {
-                            worker.search_window(job, path, file, false, window, ledger)
+                            worker.search_window(job, path, file, window, ledger)
                             ledger.windows.give(window, |mut found| worker.report(mut found))
                         }
                     })
@@ -854,11 +842,7 @@ impl Worker {
         let first = take(mut self.block)
         let stops = self.detects(first, 0, min(first.len, FIRST_BLOCK))
         self.block = move first
-        if !stops {
-            let mapped = Mapped.open(file) else { Mapped.none() }
-            self.search_windows(job, path, file, mapped, size, most)
-            mapped.close()
-        }
+        if !stops { self.search_windows(job, path, file, size, most) }
         self.finish(job, path, began)
         self.trouble
     }
@@ -1057,8 +1041,12 @@ impl Worker {
                     stop = end
                     break
                 }
-                let zero = if binary is Text { None } else { block[start..end].find(0) }
-                let early = if self.base == 0 && start == 0 {
+                let zero = if binary is Text || self.whole {
+                    None
+                } else {
+                    block[start..end].find(0)
+                }
+                let early = if self.base == 0 && start == 0 && !self.whole {
                     block[..min(min(zero.or(end), self.peek), end)].rfind(job.look.end)
                 } else {
                     None
