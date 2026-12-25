@@ -1,5 +1,7 @@
 use dream_interp::diff::Campaign;
 use dream_interp::fuzz::{Config, mutate};
+use dream_cpu::Cpu;
+use dream_ir::parse::parse_module;
 use dream_ir::*;
 use dream_opt::{Opts, Order, optimize, optimize_and_keep};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -103,8 +105,15 @@ fn in_order(m: &Module, order: &[FuncId]) -> Module {
     new
 }
 
-fn check(m: &Module, seed: u64, edits: usize, taken_over: &AtomicUsize) {
-    let opts = Opts::default();
+fn check(m: &Module, cpu: &Cpu, seed: u64, edits: usize, taken_over: &AtomicUsize) {
+    let opts = Opts { cpu, ..Opts::default() };
+    let mut plain = m.clone();
+    if !cpu.has_vectors() {
+        plain.without_vectors();
+    }
+    if verify::module(&plain).is_err() {
+        return;
+    }
     let mut kept_module = m.clone();
     let mut kept = optimize_and_keep(&mut kept_module, &opts, true).1.expect("plain options keep what they made");
     kept.settle(&mut kept_module);
@@ -170,8 +179,37 @@ fn optimizing_again_after_an_edit_equals_optimizing_afresh() {
     let taken_over = AtomicUsize::new(0);
     let many = Campaign { config: Some(Config { functions: 14, statements: 5, long_signatures: true, ..Config::default() }), ..Campaign::new(first, count / 2) };
     let campaigns = [Campaign::new(first, count), Campaign::native(first, count), Campaign::edges(first, count / 4), Campaign::rings(first, count / 2), many];
-    for c in campaigns {
-        dream_base::par::par_for(c.count as usize, 1, |i| check(&c.case(first + i as u64).module, first + i as u64, 6, &taken_over));
+    let without_vectors = Campaign::native(first, count / 2);
+    let scalar = Cpu::named("rv64gc").unwrap();
+    assert!(!scalar.has_vectors());
+    for (c, cpu) in campaigns.iter().map(|c| (c, Cpu::baseline())).chain([(&without_vectors, scalar)]) {
+        dream_base::par::par_for(c.count as usize, 1, |i| check(&c.case(first + i as u64).module, cpu, first + i as u64, 6, &taken_over));
     }
     assert!(taken_over.into_inner() as u64 > count, "hardly anything was taken over");
+}
+
+#[test]
+fn a_function_of_a_circle_is_copied_as_soon_as_only_one_place_calls_it() {
+    let steps: String = (0..70).map(|k| format!("  v{} = mul v{}, v0\n  v{} = xor v{}, v1\n", 2 * k + 4, 2 * k + 3, 2 * k + 5, 2 * k + 4)).collect();
+    let main = |calls: &str| format!("func @main(v0: i64) -> i64 export {{\nb0:\n  v1 = call @{calls}(v0)\n  v2 = call @around(v1)\n  ret v2\n}}\n");
+    let rest = format!(
+        "func @around(v0: i64) -> i64 noinline {{\nb0:\n  v1 = iconst.i64 1\n  v2 = cmp.slt v0, v1\n  br v2, b1, b2\nb1:\n  ret v0\nb2:\n  v3 = sub v0, v1\n  v4 = call @body(v3)\n  ret v4\n}}\n\
+         func @body(v0: i64) -> i64 {{\nb0:\n  v1 = iconst.i64 77\n  v2 = iconst.i64 2\n  v3 = udiv v0, v2\n{steps}  v144 = call @back(v3)\n  v145 = xor v144, v143\n  ret v145\n}}\n\
+         func @other(v0: i64) -> i64 noinline {{\nb0:\n  v1 = call @body(v0)\n  ret v1\n}}\n\
+         func @back(v0: i64) -> i64 noinline {{\nb0:\n  v1 = call @around(v0)\n  v2 = neg v1\n  ret v2\n}}\n"
+    );
+    let of = |calls: &str| parse_module(&(main(calls) + &rest)).unwrap();
+    let (m, new) = (of("other"), of("around"));
+    let opts = Opts::default();
+    let mut module = m.clone();
+    let mut kept = optimize_and_keep(&mut module, &opts, true).1.unwrap();
+    kept.settle(&mut module);
+    let order = used(&new);
+    let mut clean = in_order(&new, &order);
+    optimize(&mut clean, &opts);
+    let (main, around) = (FuncId(0), FuncId(1));
+    let made = kept.redo(&mut module, &opts, vec![(main, new.bodies[main].clone().unwrap())], &Order { functions: order.clone(), globals: vec![] }).finished;
+    assert!(clean.bodies[FuncId(2)].is_none(), "{clean}");
+    renumber(clean.bodies[around].as_mut().unwrap(), &order);
+    assert!(Some(kept.body(made[1])) == clean.bodies[around].as_ref());
 }
