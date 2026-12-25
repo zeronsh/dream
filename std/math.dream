@@ -273,7 +273,7 @@ fn hypot(x: f64, y: f64) -> f64 {
     let small = if a > b { b } else { a }
     if small == 0.0 || !(small == small && big == big) { return a + b }
     let k = if big > 1e150 {
-        3.054936363499605e-151
+        2.409919865102884e-181
     } else if big < 1e-140 {
         4.149515568880993e180
     } else {
@@ -1180,4 +1180,12 @@ test "a quotient rounded up to a whole number" {
     expect 3.0f32.div_euclid(0.1) == 29.0 && 6.0.div_euclid(3.0) == 2.0
     expect (-1.0).div_euclid(f64.INFINITY) == -1.0 && 1.0.div_euclid(-f64.INFINITY) == 0.0
     expect 1e308.div_euclid(1e-10) == f64.INFINITY && 1.0.div_euclid(0.0) == f64.INFINITY
+}
+
+test "sides of any size" {
+    expect 1e308.hypot(1.0) == 1e308 && 1.0.hypot(-1e308) == 1e308
+    expect 3e300.hypot(4e300) == 5e300 && 1.5e-323.hypot(2e-323) == 2.5e-323
+    expect 1.7e308.hypot(1.7e308) == f64.INFINITY && 5e-324.hypot(0.0) == 5e-324
+    expect f64.NAN.hypot(-f64.INFINITY) == f64.INFINITY && f64.NAN.hypot(1.0).is_nan()
+    expect 3e30f32.hypot(4e30) == 5e30 && (-0.0).hypot(0.0).to_bits() == 0
 }
