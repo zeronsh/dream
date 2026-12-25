@@ -36,9 +36,9 @@ fn frames(reads: bool)
     defer tall.destroy()
     while Screen.next_frame() is Some(frame) {
         tall.set(0.25)
-        compute(|mut pass| pass.run(Counted.with(16, mut counts)))
+        compute(|mut pass| pass.run(counted.with(mut counts)))
         render(Target { samples: 4, depth: true }, |mut pass| {
-            pass.paint(Corners.with(tall), Colored.with(), 4, 1, Strip)
+            pass.paint(corners.with(tall), colored.with(), 4, 1, Strip)
         })
         if reads {
             var got = [0u32; 16]
@@ -81,7 +81,7 @@ fn destroys()
         if Screen.next_frame() is None { return }
         let tall = Buffer.storage([0.5f32])
         render(Target {}, |mut pass| {
-            pass.paint(Corners.with(tall), Colored.with(), 4, 1, Strip)
+            pass.paint(corners.with(tall), colored.with(), 4, 1, Strip)
             tall.destroy()
         })
     }

@@ -41,13 +41,13 @@ fn main()
     for frame in 1..=FRAMES {
         if Screen.next_frame() is None { return }
         compute(|mut pass| {
-            pass.run(Added.with(ITEMS, mut items, few, many, Given { step: 2.0, number: 0.0 }))
+            pass.run(added.with(mut items, few, many, Given { step: 2.0, number: 0.0 }))
         })
         for samples in [4u32, 1] {
             render(Target { clear: Color.BLACK, samples, depth: true }, |mut pass| {
                 for i in 0..5usize {
                     let given = Given { step: 0.5, number: i as f32 }
-                    pass.paint(Corner.with(items, few, given), Colored.with(), 4, 2, Strip)
+                    pass.paint(corner.with(items, few, given), colored.with(), 4, 2, Strip)
                 }
             })
         }
