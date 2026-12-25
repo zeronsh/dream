@@ -255,3 +255,16 @@ fn the_entry_of_an_interrupt_only_calls() {
         assert!(verify::module(&m).is_err(), "{to}");
     }
 }
+
+#[test]
+fn a_masked_access_that_nothing_reaches_is_not_split_for_ever() {
+    let text = "func @f(v0: ptr) {\nb0:\n  ret\nb1:\n  v1 = load.i32x16 v0 + 0 align 4\n  v2 = cmp.eq v1, v1\n  maskstore v1, v2, v0 + 0 align 4\n  ret\n}\n";
+    let m = parse::parse_module(text).unwrap();
+    let mut f = m.bodies[FuncId(0)].clone().unwrap();
+    let mut turns = 0;
+    while f.has_wider_or_masked(16) {
+        f = f.halved_to((32 >> turns).max(16), true, &|_| false);
+        turns += 1;
+        assert!(turns < 4);
+    }
+}
