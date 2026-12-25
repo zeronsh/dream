@@ -8,7 +8,7 @@ import sys
 
 from facts import BATCH, KEEP, REPAIRS, Node, ask, cat, repaired, shown
 
-PRELUDE = """use std.alloc.{Arena, Heap}
+PRELUDE = """use std.alloc.{Alloc, Arena, Heap}
 use std.mem.{replace, swap, take}
 use std.refs.Ref
 
@@ -243,10 +243,171 @@ fn set<T: Copy>(mut out: T, x: T) { out = x }
 @noinline
 fn each_of<T: Copy>(xs: [T], f: fn(T)) { for x in xs { f(x) } }
 fn pick_of<T: Copy>(xs: [T], i: usize) -> T from xs { xs[i % xs.len] }
+
+struct Holder { texts: Vec<String>, one: String, word: Word?, by: Map<String, Vec<String>> }
+impl Sum for Holder { fn sum(self) -> usize { self.texts.sum() +% self.one.sum() *% 3 +% self.word.sum() +% self.by.sum() } }
+fn holder(i: usize) -> Holder
+    needs Alloc
+{
+    Holder { texts: texts(i), one: text(i + 1), word: if i % 2 == 0 { Some(word(i)) } else { None }, by: table(i) }
+}
+impl Holder {
+    fn let_go(mut self, k: str) { self.by.remove(k) }
+    fn empty(mut self) { self.texts = [] }
+    fn renew(mut self, move s: String) { self.one = move s }
+    fn change(mut self, move s: String) -> String { replace(mut self.one, move s) }
+    fn turned(mut self, move w: Word) { self.word = Some(move w) }
+    fn last(mut self, i: usize) -> usize { if self.texts.pop() is Some(t) { t.sum() } else { i } }
+    fn through(mut self, move w: Word, move s: String, i: usize) {
+        self.turned(move w)
+        if i % 2 == 0 { self.renew(move s) } else { self.empty() }
+    }
+    fn shortened(mut self, n: usize) {
+        self.texts.truncate(n)
+        self.texts.retain(|s| s.len % 3 != 1)
+        if n == 2 { self.texts.clear() }
+    }
+    fn noted(mut self, s: str, i: usize)
+        needs Alloc
+    {
+        if i % 2 == 0 { self.one = "{s} {i}" } else { self.texts.push(s.to_string()) }
+        if i % 5 > 2 { self.noted(s, i / 2) }
+    }
+    fn over(move self) -> usize { self.texts.sum() }
+    fn into_one(move self, i: usize) -> String {
+        if i % 3 == 0 { return move self.one }
+        let Holder { texts: move texts, one, .. } = move self
+        for t in move texts { if t.len % 4 == i % 4 { return move t } }
+        move one
+    }
+}
+trait Keeps {
+    fn keep(mut self, move w: Word)
+    fn parted(move self, i: usize) -> Word?
+}
+impl Keeps for Holder {
+    fn keep(mut self, move w: Word) {
+        if w.times % 2 == 0 { return }
+        self.word = Some(move w)
+    }
+    fn parted(move self, i: usize) -> Word? { if i % 2 == 0 { move self.word } else { None } }
+}
+impl Keeps for Vec<String> {
+    fn keep(mut self, move w: Word) { self = move w.parts }
+    fn parted(move self, i: usize) -> Word? { None }
+}
+fn drop_it<T>(move x: T) {}
+fn drop_word(move w: Word) -> usize { w.sum() }
+fn keep_in<K: Keeps>(mut k: K, move w: Word) { k.keep(move w) }
+fn part_of<K: Keeps>(move k: K, i: usize) -> Word? { k.parted(i) }
+fn shrink(mut all: Vec<String>, n: usize) -> usize { if n > 0 && all.pop() is Some(t) { t.sum() +% shrink(mut all, n - 1) } else { 0 } }
+fn either(move a: Vec<String>, move b: Vec<String>, i: usize) -> Vec<String> { if i % 2 == 0 { move a } else { move b } }
+fn early(move a: Word, move b: Vec<String>, i: usize) -> Vec<String>
+    fails usize
+{
+    if i % 5 == 3 { fail i }
+    var out = move b
+    if i % 2 == 0 { out = move a.parts }
+    if i % 7 == 2 { fail out.len }
+    move out
+}
+fn each_gone(mut h: Holder, xs: [usize]) -> usize {
+    var sum = 0usize
+    xs.iter().each(|x| {
+        if h.texts.pop() is Some(t) { sum +%= t.sum() ^ x }
+        if x % 3 == 0 { h.one = String.new() }
+    })
+    sum
+}
+fn swapped(mut a: Holder, mut b: Vec<String>, i: usize) {
+    swap(mut a.texts, mut b)
+    if i % 3 == 1 { b = take(mut a.texts) }
+    defer { if i % 2 == 1 { a.texts = [] } }
+    b.pop()
+}
+fn aside<T: Sum>(move x: T, i: usize) -> usize {
+    provide Alloc = Heap {}
+    let own = texts(i)
+    let n = x.sum()
+    if i % 2 == 0 { drop_it(move x) } else { drop_it(same(move x)) }
+    n ^ own.sum()
+}
+fn aside_kept<K: Keeps>(mut k: K, move w: Word, i: usize) -> usize {
+    provide Alloc = Heap {}
+    let own = word(i)
+    k.keep(move w)
+    drop_it(word(i + 1))
+    own.sum()
+}
+fn turned<T>(move x: T, i: usize)
+    needs Alloc
+{
+    let y = same(move x)
+    var z = Some(move y)
+    if i % 2 == 0 { z = None }
+}
+fn first_is<T>(mut all: Vec<T>, move x: T) { if all.len > 0 { all[0] = move x } }
+fn latest<T>(mut own: T, move x: T, i: usize) { if i % 3 != 0 { own = move x } }
+fn length(s: str) -> usize { s.sum() }
+fn all_of(xs: [String]) -> usize { xs.iter().map(|x| x.sum()).sum() }
+"""
+
+GUARD = """
+const ROOM: usize = 256
+struct Guard { heap: Heap = Heap {}, at: [usize; ROOM] = [0; ROOM], long: [usize; ROOM] = [0; ROOM], open: usize = 0, blind: bool = false }
+impl Guard {
+    fn made(mut self, at: usize, size: usize) {
+        self.open += 1
+        if self.open > ROOM / 2 { self.blind = true }
+        if size == 0 || self.blind { return }
+        var k = (at >> 3) *% 40503 % ROOM
+        while self.at[k] > 1 { k = (k + 1) % ROOM }
+        self.at[k] = at
+        self.long[k] = size
+    }
+    fn gone(mut self, at: usize, size: usize) {
+        self.open -%= 1
+        if size == 0 || self.blind { return }
+        var k = (at >> 3) *% 40503 % ROOM
+        for _ in 0..ROOM {
+            if self.at[k] == at || self.at[k] == 0 { break }
+            k = (k + 1) % ROOM
+        }
+        if self.at[k] != at { panic("a block that was not made here comes back") }
+        if self.long[k] != size { panic("a block comes back with another size") }
+        self.at[k] = 1
+        while self.at[k] == 1 && self.at[(k + 1) % ROOM] == 0 {
+            self.at[k] = 0
+            k = (k + ROOM - 1) % ROOM
+        }
+    }
+}
+impl Alloc for Guard {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.heap.alloc(size, align)
+        self.made(p.address(), size)
+        p
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        let q = self.heap.grow(p, old, new, align)
+        self.gone(p.address(), old)
+        self.made(q.address(), new)
+        q
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        self.gone(p.address(), size)
+        self.heap.free(p, size, align)
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.heap.alloc_zeroed(size, align)
+        self.made(p.address(), size)
+        p
+    }
+}
 """
 
 KINDS = {
-    "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe", "Vec<usize>": "counts",
+    "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe", "Vec<usize>": "counts", "Holder": "holder",
 }
 
 
@@ -270,7 +431,7 @@ class Gen:
         return self.r.choice([*self.numbers, "sum % 9", str(self.r.randrange(9))])
 
     def of(self, kind, loose=False):
-        known = [v for v, k, level in self.owned if k == kind and (not loose or level >= self.level)]
+        known = [v for v, k, level in self.owned if k == kind and (not loose or level >= self.floor)]
         return self.r.choice(known) if known else None
 
     def text(self):
@@ -329,14 +490,16 @@ class Gen:
         return f"{KINDS[kind]}({self.number()})"
 
     def scoped(self, head, count, depth, end="}\n", loop=False, first=()):
-        saved = [*self.owned], [*self.views], [*self.numbers], self.level, self.loops
+        saved = [*self.owned], [*self.views], [*self.numbers], self.level, self.loops, self.floor
         self.level += 1
         self.loops += loop
+        if loop:
+            self.floor = self.level
         lead = [f(self) for f in first]
         inside = [self.statement(depth - 1) for _ in range(count)]
         inside += [self.line(f"sum = sum *% 31 +% {v}.sum()") for v, _, level in self.owned if level == self.level and self.r.random() < 0.5]
         moved = {v for v, *_ in saved[0]} - {v for v, *_ in self.owned}
-        self.owned, self.views, self.numbers, self.level, self.loops = saved
+        self.owned, self.views, self.numbers, self.level, self.loops, self.floor = saved
         self.owned = [x for x in self.owned if x[0] not in moved]
         return Node(head, " {\n", *lead, *inside, end, removable=True)
 
@@ -394,11 +557,74 @@ class Gen:
             ways += [f"set(mut {w}, {own}.as_str())", f"each_of([{own}.as_str()], |{x}| {{ {w} = {x} }})", f"{all_}.iter().each(|{x}| {{ {w} = {x}.as_str() }})", f"{w} = pick_of([{own}.as_str(), \"z\"], {n})", f"{w} = longest({own}, {self.make('String')})"]
         return self.line(r.choice(ways))
 
+    def piece(self, deep=0):
+        r = self.r
+        n, k = self.number(), r.random()
+        if k < 0.5:
+            return f'"{{{n}}} {{{self.text()}}} {{sum % 7}}"'
+        if k < 0.6:
+            t = self.text()
+            return f"{t}[{t}.len / 2..]" if t in self.views else t
+        if k < 0.75 or deep > 2:
+            return self.text()
+        if k < 0.82:
+            x = self.fresh("x")
+            return f"{{\nlet {x} = \"{{{n}}} {{sum}}\"\nif {n} % 3 == 0 {{ {x} }} else {{ {self.piece(deep + 1)} }}\n}}"
+        if k < 0.9:
+            return f"match {n} % 3 {{\n0 => {self.piece(deep + 1)}\n1 => \"one\"\n_ => {self.piece(deep + 1)}\n}}"
+        return f"if {n} % 3 != 1 {{ {self.piece(deep + 1)} }} else {{ {self.piece(deep + 1)} }}"
+
+    def chosen(self):
+        r = self.r
+        self.may_fail, self.nested = False, 0
+        n, t = self.number(), self.fresh("t")
+        node = self.line(f"let {t} = if {n} % {r.randrange(2, 5)} != 1 {{ {self.piece()} }} else {{ {self.piece()} }}")
+        self.views.append(t)
+        h = self.of("Holder")
+        if h and r.random() < 0.5:
+            return Node(node, self.line(f"{h}.noted({r.choice([t, self.piece(3)])}, {n})"), removable=True)
+        return node
+
+    def without_an_alloc(self):
+        r = self.r
+        self.may_fail, self.nested = False, 0
+        n, x = self.number(), self.fresh("x")
+        kind = r.choice(list(KINDS))
+        own = self.of(kind)
+        ways = [
+            f"sum +%= aside({self.make(r.choice(list(KINDS)))}, {n})", f"turned({self.make(r.choice(list(KINDS)))}, {n})", *([f"latest(mut {own}, {self.make(kind)}, {n})"] if own else []),
+            f"drop_it({self.make(r.choice(list(KINDS)))})", f"sum +%= drop_word({self.make('Word')})", f"sum +%= {self.make('Holder')}.over()",
+            f"sum +%= {self.make('Holder')}.into_one({n}).sum()", f"sum +%= part_of({self.make(r.choice(['Holder', 'Vec<String>']))}, {n}).sum()",
+            f"sum +%= either({self.make('Vec<String>')}, {self.make('Vec<String>')}, {n}).sum()",
+            f"sum +%= (early({self.make('Word')}, {self.make('Vec<String>')}, {n}) catch {{ e => texts(e) }}).sum()",
+            f"sum +%= length(if {n} % 2 == 0 {{ \"{{sum}} {{{n}}}\" }} else {{ {self.text()} }})",
+            f"sum +%= length(match {n} % 3 {{\n0 => text({n})\n1 => \"one {{{n}}}\"\n_ => {self.text()}\n}})",
+            f"sum +%= all_of(if {n} % 3 != 0 {{ texts({n}) }} else {{\nlet {x} = text({n})\neither([{x}.to_string()], texts({n}), {n})\n}})",
+            f"sum +%= length(if {n} % 2 == 0 {{ if {n} % 3 == 0 {{ return {self.result()} }}\n\"{{sum}}\" }} else {{ text({n}) }})",
+        ]
+        all_ = self.of("Vec<String>")
+        if all_:
+            ways += [f"first_is(mut {all_}, {self.make('String')})", f"sum +%= aside_kept(mut {all_}, {self.make('Word')}, {n})", f"sum +%= shrink(mut {all_}, {n})", f"keep_in(mut {all_}, {self.make('Word')})", f"{all_}.keep({self.make('Word')})"]
+        h = self.of("Holder")
+        if h:
+            more = [
+                f"{h}.let_go(\"key {r.randrange(4)}\")", f"{h}.empty()", f"{h}.renew({self.make('String')})", f"sum +%= {h}.change({self.make('String')}).sum()", f"{h}.change({self.make('String')})",
+                f"{h}.turned({self.make('Word')})", f"sum +%= {h}.last({n})", f"{h}.through({self.make('Word')}, {self.make('String')}, {n})", f"{h}.shortened({n} % 4)",
+                f"{h}.keep({self.make('Word')})", f"keep_in(mut {h}, {self.make('Word')})", f"sum +%= each_gone(mut {h}, [{n}, 3, sum % 7])", f"swapped(mut {h}, mut room.texts, {n})",
+                f"swapped(mut {h}, mut {h}.texts, {n})", f"[1usize, {n}].iter().each(|{x}| {{ {h}.shortened({x} % 3) }})", f"fill(mut {h}, |mut q| q.empty())",
+            ]
+            ways += more + more
+        return self.line(r.choice(ways))
+
     def statement(self, depth):
         r = self.r
         self.nested = 0
+        if r.random() < 0.15:
+            return self.without_an_alloc()
         if r.random() < 0.12:
             return self.lent()
+        if r.random() < 0.1:
+            return self.chosen()
         self.may_fail = True
         kind = r.choice(list(KINDS))
         k = r.random()
@@ -531,8 +757,12 @@ class Gen:
     def function(self, name):
         r = self.r
         self.gives = r.choice(list(KINDS))
-        self.owned, self.views, self.numbers, self.level, self.loops, self.apart = [], ["given"], ["at"], 0, 0, 0
-        body = [self.statement(3) for _ in range(r.randrange(7, 18))]
+        self.owned, self.views, self.numbers, self.level, self.loops, self.floor, self.apart = [], ["given"], ["at"], 0, 0, 0, 0
+        body = []
+        if r.random() < 0.6:
+            body.append(self.line(f"var held = holder({self.number()})"))
+            self.owned.append(("held", "Holder", 0))
+        body += [self.statement(3) for _ in range(r.randrange(7, 18))]
         ends = [self.line(f"sum = sum *% 31 +% {v}.sum()") for v, _, _ in self.owned] + [self.line(f"sum = sum *% 31 +% {v}.sum()") for v in self.views]
         last = [self.line(f"if true {{ return {self.result()} }}")]
         head = f"\nfn {name}(at: usize, given: str, mut room: Room, mut sum: usize) -> {self.gives}\n    fails Odd\n    needs Alloc, Log, Out, Io\n{{\n"
@@ -550,7 +780,8 @@ class Gen:
         for n in names:
             main += f'match try {n}(i, "given", mut room, mut sum) {{\nOk(r) => Out.println("{{sum}} {{r.sum()}}")\nErr(e) => Out.println("{{sum}} failed {{e.k}} {{e.why.sum()}}")\n}}\n'
         main += '}\nOut.println("{sum} {room.sum()} {Log.sum()}")\n}\n'
-        return cat(PRELUDE, *made, main)
+        guarded = any("Guard" in a for a in ALLOCS)
+        return cat("@trusted\n\n" if guarded else "", PRELUDE, GUARD if guarded else "", *made, main)
 
 
 def judge(seeds):
