@@ -1,0 +1,35 @@
+fn exercise() -> String
+    needs Fs, Alloc
+    fails IoError
+{
+    let log = Fs.open("log", Append)?
+    defer Fs.close(move log)
+    Fs.write_synced(log, [b"one ", b"two "])?
+    Fs.write_all(log, b"three ")?
+    Fs.sync(log)?
+    Fs.lock(log)?
+    let again = Fs.open("log", ReadWrite)?
+    defer Fs.close(move again)
+    let early = Fs.try_lock(again)?
+    Fs.unlock(log)?
+    let late = Fs.try_lock(again)?
+    Fs.write_synced(again, [b"four", b"five"], position: Some(20))?
+    Fs.allocate(again, 40)?
+    Fs.cut(again, 30)?
+    Fs.save("other", Fs.load("log")?)?
+    Fs.copy("other", "third")?
+    Fs.rename("third", "fourth")?
+    let size = Fs.info("fourth")?.size
+    let words = Fs.read_text("fourth")?.replace("\0", ".")
+    for name in ["log", "other", "fourth"] { Fs.remove(name)? }
+    "{early} {late} {size} {words}"
+}
+
+fn main()
+    needs Fs, Alloc, In, Out
+    fails IoError
+{
+    Out.println(exercise()?)
+    var line = String.new()
+    while In.read_line(mut line)? { Out.println("{line.len} {line}") }
+}

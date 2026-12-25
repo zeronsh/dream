@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 const TRACE_ME: i64 = 0;
 const PEEK_TEXT: i64 = 1;
 const PEEK_USER: i64 = 3;
+const POKE_USER: i64 = 6;
 const SINGLE_STEP: i64 = 9;
 const NEXT_CALL: i64 = 24;
 const RESULT: usize = 10 * 8;
@@ -193,6 +194,66 @@ fn what_reaches_the_system_stays_within_its_budget() {
     let table: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
     println!("{}", table.join("\n"));
     assert!(rows.iter().all(|r| !r.1), "more reaches the system than tests/system/budgets allows, or something else\n{}", table.join("\n"));
+}
+
+fn failing_once(program: &Path, folder: &Path, refused: Option<(usize, i64)>, may_fail: fn(i64) -> bool) -> (String, usize) {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("input"), "first\nsecond line\nlast").unwrap();
+    let place = |name| std::fs::File::options().write(true).create(true).truncate(true).open(folder.join(name)).unwrap();
+    let mut command = Command::new(program);
+    command.current_dir(folder).env_clear().stdin(std::fs::File::open(folder.join("input")).unwrap()).stdout(place("said")).stderr(place("errors"));
+    unsafe {
+        command.pre_exec(|| if ptrace(TRACE_ME, 0, 0, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+    }
+    let pid = command.spawn().unwrap().id() as i32;
+    let (mut started, mut count, mut is_refused) = (false, 0, false);
+    loop {
+        let mut raw = 0;
+        assert_eq!(unsafe { waitpid(pid, &mut raw, 0) }, pid);
+        let status = std::process::ExitStatus::from_raw(raw);
+        if status.stopped_signal().is_none() {
+            let read = |name| std::fs::read_to_string(folder.join(name)).unwrap();
+            return (format!("{}{}{status}", read("said"), read("errors")), count);
+        }
+        let word = |at| unsafe { ptrace(PEEK_USER, pid, at, 0) };
+        let set = |at, to: i64| assert_eq!(unsafe { ptrace(POKE_USER, pid, at, to as usize) }, 0);
+        if started && is_refused {
+            set(RESULT, refused.unwrap().1);
+            is_refused = false;
+        } else if started && word(RESULT) == ENTERS && may_fail(word(NUMBER)) {
+            if refused.is_some_and(|r| r.0 == count) {
+                set(NUMBER, -1);
+                is_refused = true;
+            }
+            count += 1;
+        }
+        started = true;
+        assert_eq!(unsafe { ptrace(NEXT_CALL, pid, 0, 0) }, 0);
+    }
+}
+
+#[test]
+fn a_call_that_was_interrupted_or_not_ready_is_made_again_and_nothing_is_done_twice() {
+    const INTERRUPTED: i64 = -4;
+    const NOT_READY: i64 = -11;
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interrupted");
+    prepare(&folder);
+    let program = build(&folder, &own.join("tests/system/interrupted.dream"));
+    for (error, may_fail) in [
+        (INTERRUPTED, (|n| [0, 1, 17, 18, 20, 73, 74, 75, 77, 257, 285, 296, 326, 328].contains(&n)) as fn(i64) -> bool),
+        (NOT_READY, |n| [0, 1].contains(&n)),
+    ] {
+        let (expected, calls) = failing_once(&program, &folder.join("whole"), None, may_fail);
+        assert!(expected.starts_with("false true 30 one two three ") && calls > 5, "{calls} calls, {expected}");
+        let wrong: Vec<String> = par_map(calls, 1, |k| {
+            let said = failing_once(&program, &folder.join(format!("{error}.{k}")), Some((k, error)), may_fail).0;
+            if said == expected { String::new() } else { format!("call {k} with {error}: {said}") }
+        });
+        assert!(wrong.iter().all(String::is_empty), "{expected}\n{}", wrong.join("\n"));
+    }
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 fn modules_of_std_and_packages() -> Vec<std::path::PathBuf> {

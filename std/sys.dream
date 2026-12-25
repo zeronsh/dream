@@ -2857,6 +2857,14 @@ pub fn is_ready(fd: usize, writing: bool) -> bool {
     linux(271, at, 1, slice_ptr(at_once).address(), 0, 8, 0) != 0
 }
 
+@cold
+@noinline
+pub fn wait_until_ready(fd: usize, writing: bool) {
+    if on_wasm() { return wasm.sleep(1_000_000) }
+    let watched = [fd as u64 & 0xffff_ffff | (if writing { 4u64 } else { 1 }) << 32]
+    wait_for_files(slice_ptr(watched).address(), 1, FOREVER)
+}
+
 pub fn wait_for_files(watched: usize, count: usize, limit: u64) -> isize {
     if on_windows() { return windows.wait_for_files(watched, count, limit) }
     if on_bsd() {

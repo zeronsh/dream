@@ -1895,6 +1895,22 @@ pub fn wait_ready(fd: i32, writing: bool)
 }
 
 @raw
+@internal
+pub fn wait_beside_tasks(fd: i32, writing: bool)
+    fails IoError
+{
+    if moves() { return wait_ready(fd, writing)? }
+    var waited: Result<(), IoError> = Ok(())
+    wait_in_loop(fd, writing, mut waited)
+    waited?
+}
+
+@only_with(start_on_stack)
+fn wait_in_loop(fd: i32, writing: bool, mut waited: Result<(), IoError>) {
+    waited = try wait_ready(fd, writing)
+}
+
+@raw
 pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
     fails IoError
 {

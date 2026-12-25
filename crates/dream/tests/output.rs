@@ -39,3 +39,13 @@ fn a_task_runs_only_on_its_own_handler() {
         assert!(said.contains("panic: a scheduler gave a task that belongs to another `Io` handler") && done.stdout.is_empty(), "{mode}: {said}");
     }
 }
+
+#[test]
+fn lines_of_an_input_that_is_no_text_end_with_a_word_and_not_as_if_that_was_all() {
+    let program = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stops/lines_of_an_input_that_is_no_text.dream");
+    let input = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-text");
+    std::fs::write(&input, b"first\nsecond\xff\nthird\n").unwrap();
+    let done = Command::new(DREAM).args(["run", program]).stdin(std::fs::File::open(&input).unwrap()).output().unwrap();
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(said.contains("panic: the input cannot be read as lines: not valid UTF-8 text") && !done.status.success() && done.stdout == b"first\n", "{said}");
+}

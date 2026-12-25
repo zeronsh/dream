@@ -62,12 +62,24 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
     var left = bytes.len
     while left > 0 {
         let n = sys.write(fd as usize, at, left)
-        if n == -4 { continue }
-        if n <= 0 { return false }
+        if n <= 0 {
+            if goes_on(fd, n) { continue }
+            return false
+        }
         at +%= n as usize
         left -%= n as usize
     }
     true
+}
+
+@cold
+@noinline
+fn goes_on(fd: i32, error: isize) -> bool {
+    if error == sys.again() {
+        sys.wait_until_ready(fd as usize, true)
+        return true
+    }
+    error == sys.INTERRUPTED
 }
 
 pub fn write_err(text: str) {
