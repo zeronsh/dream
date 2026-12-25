@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or, atomic_store,
-    blank, call_addr, in_library, int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap,
-    windows_call, windows_call_at
+    blank, call_addr, in_library, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr,
+    thread_ptr, trap, windows_call, windows_call_at
 }
 use std.rt.whole_text
 use std.memory.{aligned, aligned_to, lasting, lent, mine, owned, ready}
@@ -2615,8 +2615,7 @@ pub fn size_of_terminal(fd: usize, into: usize) -> isize {
 @internal
 pub fn arguments(place: usize) -> (ptr<str>, usize, usize) {
     let line = int_to_ptr<u16>(windows_call("GetCommandLineW@kernel32", []) as usize)
-    var size = 0usize
-    while line.add(size).load() != 0 { size += 1 }
+    let size = length_of_wide(line)
     let list = int_to_ptr<str>((place + 15) & ~15)
     let most = size / 2 + 2
     var out = int_to_ptr<u8>(list.address() + most * 16)
@@ -2784,8 +2783,18 @@ fn length_of(at: usize) -> usize {
     n
 }
 
+fn length_of_wide(text: ptr<u16>) -> usize {
+    var n = 0usize
+    while text.add(n).load() != 0 { n += 1 }
+    n
+}
+
+fn text_of(word: usize) -> [u8] { slice_from_raw(int_to_ptr<u8>(word), length_of(word)) }
+
+fn entry_of(list: usize, i: usize) -> usize { int_to_ptr<usize>(list).add(i).load() }
+
 fn put_word(word: usize, into: ptr<u8>) -> usize {
-    let bytes = slice_from_raw(int_to_ptr<u8>(word), length_of(word))
+    let bytes = text_of(word)
     let plain = bytes.len > 0 && bytes.iter().all(|b| b != b' ' && b != b'\t' && b != b'"')
     if plain {
         into.copy_from(slice_ptr(bytes), bytes.len)
@@ -2814,7 +2823,7 @@ fn put_word(word: usize, into: ptr<u8>) -> usize {
 fn list_size(list: usize) -> usize {
     var (i, size) = (0usize, 0usize)
     loop {
-        let at = int_to_ptr<usize>(list).add(i).load()
+        let at = entry_of(list, i)
         if at == 0 { return size }
         size += length_of(at) + 4
         i += 1
@@ -2827,7 +2836,7 @@ const TOO_MANY_WORDS: isize = -7
 fn command_line(words: usize, into: ptr<u16>, room: ptr<u8>) -> isize {
     var (i, n) = (0usize, 0usize)
     loop {
-        let at = int_to_ptr<usize>(words).add(i).load()
+        let at = entry_of(words, i)
         if at == 0 { break }
         if i > 0 {
             room.add(n).store(b' ')
@@ -2843,27 +2852,26 @@ fn command_line(words: usize, into: ptr<u16>, room: ptr<u8>) -> isize {
     0
 }
 
-fn is_batch_file(program: ptr<u16>) -> bool {
-    var n = 0usize
-    while program.add(n).load() != 0 { n += 1 }
-    if n < 4 { return false }
+fn is_batch_file(program: [u16]) -> bool {
+    if program.len < 4 { return false }
+    let end = program[program.len - 4..]
     let ends = |text: [u8]| (0..4usize).all(|i| {
-        let unit = program.add(n - 4 + i).load()
-        unit == text[i] as u16 || unit < 0x80 && (unit as u8).to_lower() == text[i]
+        end[i] == text[i] as u16 || end[i] < 0x80 && (end[i] as u8).to_lower() == text[i]
     })
     ends(b".bat") || ends(b".cmd")
 }
 
 const NOTHING_FOR_CMD: [u8] = b"%cd:~,%"
 
-fn put_word_for_cmd(word: usize, into: ptr<u8>) -> isize {
-    let bytes = slice_from_raw(int_to_ptr<u8>(word), length_of(word))
+fn put_word_for_cmd(bytes: [u8], mut into: [u8]) -> isize {
     let is_plain = |b: u8| b >= 0x80 || b.is_alnum() || b"#$*+-./:?@\\_".contains(b)
     let quoted = bytes.len == 0 || bytes[bytes.len - 1] == b'\\' || !bytes.iter().all(is_plain)
     var (n, slashes) = (0usize, 0usize)
     let put = |mut n: usize, b: u8, times: usize| {
-        for i in 0..times { into.add(n + i).store(b) }
-        n += times
+        for _ in 0..times {
+            into[n] = b
+            n += 1
+        }
     }
     if quoted { put(mut n, b'"', 1) }
     for b in bytes {
@@ -2880,50 +2888,48 @@ fn put_word_for_cmd(word: usize, into: ptr<u8>) -> isize {
     n as isize
 }
 
-fn line_for_cmd(script: ptr<u16>, words: usize, into: ptr<u16>, room: ptr<u8>) -> isize {
+fn line_for_cmd(script: [u16], words: usize, mut into: [u16], mut room: [u8]) -> isize {
     var n = 0usize
     let put = |mut n: usize, unit: u16| {
-        into.add(n).store(unit)
+        into[n] = unit
         n += 1
     }
     for b in b"cmd.exe /e:ON /v:OFF /d /c \"\"" { put(mut n, b as u16) }
-    var i = 0usize
-    loop {
-        let unit = script.add(i).load()
-        if unit == 0 { break }
+    for unit in script {
         if n + 16 > LONGEST_LINE { return TOO_MANY_WORDS }
         put(mut n, unit)
         if unit == b'%' as u16 { for b in NOTHING_FOR_CMD { put(mut n, b as u16) } }
-        i += 1
     }
     put(mut n, b'"' as u16)
     var (word, used) = (1usize, 0usize)
     loop {
-        let at = int_to_ptr<usize>(words).add(word).load()
+        let at = entry_of(words, word)
         if at == 0 { break }
-        room.add(used).store(b' ')
-        let size = put_word_for_cmd(at, room.add(used + 1))
+        room[used] = b' '
+        let size = put_word_for_cmd(text_of(at), mut room[used + 1..])
         if size < 0 { return size }
         used += 1 + size as usize
         word += 1
     }
-    room.add(used).store(b'"')
-    room.add(used + 1).store(0)
-    let size = widen(room.address(), into.add(n), LONGEST_LINE - n)
+    room[used] = b'"'
+    room[used + 1] = 0
+    let rest = mut into[n..]
+    let size = widen(slice_ptr(room).address(), slice_ptr(rest), rest.len - 1)
     if size == TOO_LONG { return TOO_MANY_WORDS }
-    into.add(n + size as usize).store(0)
+    rest[size as usize] = 0
     0
 }
 
-fn place_of_cmd(into: ptr<u16>) -> isize {
+fn place_of_cmd(mut into: [u16]) -> isize {
+    let most = into.len - 16
     let size = windows_call("GetSystemDirectoryW@kernel32", [
-        into.address(),
-        PLACE_UNITS - 16
+        slice_ptr(into).address(),
+        most
     ]) as u32 as usize
-    if size == 0 || size > PLACE_UNITS - 16 { return NOT_FOUND }
+    if size == 0 || size > most { return NOT_FOUND }
     var n = size
     for b in b"\\cmd.exe\0" {
-        into.add(n).store(b as u16)
+        into[n] = b as u16
         n += 1
     }
     0
@@ -2932,7 +2938,7 @@ fn place_of_cmd(into: ptr<u16>) -> isize {
 fn put_environment(block: usize, into: ptr<u16>, units: usize) {
     var (i, n) = (0usize, 0usize)
     loop {
-        let at = int_to_ptr<usize>(block).add(i).load()
+        let at = entry_of(block, i)
         if at == 0 { break }
         let size = widen(at, into.add(n), units - n)
         if size > 0 {
@@ -3034,21 +3040,28 @@ fn launch_with(
             start.group,
             start.screen
         )
-        let result = if !is_batch_file(program) {
+        let script = slice_from_raw(program, length_of_wide(program))
+        let result = if !is_batch_file(script) {
             create(line)
         } else if !is_file_at(program) {
             continue
         } else {
-            let bytes = (LONGEST_LINE + 1) * 2 + list_size(start.words) * 8 + 8
+            let most = list_size(start.words) * 8 + 8
+            let bytes = line_bytes + most
             let memory = map_private(bytes)
             if memory < 0 {
                 error = memory
                 break
             }
             let line = int_to_ptr<u16>(memory as usize)
-            let room = line.add(LONGEST_LINE + 1).cast<u8>()
-            let made = line_for_cmd(program, start.words, line, room)
-            let made = if made < 0 { made } else { place_of_cmd(program) }
+            let room = mut mut_slice_from_raw(int_to_ptr<u8>(memory as usize + line_bytes), most)
+            let into = mut mut_slice_from_raw(line, LONGEST_LINE + 1)
+            let made = line_for_cmd(script, start.words, mut into, mut room)
+            let made = if made < 0 {
+                made
+            } else {
+                place_of_cmd(mut mut_slice_from_raw(program, PLACE_UNITS))
+            }
             let result = if made < 0 { (made, 0usize) } else { create(line) }
             unmap(memory as usize, bytes)
             result
@@ -3111,8 +3124,7 @@ fn place_of_program(path: usize, folder: usize, folder_at: ptr<u16>, into: ptr<u
     let first = bytes.load()
     let is_whole = first == b'/' || first == b'\\' || first != 0 && bytes.add(1).load() == b':'
     if folder == 0 || is_whole { return usual_place(path, into) }
-    var n = 0usize
-    while folder_at.add(n).load() != 0 { n += 1 }
+    let n = length_of_wide(folder_at)
     var joined: [u16; PLACE_UNITS] = blank()
     let at = addr_of_mut(mut joined).cast<u16>()
     at.copy_from(folder_at, n)
