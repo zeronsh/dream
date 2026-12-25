@@ -170,7 +170,9 @@ impl Library {
             diagnostics::report(&diags, &sources);
             return Err("the standard library in this compiler has errors".into());
         }
+        let constants = dream_lower::constants_of_std(checked.program_mut(), &sources, Default::default());
         checked.prepare_for_more(&asts, &sources);
+        checked.program_mut().library.constants = constants;
         let names = dream_expand::Known::new(&asts, &sources);
         if is_embedded {
             let files = asts.len();
@@ -235,5 +237,24 @@ mod tests {
     #[test]
     fn modules_that_compilers_run_are_modules_of_std() {
         super::RUN_BY_COMPILERS.iter().for_each(|m| assert!(crate::modules::embedded(m).is_some(), "{m}"));
+    }
+
+    #[test]
+    fn constants_that_are_kept_are_the_same_wherever_a_program_runs() {
+        use dream_lower::Opts;
+        use dream_obj::{Form, Target};
+        let mut library = super::Library::build(None).unwrap();
+        let kept = std::mem::take(&mut library.checked.program_mut().library.constants);
+        assert!(kept.len() > 100);
+        let hosted = Target { form: Form::Hosted, moves_tasks: true, ..Target::X64_LINUX };
+        let targets = [Target::X64_WINDOWS, Target::X64_FREEBSD, Target::A64_LINUX, Target::A64_MACOS, Target::A64_ANDROID, Target::RV64_LINUX, hosted, Target { form: Form::Library, ..Target::X64_LINUX }];
+        for target in targets {
+            let p = library.checked.program_mut();
+            for opts in [Opts { target, ..Opts::default() }, Opts { target, laws: true, shared_blocks: true, contracts: true, choices: true, watched: true, watches_all: true, ..Opts::default() }] {
+                let here = dream_lower::constants_of_std(p, &library.loaded.sources, opts);
+                let other: Vec<_> = kept.iter().zip(&here).filter(|(a, b)| a != b).map(|(a, _)| p.path(a.def)).collect();
+                assert!(here.len() == kept.len() && other.is_empty(), "{}: {} of {} are kept, others have {other:?}", target.name(), here.len(), kept.len());
+            }
+        }
     }
 }

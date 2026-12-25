@@ -11,7 +11,7 @@ use dream_interp::comptime::{self, Case, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
 use crate::Assembled;
-use dream_thir::reads::{Reads, replay, tracked};
+use dream_thir::reads::{Reads, What, replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -232,12 +232,86 @@ impl Shapes<'_, '_> {
 pub(crate) const DEPENDS_ON_ITSELF: &str = "E0902";
 const LITTLE_STACK: u64 = 16 << 10;
 
-fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<ConstImage, Failure> {
-    let mut called = false;
-    let image = evaluate_with(cx, key, ty, is_owner, true, &mut called);
-    if called { evaluate_with(cx, key, ty, is_owner, false, &mut called) } else { image }
+#[derive(Default)]
+struct Ran {
+    called: bool,
+    steps: u64,
 }
-fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_names: bool, called: &mut bool) -> Result<ConstImage, Failure> {
+
+fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<ConstImage, Failure> {
+    if let Some(known) = known_of_std(cx, key) {
+        return Ok(known);
+    }
+    evaluate_now(cx, key, ty, is_owner).map(|e| e.0)
+}
+fn evaluate_now(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<(ConstImage, u64), Failure> {
+    let mut ran = Ran::default();
+    let image = evaluate_with(cx, key, ty, is_owner, true, &mut ran);
+    let image = if ran.called { evaluate_with(cx, key, ty, is_owner, false, &mut ran) } else { image };
+    Ok((image?, ran.steps))
+}
+
+const WORTH_KEEPING: u64 = 64;
+const LITTLE: usize = 64;
+const MOST_KEPT: usize = 256 << 10;
+
+fn is_usual(o: &Opts) -> bool {
+    !(o.small || o.card || o.covered || o.ordered || o.target.is_narrow()) && o.points.is_none()
+}
+
+fn known_of_std(cx: &Cx, (def, args, part): (DefId, Tys, u32)) -> Option<ConstImage> {
+    let all = &cx.p.library.constants;
+    let at = if part == WHOLE && args.is_empty() { all.binary_search_by_key(&def.0, |c| c.def.0).ok()? } else { return None };
+    let piece = |p: &program::Bytes| ConstBlob { data: p.data.clone(), align_log2: p.align_log2, links: p.links.iter().map(|(o, to, add)| (*o, ConstLink::Blob(*to as usize), *add)).collect() };
+    is_usual(&cx.opts).then(|| all[at].pieces.iter().map(piece).collect())
+}
+
+fn is_literal(b: &Body, e: ExprId) -> bool {
+    match b.exprs[e].kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) => true,
+        ExprKind::Block { stmts, tail } => stmts.is_empty() && tail.is_some() && is_literal(b, tail),
+        _ => false,
+    }
+}
+
+pub fn constants_of_std(p: &mut Program, sources: &SourceMap, opts: Opts) -> Vec<Constant> {
+    if dream_base::word::bits() == 32 {
+        return vec![];
+    }
+    let first = std::mem::replace(&mut p.changeable.first, DefId(0));
+    let all = constants_everywhere_the_same(p, sources, opts);
+    p.changeable.first = first;
+    all
+}
+
+fn asks_for_the_target(cx: &Cx, d: DefId) -> bool {
+    !cx.always_runs_while_compiling(d) && cx.p.body(d).is_some_and(|b| b.exprs.ids().any(|e| cx.settled(d, b, e, 0).is_some()))
+}
+
+fn constants_everywhere_the_same(p: &Program, sources: &SourceMap, opts: Opts) -> Vec<Constant> {
+    let whole = Cx::new(p, p, sources, opts);
+    let mut all: Vec<(DefId, Ty)> = p.consts.iter().map(|(d, t)| (*d, *t)).filter(|(d, _)| p.body(*d).is_some_and(|b| b.value.0.is_some() && !is_literal(b, b.value.0))).collect();
+    all.sort_unstable_by_key(|c| c.0.0);
+    let one = |i: usize| {
+        let (def, ty) = all[i];
+        let cx = Cx::with(p, p, sources, whole.opts, whole.lang, whole.roles.clone(), whole.shared.clone(), Tables::default());
+        let (made, reads) = tracked(|| dream_base::crash::catch(|| evaluate_now(&cx, (def, &[], WHOLE), ty, false)));
+        let (image, steps) = made.ok()?.ok()?;
+        if reads.iter().any(|r| if let What::Body(d) | What::Summary(d) = r.what() { asks_for_the_target(&cx, d) } else { false }) {
+            return None;
+        }
+        let is_quiet = cx.diags.lock().unwrap().is_empty() && cx.t.behind.lock().unwrap().is_empty();
+        let size: usize = image.iter().map(|b| b.data.len()).sum();
+        if !is_quiet || steps < WORTH_KEEPING && size > LITTLE || size > MOST_KEPT {
+            return None;
+        }
+        let link = |(o, to, add): &(u32, ConstLink, i64)| if let ConstLink::Blob(k) = to { Some((*o, *k as u32, *add)) } else { None };
+        let piece = |b: &ConstBlob| Some(program::Bytes { data: b.data.clone(), align_log2: b.align_log2, links: b.links.iter().map(link).collect::<Option<_>>()? });
+        Some(Constant { def, pieces: image.iter().map(piece).collect::<Option<_>>()? })
+    };
+    dream_base::par::par_map(all.len(), 4, one).into_iter().flatten().collect()
+}
+fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_names: bool, ran: &mut Ran) -> Result<ConstImage, Failure> {
     let child = Cx::child(cx, only_names, Within { key, is_owner, above: cx.within.clone() });
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
@@ -258,13 +332,14 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
         let refused = Rc::new(RefCell::new(None));
         let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
         let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
-        (image, refused, vm.stopped_at)
+        (image, refused, vm.stopped_at, FUEL - vm.fuel)
     };
-    let (image, refused, stopped_at) = match run(LITTLE_STACK) {
+    let (image, refused, stopped_at, steps) = match run(LITTLE_STACK) {
         (Err(comptime::Error::Trapped(dream_ir::TrapCode::StackOverflow, _)), ..) => run(Limits::default().stack),
         done => done,
     };
-    *called = image.is_err() && order.iter().any(|f| child.inst_of(*f).key.part == Part::Named);
+    ran.steps = steps;
+    ran.called = image.is_err() && order.iter().any(|f| child.inst_of(*f).key.part == Part::Named);
     let image = image.map_err(|e| refused.take().unwrap_or_else(|| Failure { stopped_at, ..Failure::plain(e.to_string()) }))?;
     let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
     let mut copied: FxHashMap<u32, usize> = FxHashMap::default();

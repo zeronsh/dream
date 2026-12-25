@@ -554,7 +554,10 @@ impl<'a> Cx<'a> {
         infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p)), self.target_of(d), self.opts.card, d)).0)
     }
     fn runs_while_compiling(&self, d: DefId) -> bool {
-        self.is_child && (d.is_none() || self.p.is_std(d) && self.p.fns.contains_key(&d) && !self.is_default(d))
+        self.is_child && (d.is_none() || self.always_runs_while_compiling(d))
+    }
+    pub(crate) fn always_runs_while_compiling(&self, d: DefId) -> bool {
+        self.p.is_std(d) && self.p.fns.contains_key(&d) && !self.is_default(d)
     }
     fn is_default(&self, d: DefId) -> bool {
         matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Struct | DefKind::Enum | DefKind::Fn)

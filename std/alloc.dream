@@ -54,7 +54,7 @@ const MOST_NEEDED: usize = if usize.BITS == 64 { 1 << 48 } else { 1 << 31 }
 const LARGEST: usize = if usize.BITS == 64 { 1 << 46 } else { 1 << 30 }
 const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
-const ALONE: usize = if on_wasm() || on_windows() || on_bare() { DEDICATED } else { 262144 }
+const ALONE: usize = 262144
 const LARGEST_KEPT: usize = 4194304
 const LARGE_PAGE: usize = 2097152
 const SMALL_PAGE: usize = 16384
@@ -627,7 +627,9 @@ fn room_for(size: usize) -> usize
 }
 
 @inline
-fn stands_alone(size: usize, align: usize) -> bool { size +% align +% CHUNK_HEADER >= ALONE }
+fn stands_alone(size: usize, align: usize) -> bool {
+    size +% align +% CHUNK_HEADER >= if on_wasm() || on_windows() || on_bare() { DEDICATED } else { ALONE }
+}
 
 @inline
 fn edge_for(size: usize, align: usize) -> usize {

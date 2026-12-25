@@ -191,7 +191,7 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
     std::fs::create_dir_all(at.dir.join("own/shapes")).unwrap();
     std::fs::write(at.dir.join("own/main.dream"), "use shapes.round.area\n\nfn main(args: [str])\n    needs Out, Fs, Alloc\n{\n    let text = Fs.read_text(args[0]) else { \"\".to_string() }\n    Out.println(\"{area(text.len as f64)} {args[text.len]}\")\n}\n").unwrap();
     std::fs::write(at.dir.join("own/shapes/round.dream"), "pub fn area(r: f64) -> f64 { (r * r * 3.14).sqrt() }\n").unwrap();
-    let programs = ["tests/run/hello.dream", "tests/run/derives.dream", "bench/programs/json.dream"].map(|p| repository().join(p)).into_iter().chain([at.dir.join("own/main.dream")]);
+    let programs = ["tests/run/hello.dream", "tests/run/derives.dream", "bench/programs/json.dream", "examples/get.dream"].map(|p| repository().join(p)).into_iter().chain([at.dir.join("own/main.dream")]);
     let programs: Vec<PathBuf> = programs.collect();
     let build = |program: &Path, options: &[&str], waits: bool| {
         let output = at.dir.join("program");
@@ -204,7 +204,7 @@ fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
         assert!(built.status.success(), "{} {options:?}: {}", program.display(), String::from_utf8_lossy(&built.stderr));
         std::fs::read(output).unwrap()
     };
-    let ways = [&["--release", "--target=x86_64-linux"][..], &["--debug", "--target=x86_64-linux"], &["--small", "--target=aarch64-macos"], &["--release", "--target=wasm32-wasi"], &["--debug", "--target=wasm32-wasi"]];
+    let ways = [&["--release", "--target=x86_64-linux"][..], &["--debug", "--target=x86_64-linux"], &["--release", "--target=aarch64-macos"], &["--debug", "--target=x86_64-windows"], &["--small", "--target=aarch64-macos"], &["--release", "--target=wasm32-wasi"], &["--debug", "--target=wasm32-wasi"]];
     let all = || ways.iter().flat_map(|w| programs.iter().map(move |p| (p, *w)));
     let before: Vec<Vec<u8>> = all().map(|(p, w)| build(p, w, false)).collect();
     assert!(!images.iter().any(|i| i.exists()));

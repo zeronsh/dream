@@ -49,6 +49,7 @@ mod told;
 mod turns;
 mod watch;
 
+pub use consts::constants_of_std;
 pub use cx::{Opts, Returning, Told};
 use cx::{Cx, InstKey, Part, StackNeeds};
 pub use watch::{COVER_TABLE, ORDER_TABLE};
