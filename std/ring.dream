@@ -390,7 +390,8 @@ impl Request {
             _ => panic("an operation without a system call")
         }
         if !self.then_sync || written < 0 { return written }
-        let synced = sys.sync_data(fd)
+        var synced = sys.sync_data(fd)
+        while synced == sys.INTERRUPTED { synced = sys.sync_data(fd) }
         if synced < 0 { synced } else { written }
     }
     @internal
