@@ -1,0 +1,18 @@
+struct G { words: Vec<String>, later: Vec<move fn(mut G)> }
+fn empty() -> G { G { words: [], later: [] } }
+fn go(mut g: G, h: G) { for f in h.later { f(mut g) } }
+fn main() needs Out, Alloc {
+    provide Alloc = Arena {}
+    var h = empty()
+    h.later.push(move |mut g| { for i in 0..30000 { g.words.push("{i}") } })
+    {
+        provide Alloc = Heap {}
+        var g = empty()
+        go(mut g, h)
+        g.words.push("mine")
+        var k = empty()
+        k.words.push("heap")
+        go(mut k, h)
+        Out.println("{g.words.len} {k.words.len}")
+    }
+}
