@@ -16,6 +16,10 @@ const MMAP: i64 = 9;
 const MPROTECT: i64 = 10;
 const MUNMAP: i64 = 11;
 const IOCTL: i64 = 16;
+const SET_ATTRIBUTE: i64 = 188;
+const GET_ATTRIBUTE: i64 = 191;
+const LIST_ATTRIBUTES: i64 = 194;
+const REMOVE_ATTRIBUTE: i64 = 197;
 const FUTEX: i64 = 202;
 const WAIT_OR_WAKE: i64 = 1;
 const WAIT: i64 = 0;
@@ -157,6 +161,10 @@ fn into(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64
     Ok(n)
 }
 
+fn asked(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64) -> Res<i64> {
+    if size > 0 { into(mem, at, size, call) } else { Ok(call(0)) }
+}
+
 fn facts(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i64) -> Res<i64> {
     let mut bytes = vec![0u8; size as usize];
     let n = call(bytes.as_mut_ptr() as i64);
@@ -292,6 +300,22 @@ impl Host for Terminal {
             STATFS => {
                 let name = path(mem, a)?;
                 facts(mem, b, SIZE_OF_SPACE, |p| really(n, &[name.as_ptr() as i64, p]))?
+            }
+            GET_ATTRIBUTE => {
+                let (file, name) = (path(mem, a)?, path(mem, b)?);
+                asked(mem, c, d, |p| really(n, &[file.as_ptr() as i64, name.as_ptr() as i64, p, d]))?
+            }
+            LIST_ATTRIBUTES => {
+                let file = path(mem, a)?;
+                asked(mem, b, c, |p| really(n, &[file.as_ptr() as i64, p, c]))?
+            }
+            SET_ATTRIBUTE => {
+                let (file, name, value) = (path(mem, a)?, path(mem, b)?, if d > 0 { mem.read(c as u64, d as u64)? } else { vec![] });
+                really(n, &[file.as_ptr() as i64, name.as_ptr() as i64, value.as_ptr() as i64, d, e])
+            }
+            REMOVE_ATTRIBUTE => {
+                let (file, name) = (path(mem, a)?, path(mem, b)?);
+                really(n, &[file.as_ptr() as i64, name.as_ptr() as i64])
             }
             UNLINKAT => {
                 let name = path(mem, b)?;
