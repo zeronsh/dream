@@ -1,0 +1,74 @@
+use std.task.{TaskIo, Tasks}
+use std.time.millis
+
+service Log {
+    fn put(line: str)
+}
+struct ToOut {}
+impl Log for ToOut {
+    fn put(self, line: str)
+        needs Out
+    {
+        Out.println("log: {line}")
+    }
+}
+
+fn say(n: i32)
+    needs Out
+{
+    Out.println("say {n}")
+}
+fn one(mut tasks: Tasks<never>, n: i32)
+    needs Io, Out
+{
+    tasks.spawn(move || say(n))
+}
+fn of_any_error<E>(mut tasks: Tasks<E>, n: i32)
+    needs Io, Out
+{
+    tasks.spawn(move || say(n))
+    tasks.spawn(move || say(n + 1))
+}
+fn two(mut tasks: Tasks<never>, n: i32)
+    needs Io, Out
+{
+    one(mut tasks, n)
+    one(mut tasks, n + 1)
+    of_any_error(mut tasks, n + 2)
+}
+fn down(mut tasks: Tasks<never>, n: i32)
+    needs Io, Out
+{
+    if n > 0 {
+        tasks.spawn(move || {
+            Io.sleep(millis(1)) else {}
+            say(n)
+        })
+        down(mut tasks, n - 1)
+    }
+}
+fn logs(mut tasks: Tasks<never>, n: i32)
+    needs Io, Log, Alloc
+{
+    if n > 0 {
+        logs(mut tasks, n - 1)
+        tasks.spawn(move || Log.put("{n}"))
+        logs(mut tasks, n - 1)
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Log = ToOut {}
+    provide Io = TaskIo.new()
+    Io.scope(|mut tasks| {
+        two(mut tasks, 10)
+        logs(mut tasks, 2)
+        two(mut tasks, 20)
+    })
+    Io.scope(|mut tasks| {
+        down(mut tasks, 3)
+    })
+}

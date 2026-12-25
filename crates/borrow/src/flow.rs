@@ -471,6 +471,9 @@ impl Builder<'_> {
                 })
             })
     }
+    fn is_handle(&mut self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Adt(d, args) if self.p.defs[d].sealed && self.props.of(self.p, Ty::adt(d, &vec![Ty::UNIT; args.len()])) & props::CONFINED != 0)
+    }
     fn is_given_or_handle(&mut self, t: Ty, g: &Generics) -> bool {
         match t.kind() {
             TyKind::Param(i, _) => g.params.get(i as usize).is_some_and(|q| matches!(q.kind, GenericKind::Type | GenericKind::Errors)) && !g.bounds.iter().any(|b| b.ty == t),
@@ -754,6 +757,9 @@ impl Builder<'_> {
                         s[OWNED] &= !source(i, DEEP);
                         s[TOP] &= !source(i, OWNED);
                         s[DEEP] &= !source(i, OWNED);
+                    }
+                    if self.is_handle(*t) {
+                        s[OWNED] &= !source(i, TOP);
                     }
                     s
                 }
