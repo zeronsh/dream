@@ -843,3 +843,26 @@ fn every_member_of_a_workspace_is_seen_from_every_other() {
     assert!(c.codes("apps/one/src/main.dream", 2).is_empty());
     c.finish();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_server_does_not_grow_while_it_is_asked() {
+    let mut c = Client::ready("growth", EVERYTHING);
+    let text = "fn main() {\n    let n = 1\n    assert n == 1\n}\n".to_owned() + &"fn f() -> u32 { 1 }\n".repeat(200).lines().enumerate().map(|(i, l)| l.replace("f()", &format!("f{i}()")) + "\n").collect::<String>();
+    c.open("a.dream", &text);
+    let held = |c: &Client| -> usize {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", c.child.id())).unwrap();
+        status.lines().find_map(|l| l.strip_prefix("VmRSS:")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let mut ask = |c: &mut Client, times: usize| {
+        for _ in 0..times {
+            c.request("textDocument/documentSymbol", object(&[("textDocument", c.document("a.dream"))]));
+        }
+    };
+    ask(&mut c, 60);
+    let before = held(&c);
+    ask(&mut c, 240);
+    let after = held(&c);
+    assert!(after < before + 4096, "{before} KB, then {after} KB");
+    c.finish();
+}
