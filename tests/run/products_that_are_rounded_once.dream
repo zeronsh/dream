@@ -1,0 +1,53 @@
+fn next(mut s: u64) -> u64 {
+    s ^= s <<% 13
+    s ^= s >> 7
+    s ^= s <<% 17
+    s *% 0x9e3779b97f4a7c15
+}
+
+fn number(mut s: u64, reach: u64) -> f64 {
+    let r = next(mut s)
+    let part = next(mut s)
+    let few = part & ~0 <<% (part >> 58)
+    let size = 1023 - reach + (r >> 8) % (2 * reach)
+    let bits = (if r & 1 == 0 { part } else { few }) & 0x000f_ffff_ffff_ffff
+    f64.from_bits((r & 2) << 62 | size << 52 | bits)
+}
+
+fn mix(h: u64, x: f64) -> u64 {
+    (h ^ if x == x { x.to_bits() } else { 1 }) *% 0x9e3779b97f4a7c15 ^ h >> 29
+}
+
+fn main()
+    needs Out
+{
+    let edges = [
+        0.0, -0.0, 1.0, -1.0, f64.INFINITY, -f64.INFINITY, f64.NAN, 5e-324, 2.2250738585072014e-308,
+        f64.MAX, 1.0000000000000002, 0.9999999999999999
+    ]
+    var h = 0u64
+    for x in edges {
+        for y in edges {
+            for z in edges { h = mix(h, x.mul_add(y, z)) }
+        }
+    }
+    Out.println("{h:016x}")
+    var s = 88172645463325252u64
+    for reach in [2u64, 30, 60, 200, 420, 700, 1022] {
+        h = 0
+        for i in 0..20000 {
+            let x = number(mut s, reach)
+            let y = number(mut s, reach)
+            let near = -(x * y) * f64.from_bits((1023 - next(mut s) % 110) << 52)
+            let z = match i % 4 {
+                0 => -(x * y)
+                1 => near
+                2 => f64.from_bits(near.to_bits() ^ next(mut s) & 3)
+                _ => number(mut s, reach)
+            }
+            h = mix(h, x.mul_add(y, z))
+            h = mix(h, (x as f32).mul_add(y as f32, z as f32) as f64)
+        }
+        Out.println("{reach} {h:016x}")
+    }
+}

@@ -551,3 +551,24 @@ fn every_word_of_a_thread_has_one_name() {
     }
     assert!(names.len() > 30);
 }
+
+#[test]
+fn nothing_is_read_beside_a_text() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/system/beside_forbidden_pages.dream");
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("beside");
+    let wrong = par_map(3, 1, |i| {
+        let mode = ["--debug", "--release", "--small"][i];
+        let folder = folder.join(&mode[2..]);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(&source, folder.join("main.dream")).unwrap();
+        let program = folder.join("program");
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--accept-assume", mode, "-o", "program", "main.dream"]).current_dir(&folder).output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&program).output().unwrap();
+        let behind = Command::new(&program).arg("behind").output().unwrap();
+        assert!(!behind.status.success() && behind.stdout.is_empty(), "the page behind can be read");
+        (!ran.status.success() || ran.stdout != b"14472 checked\n").then(|| format!("{mode}: {}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr)))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

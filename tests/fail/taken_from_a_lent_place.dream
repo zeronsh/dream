@@ -1,0 +1,27 @@
+enum Item {
+    Whole(i64)
+    List(Vec<i64>)
+}
+
+fn moved(mut m: Map<i64, Item>) -> Vec<i64> {
+    match m.get_mut(1) {
+        Some(List(move items)) => move items
+        _ => []
+    }
+}
+
+fn moved_later(mut m: Map<i64, Item>) -> Vec<i64> {
+    if m.get_mut(1) is Some(List(items)) { move items } else { [] }
+}
+
+fn held(mut m: Map<i64, Item>) -> usize
+    needs Alloc
+{
+    if m.get_mut(1) is Some(List(items)) {
+        m.insert(1, Whole(3))
+        return items.len
+    }
+    0
+}
+
+fn main() {}

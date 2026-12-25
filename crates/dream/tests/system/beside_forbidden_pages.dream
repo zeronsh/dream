@@ -1,0 +1,132 @@
+@trusted
+
+use std.bytes
+use std.checksum.{adler32, crc32, crc32c, from_base64, from_hex, sha256, to_base64, to_hex}
+use std.intrinsics.{int_to_ptr, slice_from_raw, slice_ptr}
+use std.json.{Value, Writer, parse_bytes}
+use std.rt.map_plain
+use std.str.{count_byte, end_of_chars, parse_int, parse_int_prefix}
+use std.sys
+use std.utf16.to_wide
+
+const PAGE: usize = 65536
+
+struct Sum { h: u64 }
+
+impl Sum {
+    fn add(mut self, x: u64) {
+        self.h = (self.h ^ x) *% 0x9e3779b97f4a7c15
+        self.h ^= self.h >> 29
+    }
+    fn add_all(mut self, b: [u8]) {
+        self.add(b.len as u64)
+        for x in b { self.add(x as u64) }
+    }
+    fn add_place(mut self, at: Option<usize>) { self.add((at else { usize.MAX }) as u64) }
+}
+
+fn mapped() -> ptr<u8> {
+    let at = map_plain(3 * PAGE)
+    sys.forbid(at, PAGE)
+    sys.forbid(at + 2 * PAGE, PAGE)
+    int_to_ptr<u8>(at + PAGE)
+}
+
+fn beside(b: [u8], page: ptr<u8>, at_end: bool) -> [u8] {
+    let to = if at_end { page.add(PAGE - b.len) } else { page }
+    to.copy_from(slice_ptr(b), b.len)
+    slice_from_raw(to, b.len)
+}
+
+fn numbers(b: [u8], mut sum: Sum) {
+    sum.add(parse_int<u64>(b) else { 3 })
+    sum.add((parse_int<i32>(b) else { 5 }) as u64)
+    if parse_int_prefix<i64>(b) is Some((x, n)) {
+        sum.add(x as u64)
+        sum.add(n as u64)
+    }
+    sum.add(b.to_int<u64>(16) else { 7 })
+    if b.to_f64() is Some(x) { sum.add(x.to_bits()) }
+}
+
+fn texts(text: str, wanted: str, mut sum: Sum)
+    needs Alloc
+{
+    sum.add_place(text.find(wanted))
+    sum.add_place(text.rfind(wanted))
+    sum.add_place(text.find('q'))
+    sum.add_place(text.find('漢'))
+    sum.add(text.count(wanted) as u64)
+    sum.add(text.char_count() as u64)
+    sum.add(end_of_chars(text.bytes(), text.len / 2) as u64)
+    for c in text.chars() { sum.add(c as u32 as u64) }
+    for c in text.chars_rev() { sum.add(c as u32 as u64) }
+    for l in text.lines() { sum.add(l.len as u64) }
+    for w in text.words() { sum.add(w.len as u64) }
+    for part in text.split(wanted) { sum.add(part.len as u64) }
+    sum.add(text.trim().len as u64)
+    sum.add_all(text.to_upper().bytes())
+    sum.add_all(text.to_lower().bytes())
+    sum.add_all(text.replace(wanted, "-").bytes())
+    sum.add(text.eq_ignore_case(text.to_upper()) as u64)
+    for w in to_wide(text) { sum.add(w as u64) }
+    if from_hex(text) is Some(x) { sum.add_all(x) }
+    if from_base64(text) is Some(x) { sum.add_all(x) }
+    var w = Writer.new()
+    w.string(text)
+    sum.add_all(w.finish().bytes())
+}
+
+fn all_of(b: [u8], wanted: str) -> u64
+    needs Alloc
+{
+    var sum = Sum { h: 1 }
+    sum.add(b.is_ascii() as u64)
+    sum.add(b.is_utf8() as u64)
+    sum.add(count_byte(b, b'a') as u64)
+    sum.add_place(b.find_bytes(wanted.bytes()))
+    sum.add_all(str.from_utf8_lossy(b).bytes())
+    sum.add_all(to_hex(b).bytes())
+    sum.add_all(to_base64(b).bytes())
+    sum.add(crc32(b) as u64)
+    sum.add(crc32c(b) as u64)
+    sum.add(adler32(b) as u64)
+    sum.add_all(sha256(b))
+    numbers(b, mut sum)
+    if str.from_utf8(b) is Some(text) { texts(text, wanted, mut sum) }
+    match try parse_bytes<Value>(b) {
+        Ok(v) => sum.add_all(v.to_json().bytes())
+        Err(e) => sum.add_all("{e}".bytes())
+    }
+    sum.h
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let page = mapped()
+    if args.len > 1 { Out.println("{page.add(PAGE).load()}") }
+    let kinds = [
+        "the quick brown fox jumps over the lazy dog\n", "0", "00000000000000000000000000000000000000000000000000000000000000000000000071",
+        "3.25", "4a6F", "aGVsbG8+/w==", "жé漢字€😀a ", "\"abc\\n\\u00e9 \\\"", "[1, 2.5, \"x\", true, null, ", "             ",
+        "\{\"key\": [\"value\"], \"漢\": ", "a, b; "
+    ]
+    var checked = 0
+    for kind in kinds {
+        let long = kind.repeat(200 / kind.len + 2)
+        for n in 0..=200usize {
+            for ending in 0..3u8 {
+                provide Alloc = Arena.new(1 << 16)
+                var b: Vec<u8> = long.bytes()[..n].to_vec()
+                if ending > 0 && n > 0 { b[n - 1] = if ending == 2 { 0xe2 } else if kind.starts_with('[') { b']' } else if kind.starts_with('"') { b'"' } else { b'1' } }
+                let wanted = kind.first_chars(3)
+                let right = all_of(b, wanted)
+                for at_end in [false, true] {
+                    if all_of(beside(b, page, at_end), wanted) != right { panic("{n} of {kind:?}") }
+                    checked += 1
+                }
+            }
+        }
+    }
+    Out.println("{checked} checked")
+}

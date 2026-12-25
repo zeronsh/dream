@@ -1,0 +1,28 @@
+error[E0506]: `this value` is only borrowed here, so its `Vec<i64>` cannot be moved out
+ --> tests/fail/taken_from_a_lent_place.dream:8:19
+  |
+8 |         Some(List(move items)) => move items
+  |                   ^^^^^^^^^^
+  = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `items` is only borrowed here, so its `Vec<i64>` cannot be moved out
+  --> tests/fail/taken_from_a_lent_place.dream:14:49
+   |
+14 |     if m.get_mut(1) is Some(List(items)) { move items } else { [] }
+   |                                  -----          ^^^^^
+   |                                  |
+   |                                  borrowed by this pattern
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0502]: `items` points into something that has changed
+  --> tests/fail/taken_from_a_lent_place.dream:22:16
+   |
+20 |     if m.get_mut(1) is Some(List(items)) {
+   |        - `items` borrows `m` exclusively here
+21 |         m.insert(1, Whole(3))
+   |         - `insert` may change `m` here
+22 |         return items.len
+   |                ^^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0506` tells more

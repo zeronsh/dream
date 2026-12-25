@@ -1,0 +1,114 @@
+enum Item {
+    Whole(i64)
+    List(Vec<i64>)
+}
+
+struct Both {
+    a: Item
+    n: i64
+}
+
+@derive(Clone, Debug)
+struct Wide {
+    cells: [i64; 6]
+}
+
+fn first(mut m: Map<i64, Item>)
+    needs Alloc
+{
+    match m.get_mut(1) {
+        Some(List(mut items)) => items.push(1)
+        Some(Whole(mut n)) => n += 100
+        None => {}
+    }
+}
+
+fn second(mut m: Map<i64, Item>)
+    needs Alloc
+{
+    if m.get_mut(1) is Some(List(mut items)) { items.push(2) }
+    let Some(List(mut items)) = m.get_mut(1) else { return }
+    items.push(3)
+}
+
+fn parts(mut m: Map<i64, (i64, i64)>) {
+    if m.get_mut(1) is Some((mut a, b)) { a += b }
+}
+
+fn fields(mut m: Map<i64, Both>)
+    needs Alloc
+{
+    if m.get_mut(1) is Some(Both { a: List(mut items), n: mut n }) {
+        items.push(6)
+        n += items.len as i64
+    }
+}
+
+fn elements(mut m: Map<i64, Vec<i64>>) {
+    if m.get_mut(1) is Some([mut a, .., mut z]) {
+        a += 10
+        z += a
+    }
+}
+
+fn kept(mut m: Map<i64, (Wide, i64)>) -> i64
+    needs Alloc
+{
+    match m.get_mut(1) {
+        Some((mut wide, mut n)) => {
+            let before = wide.clone()
+            wide.cells[0] = 9
+            n = wide.cells[0] + before.cells[0]
+            before.cells[0]
+        }
+        None => 0
+    }
+}
+
+fn either(mut m: Map<i64, (Item, Item)>) {
+    if m.get_mut(1) is Some((Whole(mut n), _) | (_, Whole(mut n))) { n = 7 }
+}
+
+fn direct(mut m: Map<i64, Item>)
+    needs Alloc
+{
+    match m.get_or_insert(5, List([])) {
+        List(mut items) => items.push(5)
+        Whole(mut n) => n += 5
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var m: Map<i64, Item> = Map.new()
+    m.insert(1, List([]))
+    first(mut m)
+    second(mut m)
+    direct(mut m)
+    direct(mut m)
+    for i in [1i64, 5] { if m.get(i) is Some(List(items)) { Out.println("{items:?}") } }
+    m.insert(1, Whole(0))
+    first(mut m)
+    if m.get(1) is Some(Whole(n)) { Out.println("{n}") }
+    var t: Map<i64, (i64, i64)> = Map.new()
+    t.insert(1, (3, 4))
+    parts(mut t)
+    Out.println("{t.get(1):?}")
+    var b: Map<i64, Both> = Map.new()
+    b.insert(1, Both { a: List([]), n: 0 })
+    fields(mut b)
+    fields(mut b)
+    if b.get(1) is Some(Both { a: List(items), n }) { Out.println("{items:?} {n}") }
+    var v: Map<i64, Vec<i64>> = Map.new()
+    v.insert(1, [1, 2, 3])
+    elements(mut v)
+    Out.println("{v.get(1):?}")
+    var w: Map<i64, (Wide, i64)> = Map.new()
+    w.insert(1, (Wide { cells: [4; 6] }, 0))
+    Out.println("{kept(mut w)} {w.get(1):?}")
+    var e: Map<i64, (Item, Item)> = Map.new()
+    e.insert(1, (List([]), Whole(1)))
+    either(mut e)
+    if e.get(1) is Some((_, Whole(n))) { Out.println("{n}") }
+}
