@@ -1,6 +1,7 @@
 use std.address.Address
 use std.alloc.SharedArena
 use std.cores.Cores
+use std.fakenet.FakeNet
 use std.net.{Net, OsNet, Socket}
 use std.os.IoError
 use std.sync.Atomic
@@ -88,6 +89,30 @@ test "what is passed on by tasks that move" {
     provide Alloc = SharedArena.new()
     provide Net = OsNet {}
     Io.each((0..24usize).iter(), 8, |i| passes_on(i * i * 6007 + 1)?)?
+}
+
+test "a made up socket is closed under a network that waits for real ones" {
+    provide Io = Cores.new(2)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    let door = Net.listen(Address.local(0))?
+    defer Net.unlisten(move door)
+    let near = Net.connect(Net.listens_at(door)?)?
+    defer Net.close(move near)
+    let made = {
+        let net = FakeNet.new()
+        provide Net = net.handler()
+        let door = Net.listen(Address.local(7))?
+        defer Net.unlisten(move door)
+        Net.connect(Address.local(7))?
+    }
+    Net.close(move made)
+    let far = Net.accept(door)?
+    defer Net.close(move far)
+    Net.write_all(near, b"real")?
+    var block = [0u8; 4]
+    Net.read_exact(far, mut block)?
+    expect block == b"real"
 }
 
 test "tasks on several cores send through one post" {

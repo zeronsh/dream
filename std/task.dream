@@ -2400,7 +2400,9 @@ pub fn forget_fd(fd: i32) {
     var l = loop_or_none()
     while l.address() != 0 {
         if on_cores() && l.address() % 2 != 0 { return cores.forget_in(l.address() - 1, fd) }
-        if l.peek().watches != 0 { addr_of(l.peek().watch_of(fd as usize).place().state).store(0) }
+        if l.peek().watches != 0 && (fd as usize) < HIGHEST_FD {
+            addr_of(l.peek().watch_of(fd as usize).place().state).store(0)
+        }
         l = int_to_ptr<Loop>(l.peek().outer)
     }
 }
