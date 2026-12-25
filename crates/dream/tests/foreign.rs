@@ -225,6 +225,27 @@ fn a_library_takes_its_memory_from_its_host_and_gives_it_what_it_prints() {
 }
 
 #[test]
+fn a_panic_reaches_whoever_hears_the_output_in_one_piece() {
+    if !has("cc") {
+        return;
+    }
+    const LIBRARY: &str = "@trusted\n\nuse std.host.on_output\n\npub foreign fn output_to(tell: foreign fn(i32, [u8], usize)?) { on_output(tell) }\n\npub foreign fn at(xs: [i32], i: usize) -> i32 { xs[i] }\n\npub foreign fn own(n: i32) -> i32 { if n > 3 { panic(\"own {n}\") } else { n } }\n";
+    const PROGRAM: &str = "#include <stdio.h>\n#include \"a.h\"\nstatic void tell(int32_t to, const uint8_t *text, size_t len) { printf(\"[%d %.*s]\", to, (int)len, text); fflush(stdout); }\nint main(int count, char **args) {\n    int32_t x[2] = {1, 2};\n    (void)args;\n    output_to(tell);\n    return count > 1 ? at(x, 2, 5) : own(6);\n}\n";
+    par_map(MODES.len(), 1, |i| {
+        let dir = folder(&format!("one-piece-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("a.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        good(dream(&dir, &[&["build", "--accept-assume", "a.dream", "-o", "liba.a"], MODES[i]].concat()), "liba.a");
+        good(run("cc", &["-Wall", "-pthread", "p.c", "liba.a", "-o", "p"], &dir), "cc");
+        for (args, said) in [(&[][..], "[2 panic: own 6 at a.dream:9:48\n]"), (&["far"], "[2 panic: index out of bounds at a.dream:7:49\n]")] {
+            let ended = run("./p", args, &dir);
+            let told = String::from_utf8_lossy(&ended.stdout);
+            assert!(!ended.status.success() && told.starts_with(&said[..said.len() - 2]) && ended.stderr.is_empty(), "{told} {}", String::from_utf8_lossy(&ended.stderr));
+        }
+    });
+}
+
+#[test]
 fn a_library_leaves_the_signals_of_its_host_alone() {
     if !has("cc") {
         return;

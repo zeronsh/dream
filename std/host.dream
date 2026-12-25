@@ -548,6 +548,7 @@ pub fn is_in_a_host() -> bool { in_library() && thread_ptr().add(LIBRARY_WORD).l
 
 pub fn on_output(tell: Option<foreign fn(i32, [u8], usize)>) {
     hearer().store(if tell is Some(f) { f.address() } else { 0 })
+    listen()
 }
 
 @internal
