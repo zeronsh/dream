@@ -315,7 +315,7 @@ fn mend(f: &mut Function, fails: &[Block]) {
         f.blocks[b].params.iter().for_each(|v| home[*v] = b);
         f.blocks[b].insts.iter().flat_map(|i| f.insts[*i].results()).for_each(|v| home[v] = b);
     }
-    let mut m = Mender { cfg: &cfg, home, slots: vec![], slot_of: FxHashMap::default() };
+    let mut m = Mender { cfg: &cfg, home, copy_of: FxHashMap::default(), slots: vec![], slot_of: FxHashMap::default() };
     for &b in &cfg.rpo {
         let mut made = FxHashMap::default();
         let old = std::mem::take(&mut f.blocks[b].insts);
@@ -323,7 +323,7 @@ fn mend(f: &mut Function, fails: &[Block]) {
             let mut wanted = vec![];
             f.operands(&f.insts[i].op, |v| wanted.push(v));
             wanted.retain(|v| m.is_lost(*v, b));
-        let lost: Vec<(Value, Value)> = wanted.into_iter().map(|v| (v, m.brought(f, v, b, &mut made))).collect();
+            let lost: Vec<(Value, Value)> = wanted.into_iter().map(|v| (v, m.brought(f, v, b, &mut made))).collect();
             if !lost.is_empty() {
                 f.map_operands(i, |v| lost.iter().find(|l| l.0 == v).map_or(v, |l| l.1));
             }
@@ -370,6 +370,7 @@ fn mend(f: &mut Function, fails: &[Block]) {
 struct Mender<'a> {
     cfg: &'a Cfg,
     home: IndexVec<Value, Block>,
+    copy_of: FxHashMap<Value, Value>,
     slots: Vec<(Value, dream_ir::Slot)>,
     slot_of: FxHashMap<Value, dream_ir::Slot>,
 }
@@ -379,6 +380,10 @@ impl Mender<'_> {
         self.home.get(v).is_some_and(|h| *h != at && !self.cfg.dominates(*h, at))
     }
     fn brought(&mut self, f: &mut Function, v: Value, at: Block, made: &mut FxHashMap<Value, Value>) -> Value {
+        let v = self.copy_of.get(&v).copied().unwrap_or(v);
+        if !self.is_lost(v, at) {
+            return v;
+        }
         if let Some(v) = made.get(&v) {
             return *v;
         }
@@ -409,6 +414,10 @@ impl Mender<'_> {
                 f.insts[load].first
             }
         };
+        while self.home.len() < f.values.len() {
+            self.home.push(at);
+        }
+        self.copy_of.insert(new, v);
         made.insert(v, new);
         new
     }
