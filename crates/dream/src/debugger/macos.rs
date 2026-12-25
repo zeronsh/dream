@@ -50,6 +50,8 @@ const ONE_STEP: u64 = 1;
 const READ_WRITE_COPY: i32 = 1 | 2 | 0x10;
 const READ_EXECUTE: i32 = 1 | 4;
 const ANYWHERE: i32 = 1;
+const CACHES: u32 = 1;
+const BOTH_CACHES: i32 = 6;
 const PAGE: u64 = 16 << 10;
 const REGION_BASIC: i32 = 9;
 const LONGEST_PATH: usize = 4096;
@@ -74,6 +76,7 @@ unsafe extern "C" {
     fn mach_vm_read_overwrite(task: u32, at: u64, size: u64, into: u64, got: *mut u64) -> i32;
     fn mach_vm_write(task: u32, at: u64, from: usize, size: u32) -> i32;
     fn mach_vm_protect(task: u32, at: u64, size: u64, most: i32, allowed: i32) -> i32;
+    fn mach_vm_machine_attribute(task: u32, at: u64, size: u64, attribute: u32, value: *mut i32) -> i32;
     fn mach_vm_allocate(task: u32, at: *mut u64, size: u64, flags: i32) -> i32;
     fn mach_vm_deallocate(task: u32, at: u64, size: u64) -> i32;
     fn ptrace(request: i32, pid: i32, address: usize, data: i32) -> i32;
@@ -223,6 +226,8 @@ impl Memory {
         unsafe {
             task_suspend(self.task);
             let written = mach_vm_protect(self.task, first, size, 0, READ_WRITE_COPY) == 0 && mach_vm_write(self.task, at, bytes.as_ptr() as usize, bytes.len() as u32) == 0;
+            let mut how = BOTH_CACHES;
+            mach_vm_machine_attribute(self.task, at, bytes.len() as u64, CACHES, &mut how);
             let runs = mach_vm_protect(self.task, first, size, 0, READ_EXECUTE) == 0;
             task_resume(self.task);
             written && runs

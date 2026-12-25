@@ -69,6 +69,15 @@ fn reports_and_traces_are_as_written() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
+#[test]
+fn a_trace_misses_no_turn_of_a_long_loop() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("long-loop");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "fn main()\n    needs Out\n{\n    var sum = 0\n    for i in 0..3000 {\n        sum += i\n    }\n    Out.println(\"{sum}\")\n}\n").unwrap();
+    let said = ran(&dir, "run --trace=a.dream:6 --limit 5000 a.dream");
+    assert_eq!(said.lines().filter(|l| l.contains("i = ")).count(), 3000, "{said}");
+}
+
 fn copied_std(name: &str) -> std::path::PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
