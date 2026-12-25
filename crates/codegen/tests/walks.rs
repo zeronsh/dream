@@ -6,7 +6,7 @@ use dream_interp::rng::Rng;
 use dream_ir::parse::parse_module;
 use std::fmt::Write;
 
-const STRIDES: [i64; 12] = [3, 5, 6, 7, 12, 12, 12, 20, 24, 24, 40, 48];
+const STRIDES: [i64; 16] = [3, 5, 6, 7, 12, 12, 12, 16, 16, 20, 24, 24, 32, 40, 48, 64];
 const KINDS: [(&str, i64); 4] = [("i8", 1), ("i16", 2), ("i32", 4), ("i64", 8)];
 
 struct Text {
@@ -37,7 +37,7 @@ fn field(r: &mut Rng, t: &mut Text, at: usize, stride: i64) -> usize {
 
 fn over_records(r: &mut Rng) -> String {
     let mut t = Text { text: "func @main(v0: ptr) -> i64 export {\nb0:\n".into(), next: 1 };
-    let stride = STRIDES[r.below(12)];
+    let stride = STRIDES[r.below(16)];
     let most = 900 / stride;
     let start = [0, 0, 0, 1, 2][r.below(5)];
     let first = t.number(start);
