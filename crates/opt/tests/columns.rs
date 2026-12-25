@@ -12,7 +12,7 @@ struct Loop {
     bytes: usize,
 }
 
-fn columns(r: &mut Rng) -> Loop {
+fn columns(r: &mut Rng, is_narrow: bool) -> Loop {
     let (ty, bytes) = [("i8", 1), ("i16", 2), ("i32", 4), ("f32", 4), ("i64", 8), ("f64", 8)][r.below(6)];
     let float = ty.starts_with('f');
     let records = bytes <= 4 && r.below(3) != 0;
@@ -24,7 +24,7 @@ fn columns(r: &mut Rng) -> Loop {
     }
     let count = members.len();
     let params: String = (0..count).map(|k| format!(", v{}: i64", k + 2)).collect();
-    let mut t = format!("func @f(v0: ptr nonnull, v1: i64{params}) {{\nb0:\n");
+    let mut t = format!("{}func @f(v0: {} nonnull, v1: i64{params}) {{\nb0:\n", if is_narrow { "narrow\n\n" } else { "" }, if is_narrow { "ptr32" } else { "ptr" });
     let mut next = count + 2;
     let mut put = |t: &mut String, op: String| {
         writeln!(t, "  v{next} = {op}").unwrap();
@@ -33,6 +33,13 @@ fn columns(r: &mut Rng) -> Loop {
     };
     let zero = put(&mut t, "iconst.i64 0".into());
     let one = put(&mut t, "iconst.i64 1".into());
+    if is_narrow {
+        let room = put(&mut t, format!("iconst.i64 {ROOM}"));
+        for v in 1..count + 2 {
+            let fits = put(&mut t, format!("cmp.ult v{v}, v{room}"));
+            writeln!(t, "  assume v{fits}").unwrap();
+        }
+    }
     let starts: Vec<usize> = (0..count).map(|k| put(&mut t, format!("addr v0 + v{} * 1 + 0", k + 2))).collect();
     let i = put(&mut t, "iconst.i64 0".into()) + 1;
     writeln!(t, "  jump b1(v{zero})\nb1(v{i}: i64):").unwrap();
@@ -95,13 +102,12 @@ fn run(m: &Module, l: &Loop, turns: usize, near: bool, seed: u64) -> Vec<u8> {
     }
 }
 
-#[test]
-fn columns_and_records_that_may_overlap_are_written_as_one_after_the_other() {
+fn written_as_one_after_the_other(is_narrow: bool) {
     let setting = |name: &str, usual: u64| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
     let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 400));
     let (mut vectors, mut wide) = (0, 0);
     for seed in first..first + count {
-        let l = columns(&mut Rng::new(seed));
+        let l = columns(&mut Rng::new(seed), is_narrow);
         let m = parse_module(&l.text).unwrap_or_else(|e| panic!("{e}\n{}", l.text));
         verify::module(&m).unwrap();
         let id = m.find("f").unwrap();
@@ -122,4 +128,14 @@ fn columns_and_records_that_may_overlap_are_written_as_one_after_the_other() {
         }
     }
     assert!(vectors > count && wide > count / 4, "only {vectors} and {wide} of {} were vectorized", CPUS.len() as u64 * count);
+}
+
+#[test]
+fn columns_and_records_that_may_overlap_are_written_as_one_after_the_other() {
+    written_as_one_after_the_other(false);
+}
+
+#[test]
+fn columns_and_records_behind_short_pointers_are_written_as_one_after_the_other() {
+    written_as_one_after_the_other(true);
 }

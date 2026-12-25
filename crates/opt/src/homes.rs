@@ -285,7 +285,7 @@ fn run(b: &mut Body) -> Change {
     let is_shared = |v: Value| matches!(ptrs.root(v), Root::Slot(s) if shared.contains(s.0 as usize));
     let forget = |m: &mut Mem| {
         m.alias = AliasId::NONE;
-        m.flags &= !(Mem::INVARIANT | Mem::APART | Mem::AHEAD | Mem::HEADER);
+        m.flags &= !(Mem::INVARIANT | Mem::APART | Mem::HEADER);
     };
     for node in b.f.insts.iter_mut() {
         match &mut node.op {

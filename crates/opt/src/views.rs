@@ -10,6 +10,7 @@ pub const READ_IN_PLACE: Pass = Pass { name: "read-in-place", run };
 
 const MOST_SCANNED: usize = 2000;
 const ROUNDS: usize = 3;
+const REACH_OF_SHORT_POINTERS: u64 = 1 << 30;
 
 #[derive(Clone, Copy)]
 struct Range {
@@ -162,7 +163,8 @@ fn readers(f: &Function, cfg: &Cfg, pointers: &Pointers) -> Vec<Held> {
             let range = |s: Spot, off: i64, size: Option<u64>| {
                 let lo = u64::try_from(f.wrapped(s.at?.checked_add(off)?)).ok()?;
                 let last = if s.index.is_some() { limits.at_most(f, cfg, s.index, b).checked_mul(s.scale as u64)? } else { 0 };
-                Some(Range { lo, hi: lo.checked_add(last)?.checked_add(size?)? })
+                let hi = lo.checked_add(last)?.checked_add(size?)?;
+                (!f.attrs.narrow || hi < REACH_OF_SHORT_POINTERS).then_some(Range { lo, hi })
             };
             let reads = |through: Value, off: i64, size: Option<u64>, slots: &mut [Held]| {
                 let Some(s) = whose(through) else { return };

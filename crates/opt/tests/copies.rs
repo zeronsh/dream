@@ -1,5 +1,5 @@
-use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Val, rng::Rng};
-use dream_ir::{FuncId, Module, parse::parse_module, verify};
+use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Val, narrow::narrowed, rng::Rng};
+use dream_ir::{FuncId, Function, Inst, Module, Slot, parse::parse_module, verify};
 use dream_opt::{Opts, optimize, optimize_with, pass_named};
 use std::fmt::Write;
 
@@ -53,9 +53,10 @@ enum Danger {
     HiddenWrite,
     Release,
     EndOfPage,
+    SourceInSlot,
 }
 use Danger::*;
-const DANGERS: [Danger; 5] = [OtherPointer, CallThatWrites, HiddenWrite, Release, EndOfPage];
+const DANGERS: [Danger; 6] = [OtherPointer, CallThatWrites, HiddenWrite, Release, EndOfPage, SourceInSlot];
 
 struct Releases;
 impl Host for Releases {
@@ -173,8 +174,13 @@ impl Text {
         let v = if bytes < 8 { self.put(format!("zext.i64 v{v}")) } else { v };
         self.show(v);
     }
-    fn danger(&mut self, r: &mut Rng, kind: Danger) {
+    fn filled_slot(&mut self, r: &mut Rng) -> usize {
         let of = self.slots.len();
+        self.slots.push(SOURCE);
+        self.copy(of, 0, r.below(2), SOURCE);
+        of
+    }
+    fn danger(&mut self, r: &mut Rng, kind: Danger) {
         let size = 8 * (4 + r.below(9));
         let half = size / 16 * 8;
         let (lo, len) = [(0, size), (0, half), (half, size - half)][r.below(3)];
@@ -183,10 +189,15 @@ impl Text {
             OtherPointer if self.same && r.below(2) == 0 => r.below(2),
             CallThatWrites if !writable.is_empty() && (self.released || r.below(3) > 0) => writable[r.below(writable.len())],
             EndOfPage => r.below(2),
+            SourceInSlot => {
+                let a = self.filled_slot(r);
+                self.slot(a, 0)
+            }
             _ if self.released => return,
             _ => HIDDEN,
         };
         let off = if kind == EndOfPage { SOURCE - len } else { r.below(SOURCE - len + 1) };
+        let of = self.slots.len();
         self.slots.push(size);
         let s = self.moved(from, off);
         if r.below(4) == 0 {
@@ -202,6 +213,7 @@ impl Text {
         if r.below(3) == 0 {
             self.read(r, of, lo, len);
         }
+        let mut again = None;
         let hit = if r.below(3) > 0 { off + r.below(len - 7) } else { r.below(SOURCE - 7) };
         match kind {
             OtherPointer => {
@@ -212,6 +224,15 @@ impl Text {
                 let at = self.number(hit);
                 let (f, p) = if kind == HiddenWrite { ("write_hidden", 4) } else { ("write_to", from) };
                 self.say(format!("call @{f}(v{p}, v2, v{at})"));
+            }
+            SourceInSlot => {
+                let later = self.filled_slot(r);
+                if r.below(2) == 0 {
+                    let to = self.slot(later, 0);
+                    self.say(format!("store v2, v{to} + {hit} align 1"));
+                }
+                self.read(r, later, 0, SOURCE);
+                again = Some(later).filter(|_| r.below(2) == 0);
             }
             Release => {
                 self.say(if r.below(2) == 0 { "call @give_back(v4)".into() } else { format!("call @release(v{HIDDEN})") });
@@ -233,12 +254,15 @@ impl Text {
         if other.1 > 0 {
             self.read(r, of, other.0, other.1);
         }
+        if let Some(later) = again {
+            self.read(r, later, 0, SOURCE);
+        }
         self.met[kind as usize] = true;
     }
     fn step(&mut self, r: &mut Rng) {
         let of = r.below(2);
         let size = self.slots[of];
-        match r.below(20) {
+        match r.below(21) {
             0..=4 => self.any_copy(r),
             5..=10 => self.read(r, of, 0, size),
             11 | 12 => {
@@ -261,7 +285,7 @@ impl Text {
                 let v = self.put(format!("call @look(v{})", SLOTS + of));
                 self.show(v);
             }
-            k => self.danger(r, [OtherPointer, CallThatWrites, HiddenWrite, EndOfPage][k - 16]),
+            k => self.danger(r, [OtherPointer, CallThatWrites, HiddenWrite, EndOfPage, SourceInSlot][k - 16]),
         }
     }
 }
@@ -323,18 +347,38 @@ fn function(r: &mut Rng, same: bool) -> Text {
     t
 }
 
-#[test]
-fn what_was_copied_to_the_stack_is_read_where_it_stood_only_while_it_stands() {
+fn reads_beyond_a_shared_place(before: &Module, after: &Module) -> bool {
+    let (Some(a), Some(b)) = (before.bodies.iter().flatten().last(), after.bodies.iter().flatten().last()) else { return false };
+    let insts = |f: &Function| f.blocks.iter().flat_map(|b| &b.insts).map(|i| f.insts[*i].op).collect::<Vec<_>>();
+    let (from, to) = (insts(a), insts(b));
+    assert_eq!(from.len(), to.len());
+    let place = |f: &Function, op: &Inst| match *op {
+        Inst::SlotAddr(s, _) => Some(s),
+        Inst::Load(_, p, _, m) if m.reads_beyond_in_page() => match f.def_inst(p) {
+            Some(Inst::SlotAddr(s, _)) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    };
+    let homes: Vec<(Slot, Slot)> = from.iter().zip(&to).filter_map(|(x, y)| Some((place(a, x)?, place(b, y)?))).collect();
+    let is_shared = |s: Slot| homes.iter().any(|h| h.1 == s && homes.iter().any(|o| o.1 == s && o.0 != h.0));
+    to.iter().filter(|op| matches!(op, Inst::Load(..))).filter_map(|op| place(b, op)).any(is_shared)
+}
+
+fn read_in_place_only_while_it_stands(is_narrow: bool) {
     let setting = |name: &str, default: u64| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default);
     let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
-    let opts = Opts { verify: true, ..Opts::default() };
+    let cpu = if is_narrow { dream_cpu::CpuName::WASM.get() } else { Opts::default().cpu };
+    let opts = Opts { verify: true, cpu, ..Opts::default() };
     let copies = |m: &Module| m.to_string().matches("memcopy").count();
-    let (mut in_place, mut met) = (0, [(0, 0); DANGERS.len()]);
+    let slots = |m: &Module| m.bodies.iter().flatten().map(|f| f.slots.len()).sum::<usize>();
+    let (mut in_place, mut in_one_home, mut beyond, mut met) = (0, 0, 0, [(0, 0); DANGERS.len()]);
     for seed in first..first + count {
         let mut r = Rng::new(seed);
         let same = r.below(3) == 0;
         let Text { text, met: dangers, released, .. } = function(&mut r, same);
         let m = parse_module(&text).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        let m = if is_narrow { narrowed(m) } else { m };
         verify::module(&m).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
         let start = m.find("start").unwrap();
         let with = |names: &[&str]| {
@@ -347,11 +391,15 @@ fn what_was_copied_to_the_stack_is_read_where_it_stood_only_while_it_stands() {
         let views = with(&["read-in-place"]);
         let fewer = copies(&views) < copies(&m);
         in_place += fewer as u64;
+        let mut homes = views.clone();
+        optimize_with(&mut homes, &opts, &[pass_named("share-homes").unwrap()]);
+        beyond += (is_narrow && reads_beyond_a_shared_place(&views, &homes)) as u64;
+        in_one_home += (fewer && slots(&homes) < slots(&views)) as u64;
         for (k, d) in met.iter_mut().zip(dangers) {
             k.0 += d as u64;
             k.1 += (d && fewer) as u64;
         }
-        let after = [views, with(&["promote", "read-in-place", "memory", "read-in-place"]), all];
+        let after = [views, homes, with(&["promote", "read-in-place", "memory", "read-in-place"]), all];
         for _ in 0..4 {
             let data = [0, 1, 2].map(|_| (0..SOURCE).map(|_| r.below(3) as u8).collect::<Vec<u8>>());
             let at_the_end = r.below(2) == 0;
@@ -384,11 +432,22 @@ fn what_was_copied_to_the_stack_is_read_where_it_stood_only_while_it_stands() {
             }
         }
     }
-    println!("{in_place} of {count} programs have fewer copies; {:?}", DANGERS.iter().zip(met).collect::<Vec<_>>());
+    println!("{in_place} of {count} programs have fewer copies, {in_one_home} of them share places of the frame, {beyond} read beyond a shared place; {:?}", DANGERS.iter().zip(met).collect::<Vec<_>>());
     if count >= 500 {
         assert!(in_place * 3 > count, "only {in_place} of {count} programs read a copy in place");
+        assert!(!is_narrow || in_one_home * 5 > count && beyond * 20 > count, "only {in_one_home} of {count} programs read a copy in place and share places of the frame, {beyond} read beyond a shared place");
         for (kind, (programs, fewer)) in DANGERS.iter().zip(met) {
             assert!(programs * 5 > count && fewer * 10 > count, "{kind:?}: {programs} programs, {fewer} of them read a copy in place");
         }
     }
+}
+
+#[test]
+fn what_was_copied_to_the_stack_is_read_where_it_stood_only_while_it_stands() {
+    read_in_place_only_while_it_stands(false);
+}
+
+#[test]
+fn a_copy_is_read_where_it_stood_only_while_nothing_else_lives_there() {
+    read_in_place_only_while_it_stands(true);
 }

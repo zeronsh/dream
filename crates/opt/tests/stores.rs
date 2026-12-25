@@ -1,4 +1,4 @@
-use dream_interp::{Machine, Outcome, Val, rng::Rng};
+use dream_interp::{Machine, Outcome, Val, narrow::narrowed, rng::Rng};
 use dream_ir::{Inst, Module, parse::parse_module, verify};
 use dream_opt::{Opts, optimize, optimize_with, pass_named};
 use std::fmt::Write;
@@ -81,8 +81,7 @@ fn run(m: &Module, seed: u64) -> (Outcome, Vec<u8>) {
     (out, left)
 }
 
-#[test]
-fn stores_made_on_every_way_are_made_once_and_leave_the_same_bytes() {
+fn made_once_with_the_same_bytes(is_narrow: bool) {
     let setting = |name: &str, usual: u64| std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
     let (start, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 600));
     let (mut joined, mut panics, mut answers) = (0, 0, 0);
@@ -90,8 +89,10 @@ fn stores_made_on_every_way_are_made_once_and_leave_the_same_bytes() {
     for seed in start..start + count {
         let text = program(&mut Rng::new(seed));
         let before = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let before = if is_narrow { narrowed(before) } else { before };
         verify::module(&before).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        let opts = Opts { verify: true, ..Opts::default() };
+        let cpu = if is_narrow { dream_cpu::CpuName::WASM.get() } else { Opts::default().cpu };
+        let opts = Opts { verify: true, cpu, ..Opts::default() };
         let mut once = before.clone();
         optimize_with(&mut once, &opts, &[pass_named("join-stores").unwrap()]);
         joined += (stores(&once) < stores(&before)) as u64;
@@ -112,4 +113,14 @@ fn stores_made_on_every_way_are_made_once_and_leave_the_same_bytes() {
         }
     }
     assert!(joined * 3 > count && panics > count / 20 && answers > count, "{joined} joined, {panics} panics, {answers} answers");
+}
+
+#[test]
+fn stores_made_on_every_way_are_made_once_and_leave_the_same_bytes() {
+    made_once_with_the_same_bytes(false);
+}
+
+#[test]
+fn stores_behind_short_pointers_are_made_once_and_leave_the_same_bytes() {
+    made_once_with_the_same_bytes(true);
 }

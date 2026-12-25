@@ -44,6 +44,19 @@ fn a_shared_place_is_large_enough_for_all_it_holds() {
 }
 
 #[test]
+fn a_load_that_reads_beyond_its_place_stays_one() {
+    assert_eq!(places_after(&format!("{BEGIN}  store v0, v4 + 0 align 8
+  store v0, v4 + 8 align 8
+  v7 = load.i64 v4 + 12 align 1 ahead plain
+  v8 = iconst.i64 4294967295
+  v9 = and v7, v8
+  store v9, v5 + 0 align 8
+  v10 = load.i64 v5 + 0 align 8
+  ret v10
+")), 1);
+}
+
+#[test]
 fn what_is_needed_at_the_same_time_does_not() {
     assert_eq!(places_after(&format!("{BEGIN}  store v0, v4 + 0 align 8
   store v6, v5 + 0 align 8
