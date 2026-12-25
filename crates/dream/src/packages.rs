@@ -96,12 +96,13 @@ fn with_official(mut packages: Packages) -> Packages {
     packages
 }
 
-pub fn open(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Result<Packages, String> {
+pub fn open(folder: &Path, modules_root: &Path, roots: &[String], own: Package, access: Access) -> Result<Packages, String> {
+    let roots = if roots.len() == 1 { roots } else { &[] };
     let found = match dream_package::workspace::root_around(folder)? {
-        Some((root, manifest, _)) => within(Workspace::at(root, manifest, false)?, folder, modules_root, own, access)?,
-        None => found(folder, modules_root, own, access)?,
+        Some((root, manifest, _)) => within(Workspace::at(root, manifest, false)?, folder, modules_root, roots, own, access)?,
+        None => found(folder, modules_root, roots, own, access)?,
     };
-    Ok(with_official(found))
+    Ok(with_official(found).begun_by(modules_root, roots))
 }
 
 fn is_same_folder(a: &Path, b: &Path) -> bool {
@@ -157,13 +158,13 @@ fn taken(space: &Workspace, modules_root: &Path, stamps: &mut Vec<Stamp>) -> Vec
     names.iter().filter_map(own).collect()
 }
 
-fn within(space: Workspace, folder: &Path, modules_root: &Path, own: Package, access: Access) -> Result<Packages, String> {
+fn within(space: Workspace, folder: &Path, modules_root: &Path, roots: &[String], own: Package, access: Access) -> Result<Packages, String> {
     let Shared { ours, fetched, listed, mut stamps } = shared(&space, access)?;
     let me = space.packages().position(|p| is_same_folder(&space.place(p), folder));
     let name = me.map_or(String::new(), |i| ours[i].name.clone());
     let taken = if me.is_some() { vec![name.clone()] } else { taken(&space, modules_root, &mut stamps) };
     let mut members: Vec<Member> = ours.into_iter().chain(fetched).collect();
-    let mut uses: Vec<(String, u32)> = listed.into_iter().filter(|u| !taken.contains(&u.0)).collect();
+    let mut uses: Vec<(String, u32)> = listed.into_iter().filter(|u| !taken.contains(&u.0) || me.is_none() && roots.contains(&u.0)).collect();
     if let Some(me) = me {
         members.remove(me);
         for all in members.iter_mut().map(|m| &mut m.uses).chain([&mut uses]) {
@@ -186,17 +187,18 @@ pub fn merged(all: &Merged, access: Access, texts: &Texts) -> Result<Packages, S
     for p in parts.iter().filter(|p| p.is_program()) {
         let file = Path::new(&p.file);
         let sources = file.parent().unwrap_or(Path::new(""));
-        let taken = taken(space, &space.root.join(sources), &mut stamps);
+        let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("main").to_owned();
+        let mut taken = taken(space, &space.root.join(sources), &mut stamps);
+        taken.retain(|t| *t != root);
         let uses = listed.iter().filter(|u| !taken.contains(&u.0)).cloned().collect();
         let below = sources.strip_prefix(&p.folder).ok().and_then(|s| s.to_str()).unwrap_or("");
-        let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("main").to_owned();
         let open = texts.iter().map(|(p, t)| (p.clone(), t.clone()));
         members.push(Member { name: String::new(), global: global_of_program(&p.id()), version: String::new(), from: p.id(), files: Package::new(&space.place(p), open), sources: if below == "src" { "src/" } else { "" }, uses, public: vec![], accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: false, is_ours: true, is_chosen: true, program: Some(Alone { root, taken }) });
     }
     Ok(with_official(Packages::new(Package::new(&space.root, std::iter::empty()), String::new(), members, vec![], stamps)).as_merged())
 }
 
-fn found(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Result<Packages, String> {
+fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, access: Access) -> Result<Packages, String> {
     let mut stamps = vec![Stamp::of(&folder.join(DESCRIPTION))];
     let Some(manifest) = Manifest::read(folder)? else {
         return Ok(Packages::new(own, String::new(), vec![], vec![], stamps));
@@ -219,11 +221,12 @@ fn found(folder: &Path, modules_root: &Path, own: Package, access: Access) -> Re
         let own_module = Stamp::of(&modules_root.join(&c.name).with_added_extension("dream"));
         let own_folder = Stamp::of(&modules_root.join(&c.name));
         let is_taken = own_module.state.is_some() || own_folder.state.is_some() && !matches!(&c.content, Content::Folder(f) if dream_base::system::whole(f).ok() == dream_base::system::whole(&own_folder.path).ok());
-        if is_direct(i) && own_module.state.is_some() {
-            return Err(format!("{} and the package `{}` have the same name, so `use {}` could mean both: rename the file", own_module.path.display(), c.name, c.name));
+        let is_root = roots.contains(&c.name);
+        if is_direct(i) && own_module.state.is_some() && !is_root {
+            return Err(format!("{0} and the package `{1}` have the same name, so `use {1}` could mean both: rename the file, and with it the `use {1}` that mean it", own_module.path.display(), c.name));
         }
         stamps.extend([own_module, own_folder]);
-        globals.push(if is_taken && !is_direct(i) && !c.global.contains('@') { c.version.line().in_name(&c.name) } else { c.global.clone() });
+        globals.push(if is_taken && (is_root || !is_direct(i)) && !c.global.contains('@') { c.version.line().in_name(&c.name) } else { c.global.clone() });
     }
     for c in &graph.packages {
         if let Content::Folder(f) = &c.content {

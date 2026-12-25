@@ -318,7 +318,7 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
     };
     let result = compile_timed(o, merged, &mut timings);
     if o.command == Command::Fix && refresh_asked().1.is_none() {
-        fix::apply(&home)?;
+        fix::apply(&home, result.is_ok())?;
     }
     if matches!(result, Ok(Built::Apart)) || result.is_err() && space::forget_what_cannot_be_read(o) {
         return space::again();

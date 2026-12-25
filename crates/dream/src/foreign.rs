@@ -57,11 +57,11 @@ pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {
 }
 
 pub fn moves_tasks(asts: &[Sheet], sources: &SourceMap) -> bool {
-    asts.iter().any(|a| a.root.iter().any(|item| names_cores(a, *item, sources)))
+    asts.iter().any(|a| names_cores(a, &a.root, sources))
 }
 
-pub fn names_cores(ast: &Ast, item: ItemId, sources: &SourceMap) -> bool {
-    names(ast, &[item], sources, &["std", "cores"])
+pub fn names_cores(ast: &Ast, items: &[ItemId], sources: &SourceMap) -> bool {
+    names(ast, items, sources, &["std", "cores"])
 }
 
 fn names(ast: &Ast, items: &[ItemId], sources: &SourceMap, module: &[&str]) -> bool {

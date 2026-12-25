@@ -410,7 +410,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let Some(r) = found else {
                     let d = Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`"));
                     let d = match world.sm.packages.bringing(&format!("{shown}!")) {
-                        Some((name, path)) => world.sm.with_use(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), path),
+                        Some((name, path)) => world.sm.with_use_of_package(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), name, path),
                         None => d,
                     };
                     unknown.push((site, Some(d)));
@@ -495,8 +495,8 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                     }
                     let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
                     let d = match (world.module_that_derives(here, name, Symbol::intern(shown)), world.sm.packages.bringing(name.as_str())) {
-                        (Some(module), _) => with_use(old, d, &format!("{module}.{shown}")),
-                        (None, Some((package, path))) => with_use(old, d.note(format!("the package `{package}` has it: `dream add {package}`")), path),
+                        (Some(module), _) => world.sm.with_use(d.note(format!("bring it into scope with `use {module}.{shown}`")), &format!("{module}.{shown}")),
+                        (None, Some((package, path))) => world.sm.with_use_of_package(d.note(format!("the package `{package}` has it: `dream add {package}`")).note(format!("bring it into scope with `use {path}`")), package, path),
                         (None, None) => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
                     };
                     unknown.push((site, Some(d)));
@@ -828,14 +828,6 @@ impl Builder<'_, '_> {
         }
         self.ast.stmts.extend(out)
     }
-}
-
-fn with_use(ast: &Ast, d: Diag, path: &str) -> Diag {
-    let d = d.note(format!("bring it into scope with `use {path}`"));
-    let is_mark = ast.tokens.len() > 2 && ast.tokens[0].kind == TokenKind::At && ast.tokens[1].kind == TokenKind::Ident && ast.tokens[1].sym().as_str() == "trusted";
-    let Some(first) = ast.tokens.get(if is_mark { 2 } else { 0 }) else { return d };
-    let space = if first.kind == TokenKind::KwUse { "" } else { "\n" };
-    d.insert_before(Span::new(first.lo, first.lo + 1), format!("use {path}\n{space}"))
 }
 
 fn foreign_derive(ast: &Ast, at: Span, name: &str) -> Option<Diag> {

@@ -7,6 +7,7 @@ mod headers;
 mod from;
 mod infer;
 mod mentions;
+mod moved;
 pub mod owned;
 mod reshape;
 mod recursion;

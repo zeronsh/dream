@@ -1,5 +1,6 @@
 use crate::choices::{Choice, NEAR, Place};
 use crate::cx::*;
+use crate::moved::named_as_before;
 use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_base::packages::Reach;
@@ -19,6 +20,7 @@ pub struct Collector<'a> {
 }
 pub(crate) struct Use {
     pub ast: u32,
+    pub item: ItemId,
     pub tree: ast::UseTree,
     pub prefix: Vec<ast::Ident>,
     pub scope: ScopeId,
@@ -126,7 +128,7 @@ impl<'a> Collector<'a> {
             if same.is_some() && self.cx.p.defs[same].kind == DefKind::Fn && matches!(self.cx.item(same).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro) {
                 d = d.note(format!("the macro `{0}` is called as `{0}! {{ .. }}`; an attribute takes its arguments and the item, `macro {0}(args: Tokens, item: Item) -> Code`", name.sym));
             } else if let Some((package, path)) = self.cx.sm.packages.bringing(&format!("@{}", name.sym)) {
-                d = self.cx.sm.with_use(d.note(format!("the package `{package}` has it: `dream add {package}` and `use {path}`")), path);
+                d = self.cx.sm.with_use_of_package(d.note(format!("the package `{package}` has it: `dream add {package}` and `use {path}`")), package, path);
             } else if let Some(n) = closest.get() {
                 d = d.note(format!("did you mean `@{n}`?")).replace(name.span, n.as_str());
             } else if let [path, ..] = &self.macros_elsewhere(name.sym)[..] {
@@ -256,7 +258,7 @@ impl<'a> Collector<'a> {
             ItemKind::Law { .. } => (DefKind::Law, VAL),
             ItemKind::Test { .. } => (DefKind::Test, 0),
             ItemKind::Use(tree) => {
-                self.uses.push(Use { ast: ai, tree, prefix: vec![], scope, exported: it.is_pub, done: false });
+                self.uses.push(Use { ast: ai, item: id, tree, prefix: vec![], scope, exported: it.is_pub, done: false });
                 return DefId::NONE;
             }
             ItemKind::MacroCall { path, .. } => {
@@ -648,14 +650,11 @@ impl<'a> Collector<'a> {
                 return Err(Some(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }));
             }
             if path == "std"
-                && let old = format!("std.{}", seg.sym)
-                && let Some((name, new)) = cx.sm.packages.moved(&old)
+                && let Some((d, new)) = cx.left_std(home, u.prefix[i - 1].span.to(seg.span), seg.sym)
             {
-                let whole = u.prefix[i - 1].span.to(seg.span);
-                let d = Diag::error("E0101", whole, format!("`{old}` is no longer part of std: it is the package `{name}`, which comes with the compiler")).note(format!("`dream add {name}` puts it into `dream.toml`, and its name is `{new}`"));
-                let keeps_its_name = i + 1 < u.prefix.len() || u.tree.alias.span != seg.span || new.rsplit('.').next() == Some(seg.sym.as_str());
-                let written = if keeps_its_name { new.to_string() } else { format!("{new} as {}", seg.sym) };
-                return Err(Some(if cx.sm.text(whole) == old { d.replace(whole, written) } else { d }));
+                let Some(new) = new else { return Err(Some(d)) };
+                let keeps_its_name = i + 1 < u.prefix.len() || u.tree.alias.span != seg.span;
+                return Err(Some(self.of_a_package(u, d, seg.sym, if keeps_its_name { new.to_string() } else { named_as_before(new, seg.sym) })));
             }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));

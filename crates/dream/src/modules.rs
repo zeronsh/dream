@@ -1,5 +1,5 @@
 use dream_base::Text;
-use dream_ast::{Ast, FileIdOpt, Sheet, ItemId, ItemKind, UseTree};
+use dream_ast::{Ast, FileIdOpt, Sheet, Item, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
 use crate::packages::{self, Access};
@@ -7,7 +7,8 @@ use dream_base::content::Kept;
 use dream_base::packages::{Member, Packages, Place, Reach};
 use dream_base::source::MADE;
 use dream_base::par::{par_map, par_map_large};
-use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, StableHasher};
+use dream_sema::Unit;
+use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, Span, StableHasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -170,7 +171,7 @@ impl Loader {
         let own = Package::new(folder, texts);
         self.loaded.sources.packages = Arc::new(match (self.opened.take(), self.access) {
             (Some(opened), _) => return self.load_found(opened, files, modules),
-            (None, Some(access)) => packages::open(folder, &self.root, own, access)?.with_tests(self.whole_packages),
+            (None, Some(access)) => packages::open(folder, &self.root, &files.iter().map(|f| f.1.clone()).collect::<Vec<_>>(), own, access)?.with_tests(self.whole_packages),
             (None, None) => Packages::new(own, String::new(), vec![], vec![], vec![]),
         });
         self.load_found(self.loaded.sources.packages.clone(), files, modules)
@@ -365,7 +366,31 @@ pub fn imports(ast: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {
             use_path(ast, tree, &mut vec![], &mut paths);
         }
     }
+    paths.extend(imports_within(ast, items));
     paths
+}
+
+pub fn imports_within(ast: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {
+    let is_use = |item: &Item| matches!(item.kind, ItemKind::Use(_));
+    let everywhere = ast.items.raw.iter().filter(|i| is_use(i)).count();
+    let mut paths = vec![];
+    if everywhere == ast.root.iter().filter(|i| is_use(&ast.items[**i])).count() {
+        return paths;
+    }
+    let around: Vec<Span> = items.iter().map(|i| &ast.items[*i]).filter(|i| !is_use(i)).map(|i| i.span).collect();
+    for item in &ast.items.raw {
+        if let ItemKind::Use(tree) = &item.kind
+            && around.iter().any(|a| a.lo <= item.span.lo && item.span.hi <= a.hi)
+        {
+            use_path(ast, tree, &mut vec![], &mut paths);
+        }
+    }
+    paths
+}
+
+pub fn of_units(asts: &[Sheet], units: &[Unit], imports: impl Fn(&Ast, &[ItemId]) -> Vec<Vec<&'static str>>) -> Vec<Vec<&'static str>> {
+    let of_one = |units: &[Unit]| imports(&asts[units[0].ast], &units.iter().map(|u| u.item).collect::<Vec<_>>());
+    units.chunk_by(|a, b| a.ast == b.ast).flat_map(of_one).collect()
 }
 
 pub fn all_of_std() -> Vec<String> {

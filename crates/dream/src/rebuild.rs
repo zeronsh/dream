@@ -6,7 +6,7 @@ use crate::damage::Damage;
 use crate::foreign::{self, Linked};
 use crate::driver::{Built, Project, Proofs, Recorded, Whole, asks_what_it_trusts, keep_ledger, lower_options, prove_options, verify};
 use crate::front::{Judge, Judged};
-use crate::modules::{Found, Loaded, Loader, Stamp, imports, package_of};
+use crate::modules::{Found, Loaded, Loader, Stamp, imports, imports_within, of_units, package_of};
 use crate::packages::{self, Access};
 use crate::proofs::{Trailed, as_they_are};
 use crate::outline::{Change, Edited, Outline};
@@ -56,7 +56,7 @@ fn listed_alike(job: &Job, before: &Packages) -> Option<Packages> {
     let root = &job.project.modules_root;
     let now = match job.project.merged() {
         Some(m) => packages::merged(m, Access::Look, job.texts),
-        None => packages::open(package_of(root), root, Package::default(), Access::Look),
+        None => packages::open(package_of(root), root, &before.roots, Package::default(), Access::Look),
     };
     now.ok().filter(|now| now.lists_the_same(before))
 }
@@ -277,10 +277,10 @@ struct Remade {
 
 fn changes_an_import(state: &State, shape: &Shape) -> bool {
     let asts = &state.loaded.asts;
-    let imports = |i: usize, item: ItemId| matches!(asts[i].items[item].kind, ItemKind::Use(_));
+    let is_import = |i: usize, item: ItemId| matches!(asts[i].items[item].kind, ItemKind::Use(_));
     shape.iter().enumerate().filter_map(|(i, units)| Some((state.first_file + i, units.as_ref()?))).any(|(file, units)| {
-        let before = asts[file].root.iter().filter(|i| imports(file, **i)).map(|i| Was::Same(file, *i));
-        !units.iter().filter(|u| imports(u.ast, u.item)).map(|u| u.was).eq(before)
+        let before = asts[file].root.iter().filter(|i| is_import(file, **i)).map(|i| Was::Same(file, *i));
+        !units.iter().filter(|u| is_import(u.ast, u.item)).map(|u| u.was).eq(before) || of_units(asts, units, imports_within) != imports_within(&asts[file], &asts[file].root)
     })
 }
 
@@ -306,8 +306,8 @@ fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -
 fn still_moves_tasks(state: &State, shape: &Shape, vanished: &[usize]) -> bool {
     let Loaded { asts, sources, .. } = &*state.loaded;
     shape.iter().enumerate().any(|(i, units)| !vanished.contains(&(state.first_file + i)) && match units {
-        Some(units) => units.iter().any(|u| foreign::names_cores(&asts[u.ast], u.item, sources)),
-        None => asts.get(state.first_file + i).is_some_and(|a| a.root.iter().any(|item| foreign::names_cores(a, *item, sources))),
+        Some(units) => units.chunk_by(|a, b| a.ast == b.ast).any(|units| foreign::names_cores(&asts[units[0].ast], &units.iter().map(|u| u.item).collect::<Vec<_>>(), sources)),
+        None => asts.get(state.first_file + i).is_some_and(|a| foreign::names_cores(a, &a.root, sources)),
     })
 }
 
@@ -315,7 +315,7 @@ fn imports_alike(state: &State, shape: &Shape) -> bool {
     let Loaded { asts, sources, .. } = &*state.loaded;
     let first = state.first_file;
     let imports = |i: usize| match &shape[i] {
-        Some(units) => units.iter().flat_map(|u| imports(&asts[u.ast], &[u.item])).collect(),
+        Some(units) => of_units(asts, units, imports),
         None => imports(&asts[first + i], &asts[first + i].root),
     };
     let files: Vec<_> = (0..shape.len()).filter_map(|i| Some((&sources.files.get(asts.get(first + i)?.file.0.0 as usize)?.module[..], imports(i)))).collect();
@@ -340,7 +340,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
     let imports_of = |module: &str, f: &Found| {
         if let Some(i) = known(&f.path) {
             return Some(match &taken.shape[i] {
-                Some(units) => units.iter().flat_map(|u| imports(&asts[u.ast], &[u.item])).collect(),
+                Some(units) => of_units(asts, units, imports),
                 None => imports(&asts[state.first_file + i], &asts[state.first_file + i].root),
             });
         }

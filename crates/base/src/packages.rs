@@ -20,6 +20,8 @@ pub struct Packages {
     pub name: String,
     stamps: Mutex<Vec<Stamp>>,
     pub official: Vec<Known>,
+    pub roots: Vec<String>,
+    modules_root: PathBuf,
     pub tested: bool,
     pub merged: bool,
     pub gives_back: bool,
@@ -136,13 +138,32 @@ impl Packages {
         let by_global = members.iter().zip(0..).map(|(m, i)| (m.global.clone(), i)).collect();
         let mut programs: Vec<String> = members.iter().filter(|m| m.program.is_some()).map(|m| m.global.clone()).collect();
         programs.sort_by_key(|g| std::cmp::Reverse(g.len()));
-        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], tested: false, merged: false, gives_back: false, programs, by_global }
+        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: false, programs, by_global }
     }
     pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
     }
     pub fn bringing(&self, what: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.brings.iter().find(|b| b.0 == what).map(|b| (o.name, b.1)))
+    }
+    pub fn begun_by(self, modules_root: &Path, roots: &[String]) -> Packages {
+        Packages { modules_root: modules_root.to_owned(), roots: roots.to_vec(), ..self }
+    }
+    pub fn in_the_way(&self, from: &str, name: &str) -> Option<String> {
+        let next = format!("rename it, then `dream fix` writes the imports of the package `{name}`");
+        let own_file = |file: PathBuf| file.is_file().then(|| format!("{} has the name of that package: {next}", file.display()));
+        let of_package = |own: &str| (own == name).then(|| format!("the package here has the same name: {next}"));
+        match self.member_of(from) {
+            Some(m) => match &m.program {
+                Some(p) if p.root != name => match m.place_of(&format!("{name}{}", m.global)) {
+                    Place::Loose(file) => own_file(file),
+                    Place::Kept(_) => None,
+                },
+                Some(_) => None,
+                None => of_package(&m.name),
+            },
+            None => of_package(&self.name).or_else(|| own_file(self.modules_root.join(name).with_added_extension("dream")).filter(|_| !self.roots.iter().any(|r| r == name))),
+        }
     }
     pub fn with_tests(self, tested: bool) -> Packages {
         Packages { tested, ..self }

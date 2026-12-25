@@ -615,6 +615,80 @@ fn calls_of_an_older_std_are_written_as_today() {
 }
 
 #[test]
+fn an_older_program_is_repaired_however_its_imports_are_written() {
+    let p = Place::new("awkward");
+    let body = "fn main() needs Out { Out.println(\"{is_value(b\"a\")} {TABLE_BYTES}\") }\n";
+    let matching = "needs Alloc { regex! { a+ }.is_match(s) }\n";
+    let main = "use low.has\n\nfn main() needs Out, Alloc { Out.println(\"{has(\"caat\")} 4096\") }\n";
+    let low = "src/low.dream";
+    let first = "src/main.dream";
+    let cases: &[(&str, &[(&str, String)], &str, &str)] = &[
+        ("one group", &[(first, format!("use std.{{hpack.TABLE_BYTES, vec, httpwire.is_value}}\n\n{body}"))], first, "use http.hpack.TABLE_BYTES\nuse http.httpwire.is_value\nuse std.{vec}\n\nfn main()"),
+        ("a group of nothing else", &[(first, format!("pub use std.{{hpack.TABLE_BYTES, httpwire.{{is_value, same_word as same}}}}\n\n{body}"))], first, "pub use http.hpack.TABLE_BYTES\npub use http.httpwire.{is_value, same_word as same}\n\nfn main()"),
+        (
+            "a group over several lines",
+            &[(first, format!("use std.{{\n    hpack.TABLE_BYTES, // how large\n    // as it is\n    map.Map as M,\n    httpwire.{{\n        is_value,\n    }},\n    screen,\n}}\n\n{body}"))],
+            first,
+            "use http.hpack.TABLE_BYTES // how large\nuse http.httpwire.{\n        is_value,\n    }\nuse ui.window as screen\nuse std.{\n    // as it is\n    map.Map as M,\n}\n\nfn main()",
+        ),
+        ("a path with spaces", &[(first, format!("use std\n    .httpwire\n    .is_value\nuse std . hpack . TABLE_BYTES\n{body}"))], first, "use http.httpwire\n    .is_value\nuse http.hpack . TABLE_BYTES\nfn main()"),
+        ("inside of a function", &[(first, body.replace("{ Out", "{\r\n    use std.{hpack.TABLE_BYTES, httpwire.is_value}\r\n    Out"))], first, "{\r\n    use http.hpack.TABLE_BYTES\r\n    use http.httpwire.is_value\r\n    Out"),
+        ("std itself", &[(first, format!("use std\n\n{}", body.replace("is_value", "std.httpwire.is_value").replace("TABLE", "std.hpack.TABLE")))], first, "{httpwire.is_value(b\"a\")} {hpack.TABLE_BYTES}"),
+        ("a mark with code behind it", &[(first, main.into()), (low, format!("@trusted pub fn has(s: str) -> bool {matching}"))], low, "@trusted use regex.regex\n\npub fn has"),
+        ("a mark with a comment behind it", &[(first, main.into()), (low, format!("@trusted // why\n\npub fn has(s: str) -> bool {matching}"))], low, "@trusted // why\n\nuse regex.regex\n\npub fn has"),
+        ("a comment of the function", &[(first, main.into()), (low, format!("// What this is.\n\n// What it has.\npub fn has(s: str) -> bool {matching}"))], low, "// What this is.\n\nuse regex.regex\n\n// What it has.\npub fn has"),
+        ("the mark of an encoding", &[(first, main.into()), (low, format!("\u{feff}pub fn has(s: str) -> bool {matching}"))], low, "\u{feff}use regex.regex\n\npub fn has"),
+        ("lines of Windows", &[(first, main.into()), (low, format!("use std.vec\r\n\r\npub fn has(s: str) -> bool {}", matching.replace('\n', "\r\n")))], low, "use regex.regex\r\nuse std.vec\r\n\r\npub fn has"),
+        ("code in a quote", &[(first, "use low.has\n\nfn main() needs Out, Alloc { Out.println(\"{has! { \"caat\" }} 4096\") }\n".into()), (low, "pub macro has(input: Tokens) -> Code fails MacroError {\n    quote { regex! { a+ }.is_match($input) }\n}\n".into())], low, "use regex.regex\n\npub macro has"),
+    ];
+    for (what, files, changed, wanted) in cases {
+        let folder = what.replace(' ', "_");
+        files.iter().for_each(|(file, text)| p.write(&format!("{folder}/{file}"), text));
+        p.succeeds(&folder, &["fix"]);
+        let text = p.read(&format!("{folder}/{changed}"));
+        assert!(text.contains(wanted), "{what}: {text}");
+        assert_eq!(p.succeeds(&folder, &["run"]), "true 4096\n", "{what}");
+        assert_eq!(p.succeeds(&folder, &["fix"]), "nothing to repair\n", "{what}");
+        assert_eq!(text, p.read(&format!("{folder}/{changed}")), "{what}");
+    }
+}
+
+#[test]
+fn a_package_of_ones_own_lists_what_its_older_code_needs() {
+    let p = Place::new("own-older");
+    p.package("low", "1.0.0", "", &[("src/low.dream", "pub fn has(s: str) -> bool needs Alloc { regex! { a+ }.is_match(s) }\n")]);
+    p.write("app/src/main.dream", "use low.has\n\nfn main() needs Out, Alloc { Out.println(\"{has(\"caat\")}\") }\n");
+    p.write("app/dream.toml", "[dependencies]\nlow = { path = \"../low\" }\n");
+    p.succeeds("app", &["fix"]);
+    assert_eq!(p.read("low/src/low.dream"), "use regex.regex\n\npub fn has(s: str) -> bool needs Alloc { regex! { a+ }.is_match(s) }\n");
+    assert!(p.read("low/dream.toml").contains("[dependencies]\nregex = "), "{}", p.read("low/dream.toml"));
+    assert_eq!(p.read("app/dream.toml"), "[dependencies]\nlow = { path = \"../low\" }\n");
+    assert_eq!(p.prints(&["run"]), "true\n");
+}
+
+#[test]
+fn a_file_with_the_name_of_a_package_is_renamed_before_dream_fix_goes_on() {
+    let p = Place::new("same-name");
+    let main = "use http.hello\nuse std.httpwire.is_value\n\nfn main() needs Out { Out.println(\"{hello()} {is_value(b\"a\")}\") }\n";
+    p.write("app/src/main.dream", main);
+    p.write("app/src/http.dream", "pub fn hello() -> i64 { 1 }\n");
+    p.fails("app", &["fix"], &["src/http.dream has the name of that package", "rename it"]);
+    assert_eq!(p.read("app/src/main.dream"), main);
+    assert!(!p.folder.join("app/dream.toml").exists());
+    std::fs::rename(p.folder.join("app/src/http.dream"), p.folder.join("app/src/pages.dream")).unwrap();
+    p.write("app/src/main.dream", &main.replace("use http.", "use pages."));
+    p.succeeds("app", &["fix"]);
+    assert_eq!(p.prints(&["run"]), "1 true\n");
+    let library = "use std.httpwire.is_value\n\npub fn ok() -> bool { is_value(b\"a\") }\n";
+    p.package("http", "0.1.0", "", &[("src/http.dream", library)]);
+    p.fails("http", &["fix"], &["the package here has the same name"]);
+    assert_eq!(p.read("http/src/http.dream"), library);
+    p.write("alone/http.dream", &main.replace("use http.hello\n", "").replace("{hello()} ", ""));
+    p.succeeds("alone", &["fix", "http.dream"]);
+    assert_eq!(p.succeeds("alone", &["run", "http.dream"]), "true\n");
+}
+
+#[test]
 fn programs_mean_the_same_when_their_code_is_in_a_package() {
     let p = Place::new("moved");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");

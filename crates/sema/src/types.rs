@@ -393,6 +393,12 @@ impl Cx<'_> {
             diags.push(if at.is_some() { d.label(def_span(self, at), "add `pub` here to use it from other modules") } else { d });
             return None;
         }
+        if path == "std"
+            && let Some(d) = self.left_std_in_code(self.module_scope[&home], name)
+        {
+            diags.push(d);
+            return None;
+        }
         let mut c = Closest::new(name.sym.as_str());
         sc.names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
         let d = Diag::error("E0101", name.span, format!("module `{path}` has no `{}`", name.sym));

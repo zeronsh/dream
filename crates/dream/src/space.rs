@@ -572,7 +572,7 @@ pub fn forget_what_cannot_be_read(o: &Options) -> bool {
 }
 
 fn is_special(a: &Sheet, loaded: &Loaded) -> bool {
-    a.speaks_c || a.root.iter().any(|item| foreign::names_cores(a, *item, &loaded.sources))
+    a.speaks_c || foreign::names_cores(a, &a.root, &loaded.sources)
 }
 
 type Imports<'a> = (&'a str, Vec<Vec<&'static str>>);

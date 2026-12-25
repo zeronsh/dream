@@ -172,6 +172,63 @@ pub struct SourceMap {
     pub is_released: bool,
     pub order: Vec<u32>,
 }
+impl SourceFile {
+    pub fn end_of_line(&self) -> &'static str {
+        if self.text.split_once('\n').is_some_and(|(line, _)| line.ends_with('\r')) { "\r\n" } else { "\n" }
+    }
+    fn imports(&self, path: &str) -> bool {
+        self.text.lines().map(str::trim).any(|l| l.strip_prefix("pub ").unwrap_or(l).strip_prefix("use ").is_some_and(|p| p.trim() == path))
+    }
+    fn place_of_uses(&self) -> (usize, bool) {
+        let text = &self.text[..];
+        let start = text.len() - text.trim_start_matches('\u{feff}').trim_start().len();
+        let (mut comment, mut at) = after_comments(text, start);
+        if let Some(below) = text[at..].strip_prefix("@trusted").filter(|b| !b.starts_with(|c: char| c == '_' || c.is_alphanumeric())) {
+            let below = text.len() - below.len();
+            let line = text[below..].find('\n').map_or(text.len(), |n| below + n + 1);
+            let is_alone = text[below..line].trim().is_empty() || text[below..line].trim_start().starts_with("//");
+            let start = if is_alone { line } else { below };
+            (comment, at) = after_comments(text, start + text[start..].len() - text[start..].trim_start().len());
+        }
+        let is_use = ["use", "pub use"].iter().any(|word| text[at..].strip_prefix(word).is_some_and(|rest| rest.starts_with(char::is_whitespace)));
+        (if is_use { at } else { comment }, is_use)
+    }
+}
+
+fn after_comments(text: &str, start: usize) -> (usize, usize) {
+    let (mut comment, mut at) = (start, start);
+    loop {
+        let rest = &text[at..];
+        let end = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            end_of_block(rest)
+        } else {
+            return (comment, at);
+        };
+        let below = rest[end..].trim_start();
+        let is_apart = rest[end..rest.len() - below.len()].matches('\n').count() > 1;
+        at = text.len() - below.len();
+        if is_apart {
+            comment = at;
+        }
+    }
+}
+pub fn end_of_block(text: &str) -> usize {
+    let (b, mut depth, mut i) = (text.as_bytes(), 0, 0);
+    while i < b.len() {
+        match b[i..] {
+            [b'/', b'*', ..] => (depth, i) = (depth + 1, i + 2),
+            [b'*', b'/', ..] => (depth, i) = (depth - 1, i + 2),
+            _ => i += 1,
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    i
+}
+
 impl SourceMap {
     pub fn in_order(&self) -> impl Iterator<Item = &SourceFile> {
         let of_all = if self.order.is_empty() { &self.files[..] } else { &[] };
@@ -211,20 +268,18 @@ impl SourceMap {
         self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
     }
+    pub fn with_use_of_package(&self, d: Diag, package: &str, path: &str) -> Diag {
+        let from = self.writer(d.span.lo).map_or("", |f| &self.file(f).module);
+        match self.packages.in_the_way(from, package) {
+            Some(why) => d.note(why),
+            None => self.with_use(d, path),
+        }
+    }
     pub fn with_use(&self, d: Diag, path: &str) -> Diag {
-        let Some(file) = self.file_of(d.span.lo).filter(|_| !d.span.is_made()).map(|f| self.file(f)) else { return d };
-        let mut rest = file.text.trim_start();
-        while let Some(comment) = rest.strip_prefix("//") {
-            rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
-        }
-        if let Some((mark, below)) = rest.split_once('\n')
-            && mark.trim_end() == "@trusted"
-        {
-            rest = below.trim_start();
-        }
-        let at = self.unsettled(file.base + (file.text.len() - rest.len()) as u32);
-        let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
-        d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
+        let Some(file) = self.writer(d.span.lo).map(|f| self.file(f)).filter(|f| !f.imports(path)) else { return d };
+        let (at, is_use) = file.place_of_uses();
+        let (at, end) = (self.unsettled(file.base + at as u32), file.end_of_line());
+        d.insert_before(Span::new(at, at + 1), format!("use {path}{end}{}", if is_use { "" } else { end }))
     }
     pub fn writer(&self, position: u32) -> Option<FileId> {
         let mut at = position;

@@ -18,6 +18,7 @@ impl Fcx<'_> {
                 let place = self.ast.exprs[from].span.to(self.ast.exprs[count].span);
                 match self.range_of(from, count).filter(|_| self.is_only_read(from, first)) {
                     Some(range) => d.note(RANGE).replace(place, range),
+                    None if self.source_of(from).is_empty() => d.note(RANGE),
                     None => d.note(RANGE).note(format!("`{}` would run twice: give its value a name first", self.source_of(from))),
                 }
             }
