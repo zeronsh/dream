@@ -1,0 +1,56 @@
+enum Stop { End(i64) }
+
+@noinline
+fn spin(n: i64) -> never
+    fails Stop
+{
+    fail End(n)
+}
+
+fn through<T>(f: fn() -> T fails Stop) -> T
+    fails Stop
+{
+    f()?
+}
+
+trait Runs { fn go(self) -> never fails Stop }
+struct A {}
+impl Runs for A { fn go(self) -> never fails Stop { fail End(7) } }
+
+fn by_trait<R: Runs>(r: R) -> i64 {
+    let e = try r.go()
+    if e is Err(End(n)) { n } else { 0 }
+}
+
+fn caught() -> i64 {
+    var total = 0
+    for i in 0..4 {
+        spin(i) catch { End(n) => total += n }
+        total += 1
+    }
+    total
+}
+
+fn valued() -> i64 {
+    let x: i64 = spin(2) catch { End(n) => n * 10 }
+    x + 1
+}
+
+fn kept() -> Result<never, Stop> { try spin(9) }
+
+fn main()
+    needs Out
+{
+    Out.println("{caught()}")
+    Out.println("{valued()}")
+    Out.println("{by_trait(A {})}")
+    let r = try through(|| spin(4)?)
+    Out.println("{r is Err(End(4))}")
+    let k = kept()
+    Out.println("{k is Err(End(9))}")
+    kept() else { Out.println("else") }
+    kept() catch { End(n) => Out.println("catch {n}") }
+    spin(3) else { Out.println("block") }
+    if try spin(1) is Err(End(n)) { Out.println("if {n}") }
+    Out.println("end")
+}

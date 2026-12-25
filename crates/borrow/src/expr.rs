@@ -194,7 +194,9 @@ impl<'a> Checker<'a> {
             ExprKind::Propagate { call, map } => {
                 let (ok, err) = self.fallible(call);
                 self.check_map(map, x.span);
+                let returns = std::mem::replace(&mut self.reach, self.raised);
                 self.may_leave(ok, err, e, true);
+                self.reach = returns;
                 ok
             }
             ExprKind::PropagateOption(v) => {
@@ -211,25 +213,28 @@ impl<'a> Checker<'a> {
             }
             ExprKind::ToResult(v) => {
                 let (ok, err) = self.fallible(v);
+                self.reach = self.raised;
                 self.join(ok, err)
             }
             ExprKind::Catch { value, arms } => {
                 let (ok, err) = self.fallible(value);
                 self.check_kept(value, self.ty(value), x.ty);
-                self.recover(value, ok, err, arms)
+                let returns = std::mem::replace(&mut self.reach, self.raised);
+                self.recover(value, ok, err, arms, returns)
             }
             ExprKind::CatchResult { value, arms } => {
                 let v = self.expr(value);
                 let ok = self.mask(v, x.ty);
                 self.check_kept(value, self.part(value, 0), x.ty);
                 let err = self.mask(v, self.part(value, 1));
-                self.recover(value, ok, err, arms)
+                self.recover(value, ok, err, arms, self.reach)
             }
             ExprKind::ElseFail { value, block } => {
                 let (ok, _) = self.fallible(value);
                 self.check_kept(value, self.ty(value), x.ty);
+                let returns = std::mem::replace(&mut self.reach, self.raised);
                 self.check_kept(value, self.errors_of(value), Ty::UNIT);
-                self.otherwise(ok, block)
+                self.otherwise(ok, block, returns)
             }
             ExprKind::ElseOption { value, block } | ExprKind::ElseResult { value, block } => {
                 let v = self.expr(value);
@@ -238,7 +243,7 @@ impl<'a> Checker<'a> {
                 if matches!(x.kind, ExprKind::ElseResult { .. }) {
                     self.check_kept(value, self.part(value, 1), Ty::UNIT);
                 }
-                self.otherwise(ok, block)
+                self.otherwise(ok, block, self.reach)
             }
             ExprKind::Closure(c) => {
                 let (v, err) = self.closure(e, c, None, (Callbacks::InTurn, None), None);
@@ -1316,13 +1321,13 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    fn recover(&mut self, value: ExprId, ok: Val, err: Val, arms: List<Arm>) -> Val {
+    fn recover(&mut self, value: ExprId, ok: Val, err: Val, arms: List<Arm>, returns: bool) -> Val {
         let m = self.s.state.mark();
         let before = self.reach;
         let pl = self.temp_place(value, err);
         let v = self.arms(arms, pl, true);
         let left = self.leave_branch(m, before);
-        let right = before.then(Delta::default);
+        let right = returns.then(Delta::default);
         self.meet(m, left, right);
         self.join(ok, v)
     }
@@ -1341,8 +1346,8 @@ impl<'a> Checker<'a> {
             self.report_lost(e, given);
         }
     }
-    fn otherwise(&mut self, ok: Val, block: ExprId) -> Val {
-        let v = self.maybe(|c| c.expr(block));
+    fn otherwise(&mut self, ok: Val, block: ExprId, returns: bool) -> Val {
+        let v = if returns { self.maybe(|c| c.expr(block)) } else { self.expr(block) };
         self.join(ok, v)
     }
 

@@ -143,6 +143,7 @@ impl<'a> Checker<'a> {
             ExprKind::Coerce(Coercion::Reveal | Coercion::Subset, a) => self.fallible(a),
             _ => {
                 let v = self.expr(e);
+                self.raised = self.reach;
                 (v, v)
             }
         }
@@ -325,6 +326,7 @@ impl<'a> Checker<'a> {
         }
         self.callee = DefId::NONE;
         self.pending.truncate(base);
+        self.raised = self.reach;
         if self.ty(e) == Ty::NEVER {
             self.reach = false;
         }

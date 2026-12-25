@@ -1,0 +1,105 @@
+enum Stop { End(i64) }
+
+linear struct Token { id: i64 }
+
+trait Runs {
+    fn go(self) -> never
+        fails Stop
+}
+
+struct Engine {}
+
+impl Runs for Engine {
+    fn go(self) -> never
+        fails Stop
+    {
+        fail End(1)
+    }
+}
+
+fn spin() -> never
+    fails Stop
+{
+    fail End(1)
+}
+
+fn eat(move v: Vec<i64>) -> usize { v.len }
+
+fn use_up(move t: Token) { let Token { .. } = move t }
+
+fn dangles() -> str
+    needs Alloc
+{
+    let r = try spin()
+    let s: String = "hello".to_string()
+    s.as_str()
+}
+
+fn changes_what_is_viewed() -> usize
+    needs Alloc
+{
+    let r = try spin()
+    var s: String = "hello".to_string()
+    let v = s.as_str()
+    s.push_str(" and more")
+    v.len
+}
+
+fn moves_twice(move xs: Vec<i64>) -> usize {
+    spin() catch { End(_) => {} }
+    eat(move xs) + eat(move xs)
+}
+
+fn moves_in_the_arm(move xs: Vec<i64>) -> usize {
+    spin() catch { End(_) => eat(move xs) }
+    eat(move xs)
+}
+
+fn moves_in_the_block(move xs: Vec<i64>) -> usize {
+    spin() else { eat(move xs) }
+    eat(move xs)
+}
+
+fn moves_in_a_loop(move xs: Vec<i64>) -> usize {
+    var n = 0
+    for _ in 0..3 {
+        spin() else {}
+        n += eat(move xs)
+    }
+    n
+}
+
+fn moves_after_a_method<R: Runs>(r: R, move xs: Vec<i64>) -> usize {
+    let e = try r.go()
+    eat(move xs) + eat(move xs)
+}
+
+fn moves_after_a_callback(f: fn() -> never fails Stop, move xs: Vec<i64>) -> usize {
+    let e = try f()
+    eat(move xs) + eat(move xs)
+}
+
+fn moves_after_a_result(move xs: Vec<i64>) -> usize {
+    let r: Result<never, Stop> = try spin()
+    r catch { End(_) => {} }
+    eat(move xs) + eat(move xs)
+}
+
+fn loses_on_the_way_out() -> i64
+    fails Stop
+{
+    let t = Token { id: 1 }
+    spin()?
+    use_up(move t)
+    1
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{dangles()} {changes_what_is_viewed()} {moves_twice([1])} {moves_in_the_arm([1])} {moves_in_the_block([1])}")
+    Out.println("{moves_in_a_loop([1])} {moves_after_a_method(Engine {}, [1])} {moves_after_a_result([1])}")
+    let n = moves_after_a_callback(|| spin()?, [1])
+    let t = loses_on_the_way_out() else { 0 }
+    Out.println("{n} {t}")
+}
