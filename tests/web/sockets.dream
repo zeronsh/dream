@@ -1,0 +1,114 @@
+use http.{HttpError, page}
+use http.websocket.{SocketSettings, connect}
+use std.os.IoError
+use std.task.Cancelled
+use std.time.{millis, seconds}
+
+fn say(text: str)
+    needs Out
+{
+    Out.println(text)
+    Out.flush()
+}
+
+fn echoes(address: str)
+    needs Net, Io, Rand, Alloc, Out
+    fails IoError, HttpError
+{
+    connect("{address}/echo", SocketSettings {}, |mut inbox, mut outbox| {
+        let large: Vec<u8> = (0..1_000_000usize).map(|i| (i * 7) as u8).collect()
+        for i in 0..20u32 {
+            outbox.binary(large)?
+            outbox.text("Grüße {i}")?
+            outbox.binary([])?
+        }
+        var right = 0
+        for i in 0..20u32 {
+            if inbox.receive()? is Some(Binary(b)) && b == large { right += 1 }
+            if inbox.receive()? is Some(Text(t)) && t == "Grüße {i}" { right += 1 }
+            if inbox.receive()? is Some(Binary(b)) && b.len == 0 { right += 1 }
+        }
+        say("echoed {right}")
+    })?
+}
+
+fn waits(address: str)
+    needs Net, Io, Rand, Alloc, Out
+    fails IoError, HttpError, Cancelled
+{
+    connect("{address}/slow", SocketSettings {}, |mut inbox, mut outbox| {
+        var late = 0
+        for _ in 0..5 {
+            if Io.within(millis(20), || inbox.receive()? is Some(_))? is None { late += 1 }
+        }
+        outbox.text("go")?
+        let first = inbox.receive()? is Some(Text("one"))
+        let second = inbox.receive()? is Some(Text("two"))
+        say("late {late}, then {first} {second}, over {inbox.receive()? is None} {inbox.code()}")
+    })?
+}
+
+fn many(address: str, path: str)
+    needs Net, Io, Rand, Alloc, Out
+    fails IoError, HttpError, Cancelled
+{
+    connect("{address}/{path}", SocketSettings {}, |mut inbox, mut outbox| {
+        say("connected")
+        Io.sleep(seconds(1))?
+        outbox.text("go")?
+        Io.sleep(seconds(3))?
+        let begun = Io.now()
+        var (count, sum) = (0u32, 0u64)
+        while inbox.receive()? is Some(message) {
+            match message {
+                Binary(b) => sum += b[0] as u64 + b.len as u64
+                Text(t) => sum += t.len as u64
+            }
+            count += 1
+        }
+        let took = Io.now().since(begun).nanos as f64 / 1e6
+        say("{path} {count} {sum}")
+        say("in {took:.0} ms")
+    })?
+}
+
+fn returns(address: str)
+    needs Net, Io, Rand, Alloc, Out
+{
+    for i in 0..3u32 {
+        let how = try connect("{address}/leaves", SocketSettings {}, |mut inbox, mut outbox| {
+            while inbox.receive()? is Some(Text(t)) { say("{i} hears {t}") }
+            say("{i} over {inbox.code()}")
+        })
+        if how is Err(_) { say("{i} lost") }
+        Io.sleep(millis(300)) else {}
+    }
+    let refused = try connect("{address}/refuses", SocketSettings {}, |mut inbox, mut outbox| {})
+    say("refused {refused is Err(ConnectionRefused)}")
+}
+
+fn breaks(address: str)
+    needs Net, Io, Rand, Alloc, Out
+    fails IoError, HttpError
+{
+    connect("{address}/watched", SocketSettings {}, |mut inbox, mut outbox| {
+        if inbox.receive()? is Some(Text(t)) { panic("no {t}") }
+    })?
+}
+
+fn main(args: [str])
+    needs Net, Io, Rand, Alloc, Out
+    fails IoError, HttpError, Cancelled
+{
+    let address = page.address().replace("http", "ws")
+    match args[1] {
+        "echoes" => echoes(address)?
+        "waits" => waits(address)?
+        "bytes" => many(address, "bytes")?
+        "texts" => many(address, "texts")?
+        "returns" => returns(address)
+        "breaks" => breaks(address)?
+        _ => {}
+    }
+    say("over")
+}

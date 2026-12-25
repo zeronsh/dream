@@ -1,73 +1,99 @@
 const MOST_WAITING = 1 << 26
 const FULL = 1 << 20
 
+const EACH = 64
+
 const net = d => {
   const open = new Set()
   addEventListener("pagehide", () => {
-    for (const socket of [...open]) socket.leave()
+    for (const socket of [...open]) {
+      socket.wire.close()
+      over(socket, 1001)
+    }
   })
+  d.endings.push(() => {
+    for (const { wire } of open) wire.close()
+  })
+  const weight = data => (typeof data === "string" ? data.length : data.byteLength) + EACH
+  const next = socket => {
+    if (socket.count === 0) return socket.state === 2 ? -2 : -1
+    const data = socket.waiting[socket.first]
+    if (typeof data !== "string") return data.byteLength * 2
+    socket.text ??= encoder.encode(data)
+    return socket.text.length * 2 + 1
+  }
   const heard = socket => {
     const ticket = socket.ticket
     socket.ticket = null
+    if (ticket !== null) d.wake(ticket, next(socket))
+  }
+  const answered = answer => {
+    const ticket = answer.ticket
+    answer.ticket = null
     if (ticket !== null) d.wake(ticket)
+  }
+  const over = (socket, code) => {
+    if (socket.state === 2) return
+    socket.state = 2
+    socket.code = code
+    open.delete(socket)
+    queueMicrotask(() => heard(socket))
+  }
+  const keep = (socket, data) => {
+    const { waiting, first, count } = socket, room = waiting.length
+    if (count === room) {
+      for (let i = 0; i < first; i++) waiting.push(waiting[i])
+      for (let i = first; i < room; i++) waiting.push(null)
+    }
+    waiting[first + count & waiting.length - 1] = data
+    socket.count++
+    socket.size += weight(data)
   }
   return {
     net_socket(at, count, protocol, protocol_count) {
-      const socket = { wire: null, ticket: null, waiting: [], size: 0, code: 1006, state: 0 }
-      const over = code => {
-        if (socket.state === 2) return
-        socket.state = 2
-        socket.code = code
-        open.delete(socket)
-        queueMicrotask(() => heard(socket))
-      }
+      const socket = { wire: null, ticket: null, waiting: [null, null, null, null], first: 0, count: 0, size: 0, text: null, code: 1006, state: 0 }
       try {
         const name = d.text(protocol, protocol_count)
         const wire = socket.wire = new WebSocket(new URL(d.text(at, count), location.href), name === "" ? [] : [name])
         wire.binaryType = "arraybuffer"
         open.add(socket)
-        socket.leave = () => {
-          wire.close()
-          over(1001)
-        }
         wire.onopen = () => {
+          if (socket.state !== 0) return
           socket.state = 1
           heard(socket)
         }
-        wire.onclose = ({ code }) => over(code)
+        wire.onclose = ({ code }) => over(socket, code)
         wire.onmessage = ({ data }) => {
-          const is_text = typeof data === "string"
-          const bytes = is_text ? encoder.encode(data) : new Uint8Array(data)
-          if (socket.size + bytes.length > MOST_WAITING) {
+          if (socket.state === 2 || d.ended) return
+          if (socket.size + weight(data) > MOST_WAITING) {
             wire.close()
-            return over(1009)
+            return over(socket, 1009)
           }
-          socket.size += bytes.length
-          socket.waiting.push({ is_text, bytes })
+          keep(socket, data)
           heard(socket)
         }
       } catch {
-        over(1006)
+        over(socket, 1006)
       }
       return d.put(socket)
     },
     net_state: handle => d.objects[handle].state,
     net_code: handle => d.objects[handle].code,
-    net_next(handle) {
-      const { waiting, state } = d.objects[handle]
-      if (waiting.length === 0) return state === 2 ? -2 : -1
-      return waiting[0].bytes.length * 2 + (waiting[0].is_text ? 1 : 0)
-    },
+    net_next: handle => next(d.objects[handle]),
     net_wait(handle, ticket) {
       const socket = d.objects[handle]
       socket.ticket = ticket
-      if (socket.waiting.length > 0 || socket.state === 2) queueMicrotask(() => heard(socket))
+      if (socket.count > 0 || socket.state === 2) queueMicrotask(() => heard(socket))
     },
-    net_take(handle, at) {
-      const socket = d.objects[handle]
-      const { bytes } = socket.waiting.shift()
-      socket.size -= bytes.length
-      d.bytes(at, bytes.length).set(bytes)
+    net_take(handle, at, size) {
+      const socket = d.objects[handle], { waiting, first } = socket, data = waiting[first]
+      const bytes = socket.text ?? new Uint8Array(data)
+      if (bytes.length !== size) throw new Panic("a message has another size")
+      d.bytes(at, size).set(bytes)
+      socket.text = waiting[first] = null
+      socket.first = first + 1 & waiting.length - 1
+      socket.count--
+      socket.size -= weight(data)
     },
     net_send(handle, at, count, is_text) {
       const { wire, state } = d.objects[handle]
@@ -128,13 +154,13 @@ const net = d => {
       }
       load().catch(() => {
         answer.state ||= 2
-      }).then(() => heard(answer))
+      }).then(() => answered(answer))
       return d.put(answer)
     },
     net_answer_wait(handle, ticket) {
       const answer = d.objects[handle]
       answer.ticket = ticket
-      if (answer.state !== 0) queueMicrotask(() => heard(answer))
+      if (answer.state !== 0) queueMicrotask(() => answered(answer))
     },
     net_answer(handle, which) {
       const answer = d.objects[handle]

@@ -349,10 +349,11 @@ impl Inbox {
         fails IoError, HttpError
     {
         let socket = self.wire.socket.fd
+        var next = page.next_of(socket)
         loop {
-            let (count, is_text) = match page.next_of(socket) {
+            let (count, is_text) = match next {
                 Waits => {
-                    try page.wait_for_socket(socket) else { fail IoError.Cancelled }
+                    next = page.wait_for_next(socket) else { fail IoError.Cancelled }
                     continue
                 }
                 Over => {

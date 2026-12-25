@@ -1,6 +1,10 @@
-const MOST_KEPT = 1 << 24
+const MOST_KEPT = 1 << 24, EACH_KEPT = 64
 
 const peer = d => {
+  const open = new Set()
+  d.endings.push(() => {
+    for (const one of open) one.wire.close()
+  })
   const heard = one => {
     const ticket = one.ticket
     one.ticket = null
@@ -8,7 +12,7 @@ const peer = d => {
   }
   const soon = (one, ticket) => {
     one.ticket = ticket
-    if (!one.asks_state && one.waiting.length > 0 || one.state === 1 && one.asks_state || one.state === 2) queueMicrotask(() => heard(one))
+    if (!one.asks_state && one.waiting.length > one.first || one.state === 1 && one.asks_state || one.state === 2) queueMicrotask(() => heard(one))
   }
   const whole = async wire => {
     if (wire.iceGatheringState !== "complete") await new Promise(done => {
@@ -26,7 +30,11 @@ const peer = d => {
       d.wake(ticket, 0)
     })
   }
-  const fresh = wire => ({ wire, state: 0, asks_state: false, ticket: null, waiting: [], size: 0, text: new Uint8Array(0) })
+  const kept = one => {
+    open.add(one)
+    return d.put(one)
+  }
+  const fresh = wire => ({ wire, state: 0, asks_state: false, ticket: null, waiting: [], first: 0, size: 0, text: new Uint8Array(0) })
   const ends = one => {
     if (one.state === 2) return
     one.state = 2
@@ -37,11 +45,12 @@ const peer = d => {
     if (one.asks_state) heard(one)
   }
   const arrives = (one, bytes, is_sure) => {
-    if (one.size + bytes.length > MOST_KEPT) {
+    if (one.state === 2 || d.ended) return
+    if (one.size + bytes.length + EACH_KEPT > MOST_KEPT) {
       if (is_sure) one.wire.close(), ends(one)
       return
     }
-    one.size += bytes.length
+    one.size += bytes.length + EACH_KEPT
     one.waiting.push(bytes)
     if (!one.asks_state) heard(one)
   }
@@ -101,7 +110,7 @@ const peer = d => {
       wire.onconnectionstatechange = () => {
         if (wire.connectionState === "failed" || wire.connectionState === "closed") over()
       }
-      return d.put(one)
+      return kept(one)
     },
     peer_reach(at, count, hash, hash_count) {
       const one = fresh({ close() {} })
@@ -118,7 +127,7 @@ const peer = d => {
         ends(one)
       }
       reach().catch(() => queueMicrotask(() => ends(one)))
-      return d.put(one)
+      return kept(one)
     },
     peer_offer(handle, ticket) {
       works(handle, ticket, async wire => {
@@ -150,12 +159,17 @@ const peer = d => {
     },
     peer_state: handle => d.objects[handle].state,
     peer_next(handle) {
-      const { waiting, state } = d.objects[handle]
-      return waiting.length > 0 ? waiting[0].length : state === 2 ? -2 : -1
+      const { waiting, first, state } = d.objects[handle]
+      return waiting.length > first ? waiting[first].length : state === 2 ? -2 : -1
     },
     peer_take(handle, at) {
-      const one = d.objects[handle], bytes = one.waiting.shift()
-      one.size -= bytes.length
+      const one = d.objects[handle], { waiting } = one, bytes = waiting[one.first]
+      waiting[one.first++] = null
+      if (one.first === waiting.length || one.first > 1000 && 2 * one.first > waiting.length) {
+        waiting.splice(0, one.first)
+        one.first = 0
+      }
+      one.size -= bytes.length + EACH_KEPT
       d.bytes(at, bytes.length).set(bytes)
     },
     peer_send(handle, channel, at, count) {
@@ -170,6 +184,7 @@ const peer = d => {
     },
     peer_drop(handle) {
       const one = d.take(handle)
+      open.delete(one)
       one.ticket = null
       one.state = 2
       one.wire.close()

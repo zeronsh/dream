@@ -78,6 +78,17 @@ fn a_panic_on_the_card_ends_the_program() {
 }
 
 #[test]
+fn a_socket_of_a_page_loses_nothing_and_ends_with_its_program() {
+    let Some(_held) = chrome() else { return };
+    let dir = scratch("sockets");
+    build(&repository().join("tests/web/sockets.dream"), &dir.join("sockets.wasm"), &["-O"]);
+    let page = PAGE.replace("NAME", "sockets").replace("start({ say })", "start({ say, args: [location.search.slice(1)] })");
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    node("sockets.mjs", &[&dir]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_page_outlives_a_lost_card_other_sizes_and_too_many_events() {
     let Some(_held) = chrome() else { return };
     let dir = scratch("life");

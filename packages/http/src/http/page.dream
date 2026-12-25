@@ -11,7 +11,7 @@ foreign "dream"
     fn net_code(socket: i32) -> i32
     fn net_next(socket: i32) -> i32
     fn net_wait(socket: i32, ticket: u32)
-    fn net_take(socket: i32, into: ptr<u8>)
+    fn net_take(socket: i32, into: ptr<u8>, size: usize)
     fn net_send(socket: i32, at: ptr<u8>, len: usize, is_text: i32) -> i32
     fn net_sent(socket: i32, ticket: u32)
     fn net_close(socket: i32, code: i32, at: ptr<u8>, len: usize)
@@ -61,9 +61,8 @@ pub fn wait_for_socket(socket: i32)
     wait_for_host(|ticket| net_wait(socket, ticket))?
 }
 
-@internal
-pub fn next_of(socket: i32) -> Next {
-    match net_next(socket) {
+fn told(n: i32) -> Next {
+    match n {
         -1 => Waits
         -2 => Over
         n if n & 1 == 1 => Text((n >> 1) as usize)
@@ -72,11 +71,18 @@ pub fn next_of(socket: i32) -> Next {
 }
 
 @internal
-pub fn take_next(socket: i32, mut into: [u8]) {
-    let size = net_next(socket) >> 1
-    if size < 0 || size as usize != into.len { panic("a message has another size") }
-    net_take(socket, slice_ptr(into))
+pub fn next_of(socket: i32) -> Next { told(net_next(socket)) }
+
+@internal
+pub fn wait_for_next(socket: i32) -> Next
+    needs Io
+    fails Cancelled
+{
+    told(wait_for_host(|ticket| net_wait(socket, ticket))?)
 }
+
+@internal
+pub fn take_next(socket: i32, mut into: [u8]) { net_take(socket, slice_ptr(into), into.len) }
 
 @internal
 pub fn code_of(socket: i32) -> u16 { net_code(socket) as u16 }
