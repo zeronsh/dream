@@ -171,7 +171,7 @@ fn ask_before(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<G
                 if n - 1 == k { Target { block: chain[0], args: List::EMPTY } } else { t }
             });
             for (n, key) in keys.iter().enumerate() {
-                let known = f.make_inst(fold::iconst(ty, *key), &[ty], span);
+                let known = f.make_inst(fold::number(ty, *key), &[ty], span);
                 let known_value = f.insts[known].first;
                 let same = f.make_inst(Inst::Cmp(Cc::Eq, arg, known_value), &[Type::B1], span);
                 let args: Vec<Value> = f.vals[t.args].iter().map(|a| if *a == arg { known_value } else { *a }).collect();
@@ -266,7 +266,7 @@ fn open_choices(f: &mut Function, loops: &Loops, l: LoopId, steering: &[Value]) 
             let mut side = |k: u64| {
                 let args: Vec<Value> = args.iter().map(|a| match (constant(f, *a), eval(f, &[(cond, k)], *a, 0), f.def_inst(*a)) {
                     (None, Some(known), _) => {
-                        let i = f.make_inst(fold::iconst(f.ty(*a), known), &[f.ty(*a)], span);
+                        let i = f.make_inst(fold::number(f.ty(*a), known), &[f.ty(*a)], span);
                         f.blocks[at].insts.push(i);
                         f.insts[i].first
                     }

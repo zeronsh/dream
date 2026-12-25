@@ -10,6 +10,9 @@ pub fn iconst(ty: Type, v: u64) -> Inst {
     let bits = ty.scalar_bits();
     Inst::Iconst(ty, if bits == 1 { (v & 1) as i64 } else { sext(v, bits) })
 }
+pub fn number(ty: Type, v: u64) -> Inst {
+    if ty.is_float() { Inst::Fconst(ty, v & mask(ty.scalar_bits())) } else { iconst(ty, v) }
+}
 
 fn f32s(a: u64) -> f32 {
     f32::from_bits(a as u32)

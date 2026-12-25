@@ -53,10 +53,8 @@ impl<'a> Emitter<'a> {
         let op = if ty.is_vector() {
             let c = self.f.consts.push(fold::pack(ty, &vec![bits; ty.lanes() as usize]));
             Inst::Vconst(ty, c)
-        } else if ty.is_float() {
-            Inst::Fconst(ty, bits)
         } else {
-            fold::iconst(ty, bits)
+            fold::number(ty, bits)
         };
         let i = self.f.make_inst(op, &[ty], Span::NONE);
         self.leaves.push(i);

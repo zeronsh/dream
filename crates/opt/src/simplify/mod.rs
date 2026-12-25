@@ -1058,7 +1058,7 @@ impl<'a> Simplifier<'a> {
             let bytes = fold::pack(ty, &vec![bits; ty.lanes() as usize]);
             return self.vconst(ty, bytes);
         }
-        let op = if ty.is_float() { Inst::Fconst(ty, bits & fold::mask(ty.scalar_bits())) } else { fold::iconst(ty, bits) };
+        let op = fold::number(ty, bits);
         self.build(op, ty, None)
     }
     pub fn vconst(&mut self, ty: Type, bytes: Box<[u8]>) -> Value {
