@@ -499,7 +499,7 @@ impl<'a> Split<'a> {
         let slot = f.slots.push(SlotData { size: self.size, align_log2: self.align_log2 });
         for n in f.insts.iter_mut() {
             if let Inst::SlotAddr(s, o) = &mut n.op {
-                (*s, *o) = (slot, self.slots[*s] as i32 + *o);
+                (*s, *o) = (slot, (self.slots[*s] as i32).wrapping_add(*o));
             }
         }
         for (k, p) in self.points.iter().enumerate() {
@@ -546,7 +546,7 @@ impl<'a> Split<'a> {
         let frame = f.add_param(Function::ENTRY, Type::PTR32);
         for n in f.insts.iter_mut() {
             if let Inst::SlotAddr(s, o) = n.op {
-                n.op = Inst::Addr { base: frame, index: Value::NONE, scale: 1, disp: self.slots[s] as i32 + o };
+                n.op = Inst::Addr { base: frame, index: Value::NONE, scale: 1, disp: (self.slots[s] as i32).wrapping_add(o) };
             }
         }
         for b in f.blocks.ids().collect::<Vec<_>>() {

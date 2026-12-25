@@ -24,9 +24,9 @@ pub const ATTRIBUTES: [str; 24] = [
     "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors"
 ]
 
-pub const STD_ATTRIBUTES: [str; 14] = [
+pub const STD_ATTRIBUTES: [str; 15] = [
     "raw", "shared", "intrinsic", "lang", "root", "lacks", "native", "internal", "sealed",
-    "moves", "never_loses", "empties", "gives_back", "only_with"
+    "moves", "never_loses", "empties", "gives_back", "only_with", "exclusive"
 ]
 
 pub const TRUSTED_ATTRIBUTES: [str; 9] = [
