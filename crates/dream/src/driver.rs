@@ -687,7 +687,9 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         diags.extend(found);
     }
     if let Some(modules) = o.no_assume.as_ref().filter(|_| !of_std) {
-        diags = dream_prove::ledger::refused(program, &all, modules);
+        let refused = dream_prove::ledger::refused(program, &all, modules);
+        diags.retain(|d| !modules.is_empty() && !refused.iter().any(|r| r.span == d.span));
+        diags.extend(refused);
     }
     diags.extend(rights::unaccepted(program, sources, asts, &raw, o.of_packages, known, changed));
     Ok(diags)
