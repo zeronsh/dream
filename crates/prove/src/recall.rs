@@ -135,6 +135,15 @@ impl Trail {
         let lost = |l: &&(u8, u32)| old.lost.binary_search_by_key(&l.1, |o| o.1).is_err();
         self.won.iter().filter(won).count() + self.lost.iter().filter(lost).count()
     }
+    pub fn has_course_for(&self, mark: u8) -> bool {
+        self.courses.iter().any(|c| c.0 & mark != 0)
+    }
+    pub fn guard_with(&mut self, guard: Option<u32>) {
+        match guard {
+            Some(guard) => self.courses.iter_mut().for_each(|c| c.1 = guard),
+            None => self.courses.clear(),
+        }
+    }
     pub fn has_another_course(&self, old: &Trail) -> bool {
         self.courses.iter().any(|c| !old.courses.contains(c))
     }
@@ -249,7 +258,7 @@ pub struct Recall {
     was_followed: bool,
     is_careful: bool,
     hashes: Hashes,
-    guard: u32,
+    guard: Option<u32>,
     course: Option<Course>,
     is_first: bool,
     strayed: bool,
@@ -283,8 +292,8 @@ pub struct Asked {
 }
 
 impl Recall {
-    pub fn begin(&mut self, known: Trail, guard: u32) {
-        let own = known.courses.iter().find(|c| c.0 & self.mark != 0 && c.1 == guard);
+    pub fn begin(&mut self, known: Trail, guard: Option<u32>) {
+        let own = known.courses.iter().find(|c| c.0 & self.mark != 0 && Some(c.1) == guard);
         self.course = own.and_then(|c| Course::decode(&c.2));
         (self.guard, self.is_first, self.strayed, self.wasted, self.noted) = (guard, true, false, 0, None);
         self.uses.clear();
@@ -340,7 +349,7 @@ impl Recall {
         }
     }
     pub fn keep_course(&mut self) {
-        let own = self.known.courses.iter().find(|c| c.0 & self.mark != 0 && c.1 == self.guard);
+        let own = self.known.courses.iter().find(|c| c.0 & self.mark != 0 && Some(c.1) == self.guard);
         self.noted = own.map(|c| c.2.clone());
         self.wasted = self.noted.as_ref().map_or(0, |c| c.len() as u64 * EACH_BYTE * MORE_TO_BE_ADDED);
     }
@@ -357,7 +366,7 @@ impl Recall {
             found.lost.retain(|l| needed.contains(&Use::Lost(l.1)));
             self.used.iter_mut().enumerate().for_each(|(i, u)| *u &= needed.contains(&Use::Won(i)));
             self.skipped.iter_mut().zip(&self.known.lost).for_each(|(u, l)| *u &= needed.contains(&Use::Lost(l.1)));
-            found.courses.push((self.mark, self.guard, course));
+            found.courses.push((self.mark, self.guard.unwrap_or_default(), course));
         }
         let known = self.used.iter().chain(&self.skipped).filter(|u| **u).count() as u64;
         let effort = Effort { searched: self.effort + known * self.worth * MORE_TO_BE_ADDED, wasted: self.wasted };

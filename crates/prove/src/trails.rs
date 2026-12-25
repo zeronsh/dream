@@ -1,5 +1,5 @@
-use crate::recall::{Effort, Trail};
-use dream_base::FxHashSet;
+use crate::recall::{Effort, PROVER, Trail};
+use dream_base::{FxHashSet, Hash128, StableHasher};
 use dream_thir::Program;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -95,6 +95,9 @@ impl Trails {
         path += if self.is_narrow { NARROW } else { "" };
         path
     }
+    pub(crate) fn guard(&self, key: Hash128) -> u32 {
+        StableHasher::default().hash(key).u64(PROVER).u64(self.around).finish().0 as u32
+    }
     pub fn of(&self, path: &str) -> Trail {
         let name = self.name(path.to_owned());
         self.kept.iter().find_map(|k| k.of(&name)).unwrap_or_default()
@@ -112,7 +115,7 @@ impl Trails {
             return;
         }
         let mut present = self.present.lock().unwrap();
-        for d in p.with_bodies() {
+        for d in p.with_bodies().filter(|d| !(p.std_is_built_in && p.is_std(*d))) {
             present.0.insert(p.path(d));
             present.1.insert(p.path(p.module_of(d)));
         }
