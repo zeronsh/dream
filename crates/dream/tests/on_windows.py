@@ -93,6 +93,7 @@ def keep_to_itself(cores):
         sys.exit(f"no job for the tests: {ctypes.get_last_error()}")
 
 
+LONGEST_FIRST = ["crates/dream/edits", "crates/dream/programs", "crates/dream/promises", "crates/dream/mistakes", "crates/dream/packages", "crates/prove/dream_prove", "crates/dream/dreamfront", "crates/dream/small", "crates/sema/dream_sema", "crates/dream/spineless", "crates/dream/trusted", "crates/dream/debugging", "crates/dream/apps"]
 NEEDS_NODE = {"crates/dream/waiting", "crates/dream/wasm", "crates/dream/web", "crates/wasm/fuzz", "crates/wasm/modules", "crates/wasm/relaxed"}
 
 
@@ -158,7 +159,8 @@ def run(tree, only, cores, at_once, limit, out, with_screen, more):
     results, start = [], time.time()
     left_out = [] if shutil.which("node") else sorted({f"{t['crate']}/{t['name']}" for t in chosen} & NEEDS_NODE)
     chosen = [t for t in chosen if f"{t['crate']}/{t['name']}" not in left_out]
-    chosen.sort(key=lambda t: t["crate"] != "crates/dream")
+    first = {name: i for i, name in enumerate(LONGEST_FIRST)}
+    chosen.sort(key=lambda t: (first.get(f"{t['crate']}/{t['name']}", len(first)), t["crate"] != "crates/dream"))
     beside_each_other = concurrent.futures.ThreadPoolExecutor(at_once)
     for r in (f.result() for f in concurrent.futures.as_completed([beside_each_other.submit(run_one, tree, test, cores, limit, more, environment, out) for test in chosen])):
         results.append(r)
