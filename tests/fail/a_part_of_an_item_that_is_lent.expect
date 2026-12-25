@@ -27,12 +27,6 @@ error[E0502]: `s` points into something that has changed
    |                       ^
    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
-warning[W0250]: this arm can never match: the arms before it handle every such value
-  --> tests/fail/a_part_of_an_item_that_is_lent.dream:38:9
-   |
-38 |         (mut a @ Some(mut s), _) => {
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^
-
 error[E0502]: `s` points into something that has changed
   --> tests/fail/a_part_of_an_item_that_is_lent.dream:40:27
    |
@@ -126,4 +120,4 @@ error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be mo
     |                     ^^^^^
     = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
 
-14 errors, 1 warning; `dream explain E0506` tells more
+14 errors; `dream explain E0506` tells more

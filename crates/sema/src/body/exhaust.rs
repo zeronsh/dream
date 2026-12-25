@@ -68,14 +68,14 @@ impl<'a> Coverer<'a> {
             PatKind::Tuple(ps) => self.b.pat_lists[ps].iter().all(|p| self.irrefutable(*p)),
             PatKind::Seq { before, rest, has_rest, after } => {
                 let n = (before.len() + after.len()) as i128;
-                let fits = match unview(q.ty).kind() {
+                let fits = match bare(q.ty).kind() {
                     TyKind::Array(_, len) => len.as_const().is_none_or(|l| l == n || has_rest && l > n) && (len.as_const().is_some() || n == 0 && has_rest),
                     _ => n == 0 && has_rest,
                 };
                 fits && self.irrefutable(rest) && self.b.pat_lists[before].iter().chain(&self.b.pat_lists[after]).all(|p| self.irrefutable(*p))
             }
             PatKind::Variant { fields, .. } => {
-                let one = unview(q.ty).as_adt().is_some_and(|(d, _)| self.p.adts[&d].variants.len() == 1);
+                let one = bare(q.ty).as_adt().is_some_and(|(d, _)| self.p.adts[&d].variants.len() == 1);
                 one && self.b.field_pats[fields].iter().all(|f| self.irrefutable(f.1))
             }
             PatKind::ErrorCase { pat, .. } => matches!(q.ty.kind(), TyKind::ErrorSet([_])) && self.irrefutable(pat),
@@ -102,7 +102,7 @@ impl<'a> Coverer<'a> {
     }
 
     pub fn arms(&mut self, arms: &[Arm], ty: Ty) -> (Gap, Vec<usize>) {
-        let ty = ty.erase_views();
+        let ty = bare(ty);
         if self.quick(arms, ty).is_some() {
             return (Gap::None, vec![]);
         }
@@ -148,7 +148,7 @@ impl<'a> Coverer<'a> {
         }
         let s = self.shape(p);
         self.useful = vec![false];
-        let w = self.uncovered(vec![Row { arm: 0, guarded: false, todo: vec![&s] }], &[self.b.pats[p].ty.erase_views()]);
+        let w = self.uncovered(vec![Row { arm: 0, guarded: false, todo: vec![&s] }], &[bare(self.b.pats[p].ty)]);
         match w {
             _ if self.work >= MOST_WORK => Gap::TooComplex,
             Some(w) => Gap::Witness(w),
@@ -196,11 +196,11 @@ impl<'a> Coverer<'a> {
                 }
             }
             PatKind::Variant { variant, fields } => {
-                let n = unview(q.ty).as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[variant as usize].fields.len());
+                let n = bare(q.ty).as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[variant as usize].fields.len());
                 Shape::Ctor(Ctor::Variant(variant), self.fill(n, fields))
             }
             PatKind::Struct { fields } => {
-                let n = unview(q.ty).as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[0].fields.len());
+                let n = bare(q.ty).as_adt().map_or(0, |(d, _)| self.p.adts[&d].variants[0].fields.len());
                 Shape::Ctor(Ctor::Whole, self.fill(n, fields))
             }
             PatKind::Tuple(ps) => Shape::Ctor(Ctor::Whole, all(&self.b.pat_lists[ps])),
@@ -222,11 +222,11 @@ impl<'a> Coverer<'a> {
         match (c, ty.kind()) {
             (Ctor::Variant(_) | Ctor::Whole, TyKind::Adt(d, args)) => {
                 let i = if let Ctor::Variant(i) = c { i as usize } else { 0 };
-                self.p.adts[&d].variants[i].fields.iter().map(|f| crate::resolve::normalize(self.p, f.ty.subst(args)).erase_views()).collect()
+                self.p.adts[&d].variants[i].fields.iter().map(|f| bare(crate::resolve::normalize(self.p, f.ty.subst(args)))).collect()
             }
-            (Ctor::Whole, TyKind::Tuple(ts)) => ts.to_vec(),
+            (Ctor::Whole, TyKind::Tuple(ts)) => ts.iter().map(|t| bare(*t)).collect(),
             (Ctor::Error(t), _) => vec![t],
-            (Ctor::Len(n) | Ctor::AtLeast(n), _) => vec![element(ty); n as usize],
+            (Ctor::Len(n) | Ctor::AtLeast(n), _) => vec![bare(element(ty)); n as usize],
             _ => vec![],
         }
     }
@@ -542,6 +542,9 @@ fn bounds(ty: Ty) -> (i128, i128) {
         _ => (i64::MIN as i128, i64::MAX as i128),
     }
 }
-fn unview(t: Ty) -> Ty {
-    if let TyKind::View(x) = t.kind() { x } else { t }
+fn bare(t: Ty) -> Ty {
+    match t.erase_views().kind() {
+        TyKind::MutRef(x) => bare(x),
+        _ => t.erase_views(),
+    }
 }

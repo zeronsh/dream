@@ -494,6 +494,9 @@ fn rejects_missing_cases() {
         ("fn f(x: [i32]) -> i32 { match x { [] => 1, [a] => a } }", &[("E0250", 1, "[_, _, ..]")]),
         ("fn f(o: Option<i32>) -> i32 { match o { _ => 1, None => 2 } }", &[("W0250", 1, "")]),
         ("fn f(o: (bool, bool)) -> i32 { match o { (true, _) => 1, (_, true) => 2 } }", &[("E0250", 1, "`(false, false)`")]),
+        ("fn f(o: Option<mut Option<i32>>) -> i32 { match o { Some(Some(_)) => 1, None => 2 } }", &[("E0250", 1, "`Some(None)`")]),
+        ("fn f(o: Option<mut Option<i32>>) -> i32 { match o { Some(Some(1)) => 1, Some(None) => 3, None => 2 } }", &[("E0250", 1, "`Some(Some(")]),
+        ("fn f(o: (mut Option<bool>, bool)) -> i32 { match o { (Some(true), _) => 1, (None, _) => 2 } }", &[("E0250", 1, "`(Some(false), _)`")]),
     ]);
 }
 
