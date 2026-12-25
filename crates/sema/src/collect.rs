@@ -283,6 +283,10 @@ impl<'a> Collector<'a> {
         if of_c(sym::FOREIGN) || of_c(sym::C_OWN) {
             self.foreign(a, it, parent);
         }
+        if of_c(sym::OF_ASM) && !in_std && !trusts {
+            let d = Diag::error("E0716", it.name.span, "only a module that begins with the line `@trusted` may have functions of assembly");
+            self.complain(DefId::NONE, d.note("nobody checks what the instructions mean: put them into a module of its own whose public functions cannot be used wrongly"));
+        }
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
