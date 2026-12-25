@@ -717,8 +717,6 @@ pub fn cover_table() -> ptr<usize>
 
 @intrinsic("powers_table")
 pub fn powers_table() -> ptr<u64>
-    ensures lasting(result, 1334)
-    ensures ready(result, 1334)
 
 @intrinsic("switch_stack")
 pub fn switch_stack(save: ptr<usize>, to: usize, arg: usize) -> usize

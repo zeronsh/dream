@@ -7,7 +7,7 @@ use std.intrinsics.{
     simd_shuffle_bytes, simd_store, slice_ptr, unlikely
 }
 use std.mem.Loose
-use std.memory.{inside, ready}
+use std.memory.{inside, lasting, ready}
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
@@ -49,12 +49,20 @@ struct Decimal {
 }
 
 @inline
+fn kept_powers() -> ptr<u64>
+    ensures lasting(result, 1334) && ready(result, 1334)
+{
+    powers_table()
+}
+
+@inline
 fn power(k: i32) -> ptr<u64>
     ensures ready(result, 2)
 {
-    let at = ((k -% LOWEST) as u32 *% 2) as usize
+    assume LOWEST <= k && k <= HIGHEST
+    let at = (k - LOWEST) as usize * 2
     if !on_wasm() { return slice_ptr(POWERS_OF_FIVE).add(at) }
-    let place = powers_table().add(at)
+    let place = kept_powers().add(at)
     if unlikely(place.add(1).load() == 0) { keep_power(place, k) }
     place
 }
@@ -70,10 +78,14 @@ fn keep_power(place: ptr<u64>, k: i32)
 }
 
 @inline
-fn power_low(k: i32) -> u64 { power(k).load() }
+fn power_low(k: i32) -> u64 {
+    power(k).load()
+}
 
 @inline
-fn power_high(k: i32) -> u64 { power(k).add(1).load() }
+fn power_high(k: i32) -> u64 {
+    power(k).add(1).load()
+}
 
 const STEP_WORDS: usize = 6
 

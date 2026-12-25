@@ -245,13 +245,14 @@ fn append(text: str) {
 @noinline
 fn append_few(bytes: u32) {
     var out = Fmt.of_thread()
-    var (to, rest) = (out.tail(), bytes)
-    while rest != 0 {
-        to.store(rest as u8)
-        to = to.add(1)
+    let to = out.tail()
+    var (n, rest) = (0usize, bytes)
+    while rest != 0 && n < 4 {
+        to.add(n).store(rest as u8)
+        n += 1
         rest >>= 8
     }
-    out.advance_to(to)
+    out.advance_to(to.add(n))
 }
 
 @inline

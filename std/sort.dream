@@ -614,7 +614,7 @@ fn merge_runs<T, Q: Quick>(
             invariant top <= 66
         {
             top -= 1
-            let first = starts[top]
+            let first = min(starts[top], start)
             merge(p.add(first), start - first, next - first, space, less)
             length += start - first
             start = first
@@ -629,7 +629,7 @@ fn merge_runs<T, Q: Quick>(
         invariant start <= n && top <= 66
     {
         top -= 1
-        let first = starts[top]
+        let first = min(starts[top], start)
         merge(p.add(first), start - first, n - first, space, less)
         start = first
     }
@@ -2004,16 +2004,18 @@ fn sort_placed(p: ptr<Held<Placed>>, n: usize)
 }
 
 @inline
-fn put_in_places<T, W>(p: ptr<Held<T>>, n: usize, words: usize, place: fn(W) -> usize)
+fn put_in_places<T>(p: ptr<Held<T>>, n: usize, place: fn(usize) -> usize)
     requires lent(p, n)
 {
-    let line = max(align_of<T>(), 64)
-    let sorted = (words +% n *% size_of<W>() +% (line - 1)) & ~(line - 1)
-    for i in 0..n {
-        let from = nth<Held<T>>(p.address(), place(nth<W>(words, i).load()))
-        nth<Held<T>>(sorted, i).store(from.load())
+    let nothing = dangling<Held<T>>()
+    let space = borrow_space(nothing, 0, n, false)
+    defer { space.end(nothing, true) }
+    for i in 0..n
+        invariant ready(space.at, i)
+    {
+        space.at.add(i).store(nth<Held<T>>(p.address(), place(i)).load())
     }
-    for i in 0..n { p.add(i).store(nth<Held<T>>(sorted, i).load()) }
+    for i in 0..n { p.add(i).store(space.at.add(i).load()) }
 }
 
 fn sort_by_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
@@ -2023,32 +2025,60 @@ fn sort_by_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
     if n <= TINY { return insert_tail(p, 1, n, less) }
     if run_length(p, n, less) >= n { return }
-    let nothing = dangling<Held<Placed>>()
-    let line = max(align_of<T>(), 64)
-    let copies = (n * size_of<T>() + line).div_ceil(size_of<Placed>())
-    let space = borrow_space(nothing, 0, n + copies, false)
+    if !sort_by_short_places(p, n, order) { sort_by_wide_places(p, n, order) }
+}
+
+@inline
+fn sort_by_short_places<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let nothing = dangling<Held<u64>>()
+    let space = borrow_space(nothing, 0, n, false)
     defer { space.end(nothing, true) }
-    let words = space.at.address()
-    var is_wide = false
-    for i in 0..n {
+    var seen = 0u64
+    for i in 0..n
+        invariant ready(space.at, i)
+    {
         let key = order_number(p.add(i).peek().it, order)
-        if key >> 32 != 0 {
-            is_wide = true
-            break
-        }
-        nth<u64>(words, i).store(key << 32 | i as u64)
+        seen |= key
+        space.at.add(i).store(Held { it: key << 32 | i as u64 })
     }
-    if is_wide {
-        for i in 0..n {
-            let key = order_number(p.add(i).peek().it, order)
-            nth<Placed>(words, i).store(Placed { key, place: i })
-        }
-        sort_placed(space.at, n)
-        put_in_places(p, n, words, |x: Placed| x.place)
-    } else {
-        sort_keys(int_to_ptr<Held<u64>>(words), n)
-        put_in_places(p, n, words, |x: u64| x as u32 as usize)
+    let is_short = seen >> 32 == 0
+    if is_short {
+        sort_keys(space.at, n)
+        let words = space.at.address()
+        put_in_places(p, n, |i| nth<u64>(words, i).load() as u32 as usize)
     }
+    is_short
+}
+
+@inline
+fn sort_by_wide_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let nothing = dangling<Held<Placed>>()
+    let space = borrow_space(nothing, 0, n, false)
+    defer { space.end(nothing, true) }
+    for i in 0..n
+        invariant ready(space.at, i)
+    {
+        let key = order_number(p.add(i).peek().it, order)
+        space.at.add(i).store(Held { it: Placed { key, place: i } })
+    }
+    sort_placed(space.at, n)
+    let words = space.at.address()
+    put_in_places(p, n, |i| nth<Placed>(words, i).load().place)
+}
+
+@inline
+fn sort_as<T, K: Ord>(p: ptr<Held<T>>, n: usize)
+    requires size_of<K>() == size_of<T>()
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    sort_keys(p.cast<Held<K>>(), n)
 }
 
 fn sort_as_keys<T, F>(p: ptr<Held<T>>, n: usize, order: F)
@@ -2066,22 +2096,36 @@ fn sort_as_keys<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     let is_float = (order_number(p.peek().it, order) ^ flip) & 1 == 0
     p.store(first)
     let raw = |key: u64| folded_bits<T>(key ^ flip, is_float)
-    if size_of<T>() == 8 {
-        if flip == 0 && !is_float { return sort_keys(p.cast<Held<u64>>(), n) }
-        for i in 0..n { nth<u64>(start, i).store(order_number(p.add(i).peek().it, order)) }
-        sort_keys(p.cast<Held<u64>>(), n)
+    let is_plain = flip == 0 && !is_float
+    if size_of<T>() == size_of<u64>() {
+        if !is_plain {
+            for i in 0..n { nth<u64>(start, i).store(order_number(p.add(i).peek().it, order)) }
+        }
+        sort_as<T, u64>(p, n)
+        if is_plain { return }
         for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u64>(start, i).load())) }
-        return
+    } else if size_of<T>() == size_of<u32>() {
+        if !is_plain {
+            for i in 0..n {
+                nth<u32>(start, i).store(order_number(p.add(i).peek().it, order) as u32)
+            }
+        }
+        sort_as<T, u32>(p, n)
+        if is_plain { return }
+        for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u32>(start, i).load() as u64)) }
+    } else {
+        let nothing = dangling<Held<u32>>()
+        let space = borrow_space(nothing, 0, n, false)
+        defer { space.end(nothing, true) }
+        for i in 0..n
+            invariant ready(space.at, i)
+        {
+            space.at.add(i).store(Held { it: order_number(p.add(i).peek().it, order) as u32 })
+        }
+        sort_keys(space.at, n)
+        let words = space.at.address()
+        for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u32>(words, i).load() as u64)) }
     }
-    if size_of<T>() == 4 && flip == 0 && !is_float { return sort_keys(p.cast<Held<u32>>(), n) }
-    let nothing = dangling<Held<u32>>()
-    let space = borrow_space(nothing, 0, if size_of<T>() == 4 { 0 } else { n }, false)
-    defer { space.end(nothing, true) }
-    let keys = if size_of<T>() == 4 { p.cast<Held<u32>>() } else { space.at }
-    let words = keys.address()
-    for i in 0..n { nth<u32>(words, i).store(order_number(p.add(i).peek().it, order) as u32) }
-    sort_keys(keys, n)
-    for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u32>(words, i).load() as u64)) }
 }
 
 @inline
