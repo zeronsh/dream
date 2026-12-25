@@ -208,7 +208,8 @@ impl Import {
                     let mut passed = names.clone();
                     let before = self.given.iter().take(*user).filter(|g| !matches!(g.1, Given::User(_))).count();
                     passed.insert(before.min(passed.len()), format!("user{user}"));
-                    format!("({}) => d.table.get({name})({})", names.join(", "), passed.join(", "))
+                    passed.insert(0, name.clone());
+                    format!("({}) => d.back_in({})", names.join(", "), passed.join(", "))
                 }
                 Given::User(_) => return None,
             })
@@ -220,8 +221,8 @@ impl Import {
         let body = match (self.waits, self.throws) {
             (true, _) => format!("d.later(ticket, {}, () => {call})", self.throws),
             (false, true) => format!("d.tried(() => {call})"),
-            (false, false) if self.answers == Kind::Nothing => format!("{{ {call} }}"),
-            (false, false) => call,
+            (false, false) if self.answers == Kind::Nothing => format!("{{ {call}\n      d.still() }}"),
+            (false, false) => format!("d.still({call})"),
         };
         _ = writeln!(out, "    {:?}: ({}) => {body},", self.symbol, self.takes().join(", "));
     }
@@ -259,7 +260,7 @@ impl Export {
     }
     fn write_plain(&self, params: &str, call: &str, out: &mut String) {
         let answer = if self.answers == Kind::Nothing { call.to_owned() } else { format!("return {}", self.answers.from_dream(call)) };
-        _ = writeln!(out, "  app[{:?}] = ({params}) => {{\n    if (d.broken) throw d.broken\n    try {{\n      {answer}\n    }} catch (problem) {{\n      throw d.breaks(problem)\n    }}\n  }}", self.symbol);
+        _ = writeln!(out, "  app[{:?}] = ({params}) => {{\n    d.still()\n    try {{\n      {answer}\n    }} catch (problem) {{\n      throw d.breaks(problem)\n    }}\n  }}", self.symbol);
     }
     fn write(&self, at: usize, out: &mut String) {
         _ = writeln!(out, "  const f{at} = d.exports[{:?}]", self.symbol);
@@ -269,7 +270,7 @@ impl Export {
             let passed: Vec<String> = self.given.iter().map(|(name, kind, _)| if *kind == Kind::Truth { format!("{name} ? 1 : 0") } else { name.clone() }).collect();
             return self.write_plain(&params, &format!("f{at}({})", passed.join(", ")), out);
         }
-        _ = writeln!(out, "  app[{:?}] = ({params}) => {{\n    if (d.broken) throw d.broken\n    const room$ = d.room, used$ = d.used", self.symbol);
+        _ = writeln!(out, "  app[{:?}] = ({params}) => {{\n    d.still()\n    const room$ = d.room, used$ = d.used", self.symbol);
         if self.fails {
             out.push_str("    const failure$ = d.failure\n    d.failure = null\n");
         }
