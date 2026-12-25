@@ -14,6 +14,7 @@ wasi tests/run/a_scope_of_threads_is_passed_on.dream: threads
 wasi tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move between cores
 wasi tests/run/a_thread_beside_a_callback_that_fails.dream: threads
 wasi tests/run/a_thread_reads_a_text_while_an_earlier_task_is_waited_for.dream: threads
+wasi tests/run/checks_side_by_side.dream: Proc
 wasi tests/run/child_after_closed_input.dream: Proc
 wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
