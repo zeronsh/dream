@@ -29,7 +29,7 @@ impl Table {
 
     fn protect(mut self, at: usize)
         requires at < self.words.len && all_fine(self)
-        ensures same_but(self, old(self), at)
+        ensures same_but(self, old(self), at) && self.words[at] & WRITE == 0
     {
         ghost let was = self
         let w = self.words[at]

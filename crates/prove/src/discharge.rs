@@ -125,6 +125,7 @@ const MOST_SIDES: usize = 4096;
 const JOINS_LOOKED_AT: usize = 64;
 const JOINS_IN_JOINS: usize = 32;
 const SOLVER_CHECKS: u32 = 48;
+const MORE_FOR_MASKS: u64 = 10;
 const MOST_CASES: u32 = 5;
 const SPLIT_AFTER: u64 = 100_000;
 const SOLVER_MISSES: u32 = 12;
@@ -757,7 +758,7 @@ impl Engine {
         }
         let layered = o.layered;
         let split = facts.last().filter(|_| more > 0).and_then(|goal| undecided(&o.ar, *goal));
-        let (mut found, mut has_steps) = (Verdict::Exhausted, false);
+        let (mut found, mut has_steps, mut was_cut) = (Verdict::Exhausted, false, None);
         let ways = if layered { &[Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, limits, Limits::DEEP, Limits::NEAR][..] } else { &[Limits::LIKE, Limits::DEEP, Limits::NEAR, limits] };
         for &way in ways.iter().filter(|l| !(bare && **l == Limits::BARE)) {
             if way.depth > Limits::LIKE.depth
@@ -790,6 +791,9 @@ impl Engine {
             let (goes_farther, steps) = self.goes_farther(o);
             has_steps |= steps;
             let ends = matches!(verdict, Verdict::Unknown(_)) && !goes_farther;
+            if self.solver.cut_in_masks {
+                was_cut.get_or_insert(way);
+            }
             if ends || way == limits {
                 found = verdict;
             }
@@ -802,6 +806,11 @@ impl Engine {
             if matches!(verdict, Verdict::Unsat) || matches!(verdict, Verdict::Unknown(_)) && !self.goes_farther(o).0 {
                 return verdict;
             }
+        }
+        if let Some(way) = was_cut
+            && matches!(self.attempt(o, facts, Limits { work: (MORE_FOR_MASKS * way.work).min(Limits::PART.work.max(way.work)), ..way }), Verdict::Unsat)
+        {
+            return Verdict::Unsat;
         }
         found
     }

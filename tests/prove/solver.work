@@ -22,7 +22,7 @@ calls 3620
 calls_in_places 922
 calls_that_overflow 1524434
 changes_while_compiling 4183
-claims_that_name_functions_with_checks 58336
+claims_that_name_functions_with_checks 314294
 closures_that_change 1522
 constant_parameters_of_other_types 0
 contracts_behind_addresses 1692
@@ -35,15 +35,15 @@ false_after_a_change_in_a_closure 15019
 false_after_a_look_at_what_a_closure_holds 4555
 false_after_std_was_called 9406
 false_after_the_only_way_out 1189
-false_bits_that_add_up 3837
-false_calls_in_places 4003
-false_changes 8823
+false_bits_that_add_up 4373
+false_calls_in_places 4009
+false_changes 8837
 false_choices_bits_and_places 6074
-false_numbers_lists_and_variants 3733
+false_numbers_lists_and_variants 4386
 false_products 47027646
 false_quotients_and_bits 2360
 false_segments 36198614
-functions_that_check_something 9772
+functions_that_check_something 10161
 ghosts_with_invariants 14971
 hidden 16533
 induction 50589743
@@ -59,6 +59,7 @@ lists_of_other_numbers 4239054
 loops 560946
 loops_change_vectors_in_fields 82
 many_invariants_in_a_loop 11240
+masks_of_one_word 140222
 names_in_laws 7721
 numbers_that_fit_no_word 89387
 on_another_path 3170
@@ -76,7 +77,7 @@ sampled 164
 segments 110672
 services 1301
 single_bits 44020
-tables_of_pages 41078
+tables_of_pages 38480
 texts_in_patterns 2330
 the_lowest_of_a_set_of_bits 4575
 towards_the_end 917
@@ -87,5 +88,5 @@ what_a_box_holds 3608
 what_a_caught_failure_brings_out 2863
 what_exists 5423
 what_exists_in_a_value 11619
-words_of_a_map 101777
+words_of_a_map 104704
 writes_in_a_row 48759943

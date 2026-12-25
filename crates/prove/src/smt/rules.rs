@@ -1,4 +1,4 @@
-use crate::term::{Arena, K, Op, Sort, T, int_bounds, int_ty_of};
+use crate::term::{Arena, K, Op, Sort, T, end_of, int_bounds, int_ty_of};
 
 pub const WRAP_QUOTIENT: u64 = u64::MAX;
 
@@ -27,6 +27,9 @@ pub enum Rule {
     OrAbove(T, bool),
     OrBelow(T),
     Joined(T, bool),
+    Runs(T),
+    RunsAbove(T, T),
+    RunFits(T, T, bool),
     XorBelow(T),
     Bit(T, T, u8),
     Masked(T, bool, bool),
@@ -150,6 +153,52 @@ impl Rule {
 pub fn bit_of(ar: &Arena, t: T) -> Option<(T, T)> {
     let ok = ar.op(t) == Op::Div && ar.as_int(ar.arg(t, 1)) == Some(2) && ar.op(ar.arg(t, 0)) == Op::Shr;
     ok.then(|| (ar.arg(ar.arg(t, 0), 0), ar.arg(ar.arg(t, 0), 1)))
+}
+pub fn kept_of(ar: &Arena, t: T) -> Option<(T, i128, i128)> {
+    if ar.op(t) == Op::Lin {
+        let l = ar.lin(t);
+        let [(part, by)] = l.v[..] else { return None };
+        let (x, at) = part_at(ar, part)?;
+        let most = ar.range(x).1;
+        return (l.k == 0 && by == 1 << at && most < 1 << 100).then(|| (x, end_of(most) - 1 & !(by - 1), 0));
+    }
+    if !matches!(ar.op(t), Op::BitAnd | Op::BitOr) {
+        return None;
+    }
+    let (x, k) = (ar.arg(t, 0), ar.as_int(ar.arg(t, 1)).filter(|k| (0..1 << 100).contains(k))?);
+    let (least, most) = ar.range(x);
+    if ar.op(t) == Op::BitAnd {
+        return (least >= 0).then_some((x, k, 0));
+    }
+    (least >= 0 && most < 1 << 100).then(|| (x, end_of(most) - 1 & !k, k))
+}
+pub fn left_of(ar: &Arena, u: T) -> Option<(T, T, i128)> {
+    if ar.op(u) != Op::Lin || ar.args(u).len() != 2 {
+        return None;
+    }
+    let l = ar.lin(u);
+    let (part, by) = *l.v.iter().find(|x| x.1 != 1)?;
+    let (left, _) = *l.v.iter().find(|x| x.1 == 1)?;
+    let (whole, at) = part_at(ar, part)?;
+    (l.k == 0 && by == 1 << at && ar.range(left).0 >= 0).then_some((left, whole, by - 1))
+}
+pub fn part_at(ar: &Arena, t: T) -> Option<(T, u32)> {
+    let d = (ar.op(t) == Op::Div).then(|| ar.as_int(ar.arg(t, 1))).flatten()?;
+    (d > 1 && d < 1 << 100 && d.count_ones() == 1 && ar.range(ar.arg(t, 0)).0 >= 0).then(|| (ar.arg(t, 0), d.trailing_zeros()))
+}
+pub fn ends_of_runs(mask: i128) -> i128 {
+    mask ^ mask << 1
+}
+fn kept_from(ar: &mut Arena, (x, mask, more): (T, i128, i128), from: u32) -> T {
+    let mask = mask >> from;
+    let mut sum = ar.int(more >> from);
+    for at in (0..127).filter(|at| ends_of_runs(mask) >> at & 1 == 1) {
+        let end = ar.int(1 << (at + from));
+        let part = ar.div(x, end);
+        let part = ar.scale(if mask >> at & 1 == 1 { 1 << at } else { -(1 << at) }, part);
+        sum = ar.add(sum, part);
+    }
+    sum
 }
 pub fn one_shifted(ar: &Arena, u: T) -> bool {
     ar.op(u) == Op::Shl && ar.as_int(ar.arg(u, 0)) == Some(1)
@@ -314,6 +363,39 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             };
             let both = b.ar.add(high, low);
             b.when_nonneg(low).when_lt(low, end).eq(t, both);
+        }
+        Rule::Runs(t) => {
+            let Some(kept) = kept_of(b.ar, t) else { return vec![Arena::TRUE] };
+            let runs = kept_from(b.ar, kept, 0);
+            b.eq(t, runs);
+        }
+        Rule::RunsAbove(t, u) => {
+            let Some((x, at)) = part_at(b.ar, t) else { return vec![Arena::TRUE] };
+            let (is, kept) = match left_of(b.ar, u) {
+                Some((left, whole, mask)) if left == x => (whole, Some((whole, mask, 0))),
+                _ => (x, kept_of(b.ar, u)),
+            };
+            let Some(kept) = kept else { return vec![Arena::TRUE] };
+            let runs = kept_from(b.ar, kept, at);
+            let same = b.ar.eq_raw(is, u);
+            b.unless(same).eq(t, runs);
+        }
+        Rule::RunFits(low, high, above) => {
+            let Some((x, to)) = part_at(b.ar, high) else { return vec![Arena::TRUE] };
+            let from = match part_at(b.ar, low) {
+                Some((y, from)) if x == y && from < to => from,
+                _ if low == x => 0,
+                _ => return vec![Arena::TRUE],
+            };
+            let end = 1 << (to - from);
+            let below = b.ar.combine(low, -end, high);
+            if above {
+                let most = b.k(end - 1);
+                b.le(below, most);
+            } else {
+                let zero = b.k(0);
+                b.le(zero, below);
+            }
         }
         Rule::Bit(half, u, part) => {
             let Some((w, j)) = bit_of(b.ar, half) else { return vec![Arena::TRUE] };

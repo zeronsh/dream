@@ -87,6 +87,29 @@ impl Gen {
         }
         self.ar.and(&said)
     }
+    fn masks_of_a_word(&mut self) -> T {
+        let (x, y) = (self.ints[3], self.ints[4]);
+        let kept = self.r.below(8) as u32 + 1;
+        let by = self.ar.int(if self.r.below(2) == 0 { (1 << kept) - 1 } else { 1 + self.r.below(254) as i128 });
+        let op = if self.r.below(3) == 0 { Op::BitOr } else { Op::BitAnd };
+        let part = self.ar.bit(op, x, by);
+        let mut said = vec![self.ar.eq(y, part)];
+        for _ in 0..3 {
+            let k = 1 + self.r.below(254) as i128;
+            let (word, mask, some) = (self.pick(&[x, y]), self.ar.int(k), self.ar.int(self.r.below(256) as i128 & k));
+            let part = self.ar.bit(Op::BitAnd, word, mask);
+            said.push(match self.r.below(4) {
+                0 => self.ar.eq(part, some),
+                1 => self.ar.le(part, some),
+                2 => self.ar.le(some, part),
+                _ => {
+                    let same = self.ar.eq(part, some);
+                    self.ar.not(same)
+                }
+            });
+        }
+        self.ar.and(&said)
+    }
     fn pick(&mut self, v: &[T]) -> T {
         v[self.r.below(v.len() as u64) as usize]
     }
@@ -590,6 +613,9 @@ fn judged_round(seed: u64) -> (Option<String>, Tally) {
     let mut facts: Vec<T> = (0..n).map(|_| g.formula(3)).collect();
     if seed.is_multiple_of(8) {
         facts.push(g.sum_of_wholes());
+    }
+    if seed % 8 == 4 {
+        facts = vec![g.masks_of_a_word()];
     }
     let small = Limits { conflicts: 100, rounds: 30, instances: 60, work: 50_000, nodes: 1000, depth: 2, large: true, steps: true, alike: false };
     let mut judge = Judge::default();

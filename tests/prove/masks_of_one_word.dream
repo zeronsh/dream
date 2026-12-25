@@ -1,0 +1,106 @@
+ghost fn one_field_of_two(bits: u32)
+    ensures bits & 0x1007 == 4 implies bits & 7 == 4
+{}
+
+ghost fn one_bit_of_three(bits: u32)
+    ensures bits & 4 != 0 implies bits & 7 != 2
+{}
+
+ghost fn without_its_sign(x: i32)
+    ensures (x ^ (x >> 31)) == (if x < 0 { ~x } else { x })
+{}
+
+ghost fn of_eight_bits(x: i8)
+    ensures (x ^ (x >> 7)) >= 0
+{}
+
+const KIND: u32 = 0x7
+const LEVEL: u32 = 0x18
+const SHIFTED: u32 = 0x20
+const WRITE: u32 = 0x40
+
+ghost fn fields(w: u32)
+    requires w & (LEVEL | SHIFTED) == 0x28
+    ensures w & LEVEL == 8
+    ensures w & SHIFTED != 0
+    ensures w & SHIFTED == SHIFTED
+{}
+
+ghost fn apart(w: u32)
+    requires w & LEVEL == 0x10
+    requires w & SHIFTED == 0
+    ensures w & (LEVEL | SHIFTED) == 0x10
+{}
+
+ghost fn cleared(w: u32)
+    ensures (w & ~WRITE) & WRITE == 0
+    ensures (w & ~WRITE) & KIND == w & KIND
+{}
+
+ghost fn set(w: u32)
+    ensures (w | WRITE) & WRITE == WRITE
+    ensures (w | WRITE) & LEVEL == w & LEVEL
+{}
+
+ghost fn high(w: u32)
+    requires w & 0xf0 == 0x10
+    ensures w / 16 != 0
+    ensures w >> 4 & 1 == 1
+{}
+
+ghost fn named(w: u32, v: u32)
+    requires v == w & ~WRITE
+    ensures v & WRITE == 0
+    ensures v & LEVEL == w & LEVEL
+{}
+
+const A: u64 = 0x0000_0000_0000_00ff
+const B: u64 = 0x0000_0000_00ff_ff00
+const C: u64 = 0x0000_ffff_0000_0000
+const D: u64 = 0x8000_0000_0000_0000
+
+ghost fn three(w: u64)
+    requires w & (A | B | C) == 0x0000_1234_0001_0002
+    ensures w & A == 2 && w & B == 0x1_0000 && w & C == 0x1234_0000_0000
+{}
+
+ghost fn back(w: u64)
+    requires w & A == 2 && w & B == 0x1_0000 && w & C == 0x1234_0000_0000
+    ensures w & (A | B | C) == 0x0000_1234_0001_0002
+{}
+
+ghost fn two_words(v: u64, w: u64)
+    requires v & (A | B) == w & (A | B)
+    ensures v & A == w & A
+    ensures v & 0x10 == w & 0x10
+{}
+
+ghost fn steps(w: u64, x: u64, y: u64)
+    requires x == w & ~D && y == x | 0x10
+    ensures y & D == 0
+    ensures y & B == w & B
+    ensures y & 0x10 == 0x10
+{}
+
+ghost fn false_other_bit(bits: u32)
+    ensures bits & 0x1007 == 4 implies bits & 15 == 4
+{}
+
+ghost fn false_two_bits(bits: u32)
+    ensures bits & 4 != 0 implies bits & 7 != 6
+{}
+
+ghost fn false_both_fields(w: u32)
+    requires w & (LEVEL | SHIFTED) != 0
+    ensures w & LEVEL != 0
+{}
+
+ghost fn false_sign(x: i32)
+    ensures (x ^ (x >> 30)) == (if x < 0 { ~x } else { x })
+{}
+
+ghost fn false_set(w: u32)
+    ensures (w | WRITE) & (WRITE | KIND) == WRITE
+{}
+
+fn main() {}

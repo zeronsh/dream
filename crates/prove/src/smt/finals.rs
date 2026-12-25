@@ -1,4 +1,4 @@
-use super::rules::{Rule, bit_of, bit_parts};
+use super::rules::{Rule, bit_of, bit_parts, ends_of_runs, kept_of, left_of, part_at};
 use super::sat::{Origin, Solver, Task};
 use crate::rat::Rat;
 use crate::term::{Arena, Op, Sort, T};
@@ -16,6 +16,15 @@ const NONLINEAR_PER_ROUND: usize = 6;
 const INSTANCES_PER_ROUND: usize = 48;
 const ALIKE_AT_MOST: usize = 40;
 const SPLITS_AT_FIRST: u32 = 8;
+const MASKS_OF_A_WORD: usize = 10;
+
+#[derive(Default)]
+struct Word {
+    kept: Vec<(T, u8)>,
+    parts: Vec<(T, u8)>,
+    is: Vec<T>,
+    ends: i128,
+}
 
 fn is_builder(op: Op) -> bool {
     matches!(op, Op::Mk | Op::Upd | Op::Store | Op::Sub | Op::Cat | Op::Rep | Op::Lit | Op::Str)
@@ -23,9 +32,10 @@ fn is_builder(op: Op) -> bool {
 
 impl Solver {
     pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
-        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 12] =
-            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::cuts_of_joined, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::casts, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX)];
-        for stage in stages {
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 13] =
+            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::cuts_of_joined, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::casts, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX), Solver::masks];
+        let begun: &[fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>] = if self.before_masks.is_some() { &[Solver::masks] } else { &[] };
+        for stage in begun.iter().chain(&stages) {
             let mut ls = stage(self, ar)?;
             ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
             if ls.is_empty() {
@@ -475,6 +485,83 @@ impl Solver {
         }
         out.truncate(12);
         out
+    }
+
+    fn masks(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut words: Vec<(T, Word)> = vec![];
+        if self.eg.by_op[Op::BitAnd as usize].is_empty() && self.eg.by_op[Op::BitOr as usize].is_empty() {
+            return Some(vec![]);
+        }
+        for op in [Op::BitAnd, Op::BitOr, Op::Lin] {
+            for &n in &self.eg.by_op[op as usize] {
+                let (t, g) = (self.eg.nodes[n as usize].t, self.node_gen[n as usize]);
+                let Some((x, mask, _)) = kept_of(ar, t).filter(|_| g <= 2) else { continue };
+                let at = words.iter().position(|w| w.0 == x).unwrap_or_else(|| {
+                    words.push((x, Word::default()));
+                    words.len() - 1
+                });
+                let w = &mut words[at].1;
+                if w.kept.len() < MASKS_OF_A_WORD {
+                    w.kept.push((t, g));
+                    w.ends |= ends_of_runs(mask);
+                }
+            }
+        }
+        let lefts: Vec<(T, T)> = self.eg.by_op[Op::Lin as usize].iter().map(|&n| self.eg.nodes[n as usize].t).filter_map(|u| left_of(ar, u).filter(|l| self.eg.root_of(l.1) == self.eg.root_of(u)).map(|l| (l.0, u))).collect();
+        for &n in &self.eg.by_op[Op::Div as usize] {
+            let (t, g) = (self.eg.nodes[n as usize].t, self.node_gen[n as usize]);
+            let Some((x, at)) = part_at(ar, t).filter(|_| g <= 2) else { continue };
+            let is_other = |w: &(T, Word)| w.1.kept.iter().any(|k| self.eg.root_of(k.0) == self.eg.root_of(x));
+            let i = match words.iter().position(|w| w.0 == x) {
+                Some(i) => i,
+                None if words.iter().any(is_other) || lefts.iter().any(|l| l.0 == x) => {
+                    words.push((x, Word::default()));
+                    words.len() - 1
+                }
+                None => continue,
+            };
+            words[i].1.parts.push((t, g));
+            words[i].1.ends |= 1 << at;
+        }
+        for i in 0..words.len() {
+            let x = words[i].0;
+            words[i].1.is = words.iter().flat_map(|w| &w.1.kept).map(|k| k.0).filter(|k| *k != x && self.eg.root_of(*k) == self.eg.root_of(x)).chain(lefts.iter().filter(|l| l.0 == x).map(|l| l.1)).take(2).collect();
+        }
+        words.sort_unstable_by_key(|w| std::cmp::Reverse(w.0));
+        let mut out = vec![];
+        for (x, w) in &words {
+            let value = self.whole_value(ar, *x);
+            let is = |t: T, v: Option<i128>| v.is_some() && self.whole_value(ar, t) == v;
+            let fine = w.kept.iter().all(|k| kept_of(ar, k.0).is_some_and(|(_, mask, more)| is(k.0, value.map(|v| v & mask | more)))) && w.parts.iter().all(|p| part_at(ar, p.0).is_some_and(|(_, at)| is(p.0, value.map(|v| v >> at))));
+            if fine {
+                continue;
+            }
+            let g = w.kept.iter().chain(&w.parts).map(|k| k.1).max().unwrap_or(0);
+            out.extend(w.kept.iter().map(|k| Lemma::Rule(Rule::Runs(k.0), k.1)));
+            out.extend(w.is.iter().map(|u| Lemma::Rule(Rule::Runs(*u), g)));
+            let mut low = *x;
+            for at in (1..100).filter(|at| w.ends >> at & 1 == 1) {
+                let end = ar.int(1 << at);
+                let part = ar.div(*x, end);
+                if part_at(ar, part).is_none() {
+                    break;
+                }
+                out.extend([false, true].map(|above| Lemma::Rule(Rule::RunFits(low, part, above), g)));
+                out.extend(w.is.iter().map(|u| Lemma::Rule(Rule::RunsAbove(part, *u), g)));
+                low = part;
+            }
+            out.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
+            if !out.is_empty() {
+                break;
+            }
+        }
+        if !out.is_empty() {
+            self.masks_begin(ar);
+        }
+        Some(out)
+    }
+    fn whole_value(&self, ar: &Arena, t: T) -> Option<i128> {
+        self.arith_value(ar, t).filter(|v| v.is_int()).and_then(|v| v.floor())
     }
 
     fn casts(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {

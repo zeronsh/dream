@@ -7,6 +7,9 @@ newtype_index!(pub struct T, "t");
 pub const INF: i128 = i128::MAX;
 pub const NEG_INF: i128 = i128::MIN;
 
+pub fn end_of(mask: i128) -> i128 {
+    1 << (128 - mask.leading_zeros())
+}
 pub fn is_low_mask(k: i128) -> bool {
     k > 0 && k < INF && (k + 1) & k == 0
 }
@@ -897,6 +900,16 @@ impl Arena {
         if let Some(q) = self.part_of_wrapped(a, b) {
             return q;
         }
+        if self.op(a) == Op::BitOr
+            && let (Some(c), Some(d)) = (self.as_int(self.arg(a, 1)), self.as_int(b))
+            && d > 1
+            && d.count_ones() == 1
+            && c >= 0
+            && self.range(self.arg(a, 0)).0 >= 0
+        {
+            let (x, c) = (self.div(self.arg(a, 0), b), self.int(c / d));
+            return self.bit(Op::BitOr, x, c);
+        }
         let (ra, rb) = (self.range(a), self.range(b));
         let (mut lo, mut hi) = (NEG_INF, INF);
         if rb.0 > 0 {
@@ -1114,6 +1127,19 @@ impl Arena {
                     let rest = self.bit(op, a, low);
                     return self.combine(a, -1, rest);
                 }
+                Op::BitAnd if k > 0 && k < 1 << 100 && self.op(a) == Op::Lin && self.lin(a).v.iter().any(|x| x.1 % end_of(k) == 0) => {
+                    let mut l = self.lin(a);
+                    l.v.retain(|x| x.1 % end_of(k) != 0);
+                    l.k = l.k.rem_euclid(end_of(k));
+                    let a = self.mk_lin(&l);
+                    return self.bit(op, a, b);
+                }
+                Op::BitAnd if k > 0 && self.op(a) == Op::BitOr && self.as_int(self.arg(a, 1)).is_some_and(|c| c >= 0) => {
+                    let (x, c) = (self.arg(a, 0), self.as_int(self.arg(a, 1)).unwrap());
+                    let left = self.int(k & !c);
+                    let kept = self.bit(op, x, left);
+                    return self.add_k(kept, k & c);
+                }
                 Op::BitOr | Op::BitXor if k == 0 => return a,
                 Op::Shl if (0..64).contains(&k) => return self.scale(1 << k, a),
                 Op::Shr if k == 0 => return a,
@@ -1123,6 +1149,18 @@ impl Arena {
                 }
                 _ => {}
             }
+        }
+        if op == Op::BitXor && self.as_int(b) == Some(-1) {
+            let less = self.neg(a);
+            return self.add_k(less, -1);
+        }
+        if op == Op::BitXor
+            && let Some((sign, x)) = [(a, b), (b, a)].into_iter().find(|p| self.range(p.0) == (-1, 0))
+        {
+            let zero = self.int(0);
+            let (is_clear, less) = (self.eq(sign, zero), self.neg(x));
+            let flipped = self.add_k(less, -1);
+            return self.ite(is_clear, x, flipped);
         }
         if a == b {
             match op {
@@ -1139,6 +1177,7 @@ impl Arena {
             Op::BitOr if ra.0 >= 0 && rb.0 >= 0 => (ra.0.max(rb.0), pow(ra.1.max(rb.1))),
             Op::Shl if ra.0 >= 0 && rb.0 >= 0 => (if rb.0 < 64 { sat_mul(ra.0, 1 << rb.0) } else { ra.0 }, if rb.1 < 64 { sat_mul(ra.1, 1 << rb.1) } else { INF }),
             Op::BitXor if ra.0 >= 0 && rb.0 >= 0 => (0, pow(ra.1.max(rb.1))),
+            Op::Shr if ra.0 < 0 && ra.0 > -(1 << 100) && ra.1 < 1 << 100 && rb.0 == rb.1 && (0..100).contains(&rb.0) && ra.0 >> rb.0 == -1 && ra.1 >> rb.0 == 0 => (-1, 0),
             Op::Shr if ra.0 >= 0 => (0, if (0..120).contains(&rb.0) && ra.1 != INF { ra.1 >> rb.0 } else { ra.1 }),
             _ => (NEG_INF, INF),
         };

@@ -78,6 +78,14 @@ impl Limits {
     pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true, steps: false, alike: false };
 }
 
+const MASKS_OF_ALL: u64 = 40;
+
+pub(super) struct Before {
+    model: Box<Model>,
+    stopped_early: bool,
+    farther: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub ints: FxHashMap<T, i128>,
@@ -265,6 +273,8 @@ pub struct Solver {
     pub(super) foralls: Vec<(T, u8)>,
     pub farther: Vec<T>,
     pub stopped_early: Cell<bool>,
+    pub(super) before_masks: Option<Before>,
+    pub cut_in_masks: bool,
     unsat: bool,
     broken: bool,
     pub(super) limits: Option<Limits>,
@@ -313,6 +323,8 @@ impl Solver {
         self.foralls.clear();
         self.farther.clear();
         self.stopped_early.set(false);
+        self.before_masks = None;
+        self.cut_in_masks = false;
         self.unsat = false;
         self.broken = false;
         self.conflicts = 0;
@@ -332,6 +344,14 @@ impl Solver {
     }
 
     fn run(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> Verdict {
+        let verdict = self.search(ar, facts, unfold, limits);
+        let Some(before) = self.before_masks.take().filter(|_| !matches!(verdict, Verdict::Unsat)) else { return verdict };
+        self.stopped_early.set(before.stopped_early);
+        self.farther.truncate(before.farther);
+        self.cut_in_masks = matches!(verdict, Verdict::Exhausted);
+        if self.cut_in_masks { Verdict::Unknown(before.model) } else { verdict }
+    }
+    fn search(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> Verdict {
         self.clear();
         self.limits = Some(limits);
         for t in [Arena::TRUE, Arena::FALSE] {
@@ -394,6 +414,14 @@ impl Solver {
 
     pub fn effort(&self) -> u64 {
         self.sx.work + self.eg.nodes.len() as u64 * EACH_NODE + self.lits.len() as u64
+    }
+
+    pub(super) fn masks_begin(&mut self, ar: &Arena) {
+        if self.before_masks.is_none() {
+            self.before_masks = Some(Before { model: Box::new(self.model(ar)), stopped_early: self.stopped_early.get(), farther: self.farther.len() });
+            let limits = self.limits.as_mut().unwrap();
+            limits.work = limits.work.min(self.sx.work + limits.work / MASKS_OF_ALL);
+        }
     }
 
     fn model(&self, ar: &Arena) -> Model {
