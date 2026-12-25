@@ -12,7 +12,7 @@ fn place(name: &str, program: &str) -> PathBuf {
 }
 
 fn ran(dir: &Path, args: &[&str]) -> (String, bool) {
-    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").env("DREAM_SHRINKING", "0").output().unwrap();
     (String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned(), o.status.success())
 }
 
@@ -30,7 +30,7 @@ fn saved(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn wrong_programs_are_found_out_and_the_case_is_made_small() {
     let dir = place("found", "found.dream");
-    let (said, passed) = ran(&dir, &["test", "--fuzz=20", "found.dream"]);
+    let (said, passed) = ran(&dir, &["test", "--fuzz=300", "found.dream"]);
     assert!(!passed && said.contains("0 passed, 5 failed"), "{said}");
     for wanted in ["@case(b\"DREAMBOX\\xef\\xbe\\xad\\xde\\xcb\\xd5\")", "@case([Op.Push(0), Op.Push(0), Op.Push(0), Op.Push(0), Op.Push(0)])", "@case(\"magic\", 77123)", "@case(1001, 1008)", "integer overflow at found.dream:50:12"] {
         assert!(said.contains(wanted), "{wanted}\n{said}");
@@ -58,7 +58,7 @@ fn a_right_program_passes_and_keeps_what_reaches_new_code() {
 #[test]
 fn what_was_found_is_told_as_json() {
     let dir = place("json", "found.dream");
-    let (said, passed) = ran(&dir, &["test", "--fuzz=20", "--json", "found.dream", "steps"]);
+    let (said, passed) = ran(&dir, &["test", "--fuzz=300", "--json", "found.dream", "steps"]);
     assert!(!passed && said.lines().count() == 3 && said.lines().all(|l| l.starts_with('{') && l.ends_with('}')), "{said}");
     assert!(said.contains(r#"{"fails":"a list of steps","case":"@case([Op.Push(0), Op.Push(0), Op.Push(0), Op.Push(0), Op.Push(0)])","replay":".dream/fuzz/found/a_list_of_steps/failed-"#), "{said}");
     assert!(said.contains(r#"{"test":"a list of steps","passed":false,"output":""#), "{said}");

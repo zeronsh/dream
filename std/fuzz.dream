@@ -1981,7 +1981,7 @@ fn report(
         wanted,
         best: move all,
         log,
-        until: now() + MOST_SHRINKING
+        until: if setting("DREAM_SHRINKING=") is Some("0") { u64.MAX } else { now() + MOST_SHRINKING }
     }
     small.run()
     let file = "failed-{hash_of_words(small.best):016x}"
