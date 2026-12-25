@@ -1,11 +1,15 @@
-fn frees(mut names: Vec<Option<Vec<u64>>>) needs Alloc {
+fn frees(mut names: Vec<Option<Vec<u64>>>)
+    needs Alloc
+{
     var all = names.iter_mut()
     if all.next() is Some(Some(move s)) {
         s.free()
     }
 }
 
-fn replaces(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+fn replaces(mut names: Vec<Option<Vec<u64>>>)
+    needs Out, Alloc
+{
     var all = names.iter_mut()
     if all.next() is Some(mut a @ Some(mut s)) {
         a = None
@@ -13,7 +17,9 @@ fn replaces(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
     }
 }
 
-fn reads(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+fn reads(mut names: Vec<Option<Vec<u64>>>)
+    needs Out, Alloc
+{
     var all = names.iter_mut()
     if all.next() is Some(mut a @ Some(s)) {
         a = None
@@ -25,7 +31,9 @@ fn both(mut names: Vec<Option<Vec<u64>>>) -> (mut Option<Vec<u64>>, usize) {
     (names[0], 1)
 }
 
-fn beside(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+fn beside(mut names: Vec<Option<Vec<u64>>>)
+    needs Out, Alloc
+{
     match both(mut names) {
         (mut a @ Some(mut s), _) => {
             a = None
@@ -37,26 +45,34 @@ fn beside(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
 
 struct Pair { words: Vec<u64>, count: u64 }
 
-fn in_a_loop(mut pairs: Vec<Pair>) needs Alloc {
+fn in_a_loop(mut pairs: Vec<Pair>)
+    needs Alloc
+{
     for Pair { move words, .. } in pairs.iter_mut() {
         words.free()
     }
 }
 
-fn beside_a_number(mut pairs: Vec<Pair>) needs Alloc {
+fn beside_a_number(mut pairs: Vec<Pair>)
+    needs Alloc
+{
     for (Pair { move words, .. }, _) in pairs.iter_mut().zip(0..3) {
         words.free()
     }
 }
 
-fn whole_in_a_loop(mut pairs: Vec<Pair>) needs Out, Alloc {
+fn whole_in_a_loop(mut pairs: Vec<Pair>)
+    needs Out, Alloc
+{
     for mut p @ Pair { mut words, .. } in pairs.iter_mut() {
         p = Pair { words: [], count: 0 }
         Out.println("{words:?}")
     }
 }
 
-fn all_items(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
+fn all_items(mut names: Vec<Option<Vec<u64>>>)
+    needs Out, Alloc
+{
     match names.iter_mut() {
         [Some(move s)] => s.free()
         [mut a @ Some(s), _] => {
@@ -65,6 +81,65 @@ fn all_items(mut names: Vec<Option<Vec<u64>>>) needs Out, Alloc {
         }
         _ => {}
     }
+}
+
+fn in_a_callback(mut pairs: Vec<Pair>) -> usize
+    needs Alloc
+{
+    pairs
+        .iter_mut()
+        .map(|Pair { move words, .. }| {
+            words.free()
+            1
+        })
+        .sum()
+}
+
+fn a_field_in_a_callback(mut pairs: Vec<Pair>) -> usize
+    needs Alloc
+{
+    pairs
+        .iter_mut()
+        .map(|move p| {
+            p.words.free()
+            1
+        })
+        .sum()
+}
+
+fn an_entry(mut map: Map<u64, Option<Vec<u64>>>)
+    needs Alloc
+{
+    if map.get_mut(1) is Some(Some(move s)) {
+        s.free()
+    }
+}
+
+fn a_half(mut pairs: Vec<Pair>)
+    needs Alloc
+{
+    if pairs.split_at_mut(1) is ([Pair { move words, .. }], _) {
+        words.free()
+    }
+}
+
+struct Nothing {}
+
+fn from_a_call(mut pairs: Vec<Pair>) -> mut Pair
+    fails Nothing
+{
+    if pairs.is_empty() {
+        fail Nothing {}
+    }
+    pairs[0]
+}
+
+fn after_an_error(mut pairs: Vec<Pair>)
+    needs Alloc
+    fails Nothing
+{
+    let Pair { move words, .. } = from_a_call(mut pairs)?
+    words.free()
 }
 
 fn main() {}

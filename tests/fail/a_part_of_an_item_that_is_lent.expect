@@ -1,0 +1,129 @@
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+ --> tests/fail/a_part_of_an_item_that_is_lent.dream:5:32
+  |
+5 |     if all.next() is Some(Some(move s)) {
+  |                                ^^^^^^
+  = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:16:23
+   |
+14 |     if all.next() is Some(mut a @ Some(mut s)) {
+   |        ---------- `s` borrows `a` exclusively here
+15 |         a = None
+   |         -------- `a` is overwritten here
+16 |         Out.println("{s:?}")
+   |                       ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:26:23
+   |
+24 |     if all.next() is Some(mut a @ Some(s)) {
+   |        ---------- `s` points into `a` since here
+25 |         a = None
+   |         -------- `a` is overwritten here
+26 |         Out.println("{s:?}")
+   |                       ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+warning[W0250]: this arm can never match: the arms before it handle every such value
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:38:9
+   |
+38 |         (mut a @ Some(mut s), _) => {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:40:27
+   |
+37 |     match both(mut names) {
+   |           --------------- `s` borrows `a` exclusively here
+38 |         (mut a @ Some(mut s), _) => {
+39 |             a = None
+   |             -------- `a` is overwritten here
+40 |             Out.println("{s:?}")
+   |                           ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:51:21
+   |
+51 |     for Pair { move words, .. } in pairs.iter_mut() {
+   |                     ^^^^^
+   = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:59:22
+   |
+59 |     for (Pair { move words, .. }, _) in pairs.iter_mut().zip(0..3) {
+   |                      ^^^^^
+   = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0502]: `words` points into something that has changed
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:69:23
+   |
+67 |     for mut p @ Pair { mut words, .. } in pairs.iter_mut() {
+   |                                           ---------------- `words` borrows `p.words` exclusively here
+68 |         p = Pair { words: [], count: 0 }
+   |         -------------------------------- `p.words` is overwritten here
+69 |         Out.println("{words:?}")
+   |                       ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:77:15
+   |
+77 |         [Some(move s)] => s.free()
+   |               ^^^^^^
+   = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:80:27
+   |
+76 |     match names.iter_mut() {
+   |           ---------------- `s` points into `a` since here
+...
+79 |             a = None
+   |             -------- `a` is overwritten here
+80 |             Out.println("{s:?}")
+   |                           ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0506]: `this value.words` is only borrowed here, so its `Vec<u64>` cannot be moved out
+  --> tests/fail/a_part_of_an_item_that_is_lent.dream:91:27
+   |
+91 |         .map(|Pair { move words, .. }| {
+   |               ------------^^^^^------ borrowed from the caller
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0506]: `p.words` is only borrowed here, so its `Vec<u64>` cannot be moved out
+   --> tests/fail/a_part_of_an_item_that_is_lent.dream:104:13
+    |
+103 |         .map(|move p| {
+    |                    - borrowed from the caller
+104 |             p.words.free()
+    |             ^^^^^^^
+    = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+   --> tests/fail/a_part_of_an_item_that_is_lent.dream:113:36
+    |
+113 |     if map.get_mut(1) is Some(Some(move s)) {
+    |                                    ^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+   --> tests/fail/a_part_of_an_item_that_is_lent.dream:121:47
+    |
+121 |     if pairs.split_at_mut(1) is ([Pair { move words, .. }], _) {
+    |                                               ^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this value` is only borrowed here, so its `Vec<u64>` cannot be moved out
+   --> tests/fail/a_part_of_an_item_that_is_lent.dream:141:21
+    |
+141 |     let Pair { move words, .. } = from_a_call(mut pairs)?
+    |                     ^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+14 errors, 1 warning; `dream explain E0506` tells more

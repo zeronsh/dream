@@ -6,7 +6,9 @@ fn both(mut names: Vec<Option<Vec<u64>>>) -> (mut Option<Vec<u64>>, usize) {
     (names[1], 1)
 }
 
-fn main() needs Out, Alloc {
+fn main()
+    needs Out, Alloc
+{
     provide Alloc = Heap {}
     var names: Vec<Option<Vec<u64>>> = [Some([1, 2, 3]), Some([4]), None]
     var all = names.iter_mut()
@@ -42,7 +44,10 @@ fn main() needs Out, Alloc {
     if pairs.iter_mut().next() is Some(Some(Pair { words, count })) {
         Out.println("{words:?} {count}")
     }
-    var lists: Vec<Pair> = [Pair { words: [], count: 4 }, Pair { words: ["d".to_string()], count: 5 }]
+    var lists: Vec<Pair> = [
+        Pair { words: [], count: 4 },
+        Pair { words: ["d".to_string()], count: 5 }
+    ]
     for Pair { mut words, mut count } in lists.iter_mut() {
         words.push("c".to_string())
         count *= 2

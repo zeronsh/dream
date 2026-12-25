@@ -232,6 +232,7 @@ impl<'a> Checker<'a> {
         Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, sliced: false, expr: e }
     }
     pub fn through_view(&mut self, pl: Place, e: ExprId) -> Place {
+        let pl = if pl.reach == Reach::Owned && crate::pattern::is_lent(self.ty(e)) { Place { reach: Reach::Exclusive, ..pl } } else { pl };
         if pl.viewed || !is_view(self.ty(e)) {
             return pl;
         }
