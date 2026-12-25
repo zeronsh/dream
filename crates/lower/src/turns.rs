@@ -121,10 +121,11 @@ struct Paths {
     asked: Asked,
     does: bool,
     calls: Vec<Code>,
+    known: FxHashSet<Code>,
 }
 impl Paths {
     fn to(&mut self, code: Code) {
-        if !self.calls.contains(&code) {
+        if self.known.insert(code) {
             self.calls.push(code);
         }
     }
