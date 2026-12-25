@@ -478,6 +478,11 @@ impl Request {
     pub fn leaves_nothing(self, count: usize) -> bool {
         (self.code == RECEIVE || self.code == SEND) && count < self.len
     }
+    @internal
+    @inline
+    pub fn met_another(self) -> bool {
+        on_bsd() && !self.may_block() && sys.is_ready(self.fd as usize, self.writes())
+    }
     pub fn writes(self) -> bool {
         self.code == SEND || self.code == SEND_MESSAGE || self.code == CONNECT
     }
