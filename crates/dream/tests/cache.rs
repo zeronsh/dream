@@ -122,7 +122,7 @@ fn an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_i
         std::fs::write(dir.join("main.dream"), text).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
-    write("fn emptied(mut v: Vec<String>) { v.clear() }\n\nfn main() {\n    provide Alloc = Heap {}\n    var names = Vec.new()\n    names.push(\"a\".to_string())\n    emptied(mut names)\n}\n");
+    write("fn main() {\n    provide Alloc = Heap {}\n    var names = Vec.new()\n    names.push(\"a\".to_string())\n    let emptied: move fn(mut Vec<String>) = move |mut v: Vec<String>| v.clear()\n    emptied(mut names)\n}\n");
     for _ in 0..2 {
         assert!(!run(&["check", "main.dream"]).contains("W0526"));
         assert!(run(&["check", "main.dream", "--leaks"]).contains("W0526"));

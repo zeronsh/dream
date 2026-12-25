@@ -1,0 +1,8 @@
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+ --> tests/fail/codes/W0526.dream:4:35
+  |
+4 |     if n == 0 { "nobody" } else { "guest {n}" }
+  |                                   ^^^^^^^^^^^
+  = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+1 warning

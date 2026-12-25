@@ -28,15 +28,18 @@ impl Borrow<'_> {
         out.diags.into_iter().find(Diag::is_error).map_or(Ok(()), |d| Err(Outlives::Other(d)))
     }
     pub fn homes(&self, def: DefId) -> Option<Homes> {
-        self.homes_in(def, self.flows.bodies.body(def)?)
+        self.homes_in(def, self.flows.bodies.body(def)?, false)
+    }
+    pub fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
+        self.homes_in(def, self.flows.bodies.body(def)?, true)
     }
     pub fn undisturbed(&self, def: DefId) -> BitSet {
         let Some(body) = self.flows.bodies.body(def) else { return BitSet::default() };
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default()));
         if out.diags.iter().any(|d| d.is_error() && d.code != "E0519") { BitSet::default() } else { out.undisturbed }
     }
-    fn homes_in(&self, def: DefId, body: &Body) -> Option<Homes> {
-        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, ..Asks::default() }));
+    fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
+        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, ..Asks::default() }));
         out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
     }
     pub fn stays(&self, t: Ty) -> bool {
@@ -45,7 +48,7 @@ impl Borrow<'_> {
     pub fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         let lang = &self.program.lang;
         let (inside, _) = within_an_arena(self.flows.bodies.body(def)?, block, lang.get("Alloc")?, lang.get("Arena")?);
-        self.homes_in(def, &inside)
+        self.homes_in(def, &inside, false)
     }
 }
 
@@ -64,6 +67,8 @@ pub struct Homes {
     opened: Option<PatId>,
     way: Vec<u32>,
     unsure: BitSet,
+    lending: BitSet,
+    keeping: BitSet,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
@@ -96,6 +101,9 @@ impl Homes {
     pub fn is_ours_if_alive(&self, e: ExprId) -> bool {
         self.unsure.contains(e.0 as usize) && self.is_ours(e)
     }
+    pub fn may_lend_the_alloc(&self, call: ExprId) -> bool {
+        self.lending.contains(call.0 as usize) && !self.keeping.contains(call.0 as usize)
+    }
     pub fn is_ours(&self, e: ExprId) -> bool {
         self.made.contains(e.0 as usize) && !self.foreign.contains(e.0 as usize)
     }
@@ -116,6 +124,10 @@ impl Checker<'_> {
         if !ours {
             homes.foreign.insert(e.0 as usize);
         }
+    }
+    pub fn note_lending(&mut self, e: ExprId, is_lent: bool) {
+        let homes = self.homes.as_mut().unwrap();
+        if is_lent { homes.lending.insert(e.0 as usize) } else { homes.keeping.insert(e.0 as usize) };
     }
     pub fn note_changed(&mut self, e: ExprId, pl: &Place) {
         let is_local = self.is_body_local(pl.root);

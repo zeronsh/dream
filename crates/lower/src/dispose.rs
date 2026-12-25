@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn frees_all(&self) -> bool {
-        self.cx.opts.returning != Returning::Never && self.current_alloc().is_some_and(|record| self.cx.is_heap(record))
+        self.cx.opts.returning != Returning::Never && self.current_alloc().is_some_and(|record| self.cx.takes_single_values_back(record))
     }
-    fn frees_here(&self) -> bool {
+    pub fn frees_here(&self) -> bool {
         let f = &self.frames[self.fr];
         self.frees_all() && f.info.plain && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
     }
@@ -33,14 +33,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let ends_with_the_call = local.kind == LocalKind::Param(Mode::Move) && self.cx.p.fns.get(&self.frames[self.fr].def).is_some_and(|s| self.cx.p.owner_of_the_call(s) == Some(local.ty));
-        if ends_with_the_call {
+        if ends_with_the_call || self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l)) {
             return false;
         }
         let ty = self.mono(local.ty);
         self.cx.owns(ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.dies(l))
     }
     pub fn homes_here(&self) -> Arc<Option<Homes>> {
-        self.cx.homes(self.frames[self.fr].def)
+        let f = &self.frames[self.fr];
+        if f.is_lent { self.cx.homes_with_a_lent_alloc(f.def) } else { self.cx.homes(f.def) }
     }
     pub fn defer_drop(&mut self, l: LocalId, is_set: bool) {
         match self.frames[self.fr].awaited.iter().position(|x| *x == l) {
@@ -118,7 +119,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn flag(&mut self, is_set: bool) -> Var {
+    pub fn flag(&mut self, is_set: bool) -> Var {
         let is_set = self.b.iconst(Type::B1, is_set as i64);
         self.b.new_var(Type::B1, is_set)
     }
@@ -217,7 +218,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(alive) = self.frames[self.fr].alive.get(&l).copied() else { return run(self) };
         self.if_set(alive, run);
     }
-    fn if_set(&mut self, flag: Var, run: impl FnOnce(&mut Self)) {
+    pub fn if_set(&mut self, flag: Var, run: impl FnOnce(&mut Self)) {
         let (yes, after) = (self.b.join(0), self.b.join(0));
         let is_set = self.b.get(flag);
         self.b.branch(is_set, yes, after, Hint::None);
@@ -229,7 +230,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(after);
     }
     pub fn dying(&mut self, pat: PatId) -> Vec<LocalId> {
-        if !self.frees_here() && !self.cx.opts.tells_leaks {
+        if !self.frees_here() && !self.tells_leaks() {
             return vec![];
         }
         let mut found = vec![];
@@ -242,11 +243,43 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let info = &self.frames[self.fr].info;
         info.loose_whole.get(&e).or_else(|| info.loose.get(&e)).copied()
     }
+    pub fn is_seen_by_a_pointer(&self, e: ExprId) -> bool {
+        self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has(e))
+    }
     pub fn is_ours(&mut self, e: ExprId, lay: Lay) -> bool {
-        self.frees_here() && self.cx.owns(lay.ty) != Owns::Nothing && self.cx.homes(self.frames[self.fr].def).as_ref().as_ref().is_some_and(|h| h.is_ours(e))
+        self.frees_here() && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e))
+    }
+    pub fn open_branches(&mut self, e: ExprId) -> Option<(Until, usize)> {
+        let info = self.frames[self.fr].info;
+        let (until, made) = info.loose_in_branches.get(&e).filter(|x| self.frees_here() && self.lasts_less(x.0))?;
+        let from = self.made_in_branches.len();
+        for x in made {
+            let lay = self.lay_of(*x);
+            if lay.ty != Ty::STR && !self.is_ours(*x, lay) {
+                continue;
+            }
+            let (made, at) = (self.flag(false), self.temp(lay));
+            self.made_in_branches.push(MadeInBranch { frame: self.fr, e: *x, made, value: Bind { place: Place::Mem(at), lay } });
+        }
+        Some((*until, from))
+    }
+    pub fn close_branches(&mut self, opened: Option<(Until, usize)>, goes_on: bool) {
+        let Some((until, from)) = opened else { return };
+        for x in self.made_in_branches.split_off(from) {
+            if goes_on {
+                self.loosen(until, Action::EndIfMade { made: x.made, value: x.value });
+            }
+        }
+    }
+    pub fn keep_for_the_branch(&mut self, e: ExprId, r: Place, l: Lay) {
+        let Some(x) = self.made_in_branches.iter().rev().find(|x| x.frame == self.fr && x.e == e).copied() else { return };
+        let Place::Mem(at) = x.value.place else { return };
+        self.put(at, r, l);
+        let yes = self.b.iconst(Type::B1, 1);
+        self.b.set(x.made, yes);
     }
     pub fn hold_in_hand(&mut self, e: ExprId, place: Place, lay: Lay) {
-        if self.b.dead() || self.cx.owns(lay.ty) == Owns::Nothing || matches!(place, Place::Known(_)) || !self.frees_here() {
+        if self.b.dead() || self.cx.owns(lay.ty) == Owns::Nothing || matches!(place, Place::Known(_)) || !self.frees_here() || self.is_seen_by_a_pointer(e) {
             return;
         }
         let is_held = match self.kind(e) {
@@ -419,7 +452,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn freeing(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> DefId {
         let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return def };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
-        let frees = owns && self.frees_here() && self.cx.homes(self.frames[self.fr].def).as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
+        let frees = owns && self.frees_here() && !self.is_seen_by_a_pointer(args[0].value) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
         if !frees && owns {
             let (span, ty) = (self.b.span, self.type_of(args[0].value));
             self.tell_kept(span, &format!("what `{}` takes out", self.cx.p.defs[def].name), ty);

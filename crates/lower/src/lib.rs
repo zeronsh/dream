@@ -29,6 +29,8 @@ mod lanes;
 mod laws;
 mod layout;
 mod leaks;
+mod lent;
+mod raw;
 mod machine;
 mod names;
 mod pat;
@@ -42,7 +44,7 @@ mod text;
 mod turns;
 mod watch;
 
-pub use cx::{Opts, Returning};
+pub use cx::{Opts, Returning, Told};
 use cx::{Cx, InstKey, Part, StackNeeds};
 pub use watch::{COVER_TABLE, ORDER_TABLE};
 pub use homes::{Home, Inside, Mark, Presence, Record, scopes};
@@ -178,11 +180,11 @@ fn found(cx: &Cx) -> Vec<Diag> {
 }
 
 pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
-    check_and_keep(p, sources, target, false).0
+    check_and_keep(p, sources, target, Told::Nothing).0
 }
 
-pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: bool) -> (Vec<Diag>, Option<Checked>) {
-    let opts = Opts { target, tells_leaks, tests: tells_leaks, without_program: p.main.is_none(), ..Opts::default() };
+pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: Told) -> (Vec<Diag>, Option<Checked>) {
+    let opts = Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: p.main.is_none(), ..Opts::default() };
     let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
     let mut cx = Cx::new(p, p, sources, opts);
     check_constants(&cx, &constants, true);

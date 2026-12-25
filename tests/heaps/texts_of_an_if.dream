@@ -1,0 +1,81 @@
+use std.alloc.Heap
+
+fn show(s: str) -> usize { s.len }
+fn total(all: [String]) -> usize { all.iter().map(|s| s.len).sum() }
+
+struct Page { title: String = String.new(), lines: Vec<String> = [] }
+
+impl Page {
+    fn read(mut self, path: str, deep: u32)
+        needs Alloc
+    {
+        if deep > 3 { return }
+        let inner = "{path}/{deep}"
+        self.lines.push(inner.to_string())
+        self.read(inner, deep + 1)
+    }
+}
+
+fn lent(c: bool, x: i32) -> usize
+    needs Alloc
+{
+    show(if c { "number {x}" } else { "none" })
+}
+
+fn bound(n: usize, other: str) -> usize
+    needs Alloc
+{
+    let title = if n % 2 == 0 { "number {n}" } else { "none" }
+    let twice = if n % 3 == 0 { title } else if n % 2 == 0 { "again {title}" } else { other }
+    let cut = match n % 4 {
+        0 => title[1..]
+        1 => "{twice}, {title}"
+        _ => {
+            let inner = "in {n}"
+            if n > 5 { "{inner}!" } else { other }
+        }
+    }
+    title.len + twice.len + cut.len
+}
+
+fn pair(n: usize) -> Vec<String>
+    needs Alloc
+{
+    ["a {n}", "b"]
+}
+
+test "a text of an if is lent" {
+    provide Alloc = Heap {}
+    expect lent(true, 5) == 8 && lent(false, 5) == 4
+}
+
+test "a text of an if has a name" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for n in 0..12usize { sum += bound(n, "other") }
+    expect sum == 259
+}
+
+test "a list of an if" {
+    provide Alloc = Heap {}
+    for n in 0..4usize {
+        let all = total(if n % 2 == 0 { pair(n) } else { pair(n * 100) })
+        expect all == if n % 2 == 0 { 4 } else { 6 }
+    }
+}
+
+test "a way out in the middle" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for n in 0..6usize {
+        sum += show(if n == 4 { break } else if n % 2 == 1 { "odd {n}" } else { continue })
+    }
+    expect sum == 10
+}
+
+test "a text is lent to a method that keeps a copy" {
+    provide Alloc = Heap {}
+    var page = Page {}
+    page.read("root", 0)
+    expect page.lines.len == 4 && page.lines[3] == "root/0/1/2/3"
+}

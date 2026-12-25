@@ -193,7 +193,7 @@ pub fn merged(all: &Merged, access: Access, texts: &Texts) -> Result<Packages, S
         let uses = listed.iter().filter(|u| !taken.contains(&u.0)).cloned().collect();
         let below = sources.strip_prefix(&p.folder).ok().and_then(|s| s.to_str()).unwrap_or("");
         let open = texts.iter().map(|(p, t)| (p.clone(), t.clone()));
-        members.push(Member { name: String::new(), global: global_of_program(&p.id()), version: String::new(), from: p.id(), files: Package::new(&space.place(p), open), sources: if below == "src" { "src/" } else { "" }, uses, public: vec![], accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: false, is_ours: true, is_chosen: true, program: Some(Alone { root, taken }) });
+        members.push(Member { name: String::new(), global: global_of_program(&p.id()), version: String::new(), from: p.id(), files: Package::new(&space.place(p), open), sources: if below == "src" { "src/" } else { "" }, uses, public: vec![], accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: true, is_ours: true, is_chosen: true, program: Some(Alone { root, taken }) });
     }
     Ok(with_official(Packages::new(Package::new(&space.root, std::iter::empty()), String::new(), members, vec![], stamps)).as_merged())
 }

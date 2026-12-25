@@ -1,5 +1,5 @@
 use crate::call::Operand;
-use crate::cx::Cx;
+use crate::cx::{Cx, Told};
 use crate::fx::*;
 use crate::layout::Lay;
 use crate::ssa::*;
@@ -53,11 +53,18 @@ impl<'a> Cx<'a> {
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn tells_leaks(&self) -> bool {
+        match self.cx.opts.tells_leaks {
+            Told::Nothing => false,
+            Told::WhatStays => self.frees_all() && self.current_alloc().and_then(|record| self.cx.allocator(record)).is_some_and(|d| self.cx.p.is_std(d)),
+            Told::WhatMayStay => true,
+        }
+    }
     fn is_of_the_user(&self, d: DefId) -> bool {
         !self.cx.p.is_std(d) || self.cx.p.defs[d].kind == DefKind::Test || self.cx.bodies.body(d).is_some_and(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))))
     }
     pub fn tell_kept(&mut self, span: Span, what: &str, ty: Ty) {
-        if !self.cx.opts.tells_leaks || self.b.dead() || self.cx.owns(ty) == Owns::Nothing || !self.is_of_the_user(self.frames[self.fr].def) {
+        if !self.tells_leaks() || self.b.dead() || self.cx.owns(ty) == Owns::Nothing || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         if self.holds_nothing(ty) {
@@ -66,16 +73,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let f = &self.frames[self.fr];
         let name = self.cx.p.defs[f.def].name;
         let why = match self.current_alloc() {
-            Some(record) if !self.cx.is_heap(record) => return,
+            Some(record) if !self.cx.takes_single_values_back(record) => return,
             None if !self.cx.provides_heaps() => return,
             None => format!("`{name}` has no allocator to give it back to: add `needs Alloc`"),
             Some(_) if f.info.yields > 0 => "what a generator holds is not followed".to_string(),
-            Some(_) if !f.info.plain => format!("`{name}` uses raw pointers, so nothing in it is given back by itself: call `free`"),
+            Some(_) if !f.info.plain => format!("`{name}` uses raw pointers, and what they have seen is not given back by itself: call `free`"),
             Some(_) => "it is not certain here that nobody else has it".to_string(),
         };
         let ty = self.cx.p.ty_str(ty);
         let head = format!("the memory of {what}, a `{ty}`, is not given back to the `Heap` before that ends");
         self.cx.warn_once(Diag::warning("W0526", span, head).note(why));
+    }
+    pub fn tell_not_lent(&mut self, call: ExprId, def: DefId) {
+        if !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(self.frames[self.fr].def) {
+            return;
+        }
+        let head = format!("what `{}` drops here is not given back to the `Heap` before that ends", self.cx.p.defs[def].name);
+        self.cx.warn_once(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
     }
     fn holds_nothing(&self, ty: Ty) -> bool {
         let TyKind::Opaque(d, args) = ty.kind() else { return false };
@@ -85,33 +99,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !allocates && !sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.cx.opts.tells_leaks && self.frames[self.fr].info.lent.contains(e.0 as usize) {
+        if self.tells_leaks() && self.frames[self.fr].info.lent.contains(e.0 as usize) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
         }
     }
     pub fn tell_kept_iterator(&mut self, ty: Ty) {
-        if !self.cx.opts.tells_leaks || self.b.dead() || self.holds_nothing(ty) {
+        if !self.tells_leaks() || self.b.dead() || self.holds_nothing(ty) {
             return;
         }
-        let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.is_heap(r));
+        let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));
         let Some(span) = self.maker().filter(|_| is_heap) else { return };
         let head = "what this iterator holds is not given back to the `Heap` before that ends";
         self.cx.warn_once(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));
     }
     pub fn tell_kept_text(&mut self, e: ExprId, scratch: bool) {
-        if !self.cx.opts.tells_leaks || scratch || self.type_of(e) != Ty::STR || !self.frees_all() {
+        if !self.tells_leaks() || scratch || self.type_of(e) != Ty::STR || !self.frees_all() {
             return;
         }
         let (b, info) = (self.body(), self.frames[self.fr].info);
         let is_let = |s: &Stmt| matches!(s.kind, StmtKind::Let { pat, init, .. } if init == e && matches!(b.pats[pat].kind, PatKind::Bind { local, .. } if info.released.contains(local.0 as usize) || info.lasting.contains(local.0 as usize)));
-        if info.loose.contains_key(&e) || b.stmts.raw.iter().any(is_let) || !self.is_of_the_user(self.frames[self.fr].def) {
+        if info.loose.contains_key(&e) || info.loose_in_branches.values().any(|x| x.1.contains(&e)) || b.stmts.raw.iter().any(is_let) || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         let head = "the memory of this text is not given back to the `Heap` before that ends";
         self.cx.warn_once(Diag::warning("W0526", b.exprs[e].span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
     }
     pub fn tell_kept_locals(&mut self, locals: &[LocalId]) {
-        if !self.cx.opts.tells_leaks {
+        if !self.tells_leaks() {
             return;
         }
         let is_test = self.cx.p.defs[self.frames[self.fr].def].kind == DefKind::Test;
@@ -149,7 +163,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn tell_kept_place(&mut self, e: ExprId, ty: Ty) {
         let place = if let ExprKind::Assign { place, .. } = self.kind(e) { place } else { e };
-        if self.cx.opts.tells_leaks && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) {
+        if self.tells_leaks() && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) {
             self.tell_kept(self.body().exprs[e].span, "what is replaced here", ty);
         }
     }

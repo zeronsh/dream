@@ -138,7 +138,7 @@ impl Packages {
         let by_global = members.iter().zip(0..).map(|(m, i)| (m.global.clone(), i)).collect();
         let mut programs: Vec<String> = members.iter().filter(|m| m.program.is_some()).map(|m| m.global.clone()).collect();
         programs.sort_by_key(|g| std::cmp::Reverse(g.len()));
-        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: false, programs, by_global }
+        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], roots: vec![], modules_root: PathBuf::new(), tested: false, merged: false, gives_back: true, programs, by_global }
     }
     pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
@@ -232,7 +232,7 @@ impl Packages {
     pub fn gives_back(&self, module: &str) -> bool {
         match self.member_of(module) {
             Some(m) => m.gives_back,
-            None => self.gives_back && self.package_of(module).is_some(),
+            None => self.gives_back,
         }
     }
     pub fn package_of(&self, module: &str) -> Option<&str> {
@@ -342,7 +342,7 @@ mod tests {
 
     fn member(name: &str, global: &str, uses: &[(&str, u32)], public: &[&str]) -> Member {
         let uses = uses.iter().map(|u| (u.0.to_owned(), u.1)).collect();
-        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: false, is_ours: false, is_chosen: false, program: None }
+        Member { name: name.into(), global: global.into(), version: "1.0.0".into(), from: String::new(), files: Package::default(), sources: "src/", uses, public: public.iter().map(|p| p.to_string()).collect(), accepted: vec![], is_vouched_for: false, is_experimental: false, gives_back: true, is_ours: false, is_chosen: false, program: None }
     }
 
     #[test]

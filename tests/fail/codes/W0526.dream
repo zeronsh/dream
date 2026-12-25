@@ -1,0 +1,14 @@
+fn label(n: u32) -> str
+    needs Alloc
+{
+    if n == 0 { "nobody" } else { "guest {n}" }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var widest = 0usize
+    for n in 0..3u32 { widest = widest.max(label(n).len) }
+    Out.println("{widest}")
+}

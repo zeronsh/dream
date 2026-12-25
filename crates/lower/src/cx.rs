@@ -17,6 +17,13 @@ pub enum Returning {
     Everywhere,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Told {
+    Nothing,
+    WhatStays,
+    WhatMayStay,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
     pub small: bool,
@@ -33,7 +40,7 @@ pub struct Opts {
     pub watched: bool,
     pub watches_all: bool,
     pub leaks: bool,
-    pub tells_leaks: bool,
+    pub tells_leaks: Told,
     pub covered: bool,
     pub ordered: bool,
     pub widens_words: bool,
@@ -45,7 +52,7 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, without_program: false, exports_of_std: false }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, without_program: false, exports_of_std: false }
     }
 }
 
@@ -1049,7 +1056,7 @@ impl<'a> Cx<'a> {
         let declared = self.p.services[&d].methods.iter().find(|m| m.0 == self.p.defs[method].name);
         declared.map_or(vec![], |m| self.p.sig(m.1).needs.iter().map(|n| self.mono(*n, args)).collect())
     }
-    fn allocator(&self, record: Ty) -> Option<DefId> {
+    pub fn allocator(&self, record: Ty) -> Option<DefId> {
         let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { return None };
         let TyKind::Adt(d, _) = handler.kind() else { return None };
         Some(d)
@@ -1070,7 +1077,18 @@ impl<'a> Cx<'a> {
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)
     }
-    pub fn needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
+    pub fn takes_single_values_back(&self, record: Ty) -> bool {
+        let Some(d) = self.allocator(record) else { return false };
+        if d == self.lang.heap || self.is_arena(record) {
+            return d == self.lang.heap;
+        }
+        let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { return false };
+        let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));
+        let Some((im, _)) = resolve::find_handler(self.p, &[], service, *handler) else { return false };
+        let free = self.p.impls[&im].methods.get(&Symbol::intern("free")).copied();
+        free.and_then(|f| self.bodies.body(f)).is_some_and(|b| b.value.0.is_some() && !matches!(b.exprs[b.value.0].kind, ExprKind::Block { stmts, tail, .. } if b.stmts[stmts].is_empty() && tail.is_none()))
+    }
+    pub fn declared_needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
         let Some(sig) = self.p.fns.get(&d) else { return vec![] };
         let mut out: Vec<Ty> = sig.needs.iter().map(|n| self.mono(*n, args)).collect();
         let parent = self.p.defs[d].parent;

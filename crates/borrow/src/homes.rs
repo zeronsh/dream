@@ -78,7 +78,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn has_alloc(&mut self) -> bool {
-        self.needs_alloc(self.sig) || self.provides.iter().any(|x| self.is_alloc(x.0))
+        self.lent_alloc || self.needs_alloc(self.sig) || self.provides.iter().any(|x| self.is_alloc(x.0))
     }
     fn is_handed_over(&self, needs: &[Ty]) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
@@ -115,13 +115,13 @@ impl<'a> Checker<'a> {
             let is_checked = self.needs_alloc(self.p.fns.get(&contract)) && self.hidden_runs(l) == 0;
             return self.token(if is_checked { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } });
         }
-        let declared = self.needs_alloc(self.p.fns.get(&contract));
+        let declared = self.lent_alloc || self.needs_alloc(self.p.fns.get(&contract));
         let in_current = match is_handler {
             true if self.takes_over() => declared || self.needs_alloc(self.sig),
             true => declared != self.is_handler_self(l),
             false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
         };
-        let in_current = in_current && !(self.homes.is_some() && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
+        let in_current = in_current && !(self.homes.is_some() && !self.lent_alloc && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
     }
 
@@ -271,37 +271,49 @@ impl<'a> Checker<'a> {
         Some(sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect())
     }
 
+    fn of_another_alloc(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize, is_lent: bool) -> Option<(Operand, u32, bool)> {
+        let none = Generics::default();
+        let own = self.sig.map_or(&none, |s| &s.generics);
+        let called = if let Callee::Value(f) = callee { flow::callback_type(self.called_type(f), own) } else { None };
+        let generics = sig.map_or(own, |s| &s.generics);
+        let here = self.alloc_region();
+        for (i, a) in list.iter().enumerate() {
+            let Some(op) = self.pending.get(first + i).copied() else { continue };
+            let is_callback = self.is_callback_operand(&op);
+            let holds_runs = !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0;
+            let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) };
+            if !concerned || op.poison != 0 {
+                continue;
+            }
+            let home = self.home_of(&op);
+            let Some(foreign) = self.outside(home, here) else { continue };
+            let declared = match called {
+                Some(ft) => ft.params.get(i).map(|q| q.1),
+                None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
+            };
+            let is_asked = holds_runs || is_lent || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics);
+            if is_asked && !self.is_left_as_it_was(callee, &op, i) {
+                return Some((op, foreign, is_callback || holds_runs));
+            }
+        }
+        None
+    }
+    pub fn note_whether_lent(&mut self, e: ExprId, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
+        if self.homes.is_none() || !self.reach || !matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) || self.hands_alloc(callee, sig) {
+            return;
+        }
+        let is_lent = self.of_another_alloc(callee, sig, list, first, true).is_none();
+        self.note_lending(e, is_lent);
+    }
+
     pub fn check_homes(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
         if !self.reach {
             return;
         }
-        if self.hands_alloc(callee, sig) {
-            let none = Generics::default();
-            let own = self.sig.map_or(&none, |s| &s.generics);
-            let called = if let Callee::Value(f) = callee { flow::callback_type(self.called_type(f), own) } else { None };
-            let generics = sig.map_or(own, |s| &s.generics);
-            let here = self.alloc_region();
-            for (i, a) in list.iter().enumerate() {
-                let Some(op) = self.pending.get(first + i).copied() else { continue };
-                let is_callback = self.is_callback_operand(&op);
-                let holds_runs = !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0;
-                let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) };
-                if !concerned || op.poison != 0 {
-                    continue;
-                }
-                let home = self.home_of(&op);
-                let Some(foreign) = self.outside(home, here) else { continue };
-                let declared = match called {
-                    Some(ft) => ft.params.get(i).map(|q| q.1),
-                    None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
-                };
-                if holds_runs || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) {
-                    if self.is_left_as_it_was(callee, &op, i) {
-                        continue;
-                    }
-                    return self.report_foreign_memory(&op, foreign, is_callback || holds_runs);
-                }
-            }
+        if self.hands_alloc(callee, sig)
+            && let Some((op, foreign, of_a_run)) = self.of_another_alloc(callee, sig, list, first, false)
+        {
+            return self.report_foreign_memory(&op, foreign, of_a_run);
         }
         let handed_over = matches!(callee, Callee::Value(_)) && self.hands_alloc(callee, sig);
         let from = first - matches!(callee, Callee::Value(_)) as usize;

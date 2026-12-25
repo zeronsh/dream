@@ -612,14 +612,14 @@ fn the_map_of_a_wasm_module_names_the_files_of_its_own_program() {
 }
 
 #[test]
-fn a_package_says_that_what_dies_in_its_trusted_modules_is_given_back() {
+fn what_dies_in_a_trusted_module_is_given_back_unless_its_package_frees_by_hand() {
     let p = Place::new("gives-back");
     p.package("bag", "@trusted\n\nuse std.alloc.{Alloc, Heap}\n\nstruct Shelf { names: Vec<String> = [] }\n\nfn add(mut s: Shelf, n: usize)\n    needs Alloc\n{\n    s.names.push(\"book {n}\".to_string())\n}\n\npub fn one() -> u32 { 1 }\n\ntest \"a shelf\" {\n    provide Alloc = Heap {}\n    var shelf = Shelf {}\n    for i in 0..9 { add(mut shelf, i) }\n    assert shelf.names.len == 9\n}\n");
-    p.fails("", &["test", "bag"], &["10 blocks made here and never given back"]);
-    p.write("packages/bag/dream.toml", &(p.read("packages/bag/dream.toml") + "gives_back = true\n"));
     p.succeeds("", &["test", "bag"]);
     p.succeeds("", &["test", "bag", "--release"]);
     p.succeeds("", &["test", "."]);
+    p.write("packages/bag/dream.toml", &(p.read("packages/bag/dream.toml") + "gives_back = false\n"));
+    p.fails("", &["test", "bag"], &["10 blocks made here and never given back"]);
 }
 
 #[test]

@@ -959,7 +959,6 @@ impl Cx<'_> {
     }
     pub fn const_int(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty, depth: u32) -> Result<i128, Diag> {
         let x = a.exprs[e];
-        let bad = || Diag::error("E0221", x.span, "this length must be a constant integer expression").note("literals, constants and the arithmetic operators can be used here");
         let wrong = |t: Ty| Diag::error("E0200", x.span, format!("expected a constant of type `{}`, found `{}`", self.show(want), self.show(t)));
         let go = |e| self.const_int(a, env, e, want, depth);
         let holds = |n: i128| if let TyKind::Int(i) = want.kind() { (int_min(i)..=int_max(i)).contains(&n) } else { true };

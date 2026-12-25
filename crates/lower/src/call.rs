@@ -32,7 +32,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let targs = self.type_arguments(def, targs);
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
-                let r = self.call_fn(def, targs, args, jumps, unmet, l, dst, on_fail);
+                let lends = !jumps && self.lends_its_alloc(e, def, targs);
+                let r = self.call_fn(def, targs, args, (jumps, lends), unmet, l, dst, on_fail);
                 self.note_whose_items(def, args, r);
                 r
             }
@@ -40,7 +41,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let targs = self.type_arguments(method, targs);
                 let unmet = self.unmet(e, method, targs);
                 match self.resolve_trait(method, targs) {
-                    Some((d, a)) => self.call_fn(d, a, args, jumps, unmet, l, dst, on_fail),
+                    Some((d, a)) => {
+                        let lends = !jumps && self.lends_its_alloc(e, d, a);
+                        self.call_fn(d, a, args, (jumps, lends), unmet, l, dst, on_fail)
+                    }
                     None => self.builtin_method(method, targs, args, l, dst, on_fail),
                 }
             }
@@ -196,7 +200,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], jumps: bool, unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], (jumps, lends): (bool, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let sig = self.cx.p.sig(def);
         if sig.flavor == FnFlavor::Ghost {
             if l.zero() {
@@ -255,7 +259,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.runs_code(false);
         }
         self.jumping = jumps;
-        let r = self.call_def(def, targs, ops, l, dst, on_fail);
+        let r = self.call_def_with(def, targs, ops, lends, l, dst, on_fail);
         if aside {
             self.runs_code(false);
         }
@@ -379,11 +383,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn call_def(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        self.call_def_with(def, targs, ops, false, l, dst, on_fail)
+    }
+    fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends_alloc: bool, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         if self.b.dead() {
             return self.dead_place(l);
         }
         let needs = self.cx.needs(def, targs);
-        let env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
+        let mut env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
+        if lends_alloc {
+            env.push(self.env_find(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))));
+        }
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }
 
@@ -617,7 +627,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let d = Diag::error("E0710", self.cx.p.defs[def].span, format!("the `invariant` of what `{name}` makes is only proven for types whose order keeps its laws{of}"));
             self.cx.warn_once(d.note("comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for"));
         }
-        self.frames.push(Frame { alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        let is_lent = self.cx.is_lent_an_alloc(def, args);
+        self.frames.push(Frame { is_lent, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 

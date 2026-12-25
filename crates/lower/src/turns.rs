@@ -6,6 +6,7 @@ use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
 use dream_sema::resolve;
+use crate::lent::LetGo;
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
@@ -53,6 +54,7 @@ type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
+    fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
     fn undisturbed(&self, def: DefId) -> dream_base::BitSet;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
@@ -74,6 +76,9 @@ impl Regions for Lazily<'_> {
     }
     fn homes(&self, def: DefId) -> Option<Homes> {
         self.checker().homes(def)
+    }
+    fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
+        self.checker().homes_with_a_lent_alloc(def)
     }
     fn undisturbed(&self, def: DefId) -> dream_base::BitSet {
         self.checker().undisturbed(def)
@@ -99,6 +104,9 @@ pub struct Turns<'a> {
     tidy: Cached<(DefId, bool), bool>,
     habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
+    homes_when_lent: Kept<Option<Homes>>,
+    lets_go: Kept<LetGo>,
+    letting: Cached<(DefId, Tys), bool>,
     names: Kept<Undisturbed>,
     paths: Kept<Paths, Code>,
     waits: Cached<Code, bool>,
@@ -141,7 +149,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_texts: Mutex::default(), lends: Mutex::default(), owns: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), lets_go: Mutex::default(), letting: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_texts: Mutex::default(), lends: Mutex::default(), owns: Mutex::default() }
     }
 }
 
@@ -375,6 +383,15 @@ impl<'a> Cx<'a> {
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))
+    }
+    pub fn homes_with_a_lent_alloc(&self, d: DefId) -> Arc<Option<Homes>> {
+        once_for(&self.turns.homes_when_lent, d, || self.turns.regions.homes_with_a_lent_alloc(d))
+    }
+    pub fn what_it_lets_go(&self, d: DefId) -> Arc<LetGo> {
+        once_for(&self.turns.lets_go, d, || self.find_what_it_lets_go(d))
+    }
+    pub fn known_to_let_go(&self, of: (DefId, Tys), find: impl FnOnce() -> bool) -> bool {
+        cached(&self.turns.letting, of, find)
     }
 
     fn habits(&self, d: DefId) -> Arc<Habits> {
@@ -949,7 +966,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn gives_back_what_came_in(&mut self, e: ExprId) -> bool {
         let (cx, b, def) = (self.cx, self.body(), self.frames[self.fr].def);
-        let known = cx.homes(def);
+        let known = self.homes_here();
         let Some(outside) = known.as_ref().as_ref() else { return false };
         let within_turn = cx.homes_within(def, e);
         let Some(inside) = within_turn.as_ref().as_ref() else { return true };

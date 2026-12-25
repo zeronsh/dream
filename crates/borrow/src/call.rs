@@ -322,6 +322,7 @@ impl<'a> Checker<'a> {
         let homes = self.homes_given(callee, &contract, sig, targs, list, first, wide);
         let known = self.diags.len();
         let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, homes);
+        self.note_whether_lent(e, callee, sig, list, first);
         let span = self.span(e);
         if self.diags.len() == known && !self.reported.iter().any(|r| r.1 == span) {
             self.check_homes(callee, sig, list, first);

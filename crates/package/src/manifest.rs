@@ -21,7 +21,7 @@ pub struct Dependency {
     pub line: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Manifest {
     pub name: Option<String>,
     pub version: Option<Version>,
@@ -172,6 +172,12 @@ impl fmt::Display for Source {
     }
 }
 
+impl Default for Manifest {
+    fn default() -> Manifest {
+        Manifest { name: None, version: None, public: vec![], is_experimental: false, gives_back: true, dependencies: vec![], workspace: None, target: None }
+    }
+}
+
 impl Manifest {
     pub fn parse(source: &str) -> Result<Manifest, Mistake> {
         let mut m = Manifest::default();
@@ -236,7 +242,7 @@ impl Manifest {
                     self.is_experimental = is_so;
                 }
                 "gives_back" => {
-                    let Value::Flag(flag) = e.value else { return Err(Mistake::at(e.line, "`gives_back = true` says that no trusted module of the package frees by hand what the compiler gives back when its last owner ends")) };
+                    let Value::Flag(flag) = e.value else { return Err(Mistake::at(e.line, "`gives_back = false` says that the trusted modules of the package free everything by hand, also in functions without raw pointers")) };
                     self.gives_back = flag;
                 }
                 other => return Err(unknown(other, e.line, OF_PACKAGE, "`[package]`")),
@@ -321,8 +327,8 @@ mod tests {
             assert_eq!(with_dependency(&text, d).unwrap(), text);
         }
         let plain = Manifest::parse("[package]\nname = \"web\"\n").unwrap();
-        assert!(plain.public == ["web"] && !plain.gives_back);
-        assert!(Manifest::parse("[package]\nname = \"web\"\ngives_back = true\n").unwrap().gives_back);
+        assert!(plain.public == ["web"] && plain.gives_back);
+        assert!(!Manifest::parse("[package]\nname = \"web\"\ngives_back = false\n").unwrap().gives_back);
         assert_eq!(with_dependency("", &m.dependencies[0]).unwrap(), "[dependencies]\nactor = \"1.0.0\"\n");
     }
 
@@ -350,7 +356,7 @@ mod tests {
             ("[package]\nname = \"web\"\nexperimental = \"yes\"", 3, "`true` or `false`"),
             ("[package]\nname = \"web\"\n[dependencies]\nweb = { path = \".\" }", 4, "itself"),
             ("[dependencys]", 1, "did you mean `dependencies`"),
-            ("[package]\nname = \"web\"\ngives_back = \"yes\"", 3, "`gives_back = true`"),
+            ("[package]\nname = \"web\"\ngives_back = \"yes\"", 3, "`gives_back = false`"),
             ("[workspaces]", 1, "did you mean `workspace`"),
             ("[workspace]\nmember = [\"a\"]", 2, "did you mean `members`"),
             ("[workspace]\nmembers = \"a\"", 2, "lists folders"),

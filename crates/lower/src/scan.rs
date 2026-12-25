@@ -32,6 +32,7 @@ pub struct Info {
     pub released: BitSet,
     pub loose: FxHashMap<ExprId, Until>,
     pub loose_whole: FxHashMap<ExprId, Until>,
+    pub loose_in_branches: FxHashMap<ExprId, (Until, Vec<ExprId>)>,
     pub lent: BitSet,
     pub viewing: BitSet,
     pub made_here: BitSet,
@@ -43,6 +44,7 @@ pub struct Info {
     pub turns: BitSet,
     pub freed: BitSet,
     pub plain: bool,
+    pub raw: Option<crate::raw::Raw>,
     pub lasting: BitSet,
     pub face: Face,
 }
@@ -319,6 +321,7 @@ const MOST_SEEN: usize = 64;
 struct Scan<'a> {
     b: &'a Body,
     needs: &'a [Ty],
+    generics: Option<&'a Generics>,
     provides: Vec<(Ty, Ty)>,
     given: u32,
     program: &'a Program,
@@ -348,8 +351,11 @@ pub fn asks_for_cores(p: &Program, b: &Body, e: ExprId) -> bool {
     }
 }
 
+fn disposes(b: &Body) -> bool {
+    b.exprs.raw.iter().any(|x| matches!(x.kind, ExprKind::Intrinsic { op: Intrinsic::Dispose, .. }))
+}
 pub fn is_by_hand(b: &Body) -> bool {
-    b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)) || matches!(x.kind, ExprKind::Intrinsic { op: Intrinsic::Dispose, .. }))
+    b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
 
 pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: DefId) -> Info {
@@ -357,17 +363,31 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: Def
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
     s.pin_what_holds_pinned_parts();
     s.info.plain = s.info.yields == 0 && !is_by_hand(b);
+    if s.info.yields == 0 && !s.info.plain && !p.is_std(d) && !p.frees_by_hand(d) && !disposes(b) {
+        let raw = crate::raw::values_seen_by_pointers(b, &|t| s.holds_no_view(t, &mut vec![]));
+        s.info.plain = true;
+        for (l, _) in b.locals.iter_enumerated().filter(|x| raw.has_local(x.0)) {
+            s.info.released.remove(l.0 as usize);
+            s.info.viewing.remove(l.0 as usize);
+        }
+        s.info.loose.retain(|e, _| !raw.has(*e));
+        s.info.loose_whole.retain(|e, _| !raw.has(*e));
+        s.info.loose_in_branches.values_mut().for_each(|x| x.1.retain(|e| !raw.has(*e)));
+        s.info.steady = BitSet::default();
+        s.info.raw = Some(raw);
+    }
     if !s.info.plain {
         s.info.released = BitSet::default();
         s.info.loose.clear();
         s.info.loose_whole.clear();
+        s.info.loose_in_branches.clear();
         s.info.viewing = BitSet::default();
         s.info.steady = BitSet::default();
     }
@@ -387,6 +407,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: Def
     for loose in [&mut s.info.loose, &mut s.info.loose_whole] {
         loose.retain(|_, until| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     }
+    s.info.loose_in_branches.retain(|_, (until, _)| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     s.info.refilled = crate::refill::refilled(p, b);
     s.info.emptied_closures = crate::refill::emptied_closures(p, b);
     s.info.face = s.info.seen_from_outside(b);
@@ -531,6 +552,9 @@ impl Scan<'_> {
         self.keeps_nothing_but(callee, args, fails, &[])
     }
     fn keeps_nothing_but(&self, callee: Callee, args: &[Arg], fails: Ty, ours: &[LocalId]) -> bool {
+        if let Callee::Value(f) = callee {
+            return self.is_only_lent_to(f, args) && self.holds_no_view(fails, &mut vec![]);
+        }
         let (Callee::Fn { def, args: given } | Callee::Trait { method: def, args: given, .. } | Callee::Service { method: def, args: given, .. }) = callee else { return false };
         let Some(sig) = self.program.fns.get(&def) else { return false };
         let says = sig.from.iter().all(|o| o.is_given_back());
@@ -541,8 +565,25 @@ impl Scan<'_> {
             _ => &[],
         };
         let gives_no_view = || given.iter().chain(of).all(|t| matches!(t.kind(), TyKind::Closure(..)) || self.holds_no_view(*t, &mut vec![]));
-        let is_strict = |i: usize, a: &Arg| sig.params.get(i).is_some_and(|p| !p.ty.has(flags::PARAM)) || !self.b.exprs[a.value].ty.has(flags::CLOSURE) && gives_no_view();
+        let is_trait = matches!(callee, Callee::Trait { .. });
+        let is_strict = |i: usize, a: &Arg| sig.params.get(i).is_some_and(|p| !p.ty.has(flags::PARAM) || is_trait && i == 0 && matches!(p.ty.kind(), TyKind::Param(0, _))) || !self.b.exprs[a.value].ty.has(flags::CLOSURE) && gives_no_view();
         alone && self.holds_no_view(fails, &mut vec![]) && args.iter().enumerate().all(|(i, a)| says && is_strict(i, a) || self.keeps_no_view(a, says) || a.mode == Mode::Mut && self.is_ours(a.value, ours))
+    }
+    fn is_only_lent_to(&self, callback: ExprId, args: &[Arg]) -> bool {
+        let t = self.b.exprs[callback].ty.erase_views();
+        let t = match t.kind() {
+            TyKind::Param(k, _) => match self.generics.and_then(|g| g.params.get(k as usize)).map(|g| g.kind) {
+                Some(GenericKind::Implicit(bound)) => bound,
+                _ => return false,
+            },
+            _ => t,
+        };
+        let TyKind::Fn(ft) = t.kind() else { return false };
+        let is_told = |t: Ty| !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE);
+        ft.params.len() == args.len() && args.iter().zip(ft.params).all(|(a, q)| {
+            let t = self.b.exprs[a.value].ty;
+            if a.mode == Mode::Read { is_told(q.1) && (args.len() == 1 || self.is_plain(t, &mut vec![])) } else { self.holds_no_view(t, &mut vec![]) }
+        })
     }
     fn keeps_no_view(&self, a: &Arg, says: bool) -> bool {
         let ty = self.b.exprs[a.value].ty;
@@ -638,12 +679,16 @@ impl Scan<'_> {
         seen.push(t);
         seen.len() <= MOST_SEEN
     }
+    fn shows_all_it_holds(&self, d: DefId) -> bool {
+        let p = self.program;
+        !p.is_trusted(d) || !p.is_std(d) && !p.defs[d].sealed && p.adts.get(&d).is_some_and(|a| a.invariant.is_none() && a.c.is_none())
+    }
     fn holds_no_view(&self, t: Ty, seen: &mut Vec<Ty>) -> bool {
         match t.kind() {
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.holds_no_view(*t, seen)),
             TyKind::Array(x, _) => self.holds_no_view(x, seen),
             TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque", "Box"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.holds_no_view(*t, seen)),
-            TyKind::Adt(d, args) if !self.program.is_trusted(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.holds_no_view(f.ty.subst(args), seen))),
+            TyKind::Adt(d, args) if self.shows_all_it_holds(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.holds_no_view(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
     }
@@ -653,7 +698,7 @@ impl Scan<'_> {
             TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.is_plain(x, seen),
             TyKind::Tuple(ts) => ts.iter().all(|t| self.is_plain(*t, seen)),
             TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque", "Box"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.is_plain(*t, seen)),
-            TyKind::Adt(d, args) if !self.program.is_trusted(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), seen))),
+            TyKind::Adt(d, args) if self.shows_all_it_holds(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
     }
@@ -772,6 +817,10 @@ impl Scan<'_> {
         {
             x = y;
         }
+        if matches!(b.exprs[x].kind, ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block { .. }) {
+            self.loosen_branches(x, until);
+            return;
+        }
         let made = matches!(b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. }) || self.is_what_a_call_gave(x);
         let is_text = b.exprs[x].ty == Ty::STR && matches!(b.exprs[x].kind, ExprKind::Interp { .. });
         if made && (is_text || self.is_buffer(b.exprs[x].ty)) {
@@ -796,6 +845,38 @@ impl Scan<'_> {
             ExprKind::Array(items) => b.expr_lists[items].iter().filter(|x| matches!(b.exprs[**x].ty.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_))).for_each(|x| self.loosen(*x, until)),
             ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => b.args[args].iter().for_each(|a| self.loosen(a.value, until)),
             _ => {}
+        }
+    }
+    fn branches(&self, e: ExprId, found: &mut Vec<ExprId>) {
+        let b = self.b;
+        match b.exprs[e].kind {
+            ExprKind::If { then, els, .. } if els.is_some() => [then, els].into_iter().for_each(|x| self.branches(x, found)),
+            ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| self.branches(a.body, found)),
+            ExprKind::Block { tail, .. } if tail.is_some() => self.branches(tail, found),
+            ExprKind::Coerce(c, x) if !matches!(c, Coercion::Closure | Coercion::Boxed) => self.branches(x, found),
+            _ if b.exprs[e].ty == Ty::NEVER => {}
+            _ => found.push(e),
+        }
+    }
+    fn is_made_there(&self, x: ExprId) -> bool {
+        matches!(self.b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } | ExprKind::Adt { .. } | ExprKind::Tuple(_)) || self.is_what_a_call_gave(x)
+    }
+    fn loosen_branches(&mut self, e: ExprId, until: Until) {
+        let b = self.b;
+        let mut found = vec![];
+        self.branches(e, &mut found);
+        if !matches!(b.exprs[e].ty.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_)) {
+            if matches!(until, Until::After(_)) && !self.lends_nothing(b.exprs[e].ty, false) && found.iter().all(|x| self.is_made_there(*x)) {
+                self.info.loose_whole.insert(e, until);
+            }
+            return;
+        }
+        found.retain(|x| {
+            let is_text = b.exprs[*x].ty == Ty::STR && matches!(b.exprs[*x].kind, ExprKind::Interp { scratch: false, .. });
+            is_text && self.is_fresh(*x) || self.is_made_there(*x) && self.is_buffer(b.exprs[*x].ty)
+        });
+        if !found.is_empty() {
+            self.info.loose_in_branches.insert(e, (until, found));
         }
     }
     fn own(&mut self, s: &Stmt, dies: &mut bool) {
@@ -937,7 +1018,8 @@ impl Scan<'_> {
             ExprKind::Call { callee, args, fails, .. } => {
                 let args = &b.args[args];
                 let reads = self.only_reads(callee, args, fails, b.exprs[e].ty);
-                if reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty) {
+                let only_lent = reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty);
+                if only_lent {
                     args.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.loosen(a.value, Until::After(e)));
                     args.iter().filter(|a| a.mode == Mode::Move).for_each(|a| self.loosen_below(a.value, Until::After(e)));
                 } else {
@@ -945,7 +1027,7 @@ impl Scan<'_> {
                     args.iter().enumerate().filter(|(i, a)| a.mode == Mode::Read && *i < 32 && apart >> i & 1 != 0).for_each(|(_, a)| self.loosen(a.value, Until::After(e)));
                 }
                 let reads = reads || self.read.contains(e.0 as usize) && self.passes_on(callee, args, fails);
-                args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads));
+                args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads || only_lent && a.mode == Mode::Read));
             }
             ExprKind::Closure(c) => {
                 for x in b.closures[c].captures.iter() {
@@ -1103,6 +1185,17 @@ impl Scan<'_> {
                     }
                     let view = self.view_of(s);
                     if let Some((local, init)) = view {
+                        if matches!(self.b.exprs[init].kind, ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block { .. }) {
+                            self.loosen_branches(init, Until::EndOf(local));
+                            let (mut found, mut within) = (vec![], vec![]);
+                            self.branches(init, &mut found);
+                            self.declared(init, &mut within);
+                            for x in found {
+                                if root_local(b, x).is_some_and(|l| !within.contains(&l)) {
+                                    self.views(x, local);
+                                }
+                            }
+                        }
                         self.views(init, local);
                     }
                     stmt_children(s, &mut |e| {

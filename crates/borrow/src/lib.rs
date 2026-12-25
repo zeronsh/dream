@@ -184,6 +184,7 @@ struct Outcome {
 struct Asks {
     region: Option<(LocalId, Leaving)>,
     homes: bool,
+    lent_alloc: bool,
 }
 
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
@@ -204,6 +205,7 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
         (c.region, c.when) = (region, when);
     }
     c.homes = asks.homes.then(Default::default);
+    c.lent_alloc = asks.lent_alloc;
     c.open();
     for (i, l) in b.params.iter().enumerate() {
         c.params[l.0 as usize] = i.min(254) as u8;

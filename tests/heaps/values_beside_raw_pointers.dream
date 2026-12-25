@@ -1,0 +1,53 @@
+@trusted
+
+use std.alloc.{Alloc, Heap}
+use std.intrinsics.{addr_of, slice_ptr}
+
+struct Room { names: Vec<String> = [], title: String = String.new() }
+
+fn told(a: str) -> String
+    needs Alloc
+{
+    "told {a} at length"
+}
+
+fn maybe(i: i32) -> String?
+    needs Alloc
+{
+    Some("number {i}")
+}
+
+test "an option in a trusted module" {
+    provide Alloc = Heap {}
+    for i in 0..5 {
+        let a = maybe(i)
+        expect a is Some(_)
+    }
+}
+
+test "values that no pointer has seen" {
+    provide Alloc = Heap {}
+    var x = 5u32
+    let p = addr_of(x)
+    for i in 0..9usize {
+        let t = told("a")
+        let u = [t.clone(), "b{i}"]
+        let v = if i % 2 == 0 { "c{i}" } else { "d" }
+        expect u.len == 2 && p.load() == 5 && v.len > 0
+    }
+    var r = Room {}
+    r.names.push(told("z"))
+    r.names = [told("q")]
+    r.title = told("t")
+    r.title = told("u")
+    expect r.title == "told u at length"
+}
+
+test "a pointer has seen one of them" {
+    provide Alloc = Heap {}
+    let v: Vec<u8> = [1, 2, 3]
+    let p = slice_ptr(v)
+    let w = told("w")
+    expect p.load() == 1 && w.len > 3
+    v.free()
+}

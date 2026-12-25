@@ -1,0 +1,75 @@
+@trusted
+
+use std.alloc.{Alloc, Arena, Heap, in_heap}
+use std.intrinsics.addr_of_mut
+use std.refs.Ref
+
+struct Counted { heap: Heap, open: Ref<usize>, most: Ref<usize> }
+
+impl Counted {
+    fn note(self, more: usize) {
+        self.open.set(self.open.get() + more)
+        self.most.set(self.most.get().max(self.open.get()))
+    }
+}
+
+impl Alloc for Counted {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.note(size)
+        self.heap.alloc(size, align)
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        self.note(new - old)
+        self.heap.grow(p, old, new, align)
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        self.open.set(self.open.get() - size)
+        self.heap.free(p, size, align)
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.note(size)
+        self.heap.alloc_zeroed(size, align)
+    }
+}
+
+struct Room { names: Vec<String> = [], title: String = String.new() }
+
+impl Room {
+    fn clear(mut self) { self.names = [] }
+}
+
+fn work(i: usize) -> usize
+    needs Alloc
+{
+    let all: Vec<u64> = [1; 500]
+    var room = Room { title: "room {i}" }
+    room.names.push("name {i}")
+    room.title = "again {i}"
+    room.clear()
+    all.len + room.title.len
+}
+
+test "a handler of ones own gets back what dies" {
+    provide Alloc = Arena {}
+    let (open, most) = (Ref.new(0usize), Ref.new(0usize))
+    var sum = 0usize
+    {
+        provide Alloc = Counted { heap: Heap {}, open, most }
+        for i in 0..200usize { sum += work(i) }
+        expect open.get() == 0
+    }
+    expect sum > 100_000
+    expect most.get() < 6000 && most.get() > 4000
+}
+
+test "a heap that is lent gets back what dies" {
+    var own = Heap {}
+    let at = addr_of_mut(mut own).address()
+    var sum = 0usize
+    {
+        provide Alloc = in_heap(at)
+        for i in 0..200usize { sum += work(i) }
+    }
+    own.release()
+    expect sum > 100_000
+}

@@ -74,7 +74,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let never = self.b.iconst(Type::B1, 0);
             self.b.emit(Inst::Check(never, TrapCode::Unreachable));
         }
-        let loose = self.loose.len();
+        let (loose, branches) = (self.loose.len(), self.open_branches(e));
         let r = if l.ssa && l.size > WIDEST_VECTOR && matches!(l.ty.kind(), TyKind::Simd(..)) {
             self.unsupported_vector(l);
             self.dead_place(l)
@@ -84,8 +84,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.span = old;
         if self.b.dead() {
             self.loose.truncate(loose);
+            self.close_branches(branches, false);
             return self.dead_place(l);
         }
+        self.close_branches(branches, true);
+        self.keep_for_the_branch(e, r, l);
         if dst.is_none() && let Some(until) = self.loose_whole(e) && self.lasts_less(until) && self.is_ours(e, l) {
             let place = if l.ssa { Place::Val(self.read(r, l)) } else { self.settle(r, l) };
             self.loosen(until, Action::Dispose(Bind { place, lay: l }));
@@ -1227,6 +1230,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::Release { ty, addr } => self.release_handler(ty, addr),
             Action::GiveBack(b) => self.give_back(b),
             Action::Dispose(b) => self.dispose_of(b.place, b.lay),
+            Action::EndIfMade { made, value } => self.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.dispose_of(value.place, value.lay) }),
             Action::DisposeRest { list, from } => self.dispose_rest(list, from),
             Action::Drop(l) => {
                 self.if_alive(l, |s| {
@@ -1250,14 +1254,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
     }
     fn gives_back_what(&self, is_made_here: bool) -> bool {
-        self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.is_heap(record)))
+        self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.takes_single_values_back(record)))
     }
     fn viewer(&self, s: &Stmt) -> Option<LocalId> {
         let StmtKind::Let { pat, .. } = s.kind else { return None };
         let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return None };
         (self.frames[self.fr].info.viewing.contains(local.0 as usize) && self.ends_early(local)).then_some(local)
     }
-    fn lasts_less(&self, until: Until) -> bool {
+    pub fn lasts_less(&self, until: Until) -> bool {
         !matches!(until, Until::EndOf(l) if !self.ends_early(l))
     }
     fn ends_early(&self, l: LocalId) -> bool {

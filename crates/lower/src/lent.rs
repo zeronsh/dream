@@ -1,0 +1,157 @@
+use crate::cx::Cx;
+use crate::fx::Fx;
+use crate::turns::Owns;
+use dream_borrow::Homes;
+use dream_sema::{any, resolve};
+use dream_thir::*;
+
+#[derive(Default)]
+pub(crate) struct LetGo {
+    values: Vec<Ty>,
+    calls: Vec<(DefId, Tys)>,
+}
+
+impl Cx<'_> {
+    fn alloc_service(&self) -> Ty {
+        Ty::new(TyKind::Service(self.lang.alloc, &[]))
+    }
+    pub fn is_lent_an_alloc(&self, d: DefId, args: Tys) -> bool {
+        let Some(sig) = self.p.fns.get(&d) else { return false };
+        let declared = self.generic_count(d) + sig.needs.len();
+        args.len() > declared && sig.generator.is_none() && self.has_one_record_more(d, args, || self.declared_needs(d, args).len())
+    }
+    fn has_one_record_more(&self, d: DefId, args: Tys, declared: impl FnOnce() -> usize) -> bool {
+        args.len() == self.generic_count(d) + declared() + 1 && self.takes_single_values_back(args[args.len() - 1])
+    }
+    pub fn needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
+        let mut out = self.declared_needs(d, args);
+        if args.len() > out.len() && self.p.fns.get(&d).is_some_and(|s| s.generator.is_none()) && self.has_one_record_more(d, args, || out.len()) {
+            out.push(self.alloc_service());
+        }
+        out
+    }
+    fn can_be_lent_an_alloc(&self, d: DefId, args: Tys) -> bool {
+        let p = self.p;
+        let Some(sig) = p.fns.get(&d) else { return false };
+        let is_plain = sig.flavor == FnFlavor::Normal && sig.generator.is_none() && sig.intrinsic.is_none() && sig.c.is_none() && !sig.ret.has(flags::OPAQUE);
+        if !is_plain || p.is_main(d) || args.len() != self.generic_count(d) || self.needs(d, args).contains(&self.alloc_service()) {
+            return false;
+        }
+        if !sig.params.iter().any(|q| q.mode != Mode::Read && self.owns(self.mono(q.ty, args)) != Owns::Nothing) {
+            return false;
+        }
+        let of_a_handler = p.impls.get(&p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Service(..))) || p.services.contains_key(&p.defs[d].parent);
+        if of_a_handler || self.roles.manages.contains(&d) || p.frees_by_hand(d) || self.shared.laws.lawful(d) {
+            return false;
+        }
+        self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && self.info(d).plain && !self.face(d).jumps
+    }
+    pub fn lets_go(&self, d: DefId, args: Tys) -> bool {
+        self.can_be_lent_an_alloc(d, args)
+            && self.known_to_let_go((d, args), || {
+                let mut seen = vec![(d, args)];
+                let mut at = 0;
+                while let Some((d, args)) = seen.get(at).copied() {
+                    at += 1;
+                    let found = self.what_it_lets_go(d);
+                    if found.values.iter().any(|t| self.owns(self.mono(*t, args)) != Owns::Nothing) {
+                        return true;
+                    }
+                    for (callee, given) in &found.calls {
+                        let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
+                        let Some(next) = self.runs_in_place_of(*callee, given) else { continue };
+                        if !seen.contains(&next) && self.can_be_lent_an_alloc(next.0, next.1) {
+                            seen.push(next);
+                        }
+                    }
+                }
+                false
+            })
+    }
+    fn runs_in_place_of(&self, callee: DefId, args: Tys) -> Option<(DefId, Tys)> {
+        if !self.p.traits.contains_key(&self.p.defs[callee].parent) {
+            return Some((callee, args));
+        }
+        if any::dispatches(self.p, callee, args) {
+            return None;
+        }
+        let args = match args.first() {
+            Some(t) if t.erase_views() != *t => intern_tys(&[&[t.erase_views()], &args[1..]].concat()),
+            _ => args,
+        };
+        resolve::resolve_method(self.p, callee, args).or(Some((callee, args)))
+    }
+    fn may_let_go(&self, b: &Body) -> bool {
+        let may_own = |t: Ty| t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns(t) != Owns::Nothing;
+        let owns = |e: ExprId| e.is_some() && may_own(b.exprs[e].ty);
+        let is_let_go = |x: &Expr| match x.kind {
+            ExprKind::Assign { place, .. } => owns(place),
+            ExprKind::Match { scrut, .. } | ExprKind::Is(scrut, ..) => owns(scrut),
+            ExprKind::For { iter, .. } => owns(iter),
+            ExprKind::Call { callee: Callee::Fn { .. } | Callee::Trait { .. }, args, .. } => may_own(x.ty) || b.args[args].iter().any(|a| a.mode != Mode::Read && owns(a.value)),
+            _ => false,
+        };
+        b.locals.iter().any(|x| matches!(x.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && may_own(x.ty)) || b.exprs.iter().any(is_let_go) || b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Expr(x) if owns(x)))
+    }
+    pub(crate) fn find_what_it_lets_go(&self, d: DefId) -> LetGo {
+        let mut found = LetGo::default();
+        if self.bodies.body(d).is_none_or(|b| !self.may_let_go(b)) {
+            return found;
+        }
+        let homes = self.homes_with_a_lent_alloc(d);
+        let (Some(b), Some(homes)) = (self.bodies.body(d), homes.as_ref()) else { return found };
+        let info = self.info(d);
+        found.values.extend(b.locals.iter_enumerated().filter(|(l, x)| matches!(x.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && homes.dies(*l)).map(|(_, x)| x.ty));
+        let mut replaced = vec![];
+        let mut ours = |homes: &Homes, x: ExprId| {
+            if x.is_some() && homes.is_ours(x) {
+                found.values.push(b.exprs[x].ty);
+            }
+        };
+        for (e, x) in b.exprs.iter_enumerated() {
+            match x.kind {
+                ExprKind::Assign { place, .. } if homes.is_ours(e) => replaced.push(b.exprs[place].ty),
+                ExprKind::Match { scrut, .. } => ours(homes, scrut),
+                ExprKind::Is(scrut, ..) => ours(homes, scrut),
+                ExprKind::For { iter, .. } => ours(homes, iter),
+                ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.roles.freeing.contains_key(&def) => ours(homes, b.args[args][0].value),
+                _ => {}
+            }
+        }
+        for s in &b.stmts.raw {
+            match s.kind {
+                StmtKind::Expr(x) => ours(homes, x),
+                StmtKind::Let { init, pat, .. } if !matches!(b.pats[pat].kind, PatKind::Bind { .. }) => ours(homes, init),
+                _ => {}
+            }
+        }
+        info.loose.keys().chain(info.loose_whole.keys()).for_each(|x| ours(homes, *x));
+        for (e, x) in b.exprs.iter_enumerated() {
+            if let ExprKind::Call { callee: Callee::Fn { def, args, .. } | Callee::Trait { method: def, args, .. }, .. } = x.kind
+                && homes.may_lend_the_alloc(e)
+                && !found.calls.contains(&(def, args))
+            {
+                found.calls.push((def, args));
+            }
+        }
+        found.values.append(&mut replaced);
+        found.values.sort_unstable();
+        found.values.dedup();
+        found
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> bool {
+        let ExprKind::Call { args: given, .. } = self.kind(call) else { return false };
+        let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);
+        if !self.frees_here() || self.body().args[given].iter().any(is_seen) || !self.cx.lets_go(def, args) {
+            return false;
+        }
+        let lends = self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call));
+        if !lends {
+            self.tell_not_lent(call, def);
+        }
+        lends
+    }
+}

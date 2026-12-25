@@ -131,6 +131,7 @@ pub struct Frame<'a> {
     pub body: &'a Body,
     pub info: &'a Info,
     pub args: Tys,
+    pub is_lent: bool,
     pub binds: Binds,
     pub mono: FxHashMap<Ty, Ty>,
     pub held: RefCell<FxHashMap<(DefId, Tys), Tys>>,
@@ -208,11 +209,20 @@ pub enum Action {
     Drop(LocalId),
     GiveBack(Bind),
     Dispose(Bind),
+    EndIfMade { made: Var, value: Bind },
     DisposeRest { list: Bind, from: Var },
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
     TakeBack { from: crate::turns::Stand, when: crate::turns::When, fails: bool },
     EndTurn { at: Value, own: Addr, ty: Ty },
+}
+
+#[derive(Clone, Copy)]
+pub struct MadeInBranch {
+    pub frame: usize,
+    pub e: ExprId,
+    pub made: Var,
+    pub value: Bind,
 }
 
 pub enum Scope {
@@ -260,6 +270,7 @@ pub struct Fx<'a, 'c> {
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
     pub loose: Vec<Loose>,
+    pub made_in_branches: Vec<MadeInBranch>,
     pub keeps_next_ways: bool,
     pub suspends: crate::machine::Suspends,
     pub apart: u8,
@@ -306,6 +317,7 @@ where
             sigs: vec![],
             writebacks: vec![],
             loose: vec![],
+            made_in_branches: vec![],
             keeps_next_ways: false,
             suspends: Default::default(),
             keeps_homes: cx.opts.homes,
@@ -1047,7 +1059,7 @@ where
             if x.depth < depth || self.b.dead() {
                 break;
             }
-            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::GiveBack(_)) {
+            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::GiveBack(_) | Action::EndIfMade { .. }) {
                 self.run_action(x.frame, x.env, x.action);
             }
         }

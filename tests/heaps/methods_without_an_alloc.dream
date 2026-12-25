@@ -1,0 +1,156 @@
+use std.alloc.Heap
+use std.map.Map
+use std.mem.{replace, swap}
+
+struct Store { all: Map<u64, Vec<u8>> = Map.new() }
+
+impl Store {
+    fn let_go(mut self, id: u64) { self.all.remove(id) }
+}
+
+struct Lines { list: Vec<String> = [], title: String = String.new(), last: Vec<u8>? = None }
+
+impl Lines {
+    fn clear(mut self) { self.list = [] }
+    fn name(mut self, move title: String) { self.title = move title }
+    fn keep(mut self, move last: Vec<u8>) { self.last = Some(move last) }
+    fn shorten(mut self) -> usize { if self.list.pop() is Some(s) { s.len } else { 0 } }
+    fn all_of_it(mut self, move title: String) {
+        self.name(move title)
+        self.shorten()
+        self.clear()
+    }
+    fn into_title(move self) -> String { move self.title }
+}
+
+trait Holds {
+    fn put(mut self, move s: String)
+}
+
+impl Holds for Lines {
+    fn put(mut self, move s: String) { self.title = move s }
+}
+
+fn lines(n: usize) -> Lines
+    needs Alloc
+{
+    Lines { list: ["line {n}", "line {n + 1}"], title: "title {n}", last: Some([1, 2, 3]) }
+}
+
+fn dropped<T>(move x: T) {}
+fn put_in<H: Holds>(mut h: H, move s: String) { h.put(move s) }
+
+fn one_of(move a: Lines, move b: Lines, first: bool) -> Lines {
+    if first { move a } else { move b }
+}
+
+fn sum_below(mut l: Lines, n: usize) -> usize {
+    if n == 0 { 0 } else { l.shorten() + sum_below(mut l, n - 1) }
+}
+
+test "a method removes" {
+    provide Alloc = Heap {}
+    var s = Store {}
+    for i in 0..9u64 {
+        s.all.insert(i, [1; 100])
+        s.let_go(i / 2)
+    }
+}
+
+test "a method assigns" {
+    provide Alloc = Heap {}
+    var l = lines(1)
+    l.clear()
+    l.name("another")
+    l.keep([4, 5])
+    l.keep([6])
+    l.all_of_it("{l.title} and more")
+    expect l.title == "another and more" && l.list.is_empty()
+}
+
+test "a value is taken and dropped" {
+    provide Alloc = Heap {}
+    dropped(lines(1))
+    dropped("text {2}".to_string())
+    expect lines(3).into_title() == "title 3"
+    let l = one_of(lines(4), lines(5), false)
+    expect l.title == "title 5"
+}
+
+test "a method of a trait" {
+    provide Alloc = Heap {}
+    var l = lines(6)
+    put_in(mut l, "x {1}")
+    l.put("y {2}")
+    expect l.title == "y 2"
+}
+
+test "a function that calls itself" {
+    provide Alloc = Heap {}
+    var l = lines(7)
+    expect sum_below(mut l, 5) == 12
+}
+
+test "what is replaced goes to the one who asks" {
+    provide Alloc = Heap {}
+    var l = lines(8)
+    let before = replace(mut l.title, "new {8}")
+    var other = lines(9)
+    swap(mut l.list, mut other.list)
+    other.clear()
+    expect before == "title 8" && l.list[0] == "line 9"
+}
+
+test "two heaps" {
+    provide Alloc = Heap {}
+    var l = lines(10)
+    {
+        provide Alloc = Heap {}
+        var inner = lines(11)
+        inner.clear()
+        inner.name("inner {1}")
+        dropped(move inner)
+    }
+    l.name("outer {1}")
+    expect l.title == "outer 1"
+}
+
+trait To {
+    fn put(mut self, b: [u8])
+        needs Alloc
+}
+
+struct Count { n: usize = 0 }
+
+impl To for Count {
+    fn put(mut self, b: [u8])
+        needs Alloc
+    {
+        self.n += b.len
+    }
+}
+
+fn made(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n { v.push(i as u8) }
+    v
+}
+
+struct Has<L> { l: L? }
+
+impl<L: To> Has<L> {
+    fn go(mut self)
+        needs Alloc
+    {
+        if self.l is Some(mut l) { l.put(made(99)) }
+    }
+}
+
+test "a list made in the argument of a method of a trait" {
+    provide Alloc = Heap {}
+    var b: Has<Count> = Has { l: Some(Count {}) }
+    b.go()
+    expect b.l is Some(c) && c.n == 99
+}
