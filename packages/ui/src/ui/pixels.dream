@@ -35,17 +35,19 @@ impl Pixels {
         let height = max((state.size.height * state.scale).round() as u32, 1)
         if width != self.width || height != self.height { self.make(width, height) }
         let count = width as usize * height as usize
-        if self.plain == 0 { return }
-        let place = int_to_ptr<u32>(self.plain)
-        var all = mut_slice_from_raw(place, count)
-        paint(mut all, width, height)
-        if on_windows() { return winscreen.show(self.pane, place, width, height) }
+        if on_windows() || on_android() {
+            let place = int_to_ptr<u32>(self.plain)
+            var all = mut_slice_from_raw(place, count)
+            paint(mut all, width, height)
+            if on_windows() { return winscreen.show(self.pane, place, width, height) }
+            self.last = self.free_sheet()
+            return androidscreen.paint(self.buffers[self.last], all)
+        }
+        let Some(bytes) = self.bytes else { return }
         let sheet = self.free_sheet()
         self.last = sheet
-        if on_android() { return androidscreen.paint(self.buffers[sheet], all) }
-        let Some(bytes) = self.bytes else { return }
         let start = bytes.start().cast<u32>().add(sheet * count)
-        mut_slice_from_raw(start, count).copy_from(all)
+        paint(mut mut_slice_from_raw(start, count), width, height)
         linuxscreen.show(self.pane, self.buffers[sheet], width, height)
     }
 
@@ -79,7 +81,6 @@ impl Pixels {
             return
         }
         let bytes = SharedBytes.new(one * SHEETS) else { return }
-        self.plain = map_memory(one)
         for i in 0..SHEETS {
             self.buffers[i] = linuxscreen.plain_buffer(
                 self.pane,
