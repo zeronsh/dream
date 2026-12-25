@@ -2,6 +2,7 @@ use super::*;
 use ast::{BinOp, ExprKind as Ast};
 
 const RANGE: &str = "`copy_within` takes a range of elements now: `copy_within(from..from + count, to)`";
+pub const TREES_ARE_READ: &str = "`Value.parse` makes a tree that is only read; one that is built and changed is an `enum` of your own with `impl Json`, and `json.Writer` writes a text without a tree";
 
 impl Fcx<'_> {
     pub fn repair_older_call(&mut self, told: usize, callee: DefId, given: &[ast::Arg], name: Span, first: usize) {
@@ -59,6 +60,9 @@ impl Fcx<'_> {
         let whole = self.cx.with_word_before(s, "move");
         let text = self.cx.sm.text(whole);
         Span::new(whole.lo + (text.len() - text.trim_start().len()) as u32, whole.hi)
+    }
+    pub fn is_part_of_a_json_tree(&self, t: Ty) -> bool {
+        t.as_adt().is_some_and(|(d, _)| ["std.jsonindex.Items", "std.jsonindex.Fields"].contains(&&*self.cx.p.path(d)))
     }
     fn source_of(&self, e: ast::ExprId) -> &str {
         self.cx.sm.text(self.ast.exprs[e].span)

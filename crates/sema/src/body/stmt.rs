@@ -685,6 +685,7 @@ impl<'a> Fcx<'a> {
                         TyKind::Str => d.note("use `.chars()`, `.bytes()` or `.lines()`"),
                         _ if t.is_int() || self.s.infer.kind(t) == Some(Kind::Int) => d.note("write a range: `0..n`"),
                         TyKind::Infer(_) => d.note("its type must be known here; add an annotation"),
+                        _ if self.is_part_of_a_json_tree(t) && by == pat::By::Mut => d.note(older::TREES_ARE_READ),
                         _ => d.note("implement `Iter` for it, or call a method that returns one"),
                     });
                     (IterSource::Range, Ty::ERROR, by)

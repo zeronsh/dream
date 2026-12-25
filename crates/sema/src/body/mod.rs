@@ -715,6 +715,7 @@ impl<'a> Fcx<'a> {
             (TyKind::Adt(c, _), TyKind::Str | TyKind::Adt(..)) if self.cx.p.lang.items.get(&sym::WSTR) == Some(&c) && (g == Ty::STR || g.as_adt().is_some_and(|(s, _)| s == lang.string)) => {
                 d = d.note("only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it");
             }
+            _ if self.is_part_of_a_json_tree(w) => d = d.note(older::TREES_ARE_READ),
             _ if w.is_numeric() && g.is_numeric() => {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));
                 d = self.with_cast(d, span, w);

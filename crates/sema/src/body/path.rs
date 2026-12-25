@@ -235,6 +235,10 @@ impl<'a> Fcx<'a> {
             return self.diags.push(d);
         }
         if let Some(word) = vocabulary::value(name.sym.as_str()) {
+            if let Some(w) = word.1.filter(|w| ["Map", "Set", "Vec"].contains(w) && self.cx.sm.text(Span::new(name.span.lo, name.span.hi + 1)).ends_with('(')) {
+                let d = Diag::error("E0111", name.span, format!("there is no `{}` in scope", name.sym));
+                return self.diags.push(d.note(format!("`{w}.new()` makes an empty one")));
+            }
             let d = foreign_word(Diag::error("E0111", name.span, format!("there is no `{}` in scope", name.sym)), word);
             self.diags.push(d);
             let service = word.1.and_then(|w| w.split_once('.')).map(|w| self.cx.lookup(self.scope, Symbol::intern(w.0), TY).ty);
@@ -257,7 +261,7 @@ impl<'a> Fcx<'a> {
             Ok(d) => return self.diags.push(d),
             Err(d) => d,
         };
-        let owners: Vec<String> = self.cx.p.adts.iter().filter(|(_, a)| a.is_enum && a.variants.iter().any(|v| v.name == name.sym)).map(|(d, _)| format!("`{}.{}`", self.cx.name(*d), name.sym)).take(3).collect();
+        let owners: Vec<String> = self.cx.p.adts.iter().filter(|(_, a)| a.is_enum && a.variants.iter().any(|v| v.name == name.sym)).filter(|(d, _)| !self.cx.in_std(**d) || self.cx.lookup(self.scope, self.cx.p.defs[**d].name, TY).ty == **d).map(|(d, _)| format!("`{}.{}`", self.cx.name(*d), name.sym)).take(3).collect();
         let d = if owners.is_empty() { did_you_mean(d, best.get()) } else { d.note(format!("write {}", owners.join(" or "))) };
         let d = if self.self_ty.is_some() && self.has_member(name.sym) { d.note(format!("write `self.{}`", name.sym)) } else { d };
         self.diags.push(d);

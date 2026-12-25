@@ -1,0 +1,49 @@
+error[E0504]: the result would hand out what belongs to the handler
+  --> tests/fail/advice_that_would_not_help.dream:13:29
+   |
+13 |     fn first(self) -> str { self.all[0] }
+   |                             ^^^^^^^^^^^
+   = a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`: hand out a copy (`.clone()`, `.to_string()`)
+
+error[E0200]: expected `Items`, found `Vec<Value>`
+  --> tests/fail/advice_that_would_not_help.dream:22:15
+   |
+22 |     List(move list)
+   |               ^^^^
+   = `Value.parse` makes a tree that is only read; one that is built and changed is an `enum` of your own with `impl Json`, and `json.Writer` writes a text without a tree
+
+error[E0111]: there is no `List` in scope
+  --> tests/fail/advice_that_would_not_help.dream:25:58
+   |
+25 | fn named(move list: Vec<Value>) -> Value { Object([("a", List(move list)), ("b", Text("c"))]) }
+   |                                                          ^^^^
+   = `Vec.new()` makes an empty one
+
+error[E0111]: there is no `Text` in scope
+  --> tests/fail/advice_that_would_not_help.dream:25:82
+   |
+25 | fn named(move list: Vec<Value>) -> Value { Object([("a", List(move list)), ("b", Text("c"))]) }
+   |                                                                                  ^^^^
+   = write `Value.Text`
+
+error[E0245]: `Items` cannot be iterated over
+  --> tests/fail/advice_that_would_not_help.dream:30:47
+   |
+30 |         List(mut items) => { for mut i in mut items { doubled(mut i) } }
+   |                                               ^^^^^
+   = `Value.parse` makes a tree that is only read; one that is built and changed is an `enum` of your own with `impl Json`, and `json.Writer` writes a text without a tree
+
+error[E0111]: there is no `HashMap` in scope
+  --> tests/fail/advice_that_would_not_help.dream:35:23
+   |
+35 | fn counted() -> i64 { HashMap(3).len }
+   |                       ^^^^^^^
+   = `Map.new()` makes an empty one
+
+error[E0240]: `Option<mut i64>` cannot be shown as text: it does not implement `Display`
+  --> tests/fail/advice_that_would_not_help.dream:42:19
+   |
+42 |     Out.println("{counts.get_mut("a")}")
+   |                   ^^^^^^^^^^^^^^^^^^^
+
+7 errors; `dream explain E0504` tells more

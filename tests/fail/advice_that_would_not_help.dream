@@ -1,0 +1,43 @@
+use std.json.{JsonError, Value}
+
+service Names {
+    fn first() -> str
+    fn last() -> String
+}
+
+struct Kept {
+    all: Vec<String>
+}
+
+impl Names for Kept {
+    fn first(self) -> str { self.all[0] }
+    fn last(mut self) -> String { self.all.pop() else { String.new() } }
+}
+
+fn tree(tags: [str]) -> Value
+    needs Alloc
+{
+    var list: Vec<Value> = []
+    for t in tags { list.push(Text(t.to_string())) }
+    List(move list)
+}
+
+fn named(move list: Vec<Value>) -> Value { Object([("a", List(move list)), ("b", Text("c"))]) }
+
+fn doubled(mut v: Value) {
+    match mut v {
+        Int(mut n) => n *= 2
+        List(mut items) => { for mut i in mut items { doubled(mut i) } }
+        _ => {}
+    }
+}
+
+fn counted() -> i64 { HashMap(3).len }
+
+fn main()
+    needs Out, Alloc
+{
+    var counts: Map<str, i64> = Map.new()
+    counts.insert("a", 1)
+    Out.println("{counts.get_mut("a")}")
+}

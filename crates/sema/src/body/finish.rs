@@ -465,6 +465,7 @@ impl<'a> Fcx<'a> {
                         TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {}`", self.cx.name(tr))),
                         TyKind::Any(_) => d.note(format!("write `{} + {}` where the type is named", self.show(ty), self.cx.name(tr))),
                         _ if is_debug => self.suggest_derive(d, ty, tr),
+                        _ if matches!(self.select(ty, TraitRef { def: debug, args: &[] }), Sel::None) && self.lacking(ty, tr).is_none() => d,
                         k => match self.lacking(ty, tr) {
                             Some(a) if matches!(k, TyKind::Adt(d2, _) if d2 == a) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(a))),
                             _ if spec == sym::EMPTY => d.note("use the format `{..:?}`").insert_after(x.span, ":?"),
