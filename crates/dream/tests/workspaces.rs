@@ -290,7 +290,7 @@ fn commands_that_look_at_a_new_workspace_at_once_say_what_one_says() {
 
 #[test]
 fn what_is_found_for_one_target_is_said_once_when_another_one_is_planned_again() {
-    let p = Place::new("targets");
+    let p = Place::new("targets-again");
     p.package("web", "pub struct Page { pub n: u32 }\n");
     std::fs::remove_dir_all(p.folder.join("apps/shop")).unwrap();
     p.write("apps/desk/main.dream", "fn main() { let n: u32 = true }\n");
@@ -520,7 +520,10 @@ fn members_for_another_system_are_built_for_it() {
     assert!(std::fs::read(p.folder.join(".dream/build/kernel.wasm")).unwrap().starts_with(b"\0asm"));
     assert_eq!(p.runs("shop"), "shop 3 1\n");
     p.write("apps/kernel/dream.toml", "[program]\ntarget = \"wasm32\"\n");
-    p.fails("", &["check", "."], &["unknown target `wasm32`"]);
+    for how in ["check", "build", "test"] {
+        let told = p.fails("", &[how, "."], &["apps/kernel/dream.toml: unknown target `wasm32`"]);
+        assert_eq!(told.lines().count(), 1, "nothing is begun: {told}");
+    }
 }
 
 #[test]

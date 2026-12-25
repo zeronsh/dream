@@ -424,6 +424,9 @@ pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
     let of_step = step.as_ref().map(|s| s[TOGETHER.len()..].to_owned());
     let mut groups: BTreeMap<String, Vec<Part>> = BTreeMap::new();
     for p in parts {
+        if let Some(unknown) = p.target.as_ref().filter(|t| Target::from_name(t).is_none()) {
+            with_target(o, unknown, &space.place(&p).join(DESCRIPTION))?;
+        }
         let own = p.target.clone().filter(|t| o.target_given || of_step.is_some() || Target::from_name(t).is_none_or(|t| t.plain() != o.target.plain())).unwrap_or_default();
         if o.target_given && Target::from_name(&own).is_some_and(|t| t.plain() != o.target.plain()) {
             continue;
