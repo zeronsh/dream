@@ -112,6 +112,9 @@ impl Reads {
         self.points(x, p.v, &mut points);
         if x != p.v {
             points.push((p.block, p.at));
+        } else if points.iter().all(|q| q.0 == p.block) {
+            let call = self.calls[p.block.0 as usize].iter().find(|c| **c > p.at);
+            return Some(call.is_some_and(|c| points.iter().any(|q| q.1 > *c)));
         }
         let made_in = |b: Block| match f.values[x].def {
             Def::Param(at, _) => at == b,
