@@ -1,0 +1,157 @@
+use std.io.SharedOut
+use std.lock.Lock
+use std.thread.{outside, threads}
+use std.time.millis
+
+enum Bad { One(u32) }
+
+fn work_once(probe: once fn(bool)) { probe(true) }
+
+fn run_once(probe: once fn(bool))
+    needs Io
+{
+    outside(|| work_once(probe))
+}
+
+fn work(probe: fn(bool)) { probe(true); probe(false) }
+
+fn run(probe: fn(bool))
+    needs Io
+{
+    outside(|| work(probe))
+}
+
+fn passed_on(probe: fn(bool))
+    needs Io
+{
+    run(probe)
+}
+
+fn changed(probe: fn(bool))
+    needs Io
+{
+    passed_on(|on| probe(!on))
+}
+
+fn in_a_thread(probe: fn(u32)) {
+    threads(|mut t| { t.start(|| { for i in 0..5u32 { probe(i) } }) })
+    probe(100)
+}
+
+fn one_of_two(there: fn(), here: fn())
+    needs Io
+{
+    outside(|| there())
+    here()
+}
+
+fn crossed(a: fn(), b: fn(), left: u32)
+    needs Io
+{
+    if left == 0 { outside(|| a()) } else { crossed(b, a, left - 1) }
+}
+
+fn first(a: fn(), left: u32)
+    needs Io
+{
+    if left > 0 { second(a, left - 1) } else { a() }
+}
+
+fn second(a: fn(), left: u32)
+    needs Io
+{
+    if left > 0 { first(a, left - 1) } else { outside(|| a()) }
+}
+
+fn told<E>(probe: fn(u32) fails E)
+    needs Io
+    fails E
+{
+    outside(|| { probe(1)?; probe(2)? })?
+}
+
+fn in_tasks(a: once fn(), b: fn(u32) -> u32) -> u32
+    needs Io
+{
+    Io.both(|| a(), || {})
+    let t = Io.spawn(|| b(1))
+    let one = Io.wait(move t)
+    one + Io.race(|| b(2), || { try Io.sleep(millis(10000)); 0 })
+}
+
+fn same<T: Eq, U>(x: T, y: T, move kept: U) -> (bool, U)
+    needs Io
+{
+    (outside(|| x == y), move kept)
+}
+
+service Runner {
+    @elsewhere
+    fn run(probe: fn(bool))
+}
+
+struct There {}
+
+impl Runner for There {
+    fn run(self, probe: fn(bool))
+        needs Io
+    {
+        outside(|| probe(true))
+    }
+}
+
+trait Goes {
+    @elsewhere
+    fn go(self, probe: fn(u32))
+}
+
+struct Twice {}
+
+impl Goes for Twice {
+    fn go(self, probe: fn(u32)) { threads(|mut t| t.start(|| { probe(1); probe(2) })) }
+}
+
+fn go_with<G: Goes>(g: G, probe: fn(u32)) { g.go(|i| probe(i * 10)) }
+
+fn main()
+    needs Out, Io, Alloc
+{
+    var n = 0
+    run_once(|on| if on { n += 1 })
+    run(|on| { n += if on { 10 } else { 100 } })
+    changed(|on| if on { n += 1000 })
+    Out.println("{n}")
+
+    var sum = 0u32
+    in_a_thread(|i| { sum += i })
+    var log = ""
+    one_of_two(|| { log = "there" }, || Out.print("here "))
+    var other = 0
+    crossed(|| { sum += 1000 }, || { other += 2000 }, 3)
+    first(|| { sum += 10000 }, 5)
+    Out.println("{sum} {other} {log}")
+
+    var seen = 0
+    told(|i| { seen += i; if i == 2 { fail Bad.One(i) } }) catch {
+        Bad.One(i) => Out.println("bad {i}, {seen}")
+    }
+
+    var tasks = 0
+    var more = 0
+    let both = in_tasks(|| { tasks += 1 }, |i| { more += 10; i })
+    Out.println("{tasks} {more} {both}")
+
+    let c = Channel<u8>.new(1)
+    let (is_same, kept) = same(3, 3, move c)
+    Out.println("{is_same} {kept.len()}")
+
+    provide Runner = There {}
+    Runner.run(|on| if on { n += 1 })
+    go_with(Twice {}, |i| { n += i as i32 })
+    Out.println("{n}")
+
+    let shelf: Lock<u32> = Lock.new(3)
+    run(|on| shelf.change(|mut x| { x += 1 }))
+    provide Out = SharedOut.new()
+    run(|on| Out.println("{on} {shelf.read(|x| x)}"))
+}

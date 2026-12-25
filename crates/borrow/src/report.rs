@@ -208,6 +208,7 @@ impl<'a> Checker<'a> {
             (Death::Handed, _) => d.note("leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more"),
             (Death::Waited, _) => d.note("go through indices and read `self` anew after every `yield`, or keep an owned copy"),
             (Death::Moved, _) => d.note("finish using the view before the move, or keep an owned copy"),
+            _ if let Some(note) = self.callback_used_twice(ev.token) => d.note(note),
             _ => d.note("use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)"),
         }
     }
@@ -270,7 +271,7 @@ impl<'a> Checker<'a> {
         {
             return self.report(d);
         }
-        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.remedy(ev, d) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
+        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.remedy(ev, d) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
         self.report(d);
     }
     pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
@@ -802,13 +803,45 @@ impl<'a> Checker<'a> {
     }
     pub fn report_shared_change(&mut self, l: LocalId, overlap: Callbacks, span: Span) {
         let name = self.b.locals[l].name;
+        if self.is_callback(self.b.locals[l].ty) {
+            let d = Diag::error("E0513", span, format!("`{name}` may change what it captured, but {}", how_it_runs(overlap)));
+            return self.report(d.note(self.how_to_tell_callers(overlap)));
+        }
         let d = Diag::error("E0513", span, format!("this closure cannot change `{name}`: {}", how_it_runs(overlap)));
         self.report(d.label(self.b.locals[l].span, "shared by all of them").note("return the result from the closure and combine the results afterwards, or use `Atomic` for a counter"));
     }
-    pub fn report_overlap_state(&mut self, f: ExprId, overlap: Callbacks) {
+    fn what_callers_know(&self) -> String {
+        let contract = Flows::contract(self.p, self.def).0;
+        if contract == self.def { "this function".into() } else { format!("`{}.{}`", self.p.defs[self.p.defs[contract].parent].name, self.p.defs[contract].name) }
+    }
+    fn how_to_tell_callers(&self, asked: Callbacks) -> String {
+        let (mark, then) = match asked {
+            _ if asked.crosses() && asked.meets_itself() => ("parallel", "then callers may only give what changes nothing that it captured and uses what several threads may use, like `Atomic` and `SharedOut`"),
+            _ if asked.crosses() => ("elsewhere", "then callers may only give what uses services and values that another thread may use, like `SharedOut`"),
+            _ => ("overlapping", "then callers may only give what changes nothing that it captured"),
+        };
+        format!("mark {} `@{mark}`: {then}", self.what_callers_know())
+    }
+    fn callback_used_twice(&self, token: u32) -> Option<String> {
+        let Some(Token::Loan { root, .. }) = self.s.tokens.all.get(token as usize) else { return None };
+        let l = self.b.locals.raw.get(*root as usize)?;
+        if matches!(l.ty.kind(), TyKind::Closure(..)) || !self.is_stateful(l.ty) {
+            return None;
+        }
+        let asked = if self.own_runs(l.ty).crosses() { Callbacks::PARALLEL } else { Callbacks::OVERLAPPING };
+        Some(format!("`{}` may change what it captured, so one run of it has to end before the next begins; or {}", l.name, self.how_to_tell_callers(asked)))
+    }
+    pub fn report_overlap_state(&mut self, f: ExprId, asked: Callbacks) {
         let name = self.text(f).unwrap_or_else(|| "this callback".into());
-        let d = Diag::error("E0513", self.span(f), format!("`{name}` may change what it captured, but {}", how_it_runs(overlap)));
-        self.report(d.note(format!("if `{name}` is a parameter, mark this function `@{}` so that callers know", if overlap == Callbacks::Parallel { "parallel" } else { "overlapping" })));
+        let known_as = self.what_callers_know();
+        let msg = if asked.meets_itself() { format!("`{name}` may change what it captured, but {}", how_it_runs(asked)) } else { format!("`{name}` runs {} here, and callers of {known_as} are not told", asked.told()) };
+        let is_param = matches!(self.ty(f).erase_views().kind(), TyKind::Param(..));
+        let note = if is_param { self.how_to_tell_callers(asked) } else { format!("whoever gives `{name}` cannot be told: only a callback that is a parameter of the function itself can run there") };
+        self.report(Diag::error("E0513", self.span(f), msg).note(note));
+    }
+    pub fn report_error_beside(&mut self, error: Ty, callee: DefId, span: Span) {
+        let msg = format!("this callback can fail with `{}`, which `{}` cannot pass on", self.p.ty_str(error), self.p.defs[callee].name);
+        self.report(Diag::error("E0301", span, msg).note("it runs beside its caller: handle the error inside the callback"));
     }
     pub fn report_reentry(&mut self, used: Ty, running: Ty, span: Span) {
         let (used, name) = (self.p.ty_str(used), self.p.ty_str(running));
@@ -826,14 +859,14 @@ impl<'a> Checker<'a> {
     pub fn report_confined(&mut self, t: Ty, holder: LocalId, certain: bool, span: Span) {
         let ty = self.p.ty_str(t);
         let what = if holder.is_none() { None } else { self.name(holder).map(|n| format!("`{n}`")) }.unwrap_or_else(|| format!("a value of type `{ty}`"));
-        let note = if certain { format!("`{ty}` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`") } else { format!("`{ty}` could be a type that only one thread can use: mark this function `@parallel` so that its callers are checked") };
+        let note = if certain { format!("`{ty}` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`") } else { format!("`{ty}` could be a type that only one thread can use: mark {} `@elsewhere` so that its callers are checked", self.what_callers_know()) };
         self.report(Diag::error("E0518", span, format!("{what} cannot be shared by several threads")).note(note));
     }
-    pub fn report_shared_service(&mut self, service: Ty, provided: usize, callee: DefId, span: Span) {
+    pub fn report_shared_service(&mut self, service: Ty, provided: usize, callee: DefId, how: Callbacks, span: Span) {
         let name = self.p.ty_str(service);
         let is_alloc = name == "Alloc";
         let d = Diag::error("E0514", span, if callee.is_none() {
-            format!("`{name}` cannot be used here: this closure runs on several threads at once, and this `{name}` serves one")
+            format!("`{name}` cannot be used here: this closure runs {}, and this `{name}` serves {}", how.told(), if how.meets_itself() { "one" } else { "only its own" })
         } else {
             format!("`{}` needs {} `{name}` that several threads may use, and this one serves one thread", self.p.defs[callee].name, if is_alloc { "an" } else { "a" })
         });
@@ -848,10 +881,12 @@ impl<'a> Checker<'a> {
             None => d,
         };
         self.report(match (is_alloc, callee.is_none(), asked) {
+            (true, true, Some(_)) if is_main => d.note("write `needs shared Alloc`, or give each run memory of its own with `provide Alloc = Arena.new(4096)` inside the closure"),
             (true, true, Some(_)) => d.note("or give each run memory of its own with `provide Alloc = Arena.new(4096)` inside the closure"),
             (true, true, None) => d.note("give each run its own memory with `provide Alloc = Arena.new(4096)` inside the closure, or write `provide Alloc = SharedArena.new()` before the parallel part when the results need memory"),
             (true, false, None) => d.note("`provide Alloc = SharedArena.new()` before this call makes one"),
             (true, false, Some(_)) => d,
+            (false, ..) if name == "Out" => d.note("`provide Out = SharedOut.new()` before the call makes one that every thread may use (`use std.io.SharedOut`)"),
             (false, ..) => d.note(format!("a handler serves several threads when all its methods take plain `self`: provide one, or return what is needed and use `{name}` after the parallel part")),
         });
     }
@@ -1196,5 +1231,5 @@ const KEEPS_CAPTURED: &str = "a `move fn` puts no view that it captured into its
 const ONLY_ONCE: &str = "it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`";
 
 fn how_it_runs(overlap: Callbacks) -> &'static str {
-    if overlap == Callbacks::Parallel { "it runs on several threads at once" } else { "several runs of it overlap" }
+    if overlap.crosses() { "it runs on several threads at once" } else { "several runs of it overlap" }
 }

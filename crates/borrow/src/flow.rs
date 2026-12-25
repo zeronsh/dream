@@ -1,3 +1,4 @@
+use crate::beside::{Beside, Hands};
 use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
@@ -1106,6 +1107,8 @@ pub struct Flows<'p> {
     of_def: Slots<Box<Flow>>,
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
+    beside: Slots<(Option<Beside>, Reads)>,
+    hands: Slots<(Arc<Hands>, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (Option<crate::linear::Lost>, Arc<Reads>)>>,
     instances: Mutex<FxHashMap<crate::starts::Key, (crate::starts::Found, Arc<Reads>)>>,
@@ -1115,7 +1118,7 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n) }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n) }
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
         let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().of_traits(p, vec![*t]) != 0;
@@ -1147,6 +1150,24 @@ impl<'p> Flows<'p> {
             replay(reads);
             *skipped
         })
+    }
+    pub fn known_beside(&self, d: DefId) -> Option<Option<Beside>> {
+        self.beside.get(d.0 as usize).map(|(found, reads)| {
+            replay(reads);
+            found.clone()
+        })
+    }
+    pub fn set_beside(&self, d: DefId, found: Option<Beside>, reads: Reads) {
+        self.beside.set(d.0 as usize, (found, reads));
+    }
+    pub fn known_hands(&self, d: DefId) -> Option<Arc<Hands>> {
+        self.hands.get(d.0 as usize).map(|(found, reads)| {
+            replay(reads);
+            found.clone()
+        })
+    }
+    pub fn set_hands(&self, d: DefId, found: Arc<Hands>, reads: Reads) {
+        self.hands.set(d.0 as usize, (found, reads));
     }
     pub fn set_skipped(&self, d: DefId, skipped: u64, reads: Reads) {
         self.skipped.set(d.0 as usize, (skipped, reads));

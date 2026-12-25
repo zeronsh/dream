@@ -35,7 +35,7 @@ error[E0502]: `t` points into memory that no longer exists
    |         `words` ends with this block
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-error[E0514]: `Alloc` cannot be used here: this closure runs on several threads at once, and this `Alloc` serves one
+error[E0514]: `Alloc` cannot be used here: this closure runs on another thread, and this `Alloc` serves only its own
   --> tests/fail/locks_and_threads.dream:31:34
    |
 30 |     provide Alloc = Arena.new(100)

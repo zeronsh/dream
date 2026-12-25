@@ -170,7 +170,7 @@ impl Checker<'_> {
             if let Some(running) = entered.filter(|r| r.at == 0) {
                 return self.report_callback_reentry(e, running.service);
             }
-            if callbacks == Callbacks::Overlapping
+            if callbacks.meets_others() && !callbacks.crosses()
                 && let Some(service) = self.any_pausing_midway()
             {
                 return self.report_paused_service(service, self.span(e));
@@ -198,18 +198,18 @@ impl Checker<'_> {
         if let Some(running) = entered.filter(|r| self.enters_again(service, at, *r)) {
             self.report_reentry(service, running.service, span);
         }
-        if callbacks == Callbacks::Parallel {
+        if callbacks.crosses() {
             if !self.serves_threads(service, at as usize) {
-                self.report_shared_service(service, at as usize, DefId::NONE, span);
+                self.report_shared_service(service, at as usize, DefId::NONE, callbacks, span);
             }
-        } else if callbacks == Callbacks::Overlapping && self.pauses_midway(service, at as usize) {
+        } else if callbacks.meets_others() && self.pauses_midway(service, at as usize) {
             self.report_paused_service(service, span);
         }
     }
     pub fn check_shared_need(&mut self, callee: DefId, service: Ty, span: Span) {
         let at = self.provided_at(service) as usize;
         if !self.serves_threads(service, at) {
-            self.report_shared_service(service, at, callee, span);
+            self.report_shared_service(service, at, callee, Callbacks::PARALLEL, span);
         }
     }
     pub fn check_shared_roots(&mut self) {

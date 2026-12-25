@@ -797,7 +797,7 @@ impl<'a> Fcx<'a> {
         }
         self.check_ghost(def, sig, name_span);
         if let Some(t) = hidden.first()
-            && (sig.keeps || sig.callbacks != Callbacks::InTurn || sig.c.is_some())
+            && (sig.keeps || sig.callbacks != Callbacks::IN_TURN || sig.c.is_some())
         {
             let why = if sig.c.is_some() { "an error cannot pass through the functions of C that stand between: handle it inside the callback" } else { "it runs beside its caller: handle the error inside the callback" };
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which `{}` cannot pass on", self.show(*t), self.cx.name(def))).note(why));

@@ -282,6 +282,8 @@ checked std.wide.Wide<N>.divide by tests/promises/broken_requirements.dream
 checked std.wide.Wide<N>.mul_full by tests/promises/broken_requirements.dream
 checked std.wide.Wide<N>.of by tests/promises/broken_requirements.dream
 checked std.wide.Wide<N>.times_modulo by tests/promises/broken_requirements.dream
+elsewhere std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
+elsewhere std.thread.outside by tests/std/threads_and_locks.dream
 empties std.collections.Deque<T>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.map.Map<K, V>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
@@ -428,12 +430,10 @@ parallel std.shader.Group<N>.share by tests/run/groups_of_a_kernel.dream, tests/
 parallel std.shader.Group<N>.sum by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.sums_before by tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.tally by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
-parallel std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
 parallel std.thread.[T].par_change by std/thread.dream
 parallel std.thread.[T].par_each by std/thread.dream
 parallel std.thread.[T].par_map by std/thread.dream
 parallel std.thread.[T].par_reduce by tests/run/parallel_reduce.dream
-parallel std.thread.outside by tests/std/threads_and_locks.dream
 parallel std.thread.par_ranges by std/thread.dream
 parallel std.thread.par_workers by packages/walk/src/walk.dream
 parallel walk.Walk.run by packages/walk/src/walk.dream

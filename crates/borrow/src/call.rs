@@ -1,3 +1,4 @@
+use crate::beside::Given;
 use crate::check::{Access, Checker, Operand, Place, Reach, Run};
 use crate::flow::{self, ALLOC, ANYWHERE, Builder, Viewed, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
 use crate::path::Path;
@@ -171,7 +172,7 @@ impl<'a> Checker<'a> {
         let idle = targs.iter().any(|t| t.has(flags::PARAM | flags::OPAQUE)) && self.never_starts(callee);
         let first = self.pending.len();
         let expected = self.expected_types(callee, sig, targs);
-        let overlap = sig.map_or(Callbacks::InTurn, |s| s.callbacks);
+        let given_on = self.flows.given(self.p, callee);
         let entered = if sig.is_some_and(|s| s.params.iter().any(|q| flow::callback_type(q.ty, &s.generics).is_some())) { self.entered_by(callee) } else { None };
         if let Some(sig) = sig
             && !sig.needs.is_empty()
@@ -189,8 +190,10 @@ impl<'a> Checker<'a> {
         if let Some(sig) = sig {
             self.check_slices_kept(callee, sig, targs, self.span(e));
         }
-        if overlap == Callbacks::Parallel {
-            self.check_shared_by_threads(sig, targs, self.span(e));
+        if let Some(sig) = sig
+            && given_on.crosses()
+        {
+            self.check_shared_by_threads(sig, &given_on, targs, self.span(e));
         }
         if sig.is_some_and(|s| s.empties) {
             self.empty(list[0].value);
@@ -198,6 +201,10 @@ impl<'a> Checker<'a> {
         order::arguments(list, &mut |i, _, _| {
             let a = &list[i];
             let wanted = sig.and_then(|s| flow::callback_type(s.params.get(i)?.ty, &s.generics)).map(|ft| ft.kind);
+            let overlap = given_on.of_param(sig, i);
+            if wanted.is_some() && given_on.is_found() && overlap != Callbacks::IN_TURN {
+                self.check_errors_beside(a.value, sig, i, targs, callee);
+            }
             if self.closure_in(a.value).is_some() {
                 closures = true;
                 self.hold(Val::NONE, a.value);
@@ -259,7 +266,7 @@ impl<'a> Checker<'a> {
                         *now = self.join(*now, *seen);
                     }
                     self.keeps_alloc = owned.then_some(*c);
-                    let (mut v, err) = self.closure(e, *c, cb.clone().map(|cb| (cb, now.clone(), services)), (overlap, entered), Some((callee, *i)));
+                    let (mut v, err) = self.closure(e, *c, cb.clone().map(|cb| (cb, now.clone(), services)), (given_on.of_param(sig, *i), entered), Some((callee, *i)));
                     handed.push(now);
                     let hands_errors_on = sig.and_then(|s| flow::callback_type(s.params.get(*i)?.ty, &s.generics)).is_none_or(|ft| !ft.fails.is_empty());
                     if hands_errors_on {
@@ -362,13 +369,35 @@ impl<'a> Checker<'a> {
         let ExprKind::Local(l) = self.b.exprs[f].kind else { return false };
         matches!(self.ty(f).kind(), TyKind::Closure(..)) && self.s.state.born[l.0 as usize] > begun
     }
-    pub fn check_shared_by_threads(&mut self, sig: Option<&FnSig>, targs: Tys, span: Span) {
+    pub fn own_runs(&self, t: Ty) -> Callbacks {
+        match (self.sig, t.erase_views().kind()) {
+            (Some(sig), TyKind::Param(k, _)) => self.own.of_generic(sig, k as usize),
+            _ => Callbacks::IN_TURN,
+        }
+    }
+    fn callers_know_it_crosses(&self, t: Ty) -> bool {
+        let Some(sig) = self.sig.filter(|_| self.own.crosses()) else { return false };
+        !t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if !self.own.of_generic(sig, k as usize).crosses()))
+    }
+    fn check_errors_beside(&mut self, f: ExprId, sig: Option<&FnSig>, i: usize, targs: Tys, callee: Callee) {
+        let (Some(sig), Callee::Fn { def, .. }) = (sig, callee) else { return };
+        let raised = match self.called_type(f).kind() {
+            TyKind::Closure(d, c, _) if d == self.def => self.b.closures[ClosureId(c)].fails.clone(),
+            _ => flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)).map_or(vec![], |ft| ft.fails.to_vec()),
+        };
+        if let Some(t) = crate::beside::raises_more(self.p, sig, i, targs, &raised) {
+            self.report_error_beside(t, def, self.span(f));
+        }
+    }
+    pub fn check_shared_by_threads(&mut self, sig: &FnSig, given: &Given, targs: Tys, span: Span) {
         let mut seen = vec![];
-        let (reached, endless) = self.reached_through(sig, targs);
+        let crossing: Vec<bool> = (0..sig.generics.params.len()).map(|k| given.of_generic(sig, k).crosses()).collect();
+        let (reached, endless) = self.reached_through(sig, targs, &|t| given.all_cross() || t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if crossing.get(k as usize) == Some(&true))));
         if let Some(t) = endless {
             return self.report_confined(t, LocalId::NONE, true, span);
         }
-        let mut work: Vec<(Ty, LocalId)> = targs.iter().copied().chain(reached).map(|t| (t, LocalId::NONE)).collect();
+        let given_away = targs.iter().enumerate().filter(|(k, _)| crossing.get(*k) != Some(&false)).map(|x| *x.1);
+        let mut work: Vec<(Ty, LocalId)> = given_away.chain(reached).map(|t| (t, LocalId::NONE)).collect();
         while let Some((t, holder)) = work.pop() {
             t.any(&mut |x| {
                 if let TyKind::Closure(_, i, _) = x.kind()
@@ -387,15 +416,15 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let k = self.props(t);
-            if k & props::CONFINED != 0 || k & props::GENERIC != 0 && self.callbacks != Callbacks::Parallel {
+            if k & props::CONFINED != 0 || k & props::GENERIC != 0 && !self.callers_know_it_crosses(t) {
                 return self.report_confined(t, holder, k & props::CONFINED != 0, span);
             }
         }
     }
-    fn reached_through(&self, sig: Option<&FnSig>, targs: Tys) -> (Vec<Ty>, Option<Ty>) {
+    fn reached_through(&self, sig: &FnSig, targs: Tys, crosses: &dyn Fn(Ty) -> bool) -> (Vec<Ty>, Option<Ty>) {
         let p = self.p;
         let env = self.sig.map_or(&[][..], |s| &s.generics.bounds);
-        let mut known: Vec<(Ty, TraitRef, u32, Ty)> = sig.map_or(&[][..], |s| &s.generics.bounds).iter().map(|b| (b.ty.subst(targs), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, targs) }, 0, b.ty.subst(targs))).collect();
+        let mut known: Vec<(Ty, TraitRef, u32, Ty)> = sig.generics.bounds.iter().filter(|b| crosses(b.ty)).map(|b| (b.ty.subst(targs), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, targs) }, 0, b.ty.subst(targs))).collect();
         let mut out = vec![];
         let mut next = 0;
         while let Some((of, t, depth, whose)) = known.get(next).copied() {
@@ -424,7 +453,7 @@ impl<'a> Checker<'a> {
     pub fn check_given_callback(&mut self, f: ExprId, repeated: bool, overlap: Callbacks, entered: Option<Entered>) {
         match self.called_type(f).kind() {
             TyKind::Closure(_, i, _) => {
-                if repeated && overlap != Callbacks::InTurn && self.stateful.contains(i as usize) {
+                if repeated && overlap.meets_itself() && self.stateful.contains(i as usize) {
                     return self.report_overlap_state(f, overlap);
                 }
                 for k in 0..self.served.len() {
@@ -441,8 +470,9 @@ impl<'a> Checker<'a> {
             TyKind::Fn(FnTy { kind: FnKind::Owned | FnKind::Address, .. }) => {}
             _ if !self.is_callback(self.ty(f)) => {}
             _ => {
-                if self.callbacks < overlap {
-                    self.report_overlap_state(f, overlap);
+                let asked = if repeated { overlap } else { overlap.of_one_run() };
+                if !self.own_runs(self.ty(f)).covers(asked) {
+                    self.report_overlap_state(f, asked);
                 }
                 if let Some(running) = entered.filter(|r| r.at == 0) {
                     self.report_callback_reentry(f, running.service);
@@ -546,7 +576,7 @@ impl<'a> Checker<'a> {
     pub fn is_stateful(&self, t: Ty) -> bool {
         match t.kind() {
             TyKind::Closure(_, i, _) => self.stateful.contains(i as usize),
-            _ => self.callbacks == Callbacks::InTurn && flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Many),
+            _ => !self.own_runs(t).meets_itself() && flow::callback_type(t, self.sig.map_or(&Generics::default(), |s| &s.generics)).is_some_and(|ft| ft.kind == FnKind::Many),
         }
     }
 
@@ -1277,7 +1307,7 @@ impl<'a> Checker<'a> {
             }
             self.runs.push(Run {
                 closure: c,
-                callbacks: if given.is_some() { overlap } else { Callbacks::InTurn },
+                callbacks: if given.is_some() { overlap } else { Callbacks::IN_TURN },
                 entered,
                 provides: provides as u32,
                 born: self.s.state.clock,

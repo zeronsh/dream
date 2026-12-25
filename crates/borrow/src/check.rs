@@ -1,4 +1,5 @@
 use crate::apart::Touched;
+use crate::beside::Given;
 use crate::call::Entered;
 use crate::flow::{self, Flow, Flows, Sources};
 use crate::path::{Path, Step};
@@ -181,7 +182,7 @@ pub struct Checker<'a> {
     pub served: Vec<(ClosureId, Ty)>,
     pub keeps_alloc: Option<ClosureId>,
     pub asked: Vec<(ExprId, Val)>,
-    pub callbacks: Callbacks,
+    pub own: Given,
     pub joining: bool,
     pub pinned: bool,
     pub closes: bool,
@@ -290,7 +291,7 @@ impl<'a> Checker<'a> {
             served: vec![],
             keeps_alloc: None,
             asked: vec![],
-            callbacks: p.fns.get(&Flows::contract(p, def).0).map_or(Callbacks::InTurn, |s| s.callbacks),
+            own: if sig.is_some() { flows.given(p, Callee::Fn { def, args: &[] }) } else { Given::NOTHING },
             joining: false,
             pinned: false,
             closes: false,
@@ -550,7 +551,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let born = self.s.state.born[root as usize];
-        let mut overlap = Callbacks::InTurn;
+        let mut overlap = Callbacks::IN_TURN;
         let mut kept = false;
         for r in self.runs.iter_mut().rev() {
             if born > r.born {
@@ -558,7 +559,7 @@ impl<'a> Checker<'a> {
             }
             kept |= self.b.closures[r.closure].moves && matches!(how, Access::Write | Access::Borrow);
             if self.b.closures[r.closure].kind != FnKind::Once {
-                overlap = overlap.max(r.callbacks);
+                overlap = overlap.and(r.callbacks);
             }
             if !r.log.contains(&(root, path, exclusive)) {
                 r.log.push((root, path, exclusive));
@@ -566,7 +567,7 @@ impl<'a> Checker<'a> {
         }
         if kept {
             self.report_kept_change(LocalId(root), span);
-        } else if exclusive && overlap != Callbacks::InTurn {
+        } else if exclusive && overlap.meets_itself() {
             self.report_shared_change(LocalId(root), overlap, span);
         }
     }

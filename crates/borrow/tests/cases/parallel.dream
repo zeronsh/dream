@@ -91,8 +91,21 @@ fn e0514_named(xs: [u32])
 @parallel
 fn forwards(xs: [u32], f: fn(u32)) { xs.par_each(|x| f(x)) }
 
+fn e0513_unmarked_on_several_threads(xs: [u32], f: fn(u32)) { xs.par_each(f) }
 @overlapping
-fn e0513_overlapping_is_not_parallel(xs: [u32], f: fn(u32)) { xs.par_each(f) }
+fn overlapping_and_found_elsewhere(xs: [u32], f: fn(u32)) { xs.par_each(f) }
+
+fn e0513_callers_of_both_marks(xs: [u32]) -> u32 {
+    var n = 0u32
+    overlapping_and_found_elsewhere(xs, |x| n += 1)
+    n
+}
+
+fn e0514_callers_of_both_marks(xs: [u32])
+    needs Log
+{
+    overlapping_and_found_elsewhere(xs, |x| Log.write("x"))
+}
 
 fn e0513_through_forward(xs: [u32]) -> u32 {
     var n = 0u32
@@ -146,7 +159,8 @@ fn e0518_channel_in_named_closure(xs: [u32])
     xs.par_each(look)
 }
 
-fn e0518_any_type<T>(xs: [T]) { xs.par_each(|x| {}) }
+fn found_any_type<T>(xs: [T]) { xs.par_each(|x| {}) }
+fn e0518_through_found_any_type(xs: [Channel<u32>]) { found_any_type(xs) }
 @parallel
 fn any_type<T>(xs: [T], f: fn(T)) { xs.par_each(|x| f(x)) }
 

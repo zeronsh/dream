@@ -56,6 +56,7 @@ struct Reader<'a> {
     p: &'a Program,
     sources: &'a SourceMap,
     names: FxHashMap<DefId, String>,
+    borrow: dream_borrow::Borrow<'a>,
 }
 
 fn in_one_line(text: &str) -> String {
@@ -123,7 +124,10 @@ impl Reader<'_> {
             out.add(Rule::Asks, format!("{into} looks into {}", name(o.from)), "");
         }
         if f.callbacks != Default::default() {
-            out.add(Rule::Asks, format!("callbacks run {:?}", f.callbacks).to_lowercase(), "");
+            out.add(Rule::Asks, format!("callbacks run {}", f.callbacks.told()), "");
+        }
+        for (name, how) in self.borrow.runs_beside(d) {
+            out.add(Rule::Asks, format!("`{name}` runs {}", how.told()), "");
         }
         let Some((ast, item)) = self.ix.item(d) else { return };
         if let ItemKind::Fn(decl) = ast.items[item].kind {
@@ -254,7 +258,7 @@ fn interface(whole: &Whole, name: &str) -> Result<Interface, String> {
     }
     let mut names = FxHashMap::<DefId, String>::default();
     public.iter().for_each(|(path, d)| _ = names.entry(*d).or_insert_with(|| path.clone()));
-    let r = Reader { ix, p, sources, names };
+    let r = Reader { ix, p, sources, names, borrow: dream_borrow::Borrow::new(p) };
     let mut items: BTreeMap<String, Item> = public.iter().map(|(path, d)| (path.clone(), r.item(*d))).collect();
     for (i, header) in p.impls.iter().filter(|(i, _)| sources.packages.number_of(&p.path(p.module_of(**i))) == Some(number)) {
         let is_known = |d: DefId| r.names.contains_key(&d) || p.is_std(d);

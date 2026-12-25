@@ -741,8 +741,9 @@ impl Cx<'_> {
                         _ => None,
                     };
                 }
-                sym::OVERLAPPING => sig.callbacks = Callbacks::Overlapping,
-                sym::PARALLEL => sig.callbacks = Callbacks::Parallel,
+                sym::OVERLAPPING => sig.callbacks = sig.callbacks.and(Callbacks::OVERLAPPING),
+                sym::PARALLEL => sig.callbacks = sig.callbacks.and(Callbacks::PARALLEL),
+                sym::ELSEWHERE => sig.callbacks = sig.callbacks.and(Callbacks::ELSEWHERE),
                 sym::KEEPS => sig.keeps = true,
                 sym::EMPTIES => sig.empties = true,
                 sym::GIVES_BACK => sig.gives_back = true,
@@ -1605,7 +1606,7 @@ pub fn plain_sig() -> FnSig {
         folded: false,
         newer: false,
         scalar: false,
-        callbacks: Callbacks::InTurn,
+        callbacks: Callbacks::IN_TURN,
         keeps: false,
         empties: false,
         gives_back: false,

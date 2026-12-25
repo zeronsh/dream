@@ -314,12 +314,43 @@ pub enum InlineHint {
     Always,
     Never,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub enum Callbacks {
-    #[default]
-    InTurn,
-    Overlapping,
-    Parallel,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Callbacks(pub u8);
+impl Callbacks {
+    const MEETS_OTHERS: u8 = 1;
+    const MEETS_ITSELF: u8 = 2;
+    const CROSSES: u8 = 4;
+    pub const IN_TURN: Callbacks = Callbacks(0);
+    pub const OVERLAPPING: Callbacks = Callbacks(Callbacks::MEETS_OTHERS | Callbacks::MEETS_ITSELF);
+    pub const ELSEWHERE: Callbacks = Callbacks(Callbacks::MEETS_OTHERS | Callbacks::CROSSES);
+    pub const PARALLEL: Callbacks = Callbacks(Callbacks::OVERLAPPING.0 | Callbacks::CROSSES);
+    pub fn and(self, o: Callbacks) -> Callbacks {
+        Callbacks(self.0 | o.0)
+    }
+    pub fn of_one_run(self) -> Callbacks {
+        Callbacks(self.0 & !Callbacks::MEETS_ITSELF)
+    }
+    pub fn covers(self, o: Callbacks) -> bool {
+        self.0 & o.0 == o.0
+    }
+    pub fn meets_others(self) -> bool {
+        self.0 & Callbacks::MEETS_OTHERS != 0
+    }
+    pub fn meets_itself(self) -> bool {
+        self.0 & Callbacks::MEETS_ITSELF != 0
+    }
+    pub fn crosses(self) -> bool {
+        self.0 & Callbacks::CROSSES != 0
+    }
+    pub fn told(self) -> &'static str {
+        match self {
+            Callbacks::IN_TURN => "one after the other",
+            _ if self.crosses() && self.meets_itself() => "on several threads at once",
+            _ if self.crosses() => "on another thread",
+            _ if self.meets_itself() => "in several tasks at once",
+            _ => "in another task",
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct FnSig {

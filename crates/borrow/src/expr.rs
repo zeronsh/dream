@@ -35,8 +35,9 @@ impl<'a> Checker<'a> {
                 self.check_shared_arguments(callee, x.span);
                 self.check_slices_kept(callee, self.p.sig(def), args, x.span);
                 let sig = self.p.sig(def);
-                if sig.callbacks == Callbacks::Parallel {
-                    self.check_shared_by_threads(Some(sig), args, x.span);
+                let given = self.flows.given(self.p, callee);
+                if given.crosses() {
+                    self.check_shared_by_threads(sig, &given, args, x.span);
                 }
                 Val::NONE
             }
@@ -250,7 +251,7 @@ impl<'a> Checker<'a> {
                 self.otherwise(ok, block, self.reach)
             }
             ExprKind::Closure(c) => {
-                let (v, err) = self.closure(e, c, None, (Callbacks::InTurn, None), None);
+                let (v, err) = self.closure(e, c, None, (Callbacks::IN_TURN, None), None);
                 self.with_errors(v, err)
             }
             ExprKind::Assign { place, .. } => self.assign(e, place, x.span),

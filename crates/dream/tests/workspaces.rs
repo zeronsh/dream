@@ -608,6 +608,36 @@ fn what_several_threads_may_use_is_judged_in_every_program() {
 }
 
 #[test]
+fn a_callback_that_a_package_begins_to_run_on_another_thread_is_judged_where_it_is_given() {
+    let p = Place::new("elsewhere");
+    let core = |body: &str| p.package("core", &format!("use std.thread.outside\n\npub fn twice(probe: fn(u32)) needs Io {{\n    {body}\n    probe(2)\n}}\n\n{CORE}"));
+    p.package("web", &format!("use core.twice\n\npub fn passed(probe: fn(u32)) needs Io {{ twice(|i| probe(i + 1)) }}\n\n{WEB}"));
+    let desk = |act: &str| p.write("apps/desk/main.dream", &format!("use web.passed\n\nfn main()\n    needs Out, Io\n{{\n    var n = 0\n    passed(|i| {{ {act} }})\n    Out.println(\"{{n}}\")\n}}\n"));
+    git(&p.folder, &["init", "-q"]);
+    p.write(".gitignore", ".dream\n");
+    let (here, there) = ("probe(1)", "outside(|| probe(1))");
+    core(here);
+    git(&p.folder, &["add", "-A"]);
+    git(&p.folder, &["commit", "-q", "-m", "x"]);
+    git(&p.folder, &["tag", "core-v0.1.0"]);
+    git(&p.folder, &["tag", "web-v0.1.0"]);
+    for _ in 0..2 {
+        core(here);
+        desk("n += i; Out.print(\"{i} \")");
+        p.succeeds("", &["build", "."]);
+        assert_eq!(p.runs("desk"), "2 3 5\n");
+        p.succeeds("", &["compare"]);
+        core(there);
+        let told = p.fails("", &["build", "."], &["E0514", "apps/desk/main.dream:7:", "runs on another thread"]);
+        assert!(!told.contains("web.dream"), "{told}");
+        p.fails("", &["compare"], &["fn core.twice", "fn web.passed", "`probe` runs on another thread"]);
+        desk("n += i");
+        p.succeeds("", &["build", "."]);
+        assert_eq!(p.runs("desk"), "5\n");
+    }
+}
+
+#[test]
 fn types_of_two_modules_with_one_name_are_not_taken_for_each_other() {
     let p = Place::new("two-of-a-name");
     p.package("core", &format!("use std.pack.Pack\n\n@derive(Pack)\npub struct Price {{ pub cents: u32 }}\n\n{CORE}"));

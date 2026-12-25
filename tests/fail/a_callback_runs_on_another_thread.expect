@@ -1,0 +1,123 @@
+error[E0513]: `probe` may change what it captured, but it runs on several threads at once
+  --> tests/fail/a_callback_runs_on_another_thread.dream:28:56
+   |
+28 | fn everywhere(probe: fn(u32)) { [1u32, 2].par_each(|i| probe(i)) }
+   |                                                        ^^^^^
+   = mark this function `@parallel`: then callers may only give what changes nothing that it captured and uses what several threads may use, like `Atomic` and `SharedOut`
+
+error[E0502]: `t` points into something that has changed
+  --> tests/fail/a_callback_runs_on_another_thread.dream:31:21
+   |
+31 |     threads(|mut t| {
+   |                     ^
+32 |         t.start(|| probe(true))
+   |                 -------------- `t` borrows `probe` exclusively here
+33 |         t.start(|| probe(false))
+   |                    ----- `probe` is borrowed as `mut` here
+   = `probe` may change what it captured, so one run of it has to end before the next begins; or mark this function `@parallel`: then callers may only give what changes nothing that it captured and uses what several threads may use, like `Atomic` and `SharedOut`
+
+error[E0503]: `t` changes while the expression around it is still being evaluated
+  --> tests/fail/a_callback_runs_on_another_thread.dream:33:9
+   |
+32 |         t.start(|| probe(true))
+   |                 -------------- `t` borrows `probe` exclusively here
+33 |         t.start(|| probe(false))
+   |         ^          ----- `probe` is borrowed as `mut` here
+   = `probe` may change what it captured, so one run of it has to end before the next begins; or mark this function `@parallel`: then callers may only give what changes nothing that it captured and uses what several threads may use, like `Atomic` and `SharedOut`
+
+error[E0502]: `t` points into something that has changed
+  --> tests/fail/a_callback_runs_on_another_thread.dream:38:21
+   |
+38 |     threads(|mut t| {
+   |                     ^
+39 |         t.start(|| probe(true))
+   |                 -------------- `t` borrows `probe` exclusively here
+40 |         probe(false)
+   |         ----- `probe` is borrowed as `mut` here
+   = `probe` may change what it captured, so one run of it has to end before the next begins; or mark this function `@parallel`: then callers may only give what changes nothing that it captured and uses what several threads may use, like `Atomic` and `SharedOut`
+
+error[E0502]: `t` points into something that has changed
+  --> tests/fail/a_callback_runs_on_another_thread.dream:49:18
+   |
+47 |     let t = Io.spawn(|| probe(true))
+   |                      -------------- `t` borrows `probe` exclusively here
+48 |     probe(false)
+   |     ----- `probe` is borrowed as `mut` here
+49 |     Io.wait(move t)
+   |                  ^
+   = `probe` may change what it captured, so one run of it has to end before the next begins; or mark this function `@overlapping`: then callers may only give what changes nothing that it captured
+
+error[E0513]: `probe` runs on another thread here, and callers of `Runner.run` are not told
+  --> tests/fail/a_callback_runs_on_another_thread.dream:59:20
+   |
+59 |         outside(|| probe(true))
+   |                    ^^^^^
+   = mark `Runner.run` `@elsewhere`: then callers may only give what uses services and values that another thread may use, like `SharedOut`
+
+error[E0518]: `job` cannot be shared by several threads
+  --> tests/fail/a_callback_runs_on_another_thread.dream:68:5
+   |
+68 |     outside(|| (job.probe)(true))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `Job` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+error[E0514]: `Out` cannot be used here: this closure runs on another thread, and this `Out` serves only its own
+   --> tests/fail/a_callback_runs_on_another_thread.dream:101:14
+    |
+101 |     run(|on| Out.println("{on}"))
+    |              ^^^^^^^^^^^^^^^^^^^
+    = `provide Out = SharedOut.new()` before the call makes one that every thread may use (`use std.io.SharedOut`)
+
+error[E0514]: `Out` cannot be used here: this closure runs on another thread, and this `Out` serves only its own
+   --> tests/fail/a_callback_runs_on_another_thread.dream:102:20
+    |
+102 |     passed_on(|on| Out.println("{on}"))
+    |                    ^^^^^^^^^^^^^^^^^^^
+    = `provide Out = SharedOut.new()` before the call makes one that every thread may use (`use std.io.SharedOut`)
+
+error[E0518]: `c` cannot be shared by several threads
+   --> tests/fail/a_callback_runs_on_another_thread.dream:104:5
+    |
+104 |     run(|on| { let n = c.len() })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `Channel<bool>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+error[E0518]: a value of type `Channel<bool>` cannot be shared by several threads
+   --> tests/fail/a_callback_runs_on_another_thread.dream:105:13
+    |
+105 |     let n = looks(c)
+    |             ^^^^^^^^
+    = `Channel<bool>` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+error[E0514]: `Alloc` cannot be used here: this closure runs on another thread, and this `Alloc` serves only its own
+   --> tests/fail/a_callback_runs_on_another_thread.dream:107:14
+    |
+107 |     run(|on| bytes.push(1))
+    |              ^^^^^^^^^^^^^
+    = write `needs shared Alloc`, or give each run memory of its own with `provide Alloc = Arena.new(4096)` inside the closure
+    = try: needs Out, Io, shared Alloc
+
+error[E0301]: this callback can fail with `Bad`, which `run` cannot pass on
+   --> tests/fail/a_callback_runs_on_another_thread.dream:108:9
+    |
+108 |     run(|on| fail Bad.One) catch { Bad.One => {} }
+    |         ^^^^^^^^^^^^^^^^^
+    = it runs beside its caller: handle the error inside the callback
+
+error[E0513]: this closure cannot change `sum`: it runs on several threads at once
+   --> tests/fail/a_callback_runs_on_another_thread.dream:110:21
+    |
+109 |     var sum = 0
+    |         --- shared by all of them
+110 |     All {}.go(|i| { sum += i })
+    |                     ^^^^^^^^
+    = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0516]: `Count` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+   --> tests/fail/a_callback_runs_on_another_thread.dream:112:25
+    |
+112 |     beside(|| { let x = Count.next() })
+    |                         ^^^^^^^^^^^^
+    = another run could then change the handler: write `provide Count = ..` inside the closure, or use `Count` outside of it
+
+15 errors; `dream explain E0513` tells more

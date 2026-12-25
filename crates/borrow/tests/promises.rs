@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const LIST: &str = include_str!("../../../tests/promises/list");
-const PROMISES: [&str; 8] = ["empties", "never_loses", "keeps", "overlapping", "parallel", "moves", "sealed", "checked"];
+const PROMISES: [&str; 9] = ["elsewhere", "empties", "never_loses", "keeps", "overlapping", "parallel", "moves", "sealed", "checked"];
 
 fn differences(what: &str, found: &BTreeSet<String>, listed: &BTreeSet<String>) -> String {
     let show = |all: Vec<&String>, why: &str| all.iter().map(|x| format!("{why} {x}\n")).collect::<String>();
@@ -94,7 +94,7 @@ fn callbacks_that_outlive_a_call_are_announced() {
         let sig = p.sig(d);
         if args.iter().any(|a| is_callback(sig, b, *a)) {
             found.insert(p.path(d));
-            if sig.callbacks == Callbacks::InTurn && !sig.keeps && !p.defs[d].raw {
+            if sig.callbacks == Callbacks::IN_TURN && !sig.keeps && !p.defs[d].raw {
                 silent.insert(p.path(d));
             }
         }

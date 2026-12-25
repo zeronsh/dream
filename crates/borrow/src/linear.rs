@@ -118,7 +118,7 @@ impl Checker<'_> {
         }) else {
             return false;
         };
-        self.p.defs[owner.1].sealed && self.p.sig(owner.0).callbacks == Callbacks::Overlapping
+        self.p.defs[owner.1].sealed && self.p.sig(owner.0).callbacks == Callbacks::OVERLAPPING
     }
     fn lost_by_an_impl(&self, method: DefId, self_ty: Option<Ty>) -> Option<Lost> {
         let (owner, name) = (self.p.defs[method].parent, self.p.defs[method].name);

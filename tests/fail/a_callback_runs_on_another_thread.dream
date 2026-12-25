@@ -1,0 +1,113 @@
+use std.thread.{outside, threads}
+use std.time.millis
+
+enum Bad { One }
+
+fn work(probe: fn(bool)) { probe(true) }
+
+fn run(probe: fn(bool))
+    needs Io
+{
+    outside(|| work(probe))
+}
+
+fn passed_on(probe: fn(bool))
+    needs Io
+{
+    run(|on| probe(!on))
+}
+
+fn look<T>(x: T) -> usize { 1 }
+
+fn looks<T>(x: T) -> usize
+    needs Io
+{
+    outside(|| look(x))
+}
+
+fn everywhere(probe: fn(u32)) { [1u32, 2].par_each(|i| probe(i)) }
+
+fn from_two_threads(probe: fn(bool)) {
+    threads(|mut t| {
+        t.start(|| probe(true))
+        t.start(|| probe(false))
+    })
+}
+
+fn beside_itself(probe: fn(bool)) {
+    threads(|mut t| {
+        t.start(|| probe(true))
+        probe(false)
+    })
+}
+
+fn in_two_tasks(probe: fn(bool))
+    needs Io
+{
+    let t = Io.spawn(|| probe(true))
+    probe(false)
+    Io.wait(move t)
+}
+
+service Runner { fn run(probe: fn(bool)) }
+struct There {}
+
+impl Runner for There {
+    fn run(self, probe: fn(bool))
+        needs Io
+    {
+        outside(|| probe(true))
+    }
+}
+
+struct Job { probe: move fn(bool) -> u32 }
+
+fn of_a_field(job: Job) -> u32
+    needs Io
+{
+    outside(|| (job.probe)(true))
+}
+
+trait Go {
+    @parallel
+    fn go(self, f: fn(u32))
+}
+
+struct All {}
+impl Go for All { fn go(self, f: fn(u32)) { [1u32, 2].par_each(|i| f(i)) } }
+
+service Count { fn next() -> u32 }
+struct Slow { n: u32 }
+
+impl Count for Slow {
+    fn next(mut self) -> u32
+        needs Io
+    {
+        self.n += 1
+        try Io.sleep(millis(1))
+        self.n
+    }
+}
+
+fn beside(probe: fn())
+    needs Io
+{
+    Io.both(|| probe(), || {})
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    run(|on| Out.println("{on}"))
+    passed_on(|on| Out.println("{on}"))
+    let c = Channel<bool>.new(3)
+    run(|on| { let n = c.len() })
+    let n = looks(c)
+    var bytes: Vec<u8> = []
+    run(|on| bytes.push(1))
+    run(|on| fail Bad.One) catch { Bad.One => {} }
+    var sum = 0
+    All {}.go(|i| { sum += i })
+    provide Count = Slow { n: 0 }
+    beside(|| { let x = Count.next() })
+}

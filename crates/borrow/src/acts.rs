@@ -139,7 +139,7 @@ impl Checker<'_> {
             let span = self.span(op.expr);
             for (service, at) in self.services_within(op.val, op.ty) {
                 if service != Ty::ERROR {
-                    self.check_shared_service(service, at, Callbacks::InTurn, Some(running), span);
+                    self.check_shared_service(service, at, Callbacks::IN_TURN, Some(running), span);
                 } else if running.at == 0 {
                     self.report_callback_reentry(op.expr, running.service);
                 }

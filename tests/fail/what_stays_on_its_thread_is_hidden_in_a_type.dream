@@ -103,6 +103,7 @@ fn main()
     one_further(Outer {}, xs)
     one_further(Counts {}, xs)
     at_once(Counts {}, xs)
+    unmarked(Counts {}, xs)
     without_end(Chain { item: [0u8; 0] }, xs)
     let seen = Ref.new(0u64)
     let limit = 5u64

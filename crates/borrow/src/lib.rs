@@ -2,6 +2,7 @@ mod acts;
 #[cfg(test)]
 mod agree;
 mod apart;
+mod beside;
 mod call;
 mod calm;
 mod check;
@@ -31,7 +32,7 @@ mod state;
 mod token;
 
 use check::{Checker, Shared};
-use dream_base::{Diag, Span};
+use dream_base::{Diag, Span, Symbol};
 use dream_base::par::par_map;
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
@@ -93,6 +94,11 @@ impl<'p> Borrow<'p> {
             shared.callbacks.clear();
             f(shared)
         })
+    }
+    pub fn runs_beside(&self, def: DefId) -> Vec<(Symbol, Callbacks)> {
+        let found = self.flows.found_beside(self.program, def);
+        let named = |(k, how): (usize, &Callbacks)| Some((self.program.sig(def).generics.params.get(k)?.name, *how));
+        found.iter().flat_map(|f| f.iter().enumerate()).filter(|x| *x.1 != Callbacks::IN_TURN).filter_map(named).collect()
     }
     pub fn check_all(&self) -> Vec<Diag> {
         self.check_from(0)

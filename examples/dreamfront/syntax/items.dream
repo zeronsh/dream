@@ -18,10 +18,10 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 24] = [
-    "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "ordered",
-    "align", "lends", "packed", "symbol", "folded", "optional", "sampled", "bits", "at_load",
-    "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors"
+pub const ATTRIBUTES: [str; 25] = [
+    "case", "inline", "cold", "noinline", "parallel", "overlapping", "elsewhere", "keeps",
+    "checked", "ordered", "align", "lends", "packed", "symbol", "folded", "optional", "sampled",
+    "bits", "at_load", "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors"
 ]
 
 pub const STD_ATTRIBUTES: [str; 15] = [
