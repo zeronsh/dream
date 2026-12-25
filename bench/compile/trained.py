@@ -46,6 +46,12 @@ def runtime_for_windows(sources):
         text = re.sub(re.escape(begin) + r"[^;]*;", begin + "[16] __attribute__((aligned(16))) = {0};", text)
         text = text.replace(f"&{name}Start + 1", f"{name}Start + 16")
     platform.write_text(text)
+    merging = unit / "InstrProfilingFile.c"
+    shortens = "  (void)COMPILER_RT_FTRUNCATE(ProfileFile, __llvm_profile_get_size_for_buffer());\n"
+    merging.write_text(merging.read_text().replace("  *MergeDone = 1;\n", shortens + "  *MergeDone = 1;\n"))
+    mapping = unit / "WindowsMMap.c"
+    closes = "    ret = MAP_FAILED;\n  }\n  CloseHandle(h);\n  return ret;"
+    mapping.write_text(mapping.read_text().replace("    CloseHandle(h);\n    ret = MAP_FAILED;\n  }\n  return ret;", closes))
     (unit / "InstrLeave.c").write_text(LEAVE)
     files = [f for f in unit.glob("Instr*.c*") if not re.search("Platform(?!Windows)", f.name)] + [unit / "WindowsMMap.c"]
     flags = ["-O2", "-fvisibility=hidden", "-fno-builtin", "-DCOMPILER_RT_HAS_ATOMICS=1", f"-I{sources / 'include'}"]
