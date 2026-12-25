@@ -402,6 +402,11 @@ fn within(o: &mut Ops, y: T, x: T, t: Ty) -> Option<(T, T, Ty)> {
             let any = [less, o.ar.lt(zero, lo), o.ar.lt(hi, n)];
             Some((o.ar.and(&all), o.ar.or(&any), t))
         }
+        Op::App => {
+            let Some(t) = o.held_by_a_box(y) else { return None };
+            let (fits, _, _) = within(o, o.ar.arg(y, 0), x, t)?;
+            Some((fits, Arena::TRUE, t))
+        }
         Op::Ite => {
             let (c, a, b) = (o.ar.arg(y, 0), o.ar.arg(y, 1), o.ar.arg(y, 2));
             let ((f, l, t), (g, m, _)) = (within(o, a, x, t)?, within(o, b, x, t)?);

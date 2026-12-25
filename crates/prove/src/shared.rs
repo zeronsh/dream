@@ -25,6 +25,7 @@ pub struct Ids {
     pub of_tasks: DefId,
     pub sorted: DefId,
     pub is_boundary: DefId,
+    pub boxed: [DefId; 3],
     pub permutation: DefId,
     text: DefId,
     pub identical: DefId,
@@ -224,6 +225,7 @@ impl<'p> Shared<'p> {
             of_tasks: id(Symbol::intern("OfTasks")),
             sorted: id(sym::SORTED),
             is_boundary: id(Symbol::intern("str.is_boundary")),
+            boxed: ["Box.contents", "Box.unbox", "Box.new"].map(|n| id(Symbol::intern(n))),
             permutation: id(sym::PERMUTATION),
             text: id(Symbol::intern("Fmt")),
             identical: id(Symbol::intern("identical")),
@@ -301,7 +303,7 @@ impl<'p> Shared<'p> {
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && !doing.unsteady;
-        let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
+        let inline = deterministic && d != self.ids.boxed[0] && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
         let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
@@ -818,6 +820,10 @@ impl Reach<'_, '_> {
     }
     fn visit(&mut self, d: DefId) {
         if !self.seen.insert(d) || [self.sh.ids.permutation, self.sh.ids.identical, self.sh.ids.asked_cpu].contains(&d) {
+            return;
+        }
+        if d == self.sh.ids.boxed[0] {
+            self.doing.reads = true;
             return;
         }
         if self.sh.ids.system_memory.contains(&d) {

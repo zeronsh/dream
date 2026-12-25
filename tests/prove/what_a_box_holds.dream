@@ -1,0 +1,114 @@
+struct In { n: i64 }
+struct Far { near: In, far: Box<In> }
+enum List { End, Item(i64, Box<List>) }
+
+fn made() needs Alloc {
+    let b = Box(In { n: 1 })
+    assert b.n == 1
+    let c = b.unbox()
+    assert c.n == 1
+}
+fn read_twice(s: Far) {
+    let a = s.far.n
+    let b = s.far.n
+    assert a == b
+}
+fn beside(mut s: Far) {
+    let a = s.far.n
+    s.near.n = 3
+    assert s.far.n == a
+}
+ghost fn sum(t: List) -> i64 {
+    match t {
+        End => 0,
+        Item(n, rest) => n + sum(rest)
+    }
+}
+ghost fn length(t: List) -> i64
+    ensures result >= 0
+{
+    match t {
+        End => 0,
+        Item(_, rest) => 1 + length(rest)
+    }
+}
+fn opened(l: List) {
+    if l is Item(n, rest) { assert sum(l) == n + sum(rest) }
+}
+ghost fn without_an_end(t: Box<List>) -> i64 { without_an_end(t) + 1 }
+
+fn touch(mut i: In) { i.n = 9 }
+fn whole(mut s: Far) { s.far.n = 9 }
+fn wrong_value() needs Alloc {
+    let b = Box(In { n: 1 })
+    assert b.n == 2
+}
+fn written(mut b: Box<In>) {
+    let a = b.n
+    b.n = 2
+    assert b.n == a
+}
+fn given(mut b: Box<In>) {
+    let a = b.n
+    touch(mut b)
+    assert b.n == a
+}
+fn given_whole(mut s: Far) {
+    let a = s.far.n
+    whole(mut s)
+    assert s.far.n == a
+}
+fn by_a_closure(mut b: Box<In>) {
+    let a = b.n
+    {
+        let f = || { b.n = 3 }
+        f()
+    }
+    assert b.n == a
+}
+fn in_a_loop(mut b: Box<In>, k: usize) {
+    let a = b.n
+    for _ in 0..k { b.n = b.n +% 1 }
+    assert b.n == a
+}
+fn in_a_list(mut l: Vec<Box<In>>, i: usize)
+    requires l.len > 2 && i < 3
+{
+    let a = l[0].n
+    l[i].n = 4
+    assert l[0].n == a
+}
+fn swapped(mut b: Box<In>, mut c: Box<In>) {
+    let a = b.n
+    swap(mut b, mut c)
+    assert b.n == a
+}
+
+service Tally { fn add(n: i64) }
+struct Own { n: i64 }
+impl Tally for Own { fn add(mut self, n: i64) { self.n = self.n +% n } }
+struct Kept { at: mut i64 }
+impl Tally for Kept { fn add(mut self, n: i64) { self.at = self.at +% n } }
+fn count(k: i64) needs Tally { Tally.add(k) }
+
+fn stays() {
+    var h = Own { n: 1 }
+    {
+        provide Tally = h
+        count(3)
+        assert h.n == 1
+        h.n = 5
+        count(3)
+    }
+    assert h.n == 5
+}
+fn is_lent() {
+    var i = 1
+    {
+        provide Tally = Kept { at: mut i }
+        count(3)
+    }
+    assert i == 1
+}
+
+fn main() {}

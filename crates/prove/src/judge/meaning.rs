@@ -3,6 +3,7 @@ use crate::term::{Arena, K, Op, Sort, T};
 use dream_base::{FxHashMap, Symbol};
 
 const DEEPEST: u32 = 3;
+const HIGHEST: u64 = 1 << 40;
 const FUEL: u32 = 30_000;
 const ROUNDS: usize = 64;
 const ROUNDS_WITHOUT_OLD: usize = 6;
@@ -158,7 +159,7 @@ impl<'a> Model<'a> {
                 }
                 let shape = self.ar.shape_of(k);
                 if shape.is_empty() || depth >= DEEPEST {
-                    return V::Open(pick % 4);
+                    return V::Open(HIGHEST + pick % 4);
                 }
                 let variant = (pick >> 8) as usize % shape.len();
                 let fields = shape[variant].iter().enumerate().map(|(i, k)| self.sample(*k, mix((pick, i)), depth + 1));
@@ -305,6 +306,11 @@ impl<'a> Model<'a> {
         Some(self.sample(k, mix((self.salt, of)), 0))
     }
 
+    fn part(&self, k: K, whole: &V, payload: u64) -> Option<V> {
+        let v = self.anything(k, (whole, payload))?;
+        Some(if let V::Open(n) = whole { v.below(*n) } else { v })
+    }
+
     pub fn apply(&self, op: Op, k: K, payload: u64, a: &[Option<&V>]) -> Option<V> {
         match op {
             Op::And | Op::Or => {
@@ -370,7 +376,7 @@ impl<'a> Model<'a> {
             Op::Fld => match a[0] {
                 V::Mk(v, f) if *v as u64 == payload >> 32 => f[payload as u32 as usize].clone(),
                 V::Mk(..) => return self.anything(k, payload),
-                x => return self.anything(k, (x, payload)),
+                x => return self.part(k, x, payload),
             },
             Op::Upd => match a[0] {
                 V::Mk(0, f) => {
@@ -443,6 +449,7 @@ impl<'a> Model<'a> {
                 let (ty, x) = (u64::MAX - payload, int(0)?);
                 V::Int((x - wrapped(ty, x)) >> bits(ty))
             }
+            Op::App if a.len() == 1 && self.ar.holds_a_part(payload) => return self.part(k, a[0], payload),
             Op::App => {
                 let args: Vec<V> = a.iter().copied().cloned().collect();
                 return match self.results.get(&(payload, args.clone())) {

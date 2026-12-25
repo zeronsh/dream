@@ -220,6 +220,7 @@ pub struct Arena {
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
     pub made: Option<FxHashSet<(Made, T)>>,
+    pub hold_parts: Vec<u64>,
     through: FxHashMap<(Op, u64, K, T), T>,
 }
 
@@ -284,6 +285,7 @@ impl Arena {
             shapes: vec![],
             scratch: vec![],
             made: None,
+            hold_parts: vec![],
             through: FxHashMap::default(),
         };
         a.reset();
@@ -299,6 +301,7 @@ impl Arena {
         self.kinds.truncate(18);
         self.shapes.clear();
         self.through.clear();
+        self.hold_parts.clear();
         self.made.iter_mut().for_each(FxHashSet::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
@@ -513,6 +516,9 @@ impl Arena {
         self.shapes.push(vec![]);
         self.kinds.push(Kind { sort: Sort::Val, lo: NEG_INF, hi: INF, elem: K::VAL, shape: self.shapes.len() as u32 });
         K(self.kinds.len() as u16 - 1)
+    }
+    pub fn holds_a_part(&self, payload: u64) -> bool {
+        self.hold_parts.contains(&payload)
     }
     pub fn give_shape(&mut self, k: K, variants: Vec<Vec<K>>) {
         if let Some(i) = self.kind(k).shape.checked_sub(1) {

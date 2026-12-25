@@ -1873,7 +1873,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let t = self.fr.ty(value);
                 self.owe(v, t, b.exprs[value].span, When::Passed, sym::EMPTY);
                 self.fr.set(handler, v);
-                if let Some(p) = place {
+                if let Some(p) = place.filter(|_| self.o.memory.on) {
                     let n = self.o.fresh(t, sym::EMPTY);
                     self.o.takes_over(n, t, &[v]);
                     self.write(&p, n, b.exprs[value].span);
@@ -2682,6 +2682,17 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         if def == self.o.sh.ids.is_boundary {
             return self.o.call(def, targs, vals, ty);
+        }
+        let [contents, unbox, new] = self.o.sh.ids.boxed;
+        if def == new && !self.o.raw {
+            let r = self.o.fresh(ty, sym::EMPTY);
+            let held = self.o.named(contents, targs, &[r], targs[0]);
+            let same = crate::law::identical(self.o, held, vals[0], targs[0], 0);
+            self.assume(same);
+            return r;
+        }
+        if [contents, unbox].contains(&def) && !self.o.raw {
+            return self.o.named(contents, targs, vals, targs[0]);
         }
         let info = self.o.sh.info(def);
         if !info.deterministic || !self.o.runs(def, targs) {

@@ -26,6 +26,14 @@ pub fn mix(parts: impl Hash) -> u64 {
 }
 
 impl V {
+    pub fn below(self, whole: u64) -> V {
+        match self {
+            V::Open(n) => V::Open(whole.saturating_sub(1 + n % 4)),
+            V::Seq(s) => V::Seq(Seq::of(s.0.iter().map(|(v, n)| (v.clone().below(whole), *n)))),
+            V::Mk(i, fields) => V::Mk(i, fields.iter().map(|f| f.clone().below(whole)).collect()),
+            v => v,
+        }
+    }
     pub fn int(&self) -> Option<i128> {
         if let V::Int(i) = self { Some(*i) } else { None }
     }

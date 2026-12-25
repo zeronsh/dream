@@ -334,6 +334,9 @@ impl<'p> Ops<'p> {
         let next = self.keys.len() as u32;
         let id = *self.key_ids.entry(k).or_insert(next);
         if id == next {
+            if matches!(k, Key::Fn(def, _) if def == self.sh.ids.boxed[0]) {
+                self.ar.hold_parts.push(id as u64 + OWN_KEYS as u64);
+            }
             self.keys.push(k);
         }
         id as u64 + OWN_KEYS as u64
@@ -1441,6 +1444,12 @@ impl<'p> Ops<'p> {
         }
         let other = self.named(def, targs, args, self.sh.p.fns[&def].ret.subst(targs));
         Some(self.ar.ite(ok, v, other))
+    }
+    pub fn held_by_a_box(&self, t: T) -> Option<Ty> {
+        match self.keys.get((self.ar.payload(t) as usize).checked_sub(OWN_KEYS)?)? {
+            Key::Fn(def, targs) if *def == self.sh.ids.boxed[0] => Some(targs[0]),
+            _ => None,
+        }
     }
     pub fn named(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
         let k = self.kind(ret);
