@@ -1,9 +1,10 @@
 use std.intrinsics.{
-    align_of, for_size, int_to_ptr, is_copy, mut_slice_from_raw, on_arm, on_x64, order_number,
-    order_text, orders_by_number, orders_by_text, orders_floats, orders_numbers, prefetch, simd_add,
-    simd_and, simd_cast, simd_eq, simd_extract, simd_gt, simd_join, simd_load, simd_low, simd_lt,
-    simd_max, simd_min, simd_permute, simd_pick, simd_reinterpret, simd_select, simd_splat,
-    simd_steps, simd_store, simd_xor, size_of, slice_from_raw, slice_ptr, thread_ptr, unlikely
+    align_of, for_size, int_to_ptr, is_copy, mut_slice_from_raw, on_arm, on_wasm, on_x64,
+    order_number, order_text, orders_by_number, orders_by_text, orders_floats, orders_numbers,
+    prefetch, simd_add, simd_and, simd_cast, simd_eq, simd_extract, simd_gt, simd_join, simd_load,
+    simd_low, simd_lt, simd_max, simd_min, simd_permute, simd_pick, simd_reinterpret, simd_select,
+    simd_splat, simd_steps, simd_store, simd_xor, size_of, slice_from_raw, slice_ptr, thread_ptr,
+    unlikely
 }
 use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
@@ -1235,8 +1236,10 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST_STABLE || n >= u32.MAX as usize || for_size() {
+    if n < RADIX_SMALLEST_STABLE && !shares_copies() || n >= u32.MAX as usize || for_size() {
         sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
+    } else if shares_copies() {
+        sort_by_places(p, n, order)
     } else if is_far_from_order(p, n, order) {
         let space = borrow_space(p, n, n + MOST_COUNTS * size_of<u32>() / size_of<T>(), false)
         var finished = false
@@ -1944,9 +1947,139 @@ fn sort_in_lanes<T, F>(mut xs: [T], order: F) -> bool {
 }
 
 fn sort_slice<T, F>(mut xs: [T], order: F) {
-    if !sort_in_lanes(mut xs, order) {
+    if sort_in_lanes(mut xs, order) { return }
+    if shares_copies() {
+        if orders_numbers(order) {
+            sort_as_keys(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
+        } else {
+            sort_by_places(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
+        }
+    } else {
         sort_numbers(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
     }
+}
+
+@inline
+fn shares_copies() -> bool { on_wasm() && !for_size() }
+
+@noinline
+fn sort_keys<K: Ord>(p: ptr<Held<K>>, n: usize)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    sort_numbers(p, n, |a: K, b: K| a.cmp(b))
+}
+
+@inline
+fn put_raw_bits<T>(start: usize, index: usize, bits: u64) {
+    match size_of<T>() {
+        1 => nth<u8>(start, index).store(bits as u8)
+        2 => nth<u16>(start, index).store(bits as u16)
+        4 => nth<u32>(start, index).store(bits as u32)
+        _ => nth<u64>(start, index).store(bits)
+    }
+}
+
+@inline
+fn folded_bits<T>(bits: u64, is_float: bool) -> u64 {
+    let top = 1u64 << (size_of<T>() * 8 - 1)
+    if is_float && bits & top != 0 { bits ^ (top - 1) } else { bits }
+}
+
+struct Placed { key: u64, place: usize }
+
+impl Copy for Placed {}
+
+@noinline
+fn sort_placed(p: ptr<Held<Placed>>, n: usize)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let order = |x: Placed| x.key
+    let space = borrow_space(p, n, n + MOST_COUNTS, false)
+    defer { space.end(p, true) }
+    sort_group(p, n, space.at, order)
+}
+
+@inline
+fn put_in_places<T, W>(p: ptr<Held<T>>, n: usize, words: usize, place: fn(W) -> usize)
+    requires lent(p, n)
+{
+    let line = max(align_of<T>(), 64)
+    let sorted = (words +% n *% size_of<W>() +% (line - 1)) & ~(line - 1)
+    for i in 0..n {
+        let from = nth<Held<T>>(p.address(), place(nth<W>(words, i).load()))
+        nth<Held<T>>(sorted, i).store(from.load())
+    }
+    for i in 0..n { p.add(i).store(nth<Held<T>>(sorted, i).load()) }
+}
+
+fn sort_by_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
+    if n <= TINY { return insert_tail(p, 1, n, less) }
+    if run_length(p, n, less) >= n { return }
+    let nothing = dangling<Held<Placed>>()
+    let line = max(align_of<T>(), 64)
+    let copies = (n * size_of<T>() + line).div_ceil(size_of<Placed>())
+    let space = borrow_space(nothing, 0, n + copies, false)
+    defer { space.end(nothing, true) }
+    let words = space.at.address()
+    var is_wide = false
+    for i in 0..n {
+        let key = order_number(p.add(i).peek().it, order)
+        if key >> 32 != 0 {
+            is_wide = true
+            break
+        }
+        nth<u64>(words, i).store(key << 32 | i as u64)
+    }
+    if is_wide {
+        for i in 0..n {
+            let key = order_number(p.add(i).peek().it, order)
+            nth<Placed>(words, i).store(Placed { key, place: i })
+        }
+        sort_placed(space.at, n)
+        put_in_places(p, n, words, |x: Placed| x.place)
+    } else {
+        sort_keys(int_to_ptr<Held<u64>>(words), n)
+        put_in_places(p, n, words, |x: u64| x as u32 as usize)
+    }
+}
+
+fn sort_as_keys<T, F>(p: ptr<Held<T>>, n: usize, order: F)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
+    if n <= TINY { return insert_tail(p, 1, n, less) }
+    if run_length(p, n, less) >= n { return }
+    if size_of<T>() == 1 && n >= RADIX_SMALLEST { return write_runs(p, n, order) }
+    let (start, first) = (p.address(), p.load())
+    put_raw_bits<T>(start, 0, 0)
+    let flip = order_number(p.peek().it, order)
+    put_raw_bits<T>(start, 0, u64.MAX)
+    let is_float = (order_number(p.peek().it, order) ^ flip) & 1 == 0
+    p.store(first)
+    let raw = |key: u64| folded_bits<T>(key ^ flip, is_float)
+    if size_of<T>() == 8 {
+        if flip == 0 && !is_float { return sort_keys(p.cast<Held<u64>>(), n) }
+        for i in 0..n { nth<u64>(start, i).store(order_number(p.add(i).peek().it, order)) }
+        sort_keys(p.cast<Held<u64>>(), n)
+        for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u64>(start, i).load())) }
+        return
+    }
+    if size_of<T>() == 4 && flip == 0 && !is_float { return sort_keys(p.cast<Held<u32>>(), n) }
+    let nothing = dangling<Held<u32>>()
+    let space = borrow_space(nothing, 0, if size_of<T>() == 4 { 0 } else { n }, false)
+    defer { space.end(nothing, true) }
+    let keys = if size_of<T>() == 4 { p.cast<Held<u32>>() } else { space.at }
+    let words = keys.address()
+    for i in 0..n { nth<u32>(words, i).store(order_number(p.add(i).peek().it, order) as u32) }
+    sort_keys(keys, n)
+    for i in 0..n { put_raw_bits<T>(start, i, raw(nth<u32>(words, i).load() as u64)) }
 }
 
 @inline
@@ -1965,7 +2098,9 @@ impl<T> [T] {
             sort_slice(mut self, |a: T, b: T| a.cmp(b))
         } else if T.is_text() {
             sort_whole_texts(slice_ptr(self).cast<Held<T>>(), self.len)
-        } else if orders_floats(|a: T, b: T| a.cmp(b)) {
+        } else if orders_floats(|a: T, b: T| a.cmp(b)) ||
+            shares_copies() && orders_by_number(|a: T, b: T| a.cmp(b))
+        {
             self.sort_by(|a, b| a.cmp(b))
         } else {
             sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
@@ -1980,7 +2115,7 @@ impl<T> [T] {
         if orders_numbers(order) {
             sort_slice(mut self, order)
         } else if orders_by_number(order) &&
-            !(orders_floats(order) && self.len < RADIX_SMALLEST_STABLE)
+            (shares_copies() || !orders_floats(order) || self.len >= RADIX_SMALLEST_STABLE)
         {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
         } else if orders_by_text(order) {
@@ -1999,7 +2134,9 @@ impl<T> [T] {
     pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
         ensures permutation(old(self), self)
     {
-        if orders_by_number(key) && !(orders_floats(key) && self.len < RADIX_SMALLEST_STABLE) {
+        if orders_by_number(key) &&
+            (shares_copies() || !orders_floats(key) || self.len >= RADIX_SMALLEST_STABLE)
+        {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, key)
         } else if orders_by_text(key) {
             sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, key)

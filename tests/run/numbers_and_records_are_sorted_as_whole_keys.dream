@@ -1,0 +1,154 @@
+fn mix(x: u64) -> u64 { (x ^ x >> 29) *% 0xbf58476d1ce4e5b9 ^ x << 7 }
+
+fn told<T: Copy>(xs: [T], digest: fn(T) -> u64) -> u64 {
+    var sum = xs.len as u64
+    for x in xs { sum = mix(sum +% digest(x)) }
+    sum
+}
+
+fn numbers(n: usize, mask: u64) -> u64
+    needs Alloc
+{
+    var x = 88172645463325252u64
+    var next = || {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+        x
+    }
+    var sum = 0u64
+    var (a, b, c, d): (Vec<u8>, Vec<i8>, Vec<u16>, Vec<i16>) = ([], [], [], [])
+    var (e, f, g, h): (Vec<u32>, Vec<i32>, Vec<u64>, Vec<i64>) = ([], [], [], [])
+    var (i, j, k, l): (Vec<f32>, Vec<f64>, Vec<bool>, Vec<char>) = ([], [], [], [])
+    var (o, q): (Vec<usize>, Vec<isize>) = ([], [])
+    for _ in 0..n {
+        let v = next() & mask
+        a.push(v as u8)
+        b.push(v as i8)
+        c.push(v as u16)
+        d.push(v as i16)
+        e.push(v as u32)
+        f.push(v as i32)
+        g.push(v)
+        h.push(v as i64)
+        i.push(f32.from_bits(v as u32))
+        j.push(f64.from_bits(v))
+        k.push(v & 1 == 1)
+        l.push((v as u8) as char)
+        o.push(v as usize & 0xffff_ffff)
+        q.push(v as i32 as isize)
+    }
+    a.sort()
+    b.sort()
+    c.sort()
+    d.sort()
+    e.sort()
+    f.sort()
+    g.sort()
+    h.sort()
+    i.sort()
+    j.sort()
+    k.sort()
+    l.sort()
+    o.sort()
+    q.sort()
+    sum = mix(sum ^ told(a, |x| x as u64))
+    sum = mix(sum ^ told(b, |x| x as u64))
+    sum = mix(sum ^ told(c, |x| x as u64))
+    sum = mix(sum ^ told(d, |x| x as u64))
+    sum = mix(sum ^ told(e, |x| x as u64))
+    sum = mix(sum ^ told(f, |x| x as u64))
+    sum = mix(sum ^ told(g, |x| x))
+    sum = mix(sum ^ told(h, |x| x as u64))
+    sum = mix(sum ^ told(i, |x| x.to_bits() as u64))
+    sum = mix(sum ^ told(j, |x| x.to_bits()))
+    sum = mix(sum ^ told(k, |x| x as u64))
+    sum = mix(sum ^ told(l, |x| x as u64))
+    sum = mix(sum ^ told(o, |x| x as u64))
+    sum = mix(sum ^ told(q, |x| x as u64))
+    a.sort_by(|x, y| y.cmp(x))
+    b.sort_by(|x, y| y.cmp(x))
+    c.sort_by(|x, y| y.cmp(x))
+    d.sort_by(|x, y| y.cmp(x))
+    e.sort_by(|x, y| y.cmp(x))
+    f.sort_by(|x, y| y.cmp(x))
+    g.sort_by(|x, y| y.cmp(x))
+    h.sort_by(|x, y| y.cmp(x))
+    i.sort_by(|x, y| y.cmp(x))
+    j.sort_by(|x, y| y.cmp(x))
+    sum = mix(sum ^ told(i, |x| x.to_bits() as u64))
+    sum = mix(sum ^ told(j, |x| x.to_bits()))
+    i.sort_by(|x, y| x.total_cmp(y))
+    j.sort_by(|x, y| x.total_cmp(y))
+    sum = mix(sum ^ told(i, |x| x.to_bits() as u64))
+    sum = mix(sum ^ told(j, |x| x.to_bits()))
+    i.sort_by(|x, y| y.total_cmp(x))
+    j.sort_by(|x, y| y.total_cmp(x))
+    sum = mix(sum ^ told(a, |x| x as u64))
+    sum = mix(sum ^ told(b, |x| x as u64))
+    sum = mix(sum ^ told(c, |x| x as u64))
+    sum = mix(sum ^ told(d, |x| x as u64))
+    sum = mix(sum ^ told(e, |x| x as u64))
+    sum = mix(sum ^ told(f, |x| x as u64))
+    sum = mix(sum ^ told(g, |x| x))
+    sum = mix(sum ^ told(h, |x| x as u64))
+    sum = mix(sum ^ told(i, |x| x.to_bits() as u64))
+    sum = mix(sum ^ told(j, |x| x.to_bits()))
+    sum
+}
+
+struct Small { key: u32, tag: u32 }
+struct Wide { a: u64, key: i64, depth: f32, more: f64, tag: u32, name: String }
+
+fn records(n: usize, mask: u64) -> u64
+    needs Alloc
+{
+    var x = 88172645463325252u64
+    var next = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x }
+    var a: Vec<Small> = []
+    var b: Vec<Wide> = []
+    for i in 0..n {
+        let v = next() & mask
+        a.push(Small { key: v as u32, tag: i as u32 })
+        b.push(Wide {
+            a: v,
+            key: v as i64,
+            depth: f32.from_bits(v as u32),
+            more: f64.from_bits(v),
+            tag: i as u32,
+            name: "{i}"
+        })
+    }
+    var sum = 0u64
+    a.sort_by_key(|x| x.key)
+    for x in a { sum = mix(sum +% x.tag as u64) }
+    a.sort_by(|x, y| x.tag.cmp(y.tag))
+    a.sort_by(|x, y| y.key.cmp(x.key))
+    for x in a { sum = mix(sum +% x.tag as u64) }
+    a.sort_by(|x, y| x.tag.cmp(y.tag))
+    a.sort_unstable_by(|x, y| y.key.cmp(x.key))
+    for x in a { sum = mix(sum +% x.key as u64) }
+    b.sort_by_key(|x| x.a)
+    for x in b { sum = mix(sum +% x.tag as u64) }
+    b.sort_by(|x, y| x.key.cmp(y.key))
+    for x in b { sum = mix(sum +% x.tag as u64) }
+    b.sort_by(|x, y| y.depth.cmp(x.depth))
+    for x in b { sum = mix(sum +% x.tag as u64 +% x.name.len as u64) }
+    b.sort_by_key(|x| x.more)
+    for x in b { sum = mix(sum +% x.tag as u64) }
+    b.sort_by_key(|x| x.tag & 7)
+    for x in b { sum = mix(sum +% x.tag as u64 +% x.name.len as u64) }
+    b.sort_by(|x, y| x.name.cmp(y.name))
+    for x in b { sum = mix(sum +% x.tag as u64) }
+    sum
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for n in [0usize, 1, 2, 3, 7, 8, 20, 33, 99, 100, 101, 700, 5000] {
+        for mask in [u64.MAX, 0xff, 0x8000_0000_8000_8080, 0xffff_ffff, 0] {
+            Out.println("{n} {numbers(n, mask)} {records(n, mask)}")
+        }
+    }
+}
