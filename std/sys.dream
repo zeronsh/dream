@@ -1023,6 +1023,12 @@ pub fn set_signal_stack(at: usize, bytes: usize) {
     }
 }
 
+pub fn give_up_signal_stack() {
+    const OFF: usize = 4
+    let given = [0, 65536, OFF]
+    c_call("sigaltstack", slice_ptr(given).address(), 0, 0, 0, 0, 0)
+}
+
 @inline
 pub fn end_thread() -> usize {
     if on_windows() { return 0 }
@@ -1051,7 +1057,9 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
         let about = addr_of_mut(mut attributes).address()
         var id = [0usize]
         c_call("pthread_attr_init", about, 0, 0, 0, 0, 0)
-        c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
+        if !on_macos() {
+            c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
+        }
         let result = c_call(
             "pthread_create",
             addr_of_mut(mut id).address(),
