@@ -1,4 +1,8 @@
-tests/fail/a_handler_lends_what_it_holds.dream:8:46: error E0504: the result would point into the handler, whose next call may change it
-    fn text(self, n: u32) -> str from self { self.all[n as usize] }
-  a service method can only hand out views the handler itself holds, such as a `str` in a field, or memory from the caller's `Alloc`: return an owned copy (`.clone()`, `.to_string()`), or let a method `with_..(.., use: fn(str))` show it to a callback
+error[E0504]: the result would hand out what belongs to the handler
+ --> tests/fail/a_handler_lends_what_it_holds.dream:8:46
+  |
+8 |     fn text(self, n: u32) -> str from self { self.all[n as usize] }
+  |                                              ^^^^^^^^^^^^^^^^^^^^
+  = a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`: hand out a copy (`.clone()`, `.to_string()`)
+
 1 error; `dream explain E0504` tells more

@@ -1,1 +1,8 @@
-== error E0900 18
+error[E0304]: an iterator may fail while it runs, after `else` has looked at it
+  --> tests/fail/an_iterator_that_fails_after_its_error_was_handled.dream:15:14
+   |
+15 |     var it = num(n) else { return 50 }
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`
+
+1 error; `dream explain E0304` tells more

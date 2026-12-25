@@ -1,4 +1,4 @@
-error[E0519]: `self.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+error[E0519]: `self.f` and this call would grow or free the same memory with different `Alloc`s: it came with a parameter, and `Alloc` is the one of the handler here: only `needs Alloc` at this method in the `service` promises that callers use the same
   --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:15:39
    |
 15 |     fn take(self, mut v: Vec<i64>) { (self.f)(mut v) }
