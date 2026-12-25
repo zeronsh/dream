@@ -476,7 +476,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             for (o, p) in ops.iter_mut().zip(&sig.params) {
                 if let Place::Mem(a) = o.place
-                    && self.cx.keeps_copy(def, p)
+                    && (self.cx.keeps_copy(def, p) || o.mode == Mode::Move && a.refilled)
                 {
                     let t = self.temp(o.lay);
                     self.copy(t, a, o.lay, false);

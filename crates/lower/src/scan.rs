@@ -307,6 +307,12 @@ pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
     }
 }
 
+pub fn assigns_to(b: &Body, e: ExprId, l: LocalId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Assign { place, .. } if root_local(b, place) == Some(l));
+    children(b, e, &mut |x| found = found || assigns_to(b, x, l));
+    found
+}
+
 const MOST_NESTED: u32 = 3;
 const MOST_SEEN: usize = 64;
 
