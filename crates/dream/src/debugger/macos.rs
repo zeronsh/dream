@@ -315,7 +315,7 @@ fn say(id: i32, text: &str) -> Option<()> {
 
 pub fn tell(id: i32, text: &str, itself: bool) {
     if !itself || say(id, text).is_none() {
-        eprint!("{text}");
+        super::say(text);
     }
 }
 

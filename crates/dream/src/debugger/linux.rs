@@ -131,7 +131,7 @@ pub fn slide() -> u64 {
 pub fn tell(pid: i32, text: &str, itself: bool) {
     let own = itself.then(|| File::options().append(true).open(format!("/proc/{pid}/fd/2")));
     if !own.and_then(std::result::Result::ok).is_some_and(|mut f| f.write_all(text.as_bytes()).is_ok()) {
-        eprint!("{text}");
+        super::say(text);
     }
 }
 

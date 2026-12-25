@@ -217,6 +217,17 @@ fn a_program_beside_c_and_one_on_all_cores_tell_where_they_stop() {
 }
 
 #[test]
+fn a_panic_ends_with_its_status_when_nobody_reads_the_report() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unread-report");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "fn main(args: [str]) {\n    let n = args.len\n    panic(\"{n} is wrong\")\n}\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "a.dream"]).current_dir(&dir).stderr(Stdio::piped()).spawn().unwrap();
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::with_capacity(1, child.stderr.take().unwrap()), &mut first).unwrap();
+    assert_eq!((child.wait().unwrap().code(), &first[..]), (Some(101), "panic: 1 is wrong at a.dream:3:5\n"));
+}
+
+#[test]
 fn a_program_is_shrunk_while_it_fails_the_same_way() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reducing");
     let _ = std::fs::remove_dir_all(&dir);

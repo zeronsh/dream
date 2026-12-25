@@ -152,7 +152,7 @@ fn tell_there(thread: i32, text: &str) -> Option<()> {
 
 pub fn tell(pid: i32, text: &str, itself: bool) {
     if !itself || tell_there(pid, text).is_none() {
-        eprint!("{text}");
+        super::say(text);
     }
 }
 

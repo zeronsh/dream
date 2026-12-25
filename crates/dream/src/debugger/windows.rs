@@ -174,7 +174,7 @@ fn errors_of(process: Handle) -> Option<File> {
 pub fn tell(id: i32, text: &str, itself: bool) {
     let own = handles(id).filter(|_| itself).and_then(|h| errors_of(h.0));
     if !own.is_some_and(|mut f| f.write_all(text.as_bytes()).is_ok()) {
-        eprint!("{text}");
+        super::say(text);
     }
 }
 

@@ -21,6 +21,7 @@ use crate::cli::{Command, Engine, Options};
 use crate::library::Library;
 use dream_obj::Target;
 use breaks::Breaks;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tables::Tables;
@@ -32,6 +33,10 @@ use tracee::{Stepped, Watcher};
 const EXISTS: bool = cfg!(any(all(target_os = "linux", not(target_arch = "riscv64")), windows, all(target_os = "freebsd", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")));
 const CHECK_FAILED: &str = "rt.expect_failed";
 const CHANGED: &str = "the source has changed since the program was built, so its stack cannot be shown\n";
+
+fn say(text: &str) {
+    let _ = std::io::stderr().write_all(text.as_bytes());
+}
 
 pub fn watches(o: &Options) -> bool {
     EXISTS && o.target.plain() == Target::host() && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
