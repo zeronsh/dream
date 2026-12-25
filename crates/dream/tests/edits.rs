@@ -2198,7 +2198,8 @@ fn work_on_a_workspace_after_edits_equals_clean_work() {
             }
             let how = ["check", "build", "test", "editor"][r.below(4)];
             let [shown_clean, shown_kept] = [&clean, &kept].map(|d| dream_base::system::shown(d).to_string_lossy().into_owned());
-            let place = |b: &Built| b.diagnostics.replace(&shown_clean, &shown_kept);
+            let [quoted_clean, quoted_kept] = [&clean, &kept].map(|d| d.to_string_lossy().replace('\\', "\\\\"));
+            let place = |b: &Built| b.diagnostics.replace(&shown_clean, &shown_kept).replace(&quoted_clean, &quoted_kept);
             if how == "editor" && now[0].0.ends_with(".dream") {
                 let asked = ((first + case) * steps + step) as u64;
                 let one = seen_in_the_editor(|| command(&COMPILER, &kept, &[]), &kept, &now, true, asked);
