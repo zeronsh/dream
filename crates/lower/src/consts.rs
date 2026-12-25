@@ -230,6 +230,9 @@ impl Shapes<'_, '_> {
     }
 }
 
+pub(crate) const DEPENDS_ON_ITSELF: &str = "E0902";
+const LITTLE_STACK: u64 = 16 << 10;
+
 fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<ConstImage, Failure> {
     let mut called = false;
     let image = evaluate_with(cx, key, ty, true, &mut called);
@@ -251,10 +254,16 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
     hidden.iter_mut().for_each(|t| t.2 = numbering.global[t.2.0 as usize]);
     let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden };
     let shape = shapes.of(ty);
-    let limits = Limits { fuel: FUEL, ..Limits::default() };
-    let refused = Rc::new(RefCell::new(None));
-    let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
-    let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
+    let run = |stack: u64| {
+        let limits = Limits { fuel: FUEL, stack, ..Limits::default() };
+        let refused = Rc::new(RefCell::new(None));
+        let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
+        (comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape), refused)
+    };
+    let (image, refused) = match run(LITTLE_STACK) {
+        (Err(comptime::Error::Trapped(dream_ir::TrapCode::StackOverflow, _)), _) => run(Limits::default().stack),
+        done => done,
+    };
     *called = image.is_err() && order.iter().any(|f| child.inst_of(*f).key.part == Part::Named);
     let image = image.map_err(|e| refused.take().unwrap_or_else(|| Failure::plain(e.to_string())))?;
     let mut out: ConstImage = image.blobs.iter().map(|b| ConstBlob { data: b.data.clone(), align_log2: b.align_log2, links: vec![] }).collect();
@@ -306,7 +315,7 @@ pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span
         }
         None => {
             if OPEN.with_borrow(|o| o.contains(&key)) {
-                cx.error("E0902", span, "this constant depends on itself");
+                cx.error(DEPENDS_ON_ITSELF, span, "this constant depends on itself");
                 return None;
             }
             OPEN.with_borrow_mut(|o| o.push(key));

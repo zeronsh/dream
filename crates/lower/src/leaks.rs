@@ -140,7 +140,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let b = self.body();
         b.exprs.iter().any(|x| match x.kind {
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => {
-                let frees = self.cx.p.defs[def].name.as_str() == "free" || self.cx.manages.contains(&def);
+                let frees = self.cx.p.defs[def].name.as_str() == "free" || self.cx.roles.manages.contains(&def);
                 frees && b.args[args].first().is_some_and(|a| crate::scan::root_local(b, a.value) == Some(l))
             }
             ExprKind::Intrinsic { op: Intrinsic::Dispose, args, .. } => b.expr_lists[args].iter().any(|a| crate::scan::root_local(b, *a) == Some(l)),
@@ -160,7 +160,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (b, homes) = (self.body(), self.homes_here());
         let Some(homes) = homes.as_ref() else { return false };
         let def = self.frames[self.fr].def;
-        if self.cx.manages.contains(&def) {
+        if self.cx.roles.manages.contains(&def) {
             return true;
         }
         if !self.frames[self.fr].info.plain || self.cx.p.frees_by_hand(def) {

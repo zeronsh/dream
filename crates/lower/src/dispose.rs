@@ -16,7 +16,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn frees_here(&self) -> bool {
         let f = &self.frames[self.fr];
-        self.frees_all() && f.info.plain && !self.cx.p.frees_by_hand(f.def) && !self.cx.manages.contains(&f.def)
+        self.frees_all() && f.info.plain && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
     }
     pub fn holds_parts(&mut self, l: Lay) -> bool {
         self.frees_here() && self.cx.owns(l.ty) != Owns::Nothing
@@ -417,7 +417,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn freeing(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> DefId {
-        let Some(freeing) = self.cx.freeing.get(&def).copied() else { return def };
+        let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return def };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
         let frees = owns && self.frees_here() && self.cx.homes(self.frames[self.fr].def).as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
         if !frees && owns {
@@ -428,7 +428,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn note_whose_items(&mut self, def: DefId, args: &[Arg], r: Place) {
         let Place::Known(k) = r else { return };
-        if !self.cx.empties_by_and_by.contains(&def) {
+        if !self.cx.roles.empties_by_and_by.contains(&def) {
             return;
         }
         let l = self.lay_of(args[0].value);

@@ -1,4 +1,4 @@
-use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Shared, StackNeeds, Tables};
+use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Roles, Shared, StackNeeds, Tables};
 use crate::entry::{self, Compiled};
 use crate::{Opts, run_queue};
 use dream_obj::Target;
@@ -176,7 +176,7 @@ impl Checked {
         }
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, Opts::default());
         let changed = with_summaries(&mut self.shared, p, target, reads)?;
-        let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, self.lang.again(p), self.shared, self.t);
+        let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, self.lang.again(p), Roles::of(p), self.shared, self.t);
         let old = cx.inst_count();
         cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
@@ -208,7 +208,7 @@ impl Checked {
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
         }
         constants.retain(|k| k.1.is_empty());
-        crate::check_constants(&cx, p, sources, bodies.iter().copied(), &constants);
+        crate::check_constants(&cx, &crate::constants_of(p, sources, bodies.iter().copied(), &constants), true);
         crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
         run_queue(&cx);
@@ -335,7 +335,7 @@ impl Kept {
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
-        let mut cx = Cx::with(p, bodies, sources, opts, self.lang.again(p), self.shared.clone(), t);
+        let mut cx = Cx::with(p, bodies, sources, opts, self.lang.again(p), Roles::of(p), self.shared.clone(), t);
         if calls_what_is_gone(&cx) || cx.lends_texts_anew(&changed) {
             return None;
         }

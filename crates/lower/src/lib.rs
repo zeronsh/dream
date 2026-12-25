@@ -181,8 +181,14 @@ pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
 }
 
 pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: bool) -> (Vec<Diag>, Option<Checked>) {
-    let cx = Cx::new(p, p, sources, Opts { target, tells_leaks, tests: tells_leaks, without_program: p.main.is_none(), ..Opts::default() });
-    check_constants(&cx, p, sources, p.defs.ids().skip(p.library.defs), &[]);
+    let opts = Opts { target, tells_leaks, tests: tells_leaks, without_program: p.main.is_none(), ..Opts::default() };
+    let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
+    let mut cx = Cx::new(p, p, sources, opts);
+    check_constants(&cx, &constants, true);
+    if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
+        cx = Cx::new(p, p, sources, opts);
+        check_constants(&cx, &constants, false);
+    }
     check_lengths(&cx, p, sources);
     check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
     let bodies = run_queue(&cx);
@@ -237,7 +243,9 @@ fn check_lengths(cx: &Cx, p: &Program, sources: &SourceMap) {
     }
 }
 
-pub(crate) fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>, again: &[cx::ConstKey]) {
+type Constant = (DefId, u32, dream_thir::Ty, dream_base::Span);
+
+pub(crate) fn constants_of(p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>, again: &[cx::ConstKey]) -> Vec<Constant> {
     let mut keys = vec![];
     let whole = |d: DefId| Some((d, consts::WHOLE, *p.consts.get(&d)?, p.body(d).map(|b| b.exprs[b.value.0].span)?));
     for d in of {
@@ -253,11 +261,19 @@ pub(crate) fn check_constants(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
     }
     let comptime = |d: DefId, part: u32| p.body(d)?.exprs.iter().find_map(|x| matches!(x.kind, ExprKind::Comptime(v) if v.0 == part).then_some((d, part, x.ty, x.span)));
     keys.extend(again.iter().filter_map(|(d, _, part)| if *part == consts::WHOLE { whole(*d) } else { comptime(*d, *part) }));
-    for (d, part, ty, span) in keys {
+    keys
+}
+
+const CONSTANTS_PER_TASK: usize = 8;
+
+pub(crate) fn check_constants(cx: &Cx, constants: &[Constant], at_once: bool) {
+    let check = |i: usize| {
+        let (d, part, ty, span) = constants[i];
         if let Err(why) = dream_base::crash::catch(|| consts::global_of(cx, (d, &[], part), ty, span)) {
             cx.error("E0999", span, format!("internal compiler error while evaluating this constant: {why}"));
         }
-    }
+    };
+    if at_once { dream_base::par::par_for(constants.len(), CONSTANTS_PER_TASK, check) } else { (0..constants.len()).for_each(check) }
 }
 
 const FUNCTIONS_PER_TASK: usize = 64;

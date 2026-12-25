@@ -200,9 +200,7 @@ pub struct Cx<'a> {
     pub sources: &'a SourceMap,
     pub opts: Opts,
     pub lang: LangIds,
-    pub freeing: FxHashMap<DefId, DefId>,
-    pub empties_by_and_by: Vec<DefId>,
-    pub manages: Vec<DefId>,
+    pub(crate) roles: Arc<Roles>,
     pub shared: Arc<Shared>,
     pub t: Tables,
     pub queue: Queue<FuncId>,
@@ -305,6 +303,23 @@ impl Shared {
     }
 }
 
+pub(crate) struct Roles {
+    pub freeing: FxHashMap<DefId, DefId>,
+    pub empties_by_and_by: Vec<DefId>,
+    pub manages: Vec<DefId>,
+}
+impl Roles {
+    pub fn of(p: &Program) -> Arc<Roles> {
+        let is_managing = |name: &str| ["_freeing", ".drop", ".dispose", "dispose_apart"].iter().any(|end| name.ends_with(end));
+        let ending = |fits: &dyn Fn(&str) -> bool| p.lang.items.iter().filter(|(name, _)| fits(name.as_str())).map(|x| *x.1).collect::<Vec<_>>();
+        Arc::new(Roles {
+            freeing: p.lang.items.iter().filter_map(|(name, d)| Some((p.lang.get(name.as_str().strip_suffix("_freeing")?)?, *d))).collect(),
+            empties_by_and_by: ending(&|name| name.ends_with(".into_iter")),
+            manages: [ending(&is_managing), p.gives_back.values().copied().collect()].concat(),
+        })
+    }
+}
+
 impl<'a> Cx<'a> {
     pub fn settled(&self, of: DefId, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
         let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of), self.opts.card);
@@ -341,24 +356,21 @@ impl<'a> Cx<'a> {
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
         };
-        Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
+        Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())
     }
     pub fn child(cx: &Cx<'a>, only_names: bool) -> Cx<'a> {
         let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
-        Cx { only_names, is_child: true, built_for: cx.built_for, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default()) }
+        Cx { only_names, is_child: true, built_for: cx.built_for, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
     }
-    pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
+    pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         assert_eq!(opts.target.is_narrow(), dream_base::word::bits() == 32, "the types of this process have words of another size than {}", opts.target);
-        let freeing = p.lang.items.iter().filter_map(|(name, d)| Some((p.lang.get(name.as_str().strip_suffix("_freeing")?)?, *d))).collect();
         Cx {
             p,
             bodies,
             sources,
             opts,
             lang,
-            freeing,
-            empties_by_and_by: p.lang.items.iter().filter(|(name, _)| name.as_str().ends_with(".into_iter")).map(|x| *x.1).collect(),
-            manages: p.lang.items.iter().filter(|(name, _)| ["_freeing", ".drop", ".dispose", "dispose_apart"].iter().any(|end| name.as_str().ends_with(end))).map(|x| *x.1).chain(p.gives_back.values().copied()).collect(),
+            roles,
             shared,
             t,
             queue: Queue::default(),

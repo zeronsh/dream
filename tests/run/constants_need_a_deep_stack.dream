@@ -1,0 +1,17 @@
+const DEEP: i64 = sum(20000)
+const ROOM: [i64; 5000] = squares()
+const LAST: i64 = squares()[4999]
+
+fn sum(n: i64) -> i64 {
+    if n == 0 { 0 } else { n + sum(n - 1) }
+}
+
+fn squares() -> [i64; 5000] {
+    var all = [0i64; 5000]
+    for i in 0..5000 { all[i] = (i * i) as i64 }
+    all
+}
+
+fn main() needs Out {
+    Out.println("{DEEP} {ROOM[70]} {LAST}")
+}
