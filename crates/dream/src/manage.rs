@@ -139,6 +139,9 @@ pub fn add(o: &Options) -> Result<ExitCode, String> {
     let fetcher = packages::fetcher(o.access());
     let home = Home::of_here()?;
     let is_plain = name::check(what).is_ok();
+    if (o.commit.is_some() || o.folder.is_some()) && (is_plain || Path::new(what).is_dir()) {
+        return Err(format!("`--commit` and `--folder` are for the address of a git repository, and `{what}` is none"));
+    }
     let folder = plain_folder(o.folder.as_deref().unwrap_or("")).ok_or("`--folder` is a folder inside of the repository")?;
     let (name, source) = if is_plain && !Path::new(what).join(DESCRIPTION).is_file() {
         (what.clone(), Source::Official(fetcher.official(what)?.version()))
@@ -201,6 +204,7 @@ pub fn update(o: &Options) -> Result<ExitCode, String> {
     let mut new = text.clone();
     for d in manifest.dependencies.iter().filter(|d| o.words.is_empty() || o.words.contains(&d.name)) {
         let source = match &d.source {
+            Source::Path(_) | Source::Official(_) if o.commit.is_some() => return Err(format!("`--commit` is for a package from a git repository, and `{}` is from {}", d.name, d.source)),
             Source::Path(_) => continue,
             Source::Official(v) => {
                 let has = fetcher.official(&d.name)?.version();

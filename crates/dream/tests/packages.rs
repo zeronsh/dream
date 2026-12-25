@@ -696,3 +696,17 @@ fn what_is_accepted_and_listed_holds_from_the_very_next_build() {
         }
     }
 }
+
+#[test]
+fn a_commit_is_asked_of_a_repository_only() {
+    let p = Place::new("commit_of_no_repository");
+    p.package("json", "1.0.0", "", &[("json", "pub fn one() -> i64 { 1 }\n")]);
+    p.write("app/src/main.dream", "fn main() {}\n");
+    for what in ["../json", "html"] {
+        p.fails("app", &["add", what, "--commit=v0.1.0"], &["`--commit`", "git repository"]);
+        assert!(!p.folder.join("app/dream.toml").exists());
+        p.succeeds("app", &["add", what]);
+        p.fails("app", &["update", what.trim_start_matches("../"), "--commit=v9"], &["`--commit`", "git repository"]);
+        std::fs::remove_file(p.folder.join("app/dream.toml")).unwrap();
+    }
+}
