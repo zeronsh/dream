@@ -242,13 +242,11 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         }
     }
 
-    let mut calls: HashMap<Fun, u32> = HashMap::new();
     let (mut hidden, mut table) = (vec![], vec![]);
     let (mut uses_thread, mut calls_by_table, mut spans) = (false, false, vec![]);
     for (_, c) in &code {
         for op in &c.ops {
             match *op {
-                Op::Call(f) | Op::ReturnCall(f) => *calls.entry(f).or_default() += 1,
                 Op::Func(f) => table.push(f),
                 Op::CallIndirect(_) | Op::ReturnCallIndirect(_) => calls_by_table = true,
                 Op::ThreadBlock | Op::StackLimit => uses_thread = true,
@@ -264,7 +262,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     table.sort_unstable();
     table.dedup();
     let has_table = calls_by_table || !table.is_empty();
-    code.sort_by_key(|c| std::cmp::Reverse(calls.get(&c.0).copied().unwrap_or(0)));
+    code.sort_by_cached_key(|c| (without_types(&name_of(m, c.0)), c.1.ops.len()));
 
     let mut types = Types::default();
     let mut places = Places {
@@ -522,6 +520,18 @@ fn name_of(m: &Module, f: Fun) -> String {
         Fun::Module(id) => m.decls[id].name.clone(),
         Fun::Helper(h) => Helper::ALL[h as usize].name().into(),
     }
+}
+
+fn without_types(name: &str) -> String {
+    let mut depth = 0;
+    name.chars()
+        .filter(|c| {
+            depth += (*c == '<') as usize;
+            let is_kept = depth == 0;
+            depth -= (*c == '>' && depth > 0) as usize;
+            is_kept
+        })
+        .collect()
 }
 
 fn nothing(s: &mut Bytes, n: Num) {

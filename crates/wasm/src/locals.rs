@@ -93,6 +93,8 @@ fn root(up: &mut [u32], mut v: u32) -> u32 {
     v
 }
 
+const BITS_OF_LIKE_USE: u32 = 3;
+
 pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
     let count = body.vars.len();
     for piece in body.pieces.iter_mut().flatten() {
@@ -101,14 +103,14 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
     lift_moves(body, cfg);
     let ranges = ranges(body, cfg, count);
     let mut wishes: Vec<(u32, Var, Var)> = vec![];
-    let mut weight = vec![0u64; count];
+    let mut uses = vec![0u64; count];
     for &b in &cfg.rpo {
         let Some(piece) = &body.pieces[b] else { continue };
         let depth = loops.depth(b).min(8);
         let mut stack: Vec<Option<Var>> = vec![];
         for op in &piece.ops {
             if let Op::Get(v) | Op::Set(v) | Op::Tee(v) = op {
-                weight[v.0 as usize] += 1 << (3 * depth);
+                uses[v.0 as usize] += 1;
             }
             match op {
                 Op::Get(v) => stack.push(Some(*v)),
@@ -144,7 +146,7 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
         up[b as usize] = a;
         let gone = std::mem::take(&mut ranges[b as usize]);
         ranges[a as usize].join(&gone);
-        weight[a as usize] += weight[b as usize];
+        uses[a as usize] += uses[b as usize];
     }
     let mut taken: Vec<(Num, Range, u64)> = vec![];
     let mut place = vec![u32::MAX; count];
@@ -178,7 +180,7 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
         });
         let t = &mut taken[k as usize];
         t.1.join(&range);
-        t.2 = t.2.saturating_add(weight[v as usize]);
+        t.2 = t.2.saturating_add(uses[v as usize]);
         place[v as usize] = k;
     }
     let mut order: Vec<u32> = (body.params as u32..taken.len() as u32).collect();
@@ -188,7 +190,7 @@ pub fn assign(body: &mut Body, cfg: &Cfg, loops: &Loops) -> Locals {
     }
     order.sort_by_key(|k| {
         let t = &taken[*k as usize];
-        (std::cmp::Reverse(total[&t.0]), t.0, std::cmp::Reverse(t.2), *k)
+        (std::cmp::Reverse(total[&t.0]), t.0, std::cmp::Reverse(t.2.checked_ilog2().unwrap_or(0) / BITS_OF_LIKE_USE), *k)
     });
     let mut index: Vec<u32> = (0..taken.len() as u32).collect();
     for (at, k) in order.iter().enumerate() {

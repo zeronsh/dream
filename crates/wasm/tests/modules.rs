@@ -278,3 +278,24 @@ b2:
         5,
     );
 }
+
+#[test]
+fn copies_of_a_function_for_several_types_lie_side_by_side() {
+    let times = |name: &str, n: u32| format!("func @\"{name}\"(v0: i64) -> i64 noinline {{\nb0:\n  v1 = iconst.i64 {n}\n  v2 = mul v0, v1\n  ret v2\n}}\n\n");
+    let main = r#"func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = call @"put<u8>"(v1)
+  v3 = call @"other"(v2)
+  v4 = call @"put<List<u16>>"(v3)
+  ret v4
+}
+"#;
+    let m = parse_module(&(times("put<u8>", 1003) + &times("other", 1005) + &times("put<List<u16>>", 1007) + main)).unwrap();
+    let main = m.find("main").unwrap();
+    agree(m.clone(), main, (0..64).collect()).unwrap();
+    let bytes = assembled(&m, main).unwrap();
+    let at = |low: u8| bytes.windows(3).position(|w| w == [0x42, low, 0x07]).expect("a factor");
+    let (first, other, second) = (at(0xeb), at(0xed), at(0xef));
+    assert!((other < first) == (other < second), "{first} {other} {second}");
+}
