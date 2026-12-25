@@ -142,6 +142,11 @@ pub struct Checked {
     dependents: Vec<(Read, Dependent)>,
 }
 
+fn calls_what_is_gone(cx: &Cx) -> bool {
+    let is_gone = |f| Some(cx.inst_of(f).key.def).is_some_and(|d| d.is_some() && !cx.p.fns.contains_key(&d));
+    cx.t.behind.lock().unwrap().calls().any(is_gone)
+}
+
 impl Checked {
     pub(crate) fn new(cx: Cx, units: Vec<(FuncId, Reads)>) -> Checked {
         let Cx { shared, t, lang, .. } = cx;
@@ -186,6 +191,9 @@ impl Checked {
             if let Dependent::Constant(k) = d {
                 constants.push(k);
             }
+        }
+        if calls_what_is_gone(&cx) {
+            return None;
         }
         let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
         let names_old = |i: &usize| {
@@ -328,6 +336,9 @@ impl Kept {
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
         let mut cx = Cx::with(p, bodies, sources, opts, self.lang.again(p), self.shared.clone(), t);
+        if calls_what_is_gone(&cx) {
+            return None;
+        }
         cx.omits.is_on = true;
         cx.omits.reached = self.reached.clone();
         let mut reached: FxHashSet<DefId> = FxHashSet::default();

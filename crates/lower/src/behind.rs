@@ -68,6 +68,9 @@ impl Behind {
     pub fn is_all_used(&self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> bool {
         self.tables.iter().all(|x| taken(x.at)) && self.calls.iter().all(|f| called(*f))
     }
+    pub fn calls(&self) -> impl Iterator<Item = FuncId> {
+        self.calls.iter().copied()
+    }
     pub fn holds(&self, t: Ty) -> bool {
         self.tables.iter().any(|x| x.of == Content::Value(t))
     }

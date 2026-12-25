@@ -1483,33 +1483,50 @@ fn main()
 ";
 
 #[test]
-fn a_check_after_an_edit_does_not_look_at_code_that_is_gone() {
+fn work_after_an_edit_does_not_look_at_code_that_is_gone() {
     let root = fresh("edits-gone");
     let edits = [
-        ("services in another order", "needs Log, Io, Out", "needs Out, Io, Log"),
-        ("a service twice", "needs Log, Io, Out", "needs Log, Io, Out, Log"),
-        ("closures less", "    let _ = Io.both(|| Log.warn(3), || Log.warn(4))\n", ""),
-        ("a closure in front of others", "    let warn = || Log.warn(2)\n", "    let more = || Log.warn(1)\n    more()\n    let warn = || Log.warn(2)\n"),
-        ("a handler that is written anew", "    {\n        Out.println(\"{n +% self.by}\")", "    // moved\n    {\n        Out.println(\"{n}\")"),
-        ("a function with another name", "work()", "labour()"),
+        (WITH_SERVICES, "services in another order", "needs Log, Io, Out", "needs Out, Io, Log"),
+        (WITH_SERVICES, "a service twice", "needs Log, Io, Out", "needs Log, Io, Out, Log"),
+        (WITH_SERVICES, "closures less", "    let _ = Io.both(|| Log.warn(3), || Log.warn(4))\n", ""),
+        (WITH_SERVICES, "a closure in front of others", "    let warn = || Log.warn(2)\n", "    let more = || Log.warn(1)\n    more()\n    let warn = || Log.warn(2)\n"),
+        (WITH_SERVICES, "a handler that is written anew", "    {\n        Out.println(\"{n +% self.by}\")", "    // moved\n    {\n        Out.println(\"{n}\")"),
+        (WITH_SERVICES, "a function with another name", "work()", "labour()"),
+        (BEHIND_A_TRAIT, "a method of a value behind a trait", "-> T { f", "-> T\n        requires 1 < 2\n    { f"),
     ];
-    par_for(edits.len(), 1, |i| {
-        let (what, before, after) = edits[i];
+    par_for(edits.len() * ITEM_MODES.len(), 1, |i| {
+        let (source, what, before, after) = edits[i / ITEM_MODES.len()];
+        let how = ITEM_MODES[i % ITEM_MODES.len()];
         let dir = root.join(i.to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(WITH_SERVICES.contains(before), "{what}");
-        let edited = WITH_SERVICES.replace(before, after);
-        for (step, text) in [WITH_SERVICES, &edited, WITH_SERVICES, &edited].into_iter().enumerate() {
+        assert!(source.contains(before), "{what}");
+        let edited = source.replace(before, after);
+        for (step, text) in [source, &edited, source, &edited].into_iter().enumerate() {
             save(&dir, &vec![("main.dream".into(), text.to_owned())]);
             let mut compiler = command(&COMPILER, &dir, &[]);
             compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
-            let reused = build_with(compiler, &dir, MODES[2], "--cache=store", "program");
-            let clean = build(&dir, MODES[2], "--no-cache", "clean");
-            assert!(reused == clean && clean.code == Some(0), "{what}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            let reused = build_with(compiler, &dir, how, "--cache=store", "program");
+            let clean = build(&dir, how, "--no-cache", "clean");
+            assert!(reused == clean && clean.code == Some(0), "{what}, {how:?}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }
     });
     remove(&root);
 }
+
+const BEHIND_A_TRAIT: &str = "trait Step {
+    fn base(self) -> i64
+    fn map<T>(self, f: fn(i64) -> T) -> T { f(self.base()) }
+}
+struct A { n: i64 }
+impl Step for A { fn base(self) -> i64 { self.n } }
+
+fn main()
+    needs Alloc, Out
+{
+    let steps: Vec<any Step> = [A { n: 3 }]
+    for s in steps { Out.println(\"{s.map(|x| x + 1)}\") }
+}
+";
 
 const ITEM_EDITS: [(&str, bool, &str, &str, &str); 17] = [
     ("a new function", true, "fn main()", "", "fn added(n: u32) -> u32 { n + 1 }\n\n"),
