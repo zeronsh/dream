@@ -932,13 +932,15 @@ std.alloc.Heap.grow_large: mine(int_to_ptr(chunk.at), bytes)
 std.alloc.Heap.grow_large: moved != 0 && mine(int_to_ptr(moved), wanted) && wanted >= FIRST_CHUNK
 std.alloc.Heap.grow_large: ptr_to_int(p) - offset != 0 && lasting(int_to_ptr(ptr_to_int(p) - offset), 1) && aligned(ptr_to_int(p) - offset)
 std.alloc.Heap.grow_large: ready(p, old)
+std.alloc.Heap.open: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Heap.release: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
 std.alloc.Heap.release: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.release: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
 std.alloc.Heap.release: what a turn of this loop gives away is its own again in the next
 std.alloc.Heap.take_longer: ensures owned(result, size) && inside(result, size) && aligned_to(ptr_to_int(result), align) && within(result, 0)
 std.alloc.Heap.take_longer: ensures owned(result, size) && inside(result, size) && aligned_to(ptr_to_int(result), align) && within(result, 0)
-std.alloc.Heap.take_page: power_of_two(if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
+std.alloc.Heap.take_page: power_of_two(align)
+std.alloc.Heap.take_page: power_of_two(align)
 std.alloc.InHeap.alloc: alone(heap_at(self.heap), 1)
 std.alloc.InHeap.alloc: ready(heap_at(self.heap), 1)
 std.alloc.InHeap.alloc_zeroed: alone(heap_at(self.heap), 1)
@@ -989,6 +991,12 @@ std.alloc.end_rest: within(int_to_ptr(table), REST_SLOT)
 std.alloc.exercise_blocks: owned(old.at, old.size)
 std.alloc.exercise_blocks: power_of_two(8) && aligned_to(ptr_to_int(old.at), 8)
 std.alloc.exercise_blocks: ready(ptr_add(at, i), 1)
+std.alloc.exercise_phases: Block keeps `owned(at, size)` when built
+std.alloc.exercise_phases: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.alloc.exercise_phases: Vec keeps `owned(ptr, cap)` when passed
+std.alloc.exercise_phases: Vec keeps `ready(ptr, len)` when passed
+std.alloc.exercise_phases: owned(b.at, b.size)
+std.alloc.exercise_phases: owned(b.at, b.size)
 std.alloc.filled: alone(arena, 1)
 std.alloc.give_all: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
@@ -999,12 +1007,17 @@ std.alloc.header_of: ptr_to_int(p) - max(align, CHUNK_HEADER) != 0 && lasting(in
 std.alloc.heap_at: aligned(at)
 std.alloc.holds: ready(ptr_add(p, i), 1)
 std.alloc.holds: within(p, i)
+std.alloc.hole_of: Hole keeps `aligned(from)` when built
+std.alloc.hole_of: Hole keeps `from == 0 || lasting(int_to_ptr(from), 1)` when built
 std.alloc.is_zero: ready(ptr_add(p, i), 1)
 std.alloc.is_zero: within(p, i)
 std.alloc.lay_to_rest: Rest keeps `at == 0 || mine(int_to_ptr(at), bytes)` when built
 std.alloc.lay_to_rest: inside(place, 1)
 std.alloc.lay_to_rest: mine(int_to_ptr(rest.at), rest.bytes)
+std.alloc.marks_at: ensures lent(result, 1)
 std.alloc.next_batch: ensures lasting(result, 1)
+std.alloc.place_at: aligned(at)
+std.alloc.place_at: ensures lent(result, 1)
 std.alloc.take_bytes: ensures result != 0 && chunk_size_for(size) >= size && mine(int_to_ptr(result), chunk_size_for(size))
 std.alloc.take_chunk: ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
 std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
@@ -1014,6 +1027,7 @@ std.alloc.wake_rest: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
 std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
 std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
 std.alloc.wake_rest: within(int_to_ptr(chunk), USED_MARK)
+std.alloc.word_at: ensures lent(result, 1)
 std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
 std.android.leaves: ready(leave_cell(), 1)
 std.attached.attach: aligned(known)

@@ -77,6 +77,12 @@ const COUNTS_SLOT: usize = 66
 const MOST_KEPT: usize = 33554432
 const TIMES_REMEMBERED: usize = 32
 const LARGEST_WITH_ROOM: usize = 1048576
+const FIRST_GATHERED: usize = 524288
+const SMALLEST_RUN: usize = 1024
+const RUN_SIZES: usize = 7
+const MOST_RUNS: usize = 4
+const UNIT: usize = 16
+const BYTES_PER_LOOK: usize = 64
 
 struct Chunk {
     at: usize = 0
@@ -1619,6 +1625,66 @@ pub struct Heap {
     lists: [Spare; 41] = [Spare { at: 0 }; 41]
     large: Large = Large { at: 0 }
     pages: Arena = Arena {}
+    runs: [Hole; 7] = [Hole { from: 0, to: 0 }; 7]
+    fresh: Hole = Hole { from: 0, to: 0 }
+    left_until_gathered: usize = 524288
+}
+
+struct Marks {
+    from: usize
+    to: usize
+    free: usize
+    starts: usize
+}
+
+impl Copy for Marks {}
+
+@inline
+fn place_at<T>(at: usize) -> ptr<T>
+    ensures lent(result, 1)
+{
+    int_to_ptr<T>(at)
+}
+
+@inline
+fn word_at(words: usize, i: usize) -> ptr<u64>
+    ensures lent(result, 1)
+{
+    place_at<u64>(words +% i *% 8)
+}
+
+fn hole_of(from: usize, to: usize) -> Hole { Hole { from, to } }
+
+impl Marks {
+    @inline
+    fn slot(self, at: usize) -> usize { (at -% self.from) / UNIT }
+    fn mark(self, from: usize, bytes: usize) {
+        let first = self.slot(from)
+        let end = first +% bytes / UNIT
+        let start = word_at(self.starts, first / 64)
+        start.store(start.load() | 1u64 << (first % 64) as u32)
+        var at = first
+        while at < end {
+            let count = min(64 - at % 64, end -% at)
+            let word = word_at(self.free, at / 64)
+            word.store(word.load() | (u64.MAX >> (64 -% count) as u32) << (at % 64) as u32)
+            at +%= count
+        }
+    }
+    @cold
+    @noinline
+    fn next(self, words: usize, from: usize, flipped: u64) -> usize {
+        let end = self.slot(self.to)
+        if from >= end { return end }
+        var at = from / 64
+        var word = (word_at(words, at).load() ^ flipped) & u64.MAX << (from % 64) as u32
+        while word == 0 {
+            at +%= 1
+            if at *% 64 >= end { return end }
+            word = word_at(words, at).load() ^ flipped
+        }
+        min(at *% 64 +% word.trailing_zeros() as usize, end)
+    }
 }
 
 const CLASSES_OF_SMALL: [u8; 65] = comptime classes_of_small()
@@ -1658,6 +1724,22 @@ fn class_size(class: usize) -> usize {
     (128 << step) + (quarter + 1) * (32 << step)
 }
 
+@inline
+fn kind_of_run(bytes: usize) -> usize
+    requires bytes >= SMALLEST_RUN
+    ensures result < RUN_SIZES
+{
+    min(usize.BITS as usize - 11 - bytes.leading_zeros() as usize, RUN_SIZES - 1)
+}
+
+fn class_within(bytes: usize) -> usize
+    ensures result < SIZE_CLASSES
+{
+    if bytes < 128 { return bytes / 16 }
+    let top = usize.BITS as usize - 1 - bytes.leading_zeros() as usize
+    min(8 + (top - 7) * 4 + (bytes >> (top - 2) & 3), SIZE_CLASSES - 1)
+}
+
 impl Heap {
     @inline
     fn take_block(mut self, class: usize) -> ptr<u8>
@@ -1676,8 +1758,197 @@ impl Heap {
         self.lists[class] = Spare { at: p.address() }
     }
     fn take_page(mut self, class: usize) -> ptr<u8> {
-        let bytes = class_size(class)
-        self.pages.alloc(bytes, if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
+        let bytes = max(class_size(class), UNIT)
+        let align = if bytes >= LONG && !for_size() {
+            LINE
+        } else if bytes.is_power_of_two() {
+            min(bytes, LINE)
+        } else {
+            UNIT
+        }
+        if for_size() { return self.pages.alloc(bytes, align) }
+        let (from, end) = (self.pages.pos, self.pages.end)
+        let p = (from +% (align - 1)) & ~(align - 1)
+        if p +% bytes > end { return self.take_elsewhere(bytes, align) }
+        self.open(p +% bytes, end)
+        if p != from { self.cut(from, p) }
+        int_to_ptr<u8>(p)
+    }
+    @inline
+    fn open(mut self, from: usize, to: usize) {
+        self.pages.pos = from
+        self.pages.end = to
+    }
+    @cold
+    @noinline
+    fn cut(mut self, start: usize, to: usize) {
+        var from = start
+        while to -% from >= UNIT {
+            let left = to -% from
+            var class = 1usize
+            if from % LINE == 0 {
+                class = class_within(left)
+            } else if left >= 2 * UNIT && from % (2 * UNIT) == 0 {
+                class = 2
+            }
+            self.give_block(class, int_to_ptr<u8>(from))
+            from +%= class_size(class)
+        }
+    }
+    @cold
+    @noinline
+    fn take_elsewhere(mut self, bytes: usize, align: usize) -> ptr<u8>
+        requires power_of_two(align)
+    {
+        let (from, end) = (self.pages.pos, self.pages.end)
+        self.lay_by(from, end)
+        if self.enter_any(bytes) ||
+            self.left_until_gathered == 0 && self.gather() && self.enter_any(bytes) ||
+            self.enter_fresh(bytes)
+        {
+            let (start, stop) = (self.pages.pos, self.pages.end)
+            let p = (start +% (align - 1)) & ~(align - 1)
+            self.open(p +% bytes, stop)
+            self.cut(start, p)
+            return int_to_ptr<u8>(p)
+        }
+        self.lay_by(self.fresh.from, self.fresh.to)
+        self.open(end, end)
+        let p = self.pages.refill(bytes, align)
+        self.fresh = hole_of(self.pages.pos, self.pages.end)
+        self.open(self.fresh.from, self.fresh.from)
+        p
+    }
+    fn lay_by(mut self, from: usize, to: usize) {
+        if to -% from < SMALLEST_RUN { return self.cut(from, to) }
+        let kind = kind_of_run(to -% from)
+        place_at<Hole>(from).store(self.runs[kind])
+        self.runs[kind] = hole_of(from, to)
+    }
+    fn enter_any(mut self, bytes: usize) -> bool {
+        let least = bytes +% LINE
+        let runs = addr_of_mut(mut self.runs).address()
+        for kind in kind_of_run(max(least, SMALLEST_RUN))..RUN_SIZES {
+            var link = runs +% kind *% size_of<Hole>()
+            for _ in 0..MOST_RUNS {
+                let run = place_at<Hole>(link).load()
+                if run.from == 0 { break }
+                if run.to -% run.from >= least {
+                    place_at<Hole>(link).store(place_at<Hole>(run.from).load())
+                    return self.enter(run.from, run.to)
+                }
+                link = run.from
+            }
+        }
+        false
+    }
+    fn enter(mut self, from: usize, to: usize) -> bool {
+        self.left_until_gathered -|= to -% from
+        self.open(from, to)
+        true
+    }
+    fn enter_fresh(mut self, bytes: usize) -> bool {
+        let (from, to) = (self.fresh.from, self.fresh.to)
+        if to -% from < bytes +% LINE { return false }
+        let slice = max(self.in_use() / 8, FIRST_CHUNK) & ~(LINE - 1)
+        let end = if to -% from < 2 * slice { to } else { from +% slice }
+        self.fresh = hole_of(end, to)
+        self.enter(from, end)
+    }
+    fn in_use(self) -> usize {
+        var sum = 0usize
+        var chunk = self.pages.chunk
+        while chunk.at != 0 {
+            sum +%= chunk.bytes()
+            chunk = chunk.next()
+        }
+        sum -% (self.fresh.to -% self.fresh.from)
+    }
+    @cold
+    @noinline
+    fn gather(mut self) -> bool {
+        var (count, whole) = (0usize, 0usize)
+        var chunk = self.pages.chunk
+        while chunk.at != 0 {
+            count += 1
+            whole += chunk.bytes()
+            chunk = chunk.next()
+        }
+        let room = count * size_of<Marks>() + whole / (4 * UNIT)
+        let marks = take_bytes(room)
+        ptr_set(int_to_ptr<u8>(marks), 0, room)
+        let blocks = self.mark_all(marks, count)
+        self.sort_out(marks, count)
+        give_bytes(marks, room)
+        self.left_until_gathered = max(self.in_use() / 4, blocks * BYTES_PER_LOOK)
+        true
+    }
+    fn mark_all(self, marks: usize, count: usize) -> usize {
+        var words = marks +% count *% size_of<Marks>()
+        var chunk = self.pages.chunk
+        var i = 0usize
+        while chunk.at != 0 {
+            let (from, bytes) = (chunk.at, chunk.bytes())
+            let starts = words +% bytes / (8 * UNIT)
+            marks_at(marks, i).store(Marks { from, to: from +% bytes, free: words, starts })
+            words +%= bytes / (4 * UNIT)
+            i +%= 1
+            chunk = chunk.next()
+        }
+        for first in self.runs {
+            var run = first
+            while run.from != 0 {
+                mark_free(marks, count, run.from, run.to -% run.from)
+                run = place_at<Hole>(run.from).load()
+            }
+        }
+        var blocks = 0usize
+        for class in 1..SIZE_CLASSES {
+            let bytes = class_size(class)
+            var block = self.lists[class].at
+            while block != 0 {
+                mark_free(marks, count, block, bytes)
+                blocks +%= 1
+                block = place_at<Spare>(block).load().at
+            }
+        }
+        blocks
+    }
+    fn sort_out(mut self, marks: usize, count: usize) {
+        let (lists, runs) = (
+            addr_of_mut(mut self.lists).address(),
+            addr_of_mut(mut self.runs).address()
+        )
+        var ends = [0usize; 41]
+        for class in 0..SIZE_CLASSES { ends[class] = lists +% class *% size_of<Spare>() }
+        var last = [0usize; 7]
+        for kind in 0..RUN_SIZES { last[kind] = runs +% kind *% size_of<Hole>() }
+        for i in 0..count {
+            let m = marks_at(marks, i).load()
+            let end = m.slot(m.to)
+            var at = m.next(m.free, 0, 0)
+            while at < end {
+                let stop = m.next(m.free, at, u64.MAX)
+                let (from, to) = (m.from +% at *% UNIT, m.from +% stop *% UNIT)
+                if to -% from >= SMALLEST_RUN {
+                    let kind = kind_of_run(to -% from)
+                    place_at<Hole>(last[kind]).store(hole_of(from, to))
+                    last[kind] = from
+                } else {
+                    while at < stop {
+                        let next = min(m.next(m.starts, at +% 1, 0), stop)
+                        let class = class_within((next -% at) *% UNIT)
+                        let block = m.from +% at *% UNIT
+                        place_at<usize>(ends[class]).store(block)
+                        ends[class] = block
+                        at = next
+                    }
+                }
+                at = m.next(m.free, stop, 0)
+            }
+        }
+        for end in last { place_at<Hole>(end).store(Hole { from: 0, to: 0 }) }
+        for end in ends { place_at<usize>(end).store(0) }
     }
     @noinline
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8> {
@@ -1758,6 +2029,28 @@ impl Heap {
     }
 }
 
+@inline
+fn marks_at(marks: usize, i: usize) -> ptr<Marks>
+    ensures lent(result, 1)
+{
+    place_at<Marks>(marks +% i *% size_of<Marks>())
+}
+
+@cold
+@noinline
+fn mark_free(marks: usize, count: usize, at: usize, bytes: usize) {
+    let first = marks_at(marks, 0).load()
+    if at -% first.from < first.to -% first.from { return first.mark(at, bytes) }
+    for i in 1..count {
+        let m = marks_at(marks, i).load()
+        if at -% m.from < m.to -% m.from {
+            marks_at(marks, i).store(first)
+            marks_at(marks, 0).store(m)
+            return m.mark(at, bytes)
+        }
+    }
+}
+
 impl Alloc for Heap {
     @lang("Heap.alloc")
     @inline
@@ -1823,6 +2116,9 @@ impl Release for Heap {
         }
         self.pages.reset()
         self.lists = [Spare { at: 0 }; 41]
+        self.runs = [Hole { from: 0, to: 0 }; 7]
+        self.fresh = Hole { from: 0, to: 0 }
+        self.left_until_gathered = FIRST_GATHERED
     }
 }
 
@@ -2107,6 +2403,84 @@ test "the last large block that was given back serves the next one, whatever its
     expect at_rest().0 != 0
     empty_cache()
     expect thread_ptr().add(CACHE_WORD).load() == 0
+}
+
+fn exercise_phases(phase: usize) -> usize
+    needs Alloc
+{
+    var kept: Vec<Block> = []
+    var seed = 4711u64
+    var most = 0usize
+    for round in 0..3usize {
+        for size in [24usize, 700, 40, 5000, 100, 30000, 16, 1500, 9000, 330] {
+            var blocks: Vec<Block> = []
+            var sum = 0usize
+            while sum < phase {
+                seed = seed *% 6364136223846793005 +% 1442695040888963407
+                let n = size + (seed >> 40) as usize % (size / 8 + 1)
+                let mark = (seed >> 50) as u8
+                let align = 1usize << (mark % 7) as u32
+                let at = Alloc.alloc(n, align)
+                expect at.address() % align == 0
+                ptr_set(at, mark, n)
+                blocks.push(Block { at, size: n, mark })
+                sum += n
+            }
+            for (i, b) in blocks.iter().enumerate() {
+                expect holds(b.at, b.size, b.mark)
+                if i % 97 == round {
+                    kept.push(Block { at: b.at, size: b.size, mark: b.mark })
+                } else {
+                    Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32)
+                }
+            }
+            blocks.free()
+            most = max(most, sum)
+        }
+        for b in kept { expect holds(b.at, b.size, b.mark) }
+    }
+    for b in kept { Alloc.free(b.at, b.size, 1usize << (b.mark % 7) as u32) }
+    kept.free()
+    most
+}
+
+test "a heap gives the memory of blocks of old sizes to new ones" {
+    let phase = 8000000usize
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    let most = {
+        provide Alloc = in_heap(h.address())
+        exercise_phases(phase)
+    }
+    let (count, sum) = chunks_of(addr_of(h.place().pages))
+    let used = h.peek().in_use()
+    expect most >= phase && (for_size() || used < 10 * phase)
+    let every = everything_in(h)
+    expect every <= sum - count * CHUNK_HEADER
+    expect for_size() || every > sum - count * LINE * 16
+    h.change(|mut h| h.release())
+}
+
+fn everything_in(heap: ptr<Heap>) -> usize
+    requires lent(heap, 1)
+{
+    let h = heap.peek()
+    var sum = h.pages.end - h.pages.pos + h.fresh.to - h.fresh.from
+    for class in 1..SIZE_CLASSES {
+        var block = h.lists[class]
+        while block.at != 0 {
+            sum += class_size(class)
+            block = int_to_ptr<Spare>(block.at).load()
+        }
+    }
+    for first in h.runs {
+        var run = first
+        while run.from != 0 {
+            sum += run.to - run.from
+            run = int_to_ptr<Hole>(run.from).load()
+        }
+    }
+    sum
 }
 
 test "a long block that grows keeps its place while its chunk has room" {
