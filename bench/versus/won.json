@@ -19,6 +19,7 @@
 "library/from_base64": ["clang", 0.71],
 "library/lines": ["clang", 0.87],
 "library/lower": ["blood", 0.19],
+"library/read_floats": ["blood", 0.56],
 "library/replace": ["blood", 0.75],
 "library/sort_floats": ["odin", 0.59],
 "library/sort_random": ["blood", 0.48],

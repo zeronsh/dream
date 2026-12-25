@@ -22,6 +22,7 @@ NET = {
 }
 SETTINGS = [("one_connection", 1, 1), ("sixty_four", 64, 1), ("pipelined", 64, 16)]
 PORT = 21000
+BURSTS = 4
 
 
 def servers(who):
@@ -45,16 +46,17 @@ class Running:
         self.port = PORT + Running.count % 20000
         self.process = subprocess.Popen(["taskset", "-c", cpus, out, str(self.port), "1"], env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def __enter__(self):
+    def ready(self):
         for _ in range(500):
             try:
                 socket.create_connection(("127.0.0.1", self.port)).close()
                 return self
             except OSError:
                 time.sleep(0.01)
+        self.end()
         raise RuntimeError("the server does not answer")
 
-    def __exit__(self, *_):
+    def end(self):
         os.kill(self.process.pid, signal.SIGKILL)
         self.process.wait()
 
@@ -69,23 +71,34 @@ def run(o):
     def add(name, unit, who, value, felt, touch, typical=False):
         rows.setdefault(name, Row("net", name, unit, felt, touch, typical)).add(who, value)
 
-    for _ in range(2 if o.quick else min(o.rounds, 5)):
+    running, silent = [], set()
+    try:
         for who, out in good:
             try:
-                with Running(out, "0") as server:
-                    for name, connections, together in SETTINGS:
-                        job = [load, "-p", server.port, "-c", connections, "-t", min(connections, 2), "-C", 2, "-d", "0.7", "-P", together]
-                        said = subprocess.run([str(x) for x in job], capture_output=True, text=True, timeout=30)
-                        if said.returncode:
-                            print(f"{who} {name}: {said.stderr.strip()}")
-                            continue
-                        found = json.loads(said.stdout)
-                        if not found["rate"]:
-                            print(f"{who} {name}: no answers")
-                            continue
-                        add(f"{name}/answers", "answers/s", who, found["rate"], 4, 4)
-                        add(f"{name}/one_in_100", "us", who, found["p99"], 4, 4, True)
-                    add("memory", "MB", who, server.peak(), 3, 3)
-            except (RuntimeError, subprocess.TimeoutExpired) as e:
+                running.append((who, Running(out, "0").ready()))
+            except RuntimeError as e:
                 print(f"{who}: {e}")
+        for _ in range(4 if o.quick else BURSTS * min(o.rounds, 5)):
+            for name, connections, together in SETTINGS:
+                for who, server in running:
+                    if (who, name) in silent:
+                        continue
+                    job = [load, "-p", server.port, "-c", connections, "-t", min(connections, 2), "-C", 2, "-d", "0.2", "-P", together]
+                    try:
+                        said = subprocess.run([str(x) for x in job], capture_output=True, text=True, timeout=30)
+                        found = json.loads(said.stdout) if said.returncode == 0 else {"rate": 0}
+                        trouble = said.stderr.strip()
+                    except subprocess.TimeoutExpired as e:
+                        found, trouble = {"rate": 0}, str(e)
+                    if not found["rate"]:
+                        print(f"{who} {name}: {trouble or 'no answers'}")
+                        silent.add((who, name))
+                        continue
+                    add(f"{name}/answers", "answers/s", who, found["rate"], 4, 4)
+                    add(f"{name}/one_in_100", "us", who, found["p99"], 4, 4, True)
+        for who, server in running:
+            add("memory", "MB", who, server.peak(), 3, 3)
+    finally:
+        for _, server in running:
+            server.end()
     return list(rows.values())
