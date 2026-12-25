@@ -28,15 +28,18 @@ fn hash_ops(f: &Function) -> u64 {
 }
 
 const FEW: usize = 8;
+const OWN: u64 = u64::MAX;
+const LARGEST_CYCLE: usize = 16;
 
 struct Same<'a> {
     a: &'a Function,
     b: &'a Function,
     home: &'a [FuncId],
+    pairs: &'a [(FuncId, FuncId)],
 }
 impl Same<'_> {
     fn func(&self, g: FuncId, h: FuncId) -> bool {
-        self.home[g.0 as usize] == self.home[h.0 as usize]
+        self.home[g.0 as usize] == self.home[h.0 as usize] || self.pairs.contains(&(g, h))
     }
     fn list(&self, l: List<Value>, r: List<Value>) -> bool {
         self.a.vals[l] == self.b.vals[r]
@@ -126,8 +129,25 @@ fn is_merged_alone(m: &Module, f: FuncId) -> bool {
     d.export || d.task_entry || d.block.is_some() || m.entry == Some(f) || m.decls[f].sig.conv == Conv::Chain
 }
 
-fn key(hash: u64, functions: impl Iterator<Item = FuncId>, home: &[FuncId]) -> u64 {
-    functions.fold(hash, |h, c| (h.rotate_left(5) ^ home[c.0 as usize].0 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+fn mixed(h: u64, x: u64) -> u64 {
+    (h.rotate_left(5) ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
+fn key(hash: u64, own: FuncId, functions: impl Iterator<Item = FuncId>, home: &[FuncId]) -> u64 {
+    functions.fold(hash, |h, c| mixed(h, if c == own { OWN } else { home[c.0 as usize].0 as u64 }))
+}
+
+fn by_color(members: &[FuncId], versions: &Versions, given: &[Version], hashes: &[u64], home: &[FuncId]) -> Option<(u64, Vec<FuncId>)> {
+    let place = |f: FuncId| members.iter().position(|m| *m == f);
+    let links: Vec<Vec<Result<usize, u64>>> = members.iter().map(|f| versions.links(given[f.0 as usize]).functions().map(|c| place(c).ok_or(home[c.0 as usize].0 as u64)).collect()).collect();
+    let mut colors: Vec<u64> = members.iter().map(|f| hashes[f.0 as usize]).collect();
+    for _ in 0..members.len() {
+        colors = links.iter().zip(&colors).map(|(l, own)| l.iter().fold(*own, |h, c| mixed(h, c.map_or_else(|x| x, |k| colors[k])))).collect();
+    }
+    let mut order: Vec<(u64, FuncId)> = colors.into_iter().zip(members.iter().copied()).collect();
+    order.sort_unstable();
+    let is_told_apart = order.windows(2).all(|w| w[0].0 != w[1].0);
+    is_told_apart.then(|| (order.iter().fold(0, |h, c| mixed(h, c.0)), order.into_iter().map(|c| c.1).collect()))
 }
 
 fn with_the_same_homes(m: &mut Module, versions: &mut Versions, given: &[Version], comps: &Components, last: &Merged, undo: &mut Vec<(GlobalId, u32, FuncId)>) -> Option<Merged> {
@@ -149,7 +169,7 @@ fn with_the_same_homes(m: &mut Module, versions: &mut Versions, given: &[Version
             return None;
         }
         let hash = hash_ops(versions.get(given[i]));
-        let key = key(hash, versions.links(given[i]).functions(), home);
+        let key = key(hash, *f, versions.links(given[i]).functions(), home);
         if !is_merged_alone(m, *f) && last.keys.binary_search(&key).is_ok() {
             return None;
         }
@@ -185,7 +205,30 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
     let mut taken: Vec<FuncId> = vec![FuncId::NONE; last.map_or(0, |l| l.home.len())];
     let mut keys = vec![];
     let mut merged = 0;
-    for &g in &comps.members {
+    let mut cycles: FxHashMap<u64, Vec<Vec<FuncId>>> = FxHashMap::default();
+    for c in 0..comps.len() {
+        let members = comps.members(c);
+        if members.len() > 1 {
+            if members.len() > LARGEST_CYCLE || members.iter().any(|f| is_merged_alone(m, *f)) {
+                continue;
+            }
+            let Some((key, order)) = by_color(members, versions, &given, &hashes, &home) else { continue };
+            let others = cycles.entry(key).or_default();
+            let is_double = |other: &&Vec<FuncId>| {
+                let pairs: Vec<(FuncId, FuncId)> = order.iter().copied().zip(other.iter().copied()).collect();
+                let body = |f: FuncId| versions.get(given[f.0 as usize]);
+                order.len() == other.len() && pairs.iter().all(|(f, g)| Same { a: body(*f), b: body(*g), home: &home, pairs: &pairs }.check())
+            };
+            match others.iter().find(is_double).cloned() {
+                Some(other) => {
+                    order.iter().zip(other).for_each(|(f, g)| home[f.0 as usize] = g);
+                    merged += order.len();
+                }
+                None => others.push(order),
+            }
+            continue;
+        }
+        let [g] = *members else { continue };
         let i = g.0 as usize;
         if is_merged_alone(m, g) {
             continue;
@@ -201,14 +244,14 @@ pub fn merge(m: &mut Module, versions: &mut Versions, given: Vec<Version>, comps
                 continue;
             }
         }
-        let key = key(hashes[i], functions(), &home);
+        let key = key(hashes[i], g, functions(), &home);
         if versions.keep && last.is_none() {
             keys.push(key);
         }
         let mut other = first.get(&key).copied().unwrap_or(FuncId::NONE);
         while other.is_some() {
             let known_to_differ = was.is_some() && settled.contains(other.0 as usize);
-            if !known_to_differ && (Same { a: versions.get(version), b: versions.get(given[other.0 as usize]), home: &home }).check() {
+            if !known_to_differ && (Same { a: versions.get(version), b: versions.get(given[other.0 as usize]), home: &home, pairs: &[(g, other)] }).check() {
                 break;
             }
             other = next[other.0 as usize];
