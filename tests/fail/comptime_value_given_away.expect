@@ -1,0 +1,53 @@
+error[E0506]: `comptime ..` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/comptime_value_given_away.dream:22:29
+   |
+22 | fn returned() -> Vec<u32> { comptime numbers() }
+   |                             ^^^^^^^^^^^^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `read` is only borrowed here, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/comptime_value_given_away.dream:29:30
+   |
+27 |     let read = comptime numbers()
+   |         ---- borrowed by this pattern
+28 |     Out.println("{read:?} {KEPT:?} {PAIR.list:?}")
+29 |     Out.println("{grown(move read)}")
+   |                              ^^^^
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0506]: `comptime ..` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/comptime_value_given_away.dream:30:25
+   |
+30 |     Out.println("{grown(comptime numbers())}")
+   |                         ^^^^^^^^^^^^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `comptime ..` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/comptime_value_given_away.dream:31:19
+   |
+31 |     var changed = comptime numbers()
+   |                   ^^^^^^^^^^^^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `comptime ..` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/comptime_value_given_away.dream:33:29
+   |
+33 |     let pair = Pair { list: comptime numbers(), count: 1 }
+   |                             ^^^^^^^^^^^^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0506]: `comptime ..` is a constant, so its `Vec<u32>` cannot be moved out
+  --> tests/fail/comptime_value_given_away.dream:34:38
+   |
+34 |     let chosen = if pair.count > 0 { comptime numbers() } else { [] }
+   |                                      ^^^^^^^^^^^^^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0507]: `comptime ..` cannot be changed
+  --> tests/fail/comptime_value_given_away.dream:35:6
+   |
+35 |     (comptime numbers()).push(5)
+   |      ^^^^^^^^^^^^^^^^^^
+   = it is a read-only view of something else
+
+7 errors; `dream explain E0506` tells more

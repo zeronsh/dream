@@ -1067,7 +1067,7 @@ impl<'a> Fcx<'a> {
         while let ast::ExprKind::Paren(x) = self.ast.exprs[e].kind {
             e = x;
         }
-        if self.is_place(r) && !matches!(self.body.exprs[r].kind, ExprKind::Const(..)) && !matches!(self.ast.exprs[e].kind, ast::ExprKind::Move(_)) {
+        if self.is_place(r) && !matches!(self.body.exprs[r].kind, ExprKind::Const(..) | ExprKind::Comptime(_)) && !matches!(self.ast.exprs[e].kind, ast::ExprKind::Move(_)) {
             self.given.push((r, self.ast.exprs[e].span));
         }
     }

@@ -23,6 +23,7 @@ impl<'a> Checker<'a> {
         match self.b.exprs[e].kind {
             ExprKind::Local(l) => self.name(l),
             ExprKind::Const(d, _) => Some(self.p.defs[d].name.to_string()),
+            ExprKind::Comptime(_) => Some("comptime ..".into()),
             ExprKind::Field(b, i) => {
                 let base = self.text(b)?;
                 let mut t = self.ty(b);
@@ -578,7 +579,7 @@ impl<'a> Checker<'a> {
     fn is_constant(&self, e: ExprId) -> bool {
         e.is_some()
             && match self.b.exprs[e].kind {
-                ExprKind::Const(..) => true,
+                ExprKind::Const(..) | ExprKind::Comptime(_) => true,
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) => self.is_constant(b),
                 _ => false,
             }

@@ -131,7 +131,7 @@ impl Fcx<'_> {
     fn outlives(&self, e: ExprId, ending: &[LocalId]) -> bool {
         match self.body.exprs[e].kind {
             ExprKind::Local(l) => !ending.contains(&l),
-            ExprKind::Const(..) => true,
+            ExprKind::Const(..) | ExprKind::Comptime(_) => true,
             ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) => self.outlives(b, ending),
             _ => false,
         }

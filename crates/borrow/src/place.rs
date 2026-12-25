@@ -12,7 +12,7 @@ impl<'a> Checker<'a> {
     pub fn is_place(&self, e: ExprId) -> bool {
         match self.b.exprs[e].kind {
             ExprKind::Local(_) => true,
-            ExprKind::Const(..) => !self.is_copy(self.ty(e)),
+            ExprKind::Const(..) | ExprKind::Comptime(_) => !self.is_copy(self.ty(e)),
             ExprKind::Field(b, _) => self.is_place(b) || self.gives_a_place(b) || is_view(self.ty(b)),
             ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || self.gives_a_place(b) || matches!(self.ty(b).kind(), TyKind::Slice(_) | TyKind::Str | TyKind::View(_)),
             ExprKind::Coerce(Coercion::Through, _) => true,
@@ -40,6 +40,10 @@ impl<'a> Checker<'a> {
         match self.b.exprs[e].kind {
             ExprKind::Local(l) => self.local_place(l, e),
             ExprKind::Const(..) => self.static_place(e),
+            ExprKind::Comptime(x) => {
+                self.expr(x);
+                self.static_place(e)
+            }
             ExprKind::Field(b, i) => {
                 let base = self.place_or_temp(b);
                 let base = self.through_view(base, b);

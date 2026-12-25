@@ -1,0 +1,59 @@
+struct Holder { count: u8, names: Vec<String>, small: Option<Vec<u8>>, part: str }
+
+fn holder(n: usize) -> Holder
+    needs Alloc
+{
+    var names: Vec<String> = []
+    for i in 0..n { names.push("item {i}") }
+    var small: Vec<u8> = []
+    small.push(7)
+    Holder { count: 3, names: move names, small: Some(move small), part: "xyz"[1..2] }
+}
+
+fn squares(n: usize) -> Vec<u32>
+    needs Alloc
+{
+    var v: Vec<u32> = []
+    for i in 0..n { v.push((i * i) as u32) }
+    v
+}
+
+fn table() -> [u32] { (comptime squares(6))[2..] }
+
+fn name(i: usize) -> str {
+    let all = comptime holder(4)
+    all.names[i]
+}
+
+const BOTH: (Holder, Vec<u32>) = (comptime holder(1), {
+    var v = comptime squares(3)
+    v.push(comptime squares(11)[10])
+    v
+})
+
+comptime fn longer() -> Vec<u32> {
+    var v = comptime squares(2)
+    v.push(50)
+    v
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var grown = (comptime squares(5)).clone()
+    for i in 0..20u32 { grown.push(i) }
+    grown[0] = 9
+    Out.println("{grown:?}")
+    let kept = comptime holder(2)
+    var names = kept.names.clone()
+    names[1].push('!')
+    names.push("new")
+    Out.println("{names:?} {kept.names:?} {kept.small:?} {kept.part} {kept.count}")
+    Out.println("{table():?} {name(3)}")
+    Out.println("{BOTH.0.names:?} {BOTH.1:?} {comptime longer():?}")
+    match comptime holder(1) {
+        Holder { names, count, .. } => Out.println("{names:?} {count}")
+    }
+    for s in comptime squares(3) { Out.print("{s} ") }
+    Out.println("")
+}
