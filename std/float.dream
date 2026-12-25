@@ -19,6 +19,8 @@ struct Format {
     highest: i64
     tie_low: i64
     tie_high: i64
+    invariant 1 <= bias && bias <= 1075 && infinite - bias <= 972 && infinite <= 2047 && mantissa_bits <= 52 &&
+        LOWEST as i64 <= lowest && highest <= HIGHEST as i64
 }
 
 const DOUBLE: Format = Format {
@@ -57,9 +59,9 @@ fn kept_powers() -> ptr<u64>
 
 @inline
 fn power(k: i32) -> ptr<u64>
+    requires LOWEST <= k && k <= HIGHEST
     ensures ready(result, 2)
 {
-    assume LOWEST <= k && k <= HIGHEST
     let at = (k - LOWEST) as usize * 2
     if !on_wasm() { return slice_ptr(POWERS_OF_FIVE).add(at) }
     let place = kept_powers().add(at)
@@ -78,12 +80,16 @@ fn keep_power(place: ptr<u64>, k: i32)
 }
 
 @inline
-fn power_low(k: i32) -> u64 {
+fn power_low(k: i32) -> u64
+    requires LOWEST <= k && k <= HIGHEST
+{
     power(k).load()
 }
 
 @inline
-fn power_high(k: i32) -> u64 {
+fn power_high(k: i32) -> u64
+    requires LOWEST <= k && k <= HIGHEST
+{
     power(k).add(1).load()
 }
 
@@ -127,7 +133,9 @@ fn power_in_steps(k: i32) -> (u64, u64) {
 }
 
 @inline
-fn power_of_ten(k: i32) -> (u64, u64) {
+fn power_of_ten(k: i32) -> (u64, u64)
+    requires LOWEST <= k && k <= HIGHEST
+{
     if for_size() { return power_in_steps(k) }
     let p = power(k)
     (p.load(), p.add(1).load())
@@ -149,7 +157,9 @@ struct Parted {
 }
 
 @inline
-fn part_double(c: u64, q: i32) -> Parted {
+fn part_double(c: u64, q: i32) -> Parted
+    requires -1075 <= q && q <= 971
+{
     let ten = (q * 1262611 >> 22) + 1
     let up = (q + (-ten * 1741647 >> 19) + 12) as u32
     let p = power(-ten)
@@ -167,7 +177,9 @@ fn part_double(c: u64, q: i32) -> Parted {
 }
 
 @inline
-fn part_single(c: u64, q: i32) -> Parted {
+fn part_single(c: u64, q: i32) -> Parted
+    requires -1075 <= q && q <= 971
+{
     let ten = (q * 1262611 >> 22) + 1
     let up = (q + (-ten * 1741647 >> 19) + 41) as u32
     let above = power_high(-ten)
@@ -198,7 +210,9 @@ fn digits_of(p: Parted, regular: bool, unsure: u64) -> Option<Digits> {
     Some(Digits { whole: p.whole +% up as u64, last: (last +% (tenths >> 63)) & kept, ten: p.ten })
 }
 
-fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal {
+fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal
+    requires 0 <= exponent && exponent < format.infinite
+{
     if !for_size() && exponent != 0 {
         let c = fraction | 1 << format.mantissa_bits
         let q = exponent - format.bias
@@ -212,7 +226,9 @@ fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal {
     shortest_slowly(fraction, exponent, format)
 }
 
-fn shortest_slowly(fraction: u64, exponent: i32, format: Format) -> Decimal {
+fn shortest_slowly(fraction: u64, exponent: i32, format: Format) -> Decimal
+    requires 0 <= exponent && exponent < format.infinite
+{
     let hidden = 1u64 << format.mantissa_bits
     let c = if exponent != 0 { hidden | fraction } else { fraction }
     let q = if exponent != 0 { exponent - format.bias } else { 1 - format.bias }
@@ -723,7 +739,9 @@ fn write_float(
     exponent: i32,
     format: Format,
     whole: bool
-) {
+)
+    requires 0 <= exponent && exponent <= format.infinite
+{
     if exponent == format.infinite {
         write_infinite(mut out, negative, fraction)
         return
@@ -784,7 +802,9 @@ fn write_float_with(
     exponent: i32,
     format: Format,
     spec: Spec
-) {
+)
+    requires 0 <= exponent && exponent <= format.infinite
+{
     let start = out.mark()
     let scientific = spec.kind() == b'e'
     if spec.plus() && !negative && !(exponent == format.infinite && fraction != 0) {
@@ -1595,7 +1615,7 @@ test "the quick way to the shortest digits agrees with the slow one" {
             _ => (seed >> 12) as f64 / 64.0
         }
         let (b, s) = (x.abs().to_bits(), x as f32)
-        let (fraction, exponent) = (b & 0xf_ffff_ffff_ffff, (b >> 52) as i32)
+        let (fraction, exponent) = (b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32)
         if exponent != 0 && exponent != 2047 {
             let (d, slow) = (
                 shortest(fraction, exponent, DOUBLE),
