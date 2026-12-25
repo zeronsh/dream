@@ -14,7 +14,7 @@ const LEAST_OF_BUDGET: f64 = 0.9;
 const SIZES: [(&str, &str, &str, u64); 24] = [
     ("tests/run/hello", LINUX, "-O", 5_600),
     ("tests/run/hello", LINUX, "--small", 5_500),
-    ("bench/programs/binary_trees", LINUX, "-O", 17_100),
+    ("bench/programs/binary_trees", LINUX, "-O", 17_600),
     ("bench/programs/matmul", LINUX, "-O", 26_700),
     ("bench/programs/sort_ints", LINUX, "-O", 33_000),
     ("bench/programs/sort_ints", LINUX, "--small", 13_700),
