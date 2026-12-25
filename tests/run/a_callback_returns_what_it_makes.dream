@@ -1,0 +1,89 @@
+enum Bad {
+    Ended { at: usize }
+}
+
+struct Reader {
+    at: usize = 0
+    words: Vec<String> = []
+    log: String = ""
+}
+
+impl Reader {
+    fn word(mut self) -> String
+        needs Alloc
+        fails Bad
+    {
+        let word = self.words.at(self.at) else { fail Ended { at: self.at } }
+        self.at += 1
+        self.log.push_str("[{self.at}]")
+        "{word}!"
+    }
+
+    fn take(mut self) -> String
+        needs Alloc
+    {
+        replace(mut self.log, "")
+    }
+
+    fn many<T>(mut self, count: usize, item: fn(mut Reader) -> T fails Bad) -> Vec<T>
+        needs Alloc
+        fails Bad
+    {
+        var out: Vec<T> = []
+        for _ in 0..count { out.push(item(mut self)?) }
+        move out
+    }
+
+    fn visit(mut self, seen: fn(mut Reader))
+        needs Alloc
+    {
+        while self.at < self.words.len {
+            seen(mut self)
+            self.at += 1
+        }
+    }
+
+    fn words(mut self, count: usize) -> Vec<String>
+        needs Alloc
+        fails Bad
+    {
+        self.many(count, |mut r| r.word()?)?
+    }
+}
+
+fn once<T>(mut r: Reader, item: fn(mut Reader) -> T) -> T { item(mut r) }
+
+fn in_an_arena(lines: [str]) -> usize
+    needs Alloc
+{
+    provide Alloc = Arena.new(1 << 16)
+    var r = Reader {}
+    for l in lines { r.words.push(l.to_string()) }
+    let all = r.words(2) else { return 0 }
+    let log = once(mut r, |mut r| r.take())
+    all.iter().map(|w| w.len).sum() + log.len
+}
+
+fn main()
+    needs Alloc, Out
+    fails Bad
+{
+    var r = Reader { words: ["one".to_string(), "two".to_string(), "three".to_string(), "four".to_string()] }
+    var first = r.words(2)?
+    first[0].push_str(" and more than fits in any small buffer")
+    Out.println("{first:?} {r.log}")
+    let pairs: Vec<(usize, Vec<String>)> = r.many(1, |mut r| (r.at, r.words(1)?))?
+    Out.println("{pairs:?}")
+    var log = once(mut r, |mut r| r.take())
+    log.push_str(" moved out and grown")
+    r.log.push_str("again")
+    Out.println("{log} {r.log}")
+    r.at = 1
+    var seen: Vec<String> = []
+    r.visit() |mut r| { seen.push("{r.at} {r.words[r.at]}") }
+    seen.sort()
+    seen[0].push('.')
+    Out.println("{seen:?} {in_an_arena(["ab", "cde"])}")
+    let late = r.words(1) catch { Ended { at } => ["ended at {at}"] }
+    Out.println("{late:?}")
+}

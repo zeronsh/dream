@@ -1,0 +1,113 @@
+struct Page {
+    at: usize = 0
+    words: Vec<u8> = []
+    names: Vec<String> = []
+}
+
+struct Part { bytes: [u8] }
+
+struct Held<T> { items: Vec<T> }
+
+fn twice<T>(mut p: Page, item: fn(mut Page) -> T) -> Vec<T>
+    needs Alloc
+{
+    [item(mut p), item(mut p)]
+}
+
+fn same<T>(value: T) -> T { value }
+
+fn part(mut p: Page) -> Part from p {
+    p.at += 1
+    Part { bytes: p.words }
+}
+
+fn held(mut p: Page) -> Held<str> from (p, Alloc)
+    needs Alloc
+{
+    Held { items: [p.names[0].as_str()] }
+}
+
+fn a_view(mut p: Page) -> usize
+    needs Alloc
+{
+    twice(mut p) |mut q| {
+        q.words.push(1)
+        q.words[..]
+    }.len
+}
+
+fn in_a_struct(mut p: Page) -> usize
+    needs Alloc
+{
+    let all = twice(mut p, |mut q| part(mut q))
+    all.len
+}
+
+fn in_an_option(mut p: Page) -> usize
+    needs Alloc
+{
+    let all = twice(mut p, |mut q| Some(q.words[0..1]))
+    all.len
+}
+
+fn through_a_generic_callee(mut p: Page) -> usize
+    needs Alloc
+{
+    let all = twice(mut p, |mut q| same(q.names[0].as_str()))
+    all.len
+}
+
+fn in_an_owned_list(mut p: Page) -> usize
+    needs Alloc
+{
+    let all = twice(mut p, |mut q| held(mut q))
+    all.len
+}
+
+fn in_a_list_made_there(mut p: Page) -> usize
+    needs Alloc
+{
+    let all = twice(mut p) |mut q| {
+        let names: Vec<str> = q.names.iter().map(|n| n.as_str()).collect()
+        move names
+    }
+    all.len
+}
+
+fn stored_outside(mut p: Page) -> usize
+    needs Alloc
+{
+    var kept: Vec<str> = []
+    _ = twice(mut p) |mut q| {
+        kept.push(q.names[0].as_str())
+        q.names.clear()
+        0
+    }
+    kept.len
+}
+
+struct Shelf<T> {
+    text: String = ""
+    items: Vec<T> = []
+}
+
+fn on<S, T>(mut s: S, item: fn(mut S) -> T) -> T { item(mut s) }
+
+fn owned_with_a_parameter() -> usize
+    needs Alloc
+{
+    var s: Shelf<str> = Shelf { text: "abc".to_string() }
+    let got = on(mut s, |mut q| Held { items: [q.text.as_str()] })
+    s.text.clear()
+    got.items.len
+}
+
+fn kept_by_its_parameter() -> usize
+    needs Alloc
+{
+    var s: Shelf<str> = Shelf { text: "abc".to_string() }
+    on(mut s, |mut q| q.items.push(q.text.as_str()))
+    s.items.len
+}
+
+fn main() {}

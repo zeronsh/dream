@@ -1,0 +1,104 @@
+struct Page { names: Vec<String> = [] }
+
+fn once<T>(mut p: Page, item: fn(mut Page) -> T) -> T { item(mut p) }
+
+fn taken(mut p: Page) -> String { p.names.pop() else { panic("none") } }
+
+fn leaves() -> String
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var p = Page { names: ["a".to_string()] }
+    once(mut p, |mut q| taken(mut q))
+}
+
+fn grows_elsewhere(mut p: Page)
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var name = once(mut p, |mut q| taken(mut q))
+    name.push('b')
+}
+
+fn stays_behind(mut kept: Vec<String>)
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var p = Page { names: ["a".to_string()] }
+    kept.push(once(mut p, |mut q| taken(mut q)))
+}
+
+fn both<T>(mut a: Page, mut b: Page, f: fn(mut Page, mut Page) -> T) -> T { f(mut a, mut b) }
+
+fn from_one_to_the_other(mut out: Page)
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var p = Page { names: ["a".to_string()] }
+    both(mut p, mut out, |mut a, mut b| b.names[0] = taken(mut a))
+}
+
+fn swapped(mut out: Page)
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var p = Page { names: ["a".to_string()] }
+    both(mut p, mut out, |mut a, mut b| swap(mut a.names, mut b.names))
+}
+
+fn returned_of_two(mut out: Page) -> String
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var p = Page { names: ["a".to_string()] }
+    both(mut p, mut out, |mut a, mut b| if b.names.len > 1 { taken(mut a) } else { taken(mut b) })
+}
+
+fn inside_another(mut p: Page, mut kept: Vec<String>)
+    needs Alloc
+{
+    once(mut p) |mut q| {
+        provide Alloc = Arena.new(4096)
+        var near = Page { names: ["b".to_string()] }
+        kept.push(once(mut near, |mut r| taken(mut r)))
+        q.names.push(once(mut near, |mut r| taken(mut r)))
+        once(mut near, |mut r| taken(mut r))
+    }
+}
+
+fn from_its_own_arena<T>(item: fn(mut Page) -> T) -> T
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var p = Page { names: ["a".to_string()] }
+    item(mut p)
+}
+
+fn of_another() -> String
+    needs Alloc
+{
+    from_its_own_arena(|mut q| taken(mut q))
+}
+
+service Pages {
+    fn lend<T>(item: fn(mut Page) -> T) -> T
+}
+
+struct Book { page: Page }
+
+impl Pages for Book {
+    fn lend<T>(mut self, item: fn(mut Page) -> T) -> T { item(mut self.page) }
+}
+
+fn of_a_service() -> String
+    needs Alloc
+{
+    var book = Book { page: Page { names: ["a".to_string()] } }
+    provide Pages = book
+    provide Alloc = Arena.new(4096)
+    var name = Pages.lend(|mut q| taken(mut q))
+    name.push('b')
+    move name
+}
+
+fn main() {}

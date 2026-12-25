@@ -1,0 +1,171 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:12:5
+   |
+10 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+11 |     var p = Page { names: ["a".to_string()] }
+12 |     once(mut p, |mut q| taken(mut q))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0505]: this stores memory of this `provide` block in `p`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:19:16
+   |
+18 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+19 |     var name = once(mut p, |mut q| taken(mut q))
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `p` outside the `provide` block, or build a local value and copy the result
+
+error[E0519]: `push` may grow or free the memory of `name`, but it is from the `Alloc` around the current one
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:20:5
+   |
+18 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+19 |     var name = once(mut p, |mut q| taken(mut q))
+20 |     name.push('b')
+   |     ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `name` inside of it, or go on with a copy (`.clone()`)
+
+error[E0505]: this stores memory of this `provide` block in `kept`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:28:5
+   |
+26 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+27 |     var p = Page { names: ["a".to_string()] }
+28 |     kept.push(once(mut p, |mut q| taken(mut q)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `kept` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:38:5
+   |
+36 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+37 |     var p = Page { names: ["a".to_string()] }
+38 |     both(mut p, mut out, |mut a, mut b| b.names[0] = taken(mut a))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:46:5
+   |
+44 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+45 |     var p = Page { names: ["a".to_string()] }
+46 |     both(mut p, mut out, |mut a, mut b| swap(mut a.names, mut b.names))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:54:5
+   |
+52 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+53 |     var p = Page { names: ["a".to_string()] }
+54 |     both(mut p, mut out, |mut a, mut b| if b.names.len > 1 { taken(mut a) } else { taken(mut b) })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:54:5
+   |
+52 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+53 |     var p = Page { names: ["a".to_string()] }
+54 |     both(mut p, mut out, |mut a, mut b| if b.names.len > 1 { taken(mut a) } else { taken(mut b) })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:63:9
+   |
+61 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the memory belongs to this `provide` block
+62 |         var near = Page { names: ["b".to_string()] }
+63 |         kept.push(once(mut near, |mut r| taken(mut r)))
+   |         ^^^^
+64 |         q.names.push(once(mut near, |mut r| taken(mut r)))
+65 |         once(mut near, |mut r| taken(mut r))
+   |         ------------------------------------ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0505]: this stores memory of this `provide` block in `kept`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:63:9
+   |
+61 |         provide Alloc = Arena.new(4096)
+   |                         --------------- freed when this block ends
+62 |         var near = Page { names: ["b".to_string()] }
+63 |         kept.push(once(mut near, |mut r| taken(mut r)))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `kept` outside the `provide` block, or build a local value and copy the result
+
+error[E0519]: `push` may grow or free the memory of `q.names`, but it is from the `Alloc` around the current one
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:64:9
+   |
+61 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the current `Alloc`
+...
+64 |         q.names.push(once(mut near, |mut r| taken(mut r)))
+   |         ^^^^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `q.names` inside of it, or go on with a copy (`.clone()`)
+
+error[E0504]: the closure's result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:65:9
+   |
+61 |         provide Alloc = Arena.new(4096)
+   |                         --------------- the block's memory comes from here
+...
+65 |         once(mut near, |mut r| taken(mut r))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0519]: `item` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:74:5
+   |
+72 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+73 |     var p = Page { names: ["a".to_string()] }
+74 |     item(mut p)
+   |     ^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0505]: this stores a view from `item` in `self`, which the caller keeps
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:90:58
+   |
+90 |     fn lend<T>(mut self, item: fn(mut Page) -> T) -> T { item(mut self.page) }
+   |                                                          ^^^^^^^^^^^^^^^^^^^
+   = a handler keeps only what is moved into it: `move item` in the service and here; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_memory_of_an_arena.dream:99:35
+   |
+99 |     var name = Pages.lend(|mut q| taken(mut q))
+   |                                   ^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0519]: `push` may grow or free the memory of `name`, but it belongs to a service
+   --> tests/fail/a_callback_returns_memory_of_an_arena.dream:100:5
+    |
+ 97 |     provide Pages = book
+    |                     ---- the memory is from here
+ 98 |     provide Alloc = Arena.new(4096)
+    |                     --------------- the current `Alloc`
+ 99 |     var name = Pages.lend(|mut q| taken(mut q))
+100 |     name.push('b')
+    |     ^^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `name` inside of it, or go on with a copy (`.clone()`)
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+   --> tests/fail/a_callback_returns_memory_of_an_arena.dream:101:10
+    |
+ 97 |     provide Pages = book
+    |                     ---- the handler comes from here
+...
+101 |     move name
+    |          ^^^^
+    = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+17 errors; `dream explain E0504` tells more

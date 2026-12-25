@@ -1455,6 +1455,7 @@ impl<'a> Checker<'a> {
             Some(r) => {
                 let (scope, pending, mark, text) = (r.scope as usize, r.pending as usize, r.mark, r.scratch as usize);
                 let v = self.without_copied_numbers(v, e);
+                let v = self.at_home_of_params(v);
                 self.check_closure_exit(v, e, failing);
                 let closure = &self.b.closures[self.runs.last().unwrap().closure];
                 let v = self.without_given(v, closure);

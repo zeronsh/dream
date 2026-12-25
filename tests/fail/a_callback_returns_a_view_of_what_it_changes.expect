@@ -1,0 +1,96 @@
+warning[W0521]: `p` is `mut` but never changed
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:24:13
+   |
+24 | fn held(mut p: Page) -> Held<str> from (p, Alloc)
+   |             ^
+   = a plain parameter `p` lets callers keep using it
+
+warning[W0523]: the result never holds a view of `Alloc`
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:24:35
+   |
+24 | fn held(mut p: Page) -> Held<str> from (p, Alloc)
+   |                                   ^^^^^^^^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn held(mut p: Page) -> Held<str> from p
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:35:9
+   |
+35 |         q.words[..]
+   |         ^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:42:36
+   |
+42 |     let all = twice(mut p, |mut q| part(mut q))
+   |                                    ^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:49:36
+   |
+49 |     let all = twice(mut p, |mut q| Some(q.words[0..1]))
+   |                                    ^^^^^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:56:36
+   |
+56 |     let all = twice(mut p, |mut q| same(q.names[0].as_str()))
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:63:36
+   |
+63 |     let all = twice(mut p, |mut q| held(mut q))
+   |                                    ^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:72:14
+   |
+72 |         move names
+   |              ^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into something that has changed
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:82:9
+   |
+82 |         kept.push(q.names[0].as_str())
+   |         ^^^^      ---------- `kept` points into `q.names[0]` since here
+83 |         q.names.clear()
+   |         ------- `clear` may change `q.names[0]` here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into something that has changed
+  --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:86:5
+   |
+82 |         kept.push(q.names[0].as_str())
+   |                   ---------- `kept` points into `q.names[0]` since here
+83 |         q.names.clear()
+   |         ------- `clear` may change `q.names[0]` here
+...
+86 |     kept.len
+   |     ^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would point into `q.text`, which ends here
+   --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:100:33
+    |
+100 |     let got = on(mut s, |mut q| Held { items: [q.text.as_str()] })
+    |                              -  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |                              |                 |
+    |                              |                 borrowed here
+    |                              local variable
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `q.text` in `q`, which the caller keeps
+   --> tests/fail/a_callback_returns_a_view_of_what_it_changes.dream:109:23
+    |
+109 |     on(mut s, |mut q| q.items.push(q.text.as_str()))
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `q` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)
+
+10 errors, 2 warnings; `dream explain E0504` tells more

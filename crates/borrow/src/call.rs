@@ -1263,6 +1263,7 @@ impl<'a> Checker<'a> {
         {
             self.report_lost_capture(*l, self.span(e));
         }
+        let knows_its_caller = given.is_some();
         let mut log = vec![];
         let mut value = Val::NONE;
         let mut error = Val::NONE;
@@ -1292,6 +1293,7 @@ impl<'a> Checker<'a> {
                 filled: Set::EMPTY,
                 begun: vec![],
                 lent: vec![],
+                homes_of_params: vec![],
                 body: body.clone(),
             });
             if !closure.given.is_empty() {
@@ -1330,6 +1332,11 @@ impl<'a> Checker<'a> {
                 if q.mode == Mode::Mut {
                     let given = self.union(self.runs.last().unwrap().given, cell.val.home);
                     self.runs.last_mut().unwrap().given = given;
+                    let by_service = matches!(passed, Some((Callee::Service { .. }, _)));
+                    if knows_its_caller && !by_service && self.owns_what_it_can_grow(self.b.locals[q.local].ty) {
+                        let own = self.s.tokens.id(Token::Param { local: q.local, slot: OWNED as u8 });
+                        self.runs.last_mut().unwrap().homes_of_params.push((own, cell.val.home));
+                    }
                 }
                 self.runs.last_mut().unwrap().begun.push(cell.val);
                 self.runs.last_mut().unwrap().lent.push(lent);
@@ -1634,6 +1641,16 @@ impl<'a> Checker<'a> {
         if let Some(t) = self.unlisted([v.top, v.deep], sources) {
             self.report_unlisted(Origin::RESULT, t, self.result_span(e));
         }
+    }
+    pub fn at_home_of_params(&mut self, mut v: Val) -> Val {
+        for (own, home) in self.runs.last().unwrap().homes_of_params.clone() {
+            if self.s.sets.get(v.owned).contains(&own) {
+                let others = self.s.sets.filter(v.owned, |t| t != own);
+                v.owned = self.union(others, home);
+                v.home = self.union(v.home, home);
+            }
+        }
+        v
     }
     pub fn check_closure_exit(&mut self, v: Val, e: ExprId, failing: bool) {
         let r = self.runs.last().unwrap();
