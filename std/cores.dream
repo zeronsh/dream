@@ -1917,6 +1917,11 @@ pub fn perform(request: Request) -> isize {
                 give_way_after_long_work()
                 return result
             }
+            if request.met_another() {
+                yield_now()
+                if is_cancelled() { return sys.cancelled() }
+                continue
+            }
             clear_marks(state, seen, marks)
         }
         let waited = wait_for_edge(request.fd, request.writes())

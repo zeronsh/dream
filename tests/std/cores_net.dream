@@ -4,6 +4,8 @@ use std.cores.Cores
 use std.fakenet.FakeNet
 use std.net.{Net, OsNet, Socket}
 use std.os.IoError
+use std.sync.Atomic
+use std.time.seconds
 
 fn echo(move socket: Socket)
     needs Net
@@ -111,4 +113,74 @@ test "a made up socket is closed under a network that waits for real ones" {
     var block = [0u8; 4]
     Net.read_exact(far, mut block)?
     expect block == b"real"
+}
+
+test "tasks on several cores send through one post" {
+    provide Io = Cores.new(3)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    let post = Net.bind(Address.local(0))?
+    defer Net.unbind(move post)
+    let to = Net.bound_at(post)?
+    let sent = Io.within(seconds(30), || {
+        Io.each((0..4usize).iter(), 4, |_| for _ in 0..2000 { Net.send(post, b"x", to)? })?
+    })?
+    expect sent is Some(_)
+}
+
+test "tasks on several cores receive from one post while others send through it" {
+    provide Io = Cores.new(3)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    let post = Net.bind(Address.local(0))?
+    defer Net.unbind(move post)
+    let to = Net.bound_at(post)?
+    let came = Io.within(seconds(30), || {
+        Io.each(
+            (0..3usize).iter(),
+            3,
+            |_| for _ in 0..2000 {
+                var into = [0u8; 1400]
+                Net.send(post, [7; 1400], to)?
+                let (n, _) = Net.receive(post, mut into)?
+                expect n == 1400
+            }
+        )?
+    })?
+    expect came is Some(_)
+}
+
+test "tasks on several cores write to one socket and read from another" {
+    provide Io = Cores.new(3)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    let total = Atomic.new(0usize)
+    let passed = Io.within(
+        seconds(30),
+        || Io.both(
+            || {
+                Io.each(
+                    (0..3usize).iter(),
+                    3,
+                    |_| for _ in 0..2000 { Net.write_all(near, [5; 900])? }
+                )?
+                Net.finish(near)?
+            },
+            || Io.each((0..3usize).iter(), 3, |_| {
+                var into = [0u8; 700]
+                loop {
+                    let n = Net.read(far, mut into)?
+                    if n == 0 { break }
+                    total.add(n)
+                }
+            })?
+        )?
+    )?
+    expect passed is Some(_) && total.load() == 3 * 2000 * 900
 }
