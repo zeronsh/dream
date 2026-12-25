@@ -18,6 +18,7 @@ wasi tests/run/children_that_do_not_start.dream: Proc
 wasi tests/run/environment_by_name.dream: Proc
 wasi tests/run/exit_writes_what_is_pending.dream: Proc
 wasi tests/run/files_in_memory_are_not_files_of_the_system.dream: Proc
+wasi tests/run/interrupts_while_reading.dream: Proc
 wasi tests/run/kept_by_a_turn.dream: threads
 wasi tests/run/locks_in_a_ring.dream: threads
 wasi tests/run/locks_in_a_ring_of_readers.dream: threads
@@ -66,6 +67,7 @@ web tests/run/exit_writes_what_is_pending.dream: Proc
 web tests/run/files_in_memory_are_not_files_of_the_system.dream: Fs, Proc
 web tests/run/files_on_every_system.dream: Fs
 web tests/run/first_line.dream: In
+web tests/run/interrupts_while_reading.dream: In, Proc
 web tests/run/kept_by_a_turn.dream: threads
 web tests/run/locks_in_a_ring.dream: threads
 web tests/run/locks_in_a_ring_of_readers.dream: threads
