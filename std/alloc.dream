@@ -74,6 +74,7 @@ const MOST_TIMES_LARGER: usize = 8
 const REST_SLOT: usize = 64
 const COUNTS_SLOT: usize = 66
 const MOST_KEPT: usize = 33554432
+const TIMES_REMEMBERED: usize = 32
 const LARGEST_WITH_ROOM: usize = 1048576
 
 struct Chunk {
@@ -652,6 +653,7 @@ struct Counts {
     kept: usize
     learned: usize
     given_back: usize
+    taken: usize
 }
 
 impl Cache {
@@ -715,14 +717,21 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
 fn learn(bytes: usize) {
     let cache = cache_here()
     if cache.at == 0 { return }
-    let place = cache.counts()
-    let counts = place.load()
-    if counts.given_back < bytes { return }
-    place.store(Counts {
-        kept: counts.kept,
-        learned: counts.learned +% bytes,
-        given_back: counts.given_back -% bytes
-    })
+    let counts = cache.counts()
+    count_taken(counts, bytes)
+    let given_back = counts.peek().given_back
+    if given_back < bytes { return }
+    addr_of(counts.place().learned).store(counts.peek().learned +% bytes)
+    addr_of(counts.place().given_back).store(given_back -% bytes)
+}
+
+fn count_taken(counts: ptr<Counts>, bytes: usize)
+    requires inside(counts, 1) && ready(counts, 1)
+{
+    let (taken, learned) = (counts.peek().taken +% bytes, counts.peek().learned)
+    let forgets = taken / TIMES_REMEMBERED > MOST_KEPT +% learned
+    if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
+    addr_of(counts.place().taken).store(if forgets { 0 } else { taken })
 }
 
 @noinline
@@ -737,8 +746,9 @@ fn cached_chunk(class: usize) -> usize
     let chunk = head.load().at
     if chunk != 0 {
         head.store(int_to_ptr<Spare>(chunk).load())
-        let kept = addr_of(cache.counts().place().kept)
-        kept.store(kept.load() -% (FIRST_CHUNK << class))
+        let counts = cache.counts()
+        addr_of(counts.place().kept).store(counts.peek().kept -% (FIRST_CHUNK << class))
+        count_taken(counts, FIRST_CHUNK << class)
     }
     chunk
 }
@@ -1958,6 +1968,21 @@ test "what a thread keeps after a peak is bounded, what it needs again and again
         blocks.free()
         expect all_kept() >= MOST_KEPT - 2 * FIRST_CHUNK
     }
+    empty_cache()
+}
+
+test "a thread forgets the peaks that it had to serve long ago" {
+    empty_cache()
+    for _ in 0..4 {
+        provide Alloc = Arena(1.kib)
+        for _ in 0..1500 { Alloc.alloc(100000, 8).store(1) }
+    }
+    expect all_kept() >= 150000000
+    for _ in 0..4000 {
+        provide Alloc = Arena(1.kib)
+        for _ in 0..100 { Alloc.alloc(100000, 8).store(1) }
+    }
+    expect all_kept() <= 2 * MOST_KEPT
     empty_cache()
 }
 
