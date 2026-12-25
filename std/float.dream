@@ -1052,26 +1052,50 @@ pub fn short_f64(b: [u8], from: usize) -> Option<(f64, usize)>
     if b.len - from < 48 { return None }
     let negative = b[from] == b'-'
     let first = from + negative as usize
-    var whole = (b[first] -% 48) as u64
-    if whole > 9 { return None }
-    var point = first + 1
-    if b[point] != b'.' {
-        let (value, count) = leading_digits(b.read<u64>(point))
-        whole = whole * TENS[count] + value
-        point += count
-        if b[point] != b'.' { return None }
-    }
-    let (value, count) = leading_digits(b.read<u64>(point + 1))
-    if count == 0 { return None }
-    var all = whole *% TENS[count] +% value
-    var end = point + 1 + count
-    if count == 8 {
+    var all = (b[first] -% 48) as u64
+    if all > 9 { return None }
+    var end = first + 1
+    if b[end] != b'.' {
         let (value, count) = leading_digits(b.read<u64>(end))
-        all = all *% TENS[count] +% value
+        all = all * TENS[count] + value
         end += count
     }
-    if end - first > 16 || b[end] | 32 == b'e' { return None }
-    let x = all as i64 as f64 / EXACT_POWERS[end - point - 1]
+    var places = 0usize
+    if b[end] == b'.' {
+        let point = end + 1
+        let (value, count) = leading_digits(b.read<u64>(point))
+        if count == 0 { return None }
+        all = all *% TENS[count] +% value
+        end = point + count
+        if count == 8 {
+            let (value, count) = leading_digits(b.read<u64>(end))
+            all = all *% TENS[count] +% value
+            end += count
+            if count == 8 {
+                let (value, count) = leading_digits(b.read<u64>(end))
+                all = all *% TENS[count] +% value
+                end += count
+            }
+            if end - first > 20 { return None }
+        }
+        places = end - point
+    }
+    let after = b[end]
+    if after | 32 == b'e' {
+        let signed = b[end + 1] == b'-' || b[end + 1] == b'+'
+        let start = end + 1 + signed as usize
+        let (value, count) = leading_digits(b.read<u64>(start))
+        if count -% 1 > 6 { return None }
+        let e = if b[end + 1] == b'-' { -(value as i64) } else { value as i64 }
+        let x = f64_from_decimal(all, e - places as i64, negative)
+        return if x.is_finite() { Some((x, start + count)) } else { None }
+    }
+    if after -% 48 < 10 { return None }
+    let x = if all <= 1 << 53 {
+        all as i64 as f64 / EXACT_POWERS[places]
+    } else {
+        rounded_double(all, places) else { f64_from_decimal(all, -(places as i64), false) }
+    }
     Some((if negative { -x } else { x }, end))
 }
 
@@ -1541,11 +1565,27 @@ test "short numbers are read as long ones are" {
         if b.len > 0 && short_f64(b, 0) is Some((y, last)) {
             expect y.to_bits() == x.to_bits() && last == end
         } else {
-            expect number.len > 16 || whole >= 1_000_000_000
+            expect number.len > 20 || whole >= 1_000_000_000
         }
     }
     expect short_f64(b"0.5", 0) is None
-    for text in ["1.5e3", "17,", "1.x", ".5", "-.5", "x"] {
+    for text in [
+        "1.5e3",
+        "17,",
+        "-1e-7,",
+        "0.000000000000000001e+2x",
+        "123456789",
+        "4.9E-324",
+        "9.007199254740993e15",
+        "123456789.1234567890"
+    ] {
+        let padded = "{text:<60}".bytes()
+        let (x, end) = parse_f64_prefix(padded, 0)?
+        expect padded.len > 0
+        let (y, last) = short_f64(padded, 0)?
+        expect y.to_bits() == x.to_bits() && last == end
+    }
+    for text in ["1.5e", "1.5e+x", "1e999", "-1e400", "1234567890", "1.x", ".5", "-.5", "x"] {
         let padded = "{text:<60}".bytes()
         expect padded.len > 0 && short_f64(padded, 0) is None
     }
