@@ -702,23 +702,17 @@ impl Reader {
     fn more(mut self)
         fails JsonError
     {
-        var block = self.block
         while self.left == 0 {
-            block += 1
-            while block < self.index.blocks {
-                let left = self.index.tokens_of(block)
-                if left != 0 {
-                    self.block = block
-                    self.start = self.index.from + 64 * block
-                    self.left = left
-                    return
-                }
-                block += 1
+            let block = self.index.next_busy(self.block + 1)
+            if block < self.index.blocks {
+                self.block = block
+                self.start = self.index.from + 64 * block
+                self.left = self.index.tokens_of(block)
+                return
             }
-            self.block = block
+            self.block = self.index.blocks
             if self.index.ended { fail UnexpectedEnd { at: self.text.len } }
             self.fill()?
-            block = 0
         }
     }
     @inline
@@ -826,19 +820,22 @@ impl Reader {
         if (at < self.start || self.index.slashes_of(self.block) != 0) &&
             self.index.has_slash(from, end)
         {
-            return self.unescaped(found)?
+            return self.unescaped(from, end)?
         }
         plain(found)
     }
     @noinline
-    fn unescaped(self, part: [u8]) -> str
+    fn unescaped(self, from: usize, end: usize) -> str
         needs Alloc
         fails JsonError
     {
-        let from = part.find(b'\\') else { return str_from_bytes(part) }
-        var text = String.with_capacity(part.len + STEP)
-        var at = 0usize
+        let part = self.text[from..end]
+        if for_size() || part.len > LONG_TEXT {
+            if part.find(b'\\') is None { return str_from_bytes(part) }
+        }
+        var text = String.with_capacity(part.len + COPIED)
         if for_size() {
+            var at = 0usize
             while at < part.len {
                 if part[at] == b'\\' {
                     let (c, end) = escape(part, at + 1)?
@@ -852,34 +849,16 @@ impl Reader {
             }
             return text.leak()
         }
-        if from >= STEP {
-            text.push_str(str_from_bytes(part[..from]))
-            at = from
+        let rest = self.text[from..]
+        let bits = self.index.slash_bits()
+        let first = from -% self.index.from
+        let is_near = first < 8 * bits.len && 8 * bits.len - first >= part.len + 64
+        let read = if is_near && rest.len - part.len >= READ_AHEAD {
+            put_unescaped(mut text, rest, bits, first, part.len)
+        } else {
+            put_in_pieces(mut text, rest, part.len)
         }
-        while part.len - at >= TEXT_WINDOW
-            invariant at <= part.len
-        {
-            let Some((read, written)) = put_unescaped(mut text.spare(), part[at..], STEP) else {
-                fail wrong_escape(part)
-            }
-            text.fill(written)
-            at += min(read, part.len - at)
-        }
-        if at < part.len {
-            var last = [0u8; 2 * TEXT_WINDOW]
-            let count = part.len - at
-            last[..count].copy_from(part[at..])
-            var done = 0usize
-            while done < count {
-                let Some((read, written)) =
-                    put_unescaped(mut text.spare(), last[done..], min(count - done, STEP)) else {
-                        fail wrong_escape(part)
-                    }
-                text.fill(written)
-                done += read
-            }
-            if done > count { fail wrong_escape(part) }
-        }
+        if read != part.len { fail wrong_escape(part) }
         text.leak()
     }
     pub fn literal(mut self, word: str) -> bool
@@ -1142,7 +1121,11 @@ fn float_of(text: [u8], n: Number) -> f64
 }
 
 const LONGEST_PAIR: usize = 12
-const TEXT_WINDOW: usize = 2 * STEP + LONGEST_PAIR
+const COPIED: usize = 64
+const READ_AHEAD: usize = COPIED + LONGEST_PAIR
+const LONG_TEXT: usize = 256
+const PIECE: usize = 128
+const SEEN: usize = 57
 
 comptime fn values_of_hex_digits() -> [u8; 256] {
     var t = [0xffu8; 256]
@@ -1183,52 +1166,93 @@ fn four_hex(b: [u8]) -> u32
     if (digit(0) | digit(1) | digit(2) | digit(3)) > 15 { u32.MAX } else { high | low }
 }
 
-fn put_unescaped(mut room: [u8], bytes: [u8], count: usize) -> Option<(usize, usize)> {
-    let b = bytes[..TEXT_WINDOW]
-    let v: Simd<u8, 32> = Simd.load(b)
-    v.store(mut room[..STEP])
-    var hits = v.lanes_eq(Simd.splat(b'\\')).mask() as u64 & (1 << count as u32) - 1
-    var (from, at) = (0usize, 0usize)
-    while hits != 0 {
-        let k = hits.trailing_zeros() as usize
-        at += k - from
-        let letter = b[k + 1]
-        if letter == b'u' {
-            let x = four_hex(b[k + 2..][..4])
-            if x > 0xffff { return None }
-            let last = (0x80 | x & 63) << 8
-            let long = 0xe0 | x >> 12 | (0x80 | x >> 6 & 63) << 8 | last << 8
-            let word = if x < 0x80 { x } else if x < 0x800 { 0xc0 | x >> 6 | last } else { long }
-            from = k + 6
-            if x >> 11 == 27 {
-                let y = four_hex(b[k + 8..][..4])
-                if x >= 0xdc00 || b.read<u16>(k + 6) != 0x755c || y >> 10 != 55 { return None }
-                let c = 0x10000 + (x - 0xd800 << 10) + (y - 0xdc00)
-                room.write<u32>(
-                    at,
-                    0xf0 |
-                        c >> 18 |
-                        (0x80 | c >> 12 & 63) << 8 |
-                        (0x80 | c >> 6 & 63) << 16 |
-                        (0x80 | c & 63) << 24
-                )
-                at += 4
-                from = k + LONGEST_PAIR
-            } else {
-                room.write<u32>(at, word)
-                at += 1 + (x >= 0x80) as usize + (x >= 0x800) as usize
-            }
+@inline
+fn slashes_in(b: [u8]) -> u64 {
+    let v: Simd<u8, 64> = Simd.load(b[..64])
+    v.lanes_eq(Simd.splat(b'\\')).mask64()
+}
+
+@noinline
+fn put_in_pieces(mut text: String, b: [u8], count: usize) -> usize {
+    var last = [0u8; 2 * READ_AHEAD]
+    var bits = [0u64; PIECE / 64 + 1]
+    var done = 0usize
+    while done < count {
+        let left = min(count - done, PIECE)
+        let rest = b[done..]
+        var from = rest
+        var now = left
+        if rest.len > READ_AHEAD {
+            now = min(left, rest.len - READ_AHEAD)
         } else {
-            let meant = MEANINGS[letter as usize]
-            if meant == 0 { return None }
-            room[at] = meant
-            at += 1
-            from = k + 2
+            now = min(left, rest.len)
+            last[..now].copy_from(rest[..now])
+            from = last
         }
-        Simd<u8, 32>.load(b[from..][..STEP]).store(mut room[at..][..STEP])
-        hits &= u64.MAX << from as u32
+        bits[0] = slashes_in(from)
+        if now > 64 { bits[1] = slashes_in(from[64..]) }
+        let read = put_unescaped(mut text, from, bits.as_bytes(), 0, now)
+        if read < now { return 0 }
+        done += read
     }
-    if from >= count { Some((from, at)) } else { Some((count, at + count - from)) }
+    done
+}
+
+fn put_unescaped(mut text: String, b: [u8], bits: [u8], first: usize, count: usize) -> usize {
+    let room = mut text.spare()
+    if count > b.len || b.len - count < READ_AHEAD { return 0 }
+    if count > room.len || room.len - count < COPIED { return 0 }
+    var (from, at) = (0usize, 0usize)
+    while from < count
+        invariant at <= from
+    {
+        Simd<u8, COPIED>.load(b[from..][..COPIED]).store(mut room[at..][..COPIED])
+        let place = first +% from
+        let seen = bits.read<u64>(place / 8) >> (place % 8) as u32
+        let found = (seen << 64 - SEEN as u32 != 0) as usize
+        let k = (seen | 1 << SEEN as u32).trailing_zeros() as usize
+        let (slash, to) = (from + k, at + k)
+        if slash >= count {
+            text.fill(at + count - from)
+            return count
+        }
+        let meant = MEANINGS[b[slash + 1] as usize]
+        if meant as usize >= found {
+            room[to] = meant
+            at = to + found
+            from = from + 2 * found + k
+            continue
+        }
+        from = slash
+        at = to
+        if b[from + 1] != b'u' { return 0 }
+        let x = four_hex(b[from + 2..][..4])
+        if x > 0xffff { return 0 }
+        if x >> 11 == 27 {
+            let y = four_hex(b[from + 8..][..4])
+            if x >= 0xdc00 || b.read<u16>(from + 6) != 0x755c || y >> 10 != 55 { return 0 }
+            let c = 0x10000 + (x - 0xd800 << 10) + (y - 0xdc00)
+            room.write<u32>(
+                at,
+                0xf0 |
+                    c >> 18 |
+                    (0x80 | c >> 12 & 63) << 8 |
+                    (0x80 | c >> 6 & 63) << 16 |
+                    (0x80 | c & 63) << 24
+            )
+            at += 4
+            from += LONGEST_PAIR
+            continue
+        }
+        let last = (0x80 | x & 63) << 8
+        let long = 0xe0 | x >> 12 | (0x80 | x >> 6 & 63) << 8 | last << 8
+        let word = if x < 0x80 { x } else if x < 0x800 { 0xc0 | x >> 6 | last } else { long }
+        room.write<u32>(at, word)
+        at += 1 + (x >= 0x80) as usize + (x >= 0x800) as usize
+        from += 6
+    }
+    text.fill(at)
+    from
 }
 
 @cold
@@ -1645,7 +1669,7 @@ impl Reader {
                 let found = text[from..end]
                 let is_plain = self.index.slashes_of(self.block) == 0 && opened == start ||
                     !self.index.has_slash(from, end)
-                let read = if is_plain { plain(found) } else { self.unescaped(found)? }
+                let read = if is_plain { plain(found) } else { self.unescaped(from, end)? }
                 stack[tree.top] =
                     Cell.text(read, is_plain && text.len - end >= AFTER_PLAIN).led(led)
                 tree.top += 1

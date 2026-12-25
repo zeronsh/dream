@@ -275,6 +275,9 @@ pub struct Index {
     unicode: u64 = 0
     low_half: usize = usize.MAX
     is_cut: bool = false
+    busy: u64 = 0
+    any_slash: bool = false
+    slash_before: usize = 0
     word: u64 = 0
     word_ended: u64 = 0
     digit: u64 = 0
@@ -290,6 +293,37 @@ pub struct Index {
     last_source: u64 = 1 << 63
     last_name: u64 = 0
     last_zero: u64 = 0
+}
+
+@inline
+fn kept_back<const W: usize>(b: [u8]) -> Simd<u8, W>
+    requires b.len >= W
+{
+    let v: Simd<u8, W> = Simd.load(b)
+    let marks = (v ^ Simd.splat(b'"')).min(v ^ Simd.splat(b'\\'))
+    marks.min(v.sub_saturating(Simd.splat(31)))
+}
+
+@noinline
+fn end_of_plain<const W: usize>(b: [u8], from: usize) -> usize
+    requires from <= b.len && W <= 64 && (W <= 32 || on_newer_cpu())
+    ensures from <= result && result <= b.len
+{
+    let none: Simd<u8, W> = Simd.splat(0)
+    var at = from
+    while b.len - at >= 4 * W {
+        let (x, y) = (kept_back<W>(b[at..]), kept_back<W>(b[at + W..]))
+        let (z, w) = (kept_back<W>(b[at + 2 * W..]), kept_back<W>(b[at + 3 * W..]))
+        if x.min(y).min(z.min(w)).lanes_eq(none).any() { break }
+        at += 4 * W
+    }
+    while b.len - at >= 64 {
+        let v = kept_back<W>(b[at..])
+        let w = if W <= 32 { kept_back<W>(b[at + 32..]) } else { v }
+        if v.min(w).lanes_eq(none).any() { break }
+        at += 64
+    }
+    at
 }
 
 @inline
@@ -450,15 +484,21 @@ impl Index {
     fn fill_by<const W: usize, const L: usize, const TREE: usize>(mut self, b: [u8])
         requires W <= 64 && L >= 1 && L <= 8 && (W <= 32 || on_newer_cpu())
     {
-        let from = min(self.next, b.len)
-        let full = min(min(self.most, BLOCKS), (b.len - from) / 64)
-        let end = from + full * 64
+        if self.any_slash { self.remember_slashes() }
+        var from = min(self.next, b.len)
+        if self.inside != 0 && self.escape | self.unicode == 0 { from = end_of_plain<W>(b, from) }
+        var full = min(min(self.most, BLOCKS), (b.len - from) / 64)
         self.from = from
-        self.next = end
         var m = Masks {}
         var tail = [b' '; 64]
         var (slashes, done) = (0u64, 0usize)
-        if TREE == 1 && W == 64 { (slashes, done) = self.classify_turned(mut m, b[from..end]) }
+        var is_long = false
+        if W == 64 {
+            (slashes, done, is_long) = self.classify_turned<TREE>(mut m, b[from..from + full * 64])
+            if is_long { full = min(done, full) }
+        }
+        let end = from + full * 64
+        self.next = end
         var blocks = full
         if full < min(self.most, BLOCKS) && b.len - end < 64 {
             tail[..b.len - end].copy_from(b[end..])
@@ -467,6 +507,8 @@ impl Index {
             self.ended = true
         }
         slashes |= self.classify<W, L, TREE>(mut m, b[from..end], tail, done, blocks)
+        self.any_slash = slashes != 0
+        self.busy = 0
         self.blocks = blocks
         blocks = min(BLOCKS, (blocks + L - 1) & ~(L - 1))
         for k in self.blocks..blocks { clear(mut m, k) }
@@ -507,13 +549,29 @@ impl Index {
         !self.ended || self.inside | self.expected | self.depth as u64 == 0
     }
 
+    @cold
+    @noinline
+    fn remember_slashes(mut self) {
+        var k = min(BLOCKS, self.blocks)
+        while k > 0 && self.slashes.get(k - 1) == 0
+            invariant k <= BLOCKS
+        {
+            k -= 1
+        }
+        self.slash_before = self.from + 64 * k
+        self.any_slash = false
+    }
+
     @newer_cpu
     @noinline
-    fn classify_turned(mut self, mut m: Masks, b: [u8]) -> (u64, usize)
+    fn classify_turned<const TREE: usize>(mut self, mut m: Masks, b: [u8]) -> (u64, usize, bool)
         ensures result.1 <= b.len / 64
     {
         var any: Simd<u64, 8> = Simd.splat(0)
         var at = 0usize
+        var open_text = self.inside & 1
+        let escapes = self.escape | self.unicode
+        let (first, last): (Simd<u8, 64>, Simd<u8, 64>) = (Simd.splat(b'0'), Simd.splat(10))
         while at <= BLOCKS - 8 && at <= b.len / 64 && b.len / 64 - at >= 8 {
             let (slash, space, line, colon, comma, close, open, control) = eight_rows(b[64 * at..])
             any |= slash
@@ -524,10 +582,25 @@ impl Index {
             keep(mut m.close, at, close)
             keep(mut m.open, at, open)
             keep(mut m.control, at, control)
-            for k in at..at + 8 { m.quotes.set(k, quotes_at(b, k)) }
+            var (count, some_quote) = (0u32, 0u64)
+            for k in at..at + 8 {
+                let quotes = quotes_at(b, k)
+                m.quotes.set(k, quotes)
+                count +%= popcnt(quotes)
+                some_quote |= quotes
+                if TREE == 0 {
+                    let v = Simd<u8, 64>.load(b[64 * k..])
+                    m.digit.set(k, (v - first).lanes_lt(last).mask64())
+                    m.zero.set(k, v.lanes_eq(first).mask64())
+                }
+            }
+            if some_quote == 0 && open_text == 1 && at > 0 && escapes == 0 && !some(any) {
+                return (0, at, true)
+            }
+            open_text ^= count as u64 & 1
             at += 8
         }
-        (some(any) as u64, at)
+        (some(any) as u64, at, false)
     }
 
     @inline
@@ -663,7 +736,10 @@ impl Index {
             let plain = ~(inside | blank | marks | quotes)
             let starts = plain & ~moved(last_plain, plain)
             last_plain = plain
-            keep(mut self.tokens, at, quotes | brackets | starts)
+            let tokens = quotes | brackets | starts
+            keep(mut self.tokens, at, tokens)
+            let none = top(tokens.lanes_eq(Simd.splat(0)))
+            self.busy |= (none ^ (1 << L as u32) - 1) << (at & 63) as u32
             if TREE == 0 { keep(mut self.brackets, at, brackets) }
             let source = marks & ~close
             let expected = after(moved(last_source, source), blank, mut expected_over)
@@ -946,14 +1022,22 @@ impl Index {
     @inline
     pub fn tokens_of(self, block: usize) -> u64 { self.tokens.get(block % BLOCKS) }
     @inline
+    pub fn next_busy(self, block: usize) -> usize {
+        let rest = self.busy >> (block & 63) as u32
+        if rest == 0 || block > 63 { BLOCKS } else { block + ctz(rest) as usize }
+    }
+    @inline
     pub fn valued_of(self, block: usize) -> u64 { self.valued.get(block % BLOCKS) }
     @inline
     pub fn slashes_of(self, block: usize) -> u64 { self.slashes.get(block % BLOCKS) }
 
     @inline
+    pub fn slash_bits(self) -> [u8] { self.slashes.held.filled(BLOCKS).as_bytes() }
+
+    @inline
     pub fn has_slash(self, from: usize, to: usize) -> bool {
-        if from < self.from { return true }
-        let (from, to) = (from - self.from, to -% self.from)
+        if from < self.slash_before { return true }
+        let (from, to) = (from -| self.from, to -% self.from)
         let (first, last) = (from / 64, to / 64)
         let before = (1u64 << (to % 64) as u32) - 1
         let since = u64.MAX << (from % 64) as u32
