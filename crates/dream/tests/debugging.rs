@@ -144,12 +144,16 @@ fn a_program_beside_c_and_one_on_all_cores_tell_where_they_stop() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("beside-c");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let program = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n    fn qsort(mut base: [i32], count: usize, size: usize, compare: foreign fn(ptr<i32>, ptr<i32>) -> i32)\n}\n\nforeign fn order(a: ptr<i32>, b: ptr<i32>) -> i32 {\n    let first = a.load()\n    100 / (first - 3) - b.load()\n}\n\nfn main(args: [str])\n    needs Foreign\n{\n    var list = [5, 3]\n    if args.len > 1 { qsort(mut list, 2, 4, order) }\n    list[0] = 1 / (abs(-2) - 2)\n}\n";
+    let program = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n    fn qsort(mut base: [i32], count: usize, size: usize, compare: foreign fn(ptr<i32>, ptr<i32>) -> i32)\n}\n\nforeign fn order(a: ptr<i32>, b: ptr<i32>) -> i32 {\n    let first = a.load()\n    100 / (first - 3) - b.load()\n}\n\nfn main(args: [str])\n    needs Foreign\n{\n    var list = [3, 5]\n    if args.len > 1 { qsort(mut list, 2, 4, order) }\n    list[0] = 1 / (abs(-2) - 2)\n}\n";
     std::fs::write(dir.join("a.dream"), program).unwrap();
     let said = ran(&dir, "run --accept-assume a.dream");
-    assert!(said.contains("\nin main(args = [\".dream/run/a\"]) at a.dream:20:15\n") && said.contains("\n  list = [5, 3]\n"), "{said}");
+    assert!(said.contains("\nin main(args = [\".dream/run/a\"]) at a.dream:20:15\n") && said.contains("\n  list = [3, 5]\n"), "{said}");
     let said = ran(&dir, "run --accept-assume a.dream sorted");
     assert!(said.contains("\nin order(a = 0x") && said.contains(" at a.dream:12:5\n") && said.contains("\n  first = 3\n"), "{said}");
+    let program = "use std.cores.Cores\n\nfn part(n: i64) -> i64 {\n    let left = n - 3\n    12 / left\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{part(3)}\")\n}\n";
+    std::fs::write(dir.join("b.dream"), program).unwrap();
+    let said = ran(&dir, "run b.dream");
+    assert!(said.contains("\nin part(n = 3) at b.dream:5:5\n") && said.contains("\n  left = 0\nin main() at b.dream:11:"), "{said}");
 }
 
 #[test]
