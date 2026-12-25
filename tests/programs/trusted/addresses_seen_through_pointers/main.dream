@@ -1,0 +1,51 @@
+use seen.{Seen, by_a_cast, by_any_type, by_as, number_of}
+
+fn nested(i: u32) -> Vec<Vec<String>>
+    needs Alloc
+{
+    [["line {i}".to_string(), "another line".to_string()], ["the last line of {i}".to_string()]]
+}
+
+fn wrong(make: fn(u32) -> Seen) -> usize
+    needs Alloc
+{
+    var all = [make(0); 64]
+    var total = 0usize
+    for i in 0..64u32 {
+        all[i as usize] = make(i)
+        total += nested(i).len
+    }
+    var wrong = total - 128
+    for i in 0..64usize { if number_of(all[i]) != i as u32 { wrong += 1 } }
+    wrong
+}
+
+fn one_by_one() -> usize
+    needs Alloc
+{
+    var (a, b, c) = ([by_a_cast(0); 64], [by_as(0); 64], [by_any_type(0); 64])
+    var total = 0usize
+    for i in 0..64u32 {
+        a[i as usize] = by_a_cast(i)
+        total += nested(i).len
+    }
+    for i in 0..64u32 {
+        b[i as usize] = by_as(i)
+        total += nested(i).len
+    }
+    for i in 0..64u32 {
+        c[i as usize] = by_any_type(i)
+        total += nested(i).len
+    }
+    var wrong = total - 384
+    for i in 0..64usize {
+        for x in [a[i], b[i], c[i]] { if number_of(x) != i as u32 { wrong += 1 } }
+    }
+    wrong
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{one_by_one()} {wrong(by_a_cast)} {wrong(by_as)} {wrong(by_any_type)}")
+}
