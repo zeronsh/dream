@@ -7,3 +7,6 @@ mod solver;
 mod program;
 mod judged;
 mod trails;
+mod claims;
+mod ghosts;
+mod wide;
