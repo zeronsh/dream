@@ -21,16 +21,24 @@ const ASIDE: usize = 16
 const LONG: u64 = 0xffff
 const PACKED_ADDRESS: u64 = 0xffff_ffff_ffff
 const PIECE: usize = 8192
+const SMALL_PIECE: usize = 32768
 const FEW_RUNS: usize = 2
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
 const TINY: usize = 7
+const TINY_WIDE: usize = 20
 const IN_CACHE: usize = 4000
 const EDGE: usize = 65536
 const MIDDLE_WORD: usize = 12
 const END_WORD: usize = 2
 
 const LONG_LANES: usize = 128
+
+@inline
+fn tiny<T>() -> usize { if size_of<T>() > 32 { TINY_WIDE } else { TINY } }
+
+@inline
+fn piece<T>() -> usize { if size_of<T>() <= 8 { SMALL_PIECE } else { PIECE } }
 
 struct Held<T> { it: T }
 
@@ -694,6 +702,7 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     let differs = differing_bits(p, n, order)
     let width = width_of(differs)
     if width == 0 { return }
+    if width <= 8 && n > 1500 && orders_numbers(order) { return write_runs(p, n, order) }
     let bits = if width <= 16 || width <= 22 && n >= 300 {
         max((width + 1) / 2, 4)
     } else if n > 1200 {
@@ -726,14 +735,19 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     while i < n
         invariant 1 <= i
     {
-        let same = order_number(p.add(i).peek().it, order) >> low
-        if same != order_number(p.add(i -% 1).peek().it, order) >> low {
+        let same = order_number(p.add(i).peek().it, order)
+        if same >= order_number(p.add(i -% 1).peek().it, order) {
             i +%= 1
             continue
         }
-        let start = i -% 1
+        var start = i -% 1
+        while start > 0 && order_number(p.add(start -% 1).peek().it, order) >> low == same >> low
+            invariant start < i
+        {
+            start -%= 1
+        }
         i +%= 1
-        while i < n && order_number(p.add(i).peek().it, order) >> low == same
+        while i < n && order_number(p.add(i).peek().it, order) >> low == same >> low
             invariant start < i && i <= n
         {
             i +%= 1
@@ -752,6 +766,7 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     }
 }
 
+@noinline
 fn write_runs<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n > 0
     requires n <= isize.MAX as usize
@@ -778,7 +793,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= PIECE {
+    if n <= piece<T>() {
         if orders_numbers(order) && has_lanes() {
             sort_short_numbers(p, n, space, order)
         } else if n < RADIX_SMALLEST {
@@ -836,7 +851,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     var (start, end) = (0usize, 0usize)
     for d in 0..size {
         let next = min(ends[d & 255] as usize, n)
-        if next - start > PIECE || end - start > 1000 {
+        if next - start > piece<T>() || end - start > 1000 {
             if end > start { sort_digits(p.add(start), end - start, space, order) }
             start = end
         }
@@ -868,7 +883,7 @@ fn sort_digits_stable<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, orde
         invariant start <= end && end <= n
     {
         let next = min(end + counts[d] as usize, n)
-        if next - start > PIECE || end - start > 1000 {
+        if next - start > piece<T>() || end - start > 1000 {
             if end > start { sort_group(p.add(start), end - start, space, order) }
             start = end
         }
@@ -882,7 +897,7 @@ fn sort_group<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     requires lent(p, n)
     requires room(space, n + SPARE)
 {
-    if n > PIECE {
+    if n > piece<T>() {
         sort_digits_stable(p, n, space, order)
     } else if n >= RADIX_SMALLEST_STABLE {
         sort_piece(p, n, space, order)
@@ -1102,7 +1117,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY && is_copy<T>() && !for_size() {
+    if n <= tiny<T>() && is_copy<T>() && !for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1122,7 +1137,7 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY && is_copy<T>() && !for_size() {
+    if n <= tiny<T>() && is_copy<T>() && !for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1167,12 +1182,13 @@ fn sort_short_numbers<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, orde
     sort_piece(p, n, space, order)
 }
 
-fn sort_in_shares<T, F>(p: ptr<Held<T>>, n: usize, most: usize, order: F)
+fn sort_in_shares<T, F>(p: ptr<Held<T>>, n: usize, most: usize, depth: u32, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
     if n < most || n < 2 { return sort_numbers(p, n, order) }
     let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
+    if depth == 0 { return heap_sort(p, n, less) }
     let pivot = choose_pivot(p, n, less).load()
     let smaller = unstable_partition(p, n, |x| less(x, pivot.it))
     let rest = p.add(smaller)
@@ -1181,8 +1197,8 @@ fn sort_in_shares<T, F>(p: ptr<Held<T>>, n: usize, most: usize, order: F)
     } else {
         0
     }
-    sort_in_shares(p, smaller, most, order)
-    sort_in_shares(rest.add(same), n - smaller - same, most, order)
+    sort_in_shares(p, smaller, most, depth - 1, order)
+    sort_in_shares(rest.add(same), n - smaller - same, most, depth - 1, order)
 }
 
 fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
@@ -1190,7 +1206,9 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires lent(p, n)
 {
     if orders_numbers(order) && has_lanes() {
-        if n >= u32.MAX as usize { return sort_in_shares(p, n, u32.MAX as usize, order) }
+        if n >= u32.MAX as usize {
+            return sort_in_shares(p, n, u32.MAX as usize, depth_for(n), order)
+        }
     } else if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
         return sort_unstable_with(
             p,
@@ -1200,8 +1218,12 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
         )
     }
     if is_far_from_order(p, n, order) {
-        let space =
-            borrow_space(p, n, MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, PIECE), false)
+        let space = borrow_space(
+            p,
+            n,
+            MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, piece<T>()),
+            false
+        )
         var finished = false
         defer { space.end(p, finished) }
         sort_digits(p, n, space.at.add(space.kept), order)
@@ -1231,10 +1253,17 @@ fn is_far_from_order<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     let few = if n < 2000 { 1usize } else { FEW_RUNS }
     let runs = runs_up_to(p, n, FEW_RUNS, |a, b| order_number(a, order) < order_number(b, order))
     if runs > few { return true }
-    if runs > 1 {
-        sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
-    }
+    if runs > 1 { merge_two_runs(p, n, |a, b| order_number(a, order) < order_number(b, order)) }
     false
+}
+
+fn merge_two_runs<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let space = borrow_space(p, n, n, false)
+    defer { space.end(p, true) }
+    merge(p, run_length(p, n, less), n, space.at, less)
 }
 
 @inline
@@ -2750,8 +2779,8 @@ fn insert_safely<T: Ord + Copy>(mut xs: [T]) {
     }
 }
 
-fn share<T: Ord>(mut xs: [T]) {
-    sort_in_shares(slice_ptr(xs).cast<Held<T>>(), xs.len, 40, |a: T, b: T| a.cmp(b))
+fn share<T: Ord>(mut xs: [T], depth: u32) {
+    sort_in_shares(slice_ptr(xs).cast<Held<T>>(), xs.len, 40, depth, |a: T, b: T| a.cmp(b))
 }
 
 fn numbers_in_order<T: Ord + Copy>(seed: u64, n: usize, made: fn(u64) -> T) -> bool
@@ -2777,7 +2806,7 @@ fn numbers_in_order<T: Ord + Copy>(seed: u64, n: usize, made: fn(u64) -> T) -> b
     all[1].sort_unstable()
     all[2].sort_by(|a, b| b.cmp(a))
     all[3].sort_by_key(|a| a)
-    share(mut all[4])
+    share(mut all[4], n as u32 % 9)
     var right = all[0] == expected && all[1] == expected && all[3] == expected && all[4] == expected
     for i in 0..n { right &= all[2][i] == expected[n - 1 - i] }
     right
