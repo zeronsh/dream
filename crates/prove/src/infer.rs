@@ -75,14 +75,14 @@ fn reach(ar: &mut Arena, inner: &[Loop], l: &Lin, fuel: &mut u32) -> Range {
             let total = product((total.0.min(0), total.1.max(0)), (c, c));
             let rest = l.add_scaled(-c, &Lin { k: 0, v: vec![(t, 1)] }).and_then(|l| l.add_scaled(c, &ar.lin(first)));
             let r = rest.map_or((NEG_INF, INF), |l| reach(ar, inner, &l, fuel));
-            return (plus(r.0, total.0), if total.1 == INF || r.1 == INF { INF } else { r.1 + total.1 });
+            return (plus(r.0, total.0), if total.1 == INF || r.1 == INF { INF } else { r.1.saturating_add(total.1) });
         }
     }
     let (mut lo, mut hi) = (l.k, l.k);
     for &(t, c) in &l.v {
         let r = product(ar.range(t), (c, c));
         lo = plus(lo, r.0);
-        hi = if hi == INF || r.1 == INF { INF } else { hi + r.1 };
+        hi = if hi == INF || r.1 == INF { INF } else { hi.saturating_add(r.1) };
     }
     (lo, hi)
 }

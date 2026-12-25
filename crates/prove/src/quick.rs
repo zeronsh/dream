@@ -1,4 +1,4 @@
-use crate::term::{Arena, INF, NEG_INF, Op, Sort, T, mul_range};
+use crate::term::{Arena, INF, NEG_INF, Op, Sort, T, known, mul_range};
 use dream_base::FxHashMap;
 use std::hash::Hasher;
 
@@ -380,10 +380,10 @@ impl Quick {
         for (x, y) in [(a, b), (b, a)] {
             if let Some(k) = ar.as_int(y) {
                 let (lo, hi) = self.range(ar, x);
-                if lo == k {
+                if lo == k && k != NEG_INF {
                     return self.narrow(ar, x, k + 1, hi);
                 }
-                if hi == k {
+                if hi == k && k != INF {
                     return self.narrow(ar, x, lo, k - 1);
                 }
             }
@@ -392,7 +392,7 @@ impl Quick {
     }
     fn narrow(&mut self, ar: &Arena, t: T, lo: i128, hi: i128) -> bool {
         let old = self.range(ar, t);
-        let new = (old.0.max(lo), old.1.min(hi));
+        let new = known((old.0.max(lo), old.1.min(hi)));
         if new != old {
             self.undo.push(Undo::Bound(t, old.0, old.1));
             let x = self.info(ar, t);

@@ -249,11 +249,14 @@ fn times((lo, hi): (i128, i128), c: i128) -> (i128, i128) {
     let (a, b) = if c > 0 { (lo, hi) } else { (hi, lo) };
     (sat_mul(a, c), most(sat_mul(b, c)))
 }
+pub fn known((lo, hi): (i128, i128)) -> (i128, i128) {
+    (lo.min(INF - 1), most(hi))
+}
 const MOST_FACTORS: usize = 12;
 
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
-    (*c.iter().min().unwrap(), most(*c.iter().max().unwrap()))
+    known((*c.iter().min().unwrap(), *c.iter().max().unwrap()))
 }
 
 pub fn wrap_const(t: IntTy, v: i128) -> i128 {
@@ -452,6 +455,7 @@ impl Arena {
         let start = self.args.len() as u32;
         self.args.extend_from_slice(args);
         self.nodes.push(Node { op, sort: self.kinds[k.0 as usize].sort, k, height, free, loose, payload, start, len: args.len() as u32 });
+        let (lo, hi) = known((lo, hi));
         self.lo.push(lo);
         self.hi.push(hi);
         self.table[h] = (self.epoch as u64) << 32 | id.0 as u64;
@@ -614,6 +618,7 @@ impl Arena {
     }
     fn within(&mut self, t: T, lo: i128, hi: i128) -> T {
         let i = t.0 as usize;
+        let (lo, hi) = known((lo, hi));
         if self.op(t) == Op::Lin && self.nodes[i].len > 0 {
             self.lo[i] = self.lo[i].max(lo);
             self.hi[i] = self.hi[i].min(hi);
@@ -758,6 +763,7 @@ impl Arena {
     fn rem_of(&mut self, a: T, b: T) -> T {
         if let Some(d) = self.as_int(b)
             && d != 0
+            && d != NEG_INF
         {
             if self.op(a) == Op::Wrap && d > 0 && d & (d - 1) == 0 {
                 let (of, inner) = (int_ty_of(self.payload(a)), self.arg(a, 0));
@@ -890,7 +896,7 @@ impl Arena {
                 Op::BitAnd => x & y,
                 Op::BitOr => x | y,
                 Op::BitXor => x ^ y,
-                Op::Shl if (0..64).contains(&y) && x.abs() < 1 << 63 => x << y,
+                Op::Shl if (0..64).contains(&y) && x.unsigned_abs() < 1 << 63 => x << y,
                 Op::Shr if (0..64).contains(&y) => x >> y,
                 _ => return self.intern(op, K::MATH, 0, &[a, b], NEG_INF, INF),
             };
@@ -911,12 +917,12 @@ impl Arena {
                     let m = self.int(k + 1);
                     return self.rem(a, m);
                 }
-                Op::BitOr if ra.0 >= 0 && ra.1 <= k && (k + 1) & k == 0 => return b,
+                Op::BitOr if ra.0 >= 0 && ra.1 < INF && ra.1 <= k && (k + 1) & k == 0 => return b,
                 Op::BitAnd if ra.0 >= 0 && k > 0 && (k + 1) & k == 0 => {
                     let m = self.int(k + 1);
                     return self.rem(a, m);
                 }
-                Op::BitAnd if ra.0 >= 0 && k > 0 && ra.1 <= k | ((1 << k.trailing_zeros()) - 1) && ((k >> k.trailing_zeros()) + 1) & (k >> k.trailing_zeros()) == 0 => {
+                Op::BitAnd if ra.0 >= 0 && k > 0 && ra.1 < INF && ra.1 <= k | ((1 << k.trailing_zeros()) - 1) && ((k >> k.trailing_zeros()) + 1) & (k >> k.trailing_zeros()) == 0 => {
                     let m = self.int(1 << k.trailing_zeros());
                     let many = self.div(a, m);
                     return self.scale(1 << k.trailing_zeros(), many);
@@ -1773,7 +1779,7 @@ mod tests {
         let (x, y) = (ar.sym(K::NAT, Symbol::intern("x")), ar.sym(K::NAT, Symbol::intern("y")));
         let (a, b) = (ar.add_k(x, 1 << 64), ar.add_k(y, 1 << 64));
         let (product, by) = (ar.mul(a, b), ar.int(1 << 20));
-        assert_eq!(ar.range(product).0, INF);
+        assert_eq!(ar.range(product).0, INF - 1);
         let part = ar.div(product, by);
         assert!(ar.range(part).0 <= 1 << 108 && ar.range(part).1 == INF, "{:?}", ar.range(part));
         let minus = ar.neg(b);
@@ -1801,7 +1807,7 @@ mod tests {
         let by = ar.add(u, v);
         let less = ar.scale(-(1 << 63), x);
         let less = ar.add_k(less, 1 - (1 << 63));
-        assert_eq!((ar.range(less).0, ar.range(by).0), (-INF, INF));
+        assert_eq!((ar.range(less).0, ar.range(by).0), (-INF, INF - 1));
         let part = ar.div(less, by);
         assert_eq!(ar.range(part), (-1, 0));
     }
@@ -1816,7 +1822,7 @@ mod tests {
         let (p, q) = (ar.mul(a, b), ar.mul(c, d));
         let sum = ar.add(p, q);
         let sum = ar.add_k(sum, -1);
-        assert_eq!(ar.range(sum).0, INF);
+        assert_eq!(ar.range(sum).0, INF - 1);
         let minus = ar.neg(sum);
         assert!(ar.range(minus).1 > NEG_INF, "{:?}", ar.range(minus));
         let by = ar.int(1 << 10);
