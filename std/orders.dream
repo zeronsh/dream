@@ -10,8 +10,8 @@ use std.intrinsics.{
 use std.freebsd
 use std.memory.{inside, ready}
 use std.rt.{
-    cpu_count, exit, forget_memory, map_plain, map_memory, remap_memory, unmap_memory, wants_json,
-    write_all, write_err, write_json, NAME_WORD, setting
+    cpu_count, exit, forget_memory, jobs_of_tests, map_plain, map_memory, remap_memory,
+    unmap_memory, wants_json, write_all, write_err, write_json, NAME_WORD, setting
 }
 use std.sys
 use std.task.{
@@ -2560,7 +2560,7 @@ fn explore_together(e: ptr<Engine>, code: usize, arg: usize, shown: Shown)
     requires lasting(e, 1)
 {
     let x = exchange(e)
-    let workers = max(min(cpu_count(), MOST_WORKERS), 1)
+    let workers = min(jobs_of_tests(), MOST_WORKERS)
     x.place().workers = workers as u32
     for i in 1..workers { copy_engine(e, engine_of(e, i)) }
     var children = [0isize; 8]

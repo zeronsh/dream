@@ -9,7 +9,7 @@ use std.intrinsics.{
     ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_code, fn_addr
 }
 use std.rand.Random
-use std.rt.{cpu_count, env_block, exit, text_of_system, write_all, write_err}
+use std.rt.{env_block, exit, jobs_of_tests, text_of_system, write_all, write_err}
 use std.states
 use std.states.{ARCHIVE_BYTES, choose_place, count_states, look_at_code, steps_to, watch_states}
 use std.sys
@@ -560,8 +560,10 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     if wanted_run(board) is Some(run) { return attempt(board, 0, run, body) }
     let count = if setting("DREAM_SEEDS=") is Some(n) { n.to_u64().or(0) as usize } else { count }
     let job = Job { call, count, until }
-    let workers =
-        min(if job.until != 0 { cpu_count() } else { min(cpu_count(), count) }, MOST_WORKERS)
+    let workers = min(
+        if job.until != 0 { jobs_of_tests() } else { min(jobs_of_tests(), count) },
+        MOST_WORKERS
+    )
     var children = [0isize; 16]
     var bad = NONE
     for w in 0..workers {

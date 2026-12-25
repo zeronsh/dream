@@ -524,6 +524,13 @@ pub fn cpu_count() -> usize {
     }
 }
 
+@internal
+pub fn jobs_of_tests() -> usize {
+    let most = if setting("DREAM_JOBS=") is Some(count) { count.to_u32().or(0) as usize } else { 0 }
+    let cores = max(cpu_count(), 1)
+    if most > 0 { min(most, cores) } else { cores }
+}
+
 const TEST_WAITING: u8 = 0
 const TEST_RUNNING: u8 = 1
 const TEST_PASSED: u8 = 2
@@ -756,7 +763,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     if sys.failed(shared) { panic("out of memory") }
     let all = tests_at(shared as usize, names)
     let most = if is_set("DREAM_FUZZ=") || is_set("DREAM_ORDERS=") { 1 } else { MOST_TEST_WORKERS }
-    let workers = min(min(cpu_count(), names.len), most)
+    let workers = min(min(jobs_of_tests(), names.len), most)
     var children = [0isize; MOST_TEST_WORKERS]
     var logs = [2usize; MOST_TEST_WORKERS]
     for w in 0..workers {

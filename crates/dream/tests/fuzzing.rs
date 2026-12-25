@@ -162,3 +162,14 @@ fn a_run_of_a_simulated_world_that_a_signal_ends_says_so() {
         assert!(!passed && said.contains(wanted) && said.contains("seed 0 of 1 fails"), "{said}");
     }
 }
+
+#[test]
+fn no_more_tests_and_cases_run_at_once_than_asked_for() {
+    let dir = place("alone", "alone.dream");
+    for args in [&["test", "--again", "-j", "1", "alone.dream"][..], &["test", "-j", "1", "--fuzz=1", "alone.dream"]] {
+        let (said, passed) = ran(&dir, args);
+        assert!(passed && said.contains("passed, 0 failed"), "{args:?}: {said}");
+    }
+    let (said, passed) = ran(&dir, &["test", "-j", "2", "--fuzz=5", "alone.dream"]);
+    assert!(!passed && said.contains("a number"), "two at once are not seen: {said}");
+}

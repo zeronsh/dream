@@ -1,0 +1,25 @@
+use std.os.{IoError, OsFs}
+use std.task.Io
+use std.time.millis
+
+fn is_alone() -> bool
+    needs Io
+    fails IoError
+{
+    provide Fs = OsFs {}
+    let place = "somebody_is_here"
+    if (try Fs.create_dir(place)) is Err(_) { return false }
+    Io.sleep(millis(20))?
+    Fs.remove_dir(place)?
+    true
+}
+
+test "the first" { expect is_alone()? }
+
+test "the second" { expect is_alone()? }
+
+test "the third" { expect is_alone()? }
+
+test "the fourth" { expect is_alone()? }
+
+test "a number"(n: u32) { expect is_alone()? && n +% 1 != n }

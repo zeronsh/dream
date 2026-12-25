@@ -355,6 +355,9 @@ fn tell_tests(o: &Options, home: &Path) {
     if o.diagnostics == Some(Style::Json) {
         unsafe { std::env::set_var("DREAM_JSON", "1") };
     }
+    if let Some(jobs) = o.jobs {
+        unsafe { std::env::set_var("DREAM_JOBS", jobs.to_string()) };
+    }
     let found = o.corpus.clone().or_else(|| Some(cache_of(o, home)?.join("fuzz")));
     if let Some(directory) = found {
         unsafe { std::env::set_var("DREAM_CORPUS", as_programs_write_it(&directory)) };

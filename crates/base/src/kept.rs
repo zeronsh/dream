@@ -149,7 +149,7 @@ pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Writte
                 entries[new..].iter_mut().for_each(|e| e.at = at / 4 + e.at);
             }
         };
-        let writers = (crate::system::processors() / 2).clamp(1, MOST_WRITERS);
+        let writers = (crate::par::threads() / 2).clamp(1, MOST_WRITERS);
         let parts = std::thread::scope(|s| {
             let others: Vec<_> = (1..writers).map(|_| s.spawn(write)).collect();
             let mine = write();

@@ -12,7 +12,7 @@ use std.os.{IoError, OsFs}
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
 use std.rt.{
-    wants_json, write_json, cpu_count, env_block, exit, text_of_system, write_all, write_err
+    wants_json, write_json, env_block, jobs_of_tests, exit, text_of_system, write_all, write_err
 }
 use std.sample.{Sample, write_text}
 use std.sys
@@ -2145,7 +2145,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
     let seconds = seconds.to_u64().or(10)
     let start = now()
     let nanos = if seconds == 0 { u64.MAX } else { seconds * 1_000_000_000 }
-    let workers = min(max(cpu_count(), 1), MOST_WORKERS)
+    let workers = min(jobs_of_tests(), MOST_WORKERS)
     var children = [0isize; 64]
     var turn = if setting("DREAM_SEED=") is Some(_) { seed } else { system_seed() }
     let begin = |w: usize, seed: u64| started(start_job(

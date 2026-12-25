@@ -5,7 +5,7 @@ use crate::space::Merged;
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, diagnostics, fingerprint, foreign, process};
 use dream_base::packages::Reach;
-use dream_base::system::{FORKS, leave, processors};
+use dream_base::system::{FORKS, leave};
 use dream_ast::Sheet;
 use dream_base::{BitSet, FileId, FxHashMap, FxHashSet, SourceMap, StableHasher, Symbol, par};
 use dream_obj::Os;
@@ -200,14 +200,15 @@ impl Programs<'_> {
             return Ok(failed);
         }
         diagnostics::release();
-        let at_once = processors().min(jobs.len()).max(1);
+        let processors = par::threads();
+        let at_once = processors.min(jobs.len()).max(1);
         let mut running: Vec<(i32, usize)> = vec![];
         let mut next = 0;
         while next < jobs.len() || !running.is_empty() {
             if next < jobs.len() && running.len() < at_once {
                 match par::fork() {
                     0 => {
-                        par::set_threads((processors() / at_once).max(1));
+                        par::set_threads((processors / at_once).max(1));
                         leave(build_one(&jobs[next], program, sources, asts, self))
                     }
                     child if child > 0 => running.push((child, next)),
