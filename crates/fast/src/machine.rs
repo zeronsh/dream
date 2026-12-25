@@ -3,7 +3,7 @@ use crate::{Compiler, NONE};
 use dream_base::{List, Span};
 use dream_ir::legalize::Sources;
 use dream_ir::*;
-use dream_obj::{Code, Label};
+use dream_obj::{Code, Height, Label};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt::Debug;
@@ -65,6 +65,7 @@ pub trait Assembler {
     fn bind(&mut self, l: Label);
     fn pos(&self) -> u32;
     fn line(&mut self, span: Span);
+    fn height(&mut self, height: Height);
     fn trap(&mut self, code: TrapCode, span: Span);
     fn jump(&mut self, l: Label);
     fn code(&mut self, code: &[u8]);

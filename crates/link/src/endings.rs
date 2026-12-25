@@ -4,7 +4,7 @@ use crate::{LinkError, Program};
 use dream_base::par::par_map;
 use dream_base::{FxHashMap, Hash128, Span, StableHasher};
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Code, End, Endings, Jump, Reloc, RelocKind, RelocTarget};
+use dream_obj::{Code, End, Endings, Jump, Reloc, RelocKind, RelocTarget, put_height};
 
 const NEAR: u32 = 2;
 const FAR: u32 = 5;
@@ -193,6 +193,12 @@ fn without(code: &Code, cuts: &[Cut], entry: impl Fn(&Cut) -> u32) -> Code {
         lines.push((p, span));
     }
     lines.pop_if(|l| l.0 as usize >= bytes.len());
+    let mut heights = vec![];
+    for &(p, height) in &code.heights {
+        let inside = cuts[..cuts.partition_point(|c| c.start < p)].last().filter(|c| p < c.end);
+        put_height(&mut heights, inside.map_or_else(|| moved(p), |c| moved(c.end)), height);
+    }
+    heights.pop_if(|h| h.0 as usize >= bytes.len());
     let ranges = |all: &[(u32, u32)]| all.iter().map(|r| (moved(r.0), moved(r.1))).filter(|r| r.0 < r.1).collect();
     Code {
         bytes,
@@ -202,6 +208,7 @@ fn without(code: &Code, cuts: &[Cut], entry: impl Fn(&Cut) -> u32) -> Code {
         lines,
         prologue: moved(code.prologue),
         unframed: ranges(&code.unframed),
+        heights,
         whole: ranges(&code.whole),
         endings: None,
         ..code.clone()

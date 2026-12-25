@@ -207,8 +207,10 @@ impl Writer<'_, '_, '_, '_> {
     fn lines(&mut self, code: &Code) -> Option<First> {
         let mut first = None;
         let mut program = debug::LineProgram::default();
-        for &(offset, span) in &code.lines {
-            let Some(at) = self.cursor.position(span) else { continue };
+        let size = code.bytes.len() as u32;
+        for (i, &(offset, span)) in code.lines.iter().enumerate() {
+            let next = code.lines[i + 1..].iter().find(|l| !l.1.is_none()).map_or(size, |l| l.0);
+            let Some(at) = self.cursor.position(span).filter(|_| offset < next) else { continue };
             self.note(at.file);
             let written = Position { file: self.names.line(at.file), ..at };
             match first {

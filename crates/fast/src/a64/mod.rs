@@ -13,7 +13,7 @@ use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
 use dream_base::{List, Span};
 use dream_ir::*;
-use dream_obj::{Code, Label, Os};
+use dream_obj::{Code, Height, Label, Os};
 use std::cell::Cell;
 use std::thread::LocalKey;
 
@@ -110,6 +110,9 @@ impl Assembler for Asm {
     #[inline]
     fn line(&mut self, span: Span) {
         self.line(span);
+    }
+    fn height(&mut self, height: Height) {
+        self.height(height);
     }
     fn trap(&mut self, code: TrapCode, span: Span) {
         self.trap(code, span);
@@ -285,6 +288,7 @@ impl Compiler64<'_> {
         } else {
             self.leave_record();
         }
+        self.a.height(Height::from_caller(0));
         if self.f.attrs.own_stack {
             self.a.give_stack_back();
         }
@@ -417,6 +421,7 @@ impl Frames<A64> for Compiler64<'_> {
             let at = self.a.pos();
             self.leave_frame(framed);
             self.a.ret();
+            self.a.height(Height::BODY);
             for k in 0..self.returns.len() {
                 let from = self.returns[k];
                 if restores {
@@ -436,6 +441,7 @@ impl Frames<A64> for Compiler64<'_> {
                     Jump::Sym(f) => self.a.b_sym(Sym::Func(f)),
                     Jump::Register => self.a.br(TEMP),
                 }
+                self.a.height(Height::BODY);
             } else {
                 match to {
                     Jump::Sym(f) => {
@@ -454,6 +460,8 @@ impl Frames<A64> for Compiler64<'_> {
         self.a.room(2 * PROLOGUE_ROOM);
         let end = self.a.buf.len();
         let relocs = self.a.relocs.len();
+        let heights = self.a.heights.len();
+        self.a.height(Height::from_caller(0));
         let count = pairs.clone().count() as i32;
         let mut unwind = if framed { abi::UNWIND_FRAME } else { abi::UNWIND_FRAMELESS | (size as u32 / 16) << 12 };
         if self.f.attrs.own_stack {
@@ -461,18 +469,23 @@ impl Frames<A64> for Compiler64<'_> {
         }
         if framed {
             self.a.pair(STP_X, Reg::FP, Reg::LR, At::Pre(Reg::SP, -16));
+            self.a.height(Height::from_caller(16));
             self.a.mov_sp(Reg::FP, Reg::SP);
-            for k in pairs {
+            for (k, n) in pairs.zip(2..) {
                 let (x, y) = SAVED_PAIRS[k];
                 self.a.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, At::Pre(Reg::SP, -16));
+                self.a.height(Height::from_caller(16 * n));
                 unwind |= abi::UNWIND_PAIRS[k];
             }
+            self.a.height(Height::BODY);
         }
         let room = (size + self.realign) as u32;
         if room != 0 {
             self.move_sp(SUB, Reg::SP, room);
+            self.a.height(Height::BODY);
             self.a.probe_stack(room);
         }
+        self.a.height(Height::BODY);
         if self.realign != 0 {
             self.add_far(FAR, Reg::SP, self.realign as i64, TEMP);
             self.a.logic_field(AND, Width::X, Reg::SP, FAR, imm::logical(-(self.realign as i64) as u64, 64).unwrap());
@@ -485,6 +498,7 @@ impl Frames<A64> for Compiler64<'_> {
         let skip = PROLOGUE_ROOM - n;
         self.a.buf.copy_within(end.., skip);
         self.a.relocs[relocs..].iter_mut().for_each(|r| r.offset -= 4 * (end - skip) as u32);
+        self.a.heights[heights..].iter_mut().for_each(|h| h.0 -= 4 * (end - skip) as u32);
         self.a.buf.truncate(end);
         let above = if framed { 16 + count * 16 } else { 0 };
         Frame {
@@ -699,12 +713,14 @@ impl Control<A64> for Compiler64<'_> {
             self.a.set_thread_ptr(Reg::X3, Reg::X4);
         }
         self.a.mov_sp(Reg::SP, Reg::X2);
+        self.a.height(Height::UNKNOWN);
         for (k, (x, y)) in IMAGE.into_iter().enumerate() {
             self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, At::Off(Reg::SP, 16 + 16 * k as i32));
         }
         self.a.pair(LDP_X, Reg::FP, FAR, At::Post(Reg::SP, abi::SWITCH_IMAGE));
         self.a.br(FAR);
         self.a.bind(resume);
+        self.a.height(Height::BODY);
         self.bury_args(vals);
         self.define(result, Reg::X0);
     }

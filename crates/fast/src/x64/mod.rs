@@ -10,7 +10,7 @@ use crate::regs::*;
 use crate::Compiler;
 use dream_base::{List, Span};
 use dream_ir::*;
-use dream_obj::{Code, EXTERN_PREFIX, Label, Os};
+use dream_obj::{Code, EXTERN_PREFIX, Height, Label, Os};
 use dream_x64::Mem;
 use dream_x64::abi::{self, Assigner, CALLEE_SAVED, CALLER_SAVED, CTX, WIN64_ALSO_PUSHED};
 use dream_x64::*;
@@ -111,6 +111,9 @@ impl Assembler for Asm {
     #[inline]
     fn line(&mut self, span: Span) {
         self.line(span);
+    }
+    fn height(&mut self, height: Height) {
+        self.height(height);
     }
     fn trap(&mut self, code: TrapCode, span: Span) {
         self.trap(code, span);
@@ -252,11 +255,18 @@ impl Compiler64<'_> {
                 self.a.alu_imm(Alu::Add, Sz::Q, Reg::RSP, self.frame_bytes);
             }
         }
+        let mut above = 8 + 8 * self.pushes().count() as u32;
+        if self.realign != 0 || self.frame_bytes != 0 {
+            self.a.height(Height::from_caller(above));
+        }
         for r in self.pushes().rev() {
             self.a.pop(r);
+            above -= 8;
+            self.a.height(Height::from_caller(above));
         }
         if self.f.attrs.own_stack {
             self.a.pop(Reg::RSP);
+            self.a.height(Height::CALLER);
         }
     }
     fn compare_key(&mut self, v: Reg, key: i64, sz: Sz, t: Option<Reg>) {
@@ -486,6 +496,7 @@ impl Frames<X64> for Compiler64<'_> {
         if self.shares_epilogue || self.returns_at_end {
             self.leave_frame();
             self.a.ret();
+            self.a.height(Height::BODY);
         }
         if !restores {
             for &at in &self.returns {
@@ -495,6 +506,7 @@ impl Frames<X64> for Compiler64<'_> {
         for k in 0..self.tails.len() {
             let (at, to) = self.tails[k];
             let end = self.a.buf.len();
+            let first = self.a.heights.len();
             self.leave_frame();
             match to {
                 Jump::Sym(f) => self.a.jmp_sym(Sym::Func(f)),
@@ -502,6 +514,8 @@ impl Frames<X64> for Compiler64<'_> {
             }
             let n = self.a.buf.len() - end;
             assert!(n <= EPILOGUE_ROOM);
+            self.a.height(Height::BODY);
+            self.a.heights[first..].iter_mut().for_each(|h| h.0 -= end as u32 - at);
             if let Jump::Sym(_) = to {
                 self.a.relocs.last_mut().unwrap().offset -= end as u32 - at;
             }
@@ -779,7 +793,9 @@ impl Control<X64> for Compiler64<'_> {
     fn privileged(&mut self, op: PrivilegedOp, n: u32, args: [Value; 2], result: Value) {
         self.fixed_args(&args, &abi::MACHINE_ARGS, abi::MACHINE_CLOBBERS.bits());
         self.extra_stack = self.extra_stack.max(8);
+        self.a.height(Height::UNKNOWN);
         self.a.privileged(op, n);
+        self.a.height(Height::BODY);
         self.bury_args(&args);
         self.define(result, Reg::RAX);
     }
@@ -793,8 +809,10 @@ impl Control<X64> for Compiler64<'_> {
         self.a.mov(Sz::Q, Reg::RDI, Reg::RAX);
         self.a.lea(Sz::Q, Reg::R8, Mem::label(resume));
         self.a.push(Reg::R8);
-        for r in PUSH_ORDER {
+        self.a.height(Height::below(8));
+        for (r, n) in PUSH_ORDER.into_iter().zip(2..) {
             self.a.push(r);
+            self.a.height(Height::below(8 * n));
         }
         self.a.save_limits_of_stack();
         self.a.mov_store(Sz::Q, Mem::base(Reg::RCX, 0), Reg::RSP);
@@ -802,12 +820,14 @@ impl Control<X64> for Compiler64<'_> {
             self.a.set_thread_ptr(Reg::R9, Reg::R8);
         }
         self.a.mov(Sz::Q, Reg::RSP, Reg::RDX);
+        self.a.height(Height::UNKNOWN);
         self.a.restore_limits_of_stack();
         for r in PUSH_ORDER.into_iter().rev() {
             self.a.pop(r);
         }
         self.a.ret();
         self.a.bind(resume);
+        self.a.height(Height::BODY);
         self.bury_args(vals);
         self.define(result, Reg::RAX);
     }

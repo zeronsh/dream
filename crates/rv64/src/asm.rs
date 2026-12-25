@@ -5,7 +5,7 @@ use crate::insts::Encode;
 use crate::op::*;
 use dream_base::Span;
 use dream_ir::{Sym, TrapCode};
-use dream_obj::{Code, Form, Label, Reloc, RelocKind, RelocTarget, Target};
+use dream_obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, put_height};
 
 const UNBOUND: u32 = u32::MAX;
 const TRAPS: u32 = 0;
@@ -37,6 +37,7 @@ pub struct Asm {
     pub relocs: Vec<Reloc>,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
+    pub heights: Vec<(u32, Height)>,
     pub prologue: u32,
     pub changes: Vec<u32>,
     whole: Vec<(u32, u32)>,
@@ -66,6 +67,7 @@ impl Asm {
         self.relocs.clear();
         self.traps.clear();
         self.lines.clear();
+        self.heights.clear();
         self.whole.clear();
         self.prologue = 0;
         self.changes.clear();
@@ -184,6 +186,9 @@ impl Asm {
     }
 
     pub fn trap(&mut self, code: TrapCode, span: Span) {
+        if !span.is_none() {
+            self.line(span);
+        }
         self.traps.push((self.pos(), code, span));
         if self.is_library {
             return self.pair(RelocKind::FarCall, Reg::RA, JALR.0 | Reg::RA.enc() << 7, RelocTarget::TrapOfLibrary, 0);
@@ -196,6 +201,10 @@ impl Asm {
         self.whole.push((from, self.buf.len() as u32));
     }
     #[inline]
+    pub fn height(&mut self, height: Height) {
+        let at = self.pos();
+        put_height(&mut self.heights, at, height);
+    }
     pub fn line(&mut self, span: Span) {
         let at = self.pos();
         match self.lines.last_mut() {
@@ -345,6 +354,7 @@ impl Asm {
             relocs: self.relocs.iter().map(|r| Reloc { offset: place(r.offset), ..*r }).collect(),
             traps: self.traps.iter().map(|t| (place(t.0), t.1, t.2)).collect(),
             lines: self.lines.iter().map(|l| (place(l.0), l.1)).collect(),
+            heights: self.heights.iter().map(|h| (place(h.0), h.1)).collect(),
             prologue: place(self.prologue),
             whole: self.whole.iter().map(|w| (places[(w.0 as usize).max(skip)], places[(w.1 as usize).max(skip)])).collect(),
             ..Code::default()

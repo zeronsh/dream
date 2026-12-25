@@ -518,9 +518,11 @@ pub enum DebugSection {
 
 pub fn blobs_of_debug_info(p: &Program<'_>, pieces: &Pieces, plan: &Plan<'_>, text_address: u64) -> [(DebugSection, Vec<u8>, usize); 4] {
     let (abbreviations, info) = debug::compile_unit(p.sources, text_address, plan.text.size);
+    let start_code = plan.text.functions.first().map_or(plan.text.size, |f| f.offset as u64);
+    let frames = [debug::common_frame_entry(p.target.arch), debug::outermost_frame_entry(p.target.arch, text_address, start_code)].concat();
     [
         (DebugSection::Line, debug::line_header(p.sources, pieces.files_of_lines(), plan.sizes.lines), plan.sizes.lines),
-        (DebugSection::Frame, debug::common_frame_entry(p.target.arch), plan.sizes.frames),
+        (DebugSection::Frame, frames, plan.sizes.frames),
         (DebugSection::Abbrev, abbreviations, 0),
         (DebugSection::Info, info, 0),
     ]

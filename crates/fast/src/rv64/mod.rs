@@ -11,7 +11,7 @@ use crate::regs::*;
 use dream_base::{List, Span};
 use dream_ir::legalize::Sources;
 use dream_ir::*;
-use dream_obj::{Code, Label, RelocTarget};
+use dream_obj::{Code, Height, Label, RelocTarget};
 use dream_rv64::abi::{self, Assigner, CTX, FAILED, SAVED_FLOATS, SAVED_INTS, THREAD};
 use dream_rv64::op::*;
 use dream_rv64::{Asm, Encode, imm};
@@ -110,6 +110,9 @@ impl Assembler for Asm {
     #[inline]
     fn line(&mut self, span: Span) {
         self.line(span);
+    }
+    fn height(&mut self, height: Height) {
+        self.height(height);
     }
     fn trap(&mut self, code: TrapCode, span: Span) {
         self.trap(code, span);

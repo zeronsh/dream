@@ -1,6 +1,6 @@
 use crate::abi::Reg;
 use crate::obj::{Arch, Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT, Target};
-use crate::obj::{End, Endings, Jump};
+use crate::obj::{End, Endings, Height, Jump, put_height};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{FuncId, PrivilegedOp, Sym, TrapCode, Type};
@@ -621,6 +621,7 @@ pub struct Asm {
     slack: Vec<i32>,
     pub prologue: Option<Label>,
     pub unframed: Vec<Label>,
+    pub heights: Vec<(u32, Height)>,
     align_log2: u8,
     last_align: u32,
     loops: Vec<LoopAlign>,
@@ -1342,6 +1343,9 @@ impl Asm {
         self.bytes(&[0x0f, 0x0b]);
     }
     pub fn trap(&mut self, code: TrapCode, span: Span) {
+        if !span.is_none() {
+            self.line(span);
+        }
         self.traps.push((self.pos(), code, span));
         if self.form == Form::Library {
             return self.branch_to(0xe8, RelocTarget::TrapOfLibrary);
@@ -1370,10 +1374,14 @@ impl Asm {
     }
     pub fn syscall_with_last_on_stack(&mut self, last: Reg) {
         self.push(last);
+        self.height(Height::below(8));
         self.push(last);
+        self.height(Height::below(16));
         self.syscall();
         self.pop(Reg::RCX);
+        self.height(Height::below(8));
         self.pop(Reg::RCX);
+        self.height(Height::BODY);
     }
     pub fn mfence(&mut self) {
         self.bytes(&[0x0f, 0xae, 0xf0]);
@@ -1624,6 +1632,9 @@ impl Asm {
         off
     }
     #[inline]
+    pub fn height(&mut self, height: Height) {
+        self.heights.push((self.pos(), height));
+    }
     pub fn line(&mut self, span: Span) {
         let p = self.pos();
         match self.lines.last_mut() {
@@ -1810,6 +1821,7 @@ impl Asm {
         self.last_align = 0;
         self.loops.clear();
         self.starts.clear();
+        self.heights.clear();
         self.knows_starts = false;
         self.after_prefix = 0;
         self.fixed = 0;
@@ -1897,6 +1909,11 @@ impl Asm {
         cuts.sort_unstable();
         let within = |p: u32| cuts.partition_point(|c| c.0 <= p).checked_sub(1).map(|k| cuts[k]).filter(|c| p < c.0 + c.1);
         self.starts.retain(|s| within(*s).is_none());
+        for h in &mut self.heights {
+            if let Some((at, n)) = within(h.0) {
+                h.0 = at + n;
+            }
+        }
         for l in &mut self.lines {
             if let Some((at, n)) = within(l.0).filter(|c| c.0 != l.0) {
                 l.0 = at + n;
@@ -1925,6 +1942,8 @@ impl Asm {
         self.relocs.iter_mut().for_each(|r| r.offset -= skip);
         self.traps.iter_mut().for_each(|t| t.0 -= skip);
         self.lines.iter_mut().for_each(|t| t.0 -= skip.min(t.0));
+        self.heights.sort_by_key(|h| h.0);
+        self.heights.iter_mut().for_each(|h| h.0 -= skip.min(h.0));
         self.package(bytes)
     }
     fn package(&mut self, bytes: Vec<u8>) -> Code {
@@ -1943,9 +1962,13 @@ impl Asm {
         let at = |l: &Label| self.labels[l.0 as usize];
         let prologue = self.prologue.as_ref().map_or(0, at);
         let unframed = self.unframed.chunks(2).map(|p| (at(&p[0]), p.get(1).map_or(end, at))).filter(|r| r.0 < r.1).collect();
+        let mut heights = Vec::with_capacity(self.heights.len());
+        self.heights.iter().for_each(|h| put_height(&mut heights, h.0, h.1));
+        heights.pop_if(|h| h.0 >= end);
         let code = Code {
             prologue,
             unframed,
+            heights,
             bytes,
             rodata: self.rodata.as_slice().into(),
             rodata_align: self.rodata_align.max(1),
@@ -2157,6 +2180,9 @@ impl Asm {
         }
         for t in &mut self.lines {
             t.0 = moved(t.0);
+        }
+        for h in &mut self.heights {
+            h.0 = moved(h.0);
         }
         if !self.ends.is_empty() {
             starts.iter_mut().for_each(|s| *s = moved(*s));

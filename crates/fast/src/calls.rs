@@ -6,7 +6,7 @@ use crate::regs::*;
 use dream_asm::Template;
 use dream_base::List;
 use dream_ir::*;
-use dream_obj::Label;
+use dream_obj::{Height, Label};
 
 const MOST_RESULTS: usize = 24;
 
@@ -272,6 +272,7 @@ where
         });
         self.run_moves();
         let code = t.encode(&regs).unwrap_or_else(|e| panic!("assembly that was checked is refused: {}", e.message));
+        self.a.height(if t.stack > 0 || frame.is_some() { Height::UNKNOWN } else { Height::BODY });
         self.a.code(&code);
         self.bury_args(vals);
         let mut results: Vec<(Value, M::Reg)> = t.outputs().zip(n.results()).map(|(k, v)| (v, place(regs[k]))).collect();
@@ -285,6 +286,7 @@ where
             self.load_slot(r, Type::I64, slot);
             self.free_slots[0].push(slot);
         }
+        self.a.height(Height::BODY);
         for (v, r) in results {
             self.define(v, r);
         }

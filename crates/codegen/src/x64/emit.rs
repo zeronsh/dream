@@ -10,7 +10,7 @@ use dream_cpu::Feature;
 use dream_ir::{GlobalId, PrivilegedOp, Sym, TrapCode};
 use dream_x64::abi::Reg;
 use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Masking, Mem, Rm, Shift, Sz, Tail, Un1, Vop, vop};
-use dream_x64::obj::{Code, RelocTarget};
+use dream_x64::obj::{Code, Height, RelocTarget};
 
 const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
 const SHIFT: [Shift; 8] = [Shift::Rol, Shift::Ror, Shift::Rcl, Shift::Rcr, Shift::Shl, Shift::Shr, Shift::Shl, Shift::Sar];
@@ -181,7 +181,9 @@ impl Emit<X64> for Emitter<'_> {
                     self.extra_stack = self.extra_stack.max(8);
                     for o in (0..s.bytes.max(8) as i32).step_by(8) {
                         self.asm.push_rm(a.offset(o));
+                        self.asm.height(Height::below(8));
                         self.asm.pop_rm(d.offset(o));
+                        self.asm.height(Height::BODY);
                     }
                 }
             }
@@ -481,6 +483,7 @@ impl Emit<X64> for Emitter<'_> {
                         }
                     }
                 }
+                self.asm.height(Height::BODY);
             }
             Syscall if i.imm == 2 => self.asm.syscall_with_last_on_stack(Reg::RCX),
             Syscall => self.asm.syscall(),
@@ -489,11 +492,16 @@ impl Emit<X64> for Emitter<'_> {
                     self.tied(i);
                 }
                 let code = self.machine(i);
+                let moves_stack = self.f.machined[i.imm as usize].template.stack > 0;
+                self.asm.height(if moves_stack { Height::UNKNOWN } else { Height::BODY });
                 self.asm.bytes(&code);
+                self.asm.height(Height::BODY);
             }
             Privileged => {
                 self.extra_stack = self.extra_stack.max(8);
+                self.asm.height(Height::UNKNOWN);
                 self.asm.privileged(PrivilegedOp::ALL[i.sub as usize], i.imm as u32);
+                self.asm.height(Height::BODY);
             }
             Xchg => {
                 self.tied(i);
@@ -541,8 +549,10 @@ impl Emit<X64> for Emitter<'_> {
                 let resume = self.asm.label();
                 self.asm.lea(Sz::Q, Reg::RAX, Mem::label(resume));
                 self.asm.push(Reg::RAX);
-                for r in X64::SAVE_ORDER {
+                self.asm.height(Height::below(8));
+                for (k, r) in X64::SAVE_ORDER.iter().enumerate() {
                     self.asm.push(Reg(r.0));
+                    self.asm.height(Height::below(16 + 8 * k as u32));
                 }
                 self.asm.save_limits_of_stack();
                 self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, 0), Reg::RSP);
@@ -550,6 +560,7 @@ impl Emit<X64> for Emitter<'_> {
                     self.asm.set_thread_ptr(Reg::RCX, Reg::RAX);
                 }
                 self.asm.mov(Sz::Q, Reg::RSP, Reg::RDX);
+                self.asm.height(Height::UNKNOWN);
                 self.asm.restore_limits_of_stack();
                 for r in X64::SAVE_ORDER.iter().rev() {
                     self.asm.pop(Reg(r.0));
@@ -558,6 +569,7 @@ impl Emit<X64> for Emitter<'_> {
                 self.asm.mov(Sz::Q, Reg::RAX, Reg::RDI);
                 self.asm.jmp_rm(Reg::RCX);
                 self.asm.bind(resume);
+                self.asm.height(Height::BODY);
             }
             ThreadPtr => {
                 let r = self.r(0);
@@ -573,6 +585,7 @@ impl Emit<X64> for Emitter<'_> {
                 let cleared = self.epilogue(i.sub == 3);
                 if self.f.own_stack {
                     self.asm.pop(Reg::RSP);
+                    self.asm.height(Height::CALLER);
                 }
                 match i.sub {
                     1 if !cleared => self.asm.clc(),
@@ -580,6 +593,7 @@ impl Emit<X64> for Emitter<'_> {
                     _ => {}
                 }
                 self.asm.ret();
+                self.asm.height(Height::BODY);
             }
             Trap => {
                 let (code, span) = self.f.traps[i.imm as usize];
@@ -651,9 +665,11 @@ impl Emitter<'_> {
             } else {
                 self.asm.alu_imm(Alu::Add, Sz::Q, Reg::RSP, n);
             }
+            self.asm.height(Height::from_caller(8 + 8 * self.frame.saved.len() as u32));
         }
         for k in (0..self.frame.saved.len()).rev() {
             self.asm.pop(Reg(self.frame.saved[k].0));
+            self.asm.height(Height::from_caller(8 + 8 * k as u32));
         }
         n > 0 && !keep_flags
     }
@@ -780,9 +796,11 @@ impl Emitter<'_> {
                 let t = Reg::RAX;
                 self.extra_stack = self.extra_stack.max(8);
                 self.asm.push(t);
+                self.asm.height(Height::below(8));
                 self.materialize_pushed(t, k);
                 self.asm.mov_store(Sz::Q, m.offset(8), t);
                 self.asm.pop(t);
+                self.asm.height(Height::BODY);
             }
         }
     }

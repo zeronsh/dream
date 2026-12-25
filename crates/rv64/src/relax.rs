@@ -85,6 +85,7 @@ pub fn relax(code: &Code, is_near: impl Fn(&Reloc) -> bool) -> Option<Code> {
         rodata_relocs: code.rodata_relocs.iter().map(|r| Reloc { target: s.target(r.target), ..*r }).collect(),
         traps: code.traps.iter().map(|t| (s.place(t.0), t.1, t.2)).collect(),
         lines: code.lines.iter().map(|l| (s.place(l.0), l.1)).collect(),
+        heights: code.heights.iter().map(|h| (s.place(h.0), h.1)).collect(),
         prologue: s.place(code.prologue),
         unframed: code.unframed.iter().map(span).collect(),
         whole: code.whole.iter().map(span).collect(),

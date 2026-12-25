@@ -1,6 +1,6 @@
 use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
 use crate::imm;
-use crate::obj::{Code, Form, Label, Reloc, RelocKind, RelocTarget, Target};
+use crate::obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, put_height};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
@@ -55,6 +55,7 @@ pub struct Asm {
     pub relocs: Vec<Reloc>,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
+    pub heights: Vec<(u32, Height)>,
     pub bound: u32,
     pub prologue: u32,
     pub changes: Vec<u32>,
@@ -93,6 +94,7 @@ impl Asm {
         self.relocs.clear();
         self.traps.clear();
         self.lines.clear();
+        self.heights.clear();
         self.bound = 0;
         self.prologue = 0;
         self.changes.clear();
@@ -440,6 +442,10 @@ impl Asm {
         self.relocs.iter_mut().for_each(|r| r.offset -= skip);
         self.traps.iter_mut().for_each(|t| t.0 -= skip);
         self.lines.iter_mut().for_each(|t| t.0 -= skip.min(t.0));
+        self.heights.sort_by_key(|h| h.0);
+        let end = self.pos();
+        let mut heights = Vec::with_capacity(self.heights.len());
+        self.heights.iter().filter(|h| h.0 < end).for_each(|h| put_height(&mut heights, h.0 - skip.min(h.0), h.1));
         let words = &self.buf[skip as usize / 4..];
         let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr() as *const u8, words.len() * 4) };
         let code = Code {
@@ -448,6 +454,7 @@ impl Asm {
             relocs: self.relocs.as_slice().into(),
             traps: self.traps.as_slice().into(),
             lines: self.lines.as_slice().into(),
+            heights,
             ..Code::default()
         };
         self.clear();
@@ -455,6 +462,9 @@ impl Asm {
     }
 
     pub fn trap(&mut self, code: TrapCode, span: Span) {
+        if !span.is_none() {
+            self.line(span);
+        }
         self.traps.push((self.pos(), code, span));
         if self.is_library {
             self.sym(0x9400_0000, RelocKind::Branch26, RelocTarget::TrapOfLibrary, 0);
@@ -464,6 +474,9 @@ impl Asm {
         self.traps.last_mut().unwrap().0 = self.pos() - 4;
     }
     #[inline]
+    pub fn height(&mut self, height: Height) {
+        self.heights.push((self.pos(), height));
+    }
     pub fn line(&mut self, span: Span) {
         let at = self.pos();
         match self.lines.last_mut() {

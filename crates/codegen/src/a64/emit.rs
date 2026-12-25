@@ -12,7 +12,7 @@ use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
 use dream_base::Span;
 use dream_ir::{Conv, GlobalId, PrivilegedOp, Sym, TrapCode};
-use dream_obj::{Code, Label, RelocTarget, Tail};
+use dream_obj::{Code, Height, Label, RelocTarget, Tail};
 
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
@@ -228,14 +228,19 @@ impl Emit<A64> for Emitter<'_> {
                         self.asm.br(through.unwrap());
                     }
                 }
+                self.asm.height(Height::BODY);
             }
             Op::Machine | Op::MachineOnStack => {
                 if self.f.opnds(i).first().is_some_and(|o| o.con == crate::mir::Con::Tied) {
                     self.tied(i);
                 }
-                for w in self.machine(i).chunks(4) {
+                let code = self.machine(i);
+                let moves_stack = self.f.machined[i.imm as usize].template.stack > 0 && !keeps_record(&self.frame);
+                self.asm.height(if moves_stack { Height::UNKNOWN } else { Height::BODY });
+                for w in code.chunks(4) {
                     self.asm.word(u32::from_le_bytes(w.try_into().unwrap()));
                 }
+                self.asm.height(Height::BODY);
             }
             Op::Syscall => {
                 if i.imm == 2 {
@@ -272,6 +277,7 @@ impl Emit<A64> for Emitter<'_> {
                     self.asm.alu(if i.sub == 2 { SUBS } else { ADDS }, Width::X, Reg::ZR, Reg::ZR, Reg::ZR);
                 }
                 self.asm.ret();
+                self.asm.height(Height::BODY);
             }
             Op::Trap => {
                 let (code, span) = self.f.traps[i.imm as usize];
@@ -333,11 +339,13 @@ impl Emit<A64> for Emitter<'_> {
 impl Emitter<'_> {
     fn build_frame(&mut self) {
         let below = A64::frame_bytes(&self.frame);
+        self.asm.height(Height::from_caller(0));
         if !keeps_record(&self.frame) {
             if below > 0 {
                 self.move_sp(SUB, below);
-                self.asm.probe_stack(below);
             }
+            self.asm.height(Height::BODY);
+            self.asm.probe_stack(below);
             return;
         }
         let saved: Vec<usize> = pairs(&self.frame).collect();
@@ -348,18 +356,23 @@ impl Emitter<'_> {
                 Some((x, y, _)) => self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -(below as i32))),
                 None => self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below),
             }
+            self.asm.height(Height::from_caller(below));
             for (x, y, at) in places {
                 self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, at));
             }
             self.asm.alu_imm12(ADD, Width::X, Reg::FP, Reg::SP, top as u32);
+            self.asm.height(Height::BODY);
             return;
         }
         self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Pre(Reg::SP, -16));
+        self.asm.height(Height::from_caller(16));
         self.asm.mov_sp(Reg::FP, Reg::SP);
-        for k in saved {
+        for (k, n) in saved.into_iter().zip(2..) {
             let (x, y) = SAVED_PAIRS[k];
             self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -16));
+            self.asm.height(Height::from_caller(16 * n));
         }
+        self.asm.height(Height::BODY);
         if self.frame.size > 0 {
             self.move_sp(SUB, self.frame.size);
             self.asm.probe_stack(self.frame.size);
@@ -735,7 +748,8 @@ impl Emitter<'_> {
         }
         let below = A64::frame_bytes(&self.frame);
         if !keeps_record(&self.frame) {
-            return self.move_sp(ADD, below);
+            self.move_sp(ADD, below);
+            return self.asm.height(Height::from_caller(0));
         }
         let saved: Vec<usize> = pairs(&self.frame).collect();
         if below - 16 <= FURTHEST_PAIR {
@@ -744,10 +758,12 @@ impl Emitter<'_> {
             for (x, y, at) in places.into_iter().rev() {
                 self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, at));
             }
-            return match lowest {
+            self.asm.height(Height::from_caller(below));
+            match lowest {
                 Some((x, y, _)) => self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Post(Reg::SP, below as i32)),
                 None => self.asm.alu_imm12(ADD, Width::X, Reg::SP, Reg::SP, below),
-            };
+            }
+            return self.asm.height(Height::from_caller(0));
         }
         if self.frame.size > 0 {
             self.move_sp(ADD, self.frame.size);
@@ -757,6 +773,7 @@ impl Emitter<'_> {
             self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Post(Reg::SP, 16));
         }
         self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Post(Reg::SP, 16));
+        self.asm.height(Height::from_caller(0));
     }
     fn exclusive(&mut self, i: &MInst) {
         let (size, w) = (i.size.ilog2(), super::width_of(i.size));
@@ -874,12 +891,14 @@ impl Emitter<'_> {
             a.set_thread_ptr(Reg::X3, Reg::X4);
         }
         a.mov_sp(Reg::SP, Reg::X2);
+        a.height(Height::UNKNOWN);
         for (k, (x, y)) in IMAGE.into_iter().enumerate() {
             a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, Mem::Off(Reg::SP, 16 + 16 * k as i32));
         }
         a.pair(LDP_X, Reg::FP, Reg::X16, Mem::Post(Reg::SP, SWITCH_IMAGE));
         a.br(Reg::X16);
         a.bind(resume);
+        a.height(Height::BODY);
     }
 }
 

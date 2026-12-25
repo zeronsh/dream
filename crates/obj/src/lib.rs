@@ -80,6 +80,35 @@ pub fn extra_stack_of(unwind: u32) -> u32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Height(pub u32);
+impl Height {
+    pub const BODY: Height = Height(0);
+    pub const UNKNOWN: Height = Height(2);
+    pub const CALLER: Height = Height(3);
+    pub const fn below(bytes: u32) -> Height {
+        Height(bytes)
+    }
+    pub const fn from_caller(bytes: u32) -> Height {
+        Height(bytes | 1)
+    }
+    pub fn is_unknown(self) -> bool {
+        self == Height::UNKNOWN
+    }
+    pub fn bytes_from_caller(self) -> Option<u32> {
+        (self.0 & 1 != 0).then_some(self.0 & !3)
+    }
+    pub fn bytes_below(self) -> u32 {
+        self.0
+    }
+}
+pub fn put_height(heights: &mut Vec<(u32, Height)>, at: u32, height: Height) {
+    heights.pop_if(|l| l.0 == at);
+    if heights.last().map_or(Height::BODY, |l| l.1) != height {
+        heights.push((at, height));
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Code {
     pub bytes: Vec<u8>,
@@ -94,6 +123,7 @@ pub struct Code {
     pub prologue: u32,
     pub unwind: u32,
     pub unframed: Vec<(u32, u32)>,
+    pub heights: Vec<(u32, Height)>,
     pub whole: Vec<(u32, u32)>,
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,

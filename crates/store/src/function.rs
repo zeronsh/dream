@@ -1,7 +1,7 @@
 use crate::{Kind, key};
 use dream_base::{FxHashMap, Hash128, Span, StableHasher};
 use dream_ir::{BlockData, Callee, FuncAttrs, FuncId, Function, GlobalId, Inst, Module, SigId, Sym, Term, TrapCode};
-use dream_x64::obj::{Code, End, Endings, Jump, Reloc, RelocKind, RelocTarget};
+use dream_x64::obj::{Code, End, Endings, Height, Jump, Reloc, RelocKind, RelocTarget};
 use std::hash::{Hash, Hasher};
 
 struct Words(StableHasher);
@@ -196,7 +196,7 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: _, endings } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: _, endings } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
@@ -224,6 +224,11 @@ pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
             put(&mut out, *start);
             put(&mut out, *end);
         }
+    }
+    put(&mut out, heights.len() as u32);
+    for (at, height) in heights {
+        put(&mut out, *at);
+        put(&mut out, height.0);
     }
     put(&mut out, callees.len() as u32);
     for f in callees {
@@ -307,12 +312,13 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let lines = r.list(8, |r| Some((r.u32()?, *spans.get(r.u32()? as usize)?)))?;
     let unframed = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
     let whole = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
+    let heights = r.list(8, |r| Some((r.u32()?, Height(r.u32()?))))?;
     let callees = r.list(4, |r| match symbols.get(r.u32()? as usize)? {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
     let endings = if r.u32()? == 0 { None } else { Some(Box::new(r.endings()?)) };
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: vec![], endings })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, heights, whole, callees, has_indirect_calls, asks_system, looks_outside, makes_no_texts, clobbers, slots: vec![], endings })
 }
 
 #[cfg(test)]
@@ -387,6 +393,7 @@ entry @main
             prologue: 3,
             unwind: 0x0400_0003,
             unframed: vec![(0, 3), (9, 12)],
+            heights: vec![(0, Height::below(16)), (3, Height::BODY), (9, Height::CALLER)],
             whole: vec![(4, 8)],
             endings: Some(Box::new(Endings { jumps: vec![Jump { field: 5, target: 9, is_wide: false }, Jump { field: 7, target: 0, is_wide: true }], ends: vec![End { at: 12, steps: vec![1, 2, 7] }] })),
             callees: vec![m.find("callee").unwrap()],

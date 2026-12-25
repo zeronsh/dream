@@ -2,6 +2,7 @@ use crate::analyze::*;
 use crate::machine::*;
 use crate::x64::*;
 use dream_ir::*;
+use dream_obj::Height;
 use dream_x64::*;
 use dream_x64::Mem;
 
@@ -352,9 +353,11 @@ impl Compiler64<'_> {
         for (k, emit) in EMITTERS.iter().enumerate() {
             if let Some(l) = self.own.helpers[k] {
                 self.a.bind(l);
+                self.a.height(Height::below(8));
                 emit(&mut self.a);
             }
         }
+        self.a.height(Height::BODY);
     }
 }
 
