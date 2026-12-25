@@ -2,8 +2,9 @@
 mod places;
 
 use places::{address_of, whole};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 struct Place {
     folder: PathBuf,
@@ -306,6 +307,29 @@ fn what_is_found_for_one_target_is_said_once_when_another_one_is_planned_again()
 }
 
 #[test]
+fn a_member_is_named_once_when_another_process_changes_what_was_noted() {
+    let p = Place::new("named-once");
+    p.package("web", "pub struct Page { pub n: u32 }\n");
+    for name in ["desk", "shop"] {
+        let _ = std::fs::remove_dir_all(p.folder.join("apps").join(name));
+        p.write(&format!("apps/{name}/main.dream"), &format!("use web.Page\n\nimpl Display for Page {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{name} {{self.n}}\") }}\n}}\n\nfn main() needs Out {{\n    Out.println(\"{{Page {{ n: 3 }}}}\")\n}}\n"));
+    }
+    for _ in 0..6 {
+        let _ = std::fs::remove_dir_all(p.folder.join(".dream"));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "."]).current_dir(&p.folder).stdout(Stdio::piped()).spawn().unwrap();
+        let mut said = vec![];
+        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            said.push(line.unwrap());
+            if said == ["apps/desk"] {
+                p.write(".dream/apart", "apps/desk/main.dream\n");
+            }
+        }
+        assert!(child.wait().unwrap().success());
+        assert_eq!(said, ["apps/desk", "apps/shop"]);
+    }
+}
+
+#[test]
 fn a_file_that_a_package_shares_with_the_program_beside_it_is_read_again_by_both() {
     let p = Place::new("shared");
     let area = |by: u32| format!("pub fn area() -> u32 {{ {by} }}\n");
@@ -336,6 +360,13 @@ fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
     let p = Place::new("remarks");
     p.package("web", &format!("@trusted\n\n{WEB}\nconst NOTE: str = file_text! {{ \"note.txt\" }}\n\npub fn note() -> str {{ NOTE }}\n"));
     p.write("packages/web/note.txt", "a note");
+    let begin = std::time::Instant::now();
+    while p.succeeds("", &["check", ".", "--time"]).contains("not prepared yet") {
+        assert!(begin.elapsed().as_secs() < 300, "std is not laid aside");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    }
+    std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(40));
     p.succeeds("", &["check", "."]);
     let web = p.read("packages/web/src/web.dream");

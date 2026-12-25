@@ -480,6 +480,7 @@ pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<Exit
     let program = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
     let (mut done, mut failed) = (vec![], vec![]);
     let mut times = times_planned();
+    let mut told = None;
     'planned: loop {
         let changes = |step: &Step| step.merged.is_none() && !still_stands_alone(o, &program, step, times);
         if times < MOST_PLANS && all.iter().filter(|step| !done.contains(&step.does())).any(changes) {
@@ -491,8 +492,9 @@ pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<Exit
             if done.contains(&step.does()) {
                 continue;
             }
-            if let Some(title) = &step.title {
+            if let Some(title) = step.title.as_ref().filter(|t| told.as_ref() != Some(*t)) {
                 println!("{title}");
+                told = Some(title.clone());
             }
             let mut command = std::process::Command::new(&program);
             command.args(std::env::args_os().skip(1)).env(STEP, &step.name).env(NOTED, &noted).env(AGAIN, times.to_string());
