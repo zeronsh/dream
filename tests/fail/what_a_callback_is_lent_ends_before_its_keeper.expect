@@ -1,0 +1,406 @@
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:15:20
+   |
+ 3 | impl<M: Clone> Ui<M> {
+   |      -------- add `+ Owned` here
+...
+12 |         provide Alloc = Arena(4096)
+   |                         ----------- the block's memory comes from here
+...
+15 |         inside(mut part)
+   |                    ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `M` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: impl<M: Clone + Owned> Ui<M> {
+
+error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:22:5
+   |
+20 |     provide Alloc = Arena(4096)
+   |                     ----------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+21 |     var part: Ui<u32> = Ui { items: [1, 2] }
+22 |     inside(mut part)
+   |     ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:32:5
+   |
+29 |     provide Alloc = Arena(4096)
+   |                     ----------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+...
+32 |     inside(mut part)
+   |     ^^^^^^
+   = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0502]: `pages` points into memory that no longer exists
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:59:19
+   |
+55 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+56 |         var ui: Ui<u32> = Ui { items: [1] }
+57 |         ui.el() |mut ui| { pages.view(mut ui) }
+   |         --------------------------------------- `the block's memory` ends with this block
+58 |     }
+59 |     Out.println("{pages.last.items:?}")
+   |                   ^^^^^^^^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:73:19
+   |
+69 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+70 |         var ui: Ui<u32> = Ui { items: [1] }
+71 |         quiet(mut ui) |mut ui| { swap(mut kept, mut ui) }
+   |         ------------------------------------------------- `the block's memory` ends with this block
+72 |     }
+73 |     Out.println("{kept.items:?}")
+   |                   ^^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `ui` points into memory that no longer exists
+  --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:85:19
+   |
+81 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+82 |         var kept: Ui<u32> = Ui { items: [2] }
+83 |         quiet(mut ui) |mut ui| { swap(mut kept, mut ui) }
+   |         ------------------------------------------------- `the block's memory` ends with this block
+84 |     }
+85 |     Out.println("{ui.items:?}")
+   |                   ^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `ui` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:103:19
+    |
+ 93 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+ 94 |         var kept: Ui<u32> = Ui { items: [2] }
+ 95 |         quiet(mut ui) |mut ui| {
+    |         ------------------------ `the block's memory` ends with this block
+...
+103 |     Out.println("{ui.items:?}")
+    |                   ^^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:119:19
+    |
+111 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+...
+114 |         quiet(mut ui) |mut ui| {
+    |         ------------------------ `the block's memory` ends with this block
+...
+119 |     Out.println("{kept.items:?}")
+    |                   ^^^^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `push` may grow or free the memory of `kept.items`, but it is from the `Alloc` around the current one
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:130:5
+    |
+127 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+...
+130 |     kept.items.push(3)
+    |     ^^^^^^^^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `kept.items` inside of it, or go on with a copy (`.clone()`)
+
+error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:159:24
+    |
+156 | fn views_of_the_run<G: Reads>(mut pages: G from Alloc)
+    |                     -------- add `+ Owned` here
+...
+159 |     names() |mut ui| { pages.read(mut ui) }
+    |                        ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = a `G` may be a type that borrows: the bound `Owned` asks for one that does not
+    = 2 more errors here with the same cause
+    = try: fn views_of_the_run<G: Reads + Owned>(mut pages: G from Alloc)
+
+error[E0502]: `seen` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:166:24
+    |
+166 |     names() |mut ui| { seen.read(mut ui) }
+    |                      --^^^^--------------- `ui` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `seen` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:167:19
+    |
+166 |     names() |mut ui| { seen.read(mut ui) }
+    |                      --------------------- `ui` ends with this block
+167 |     Out.println("{seen.all:?}")
+    |                   ^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:174:24
+    |
+174 |     names() |mut ui| { kept.push(ui.items[0]) }
+    |                      --^^^^-------------------- `ui` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:175:19
+    |
+174 |     names() |mut ui| { kept.push(ui.items[0]) }
+    |                      -------------------------- `ui` ends with this block
+175 |     Out.println("{kept:?}")
+    |                   ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:182:33
+    |
+182 |     names() |mut ui| { swap(mut kept, mut ui) }
+    |                      -----------^^^^----------- `ui` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:183:19
+    |
+182 |     names() |mut ui| { swap(mut kept, mut ui) }
+    |                      -------------------------- `ui` ends with this block
+183 |     Out.println("{kept.items:?}")
+    |                   ^^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the callback's argument keeps memory of a service that may end earlier
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:204:20
+    |
+204 |         inside(mut ui)
+    |                    ^^
+    = copy it, or store it in memory from the same `Alloc`
+
+error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:211:28
+    |
+211 |     from.give() |mut ui| { pages.draw(mut ui) }
+    |                            ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:218:71
+    |
+218 |     names() |mut ui| { ui.el() |mut ui| { ui.el() |mut ui| { swap(mut kept, mut ui) } } }
+    |                      -------------------------------------------------^^^^--------------- `ui` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:219:19
+    |
+218 |     names() |mut ui| { ui.el() |mut ui| { ui.el() |mut ui| { swap(mut kept, mut ui) } } }
+    |                      -------------------------------------------------------------------- `ui` ends with this block
+219 |     Out.println("{kept.items:?}")
+    |                   ^^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view from `ui` in `self`, which the caller keeps
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:228:9
+    |
+228 |         self.seen = ui.items
+    |         ^^^^^^^^^^^^^^^^^^^^
+    = the declaration of the method has to say that `self` may hold views of it: `from ui`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:240:24
+    |
+237 | fn looks<G: Looks>(mut ui: Ui<u32>, mut pages: G)
+    |          -------- add `+ Owned` here
+...
+240 |     ui.el() |mut ui| { pages.look(mut ui) }
+    |                        ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = a `G` may be a type that borrows: the bound `Owned` asks for one that does not
+    = 2 more errors here with the same cause
+    = try: fn looks<G: Looks + Owned>(mut ui: Ui<u32>, mut pages: G)
+
+error[E0502]: `pages` points into something that has changed
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:246:24
+    |
+246 |     ui.el() |mut ui| { pages.look(mut ui) }
+    |                        ^^^^^          -- `look` may change `ui` here
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: `pages` is passed to a call that also changes what it points into
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:246:24
+    |
+246 |     ui.el() |mut ui| { pages.look(mut ui) }
+    |                        ^^^^^          -- `look` may change `ui` here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:246:24
+    |
+246 |     ui.el() |mut ui| { pages.look(mut ui) }
+    |                        ^^^^^^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:255:5
+    |
+253 |     ui.el() |mut ui| { kept = ui.items }
+    |                      ------------------- `ui` ends with this block
+254 |     ui.items.push(1)
+255 |     kept[0]
+    |     ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:266:5
+    |
+263 |     provide Alloc = Arena(4096)
+    |                     ----------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
+...
+266 |     inside(mut calls)
+    |     ^^^^^^
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:273:40
+    |
+273 |     callbacks() |mut calls| { swap(mut kept, mut calls) }
+    |                             -----------^^^^-------------- `calls` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:274:19
+    |
+273 |     callbacks() |mut calls| { swap(mut kept, mut calls) }
+    |                             ----------------------------- `calls` ends with this block
+274 |     Out.println("{kept.all.len}")
+    |                   ^^^^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it belongs to a service
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:296:5
+    |
+296 |     inside(mut ui)
+    |     ^^^^^^
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:310:19
+    |
+306 |         provide Drawer = Board { ui: Ui { items: [1] } }
+    |                          ------------------------------- this handler serves only its `provide` block
+307 |         Drawer.with() |mut ui| { swap(mut kept, mut ui) }
+308 |         through() |mut ui| { swap(mut other, mut ui) }
+    |         ---------------------------------------------- `the handler` ends with this block
+309 |     }
+310 |     Out.println("{kept.items:?} {other.items:?}")
+    |                   ^^^^^^^^^^
+    = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `other` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:310:34
+    |
+306 |         provide Drawer = Board { ui: Ui { items: [1] } }
+    |                          ------------------------------- this handler serves only its `provide` block
+307 |         Drawer.with() |mut ui| { swap(mut kept, mut ui) }
+308 |         through() |mut ui| { swap(mut other, mut ui) }
+    |         ---------------------------------------------- `the handler` ends with this block
+309 |     }
+310 |     Out.println("{kept.items:?} {other.items:?}")
+    |                                  ^^^^^^^^^^^
+    = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0515]: `pages` may use `Drawer`, one of whose methods is still running
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:316:30
+    |
+316 |     Drawer.with() |mut ui| { pages.view(mut ui) }
+    |                              ^^^^^
+    = collect the results of `Drawer` first, and call `pages` after that
+
+error[E0519]: `view` may grow or free the memory of `pages`, but it belongs to a service
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:316:30
+    |
+316 |     Drawer.with() |mut ui| { pages.view(mut ui) }
+    |                              ^^^^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `pages` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `view` may grow or free the memory of `ui`, but it belongs to a service
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:316:45
+    |
+316 |     Drawer.with() |mut ui| { pages.view(mut ui) }
+    |                                             ^^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `ui` inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:329:9
+    |
+329 |         inside(mut ui)
+    |         ^^^^^^
+    = an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:350:19
+    |
+346 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+347 |         var board = Board { ui: Ui { items: [1] } }
+348 |         board.each() |mut ui| { swap(mut kept, mut ui) }
+    |         ------------------------------------------------ `the block's memory` ends with this block
+349 |     }
+350 |     Out.println("{kept.items:?}")
+    |                   ^^^^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `a` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:366:19
+    |
+362 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+363 |         var b: Ui<u32> = Ui { items: [2] }
+364 |         both(mut a, mut b) |mut a, mut b| { swap(mut a, mut b) }
+    |         -------------------------------------------------------- `the block's memory` ends with this block
+365 |     }
+366 |     Out.println("{a.items:?}")
+    |                   ^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:383:19
+    |
+379 |         provide Alloc = Arena(4096)
+    |                         ----------- the memory belongs to this `provide` block
+380 |         let make = || { let ui: Ui<u32> = Ui { items: [1] }; ui }
+381 |         made(make) |mut ui| { swap(mut kept, mut ui) }
+    |         ---------------------------------------------- `the block's memory` ends with this block
+382 |     }
+383 |     Out.println("{kept.items:?}")
+    |                   ^^^^^^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:395:50
+    |
+395 |         in_a_slice(mut all) |mut all| { swap(mut kept, mut all[0]) }
+    |                                       -----------^^^^--------------- `all` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:397:19
+    |
+395 |         in_a_slice(mut all) |mut all| { swap(mut kept, mut all[0]) }
+    |                                       ------------------------------ `all` ends with this block
+396 |     }
+397 |     Out.println("{kept.items:?}")
+    |                   ^^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+41 errors; `dream explain E0504` tells more

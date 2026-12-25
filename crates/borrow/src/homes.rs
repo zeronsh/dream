@@ -77,6 +77,9 @@ impl<'a> Checker<'a> {
     fn is_handed_over(&self, needs: &[Ty]) -> bool {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+    pub fn has_alloc(&mut self) -> bool {
+        self.needs_alloc(self.sig) || self.provides.iter().any(|x| self.is_alloc(x.0))
+    }
     }
     pub fn hands_alloc(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
         self.needs_alloc(sig) || matches!(callee, Callee::Value(_)) && self.is_handed_over(self.handed_over(callee, sig))

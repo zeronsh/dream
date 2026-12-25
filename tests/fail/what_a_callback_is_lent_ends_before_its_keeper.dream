@@ -1,0 +1,400 @@
+struct Ui<M> { items: Vec<M> = [] }
+
+impl<M: Clone> Ui<M> {
+    fn el(mut self, inside: fn(mut Ui<M>))
+        needs Alloc
+    {
+        inside(mut self)
+    }
+    fn arena(mut self, inside: fn(mut Ui<M>))
+        needs Alloc
+    {
+        provide Alloc = Arena(4096)
+        var part: Ui<M> = Ui {}
+        for item in self.items { part.items.push(item.clone()) }
+        inside(mut part)
+    }
+}
+
+fn arena_quietly(inside: fn(mut Ui<u32>)) {
+    provide Alloc = Arena(4096)
+    var part: Ui<u32> = Ui { items: [1, 2] }
+    inside(mut part)
+}
+
+fn arena_inside(inside: fn(mut Ui<Vec<u32>>))
+    needs Alloc
+{
+    var part: Ui<Vec<u32>> = Ui {}
+    provide Alloc = Arena(4096)
+    let one: Vec<u32> = [1, 2, 3]
+    part.items = [move one]
+    inside(mut part)
+}
+
+trait Pages {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+}
+
+struct Keeps { last: Ui<u32> }
+
+impl Pages for Keeps {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+    {
+        swap(mut self.last, mut ui)
+    }
+}
+
+fn ends_before_pages()
+    needs Alloc, Out
+{
+    var pages = Keeps { last: Ui {} }
+    {
+        provide Alloc = Arena(4096)
+        var ui: Ui<u32> = Ui { items: [1] }
+        ui.el() |mut ui| { pages.view(mut ui) }
+    }
+    Out.println("{pages.last.items:?}")
+}
+
+fn quiet(mut ui: Ui<u32>, inside: fn(mut Ui<u32>)) { inside(mut ui) }
+
+fn ends_before_kept()
+    needs Alloc, Out
+{
+    var kept: Ui<u32> = Ui {}
+    {
+        provide Alloc = Arena(4096)
+        var ui: Ui<u32> = Ui { items: [1] }
+        quiet(mut ui) |mut ui| { swap(mut kept, mut ui) }
+    }
+    Out.println("{kept.items:?}")
+}
+
+fn ends_before_what_was_given()
+    needs Alloc, Out
+{
+    var ui: Ui<u32> = Ui { items: [1] }
+    {
+        provide Alloc = Arena(4096)
+        var kept: Ui<u32> = Ui { items: [2] }
+        quiet(mut ui) |mut ui| { swap(mut kept, mut ui) }
+    }
+    Out.println("{ui.items:?}")
+}
+
+fn left_early_with_what_was_given()
+    needs Alloc, Out
+{
+    var ui: Ui<u32> = Ui { items: [1] }
+    {
+        provide Alloc = Arena(4096)
+        var kept: Ui<u32> = Ui { items: [2] }
+        quiet(mut ui) |mut ui| {
+            if ui.items.len == 1 {
+                swap(mut kept, mut ui)
+                return
+            }
+            ui.items[0] = 3
+        }
+    }
+    Out.println("{ui.items:?}")
+}
+
+fn through_two_callbacks()
+    needs Alloc, Out
+{
+    var kept: Ui<u32> = Ui { items: [2] }
+    {
+        provide Alloc = Arena(4096)
+        var ui: Ui<u32> = Ui { items: [1] }
+        var other: Ui<u32> = Ui { items: [3] }
+        quiet(mut ui) |mut ui| {
+            quiet(mut other) |mut other| { swap(mut ui, mut other) }
+            swap(mut ui, mut kept)
+        }
+    }
+    Out.println("{kept.items:?}")
+}
+
+fn grown_elsewhere()
+    needs Alloc
+{
+    var ui: Ui<u32> = Ui { items: [1] }
+    ui.items.push(2)
+    provide Alloc = Arena(4096)
+    var kept: Ui<u32> = Ui {}
+    quiet(mut ui) |mut ui| { swap(mut kept, mut ui) }
+    kept.items.push(3)
+}
+
+trait Reads {
+    fn read(mut self from ui, mut ui: Ui<str>)
+        needs Alloc
+}
+
+struct Seen { all: Vec<str> }
+
+impl Reads for Seen {
+    fn read(mut self from ui, mut ui: Ui<str>)
+        needs Alloc
+    {
+        for item in ui.items { self.all.push(item) }
+    }
+}
+
+fn names(inside: fn(mut Ui<str>))
+    needs Alloc
+{
+    let name = "name {1}"
+    var ui: Ui<str> = Ui { items: [name] }
+    inside(mut ui)
+}
+
+fn views_of_the_run<G: Reads>(mut pages: G from Alloc)
+    needs Alloc
+{
+    names() |mut ui| { pages.read(mut ui) }
+}
+
+fn views_of_the_run_here()
+    needs Alloc, Out
+{
+    var seen = Seen { all: [] }
+    names() |mut ui| { seen.read(mut ui) }
+    Out.println("{seen.all:?}")
+}
+
+fn views_kept_by_hand()
+    needs Alloc, Out
+{
+    var kept: Vec<str> = []
+    names() |mut ui| { kept.push(ui.items[0]) }
+    Out.println("{kept:?}")
+}
+
+fn views_swapped()
+    needs Alloc, Out
+{
+    var kept: Ui<str> = Ui {}
+    names() |mut ui| { swap(mut kept, mut ui) }
+    Out.println("{kept.items:?}")
+}
+
+trait Draws<M> {
+    fn draw(mut self, mut ui: Ui<M>)
+        needs Alloc
+}
+
+trait Gives<M> {
+    fn give(self, inside: fn(mut Ui<M>))
+        needs Alloc
+}
+
+struct Names { n: usize }
+
+impl Gives<str> for Names {
+    fn give(self, inside: fn(mut Ui<str>))
+        needs Alloc
+    {
+        let name = "name {self.n}"
+        var ui: Ui<str> = Ui { items: [name] }
+        inside(mut ui)
+    }
+}
+
+fn views_of_any_type<M: Clone, F: Gives<M>, G: Draws<M>>(from: F, mut pages: G)
+    needs Alloc
+{
+    from.give() |mut ui| { pages.draw(mut ui) }
+}
+
+fn views_two_deep()
+    needs Alloc, Out
+{
+    var kept: Ui<str> = Ui {}
+    names() |mut ui| { ui.el() |mut ui| { ui.el() |mut ui| { swap(mut kept, mut ui) } } }
+    Out.println("{kept.items:?}")
+}
+
+struct Peeks { seen: [u32] }
+
+impl Pages for Peeks {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+    {
+        self.seen = ui.items
+    }
+}
+
+trait Looks {
+    fn look(mut self from ui, mut ui: Ui<u32>)
+        needs Alloc
+}
+
+fn looks<G: Looks>(mut ui: Ui<u32>, mut pages: G)
+    needs Alloc
+{
+    ui.el() |mut ui| { pages.look(mut ui) }
+}
+
+fn looks_hidden(mut ui: Ui<u32>, mut pages: any Looks)
+    needs Alloc
+{
+    ui.el() |mut ui| { pages.look(mut ui) }
+}
+
+fn view_of_the_inner(mut ui: Ui<u32>) -> u32
+    needs Alloc
+{
+    var kept: [u32] = []
+    ui.el() |mut ui| { kept = ui.items }
+    ui.items.push(1)
+    kept[0]
+}
+
+struct Calls { all: Vec<move fn() -> u32> }
+
+fn callbacks(inside: fn(mut Calls))
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    let k = "abc{1}"
+    var calls = Calls { all: [move || k.len as u32] }
+    inside(mut calls)
+}
+
+fn callbacks_kept()
+    needs Alloc, Out
+{
+    var kept = Calls { all: [] }
+    callbacks() |mut calls| { swap(mut kept, mut calls) }
+    Out.println("{kept.all.len}")
+}
+
+service Drawer {
+    fn with(inside: fn(mut Ui<u32>))
+    fn get() -> Ui<u32>
+}
+
+struct Board { ui: Ui<u32> }
+
+impl Drawer for Board {
+    fn with(mut self, inside: fn(mut Ui<u32>)) {
+        var ui = replace(mut self.ui, Ui {})
+        inside(mut ui)
+    }
+    fn get(mut self) -> Ui<u32> { replace(mut self.ui, Ui {}) }
+}
+
+fn through(inside: fn(mut Ui<u32>))
+    needs Drawer
+{
+    var ui = Drawer.get()
+    inside(mut ui)
+}
+
+fn memory_of_a_service()
+    needs Alloc, Out
+{
+    var kept: Ui<u32> = Ui {}
+    var other: Ui<u32> = Ui {}
+    {
+        provide Alloc = Arena(4096)
+        provide Drawer = Board { ui: Ui { items: [1] } }
+        Drawer.with() |mut ui| { swap(mut kept, mut ui) }
+        through() |mut ui| { swap(mut other, mut ui) }
+    }
+    Out.println("{kept.items:?} {other.items:?}")
+}
+
+fn memory_of_the_callers_service<G: Pages>(mut pages: G)
+    needs Alloc, Drawer
+{
+    Drawer.with() |mut ui| { pages.view(mut ui) }
+}
+
+service Lender {
+    fn lend(inside: fn(mut Ui<u32>))
+        needs Alloc
+}
+
+impl Lender for Board {
+    fn lend(mut self, inside: fn(mut Ui<u32>))
+        needs Alloc
+    {
+        var ui = replace(mut self.ui, Ui {})
+        inside(mut ui)
+    }
+}
+
+trait Each {
+    fn each(mut self, inside: fn(mut Ui<u32>))
+}
+
+impl Each for Board {
+    fn each(mut self, inside: fn(mut Ui<u32>)) { inside(mut self.ui) }
+}
+
+fn memory_of_the_receiver()
+    needs Alloc, Out
+{
+    var kept: Ui<u32> = Ui {}
+    {
+        provide Alloc = Arena(4096)
+        var board = Board { ui: Ui { items: [1] } }
+        board.each() |mut ui| { swap(mut kept, mut ui) }
+    }
+    Out.println("{kept.items:?}")
+}
+
+fn both(mut a: Ui<u32>, mut b: Ui<u32>, inside: fn(mut Ui<u32>, mut Ui<u32>)) {
+    inside(mut a, mut b)
+}
+
+fn two_homes()
+    needs Alloc, Out
+{
+    var a: Ui<u32> = Ui { items: [1] }
+    {
+        provide Alloc = Arena(4096)
+        var b: Ui<u32> = Ui { items: [2] }
+        both(mut a, mut b) |mut a, mut b| { swap(mut a, mut b) }
+    }
+    Out.println("{a.items:?}")
+}
+
+fn made(make: fn() -> Ui<u32>, inside: fn(mut Ui<u32>)) {
+    var ui = make()
+    inside(mut ui)
+}
+
+fn made_elsewhere()
+    needs Alloc, Out
+{
+    var kept: Ui<u32> = Ui {}
+    {
+        provide Alloc = Arena(4096)
+        let make = || { let ui: Ui<u32> = Ui { items: [1] }; ui }
+        made(make) |mut ui| { swap(mut kept, mut ui) }
+    }
+    Out.println("{kept.items:?}")
+}
+
+fn in_a_slice(mut all: Vec<Ui<u32>>, inside: fn(mut [Ui<u32>])) { inside(mut all) }
+
+fn slices()
+    needs Alloc, Out
+{
+    var kept: Ui<u32> = Ui {}
+    {
+        provide Alloc = Arena(4096)
+        var all: Vec<Ui<u32>> = [Ui { items: [1] }]
+        in_a_slice(mut all) |mut all| { swap(mut kept, mut all[0]) }
+    }
+    Out.println("{kept.items:?}")
+}
+
+fn main() {}

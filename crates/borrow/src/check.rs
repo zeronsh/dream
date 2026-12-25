@@ -109,6 +109,7 @@ pub struct Run {
     pub given: Set,
     pub filled: Set,
     pub begun: Vec<Val>,
+    pub lent: Vec<Set>,
     pub body: Flow,
 }
 
@@ -725,6 +726,7 @@ impl<'a> Checker<'a> {
         if pl.root != NOWHERE && self.is_body_local(pl.root) {
             let l = LocalId(pl.root);
             let i = pl.root as usize;
+            let v = self.taken_out(v, pl.root);
             let mut c = self.s.state.cells[i];
             if whole && pl.path.is_root() {
                 c.val = self.mask(v, self.b.locals[l].ty);
@@ -755,6 +757,20 @@ impl<'a> Checker<'a> {
         c.gone = self.s.sets.filter(c.gone, |g| !path.covers(tokens.gone[g as usize].path));
         c.done = self.s.sets.filter(c.done, |d| !path.covers(tokens.paths[d as usize]));
     }
+    fn taken_out(&mut self, v: Val, into: u32) -> Val {
+        let mut owned = v.owned;
+        for t in self.s.sets.get(v.owned).to_vec() {
+            let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { continue };
+            let Some((r, i)) = self.closure_param(local).filter(|_| slot as usize == flow::OWNED) else { continue };
+            let run = &self.runs[r];
+            let home = run.lent.get(i).copied().unwrap_or(Set::EMPTY);
+            if !home.is_empty() && self.s.state.born[into as usize] <= run.born {
+                let left = self.s.sets.filter(owned, |x| x != t);
+                owned = self.union(left, home);
+            }
+        }
+        Val { owned, ..v }
+    }
     fn sink_down(&mut self, v: Val, holder: Ty) -> Val {
         let deep = if self.props(holder) & props::O == 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) };
         Val { top: Set::EMPTY, deep, ..v }
@@ -780,6 +796,7 @@ impl<'a> Checker<'a> {
             }
             seen.push(root);
             let l = LocalId(root);
+            let v = self.taken_out(v, root);
             let mut c = self.s.state.cells[root as usize];
             let t = self.b.locals[l].ty;
             let spread = self.sink_down(v, t);

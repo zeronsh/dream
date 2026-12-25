@@ -1290,6 +1290,7 @@ impl<'a> Checker<'a> {
                 given: Set::EMPTY,
                 filled: Set::EMPTY,
                 begun: vec![],
+                lent: vec![],
                 body: body.clone(),
             });
             if !closure.given.is_empty() {
@@ -1303,6 +1304,7 @@ impl<'a> Checker<'a> {
             self.linears.extend(kept.iter().copied());
             for (j, q) in closure.params.iter().enumerate() {
                 let mut cell = self.param_cell(q.local, q.mode);
+                let mut lent = Set::EMPTY;
                 if let Some((cb, handed, services)) = &given
                     && let (Some(a), Some(from)) = (cb.params.get(j), handed.get(j))
                 {
@@ -1320,12 +1322,16 @@ impl<'a> Checker<'a> {
                         let v = self.mask(Val { owned: if has_no_memory { Set::EMPTY } else { *services }, top: *services, deep: *services, home: Set::EMPTY }, t);
                         cell.val = self.join(cell.val, v);
                     }
+                    if q.mode == Mode::Mut && a.explicit >> OWNED & 1 != 0 && self.owns_what_it_can_grow(t) && !self.is_handed_alloc(closure) && self.has_alloc() {
+                        lent = cell.val.home;
+                    }
                 }
                 if q.mode == Mode::Mut {
                     let given = self.union(self.runs.last().unwrap().given, cell.val.home);
                     self.runs.last_mut().unwrap().given = given;
                 }
                 self.runs.last_mut().unwrap().begun.push(cell.val);
+                self.runs.last_mut().unwrap().lent.push(lent);
                 self.declare(q.local, cell);
                 if q.pat.is_some() {
                     let lent = crate::pattern::is_lent(self.b.locals[q.local].ty);

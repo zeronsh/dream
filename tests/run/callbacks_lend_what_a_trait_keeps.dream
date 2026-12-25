@@ -1,0 +1,172 @@
+struct Ui<M> { items: Vec<M> = [] }
+
+impl<M: Clone> Ui<M> {
+    fn el(mut self, inside: fn(mut Ui<M>))
+        needs Alloc
+    {
+        inside(mut self)
+    }
+    fn boxed(mut self, inside: fn(mut Ui<M>))
+        needs Alloc
+    {
+        var part: Ui<M> = Ui {}
+        inside(mut part)
+        for item in part.items { self.items.push(item.clone()) }
+    }
+}
+
+trait Pages {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+}
+
+struct Counter { seen: Vec<u32>, last: Ui<u32>, turns: u32 }
+
+impl Pages for Counter {
+    fn view(mut self, mut ui: Ui<u32>)
+        needs Alloc
+    {
+        self.turns += 1
+        ui.items.push(self.turns)
+        ui.items.push(self.turns * 10)
+        for x in ui.items { self.seen.push(x) }
+        swap(mut self.last, mut ui)
+    }
+}
+
+fn shell<G: Pages>(mut ui: Ui<u32>, mut pages: G)
+    needs Alloc
+{
+    ui.el() |mut ui| { pages.view(mut ui) }
+}
+
+fn deep<G: Pages>(mut ui: Ui<u32>, mut pages: G)
+    needs Alloc
+{
+    ui.boxed() |mut ui| {
+        ui.items.push(7)
+        ui.el() |mut ui| {
+            ui.boxed() |mut ui| { pages.view(mut ui) }
+            pages.view(mut ui)
+        }
+    }
+}
+
+struct Row { name: String, cells: Vec<Vec<String>>, at: (u8, i64?) }
+
+trait Screen<M> {
+    fn draw(mut self, mut ui: Ui<M>)
+        needs Alloc
+}
+
+struct Table { rows: usize, kept: Vec<Row> }
+
+impl Clone for Row {
+    fn clone(self) -> Row
+        needs Alloc
+    {
+        Row { name: self.name.clone(), cells: self.cells.clone(), at: self.at }
+    }
+}
+
+impl Screen<Row> for Table {
+    fn draw(mut self, mut ui: Ui<Row>)
+        needs Alloc
+    {
+        ui.items.push(Row {
+            name: "row {self.rows}",
+            cells: [["a{self.rows}"], []],
+            at: (1, Some(2))
+        })
+        self.rows += 1
+        if ui.items.pop() is Some(row) {
+            ui.items.push(row.clone())
+            self.kept.push(move row)
+        }
+    }
+}
+
+struct Words { all: Vec<String> }
+
+impl Screen<String> for Words {
+    fn draw(mut self, mut ui: Ui<String>)
+        needs Alloc
+    {
+        ui.items.push("word {self.all.len}")
+        self.all.push(replace(mut ui.items[0], "gone".to_string()))
+    }
+}
+
+fn rows<G: Screen<Row>>(mut ui: Ui<Row>, mut screen: G)
+    needs Alloc
+{
+    ui.el() |mut ui| { ui.boxed() |mut ui| { screen.draw(mut ui) } }
+}
+
+fn words<G: Screen<String>>(mut ui: Ui<String>, mut screen: G)
+    needs Alloc
+{
+    ui.boxed() |mut ui| { screen.draw(mut ui) }
+    ui.el() |mut ui| { screen.draw(mut ui) }
+}
+
+fn hidden(mut ui: Ui<u32>, mut pages: any Pages)
+    needs Alloc
+{
+    ui.el() |mut ui| { pages.view(mut ui) }
+}
+
+trait Each { fn each(mut self, inside: fn(mut Ui<u32>)) }
+
+impl Each for Counter {
+    fn each(mut self, inside: fn(mut Ui<u32>)) { inside(mut self.last) }
+}
+
+fn last_of<E: Each>(mut each: E, mut kept: Ui<u32>)
+    needs Alloc
+{
+    each.each() |mut ui| { swap(mut kept, mut ui) }
+    kept.items.push(1)
+}
+
+struct Shown { title: str, ui: Ui<u32> }
+
+fn titled(inside: fn(mut Shown))
+    needs Alloc
+{
+    let title = "title {1}"
+    var part = Shown { title, ui: Ui { items: [1, 2] } }
+    inside(mut part)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var ui: Ui<u32> = Ui {}
+    var pages = Counter { seen: [], last: Ui {}, turns: 0 }
+    shell(mut ui, mut pages)
+    shell(mut ui, mut pages)
+    Out.println("{ui.items:?} {pages.last.items:?} {pages.seen:?}")
+    deep(mut ui, mut pages)
+    Out.println("{ui.items:?} {pages.last.items:?} {pages.seen:?}")
+    var table: Ui<Row> = Ui {}
+    var shown = Table { rows: 0, kept: [] }
+    rows(mut table, mut shown)
+    rows(mut table, mut shown)
+    for row in shown.kept { Out.println("{row.name} {row.cells:?} {table.items.len}") }
+    var text: Ui<String> = Ui {}
+    var all = Words { all: [] }
+    words(mut text, mut all)
+    words(mut text, mut all)
+    Out.println("{text.items:?} {all.all:?}")
+    var last: Ui<u32> = Ui {}
+    ui.el() |mut ui| { swap(mut last, mut ui) }
+    ui.items.push(5)
+    Out.println("{ui.items:?} {last.items:?}")
+    last_of(mut pages, mut last)
+    Out.println("{last.items:?} {pages.last.items:?}")
+    var parts: Vec<Ui<u32>> = []
+    titled() |mut part| { parts.push(replace(mut part.ui, Ui {})) }
+    titled() |mut part| { parts.push(replace(mut part.ui, Ui { items: [part.title.len as u32] })) }
+    for part in parts { Out.println("{part.items:?}") }
+}
