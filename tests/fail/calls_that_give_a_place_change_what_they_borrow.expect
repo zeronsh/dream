@@ -1,0 +1,447 @@
+warning[W0520]: `s` is never changed
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:30:9
+   |
+30 |     var s = first
+   |         ^
+   = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:35:16
+   |
+18 |     requires i < 3
+   |              ----- required here
+...
+35 |         return small(i) +% s
+   |                ^^^^^^^^
+   = missing: `i < 3`
+   = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:44:9
+   |
+44 |     var s = first
+   |         ^
+   = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:48:16
+   |
+18 |     requires i < 3
+   |              ----- required here
+...
+48 |         return small(i) +% s
+   |                ^^^^^^^^
+   = missing: `i < 3`
+   = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:57:9
+   |
+57 |     var s = first
+   |         ^
+   = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:61:16
+   |
+18 |     requires i < 3
+   |              ----- required here
+...
+61 |         return small(i) +% s
+   |                ^^^^^^^^
+   = missing: `i < 3`
+   = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:70:9
+   |
+70 |     var s = first
+   |         ^
+   = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:74:16
+   |
+18 |     requires i < 3
+   |              ----- required here
+...
+74 |         return small(i) +% s
+   |                ^^^^^^^^
+   = missing: `i < 3`
+   = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:87:16
+   |
+18 |     requires i < 3
+   |              ----- required here
+...
+87 |         return small(i) +% s
+   |                ^^^^^^^^
+   = missing: `i < 3`
+   = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:101:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+101 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:110:9
+    |
+110 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:114:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+114 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:123:9
+    |
+123 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:127:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+127 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:136:9
+    |
+136 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:140:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+140 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:149:9
+    |
+149 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:153:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+153 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:166:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+166 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:182:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+182 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:195:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+195 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:209:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+209 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:218:9
+    |
+218 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:223:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+223 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:237:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+237 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:250:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+250 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:263:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+263 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:272:9
+    |
+272 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:276:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+276 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:285:9
+    |
+285 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:289:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+289 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:298:9
+    |
+298 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:302:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+302 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:315:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+315 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:324:9
+    |
+324 |     var s = first
+    |         ^
+    = write `let s`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:328:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+328 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:341:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+341 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3, k = 2, first = 0
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:354:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+354 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:368:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+368 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:382:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+382 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:396:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+396 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:409:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+409 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:425:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+425 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+warning[W0520]: `s` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:434:9
+    |
+434 |     var s = first
+    |         ^
+    = write `let s`
+
+warning[W0520]: `w` is never changed
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:435:9
+    |
+435 |     var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    |         ^
+    = write `let w`
+
+error[E0700]: cannot prove what `small` requires
+   --> tests/fail/calls_that_give_a_place_change_what_they_borrow.dream:439:16
+    |
+ 18 |     requires i < 3
+    |              ----- required here
+...
+439 |         return small(i) +% s
+    |                ^^^^^^^^
+    = missing: `i < 3`
+    = counterexample, as far as is known here: i = 3
+
+31 errors, 15 warnings; `dream explain E0700` tells more

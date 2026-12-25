@@ -1,0 +1,4 @@
+== exit 101
+== stderr panic: index out of bounds at
+== stderr an_index_changed_by_a_call_that_gives_a_place.dream:15:
+== stdout

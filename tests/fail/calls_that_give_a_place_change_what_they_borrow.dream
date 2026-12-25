@@ -1,0 +1,478 @@
+use std.mem.swap
+
+struct P { a: i64, b: i64 }
+struct W { n: i64, xs: Vec<i64>, o: Option<i64>, p: P }
+impl W { fn add(mut self, k: i64) { self.n += k } }
+
+fn f(mut i: usize, mut w: W) -> mut W from w {
+    i += 3
+    w
+}
+
+fn same(mut i: usize) -> mut usize { i }
+fn given(mut i: usize, mut w: W) -> mut W from w { f(mut i, mut w) }
+fn giveout(mut i: usize, mut w: W) -> mut i64 from w { f(mut i, mut w).n }
+fn bump(mut n: i64) { n += 1 }
+
+fn small(i: usize) -> i64
+    requires i < 3
+{
+    i as i64
+}
+
+fn total(xs: [i64]) -> i64 { xs.len as i64 }
+fn lend(mut n: i64, g: fn(mut i64)) { g(mut n) }
+
+fn by_let(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let x: mut i64 = mut f(mut i, mut w).n
+        x += 1
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_assign(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        f(mut i, mut w).n = 3
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_plus(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        f(mut i, mut w).n += 1
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_arg(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        bump(mut f(mut i, mut w).n)
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_read(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        s = f(mut i, mut w).n
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_view(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let v: view W = f(mut i, mut w)
+        s = v.n
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_index(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        f(mut i, mut w).xs[0] += 1
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_method(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        f(mut i, mut w).add(2)
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_push(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        f(mut i, mut w).xs.push(2)
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_for(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        for mut x in mut f(mut i, mut w).xs { x += 1 }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_forview(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        for x in f(mut i, mut w).xs { s += x }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_match(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        match f(mut i, mut w).o {
+            Some(n) => s = n
+            None => s = 2
+        }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_is(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        if f(mut i, mut w).o is Some(n) { s = n }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_letelse(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let Some(n) = f(mut i, mut w).o else { return 7 }
+        s = n
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_some(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        var o: Option<mut i64> = Some(mut f(mut i, mut w).n)
+        if o is Some(mut n) { n += 1 }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_tuple(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let (x, y) = (f(mut i, mut w).n, 2)
+        s = x + y
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_text(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        s = "{f(mut i, mut w).n}".len as i64
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_slice(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        s = total(f(mut i, mut w).xs[0..])
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_given(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        given(mut i, mut w).n += 1
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_giveout(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        giveout(mut i, mut w) += 1
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_closure(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        lend(mut f(mut i, mut w).n, |mut x| { x += 1 })
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_swap(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        swap(mut f(mut i, mut w).n, mut s)
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_nested(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        f(mut i, mut f(mut i, mut w)).n += 1
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_and(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        if s == 0 && f(mut i, mut w).n == 1 { s = 4 }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_cast(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        s = f(mut i, mut w).n as i32 as i64
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_copy(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let q = f(mut i, mut w).p
+        s = q.a
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_array(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let q = [f(mut i, mut w).n, 3]
+        s = q[1]
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_struct(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let q = P { a: f(mut i, mut w).n, b: 1 }
+        s = q.b
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_while(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        while f(mut i, mut w).n < 0 { s += 1 }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_defer(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        {
+            defer bump(mut f(mut i, mut w).n)
+            s += 1
+        }
+        return small(i) +% s
+    }
+    0
+}
+
+fn by_usize(k: usize, first: i64) -> i64
+    needs Alloc
+{
+    var i = k
+    var s = first
+    var w = W { n: 1, xs: [1], o: Some(4), p: P { a: 1, b: 2 } }
+    if i < 3 {
+        let x: mut usize = mut same(mut i)
+        x += 3
+        return small(i) +% s
+    }
+    0
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("let {by_let(1, 0)}")
+    Out.println("assign {by_assign(1, 0)}")
+    Out.println("plus {by_plus(1, 0)}")
+    Out.println("arg {by_arg(1, 0)}")
+    Out.println("read {by_read(1, 0)}")
+    Out.println("view {by_view(1, 0)}")
+    Out.println("index {by_index(1, 0)}")
+    Out.println("method {by_method(1, 0)}")
+    Out.println("push {by_push(1, 0)}")
+    Out.println("for {by_for(1, 0)}")
+    Out.println("forview {by_forview(1, 0)}")
+    Out.println("match {by_match(1, 0)}")
+    Out.println("is {by_is(1, 0)}")
+    Out.println("letelse {by_letelse(1, 0)}")
+    Out.println("some {by_some(1, 0)}")
+    Out.println("tuple {by_tuple(1, 0)}")
+    Out.println("text {by_text(1, 0)}")
+    Out.println("slice {by_slice(1, 0)}")
+    Out.println("given {by_given(1, 0)}")
+    Out.println("giveout {by_giveout(1, 0)}")
+    Out.println("closure {by_closure(1, 0)}")
+    Out.println("swap {by_swap(1, 0)}")
+    Out.println("nested {by_nested(1, 0)}")
+    Out.println("and {by_and(1, 0)}")
+    Out.println("cast {by_cast(1, 0)}")
+    Out.println("copy {by_copy(1, 0)}")
+    Out.println("array {by_array(1, 0)}")
+    Out.println("struct {by_struct(1, 0)}")
+    Out.println("while {by_while(1, 0)}")
+    Out.println("defer {by_defer(1, 0)}")
+    Out.println("usize {by_usize(1, 0)}")
+}

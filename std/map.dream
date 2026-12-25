@@ -346,10 +346,9 @@ impl<K, V> Map<K, V> {
         self.slot(self.known(seat))
     }
     @inline
-    fn own_entry(mut self, seat: usize) -> ptr<Slot<K, V>>
-        ensures inside(result, 1) && ready(result, 1) && alone(result, 1)
-    {
-        self.entry(seat)
+    fn value_at(mut self, seat: usize) -> mut V {
+        let p = self.entry(seat)
+        p.place().value
     }
     @inline
     fn slot_view(self, seat: usize) -> view Slot<K, V> {
@@ -698,13 +697,11 @@ impl<K: Hash + Eq, V> Map<K, V> {
     }
     @inline
     fn alter(mut self, seat: usize, change: once fn(mut V)) {
-        let p = self.own_entry(seat)
-        change(mut p.place().value)
+        change(mut self.value_at(seat))
     }
     @inline
     fn exchange(mut self, seat: usize, move value: V) -> V {
-        let p = self.own_entry(seat)
-        replace(mut p.place().value, move value)
+        replace(mut self.value_at(seat), move value)
     }
     @inline
     fn erase(mut self, seat: usize, hash: u64) {
@@ -744,8 +741,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
     @never_loses("V")
     pub fn get_mut(mut self, key: view K) -> Option<mut V> from self {
         let seat = self.look(key)?
-        let p = self.own_entry(seat)
-        Some(mut p.place().value)
+        Some(mut self.value_at(seat))
     }
     @inline
     pub fn get_or_insert(mut self, move key: K, move start: V) -> mut V
@@ -760,8 +756,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             }
             None => self.admit(hash, move key, move start, word)
         }
-        let p = self.own_entry(seat)
-        p.place().value
+        self.value_at(seat)
     }
     pub fn contains(self, key: view K) -> bool {
         self.look(key) is Some(_)
