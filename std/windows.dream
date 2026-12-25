@@ -1377,7 +1377,8 @@ pub struct Clock {
 }
 
 impl Clock {
-    fn arm(mut self, port: usize, limit: u64) -> bool {
+    @internal
+    pub fn arm(mut self, port: usize, limit: u64) -> bool {
         const PRECISE: usize = 2
         const ALL_RIGHTS: usize = 0x1f_0003
         if self.timer == 0 {
