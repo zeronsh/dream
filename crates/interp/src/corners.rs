@@ -7,11 +7,12 @@ use std::fmt::Write;
 mod ends;
 mod learned;
 mod reused;
+mod ways;
 
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 56] = [
+pub const KINDS: [(&str, fn(&mut Text)); 65] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -68,6 +69,15 @@ pub const KINDS: [(&str, fn(&mut Text)); 56] = [
     ("digits", learned::digits),
     ("steered", learned::steered),
     ("ends", ends::ends),
+    ("probing", ways::probing),
+    ("texts", ways::texts),
+    ("products", ways::products),
+    ("pairs", ways::pairs),
+    ("counted", ways::counted),
+    ("doubles", ways::doubles),
+    ("taken", ways::taken),
+    ("machines", ways::machines),
+    ("lent", ways::lent),
 ];
 
 pub fn generate(seed: u64) -> Case {

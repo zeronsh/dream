@@ -51,6 +51,22 @@ fn generated_programs_survive_the_optimizer_for_arm() {
 }
 
 #[test]
+fn generated_programs_survive_the_optimizer_for_wasm32_and_risc_v() {
+    let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1000));
+    for (name, narrow) in [("wasm", true), ("wasm-relaxed", true), ("rva23", false)] {
+        let cpu = dream_cpu::Cpu::named(name).unwrap();
+        for (source, count) in [(Source::Programs, count / 2), (Source::Kernels, count), (Source::Corners, 2 * count)] {
+            let c = Campaign { source, narrow, ..programs(first, count) };
+            c.expect_clean(&|c| {
+                check_transform_of(source, c, &|m| {
+                    optimize(m, &Opts { verify: true, cpu, ..Opts::from_env() });
+                })
+            });
+        }
+    }
+}
+
+#[test]
 fn generated_edge_cases_survive_the_optimizer() {
     let c = edges(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 3000));
     c.expect_clean(&|c| {
