@@ -164,7 +164,7 @@ fn enlarge(bytes: usize) -> bool {
     let here = memory_size()
     let needed = (bytes + PAGE - 1) / PAGE
     if here + needed > MOST_PAGES { return false }
-    var pages = min(max(needed, here / 8), MOST_PAGES - here)
+    var pages = max(needed, min(here / 8, (MOST_PAGES - here) / 2))
     var at = memory_grow(pages)
     if has_failed(at) && pages > needed {
         pages = needed
