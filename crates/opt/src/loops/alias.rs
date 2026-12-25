@@ -87,7 +87,7 @@ impl<'a> Alias<'a> {
                         a.capture(x);
                         a.capture(y);
                     }
-                    Inst::Cast(CastOp::PtrToInt, _, x) | Inst::BlackBox(x) => a.capture(x),
+                    Inst::Cast(CastOp::PtrToInt | CastOp::Bitcast, _, x) | Inst::BlackBox(x) => a.capture(x),
                     Inst::Store(v, ..) | Inst::AtomicStore(v, ..) | Inst::AtomicRmw(_, _, v, _) => a.capture(v),
                     Inst::CmpXchg(_, e, v, _) => {
                         a.capture(e);
