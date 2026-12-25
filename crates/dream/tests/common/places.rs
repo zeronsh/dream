@@ -5,5 +5,5 @@ pub fn whole(folder: &Path) -> PathBuf {
 }
 
 pub fn address_of(folder: &Path) -> String {
-    format!("file://{}{}", if cfg!(windows) { "/" } else { "" }, folder.display())
+    if cfg!(windows) { format!("file:///{}", folder.display().to_string().replace('\\', "/")) } else { format!("file://{}", folder.display()) }
 }
