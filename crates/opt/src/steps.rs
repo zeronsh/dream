@@ -6,11 +6,50 @@ use dream_ir::*;
 
 pub const REUSE_STEPS: Pass = Pass { name: "reuse-steps", run };
 
+const MOST_PRODUCTS: usize = 16;
+
 fn run(body: &mut Body) -> Change {
     let (cfg, loops) = (body.cfg(), body.loops());
     let after = go_on_from_the_next(&mut body.f, &cfg, &loops);
+    let once = !body.f.attrs.narrow && multiply_once(&mut body.f, &cfg, &loops);
     let counted = count_to_zero(&mut body.f);
-    if after { Change::Insts } else { counted }
+    if after || once { Change::Insts } else { counted }
+}
+
+fn multiply_once(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+    struct Product {
+        index: Value,
+        scale: u32,
+        at: Block,
+        users: Vec<InstId>,
+    }
+    let is_long = |scale: u32| !scale.is_power_of_two() && ![3, 5, 9].iter().any(|m| scale % m == 0 && matches!(scale / m, 1 | 2 | 4 | 8));
+    let mut found: Vec<Product> = vec![];
+    for &b in &cfg.rpo {
+        for i in &f.blocks[b].insts {
+            let Inst::Addr { index, scale, .. } = f.insts[*i].op else { continue };
+            if index.is_none() || !is_long(scale) {
+                continue;
+            }
+            match found.iter_mut().rev().take(MOST_PRODUCTS).find(|p| p.index == index && p.scale == scale && loops.of[p.at] == loops.of[b] && cfg.dominates(p.at, b)) {
+                Some(p) => p.users.push(*i),
+                None => found.push(Product { index, scale, at: b, users: vec![*i] }),
+            }
+        }
+    }
+    found.retain(|p| p.users.len() > 1);
+    for p in &found {
+        let (ty, span) = (f.ty(p.index), f.spans[p.users[0]]);
+        let by = f.make_inst(Inst::Iconst(ty, p.scale as i64), &[ty], span);
+        let whole = f.make_inst(Inst::Bin(BinOp::Mul, p.index, f.insts[by].first), &[ty], span);
+        let at = f.blocks[p.at].insts.iter().position(|i| *i == p.users[0]).expect("the first user lies in its block");
+        f.blocks[p.at].insts.splice(at..at, [by, whole]);
+        for i in &p.users {
+            let Inst::Addr { base, disp, .. } = f.insts[*i].op else { unreachable!() };
+            f.insts[*i].op = Inst::Addr { base, index: f.insts[whole].first, scale: 1, disp };
+        }
+    }
+    !found.is_empty()
 }
 
 struct Counter {

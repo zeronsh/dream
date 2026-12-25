@@ -1,0 +1,60 @@
+
+func @records_side_by_side(v0: ptr readonly, v1: ptr readonly, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 13
+  v6 = iconst.i64 12
+  jump b1(v3)
+b1(v7: i64):
+  v8 = cmp.ult v7, v2
+  br v8, b2, b6
+b2:
+  v9 = iconst.i64 48
+  v10 = mul v7, v9
+  v11 = addr v0 + v10 * 1 + 16
+  v12 = addr v1 + v10 * 1 + 16
+  v13 = memeq v11, v12, v5
+  br v13, b3, b5
+b3:
+  v14 = addr v0 + v10 * 1 + 36
+  v15 = addr v1 + v10 * 1 + 36
+  v16 = memeq v14, v15, v6
+  br v16, b4, b5
+b4:
+  v17 = add v7, v4
+  jump b1(v17)
+b5:
+  ret v3
+b6:
+  ret v4
+}
+
+func @cheap_scales_stay(v0: ptr readonly, v1: ptr readonly, v2: i64) -> i64 {
+b0:
+  v3 = addr v0 + v2 * 24 + 0
+  v4 = addr v1 + v2 * 24 + 0
+  v5 = load.i64 v3 + 0 align 8
+  v6 = load.i64 v4 + 0 align 8
+  v7 = addr v0 + v2 * 16 + 0
+  v8 = addr v1 + v2 * 16 + 0
+  v9 = load.i64 v7 + 0 align 8
+  v10 = load.i64 v8 + 0 align 8
+  v11 = xor v5, v6
+  v12 = xor v9, v10
+  v13 = add v11, v12
+  ret v13
+}
+
+func @arms_that_do_not_meet_multiply_apart(v0: ptr readonly, v1: ptr readonly, v2: i64, v3: b1) -> i64 {
+b0:
+  br v3, b1, b2
+b1:
+  v4 = addr v0 + v2 * 48 + 8
+  v5 = load.i64 v4 + 0 align 8
+  ret v5
+b2:
+  v6 = addr v1 + v2 * 48 + 8
+  v7 = load.i64 v6 + 0 align 8
+  ret v7
+}
