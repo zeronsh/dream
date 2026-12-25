@@ -1592,7 +1592,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     if let Inst::Load(..) = op {
                         let m = p.mem[&i];
                         match m.shape {
-                            Shape::Gather => self.gather_operands(p, m.ptr, &mut work)?,
+                            Shape::Gather => self.gather_operands(p, &m, m.ptr, &mut work)?,
                             Shape::Table => self.low_byte(p, p.tables[&i].index, &mut work),
                             _ => {}
                         }
@@ -1649,21 +1649,21 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             None => work.push(v),
         }
     }
-    fn gather_operands(&mut self, p: &mut Plan, ptr: Value, work: &mut Vec<Value>) -> Option<()> {
+    fn gather_operands(&mut self, p: &mut Plan, m: &MemOp, ptr: Value, work: &mut Vec<Value>) -> Option<()> {
         let f = self.f();
         if !self.inside(ptr) {
             return Some(());
         }
         match f.def_inst(ptr) {
             Some(Inst::Addr { base, index, .. }) => {
-                self.gather_operands(p, base, work)?;
+                self.gather_operands(p, m, base, work)?;
                 if index.is_some() && self.inside(index) {
                     let affine = self.s.poly(index).split_iter(self.l).filter(|(r, _)| self.s.n.invariant(self.l, r)).and_then(|(_, d)| d.as_const());
                     match affine {
                         Some(d) if self.replicable(p, index) => {
                             p.steps.insert(index, d);
                         }
-                        _ if !self.inside(base) && self.replicable(p, index) && let Some(k) = self.held_for(index) => {
+                        _ if ptr == m.ptr && !m.masked && !self.inside(base) && self.replicable(p, index) && let Some(k) = self.held_for(index, false) => {
                             p.held.insert(index, k);
                         }
                         _ => match self.loaded_singly(p, index) {
@@ -1678,17 +1678,28 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         }
     }
 
-    fn held_for(&mut self, v: Value) -> Option<u32> {
+    fn held_for(&mut self, v: Value, signed: bool) -> Option<u32> {
         let f = self.f();
+        let ty = f.ty(v);
+        let all = full(ty, signed);
         match f.def_inst(v)? {
             Inst::Bin(BinOp::LShr, x, by) => {
                 let k = f.as_iconst(by).filter(|k| (1..=6).contains(k))? as u32;
-                let (from, step) = self.s.poly(x).split_iter(self.l)?;
-                (step.as_const() == Some(1) && from.as_const()? % (1 << k) == 0).then_some(k)
+                let starts = |p: Poly, each: i64| p.split_iter(self.l).is_some_and(|(from, step)| step.as_const() == Some(1) && from.as_const().is_some_and(|c| c >= 0 && c % each == 0));
+                (starts(self.s.poly(x), MOST_LANES) || starts(self.s.ext(x, false), 1 << k)).then_some(k)
             }
-            Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x) => self.held_for(x),
-            Inst::Bin(BinOp::Add, x, y) if !self.inside(y) => self.held_for(x),
-            Inst::Bin(BinOp::Add, x, y) if !self.inside(x) => self.held_for(y),
+            Inst::Cast(CastOp::Zext, _, x) => self.held_for(x, false),
+            Inst::Cast(CastOp::Sext, _, x) => self.held_for(x, true),
+            Inst::Cast(CastOp::Trunc, _, x) => {
+                let r = self.s.range(x, signed);
+                (r.0 >= all.0 && r.1 <= all.1).then(|| self.held_for(x, signed))?
+            }
+            Inst::Bin(BinOp::Add, x, y) => {
+                let (x, y) = if self.inside(y) { (y, x) } else { (x, y) };
+                let (r, t) = (self.s.range(x, signed), self.s.range(y, signed));
+                let whole = ty == Type::I64 || r.0 + t.0 >= all.0 && r.1 + t.1 <= all.1;
+                (whole && !self.inside(y)).then(|| self.held_for(x, signed))?
+            }
             _ => None,
         }
     }

@@ -1,0 +1,16 @@
+@noinline
+fn mixed_rows(t: [[i32; 64]; 32]) -> i32 {
+    var s = 0
+    for i in 0..64 { s = s ^ t[i >> 1][i] }
+    s
+}
+
+fn main()
+    needs Out
+{
+    var rows = [[0i32; 64]; 32]
+    for r in 0..32 {
+        for c in 0..64 { rows[r][c] = (r * 1000003 + c * 7919) as i32 }
+    }
+    Out.println("{mixed_rows(rows)}")
+}

@@ -1379,7 +1379,22 @@ impl Gen<'_> {
             });
             g.splat(x, lanes)
         });
-        let c = self.vec(b.index).into_iter().map(|x| self.ins(Inst::Cmp(b.cc, x, limit))).collect();
+        let may_meet_the_most = b.cc == Cc::Uge && self.p.leaves_to.is_some();
+        let real = may_meet_the_most.then(|| {
+            self.hoisted(|g| {
+                let own = Type::int_of_bytes(ty.scalar_bytes());
+                let x = g.emit(|e| {
+                    let most = e.iconst(e.f.ty(b.limit), (1i64 << ty.scalar_bits()) - 1);
+                    let fits = e.cmp(Cc::Ule, b.limit, most);
+                    e.cast(CastOp::Sext, own, fits)
+                });
+                g.splat(x, lanes)
+            })
+        });
+        let c = self.vec(b.index).into_iter().map(|x| {
+            let c = self.ins(Inst::Cmp(b.cc, x, limit));
+            real.map_or(c, |real| self.ins(Inst::Bin(BinOp::And, c, real)))
+        }).collect();
         (ty.scalar_bytes(), c)
     }
 

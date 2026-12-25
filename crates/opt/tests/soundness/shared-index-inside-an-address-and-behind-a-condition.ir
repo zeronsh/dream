@@ -1,0 +1,57 @@
+func @f(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i32 0
+  jump b1(v2, v4)
+b1(v5: i64, v6: i32):
+  v7 = lshr v5, v3
+  v8 = addr v0 + v7 * 8
+  v9 = addr v8 + v5 * 4
+  v10 = load.i32 v9 + 0 align 4
+  v11 = xor v6, v10
+  v12 = add v5, v3
+  v13 = cmp.ult v12, v1
+  br v13, b1(v12, v11), b2
+b2:
+  v14 = zext.i64 v11
+  ret v14
+}
+
+func @g(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i32 0
+  v5 = iconst.i32 2
+  jump b1(v2, v4)
+b1(v6: i64, v7: i32):
+  v8 = addr v0 + v6 * 4
+  v9 = load.i32 v8 + 256 align 4
+  v10 = cmp.ugt v9, v5
+  br v10, b2, b3(v7)
+b2:
+  v11 = lshr v6, v3
+  v12 = addr v0 + v11 * 4
+  v13 = load.i32 v12 + 0 align 4
+  v14 = add v7, v13
+  jump b3(v14)
+b3(v15: i32):
+  v16 = add v6, v3
+  v17 = cmp.ult v16, v1
+  br v17, b1(v16, v15), b4
+b4:
+  v18 = zext.i64 v15
+  ret v18
+}
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 61
+  v2 = call @f(v0, v1)
+  v3 = call @g(v0, v1)
+  v4 = iconst.i64 32
+  v5 = shl v2, v4
+  v6 = xor v5, v3
+  ret v6
+}
