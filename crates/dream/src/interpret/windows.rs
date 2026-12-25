@@ -62,6 +62,9 @@ pub fn random(into: &mut [u8]) -> Result<usize> {
     unsafe { ProcessPrng(into.as_mut_ptr(), into.len()) };
     Ok(into.len())
 }
+pub fn inside<R>(_: i64, _: impl FnOnce() -> R) -> Option<R> {
+    None
+}
 pub fn number_in(_: &DirEntry) -> u64 {
     1
 }

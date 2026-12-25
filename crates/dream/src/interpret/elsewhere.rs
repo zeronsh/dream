@@ -78,8 +78,12 @@ fn with_file(fd: i64, act: impl FnOnce(&mut File) -> Result<u64>) -> i64 {
     if fd as i32 >= 0 { number(act(&mut ManuallyDrop::new(from_number(fd as i32)))) } else { BAD_FILE }
 }
 
+fn name_at(at: i64) -> PathBuf {
+    path_of(unsafe { CStr::from_ptr(at as *const _) }.to_bytes())
+}
+
 fn path_at(folder: i64, at: i64) -> Option<PathBuf> {
-    let name = path_of(unsafe { CStr::from_ptr(at as *const _) }.to_bytes());
+    let name = name_at(at);
     if folder as i32 as i64 == HERE || name.is_absolute() {
         return Some(name);
     }
@@ -91,7 +95,7 @@ fn put<const N: usize>(at: i64, words: [u64; N]) -> u64 {
     0
 }
 
-fn open(path: PathBuf, flags: i64, mode: i64) -> i64 {
+fn open(path: PathBuf, whole: PathBuf, flags: i64, mode: i64) -> i64 {
     let has = |bit: i64| flags & bit != 0;
     if has(0o200000) && path.metadata().is_ok_and(|m| !m.is_dir()) {
         return NOT_A_FOLDER;
@@ -108,7 +112,7 @@ fn open(path: PathBuf, flags: i64, mode: i64) -> i64 {
         Ok((is_folder, file)) => {
             let fd = to_number(file);
             if is_folder {
-                FOLDERS.lock().unwrap().insert(fd, Folder { path, left: None });
+                FOLDERS.lock().unwrap().insert(fd, Folder { path: whole, left: None });
             }
             fd
         }
@@ -121,7 +125,7 @@ fn entries(fd: i64, into: i64, size: usize) -> i64 {
     let Some(folder) = folders.get_mut(&fd) else { return NOT_A_FOLDER };
     let left = match &mut folder.left {
         Some(left) => left,
-        none => match folder.path.read_dir() {
+        none => match inside(fd, || Path::new(".").read_dir()).unwrap_or_else(|| folder.path.read_dir()) {
             Ok(all) => none.insert(all.peekable()),
             Err(e) => return on_linux(e),
         },
@@ -185,7 +189,7 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
     let filled = |at: i64, len: i64| unsafe { std::slice::from_raw_parts_mut(at as *mut u8, len as usize) };
     let there = |folder: i64, at: i64, act: &dyn Fn(PathBuf) -> i64| {
         let Some(path) = path_at(folder, at) else { return BAD_FILE };
-        match act(path.clone()) {
+        match inside(folder, || act(name_at(at))).unwrap_or_else(|| act(path.clone())) {
             NOT_FOUND if cfg!(windows) && path.ancestors().skip(1).any(Path::is_file) => NOT_A_FOLDER,
             r => r,
         }
@@ -218,7 +222,7 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
             FOLDERS.lock().unwrap().remove(&a);
             number(close_number(a as i32).map(|()| 0))
         }
-        OPENAT => there(a, b, &|p| open(p, c, d)),
+        OPENAT => there(a, b, &|p| open(p, path_at(a, b).unwrap_or_default(), c, d)),
         NEWFSTATAT => there(a, b, &|p| number(description(&p, d & NOT_THROUGH_LINKS == 0).map(|d| put(c, d)))),
         UNLINK => there(HERE, a, &|p| match number(std::fs::remove_file(&p).map(|()| 0)) {
             NOT_PERMITTED | NOT_ALLOWED if p.symlink_metadata().is_ok_and(|m| m.is_dir()) => IS_A_FOLDER,

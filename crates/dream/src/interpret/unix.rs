@@ -10,6 +10,22 @@ pub use std::os::unix::fs::FileExt as Positioned;
 
 unsafe extern "C" {
     fn close(fd: i32) -> i32;
+    #[cfg(target_os = "macos")]
+    fn pthread_fchdir_np(fd: i32) -> i32;
+}
+
+#[cfg(target_os = "macos")]
+pub fn inside<R>(folder: i64, act: impl FnOnce() -> R) -> Option<R> {
+    if (folder as i32) < 0 || unsafe { pthread_fchdir_np(folder as i32) } != 0 {
+        return None;
+    }
+    let done = act();
+    unsafe { pthread_fchdir_np(-1) };
+    Some(done)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn inside<R>(_: i64, _: impl FnOnce() -> R) -> Option<R> {
+    None
 }
 
 pub fn from_number(fd: i32) -> File {
