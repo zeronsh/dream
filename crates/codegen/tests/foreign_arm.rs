@@ -258,7 +258,8 @@ fn agrees_in_all_mixtures(text: &str) {
 fn what_lies_packed_on_the_stack_is_read_as_it_was_written() {
     let types = ["i8", "i16", "i8", "i32", "f32", "i8", "f64", "b1", "i64", "i16", "f32x2", "i8", "i32x4", "i8", "i32"];
     let bytes = |t: &str| [("i8", 1), ("b1", 1), ("i16", 2), ("i32", 4), ("f32", 4), ("i32x4", 16)].iter().find(|x| x.0 == t).map_or(8, |x| x.1);
-    for conv in ["apple", "aapcs"] {
+    let all = if cfg!(target_os = "macos") { &["apple"][..] } else { &["apple", "aapcs"] };
+    for &conv in all {
         let align = |t: &str| if conv == "apple" { bytes(t) } else { bytes(t).max(8) };
         let onstack: Vec<String> = types.iter().enumerate().map(|(k, t)| format!("v30{k}: {t} onstack align {}", align(t))).collect();
         let names = |shift: usize| (0..types.len()).map(|k| if types[k] == "i8" { [0, 2, 5, 11, 13][([0, 2, 5, 11, 13].iter().position(|x| *x == k).unwrap() + shift) % 5] } else { k }).map(|k| format!("v30{k}")).collect::<Vec<_>>().join(", ");

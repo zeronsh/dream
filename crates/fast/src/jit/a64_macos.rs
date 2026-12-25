@@ -1,5 +1,5 @@
 use super::{FIRST_MISSING_CALL, NO_SUCH_CALL, SIGALRM, Shape, TRAP, hold_system_calls};
-use dream_ir::Conv;
+use dream_ir::{Conv, THREAD_BLOCK_WORDS};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -58,6 +58,8 @@ pub fn map_between_guards(room: usize) -> usize {
     base
 }
 
+static BLOCK_OF_A_STRANGER: [u64; THREAD_BLOCK_WORDS] = [0; THREAD_BLOCK_WORDS];
+
 pub fn enter_as(block: *const u64) -> *const u64 {
     let key = thread_key();
     unsafe {
@@ -67,7 +69,11 @@ pub fn enter_as(block: *const u64) -> *const u64 {
     }
 }
 pub fn thread_slot(_: Conv) -> u64 {
-    thread_key() as u64 * 8
+    let key = thread_key();
+    if unsafe { pthread_getspecific(key) }.is_null() {
+        enter_as((&raw const BLOCK_OF_A_STRANGER).cast());
+    }
+    key as u64 * 8
 }
 fn thread_key() -> usize {
     static KEY: OnceLock<usize> = OnceLock::new();

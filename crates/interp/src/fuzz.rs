@@ -193,6 +193,7 @@ pub struct Case {
 
 pub const MEM_SIZE: usize = 1024;
 pub const MEM_ALIGN: u32 = 32;
+const OF_C_ON_ARM: Conv = if cfg!(target_os = "macos") { Conv::Apple } else { Conv::Aapcs };
 const INPUT: u32 = 256;
 
 #[derive(Clone, Copy, Debug)]
@@ -1918,7 +1919,7 @@ impl Gen<'_> {
             }
         }
         if self.c.long_signatures && self.r.chance(35) && of_c(&sig) {
-            sig.conv = self.r.pick(if is(Family::A64) { &[Conv::Aapcs, Conv::Apple] } else { &[Conv::SysV, Conv::SysV, Conv::SysV, Conv::Win64][..] });
+            sig.conv = self.r.pick(if is(Family::A64) { &[OF_C_ON_ARM, Conv::Apple] } else { &[Conv::SysV, Conv::SysV, Conv::SysV, Conv::Win64][..] });
         }
         let id = self.m.declare(format!("f{}", self.protos.len()), sig.clone(), FuncAttrs::default());
         self.reset(sig.clone());
