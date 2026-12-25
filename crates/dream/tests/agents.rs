@@ -198,6 +198,7 @@ fn signatures_are_shown_by_name_and_by_words() {
     let names: Vec<&str> = all.lines().skip(1).filter_map(|l| l.split_once(": ")).filter(|(module, _)| *module == "main" || module.starts_with("std.")).flat_map(|(_, names)| names.split(' ')).map(|n| n.trim_end_matches('*')).collect();
     assert!(names.len() > 100);
     of(&[&["api"][..], &names[..]].concat());
+    assert!(of(&["api", "std.cpu.pause"]).starts_with("fn pause()") && of(&["api", "std.c.landing"]).starts_with("fn landing<R>"));
     let o = dream(&dir, &["api", "Vec.pusj"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("there is no `Vec.pusj`; did you mean `push`?"), "{}", stderr(&o));

@@ -1,5 +1,6 @@
 use crate::cli::Options;
 use crate::frontend::Checked;
+use crate::packages;
 use dream_ast::{Ast, ItemKind, UseTree};
 use dream_base::{FxHashMap, FxHashSet, similar::Closest};
 use dream_index::Index;
@@ -26,6 +27,7 @@ const SAME: &[&[&str]] = &[
     &["dict", "hashmap", "map", "dictionary"],
     &["parallel", "par", "thread", "threads", "cores", "concurrent"],
     &["random", "rand"],
+    &["mutex", "lock"],
     &["heap", "priority", "queue"],
     &["exit", "status", "quit"],
     &["environment", "env", "variable"],
@@ -57,6 +59,7 @@ struct Api<'a> {
     ix: Index<'a>,
     in_scope: FxHashSet<String>,
     lent_by: FxHashMap<DefId, DefId>,
+    also_at: FxHashMap<String, String>,
 }
 
 fn words(name: &str) -> Vec<String> {
@@ -80,7 +83,7 @@ fn words(name: &str) -> Vec<String> {
 
 impl<'a> Api<'a> {
     fn new(ix: Index<'a>) -> Api<'a> {
-        let (mut in_scope, mut lent_by) = (FxHashSet::default(), FxHashMap::default());
+        let (mut in_scope, mut lent_by, mut also_at) = (FxHashSet::default(), FxHashMap::default(), FxHashMap::default());
         for ast in ix.asts {
             let module = &ix.sources.file(ast.file()).module;
             let is_prelude = module == "std.prelude";
@@ -91,6 +94,7 @@ impl<'a> Api<'a> {
                 let ItemKind::Use(tree) = &item.kind else { continue };
                 let mut found = vec![];
                 leaves(ast, tree, "", &mut found);
+                also_at.extend(found.iter().map(|f| (format!("{module}.{}", f.1), f.0.clone())));
                 if is_prelude {
                     in_scope.extend(found.into_iter().map(|f| f.1));
                 } else if let Some(home) = ix.module(module) {
@@ -99,7 +103,7 @@ impl<'a> Api<'a> {
                 }
             }
         }
-        Api { ix, in_scope, lent_by }
+        Api { ix, in_scope, lent_by, also_at }
     }
 
     fn module_of(&self, mut d: DefId) -> DefId {
@@ -122,6 +126,10 @@ impl<'a> Api<'a> {
         let module = self.module_name(d);
         if WITHIN_THE_COMPILER.contains(&module.as_str()) || def.name.as_str().contains('#') {
             return false;
+        }
+        let packages = &self.ix.sources.packages;
+        if let Some(m) = packages.member_of(&module).filter(|m| !m.is_ours) {
+            return self.ix.is_public(d) && (module == m.global || m.shows(&module));
         }
         self.ix.is_user(d) || self.ix.is_public(d) && self.owner(d).is_none_or(|o| self.ix.program.defs[o].kind != DefKind::Module && !self.ix.program.defs[o].internal)
     }
@@ -353,6 +361,11 @@ impl<'a> Api<'a> {
         }
         let mut shown: Vec<String> = found.into_iter().map(|d| self.describe(d)).collect();
         shown.dedup();
+        if shown.is_empty()
+            && let Some(home) = self.also_at.get(name).filter(|h| *h != name)
+        {
+            return self.look_up(home);
+        }
         Some(shown.concat()).filter(|s| !s.is_empty())
     }
 }
@@ -380,6 +393,9 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         }
     }
     let Some(name) = missing.first() else { return Ok(ExitCode::SUCCESS) };
+    if let Some(package) = packages::OFFICIAL.iter().find(|p| Some(p.name) == name.split('.').next()) {
+        return Err(format!("`{0}` is a package that comes with the compiler, and this program does not list it: `dream add {0}`", package.name));
+    }
     let last = name.rsplit('.').next().unwrap_or(name);
     let mut closest = Closest::new(last);
     api.all().iter().for_each(|d| closest.offer(api.ix.program.defs[*d].name));

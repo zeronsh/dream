@@ -146,6 +146,19 @@ fn a_package_from_git_is_fetched_once_and_held_by_its_content() {
 }
 
 #[test]
+fn what_a_package_offers_is_shown_before_the_program_uses_it() {
+    let p = Place::new("offered");
+    p.write("app/src/main.dream", "fn main() {}\n");
+    p.fails("app", &["api", "terminal"], &["`terminal` is a package that comes with the compiler", "`dream add terminal`"]);
+    p.succeeds("app", &["add", "terminal"]);
+    let said = p.succeeds("app", &["api", "terminal", "Terminal"]);
+    assert!(said.contains("service Terminal") && said.contains("fn take_over() fails IoError") && !said.contains("next_key"), "{said}");
+    p.write("app/src/main.dream", "use terminal.next_key\n\nfn main() {}\n");
+    let said = p.fails("app", &["check"], &["E0103", "`next_key` is private to module `terminal`"]);
+    assert!(!said.contains("add `pub`"), "{said}");
+}
+
+#[test]
 fn a_package_shows_only_its_public_modules_and_sees_only_what_it_lists() {
     let p = Place::new("seen");
     p.package("json", "1.0.0", "", &[("src/json.dream", "pub fn four() -> i64 { 4 }\n"), ("src/json/raw.dream", "pub fn twice(n: i64) -> i64 { n +% n }\n")]);

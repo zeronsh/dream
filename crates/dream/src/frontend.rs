@@ -83,10 +83,14 @@ impl Checked {
 
     pub fn program_or_std(o: &Options) -> Result<Checked, String> {
         if let Some(merged) = space::all_of(o)? {
-            return Checked::of_all(o, merged, false);
+            return Checked::of_all(o, merged, true);
         }
         let is_of_nothing = o.inputs.is_empty() && !["src/main.dream", "main.dream"].iter().any(|p| Path::new(p).is_file()) && packages::root_module(Path::new("")).is_ok_and(|r| r.is_none());
-        if is_of_nothing { Checked::std() } else { Checked::alone(o) }
+        if is_of_nothing {
+            return Checked::std();
+        }
+        let project = Project::locate(o)?;
+        Checked::of(o, &project, &project.files(o)?, true)
     }
 
     pub fn sources(&self) -> &SourceMap {
