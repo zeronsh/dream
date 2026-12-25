@@ -242,24 +242,37 @@ pub fn retrying(attempt: fn() -> isize) -> usize
 fn run(request: Request) -> usize
     fails IoError
 {
-    let done = attempt(request)
+    let done = first_attempt(request)
     if done < 0 { return run_when_ready(request.again(), done)? }
     done as usize
 }
+
+@inline
+fn first_attempt(request: Request) -> isize {
+    loop {
+        if !works_alone() { return sys.INTERRUPTED }
+        let done = request.directly()
+        if done != sys.INTERRUPTED { return done }
+    }
+}
+
+@cold
+@noinline
+fn attempt_slowly(request: Request) -> isize { attempt(request) }
 
 @cold
 @noinline
 fn run_when_ready(request: Request, failed: isize) -> usize
     fails IoError
 {
-    var done = failed
+    var done = if failed == sys.INTERRUPTED { attempt_slowly(request) } else { failed }
     while done == sys.again() && request.waits_for_others() {
         if works_alone() {
             sys.wait_until_ready(request.fd as usize, request.code == WRITE)
         } else {
             wait_beside_tasks(request.fd, request.code == WRITE)?
         }
-        done = attempt(request)
+        done = attempt_slowly(request)
     }
     check(done)?
 }

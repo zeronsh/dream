@@ -2770,7 +2770,7 @@ pub fn rename_to_free(from: usize, to: usize) -> isize {
         if on_wasm() || result != -22 && result != -38 && result != -95 { return result }
         let named = linux(265, HERE, from, HERE, to, 0, 0)
         if named == ALREADY_THERE { return named }
-        if named < 0 { return if is_folder(from) { rename_folder(from, to) } else { result } }
+        if named < 0 { return rename_folder(from, to, result) }
         let removed = remove(from)
         if removed < 0 { remove(to) }
         removed
@@ -2778,7 +2778,8 @@ pub fn rename_to_free(from: usize, to: usize) -> isize {
 }
 
 @cold
-fn rename_folder(from: usize, to: usize) -> isize {
+fn rename_folder(from: usize, to: usize, refused: isize) -> isize {
+    if !is_folder(from) { return refused }
     const NOT_EMPTY: isize = -39
     let made = create_folder(to, 0o700)
     if made < 0 { return made }
