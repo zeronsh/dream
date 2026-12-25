@@ -1,4 +1,4 @@
-use dream_base::written::base_name;
+use dream_base::written::{ONLY_NAMED, TAKEN_BY, as_written, base_name, names_without_right};
 use crate::value::IntTy;
 use crate::world::{Def, ModId, World};
 use dream_ast::*;
@@ -13,6 +13,7 @@ pub struct Marks<'m> {
 }
 impl Marks<'_> {
     fn get(&self, s: Symbol) -> Option<(Symbol, ModId)> {
+        let s = as_written(s);
         match self.here.get(&s) {
             None if !self.before.is_empty() => self.before.get(&s).copied(),
             found => found.copied(),
@@ -45,7 +46,8 @@ sizes! { items exprs pats tys stmts segs generic_params args params fields varia
 pub struct Names {
     pub bound: FxHashSet<Symbol>,
     pub imports: FxHashMap<Symbol, Vec<Symbol>>,
-    settled: FxHashMap<(Symbol, ModId), Symbol>,
+    settled: FxHashMap<(Symbol, ModId, bool), Symbol>,
+    pub places: FxHashMap<Symbol, dream_base::Span>,
     asked: FxHashSet<Symbol>,
     in_patterns: FxHashSet<Symbol>,
     pub looked_up: FxHashSet<Symbol>,
@@ -56,6 +58,7 @@ pub struct Settler<'s, 'w> {
     pub marks: Marks<'s>,
     pub names: &'s mut Names,
     pub call: ModId,
+    pub site: dream_base::Span,
     pub diags: Vec<Diag>,
 }
 
@@ -65,6 +68,11 @@ impl Settler<'_, '_> {
         if !toks.iter().any(|t| t.kind == TokenKind::Ident && self.marks.has(t.sym())) {
             return;
         }
+        let was_taken = toks.iter().any(|t| t.kind == TokenKind::Ident && as_written(t.sym()) != t.sym());
+        if was_taken {
+            bind_as_written(ast, from);
+        }
+        let toks = &ast.tokens[from.tokens..];
         let mut local: FxHashSet<ItemId> = Default::default();
         for s in &ast.stmts.raw[from.stmts..] {
             if let StmtKind::Item(i) = s.kind {
@@ -125,9 +133,14 @@ impl Settler<'_, '_> {
             paths.chain(pats).chain(tys).chain(items).map(|p| p.segs.start).collect()
         };
         for i in from.segs..ast.segs.raw.len() {
-            let name = ast.segs.raw[i].name;
+            let mut name = ast.segs.raw[i].name;
             if !self.marks.has(name.sym) {
                 continue;
+            }
+            let written = as_written(name.sym);
+            if self.names.bound.contains(&written) || plain.contains(&written) {
+                name.sym = written;
+                ast.segs.raw[i].name = name;
             }
             if self.names.bound.contains(&name.sym) {
                 if made.contains(&name.sym) {
@@ -199,10 +212,14 @@ impl Settler<'_, '_> {
             let ExprKind::Quote(range) = e.kind else { continue };
             for i in range.range() {
                 let t = ast.tokens[i];
-                if t.kind != TokenKind::Ident || self.names.bound.contains(&t.sym()) {
+                if t.kind != TokenKind::Ident {
                     continue;
                 }
-                let Some((base, home)) = self.origin(t.sym()) else { continue };
+                if self.names.bound.contains(&as_written(t.sym())) {
+                    ast.tokens[i].val = as_written(t.sym()).0;
+                    continue;
+                }
+                let Some((base, home, right)) = self.origin(t.sym()) else { continue };
                 let before = ast.tokens[i - 1].kind;
                 let is_macro = before == TokenKind::At && !dream_ast::attribute::is_of_the_language(base) || ast.tokens.get(i + 1).is_some_and(|n| n.kind == TokenKind::Bang && !n.ws);
                 let known = match before {
@@ -210,13 +227,17 @@ impl Settler<'_, '_> {
                     _ if is_macro => self.world.find_macro(home, base).is_some(),
                     _ => !primitive(base.as_str()) && self.world.lookup(home, base).is_some(),
                 };
-                ast.tokens[i].val = if known { self.at_home(base, home) } else { base }.0;
+                ast.tokens[i].val = if known { self.at_home(base, home, right) } else { base }.0;
             }
         }
     }
-    fn origin(&self, s: Symbol) -> Option<(Symbol, ModId)> {
+    fn origin(&self, s: Symbol) -> Option<(Symbol, ModId, bool)> {
         let (base, home) = self.marks.get(s)?;
-        Some(self.world.alias(base).unwrap_or((base, home)))
+        let had_right = !names_without_right(base);
+        let (base, home) = self.world.alias(base).unwrap_or((base, home));
+        let takers = s.as_str().split(TAKEN_BY).skip(1);
+        let right = had_right && takers.filter_map(|by| by.parse().ok()).all(|by| self.world.are_of_one_house(ModId(by), home));
+        Some((base, home, right))
     }
     fn bind(&mut self, s: Symbol) {
         if self.marks.has(s) {
@@ -234,7 +255,7 @@ impl Settler<'_, '_> {
         if !self.names.asked.insert(name) {
             return;
         }
-        let Some((base, home)) = self.origin(name) else { return };
+        let Some((base, home, _)) = self.origin(name) else { return };
         if !self.world.is_new(home) {
             self.names.looked_up.insert(base);
         }
@@ -246,19 +267,20 @@ impl Settler<'_, '_> {
         }
     }
     fn macro_name(&self, s: Symbol) -> Symbol {
-        let Some((base, home)) = self.origin(s) else { return s };
-        if self.world.find_macro(home, base).is_some() { self.at_home(base, home) } else { base }
+        let Some((base, home, right)) = self.origin(s) else { return s };
+        if self.world.find_macro(home, base).is_some() { self.at_home(base, home, right) } else { base }
     }
-    fn at_home(&self, base: Symbol, home: ModId) -> Symbol {
-        Symbol::intern(&format!("{base}#{}", self.world.module(home).name))
+    fn at_home(&self, base: Symbol, home: ModId, right: bool) -> Symbol {
+        let home = &self.world.module(home).name;
+        Symbol::intern(&if right { format!("{base}#{home}") } else { format!("{base}#{ONLY_NAMED}{home}") })
     }
     fn is_guarded(&self, def: Def) -> bool {
         let Def::Item(r) = def else { return false };
         self.world.is_guarded(r)
     }
     fn free(&mut self, name: Ident) -> Symbol {
-        let Some((base, home)) = self.origin(name.sym) else { return name.sym };
-        if let Some(s) = self.names.settled.get(&(base, home)) {
+        let Some((base, home, right)) = self.origin(name.sym) else { return name.sym };
+        if let Some(s) = self.names.settled.get(&(base, home, right)) {
             return *s;
         }
         let text = base.as_str();
@@ -279,26 +301,49 @@ impl Settler<'_, '_> {
             return base;
         };
         if !lower && !self.is_guarded(def) && self.world.lookup(self.call, base) == Some(def) {
-            self.names.settled.insert((base, home), base);
+            self.names.settled.insert((base, home, right), base);
             return base;
         }
-        let alias = self.at_home(base, home);
-        self.names.settled.insert((base, home), alias);
+        let alias = self.at_home(base, home, right);
+        self.names.settled.insert((base, home, right), alias);
+        if !right {
+            self.names.places.insert(alias, self.site);
+        }
         self.names.imports.entry(alias).or_insert_with(|| self.world.path_of(def));
         alias
     }
+}
+
+fn bind_as_written(ast: &mut Ast, from: &Sizes) {
+    let written = |n: &mut Ident| n.sym = as_written(n.sym);
+    ast.pats.raw[from.pats..].iter_mut().for_each(|p| {
+        if let PatKind::Bind { name, .. } = &mut p.kind {
+            written(name);
+        }
+    });
+    ast.exprs.raw[from.exprs..].iter_mut().for_each(|e| {
+        if let ExprKind::Quant { var, .. } = &mut e.kind {
+            written(var);
+        }
+    });
+    ast.items.raw[from.items..].iter_mut().for_each(|x| written(&mut x.name));
+    ast.params.raw[from.params..].iter_mut().for_each(|x| written(&mut x.name));
+    ast.fn_ty_params.raw[from.fn_ty_params..].iter_mut().for_each(|x| written(&mut x.name));
+    ast.generic_params.raw[from.generic_params..].iter_mut().for_each(|x| written(&mut x.name));
+    ast.idents.raw[from.idents..].iter_mut().for_each(written);
 }
 
 fn primitive(s: &str) -> bool {
     IntTy::named(s).is_some() || matches!(s, "f32" | "f64" | "bool" | "char" | "str" | "never" | "ptr" | "_")
 }
 
-pub fn import_items(ast: &mut Ast, imports: &FxHashMap<Symbol, Vec<Symbol>>, done: &mut FxHashSet<Symbol>) {
-    let mut fresh: Vec<_> = imports.iter().filter(|(a, _)| !done.contains(a)).collect();
+pub fn import_items(ast: &mut Ast, names: &Names, done: &mut FxHashSet<Symbol>) {
+    let mut fresh: Vec<_> = names.imports.iter().filter(|(a, _)| !done.contains(a)).collect();
     fresh.sort_by_key(|(a, _)| a.as_str());
     for (alias, path) in fresh {
         done.insert(*alias);
-        let ident = |s: Symbol| Ident { sym: s, span: dream_base::Span::NONE };
+        let at = names.places.get(alias).copied().unwrap_or(dream_base::Span::NONE);
+        let ident = |s: Symbol| Ident { sym: s, span: at };
         let path = ast.idents.extend(path.iter().map(|s| ident(*s)));
         let tree = UseTree { path, alias: ident(*alias), children: dream_base::List::EMPTY, braced: false };
         let item = Item { kind: ItemKind::Use(tree), name: ident(sym::EMPTY), span: dream_base::Span::NONE, is_pub: false, attrs: dream_base::List::EMPTY, tokens: TokenRange::default() };

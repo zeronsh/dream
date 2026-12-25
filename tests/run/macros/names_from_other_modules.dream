@@ -1,0 +1,60 @@
+use std.macros.{Code, Item, MacroError, Module, Tokens}
+use std.shader
+
+fn hidden(n: i64) -> i64 { n + 1 }
+
+macro all(input: Tokens) -> Code {
+    let found: Vec<Code> =
+        Module.here().items().iter().filter(|i| i.name == "hidden").map(|i| i.path).collect()
+    quote { [$(found.join(", "))] }
+}
+
+macro largest(input: Tokens) -> Code {
+    for i in Module.named("std.num").unwrap().items() { if i.name == "max" { return i.path } }
+    Code.empty()
+}
+
+macro same(input: Tokens) -> Code { quote { $input } }
+
+macro first(input: Tokens) -> Code { quote { $(input[0]) } }
+
+macro nested(input: Tokens) -> Code {
+    quote { {
+            let a = hidden(3)
+            let b = same!{ a + hidden(a) }
+            let c = same!{ (|x: i64| x * 2)(b) }
+            first!{ c + a }
+        } }
+}
+
+macro twice(args: Tokens, item: Item) -> Item {
+    let name = Code.ident("{item.name}_twice")
+    let given = item.params[0]
+    let ty = given.ty.unwrap()
+    item.beside(quote {
+        fn $name($(Code.ident(given.name)): $ty) -> $(item.result.unwrap()) {
+            $(item.path)($args) + $(item.path)($args)
+        }
+    })
+}
+
+macro makes(input: Tokens) -> Code {
+    quote {
+        @twice(4)
+        fn made(n: i64) -> i64 { hidden(n) }
+    }
+}
+
+makes! {}
+
+@shader.kernel(4)
+fn ones(at: shader.At, mut out: u32) { out = at.index }
+
+fn main()
+    needs Out
+{
+    let functions = all!{}
+    Out.println("{(functions[0])(1)}")
+    Out.println("{nested!{}}")
+    Out.println("{made_twice(4)}")
+}

@@ -3,6 +3,7 @@ use crate::cx::*;
 use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_base::packages::Reach;
+use dream_base::written::names_without_right;
 use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, SYSTEMS, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
@@ -558,8 +559,10 @@ impl<'a> Collector<'a> {
         if cx.asks(first) {
             cx.offer(Place::Import, cx.root_modules(home));
         }
-        let is_made = u.tree.alias.sym.as_str().contains('#');
-        let reach = if is_made { Reach::Module(first.sym.as_str().into()) } else { cx.reach(home, first.sym) };
+        let is_named = u.tree.alias.sym.as_str().contains('#');
+        let is_made = is_named && !names_without_right(u.tree.alias.sym);
+        let is_shown = |m: DefId| m == home || is_made || is_named && !cx.trusts(m) && !cx.in_std(m) && (!cx.in_package(m) || cx.package_of(m) == cx.package_of(home));
+        let reach = if is_named { Reach::Module(first.sym.as_str().into()) } else { cx.reach(home, first.sym) };
         let known = match reach {
             Reach::Module(global) => cx.modules.get(&Symbol::intern(&global)),
             Reach::Unlisted(m) => return Err(Some(Diag::error("E0101", first.span, format!("this program does not list the package `{}`", m.name)).note(format!("it is only in the program since another package uses it: `dream add {}` lists it too", m.name)))),
@@ -610,7 +613,7 @@ impl<'a> Collector<'a> {
             }
             let early = ask(scope, seg.sym);
             let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
-            let n = if cur == home || is_made { all } else { all.only_exported() };
+            let n = if is_shown(cur) { all } else { all.only_exported() };
             if n.module.is_some()
                 && !is_made
                 && let Some(d) = cx.hidden_module(home, n.module, *seg)

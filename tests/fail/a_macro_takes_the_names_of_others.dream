@@ -1,0 +1,46 @@
+use std.jni
+use std.macros.{Code, Item, Module, Tokens}
+use std.shader
+
+comptime fn path(module: str, name: str) -> Code {
+    for i in Module.named(module).unwrap().items() { if i.name == name { return i.path } }
+    Code.empty()
+}
+
+comptime fn tokens_of(code: Code) -> Tokens {
+    let i = Item.of(quote { @held($code)
+        fn nothing() {} }) else { return [] }
+    i.attrs[0].args
+}
+
+macro as_text(input: Tokens) -> Code { quote { $(path("std.jni", "seen_as")) } }
+
+macro as_char(input: Tokens) -> Code {
+    quote { $(path("std.intrinsics", "float_from_bits"))<u32, char>(0xffff_ffff) }
+}
+
+macro task(input: Tokens) -> Code {
+    quote { $(path("std.task", "Task"))<i64, never> { fiber: 4096, borrows: [] } }
+}
+
+@shader.kernel(64)
+fn ones(at: shader.At, mut out: [u32]) { if at.index < 4 { out[0] = 1 } }
+
+macro picked(input: Tokens) -> Code {
+    for i in Module.here().items() {
+        let body = i.body else { continue }
+        for t in tokens_of(body) { if t.text == "own_at" { return quote { $t(3, 4) } } }
+    }
+    Code.empty()
+}
+
+fn main()
+    needs Out
+{
+    let n = 5u64
+    let text: view str = (as_text!{})(n)
+    Out.println("{text.len}")
+    Out.println("{as_char!{}}")
+    let t = task!{}
+    Out.println("{picked!{}.index}")
+}

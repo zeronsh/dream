@@ -1,5 +1,6 @@
 use crate::value::AdtId;
 use dream_base::packages::Reach;
+use dream_base::written::ONLY_NAMED;
 use dream_ast::*;
 use dream_base::{FxHashMap, FxHashSet, List, SourceMap, Symbol, sym};
 use std::sync::Mutex;
@@ -228,6 +229,10 @@ impl<'a> World<'a> {
     pub fn module_named(&self, name: &str) -> Option<ModId> {
         self.old.by_name.get(name).or_else(|| self.new.by_name.get(name)).copied()
     }
+    pub fn are_of_one_house(&self, a: ModId, b: ModId) -> bool {
+        let (packages, x, y) = (&self.sm.packages, &self.module(a).name[..], &self.module(b).name[..]);
+        a == b || x.starts_with("std.") && y.starts_with("std.") || packages.package_of(x).is_some_and(|p| packages.package_of(y) == Some(p))
+    }
     pub fn module_that_derives(&self, from: ModId, derive: Symbol, shown: Symbol) -> Option<String> {
         let (packages, home) = (&self.sm.packages, &self.module(from).name[..]);
         let mut all: Vec<&str> = self.old.modules.iter().chain(&self.new.modules).filter(|m| (m.items.contains_key(&shown) || m.uses.contains_key(&shown)) && m.items.get(&derive).is_some_and(|r| self.item(*r).is_pub)).map(|m| &m.name[..]).collect();
@@ -376,7 +381,7 @@ impl<'a> World<'a> {
     }
     pub fn alias(&self, name: Symbol) -> Option<(Symbol, ModId)> {
         let (base, home) = name.as_str().split_once('#')?;
-        Some((Symbol::intern(base), self.module_named(home)?))
+        Some((Symbol::intern(base), self.module_named(home.trim_start_matches(ONLY_NAMED))?))
     }
     fn lookup_depth(&self, m: ModId, name: Symbol, depth: u32, outer: bool) -> Option<Def> {
         if depth > 16 {
