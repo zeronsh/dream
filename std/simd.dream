@@ -1,13 +1,13 @@
 use std.cpu.likely
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
-    ctz, popcnt, ptr_cast, prim_abs, prim_ceil, prim_floor, prim_round, prim_sqrt, prim_trunc,
-    ptr_to_int, simd_add, simd_add_sat, simd_and, simd_andnot, simd_cast, simd_div, simd_eq,
-    simd_extract, simd_fma, simd_gt, simd_high, simd_insert, simd_join, simd_load, simd_low,
-    simd_lt, simd_mask, simd_mask_wide, simd_max, simd_min, simd_mul, simd_mul_high, simd_narrow,
-    simd_neg, simd_or, simd_permute, simd_pick, simd_reduce_add, simd_reduce_max, simd_reduce_min,
-    simd_reinterpret, simd_select, simd_shl, simd_shr, simd_shuffle_bytes, simd_splat, simd_steps,
-    simd_store, simd_sub, simd_sub_sat, simd_xor, size_of, slice_ptr
+    ctz, for_size, popcnt, ptr_cast, prim_abs, prim_ceil, prim_floor, prim_round, prim_sqrt,
+    prim_trunc, ptr_to_int, simd_add, simd_add_sat, simd_and, simd_andnot, simd_cast, simd_div,
+    simd_eq, simd_extract, simd_fma, simd_gt, simd_high, simd_insert, simd_join, simd_load,
+    simd_low, simd_lt, simd_mask, simd_mask_wide, simd_max, simd_min, simd_mul, simd_mul_high,
+    simd_narrow, simd_neg, simd_or, simd_permute, simd_pick, simd_reduce_add, simd_reduce_max,
+    simd_reduce_min, simd_reinterpret, simd_select, simd_shl, simd_shr, simd_shuffle_bytes,
+    simd_splat, simd_steps, simd_store, simd_sub, simd_sub_sat, simd_xor, size_of, slice_ptr
 }
 use std.num.{Float, Int, Num}
 use std.traits.{Add, BitAnd, BitOr, BitXor, Copy, Div, Mul, Neg, Not, Shl, Shr, Sub}
@@ -533,7 +533,7 @@ pub fn scan(bytes: [u8], from: usize, wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) ->
         let hits = simd_mask(wide(simd_load<u8, 32>(p.add(i))))
         if hits != 0 { return i + ctz(hits) as usize }
         i += 32
-        if bytes.len - i >= 128 { i = pass_blocks(bytes, i, wide) }
+        if !for_size() && bytes.len - i >= 128 { i = pass_blocks(bytes, i, wide) }
     }
     while bytes.len - i >= 32
         invariant from <= i && i <= bytes.len
@@ -582,7 +582,7 @@ pub fn scan_back(bytes: [u8], wide: fn(Simd<u8, 32>) -> Simd<u8, 32>) -> usize
     let hits = simd_mask(wide(simd_load<u8, 32>(p.add(end - 32))))
     if hits != 0 { return end - hits.leading_zeros() as usize }
     end -= 32
-    if end >= 128 { end = pass_blocks_back(bytes, end, wide) }
+    if !for_size() && end >= 128 { end = pass_blocks_back(bytes, end, wide) }
     while end >= 32
         invariant end <= bytes.len
     {

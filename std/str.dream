@@ -322,7 +322,9 @@ fn rfind_in_long(bytes: [u8], wanted: [u8]) -> Option<usize>
     while end > 0
         invariant end <= last + 1
     {
-        if end >= 128 { end = pass_quiet_back(near, end, wanted[a], wanted[b], b - a) }
+        if !for_size() && end >= 128 {
+            end = pass_quiet_back(near, end, wanted[a], wanted[b], b - a)
+        }
         let i = if end >= 32 { end - 32 } else { 0 }
         var hits = pair_hits(near, i, b - a, wanted[a], wanted[b])
         if end < 32 { hits &= (1 << end as u32) - 1 }
@@ -431,7 +433,7 @@ fn pair_of(word: [u8], last: usize) -> (usize, usize)
     requires word.len > 0
     ensures result.0 <= result.1 && result.1 < word.len
 {
-    if word.len > 2 && last >= 256 { rarest_two(word) } else { (0, word.len - 1) }
+    if !for_size() && word.len > 2 && last >= 256 { rarest_two(word) } else { (0, word.len - 1) }
 }
 
 @noinline
@@ -465,7 +467,7 @@ fn find_in_long(bytes: [u8], wanted: [u8]) -> Option<usize>
     loop
         invariant i <= last
     {
-        if last - i >= 128 { i = pass_quiet(near, i, wanted[a], wanted[b], b - a) }
+        if !for_size() && last - i >= 128 { i = pass_quiet(near, i, wanted[a], wanted[b], b - a) }
         var fresh = u32.MAX
         if last - i < 31 {
             fresh = fresh << (31 - (last - i)) as u32
@@ -529,7 +531,7 @@ fn next_place(mut places: Places, bytes: [u8], wanted: [u8], pair: (usize, usize
             places.free = found + wanted.len
             return Some(found)
         }
-        if last - i >= 128 { i = pass_quiet(near, i, wanted[a], wanted[b], b - a) }
+        if !for_size() && last - i >= 128 { i = pass_quiet(near, i, wanted[a], wanted[b], b - a) }
         places.hits = pair_hits(near, i, b - a, wanted[a], wanted[b])
         places.at = i + 32
     }

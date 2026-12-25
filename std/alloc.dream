@@ -1637,13 +1637,16 @@ fn class_between(bytes: usize) -> usize {
 
 @inline
 fn size_class(size: usize, align: usize) -> usize {
-    if size <= 1024 && align <= 16 { return CLASSES_OF_SMALL[(size + 15) / 16] as usize }
+    if !for_size() && size <= 1024 && align <= 16 {
+        return CLASSES_OF_SMALL[(size + 15) / 16] as usize
+    }
     longer_class(size, align)
 }
 
 @noinline
 fn longer_class(size: usize, align: usize) -> usize {
     if align > 64 || size > LARGEST_IN_LISTS { return LARGE }
+    if for_size() && size == 0 && align <= 16 { return 0 }
     class_between(if align <= 16 { size } else { max(size, align).next_power_of_two() })
 }
 
