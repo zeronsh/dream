@@ -12,7 +12,7 @@ mod ways;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 65] = [
+pub const KINDS: [(&str, fn(&mut Text)); 69] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -78,6 +78,10 @@ pub const KINDS: [(&str, fn(&mut Text)); 65] = [
     ("taken", ways::taken),
     ("machines", ways::machines),
     ("lent", ways::lent),
+    ("crossed", ways::crossed),
+    ("turning", ways::turning),
+    ("beyond", ways::beyond),
+    ("known", ways::known),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -85,7 +89,8 @@ pub fn generate(seed: u64) -> Case {
     let kind = seed as usize % KINDS.len();
     let mut t = Text { r: r.clone(), globals: String::new(), out: String::new(), values: 0, blocks: 0 };
     KINDS[kind].1(&mut t);
-    let text = t.globals + &t.out;
+    let others = if Rng::new(seed ^ 0x6f74_6865).chance(40) { other_callers(&t.out) } else { String::new() };
+    let text = t.globals + &t.out + &others;
     let mut module = parse_module(&text).unwrap_or_else(|e| panic!("{}: {e}\n{text}", KINDS[kind].0));
     module.entry = module.find("main");
     let mut mem = vec![0u8; SIZE];
@@ -112,6 +117,23 @@ pub struct Text {
     out: String,
     values: u32,
     blocks: u32,
+}
+
+fn other_callers(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let Some((name, (params, rest))) = line.strip_prefix("func @").and_then(|l| l.split_once('(')).and_then(|(n, l)| Some((n, l.split_once(')')?))) else { continue };
+        let Some(ret) = rest.strip_prefix(" -> ").and_then(|r| r.split_whitespace().next()) else { continue };
+        if name == "main" || rest.contains(" fails ") || ret.ends_with(',') {
+            continue;
+        }
+        let types: Vec<&str> = params.split(", ").filter_map(|p| p.split_once(": ")?.1.split(' ').next()).collect();
+        let own: Vec<String> = types.iter().enumerate().map(|(k, ty)| format!("v{k}: {ty}")).collect();
+        let args: Vec<String> = (0..types.len()).map(|k| format!("v{k}")).collect();
+        let n = types.len();
+        writeln!(out, "func @other_{name}({}) -> {ret} export {{\nb0:\n  v{n} = call @{name}({})\n  ret v{n}\n}}", own.join(", "), args.join(", ")).unwrap();
+    }
+    out
 }
 
 fn bytes(ty: &str) -> usize {
