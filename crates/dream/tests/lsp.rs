@@ -1004,3 +1004,44 @@ fn a_module_that_exists_only_in_the_editor_is_seen_when_it_is_opened_and_missed_
     told(&mut c, "main.dream", |all| !all.is_empty());
     c.finish();
 }
+
+#[test]
+fn a_type_is_converted_only_where_a_value_of_it_stands() {
+    let mut c = Client::ready("parts", EVERYTHING);
+    let twice = "fn twice(f: fn(f64) -> usize, x: f64) -> usize { f(x) }\nfn down(x: usize) -> usize { x }\nfn main() {\n    let n = twice(down, 1.0)\n    assert n == 1\n}\n";
+    let either = "fn sum(p: (u8, i64)) -> bool {\n    match p {\n        (1, a) | (a, 2) => a > 6\n        _ => false\n    }\n}\nfn main() {\n    assert !sum((3, 3))\n}\n";
+    let value = "fn half(n: usize) -> usize { n / 2 }\nfn main() {\n    let n = 4u32\n    assert half(n) == 2\n}\n";
+    for (i, (text, wanted)) in [(twice, 0), (either, 0), (value, 1)].into_iter().enumerate() {
+        let name = format!("{i}.dream");
+        c.open(&name, text);
+        assert!(c.found(&name, 1).iter().any(|d| d.get("code").text() == Some("E0200")), "{name}");
+        let context = object(&[("diagnostics", Json::List(vec![]))]);
+        let actions = c.request("textDocument/codeAction", object(&[("textDocument", c.document(&name)), ("range", range((0, 0), (99, 0))), ("context", context)]));
+        let casts = actions.get("result").list().iter().filter(|a| a.get("title").text().unwrap().contains(" as ") || a.get("title").text().unwrap().contains("`as ")).count();
+        assert_eq!(casts, wanted, "{name}: {actions}");
+    }
+    c.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_server_does_not_grow_while_it_is_asked() {
+    let mut c = Client::ready("growth", EVERYTHING);
+    let text = "fn main() {\n    let n = 1\n    assert n == 1\n}\n".to_owned() + &"fn f() -> u32 { 1 }\n".repeat(200).lines().enumerate().map(|(i, l)| l.replace("f()", &format!("f{i}()")) + "\n").collect::<String>();
+    c.open("a.dream", &text);
+    let held = |c: &Client| -> usize {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", c.child.id())).unwrap();
+        status.lines().find_map(|l| l.strip_prefix("VmRSS:")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let mut ask = |c: &mut Client, times: usize| {
+        for _ in 0..times {
+            c.request("textDocument/documentSymbol", object(&[("textDocument", c.document("a.dream"))]));
+        }
+    };
+    ask(&mut c, 60);
+    let before = held(&c);
+    ask(&mut c, 240);
+    let after = held(&c);
+    assert!(after < before + 4096, "{before} KB, then {after} KB");
+    c.finish();
+}

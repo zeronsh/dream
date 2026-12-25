@@ -8,6 +8,7 @@ mod wire;
 pub mod worker;
 
 use dream_base::Text;
+use dream_base::alloc::on_a_heap_that_stays;
 use crate::analysis::{is_program, program_around};
 use crate::space;
 use crate::cli::WORKER;
@@ -99,7 +100,7 @@ impl Drop for Job {
     fn drop(&mut self) {
         let Some(mut child) = self.child.take() else { return };
         if self.lasts {
-            std::thread::spawn(move || child.wait());
+            std::thread::spawn(move || on_a_heap_that_stays(|| child.wait()));
             return;
         }
         let _ = child.kill();
@@ -142,9 +143,13 @@ struct Server<W> {
 }
 
 fn listen(mut input: impl BufRead, events: Sender<Event>) {
-    while let Ok(Some(body)) = wire::read(&mut input) {
-        if events.send(Event::Message(body)).is_err() {
-            return;
+    while input.fill_buf().is_ok_and(|b| !b.is_empty()) {
+        let is_passed_on = on_a_heap_that_stays(|| match wire::read(&mut input) {
+            Ok(Some(body)) => events.send(Event::Message(body)).is_ok(),
+            _ => false,
+        });
+        if !is_passed_on {
+            break;
         }
     }
     let _ = events.send(Event::Closed);
@@ -208,19 +213,25 @@ impl<W: Write> Server<W> {
                 Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
-            match event {
-                Ok(Event::Message(body)) => {
-                    if self.message(&body)? {
-                        return Ok(());
-                    }
-                }
-                Ok(Event::Line(job, line)) => self.line(job, line)?,
-                Ok(Event::Ended(job, problems)) => self.ended(job, &problems)?,
-                Err(RecvTimeoutError::Timeout) => {}
-                Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            if on_a_heap_that_stays(|| self.take(event))? {
+                return Ok(());
             }
-            self.start_what_is_due()?;
         }
+    }
+    fn take(&mut self, event: Result<Event, RecvTimeoutError>) -> io::Result<bool> {
+        match event {
+            Ok(Event::Message(body)) => {
+                if self.message(&body)? {
+                    return Ok(true);
+                }
+            }
+            Ok(Event::Line(job, line)) => self.line(job, line)?,
+            Ok(Event::Ended(job, problems)) => self.ended(job, &problems)?,
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => return Ok(true),
+        }
+        self.start_what_is_due()?;
+        Ok(false)
     }
     fn send(&mut self, body: &str) -> io::Result<()> {
         wire::write(&mut self.out, body)
@@ -567,16 +578,17 @@ impl<W: Write> Server<W> {
         };
         let (mut to, from, mut problems) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let events = self.events.clone();
-        std::thread::spawn(move || {
+        let talk = move || {
             let _ = to.write_all(input.to_string().as_bytes());
-            drop(to);
+            drop((to, input));
             for line in io::BufReader::new(from).lines().map_while(Result::ok) {
                 let _ = events.send(Event::Line(job, line));
             }
             let mut text = vec![];
             let _ = problems.read_to_end(&mut text);
             let _ = events.send(Event::Ended(job, String::from_utf8_lossy(&text).trim().to_owned()));
-        });
+        };
+        std::thread::spawn(move || on_a_heap_that_stays(talk));
         if let Task::Analyze { program, .. } = &task
             && let Some(p) = self.programs.get_mut(program)
         {

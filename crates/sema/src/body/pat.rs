@@ -213,7 +213,7 @@ impl<'a> Fcx<'a> {
                 Some((_, l)) => {
                     let old = self.body.locals[l].ty;
                     if !self.s.infer.unify(old, given.unwrap_or(t)) {
-                        self.mismatch(name.span, old, t);
+                        self.mismatch_of_a_part(name.span, old, t);
                     }
                     self.bind(name.sym, l);
                     return l;
@@ -345,7 +345,7 @@ impl<'a> Fcx<'a> {
                 let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
                 let q = self.path_type(head);
                 if q != Ty::ERROR && !self.s.infer.unify(q, t) {
-                    self.mismatch(path.span, t, q);
+                    self.mismatch_of_a_part(path.span, t, q);
                 }
             }
             return Some((t, v));
@@ -370,7 +370,7 @@ impl<'a> Fcx<'a> {
                 return None;
             };
             if !self.s.infer.unify(t, k) {
-                self.mismatch(path.span, t, k);
+                self.mismatch_of_a_part(path.span, t, k);
                 return None;
             }
             return self.pattern_target(path, k);

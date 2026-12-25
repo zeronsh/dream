@@ -29,7 +29,5 @@ error[E0200]: expected `u32`, found `u8`
    |
 24 |     Out.println("{bytes(1..4)} {array([1, 2, 3])} {texts(1..4)} {number(move |x: u64| x as usize)} {taken(total)}")
    |                                                                                                           ^^^^^
-   = convert it explicitly with `as u32`
-   = try: Out.println("{bytes(1..4)} {array([1, 2, 3])} {texts(1..4)} {number(move |x: u64| x as usize)} {taken(total as u32)}")
 
 5 errors; `dream explain E0240` tells more

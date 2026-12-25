@@ -564,7 +564,7 @@ impl<'a> Fcx<'a> {
         match self.iterated(t) {
             Some(i) => {
                 if !self.s.infer.unify(args[0], i) {
-                    self.mismatch(span, args[0], i);
+                    self.mismatch_of_a_part(span, args[0], i);
                 }
                 if !self.s.infer.unify(slot, t) {
                     self.mismatch(span, slot, t);
@@ -1126,6 +1126,7 @@ impl<'a> Fcx<'a> {
         }
     }
     pub fn eta(&mut self, f: Value, ft: &'static FnTy, span: Span) -> ExprId {
+        let before = self.diags.len();
         let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
         let mut params = vec![];
         let mut ids = vec![];
@@ -1155,7 +1156,7 @@ impl<'a> Fcx<'a> {
                             Some((slot, b)) if matches!(b.kind(), TyKind::Adt(..)) => self.iterator_arg(ids[i], inst[slot], b.subst(&inst), span),
                             Some((slot, b)) => {
                                 if !self.s.infer.unify(inst[slot], ft.params[i].1) {
-                                    self.mismatch(span, inst[slot], ft.params[i].1);
+                                    self.mismatch_of_a_part(span, inst[slot], ft.params[i].1);
                                 }
                                 self.fits_callback(inst[slot], b.subst(&inst), span);
                                 ids[i]
@@ -1193,6 +1194,7 @@ impl<'a> Fcx<'a> {
             None => v,
         };
         let v = if ft.ret == Ty::UNIT { self.to_unit(v) } else { self.coerce(v, ft.ret) };
+        self.convert_nothing_since(before);
         self.end_closure(id, ft.kind, params, v, span)
     }
 
@@ -1302,7 +1304,7 @@ impl<'a> Fcx<'a> {
         let ret = match (expected, written) {
             (Some(f), Some((t, at))) => {
                 if !self.s.infer.unify(f.ret, t) {
-                    self.mismatch(at, f.ret, t);
+                    self.mismatch_of_a_part(at, f.ret, t);
                 }
                 f.ret
             }

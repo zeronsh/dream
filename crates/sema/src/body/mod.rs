@@ -451,7 +451,7 @@ impl<'a> Fcx<'a> {
         let hidden = match self.iterated(t) {
             Some(i) => {
                 if !self.s.infer.unify(i, item) {
-                    self.mismatch(span, item, i);
+                    self.mismatch_of_a_part(span, item, i);
                 }
                 self.s.infer.zonk(t)
             }
@@ -650,6 +650,17 @@ impl<'a> Fcx<'a> {
         }
         let d = Diag::error("E0200", written, format!("this callback is given {}, not {}", self.quoted(given), self.quoted(stated)));
         self.diags.push(d.note("the function it is passed to decides that, so the type can be left out").replace(Span::new(name.hi, written.hi), ""));
+    }
+    fn mismatch_of_a_part(&mut self, span: Span, want: Ty, got: Ty) {
+        let before = self.diags.len();
+        self.mismatch(span, want, got);
+        self.convert_nothing_since(before);
+    }
+    fn convert_nothing_since(&mut self, before: usize) {
+        for d in self.diags[before..].iter_mut().filter(|d| d.code == "E0200") {
+            d.fix.clear();
+            d.notes.clear();
+        }
     }
     fn mismatch(&mut self, span: Span, want: Ty, got: Ty) {
         let (w, g) = (self.s.infer.zonk(want), self.s.infer.zonk(got));
