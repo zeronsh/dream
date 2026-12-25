@@ -1,0 +1,27 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_ghost_number_of_a_trait_has_no_bounds.dream:10:13
+   |
+10 |     ensures p.room() >= 0
+   |             ^^^^^^^^^^^^^ of the value returned here
+   = missing: `p.room() >= 0`
+   = counterexample, as far as is known here: p.room() = -1
+   = `room` of the trait `Page` promises no bounds for its number, so it can be outside of `usize`: say them in its `ensures`
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_ghost_number_of_a_trait_has_no_bounds.dream:14:13
+   |
+14 |     ensures p.used() + p.even() <= 0xffffffffffffffff + 4096
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `p.used() + p.even() <= 18446744073709551615 + 4096`
+   = counterexample, as far as is known here: p.used() + p.even() = 18446744073709555712, p.used() = 0, p.even() = 18446744073709555712
+   = `even` of the trait `Page` promises no bounds for its number, so it can be outside of `usize`: say them in its `ensures`
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_ghost_number_of_a_trait_has_no_bounds.dream:18:13
+   |
+18 |     ensures p.used() < 4096
+   |             ^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `p.used() < 4096`
+   = counterexample, as far as is known here: p.used() = 4096
+
+3 errors; `dream explain E0701` tells more

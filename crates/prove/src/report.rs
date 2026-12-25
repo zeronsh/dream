@@ -265,6 +265,28 @@ fn folded_in(o: &Ops, goal: T) -> Option<DefId> {
     None
 }
 
+fn has_no_bounds(o: &Ops, f: &Failure) -> Option<(DefId, IntTy)> {
+    let (mut stack, mut seen) = (vec![f.part], FxHashSet::default());
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        stack.extend_from_slice(o.ar.args(t));
+        let Some(Key::Fn(def, _)) = (o.ar.op(t) == Op::App).then(|| o.keys.get((o.ar.payload(t) as usize).wrapping_sub(16))).flatten() else { continue };
+        let Some(sig) = o.sh.p.fns.get(def).filter(|s| s.flavor == FnFlavor::Ghost && o.sh.p.traits.contains_key(&o.sh.p.defs[*def].parent)) else { continue };
+        let TyKind::Int(ty) = sig.ret.kind() else { continue };
+        let (least, most) = crate::term::int_bounds(ty);
+        let is_outside = match f.model.as_ref().and_then(|m| value(&o.ar, m, t)) {
+            Some(v) => v < least || v > most,
+            None => o.sh.p.contract(*def).is_none_or(|b| b.ensures.is_empty()),
+        };
+        if is_outside {
+            return Some((*def, ty));
+        }
+    }
+    None
+}
+
 pub fn contradicts(sh: &crate::shared::Shared, def: DefId, x: Believed) -> Diag {
     let name = sh.p.defs[def].name;
     match x.what {
@@ -273,7 +295,12 @@ pub fn contradicts(sh: &crate::shared::Shared, def: DefId, x: Believed) -> Diag 
     }
 }
 pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
-    let d = what_is_missing(o, engine, ground, body, f, scenes);
+    let mut d = what_is_missing(o, engine, ground, body, f, scenes);
+    if let Some((method, ty)) = has_no_bounds(o, f) {
+        let p = o.sh.p;
+        let (name, of) = (p.defs[method].name, p.defs[p.defs[method].parent].name);
+        d = d.note(format!("`{name}` of the trait `{of}` promises no bounds for its number, so it can be outside of `{}`: say them in its `ensures`", ty.name()));
+    }
     match folded_in(o, f.part) {
         Some(def) => {
             let name = o.sh.p.defs[def].name;

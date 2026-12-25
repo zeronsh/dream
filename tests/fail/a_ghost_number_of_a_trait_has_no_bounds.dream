@@ -1,0 +1,21 @@
+trait Page {
+    ghost fn room(self) -> usize
+    ghost fn used(self) -> usize
+        ensures 0 <= result && result <= 4096
+    ghost fn even(self) -> usize
+        ensures result % 2 == 0
+}
+
+ghost fn is_no_negative<P: Page>(p: P)
+    ensures p.room() >= 0
+{}
+
+ghost fn is_a_word<P: Page>(p: P)
+    ensures p.used() + p.even() <= 0xffffffffffffffff + 4096
+{}
+
+ghost fn has_bounds<P: Page>(p: P)
+    ensures p.used() < 4096
+{}
+
+fn main() {}
