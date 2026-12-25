@@ -3699,16 +3699,11 @@ fn translate(at: ptr<usize>, from: [usize; 2], size: [usize; 2], to: [usize; 2])
 
 @internal
 pub fn call_on_helper(job: usize) {
-    let cut = addr_of(fiber_at(this_task()).place().cut)
-    var before = NOT_CUT
-    loop {
-        before = min(before, cut.load())
-        cut.store(NOT_CUT)
-        let result = wait_for(Request { code: CALL, fd: -1, at: job })
-        before = min(before, cut.load())
-        cut.store(before)
-        if result != sys.cancelled() { return }
+    var cut = hold_cancelling()
+    while wait_for(Request { code: CALL, fd: -1, at: job }) == sys.cancelled() {
+        cut = min(cut, hold_cancelling())
     }
+    resume_cancelling(cut)
 }
 
 @internal
@@ -3723,11 +3718,9 @@ pub fn is_alone() -> bool {
 
 @internal
 pub fn wait_through(fd: usize) {
-    let cut = addr_of(fiber_at(this_task()).place().cut)
-    let before = cut.load()
-    cut.store(NOT_CUT)
+    let cut = hold_cancelling()
     try wait_ready(fd as i32, false)
-    cut.store(min(before, cut.load()))
+    resume_cancelling(cut)
 }
 
 const GUEST_STACK: usize = 16777216
