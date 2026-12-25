@@ -1,3 +1,5 @@
+use std.lock.Lock
+
 struct Own { all: Vec<u64> }
 
 trait Take { fn take(mut self) -> Vec<u64> }
@@ -131,6 +133,185 @@ impl<E: Take> Holder<E> {
     }
 }
 
+trait Make { fn make(move v: Vec<u64>) -> Self }
+
+impl Make for Vec<u64> { fn make(move v: Vec<u64>) -> Vec<u64> { v } }
+
+trait TakeAs { fn take_as<R: Make>(mut self) -> R }
+
+impl TakeAs for Own { fn take_as<R: Make>(mut self) -> R { R.make(replace(mut self.all, [])) } }
+
+fn taken_as<E: TakeAs>(mut e: E)
+    needs Alloc
+{
+    var all: Vec<u64> = e.take_as()
+    all.push(1)
+}
+
+trait Sink { fn add(mut self, move v: Vec<u64>) }
+
+impl Sink for Own { fn add(mut self, move v: Vec<u64>) { self.all = move v } }
+
+trait Pour { fn pour<R: Sink>(mut self, mut to: R) }
+
+impl Pour for Own { fn pour<R: Sink>(mut self, mut to: R) { to.add(replace(mut self.all, [])) } }
+
+fn poured<E: Pour>(mut e: E)
+    needs Alloc
+{
+    var own = Own { all: [] }
+    e.pour(mut own)
+    own.all.push(1)
+}
+
+trait Each { fn each(mut self) -> Iter<Vec<u64>> }
+
+impl Each for Own { fn each(mut self) -> Iter<Vec<u64>> { yield replace(mut self.all, []) } }
+
+fn iterated<E: Each>(mut e: E)
+    needs Alloc
+{
+    for v in e.each() {
+        var v = move v
+        v.push(1)
+    }
+}
+
+trait Fails {
+    fn attempt(mut self)
+        fails Vec<u64>
+}
+
+impl Fails for Own {
+    fn attempt(mut self)
+        fails Vec<u64>
+    {
+        fail replace(mut self.all, [])
+    }
+}
+
+fn failed<E: Fails>(mut e: E)
+    needs Alloc
+{
+    e.attempt() catch {
+        v => {
+            var v = move v
+            v.push(1)
+        }
+    }
+}
+
+trait Place { fn place(mut self) -> mut Vec<u64> }
+
+impl Place for Own { fn place(mut self) -> mut Vec<u64> { self.all } }
+
+fn placed<E: Place>(mut e: E)
+    needs Alloc
+{
+    e.place().push(1)
+}
+
+trait Part {
+    type Mid: Take
+    fn mid(mut self) -> Self.Mid
+}
+
+impl Part for Own {
+    type Mid = Own
+    fn mid(mut self) -> Own { Own { all: replace(mut self.all, []) } }
+}
+
+fn parted<E: Part>(mut e: E)
+    needs Alloc
+{
+    var mid = e.mid()
+    var all = mid.take()
+    all.push(1)
+}
+
+struct Locked { all: Lock<Vec<u64>> }
+
+trait Holds { fn lock(self) -> view Lock<Vec<u64>> }
+
+impl Holds for Locked { fn lock(self) -> view Lock<Vec<u64>> { self.all } }
+
+fn changed<E: Holds>(e: E)
+    needs Alloc
+{
+    let l = e.lock()
+    l.change(|mut all| all.push(1))
+}
+
+trait Puts { fn put(mut self, l: Lock<Vec<u64>> from self) }
+
+impl Puts for Own {
+    fn put(mut self, l: Lock<Vec<u64>> from self) {
+        l.change(|mut all| all = replace(mut self.all, []))
+    }
+}
+
+fn put_in<E: Puts>(mut e: E)
+    needs Alloc
+{
+    let l: Lock<Vec<u64>> = Lock.new([])
+    e.put(l)
+    l.change(|mut all| all.push(1))
+}
+
+trait Keep<U> { fn keep(mut self, move v: U) }
+
+impl Keep<Vec<u64>> for Vec<u64> { fn keep(mut self, move v: Vec<u64>) { self = move v } }
+
+fn kept_by_another<U, T: Keep<U> + Grow>(move x: U, mut t: T)
+    needs Alloc
+{
+    t.keep(move x)
+    t.more()
+}
+
+fn taken_and_kept<U, E: TakeAny<U>, T: Keep<U> + Grow>(mut e: E, mut t: T)
+    needs Alloc
+{
+    if e.take_any() is Some((_, move x)) { t.keep(move x) }
+    t.more()
+}
+
+trait MakeOf<S> { fn make_of(move v: S) -> Self }
+
+impl MakeOf<Vec<u64>> for Vec<u64> { fn make_of(move v: Vec<u64>) -> Vec<u64> { v } }
+
+fn made_of<E: TakeOwn, R: MakeOf<E.Item> + Grow>(mut e: E)
+    needs Alloc
+{
+    var v = R.make_of(e.take_own())
+    v.more()
+}
+
+impl Grow for Vec<Vec<u64>> {
+    fn more(mut self)
+        needs Alloc
+    {
+        self[0].push(1)
+    }
+}
+
+fn inside_a_list<U>(move x: U)
+    needs Alloc
+    where Vec<U>: Grow
+{
+    var all: Vec<U> = [move x]
+    all.more()
+}
+
+struct Page<E> { e: E, n: u32 }
+
+fn in_pages<E: Take>(mut pages: [Page<E>])
+    needs Alloc
+{
+    var all = pages[0].e.take()
+    all.push(1)
+}
+
 fn main()
     needs Alloc, Out
 {
@@ -140,6 +321,11 @@ fn main()
     whole.all.push(3)
     var holder = Holder { e: Own { all: [1] } }
     holder.e.all.push(3)
+    let locked = Locked { all: Lock.new([1]) }
+    var one: Vec<u64> = [1]
+    one.push(2)
+    var two = one.clone()
+    var pages = [Page { e: Own { all: [1] }, n: 1 }]
     provide Alloc = Heap {}
     taken(mut own)
     taken_below(mut own)
@@ -152,4 +338,19 @@ fn main()
     own_taken(mut own)
     holder.go()
     taken_whole(move whole)
+    taken_as(mut own)
+    poured(mut own)
+    iterated(mut own)
+    failed(mut own)
+    placed(mut own)
+    parted(mut own)
+    changed(locked)
+    put_in(mut own)
+    var here: Vec<u64> = []
+    kept_by_another(move one, mut here)
+    var there: Vec<u64> = []
+    taken_and_kept<Vec<u64>, Own, Vec<u64>>(mut own, mut there)
+    made_of<Own, Vec<u64>>(mut own)
+    inside_a_list(move two)
+    in_pages(mut pages)
 }

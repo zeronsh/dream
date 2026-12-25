@@ -56,6 +56,51 @@ fn keyed<E: Twin>(mut e: E) -> usize
     keys.len + is_alone as usize
 }
 
+trait Meets<T> {
+    fn is_like(self, other: T) -> bool
+    fn first_of<R: Clone + Eq>(self, all: [R]) -> R
+        needs Alloc
+    fn made<R>(self, make: fn(u64) -> R) -> R
+}
+
+impl Meets<Vec<String>> for Words {
+    fn is_like(self, other: Vec<String>) -> bool { self.all == other }
+    fn first_of<R: Clone + Eq>(self, all: [R]) -> R
+        needs Alloc
+    {
+        all[self.all.len - self.all.len].clone()
+    }
+    fn made<R>(self, make: fn(u64) -> R) -> R { make(self.n) }
+}
+
+fn met<T: Clone, E: Meets<T>>(mut e: E, mut other: T) -> String
+    needs Alloc
+{
+    let twin = other.clone()
+    var line: String = e.made(|n| "{n} {e.is_like(twin)}")
+    line.push_str(e.first_of(["x{1}", "y{2}"]))
+    line
+}
+
+trait Holder<T> {
+    fn hold(mut self, move v: T)
+    fn held(self) -> usize
+}
+
+struct Shelf<T> { on: Option<T> }
+
+impl<T> Holder<T> for Shelf<T> {
+    fn hold(mut self, move v: T) { self.on = Some(move v) }
+    fn held(self) -> usize { self.on.is_some() as usize }
+}
+
+fn laid<T, S: Holder<T>>(move v: T, mut on: S) -> String
+    needs Alloc
+{
+    on.hold(move v)
+    "held {on.held()}"
+}
+
 fn main()
     needs Alloc, Out
 {
@@ -64,4 +109,12 @@ fn main()
     provide Alloc = Heap {}
     for _ in 0..2 { Out.println("{told(mut words)} {keyed(mut words)}") }
     Out.println("{words.all:?} {words.n}")
+    var others = words.all.clone()
+    var shelf: Shelf<Vec<String>> = Shelf { on: None }
+    let spare = words.all.clone()
+    {
+        provide Alloc = Heap {}
+        Out.println("{met(mut words, mut others)}")
+        Out.println(laid(move spare, mut shelf))
+    }
 }

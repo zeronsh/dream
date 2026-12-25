@@ -405,72 +405,122 @@ impl<'a> Checker<'a> {
     }
 
     fn may_grow(&mut self, declared: Ty, g: &Generics) -> bool {
-        match declared.kind() {
+        self.grows_in(declared, g, &mut vec![])
+    }
+    fn grows_in(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, Option<TraitRef>)>) -> bool {
+        let is_given = !seen.is_empty();
+        match t.kind() {
             TyKind::Param(i, _) => match g.params.get(i as usize).map(|q| q.kind) {
                 Some(GenericKind::Implicit(b)) => match b.kind() {
-                    TyKind::Adt(_, args) => args.iter().any(|a| self.may_grow(*a, g)),
-                    _ => self.may_grow(b, g),
+                    TyKind::Adt(_, args) => args.iter().any(|a| self.grows_in(*a, g, seen)),
+                    _ => self.grows_in(b, g, seen),
                 },
-                _ => self.grows_through_bounds(declared, g, &mut vec![]),
+                _ => self.grows_through_bounds(t, g, seen),
             },
-            TyKind::Fn(ft) if ft.kind != FnKind::Address => self.may_grow(ft.ret, g) || ft.fails.iter().any(|t| self.may_grow(*t, g)) || ft.params.iter().any(|q| q.0 != Mode::Read && self.may_grow(q.1, g)),
-            TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => self.may_grow(x, g),
-            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.may_grow(*t, g)),
+            TyKind::Assoc { .. } if is_given => self.grows_through_bounds(t, g, seen),
+            TyKind::Opaque(f, args) if is_given => match self.p.opaque.get(&f) {
+                Some(o) => self.grows_in(resolve::normalize_in(self.p, &g.bounds, o.item.subst(args)), g, seen),
+                None => true,
+            },
+            TyKind::View(_) | TyKind::Slice(_) if is_given => self.props_among(t, &g.bounds) & props::GROWS != 0,
+            TyKind::MutRef(x) if let TyKind::Slice(x) = x.kind() => self.grows_in(x, g, seen),
+            TyKind::Fn(ft) if ft.kind != FnKind::Address => self.grows_in(ft.ret, g, seen) || ft.fails.iter().any(|t| self.grows_in(*t, g, seen)) || ft.params.iter().any(|q| q.0 != Mode::Read && self.grows_in(q.1, g, seen)),
+            TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => self.grows_in(x, g, seen),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.grows_in(*t, g, seen)),
             TyKind::Adt(d, args) => {
                 let blank = vec![Ty::UNIT; args.len()];
-                self.props(Ty::adt(d, &blank)) & props::GROWS != 0 || args.iter().any(|a| self.may_grow(*a, g))
+                self.props(Ty::adt(d, &blank)) & props::GROWS != 0 || args.iter().any(|a| self.grows_in(*a, g, seen))
             }
-            _ => self.props(declared) & props::GROWS != 0,
+            _ => self.props(t) & props::GROWS != 0,
         }
     }
-    fn grows_through_bounds(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
-        let known: Vec<TraitRef> = g.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_).chain(resolve::promised(self.p, t)).collect();
-        known.into_iter().any(|b| self.grows_through(t, b, g, seen))
+    fn props_among(&mut self, t: Ty, bounds: &[Bound]) -> u32 {
+        if t.has(flags::PARAM) { self.s.props.within(bounds.to_vec()).of(self.p, t) } else { self.s.props.of(self.p, t) }
     }
-    fn grows_through(&mut self, of: Ty, t: TraitRef, g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
-        if self.p.lang.items.get(&sym::ITER) == Some(&t.def) {
-            return t.args.iter().any(|a| self.may_grow(*a, g));
-        }
-        if seen.contains(&(of, t)) {
+    fn grows_through_bounds(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, Option<TraitRef>)>) -> bool {
+        if seen.contains(&(t, None)) {
             return false;
         }
-        let Some(tr) = self.p.traits.get(&t.def).filter(|_| seen.len() < MOST_BOUNDS) else { return true };
-        seen.push((of, t));
+        seen.push((t, None));
+        let own: Vec<TraitRef> = g.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_).chain(resolve::promised(self.p, t)).collect();
+        if own.into_iter().any(|b| self.grows_through(t, b, g, seen)) {
+            return true;
+        }
+        let names = |x: Ty| x.any(&mut |x| x == t);
+        let keepers: Vec<Ty> = g.bounds.iter().filter(|b| b.ty != t && (names(b.ty) || self.takes(b, &mut |_, x| names(x)))).map(|b| b.ty).collect();
+        keepers.into_iter().any(|x| self.grows_through_bounds(x, g, seen))
+    }
+    fn takes(&mut self, b: &Bound, wanted: &mut dyn FnMut(&mut Self, Ty) -> bool) -> bool {
+        resolve::with_supers(self.p, b.ty, b.trait_).into_iter().any(|t| {
+            let full: Vec<Ty> = std::iter::once(b.ty).chain(t.args.iter().copied()).collect();
+            let Some(tr) = self.p.traits.get(&t.def) else { return true };
+            tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| {
+                sig.params.iter().skip(sig.has_self as usize).any(|q| {
+                    let declared = match q.ty.kind() {
+                        TyKind::Param(i, _) => match sig.generics.params.get(i as usize).map(|q| q.kind) {
+                            Some(GenericKind::Implicit(b)) => b,
+                            _ => q.ty,
+                        },
+                        _ => q.ty,
+                    };
+                    let is_taken = q.mode != Mode::Read || flow::callback_type(q.ty, &sig.generics).is_some() || self.props_among(q.ty, &sig.generics.bounds) & props::SHARED != 0;
+                    is_taken && wanted(self, declared.subst(&full))
+                })
+            })
+        })
+    }
+    fn grows_through(&mut self, of: Ty, t: TraitRef, g: &Generics, seen: &mut Vec<(Ty, Option<TraitRef>)>) -> bool {
+        if seen.contains(&(of, Some(t))) {
+            return false;
+        }
+        if seen.len() >= MOST_BOUNDS {
+            return true;
+        }
+        seen.push((of, Some(t)));
+        if self.p.lang.items.get(&sym::ITER) == Some(&t.def) {
+            return t.args.iter().any(|a| self.grows_in(*a, g, seen));
+        }
+        let Some(tr) = self.p.traits.get(&t.def) else { return true };
         let full: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
         tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| match self.needs_alloc(Some(sig)) {
             true => sig.params.iter().any(|q| q.mode != Mode::Read) || crate::shared::reaches_io(self.p, sig),
             false => self.gives_grown(sig, &full, g, seen),
         }) || tr.supers.iter().any(|s| self.grows_through(of, TraitRef { def: s.def, args: subst_tys(s.args, &full) }, g, seen))
     }
-    fn gives_grown(&mut self, sig: &FnSig, full: &[Ty], g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
-        let filled = |q: &(Mode, Ty)| match (q.0, q.1.kind()) {
-            (Mode::Read, _) => None,
-            (Mode::Mut, TyKind::Slice(x)) => Some(x),
-            _ => Some(q.1),
-        };
-        let mut given: Vec<Ty> = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).collect();
-        for q in sig.params.iter().skip(sig.has_self as usize) {
-            match flow::callback_type(q.ty, &sig.generics) {
-                Some(ft) => given.extend(ft.params.iter().filter_map(filled)),
-                None if q.mode == Mode::Mut => given.extend(filled(&(q.mode, q.ty))),
-                None => {}
-            }
-        }
+    fn gives_grown(&mut self, sig: &FnSig, full: &[Ty], g: &Generics, seen: &mut Vec<(Ty, Option<TraitRef>)>) -> bool {
         let mut args = full.to_vec();
         args.resize(sig.generics.params.len().max(full.len()), Ty::UNIT);
-        given.into_iter().any(|t| self.is_grown(resolve::normalize_in(self.p, &g.bounds, t.subst(&args)), g, seen))
-    }
-    fn is_grown(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, TraitRef)>) -> bool {
-        match t.kind() {
-            TyKind::Param(..) | TyKind::Assoc { .. } => self.grows_through_bounds(t, g, seen),
-            TyKind::View(_) | TyKind::Slice(_) => false,
-            TyKind::MutRef(x) => self.is_grown(if let TyKind::Slice(item) = x.kind() { item } else { x }, g, seen),
-            TyKind::Array(x, _) => self.is_grown(x, g, seen),
-            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.is_grown(*t, g, seen)),
-            TyKind::Opaque(f, args) => self.p.opaque.get(&f).is_none_or(|o| self.is_grown(resolve::normalize_in(self.p, &g.bounds, o.item.subst(args)), g, seen)),
-            TyKind::Adt(d, args) => self.props(Ty::adt(d, &vec![Ty::UNIT; args.len()])) & props::GROWS != 0 || args.iter().any(|t| self.is_grown(*t, g, seen)),
-            _ => self.props(t) & props::GROWS != 0,
+        let mut given: Vec<Ty> = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).collect();
+        for q in sig.params.iter().skip(sig.has_self as usize) {
+            let handed = match flow::callback_type(q.ty, &sig.generics) {
+                Some(ft) => ft.params.to_vec(),
+                None if q.mode == Mode::Move => vec![],
+                None => vec![(q.mode, q.ty)],
+            };
+            for (mode, t) in handed {
+                match (mode, t.kind()) {
+                    (Mode::Mut, TyKind::Slice(x)) => given.push(x),
+                    (Mode::Read, _) if self.props_among(t, &sig.generics.bounds) & props::SHARED == 0 && self.props_among(t.subst(&args), &g.bounds) & props::SHARED == 0 => {}
+                    _ => given.push(t),
+                }
+            }
         }
+        let mut filled: Vec<Ty> = vec![];
+        for b in &sig.generics.bounds {
+            let mut own: Vec<Ty> = vec![];
+            for t in std::iter::once(b.ty).chain(b.trait_.args.iter().copied()) {
+                t.any(&mut |x| {
+                    if matches!(x.kind(), TyKind::Param(i, _) if i as usize >= full.len()) {
+                        own.push(x);
+                    }
+                    false
+                });
+            }
+            if !own.is_empty() && self.takes(b, &mut |c, x| x.any(&mut |x| c.props_among(x, &sig.generics.bounds) & props::GROWS != 0)) {
+                filled.extend(own);
+            }
+        }
+        given.into_iter().any(|t| filled.iter().any(|x| t.any(&mut |t| t == *x)) || self.grows_in(resolve::normalize_in(self.p, &g.bounds, t.subst(&args)), g, seen))
     }
 
     pub fn rehome(&mut self, root: u32, lent: Set, homes: Set, seen: &mut Vec<u32>) {
