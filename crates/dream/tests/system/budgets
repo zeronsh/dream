@@ -7,8 +7,8 @@ read_at_64 51 pread
 load_small 510 close fstat openat read
 save_small 163 close openat write
 append 165 close openat write
-write_synced 140 pwritev2
-cat 678 close fstat openat read write
+write_synced 180 pwritev2
+cat 660 close fstat openat read write
 copy_small 400 close*2 copy_file_range fstat*2 openat*2
 copy_empty 540 close*2 fstat*2 openat*2 read
 create_remove 180 close openat unlink
@@ -23,7 +23,7 @@ recent 80
 random_16 34 getrandom
 env 55
 print_lines 41
-error_lines 37 write
+error_lines 32 write
 start_true 1000 clone sigprocmask*2 wait4
 tcp_accept 2000 accept4 close*2 connect setsockopt*3 socket
 tcp_echo 469 recvfrom*2 sendto*2

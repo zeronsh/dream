@@ -58,32 +58,34 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
         return true
     }
     if host_hears(fd, bytes) { return true }
-    var at = slice_ptr(bytes).address()
-    var left = bytes.len
-    while left > 0 {
-        let n = sys.write(fd as usize, at, left)
-        if n <= 0 {
-            if goes_on(fd, n) { continue }
-            return false
-        }
-        at +%= n as usize
-        left -%= n as usize
-    }
-    true
+    if bytes.len == 0 { return true }
+    let n = sys.write(fd as usize, slice_ptr(bytes).address(), bytes.len)
+    n == bytes.len as isize || write_rest(fd, bytes, n)
 }
 
 @cold
 @noinline
-fn goes_on(fd: i32, error: isize) -> bool {
-    if error == sys.INTERRUPTED { return true }
-    if error == sys.again() {
-        sys.wait_until_ready(fd as usize, true)
-        return true
+fn write_rest(fd: i32, bytes: [u8], first: isize) -> bool {
+    var at = slice_ptr(bytes).address()
+    var left = bytes.len
+    var n = first
+    loop {
+        if n == sys.again() {
+            sys.wait_until_ready(fd as usize, true)
+        } else if n > 0 {
+            at +%= n as usize
+            left -%= n as usize
+            if left == 0 { return true }
+        } else if n != sys.INTERRUPTED {
+            if fd == 1 { tell_lost_output(n) }
+            return false
+        }
+        n = sys.write(fd as usize, at, left)
     }
-    if fd == 1 { tell_lost_output(error) }
-    false
 }
 
+@cold
+@noinline
 fn tell_lost_output(error: isize) {
     const BROKEN_PIPE: isize = -32
     const NO_SPACE: isize = -28
@@ -565,7 +567,11 @@ fn is_chosen(name: str, wanted: [str]) -> bool {
 }
 
 fn is_unchanged(i: usize) -> bool {
-    if setting("DREAM_UNCHANGED=") is Some(all) { i < all.len && all.bytes()[i] == b'1' } else { false }
+    if setting("DREAM_UNCHANGED=") is Some(all) {
+        i < all.len && all.bytes()[i] == b'1'
+    } else {
+        false
+    }
 }
 
 struct Tests {
