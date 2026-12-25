@@ -266,7 +266,11 @@ impl Promoter<'_> {
                 let i = self.f.blocks[b].insts[k];
                 let Inst::Load(ty, p, off, m) = self.f.insts[i].op else { continue };
                 let Origin::At(slot, o) = self.at(p) else { continue };
-                let read = Scalar { slot, lo: (o + off as i64) as u32, ty, read: true };
+                let at = o + off as i64;
+                if at < 0 || at + ty.bytes() as i64 > self.f.slots[slot].size as i64 {
+                    continue;
+                }
+                let read = Scalar { slot, lo: at as u32, ty, read: true };
                 if let Some(words) = self.words_around(&read) {
                     halved.push((b, i, p, off, m, read, words));
                 }
