@@ -115,6 +115,7 @@ const NAMES: &[(i64, &str)] = &[
     (326, "copy_file_range"),
     (328, "pwritev2"),
     (332, "statx"),
+    (437, "openat2"),
     (439, "faccessat2"),
     (425, "ring_setup"),
     (426, "ring_enter"),

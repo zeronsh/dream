@@ -1415,7 +1415,7 @@ impl Loop {
         if self.driver is Completion && request.fits_ring() {
             return self.ring.submit(errand.peek().request, me)
         }
-        if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
+        if self.waits_by_readiness(request) {
             return self.wait_until_ready(f, request)
         }
         if !self.send_out(errand.address()) { self.complete(me, request.act()) }
@@ -1432,6 +1432,12 @@ impl Loop {
             let part = int_to_ptr<usize>(request.at).add(i * 2)
             part.store(kept_place(f, part.load()))
         }
+    }
+    fn waits_by_readiness(self, request: Request) -> bool {
+        if !(self.driver is Readiness) || !request.waits_for_others() { return false }
+        let fd = request.fd as u32 as usize
+        let is_known = fd < HIGHEST_FD && self.watch_of(fd).peek().state & REGISTERED != 0
+        is_known || !has_an_end(request)
     }
     fn wait_until_ready(mut self, f: ptr<Fiber>, request: Request)
         requires lasting(f, 1) && f.address() != 0 && lasting(fiber_at(f.address()), 1)
@@ -1464,7 +1470,7 @@ impl Loop {
         let request = errand.peek().request
         if self.driver is Completion && request.fits_ring() {
             self.ask_to_stop(me, me)
-        } else if self.driver is Readiness && request.waits_for_others() && !has_an_end(request) {
+        } else if self.waits_by_readiness(request) {
             self.complete(me, sys.cancelled())
         } else if self.inbox != 0 && take_back(self.inbox, errand.address()) {
             self.complete(me, sys.cancelled())

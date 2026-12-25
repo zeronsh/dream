@@ -8,7 +8,7 @@ CC = "cc" if ON_FREEBSD else "gcc"
 EVENTS = ["instructions:u", "instructions:k", "page-faults", "duration_time"]
 REPS = {
     "now": 300000, "time": 300000, "recent": 1000000, "random_16": 20000, "rand": 3000000, "env": 100000,
-    "open_close": 20000, "stat": 30000, "stat_missing": 30000, "stat_open": 40000, "read_at_64": 40000, "read_blocks": 20,
+    "open_close": 20000, "stat": 30000, "stat_beside": 30000, "stat_missing": 30000, "stat_open": 40000, "read_at_64": 40000, "read_blocks": 20,
     "load_small": 10000, "load_large": 4, "save_small": 10000, "save_large": 4, "append": 10000, "write_synced": 10000, "copy_small": 5000, "copy_large": 4, "map_large": 20,
     "create_remove": 10000, "rename": 10000, "folder": 5000, "list": 100, "walk": 40, "read_line": 10000, "read_lines": 8, "write_lines": 8,
     "print_lines": 500000, "error_lines": 40000, "run_true": 40, "start_true": 60, "capture_echo": 40,
@@ -94,7 +94,7 @@ ONLY_BEST = ("append", "read_line", "write_synced")
 
 
 def missing(kind, name):
-    return kind not in ("dream", "best") and name in ONLY_BEST or kind == "rust" and name in ("recent", "rand", "map_large") or kind == "before" and name in ("cat", "request", "recent") or kind != "dream" and name == "request"
+    return kind not in ("dream", "best") and name in ONLY_BEST or kind == "rust" and name in ("recent", "rand", "map_large") or kind == "before" and name in ("cat", "request", "recent") or kind != "dream" and name in ("request", "stat_beside")
 
 
 def measure(out, folder, names, rounds):

@@ -2,6 +2,7 @@ use std.address.Address
 use std.net.Listener
 use std.os.{File, Mapped, Reader, Writer}
 use std.rand.system_random
+use std.time.seconds
 
 fn below(path: str, name: str) -> String
     needs Alloc
@@ -309,6 +310,10 @@ fn main(args: [str])
             bytes.resize(1 << 26, i as u8)
             sum +%= bytes[bytes.len / 2] as u64
         }
+        "stat_beside" => sum = Io.race(|| files("stat", reps, folder)?, || {
+            Io.sleep(seconds(1000))?
+            0u64
+        })?
         "tcp_accept" | "tcp_echo" | "tcp_bulk" | "request" | "udp_echo" =>
             sum = network(what, reps)?
         _ => sum = files(what, reps, folder)?

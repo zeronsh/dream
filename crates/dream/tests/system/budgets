@@ -1,6 +1,7 @@
 hello 290 arch_prctl exit_group getrlimit sigaction*4 sigaltstack write
 open_close 113 close openat
 stat 210 newfstatat
+stat_beside 240 close fstat openat2
 stat_missing 45 faccessat2
 stat_open 53 fstat
 read_at_64 51 pread
