@@ -1,0 +1,11 @@
+error[E0310]: `early!` stopped: `last_mut` hands out a place to change, which is not possible at compile time
+  --> tests/fail/places_that_functions_give_to_macros.dream:16:19
+   |
+16 |     Out.println("{early! {}}")
+   |                   ^^^^^^^^^
+  --> std/slice.dream:48:5
+   |
+48 |     @inline
+   |     ------- while running this
+
+1 error; `dream explain E0310` tells more

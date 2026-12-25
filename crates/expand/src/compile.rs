@@ -184,6 +184,19 @@ impl Ctx {
     }
 }
 
+fn hands_out_places(ast: &Ast, t: TyId) -> bool {
+    if t.is_none() {
+        return false;
+    }
+    match ast.tys[t].kind {
+        TyKind::Mut(_) => true,
+        TyKind::Option(t) | TyKind::View(t) | TyKind::Slice(t) | TyKind::Array(t, _) => hands_out_places(ast, t),
+        TyKind::Tuple(ts) => ast.ty_lists[ts].iter().any(|t| hands_out_places(ast, *t)),
+        TyKind::Path(p) => ast.segs[p.segs].iter().any(|s| ast.generic_args[s.args].iter().any(|a| matches!(a, GenericArg::Ty(t) if hands_out_places(ast, *t)))),
+        _ => false,
+    }
+}
+
 pub struct Compiler<'c, 'w> {
     ev: &'c mut Evaluator<'w>,
     module: ModId,
@@ -255,6 +268,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         } else {
             c.body(src, f.body)
         };
+        let body = if hands_out_places(ast, f.ret) { c.trap(item.span, format!("`{}` hands out a place to change, which is not possible at compile time", item.name.sym)) } else { body };
         c.finish(item.name.sym, params, body, !f.fails.is_empty())
     }
     fn intrinsic(&mut self, s: Span, nat: Nat, count: usize) -> N {
@@ -863,6 +877,11 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 Node::While(l, c, b)
             }
             ExprKind::For { label, pat, iter, mode, body, .. } => {
+                let changes = matches!(src.ast.pats[pat].kind, PatKind::Bind { mode: Mode::Mut, sub: PatId::NONE, .. });
+                let (iter, mode) = match src.ast.exprs[iter].kind {
+                    ExprKind::Method { recv, name, .. } if changes && name.sym.as_str() == "iter_mut" => (recv, Mode::Mut),
+                    _ => (iter, mode),
+                };
                 let of = match src.ast.exprs[iter].kind {
                     ExprKind::Range { lo, hi, .. } if lo.is_some() => match self.guess(src, lo) {
                         TyLite::Any if hi.is_some() => self.guess(src, hi),
