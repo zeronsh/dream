@@ -859,7 +859,7 @@ pub fn turning(t: &mut Text) {
         1 => t.r.range(20, 130),
         _ => t.r.range(130, if deep { 280 } else { 700 }),
     } as i64;
-    let limit = within(of, start + step * turns);
+    let limit = within(of, start.wrapping_add(step * turns));
     let cc = if step > 0 { t.r.pick(&["ne", "ult", "slt", "ult"]) } else { t.r.pick(&["ne", "ugt", "sgt", "ne"]) };
     let more = t.r.below(3);
     let mut held = vec![];
