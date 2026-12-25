@@ -1,6 +1,7 @@
 mod cache;
 mod eval;
 mod fuzz;
+mod huge;
 mod laws;
 mod solver;
 mod program;

@@ -53,3 +53,15 @@ law no_part_of_the_largest {
     any x: u64, y: u32, u: u64, v: u64, w: u64, z: u64
     (0 - HALF * HALF / 2 * x - (y as u64) - (HALF * HALF / 2 - HALF)) / ((u + HALF * HALF / 2) * (v + HALF * HALF / 2) + (w + HALF * HALF / 2) * (z + HALF * HALF / 2) - 1) == 0
 }
+
+law not_the_least_or_above_it {
+    any x: u64, y: u64, z: u64
+    let least = 0 - (HALF * HALF - 1) * (HALF * HALF / 2) - HALF * HALF / 2
+    0 - x * y * z == least || 0 - x * y * z > least
+}
+
+law not_the_first_or_above_it {
+    any x: u64, y: u64, z: u64
+    let first = 1 - (HALF * HALF - 1) * (HALF * HALF / 2) - HALF * HALF / 2
+    0 - x * y * z == first || 0 - x * y * z > first
+}
