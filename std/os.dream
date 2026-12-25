@@ -25,7 +25,7 @@ use std.space.{LONGEST_PATH, SystemPath}
 use std.room.Space as Blank
 use std.string.String
 use std.sys
-use std.task.{forget_fd, has_tasks, pause, wait_for, wait_ready, works_alone}
+use std.task.{forget_fd, has_tasks, pause, wait_beside_tasks, wait_for, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
@@ -255,7 +255,7 @@ fn run_when_ready(request: Request, failed: isize) -> usize
         if works_alone() {
             sys.wait_until_ready(request.fd as usize, request.code == WRITE)
         } else {
-            wait_ready(request.fd, request.code == WRITE)?
+            wait_beside_tasks(request.fd, request.code == WRITE)?
         }
         done = attempt(request)
     }
