@@ -46,6 +46,14 @@ pub fn is_other_std(directory: &Path) -> bool {
 }
 
 const READ_AT_MOST: usize = 4;
+const WORTH_A_LOOK: usize = 4 << 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Partly {
+    Never,
+    WhereItPays,
+    Always,
+}
 
 pub const PRELUDE: &str = "std.prelude";
 
@@ -86,9 +94,10 @@ pub struct Loader {
     access: Option<Access>,
     opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
-    pub only_reached: bool,
+    pub partly: Partly,
 }
 
+#[derive(Clone)]
 pub struct Found {
     pub path: PathBuf,
     pub text: Text,
@@ -143,7 +152,7 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, only_reached: false, loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -198,19 +207,35 @@ impl Loader {
         if !self.prebuilt {
             wanted.push(split(PRELUDE));
         }
-        if self.only_reached && self.texts.is_empty() {
+        let partly = if self.texts.is_empty() { self.partly } else { Partly::Never };
+        if partly == Partly::WhereItPays {
+            let (requested, given) = (self.requested.clone(), found.iter().map(|(module, f)| (module.clone(), f.clone())).collect());
+            let Loaded { sources, asts, diags, stamps, .. } = &self.loaded;
+            let before = [sources.files.len(), asts.len(), diags.len(), stamps.len()];
+            let own: usize = found.iter().map(|f| f.1.text.len()).sum();
+            if self.follow(found, wanted.clone(), own + WORTH_A_LOOK)? {
+                return Ok(());
+            }
+            let Loaded { sources, asts, diags, stamps, .. } = &mut self.loaded;
+            sources.files.truncate(before[0]);
+            asts.truncate(before[1]);
+            diags.truncate(before[2]);
+            stamps.truncate(before[3]);
+            (self.requested, found) = (requested, given);
+        }
+        if partly != Partly::Never {
             let reached = self.reached(found)?;
             let of_std = self.parse(reached);
-            if self.prebuilt {
+            if self.prebuilt && self.loaded.sources.unread.is_a_part {
                 return Ok(());
             }
             (found, wanted) = (vec![], [wanted, of_std].concat());
         }
-        self.follow(found, wanted)
+        self.follow(found, wanted, usize::MAX).map(|_| ())
     }
 
     pub fn reached_again(mut self, files: Vec<(String, Found)>) -> Option<(Vec<(String, Found)>, Loaded)> {
-        self.prebuilt = true;
+        (self.prebuilt, self.partly) = (true, Partly::Always);
         let found = self.reached(files).ok()?;
         Some((found, self.loaded))
     }
@@ -219,27 +244,33 @@ impl Loader {
         let packages = self.loaded.sources.packages.clone();
         for _ in 0..READ_AT_MOST {
             let (files, stamps) = Closure::new(&packages, self.root.clone()).follow(given.iter().map(|(module, f)| (module.clone(), f.path.clone(), f.text.clone())).collect())?;
-            let Reached { views, mut unread, read } = reach::from_main(&packages, &files);
+            let Reached { views, left_out, mut unread, read } = reach::from_main(&packages, &files);
+            let pays = self.partly == Partly::Always || left_out > files.iter().map(|f| f.glance.len as usize).sum::<usize>() / 2;
+            let texts = files.iter().zip(views).map(|(f, view)| if pays { view } else { Some(f.text().clone()) });
+            let seen = files.iter().zip(texts).filter_map(|(f, text)| Some((f.module.clone(), Found { text: text?, path: f.path.clone() }))).collect();
             if closure::has_changed(&files) {
                 continue;
             }
             self.loaded.stamps.extend(stamps);
             self.requested.extend(files.iter().map(|f| f.module.clone()));
-            let seen = files.iter().zip(views).filter_map(|(f, view)| Some((f.module.clone(), Found { text: view?, path: f.path.clone() }))).collect();
-            unread.hints = Some(Box::new(Seen { files, read }));
-            self.loaded.sources.unread = Arc::new(unread);
+            if pays {
+                unread.hints = Some(Box::new(Seen { files, read }));
+                self.loaded.sources.unread = Arc::new(unread);
+            }
             return Ok(seen);
         }
         Err("the source files change while they are read".into())
     }
 
-    fn follow(&mut self, mut found: Vec<(String, Found)>, mut wanted: Vec<Vec<String>>) -> Result<(), String> {
+    fn follow(&mut self, mut found: Vec<(String, Found)>, mut wanted: Vec<Vec<String>>, mut most: usize) -> Result<bool, String> {
         loop {
             found.extend(self.find(&wanted)?);
             self.add_proofs(&mut found)?;
             if found.is_empty() {
-                return Ok(());
+                return Ok(true);
             }
+            let Some(left) = most.checked_sub(found.iter().filter(|f| !f.0.starts_with("std.")).map(|f| f.1.text.len()).sum()) else { return Ok(false) };
+            most = left;
             let size: usize = found.iter().map(|f| f.1.text.len() + 1).sum();
             if self.loaded.sources.end() as usize + size >= MADE as usize {
                 return Err("the source files are larger than 1 GiB together".into());

@@ -37,10 +37,7 @@ fn made(from: &Path, args: &[&str], to: &Path, with_everything: bool) -> Made {
     let output = to.join("program");
     let _ = std::fs::remove_file(&output);
     let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
-    c.args(args).args(["--no-cache", "--locked", "-o"]).arg(&output).current_dir(from).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env_remove("DREAM_EVERYTHING");
-    if with_everything {
-        c.env("DREAM_EVERYTHING", "1");
-    }
+    c.args(args).args(["--no-cache", "--locked", "-o"]).arg(&output).current_dir(from).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("DREAM_EVERYTHING", if with_everything { "1" } else { "0" });
     let ran = c.output().unwrap();
     let said = String::from_utf8_lossy(&ran.stderr).lines().filter(|l| !l.ends_with(THE_REST)).map(|l| format!("{l}\n")).collect();
     Made { program: ran.status.success().then(|| std::fs::read(&output).unwrap()), said }
@@ -112,7 +109,7 @@ fn whatever_leads_to_a_piece_of_a_module_it_is_there() {
 }
 
 fn dream(at: &Path, args: &[&str]) -> (bool, String) {
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(at).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(at).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env("DREAM_EVERYTHING", "0").output().unwrap();
     (ran.status.success(), String::from_utf8_lossy(&ran.stderr).into_owned())
 }
 
@@ -182,8 +179,37 @@ fn an_error_knows_what_was_not_reached() {
 fn modules_that_nothing_reaches_are_hardly_read() {
     let filler: String = (0..20_000).map(|i| format!("pub fn number_{i}(n: u32) -> u32 {{ n +% {i} }}\n")).collect();
     let place = Place::with("filler", &[("main.dream", "use many.number_7\nfn main() needs Out { Out.println(\"{number_7(1)}\") }\n"), ("many.dream", &filler)]);
-    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "main.dream", "--no-cache", "--time", "-o", "program"]).current_dir(&place.0).output().unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "main.dream", "--no-cache", "--time", "-o", "program"]).current_dir(&place.0).env("DREAM_EVERYTHING", "0").output().unwrap();
     let said = String::from_utf8_lossy(&ran.stderr).into_owned();
     let bodies = said.lines().find(|l| l.starts_with("check ")).and_then(|l| l.split_whitespace().nth(3)?.parse::<usize>().ok());
     assert!(ran.status.success() && bodies.is_some_and(|n| n < 10_000), "{said}");
+}
+
+#[test]
+fn what_is_not_reached_is_only_left_out_where_that_saves_more_than_it_costs() {
+    const PARTS: usize = 48;
+    const LETTERS: usize = 100_000;
+    let parts = |many: usize, letters: usize| -> String { (0..many).map(|i| format!("pub fn part_{i}() -> str {{ \"{}\" }}\n", "x".repeat(letters))).collect() };
+    let main = |used: usize, n: usize| {
+        let names: Vec<String> = (0..used).map(|i| format!("part_{i}")).collect();
+        let sum: Vec<String> = names.iter().map(|n| format!("{n}().len")).collect();
+        format!("use many.{{{}}}\nfn main() needs Out {{ Out.println(\"{{{} + {n}}}\") }}\n", names.join(", "), sum.join(" + "))
+    };
+    let cases = [("in-the-file-of-main", PARTS, LETTERS, 1, false), ("small", PARTS, 10, 1, false), ("large", PARTS, LETTERS, 1, true), ("large-and-reached", PARTS, LETTERS, PARTS, false), ("large-and-mostly-reached", PARTS, LETTERS, PARTS - 10, false)];
+    for (name, many, letters, used, is_left_out) in cases {
+        let is_one = name == "in-the-file-of-main";
+        let main = |n: usize| if is_one { main(used, n).split_once('\n').unwrap().1.to_string() + &parts(many, letters) } else { main(used, n) };
+        let place = Place::with(&format!("where-{name}"), &[("main.dream", &main(0)), ("many.dream", &parts(if is_one { 0 } else { many }, letters))]);
+        let build = |cache: &str, output: &str| {
+            let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "main.dream", "--locked", cache, "-o", output]).current_dir(&place.0).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env_remove("DREAM_EVERYTHING").output().unwrap();
+            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+            assert!(ran.status.success(), "{name}: {said}");
+            assert!(said.contains(THE_REST) == is_left_out, "{name}: {said}");
+            std::fs::read(place.0.join(output)).unwrap()
+        };
+        for n in 0..3 {
+            std::fs::write(place.0.join("main.dream"), main(n)).unwrap();
+            assert!(build("--cache=store", "program") == build("--no-cache", "clean"), "{name}, edit {n}");
+        }
+    }
 }

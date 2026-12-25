@@ -4,7 +4,7 @@ use crate::damage::Damage;
 use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, Style};
 use crate::coverage::Coverage;
 use crate::library::{Library, WAITS_FOR_STD};
-use crate::modules::{Loaded, Loader, Stamp, package_of};
+use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
@@ -453,10 +453,11 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         asked || refresh.is_some()
     };
     let everything = unsafe {
-        let asked = std::env::var_os(EVERYTHING).is_some();
+        let asked = std::env::var_os(EVERYTHING);
         std::env::remove_var(EVERYTHING);
         asked
     };
+    let (only_reached, everything) = (everything.as_ref().is_some_and(|x| x == "0"), everything.is_some_and(|x| x != "0"));
     let whole = whole || everything;
     if let (Some(place), true, false) = (&place, store.is_some(), whole)
         && let Some(restart) = process::restart_with(WHOLE_BUILD)
@@ -496,7 +497,8 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let names = ManuallyDrop::new(library.names);
     let mut loader = project.loader(library.loaded, o.access(), &texts)?;
     loader.whole_packages = o.of_packages;
-    loader.only_reached = !everything && project.merged().is_none() && builds_only_what_is_reached(o, &files, &output);
+    let may_leave_out = !everything && project.merged().is_none() && builds_only_what_is_reached(o, &files, &output);
+    loader.partly = if !may_leave_out { Partly::Never } else if only_reached { Partly::Always } else { Partly::WhereItPays };
     let main = loader.loaded.asts.len();
     loader.loaded.stamps.extend(files.iter().filter(|f| f.0 != project.file).map(|f| Stamp::of(&f.0)));
     timings.phase("parse", || loader.load(&files, &[]))?;

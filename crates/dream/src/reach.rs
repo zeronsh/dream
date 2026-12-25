@@ -255,6 +255,7 @@ impl<'a> Program<'a> {
             _ => true,
         }) || tokens.iter().take(4).any(|t| matches!(t.kind, TokenKind::KwMacro | TokenKind::KwComptime));
         let mut out = Heard::default();
+        let mut heard: FxHashSet<(u32, Word)> = FxHashSet::default();
         let mut own: Vec<(Word, u32)> = vec![];
         let mut at: Option<u32> = None;
         let mut until = 0;
@@ -288,6 +289,9 @@ impl<'a> Program<'a> {
                 continue;
             }
             let Some(from) = from else { continue };
+            if !heard.insert((from, name.stable_hash())) && next != Some(TokenKind::Dot) {
+                continue;
+            }
             let first = out.binds.len();
             out.binds.extend(self.in_scope(from, name.stable_hash()));
             if next == Some(TokenKind::Dot) {
@@ -498,7 +502,7 @@ impl<'a> Program<'a> {
         }
     }
 
-    fn view(&self, f: u32) -> Option<Text> {
+    fn view(&self, f: u32) -> (Option<Text>, usize) {
         let file = &self.files[f as usize];
         let glance = file.glance;
         let is_present = self.homes[file.home as usize].is_open;
@@ -506,7 +510,7 @@ impl<'a> Program<'a> {
         let is_kept = |i: usize| self.known.is_leaf_read[file.leaves as usize + i];
         let has_any = (0..glance.root.len()).any(is_read) || (0..glance.leaves.len()).any(is_kept);
         if !has_any && !(is_present && self.homes[file.home as usize].files[0] == f) {
-            return None;
+            return (None, glance.len as usize);
         }
         let text = file.scan.text();
         let mut left_out: Vec<Range<u32>> = vec![];
@@ -529,13 +533,14 @@ impl<'a> Program<'a> {
             }
         }
         if left_out.is_empty() {
-            return Some(text.clone());
+            return (Some(text.clone()), 0);
         }
         let mut out = text.as_bytes().to_vec();
+        let size = left_out.iter().map(|r| r.len()).sum();
         for r in left_out {
             out[r.start as usize..r.end as usize].iter_mut().for_each(|c| *c = if *c == b'\n' { b'\n' } else { b' ' });
         }
-        Some(String::from_utf8(out).ok()?.into())
+        (String::from_utf8(out).ok().map(Into::into), size)
     }
     fn past_a_comma(&self, text: &str, end: u32) -> u32 {
         let rest = &text.as_bytes()[end as usize..];
@@ -620,6 +625,7 @@ impl File<'_> {
 
 pub struct Reached {
     pub views: Vec<Option<Text>>,
+    pub left_out: usize,
     pub unread: Unread,
     pub read: Read,
 }
@@ -714,8 +720,8 @@ pub fn from_main(packages: &Packages, found: &[Scanned]) -> Reached {
     }
     p.begin();
     p.follow();
-    let views = par_map_large(p.files.len(), |f| p.view(f as u32));
+    let (views, left_out): (Vec<_>, Vec<usize>) = par_map_large(p.files.len(), |f| p.view(f as u32)).into_iter().unzip();
     let unread = p.unread(&views);
     let Known { is_read: pieces, is_member_read: members, is_leaf_read: leaves, .. } = p.known;
-    Reached { views, unread, read: Read { pieces, members, leaves } }
+    Reached { views, left_out: left_out.iter().sum(), unread, read: Read { pieces, members, leaves } }
 }
