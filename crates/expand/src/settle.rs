@@ -51,6 +51,7 @@ pub struct Names {
     asked: FxHashSet<Symbol>,
     in_patterns: FxHashSet<Symbol>,
     pub looked_up: FxHashSet<Symbol>,
+    labels: FxHashSet<Symbol>,
 }
 
 pub struct Settler<'s, 'w> {
@@ -65,7 +66,7 @@ pub struct Settler<'s, 'w> {
 impl Settler<'_, '_> {
     pub fn run(&mut self, ast: &mut Ast, from: &Sizes) {
         let toks = &ast.tokens[from.tokens..];
-        if !toks.iter().any(|t| t.kind == TokenKind::Ident && self.marks.has(t.sym())) {
+        if !toks.iter().any(|t| matches!(t.kind, TokenKind::Ident | TokenKind::Label) && self.marks.has(t.sym())) {
             return;
         }
         let was_taken = toks.iter().any(|t| t.kind == TokenKind::Ident && as_written(t.sym()) != t.sym());
@@ -100,6 +101,9 @@ impl Settler<'_, '_> {
             match e.kind {
                 ExprKind::Quant { var, .. } => self.bind(var.sym),
                 ExprKind::Quote(_) => quotes = true,
+                ExprKind::Loop { label, .. } | ExprKind::While { label, .. } | ExprKind::For { label, .. } if self.marks.has(label.sym) => {
+                    self.names.labels.insert(label.sym);
+                }
                 _ => {}
             }
         }
@@ -205,6 +209,11 @@ impl Settler<'_, '_> {
             if let ExprKind::Field(_, name) | ExprKind::Method { name, .. } = &mut e.kind {
                 bare(name);
             }
+            if let ExprKind::Break { label, .. } | ExprKind::Continue { label } = &mut e.kind
+                && !self.names.labels.contains(&label.sym)
+            {
+                bare(label);
+            }
         }
     }
     fn settle_quotes(&self, ast: &mut Ast, from: &Sizes) {
@@ -212,6 +221,12 @@ impl Settler<'_, '_> {
             let ExprKind::Quote(range) = e.kind else { continue };
             for i in range.range() {
                 let t = ast.tokens[i];
+                if t.kind == TokenKind::Label
+                    && !self.names.labels.contains(&t.sym())
+                    && let Some((base, _)) = self.marks.get(t.sym())
+                {
+                    ast.tokens[i].val = Symbol::intern(base_name(base)).0;
+                }
                 if t.kind != TokenKind::Ident {
                     continue;
                 }
