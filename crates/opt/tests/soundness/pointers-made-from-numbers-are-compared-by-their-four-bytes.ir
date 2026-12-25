@@ -1,0 +1,14 @@
+narrow
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 4294967296
+  v3 = add v1, v2
+  v4 = inttoptr.ptr32 v3
+  v5 = iconst.i64 1
+  v6 = inttoptr.ptr32 v5
+  v7 = cmp.eq v4, v6
+  v8 = zext.i64 v7
+  ret v8
+}

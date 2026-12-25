@@ -1851,7 +1851,7 @@ impl Simplifier<'_> {
                 }
             }
             Inst::Cast(CastOp::PtrToInt, _, x) if equality && k == 0 => Some(self.cmp_k(cc, x, 0)),
-            Inst::Cast(CastOp::IntToPtr, _, x) if k != 0 => Some(self.cmp_k(cc, x, k)),
+            Inst::Cast(CastOp::IntToPtr, Type::PTR, x) if k != 0 => Some(self.cmp_k(cc, x, k)),
             _ => None,
         }
     }
@@ -1911,7 +1911,7 @@ impl Simplifier<'_> {
         let (ka, kb) = (self.k(a), self.k(b));
         if let Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, k) = self.def(c) {
             let (when_equal, otherwise) = if cc == Cc::Eq { (ka, b) } else { (kb, a) };
-            let is_x = otherwise == x || matches!(self.def(otherwise), Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, y) if y == x) || matches!(self.def(x), Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, y) if y == otherwise);
+            let is_x = otherwise == x || matches!(self.def(otherwise), Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, _, y) if y == x) || matches!(self.def(x), Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, Type::I64 | Type::PTR, y) if y == otherwise);
             if is_x && when_equal.is_some() && when_equal == self.k(k) {
                 return Some(otherwise);
             }
