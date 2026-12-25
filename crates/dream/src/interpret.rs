@@ -82,6 +82,8 @@ const SIZE_OF_TIME: i64 = 16;
 const SIZE_OF_PART: i64 = 16;
 const PAST_THE_CACHE: i64 = 0o40000;
 const ABOUT_THE_INTERPRETER: &[u8] = b"/proc/self/";
+const LIMIT_OF_FILES: i64 = 7;
+const SIZE_OF_LIMITS: i64 = 16;
 const LIMIT_OF_ADDRESSES: i64 = 9;
 const NOT_THERE: i64 = -2;
 const NOT_OFFERED: i64 = -38;
@@ -393,6 +395,11 @@ impl Host for Terminal {
             LIMITS if b == LIMIT_OF_ADDRESSES && c == 0 => {
                 mem.write(d as u64, &[0xff; 16])?;
                 0
+            }
+            LIMITS if a == 0 && b == LIMIT_OF_FILES => {
+                let wanted = if c != 0 { mem.read(c as u64, SIZE_OF_LIMITS as u64)? } else { vec![] };
+                let wanted = if c != 0 { wanted.as_ptr() as i64 } else { 0 };
+                if d != 0 { facts(mem, d, SIZE_OF_LIMITS, |p| really(n, &[0, b, wanted, p]))? } else { really(n, &[0, b, wanted, 0]) }
             }
             LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,

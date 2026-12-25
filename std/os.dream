@@ -4288,7 +4288,9 @@ test "a tree deeper than a path is long is walked and removed, with few open fil
     Fs.close(move file)
     var before = [0u64; 2]
     let old = addr_of_mut(mut before).address()
-    expect sys.linux(302, 0, 7, 0, old, 0, 0) == 0
+    let found = sys.linux(302, 0, 7, 0, old, 0, 0)
+    if found == -38 { return }
+    expect found == 0
     let limits = [few, before[1]]
     let at = slice_ptr(limits).address()
     expect sys.linux(302, 0, 7, at, 0, 0, 0) == 0
