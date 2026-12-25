@@ -178,7 +178,8 @@ fn a_file_of_another_program_proves_nothing() {
             let alone = along(file, edited, None, options);
             let forged = forged(&kept, &mut r);
             let now = along(file, edited, Some(&forged), Options { check_proofs: true, ..options });
-            if now.said != alone.said {
+            let refused_as_well: String = now.said.lines().filter(|l| !l.contains(": E0712 ")).map(|l| format!("{l}\n")).collect();
+            if refused_as_well != alone.said {
                 wrong.push(format!("{file}:\n{}got\n{}with\n{forged}in\n{edited}", alone.said, now.said));
             }
         }

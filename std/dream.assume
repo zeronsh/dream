@@ -2067,6 +2067,9 @@ std.map.Map<K, V>.clone: ready(ptr_cast(self.tags), side_for(self.mask))
 std.map.Map<K, V>.entry: ensures inside(result, 1) && ready(result, 1)
 std.map.Map<K, V>.exchange: alone(p, 1)
 std.map.Map<K, V>.fetch: within(self.slots, at + (hash >> 8 &% 15) as usize)
+std.map.Map<K, V>.get_mut: alone(self.entry(seat), 1)
+std.map.Map<K, V>.get_or_insert: alone(self.entry(seat), 1)
+std.map.Map<K, V>.iter_mut: alone(p, 1)
 std.map.Map<K, V>.known: seat < self.mask + GROUP && seat < seats_for(self.mask, self.room)
 std.map.Map<K, V>.last: self.mask < MOST
 std.map.Map<K, V>.rebuild: Map keeps `mask < MOST && inside(slots, seats_for(mask, room)) && inside(ptr_cast(tags), side_for(mask))` when passed

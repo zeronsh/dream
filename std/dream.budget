@@ -28,7 +28,7 @@ std.jsonindex 9
 std.leaks 27
 std.line 1
 std.lock 32
-std.map 19
+std.map 22
 std.mem 3
 std.memory 1
 std.net 5

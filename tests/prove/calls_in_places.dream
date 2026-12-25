@@ -1,0 +1,299 @@
+struct W { n: i64, xs: [i64; 4], o: Option<i64>, v: Vec<i64> }
+
+fn f(mut i: usize, mut w: W) -> mut W from w
+    ensures i == old(i) +% 1
+{
+    i = i +% 1;
+    w
+}
+
+fn let_mut(mut w: W) {
+    var i = 0usize
+    let x = mut f(mut i, mut w).n
+    x = 3
+    assert i == 1
+}
+
+fn let_index(mut w: W) {
+    var i = 0usize
+    let x = mut f(mut i, mut w).xs[1]
+    x = 3
+    assert i == 1
+}
+
+fn assign_field(mut w: W) {
+    var i = 0usize
+    f(mut i, mut w).n = 3
+    assert i == 1
+}
+
+fn assign_index(mut w: W) {
+    var i = 0usize
+    f(mut i, mut w).xs[1] = 3
+    assert i == 1
+}
+
+fn assign_op(mut w: W) {
+    var i = 0usize
+    f(mut i, mut w).n +%= 3
+    assert i == 1
+}
+
+fn assign_op_index(mut w: W) {
+    var i = 0usize
+    f(mut i, mut w).xs[1] +%= 3
+    assert i == 1
+}
+
+fn matched(mut w: W) {
+    var i = 0usize
+    match mut f(mut i, mut w).o { Some(mut x) => x = 4, None => {} }
+    assert i == 1
+}
+
+fn is_it(mut w: W) {
+    var i = 0usize
+    if f(mut i, mut w).o is Some(mut x) { x = 4 }
+    assert i == 1
+}
+
+fn looped(mut w: W) {
+    var i = 0usize
+    for mut x in mut f(mut i, mut w).xs { x = 1 }
+    assert i == 1
+}
+
+fn looped_part(mut w: W) {
+    var i = 0usize
+    for mut x in mut f(mut i, mut w).xs[1..3] { x = 1 }
+    assert i == 1
+}
+
+fn bump(mut n: i64) { n = 4 }
+
+fn passed(mut w: W) {
+    var i = 0usize
+    bump(mut f(mut i, mut w).n)
+    assert i == 1
+}
+
+fn passed_index(mut w: W) {
+    var i = 0usize
+    bump(mut f(mut i, mut w).xs[1])
+    assert i == 1
+}
+
+fn all(mut xs: [i64]) { xs[0] = 4 }
+
+fn passed_part(mut w: W) {
+    var i = 0usize
+    all(mut f(mut i, mut w).xs[1..3])
+    assert i == 1
+}
+
+fn in_a_method(mut w: W)
+    needs Alloc
+{
+    var i = 0usize
+    f(mut i, mut w).v.push(3)
+    assert i == 1
+}
+
+fn read_len(mut w: W) {
+    var i = 0usize
+    let n = f(mut i, mut w).v.len
+    assert i == 1
+    _ = n
+}
+
+fn read_index(mut w: W) {
+    var i = 0usize
+    let n = f(mut i, mut w).xs[1]
+    assert i == 1
+    _ = n
+}
+
+fn view_pattern(mut w: W) {
+    var i = 0usize
+    match f(mut i, mut w).o { Some(x) => _ = x, None => {} }
+    assert i == 1
+}
+
+fn g(mut i: usize) -> usize
+    ensures i == old(i) +% 1 && result == 1
+{
+    i = i +% 1;
+    1
+}
+
+fn index_changes(mut w: W) {
+    var i = 0usize
+    w.xs[g(mut i)] = 3
+    assert i == 1
+}
+
+fn let_index_changes(mut w: W) {
+    var i = 0usize
+    let x = mut w.xs[g(mut i)]
+    x = 3
+    assert i == 1
+}
+
+fn match_index_changes(mut w: W) {
+    var i = 0usize
+    match mut w.xs[g(mut i)] { mut x => x = 3 }
+    assert i == 1
+}
+
+fn both_change(mut w: W) {
+    var i = 0usize
+    let x = mut f(mut i, mut w).xs[g(mut i)]
+    x = 3
+    assert i == 2
+}
+
+fn n(mut i: usize, mut w: W) -> mut i64 from w
+    ensures i == old(i) +% 1
+{
+    i = i +% 1;
+    w.n
+}
+
+fn e(mut i: usize) -> i64
+    fails str
+    ensures i == old(i) +% 1
+{
+    i = i +% 1;
+    1
+}
+
+fn t_let(mut w: W) {
+    var i = 0usize
+    let x: mut i64 = mut f(mut i, mut w).n
+    x = 3
+    assert i == 1
+}
+
+fn t_let_index(mut w: W) {
+    var i = 0usize
+    let x: mut i64 = mut f(mut i, mut w).xs[g(mut i)]
+    x = 3
+    assert i == 2
+}
+
+fn t_let_whole(mut w: W) {
+    var i = 0usize
+    let x: mut i64 = mut n(mut i, mut w)
+    x = 3
+    assert i == 1
+}
+
+fn t_let_part(mut w: W) {
+    var i = 0usize
+    let x: mut [i64] = mut f(mut i, mut w).xs[1..3]
+    x[0] = 3
+    assert i == 1
+}
+
+fn t_let_own_index(mut w: W) {
+    var i = 0usize
+    let x: mut i64 = mut w.xs[g(mut i)]
+    x = 3
+    assert i == 1
+}
+
+fn t_if(mut w: W, c: bool) {
+    var i = 0usize
+    if c { f(mut i, mut w).xs[0] = 1 } else { f(mut i, mut w).xs[g(mut i) - 1] = 2; i = 1 }
+    assert i == 1
+}
+
+fn t_view_part(mut w: W) -> i64 {
+    var i = 0usize
+    let xs = f(mut i, mut w).xs[1..]
+    assert i == 1
+    xs[0]
+}
+
+fn t_view(mut w: W) -> i64 {
+    var i = 0usize
+    let W { n, .. } = f(mut i, mut w)
+    assert i == 1
+    n
+}
+
+fn t_interp(mut w: W)
+    needs Out
+{
+    var i = 0usize
+    Out.println("{f(mut i, mut w).xs[1]}")
+    assert i == 1
+}
+
+fn t_list(mut w: W) {
+    var i = 0usize
+    let a = [f(mut i, mut w).xs[1]; 3]
+    assert i == 1
+    _ = a
+}
+
+fn t_range(mut w: W) {
+    var i = 0usize
+    for _ in 0..f(mut i, mut w).xs[1] {}
+    assert i == 1
+}
+
+fn t_for_view(mut w: W) {
+    var i = 0usize
+    for _ in f(mut i, mut w).xs[1..] {}
+    assert i == 1
+}
+
+fn t_logic(mut w: W) {
+    var i = 0usize
+    _ = f(mut i, mut w).xs[1] == 3 && w.n == 3
+    assert i == 1
+}
+
+fn t_try(mut w: W) -> i64
+    fails str
+{
+    var i = 0usize
+    w.xs[1] = e(mut i)?
+    assert i == 1
+    1
+}
+
+fn t_catch(mut w: W) {
+    var i = 0usize
+    w.xs[1] = e(mut i) else { 0 }
+    assert i == 1
+}
+
+fn t_cast(mut w: W) {
+    var i = 0usize
+    let c = f(mut i, mut w).xs[1] as u8
+    assert i == 1
+    _ = c
+}
+
+fn t_closure(mut w: W) {
+    var i = 0usize
+    let c = || { f(mut i, mut w).xs[1] = 2 }
+    c()
+    assert i == 1
+}
+
+fn t_loop(mut w: W, m: usize) {
+    var i = 0usize
+    for _ in 0..m { let x: mut i64 = mut f(mut i, mut w).xs[1]; x = 1 }
+    assert i == 1
+}
+
+fn t_defer(mut w: W) {
+    var i = 0usize
+    { defer { f(mut i, mut w).xs[1] = 2 } }
+    assert i == 1
+}
+
+fn main() {}
