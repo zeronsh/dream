@@ -1,0 +1,60 @@
+struct Four { a: u64, b: u64, c: u64, d: u64 }
+struct Box { n: u64, four: Four, list: [u64; 4] }
+
+@noinline
+fn turned(mut x: Box) {
+    let p = x.four
+    x.four = Four { a: p.d, b: p.c, c: p.b, d: p.a }
+}
+
+@noinline
+fn turned_list(mut x: Box) {
+    let p: [u64] = x.list
+    x.list = [p[3], p[2], p[1], p[0]]
+}
+
+@noinline
+fn turned_whole(mut x: [u64; 4]) {
+    let p: [u64] = x
+    x = [p[3], p[2], p[1], p[0]]
+}
+
+@noinline
+fn half(mut x: Box, o: u64?) -> u64? {
+    x.four = Four { a: 100, b: 200, c: o?, d: 7 }
+    return Some(1)
+}
+
+@noinline
+fn half_whole(mut x: Four, o: u64?) -> u64? {
+    x = Four { a: 100, b: 200, c: o?, d: 7 }
+    return Some(1)
+}
+
+@noinline
+fn in_a_loop(o: [u64?]) -> u64 {
+    var x = Box { n: 0, four: Four { a: 1, b: 2, c: 3, d: 4 }, list: [0; 4] }
+    for q in o {
+        x.four = Four { a: 50, b: 60, c: q else { break }, d: 7 }
+    }
+    return x.four.a * 1000 + x.four.b
+}
+
+fn main()
+    needs Out
+{
+    var x = Box { n: 0, four: Four { a: 1, b: 2, c: 3, d: 4 }, list: [1, 2, 3, 4] }
+    turned(mut x)
+    Out.println("{x.four.a} {x.four.b} {x.four.c} {x.four.d}")
+    turned_list(mut x)
+    Out.println("{x.list:?}")
+    var l: [u64; 4] = [1, 2, 3, 4]
+    turned_whole(mut l)
+    Out.println("{l:?}")
+    let r = half(mut x, None)
+    Out.println("{x.four.a} {x.four.b} {x.four.c} {x.four.d} {r == None}")
+    var f = Four { a: 1, b: 2, c: 3, d: 4 }
+    let s = half_whole(mut f, None)
+    Out.println("{f.a} {f.b} {f.c} {f.d} {s == None}")
+    Out.println("{in_a_loop([None])}")
+}

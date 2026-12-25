@@ -1,0 +1,8 @@
+== debug ir fields_built_in_place.cleared
+lacks memcopy
+lacks slot
+== debug ir fields_built_in_place.cleared_within
+lacks memcopy
+lacks slot
+== debug ir fields_built_in_place.turned
+count 1 memcopy

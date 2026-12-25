@@ -1,0 +1,32 @@
+struct Lists { heads: [u32; 24], count: u64 }
+struct Pool { made: u64, lists: Lists, within: Within }
+struct Within { depth: u64, lists: Lists }
+
+@noinline
+fn cleared(mut p: Pool, n: u64) {
+    p.lists = Lists { heads: [7; 24], count: n }
+}
+
+@noinline
+fn cleared_within(mut p: Pool, n: u64) {
+    p.within.lists = Lists { heads: [9; 24], count: n }
+}
+
+@noinline
+fn turned(mut p: Pool) {
+    p.lists = Lists {
+        heads: [p.lists.heads[1]; 24],
+        count: p.lists.heads[2] as u64 + p.lists.count
+    }
+}
+
+fn main()
+    needs Out
+{
+    let lists = Lists { heads: [1; 24], count: 1 }
+    var p = Pool { made: 1, lists, within: Within { depth: 1, lists } }
+    cleared(mut p, 10)
+    cleared_within(mut p, 20)
+    turned(mut p)
+    Out.println("{p.lists.heads[0]} {p.lists.heads[23]} {p.lists.count} {p.within.lists.heads[23]} {p.within.lists.count}")
+}

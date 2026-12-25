@@ -1649,7 +1649,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let root = scan::root_local(self.body(), place);
-        let direct = !self.is_ours(e, l) && matches!(self.kind(place), ExprKind::Local(_)) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
+        let direct = !self.is_ours(e, l) && self.is_part_of_a_local(place) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
         if direct && let Place::Mem(a) = self.place(place) {
             return self.eval_into(value, a.kept());
         }
@@ -1666,6 +1666,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let [Place::Mem(d), Place::Mem(s)] = both {
             self.replace(e, both[0], l);
             self.copy(d, s, l, !s.temp);
+        }
+    }
+    fn is_part_of_a_local(&self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::Local(_) => true,
+            ExprKind::Field(x, _) => self.is_part_of_a_local(x),
+            _ => false,
         }
     }
     fn replace(&mut self, e: ExprId, p: Place, l: Lay) {
