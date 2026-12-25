@@ -1,0 +1,17 @@
+tuple 5 1 77
+tuple 5 5 77
+tuple 5
+tuple 5 1
+4 5 array
+text <5 5> 1 <77 77>
+text <5 5> 1
+way 1501
+way 5 1
+way 5 1
+way 5 1
+inner 1055
+inner 1055
+base 3 77
+repeat 5
+equal true false
+lent 5 1095 8

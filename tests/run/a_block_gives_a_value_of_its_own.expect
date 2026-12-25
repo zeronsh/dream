@@ -1,10 +1,60 @@
-51 777
-51 777
-51
-51
-51 7771
-6 5
-6 5
-24
-5
-61
+block 5051 77
+grown 5051 77
+bare 5051
+near 5051
+nested 5051
+defer 5051 1
+defer 5051
+view 5051
+own 5051
+field 5051 77771
+part 51
+part 51
+slice 51
+index 5
+index 5
+loop 5051
+loop 5051
+loop 5051
+if 5051
+if 5051
+match 5051
+match 5051
+else 5051
+else 5051
+tried 5051
+tried 5051
+asked 5051
+asked 51
+asked 6061 5
+mut 6061 5
+mut 6061 5
+mut 6061 5
+move 5051
+receiver 5051 5051
+receiver 5051
+receiver 5051
+struct 5 77
+tuple 5 77
+array 5 77
+list 5 77
+equal false true
+bound 5 5
+bound 5 5
+bound 5
+bound 5
+let 5
+let 5 5 5 6
+for 120
+for 120
+closure 51
+closure 51
+closure 5
+any 5052
+any 5051
+service 5051
+generic 5
+return 5 5 77
+assigned 77 5 5
+assigned 6
+local 1011 2

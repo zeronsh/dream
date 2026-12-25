@@ -1,0 +1,31 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Store { bigs: Vec<Big>, opts: Vec<Big?> }
+impl Store {
+    @noinline
+    fn change(mut self, n: u32) -> u32 { self.opts[n as usize] = None; self.bigs[n as usize].k += 1; n }
+}
+impl Big {
+    @noinline
+    fn sum(self, n: u32) -> u32 { self.k + n }
+}
+@noinline
+fn seen(b: Big, n: u32) -> u32 { b.k ^ b.a[(n % 50) as usize] }
+
+@noinline
+fn asked(s: Store, n: u32) -> u32? { Some(seen(s.opts[n as usize]?, n)) }
+@noinline
+fn received(s: Store, n: u32) -> u32? { Some(s.opts[n as usize]?.sum(3)) }
+@noinline
+fn found(s: Store, n: u32) -> u32 { seen({ let i = n as usize; s.bigs[i] }, 7) }
+@noinline
+fn asked_before_a_change(mut s: Store, n: u32) -> u32? { Some(seen(s.opts[n as usize]?, s.change(n))) }
+@noinline
+fn found_before_a_change(mut s: Store, n: u32) -> u32 { seen({ let i = n as usize; s.bigs[i] }, s.change(n)) }
+
+fn main()
+    needs Alloc, Out
+{
+    let b = Big { a: [1; 50], k: 2 }
+    var s = Store { bigs: [b; 4], opts: [Some(b); 4] }
+    Out.println("{asked(s, 1):?} {received(s, 1):?} {found(s, 1)} {asked_before_a_change(mut s, 1):?} {found_before_a_change(mut s, 2)}")
+}

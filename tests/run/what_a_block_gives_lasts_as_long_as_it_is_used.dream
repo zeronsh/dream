@@ -1,0 +1,169 @@
+use std.time.millis
+
+@derive(Eq)
+struct Big { a: [u32; 24], k: u32 }
+struct Pair { left: Big, right: Big }
+struct Store { bigs: Vec<Big>, opts: Vec<Big?>, pairs: Vec<Pair>, rows: Vec<[Big; 2]> }
+
+fn big(k: u32) -> Big { Big { a: [k; 24], k } }
+fn store() -> Store
+    needs Alloc
+{
+    Store { bigs: [big(4), big(5), big(6)], opts: [Some(big(5)); 3], pairs: [Pair { left: big(5), right: big(6) }; 3], rows: [[big(5), big(6)]; 3] }
+}
+impl Store {
+    @noinline
+    fn change(mut self) -> u32 {
+        for mut b in mut self.bigs { b = big(77) }
+        for mut o in mut self.opts { o = Some(big(77)) }
+        for mut p in mut self.pairs { p = Pair { left: big(77), right: big(77) } }
+        for mut r in mut self.rows { r = [big(77), big(77)] }
+        1
+    }
+    @noinline
+    fn renew(mut self) -> u32
+        needs Alloc
+    {
+        self = Store { bigs: [], opts: [], pairs: [], rows: [] }
+        let over: Vec<Big> = [big(9000); 9]
+        over[5].k - 8999
+    }
+}
+impl Big {
+    @noinline
+    fn raise(mut self) -> u32 { self.k += 1; self.k }
+}
+impl Add<Big> for Big { @noinline fn add(self, o: Big) -> Big { Big { a: [self.a[3] + o.a[3]; 24], k: self.k * 100 + o.k } } }
+trait Reads { fn read(self, b: Big, mut s: Store) -> u32 }
+struct Reader {}
+impl Reads for Reader { @noinline fn read(self, b: Big, mut s: Store) -> u32 { s.change(); b.k * 10 + b.a[3] } }
+service Sink { fn take(b: Big, mut s: Store) -> u32 }
+struct Sum {}
+impl Sink for Sum { fn take(self, b: Big, mut s: Store) -> u32 { s.change(); b.k * 10 + b.a[3] } }
+
+macro middle(input: Tokens) -> Code { quote { { let i = 1usize; $input[i] } } }
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] + n * 1000 }
+@noinline
+fn both(x: Big, y: Big, n: u32) -> u32 { x.k * 100 + y.k + n * 1000 }
+@noinline
+fn read(b: Big, mut s: Store) -> u32 { s.change(); b.k * 10 + b.a[3] }
+fn read_near(b: Big, mut s: Store) -> u32 { s.change(); b.k * 10 + b.a[3] }
+@noinline
+fn read_freed(b: Big, mut s: Store) -> u32
+    needs Alloc
+{
+    s.renew()
+    b.k * 10 + b.a[3]
+}
+@noinline
+fn read_generic<T: Copy>(b: T, mut s: Store, f: fn(T) -> u32) -> u32 { s.change(); f(b) }
+@noinline
+fn turned(b: Big, by: u32) -> Big { var r = Big { a: [b.k + 1; 24], k: b.a[3] }; r.k += by; r }
+@noinline
+fn deeper(b: Big, mut s: Store, n: u32) -> u32 { if n == 0 { return b.k }; s.bigs[1].k += 1; deeper({ s.bigs[1] }, mut s, n - 1) * 10 + b.k }
+fn each(mut s: Store) -> Iter<u32> {
+    let g = |i: usize| { var own = s.bigs[i]; own.k += 1; own }
+    let (x, y) = (g(0), g(1))
+    let z = { s.bigs[2] }
+    s.change()
+    yield x.k * 100 + y.k
+    s.change()
+    yield z.k
+    yield both({ let i = 0usize; x }, { y }, 1)
+    yield shown({ yield 1; s.bigs[1] }, s.change())
+}
+fn gives(b: Big) -> move fn() -> u32
+    needs Alloc
+{ move { b.k } }
+
+fn main()
+    needs Alloc, Out, Io
+{
+    var s = store()
+    Out.println("callee {read({ let i = 1usize; s.bigs[i] }, mut s)} {s.bigs[1].k}")
+    s = store()
+    Out.println("callee {read_near({ let i = 1usize; s.bigs[i] }, mut s)} {s.bigs[1].k}")
+    s = store()
+    Out.println("callee {read({ s.pairs[1] }.left, mut s)} {read_near(if s.bigs.len == 3 { s.bigs[1] } else { s.bigs[0] }, mut s)}")
+    s = store()
+    Out.println("freed {read_freed({ let i = 1usize; s.bigs[i] }, mut s)}")
+    s = store()
+    Out.println("freed {shown({ s.bigs[1] }, s.renew())}")
+    s = store()
+    Out.println("generic {read_generic({ s.bigs[1] }, mut s, |b| b.k)}")
+    s = store()
+    let reader: any Reads = Reader {}
+    Out.println("any {reader.read({ s.bigs[1] }, mut s)}")
+    s = store()
+    {
+        provide Sink = Sum {}
+        Out.println("service {Sink.take({ s.bigs[1] }, mut s)}")
+    }
+    s = store()
+    let g = |i: usize| { var own = s.bigs[i]; own.k += 1; own }
+    Out.println("twice {both(g(0), g(1), 1)} {both(g(1), g(0), shown(g(2), 0))}")
+    let h = |i: usize| s.bigs[i]
+    let (x, y) = (h(0), h(1))
+    Out.println("twice {both(h(0), h(1), 1)} {x.k} {y.k}")
+    let got = h(1)
+    s.change()
+    Out.println("given {got.k} {x.k} {y.k}")
+    s = store()
+    var all: Vec<Big> = []
+    for i in 0..3usize { all.push({ let j = i; s.bigs[j] }); s.bigs[i].k = 9 }
+    for i in 0..3usize { let b = { s.bigs[i] }; s.bigs[i].k = 8; all.push(b) }
+    for b in all { Out.print("{b.k} ") }
+    Out.println("collected")
+    s = store()
+    Out.println("nested {both({ s.bigs[0] }, { s.bigs[1] }, shown({ s.bigs[2] }, s.change()))}")
+    s = store()
+    Out.println("nested {both({ s.bigs[0] }, { s.change(); s.bigs[1] }, shown({ s.bigs[2] }, 0))}")
+    s = store()
+    var sum = 0
+    for v in { let i = 1usize; s.bigs[i].a } { s.change(); let (a, b) = ({ s.bigs[1] }, { s.bigs[2] }); sum += v * 1000 + a.k - b.k }
+    Out.println("for {sum}")
+    s = store()
+    match { let i = 1usize; s.bigs[i] } { b => { s.change(); let c = { s.bigs[1] }; Out.println("match {b.k} {both({ s.bigs[0] }, { b }, 0)} {c.k}") } }
+    s = store()
+    Out.println("part {shown({ s.pairs[1] }.right, s.change())}")
+    s = store()
+    Out.println("part {shown(({ (s.bigs[1], 1) }).0, s.change())}")
+    s = store()
+    Out.println("part {shown({ let i = 1usize; s.rows[i] }[1], s.change())}")
+    s = store()
+    Out.println("part {{ let i = 1usize; s.rows[i] }[s.change() as usize].k}")
+    s = store()
+    var walked = 0
+    for v in { let i = 1usize; s.bigs[i].a }.iter().map(|v| v * 2).skip(20) { s.change(); walked = walked * 100 + v }
+    Out.println("walked {walked}")
+    s = store()
+    let b = { s.bigs[1] }
+    let f = |n: u32| b.k * 10 + n
+    let kept = gives({ s.bigs[1] })
+    let task = Io.spawn(move { Io.sleep(millis(1)) else {}; b.k + b.a[3] })
+    s.change()
+    Out.println("captured {f(1)} {kept()} {Io.wait(move task)}")
+    s = store()
+    Out.println("own {shown({ let t = store(); t.bigs[1] }, s.renew())} {shown({ let t = store(); t.pairs[1] }.right, 0)}")
+    s = store()
+    Out.println("comptime {shown(comptime big(5), s.change())}")
+    s = store()
+    Out.println("macro {shown(middle! { s.bigs }, s.change())}")
+    s = store()
+    s.bigs[1] = { let b = s.bigs[1]; s.bigs[0] = b; s.bigs[2] }
+    Out.println("assigned {s.bigs[0].k} {s.bigs[1].k}")
+    s.bigs[1] = turned({ s.bigs[1] }, 2)
+    Out.println("assigned {s.bigs[1].k} {s.bigs[1].a[3]}")
+    s = store()
+    let added = { s.bigs[1] } + { s.change(); s.bigs[1] }
+    Out.println("operator {added.k} {added.a[0]}")
+    s = store()
+    Out.println("receiver {({ s.bigs[1] }).raise()} {s.bigs[1].k}")
+    s = store()
+    Out.println("deeper {deeper({ s.bigs[0] }, mut s, 2)}")
+    s = store()
+    for n in each(mut s) { Out.print("{n} ") }
+    Out.println("each")
+}

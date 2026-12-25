@@ -1,0 +1,13 @@
+== release ir values_of_blocks.asked
+lacks slot
+lacks memcopy
+== release ir values_of_blocks.received
+lacks slot
+lacks memcopy
+== release ir values_of_blocks.found
+lacks slot
+lacks memcopy
+== release ir values_of_blocks.asked_before_a_change
+count 1 memcopy
+== release ir values_of_blocks.found_before_a_change
+count 1 memcopy

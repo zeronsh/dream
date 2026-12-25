@@ -71,3 +71,8 @@ fn places_out_of_lists_that_change_give_what_their_model_gives() {
 fn moved_loops_and_places_that_functions_give_do_what_their_model_does() {
     model("given", 8);
 }
+
+#[test]
+fn large_values_that_blocks_give_are_what_their_model_gives() {
+    model("blocks", 8);
+}

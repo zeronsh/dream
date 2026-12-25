@@ -1,59 +1,225 @@
+@derive(Eq)
 struct Big { a: [u32; 24], k: u32 }
-struct Store { bigs: Vec<Big>, opts: Vec<Big?> }
+struct Pair { left: Big, right: Big }
+struct Store { bigs: Vec<Big>, opts: Vec<Big?>, pairs: Vec<Pair>, tried: Vec<Result<Big, str>>, one: Big }
 
+fn big(k: u32) -> Big { Big { a: [k; 24], k } }
 fn store() -> Store
     needs Alloc
 {
-    let b = Big { a: [1; 24], k: 5 }
-    Store { bigs: [b; 3], opts: [Some(b); 3] }
+    let p = Pair { left: big(5), right: big(5) }
+    Store { bigs: [big(5); 3], opts: [Some(big(5)); 3], pairs: [p; 3], tried: [Ok(big(5)); 3], one: big(5) }
 }
 impl Store {
     @noinline
     fn change(mut self) -> u32 {
-        self.bigs[1].k = 777
-        self.opts[1] = Some(Big { a: [2; 24], k: 777 })
+        self.bigs[1] = big(77)
+        self.opts[1] = Some(big(77))
+        self.pairs[1] = Pair { left: big(77), right: big(77) }
+        self.tried[1] = Ok(big(77))
+        self.one = big(77)
         1
     }
     @noinline
     fn grow(mut self) -> u32
         needs Alloc
     {
-        for _ in 0..100u32 { self.bigs.push(Big { a: [3; 24], k: 3 }) }
+        for _ in 0..200u32 { self.bigs.push(big(9)) }
         self.change()
     }
 }
+trait Shown { fn shown(self, b: Big, n: u32) -> u32 }
+struct Plain {}
+impl Shown for Plain { @noinline fn shown(self, b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] * 1000 + n } }
+struct Other { by: u32 }
+impl Shown for Other { @noinline fn shown(self, b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] * 1000 + n + self.by } }
+impl Big {
+    @noinline
+    fn sum(self, n: u32) -> u32 { self.k * 10 + self.a[3] * 1000 + n }
+    @inline
+    fn near(self, n: u32) -> u32 { self.k * 10 + self.a[3] * 1000 + n }
+}
+service Sink { fn take(b: Big, n: u32) -> u32 }
+struct Sum {}
+impl Sink for Sum { fn take(self, b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] * 1000 + n } }
+
 @noinline
-fn shown(b: Big, n: u32) -> u32 { b.k * 10 + n }
+fn shown(b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] * 1000 + n }
+fn near(b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] * 1000 + n }
 @noinline
-fn changed(mut b: Big) -> u32 { b.k += 1; b.k }
+fn moved(move b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] * 1000 + n }
+@noinline
+fn changed(mut b: Big, n: u32) -> u32 { b.k += 1; b.a[3] += 1; b.k * 10 + b.a[3] * 1000 + n }
+@noinline
+fn part(a: [u32; 24], n: u32) -> u32 { a[3] * 10 + n }
+@noinline
+fn list(a: [u32], n: u32) -> u32 { a[3] * 10 + n }
+@noinline
+fn generic<T: Copy>(x: T, n: u32) -> (T, u32) { (x, n) }
+fn held<T>(x: T, n: u32, f: fn(T, u32) -> u32) -> u32 { f(x, n) }
 @noinline
 fn asked(mut s: Store) -> u32? { Some(shown(s.opts[1]?, s.change())) }
 @noinline
-fn changed_there(mut s: Store) -> u32? { Some(changed(mut (s.opts[1]?))) }
+fn asked_a_part(mut s: Store) -> u32? { Some(part(s.opts[1]?.a, s.change())) }
 @noinline
-fn or_other(mut s: Store) -> u32 { shown(s.opts[1] else { s.bigs[0] }, s.change()) }
+fn asked_to_change(s: Store) -> u32? { Some(changed(mut (s.opts[1]?), 1)) }
+@noinline
+fn returned(s: Store) -> Big { return { let i = 1usize; s.bigs[i] } }
+@noinline
+fn returned_late(mut s: Store) -> Big { defer s.change(); { let i = 1usize; s.bigs[i] } }
 
 fn main()
     needs Alloc, Out
 {
     var s = store()
-    Out.println("{shown({ let i = 1usize; s.bigs[i] }, s.change())} {s.bigs[1].k}")
+    Out.println("block {shown({ let i = 1usize; s.bigs[i] }, s.change())} {s.bigs[1].k}")
     s = store()
-    Out.println("{shown({ s.bigs[1] }, s.grow())} {s.bigs[1].k}")
+    Out.println("grown {shown({ let i = 1usize; s.bigs[i] }, s.grow())} {s.bigs[1].k}")
+    s = store()
+    Out.println("bare {shown({ s.bigs[1] }, s.change())}")
+    s = store()
+    Out.println("near {near({ s.bigs[1] }, s.change())}")
+    s = store()
+    Out.println("nested {shown({ let i = 1usize; { let j = i; s.bigs[j] } }, s.change())}")
+    s = store()
+    var told = 0
+    Out.println("defer {shown({ defer { told += 1 }; s.bigs[1] }, s.change())} {told}")
+    s = store()
+    Out.println("defer {shown({ defer { s.change() }; s.bigs[1] }, 1)}")
+    s = store()
+    Out.println("view {shown({ let l = s.bigs[..]; l[1] }, s.change())}")
+    s = store()
+    Out.println("own {shown({ var own = s.bigs[1]; own.k += 0; own }, s.change())}")
+    s = store()
+    Out.println("field {shown({ let i = 1usize; s.pairs[i] }.right, s.change())} {shown({ s.one }, s.change())}")
+    s = store()
+    Out.println("part {part({ let i = 1usize; s.bigs[i] }.a, s.change())}")
+    s = store()
+    Out.println("part {part({ let i = 1usize; s.bigs[i].a }, s.change())}")
+    s = store()
+    Out.println("slice {list({ let i = 1usize; s.bigs[i].a }, s.change())}")
+    s = store()
+    Out.println("index {{ let i = 1usize; s.bigs[i] }.a[{ s.change(); 3 }]}")
+    s = store()
+    Out.println("index {{ let i = 1usize; s.pairs[i] }.left.a[s.change() as usize]}")
+    s = store()
+    Out.println("loop {shown(loop { break s.bigs[1] }, s.change())}")
+    s = store()
+    Out.println("loop {shown('out: loop { loop { break 'out s.bigs[1] } }, s.change())}")
+    s = store()
+    Out.println("loop {shown(loop { break { let i = 1usize; s.bigs[i] } }, s.change())}")
     s = store()
     let n = s.bigs.len
-    Out.println("{shown(if n == 3 { s.bigs[1] } else { s.bigs[0] }, s.change())}")
+    Out.println("if {shown(if n == 3 { s.bigs[1] } else { s.bigs[0] }, s.change())}")
     s = store()
-    Out.println("{shown({ let l = s.bigs[..]; l[1] }, s.change())}")
+    Out.println("if {shown(if 1 == 1 { s.bigs[1] } else { s.bigs[0] }, s.change())}")
     s = store()
-    Out.println("{asked(mut s) else { 0 }} {or_other(mut s)}")
+    Out.println("match {shown(match n { 3 => s.bigs[1], _ => s.bigs[0] }, s.change())}")
     s = store()
-    Out.println("{changed(mut { s.bigs[1] })} {s.bigs[1].k}")
-    Out.println("{changed_there(mut s) else { 0 }} {(s.opts[1] else { s.bigs[0] }).k}")
+    Out.println("match {shown(match s.opts[1] { Some(b) => b, None => s.bigs[0] }, s.change())}")
+    s = store()
+    Out.println("else {shown(s.opts[1] else { s.bigs[0] }, s.change())}")
+    s = store()
+    s.opts[1] = None
+    Out.println("else {shown(s.opts[1] else { s.bigs[1] }, s.change())}")
+    s = store()
+    Out.println("tried {shown(s.tried[1] else { s.bigs[0] }, s.change())}")
+    s = store()
+    Out.println("tried {shown(s.tried[1] catch { _ => s.bigs[0] }, s.change())}")
+    s = store()
+    Out.println("asked {asked(mut s) else { 0 }}")
+    s = store()
+    Out.println("asked {asked_a_part(mut s) else { 0 }}")
+    s = store()
+    Out.println("asked {asked_to_change(s) else { 0 }} {(s.opts[1] else { big(1) }).k}")
+    s = store()
+    Out.println("mut {changed(mut { s.bigs[1] }, 1)} {s.bigs[1].k}")
+    s = store()
+    Out.println("mut {changed(mut { let i = 1usize; s.pairs[i] }.right, 1)} {s.pairs[1].right.k}")
+    s = store()
+    Out.println("mut {changed(mut (if n == 3 { s.bigs[1] } else { s.bigs[0] }), 1)} {s.bigs[1].k}")
+    s = store()
+    Out.println("move {moved({ let i = 1usize; s.bigs[i] }, s.change())}")
+    s = store()
+    Out.println("receiver {{ let i = 1usize; s.bigs[i] }.sum(s.change())} {{ s.bigs[0] }.near(s.change())}")
+    s = store()
+    Out.println("receiver {{ s.bigs[1] }.sum(s.change())}")
+    s = store()
+    Out.println("receiver {{ s.bigs[1] }.near(s.change())}")
+    s = store()
+    let pair = Pair { left: { let i = 1usize; s.bigs[i] }, right: { s.change(); s.bigs[1] } }
+    Out.println("struct {pair.left.k} {pair.right.k}")
+    s = store()
+    let two = ({ s.bigs[1] }, s.change(), { s.bigs[1] })
+    Out.println("tuple {two.0.k} {two.2.k}")
+    s = store()
+    let array = [{ s.bigs[1] }, { s.change(); s.bigs[1] }]
+    Out.println("array {array[0].k} {array[1].k}")
+    s = store()
+    let vec: Vec<Big> = [{ s.bigs[1] }, { s.change(); s.bigs[1] }]
+    Out.println("list {vec[0].k} {vec[1].k}")
+    s = store()
+    Out.println("equal {{ s.bigs[1] } == { s.change(); s.bigs[1] }} {{ s.bigs[1] } == s.bigs[1]}")
+    s = store()
+    match { let i = 1usize; s.bigs[i] } { b => { s.change(); Out.println("bound {b.k} {b.a[3]}") } }
+    s = store()
+    match { let i = 1usize; s.bigs[i] } { Big { a, k } => { s.change(); Out.println("bound {k} {a[3]}") } }
+    s = store()
+    if { let i = 1usize; s.bigs[i] } is Big { a, k: 5 } { s.change(); Out.println("bound {a[3]}") }
+    s = store()
+    if { let i = 1usize; s.opts[i] } is Some(b) { s.change(); Out.println("bound {b.k}") }
+    s = store()
+    let b = { let i = 1usize; s.bigs[i] }
+    let Pair { left, right } = { let i = 1usize; s.pairs[i] }
+    var c = { let i = 1usize; s.bigs[i] }
+    c.k += 1
+    Out.println("let {s.bigs[1].k}")
+    s.change()
+    Out.println("let {b.k} {left.k} {right.a[3]} {c.k}")
+    s = store()
     var all = 0
-    for x in { let i = 1usize; s.bigs[i].a } { s.bigs[1].a[1] = 9; all += x }
-    Out.println("{all}")
-    match { let i = 1usize; s.bigs[i] } { x => { s.change(); Out.println("{x.k}") } }
+    for x in { let i = 1usize; s.bigs[i].a } { s.change(); all += x }
+    Out.println("for {all}")
     s = store()
-    Out.println("{shown({ var own = s.bigs[1]; own.k += 1; own }, s.change())}")
+    all = 0
+    for x in { let i = 1usize; s.bigs[i] }.a { s.change(); all += x }
+    Out.println("for {all}")
+    s = store()
+    Out.println("closure {(|b: Big, n: u32| b.k * 10 + n)({ s.bigs[1] }, s.change())}")
+    s = store()
+    Out.println("closure {held({ s.bigs[1] }, s.change(), |b, n| b.k * 10 + n)}")
+    s = store()
+    let f = || { let i = 1usize; s.bigs[i] }
+    let given = f()
+    s.change()
+    Out.println("closure {given.k}")
+    s = store()
+    let hidden: any Shown = Other { by: 1 }
+    let plain: any Shown = Plain {}
+    Out.println("any {hidden.shown({ s.bigs[1] }, s.change())}")
+    s = store()
+    Out.println("any {plain.shown({ s.bigs[1] }, s.change())}")
+    s = store()
+    {
+        provide Sink = Sum {}
+        Out.println("service {Sink.take({ let i = 1usize; s.bigs[i] }, s.change())}")
+    }
+    s = store()
+    let (x, _) = generic({ let i = 1usize; s.bigs[i] }, s.change())
+    Out.println("generic {x.k}")
+    s = store()
+    Out.println("return {returned(s).k} {returned_late(mut s).k} {s.bigs[1].k}")
+    s = store()
+    s.bigs[0] = { s.change(); s.bigs[1] }
+    s.bigs[1] = { let i = 2usize; s.bigs[i] }
+    s.bigs[2] = { s.bigs[2] }
+    Out.println("assigned {s.bigs[0].k} {s.bigs[1].k} {s.bigs[2].k}")
+    s = store()
+    let r = mut s.bigs[0]
+    r = { let b = r; b }
+    r.k = 6
+    Out.println("assigned {s.bigs[0].k}")
+    var v = big(1)
+    Out.println("local {shown({ let i = 1; v }, { v.k = 2; v.a[3] = 2; i32_one() })} {v.k}")
 }
+fn i32_one() -> u32 { 1 }

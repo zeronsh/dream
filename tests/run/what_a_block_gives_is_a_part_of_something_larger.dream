@@ -1,0 +1,77 @@
+@derive(Eq)
+struct Big { a: [u32; 24], k: u32 }
+enum Way { Far(Big, u32), Near }
+struct Store { bigs: Vec<Big>, ways: Vec<Way>, twice: Vec<Big??> }
+fn big(k: u32) -> Big { Big { a: [k; 24], k } }
+fn store() -> Store
+    needs Alloc
+{
+    Store { bigs: [big(4), big(5), big(6)], ways: [Far(big(5), 1), Far(big(5), 1)], twice: [Some(Some(big(5))); 2] }
+}
+impl Store {
+    @noinline
+    fn change(mut self) -> u32 {
+        for mut b in mut self.bigs { b = big(77) }
+        for mut w in mut self.ways { w = Far(big(77), 77) }
+        for mut t in mut self.twice { t = Some(Some(big(77))) }
+        1
+    }
+}
+impl Display for Big { fn fmt(self, mut f: Fmt) { f.write("<{self.k} {self.a[3]}>") } }
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 10 + b.a[3] + n * 1000 }
+@noinline
+fn way(w: Way, n: u32) -> u32 { match w { Far(b, k) => b.k * 100 + k + n * 1000, Near => 0 } }
+@noinline
+fn inner(mut s: Store) -> u32? { Some(shown(s.twice[1]??, s.change())) }
+@noinline
+fn opened(mut s: Store) -> u32? { match (s.twice[1]?, s.change()) { (Some(b), n) => Some(shown(b, n)), _ => None } }
+fn main()
+    needs Alloc, Out
+{
+    var s = store()
+    match ({ s.bigs[1] }, s.change()) { (b, n) => Out.println("tuple {b.k} {n} {s.bigs[1].k}") }
+    s = store()
+    match ({ s.bigs[1] }, { s.change(); s.bigs[1] }) { (Big { k, a }, c) => Out.println("tuple {k} {a[3]} {c.k}") }
+    s = store()
+    if ({ s.bigs[1] }, s.change()) is (b, 1) { Out.println("tuple {b.k}") }
+    s = store()
+    let (b, n) = ({ s.bigs[1] }, s.change())
+    Out.println("tuple {b.k} {n}")
+    s = store()
+    for b in [{ s.bigs[0] }, { s.bigs[1] }] { s.change(); Out.print("{b.k} ") }
+    Out.println("array")
+    s = store()
+    Out.println("text {{ s.bigs[1] }} {s.change()} {{ s.bigs[1] }}")
+    s = store()
+    let t = "text {{ let i = 1usize; s.bigs[i] }} {s.change()}"
+    Out.println(t)
+    s = store()
+    Out.println("way {way({ s.ways[1] }, s.change())}")
+    s = store()
+    match { s.ways[1] } { Far(b, n) => { s.change(); Out.println("way {b.k} {n}") }, Near => {} }
+    s = store()
+    if { let i = 1usize; s.ways[i] } is Far(b, n) { s.change(); Out.println("way {b.k} {n}") }
+    s = store()
+    let Far(b, n) = { let i = 1usize; s.ways[i] } else { return }
+    s.change()
+    Out.println("way {b.k} {n}")
+    s = store()
+    Out.println("inner {inner(mut s) else { 0 }}")
+    s = store()
+    Out.println("inner {opened(mut s) else { 0 }}")
+    s = store()
+    let c = Big { k: { s.change(); 3 }, ..{ s.bigs[1] } }
+    Out.println("base {c.k} {c.a[3]}")
+    s = store()
+    let r = [{ s.bigs[1] }; 3]
+    s.change()
+    Out.println("repeat {r[2].k}")
+    s = store()
+    Out.println("equal {{ s.bigs[1] } == { s.change(); big(5) }} {{ s.bigs[1] } != big(77)}")
+    s = store()
+    let v = mut s.bigs[1]
+    let w = { v }
+    v.k = 9
+    Out.println("lent {w.k} {shown({ v }, { v.k = 8; 1 })} {s.bigs[1].k}")
+}
