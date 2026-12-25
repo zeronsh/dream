@@ -1,0 +1,50 @@
+enum Tree {
+    Leaf
+    Fork(Vec<Tree>)
+}
+
+struct Wide { at: i64 }
+struct Narrow { at: u8 }
+
+ghost fn good(a: i64, b: i64) -> bool {
+    if a > 300 && b > 7 { good(a - 1, b) } else { a <= 255 || a == 300 }
+}
+
+ghost fn all(x: usize, y: [Tree]) -> bool
+    ensures 0 < y.len implies result
+{
+    if x != 0 { all(x - 1, y) } else { true }
+}
+
+law numbers_of_one_list_are_not_those_of_another {
+    any n: usize, z: [u8], y: [i64]
+    n < z.len && n < y.len implies good(z[n] as i64, y[n]) && (n > 0 implies good(y[n - 1], y[n - 1]))
+}
+
+law lists_of_lists_neither {
+    any n: usize, z: [Vec<u8>], y: [Vec<i64>]
+    n < z.len && n < y.len && z[n].len > 0 && y[n].len > 0 implies good(z[n][0] as i64, y[n][0])
+        && (n > 0 && y[n - 1].len > 0 implies good(y[n - 1][0], y[n - 1][0]))
+}
+
+law numbers_in_records_neither {
+    any n: usize, z: [Narrow], y: [Wide]
+    n < z.len && n < y.len implies good(z[n].at as i64, y[n].at) && (n > 0 implies good(y[n - 1].at, y[n - 1].at))
+}
+
+law of_one_kind {
+    any n: usize, z: [u8], y: [i64]
+    n < z.len && n < y.len implies good(z[n] as i64, y[n]) && (n > 0 implies good(z[n - 1] as i64, y[n - 1]))
+}
+
+law trees_are_no_numbers {
+    any x: usize, y: [Tree], z: [i64]
+    all(x, y) && all(0, [Leaf, Leaf]) implies (forall i in 0..z.len: z[i] == z[i]) && all(x, y)
+}
+
+law numbers_have_an_end {
+    any x: usize, y: [Tree], z: [i64]
+    all(x, y) && all(0, [Leaf, Leaf]) implies (forall i in 0..z.len: z[i] != 9223372036854775807) && all(x, y)
+}
+
+fn main() {}

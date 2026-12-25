@@ -187,7 +187,7 @@ impl Matcher<'_> {
         }
         if nd.op == Op::BVar {
             let i = nd.payload as u32 - self.base;
-            return self.bind(ar, i, target, envs);
+            return if ar.stands_for(target, nd.k) { self.bind(ar, i, target, envs) } else { vec![] };
         }
         if nd.op == Op::Lin {
             let l = ar.lin(pat);

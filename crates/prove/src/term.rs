@@ -622,6 +622,22 @@ impl Arena {
         let bare = |k: K| if self.kind(k).shape > 0 { K::VAL } else { k };
         bare(a) == bare(b)
     }
+    pub fn stands_for(&self, t: T, var: K) -> bool {
+        let of = self.node(t).k;
+        self.kind(of).sort == Sort::Int && self.kind(var).sort == Sort::Int || self.is_part_of(of, var)
+    }
+    fn is_part_of(&self, a: K, b: K) -> bool {
+        let (x, y) = (self.kind(a), self.kind(b));
+        let is_list = |k: K, of: &Kind| k == K::SEQ || of.elem != K::VAL;
+        a == b
+            || x.sort == y.sort
+                && match x.sort {
+                    Sort::Bool => true,
+                    Sort::Int => y.lo <= x.lo && x.hi <= y.hi,
+                    Sort::Val if is_list(b, &y) => is_list(a, &x) && self.is_part_of(x.elem, y.elem),
+                    Sort::Val => b == K::VAL && !is_list(a, &x),
+                }
+    }
     pub fn sym(&mut self, k: K, hint: Symbol) -> T {
         let id = self.syms;
         self.syms += 1;

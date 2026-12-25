@@ -79,7 +79,7 @@ impl Judge {
             let claim = match &s.origin {
                 Origin::Unfold(app, fact) => {
                     let heard = self.unfolded.len();
-                    self.unfolded.extend(result_of(ar, *app, *fact, &[]));
+                    self.unfolded.extend(result_of(ar, *app, *fact, &[]).or_else(|| settled(ar, *app, *fact)));
                     self.unfolded.extend(returns(ar, *app, *fact));
                     self.tally.unheard += (heard == self.unfolded.len()) as u64;
                     continue;
@@ -232,6 +232,17 @@ fn returns(ar: &Arena, app: T, fact: T) -> Option<Unfolded> {
         &[a, b] if ar.op(t) == Op::Iff => [(a, b), (b, a)].into_iter().find(|x| call(x.0)).map(|(app, is)| Unfolded { app, is, unless: vec![] }),
         _ => call(t).then_some(Unfolded { app: t, is: Arena::TRUE, unless: vec![] }),
     })
+}
+fn settled(ar: &Arena, app: T, fact: T) -> Option<Unfolded> {
+    let parts = if ar.op(fact) == Op::And { ar.args(fact) } else { &[fact] };
+    let is = if parts.contains(&app) {
+        Arena::TRUE
+    } else if parts.iter().any(|t| ar.op(*t) == Op::Not && ar.arg(*t, 0) == app) {
+        Arena::FALSE
+    } else {
+        return None;
+    };
+    Some(Unfolded { app, is, unless: vec![] })
 }
 fn result_of(ar: &mut Arena, app: T, fact: T, unless: &[T]) -> Option<Unfolded> {
     let a = ar.args(fact).to_vec();
