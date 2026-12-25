@@ -1,13 +1,15 @@
 use crate::edit::{Emitter, append_args};
+use crate::limits::Limits;
 use crate::pm::{Body, Change, Pass};
-use dream_base::FxHashMap;
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
 pub const PROMOTE: Pass = Pass { name: "promote", run };
 
 const MAX_CELLS_PER_COPY: usize = 16;
+const MAX_CELLS_STORED: usize = 32;
 const MAX_COPY: u32 = 128;
+const MANY_PIECES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
@@ -67,7 +69,7 @@ struct Promoter<'a> {
     has_vectors: bool,
     f: &'a mut Function,
     cfg: &'a Cfg,
-    limits: FxHashMap<Value, Vec<(Block, u64)>>,
+    limits: Limits,
     sets: Vec<(Slot, u32, u32)>,
     origin: Vec<Origin>,
     slots: Vec<SlotInfo>,
@@ -83,7 +85,7 @@ fn run(b: &mut Body) -> Change {
     let cfg = b.cfg();
     let n = b.f.slots.len();
     let has_vectors = b.cx.opts.cpu.has_vectors();
-    let mut p = Promoter { has_vectors, origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: FxHashMap::default(), sets: vec![], cfg: &cfg, f: &mut b.f };
+    let mut p = Promoter { has_vectors, origin: vec![Origin::Other; b.f.values.len()], slots: vec![SlotInfo::default(); n], scalars: vec![], copies: vec![], var_types: vec![], limits: Limits::default(), sets: vec![], cfg: &cfg, f: &mut b.f };
     p.scan();
     if p.slots.iter().all(|s| !s.touched) {
         return Change::None;
@@ -108,46 +110,8 @@ impl Promoter<'_> {
             s.blocked = true;
         }
     }
-    fn at_most(&self, v: Value, b: Block, depth: u32) -> u64 {
-        let ty = self.f.ty(v);
-        if !ty.is_int() || ty.is_vector() {
-            return u64::MAX;
-        }
-        let whole = u64::MAX >> (64 - ty.scalar_bits().min(64));
-        let known = self.limits.get(&v).into_iter().flatten().filter(|(d, _)| self.cfg.dominates(*d, b)).map(|l| l.1).min().unwrap_or(whole);
-        if depth == 0 {
-            return known;
-        }
-        let of = |x: Value| self.at_most(x, b, depth - 1);
-        let constant = |x: Value| self.f.as_iconst(x).map(|k| k as u64 & whole);
-        let fits = |x: Option<u64>| x.filter(|x| *x <= whole).unwrap_or(whole);
-        let made = match self.f.def_inst(v) {
-            Some(Inst::Iconst(..)) => constant(v).unwrap_or(whole),
-            Some(Inst::Cast(CastOp::Zext, _, x)) => of(x),
-            Some(Inst::Bin(BinOp::And | BinOp::UMin, x, y)) => of(x).min(of(y)),
-            Some(Inst::Bin(BinOp::Add, x, y) | Inst::Ck(CkOp::UAdd, x, y)) => fits(of(x).checked_add(of(y))),
-            Some(Inst::Bin(BinOp::Mul, x, y) | Inst::Ck(CkOp::UMul, x, y)) => fits(of(x).checked_mul(of(y))),
-            Some(Inst::Bin(BinOp::Shl, x, y)) => fits(constant(y).filter(|k| *k < 64).and_then(|k| of(x).checked_mul(1 << k))),
-            Some(Inst::Bin(BinOp::LShr, x, y)) => constant(y).filter(|k| *k < ty.scalar_bits() as u64).map_or(whole, |k| of(x) >> k),
-            Some(Inst::Bin(BinOp::URem, _, y)) => constant(y).filter(|k| *k > 0).map_or(whole, |k| k - 1),
-            Some(Inst::Select(_, x, y)) => of(x).max(of(y)),
-            _ => whole,
-        };
-        made.min(known)
-    }
-    fn limit(&mut self, cond: Value, holds: bool, b: Block) {
-        let Some(Inst::Cmp(op, x, y)) = self.f.def_inst(cond) else { return };
-        let Some(k) = self.f.as_iconst(y).filter(|_| self.f.ty(y).is_int()) else { return };
-        let k = k as u64 & u64::MAX >> (64 - self.f.ty(y).scalar_bits().min(64));
-        let most = match (op, holds) {
-            (Cc::Ult, true) | (Cc::Uge, false) if k > 0 => k - 1,
-            (Cc::Ule, true) | (Cc::Ugt, false) => k,
-            _ => return,
-        };
-        self.limits.entry(x).or_default().push((b, most));
-    }
     fn keep(&mut self, b: Block, s: Slot, at: i64, index: Value, scale: u32, len: u32) -> Option<()> {
-        let reach = self.at_most(index, b, 4).checked_mul(scale as u64)?.checked_add(len as u64)?;
+        let reach = self.limits.at_most(self.f, self.cfg, index, b).checked_mul(scale as u64)?.checked_add(len as u64)?;
         let end = u64::try_from(at).ok()?.checked_add(reach)?;
         if end > self.f.slots[s].size as u64 {
             return None;
@@ -238,7 +202,7 @@ impl Promoter<'_> {
                             self.sets.push((s, lo, lo + len));
                         }
                     }
-                    Inst::Check(cond, _) | Inst::Assume(cond) => self.limit(cond, true, b),
+                    Inst::Check(cond, _) | Inst::Assume(cond) => self.limits.learn(self.f, cond, true, b),
                     Inst::MemEq(x, y, _) | Inst::MemCmp(x, y, _) => {
                         self.range(b, x, 0, u32::MAX, true);
                         self.range(b, y, 0, u32::MAX, true);
@@ -273,15 +237,7 @@ impl Promoter<'_> {
                 }
             });
             used.into_iter().for_each(|v| self.escape(v));
-            if let Term::Br { cond, then, els, .. } = self.f.blocks[b].term
-                && then.block != els.block
-            {
-                for (t, holds) in [(then.block, true), (els.block, false)] {
-                    if cfg.preds[t].len() == 1 {
-                        self.limit(cond, holds, t);
-                    }
-                }
-            }
+            self.limits.learn_from_the_end(self.f, cfg, b);
         }
     }
 
@@ -342,11 +298,12 @@ impl Promoter<'_> {
             }
         }
         for c in &self.copies {
+            let most = if c.dst.is_none() { MAX_CELLS_STORED } else { MAX_CELLS_PER_COPY };
             for (s, lo) in [c.dst, c.src].into_iter().flatten() {
                 let hi = lo + c.len;
                 let r = &regions[s.0 as usize];
                 let inside = r.iter().filter(|r| r.0 < hi && r.1 > lo).count();
-                if inside > MAX_CELLS_PER_COPY || r.iter().any(|r| r.0 < hi && r.1 > lo && (r.0 < lo || r.1 > hi)) {
+                if inside > most || r.iter().any(|r| r.0 < hi && r.1 > lo && (r.0 < lo || r.1 > hi)) {
                     self.slots[s.0 as usize].blocked = true;
                 }
             }
@@ -359,6 +316,7 @@ impl Promoter<'_> {
                 }
             }
         }
+        self.keep_what_is_only_handed_on(&regions);
         let mut votes: Vec<Vec<(Type, u32, bool, u32)>> = regions.iter().map(|r| vec![(Type::B1, 0, false, 0); r.len()]).collect();
         for a in &self.scalars {
             let s = a.slot.0 as usize;
@@ -415,6 +373,30 @@ impl Promoter<'_> {
             for c in &mut s.cells {
                 c.var = self.var_types.len() as u32;
                 self.var_types.push(c.ty);
+            }
+        }
+    }
+
+    fn keep_what_is_only_handed_on(&mut self, regions: &[Vec<(u32, u32)>]) {
+        loop {
+            let mut changed = false;
+            for c in &self.copies {
+                let (Some((d, _)), Some((s, lo))) = (c.dst, c.src) else { continue };
+                if !self.slots[d.0 as usize].blocked || self.slots[s.0 as usize].blocked {
+                    continue;
+                }
+                let hi = lo + c.len;
+                let pieces = regions[s.0 as usize].iter().filter(|r| r.0 < hi && r.1 > lo).count();
+                let comes_whole = self.copies.iter().any(|x| x.dst.is_some_and(|(to, at)| to == s && at <= lo && at + x.len >= hi));
+                let mut touched = self.scalars.iter().filter(|a| a.slot == s && a.lo < hi && a.lo + a.ty.bytes() > lo).map(|a| a.lo);
+                let first = touched.next();
+                if pieces >= MANY_PIECES && comes_whole && touched.all(|lo| Some(lo) == first) {
+                    self.slots[s.0 as usize].blocked = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
     }

@@ -1,0 +1,33 @@
+
+func @what_a_walk_hands_out_is_read_where_it_stands(v0: ptr readonly, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i8 2
+  v6 = cmp.ne v1, v3
+  br v6, b1, b6
+b1:
+  v7 = and v2, v4
+  jump b2(v3, v3)
+b2(v8: i64, v9: i64):
+  v10 = addr v0 + v8 * 48 + 0
+  v11 = load.i8 v10 + 28 align 1
+  v12 = cmp.eq v11, v5
+  br v12, b3, b4
+b3:
+  jump b7(v9)
+b4:
+  v13 = addr v10 + v7 * 8 + 0
+  v14 = load.i64 v13 + 0 align 8
+  v15 = shl v9, v4
+  v16 = xor v14, v15
+  v17 = add v8, v4
+  v18 = cmp.ult v17, v1
+  br v18, b2(v17, v16), b5
+b5:
+  jump b7(v16)
+b6:
+  jump b7(v3)
+b7(v19: i64):
+  ret v19
+}

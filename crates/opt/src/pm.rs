@@ -115,7 +115,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn after(cx: &'a ModCx<'a>, id: FuncId, f: Function, done: &[Pass]) -> Self {
-        Body { ran: done.iter().map(|p| (p.name, 0)).collect(), ..Body::new(cx, id, f) }
+        Body { ran: done.iter().filter(|p| p.name != crate::views::READ_IN_PLACE.name).map(|p| (p.name, 0)).collect(), ..Body::new(cx, id, f) }
     }
 
     pub fn cpu(&self) -> &'a Cpu {
