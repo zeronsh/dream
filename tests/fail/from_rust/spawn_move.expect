@@ -1,0 +1,7 @@
+error[E0026]: a closure that starts with `move` stands in parentheses: `spawn(move || { .. })`
+ --> tests/fail/from_rust/spawn_move.dream:7:21
+  |
+7 |         tasks.spawn move || { Out.println("{n}") }
+  |                     ^^^^
+
+1 error; `dream explain E0026` tells more

@@ -1,0 +1,9 @@
+fn main()
+    needs Alloc, Io, Out
+    fails Cancelled
+{
+    let n = 3
+    Io.scope |mut tasks| {
+        tasks.spawn move || { Out.println("{n}") }
+    }?
+}

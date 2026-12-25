@@ -185,6 +185,7 @@ that must be closed on every path, which `defer` does. A failing `main` prints `
 Tasks of `Io` run on one thread and switch only where they wait. `Io.both` runs two things, `Io.scope` any number and ends when all have ended; the first failure cancels
 the others, which then fail with `Cancelled` where they wait. `Io.race(|| .., || ..)` and `Io.race_each(items, |x| ..)` give what ends first, value or error; the others are cancelled and
 over by then. `Io.within(limit, || ..)` gives `None` when the time is up. `par_map`, `par_each` and `par_change` of lists use all cores; their closures may not change captured variables.
+Tasks that change one value share it in a `Lock`. A server accepts a connection within the task that serves it: `tasks.spawn || { let socket = Net.accept(listener)?; .. }`.
 A function whose parallel closures need memory says `needs shared Alloc`. Its callers say the same, up to `main` or to a `provide Alloc = SharedArena.new()`.", [
         ("Io.within(millis(5))", "None: the time was up"),
     ]),

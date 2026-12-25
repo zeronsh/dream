@@ -1,0 +1,24 @@
+use std.address.Address
+use std.net.Net
+
+fn main()
+    needs Alloc, Io, Net, Out
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    var seen = 0u32
+    Io.scope |mut tasks| {
+        for _ in 0..3 {
+            let s = Net.accept(listener)?
+            tasks.spawn || {
+                Net.write_all(s, b"hello")?
+                Net.close(move s)
+            }
+        }
+        for _ in 0..3 {
+            tasks.spawn || { seen += 1 }
+        }
+    }?
+    Out.println("{seen}")
+}

@@ -1072,6 +1072,12 @@ impl Parser<'_> {
             return Some(Ok(()));
         }
         if let Some(f) = BEFORE_VALUES.iter().find(|f| f.words.contains(&word)).filter(|_| begins_operand(c)) {
+            let is_method = self.i >= 2 && self.before(2).kind == Dot;
+            if word == "spawn" && is_method && c.kind == KwMove {
+                self.mention(Diag::error(WORD, cs, "a closure that starts with `move` stands in parentheses: `spawn(move || { .. })`"));
+                self.sync_line();
+                return Some(Err(()));
+            }
             let d = Diag::error(WORD, ps, f.message);
             if word == "go" {
                 let r = self.expr().map(|_| ());

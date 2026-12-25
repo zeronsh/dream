@@ -185,6 +185,20 @@ impl<'a> Checker<'a> {
             Death::StatementEnd => d.label(ev.span, "the interpolated text is freed at the end of this statement"),
         }
     }
+    fn is_scope_of_tasks(&self, t: Ty) -> bool {
+        matches!(t.kind(), TyKind::Adt(d, _) if self.p.is_std(d) && self.p.defs[d].name.as_str() == "Tasks")
+    }
+    fn remedy_for_tasks(&mut self, ev: Event, d: Diag) -> Option<Diag> {
+        let Some(&Token::Loan { root, path, .. }) = self.s.tokens.all.get(ev.token as usize) else { return None };
+        let owner = self.path_text(root, path);
+        let is_linear = self.is_linear(self.b.locals[LocalId(root)].ty);
+        Some(match ev.death {
+            _ if is_linear => d.note(format!("a task may run longer than this block: make `{owner}` inside of the closure that the task runs")),
+            Death::ScopeEnd => d.note(format!("a task may run longer than this block: make `{owner}` inside of the closure that the task runs")),
+            Death::Written | Death::Borrowed | Death::Read | Death::Ran => d.note(format!("tasks that change one value share it in a lock: `let {owner} = Lock.new(..)` with `use std.lock.Lock`, then `{owner}.change |mut x| {{ .. }}`")),
+            _ => return None,
+        })
+    }
     fn remedy(&self, ev: Event, d: Diag) -> Diag {
         match (ev.death, self.s.tokens.all.get(ev.token as usize)) {
             (Death::ScopeEnd, Some(Token::Region { handler })) if !self.is_alloc_handler(*handler) => d.note("what needs the handler, or holds memory of it, has to end inside the block"),
@@ -214,6 +228,11 @@ impl<'a> Checker<'a> {
             _ => format!("{name} points into something that has changed"),
         };
         let d = self.describe(Diag::error("E0502", span, msg), ev, &name);
+        if self.is_scope_of_tasks(self.b.locals[l].ty)
+            && let Some(d) = self.remedy_for_tasks(ev, d.clone())
+        {
+            return self.report(d);
+        }
         let d = match self.s.tokens.all.get(ev.token as usize) {
             Some(Token::Loan { path, .. }) if self.named.contains_key(&l.0) && matches!(ev.death, Death::Read | Death::Written | Death::Borrowed) => {
                 let d = d.note(format!("while {name} is in use, reach the place through it; or name the place again after this line"));
@@ -246,6 +265,11 @@ impl<'a> Checker<'a> {
             _ => format!("{what} changes while the expression around it is still being evaluated"),
         };
         let d = self.describe(Diag::error("E0503", span, msg), ev, &what);
+        if self.is_scope_of_tasks(self.b.exprs[op.expr].ty)
+            && let Some(d) = self.remedy_for_tasks(ev, d.clone())
+        {
+            return self.report(d);
+        }
         let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.remedy(ev, d) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
         self.report(d);
     }

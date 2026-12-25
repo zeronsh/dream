@@ -1,0 +1,67 @@
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/what_a_task_shares_and_what_it_takes.dream:11:26
+   |
+11 |     Io.scope |mut tasks| {
+   |                          ^
+...
+14 |             tasks.spawn || {
+   |             ---------------- `tasks` points into `s` since here
+   |             |
+   |             `s` ends with this block
+   = a task may run longer than this block: make `s` inside of the closure that the task runs
+
+error[E0508]: `s` is linear and is not consumed on every path
+  --> tests/fail/what_a_task_shares_and_what_it_takes.dream:13:17
+   |
+13 |             let s = Net.accept(listener)?
+   |                 ^
+14 |             tasks.spawn || {
+   |             ---------------- still there when this path ends
+15 |                 Net.write_all(s, b"hello")?
+16 |                 Net.close(move s)
+   |                                - consumed here on another path
+   = consume `s` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/what_a_task_shares_and_what_it_takes.dream:13:21
+   |
+13 |             let s = Net.accept(listener)?
+   |                     ^^^^^^^^^^^^^^^^^^^^^
+14 |             tasks.spawn || {
+   |             ---------------- `tasks` points into `s` since here
+   |             |
+   |             `s` ends with this block
+   = a task may run longer than this block: make `s` inside of the closure that the task runs
+
+error[E0503]: `tasks` changes while the expression around it is still being evaluated
+  --> tests/fail/what_a_task_shares_and_what_it_takes.dream:14:13
+   |
+14 |             tasks.spawn || {
+   |             ^^^^^       ---- `tasks` borrows `s` exclusively here
+15 |                 Net.write_all(s, b"hello")?
+   |                               - `s` is used directly here, which ends the exclusive borrow
+   = a task may run longer than this block: make `s` inside of the closure that the task runs
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/what_a_task_shares_and_what_it_takes.dream:20:13
+   |
+14 |             tasks.spawn || {
+   |             ---------------- `tasks` points into `s` since here
+   |             |
+   |             `s` ends with this block
+...
+20 |             tasks.spawn || { seen += 1 }
+   |             ^^^^^
+   = a task may run longer than this block: make `s` inside of the closure that the task runs
+
+error[E0503]: `tasks` changes while the expression around it is still being evaluated
+  --> tests/fail/what_a_task_shares_and_what_it_takes.dream:20:13
+   |
+20 |             tasks.spawn || { seen += 1 }
+   |             ^^^^^       ----------------
+   |                         |    |
+   |                         |    `seen` is used directly here, which ends the exclusive borrow
+   |                         `tasks` borrows `seen` exclusively here
+   = tasks that change one value share it in a lock: `let seen = Lock.new(..)` with `use std.lock.Lock`, then `seen.change |mut x| { .. }`
+
+6 errors; `dream explain E0502` tells more

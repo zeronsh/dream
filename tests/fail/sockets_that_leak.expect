@@ -45,7 +45,7 @@ error[E0502]: `tasks` points into memory that no longer exists
    |         |           |
    |         |           `tasks` points into `peer` since here
    |         `peer` ends with this block
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = a task may run longer than this block: make `peer` inside of the closure that the task runs
 
 error[E0508]: `peer` is linear and is not consumed on every path
   --> tests/fail/sockets_that_leak.dream:45:13

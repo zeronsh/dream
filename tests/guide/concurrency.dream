@@ -1,3 +1,4 @@
+use std.lock.Lock
 use std.time.millis
 
 fn work(name: str, ms: i64) -> usize
@@ -26,6 +27,11 @@ fn main()
         while queue.receive()? is Some(i) { Out.print("{i} ") }
         Out.println("")
     }?
+    let sum = Lock.new(0)
+    Io.scope |mut tasks| {
+        for i in 1..=3 { tasks.spawn || { sum.change |mut n| { n += i } } }
+    }
+    Out.println("{sum.end()}")
     let squares = [1, 2, 3, 4].par_map(|x| x * x)
     Out.println("{squares:?}")
 }
