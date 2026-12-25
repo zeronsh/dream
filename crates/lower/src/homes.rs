@@ -107,7 +107,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let path = self.fields_to(place);
         let is_whole = match self.kind(place) {
             ExprKind::Local(_) => true,
-            ExprKind::Field(..) => self.homes_here().as_ref().as_ref().is_some_and(|h| h.leaves(l) && h.parts_of(l).all(|e| self.fields_to(e).starts_with(&path))),
+            ExprKind::Field(..) => self.homes_here().as_ref().as_ref().is_some_and(|h| h.leaves(l) && h.parts_of(l).all(|p| p.starts_with(&path))),
             _ => false,
         };
         if is_whole {

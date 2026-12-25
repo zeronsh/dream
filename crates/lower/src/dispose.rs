@@ -110,8 +110,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let alive = self.flag(is_set);
                 self.frames[self.fr].alive.insert(l, alive);
             }
-            for e in homes.parts_of(l) {
-                let path = self.fields_to(e);
+            for path in homes.parts_of(l) {
                 if !self.frames[self.fr].parts.iter().any(|p| p.local == l && p.path == path) {
                     let alive = self.flag(true);
                     self.frames[self.fr].parts.push(Kept { local: l, path, alive });
@@ -160,7 +159,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let Some(root) = crate::scan::root_local(self.body(), e) else { return };
         let path = self.fields_to(e);
-        let flags: Vec<Var> = self.frames[self.fr].parts.iter().filter(|p| p.local == root && if is_alive { p.path.starts_with(&path) } else { p.path == path }).map(|p| p.alive).collect();
+        self.note_path(root, &path, is_alive);
+    }
+    pub fn note_emptied(&mut self, init: ExprId) {
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref() else { return };
+        for (root, path) in homes.emptied_by(init) {
+            self.note_path(root, &path, false);
+            self.keep_alive(root, crate::homes::Presence::Moved);
+        }
+    }
+    fn note_path(&mut self, root: LocalId, path: &[u32], is_alive: bool) {
+        let flags: Vec<Var> = self.frames[self.fr].parts.iter().filter(|p| p.local == root && if is_alive { p.path.starts_with(path) } else { p.path == path }).map(|p| p.alive).collect();
         for alive in flags {
             let now = self.b.iconst(Type::B1, is_alive as i64);
             self.b.set(alive, now);

@@ -240,7 +240,12 @@ impl<'a> Checker<'a> {
                 } else if owned || self.is_copy(t) {
                     self.mask(pl.val, t)
                 } else {
-                    self.move_out(pl, t, span)
+                    self.note_emptying(pl);
+                    let val = self.move_out(pl, t, span);
+                    if let Some(homes) = self.homes.as_mut() {
+                        homes.moving = false;
+                    }
+                    val
                 };
                 Cell { val, ..Cell::default() }
             }

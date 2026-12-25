@@ -1380,6 +1380,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let ours = adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };
                             s.bind(pat, p, l, adopts, &[]);
+                            s.note_emptied(init);
                             if mode == Mode::Mut {
                                 s.name_a_place(pat, init, false);
                             }

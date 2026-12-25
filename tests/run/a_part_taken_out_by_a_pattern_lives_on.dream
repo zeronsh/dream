@@ -1,0 +1,115 @@
+struct Inner { a: Vec<u32> = [], b: Vec<u32> = [] }
+struct Outer { inner: Inner, x: Vec<u32>, y: Vec<u32> }
+
+enum Shape {
+    Empty
+    Lines(Inner, Vec<u32>)
+}
+
+@noinline
+fn outer() -> Outer
+    needs Alloc
+{
+    var c = Outer { inner: Inner {}, x: [1; 9], y: [2; 9] }
+    for i in 0..5u32 {
+        c.inner.a.push(i)
+        c.inner.b.push(i + 10)
+    }
+    move c
+}
+
+@noinline
+fn by_let() -> Inner
+    needs Alloc
+{
+    let c = outer()
+    let Outer { move inner, .. } = c
+    move inner
+}
+
+@noinline
+fn beside_others() -> Inner
+    needs Alloc
+{
+    let c = outer()
+    let Outer { move inner, x, .. } = c
+    if x.len == 9 { move inner } else { Inner {} }
+}
+
+@noinline
+fn from_within() -> Inner
+    needs Alloc
+{
+    let c = outer()
+    let Outer { inner: Inner { move a, .. }, .. } = c
+    Inner { a: move a, b: [10, 11, 12, 13, 14] }
+}
+
+@noinline
+fn from_a_field() -> Inner
+    needs Alloc
+{
+    let c = outer()
+    let Inner { move a, move b } = c.inner
+    Inner { a: move a, b: move b }
+}
+
+@noinline
+fn from_a_pair() -> Inner
+    needs Alloc
+{
+    let c = (outer(), outer())
+    let (Outer { move inner, .. }, _) = c
+    move inner
+}
+
+@noinline
+fn by_match() -> Inner
+    needs Alloc
+{
+    let c = outer()
+    match c { Outer { move inner, .. } => move inner }
+}
+
+@noinline
+fn of_a_variant(lines: bool) -> Inner
+    needs Alloc
+{
+    let c = if lines { Shape.Lines(by_let(), [3; 5]) } else { Shape.Empty }
+    match c {
+        Lines(move inner, _) => move inner
+        Empty => Inner {}
+    }
+}
+
+@noinline
+fn by_a_test(lines: bool) -> Inner
+    needs Alloc
+{
+    let c = if lines { Shape.Lines(by_let(), [3; 5]) } else { Shape.Empty }
+    if c is Lines(move inner, _) { return move inner }
+    Inner {}
+}
+
+@noinline
+fn look(i: Inner)
+    needs Out, Alloc
+{
+    let others: [Vec<u32>; 4] = [[7; 5], [7; 5], [7; 9], [7; 9]]
+    Out.println("{i.a:?} {i.b:?} {others[0]:?} {others[3].len}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    look(by_let())
+    look(beside_others())
+    look(from_within())
+    look(from_a_field())
+    look(from_a_pair())
+    look(by_match())
+    look(of_a_variant(true))
+    look(of_a_variant(false))
+    look(by_a_test(true))
+    look(by_a_test(false))
+}
