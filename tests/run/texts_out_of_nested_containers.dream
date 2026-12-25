@@ -1,0 +1,70 @@
+struct Row { cells: Vec<str>, name: str }
+struct Sheet { rows: Vec<Row>, titles: Map<str, Vec<str>> }
+struct Unknown { cell: str }
+
+impl Sheet {
+    fn cell(self, r: usize, c: usize) -> Option<str> { self.rows.at(r)?.cells.at(c) }
+    fn title(self, name: str) -> str from self { self.titles.get(name).map(|x| x[0]) else { "none" } }
+    fn last(self) -> Option<str> { self.rows.last()?.cells.last() }
+    fn first_cells(self) -> Iter<str> {
+        for i in 0..self.rows.len {
+            if self.rows.at(i) is Some(r) && r.cells.at(0) is Some(c) { yield c }
+        }
+    }
+    fn refused(self) -> usize fails Unknown {
+        if self.rows.at(0) is Some(r) { fail Unknown { cell: r.name } }
+        0
+    }
+}
+
+fn deep_in(s: Vec<Vec<Vec<str>>>) -> Option<str> { s.at(0)?.at(0)?.at(0) }
+fn in_two_maps(s: Map<str, Map<str, str>>) -> Option<str> from s { s.get("a")?.get("b") }
+
+fn names_of(rows: Vec<Row>, mut out: Vec<str> from rows)
+    needs Alloc
+{
+    for i in 0..rows.len {
+        if rows.at(i) is Some(r) { out.push(r.name) }
+    }
+}
+
+fn sheet(text: str) -> Sheet
+    needs Alloc
+{
+    var rows: Vec<Row> = Vec.new()
+    var titles: Map<str, Vec<str>> = Map.new()
+    for line in text.lines() {
+        let cells: Vec<str> = line.split(",").collect()
+        let name = cells[0]
+        titles.insert(name, cells.clone())
+        rows.push(Row { cells: move cells, name })
+    }
+    Sheet { rows: move rows, titles: move titles }
+}
+
+fn kept(text: str) -> Option<str>
+    needs Alloc
+{
+    let s = sheet(text)
+    s.cell(1, 1)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let text = "one,two\nthree,four".to_string()
+    let s = sheet(text)
+    Out.println("{s.cell(0, 1):?} {s.cell(9, 1):?} {s.title("three")} {s.last():?} {kept(text):?}")
+    let first: Vec<str> = s.first_cells().collect()
+    var names: Vec<str> = Vec.new()
+    names_of(s.rows, mut names)
+    Out.println("{first:?} {names:?}")
+    s.refused() catch { e => Out.println("refused: {e.cell}") }
+    let nested: Vec<Vec<Vec<str>>> = [[["deep"]]]
+    Out.println("{deep_in(nested):?}")
+    var inner: Map<str, str> = Map.new()
+    inner.insert("b", "far")
+    var outer: Map<str, Map<str, str>> = Map.new()
+    outer.insert("a", move inner)
+    Out.println("{in_two_maps(outer):?}")
+}

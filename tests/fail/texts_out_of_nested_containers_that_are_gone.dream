@@ -1,0 +1,50 @@
+struct Row { cells: Vec<str> }
+struct Sheet { rows: Vec<Row> }
+struct Note { words: Vec<String> }
+
+fn cell(s: Sheet) -> Option<str> { s.rows.at(0)?.cells.at(0) }
+fn word(notes: Vec<Note>) -> Option<str> { Some(notes.at(0)?.words.at(0)?.as_str()) }
+fn bytes(v: Vec<Vec<i32>>) -> Option<[u8]> { Some(v.at(0)?.as_bytes()) }
+fn row(s: Sheet) -> Option<[str]> { Some(s.rows.at(0)?.cells) }
+
+fn made(text: str) -> Sheet
+    needs Alloc
+{
+    let cells: Vec<str> = text.split(",").collect()
+    Sheet { rows: [Row { cells: move cells }] }
+}
+
+fn text_is_gone() -> Option<str>
+    needs Alloc
+{
+    let text = "a,b".to_string()
+    let s = made(text)
+    cell(s)
+}
+
+fn words_are_gone() -> Option<str>
+    needs Alloc
+{
+    let notes: Vec<Note> = [Note { words: ["a".to_string()] }]
+    word(notes)
+}
+
+fn numbers_are_gone() -> Option<[u8]>
+    needs Alloc
+{
+    let v: Vec<Vec<i32>> = [[65]]
+    bytes(v)
+}
+
+fn row_is_gone() -> Option<[str]>
+    needs Alloc
+{
+    let s = made("a,b")
+    row(s)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{text_is_gone():?} {words_are_gone():?} {numbers_are_gone().is_some()} {row_is_gone().is_some()}")
+}
