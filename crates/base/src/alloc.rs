@@ -247,7 +247,12 @@ unsafe impl GlobalAlloc for ThreadHeap {
                 return unsafe { System.alloc_zeroed(l) };
             }
             let (p, fresh) = image::alloc_large(zone, l);
-            if !fresh && !p.is_null() {
+            if p.is_null() {
+                return p;
+            }
+            if fresh {
+                unsafe { [0, l.size() - 1].iter().for_each(|at| p.add(*at).write_volatile(0)) };
+            } else {
                 unsafe { p.write_bytes(0, l.size()) };
             }
             return p;
