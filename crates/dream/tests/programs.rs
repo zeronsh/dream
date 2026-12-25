@@ -460,7 +460,7 @@ fn emits(path: &Path) -> Verdict {
 }
 
 #[test]
-#[cfg_attr(windows, ignore)]
+#[cfg_attr(windows, ignore = "`--emit=asm` prints through objdump, which Windows does not bring; the code that is looked at is made for Linux")]
 fn emitted_code() {
     summarize("checks of emitted code", &cases("tests/emit", "dream", true), emits);
 }
