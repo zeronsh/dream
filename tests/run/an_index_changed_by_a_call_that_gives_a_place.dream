@@ -1,0 +1,24 @@
+struct W { n: i64 }
+
+fn f(mut i: usize, mut w: W) -> mut W from w {
+    i = 100000000
+    w
+}
+
+@noinline
+fn at(xs: [i64], k: usize) -> i64 {
+    var i = k
+    var w = W { n: 1 }
+    if i < xs.len {
+        let x: mut i64 = mut f(mut i, mut w).n
+        x += 1
+        return xs[i]
+    }
+    0
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{at([1, 2, 3], 1)}")
+}
