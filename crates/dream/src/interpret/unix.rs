@@ -35,6 +35,9 @@ pub fn make_folder(path: &Path, mode: i64) -> Result<()> {
 pub fn permissions(_: Metadata, mode: i64) -> Permissions {
     Permissions::from_mode(mode as u32)
 }
+pub fn give_to(file: &File, owner: u32, group: u32) -> Result<()> {
+    std::os::unix::fs::fchown(file, Some(owner), Some(group))
+}
 pub fn make_link(target: &Path, path: &Path) -> Result<()> {
     std::os::unix::fs::symlink(target, path)
 }

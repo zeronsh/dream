@@ -226,6 +226,7 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
         }),
         UNLINKAT => there(a, b, &|p| number(if c & REMOVES_A_FOLDER != 0 { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }.map(|()| 0))),
         FCHMOD => with_file(a, |f| f.set_permissions(permissions(f.metadata()?, b)).map(|()| 0)),
+        FCHOWN => with_file(a, |f| give_to(f, b as u32, c as u32).map(|()| 0)),
         SYMLINKAT => {
             let target = path_of(unsafe { CStr::from_ptr(a as *const _) }.to_bytes());
             there(b, c, &|p| number(make_link(&target, &p).map(|()| 0)))
