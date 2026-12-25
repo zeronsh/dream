@@ -1172,7 +1172,7 @@ impl<const N: usize> Codes<N> {
             return made
         }
         keys[..n].sort_unstable()
-        let used = lengths(keys[..n], longest)
+        let used = code_lengths(keys[..n], longest)
         var next = 0usize
         for len in (1..16usize).rev() {
             for _ in 0..used[len] {
@@ -1207,7 +1207,8 @@ impl<const N: usize> Codes<N> {
     }
 }
 
-fn lengths(keys: [u64], longest: u32) -> [u32; 17]
+@internal
+pub fn code_lengths(keys: [u64], longest: u32) -> [u32; 17]
     requires 2 <= keys.len && keys.len <= 288
     requires 4 <= longest && longest <= 15
 {

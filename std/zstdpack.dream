@@ -1,0 +1,1945 @@
+use std.alloc.Alloc
+use std.bytes.copy_over
+use std.cpu.{likely, unlikely}
+use std.deflate.code_lengths
+use std.traits.{max, min}
+use std.vec.Vec
+use std.zstd.{
+    LITERAL_BASE, LITERAL_EXTRA, LITERAL_USUAL, MATCH_BASE, MATCH_EXTRA, MATCH_USUAL, OFFSET_USUAL
+}
+
+const BLOCK: usize = 131072
+const SMALL: usize = 1 << 14
+const SMALL_BITS: u32 = 13
+const BETWEEN: usize = 1 << 30
+const PADDED: usize = 1 << 16
+const WIDEST: usize = 1 << 21
+const PART: usize = 16384
+const SLACK: usize = 64
+const DEEPEST: u32 = 11
+const STATES: usize = 512
+const RUN: u32 = 17
+const FAR: u32 = 34
+const IMPOSSIBLE: u64 = 1 << 60
+const LARGE: u64 = 0x3_ff01_ffc0
+
+@inline
+fn low_bits(n: u32) -> u64 { (1u64 << (n & 63)) -% 1 }
+
+@inline
+fn high_bit(x: u32) -> u32 { 31 -% x.leading_zeros() }
+
+comptime fn run_codes() -> [u32; 64] {
+    var all = [0u32; 64]
+    for n in 0..64u32 {
+        for i in 0..36usize {
+            if LITERAL_BASE[i] <= n { all[n as usize] = i as u32 | (LITERAL_EXTRA[i] as u32) << 24 }
+        }
+    }
+    all
+}
+
+comptime fn match_codes() -> [u32; 128] {
+    var all = [0u32; 128]
+    for n in 0..128u32 {
+        for i in 0..53usize {
+            if MATCH_BASE[i] - 3 <= n {
+                all[n as usize] = (i as u32) << 8 | (MATCH_EXTRA[i] as u32) << 24
+            }
+        }
+    }
+    all
+}
+
+const RUN_CODES: [u32; 64] = comptime run_codes()
+const MATCH_CODES: [u32; 128] = comptime match_codes()
+
+@inline
+fn run_code(n: u32) -> u32 {
+    let high = high_bit(n | 1)
+    let (near, far) = (RUN_CODES[n as usize & 63], high *% 0x100_0001 +% 19)
+    if n < 64 { near } else { far }
+}
+
+@inline
+fn match_code(n: u32) -> u32 {
+    let high = high_bit(n | 1)
+    let (near, far) = (MATCH_CODES[n as usize & 127], high *% 0x100_0100 +% (36 << 8))
+    if n < 128 { near } else { far }
+}
+
+comptime fn padded<const N: usize>(extra: [u8; N]) -> [u8; 64] {
+    var all = [0u8; 64]
+    for i in 0..N { all[i % 64] = extra[i] }
+    all
+}
+
+const RUN_EXTRA: [u8; 64] = comptime padded(LITERAL_EXTRA)
+const LENGTH_EXTRA: [u8; 64] = comptime padded(MATCH_EXTRA)
+
+comptime fn logs() -> [u8; 256] {
+    var all = [0u8; 256]
+    for i in 0..256u64 {
+        var (x, bits) = ((256 + i) << 22, 0u64)
+        for _ in 0..8 {
+            x = x * x >> 30
+            bits <<= 1
+            if x >> 31 != 0 {
+                x >>= 1
+                bits |= 1
+            }
+        }
+        all[i as usize] = bits as u8
+    }
+    all
+}
+
+const LOGS: [u8; 256] = comptime logs()
+
+@inline
+fn log(x: u32) -> u64 {
+    let bits = high_bit(x | 1)
+    (bits as u64) << 8 | LOGS[((x as u64) << 8 >> (bits & 31)) as usize & 255] as u64
+}
+
+fn entropy(counts: [u32], total: u32) -> u64 {
+    var bits: Simd<f32, 8> = Simd.splat(0.0)
+    for i in 0..counts.len / 8 {
+        let piece: Simd<u32, 8> = Simd.load(counts[i * 8..])
+        let count: Simd<f32, 8> = piece.to()
+        let word: Simd<u32, 8> = (count + Simd.splat(0.000_1)).view_as()
+        let whole: Simd<f32, 8> = (word >> 23).to()
+        let part: Simd<f32, 8> = (word & Simd.splat(0x7f_ffff) | Simd.splat(0x3f80_0000)).view_as()
+        let curve = part * (Simd.splat(2.0) - part * Simd.splat(0.333_333_3)) -
+            Simd.splat(1.666_666_7 + 127.0)
+        bits = bits + count * (whole + curve)
+    }
+    let own = bits.sum() * 256.0
+    let all = total as u64 *% log(total)
+    all -| max(own, 0.0) as u64
+}
+
+struct Counts {
+    literals: [u32; 256] = [0; 256]
+    runs: [u32; 64] = [0; 64]
+    matches: [u32; 64] = [0; 64]
+    offsets: [u32; 64] = [0; 64]
+    literal_count: u32 = 0
+    count: u32 = 0
+}
+
+fn used_of(counts: [u32]) -> u64 {
+    var used = 0u64
+    for n in counts { used +%= (n != 0) as u64 }
+    used
+}
+
+impl Counts {
+    fn add(mut self, other: Counts) {
+        for i in 0..256usize { self.literals[i] +%= other.literals[i] }
+        for i in 0..64usize { self.runs[i] +%= other.runs[i] }
+        for i in 0..64usize { self.matches[i] +%= other.matches[i] }
+        for i in 0..64usize { self.offsets[i] +%= other.offsets[i] }
+        self.literal_count +%= other.literal_count
+        self.count +%= other.count
+    }
+
+    fn fade(mut self, other: Counts) {
+        for i in 0..256usize { self.literals[i] = (self.literals[i] >> 1) +% other.literals[i] }
+        for i in 0..64usize { self.runs[i] = (self.runs[i] >> 1) +% other.runs[i] }
+        for i in 0..64usize { self.matches[i] = (self.matches[i] >> 1) +% other.matches[i] }
+        for i in 0..64usize { self.offsets[i] = (self.offsets[i] >> 1) +% other.offsets[i] }
+        self.literal_count = (self.literal_count >> 1) +% other.literal_count
+        self.count = (self.count >> 1) +% other.count
+    }
+
+    fn see_literals(mut self, bytes: [u8]) {
+        var (a, b, c, d) = ([0u32; 256], [0u32; 256], [0u32; 256], [0u32; 256])
+        self.literal_count +%= bytes.len as u32
+        var rest = bytes
+        while rest.len >= 8 {
+            let word = rest.read<u64>(0)
+            a[word as usize & 255] +%= 1
+            b[(word >> 8) as usize & 255] +%= 1
+            c[(word >> 16) as usize & 255] +%= 1
+            d[(word >> 24) as usize & 255] +%= 1
+            a[(word >> 32) as usize & 255] +%= 1
+            b[(word >> 40) as usize & 255] +%= 1
+            c[(word >> 48) as usize & 255] +%= 1
+            d[(word >> 56) as usize & 255] +%= 1
+            rest = rest[8..]
+        }
+        for byte in rest { a[byte as usize] +%= 1 }
+        for i in 0..256usize { self.literals[i] +%= a[i] +% b[i] +% c[i] +% d[i] }
+    }
+
+    fn cost(self) -> u64 {
+        let bits = entropy(self.literals, self.literal_count) +%
+            entropy(self.runs, self.count) +%
+            entropy(self.matches, self.count) +%
+            entropy(self.offsets, self.count)
+        let codes = used_of(self.runs) +% used_of(self.matches) +% used_of(self.offsets)
+        (bits >> 8) +% used_of(self.literals) *% 5 +% codes *% 5 +% 160
+    }
+}
+
+struct Bits {
+    held: u64 = 0
+    count: u32 = 0
+    at: usize
+}
+
+impl Bits {
+    @inline
+    fn put(mut self, value: u64, n: u32) {
+        self.held |= value << (self.count & 63)
+        self.count +%= n
+    }
+
+    @inline
+    fn flush(mut self, mut out: [u8]) {
+        if out.len < 8 || self.at > out.len - 8 { return }
+        out.write<u64>(self.at, self.held)
+        self.at += (self.count >> 3) as usize & 7
+        self.held >>= self.count & 56
+        self.count &= 7
+    }
+
+    fn close(mut self, mut out: [u8]) {
+        self.put(1, 1)
+        self.flush(mut out)
+        self.at += (self.count != 0) as usize
+    }
+}
+
+struct States {
+    log: u32 = 0
+    known: bool = false
+    shares: [u16; 64] = [0; 64]
+    next: [u16; STATES] = [0; STATES]
+    turns: [u64; 64] = [0; 64]
+}
+
+impl States {
+    fn of(shares: [u16; 64], log: u32) -> States {
+        var made = States { log, shares, known: true }
+        let size = 1usize << (log & 15)
+        var symbols = [0u8; STATES]
+        let step = (size >> 1) + (size >> 3) + 3
+        var at = 0usize
+        var starts = [0u32; 64]
+        var total = 0u32
+        for symbol in 0..64usize {
+            let share = shares[symbol] as u32
+            starts[symbol] = total
+            if share == 0 { continue }
+            for _ in 0..share {
+                symbols[at & (STATES - 1)] = symbol as u8
+                at = (at + step) & (size - 1)
+            }
+            let bits = log -% if share == 1 { 0 } else { high_bit(share -% 1) }
+            let least = share << (bits & 31)
+            made.turns[symbol] = ((total -% share) as u64) << 32 | ((bits << 16) -% least) as u64
+            total +%= share
+        }
+        for i in 0..min(size, STATES) {
+            let place = symbols[i] as usize & 63
+            made.next[starts[place] as usize & (STATES - 1)] = (size + i) as u16
+            starts[place] +%= 1
+        }
+        made
+    }
+
+    fn one() -> States { States { known: false } }
+
+    fn first(self, symbol: usize) -> u32 {
+        let turn = self.turns[symbol & 63]
+        let bits = (turn as u32 +% 0x8000) >> 16
+        let value = (bits << 16) -% turn as u32
+        self.next[((value >> (bits & 31)) +% (turn >> 32) as u32) as usize & (STATES - 1)] as u32
+    }
+
+    @inline
+    fn put(self, mut state: u32, symbol: usize, mut bits: Bits) {
+        let turn = self.turns[symbol & 63]
+        let n = (state +% turn as u32) >> 16
+        bits.put(state as u64 & low_bits(n), n)
+        state =
+            self.next[((state >> (n & 31)) +% (turn >> 32) as u32) as usize & (STATES - 1)] as u32
+    }
+
+    @inline
+    fn after(self, state: u32, turn: u64) -> u32 {
+        self.next[(state +% (turn >> 32) as u32) as usize & (STATES - 1)] as u32
+    }
+
+    fn cost(self, counts: [u32; 64]) -> u64 {
+        if !self.known { return IMPOSSIBLE }
+        var bits = 0u64
+        for i in 0..64usize {
+            if counts[i] == 0 { continue }
+            if self.shares[i] == 0 { return IMPOSSIBLE }
+            bits +%= counts[i] as u64 *% ((self.log as u64 << 8) -% log(self.shares[i] as u32))
+        }
+        bits
+    }
+}
+
+comptime fn usual<const N: usize>(shares: [i16; N], log: u32) -> States {
+    var all = [0u16; 64]
+    for i in 0..N { all[i % 64] = if shares[i] < 0 { 1 } else { shares[i] as u16 } }
+    var made = States.of(all, log)
+    var high = 1usize << log
+    let size = high
+    var symbols = [0u8; STATES]
+    for i in 0..N {
+        if shares[i] < 0 {
+            high -= 1
+            symbols[high % STATES] = i as u8
+        }
+    }
+    let step = (size >> 1) + (size >> 3) + 3
+    var at = 0usize
+    for i in 0..N {
+        if shares[i] <= 0 { continue }
+        for _ in 0..shares[i] {
+            symbols[at % STATES] = i as u8
+            loop {
+                at = (at + step) & (size - 1)
+                if at < high { break }
+            }
+        }
+    }
+    var starts = [0usize; 64]
+    var total = 0usize
+    for i in 0..64usize {
+        starts[i] = total
+        total += all[i] as usize
+    }
+    for i in 0..size {
+        let place = symbols[i] as usize & 63
+        made.next[starts[place] & (STATES - 1)] = (size + i) as u16
+        starts[place] += 1
+    }
+    made
+}
+
+const USUAL_RUNS: States = comptime usual(LITERAL_USUAL, 6)
+const USUAL_MATCHES: States = comptime usual(MATCH_USUAL, 6)
+const USUAL_OFFSETS: States = comptime usual(OFFSET_USUAL, 5)
+
+fn shares_of(counts: [u32; 64], total: u32, log_of_size: u32) -> [u16; 64] {
+    let size = 1u32 << (log_of_size & 15)
+    var shares = [0u16; 64]
+    var given = 0u32
+    for i in 0..64usize {
+        if counts[i] == 0 { continue }
+        let share = max(
+            ((counts[i] as u64 *% size as u64 *% 2 +% total as u64) /
+                (max(total, 1) as u64 *% 2)) as u32,
+            1
+        )
+        shares[i] = share as u16
+        given +%= share
+    }
+    while given != size {
+        var (best, place) = (if given < size { 0u64 } else { u64.MAX }, 64usize)
+        for i in 0..64usize {
+            let share = shares[i] as u32
+            if share == 0 || given > size && share == 1 { continue }
+            if given < size {
+                let won = counts[i] as u64 *% (log((share +% 1) << 7) -% log(share << 7)) +% 1
+                if won > best {
+                    best = won
+                    place = i
+                }
+            } else {
+                let lost = counts[i] as u64 *% (log(share << 7) -% log((share -% 1) << 7))
+                if lost < best {
+                    best = lost
+                    place = i
+                }
+            }
+        }
+        if place == 64 { break }
+        shares[place] = if given < size { shares[place] +% 1 } else { shares[place] -% 1 }
+        given = if given < size { given +% 1 } else { given -% 1 }
+    }
+    shares
+}
+
+fn write_shares(shares: [u16; 64], log: u32, mut bits: Bits, mut out: [u8]) {
+    bits.put(log as u64 -% 5, 4)
+    let size = 1u32 << (log & 15)
+    var left = size +% 1
+    var edge = size
+    var wide = log +% 1
+    var symbol = 0usize
+    var skipped = false
+    while left > 1 && symbol < 64 {
+        if skipped {
+            var run = 0usize
+            while symbol < 64 && shares[symbol] == 0 {
+                symbol += 1
+                run += 1
+            }
+            while run >= 3 {
+                bits.put(3, 2)
+                bits.flush(mut out)
+                run -= 3
+            }
+            bits.put(run as u64, 2)
+        }
+        let share = shares[symbol & 63] as u32
+        symbol += 1
+        let most = edge *% 2 -% 1 -% left
+        left -%= share
+        var value = share +% 1
+        if value >= edge { value +%= most }
+        bits.put(value as u64, wide -% (value < most) as u32)
+        bits.flush(mut out)
+        skipped = share == 0
+        while left < edge {
+            wide -%= 1
+            edge >>= 1
+        }
+    }
+    bits.at += (bits.count > 0) as usize
+    bits.held = 0
+    bits.count = 0
+}
+
+struct Coded {
+    mode: u64
+    at: usize
+}
+
+fn best_log(count: u32, used: u32, most: u32) -> u32 {
+    let wanted = max(high_bit(max(count, 2) -% 1) -| 2, high_bit(max(used, 2) -% 1) +% 1)
+    min(max(wanted, 5), most)
+}
+
+fn choose(
+    mut old: States,
+    counts: [u32; 64],
+    count: u32,
+    usual: States,
+    most: u32,
+    mut out: [u8],
+    at: usize
+) -> Coded {
+    var (used, last) = (0u32, 0usize)
+    for i in 0..64usize {
+        if counts[i] != 0 {
+            used +%= 1
+            last = i
+        }
+    }
+    let known = old.cost(counts)
+    let fixed = usual.cost(counts)
+    if used == 1 {
+        if min(fixed, known) <= 8 << 8 {
+            if known <= fixed { return Coded { mode: 3, at } }
+            old = usual
+            old.known = false
+            return Coded { mode: 0, at }
+        }
+        if at < out.len { out[at] = last as u8 }
+        old = States.one()
+        return Coded { mode: 1, at: at + 1 }
+    }
+    let bound = entropy(counts, count) +% (used as u64 *% 3 << 8)
+    if min(known, fixed) <= bound {
+        if known <= fixed { return Coded { mode: 3, at } }
+        old = usual
+        old.known = false
+        return Coded { mode: 0, at }
+    }
+    let size = best_log(count, used, most)
+    let made = States.of(shares_of(counts, count, size), size)
+    var bits = Bits { at }
+    write_shares(made.shares, size, mut bits, mut out)
+    let own = made.cost(counts) +% ((bits.at - at) as u64 << 11)
+    if min(known, fixed) <= own {
+        if known <= fixed { return Coded { mode: 3, at } }
+        old = usual
+        old.known = false
+        return Coded { mode: 0, at }
+    }
+    old = made
+    Coded { mode: 2, at: bits.at }
+}
+
+struct Tree {
+    codes: [u64; 256] = [0; 256]
+    deepest: u32 = 0
+    known: bool = false
+}
+
+impl Tree {
+    fn of(counts: [u32; 256], longest: u32) -> Tree {
+        var made = Tree {}
+        var keys = [0u64; 256]
+        var n = 0usize
+        for i in 0..256usize {
+            if counts[i] != 0 && n < 256 {
+                keys[n] = (counts[i] as u64) << 16 | i as u64
+                n += 1
+            }
+        }
+        if n < 2 { return made }
+        keys[..n].sort_unstable()
+        let used = code_lengths(keys[..n], min(max(longest, 4), 15))
+        var next = 0usize
+        for len in (1..16usize).rev() {
+            for _ in 0..used[len] {
+                if next < n {
+                    made.codes[keys[next] as usize & 255] = len as u64
+                    next += 1
+                }
+            }
+            if used[len] != 0 && made.deepest == 0 { made.deepest = len as u32 }
+        }
+        var firsts = [0u32; 16]
+        var code = 0u32
+        for len in (1..=made.deepest as usize).rev() {
+            firsts[len & 15] = code
+            code = (code +% used[len & 15]) >> 1
+        }
+        for i in 0..256usize {
+            let len = made.codes[i] & 15
+            if len == 0 { continue }
+            made.codes[i] = (firsts[len as usize & 15] as u64) << (64 -% len as u32 & 63) | len
+            firsts[len as usize & 15] +%= 1
+        }
+        made.known = true
+        made
+    }
+
+    fn cost(self, counts: [u32; 256]) -> u64 {
+        if !self.known { return IMPOSSIBLE }
+        var bits = 0u64
+        for i in 0..256usize {
+            if counts[i] != 0 && self.codes[i] == 0 { return IMPOSSIBLE }
+            bits +%= counts[i] as u64 *% (self.codes[i] & 15)
+        }
+        bits
+    }
+
+    fn write(self, mut out: [u8], at: usize) -> usize {
+        var last = 255usize
+        while last > 0 && self.codes[last] == 0 { last -= 1 }
+        var weights = [0u8; 256]
+        var counts = [0u32; 64]
+        for i in 0..last {
+            let len = self.codes[i] as u32 & 15
+            weights[i] = if len == 0 { 0 } else { (self.deepest +% 1 -% len) as u8 }
+            counts[weights[i] as usize & 63] +%= 1
+        }
+        if last > 1 {
+            let used = used_of(counts) as u32
+            if used > 1 {
+                let log = best_log(last as u32, used, 6)
+                let made = States.of(shares_of(counts, last as u32, log), log)
+                var bits = Bits { at: at + 1 }
+                write_shares(made.shares, log, mut bits, mut out)
+                var states = [0u32; 2]
+                var i = last
+                while i > 0 {
+                    i -= 1
+                    if i + 2 >= last {
+                        states[i & 1] = made.first(weights[i] as usize)
+                    } else {
+                        made.put(mut states[i & 1], weights[i] as usize, mut bits)
+                        bits.flush(mut out)
+                    }
+                }
+                bits.put(states[1] as u64 & low_bits(log), log)
+                bits.put(states[0] as u64 & low_bits(log), log)
+                bits.flush(mut out)
+                bits.close(mut out)
+                let size = bits.at - at - 1
+                if size < 128 && (size < (last + 1) / 2 || last > 128) {
+                    if at < out.len { out[at] = size as u8 }
+                    return bits.at
+                }
+            }
+        }
+        if last > 128 || last == 0 { return 0 }
+        if out.len < 200 || at > out.len - 200 { return 0 }
+        out[at] = (127 + last) as u8
+        for i in 0..(last + 1) / 2 { out[at + 1 + i] = weights[2 * i] << 4 | weights[2 * i + 1] }
+        at + 1 + (last + 1) / 2
+    }
+
+    fn stream(self, bytes: [u8], mut out: [u8], start: usize) -> usize {
+        let room = out.len -| 16
+        var (held, count, at) = (0u64, 0u32, start)
+        var rest = bytes
+        while rest.len % 5 != 0 {
+            let code = self.codes[rest[rest.len - 1] as usize]
+            held = held >> (code & 63) | code & ~255
+            count +%= code as u32 & 15
+            rest = rest[..rest.len - 1]
+        }
+        while rest.len >= 5 && at < room {
+            out.write<u64>(at, held >> (64 -% count as u64 & 63))
+            at +%= (count >> 3) as usize
+            count &= 7
+            let e = self.codes[rest[rest.len - 1] as usize]
+            let d = self.codes[rest[rest.len - 2] as usize]
+            let c = self.codes[rest[rest.len - 3] as usize]
+            let b = self.codes[rest[rest.len - 4] as usize]
+            let a = self.codes[rest[rest.len - 5] as usize]
+            held = held >> (e & 63) | e
+            held = held >> (d & 63) | d
+            held = held >> (c & 63) | c
+            held = held >> (b & 63) | b
+            held = held >> (a & 63) | a & ~255
+            count +%= (e +% d +% c +% b +% a) as u32 & 255
+            rest = rest[..rest.len - 5]
+        }
+        if at >= room { return out.len }
+        let word = if count == 0 { 0 } else { held >> (64 -% count as u64 & 63) }
+        out.write<u64>(at, word | 1 << (count & 63))
+        at +% (count >> 3) as usize +% 1
+    }
+}
+
+fn put_head(mut out: [u8], at: usize, word: u64, size: usize) {
+    for i in 0..size { if at + i < out.len { out[at + i] = (word >> (i as u32 *% 8 & 63)) as u8 } }
+}
+
+fn write_literals(
+    mut old: Tree,
+    bytes: [u8],
+    counts: [u32; 256],
+    mut out: [u8],
+    start: usize
+) -> usize {
+    let n = bytes.len
+    let plain_head = if n < 32 { 1usize } else if n < 4096 { 2 } else { 3 }
+    let form = [0u64, 0, 1, 3][plain_head & 3]
+    let plain = start + plain_head + n
+    var most = 0u32
+    for count in counts { most = max(most, count) }
+    if n > 0 && most as usize == n {
+        put_head(
+            mut out,
+            start,
+            1 | form << 2 | (n as u64) << if plain_head == 1 { 3 } else { 4 },
+            plain_head
+        )
+        if start + plain_head < out.len { out[start + plain_head] = bytes[0] }
+        return start + plain_head + 1
+    }
+    if n >= 32 {
+        let four = n >= 256
+        let (head, sizing, wide) = if !four {
+            (3usize, 0u64, 10u32)
+        } else if n < 1024 {
+            (3, 1, 10)
+        } else if n < 16384 {
+            (4, 2, 14)
+        } else {
+            (5, 3, 18)
+        }
+        let known = old.cost(counts)
+        let made = Tree.of(counts, DEEPEST)
+        let at = start + head
+        let own = made.cost(counts)
+        var kind = 2u64
+        var body = at
+        if known <= own {
+            kind = 3
+        } else {
+            body = made.write(mut out, at)
+            if body == 0 || known <= own +% ((body - at) as u64 << 3) {
+                kind = 3
+                body = at
+            }
+        }
+        let bits = if kind == 3 { known } else { own }
+        if bits != IMPOSSIBLE &&
+            body + (bits >> 3) as usize + 12 - start < head + n -| n / 128 -| 4 &&
+            body + n + n / 2 + 64 < out.len
+        {
+            if kind == 2 { old = made }
+            let from = body
+            if four {
+                let part = (n + 3) / 4
+                body += 6
+                var sizes = 0u64
+                for i in 0..4usize {
+                    let to =
+                        old.stream(bytes[min(i * part, n)..min(i * part + part, n)], mut out, body)
+                    if i < 3 { sizes |= ((to - body) as u64) << (i as u32 * 16) }
+                    body = to
+                }
+                put_head(mut out, from, sizes, 6)
+            } else {
+                body = old.stream(bytes, mut out, body)
+            }
+            let size = body - at
+            if body < plain && size as u64 >> wide == 0 {
+                put_head(
+                    mut out,
+                    start,
+                    kind | sizing << 2 | (n as u64) << 4 | (size as u64) << (4 +% wide),
+                    head
+                )
+                return body
+            }
+        }
+    }
+    put_head(
+        mut out,
+        start,
+        form << 2 | (n as u64) << if plain_head == 1 { 3 } else { 4 },
+        plain_head
+    )
+    if plain <= out.len { out[start + plain_head..plain].copy_from(bytes) }
+    plain
+}
+
+struct Tables {
+    tree: Tree = Tree {}
+    runs: States = States {}
+    matches: States = States {}
+    offsets: States = States {}
+}
+
+@noinline
+fn write_steps(steps: [u64], codes: [u32], tables: Tables, mut out: [u8], start: usize) -> usize
+    requires codes.len == steps.len
+{
+    var i = steps.len
+    if i == 0 { return start }
+    if out.len < 24 { return out.len }
+    let room = out.len - 24
+    i -= 1
+    let last = codes[i]
+    var runs = tables.runs.first(last as usize)
+    var matches = tables.matches.first((last >> 8) as usize)
+    var offsets = tables.offsets.first((last >> 16) as usize)
+    var bits = Bits { at: start }
+    let (word, n) = extra_of(steps[i], last)
+    bits.put(word, n)
+    bits.flush(mut out)
+    var (held, count, at) = (bits.held, bits.count, bits.at)
+    while i > 0
+        invariant i <= steps.len
+    {
+        i -= 1
+        if at > room { return out.len }
+        let code = codes[i]
+        let run_turn = tables.runs.turns[code as usize & 63]
+        let match_turn = tables.matches.turns[(code >> 8) as usize & 63]
+        let offset_turn = tables.offsets.turns[(code >> 16) as usize & 63]
+        let a = (offsets +% offset_turn as u32) >> 16
+        let b = (matches +% match_turn as u32) >> 16
+        let c = (runs +% run_turn as u32) >> 16
+        let d = a +% b
+        let word = offsets as u64 & low_bits(a) |
+            (matches as u64 & low_bits(b)) << (a & 63) |
+            (runs as u64 & low_bits(c)) << (d & 63)
+        offsets = tables.offsets.after(offsets >> (a & 31), offset_turn)
+        matches = tables.matches.after(matches >> (b & 31), match_turn)
+        runs = tables.runs.after(runs >> (c & 31), run_turn)
+        let (more, n) = extra_of(steps[i], code)
+        var d = d +% c
+        held |= word << (count & 63)
+        if unlikely(d +% n > 56) {
+            out.write<u64>(at, held)
+            count +%= d
+            at +%= (count >> 3) as usize
+            held >>= count & 56
+            count &= 7
+            d = 0
+        }
+        held |= more << (count +% d & 63)
+        count +%= d +% n
+        out.write<u64>(at, held)
+        at +%= (count >> 3) as usize
+        held >>= count & 56
+        count &= 7
+    }
+    bits = Bits { held, count, at }
+    bits.put(matches as u64 & low_bits(tables.matches.log), tables.matches.log)
+    bits.put(offsets as u64 & low_bits(tables.offsets.log), tables.offsets.log)
+    bits.put(runs as u64 & low_bits(tables.runs.log), tables.runs.log)
+    bits.flush(mut out)
+    bits.close(mut out)
+    bits.at
+}
+
+@inline
+fn extra_of(step: u64, code: u32) -> (u64, u32) {
+    let wide = code >> 16 & 63
+    let far = step >> FAR & low_bits(wide)
+    let more = code >> 24
+    if more == 0 { return (far, wide) }
+    let runs = RUN_EXTRA[code as usize & 63] as u32
+    let word = step & low_bits(runs) | (step >> RUN & low_bits(more -% runs)) << (runs & 63)
+    (word | far << (more & 63), wide +% more)
+}
+
+fn write_sequences(
+    mut tables: Tables,
+    steps: [u64],
+    codes: [u32],
+    counts: Counts,
+    mut out: [u8],
+    start: usize
+) -> usize {
+    var at = start
+    let count = steps.len
+    if count < 128 {
+        put_head(mut out, at, count as u64, 1)
+        at += 1
+    } else if count < 0x7f00 {
+        put_head(mut out, at, (count >> 8) as u64 + 128 | (count as u64 & 255) << 8, 2)
+        at += 2
+    } else {
+        put_head(mut out, at, 255 | (count as u64 - 0x7f00) << 8, 3)
+        at += 3
+    }
+    if count == 0 { return at }
+    let modes = at
+    let runs = choose(mut tables.runs, counts.runs, count as u32, USUAL_RUNS, 9, mut out, at + 1)
+    let offsets =
+        choose(mut tables.offsets, counts.offsets, count as u32, USUAL_OFFSETS, 8, mut out, runs.at)
+    let matches = choose(
+        mut tables.matches,
+        counts.matches,
+        count as u32,
+        USUAL_MATCHES,
+        9,
+        mut out,
+        offsets.at
+    )
+    put_head(mut out, modes, runs.mode << 6 | offsets.mode << 4 | matches.mode << 2, 1)
+    write_steps(steps, codes[..steps.len], tables, mut out, matches.at)
+}
+
+struct Store {
+    literals: Vec<u8>
+    literal_count: usize = 0
+    steps: Vec<u64>
+    codes: Vec<u32>
+    count: usize = 0
+    carried: usize = 0
+}
+
+impl Store {
+    @inline
+    fn add(mut self, text: [u8], from: usize, run: usize, far: usize, len: usize) {
+        let to = self.literal_count
+        if from <= text.len &&
+            run <= text.len - from &&
+            16 <= text.len - from - run &&
+            to <= self.literals.len &&
+            run <= self.literals.len - to &&
+            16 <= self.literals.len - to - run
+        {
+            copy_over(text, from, mut self.literals, to, run)
+        } else {
+            self.copy(text, from, run)
+        }
+        self.literal_count = to +% run
+        if self.count < self.steps.len {
+            self.steps[self.count] = (far as u64) << FAR | (len as u64 -% 3) << RUN | run as u64
+            self.count +%= 1
+        }
+    }
+
+    @noinline
+    fn copy(mut self, text: [u8], from: usize, run: usize) {
+        let to = self.literal_count
+        self.literals[to..to + run].copy_from(text[from..from + run])
+    }
+
+    fn drop_front(mut self, literals: usize, steps: usize) {
+        self.literals[..].copy_within(literals..self.literal_count, 0)
+        self.steps[..].copy_within(steps..self.count, 0)
+        self.codes[..].copy_within(steps..self.count, 0)
+        self.literal_count -= literals
+        self.count -= steps
+    }
+
+    fn counts_from(mut self, literals: usize, steps: usize) -> Counts {
+        var counts = Counts {}
+        counts.see_literals(self.literals[literals..self.literal_count])
+        count_steps(self.steps[steps..self.count], mut self.codes[steps..self.count], mut counts)
+        counts
+    }
+
+    fn carry(mut self, text: [u8], from: usize, to: usize) {
+        self.copy(text, from, to - from)
+        self.literal_count += to - from
+        self.carried += to - from
+    }
+}
+
+struct Recent {
+    first: u32 = 1
+    second: u32 = 4
+    third: u32 = 8
+}
+
+fn name_steps(mut steps: [u64], mut recent: Recent) {
+    var (first, second, third) = (recent.first, recent.second, recent.third)
+    for mut step in mut steps {
+        let run = step as u32 & 0x1ffff
+        let distance = (step >> FAR) as u32
+        let none = (run == 0) as u32
+        let same = (distance == first) & (run != 0)
+        let older = distance == second
+        var far = if distance == third { 3 -% none } else { distance +% 3 }
+        far = if older { 2 -% none } else { far }
+        far = if same { 1 } else { far }
+        third = if same | older { third } else { second }
+        second = if same { second } else { first }
+        first = distance
+        step = (far as u64) << FAR | step & low_bits(FAR)
+    }
+    recent = Recent { first, second, third }
+}
+
+fn count_steps(steps: [u64], mut codes: [u32], mut counts: Counts) {
+    for i in 0..min(steps.len, codes.len) {
+        let step = steps[i]
+        let (run, len) = (step as u32 & 0x1ffff, (step >> RUN) as u32 & 0x1ffff)
+        let both = if likely(step & LARGE == 0) {
+            RUN_CODES[run as usize & 63] +% MATCH_CODES[len as usize & 127]
+        } else {
+            run_code(run) +% match_code(len)
+        }
+        let code = both +% (high_bit((step >> FAR) as u32) << 16)
+        codes[i] = code
+        counts.runs[code as usize & 63] +%= 1
+        counts.matches[(code >> 8) as usize & 63] +%= 1
+        counts.offsets[(code >> 16) as usize & 63] +%= 1
+    }
+    counts.count +%= steps.len as u32
+}
+
+fn give_back(mut steps: [u64], recent: Recent) {
+    var (first, second, third) = (recent.first, recent.second, recent.third)
+    for mut step in mut steps {
+        let none = (step & 0x1ffff == 0) as u32
+        let far = (step >> FAR) as u32
+        let distance = if far > 3 {
+            far -% 3
+        } else {
+            match far -% 1 +% none {
+                0 => first
+                1 => second
+                2 => third
+                _ => first -% 1
+            }
+        }
+        if far > 3 || far +% none != 1 {
+            if far > 3 || far +% none != 2 { third = second }
+            second = first
+            first = distance
+        }
+        step = (distance as u64) << FAR | step & low_bits(FAR)
+    }
+}
+
+struct Reached {
+    anchor: usize
+    at: usize
+}
+
+@inline
+fn alike(text: [u8], from: usize, at: usize, end: usize) -> usize {
+    let text = text[..min(end, text.len)]
+    let apart = at -% from
+    var b = at
+    while b +% 8 <= text.len && apart <= b {
+        let other = text.read<u64>(b -% apart) ^ text.read<u64>(b)
+        if other != 0 { return b +% (other.trailing_zeros() >> 3) as usize -% at }
+        b +%= 8
+    }
+    while b < text.len && apart <= b && text[b -% apart] == text[b] { b +%= 1 }
+    b -% at
+}
+
+@inline
+fn length_of(text: [u8], from: usize, at: usize, end: usize) -> usize {
+    let other = text.read<u64>(from) ^ text.read<u64>(at)
+    let short = (other.trailing_zeros() >> 3) as usize
+    min(if other != 0 { short } else { more_of(text, from +% 8, at +% 8, end) }, end -% at)
+}
+
+@noinline
+fn more_of(text: [u8], from: usize, at: usize, end: usize) -> usize {
+    8 +% alike(text, from, at, end)
+}
+
+@inline
+fn before_of(text: [u8], from: usize, at: usize, most: usize) -> usize {
+    if most == 0 || from == 0 || at == 0 || text[at -% 1] != text[from -% 1] { return 0 }
+    ahead_of(text, from, at, most)
+}
+
+@noinline
+fn ahead_of(text: [u8], from: usize, at: usize, most: usize) -> usize {
+    var n = 0usize
+    let most = min(most, min(from, at))
+    while n < most && text[at -% n -% 1] == text[from -% n -% 1] { n +%= 1 }
+    n
+}
+
+@inline
+fn place_of<const BITS: u32, const BYTES: u32>(bytes: u64) -> usize {
+    ((bytes << (64 - 8 * BYTES)) *% EVEN >> (64 - BITS)) as usize & ((1 << BITS) - 1)
+}
+
+@inline
+fn place_at<const BITS: u32, const BYTES: u32>(text: [u8], at: usize) -> usize {
+    place_of<BITS, BYTES>(text.read<u64>(at))
+}
+
+@noinline
+fn fast<const BITS: u32, const BYTES: u32>(
+    mut heads: [u32],
+    window: usize,
+    text: [u8],
+    from: usize,
+    end: usize,
+    limit: usize,
+    mut recent: [usize; 2],
+    mut store: Store
+) -> Reached {
+    var (anchor, at) = (from, from)
+    if text.len < 32 || heads.len != 1 << BITS { return Reached { anchor, at: end } }
+    let stop = min(end, text.len - 24)
+    var (first, second) = (recent[0], recent[1])
+    if first > at + 1 { first = 1 }
+    while at < stop {
+        let bytes = text.read<u64>(at)
+        var (start, candidate, named) = (at, at, 1usize)
+        if at == anchor &&
+            at != from &&
+            second <= at &&
+            text.read<u32>(at -% second) == bytes as u32
+        {
+            candidate = at -% second
+        } else {
+            named = 0
+            var here = place_of<BITS, BYTES>(bytes)
+            var ahead = at + 2
+            var step = 2usize
+            var more = at + 128
+            while ahead < stop
+                invariant at < ahead
+            {
+                let next = at + 1
+                let bytes = text.read<u64>(next)
+                let there = place_of<BITS, BYTES>(bytes)
+                let found = heads[here] as usize
+                heads[here] = at as u32
+                if text.read<u32>(ahead) == text.read<u32>(ahead -% first) {
+                    heads[there] = next as u32
+                    (start, candidate, named) = (ahead, ahead -% first, 1)
+                    break
+                }
+                let other = if at -% found <= window { found } else { next }
+                if text.read<u32>(other) == text.read<u32>(at) {
+                    heads[there] = next as u32
+                    (start, candidate) = (at, other)
+                    break
+                }
+                let found = heads[there] as usize
+                heads[there] = next as u32
+                here = place_of<BITS, BYTES>(text.read<u64>(ahead))
+                let other = if next -% found <= window { found } else { ahead }
+                if text.read<u32>(other) == bytes as u32 {
+                    if step <= 4 { heads[here] = ahead as u32 }
+                    (start, candidate) = (next, other)
+                    at = next
+                    break
+                }
+                at = ahead
+                ahead = at + step
+                if ahead >= more {
+                    step += 1
+                    more += 128
+                }
+            }
+            if ahead >= stop { break }
+        }
+        if candidate >= start {
+            at += 1
+            continue
+        }
+        let len = length_of(text, candidate, start, limit)
+        if len < 4 { break }
+        let run = start -% anchor
+        let before = if run > named { before_of(text, candidate, start, run -% named) } else { 0 }
+        let distance = start -% candidate
+        let same = (distance == first) & (run != before)
+        store.add(
+            text,
+            anchor,
+            run -% before,
+            if same | (run < named) { 1 } else { distance +% 3 },
+            len +% before
+        )
+        second = if same { second } else { first }
+        first = distance
+        let inner = at + 2
+        at = start + len
+        anchor = at
+        if at >= stop || inner >= stop { break }
+        heads[place_at<BITS, BYTES>(text, inner)] = inner as u32
+        heads[place_at<BITS, BYTES>(text, at - 2)] = (at - 2) as u32
+    }
+    recent = [first, second]
+    Reached { anchor, at: max(anchor, end) }
+}
+
+@noinline
+fn double<const BITS: u32>(
+    mut long: [u32],
+    mut short: [u32],
+    window: usize,
+    text: [u8],
+    from: usize,
+    end: usize,
+    limit: usize,
+    mut recent: [usize; 2],
+    mut store: Store
+) -> Reached {
+    var (anchor, at) = (from, from)
+    if text.len < 32 || long.len != 1 << BITS || short.len != 1 << BITS {
+        return Reached { anchor, at: end }
+    }
+    let stop = min(end, text.len - 24)
+    var (first, second) = (recent[0], recent[1])
+    if first > at + 1 { first = 1 }
+    while at < stop {
+        var bytes = text.read<u64>(at)
+        var (start, candidate, named) = (at, at, 1usize)
+        if at == anchor &&
+            at != from &&
+            second <= at &&
+            text.read<u32>(at -% second) == bytes as u32
+        {
+            candidate = at -% second
+        } else {
+            named = 0
+            var here = place_of<BITS, 8>(bytes)
+            var far = long[here] as usize
+            var next = at + 1
+            var step = 1usize
+            var more = at + 256
+            while next < stop
+                invariant at < next
+            {
+                let place = place_of<BITS, 5>(bytes)
+                let near = short[place] as usize
+                long[here] = at as u32
+                short[place] = at as u32
+                if text.read<u32>(at + 1 -% first) == (bytes >> 8) as u32 {
+                    (start, candidate, named) = (at + 1, at + 1 -% first, 1)
+                    break
+                }
+                let after = text.read<u64>(next)
+                let there = place_of<BITS, 8>(after)
+                let other = if at -% far <= window { far } else { next }
+                if text.read<u64>(other) == bytes {
+                    long[there] = next as u32
+                    (start, candidate) = (at, other)
+                    break
+                }
+                far = long[there] as usize
+                let other = if at -% near <= window { near } else { next }
+                if text.read<u32>(other) == bytes as u32 {
+                    (start, candidate) = (at, other)
+                    long[there] = next as u32
+                    let other = if next -% far <= window { far } else { at }
+                    if text.read<u64>(other) == after { (start, candidate) = (next, other) }
+                    break
+                }
+                here = there
+                bytes = after
+                at = next
+                if next >= more {
+                    step += 1
+                    more += 256
+                }
+                next = at + step
+            }
+            if next >= stop { break }
+        }
+        if candidate >= start {
+            at += 1
+            continue
+        }
+        let len = length_of(text, candidate, start, limit)
+        if len < 4 { break }
+        let run = start -% anchor
+        let before = if run > named { before_of(text, candidate, start, run -% named) } else { 0 }
+        let distance = start -% candidate
+        let same = (distance == first) & (run != before)
+        store.add(
+            text,
+            anchor,
+            run -% before,
+            if same | (run < named) { 1 } else { distance +% 3 },
+            len +% before
+        )
+        second = if same { second } else { first }
+        first = distance
+        let inner = at + 2
+        at = start + len
+        anchor = at
+        if at >= stop || inner >= stop { break }
+        let bytes = text.read<u64>(inner)
+        long[place_of<BITS, 8>(bytes)] = inner as u32
+        short[place_of<BITS, 5>(bytes)] = inner as u32
+        let bytes = text.read<u64>(at - 2)
+        long[place_of<BITS, 8>(bytes)] = (at - 2) as u32
+        short[place_of<BITS, 5>(bytes >> 8)] = (at - 1) as u32
+    }
+    recent = [first, second]
+    Reached { anchor, at: max(anchor, end) }
+}
+
+const PLAN: usize = 4096
+const EDGE: usize = 72
+const DEAR: u32 = 1 << 30
+
+struct Prices {
+    literals: [u32; 256] = [0; 256]
+    lengths: [u32; 256] = [0; 256]
+    offsets: [u32; 64] = [0; 64]
+}
+
+@inline
+fn price(whole: u64, n: u32, extra: u32) -> u32 {
+    (min(max(whole -% log(n *% 4 +% 2), 64), 14 << 8) +% ((extra as u64) << 8)) as u32
+}
+
+impl Prices {
+    fn set(mut self, counts: Counts) {
+        let whole = log(counts.literal_count *% 4 +% 4)
+        for i in 0..256usize { self.literals[i] = price(whole, counts.literals[i], 0) }
+        let whole = log(counts.count *% 4 +% 4)
+        var runs = 0u64
+        for i in 0..36usize {
+            runs +%=
+                counts.runs[i] as u64 *% price(whole, counts.runs[i], RUN_EXTRA[i] as u32) as u64
+        }
+        let run = (runs / max(counts.count, 1) as u64) as u32
+        for i in 0..3usize { self.lengths[i] = DEAR }
+        for i in 3..256usize {
+            let code = (match_code(i as u32 - 3) >> 8) as usize & 63
+            self.lengths[i] = price(whole, counts.matches[code], LENGTH_EXTRA[code] as u32) +% run
+        }
+        for i in 0..32usize {
+            self.offsets[(31 - i) & 63] = price(whole, counts.offsets[i], i as u32)
+        }
+    }
+}
+
+const EVEN: u64 = 0x9e37_79b1_85eb_ca87
+const TAG: u32 = 10
+const REACH: usize = 255
+const BEHIND: usize = 8
+const AHEAD: u32 = 24
+
+@derive(Clone)
+struct Spot {
+    cost: u32 = 0
+    back: u32 = 0
+}
+
+struct Planner {
+    spots: Vec<Spot>
+    backs: Vec<u32>
+    fars: Vec<u32>
+    found: Vec<u32>
+    taken: Vec<u8>
+    prices: Prices = Prices {}
+    seen: Counts = Counts {}
+    invariant spots.len == PLAN + 256 && backs.len == PLAN + TURN && fars.len == PLAN + TURN
+    invariant found.len == PLAN + TURN && taken.len == PLAN + TURN
+}
+
+type Eight = Simd<u32, 8>
+
+@inline
+fn words_at(text: [u8], at: usize) -> Eight
+    requires at <= text.len && 32 <= text.len - at
+{
+    let bytes: Simd<u8, 32> = Simd.load(text[at..])
+    bytes.view_as()
+}
+
+const TURN: usize = 32
+
+@noinline
+fn link<const BITS: u32, const BYTES: usize>(
+    mut heads: [u32],
+    mut backs: [u32],
+    text: [u8],
+    from: usize,
+    n: usize,
+    window: usize
+)
+    requires n <= PLAN && backs.len == PLAN + TURN && 4 <= BYTES && BYTES <= 8
+    requires EDGE <= text.len &&
+        from <= text.len - EDGE &&
+        n <= text.len - EDGE - from &&
+        BEHIND < from
+{
+    if heads.len != 1 << BITS { return }
+    let window: Eight = Simd.splat(min(window, from - BEHIND) as u32)
+    let (one, other): (Eight, Eight) = (Simd.splat(0x9e37_79b1), Simd.splat(0x85eb_ca77))
+    let steps: Eight = Simd.steps() * Simd.splat(4)
+    var places = [[0u32; 8]; 4]
+    var entries = [[0u32; 8]; 4]
+    for group in 0..(n + TURN - 1) / TURN {
+        let start = group * TURN
+        let at = from + start
+        for k in 0..4usize {
+            let hash = words_at(text, at + k) * one + words_at(text, at + k + (BYTES - 4)) * other
+            (hash >> (32 - BITS)).store(mut places[k])
+            let place = (steps + Simd.splat((at + k) as u32)) << TAG
+            (place | hash >> 4 & Simd.splat(1023)).store(mut entries[k])
+        }
+        for j in 0..8usize {
+            for k in 0..4usize {
+                let place = places[k][j] as usize & ((1 << BITS) - 1)
+                backs[start + j * 4 + k] = entries[k][j] -% heads[place]
+                heads[place] = entries[k][j]
+            }
+        }
+        for k in 0..4usize {
+            let place = start + k * 8
+            let apart: Eight = Simd.load(backs[place..])
+            let back = apart >> TAG | apart << (32 - TAG)
+            (back & (back - Simd.splat(1)).lanes_lt(window)).store(mut backs[place..])
+        }
+    }
+}
+
+@noinline
+fn weigh(mut backs: [u32], mut found: [u32], text: [u8], from: usize, n: usize)
+    requires n <= PLAN && backs.len == PLAN + TURN && found.len == PLAN + TURN
+    requires EDGE <= text.len &&
+        from <= text.len - EDGE &&
+        n <= text.len - EDGE - from &&
+        BEHIND < from
+{
+    var last = 1u32
+    for i in 0..n {
+        let back = backs[i]
+        last = if back != 0 { back } else { last }
+        backs[i] = last
+        let at = from + i
+        let far = min(last as usize, from - BEHIND)
+        let here: Simd<u8, 32> = Simd.load(text[at - BEHIND..])
+        let there: Simd<u8, 32> = Simd.load(text[at - BEHIND - far..])
+        found[i] = here.lanes_eq(there).mask()
+    }
+    for group in 0..(n + 7) / 8 {
+        let i = group * 8
+        let same: Eight = Simd.load(found[i..])
+        let ahead = ~(same >> BEHIND as u32) & Simd.splat((2u32 << AHEAD) - 1)
+        let ahead = log_of(ahead & (Simd.splat(0) - ahead))
+        let behind = ~same & Simd.splat((1u32 << BEHIND as u32) - 1)
+        let behind = Simd.splat(BEHIND as u32 + 1) - log_of(behind << 1 | Simd.splat(1))
+        (ahead << 16 | behind - Simd.splat(1)).store(mut found[i..])
+    }
+}
+
+@noinline
+fn prefer(mut backs: [u32], fars: [u32], n: usize)
+    requires n <= PLAN && backs.len == PLAN + TURN && fars.len == PLAN + TURN
+{
+    for group in 0..(n + 7) / 8 {
+        let i = group * 8
+        let (back, far): (Eight, Eight) = (Simd.load(backs[i..]), Simd.load(fars[i..]))
+        (far | back & far.lanes_eq(Simd.splat(0))).store(mut backs[i..])
+    }
+}
+
+@inline
+fn log_of(x: Eight) -> Eight {
+    let floats: Simd<f32, 8> = x.to()
+    let bits: Eight = floats.view_as()
+    (bits >> 23) - Simd.splat(127)
+}
+
+@noinline
+fn stretch(backs: [u32], mut found: [u32], text: [u8], from: usize, n: usize)
+    requires n <= PLAN && backs.len == PLAN + TURN && found.len == PLAN + TURN
+    requires EDGE <= text.len &&
+        from <= text.len - EDGE &&
+        n <= text.len - EDGE - from &&
+        BEHIND < from
+{
+    var (held, whole, last) = (0u32, 0u32, 0usize)
+    var group = (n + 7) / 8
+    while group > 0
+        invariant group <= (n + 7) / 8
+    {
+        group -= 1
+        let lanes: Eight = Simd.load(found[group * 8..])
+        let full = (lanes >> 16).lanes_eq(Simd.splat(AHEAD))
+        if full.mask() == 0 { continue }
+        for k in (0..8usize).rev() {
+            let i = group * 8 + k
+            if found[i] >> 16 != AHEAD { continue }
+            let apart = (last -% i) as u32
+            let same = backs[i] == held && whole & 0xffff >= apart
+            whole = if same { whole +% apart *% 0xffff } else { 0 }
+            held = backs[i]
+            last = i
+            if whole >> 16 <= AHEAD { whole = further(text, from + i, held as usize) }
+            found[i] = whole
+        }
+    }
+}
+
+@noinline
+fn plan<const FINE: u32>(
+    mut spots: [Spot],
+    backs: [u32],
+    found: [u32],
+    mut taken: [u8],
+    prices: Prices,
+    text: [u8],
+    from: usize,
+    n: usize,
+    recent: u32
+)
+    requires n <= PLAN &&
+        spots.len == PLAN + 256 &&
+        backs.len == PLAN + TURN &&
+        found.len == PLAN + TURN &&
+        taken.len == PLAN + TURN
+    requires from <= text.len && n <= text.len - from
+{
+    var held = recent
+    var (best, next, whole) = (0u32, held, 0u32)
+    for i in n..n + 256 {
+        spots[i].cost = 0
+        spots[i].back = held
+    }
+    let again = prices.offsets[31]
+    var i = n
+    while i > 0
+        invariant i <= n
+    {
+        i -= 1
+        whole = if whole & 0xffff != 0 { whole +% 0xffff } else { 0 }
+        let own = found[i]
+        let back = backs[i]
+        held = if own > whole { back } else { held }
+        whole = max(own, whole)
+        let run = min((whole >> 16) as usize, REACH)
+        let offer = prices.offsets[(held +% 3).leading_zeros() as usize & 63]
+        let far = if spots[i + run].back == held { again } else { offer }
+        var copied = spots[i + run].cost +% far +% prices.lengths[run]
+        var size = run
+        var chosen = held
+        if FINE & 1 != 0 {
+            let run = min((own >> 16) as usize, REACH)
+            let offer = prices.offsets[(back +% 3).leading_zeros() as usize & 63]
+            let far = if spots[i + run].back == back { again } else { offer }
+            let cost = spots[i + run].cost +% far +% prices.lengths[run]
+            let pick = cost < copied
+            size = if pick { run } else { size }
+            chosen = if pick { back } else { chosen }
+            copied = min(cost, copied)
+        }
+        if FINE & 2 != 0 {
+            let run = run -| 1
+            let far = if spots[i + run].back == held { again } else { offer }
+            let cost = spots[i + run].cost +% far +% prices.lengths[run]
+            let pick = cost < copied
+            size = if pick { run } else { size }
+            chosen = if pick { held } else { chosen }
+            copied = min(cost, copied)
+        }
+        let none = best +% prices.literals[text[from + i] as usize]
+        let copies = copied < none
+        best = min(copied, none)
+        next = if copies { chosen } else { next }
+        taken[i] = if copies { size } else { 0 } as u8
+        spots[i].cost = best
+        spots[i].back = next
+    }
+}
+
+@noinline
+fn further(text: [u8], at: usize, back: usize) -> u32 {
+    if back > at || back == 0 { return 0 }
+    let ahead = alike(text, at - back, at, min(at + 288, text.len))
+    let behind = ahead_of(text, at - back, at, 256)
+    (ahead as u32) << 16 | behind as u32
+}
+
+impl Planner {
+    fn new() -> Planner
+        needs Alloc
+    {
+        Planner {
+            spots: [Spot {}; PLAN + 256]
+            backs: [0; PLAN + TURN]
+            fars: [0; PLAN + TURN]
+            found: [0; PLAN + TURN]
+            taken: [0; PLAN + TURN]
+        }
+    }
+
+    fn guess(mut self, text: [u8]) {
+        self.seen = Counts {}
+        self.seen.see_literals(text)
+        for i in 0..36usize { self.seen.runs[i] = 40 / (1 + i as u32 / 4) }
+        for i in 0..53usize { self.seen.matches[i] = 40 / (1 + i as u32 / 4) }
+        for i in 0..22usize { self.seen.offsets[i] = 4 + i as u32 / 2 }
+        for n in self.seen.runs { self.seen.count += n }
+    }
+
+    @noinline
+    fn take(
+        mut self,
+        mut tables: Heads,
+        text: [u8],
+        from: usize,
+        end: usize,
+        limit: usize,
+        mut recent: [usize; 2],
+        mut store: Store
+    ) -> Reached {
+        var (anchor, at) = (from, max(from, BEHIND + 1))
+        if text.len < EDGE { return Reached { anchor, at: end } }
+        let stop = min(end, text.len - EDGE)
+        var last = recent[0]
+        self.prices.set(self.seen)
+        while at < stop && at > BEHIND {
+            let n = min(stop - at, PLAN)
+            let base = at
+            tables.link_both(mut self.backs, mut self.fars, text, base, n)
+            prefer(mut self.backs, self.fars, n)
+            weigh(mut self.backs, mut self.found, text, base, n)
+            stretch(self.backs, mut self.found, text, base, n)
+            let held = last as u32
+            if tables.level < 7 {
+                plan<0>(
+                    mut self.spots,
+                    self.backs,
+                    self.found,
+                    mut self.taken,
+                    self.prices,
+                    text,
+                    base,
+                    n,
+                    held
+                )
+            } else {
+                plan<3>(
+                    mut self.spots,
+                    self.backs,
+                    self.found,
+                    mut self.taken,
+                    self.prices,
+                    text,
+                    base,
+                    n,
+                    held
+                )
+            }
+            var i = 0usize
+            loop {
+                while i < n && self.taken[i] == 0 { i += 1 }
+                if i >= n { break }
+                let at = base + i
+                let distance = self.spots[i].back as usize
+                var len = self.taken[i] as usize
+                if distance == 0 || distance > at {
+                    i += 1
+                    continue
+                }
+                if i + len >= n || len == REACH || len == AHEAD as usize {
+                    len += alike(text, at + len - distance, at + len, limit)
+                }
+                len = min(len, limit - min(at, limit))
+                if len < 3 {
+                    i += 1
+                    continue
+                }
+                store.add(text, anchor, at - anchor, distance, len)
+                last = distance
+                i += len
+                anchor = at + len
+            }
+            at = min(max(base + n, anchor), text.len)
+        }
+        recent[0] = last
+        Reached { anchor, at: max(anchor, end) }
+    }
+}
+
+struct Heads {
+    level: u32
+    small: bool
+    window: usize
+    near: Vec<u32>
+    far: Vec<u32>
+}
+
+fn window_bits(level: u32) -> u32 { if level == 1 { 19 } else if level == 2 { 20 } else { 21 } }
+
+impl Heads {
+    fn new(level: u32, small: bool) -> Heads
+        needs Alloc
+    {
+        let bits = match level {
+            1 => 15
+            2 | 5 => 17
+            4 | 9 => 19
+            _ => 18
+        }
+        let size = 1usize << if small { SMALL_BITS } else { bits }
+        Heads {
+            level
+            small
+            window: 1 << window_bits(level)
+            near: [0; size]
+            far: [0; if level < 3 { 0 } else { size }]
+        }
+    }
+
+    fn search(
+        mut self,
+        text: [u8],
+        from: usize,
+        end: usize,
+        limit: usize,
+        mut recent: [usize; 2],
+        mut store: Store
+    ) -> Reached {
+        let window = self.window
+        if self.level < 3 {
+            if self.small {
+                fast<SMALL_BITS, 6>(
+                    mut self.near,
+                    window,
+                    text,
+                    from,
+                    end,
+                    limit,
+                    mut recent,
+                    mut store
+                )
+            } else if self.level == 1 {
+                fast<15, 6>(mut self.near, window, text, from, end, limit, mut recent, mut store)
+            } else {
+                fast<17, 6>(mut self.near, window, text, from, end, limit, mut recent, mut store)
+            }
+        } else if self.small {
+            double<SMALL_BITS>(
+                mut self.far,
+                mut self.near,
+                window,
+                text,
+                from,
+                end,
+                limit,
+                mut recent,
+                mut store
+            )
+        } else if self.level == 3 {
+            double<18>(
+                mut self.far,
+                mut self.near,
+                window,
+                text,
+                from,
+                end,
+                limit,
+                mut recent,
+                mut store
+            )
+        } else {
+            double<19>(
+                mut self.far,
+                mut self.near,
+                window,
+                text,
+                from,
+                end,
+                limit,
+                mut recent,
+                mut store
+            )
+        }
+    }
+
+    fn link_both(mut self, mut backs: [u32], mut fars: [u32], text: [u8], from: usize, n: usize)
+        requires n <= PLAN && backs.len == PLAN + TURN && fars.len == PLAN + TURN
+        requires EDGE <= text.len &&
+            from <= text.len - EDGE &&
+            n <= text.len - EDGE - from &&
+            BEHIND < from
+    {
+        let window = self.window
+        if self.small {
+            link<SMALL_BITS, 4>(mut self.near, mut backs, text, from, n, window)
+            link<SMALL_BITS, 7>(mut self.far, mut fars, text, from, n, window)
+        } else if self.level == 5 {
+            link<17, 5>(mut self.near, mut backs, text, from, n, window)
+            link<17, 7>(mut self.far, mut fars, text, from, n, window)
+        } else if self.level == 8 {
+            link<18, 4>(mut self.near, mut backs, text, from, n, window)
+            link<18, 7>(mut self.far, mut fars, text, from, n, window)
+        } else if self.level == 9 {
+            link<19, 5>(mut self.near, mut backs, text, from, n, window)
+            link<19, 7>(mut self.far, mut fars, text, from, n, window)
+        } else {
+            link<18, 5>(mut self.near, mut backs, text, from, n, window)
+            link<18, 7>(mut self.far, mut fars, text, from, n, window)
+        }
+    }
+
+    fn slide(mut self, by: usize) {
+        if self.level < 5 {
+            for mut head in mut self.near { head -|= by as u32 }
+            for mut head in mut self.far { head -|= by as u32 }
+        } else {
+            for mut head in mut self.near { head -%= (by << TAG) as u32 }
+            for mut head in mut self.far { head -%= (by << TAG) as u32 }
+        }
+    }
+}
+
+struct Packer {
+    heads: Heads
+    planner: Option<Planner>
+    store: Store
+    tables: Tables = Tables {}
+    block: Counts = Counts {}
+    cost: u64 = 0
+    before: Recent = Recent {}
+    recent: Recent = Recent {}
+    guess: [usize; 2] = [1, 4]
+    start: usize = 0
+    at: usize = 0
+}
+
+impl Packer {
+    fn new(level: u32, size: usize) -> Packer
+        needs Alloc
+    {
+        let level = min(max(level, 1), 9)
+        let most = min(size, BLOCK)
+        Packer {
+            heads: Heads.new(level, size <= SMALL)
+            planner: if level < 5 { None } else { Some(Planner.new()) }
+            store: Store {
+                literals: [0; most + SLACK]
+                steps: [0; most / 3 + SLACK]
+                codes: [0; most / 3 + SLACK]
+            }
+        }
+    }
+
+    fn run(mut self, text: [u8], size: usize, to: usize, last: bool, mut out: Vec<u8>)
+        needs Alloc
+        requires size <= text.len && to <= size
+    {
+        while self.at < to {
+            let from = self.at
+            let end = min(min(to, from + PART), self.start + BLOCK)
+            let limit = min(size, self.start + BLOCK)
+            let (held, steps) = (self.store.literal_count, self.store.count)
+            let carried = self.store.carried
+            let reached = match mut self.planner {
+                Some(planner) => {
+                    if from == 0 { planner.guess(text[..min(size, PLAN)]) }
+                    planner.take(
+                        mut self.heads,
+                        text,
+                        from,
+                        end,
+                        limit,
+                        mut self.guess,
+                        mut self.store
+                    )
+                }
+                None => self.heads.search(text, from, end, limit, mut self.guess, mut self.store)
+            }
+            if steps < self.store.count {
+                self.store.steps[steps] += carried as u64
+                self.store.carried = 0
+            }
+            self.store.carry(text, reached.anchor, reached.at)
+            self.at = reached.at
+            let middle = self.recent
+            if self.planner is Some(_) {
+                name_steps(mut self.store.steps[steps..self.store.count], mut self.recent)
+            } else {
+                self.recent = Recent {
+                    first: self.guess[0] as u32,
+                    second: self.guess[1] as u32,
+                    third: 0
+                }
+            }
+            let part = self.store.counts_from(held, steps)
+            match mut self.planner {
+                Some(planner) => planner.seen.fade(part)
+                None => {}
+            }
+            var both = self.block
+            both.add(part)
+            let (cost, alone) = (both.cost(), part.cost())
+            if from == self.start || cost <= self.cost + alone {
+                self.block = both
+                self.cost = cost
+                if self.at - self.start == BLOCK && self.at < to {
+                    self.close(text, false, mut out)
+                }
+                continue
+            }
+            let kept = self.flush(text[self.start..from], false, held, steps, mut out)
+            self.block = part
+            self.cost = alone
+            if kept { self.before = middle }
+            if !kept || carried > 0 {
+                give_back(mut self.store.steps[steps..self.store.count], middle)
+                if steps < self.store.count {
+                    self.store.steps[steps] -= carried as u64
+                } else {
+                    self.store.carried -= carried
+                }
+                self.recent = self.before
+                name_steps(mut self.store.steps[steps..self.store.count], mut self.recent)
+                self.guess = [self.recent.first as usize, self.recent.second as usize]
+                self.block = self.store.counts_from(held, steps)
+                self.cost = self.block.cost()
+            }
+            self.store.drop_front(held, steps)
+            self.start = from
+        }
+        if last { self.close(text, true, mut out) }
+    }
+
+    fn close(mut self, text: [u8], last: bool, mut out: Vec<u8>)
+        needs Alloc
+    {
+        let (literals, steps) = (self.store.literal_count, self.store.count)
+        if !self.flush(text[self.start..self.at], last, literals, steps, mut out) {
+            self.recent = self.before
+            self.guess = [self.recent.first as usize, self.recent.second as usize]
+        }
+        self.store.literal_count = 0
+        self.store.count = 0
+        self.store.carried = 0
+        self.start = self.at
+        self.before = self.recent
+        self.block = Counts {}
+        self.cost = 0
+    }
+
+    fn slide(mut self, by: usize) {
+        self.heads.slide(by)
+        self.start -= by
+        self.at -= by
+    }
+
+    fn flush(
+        mut self,
+        text: [u8],
+        last: bool,
+        literals: usize,
+        steps: usize,
+        mut out: Vec<u8>
+    ) -> bool
+        needs Alloc
+    {
+        let start = out.len
+        out.reserve(text.len * 2 + 4096)
+        out.set_len(out.capacity())
+        var tables = self.tables
+        var at = write_literals(
+            mut tables.tree,
+            self.store.literals[..literals],
+            self.block.literals,
+            mut out,
+            start + 3
+        )
+        at = write_sequences(
+            mut tables,
+            self.store.steps[..steps],
+            self.store.codes[..steps],
+            self.block,
+            mut out,
+            at
+        )
+        var kind = 2u64
+        var size = at - start - 3
+        if size >= text.len {
+            kind = 0
+            size = text.len
+            out[start + 3..start + 3 + size].copy_from(text)
+        } else {
+            self.tables = tables
+        }
+        put_head(mut out, start, last as u64 | kind << 1 | (size as u64) << 3, 3)
+        out.truncate(start + 3 + size)
+        kind == 2
+    }
+}
+
+fn write_head(size: usize, level: u32, mut out: Vec<u8>)
+    needs Alloc
+{
+    out.extend([0x28, 0xb5, 0x2f, 0xfd])
+    let bits = window_bits(level)
+    let n = size as u64
+    let whole = n <= 1 << bits
+    let form = if n < 256 { 0u32 } else if n < 65792 { 1 } else if n >> 32 == 0 { 2 } else { 3 }
+    out.push((form << 6 | (whole as u32) << 5) as u8)
+    if !whole { out.push((bits as u8 - 10) << 3) }
+    let said = if form == 1 { n - 256 } else { n }
+    for i in 0..1u32 << form { out.push((said >> i * 8) as u8) }
+}
+
+pub fn zstd(data: [u8], level: u32 = 3) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    zstd_into(data, mut out, level)
+    out
+}
+
+pub fn zstd_into(data: [u8], mut into: Vec<u8>, level: u32 = 3)
+    needs Alloc
+{
+    write_head(data.len, level, mut into)
+    var packer = Packer.new(level, data.len)
+    if data.len <= PADDED {
+        var text: Vec<u8> = []
+        text.reserve(data.len + EDGE)
+        text.extend(data)
+        text.resize(data.len + EDGE, 0)
+        return packer.run(text, data.len, data.len, true, mut into)
+    }
+    var text = data
+    while text.len > BETWEEN {
+        packer.run(text, text.len, BETWEEN, false, mut into)
+        let by = packer.start -| WIDEST
+        packer.slide(by)
+        text = text[by..]
+    }
+    packer.run(text, text.len, text.len, true, mut into)
+}

@@ -1,10 +1,12 @@
 use std.checksum.from_base64
-use std.alloc.Alloc
+use std.rand.{Rand, Random}
+use std.alloc.{Alloc, Arena}
 use std.bytes.{copy_back, copy_over}
 use std.fmt.{Display, Fmt}
 use std.option.Option
 use std.os.{File, IoError}
 use std.vec.Vec
+pub use std.zstdpack.{zstd, zstd_into}
 
 const BLOCK: usize = 131072
 const SLACK: usize = 64
@@ -22,38 +24,45 @@ const MOVE: u32 = 8
 const NEXT: u32 = 16
 const EXTRA: u32 = 26
 
-const LITERAL_BASE: [u32; 36] = [
+@internal
+pub const LITERAL_BASE: [u32; 36] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64,
     128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536
 ]
 
-const LITERAL_EXTRA: [u8; 36] = [
+@internal
+pub const LITERAL_EXTRA: [u8; 36] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11,
     12, 13, 14, 15, 16
 ]
 
-const MATCH_BASE: [u32; 53] = [
+@internal
+pub const MATCH_BASE: [u32; 53] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
     29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051,
     4099, 8195, 16387, 32771, 65539
 ]
 
-const MATCH_EXTRA: [u8; 53] = [
+@internal
+pub const MATCH_EXTRA: [u8; 53] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
 ]
 
-const LITERAL_USUAL: [i16; 36] = [
+@internal
+pub const LITERAL_USUAL: [i16; 36] = [
     4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1,
     -1, -1, -1, -1
 ]
 
-const MATCH_USUAL: [i16; 53] = [
+@internal
+pub const MATCH_USUAL: [i16; 53] = [
     1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1
 ]
 
-const OFFSET_USUAL: [i16; 29] = [
+@internal
+pub const OFFSET_USUAL: [i16; 29] = [
     1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1
 ]
 
@@ -1316,6 +1325,136 @@ test "damaged zstd data is an error" {
             var other = packed.clone()
             other[at] = other[at] ^ 1 << bit
             if (try unzstd(other)) is Ok(got) { expect got == text || at < 13 }
+        }
+    }
+}
+
+fn made_up(kind: u32, size: usize) -> Vec<u8>
+    needs Alloc, Rand
+{
+    var text: Vec<u8> = []
+    while text.len < size {
+        match kind {
+            0 => text.push(7)
+            1 => text.push(Rand.next() as u8)
+            2 => text.push(if Rand.chance(0.98) { 1 } else { Rand.next() as u8 })
+            3 => text.push(b"acgt"[Rand.below(4) as usize])
+            4 => text.extend("{Rand.below(500)}, ".bytes())
+            5 => text.push((Rand.below(256) * Rand.below(256) >> 8) as u8)
+            _ => {
+                let n = Rand.below(700) as usize
+                if text.len > n && Rand.chance(0.6) {
+                    let from = text.len - 1 - Rand.below(text.len as u64) as usize
+                    for i in 0..n { text.push(text[from + i]) }
+                } else {
+                    for i in 0..n % 50 { text.push((Rand.below(90) + 32) as u8) }
+                }
+            }
+        }
+    }
+    text.truncate(size)
+    text
+}
+
+fn returns(text: [u8], level: u32) -> bool
+    needs Alloc
+{
+    let packed = zstd(text, level)
+    packed.len <= text.len + 14 + text.len / 1000 &&
+        (try unzstd(packed)) is Ok(back) &&
+        back == text
+}
+
+test "text packed as zstd comes back" {
+    provide Rand = Random.new(5)
+    for size in [
+        0usize, 1, 2, 3, 8, 31, 32, 33, 255, 256, 257, 4999, 16384, 16385, 65536, 66000, 140000
+    ] {
+        for kind in 0..7u32 {
+            provide Alloc = Arena {}
+            let text = made_up(kind, size)
+            for level in 1..=9u32 { expect returns(text, level) }
+        }
+    }
+}
+
+test "blocks of zstd that do not become smaller" {
+    provide Rand = Random.new(9)
+    var text = made_up(1, 300000)
+    text.extend(made_up(6, 200000))
+    text.extend(made_up(1, 40000))
+    text.extend(made_up(4, 30000))
+    for level in 1..=9u32 {
+        provide Alloc = Arena {}
+        expect returns(text, level)
+    }
+}
+
+test "a copy of zstd with the most bits" {
+    provide Rand = Random.new(4)
+    var text = made_up(1, 10 << 17)
+    for turn in 0..6usize {
+        text.extend(made_up(1, 33000 + turn * 1000))
+        for i in 0..70000usize { text.push(text[turn * 5000 + i]) }
+        text.extend(made_up(4, 28072 - turn * 1000))
+    }
+    for level in 1..=9u32 {
+        provide Alloc = Arena {}
+        expect returns(text, level)
+    }
+}
+
+test "text becomes small as zstd" {
+    var text: Vec<u8> = []
+    for i in 0..20000u32 { text.extend("line {i * i % 977} of the {i % 13}th text\n".bytes()) }
+    var last = text.len / 5
+    for level in [1u32, 3, 9] {
+        let packed = zstd(text, level)
+        expect packed.len < last
+        last = packed.len
+    }
+    text.clear()
+    text.resize(1 << 20, 0)
+    for level in 1..=9u32 { expect zstd(text, level).len < 200 }
+    expect zstd([]) == [0x28, 0xb5, 0x2f, 0xfd, 0x20, 0, 1, 0, 0]
+}
+
+test "zstd that was written is read in pieces" {
+    provide Rand = Random.new(6)
+    for turn in 0..60u32 {
+        provide Alloc = Arena {}
+        let long = turn >= 57
+        let text = made_up(turn % 7, if long { 3000000 } else { Rand.below(100000) as usize })
+        let packed = zstd(text, 1 + turn % 9)
+        let most = if long { 300000 } else { [30u64, 4000, 300000][turn as usize % 3] }
+        var from = UnzstdStream.new()
+        var got: Vec<u8> = []
+        var at = 0usize
+        while at < packed.len {
+            let n = min(packed.len - at, 1 + Rand.below(most) as usize)
+            from.push(packed[at..at + n])
+            at += n
+            while from.next_pushed()? is Some(part) { got.extend(part) }
+        }
+        from.finish()
+        while from.next_pushed()? is Some(part) && part.len > 0 { got.extend(part) }
+        expect got == text
+    }
+}
+
+test "damaged zstd of every level" {
+    provide Rand = Random.new(8)
+    for turn in 0..400u32 {
+        provide Alloc = Arena {}
+        let text = made_up(turn % 7, Rand.below(3000) as usize)
+        let packed = zstd(text, 1 + turn % 9)
+        for _ in 0..20 {
+            var other = packed.clone()
+            expect other.len > 0
+            let at = Rand.below(other.len as u64) as usize
+            other[at] = other[at] ^ 1 << Rand.below(8) as u32
+            if Rand.chance(0.2) { other.truncate(Rand.below(other.len as u64) as usize) }
+            if (try unzstd(other)) is Ok(got) { expect got.len <= 200000000 }
         }
     }
 }

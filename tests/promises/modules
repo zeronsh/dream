@@ -93,6 +93,7 @@ open std.utf16
 open std.vec
 open std.wide
 open std.zstd
+open std.zstdpack
 raw std.android
 raw std.cells
 raw std.crew
