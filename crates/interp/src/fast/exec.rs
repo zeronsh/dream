@@ -4,6 +4,8 @@ use crate::pure::{active_lanes, eval};
 use crate::sem::{self, r32, r64};
 use super::vector::{self, V};
 
+const BYTES_IN_A_STEP: u64 = 8;
+
 impl Vm<'_> {
     pub(super) fn execute(&mut self, code: *const Code, at: &mut Span) -> Res<Result<Vec<Val>, Vec<Val>>> {
         let mut here = std::ptr::null::<Op>();
@@ -328,19 +330,19 @@ impl Vm<'_> {
                     }
                     Opc::MemCopy | Opc::MemMove => {
                         let (d, s, n) = (reg!(i.a), reg!(i.b), reg!(i.c));
-                        burn!(n / 32);
+                        burn!(n / BYTES_IN_A_STEP);
                         let from = tri!(self.mem.slice(s, n)).as_ptr();
                         let to = tri!(self.mem.slice_mut(d, n)).as_mut_ptr();
                         std::ptr::copy(from, to, n as usize);
                     }
                     Opc::MemSet => {
                         let n = reg!(i.c);
-                        burn!(n / 32);
+                        burn!(n / BYTES_IN_A_STEP);
                         tri!(self.mem.slice_mut(reg!(i.a), n)).fill(reg!(i.b) as u8);
                     }
                     Opc::MemEq | Opc::MemCmp => {
                         let n = reg!((*pc.add(1)).a);
-                        burn!(n / 32);
+                        burn!(n / BYTES_IN_A_STEP);
                         let o = tri!(self.mem.slice(reg!(i.b), n)).cmp(tri!(self.mem.slice(reg!(i.c), n)));
                         reg!(i.a) = if i.op == Opc::MemEq { o.is_eq() as u64 } else { o as i32 as u32 as u64 };
                     }

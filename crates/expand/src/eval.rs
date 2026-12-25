@@ -51,6 +51,7 @@ pub struct Evaluator<'w> {
     serial: u64,
     pub fuel: i64,
     pub memory: i64,
+    copies_before: i64,
     carry: Value,
     pub fallible: bool,
     services: Vec<(ItemRef, Value)>,
@@ -68,7 +69,7 @@ pub struct Evaluator<'w> {
     pub mark_cache: FxHashMap<(Symbol, ModId), Symbol>,
     pub mark: Mark,
     pub parts: FxHashMap<(ItemRef, Symbol), Value>,
-    bytes: [(Weak<String>, Rc<Vec<Value>>); 4],
+    bytes: [(Weak<Held<String>>, Rc<Held<Vec<Value>>>); 4],
     next_bytes: usize,
     pub here: ModId,
     pub running: Option<ModId>,
@@ -139,6 +140,7 @@ impl<'w> Evaluator<'w> {
             serial: 0,
             fuel: 0,
             memory: 0,
+            copies_before: 0,
             carry: Value::Unit,
             fallible: false,
             services: vec![],
@@ -180,6 +182,7 @@ impl<'w> Evaluator<'w> {
         self.trap = None;
         self.fuel = limits.fuel;
         self.memory = limits.memory;
+        self.copies_before = live_copies();
         self.stack_floor = stack_pointer().saturating_sub(STACK_ROOM - MARGIN);
     }
 
@@ -195,7 +198,7 @@ impl<'w> Evaluator<'w> {
             None => {
                 self.charge(s.rc.len() * 24)?;
                 self.burn(s.rc.len() / 32)?;
-                let all = Rc::new(list(&s.rc));
+                let all = Held::new(list(&s.rc));
                 self.bytes[self.next_bytes] = (Rc::downgrade(&s.rc), all.clone());
                 self.next_bytes = (self.next_bytes + 1) % self.bytes.len();
                 all
@@ -228,10 +231,11 @@ impl<'w> Evaluator<'w> {
         self.unit
     }
     pub fn on_its_own<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
-        let left = (self.fuel, self.memory);
-        (self.fuel, self.memory) = (self.limits.fuel, self.limits.memory);
+        let left = (self.fuel, self.memory, self.copies_before);
+        (self.fuel, self.memory, self.copies_before) = (self.limits.fuel, self.limits.memory, live_copies());
         let r = run(self);
-        (self.fuel, self.memory) = left;
+        self.copies_before = left.2 + live_copies() - self.copies_before;
+        (self.fuel, self.memory) = (left.0, left.1);
         r
     }
     pub fn constant(&mut self, r: ItemRef) -> R<Value> {
@@ -296,7 +300,19 @@ impl<'w> Evaluator<'w> {
         if self.fuel < 0 {
             return self.trapped("this macro ran longer than an expansion may run");
         }
+        if live_copies() - self.copies_before > self.limits.memory {
+            return self.trapped("this macro used more memory than an expansion may use");
+        }
         Ok(())
+    }
+    pub fn is_exhausted(&self) -> bool {
+        self.fuel < 0
+    }
+    pub fn within_limits(&mut self, c: Code) -> R<Code> {
+        if c.shape.tokens as usize > crate::MAX_TOKENS {
+            return self.trapped(format!("this macro makes more than {} tokens of code", crate::MAX_TOKENS));
+        }
+        Ok(c)
     }
     pub fn fail_with<T>(&mut self, v: Value) -> R<T> {
         self.carry = v;
@@ -1079,7 +1095,8 @@ impl<'w> Evaluator<'w> {
                 let mut out = vec![];
                 self.quote(f, ops, &mut out)?;
                 self.charge(out.len() * 24 + 24)?;
-                Ok(Value::Code(Code::new(out)))
+                let c = self.within_limits(Code::new(out))?;
+                Ok(Value::Code(c))
             }
             Node::Assert(c, text) => {
                 if self.truth(f, *c)? {
@@ -1441,7 +1458,8 @@ impl<'w> Evaluator<'w> {
             let holder = self.peek(&place, 1)?;
             if matches!(holder, Value::Map(_)) {
                 drop(holder);
-                let Some(key) = key_of(&k) else { return self.trapped("this value cannot be a map key") };
+                let key = self.key(&k)?;
+                self.charge(MAP_ENTRY)?;
                 let q = Place { root: place.root, path: place.path.into_iter().rev().skip(1).collect::<Vec<_>>().into_iter().rev().collect() };
                 if let Value::Map(m) = self.walk(&q)? {
                     Rc::make_mut(m).insert(key, k, v);
@@ -1786,7 +1804,7 @@ impl<'w> Evaluator<'w> {
             });
         }
         if let Value::Map(m) = &v {
-            let Some(k) = key_of(&i) else { return self.trapped("this value cannot be a map key") };
+            let k = self.key(&i)?;
             return match m.get(&k) {
                 Some(v) => Ok(v.clone()),
                 None => {

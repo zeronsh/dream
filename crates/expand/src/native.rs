@@ -354,7 +354,7 @@ impl Evaluator<'_> {
     fn native_str(&mut self, n: Nat, s: &Str, a: &mut [Value]) -> R<Option<Value>> {
         let t = s.as_str();
         if !matches!(n, Nat::len | Nat::is_empty | Nat::bytes | Nat::to_string | Nat::as_str | Nat::clone | Nat::starts_with | Nat::ends_with) {
-            self.burn(t.len() / 32)?;
+            self.burn(t.len() / 16)?;
         }
         Ok(Some(match n {
             Nat::len => Value::usize(t.len()),
@@ -745,10 +745,10 @@ impl Evaluator<'_> {
             out.push(Piece::Code(self.to_code(x)?, Lead { nl: false, ws: i > 0 }));
         }
         self.charge(out.len() * 24)?;
-        Ok(Value::Code(Code::new(out)))
+        Ok(Value::Code(self.within_limits(Code::new(out))?))
     }
 
-    fn native_map(&mut self, n: Nat, m: &Rc<Map>, a: &mut Vec<Value>) -> R<Option<Value>> {
+    fn native_map(&mut self, n: Nat, m: &Rc<Held<Map>>, a: &mut Vec<Value>) -> R<Option<Value>> {
         Ok(Some(match n {
             Nat::len => Value::usize(m.live as usize),
             Nat::is_empty => Value::Bool(m.live == 0),
@@ -762,7 +762,7 @@ impl Evaluator<'_> {
             _ => return Ok(None),
         }))
     }
-    fn native_set(&mut self, n: Nat, m: &Rc<Map>, a: &mut Vec<Value>) -> R<Option<Value>> {
+    fn native_set(&mut self, n: Nat, m: &Rc<Held<Map>>, a: &mut Vec<Value>) -> R<Option<Value>> {
         Ok(Some(match n {
             Nat::len => Value::usize(m.live as usize),
             Nat::is_empty => Value::Bool(m.live == 0),
@@ -781,12 +781,17 @@ impl Evaluator<'_> {
                         out.insert(key, k.clone(), Value::Unit);
                     }
                 }
-                Value::Set(Rc::new(out))
+                Value::Set(Held::new(out))
             }
             _ => return Ok(None),
         }))
     }
     pub fn key(&mut self, v: &Value) -> R<Key> {
+        let mut nodes = 0;
+        if !v.weigh_key(&mut nodes, self.fuel) {
+            self.burn(nodes as usize)?;
+        }
+        self.burn(nodes as usize / 8)?;
         match key_of(v) {
             Some(k) => Ok(k),
             None => {
@@ -1186,6 +1191,7 @@ impl Evaluator<'_> {
                     Nat::reserve => return done,
                     Nat::sort | Nat::sort_by | Nat::sort_by_key => {
                         let f = arg(a, 0);
+                        self.burn(len * 3 * (len + 1).ilog2() as usize)?;
                         let mut keyed = Vec::with_capacity(len);
                         for x in l.items() {
                             let k = if n == Nat::sort_by_key { self.call_value(&f, vec![x.clone()])? } else { x.clone() };
@@ -1213,7 +1219,6 @@ impl Evaluator<'_> {
                         if let Some(c) = failed {
                             return Err(c);
                         }
-                        self.burn(len)?;
                         *l = List::new(keyed.into_iter().map(|p| p.1).collect());
                         return done;
                     }
@@ -1273,7 +1278,7 @@ impl Evaluator<'_> {
                 match n {
                     Nat::insert => {
                         let k = self.key(&arg(a, 0))?;
-                        self.charge(96)?;
+                        self.charge(MAP_ENTRY)?;
                         return Ok(Some(Value::option(m.insert(k, arg(a, 0), arg(a, 1)))));
                     }
                     Nat::remove => {
@@ -1281,7 +1286,7 @@ impl Evaluator<'_> {
                         return Ok(Some(Value::option(m.remove(&k))));
                     }
                     Nat::clear => {
-                        *m = Map::default();
+                        **m = Map::default();
                         return done;
                     }
                     Nat::reserve => return done,
@@ -1289,7 +1294,7 @@ impl Evaluator<'_> {
                         let k = self.key(&arg(a, 0))?;
                         let f = arg(a, a.len().saturating_sub(1));
                         if n == Nat::update && !m.index.contains_key(&k) {
-                            self.charge(96)?;
+                            self.charge(MAP_ENTRY)?;
                             m.insert(k.clone(), arg(a, 0), arg(a, 1));
                         }
                         let Some(slot) = m.get_mut(&k) else { return Ok(Some(Value::Bool(false))) };
@@ -1301,14 +1306,14 @@ impl Evaluator<'_> {
                     }
                     Nat::retain => {
                         let mut out = Map::default();
-                        for (k, x) in std::mem::take(m).entries.into_iter().flatten() {
+                        for (k, x) in std::mem::take(&mut **m).entries.into_iter().flatten() {
                             let Value::Bool(keep) = self.call_value(&arg(a, 0), vec![k.clone(), x.clone()])? else { return self.trapped("this closure must return a bool") };
                             if keep {
                                 let key = self.key(&k)?;
                                 out.insert(key, k, x);
                             }
                         }
-                        *m = out;
+                        **m = out;
                         return done;
                     }
                     _ => {}
@@ -1319,7 +1324,7 @@ impl Evaluator<'_> {
                 match n {
                     Nat::insert => {
                         let k = self.key(&arg(a, 0))?;
-                        self.charge(96)?;
+                        self.charge(MAP_ENTRY)?;
                         let fresh = !m.index.contains_key(&k);
                         if fresh {
                             m.insert(k, arg(a, 0), Value::Unit);
@@ -1331,7 +1336,7 @@ impl Evaluator<'_> {
                         return Ok(Some(Value::Bool(m.remove(&k).is_some())));
                     }
                     Nat::clear => {
-                        *m = Map::default();
+                        **m = Map::default();
                         return done;
                     }
                     _ => {}
@@ -1486,7 +1491,7 @@ impl Evaluator<'_> {
                 let i = self.iterator(arg(a, 0))?;
                 let mut m = Map::default();
                 while let Some(x) = self.advance(&i)? {
-                    self.charge(96)?;
+                    self.charge(MAP_ENTRY)?;
                     let (k, v) = match (&x, ty) {
                         (Value::Tuple(t), StaticTy::Map) if t.len() == 2 => (t[0].clone(), t[1].clone()),
                         _ => (x, Value::Unit),
@@ -1494,7 +1499,7 @@ impl Evaluator<'_> {
                     let key = self.key(&k)?;
                     m.insert(key, k, v);
                 }
-                if ty == StaticTy::Map { Value::Map(Rc::new(m)) } else { Value::Set(Rc::new(m)) }
+                if ty == StaticTy::Map { Value::Map(Held::new(m)) } else { Value::Set(Held::new(m)) }
             }
             (StaticTy::Code, Nat::empty | Nat::new | Nat::default) => Value::Code(Code::default()),
             (StaticTy::Code, Nat::ident | Nat::name | Nat::str | Nat::string | Nat::int | Nat::from | Nat::bytes) => {
@@ -1547,22 +1552,25 @@ fn native_float(n: Nat, f: Float) -> Option<Value> {
         _ => return None,
     })
 }
-fn merge_sort<T: Clone>(v: &mut Vec<T>, in_order: &mut dyn FnMut(&T, &T) -> bool) {
-    if v.len() < 2 {
-        return;
+fn merge_sort<T>(v: &mut Vec<T>, in_order: &mut dyn FnMut(&T, &T) -> bool) {
+    let n = v.len();
+    let mut from: Vec<u32> = (0..n as u32).collect();
+    let mut to = from.clone();
+    let mut run = 1;
+    while run < n {
+        for start in (0..n).step_by(2 * run) {
+            let (middle, end) = ((start + run).min(n), (start + 2 * run).min(n));
+            let (mut l, mut r) = (start, middle);
+            for slot in &mut to[start..end] {
+                let from_left = r == end || l < middle && in_order(&v[from[l] as usize], &v[from[r] as usize]);
+                let next = if from_left { &mut l } else { &mut r };
+                *slot = from[*next];
+                *next += 1;
+            }
+        }
+        std::mem::swap(&mut from, &mut to);
+        run *= 2;
     }
-    let mut right = v.split_off(v.len() / 2);
-    merge_sort(v, in_order);
-    merge_sort(&mut right, in_order);
-    let left = std::mem::take(v);
-    let (mut l, mut r) = (left.into_iter().peekable(), right.into_iter().peekable());
-    loop {
-        let from_left = match (l.peek(), r.peek()) {
-            (Some(x), Some(y)) => in_order(x, y),
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => return,
-        };
-        v.extend(if from_left { l.next() } else { r.next() });
-    }
+    let mut items: Vec<Option<T>> = std::mem::take(v).into_iter().map(Some).collect();
+    v.extend(from.into_iter().filter_map(|i| items[i as usize].take()));
 }

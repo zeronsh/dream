@@ -4,7 +4,7 @@ use crate::iter::IterState;
 use crate::world::{ItemRef, ModId};
 use dream_ast::{Token, TokenKind, VariantShape};
 use dream_base::{FxHashMap, Span, Symbol};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -177,16 +177,88 @@ impl Float {
     }
 }
 
+thread_local!(static COPIED: Cell<i64> = const { Cell::new(0) });
+
+pub fn live_copies() -> i64 {
+    COPIED.get()
+}
+
+pub trait Weighed {
+    fn weight(&self) -> usize;
+}
+impl Weighed for String {
+    fn weight(&self) -> usize {
+        self.len()
+    }
+}
+impl<T> Weighed for Vec<T> {
+    fn weight(&self) -> usize {
+        self.len() * size_of::<T>()
+    }
+}
+impl Weighed for Map {
+    fn weight(&self) -> usize {
+        self.entries.len() * MAP_ENTRY
+    }
+}
+
+pub const MAP_ENTRY: usize = 192;
+
+#[derive(Default)]
+pub struct Held<T> {
+    all: T,
+    copied: usize,
+}
+impl<T> Held<T> {
+    pub fn new(all: T) -> Rc<Held<T>> {
+        Rc::new(Held { all, copied: 0 })
+    }
+}
+impl<T: Weighed> Held<T> {
+    fn copy(all: T) -> Rc<Held<T>> {
+        let copied = all.weight();
+        COPIED.set(COPIED.get() + copied as i64);
+        Rc::new(Held { all, copied })
+    }
+}
+impl<T: Weighed + Clone> Clone for Held<T> {
+    fn clone(&self) -> Held<T> {
+        let copied = self.all.weight();
+        COPIED.set(COPIED.get() + copied as i64);
+        Held { all: self.all.clone(), copied }
+    }
+}
+impl<T> Drop for Held<T> {
+    fn drop(&mut self) {
+        if self.copied > 0 {
+            COPIED.set(COPIED.get() - self.copied as i64);
+        }
+    }
+}
+impl<T> std::ops::Deref for Held<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.all
+    }
+}
+impl<T> std::ops::DerefMut for Held<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.all
+    }
+}
+
 #[derive(Clone)]
 pub struct Str {
-    pub rc: Rc<String>,
+    pub rc: Rc<Held<String>>,
     pub lo: u32,
     pub hi: u32,
 }
 impl Str {
     pub fn new(s: impl Into<String>) -> Str {
         let s = s.into();
-        Str { lo: 0, hi: s.len() as u32, rc: Rc::new(s) }
+        Str { lo: 0, hi: s.len() as u32, rc: Held::new(s) }
     }
     #[inline]
     pub fn as_str(&self) -> &str {
@@ -204,9 +276,9 @@ impl Str {
     }
     pub fn owned(&mut self) -> &mut String {
         if self.lo != 0 || self.hi as usize != self.rc.len() {
-            *self = Str::new(self.as_str());
+            *self = Str { lo: 0, hi: self.hi - self.lo, rc: Held::copy(self.as_str().to_owned()) };
         }
-        Rc::make_mut(&mut self.rc)
+        &mut *Rc::make_mut(&mut self.rc)
     }
     pub fn edit<T>(&mut self, f: impl FnOnce(&mut String) -> T) -> T {
         let r = f(self.owned());
@@ -217,14 +289,14 @@ impl Str {
 
 #[derive(Clone)]
 pub struct List {
-    pub rc: Rc<Vec<Value>>,
+    pub rc: Rc<Held<Vec<Value>>>,
     pub lo: u32,
     pub hi: u32,
     pub code: bool,
 }
 impl List {
     pub fn new(v: Vec<Value>) -> List {
-        List { lo: 0, hi: v.len() as u32, rc: Rc::new(v), code: false }
+        List { lo: 0, hi: v.len() as u32, rc: Held::new(v), code: false }
     }
     #[inline]
     pub fn items(&self) -> &[Value] {
@@ -238,9 +310,9 @@ impl List {
     }
     pub fn owned(&mut self) -> &mut Vec<Value> {
         if self.lo != 0 || self.hi as usize != self.rc.len() {
-            *self = List { code: self.code, ..List::new(self.items().to_vec()) };
+            *self = List { code: self.code, lo: 0, hi: self.hi - self.lo, rc: Held::copy(self.items().to_vec()) };
         }
-        Rc::make_mut(&mut self.rc)
+        &mut *Rc::make_mut(&mut self.rc)
     }
     pub fn edit<T>(&mut self, f: impl FnOnce(&mut Vec<Value>) -> T) -> T {
         let r = f(self.owned());
@@ -296,6 +368,7 @@ pub struct Shape {
     partial: bool,
     depth: u32,
     last: Option<TokenKind>,
+    pub tokens: u32,
 }
 impl Shape {
     pub fn add(&mut self, t: &Token, next: Option<&Token>) {
@@ -303,6 +376,7 @@ impl Shape {
         let k = t.kind;
         let first = !self.some;
         self.some = true;
+        self.tokens = self.tokens.saturating_add(1);
         self.partial |= first && continues(k) && !matches!(k, Pipe | PipePipe);
         if k.is_close() {
             self.depth = self.depth.saturating_sub(1);
@@ -341,6 +415,7 @@ impl Shape {
             self.partial |= inner.partial && !self.some;
         }
         self.some = true;
+        self.tokens = self.tokens.saturating_add(inner.tokens).saturating_add(2);
         self.last = Some(if grouped { TokenKind::GroupClose } else { inner.last.unwrap_or(TokenKind::GroupClose) });
     }
     pub fn group(&self) -> bool {
@@ -357,7 +432,7 @@ fn continues(k: TokenKind) -> bool {
 
 #[derive(Clone, Default)]
 pub struct Code {
-    pub rc: Rc<Vec<Piece>>,
+    pub rc: Rc<Held<Vec<Piece>>>,
     pub shape: Shape,
 }
 impl Code {
@@ -366,7 +441,7 @@ impl Code {
         for (i, x) in p.iter().enumerate() {
             shape_of(&mut shape, x, p.get(i + 1));
         }
-        Code { rc: Rc::new(p), shape }
+        Code { rc: Held::new(p), shape }
     }
     pub fn token(t: Token) -> Code {
         Code::new(vec![Piece::Quoted(t)])
@@ -404,6 +479,7 @@ fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
                     i += 1;
                 }
             }
+            inner.tokens = items.len() as u32;
             shape.join(&inner, *lead, false)
         }
         Piece::Code(c, lead) => shape.join(&c.shape, *lead, c.shape.group()),
@@ -560,8 +636,8 @@ pub enum Value {
     Token(Rc<Token>),
     Parser(Rc<Tokens>),
     Iter(Rc<RefCell<IterState>>),
-    Map(Rc<Map>),
-    Set(Rc<Map>),
+    Map(Rc<Held<Map>>),
+    Set(Rc<Held<Map>>),
     At(Rc<crate::eval::Place>),
 }
 
@@ -573,6 +649,17 @@ impl Value {
             Value::Map(m) | Value::Set(m) => (Rc::as_ptr(m) as usize, m.index.len()),
             _ => (0, 0),
         }
+    }
+    pub fn weigh_key(&self, nodes: &mut i64, most: i64) -> bool {
+        *nodes += 1 + if let Value::Str(s) = self { s.len() as i64 / 4 } else { 0 };
+        let parts = match self {
+            Value::List(l) => l.items(),
+            Value::Tuple(l) => l,
+            Value::Struct(r) => &r.fields,
+            Value::Enum(e) => e.fields.as_ref().map_or(&[][..], |f| f),
+            _ => &[],
+        };
+        parts.iter().all(|p| *nodes <= most && p.weigh_key(nodes, most))
     }
     pub fn copied(&self) -> usize {
         match self {

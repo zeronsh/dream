@@ -61,6 +61,7 @@ impl Evaluator<'_> {
                     self.burn(x.rc.len())?;
                 }
                 x.push(Piece::Code(y, Lead { nl: false, ws: true }));
+                let x = self.within_limits(x)?;
                 Value::Code(x)
             }
             (_, a, b) => {
@@ -250,6 +251,7 @@ impl Evaluator<'_> {
             let f = self.function(m);
             return Ok(matches!(self.call(&f, vec![a.clone(), b.clone()])?, Value::Bool(true)));
         }
+        self.burn(1 + if let Value::Str(s) = a { s.len() / 32 } else { 0 })?;
         Ok(match (a, b) {
             (Value::Int(x), Value::Int(y)) => x.wide() == y.wide(),
             (Value::Str(x), Value::Str(y)) => x.as_str() == y.as_str(),
@@ -305,6 +307,7 @@ impl Evaluator<'_> {
     pub fn compare(&mut self, a: &Value, b: &Value) -> R<Ordering> {
         let lists = |s: &mut Self, x: &[Value], y: &[Value]| {
             for (p, q) in x.iter().zip(y) {
+                s.burn(1)?;
                 match s.compare(p, q)? {
                     Ordering::Equal => {}
                     o => return Ok(o),
@@ -325,7 +328,10 @@ impl Evaluator<'_> {
         Ok(match (a, b) {
             (Value::Int(x), Value::Int(y)) => x.wide().cmp(&y.wide()),
             (Value::Char(x), Value::Char(y)) => x.cmp(y),
-            (Value::Str(x), Value::Str(y)) => x.as_str().cmp(y.as_str()),
+            (Value::Str(x), Value::Str(y)) => {
+                self.burn(x.len().min(y.len()) / 32)?;
+                x.as_str().cmp(y.as_str())
+            }
             (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
             (Value::Float(x), Value::Float(y)) => x.v.partial_cmp(&y.v).unwrap_or_else(|| x.v.is_nan().cmp(&y.v.is_nan())),
             (Value::Unit, Value::Unit) => Ordering::Equal,
@@ -395,7 +401,7 @@ impl Evaluator<'_> {
         Ok(())
     }
     pub fn debug_to(&mut self, o: &mut String, v: &Value, depth: u32) -> R<()> {
-        if depth > 64 {
+        if depth > 64 || o.len() as i64 > self.memory.max(400) {
             o.push_str("...");
             return Ok(());
         }

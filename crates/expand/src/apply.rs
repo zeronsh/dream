@@ -12,6 +12,7 @@ use dream_base::source::Fragment;
 use dream_base::written::base_name;
 use dream_base::{Diag, FxHashMap, FxHashSet, List as Range, Span, Symbol, sym};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Site {
@@ -385,12 +386,29 @@ pub struct Batch {
 }
 
 impl Batch {
+    pub fn skipped(sites: &[Site]) -> Batch {
+        Batch { failed: sites.to_vec(), ..Batch::default() }
+    }
     pub fn size(&self) -> usize {
         self.made.iter().map(|m| m.piece.tokens.len() + 1).sum()
     }
 }
 
-pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<usize>, o: &Options) -> Batch {
+pub struct Runaway(AtomicUsize);
+
+impl Runaway {
+    pub fn none() -> Runaway {
+        Runaway(AtomicUsize::new(usize::MAX))
+    }
+    fn is_before(&self, site: usize) -> bool {
+        self.0.load(Ordering::Relaxed) < site
+    }
+    fn note(&self, site: usize) {
+        self.0.fetch_min(site, Ordering::Relaxed);
+    }
+}
+
+pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<usize>, o: &Options, first: usize, runaway: &Runaway) -> Batch {
     let world = ev.world;
     let old = &world.asts[state.file as usize];
     let here = ModId(state.file);
@@ -399,6 +417,10 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
     let (mut waiting, mut unknown, mut failed) = (vec![], vec![], vec![]);
     for i in range {
         let site = state.sites[i];
+        if runaway.is_before(first + i) {
+            failed.push(site);
+            continue;
+        }
         let span = site.span(old);
         ev.begin(&Limits { fuel: o.fuel, memory: o.memory }, state.mark + i as u32, here, span);
         let (by, what, run) = match site.call(old) {
@@ -471,6 +493,9 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                         Err(Stopped::Later) => waiting.push(site),
                         Err(Stopped::Unknown(d)) => unknown.push((site, Some(d))),
                         Err(Stopped::Failed(d)) => {
+                            if ev.is_exhausted() {
+                                runaway.note(first + i);
+                            }
                             diags.push(d);
                             failed.push(site);
                         }
@@ -516,12 +541,19 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
             Err(Ctl::Later) => waiting.push(site),
             Err(Ctl::Unknown) => unknown.push((site, Some(ev.problem(Ctl::Unknown, &what, span)))),
             Err(c) => {
+                if ev.is_exhausted() {
+                    runaway.note(first + i);
+                }
                 diags.push(ev.problem(c, &what, span));
                 failed.push(site);
             }
         }
     }
     Batch { made, waiting, unknown, failed, diags }
+}
+
+pub fn without_later(batch: Batch, sites: &[Site], first: usize, runaway: &Runaway) -> Batch {
+    if runaway.is_before(first) { Batch::skipped(sites) } else { batch }
 }
 
 const SAMPLE: usize = 64;

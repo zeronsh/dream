@@ -216,6 +216,8 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
         .collect();
     let jobs: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, w)| (0..w.batches.len()).map(move |b| (f, b))).collect();
     let threads = dream_base::par::threads().min(jobs.len());
+    let starts: Vec<usize> = files.iter().scan(0, |at, w| Some(std::mem::replace(at, *at + w.state.sites.len()))).collect();
+    let runaway = apply::Runaway::none();
     let next = AtomicUsize::new(0);
     let before = world.sm.end_of_made() as usize;
     let end = AtomicUsize::new(before);
@@ -228,7 +230,7 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
                     && let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
                 {
                     let file = &files[f];
-                    let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o);
+                    let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o, starts[f], &runaway);
                     end.fetch_add(batch.size(), Ordering::Relaxed);
                     *file.batches[b].lock().unwrap() = batch;
                 }
@@ -244,8 +246,10 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
     let mut position = before;
     let evaluated: Vec<_> = files
         .into_iter()
-        .map(|f| {
-            let batches: Vec<Batch> = f.batches.into_iter().map(|b| b.into_inner().unwrap()).collect();
+        .zip(starts)
+        .map(|(f, start)| {
+            let sites = f.state.sites.chunks(BATCH).enumerate();
+            let batches: Vec<Batch> = f.batches.into_iter().zip(sites).map(|(b, (i, sites))| apply::without_later(b.into_inner().unwrap(), sites, start + i * BATCH, &runaway)).collect();
             let first = position;
             position += batches.iter().map(Batch::size).sum::<usize>();
             Mutex::new(Some((f.state, batches, first as u32)))

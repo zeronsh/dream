@@ -458,8 +458,32 @@ fn stops_runaway_macros() {
     stops(&format!("macro m(input: Tokens) -> Code {{ var a = input.code()\n loop {{ let b = a\n a = b + quote {{ x }} }}\n quote {{}} }}{main}"), "ran longer");
     stops(&format!("fn f(n: i32) -> i32 {{ f(n + 1) + 1 }}\nmacro m(input: Tokens) -> Code {{ f(0)\n quote {{}} }}{main}"), "recursed too deeply");
     stops(&format!("macro m(input: Tokens) -> Code {{ var v = [0]\n loop {{ v.extend(v) }}\n quote {{}} }}{main}"), "more memory");
+    for (made, work) in [
+        ("\"ab\".repeat(1000000)", "if a == b { n += 1 }"),
+        ("[0; 1000000]", "if a == b { n += 1 }"),
+        ("(0..1000000).collect()", "a.sort()"),
+        ("(0..1000000).collect()", "n = a.iter().rev().next().unwrap()"),
+    ] {
+        stops(&format!("macro m(input: Tokens) -> Code {{ var a = {made}\n let b = {made}\n var n = 0\n loop {{ {work} }}\n quote {{}} }}{main}"), "ran longer");
+    }
+    stops(&format!("macro m(input: Tokens) -> Code {{ var a = [[0; 10000]; 10000]\n for i in 0..10000 {{ a[i][0] = 1 }}\n quote {{}} }}{main}"), "more memory");
+    let doubled = "comptime fn grown(c: Code, n: i32) -> Code { if n == 0 { c } else { let d = grown(c, n - 1)\n quote { $d $d } } }";
+    for used in ["c", "Code.str(\"{c}\")"] {
+        stops(&format!("{doubled}\nmacro m(input: Tokens) -> Code {{ let c = grown(quote {{ x }}, 60)\n {used} }}{main}"), "tokens of code");
+    }
     stops(&format!("macro m(input: Tokens) -> Code {{ let v = [1]\n let n = v[4]\n quote {{}} }}{main}"), "index 4 is out of bounds");
     stops(&format!("macro m(input: Tokens) -> Code {{ let n = 200u8 + 100\n quote {{}} }}{main}"), "overflows u8");
+}
+
+#[test]
+fn a_runaway_macro_is_told_once() {
+    let calls = " m! {}\n".repeat(200);
+    let o = Options { fuel: 2_000_000, memory: 64 << 20, record: false };
+    let r = run_within(&[("main", &format!("macro m(input: Tokens) -> Code {{ loop {{}}\n quote {{}} }}\nfn main() {{\n{calls}}}"))], o);
+    let told: Vec<_> = r.out.diags.iter().map(|d| (d.code, d.span.lo)).collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    let source = r.sm.text(r.out.diags[0].span);
+    assert_eq!(source, "m! {}");
 }
 
 #[test]

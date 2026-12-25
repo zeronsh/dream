@@ -149,6 +149,9 @@ pub(crate) fn alloc(zone: Zone, l: Layout) -> *mut u8 {
 }
 pub(crate) fn extend(p: *mut u8, old: usize, new: usize) -> bool {
     let zone = Zone::of(p);
+    if !SPARE.lock().lists[zone as usize - 1][large_class(new).0].is_null() {
+        return false;
+    }
     let end = p as usize + old;
     p as usize + new <= zone.start() + ZONE && commit(zone, p as usize + new) && zone.end().compare_exchange(end, p as usize + new, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }

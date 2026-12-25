@@ -61,10 +61,14 @@ impl Evaluator<'_> {
                 IterState::Range { at: lo.wide(), end, ty, step: 1 }
             }
             Value::Map(m) => {
+                self.burn(m.entries.len() * 8)?;
                 let pairs = m.entries.iter().flatten().map(|(k, v)| Value::Tuple(Rc::new(vec![k.clone(), v.clone()]))).collect();
                 IterState::List(List::new(pairs), 0)
             }
-            Value::Set(m) => IterState::List(List::new(m.entries.iter().flatten().map(|(k, _)| k.clone()).collect()), 0),
+            Value::Set(m) => {
+                self.burn(m.entries.len())?;
+                IterState::List(List::new(m.entries.iter().flatten().map(|(k, _)| k.clone()).collect()), 0)
+            }
             Value::Tokens(t) => IterState::List(List::new(t.items().iter().map(|t| Value::Token(Rc::new(*t))).collect()), 0),
             Value::Enum(e) if e.adt == AdtId::OPTION => IterState::List(List::new(e.fields.map(|f| f.to_vec()).unwrap_or_default()), 0),
             v => {
@@ -89,7 +93,7 @@ impl Evaluator<'_> {
         r
     }
     pub fn step(&mut self, s: &mut IterState) -> R<Option<Value>> {
-        self.burn(1)?;
+        self.burn(2)?;
         Ok(match s {
             IterState::Empty => None,
             IterState::List(l, i) => {
@@ -230,7 +234,9 @@ impl Evaluator<'_> {
     }
     pub fn drain(&mut self, i: &Shared) -> R<Vec<Value>> {
         if let IterState::List(l, at) = &*i.borrow() {
-            return Ok(l.items()[(*at).min(l.len())..].to_vec());
+            let left = &l.items()[(*at).min(l.len())..];
+            self.burn(left.len() * 3)?;
+            return Ok(left.to_vec());
         }
         let mut out = vec![];
         while let Some(v) = self.advance(i)? {
