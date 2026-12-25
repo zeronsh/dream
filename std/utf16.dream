@@ -1,7 +1,35 @@
+use std.intrinsics.for_size
+
+@noinline
+fn widen_plain(b: [u8], mut out: [u16]) -> bool
+    requires out.len > b.len
+{
+    var i = 0usize
+    while b.len - i >= 16
+        invariant i <= b.len
+    {
+        let v: Simd<u8, 16> = Simd.load(b[i..])
+        if (v - Simd.splat(1)).lanes_ge(Simd.splat(127)).any() { return false }
+        v.to<u16>().store(mut out[i..])
+        i += 16
+    }
+    while i < b.len {
+        if b[i] -% 1 >= 127 { return false }
+        out[i] = b[i] as u16
+        i += 1
+    }
+    out[i] = 0
+    true
+}
+
 pub fn to_wide(text: str) -> Vec<u16>
     needs Alloc
 {
     var units: Vec<u16> = Vec.with_capacity(text.len + 1)
+    if !for_size() && widen_plain(text.bytes(), mut units.spare_slice()) {
+        units.set_len(text.len + 1)
+        return units
+    }
     for c in text.chars() {
         let c = c as u32
         if c == 0 { continue }
@@ -45,4 +73,29 @@ test "texts go to Windows and come back" {
         expect from_wide(wide[..wide.len - 1]) == text
     }
     expect from_wide([0xd800u16, 65, 0xdc00]) == "\u{fffd}A\u{fffd}"
+}
+
+test "units of texts of every length with another character at every place" {
+    provide Alloc = Arena.new(1 << 16)
+    let letters = "abcdefghijklmnopqrstuvwxyz\u{7f}0123456789\u{1}ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for length in 0..=letters.len {
+        for place in 0..=length {
+            for mark in ["", "\0", "é", "€", "🎨"] {
+                let text: String = "{letters[..place]}{mark}{letters[place..length]}"
+                var units: Vec<u16> = []
+                for c in text.chars() {
+                    let x = c as u32
+                    if x >= 0x10000 {
+                        units.push((0xd7c0 + (x >> 10)) as u16)
+                        units.push((0xdc00 | x & 0x3ff) as u16)
+                    } else if x > 0 {
+                        units.push(x as u16)
+                    }
+                }
+                units.push(0)
+                expect to_wide(text) == units
+                expect mark == "\0" || from_wide(units[..units.len - 1]) == text
+            }
+        }
+    }
 }
