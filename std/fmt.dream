@@ -490,7 +490,7 @@ fn put_few(to: ptr<u8>, x: u64) -> usize
 }
 
 @noinline
-fn put_number(to: ptr<u8>, x: u64) -> usize
+pub fn put_number(to: ptr<u8>, x: u64) -> usize
     requires inside(to, 24)
     ensures result <= 24
 {
@@ -550,6 +550,15 @@ fn put_hex_digits(to: ptr<u8>, value: u64, count: usize, step: u16) {
 }
 
 @inline
+fn eight_hex_places(x: u64, step: u16) -> u64 {
+    let fours = (x << 16 | x) & 0x0000_ffff_0000_ffff
+    let pairs = (fours << 8 | fours) & 0x00ff_00ff_00ff_00ff
+    let ones = (pairs << 4 | pairs) & 0x0f0f_0f0f_0f0f_0f0f
+    let letters = ones +% 0x0606_0606_0606_0606 >> 4 & 0x0101_0101_0101_0101
+    (ones +% ZEROS +% letters *% step as u64).swap_bytes()
+}
+
+@inline
 fn hex_pair(x: u64, step: u16) -> u16 {
     let pair = (x >> 4 & 15 | (x & 15) << 8) as u16
     pair +% 0x3030 +% (pair +% 0x0606 >> 4 & 0x0101) *% step
@@ -564,6 +573,9 @@ fn write_hex(mut out: Fmt, x: u64, least: usize, step: u16)
     let to = out.tail()
     if count == 2 {
         loose_cast<u8, u16>(to).store(hex_pair(x, step))
+    } else if count <= 8 && !for_size() {
+        let places = eight_hex_places(x & 0xffff_ffff, step)
+        loose_cast<u8, u64>(to).store(places >> (64 - count as u32 * 8))
     } else {
         put_hex_digits(to, x, count, step)
     }
@@ -630,6 +642,40 @@ fn write_int<T: Int>(mut out: Fmt, x: T) {
     out.advance_to(to.add(put_number(to, x.magnitude())))
 }
 
+const WIDEST_QUICK: usize = 64
+
+fn write_int_padded(
+    mut out: Fmt,
+    magnitude: u64,
+    negative: bool,
+    spec: Spec,
+    width: usize,
+    left: bool
+)
+    requires width <= WIDEST_QUICK
+{
+    let to = out.tail()
+    let shown = digit_count(magnitude) + negative as usize
+    let missing = max(width, shown) - shown
+    let fill = if spec.zero() { b'0' } else { spec.fill() as u8 }
+    if !left { put_rows(to, fill, width) }
+    let before = if left { 0 } else { missing }
+    to.add(if spec.zero() { 0 } else { before }).store(if negative { b'-' } else { fill })
+    let first = to.add(before + negative as usize)
+    let end = first.add(put_number(first, magnitude))
+    if left { put_rows(end, fill, missing) }
+    out.advance_to(end.add(missing - before))
+}
+
+@inline
+fn put_rows(to: ptr<u8>, fill: u8, width: usize)
+    requires inside(to, 80)
+    requires width <= WIDEST_QUICK
+{
+    let row: Simd<u8, 16> = Simd.splat(fill)
+    for k in 0..width.div_ceil(16) { simd_store<u8, 16>(to.add(k * 16), row) }
+}
+
 @inline
 fn write_int_spec<T: Int>(mut out: Fmt, x: T, spec: Spec) {
     let width = T.bit_width()
@@ -641,6 +687,17 @@ fn write_int_spec<T: Int>(mut out: Fmt, x: T, spec: Spec) {
         (spec.zero() || spec.width() == 0)
     {
         write_hex(mut out, wrapped, spec.width(), if kind == b'x' { 39 } else { 7 })
+        return
+    }
+    let room = spec.width()
+    if !for_size() &&
+        kind == 0 &&
+        room <= WIDEST_QUICK &&
+        !spec.plus() &&
+        (spec.zero() || spec.fill() < '\u{80}' && !(spec.align(Right) is Center))
+    {
+        let left = !spec.zero() && spec.align(Right) is Left
+        write_int_padded(mut out, x.magnitude(), x.is_negative(), spec, room, left)
         return
     }
     write_int_with(mut out, x.magnitude(), wrapped, x.is_negative(), spec)
@@ -1031,4 +1088,66 @@ test "other values with a width" {
 test "characters and text are escaped" {
     expect "{"tab\t nul\0 back\\":?}" == "\"tab\\t nul\\0 back\\\\\"" &&
         "{'\n':?}{'\'':?}" == "'\\n''\\''"
+}
+
+fn shown_by_hand(x: u64, negative: bool) -> String
+    needs Alloc
+{
+    var reversed: Vec<u8> = []
+    var rest = x
+    while rest >= 10 || reversed.len == 0 && rest > 0 {
+        reversed.push(b'0' + (rest % 10) as u8)
+        rest /= 10
+    }
+    if rest > 0 || reversed.len == 0 { reversed.push(b'0' + rest as u8) }
+    var text: String = if negative { "-" } else { "" }
+    for b in reversed.rev() { text.push(b as char) }
+    text
+}
+
+fn padded_by_hand(plain: str, before: usize, after: usize, fill: str) -> String
+    needs Alloc
+{
+    "{fill.repeat(before)}{plain}{fill.repeat(after)}"
+}
+
+fn check_decimal(x: i64)
+    needs Alloc
+{
+    let plain = shown_by_hand(x.magnitude(), x < 0)
+    let missing = |width: usize| max(width, plain.len) - plain.len
+    var text: String = "="
+    text.push_str("{x}{x}|")
+    expect "{x}" == plain && text == "={plain}{plain}|"
+    expect "{x:6}|{x:<6}|{x:*>21}|{x:->64}|{x:_<33}|" ==
+        "{padded_by_hand(plain, missing(6), 0, " ")}|{padded_by_hand(plain, 0, missing(6), " ")}|{padded_by_hand(plain, missing(21), 0, "*")}|{padded_by_hand(plain, missing(64), 0, "-")}|{padded_by_hand(plain, 0, missing(33), "_")}|"
+    expect "{x:^16}|{x:é>9}|{x:>65}|" ==
+        "{padded_by_hand(plain, missing(16) / 2, missing(16) - missing(16) / 2, " ")}|{padded_by_hand(plain, missing(9), 0, "é")}|{padded_by_hand(plain, missing(65), 0, " ")}|"
+    let sign = if x < 0 { "-" } else { "" }
+    let digits = plain[sign.len..]
+    expect "{x:08}|{x:040}|" ==
+        "{sign}{"0".repeat(missing(8))}{digits}|{sign}{"0".repeat(missing(40))}{digits}|"
+    let wrapped = x as u64
+    expect "{wrapped}" == shown_by_hand(wrapped, false)
+    expect "{x as i8} {x as i16} {x as i32} {x as u8} {x as u16} {x as u32}" ==
+        "{shown_by_hand((x as i8).magnitude(), x as i8 < 0)} {shown_by_hand((x as i16).magnitude(), x as i16 < 0)} {shown_by_hand((x as i32).magnitude(), x as i32 < 0)} {shown_by_hand(x as u8 as u64, false)} {shown_by_hand(x as u16 as u64, false)} {shown_by_hand(x as u32 as u64, false)}"
+}
+
+test "decimal numbers of every length, sign and width" {
+    var power = 1u64
+    for _ in 0..20 {
+        for x in [power -% 1, power, power +% 1, power *% 5, power *% 9 +% 7] {
+            check_decimal(x as i64)
+            check_decimal(0 -% x as i64)
+        }
+        power = power *% 10
+    }
+    for x in [i64.MIN, i64.MAX, 0] { check_decimal(x) }
+    var state = 88172645463325252u64
+    for turn in 0..3000u32 {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        check_decimal((state >> turn % 64) as i64)
+    }
 }
