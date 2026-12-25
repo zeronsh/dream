@@ -47,7 +47,7 @@ fn on_windows(program: &str, words: &[&str], dir: &Path) -> Output {
     let mut c = if cfg!(windows) { Command::new(dir.join(program)) } else { Command::new("wine") };
     if !cfg!(windows) {
         let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/wine");
-        c.arg(program).env("WINEPREFIX", place).env("WINEDEBUG", "-all").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+        c.arg(program).env("WINEPREFIX", place).env("WINEDEBUG", "-all").env("WINEDLLOVERRIDES", "winedbg.exe=d").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     }
     c.args(words).current_dir(dir).output().unwrap()
 }
