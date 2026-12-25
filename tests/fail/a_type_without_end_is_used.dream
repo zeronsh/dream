@@ -1,0 +1,34 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.slice_ptr
+
+foreign "c" {
+    struct Image {
+        opaque: ptr<u8>?
+        format: Image
+        message: [u8; 64]
+    }
+}
+
+struct Grows<T> {
+    opaque: ptr<T>?
+    more: Vec<Grows<Vec<T>>>
+}
+
+fn grows() -> Grows<u8> { Grows { opaque: None, more: [] } }
+
+fn empty() -> Image { loop {} }
+
+fn main()
+    needs Out, Alloc
+{
+    let image = empty()
+    Out.println("{CStr.at(slice_ptr(image.message)).to_string()}")
+    let g = grows()
+    Out.println("{g.opaque == None} {g.more.len}")
+}
+
+struct Node { next: Option<Node>, all: Unknown, v: u32 }
+
+fn one() -> Node { Node { next: None, all: [], v: 2 } }

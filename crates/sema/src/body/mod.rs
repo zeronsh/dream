@@ -829,6 +829,7 @@ impl<'a> Fcx<'a> {
             return self.lend_as_result(e, t, to, span);
         }
         if to == Ty::ERROR || from == Ty::ERROR {
+            self.s.infer.give_up(if to == Ty::ERROR { from } else { to });
             return e;
         }
         let source = self.see_through(from);

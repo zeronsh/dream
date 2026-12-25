@@ -239,7 +239,10 @@ impl<'a> Infer<'a> {
                 };
             }
             (_, TyKind::Infer(_)) => return self.unify(b, a),
-            (TyKind::Error, _) | (_, TyKind::Error) => return true,
+            (TyKind::Error, _) | (_, TyKind::Error) => {
+                self.give_up(if a == Ty::ERROR { b } else { a });
+                return true;
+            }
             (TyKind::View(x), TyKind::View(y)) => return self.unify(x, y),
             (TyKind::View(x), _) => return self.reads_as_itself(b) && self.unify(x, b),
             (_, TyKind::View(y)) => return self.reads_as_itself(a) && self.unify(a, y),
@@ -270,6 +273,19 @@ impl<'a> Infer<'a> {
                     && self.unify_all(f.fails, g.fails)
             }
             _ => false,
+        }
+    }
+    pub fn give_up(&mut self, t: Ty) {
+        let mut open = vec![];
+        self.zonk(t).any(&mut |x| {
+            open.extend(if let TyKind::Infer(i) = x.kind() { Some(i) } else { None });
+            false
+        });
+        for i in open {
+            let v = self.vars[i as usize];
+            if v.kind == Kind::Any {
+                self.set(i, Var { value: Ty::ERROR, ..v });
+            }
         }
     }
     fn unify_all(&mut self, a: &[Ty], b: &[Ty]) -> bool {

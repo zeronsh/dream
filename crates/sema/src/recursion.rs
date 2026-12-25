@@ -1,3 +1,4 @@
+use crate::collect::Owned;
 use crate::cx::{Cx, def_span};
 use dream_base::{Diag, FxHashMap, FxHashSet};
 use dream_thir::*;
@@ -5,7 +6,7 @@ use dream_thir::*;
 type Node = (DefId, u32);
 
 impl Cx<'_> {
-    pub fn check_recursion(&self, diags: &mut Vec<Diag>, again: bool) {
+    pub fn check_recursion(&mut self, found: &mut Vec<Owned>, again: bool) {
         if !again && self.p.adts.len() == self.old.adts {
             return;
         }
@@ -18,13 +19,24 @@ impl Cx<'_> {
             inside.insert(*d, out);
         }
         let round = in_circles(&inside);
+        let mut endless: Vec<(DefId, Vec<Ty>)> = vec![];
         for d in self.p.adts.iter_from(first).map(|x| x.0).filter(|d| round.contains(d)) {
             if let Some(through) = way_back(*d, &inside) {
                 let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
-                diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("put a `Box` around the inner one, or keep an index of it"));
+                found.push((*d, Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("put a `Box` around the inner one, or keep an index of it")));
+                let leads_back = |t: &Ty| {
+                    let mut out = vec![];
+                    held_types(*t, &held, &mut out);
+                    out.into_iter().any(|x| leads_to(x, *d, &inside))
+                };
+                endless.push((*d, field_types(&self.p, *d).filter(leads_back).collect()));
             }
         }
-        self.check_growth(diags);
+        self.check_growth(found);
+        for (d, types) in endless {
+            let Some(a) = self.p.adts.get_mut(&d) else { continue };
+            a.variants.iter_mut().flat_map(|v| &mut v.fields).filter(|f| types.contains(&f.ty)).for_each(|f| f.ty = Ty::ERROR);
+        }
     }
     pub fn check_super_cycles(&self, diags: &mut Vec<Diag>, again: bool) {
         if !again && self.p.traits.len() == self.old.traits {
@@ -39,7 +51,7 @@ impl Cx<'_> {
             }
         }
     }
-    fn check_growth(&self, diags: &mut Vec<Diag>) {
+    fn check_growth(&self, found: &mut Vec<Owned>) {
         let mut edges: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
         let mut growing: Vec<(Node, Node)> = vec![];
         for (d, a) in self.p.adts.iter_from(self.p.library.adts).filter(|(_, a)| !a.generics.params.is_empty()) {
@@ -66,7 +78,7 @@ impl Cx<'_> {
         for (from, to) in growing {
             if !told.contains(&from.0) && reaches(to, from, |n| edges.get(&n).map_or(&[][..], |v| &v[..])) {
                 told.insert(from.0);
-                diags.push(Diag::error("E0234", def_span(self, from.0), format!("`{}` leads back to itself with ever larger type arguments", self.name(from.0))).note("use the same type arguments again, or wrap the values instead of the type"));
+                found.push((from.0, Diag::error("E0234", def_span(self, from.0), format!("`{}` leads back to itself with ever larger type arguments", self.name(from.0))).note("use the same type arguments again, or wrap the values instead of the type")));
             }
         }
     }
@@ -165,7 +177,10 @@ fn in_circles(next: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
     round
 }
 fn way_back(d: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> Option<DefId> {
-    inside[&d].iter().copied().find(|x| reaches(*x, d, |n| inside.get(&n).map_or(&[][..], |v| &v[..])))
+    inside[&d].iter().copied().find(|x| leads_to(*x, d, inside))
+}
+fn leads_to(from: DefId, to: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> bool {
+    reaches(from, to, |n| inside.get(&n).map_or(&[][..], |v| &v[..]))
 }
 fn reaches<'a, N: Copy + Eq + std::hash::Hash + 'a>(from: N, to: N, next: impl Fn(N) -> &'a [N]) -> bool {
     let mut seen = FxHashSet::default();

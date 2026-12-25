@@ -1167,10 +1167,10 @@ impl Cx<'_> {
             of(*d, &mut diags);
         }
         self.check_super_cycles(&mut diags, again);
-        self.check_recursion(&mut diags, again);
         of(DefId::NONE, &mut diags);
         self.check_bounds(&mut of);
         self.check_c_types(&mut of);
+        self.check_recursion(found, again);
     }
 
     fn check_bounds(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
