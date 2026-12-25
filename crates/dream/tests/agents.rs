@@ -320,6 +320,20 @@ fn certain_guesses_are_repaired() {
 }
 
 #[test]
+fn a_name_that_looks_is_made_to_change() {
+    let cases = [("let h = pick(mut all)", "let h = mut pick(mut all)"), ("let h1 = pick(mut all)\n    let h: mut String =   move  h1", "let h1 = mut pick(mut all)\n    let h = mut h1")];
+    let around = "fn pick(mut xs: Vec<String>) -> mut String\n    requires xs.len > 0\n{\n    xs[0]\n}\n\nfn main()\n    needs Alloc, Out\n{\n    var all: Vec<String> = [\"a\".to_string()]\n    HERE\n    h.push_str(\"b\")\n    Out.println(all[0])\n}\n";
+    let dir = fresh("looks");
+    for (at, (looks, changes)) in cases.iter().enumerate() {
+        let file = format!("l{at}.dream");
+        std::fs::write(dir.join(&file), around.replace("HERE", looks)).unwrap();
+        let o = dream(&dir, &["fix", &file]);
+        assert_eq!((std::fs::read_to_string(dir.join(&file)).unwrap(), o.status.code()), (around.replace("HERE", changes), Some(0)), "{looks}\n{}", stderr(&o));
+        assert_eq!(stdout(&dream(&dir, &["run", &file])), "ab\n");
+    }
+}
+
+#[test]
 fn familiar_forms_are_accepted() {
     let dir = with("familiar", "fn main()\n    needs Alloc, Out\n{\n    var m: Map<String, i64> = Map.new()\n    m.insert(\"a\".to_string(), 3)\n    for (k, v) in m { Out.println(\"{k} {v}\") }\n    let xs = [1, 2]\n    for i in 0..xs.len() { Out.println(xs[i].to_string()) }\n    let words: Vec<String> = xs.iter().map(|x| x.to_string()).collect()\n    Out.println(words.join(\"+\"))\n}\n");
     let o = dream(&dir, &["run", "main.dream"]);

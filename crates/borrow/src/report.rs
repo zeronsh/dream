@@ -658,15 +658,17 @@ impl<'a> Checker<'a> {
             let root = LocalId(pl.root);
             let declared = self.b.stmts.raw.iter().find(|s| matches!(s.kind, StmtKind::Let { pat, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, .. } if local == root)));
             let given = declared.and_then(|s| match s.kind {
-                StmtKind::Let { init, .. } if init.is_some() => {
+                StmtKind::Let { pat, init, .. } if init.is_some() => {
                     let lent = if let ExprKind::Coerce(Coercion::Through, x) = self.b.exprs[init].kind { x } else { init };
                     let gives = matches!(self.b.exprs[lent].ty.kind(), TyKind::MutRef(_)) && !matches!(self.b.exprs[lent].kind, ExprKind::Local(_));
-                    gives.then(|| self.span(init))
+                    let at = self.span(init).lo;
+                    let is_named = self.is_place(if let ExprKind::Coerce(Coercion::ToMut, x) = self.b.exprs[lent].kind { x } else { lent });
+                    gives.then(|| if is_named { (Span::new(self.b.pats[pat].span.hi, at), " = mut ") } else { (Span::new(at, at), "mut ") })
                 }
                 _ => None,
             });
-            if let Some(at) = given {
-                return self.report(d.label(l.span, format!("only looks at the place it is given; `let {n} = mut ..` changes what lies there")).insert_before(at, "mut "));
+            if let Some((at, word)) = given {
+                return self.report(d.label(l.span, format!("only looks at the place it is given; `let {n} = mut ..` changes what lies there")).replace(at, word));
             }
             d = match l.kind {
                 LocalKind::Var if by_a_pattern => d.label(l.span, format!("bound by this pattern; write `mut {n}` in it to change it")).insert_before(l.span, "mut "),
