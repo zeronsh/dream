@@ -183,7 +183,7 @@ impl Evaluator<'_> {
                 Ok(())
             }
             Value::Str(s) => one(self, TokenKind::Str, s.as_str()),
-            Value::Float(f) if *f >= 0.0 && f.is_finite() => one(self, TokenKind::Float, &format!("{f:?}")),
+            Value::Float(f) if f.v.is_sign_positive() && f.v.is_finite() => one(self, TokenKind::Float, &f.text(true)),
             Value::Char(c) => one(self, TokenKind::Char, char::from_u32(*c).unwrap_or('\u{fffd}').encode_utf8(&mut [0; 4])),
             Value::Bool(b) => one(self, if *b { TokenKind::KwTrue } else { TokenKind::KwFalse }, if *b { "true" } else { "false" }),
             Value::Int(i) if i.wide() >= 0 => {
@@ -272,13 +272,13 @@ impl Evaluator<'_> {
                 let minus = Token::synth(TokenKind::Minus, sym::EMPTY, Span::NONE);
                 Code::new(vec![Piece::Quoted(minus), Piece::Quoted(Token { ws: false, ..Token::synth(TokenKind::Int, digits, Span::NONE) })])
             }
-            Value::Float(f) if f.is_finite() && *f < 0.0 => {
-                let digits = Symbol::intern(&format!("{:?}", -f));
+            Value::Float(f) if f.v.is_finite() && f.v.is_sign_negative() => {
+                let digits = Symbol::intern(&Float { v: -f.v, ..*f }.text(true));
                 let minus = Token::synth(TokenKind::Minus, sym::EMPTY, Span::NONE);
                 Code::new(vec![Piece::Quoted(minus), Piece::Quoted(Token { ws: false, ..Token::synth(TokenKind::Float, digits, Span::NONE) })])
             }
             Value::Unit => Code::default(),
-            Value::Str(_) | Value::Int(_) | Value::Float(_) | Value::Char(_) | Value::Bool(_) | Value::List(_) | Value::Tuple(_) | Value::Set(_) | Value::Iter(_) if !matches!(v, Value::Float(f) if !f.is_finite()) => {
+            Value::Str(_) | Value::Int(_) | Value::Float(_) | Value::Char(_) | Value::Bool(_) | Value::List(_) | Value::Tuple(_) | Value::Set(_) | Value::Iter(_) if !matches!(v, Value::Float(f) if !f.v.is_finite()) => {
                 let mut out = vec![];
                 let at = Token::synth(TokenKind::Comma, sym::EMPTY, Span::NONE);
                 self.splice(&mut out, v, false, true, &at)?;

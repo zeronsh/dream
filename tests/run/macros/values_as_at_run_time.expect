@@ -1,0 +1,6 @@
+0.3 0.3 1.0000001 [0.3, 0.6] 1.8446744e19 1.4142135 1075838976 0.10000000149011612 0.33333334
+10000000000000000 1e18 1 1.0 -0 nan inf 0x00ff   255 "́\u{200b}" (1,) Nothing
+nan 1 nan 1 1 nan Greater false
+true false true true false true Holds { x: own 1, y: Some(own 2) } 2
+[10, 6, 2, 4] 3 [144, 44] 44
+None Some(255) true abc 0
