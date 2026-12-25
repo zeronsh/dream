@@ -1,0 +1,84 @@
+use std.task.{Task, TaskIo, Tasks}
+
+service Log {
+    fn put(n: i32)
+}
+struct Sum { all: Vec<i32> }
+impl Log for Sum {
+    fn put(self, n: i32) {}
+}
+
+fn one(mut tasks: Tasks<never>, n: i32)
+    needs Io, Log
+{
+    tasks.spawn(move || Log.put(n))
+}
+fn two(mut tasks: Tasks<never>, n: i32)
+    needs Io, Log
+{
+    one(mut tasks, n)
+
+}
+fn ends_with_the_helper(mut tasks: Tasks<never>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1, 2] }
+    two(mut tasks, 1)
+}
+fn a_text_of_the_helper(mut tasks: Tasks<never>)
+    needs Io, Out, Alloc
+{
+    let text = "a text that is made here".to_string()
+    tasks.spawn(|| Out.println(text))
+}
+fn a_text_of_the_caller(mut tasks: Tasks<never>, text: str)
+    needs Io, Out
+{
+    tasks.spawn(|| Out.println(text))
+}
+
+fn started() -> Task<(), never>
+    needs Io, Log
+{
+    Io.spawn(|| Log.put(4))
+}
+fn fills(mut all: Vec<Task<(), never>>)
+    needs Io, Log, Alloc
+{
+    all.push(started())
+}
+fn a_task_leaves_the_block() -> Task<(), never>
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [4] }
+    started()
+}
+fn a_list_of_tasks()
+    needs Io, Alloc
+{
+    var all: Vec<Task<(), never>> = []
+    {
+        provide Log = Sum { all: [5] }
+        fills(mut all)
+    }
+    for t in move all { Io.wait(move t) }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    Io.scope(|mut tasks| {
+        {
+            provide Log = Sum { all: [3] }
+            two(mut tasks, 2)
+            two(mut tasks, 3)
+        }
+        ends_with_the_helper(mut tasks)
+        a_text_of_the_helper(mut tasks)
+        a_text_of_the_caller(mut tasks, "abc")
+    })
+    Io.wait(a_task_leaves_the_block())
+    a_list_of_tasks()
+}

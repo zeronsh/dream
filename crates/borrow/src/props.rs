@@ -23,6 +23,8 @@ pub const VIEWS_BEHIND: u32 = 1 << 17;
 pub const PASSES: u32 = 1 << 18;
 pub const GIVES_GROWN: u32 = 1 << 19;
 pub const CHANGES_GROWN: u32 = 1 << 20;
+pub const TASKS: u32 = 1 << 21;
+pub const TASKS_BEHIND: u32 = 1 << 22;
 pub const HOLDS_RUNS: u32 = GIVES_GROWN | CHANGES_GROWN;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
@@ -46,15 +48,21 @@ pub struct Props {
     bounds: Vec<Bound>,
 }
 
+fn marks_a_run(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Array(x, n) if matches!((x.kind(), n.kind()), (TyKind::Fn(_), TyKind::ConstInt(0))))
+}
+fn tasks_behind(content: u32) -> u32 {
+    if content & (TASKS | TASKS_BEHIND) != 0 { TASKS | TASKS_BEHIND } else { 0 }
+}
 fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 
 impl Props {
@@ -133,7 +141,7 @@ impl Props {
                 let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
                 let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle && !exclusive { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
-                    r |= self.field(p, f.ty, args, handle);
+                    r |= self.field(p, f.ty, args, handle) | if marks_a_run(f.ty) { TASKS } else { 0 };
                 }
                 if r & STORES_LINEAR != 0 && self.returns_letters(p, d, a, args) {
                     r &= !STORES_LINEAR;

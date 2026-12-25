@@ -1,0 +1,98 @@
+error[E0505]: this stores memory of this `provide` block in `tasks`, which the caller keeps
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:26:5
+   |
+25 |     provide Log = Sum { all: [1, 2] }
+   |                   ------------------- freed when this block ends
+26 |     two(mut tasks, 1)
+   |     ^^^^^^^^^^^^^^^^^
+   = a task in `tasks` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+error[E0505]: this stores a view into `text` in `tasks`, which the caller keeps
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:32:5
+   |
+32 |     tasks.spawn(|| Out.println(text))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a task may still run when this function has returned: `move ||` gives the task what it uses
+
+error[E0505]: this stores a view from `text` in `tasks`, which the caller keeps
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:37:5
+   |
+37 |     tasks.spawn(|| Out.println(text))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `tasks`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_text_of_the_caller(mut tasks: Tasks<never> from text, text: str)
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:54:5
+   |
+53 |     provide Log = Sum { all: [4] }
+   |                   ---------------- the handler comes from here
+54 |     started()
+   |     ^^^^^^^^^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:64:19
+   |
+61 |         provide Log = Sum { all: [5] }
+   |                       ---------------- this handler serves only its `provide` block
+62 |         fills(mut all)
+   |         -------------- `the handler` ends with this block
+63 |     }
+64 |     for t in move all { Io.wait(move t) }
+   |                   ^^^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:72:26
+   |
+72 |     Io.scope(|mut tasks| {
+   |                          ^
+73 |         {
+74 |             provide Log = Sum { all: [3] }
+   |                           ---------------- this handler serves only its `provide` block
+75 |             two(mut tasks, 2)
+76 |             two(mut tasks, 3)
+   |             ----------------- `the handler` ends with this block
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:78:34
+   |
+74 |             provide Log = Sum { all: [3] }
+   |                           ---------------- this handler serves only its `provide` block
+75 |             two(mut tasks, 2)
+76 |             two(mut tasks, 3)
+   |             ----------------- `the handler` ends with this block
+77 |         }
+78 |         ends_with_the_helper(mut tasks)
+   |                                  ^^^^^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:79:34
+   |
+74 |             provide Log = Sum { all: [3] }
+   |                           ---------------- this handler serves only its `provide` block
+75 |             two(mut tasks, 2)
+76 |             two(mut tasks, 3)
+   |             ----------------- `the handler` ends with this block
+...
+79 |         a_text_of_the_helper(mut tasks)
+   |                                  ^^^^^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `tasks` points into memory that no longer exists
+  --> tests/fail/helpers_that_spawn_what_ends_too_early.dream:80:34
+   |
+74 |             provide Log = Sum { all: [3] }
+   |                           ---------------- this handler serves only its `provide` block
+75 |             two(mut tasks, 2)
+76 |             two(mut tasks, 3)
+   |             ----------------- `the handler` ends with this block
+...
+80 |         a_text_of_the_caller(mut tasks, "abc")
+   |                                  ^^^^^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+9 errors; `dream explain E0505` tells more

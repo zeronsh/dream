@@ -453,14 +453,19 @@ impl<'a> Checker<'a> {
             Token::Caller { .. } => "memory of a service".into(),
         };
         let d = Diag::error("E0505", span, format!("this stores {from} in `{name}`, which the caller keeps"));
+        let held = self.b.locals[l].ty;
+        let runs = (flow::Builder { p: self.p, props: &mut self.s.props }).starts_tasks(held);
         let d = match self.s.tokens.all[t as usize] {
             Token::Region { handler } if self.ends_with_its_call(handler) => d.note(KEPT_BY_C),
+            Token::Region { handler } if runs => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("a task in `{name}` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks")),
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
                 None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
+                None if runs && matches!(self.s.tokens.all[t as usize], Token::Loan { .. }) => d.note("a task may still run when this function has returned: `move ||` gives the task what it uses"),
+                None if runs => d.note("a task may still run when the service has ended, and the caller cannot see that from the signature").note("write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them"),
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };

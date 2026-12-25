@@ -232,7 +232,7 @@ impl<'a> Checker<'a> {
         let mut thrown = Val::NONE;
         if closures {
             let needs = self.handed_over(callee, sig);
-            let site = self.site(callee, &contract, needs, targs, first, false, true);
+            let site = self.site(callee, &contract, needs, targs, first, false, true, false);
             let own = site.services;
             let services = self.union(own, site.ties);
             let given: Vec<GivenClosure> = list.iter().enumerate().filter_map(|(i, a)| self.closure_in(a.value).map(|(c, owned)| (i, c, owned, contract.callbacks.get(i).and_then(|c| c.clone())))).collect();
@@ -804,8 +804,8 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool, gives_task: bool) -> Site {
-        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, reads: contract.reads, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, exclusive };
+    fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool, gives_task: bool, gives_run: bool) -> Site {
+        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, reads: contract.reads, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, runs: Set::EMPTY, exclusive };
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         for s in needs {
             let s = s.subst(targs);
@@ -813,10 +813,13 @@ impl<'a> Checker<'a> {
                 site.alloc = self.alloc_region();
             } else {
                 let mut b = Builder { p: self.p, props: &mut self.s.props };
-                if b.hands_back(s) || b.lends_views(s) {
+                let is_reached = b.hands_back(s) || b.lends_views(s);
+                if is_reached {
                     self.reach_service(&mut site, s, gives_task);
-                } else {
-                    self.service_views(s);
+                }
+                if gives_run || !is_reached {
+                    let views = self.service_views(s);
+                    site.runs = if gives_run { self.union(site.runs, views) } else { site.runs };
                 }
             }
         }
@@ -826,6 +829,10 @@ impl<'a> Checker<'a> {
                 site.services = self.union(site.services, region);
             } else {
                 self.reach_service(&mut site, service, gives_task);
+                if gives_run {
+                    let views = self.service_views(service);
+                    site.runs = self.union(site.runs, views);
+                }
             }
         }
         site
@@ -840,10 +847,15 @@ impl<'a> Checker<'a> {
         *into = self.s.sets.union(*into, views);
     }
     fn tied(&mut self, v: Val, t: Ty, site: &Site) -> Val {
-        if site.ties.is_empty() || !(Builder { p: self.p, props: &mut self.s.props }).holds_task(t) {
+        let mut b = Builder { p: self.p, props: &mut self.s.props };
+        let ties = if site.ties.is_empty() || !b.holds_task(t) { Set::EMPTY } else { site.ties };
+        let runs = if site.runs.is_empty() || !b.holds_run(t) { Set::EMPTY } else { site.runs };
+        let deep = if runs.is_empty() || !b.holds_run_behind(t) { Set::EMPTY } else { runs };
+        let top = self.union(ties, runs);
+        if top.is_empty() {
             return v;
         }
-        let tie = self.mask(Val { top: site.ties, ..Val::NONE }, t);
+        let tie = self.mask(Val { top, deep, ..Val::NONE }, t);
         self.join(v, tie)
     }
     fn callee_lends(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
@@ -902,7 +914,8 @@ impl<'a> Checker<'a> {
         let mut given = vec![t, fails];
         given.extend(self.pending[first..].iter().filter(|op| op.mode == Mode::Mut).map(|op| op.ty));
         let gives_task = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_task(*t));
-        let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task);
+        let gives_run = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_run(*t));
+        let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task, gives_run);
         if links {
             self.link_through_values(e, callee, contract, first, &site);
         }
@@ -1190,7 +1203,7 @@ impl<'a> Checker<'a> {
         let mut handed = vec![];
         for (q, a) in self.b.closures[*c].params.iter().zip(&cb.params) {
             let t = self.b.locals[q.local].ty;
-            let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, exclusive: false };
+            let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, runs: Set::EMPTY, exclusive: false };
             let v = self.gather_all(&a.from, t, &site, false);
             let owned = self.gather_all(&a.from, t, &Site { services: own, ..site }, false).owned;
             let v = Val { owned, ..v };
@@ -1829,6 +1842,7 @@ struct Site {
     alloc: Set,
     services: Set,
     ties: Set,
+    runs: Set,
     exclusive: bool,
 }
 

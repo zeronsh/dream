@@ -533,7 +533,7 @@ fn block_at_work() -> ptr<usize>
     int_to_ptr<usize>(thread_ptr().add(TEST_WORD).load())
 }
 
-pub fn drawn<T: Sample>() -> T
+pub fn drawn<T: Sample + Owned>() -> T
     needs Alloc
 {
     if !draws() { panic("`drawn` gives a value to a law only while the law is tried") }
