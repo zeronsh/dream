@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
-const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 5] = ["direct.dream", "frames.dream", "paint.dream", "pictures_many.dream", "window_by_hand.dream"];
+const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 6] = ["buffers_on_the_card.dream", "direct.dream", "frames.dream", "paint.dream", "pictures_many.dream", "window_by_hand.dream"];
 
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
