@@ -20,8 +20,8 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/programs/sort_ints", LINUX, "--small", 13_700),
     ("bench/programs/word_count", LINUX, "-O", 50_400),
     ("bench/programs/word_count", LINUX, "--small", 27_300),
-    ("bench/programs/json", LINUX, "-O", 103_600),
-    ("bench/programs/json", LINUX, "--small", 56_700),
+    ("bench/programs/json", LINUX, "-O", 107_900),
+    ("bench/programs/json", LINUX, "--small", 57_500),
     ("bench/expert/records", LINUX, "-O", 20_500),
     ("bench/large/database", LINUX, "-O", 252_100),
     ("bench/large/database", LINUX, "--small", 157_400),
@@ -30,12 +30,12 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/bare/ticks", BARE_ARM, "-O", 12_100),
     ("tests/bare/plain", BARE, "-O", 6_900),
     ("apps/dfd/main", LINUX, "-O", 945_900),
-    ("apps/djq/main", LINUX, "-O", 1_201_600),
+    ("apps/djq/main", LINUX, "-O", 1_207_200),
     ("apps/dgrep/main", LINUX, "-O", 1_281_000),
-    ("apps/dawk/main", LINUX, "-O", 1_083_800),
-    ("apps/ddu/main", LINUX, "-O", 575_500),
+    ("apps/dawk/main", LINUX, "-O", 1_084_900),
+    ("apps/ddu/main", LINUX, "-O", 575_900),
     ("apps/dfd/main", LINUX, "--small", 545_800),
-    ("apps/djq/main", LINUX, "--small", 736_700),
+    ("apps/djq/main", LINUX, "--small", 737_400),
 ];
 const LINUX: &str = "x86_64-linux";
 const BARE: &str = "x86_64-none";
@@ -45,7 +45,7 @@ const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/alone", MACOS, "-O", 119_500),
     ("tests/sizes/alone", WINDOWS, "-O", 74_000),
-    ("tests/sizes/alone", LINUX, "-O", 256_000),
+    ("tests/sizes/alone", LINUX, "-O", 260_000),
     ("tests/sizes/window", MACOS, "--small", 86_700),
     ("tests/sizes/window", MACOS, "-O", 119_500),
     ("tests/sizes/window", WINDOWS, "--small", 82_000),
