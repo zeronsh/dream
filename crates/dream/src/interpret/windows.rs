@@ -51,6 +51,9 @@ pub fn permissions(before: Metadata, mode: i64) -> Permissions {
     now.set_readonly(mode & MAY_BE_WRITTEN == 0);
     now
 }
+pub fn give_to(_: &File, _: u32, _: u32) -> Result<()> {
+    Ok(())
+}
 pub fn make_link(target: &Path, path: &Path) -> Result<()> {
     let folder = path.parent().unwrap_or(Path::new("."));
     if folder.join(target).is_dir() { symlink_dir(target, path) } else { symlink_file(target, path) }
