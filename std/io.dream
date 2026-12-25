@@ -129,23 +129,23 @@ impl OsOut {
             if !write_bytes(1, bytes) { end_without_output() }
             return
         }
-        self.add(bytes)
+        let used = count_before(self.buffer).load()
+        self.add(bytes, used, used +% bytes.len)
     }
     @inline
-    fn add(mut self, bytes: [u8]) {
-        let count = count_before(self.buffer)
-        let used = count.load()
+    fn add(self, bytes: [u8], used: usize, sum: usize) {
         int_to_ptr<u8>(self.buffer +% used).copy_from(slice_ptr(bytes), bytes.len)
-        count.store(used +% bytes.len)
+        count_before(self.buffer).store(sum)
         publish()
     }
     @inline
     fn put(mut self, bytes: [u8]) {
-        if self.buffer == 0 || bytes.len > self.room -% count_before(self.buffer).load() {
-            self.spill(bytes)
-            return
+        if self.buffer != 0 {
+            let used = count_before(self.buffer).load()
+            let sum = used +% bytes.len
+            if sum <= self.room { return self.add(bytes, used, sum) }
         }
-        self.add(bytes)
+        self.spill(bytes)
     }
     @noinline
     fn leave(mut self) {
