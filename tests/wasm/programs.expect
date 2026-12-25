@@ -14,6 +14,7 @@ wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
 wasi tests/run/environment_by_name.dream: Proc
 wasi tests/run/exit_writes_what_is_pending.dream: Proc
+wasi tests/run/interrupts_while_reading.dream: Proc
 wasi tests/run/kept_by_a_turn.dream: threads
 wasi tests/run/locks_in_a_ring.dream: threads
 wasi tests/run/locks_in_a_ring_of_readers.dream: threads
