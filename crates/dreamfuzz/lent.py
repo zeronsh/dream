@@ -1,188 +1,545 @@
-import random,re,subprocess,sys,os,concurrent.futures,pathlib
-D=os.environ.get('DREAM') or str(pathlib.Path(__file__).resolve().parents[2]/'target/fastrel/dream')
-HEAD='''struct Ui { items: Vec<u32> }
+import concurrent.futures
+import os
+import pathlib
+import random
+import re
+import subprocess
+import sys
+
+from facts import KEEP, ROOT, ask
+
+DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
+BATCH = 20
+PATHS = [0, 0xFFFF, 0xA5C3, 0x5A3C, 0x0FF0, 0x3333]
+SEEN = ["struct Ui { items: Vec<u32> }", "struct Ui { items: Vec<u32>, seen: [u32] = [] }"]
+PRELUDE = """use std.alloc.{Arena, Heap}
+use std.mem.{replace, swap}
+
+struct Eye { seen: [u32] = [] }
+
 fn quiet(mut a: Ui, inside: fn(mut Ui)) { inside(mut a) }
-fn el(mut a: Ui, inside: fn(mut Ui)) needs Alloc { inside(mut a); a.items.push(1) }
+fn el(mut a: Ui, inside: fn(mut Ui))
+    needs Alloc
+{
+    inside(mut a)
+    a.items.push(1)
+}
 fn both(mut a: Ui, mut b: Ui, inside: fn(mut Ui, mut Ui)) { inside(mut a, mut b) }
-fn made(make: fn() -> Ui, inside: fn(mut Ui)) { var a = make(); inside(mut a) }
-fn keeps(move a: Ui, inside: fn(mut Ui)) -> Ui { var a = move a; inside(mut a); a }
-trait Pages { fn view(mut self, mut ui: Ui) needs Alloc; fn lend(mut self, inside: fn(mut Ui)) }
+fn made(make: fn() -> Ui, inside: fn(mut Ui)) {
+    var a = make()
+    inside(mut a)
+}
+fn keeps(move a: Ui, inside: fn(mut Ui)) -> Ui {
+    var a = move a
+    inside(mut a)
+    a
+}
+fn deep(mut a: Ui, inside: fn(mut Ui))
+    needs Alloc
+{
+    el(mut a) |mut b| { quiet(mut b) |mut c| { inside(mut c) } }
+}
+fn peek(mut a: Eye, inside: fn(mut Eye)) { inside(mut a) }
+fn each(a: Ui, inside: fn([u32])) { inside(a.items) }
+fn given(inside: fn([u32]))
+    needs Alloc
+{
+    var x: Vec<u32> = [1, 2, 3]
+    inside(x)
+    x = [7, 7, 7]
+}
+"""
+PAGES = """
+trait Pages {
+    fn view(mut self, mut ui: Ui)
+        needs Alloc
+    fn lend(mut self, inside: fn(mut Ui))
+}
 struct Keep { last: Ui }
 impl Pages for Keep {
-fn view(mut self, mut ui: Ui) needs Alloc { swap(mut self.last, mut ui); ui.items.push(2) }
-fn lend(mut self, inside: fn(mut Ui)) { inside(mut self.last) }
+    fn view(mut self, mut ui: Ui)
+        needs Alloc
+    {
+        swap(mut self.last, mut ui)
+        ui.items.push(2)
+    }
+    fn lend(mut self, inside: fn(mut Ui)) { inside(mut self.last) }
 }
-fn shell<G: Pages>(mut a: Ui, mut g: G) needs Alloc { el(mut a) |mut a| { g.view(mut a) } }
-fn lends<G: Pages>(mut a: Ui, mut g: G) needs Alloc { g.lend(|mut b| swap(mut a, mut b)); a.items.push(3) }
-fn deep(mut a: Ui, inside: fn(mut Ui)) needs Alloc { el(mut a) |mut b| { quiet(mut b) |mut c| { inside(mut c) } } }
-'''.split('\n')[:-1]
-class S:
-    def __init__(s,k,a=(),body=()): s.k,s.a,s.body=k,a,list(body)
+fn shell<G: Pages>(mut a: Ui, mut g: G)
+    needs Alloc
+{
+    g.view(mut a)
+    a.items.push(1)
+}
+fn lends<G: Pages>(mut a: Ui, mut g: G)
+    needs Alloc
+{
+    g.view(mut a)
+    a.items.push(3)
+}
+"""
+OPENS = {
+    "arena": ("{{\nprovide Alloc = {0}", "}"),
+    "if": ("if maybe >> {0} & 1 == 1 {{", "}"),
+    "quiet": ("quiet(mut {0}) |mut {1}| {{", "}"),
+    "el": ("el(mut {0}) |mut {1}| {{", "}"),
+    "deep": ("deep(mut {0}) |mut {1}| {{", "}"),
+    "both": ("both(mut {0}, mut {1}) |mut {2}, mut {3}| {{", "}"),
+    "made": ("made(|| Ui {{ items: [{1}] }}) |mut {0}| {{", "}"),
+    "keeps": ("var {0} = keeps(replace(mut {1}, Ui {{ items: [{3}] }}), |mut {2}| {{", "})"),
+    "lend": ("{0}.lend(|mut {1}| {{", "})"),
+    "peek": ("peek(mut {0}) |mut {1}| {{", "}"),
+    "each": ("each({0}) |{1}| {{", "}"),
+    "given": ("given() |{0}| {{", "}"),
+}
+LINES = {
+    "new": "var {0} = Ui {{ items: [{1}] }}",
+    "list": "var {0}: Vec<Ui> = []",
+    "keep": "var {0} = Keep {{ last: Ui {{ items: [{1}] }} }}",
+    "eye": "var {0} = Eye {{}}",
+    "swap": "swap(mut {0}, mut {1})",
+    "swapkeep": "swap(mut {0}, mut {1}.last)",
+    "swapeye": "swap(mut {0}, mut {1})",
+    "replace": "{0} = replace(mut {1}, Ui {{ items: [{2}] }})",
+    "push": "{0}.items.push({1})",
+    "put": "{0}.push(replace(mut {1}, Ui {{ items: [] }}))",
+    "out": "if {0}.pop() is Some(move x) {{ {1} = move x }}",
+    "read": 'Out.println("{{{0}.items:?}}")',
+    "readlist": 'for x in {0} {{ Out.println("{{x.items:?}}") }}',
+    "shell": "shell(mut {0}, mut {1})",
+    "lends": "lends(mut {0}, mut {1})",
+    "view": "{1}.view(mut {0})",
+    "look": "{0}.seen = {1}.items",
+    "hold": "{0}.seen = {1}",
+    "readeye": 'Out.println("{{{0}.seen:?}}")',
+    "readview": 'Out.println("{{{0}:?}}")',
+    "return": "if maybe >> {0} & 1 == 1 {{ return }}",
+}
+MOVES = {"swap", "replace", "put", "swapkeep", "shell", "lends", "view", "look", "hold", "swapeye"}
+RUNS = set(OPENS) - {"arena", "if"}
+
+
+class Step:
+    def __init__(self, kind, *args, body=()):
+        self.kind, self.args, self.body = kind, args, list(body)
+
+
+class Known:
+    def __init__(self, uis=(), lists=(), keeps=(), eyes=(), views=()):
+        self.uis, self.lists, self.keeps, self.eyes, self.views = list(uis), list(lists), list(keeps), list(eyes), list(views)
+
+    def inside(self, without=(), uis=(), eyes=(), views=()):
+        left = lambda names: [n for n in names if n not in without]
+        known = Known(left(self.uis) + list(uis), self.lists, left(self.keeps), left(self.eyes) + list(eyes), self.views + list(views))
+        known.new = [*uis, *eyes, *views][-1]
+        return known
+
+
 class Gen:
-    def __init__(s,r): s.r=r; s.n=0
-    def name(s,p): s.n+=1; return f'{p}{s.n}'
-    def block(s,uis,lists,keeps,depth,size):
-        r=s.r; uis,lists,keeps=list(uis),list(lists),list(keeps); out=[]
-        for _ in range(size):
-            k=r.random()
-            if k<.12 or len(uis)<2:
-                n=s.name('u'); out.append(S('new',(n,r.random()<.7))); uis.append(n)
-            elif k<.17: n=s.name('l'); out.append(S('list',(n,))); lists.append(n)
-            elif k<.22: n=s.name('k'); out.append(S('keep',(n,))); keeps.append(n)
-            elif k<.36: a,b=r.sample(uis,2); out.append(S('swap',(a,b)))
-            elif k<.44: a,b=r.sample(uis,2); out.append(S('replace',(a,b)))
-            elif k<.50: out.append(S('push',(r.choice(uis),)))
-            elif k<.55 and lists: out.append(S('put',(r.choice(lists),r.choice(uis))))
-            elif k<.58 and lists: out.append(S('out',(r.choice(lists),r.choice(uis))))
-            elif k<.63: out.append(S('read',(r.choice(uis),)))
-            elif k<.66 and lists: out.append(S('readlist',(r.choice(lists),)))
-            elif k<.70 and keeps: out.append(S(r.choice(['shell','lends','swapkeep']),(r.choice(uis),r.choice(keeps))))
-            elif k<.73: out.append(S('return'))
-            elif depth:
-                z=r.randint(1,5); q=s.name('q')
-                if k<.80: out.append(S('arena',(r.choice(['Arena(4096)','Heap {}']),),s.block(uis,lists,keeps,depth-1,z+2)))
-                elif k<.84:
-                    a,b=r.sample(uis,2); p=s.name('q'); rest=[u for u in uis if u not in(a,b)]
-                    out.append(S('both',(a,b,q,p),s.block(rest+[q,p],lists,keeps,depth-1,z)))
-                elif k<.87: out.append(S('made',(q,),s.block(uis+[q],lists,keeps,depth-1,z)))
-                elif k<.90:
-                    n=s.name('u'); a=r.choice(uis); rest=[u for u in uis if u!=a]
-                    out.append(S('keeps',(n,a,q),s.block(rest+[q],lists,keeps,depth-1,z))); uis.append(n)
-                elif k<.92 and keeps:
-                    g=r.choice(keeps); out.append(S('lend',(g,q),s.block(uis+[q],lists,[x for x in keeps if x!=g],depth-1,z)))
-                elif k<.94: out.append(S('if',(),s.block(uis,lists,keeps,depth-1,z)))
-                else:
-                    a=r.choice(uis); rest=[u for u in uis if u!=a]
-                    out.append(S(r.choice(['quiet','quiet','el','deep']),(a,q),s.block(rest+[q],lists,keeps,depth-1,z)))
-        return out
-def start(r):
-    g=Gen(r); first=[]
-    for i in range(3): first.append(S('new',(g.name('u'),r.random()<.8)))
-    first.append(S('keep',(g.name('k'),))); first.append(S('list',(g.name('l'),)))
-    us=[s.a[0] for s in first if s.k=='new']
-    inner=g.block(us,[first[4].a[0]],[first[3].a[0]],4,4)
-    ar=S('arena',(r.choice(['Arena(4096)','Heap {}']),),g.block(us,[first[4].a[0]],[first[3].a[0]],3,5))
-    tail=g.block(us,[first[4].a[0]],[first[3].a[0]],1,4)
-    return first+[ar]+inner+tail+[S('read',(u,)) for u in us]
-def show(body,out,at):
-    for s in body:
-        a=s.a; k=s.k; at[len(out)]=(body,s)
-        close=None
-        if k=='new': out.append(f'var {a[0]} = Ui {{ items: [{"7" if a[1] else ""}] }}')
-        elif k=='list': out.append(f'var {a[0]}: Vec<Ui> = []')
-        elif k=='keep': out.append(f'var {a[0]} = Keep {{ last: Ui {{ items: [8] }} }}')
-        elif k=='swap': out.append(f'swap(mut {a[0]}, mut {a[1]})')
-        elif k=='replace': out.append(f'{a[0]} = replace(mut {a[1]}, Ui {{ items: [5] }})')
-        elif k=='push': out.append(f'{a[0]}.items.push(4)')
-        elif k=='put': out.append(f'{a[0]}.push(replace(mut {a[1]}, Ui {{ items: [] }}))')
-        elif k=='out': out.append(f'if {a[0]}.pop() is Some(x) {{ {a[1]} = move x }}')
-        elif k=='read': out.append(f'if {a[0]}.items.len > 100 {{ panic("a") }}')
-        elif k=='readlist': out.append(f'for x in {a[0]} {{ if x.items.len > 100 {{ panic("a") }} }}')
-        elif k=='swapkeep': out.append(f'swap(mut {a[0]}, mut {a[1]}.last)')
-        elif k in('shell','lends'): out.append(f'{k}(mut {a[0]}, mut {a[1]})')
-        elif k=='return': out.append('if maybe { return }')
-        elif k=='if': out.append('if maybe {'); close='}'
-        elif k=='arena': out+=['{']; at[len(out)]=(body,s); out.append(f'provide Alloc = {a[0]}'); close='}'
-        elif k=='both': out.append(f'both(mut {a[0]}, mut {a[1]}) |mut {a[2]}, mut {a[3]}| {{'); close='}'
-        elif k=='made': out.append(f'made(|| Ui {{ items: [6] }}) |mut {a[0]}| {{'); close='}'
-        elif k=='keeps': out.append(f'var {a[0]} = keeps(replace(mut {a[1]}, Ui {{ items: [9] }}), |mut {a[2]}| {{'); close='})'
-        elif k=='lend': out.append(f'{a[0]}.lend(|mut {a[1]}| {{'); close='})'
-        elif k in('quiet','el','deep'): out.append(f'{k}(mut {a[0]}) |mut {a[1]}| {{'); close='}'
+    def __init__(self, seed):
+        self.r = random.Random(seed)
+        self.count, self.with_views = 0, seed // BATCH % 2 == 1
+
+    def fresh(self, stem):
+        self.count += 1
+        return f"{stem}{self.count}"
+
+    def number(self):
+        self.count += 1
+        return self.count + 10
+
+    def nested(self, k, depth):
+        r = self.r
+        body = lambda known: self.called(known, depth - 1)
+        how, q = r.random(), self.fresh("q")
+        if how < 0.24:
+            return Step("arena", r.choice(["Arena(4096)", "Arena(4096)", "Heap {}"]), body=self.block(k, depth - 1, r.randint(3, 7)))
+        if how < 0.36:
+            a, b, p = *r.sample(k.uis, 2), self.fresh("q")
+            return Step("both", a, b, q, p, body=self.called(k.inside([a, b], [q, p]), depth - 1))
+        if how < 0.42:
+            return Step("made", q, self.number(), body=body(k.inside(uis=[q])))
+        if how < 0.48:
+            a, n = r.choice(k.uis), self.fresh("u")
+            step = Step("keeps", n, a, q, self.number(), body=body(k.inside([a], [q])))
+            k.uis.append(n)
+            return step
+        if how < 0.53 and k.keeps and not self.with_views:
+            g = r.choice(k.keeps)
+            return Step("lend", g, q, body=body(k.inside([g], [q])))
+        if how < 0.57:
+            return Step("if", r.randrange(16), body=self.block(k, depth - 1, r.randint(1, 5)))
+        if how < 0.65 and k.eyes:
+            a = r.choice(k.eyes)
+            return Step("peek", a, q, body=body(k.inside([a], eyes=[q])))
+        if how < 0.71:
+            a = r.choice(k.uis)
+            return Step("each", a, q, body=body(k.inside([a], views=[q])))
+        if how < 0.76:
+            return Step("given", q, body=body(k.inside(views=[q])))
+        a = r.choice(k.uis)
+        return Step(r.choice(["quiet", "quiet", "el", "deep"]), a, q, body=body(k.inside([a], [q])))
+
+    def stored(self, k):
+        r, a = self.r, k.new
+        eyes = [e for e in k.eyes + (k.uis if self.with_views else []) if e != a]
+        if k.views and k.views[-1] == a:
+            return [Step("hold", r.choice(eyes), a)] if eyes else []
+        if a in k.eyes:
+            return [Step("swapeye", r.choice(eyes), a)] if eyes and eyes[0] in k.eyes else []
+        if eyes and r.random() < 0.4:
+            return [Step("look", r.choice(eyes), a)]
+        b = r.choice([u for u in k.uis if u != a] or k.uis)
+        return [r.choice([Step("swap", b, a), Step("swap", a, b), Step("replace", b, a, self.number())])] if a != b else []
+
+    def called(self, k, depth):
+        r, a = self.r, k.new
+        body = self.block(k, depth, r.randint(1, 4))
+        if r.random() < 0.5:
+            body[:0] = self.stored(k)
+        if depth > 0 and r.random() < 0.4:
+            u, inner = self.fresh("u"), Known(k.uis, k.lists, k.keeps, k.eyes, k.views)
+            inner.uis.append(u)
+            q = self.fresh("q")
+            how, over = r.choice([("quiet", ([u], [q])), ("each", ([u], (), (), [q]))])
+            within = [Step("new", u, self.number()), Step(how, u, q, body=self.called(inner.inside(*over), depth - 1))]
+            what = Step("arena", "Arena(4096)", body=within) if r.random() < 0.7 else Step("if", r.randrange(16), body=within)
+            body.insert(r.randint(0, len(body)), what)
+        if a in k.uis:
+            body.append(Step("read", a))
+        if a in k.eyes or a in k.uis and self.with_views:
+            body.append(Step("readeye", a))
+        return body
+
+    def step(self, k, depth):
+        r, how = self.r, self.r.random()
+        two = lambda: r.sample(k.uis, 2)
+        eyes = k.eyes + (k.uis if self.with_views else [])
+        if len(k.uis) < 2 or how < 0.1:
+            k.uis.append(self.fresh("u"))
+            return Step("new", k.uis[-1], self.number() if r.random() < 0.75 else "")
+        if how < 0.13:
+            k.lists.append(self.fresh("l"))
+            return Step("list", k.lists[-1])
+        if how < 0.16:
+            k.keeps.append(self.fresh("k"))
+            return Step("keep", k.keeps[-1], self.number())
+        if how < 0.19:
+            k.eyes.append(self.fresh("e"))
+            return Step("eye", k.eyes[-1])
+        if how < 0.31:
+            return Step("swap", *two())
+        if how < 0.38:
+            return Step("replace", *two(), self.number())
+        if how < 0.43:
+            return Step("push", r.choice(k.uis), self.number())
+        if how < 0.50 and k.lists:
+            return r.choice([Step("put", r.choice(k.lists), r.choice(k.uis)), Step("out", r.choice(k.lists), r.choice(k.uis))])
+        if how < 0.54:
+            return Step("read", r.choice(k.uis))
+        if how < 0.56 and k.lists:
+            return Step("readlist", r.choice(k.lists))
+        if how < 0.60 and k.keeps:
+            return Step("swapkeep" if self.with_views else r.choice(["shell", "lends", "view", "view", "swapkeep"]), r.choice(k.uis), r.choice(k.keeps))
+        if how < 0.65 and eyes:
+            if k.views and r.random() < 0.5:
+                return Step("hold", r.choice(eyes), r.choice(k.views))
+            return Step("look", r.choice(eyes), r.choice(k.uis))
+        if how < 0.67 and len(k.eyes) > 1:
+            return Step("swapeye", *r.sample(k.eyes, 2))
+        if how < 0.71 and eyes:
+            return Step("readeye", r.choice(eyes))
+        if how < 0.72 and k.views:
+            return Step("readview", r.choice(k.views))
+        if how < 0.74:
+            return Step("return", r.randrange(16))
+        return self.nested(k, depth) if depth else Step("read", r.choice(k.uis))
+
+    def block(self, known, depth, size):
+        k = Known(known.uis, known.lists, known.keeps, known.eyes, known.views)
+        return [self.step(k, depth) for _ in range(size)]
+
+    def function(self):
+        k = Known([self.fresh("u") for _ in range(3)], [self.fresh("l")], [self.fresh("k")], [self.fresh("e") for _ in range(2)])
+        first = [Step("new", u, self.number()) for u in k.uis] + [Step("list", k.lists[0]), Step("keep", k.keeps[0], self.number())] + [Step("eye", e) for e in k.eyes]
+        last = [Step("read", u) for u in k.uis] + [Step("readeye", e) for e in k.eyes + (k.uis if self.with_views else [])] + [Step("readlist", k.lists[0])]
+        nested = [self.nested(k, 4), Step("arena", "Arena(4096)", body=self.block(k, 3, 5)), self.nested(k, 4)]
+        return first + nested + self.block(k, 3, 4) + last
+
+
+def show(function, body, out, at):
+    for step in body:
+        start, close = OPENS.get(step.kind, (LINES.get(step.kind), None))
+        for line in start.format(*step.args).split("\n"):
+            at[len(out) + 1] = (function, body, step)
+            out.append(line)
         if close:
-            show(s.body,out,at); at[len(out)]=(body,s); out.append(close)
-TAKEN=[0]; INSIDE=[0]
-def inside(b,run):
-    for x in b:
-        if run and x.k in('swap','replace','put','swapkeep','shell','lends'): INSIDE[0]+=1
-        inside(x.body,run or x.k in('quiet','el','deep','both','made','keeps','lend'))
-class Hole(Exception): pass
-class Ret(Exception): pass
-class V:
-    def __init__(s,home=None): s.home=home
-class C:
-    def __init__(s,v): s.v=v
-class Run:
-    def __init__(s,r): s.r=r; s.dead=set(); s.n=0
-    def need(s,v,why):
-        if v.home in s.dead: raise Hole(why+': dead')
-    def grow(s,v,cur,why):
-        s.need(v,why)
-        if v.home is None: v.home=cur
-        elif v.home!=cur: raise Hole(why+': foreign')
-    def take(s,c,nv): v=c.v; c.v=nv; return v
-    def drop(s,v,cur): pass
-    def go(s,body,env,cur):
-        env=dict(env)
-        for t in body:
-            a,k=t.a,t.k
-            if k=='new': env[a[0]]=C(V(cur if a[1] else None))
-            elif k=='list': env[a[0]]=[]
-            elif k=='keep': env[a[0]]=C(V(cur))
-            elif k in('swap','swapkeep'): x,y=env[a[0]],env[a[1]]; x.v,y.v=y.v,x.v
-            elif k=='replace': env[a[0]].v=s.take(env[a[1]],V(cur))
-            elif k=='push': s.grow(env[a[0]].v,cur,'push')
-            elif k=='put': env[a[0]].append(s.take(env[a[1]],V()))
-            elif k=='out':
-                if env[a[0]]: env[a[1]].v=env[a[0]].pop()
-            elif k=='read': s.need(env[a[0]].v,'read')
-            elif k=='readlist':
-                for x in env[a[0]]: s.need(x,'readlist')
-            elif k=='shell':
-                x,y=env[a[0]],env[a[1]]; x.v,y.v=y.v,x.v; s.grow(x.v,cur,'shell'); s.grow(x.v,cur,'shell')
-            elif k=='lends': x,y=env[a[0]],env[a[1]]; x.v,y.v=y.v,x.v; s.grow(x.v,cur,'lends')
-            elif k=='return':
-                if s.r.random()<.5: raise Ret()
-            elif k=='if':
-                if s.r.random()<.5: s.go(t.body,env,cur)
-            elif k=='arena':
-                s.n+=1; me=s.n
-                try: s.go(t.body,env,me)
-                finally: s.dead.add(me)
-            else:
-                e=dict(env); after=None
-                if k=='both': e[a[2]],e[a[3]]=env[a[0]],env[a[1]]
-                elif k=='made': e[a[0]]=C(V(cur))
-                elif k=='keeps': c=C(s.take(env[a[1]],V(cur))); e[a[2]]=c; env[a[0]]=c
-                elif k=='lend': e[a[1]]=env[a[0]]
-                else: e[a[1]]=env[a[0]]
-                try: s.go(t.body,e,cur)
-                except Ret: pass
-                if k in('el','deep'): s.grow(env[a[0]].v,cur,k)
-def one(first,count):
-    folder=pathlib.Path(os.environ.get('DREAM_FUZZ_KEEP') or 'made'); folder.mkdir(exist_ok=True); path=folder/f'{first}.dream'
-    fns=[]
-    for seed in range(first,first+count):
-        r=random.Random(seed); fns.append((seed,start(r)))
-    for turn in range(60):
-        out=list(HEAD); at={}
-        for seed,b in fns:
-            out.append(f'fn f{seed}(maybe: bool) needs Alloc {{'); show(b,out,at); out.append('}')
-        out.append('fn main() {}'); path.write_text('\n'.join(out))
-        p=subprocess.run([D,'check','--no-cache',str(path)],capture_output=True,text=True)
-        text=p.stdout+p.stderr
-        if 'error' not in text: break
-        lines=set(int(x) for x in re.findall(r'\.dream:(\d+):\d+: error',text))
-        for m in re.findall(r'also at ([\d:, ]+)',text): lines|=set(int(x) for x in re.findall(r'(\d+):\d+',m))
-        gone=0
-        for l in sorted(lines):
-            if l-1 in at:
-                body,s=at[l-1]
-                if any(x is s for x in body): body[:]=[x for x in body if x is not s]; gone+=1; TAKEN[0]+=1
-        if not gone: return [('stuck',first,text[:600])],0,0
-    else: return [('long',first,'')],0,0
-    bad=[]; kept=0; cl=0
-    def count(b):
-        return sum(1+count(x.body) for x in b)
-    for seed,b in fns:
-        kept+=count(b); inside(b,False)
-        for i in range(30):
-            try: Run(random.Random(i)).go(b,{},0)
-            except Ret: pass
-            except Hole as h: bad.append(('hole',seed,str(h),str(path))); break
-    return bad,kept,len(fns)
-if __name__=='__main__':
-    first,n,jobs=map(int,sys.argv[1:4]); step=25; bad=[];kept=fn=0
-    with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
-        for b,k,f in ex.map(lambda i:one(i,step),range(first,first+n,step)): bad+=b;kept+=k;fn+=f
-    print(f'{fn} functions, {kept} statements kept, {TAKEN[0]} taken out, {INSIDE[0]} kept that move memory inside of callbacks, {len(bad)} bad')
-    for b in bad[:12]: print(*b)
+            show(function, step.body, out, at)
+            at[len(out) + 1] = (function, body, step)
+            out.append(close)
+
+
+class Hole(Exception):
+    pass
+
+
+class Return(Exception):
+    pass
+
+
+class View:
+    def __init__(self, of=None):
+        self.of = of if of and of.items else None
+        self.items, self.grown = (list(of.items), of.grown) if self.of else ([], 0)
+
+
+class Value:
+    def __init__(self, items=(), home=None):
+        self.items, self.home, self.grown, self.freed, self.seen = list(items), home if items else None, 0, False, View()
+
+
+class Cell:
+    def __init__(self, value):
+        self.value = value
+
+
+class Model:
+    def __init__(self, maybe):
+        self.maybe, self.ended, self.arenas, self.said = maybe, set(), 0, []
+
+    def alive(self, value, what):
+        if value.freed or value.home in self.ended:
+            raise Hole(f"{what}: its memory has ended")
+
+    def says(self, value, what):
+        self.alive(value, what)
+        self.said.append(str(value.items))
+
+    def says_view(self, view, what):
+        if view.of:
+            self.alive(view.of, what)
+            if view.of.grown != view.grown:
+                raise Hole(f"{what}: the list has grown since")
+        self.said.append(str(view.items))
+
+    def push(self, cell, number, alloc, what):
+        value = cell.value
+        self.alive(value, what)
+        if value.home not in (None, alloc):
+            raise Hole(f"{what}: grown with another Alloc")
+        value.home = alloc
+        value.items.append(number)
+        value.grown += 1
+
+    def free(self, x):
+        for value in x if isinstance(x, list) else [x.value]:
+            if isinstance(value, Value):
+                value.freed = True
+
+    def swap(self, a, b):
+        a.value, b.value = b.value, a.value
+
+    def run(self, body, env, alloc):
+        outer, env, own = env, dict(env), []
+        try:
+            for step in body:
+                made = self.step(step, env, alloc)
+                if made:
+                    own.append(env[made])
+        finally:
+            for x in own:
+                self.free(x)
+
+    def called(self, step, env, alloc, **given):
+        try:
+            self.run(step.body, {**env, **given}, alloc)
+        except Return:
+            pass
+
+    def seen(self, x):
+        return x.value.seen if isinstance(x.value, Value) else x.value
+
+    def see(self, x, view):
+        if isinstance(x.value, Value):
+            x.value.seen = view
+        else:
+            x.value = view
+
+    def step(self, step, env, alloc):
+        kind, a = step.kind, step.args
+        x = env.get(a[0]) if a else None
+        y = env.get(a[1]) if len(a) > 1 else None
+        value = lambda n: Value([n] if n != "" else [], alloc)
+        what = f"{kind} {a[0]}"
+        if kind in ("new", "keep"):
+            env[a[0]] = Cell(value(a[1]))
+            return a[0]
+        if kind == "list":
+            env[a[0]] = []
+            return a[0]
+        if kind == "eye":
+            env[a[0]] = Cell(View())
+        elif kind in ("swap", "swapkeep", "swapeye"):
+            self.swap(x, y)
+        elif kind == "replace":
+            old, x.value, y.value = x.value, y.value, value(a[2])
+            old.freed = True
+        elif kind == "push":
+            self.push(x, a[1], alloc, what)
+        elif kind == "put":
+            x.append(y.value)
+            y.value = Value()
+        elif kind == "out":
+            if x:
+                y.value.freed = True
+                y.value = x.pop()
+        elif kind == "read":
+            self.says(x.value, what)
+        elif kind == "readlist":
+            for v in x:
+                self.says(v, what)
+        elif kind == "shell":
+            self.swap(x, y)
+            self.push(x, 2, alloc, what)
+            self.push(x, 1, alloc, what)
+        elif kind == "lends":
+            self.swap(x, y)
+            self.push(x, 2, alloc, what)
+            self.push(x, 3, alloc, what)
+        elif kind == "view":
+            self.swap(x, y)
+            self.push(x, 2, alloc, what)
+        elif kind == "look":
+            self.see(x, View(y.value))
+        elif kind == "hold":
+            self.see(x, y)
+        elif kind == "readeye":
+            self.says_view(self.seen(x), what)
+        elif kind == "readview":
+            self.says_view(x, what)
+        elif kind == "return":
+            if self.maybe >> a[0] & 1:
+                raise Return
+        elif kind == "if":
+            if self.maybe >> a[0] & 1:
+                self.run(step.body, env, alloc)
+        elif kind == "arena":
+            self.arenas += 1
+            own = self.arenas
+            try:
+                self.run(step.body, env, own)
+            finally:
+                self.ended.add(own)
+        elif kind == "both":
+            self.called(step, env, alloc, **{a[2]: x, a[3]: y})
+        elif kind == "made":
+            own = Cell(value(a[1]))
+            self.called(step, env, alloc, **{a[0]: own})
+            self.free(own)
+        elif kind == "keeps":
+            env[a[0]] = Cell(y.value)
+            y.value = value(a[3])
+            self.called(step, env, alloc, **{a[2]: env[a[0]]})
+            return a[0]
+        elif kind == "each":
+            self.called(step, env, alloc, **{a[1]: View(x.value)})
+        elif kind == "given":
+            own = Value([1, 2, 3], alloc)
+            self.called(step, env, alloc, **{a[0]: View(own)})
+            own.freed = True
+        else:
+            self.called(step, env, alloc, **{a[1]: x})
+            if kind in ("el", "deep"):
+                self.push(x, 1, alloc, what)
+
+
+def text_of(functions, with_views):
+    out, at = [SEEN[with_views], *PRELUDE.split("\n")], {}
+    out += ["struct Keep { last: Ui }"] if with_views else PAGES.split("\n")
+    for seed, body in functions:
+        out.append(f"fn f{seed}(maybe: u32)\n    needs Alloc, Out\n{{")
+        out = "\n".join(out).split("\n")
+        show(seed, body, out, at)
+        out.append("}")
+    out.append("fn main()\n    needs Alloc, Out\n{")
+    out += [f"f{seed}({maybe})" for seed, _ in functions for maybe in PATHS]
+    return "\n".join([*out, "}", ""]), at
+
+
+def taken_out(said, at):
+    lines = {int(n) for n in re.findall(r"\.dream:(\d+):\d+: error", said)}
+    for more in re.findall(r"also at ([\d:, ]+)", said):
+        lines |= {int(n) for n in re.findall(r"(\d+):\d+", more)}
+    done = set()
+    for n in sorted(lines, reverse=True):
+        if n in at and at[n][0] not in done:
+            function, body, step = at[n]
+            done.add(function)
+            body[:] = [s for s in body if s is not step]
+    return done
+
+
+def steps(body, called=False):
+    for step in body:
+        yield step, called
+        yield from steps(step.body, called or step.kind in RUNS)
+
+
+def judge(first, count):
+    functions = [(seed, Gen(seed).function()) for seed in range(first, first + count)]
+    path = KEEP / f"{first}.dream"
+    dream = lambda how: subprocess.run([DREAM, how, "--no-cache", str(path)], capture_output=True, text=True, errors="replace", timeout=600)
+    while True:
+        text, at = text_of(functions, first // BATCH % 2)
+        path.write_text(text)
+        done = dream("check")
+        said = done.stdout + done.stderr
+        if done.returncode == 0:
+            break
+        if not taken_out(said, at):
+            return [(str(path), "stuck: " + said)], 0, 0
+    bad, expected = [], []
+    for seed, body in functions:
+        for maybe in PATHS:
+            model = Model(maybe)
+            try:
+                model.run(body, {}, 0)
+            except Return:
+                pass
+            except Hole as hole:
+                bad.append((str(path), f"hole in f{seed}({maybe}): {hole}"))
+                break
+            expected += model.said
+    kept = [x for _, body in functions for x in steps(body)]
+    if not bad:
+        done = dream("run")
+        if done.returncode or done.stdout.splitlines() != expected:
+            other = next((f"line {i + 1}: {a} instead of {b}" for i, (a, b) in enumerate(zip(done.stdout.splitlines(), expected)) if a != b), "another length")
+            bad.append((str(path), f"it ends with {done.returncode}, {other} {done.stderr[-300:]}"))
+        said = ask([str(path)])[str(path)]
+        if not said.startswith("agreed"):
+            bad.append((str(path), said))
+    if not bad:
+        path.unlink()
+    return bad, len(kept), sum(called and s.kind in MOVES for s, called in kept)
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit("usage: lent.py FIRST_SEED COUNT [JOBS]")
+    first, count, jobs = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else os.cpu_count()
+    first -= first % BATCH
+    KEEP.mkdir(parents=True, exist_ok=True)
+    starts = range(first, first + count, BATCH)
+    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+        results = list(pool.map(judge, starts, [BATCH] * len(starts)))
+    bad = [x for b, _, _ in results for x in b]
+    kept, inside = sum(r[1] for r in results), sum(r[2] for r in results)
+    print(f"{len(starts) * BATCH} functions, {kept} statements kept, {inside} of them move memory or views in a callback, {len(bad)} failed")
+    for path, said in bad[:12]:
+        print(f"{path}: {' '.join(said.split())[:400]}")
+    sys.exit(bool(bad))
+
+
+if __name__ == "__main__":
+    main()
