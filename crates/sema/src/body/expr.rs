@@ -1014,6 +1014,10 @@ impl<'a> Fcx<'a> {
             }
         }
         let numeric = |t: Ty| t.is_numeric();
+        let is_one_number = numeric(from) || matches!(from.kind(), TyKind::Bool | TyKind::Char | TyKind::Ptr(_));
+        if from == to && kind.is_none() && !is_one_number {
+            return v;
+        }
         let in_std = self.cx.in_std(self.owner);
         if kind == Some(Kind::Int) && to == Ty::CHAR && matches!(self.body.exprs[v].kind, ExprKind::Int(0..=255)) {
             self.s.infer.unify(from, Ty::U8);
@@ -1028,7 +1032,7 @@ impl<'a> Fcx<'a> {
                 let a = &self.cx.p.adts[&d];
                 a.is_enum && a.variants.iter().all(|v| v.fields.is_empty())
             }
-            _ => numeric(from) && numeric(to) || from == to,
+            _ => numeric(from) && numeric(to) || from == to && is_one_number,
         };
         if !ok {
             let d = Diag::error("E0209", span, format!("`{}` cannot be converted to `{}` with `as`", self.show(from), self.show(to)));

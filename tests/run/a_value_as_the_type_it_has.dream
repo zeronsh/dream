@@ -1,0 +1,33 @@
+struct Pair { a: str, b: [u8] }
+enum One { Bolt }
+enum Kind { Cat(u32), Fish }
+
+const BYTES: [u8] = b"ab" as [u8]
+const HEIGHTS: [u16; 1] = [7]
+const NUMBER: u32 = One.Bolt as u32
+
+fn itself<T: Copy>(v: T) -> T { v as T }
+fn given(text: str) -> usize { text.len }
+fn bytes() -> [u8] { b"abc" as [u8] }
+fn height(of: One) -> u16 { HEIGHTS[of as usize] }
+
+fn main()
+    needs Out, Alloc
+{
+    var n = 0usize
+    for x in [b"ab" as [u8], b"cde" as [u8]] { n += x.len }
+    let text = "four" as str
+    let some = Some(b"ab" as [u8])
+    let pair = Pair { a: "one" as str, b: b"three" as [u8] }
+    let same = pair as Pair
+    var list: Vec<[u8]> = []
+    list.push(b"abcd" as [u8])
+    let chosen = if n > 3 { b"ab" as [u8] } else { b"xyz" as [u8] }
+    let moved = (move list) as Vec<[u8]>
+    let kind = Cat(9) as Kind
+    let numbers = (1i64, 2u8) as (i64, u8)
+    Out.println("{n} {text} {some:?} {same.a} {same.b:?} {moved:?} {chosen:?}")
+    Out.println("{given("five5" as str)} {bytes():?} {BYTES:?} {itself("text")} {itself(3u8)} {itself(Some(4)):?}")
+    if kind is Cat(k) { Out.println("{k} {numbers.0} {numbers.1}") }
+    Out.println("{height(Bolt)} {NUMBER} {One.Bolt as u8} {Bolt as One as i64}")
+}

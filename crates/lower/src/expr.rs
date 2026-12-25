@@ -231,8 +231,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Is(..) => self.truth(e),
             ExprKind::Cast(a) => {
                 let from = self.type_of(a);
-                let v = self.scalar(a);
                 let to = l.ty;
+                let Some(&v) = self.value(a).first() else {
+                    let zero = self.b.iconst(l.comps[0].ty, 0);
+                    return one(zero);
+                };
                 let r = self.numeric_cast(v, from, to);
                 if self.cx.opts.check_facts && self.fact(e, fact::CAST_EXACT) {
                     self.check_exact_cast(v, from, r, to);
