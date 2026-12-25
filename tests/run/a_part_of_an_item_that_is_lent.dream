@@ -60,4 +60,14 @@ fn main()
         _ => {}
     }
     Out.println("{names:?}")
+    match names.last_mut() {
+        Some(Some(s)) => Out.println("{s:?}")
+        Some(None) => Out.println("nothing")
+        None => {}
+    }
+    var twos: Vec<[Vec<u64>; 2]> = [[[1], [2]], [[3], [4]]]
+    for [a, mut b] in twos.iter_mut() {
+        b.push(a[0])
+    }
+    Out.println("{twos:?}")
 }
