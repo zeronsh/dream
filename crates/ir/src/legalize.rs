@@ -27,7 +27,7 @@ impl Function {
             }
             vectors |= v.ty.is_vector();
         }
-        vectors && self.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
+        vectors && self.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(self.insts[*i].op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
     }
     pub fn has_wider(&self, part: u32) -> bool {
         self.values.iter().any(|v| v.ty.bytes() > part)
