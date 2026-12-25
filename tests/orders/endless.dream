@@ -1,0 +1,48 @@
+use std.orders.every_order
+use std.sync.Atomic
+use std.thread.{give_way, threads}
+
+test "waits inside of a loop that has seen something old" {
+    every_order(|| {
+        let (called, state) = (Atomic.new(0u32), Atomic.new(0u32))
+        threads(|mut t| {
+            t.start(|| while called.load() == 0 { while state.load() != 5 { give_way() } })
+            t.start(|| called.store(1))
+        })
+    })
+}
+
+test "never stops to count" {
+    every_order(|| {
+        let (a, n) = (Atomic.new(0u32), Atomic.new(0u32))
+        threads(|mut t| {
+            t.start(|| while a.load() != 2 { n.add(1) })
+            t.start(|| a.store(1))
+        })
+    })
+}
+
+test "sometimes counts without end" {
+    every_order(|| {
+        let (a, n) = (Atomic.new(0u32), Atomic.new(0u32))
+        threads(|mut t| {
+            t.start(|| if a.load() == 1 { while a.load() == 1 { n.add(1) } })
+            t.start(|| a.store(1))
+        })
+    })
+}
+
+test "looks at two places in turn" {
+    every_order(|| {
+        let (a, b) = (Atomic.new(0u32), Atomic.new(0u32))
+        threads(|mut t| {
+            t.start(|| loop {
+                if a.load() != 0 { break }
+                give_way()
+                if b.load() != 0 { break }
+                give_way()
+            })
+            t.start(|| a.store(1))
+        })
+    })
+}

@@ -35,6 +35,7 @@ const QUEUE: usize = 1 << 62
 const SECONDS: u64 = 10
 const MOST_EARLY: u32 = 1
 const MOST_STALE: u32 = 2
+const MOST_LOOKS: u32 = 200
 const LIMIT_OF_READS: u32 = 1
 const LIMIT_OF_TIMES: u32 = 2
 const INTERRUPTED: isize = -4
@@ -215,6 +216,8 @@ struct Engine {
     tasks: Tasks = Tasks {}
     fixed: bool = false
     threads: [Thread; 8] = [Thread {}; 8]
+    endless: u64 = 0
+    looks_again: bool = false
 }
 
 const RUNNING: u8 = 0
@@ -223,6 +226,7 @@ const STUCK: u8 = 2
 const CONFLICT: u8 = 3
 const TOO_LONG: u8 = 4
 const KNOWN: u8 = 5
+const ENDLESS: u8 = 6
 
 const EVENTS_AT: usize = 65536
 const PLACES_AT: usize = EVENTS_AT + (MOST_EVENTS + 8) * 128
@@ -735,7 +739,8 @@ fn new_event(e: ptr<Engine>, slot: usize, kind: u8, order: u8, site: u32) -> u32
     let g = addr_of(e.place().graph)
     let t = thread(e, slot)
     let id = g.peek().count
-    if id as usize >= MOST_EVENTS { give_up(e, slot, TOO_LONG) }
+    if e.peek().looks_again && kind != READ { give_up(e, slot, STUCK) }
+    if id as usize >= MOST_EVENTS { give_up(e, slot, ENDLESS) }
     let x = g.peek().events.add(id as usize)
     let index = t.peek().total as u16
     x.store(Event {
@@ -902,11 +907,13 @@ fn read_event(e: ptr<Engine>, slot: usize, place: u16, order: u8, is_joined: boo
     let least = least_rank(g, x)
     let newest = last_write(g, place, NONE)
     let top = rank_of(g, newest)
-    if least == 0 && top != 0 { offer_outdated(e, id, START) }
-    for i in 0..id {
-        let w = event(e, i)
-        if is_write_to(w, place) && w.peek().rank >= least && i != newest {
-            offer_outdated(e, id, i)
+    if !e.peek().looks_again {
+        if least == 0 && top != 0 { offer_outdated(e, id, START) }
+        for i in 0..id {
+            let w = event(e, i)
+            if is_write_to(w, place) && w.peek().rank >= least && i != newest {
+                offer_outdated(e, id, i)
+            }
         }
     }
     read_from(g, id, newest)
@@ -1888,7 +1895,7 @@ pub fn wait_a_little(counts: u64) {
     let t = thread(e, slot)
     if counts != 0 || is_behind(e, slot) || t.peek().reads_since == 0 { return }
     t.place().state = TURNING
-    loop { park(e, slot) }
+    while t.peek().state == TURNING { park(e, slot) }
 }
 
 fn simple_event(e: ptr<Engine>, slot: usize, kind: u8, from: u32, value: u64) -> u32
@@ -2343,10 +2350,9 @@ fn prepare(e: ptr<Engine>, code: usize, arg: usize)
     make_thread(e, 0, block - 4096, region, block, code, arg)
 }
 
-fn is_hopeless(e: ptr<Engine>, slot: usize) -> bool
-    requires lasting(e, 1)
+fn is_hopeless(e: ptr<Engine>, slot: usize, t: ptr<Thread>) -> bool
+    requires lasting(e, 1) && lent(t, 1)
 {
-    let t = thread(e, slot)
     if t.peek().state != TURNING { return true }
     let g = addr_of(e.place().graph)
     for i in 0..t.peek().reads_since {
@@ -2354,6 +2360,36 @@ fn is_hopeless(e: ptr<Engine>, slot: usize) -> bool
         if x.peek().from != last_write(g, x.peek().place, NONE) { return false }
     }
     true
+}
+
+fn still_waits(e: ptr<Engine>, slot: usize, t: ptr<Thread>) -> bool
+    requires lasting(e, 1) && lent(t, 1)
+{
+    let steps = e.peek().steps
+    e.place().looks_again = true
+    var looks = 0u32
+    while looks < MOST_LOOKS && e.peek().outcome == RUNNING {
+        looks += 1
+        t.place().reads_since = 0
+        t.place().state = ABLE
+        resume(e, slot)
+        if t.peek().state == FINISHED { break }
+    }
+    e.place().looks_again = false
+    let waits = t.peek().state == TURNING || e.peek().outcome == ENDLESS
+    if waits {
+        e.place().outcome = RUNNING
+        e.place().steps = steps
+    }
+    waits
+}
+
+fn goes_on(e: ptr<Engine>, slot: usize, t: ptr<Thread>) -> bool
+    requires lasting(e, 1) && lent(t, 1)
+{
+    let state = t.peek().state
+    if state == 0 || state == FINISHED { return false }
+    !is_hopeless(e, slot, t) && !still_waits(e, slot, t)
 }
 
 fn time_worked() -> u64 {
@@ -2397,10 +2433,11 @@ fn run_once(e: ptr<Engine>, code: usize, arg: usize)
         e.place().outcome = if is_known { KNOWN } else { COMPLETE }
         return
     }
-    e.place().outcome = STUCK
     for i in 0..MOST_THREADS {
-        let state = thread(e, i).peek().state
-        if state != 0 && state != FINISHED && !is_hopeless(e, i) { return }
+        if goes_on(e, i, thread(e, i)) {
+            e.place().outcome = STUCK
+            return
+        }
     }
     refuse(e, "all threads wait and none of them can go on")
 }
@@ -2475,6 +2512,7 @@ fn explore(e: ptr<Engine>, code: usize, arg: usize, shown: Shown)
         match e.peek().outcome {
             COMPLETE => e.place().orders = e.peek().orders + 1
             TOO_LONG => e.place().cut = e.peek().cut + 1
+            ENDLESS => e.place().endless = e.peek().endless + 1
             _ => e.place().stuck = e.peek().stuck + 1
         }
         if e.peek().is_failing != 0 { exit(FOUND) }
@@ -2512,6 +2550,7 @@ fn copy_engine(from: ptr<Engine>, to: ptr<Engine>)
     to.place().runs = 0
     to.place().stuck = 0
     to.place().cut = 0
+    to.place().endless = 0
     to.place().top = to.peek().waiting
     to.place().bottom = to.peek().waiting
 }
@@ -2675,11 +2714,13 @@ fn report(e: ptr<Engine>, code: i32, took: u64)
     requires lasting(e, 1)
 {
     let x = exchange(e).peek()
-    var (orders, runs, is_whole, loose, limits, fixed) = (0u64, 0u64, true, 0u32, 0u32, false)
+    var (orders, runs, endless, is_whole) = (0u64, 0u64, 0u64, true)
+    var (loose, limits, fixed) = (0u32, 0u32, false)
     for i in 0..MOST_WORKERS {
         let w = engine_of(e, i).peek()
         orders += w.orders
         runs += w.runs
+        endless += w.endless
         is_whole = is_whole && w.cut == 0 && (w.is_whole || w.exchange == 0)
         if w.loose != 0 { loose = w.loose }
         limits |= w.limits
@@ -2687,10 +2728,16 @@ fn report(e: ptr<Engine>, code: i32, took: u64)
     }
     let e =
         int_to_ptr<Engine>(e.address() + max(x.failed, 1) as usize * ENGINE_BYTES - ENGINE_BYTES)
+    if code == 0 && orders == 0 && endless > 0 {
+        write_err("no order of the steps came to an end: each was left after {MOST_EVENTS} steps\n")
+        fail_test()
+        return
+    }
     if code == 0 && wants_json() {
         write_all(1, "\{")
         write_json("test", test_name())
-        write_all(1, ",\"orders\":{orders},\"all\":{is_whole},\"runs\":{runs},\"millis\":{took}")
+        write_all(1, ",\"orders\":{orders},\"all\":{is_whole && endless == 0},\"runs\":{runs},\"millis\":{took}")
+        if endless > 0 { write_all(1, ",\"without_end\":{endless}") }
         if limits & LIMIT_OF_READS != 0 { write_all(1, ",\"most_outdated_reads\":{MOST_STALE}") }
         if limits & LIMIT_OF_TIMES != 0 { write_all(1, ",\"most_early_ends\":{MOST_EARLY}") }
         write_all(1, "\}\n")
@@ -2704,7 +2751,11 @@ fn report(e: ptr<Engine>, code: i32, took: u64)
             _ =>
                 " that read an outdated value at most twice in a row and in which a thread waits too long at most once"
         }
-        write_all(1, "{test_name()}: {what} {orders} orders{within} are right{more} ({took} ms)\n")
+        write_all(1, "{test_name()}: {what} {orders} orders{within} are right{more}")
+        if endless > 0 {
+            write_all(1, ", left out {endless} that had not ended after {MOST_EVENTS} steps")
+        }
+        write_all(1, " ({took} ms)\n")
     }
     if loose != 0 {
         write_err("some processors let this read see a write that comes after it, and such orders are not looked at: ")

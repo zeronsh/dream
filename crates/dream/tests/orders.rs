@@ -75,6 +75,25 @@ fn orders_that_fail_are_found_and_shown_step_by_step() {
 }
 
 #[test]
+fn orders_without_an_end_are_told() {
+    let (said, passed) = orders("tests/orders/endless.dream", &["--orders"]);
+    assert!(!passed && said.contains("2 passed, 2 failed"), "{said}");
+    for wanted in [
+        "FAILED waits inside of a loop that has seen something old\nan order of the steps fails, the 1. that was tried: all threads wait and none of them can go on\n",
+        "FAILED never stops to count\nno order of the steps came to an end: each was left after 4000 steps\n",
+        "sometimes counts without end: all 1 orders are right, left out 1 that had not ended after 4000 steps (",
+        "looks at two places in turn: all 1 orders are right (",
+    ] {
+        assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+    let (said, _) = orders("tests/orders/endless.dream", &["--orders", "--json"]);
+    assert!(
+        said.contains(r#"{"test":"sometimes counts without end","orders":1,"all":false,"#) && said.contains(r#","without_end":1}"#),
+        "{said}"
+    );
+}
+
+#[test]
 fn orders_are_told_as_json() {
     let (said, passed) = orders("tests/orders/right.dream", &["--orders", "--json"]);
     assert!(
