@@ -1,6 +1,7 @@
 import collections
 import concurrent.futures
 import io
+import json
 import os
 import pathlib
 import random
@@ -142,19 +143,22 @@ Seen = collections.namedtuple("Seen", "errors other open work asked gave_up seco
 def look(dream, folder, name):
     start = time.time()
     try:
-        p = subprocess.run([dream, "check", "--release", "--no-cache", "--emit=checks", name], cwd=folder, capture_output=True, text=True, errors="replace", timeout=SECONDS)
+        p = subprocess.run([dream, "check", "--release", "--no-cache", "--emit=checks", "--json", name], cwd=folder, capture_output=True, text=True, errors="replace", timeout=SECONDS)
         said = p.stdout + p.stderr
     except subprocess.TimeoutExpired:
         said = f"{name}:0:0: error E0000: takes more than {SECONDS} seconds"
     said = said.replace(f"{folder}/", "")
-    errors, other, now = set(), set(), None
+    errors, other = set(), set()
     for line in said.split("\n"):
-        if m := re.match(r"(\S+?):(\d+:\d+): (error|warning) ([A-Z]\d+): (.*)$", line):
-            now = (errors if m[4].startswith("E07") else other, m[1], m[4]) if m[3] == "error" else None
-            if now:
-                now[0].add((f"{m[1]}:{m[2]}", m[4], m[5]))
-        elif now and (m := re.match(r"  also at ([\d:, ]+)", line)):
-            now[0].update((f"{now[1]}:{at.strip()}", now[2], "") for at in m[1].split(",") if at.strip())
+        if m := re.match(r"(\S+?):(\d+:\d+): error ([A-Z]\d+): (.*)$", line):
+            at, code, what = f"{m[1]}:{m[2]}", m[3], m[4]
+        elif line.startswith('{"severity":"error"'):
+            d = json.loads(line)
+            l = d["location"] or {"file": name, "line": 0, "column": 0}
+            at, code, what = f"{l['file']}:{l['line']}:{l['column']}", d["code"] or "E0000", d["message"]
+        else:
+            continue
+        (errors if code.startswith("E07") else other).add((at, code, what))
     open_at = set(re.findall(r"^(\S+:\d+:\d+) ([a-z ]+): ", said, re.M))
     counted = re.search(r"^solver +(\d+) questions +(\d+) given up +(\d+) work", said, re.M)
     asked, gave_up, work = (int(x) for x in counted.groups()) if counted else (0, 0, 0)
