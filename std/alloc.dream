@@ -296,10 +296,10 @@ impl Arena {
     {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let taken = room_for(size)
-        let edge = if size >= LONG { LINE } else { max(align, 16) }
+        let edge = max(align, if size >= LONG { LINE } else { 16 })
         var line = (self.pos +% (edge - 1)) & ~(edge - 1)
         if line != self.pos && line -% self.pos < SMALLEST_HOLE { line += edge }
-        if align <= LINE && line <= self.end && taken <= self.end -% line {
+        if line <= self.end && taken <= self.end -% line {
             if line != self.pos { self.bury(self.pos, line) }
             self.pos = line +% taken
             return int_to_ptr<u8>(line)
@@ -2724,4 +2724,81 @@ test "blocks of a megabyte and more go back to a shared arena from any thread" {
         for at in made { expect at != 0 }
     }
     for at in kept { Alloc.free(int_to_ptr<u8>(at), DEDICATED, 8) }
+}
+
+test "blocks with wide alignment share a chunk" {
+    var arena = Arena(1.kib)
+    let a = addr_of_mut(mut arena)
+    for i in 0..40usize {
+        let align = 128usize << (i % 5) as u32
+        let p = a.change(|mut a| a.alloc(24, align))
+        expect p.address() % align == 0
+        filled(a, 24, 3)
+        ptr_set(p, 5, 24)
+    }
+    expect chunks_of(a).0 <= 3
+}
+
+test "blocks of any size live on whatever is freed and grown between marks" {
+    for run in 0..80u64 {
+        let (seed, turns, longest) = if run < 64 {
+            (run, 1500, 20000)
+        } else {
+            (run, 200, 1500000)
+        }
+        var state = seed
+        var arena = if seed % 3 == 0 { Arena.sparse() } else { Arena(1.kib) }
+        let a = addr_of_mut(mut arena)
+        var live: Vec<(usize, usize, usize, usize)> = []
+        var marks: Vec<(usize, usize)> = []
+        for turn in 0..turns {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            let pick = (state >> 33) as usize
+            let (what, more) = (pick % 32, pick / 32)
+            let size = match more % 64 {
+                0 => 1 + more / 64 % longest
+                1 | 2 => 1 + more / 64 % 70000
+                3 | 4 | 5 | 6 => 1000 + more / 64 % 3000
+                _ => 1 + more / 64 % 90
+            }
+            let align = 1usize << (if more % 7 == 0 { more / 7 % 13 } else { more / 7 % 5 }) as u32
+            if what < 12 || live.len == 0 {
+                let zeroed = what == 0
+                let p = a.change(|mut a| if zeroed {
+                    a.alloc_zeroed(size, align)
+                } else {
+                    a.alloc(size, align)
+                })
+                expect p.address() % align == 0 && (!zeroed || is_zero(p, size))
+                ptr_set(p, (turn % 251) as u8, size)
+                live.push((p.address(), size, align, turn * 64 + marks.len))
+            } else if what < 26 {
+                let (at, had, edge, name) = live.swap_remove(more % live.len)
+                expect holds(int_to_ptr<u8>(at), had, (name / 64 % 251) as u8)
+                if what < 21 {
+                    a.change(|mut a| a.free(int_to_ptr<u8>(at), had, edge))
+                    continue
+                }
+                let p = a.change(|mut a| a.grow(int_to_ptr<u8>(at), had, had + size, edge))
+                expect p.address() % edge == 0
+                ptr_set(p, (turn % 251) as u8, had + size)
+                live.push((p.address(), had + size, edge, turn * 64 + marks.len))
+            } else if what < 29 && marks.len < 60 {
+                marks.push((a.peek().mark(), a.peek().chunks_so_far()))
+            } else if marks.pop() is Some((at, added)) {
+                if what == 29 {
+                    a.change(|mut a| a.take_back_spoiled(at, added, true))
+                } else {
+                    a.change(|mut a| a.take_back(at, added))
+                }
+                live.retain(|(_, _, _, name)| name % 64 <= marks.len)
+                for (at, had, _, name) in live {
+                    expect holds(int_to_ptr<u8>(at), had, (name / 64 % 251) as u8)
+                }
+            }
+        }
+        for (at, had, _, name) in live {
+            expect holds(int_to_ptr<u8>(at), had, (name / 64 % 251) as u8)
+        }
+    }
 }
