@@ -621,3 +621,46 @@ test "files of tasks are handled beside other tasks" {
         expect Fs.list(root)?.is_empty()
     })?
 }
+
+test "a file may be only for reading on every system, and is replaced, copied and removed all the same" {
+    provide Fs = OsFs {}
+    if on_wasm() { return }
+    Fs.with_temporary_dir(|root| {
+        let (path, copy) = ("{root}/file", "{root}/copy")
+        Fs.write_text(path, "one")?
+        for _ in 0..2 {
+            Fs.set_mode(path, 0o444)?
+            expect Fs.info(path)?.mode == 0o444
+            Fs.set_mode(path, 0o644)?
+            expect Fs.info(path)?.mode == 0o644
+            Fs.write_text(path, "one")?
+        }
+        Fs.set_mode(path, 0o444)?
+        if on_windows() { expect try Fs.write_text(path, "two") is Err(_) }
+        Fs.replace(path, b"three")?
+        expect Fs.read_text(path)? == "three" && Fs.info(path)?.mode == 0o444
+        Fs.copy(path, copy)?
+        expect Fs.read_text(copy)? == "three"
+        Fs.remove(path)?
+        expect !Fs.exists(path)
+    })?
+}
+
+test "a file that is hidden on Windows stays so when it is replaced or its mode is set" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    if !on_windows() { return }
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/file".replace("/", "\\")
+        Fs.write_text(path, "one")?
+        for (hides, belongs) in [("+h", "-s"), ("-h", "+s"), ("+h", "+s")] {
+            expect Proc.run(["attrib", hides, belongs, path])?.code == 0
+            let before = Proc.run(["attrib", path])?.out
+            Fs.set_mode(path, 0o444)?
+            Fs.set_mode(path, 0o644)?
+            Fs.replace(path, b"two")?
+            expect Proc.run(["attrib", path])?.out == before
+            expect Proc.run(["attrib", "-h", "-s", path])?.code == 0
+        }
+    })?
+}

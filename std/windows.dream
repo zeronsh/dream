@@ -2447,8 +2447,7 @@ fn keep_between(old: usize, new: usize, mut room: [u32]) -> isize {
     if had & ENCRYPTED > has & ENCRYPTED { return NOT_SUPPORTED }
     let kept = HIDDEN_OF_THE_SYSTEM_OR_NOT_IN_THE_INDEX
     if had & kept != has & kept {
-        let facts = max(has & 0x31a7 & ~kept | had & kept, 0x80)
-        let result = change_facts_of(new, [0, 0, 0, 0, facts as u64])
+        let result = change_facts_of(new, only_attributes(has & ~kept | had & kept))
         if result < 0 { return result }
     }
     let result = keep_streams(old, new, mut room)
@@ -2626,7 +2625,14 @@ fn attributes_for(mode: u32, before: u32) -> Option<[u64; 5]> {
     const WRITING: u32 = 0o200
     let after = if mode & WRITING != 0 { before & ~ONLY_READ } else { before | ONLY_READ }
     if after == before || before & A_FOLDER != 0 { return None }
-    Some([0, 0, 0, 0, max(after & 0x31a7, 0x80) as u64])
+    Some(only_attributes(after))
+}
+
+fn only_attributes(wanted: u32) -> [u64; 5] {
+    const NONE_OF_THEM: u64 = 0x80
+    const MAY_BE_SET: u32 = 0x3127
+    let attributes = (wanted & MAY_BE_SET) as u64
+    [0, 0, 0, 0, if attributes == 0 { NONE_OF_THEM } else { attributes }]
 }
 
 pub fn set_mode(path: usize, mode: u32) -> isize {
