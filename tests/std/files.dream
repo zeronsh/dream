@@ -1,4 +1,4 @@
-use std.os.{File, IoError, Mode, OsEnv, OsFs, Pages, temporary_folder}
+use std.os.{File, Info, IoError, Mode, OsEnv, OsFs, Pages, temporary_folder}
 use std.process.OsProc
 use std.sync.Atomic
 use std.task.{Cancelled, Channel, TaskIo}
@@ -196,4 +196,40 @@ test "pages read past the memory of the system arrive whole" {
         })?
     }
     Fs.remove(path)?
+}
+
+test "what a path stands for is the same beside other tasks" {
+    provide Fs = OsFs {}
+    let folder = folder_for("facts")
+    Fs.create_dirs("{folder}/below")?
+    defer Fs.remove_all(folder) else {}
+    Fs.write_text("{folder}/file", "text")?
+    for (link, to) in [("link", "file"), ("open", "nowhere"), ("round", "round")] {
+        Fs.create_link("{folder}/{link}", to) else {}
+    }
+    var paths: Vec<String> = [String.new(), "{folder}/below/"]
+    for name in ["file", "link", "open", "round", "none", "file/x", "below", "below/../link"] {
+        paths.push("{folder}/{name}")
+    }
+    let look = |path: str| {
+        let (info, own) = (try Fs.info(path), try Fs.link_info(path))
+        let of = |move i: Info| (i.size, i.kind, i.mode, i.links, i.inode, i.device)
+        let said: String = "{info.map(of):?} {own.map(of):?} {Fs.exists(path)} {Fs.is_dir(path)}"
+        said
+    }
+    let alone = paths.iter().map(|p| look(p)).collect()
+    for round in 0..2 {
+        provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+        let beside = Io.race(|| paths.iter().map(|p| look(p)).collect(), || {
+            Io.sleep(seconds(1000))?
+            []
+        })?
+        expect beside == alone
+        expect Io.within(millis(10)) || { loop { Fs.info(folder)? } }? is None
+        var turns = 0
+        Io.both(|| { while !Fs.exists("{folder}/later") { turns += 1 } }, || {
+            Fs.write_text("{folder}/later", "")?
+        })?
+        Fs.remove("{folder}/later")?
+    }
 }

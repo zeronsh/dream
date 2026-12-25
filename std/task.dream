@@ -2124,6 +2124,13 @@ pub fn rest_after_long_work()
     if moves() { return cores.give_way_after_long_work() }
     let l = active_loop()
     if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 { return }
+    rest_in_loop(l)
+}
+
+@only_with(start_on_stack)
+fn rest_in_loop(l: ptr<Loop>)
+    requires lasting(l, 1)
+{
     work_on(l, |mut s| s.start_driver())
     give_way_after_long_work(l)
 }

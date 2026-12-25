@@ -25,7 +25,7 @@ use std.space.{LONGEST_PATH, SystemPath}
 use std.room.Space as Blank
 use std.string.String
 use std.sys
-use std.task.{forget_fd, has_tasks, pause, wait_beside_tasks, wait_for, works_alone}
+use std.task.{forget_fd, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
@@ -306,6 +306,20 @@ fn attempt(request: Request) -> isize {
         let done = request.directly()
         if done != sys.INTERRUPTED { return done }
     }
+}
+
+@noinline
+fn describe_beside_others(request: Request) -> isize {
+    if try rest_after_long_work() is Err(_) { return sys.cancelled() }
+    let is_of_link = request.code == DESCRIBE_LINK
+    if sys.describe_held(request.at, request.extra, is_of_link) is Some(done) { return done }
+    wait_for(request)
+}
+
+@inline
+fn describe(code: u32, path: usize, into: usize) -> isize {
+    let request = Request { code, fd: HERE, at: path, extra: into }
+    if works_alone() { attempt(request) } else { describe_beside_others(request) }
 }
 
 @inline
@@ -2156,12 +2170,8 @@ impl Fs for OsFs {
             if sys.is_there(buffer.address()) is Some(answer) { return answer }
         }
         var stat: Blank<u64, 18> = Blank.new()
-        attempt(Request {
-            code: DESCRIBE,
-            fd: HERE,
-            at: buffer.address(),
-            extra: if on_windows() { 0 } else { stat.start().address() }
-        }) == 0
+        let into = if on_windows() { 0 } else { stat.start().address() }
+        describe(DESCRIBE, buffer.address(), into) == 0
     }
     fn info_raw(self, path: [u8]) -> Info
         fails IoError
@@ -2169,12 +2179,8 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path)?
         var stat: Blank<u64, 18> = Blank.new()
         let into = stat.start().cast<[u64; 18]>()
-        run_on(Request {
-            code: DESCRIBE,
-            fd: HERE,
-            at: buffer.address(),
-            extra: into.address()
-        })?
+        let done = describe(DESCRIBE, buffer.address(), into.address())
+        if done < 0 { fail failed_on(buffer.address(), done) }
         parse_info(into.peek())
     }
     fn link_info(self, path: str) -> Info
@@ -2188,12 +2194,8 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path)?
         var stat: Blank<u64, 18> = Blank.new()
         let into = stat.start().cast<[u64; 18]>()
-        run_on(Request {
-            code: DESCRIBE_LINK,
-            fd: HERE,
-            at: buffer.address(),
-            extra: into.address()
-        })?
+        let done = describe(DESCRIBE_LINK, buffer.address(), into.address())
+        if done < 0 { fail failed_on(buffer.address(), done) }
         parse_info(into.peek())
     }
     fn info_of(self, file: File) -> Info

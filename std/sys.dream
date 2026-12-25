@@ -33,6 +33,8 @@ const NO_FILE: usize = usize.MAX
 const READ_WRITE: usize = 3
 const NOT_PERMITTED: isize = -1
 const AT_ONCE_OR_NOT: usize = 8
+const ONLY_OF_WHAT_IS_HELD: u64 = 0x20
+
 const SET_FLAGS: usize = 4
 const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
@@ -1832,6 +1834,22 @@ pub fn describe_path(path: usize, into: usize) -> isize {
         short(c_call("stat", path, into, 0, 0, 0, 0))
     } else {
         linux(262, HERE, path, into, 0, 0, 0)
+    }
+}
+
+pub fn describe_held(path: usize, into: usize, of_link: bool) -> Option<isize> {
+    if !reads_what_is_held() { return None }
+    let no_links: u64 = if on_arm() { 0o100000 } else { 0o400000 }
+    let how = [0o12000000 | if of_link { no_links } else { 0 }, 0, ONLY_OF_WHAT_IS_HELD]
+    let size = how.len * 8
+    match linux(437, HERE, path, slice_ptr(how).address(), size, 0, 0) {
+        fd if fd >= 0 => {
+            let done = describe_file(fd as usize, into)
+            close(fd as usize)
+            Some(done)
+        }
+        missing if missing == -2 || missing == -20 => Some(missing)
+        _ => None
     }
 }
 

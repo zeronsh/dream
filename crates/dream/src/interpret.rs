@@ -69,6 +69,7 @@ const GETRANDOM: i64 = 318;
 const MEMFD_CREATE: i64 = 319;
 const COPY_FILE_RANGE: i64 = 326;
 const RING_SETUP: i64 = 425;
+const OPENAT2: i64 = 437;
 const FACCESSAT2: i64 = 439;
 const SIZE_OF_STAT: i64 = 144;
 const SIZE_OF_SPACE: i64 = 120;
@@ -388,7 +389,7 @@ impl Host for Terminal {
             LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
-            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 => NOT_OFFERED,
+            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 | OPENAT2 => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));
