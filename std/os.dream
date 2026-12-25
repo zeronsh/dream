@@ -1,8 +1,8 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_bsd,
-    on_freebsd, on_macos, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes,
-    thread_ptr
+    on_freebsd, on_macos, on_wasm, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr,
+    str_from_bytes, thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -1393,7 +1393,7 @@ fn file_beside_the_streams(fd: usize) -> File
 fn above_the_streams(fd: usize) -> usize
     fails IoError
 {
-    if on_windows() { return fd }
+    if on_windows() || on_wasm() { return fd }
     let moved = sys.duplicate_above(fd, 3)
     sys.close(fd)
     check(moved)?
