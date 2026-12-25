@@ -1,0 +1,63 @@
+use std.str
+
+struct Page { words: Vec<u32>, name: String }
+
+struct Line { text: str }
+
+fn text(words: [u32]) -> str from words { str.from_utf8_prefix(words.as_bytes()) }
+
+fn checked(words: [u16]) -> Option<str> from words { str.from_utf8(words.as_bytes()) }
+
+fn later(words: [u32], n: usize) -> str from words {
+    if n == 0 { text(words[1..]) } else { later(words, n - 1) }
+}
+
+fn line(words: [u32]) -> Line from words { Line { text: text(words) } }
+
+fn refused(words: [u32]) -> usize
+    fails Line from words
+{
+    fail Line { text: text(words) }
+}
+
+fn tails(words: [u32]) -> Iter<str> from words {
+    for i in 0..words.len { yield text(words[i..]) }
+}
+
+fn put(mut into: Line from words, words: [u32]) { into.text = text(words) }
+
+trait Reads { fn read(self, words: [u32]) -> str from words }
+
+impl Reads for Page {
+    fn read(self, words: [u32]) -> str from words { text(words) }
+}
+
+impl Page {
+    fn body(self) -> str from self { text(self.words) }
+}
+
+service Texts { fn text_of(words: [u32]) -> str from words }
+
+struct Plainly { times: u32 }
+
+impl Texts for Plainly {
+    fn text_of(self, words: [u32]) -> str from words { text(words) }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let words: Vec<u32> = [0x64636261, 0x68676665, 0x6c6b6a69]
+    let halves: Vec<u16> = [0x6161, 0x6262]
+    Out.println("{text(words)} {later(words, 3)} {line(words).text}")
+    if checked(halves) is Some(t) { Out.println(t) }
+    if try refused(words) is Err(l) { Out.println(l.text) }
+    for t in tails(words) { Out.println(t) }
+    var l = Line { text: "" }
+    put(mut l, words[2..])
+    Out.println(l.text)
+    let page = Page { words: [0x7a7a7a7a], name: "page" }
+    Out.println("{page.body()} {page.read(words)} {page.name}")
+    provide Texts = Plainly { times: 1 }
+    Out.println(Texts.text_of(words))
+}

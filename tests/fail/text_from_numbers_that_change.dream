@@ -1,0 +1,107 @@
+use std.str
+
+struct Page { words: Vec<u32> }
+
+struct Line { text: str }
+
+fn text(words: [u32]) -> str from words { str.from_utf8_prefix(words.as_bytes()) }
+
+fn unsaid(words: [u32]) -> str { text(words) }
+
+trait Reads {
+    fn said(self, words: [u32]) -> str from words
+    fn unsaid(self, words: [u32]) -> str
+    fn listed(self, words: [u32]) -> Vec<str>
+        needs Alloc
+}
+
+impl Reads for Page {
+    fn said(self, words: [u32]) -> str from words { text(words) }
+    fn unsaid(self, words: [u32]) -> str { text(words) }
+    fn listed(self, words: [u32]) -> Vec<str>
+        needs Alloc
+    {
+        [text(words)]
+    }
+}
+
+service Texts {
+    fn said(words: [u32]) -> str from words
+    fn unsaid(words: [u32]) -> Option<str>
+    fn refused(words: [u32])
+        fails Line from words
+    fn put(words: [u32], mut into: Line from words)
+}
+
+struct Plainly { times: u32 }
+
+impl Texts for Plainly {
+    fn said(self, words: [u32]) -> str from words { text(words) }
+    fn unsaid(self, words: [u32]) -> Option<str> { Some(text(words)) }
+    fn refused(self, words: [u32])
+        fails Line from words
+    {
+        fail Line { text: text(words) }
+    }
+    fn put(self, words: [u32], mut into: Line from words) { into.text = text(words) }
+}
+
+fn by_function()
+    needs Alloc, Out
+{
+    var words: Vec<u32> = [0x64636261]
+    let t = text(words)
+    words.push(1)
+    Out.println(t)
+}
+
+fn by_trait(page: Page)
+    needs Alloc, Out
+{
+    var words: Vec<u32> = [0x64636261]
+    let t = page.said(words)
+    words.push(1)
+    Out.println(t)
+}
+
+fn by_service()
+    needs Alloc, Out, Texts
+{
+    var words: Vec<u32> = [0x64636261]
+    let t = Texts.said(words)
+    words.push(1)
+    Out.println(t)
+}
+
+fn by_a_block()
+    needs Out, Texts
+{
+    var t = ""
+    {
+        provide Alloc = Heap {}
+        let words: Vec<u32> = [0x64636261]
+        t = Texts.said(words)
+    }
+    Out.println(t)
+}
+
+fn by_an_error()
+    needs Alloc, Out, Texts
+{
+    var words: Vec<u32> = [0x64636261]
+    let r = try Texts.refused(words)
+    words.push(1)
+    if r is Err(l) { Out.println(l.text) }
+}
+
+fn by_a_place()
+    needs Alloc, Out, Texts
+{
+    var words: Vec<u32> = [0x64636261]
+    var l = Line { text: "" }
+    Texts.put(words, mut l)
+    words.push(1)
+    Out.println(l.text)
+}
+
+fn main() {}
