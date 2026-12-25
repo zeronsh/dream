@@ -1,0 +1,176 @@
+comptime fn counted(n: usize) -> usize {
+    var m = 0usize
+    for _ in 0..n { m += 2 }
+    m
+}
+
+fn added() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        m += 6
+        m
+    }
+}
+
+fn looped() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        for _ in 0..40 { m += 1 }
+        m
+    }
+}
+
+fn left() -> usize
+    ensures result < 3
+{
+    let at = comptime {
+        var i = 0usize
+        while i < 10 { i += 1 }
+        i
+    }
+    at
+}
+
+fn called() -> usize
+    ensures result == 0
+{
+    comptime counted(4)
+}
+
+fn listed() -> usize
+    ensures result == 0
+{
+    comptime {
+        var xs: Vec<usize> = []
+        xs.push(5)
+        xs.len
+    }
+}
+
+fn read(xs: [u64]) -> u64
+    requires xs.len == 3
+{
+    let at = comptime {
+        var m = 1usize
+        m += 6
+        m
+    }
+    assert at < xs.len
+    xs[at]
+}
+
+fn right() -> usize
+    ensures result == 7
+{
+    comptime {
+        let m = 1usize
+        m + 6
+    }
+}
+
+fn chosen() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        if m == 1 { m = 9 }
+        m
+    }
+}
+
+fn within_blocks() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        {
+            let k = m + 1
+            { m = k * 4 }
+        }
+        m
+    }
+}
+
+fn add_to(mut n: usize) { n += 6 }
+
+fn given_away() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        add_to(mut m)
+        m
+    }
+}
+
+fn of_a_closure() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        let f = || { m += 6 }
+        f()
+        m
+    }
+}
+
+fn matched() -> usize
+    ensures result == 1
+{
+    comptime {
+        var m = 1usize
+        match Some(3usize) {
+            Some(k) => m += k
+            None => {}
+        }
+        m
+    }
+}
+
+fn table() -> usize
+    ensures result == 0
+{
+    let squares = comptime {
+        var t = [0usize; 4]
+        for i in 0..4 { t[i] = i * i }
+        t
+    }
+    squares[3]
+}
+
+fn in_a_condition(n: usize) -> bool
+    ensures result == (n == 1)
+{
+    n == comptime {
+        var m = 1usize
+        m += 6
+        m
+    }
+}
+
+fn length_stays() -> usize
+    ensures result == 4
+{
+    let squares = comptime {
+        var t = [0usize; 4]
+        for i in 0..4 { t[i] = i * i }
+        t
+    }
+    squares.len
+}
+
+const HERE: usize = {
+    var m = 1usize
+    m += 6
+    m
+}
+
+fn constant() -> usize
+    ensures result == 1
+{
+    HERE
+}

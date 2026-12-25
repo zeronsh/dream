@@ -1,0 +1,4 @@
+8
+== exit 101
+== stderr panic: index out of bounds at
+== stderr an_index_changed_while_compiling.dream:13:
