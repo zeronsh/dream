@@ -3,6 +3,7 @@ use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vu
 use dream_interp::diff::Native;
 use dream_interp::fuzz::Case;
 use dream_interp::{Machine, Outcome};
+use dream_ir::parse::parse_module;
 use dream_ir::*;
 use std::cell::RefCell;
 use std::io::{Read, Write};
@@ -391,7 +392,7 @@ pub fn can_run(c: &Case, way: Way) -> bool {
 const SIGNED_REST: u32 = 138;
 const SIGNED_MODULO: u32 = 139;
 
-fn orders(code: &[u32]) -> impl Iterator<Item = u32> {
+pub fn orders(code: &[u32]) -> impl Iterator<Item = u32> {
     let mut at = 5;
     std::iter::from_fn(move || {
         let head = *code.get(at)?;
@@ -475,6 +476,13 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     }
     mem.copy_from_slice(&buffers[0][..mem.len()]);
     Native::Returned(i64::from_le_bytes(buffers[1][..].try_into().unwrap()))
+}
+
+pub fn written(text: &str, to: &Target, way: Way) -> Code {
+    let mut m = parse_module(text).unwrap();
+    elements_fill_words(&mut m, FuncId(0), true);
+    let ready = prepared(&m, FuncId(0), *to == Target::Text(Tongue::Metal), way).unwrap().ready;
+    ready.write(&interface(&ready), "shader", to).unwrap()
 }
 
 pub fn is_valid(code: &[u32]) -> Result<(), String> {

@@ -223,6 +223,49 @@ b2:
 }
 
 #[test]
+fn a_place_that_another_test_makes_sure_is_read_behind_that_test() {
+    use common::slices::{Use, kernel};
+    let own: Vec<u8> = (0..8u32).flat_map(|k| (k * 0x2000_0001).to_le_bytes()).collect();
+    for (first, sure) in [("v12 = iconst.i64 3", "and v11, v13"), ("v12 = iconst.i64 9", "and v11, v13"), ("v12 = iconst.i64 4294967290", "and v11, v13"), ("v12 = zext.i64 v11", "lshr v11, v13")] {
+        for asks in ["v20 = iconst.i32 0\n  v21 = cmp.ne v19, v20\n  check.divzero v21\n  v22 = udiv v0, v19", "v21 = cmp.ne v19, v0\n  check.assert v21\n  v22 = add v0, v19", "v22 = ck.uadd v0, v19"] {
+            let text = format!(
+                "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b2
+b1:
+  v6 = load.i32 v1 + 8 align 4
+  v7 = zext.i64 v6
+  v9 = zext.i64 v0
+  v10 = addr v2 + v9 * 4 + 0
+  v11 = load.i32 v10 + 0 align 4
+  {first}
+  v13 = iconst.i32 3
+  v14 = cmp.ult v12, v7
+  check.bounds v14
+  v15 = {sure}
+  v16 = zext.i64 v15
+  v17 = cmp.ult v16, v7
+  check.bounds v17
+  v18 = addr v3 + v16 * 4 + 0
+  v19 = load.i32 v18 + 0 align 4
+  {asks}
+  store v22, v10 + 0 align 4
+  jump b2
+b2:
+  ret
+}}
+"
+            );
+            for len in 0..12usize {
+                stays_inside(kernel(&text, 8, 4, &[(Use::Own, 4, &own), (Use::Read, 4, &[7u8; 48][..len * 4])], &[]));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_number_below_a_sum_that_wraps_is_not_known_to_be_small() {
     use common::slices::{Use, kernel};
     let (own, all) = ([0u8; 32], [5u8; 48]);

@@ -8,7 +8,7 @@ use dream_ir::*;
 const ROOM: usize = 4;
 const VALUES: usize = 4;
 const FUEL: u64 = 60_000;
-const FEW: [usize; 27] = [53, 53, 53, 11, 12, 13, 14, 14, 15, 16, 19, 22, 24, 25, 32, 38, 39, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52];
+const FEW: [usize; 29] = [53, 53, 53, 54, 54, 11, 12, 13, 14, 14, 15, 16, 19, 22, 24, 25, 32, 38, 39, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52];
 const WORDS: [Type; 3] = [Type::I32, Type::I64, Type::F32];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -137,7 +137,7 @@ pub fn generate(seed: u64) -> Kernel {
     given.extend([0; ROOM]);
     let given: Vec<u8> = given.iter().flat_map(|w| w.to_le_bytes()).collect();
     let pointer = Param { flags: Param::NOALIAS | Param::NONNULL, ..Param::new(Type::PTR) };
-    let mut params = vec![Param::new(Type::I32), pointer];
+    let mut params = vec![Param::new(Type::I32), Param { deref: given.len() as u32, ..pointer }];
     params.extend(slices.iter().map(|s| Param { align_log2: s.size.trailing_zeros().min(2) as u8, ..pointer }));
     let sig = Sig { params, ..Sig::default() };
     let mut f = Function { sig: sig.clone(), ..Function::default() };
@@ -388,7 +388,7 @@ impl Make<'_> {
     }
     fn step(&mut self) {
         self.left -= 1;
-        match if self.few { self.r.pick(&FEW) } else { self.r.below(54) } {
+        match if self.few { self.r.pick(&FEW) } else { self.r.below(55) } {
             0..=5 => {
                 let all: Vec<usize> = (0..self.slices.len()).filter(|k| self.slices[*k].how != Use::Adds).collect();
                 let k = self.r.pick(&all);
@@ -616,6 +616,7 @@ impl Make<'_> {
             48..=50 if self.depth < 3 => self.far_turns(),
             51..=52 => self.far_sum(),
             53 if self.depth < 4 => self.met(),
+            54 => self.row(),
             _ => {}
         }
     }
@@ -720,6 +721,76 @@ impl Make<'_> {
         };
         let cc = self.r.pick(&[Cc::Ne, Cc::Ne, Cc::Eq, Cc::Ult, Cc::Ule, Cc::Ugt, Cc::Uge, Cc::Slt, Cc::Sle, Cc::Sgt, Cc::Sge]);
         if self.r.chance(30) { self.b.cmp(cc.swap(), y, x) } else { self.b.cmp(cc, x, y) }
+    }
+    fn row(&mut self) {
+        let all: Vec<usize> = (0..self.slices.len()).filter(|k| matches!(self.slices[*k].how, Use::Read | Use::Part)).collect();
+        if all.is_empty() {
+            return;
+        }
+        let k = self.r.pick(&all);
+        let most = self.r.pick(&[1u32, 3, 7]);
+        let mut read: Vec<Value> = vec![];
+        for n in 0..self.r.range(2, 5) {
+            let i = if n == 0 && self.r.chance(80) {
+                let more = self.r.below(3) as i64;
+                self.b.i64(most as i64 + more)
+            } else {
+                let v = if self.r.chance(30) { read.last().copied() } else { None };
+                let v = v.unwrap_or_else(|| self.of(Type::I32));
+                let i = match self.r.below(5) {
+                    0 => {
+                        let by = self.b.iconst(Type::I32, most.leading_zeros() as i64);
+                        self.b.bin(BinOp::LShr, v, by)
+                    }
+                    1 => {
+                        let by = self.b.iconst(Type::I32, most as i64);
+                        self.b.bin(BinOp::UMin, v, by)
+                    }
+                    2 => {
+                        let by = self.b.iconst(Type::I32, most as i64 + 1);
+                        self.b.bin(BinOp::URem, v, by)
+                    }
+                    _ => {
+                        let by = self.b.iconst(Type::I32, self.r.range(1, most as usize + 1) as i64);
+                        self.b.bin(BinOp::And, v, by)
+                    }
+                };
+                self.b.cast(CastOp::Zext, Type::I64, i)
+            };
+            let c = self.b.cmp(Cc::Ult, i, self.lens[k]);
+            self.traps(Inst::Check(c, TrapCode::Bounds));
+            let (ty, at) = self.r.pick(&self.slices[k].fields.clone());
+            let p = self.b.addr(self.at[k], i, self.slices[k].size, 0);
+            let x = self.b.load(ty, p, at as i32);
+            self.keep(ty, x);
+            read.extend((ty == Type::I32).then_some(x));
+            if self.r.chance(50) {
+                self.asked_by(&read);
+            }
+        }
+        self.asked_by(&read);
+    }
+    fn asked_by(&mut self, read: &[Value]) {
+        let Some(x) = read.last().copied() else { return };
+        let y = if self.r.chance(50) { self.r.pick(read) } else { self.of(Type::I32) };
+        match self.r.below(3) {
+            0 => {
+                let zero = self.b.iconst(Type::I32, 0);
+                let c = self.b.cmp(Cc::Ne, x, zero);
+                self.traps(Inst::Check(c, TrapCode::DivZero));
+                let v = self.b.bin(BinOp::UDiv, y, x);
+                self.keep(Type::I32, v);
+            }
+            1 => {
+                let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::USub, CkOp::UMul]);
+                let v = self.traps_with(Inst::Ck(op, x, y));
+                self.keep(Type::I32, v);
+            }
+            _ => {
+                let c = self.asked_of(x);
+                self.traps(Inst::Check(c, TrapCode::Bounds));
+            }
+        }
     }
     fn guarded(&mut self) {
         let count = self.counts.last().copied().filter(|_| self.r.chance(65));
@@ -1269,12 +1340,21 @@ pub fn plainly(k: &Kernel) -> Result<Said, String> {
     Ok(Said::Same)
 }
 
+fn knows_what_is_given(m: &mut Module, entry: FuncId, words: usize) {
+    let f = m.bodies[entry].as_mut().unwrap();
+    f.sig.params[1].deref = words as u32 * 4;
+    let sig = f.sig.clone();
+    m.decls[entry].sig = sig;
+}
+
 pub fn kernel(text: &str, count: u32, group: u32, slices: &[(Use, u32, &[u8])], values: &[u32]) -> Kernel {
-    let module = parse::parse_module(text).unwrap();
+    let mut module = parse::parse_module(text).unwrap();
     let slices: Vec<Slice> = slices.iter().map(|(how, size, bytes)| Slice { how: *how, size: *size, fields: vec![], len: bytes.len() as u32 / size, bytes: bytes.to_vec() }).collect();
     let mut given = vec![count];
     given.extend(slices.iter().map(|s| s.len));
     given.extend(values);
     given.extend([0; ROOM]);
-    Kernel { entry: module.find("shader").unwrap(), module, slices, given: given.iter().flat_map(|w| w.to_le_bytes()).collect(), count, group, turns: true }
+    let entry = module.find("shader").unwrap();
+    knows_what_is_given(&mut module, entry, given.len());
+    Kernel { entry, module, slices, given: given.iter().flat_map(|w| w.to_le_bytes()).collect(), count, group, turns: true }
 }

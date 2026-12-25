@@ -1,5 +1,6 @@
 mod common;
 use common::{Engine, Way, elements_fill_words, has_card, run_on};
+use dream_gpu::{Code, Target, Tongue, Vulkan};
 use dream_interp::diff::check_native;
 use dream_interp::fuzz::Case;
 use dream_ir::FuncId;
@@ -19,6 +20,30 @@ fn agrees(text: &str) {
         }
     }
 }
+
+fn stands(text: &str, to: Tongue, way: Way, wanted: &[&str]) {
+    let Code::Text(made) = common::written(text, &Target::Text(to), way) else { unreachable!() };
+    if std::env::var_os("SHOW").is_some() {
+        println!("{to:?} {way:?}\n{made}");
+    }
+    for part in wanted {
+        assert!(made.contains(part), "{to:?} {way:?}: `{part}` is not in\n{made}");
+    }
+}
+
+fn has_orders(text: &str, wanted: &[u32]) {
+    let Code::Words(made) = common::written(text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+    let all: Vec<u32> = common::orders(&made).collect();
+    for op in wanted {
+        assert!(all.contains(op), "no order {op} in {all:?}");
+    }
+}
+
+const BITCAST: u32 = 124;
+const LOGICAL_AND: u32 = 167;
+const U_LESS_EQUAL: u32 = 178;
+const BIT_FIELD_U_EXTRACT: u32 = 203;
+const NEVER: &str = "(index == 4294967295u)";
 
 #[test]
 fn a_lane_of_a_mask_is_asked_for_its_own_bits() {
@@ -42,8 +67,7 @@ b0:
 
 #[test]
 fn a_clamped_sum_beside_other_bytes_leaves_them() {
-    agrees(
-        "func @main(v0: ptr) -> i64 export {
+    let text = "func @main(v0: ptr) -> i64 export {
 b0:
   v1 = load.i8 v0 + 1 align 1
   v2 = load.i8 v0 + 2 align 1
@@ -60,14 +84,14 @@ b0:
   v9 = zext.i64 v7
   ret v9
 }
-",
-    );
+";
+    agrees(text);
+    has_orders(text, &[BIT_FIELD_U_EXTRACT]);
 }
 
 #[test]
 fn a_loop_ends_when_its_number_falls_past_zero() {
-    agrees(
-        "func @main(v0: ptr) -> i64 export {
+    let text = "func @main(v0: ptr) -> i64 export {
 b0:
   v1 = load.i32 v0 + 0 align 4
   v2 = iconst.i32 7
@@ -103,8 +127,12 @@ b5:
   v26 = or v25, v22
   ret v26
 }
-",
-    );
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        stands(text, Tongue::Metal, way, &["if (int(", ") >= 0) | (index"]);
+        stands(text, Tongue::Wgsl, way, &["if (i32(", ") >= 0i) | (index"]);
+    }
 }
 
 #[test]
@@ -163,8 +191,7 @@ b0:
 
 #[test]
 fn a_known_array_moves_within_itself() {
-    agrees(
-        "global $t0 align 16 writable x277e2bd0c8925cafbdc66aae87b423c72675c7c75b750886b45270ff86fab8b6c43fb2d9840bbe28c642d9d4c9369d733ae270c1836822d78f874ac37319fc04
+    let text = "global $t0 align 16 writable x277e2bd0c8925cafbdc66aae87b423c72675c7c75b750886b45270ff86fab8b6c43fb2d9840bbe28c642d9d4c9369d733ae270c1836822d78f874ac37319fc04
 
 func @main(v0: ptr) -> i64 export {
 b0:
@@ -182,8 +209,12 @@ b0:
   v9 = iconst.i64 0
   ret v9
 }
-",
-    );
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        stands(text, Tongue::Metal, way, &[&format!("| {NEVER}")]);
+        stands(text, Tongue::Wgsl, way, &[&format!("if {NEVER} {{ break; }}")]);
+    }
 }
 
 #[test]
@@ -407,7 +438,7 @@ b0:
 #[test]
 fn a_count_that_starts_past_its_end_goes_round_through_nothing() {
     for (step, asks) in [(1, "ugt v2, v6"), (1, "uge v2, v6"), (2, "ugt v2, v6"), (1, "ult v6, v2")] {
-        agrees(&format!(
+        let text = format!(
             "func @main(v0: ptr) -> i64 export {{
 b0:
   v1 = iconst.i32 -3
@@ -429,7 +460,13 @@ b3:
   ret v11
 }}
 "
-        ));
+        );
+        agrees(&text);
+        if step == 1 {
+            for to in [Tongue::Metal, Tongue::Wgsl] {
+                stands(&text, to, Way::Plain, &["== 0u)"]);
+            }
+        }
     }
 }
 
@@ -443,7 +480,7 @@ fn the_upper_half_of_a_number_is_divided_as_a_whole() {
     for half in halves {
         for op in ["udiv", "urem", "sdiv", "srem"] {
             for by in [3, 6, 7, 11, 100, 641, 65521, 65537, -7] {
-                agrees(&format!(
+                let text = format!(
                     "func @main(v0: ptr) -> i64 export {{
 b0:
   v41 = load.i32 v0 + 0 align 4
@@ -462,7 +499,13 @@ b0:
   ret v13
 }}
 "
-                ));
+                );
+                agrees(&text);
+                if by == 3 && !half.contains("mul") {
+                    let own = if op.ends_with("rem") { "rest(" } else { "quotient(" };
+                    stands(&text, Tongue::Metal, Way::Optimized, &[own]);
+                    stands(&text, Tongue::Wgsl, Way::Optimized, &[&format!("+ select(0u, 1u, {NEVER}))")]);
+                }
             }
             agrees(&format!(
                 "func @main(v0: ptr) -> i64 export {{
@@ -500,7 +543,7 @@ b2:
 #[test]
 fn a_loop_reads_what_its_last_round_wrote() {
     for (rounds, many) in [(2, 13), (3, 5), (16, 13)] {
-        agrees(&format!(
+        let text = format!(
             "func @main(v0: ptr) export {{
 b0:
   v1 = iconst.i64 0
@@ -527,7 +570,10 @@ b4:
   ret
 }}
 "
-        ));
+        );
+        agrees(&text);
+        stands(&text, Tongue::Metal, Way::Plain, &["((device volatile ", &format!("| {NEVER}")]);
+        stands(&text, Tongue::Wgsl, Way::Plain, &[&format!("+ select(0u, 1u, {NEVER})]"), &format!("| {NEVER}")]);
     }
 }
 
@@ -569,7 +615,7 @@ b0:
 #[test]
 fn a_long_array_keeps_what_is_written_after_it_was_filled() {
     for first in [0, 64] {
-        agrees(&format!(
+        let text = format!(
             "func @main(v0: ptr) -> i64 export {{
   slot s0 160 align 16
 b0:
@@ -600,14 +646,18 @@ b2:
 }}
 ",
             first + 4
-        ));
+        );
+        agrees(&text);
+        for way in [Way::Plain, Way::Optimized] {
+            stands(&text, Tongue::Metal, way, &["((thread volatile uint*)s0)["]);
+            stands(&text, Tongue::Wgsl, way, &[&format!("u + select(0u, 1u, {NEVER})] =")]);
+        }
     }
 }
 
 #[test]
 fn numbers_that_go_round_are_read_after_their_loop() {
-    agrees(
-        "func @main(v0: ptr) -> i64 export {
+    let text = "func @main(v0: ptr) -> i64 export {
 b0:
   v1 = load.i64 v0 + 200 align 8
   v2 = load.i64 v0 + 208 align 8
@@ -628,8 +678,12 @@ b3:
   v15 = xor v14, v8
   ret v15
 }
-",
-    );
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        stands(text, Tongue::Metal, way, &[&format!("| {NEVER}")]);
+        stands(text, Tongue::Wgsl, way, &[NEVER]);
+    }
 }
 
 #[test]
@@ -698,7 +752,7 @@ b0:
 fn a_float_that_is_known_and_past_the_words_becomes_the_nearest_word() {
     for most in ["0x4f000347", "0x4f800001", "0x7f7fffff"] {
         for op in ["fptosi", "fptoui"] {
-            agrees(&format!(
+            let text = format!(
                 "func @main(v0: ptr) -> i64 export {{
 b0:
   v11 = load.i32 v0 + 0 align 4
@@ -720,15 +774,18 @@ b0:
   ret v10
 }}
 "
-            ));
+            );
+            agrees(&text);
+            if op == "fptosi" || most != "0x4f000347" {
+                stands(&text, Tongue::Metal, Way::Optimized, &[&format!(" + float{NEVER}")]);
+            }
         }
     }
 }
 
 #[test]
 fn a_loop_that_is_the_same_for_all_runs_keeps_each_of_three_choices() {
-    agrees(
-        "func @main(v0: ptr) -> i64 export {
+    let text = "func @main(v0: ptr) -> i64 export {
 b0:
   v1 = iconst.i32 0
   v2 = iconst.i32 1
@@ -775,6 +832,63 @@ b8:
   v23 = zext.i64 v20
   ret v23
 }
-",
-    );
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        stands(text, Tongue::Metal, way, &[&format!("| {NEVER}")]);
+        stands(text, Tongue::Wgsl, way, &[&format!("if {NEVER} {{ break; }}")]);
+    }
+}
+
+#[test]
+fn a_byte_beside_a_number_that_all_runs_change_is_read_by_a_sum() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i32 5
+  v2 = armw.add v0, v1 relaxed
+  v3 = addr v0 + 4
+  v4 = load.i8 v3 + 0 align 1
+  store v4, v0 + 13 align 1
+  v5 = zext.i64 v4
+  ret v5
+}
+";
+    agrees(text);
+    stands(text, Tongue::Metal, Way::Optimized, &[&format!("+ uint{NEVER}) & (")]);
+}
+
+#[test]
+fn a_store_waits_for_the_checks_behind_it() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8 v0 + 1 align 1
+  v2 = load.i8 v0 + 2 align 1
+  store v1, v0 + 16 align 1
+  v3 = ck.sadd v1, v2
+  store v3, v0 + 21 align 1
+  v4 = zext.i64 v3
+  ret v4
+}
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        stands(text, Tongue::Metal, way, &["return;\n  }\n  ((device uchar*)b0)[16u] ="]);
+    }
+}
+
+#[test]
+fn a_choice_of_the_larger_float_is_told_apart_from_a_max() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.f32 v0 + 0 align 4
+  v2 = load.f32 v0 + 4 align 4
+  v3 = fcmp.ogt v1, v2
+  v4 = select v3, v1, v2
+  store v4, v0 + 8 align 4
+  v5 = iconst.i64 0
+  ret v5
+}
+";
+    agrees(text);
+    has_orders(text, &[BITCAST, U_LESS_EQUAL, LOGICAL_AND]);
 }

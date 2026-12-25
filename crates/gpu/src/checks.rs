@@ -19,6 +19,7 @@ enum Item {
 
 struct Atoms {
     of: FxHashMap<Value, u64>,
+    lengths: u64,
     known: FxHashMap<Atom, u32>,
     linked: Vec<u64>,
 }
@@ -30,6 +31,23 @@ enum Atom {
 }
 
 impl Atoms {
+    fn find(f: &Function, places: &Places) -> Atoms {
+        let mut atoms = Atoms { of: FxHashMap::default(), lengths: 0, known: FxHashMap::default(), linked: vec![] };
+        let given = |k: &u32| f.ty(f.blocks[Function::ENTRY].params[*k as usize]).is_ptr();
+        let all: Vec<u32> = (0..f.sig.params.len() as u32).filter(given).collect();
+        let is_laid_out = |k: &u32| f.sig.params[*k as usize].deref > 0;
+        let some = all.iter().any(is_laid_out);
+        for k in all.iter().filter(|k| !some || is_laid_out(k)) {
+            atoms.lengths |= atoms.one(Atom::Memory(Root::Param(*k)));
+        }
+        atoms.link(f, places);
+        atoms
+    }
+    fn of_load(&mut self, f: &Function, places: &Places, p: Value, bytes: u32) -> u64 {
+        let near = self.of(f, places, p);
+        let is_param = |r: &Root| matches!(r, Root::Param(_));
+        if near == 0 || places.of[p].roots.is_empty() || !places.of[p].roots.iter().all(is_param) && !is_sure(f, p, bytes) { u64::MAX } else { near | self.lengths }
+    }
     fn link(&mut self, f: &Function, places: &Places) {
         for b in f.blocks.ids() {
             if let Term::Br { cond, .. } = f.blocks[b].term {
@@ -319,6 +337,9 @@ fn is_sure(f: &Function, mut p: Value, bytes: u32) -> bool {
             Def::Param(..) => return false,
             Def::Inst(..) => {}
         }
+        if let Some(Inst::SlotAddr(s, o)) = f.def_inst(p) {
+            return o >= 0 && end + o as u64 <= f.slots[s].size as u64;
+        }
         let Some(Inst::Addr { base, index, scale, disp }) = f.def_inst(p) else { return false };
         let step = if index == Value::NONE { Some(0) } else { most_of(f, index, 6).and_then(|k| k.checked_mul(scale as u64)) };
         let Some(all) = step.and_then(|k| k.checked_add(end)).and_then(|k| k.checked_add_signed(disp as i64)).filter(|k| disp >= 0 && *k < 1 << 31) else { return false };
@@ -326,11 +347,23 @@ fn is_sure(f: &Function, mut p: Value, bytes: u32) -> bool {
     }
 }
 
+fn is_given(f: &Function, p: Value) -> bool {
+    base_of(f, p).is_none()
+}
+
+fn base_of(f: &Function, mut p: Value) -> Option<Inst> {
+    while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
+        p = base;
+    }
+    f.def_inst(p)
+}
+
 pub fn near_loads_are_sure(f: &mut Function) {
     for i in f.insts.ids().collect::<Vec<_>>() {
         if let Inst::Load(ty, p, at, mut m) = f.insts[i].op
             && !m.has(Mem::DEREF)
             && at >= 0
+            && !matches!(base_of(f, p), Some(Inst::SlotAddr(..)))
             && is_sure(f, p, at as u32 + ty.bytes())
         {
             m.flags |= Mem::DEREF;
@@ -342,8 +375,7 @@ pub fn near_loads_are_sure(f: &mut Function) {
 pub fn together(m: &Module, f: &mut Function) {
     let cfg = Cfg::compute(f);
     let places = Places::find(f);
-    let mut atoms = Atoms { of: FxHashMap::default(), known: FxHashMap::default(), linked: vec![] };
-    atoms.link(f, &places);
+    let mut atoms = Atoms::find(f, &places);
     let mut taken = vec![false; f.blocks.len()];
     let tells = |op: &Inst| matches!(op, Inst::Call(Callee::Func(g), _) if !m.decls[*g].attrs.pure_) || !matches!(op, Inst::Call(..)) && op.has_effect();
     for &b in &cfg.rpo {
@@ -393,8 +425,11 @@ fn joined(f: &mut Function, places: &Places, atoms: &mut Atoms, mut items: Vec<I
                 let known_divisor = matches!(node.op, Inst::Bin(o, _, k) if o.is_div() && f.as_iconst(k).is_some_and(|k| k as i32 != 0 && k as i32 != -1));
                 if n == last && is_told {
                     *level = asked.iter().map(|a| a.1 + 1).max().unwrap_or(0).max(most);
-                } else if node.op.may_ub() && !known_divisor {
-                    let mut near = from.iter().fold(0, |all, v| all | atoms.of(f, places, *v));
+                } else if node.op.may_ub() && !known_divisor && !matches!(node.op, Inst::Load(ty, p, at, _) if at >= 0 && is_given(f, p) && is_sure(f, p, at as u32 + ty.bytes())) {
+                    let mut near = match node.op {
+                        Inst::Load(ty, p, at, _) => atoms.of_load(f, places, p, at.max(0) as u32 + ty.bytes()),
+                        _ => from.iter().fold(0, |all, v| all | atoms.of(f, places, *v)),
+                    };
                     if near == 0 {
                         near = u64::MAX;
                     }

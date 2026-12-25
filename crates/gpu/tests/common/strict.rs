@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-const STEPS: u64 = 4_000_000;
+const STEPS: u64 = 100_000_000;
 
 #[derive(Clone, Copy, Default, Debug)]
 struct V {

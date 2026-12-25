@@ -201,7 +201,7 @@ impl<'a> Cx<'a> {
                     given = l.size;
                     early_at = l.fields().last().map_or(0, |f| f.off);
                     inputs.push(Input::Given);
-                    sig.params.push(pointer);
+                    sig.params.push(Param { deref: given as u32, ..pointer });
                 }
                 "vertex" | "instance" | "index" => {
                     inputs.push(match name {
