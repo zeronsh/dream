@@ -1,0 +1,1001 @@
+struct S { xs: Vec<i64>, log: Vec<i64>, a: i64, b: i64 }
+
+@noinline
+fn grow(mut s: S, i: usize)
+    needs Alloc
+{
+    s.log.push(i as i64)
+    s.xs.push(7)
+    s.a +%= 1
+    s.b +%= 2
+}
+
+fn step1(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run1(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step1(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step2(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    total
+}
+
+@noinline
+fn run2(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step2(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step3(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if high.len > 1 { high[1] = total }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    total
+}
+
+@noinline
+fn run3(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step3(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step4(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run4(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step4(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step5(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run5(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step5(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step6(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run6(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step6(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step7(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total +%= low[low.len - 1] }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    total
+}
+
+@noinline
+fn run7(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step7(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step8(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if high.len > 1 { high[1] = total }
+    total
+}
+
+@noinline
+fn run8(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step8(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step9(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 1 { high[1] = total }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total +%= low[0] }
+    total
+}
+
+@noinline
+fn run9(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i / 2) % (cells.len + 1))
+        total = step9(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step10(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run10(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step10(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step11(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total +%= low[low.len - 1] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run11(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step11(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step12(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run12(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step12(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step13(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 1 { high[1] = total }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run13(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i) % (cells.len + 1))
+        total = step13(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step14(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run14(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step14(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step15(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    total
+}
+
+@noinline
+fn run15(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step15(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step16(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total +%= low[0] }
+    if high.len > 1 { high[1] = total }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run16(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step16(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step17(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run17(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step17(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step18(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if high.len > 1 { high[1] = total }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run18(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step18(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step19(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    total
+}
+
+@noinline
+fn run19(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step19(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step20(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 1 { high[1] = total }
+    total
+}
+
+@noinline
+fn run20(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step20(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step21(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total +%= low[low.len - 1] }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run21(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step21(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step22(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total +%= low[low.len - 1] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run22(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step22(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step23(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if low.len > 0 { total +%= low[low.len - 1] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run23(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step23(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step24(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 1 { high[1] = total }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    total
+}
+
+@noinline
+fn run24(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step24(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step25(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 1 { high[1] = total }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run25(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step25(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step26(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run26(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step26(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step27(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 1 { high[1] = total }
+    total
+}
+
+@noinline
+fn run27(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step27(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step28(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run28(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step28(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step29(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run29(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step29(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step30(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if low.len > 0 { total +%= low[low.len - 1] }
+    total
+}
+
+@noinline
+fn run30(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step30(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step31(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run31(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step31(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step32(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 1 { high[1] = total }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run32(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step32(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step33(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    total
+}
+
+@noinline
+fn run33(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step33(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step34(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 1 { high[1] = total }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    total
+}
+
+@noinline
+fn run34(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step34(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step35(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    total
+}
+
+@noinline
+fn run35(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step35(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step36(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total +%= low[low.len - 1] }
+    total
+}
+
+@noinline
+fn run36(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut(((i + 1) % 2) % (cells.len + 1))
+        total = step36(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step37(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    if low.len > 0 { total +%= low[0] }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run37(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step37(mut low, mut high, i, total)
+        if s.log.len == s.log.cap { grow(mut s, i) }
+    }
+    total
+}
+
+fn step38(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total +%= low[low.len - 1] }
+    if low.len > 0 { total = total *% 3 +% low[0] }
+    total
+}
+
+@noinline
+fn run38(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i / 2) % (cells.len + 1))
+        total = step38(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step39(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { total = total *% 3 +% high[0] }
+    total
+}
+
+@noinline
+fn run39(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step39(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step40(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if high.len > 1 { high[1] = total }
+    if low.len > 0 { total +%= low[0] }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run40(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a +% s.b
+        let (mut low, mut high) = cells.split_at_mut((i % 3) % (cells.len + 1))
+        total = step40(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step41(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    total
+}
+
+@noinline
+fn run41(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.a *% s.b +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut(((i * 5) % 7) % (cells.len + 1))
+        total = step41(mut low, mut high, i, total)
+        if i == 5 { grow(mut s, i) }
+    }
+    total
+}
+
+fn step42(mut low: [i64], mut high: [i64], i: usize, was: i64) -> i64 {
+    var total = was
+    if low.len > 0 { low[0] = low[0] +% i as i64 +% 3 }
+    if high.len > 0 { high[0] = high[0] *% 5 +% i as i64 }
+    if low.len > 0 { total +%= low[0] }
+    total
+}
+
+@noinline
+fn run42(mut s: S, mut cells: [i64], n: usize) -> i64
+    needs Alloc
+{
+    var total = 0i64
+    for i in 0..n {
+        total +%= s.log.len as i64 +% s.xs.len as i64
+        let (mut low, mut high) = cells.split_at_mut((i % 2) % (cells.len + 1))
+        total = step42(mut low, mut high, i, total)
+        if i % 8 == 7 { grow(mut s, i) }
+    }
+    total
+}
+
+fn shows(run: fn(mut s: S, mut cells: [i64], n: usize) -> i64, n: usize)
+    needs Alloc, Out
+{
+    var s = S { xs: [1, 2, 3], log: [], a: 1, b: 2 }
+    var cells: Vec<i64> = [
+        10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180
+    ]
+    let t = run(mut s, mut cells, n)
+    var sum = 0i64
+    for c in cells { sum = sum *% 31 +% c }
+    Out.println("{t} {sum}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    shows(run1, 9)
+    shows(run2, 9)
+    shows(run3, 9)
+    shows(run4, 12)
+    shows(run5, 12)
+    shows(run6, 12)
+    shows(run7, 17)
+    shows(run8, 12)
+    shows(run9, 17)
+    shows(run10, 17)
+    shows(run11, 6)
+    shows(run12, 12)
+    shows(run13, 12)
+    shows(run14, 9)
+    shows(run15, 6)
+    shows(run16, 12)
+    shows(run17, 17)
+    shows(run18, 9)
+    shows(run19, 9)
+    shows(run20, 12)
+    shows(run21, 9)
+    shows(run22, 17)
+    shows(run23, 9)
+    shows(run24, 9)
+    shows(run25, 12)
+    shows(run26, 17)
+    shows(run27, 6)
+    shows(run28, 9)
+    shows(run29, 17)
+    shows(run30, 17)
+    shows(run31, 6)
+    shows(run32, 17)
+    shows(run33, 17)
+    shows(run34, 9)
+    shows(run35, 17)
+    shows(run36, 9)
+    shows(run37, 9)
+    shows(run38, 9)
+    shows(run39, 6)
+    shows(run40, 12)
+    shows(run41, 17)
+    shows(run42, 9)
+}
