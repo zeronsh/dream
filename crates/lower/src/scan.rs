@@ -1122,9 +1122,38 @@ impl Scan<'_> {
         children(self.b, e, &mut |c| text |= self.expr(c));
         text
     }
+    fn name(&mut self, e: ExprId, l: LocalId) {
+        let (e, at) = (e.0 as usize, l.0 as usize);
+        let local = &self.b.locals[l];
+        let (read, looked) = (self.read.contains(e), self.looked.contains(e));
+        if !self.stays.contains(e) {
+            self.info.made_here.remove(at);
+        }
+        if !(if local.ty == Ty::STR { read } else { looked }) {
+            self.info.released.remove(at);
+        }
+        if !read {
+            self.info.viewing.remove(at);
+        }
+        if !looked && !self.left.contains(e) && local.kind != LocalKind::Param(Mode::Read) {
+            self.info.steady.remove(at);
+        }
+        if !self.lent.contains(e) {
+            self.info.kept.insert(at);
+            self.keep_named(l);
+        }
+    }
     fn visit(&mut self, e: ExprId) -> bool {
         let b = self.b;
         self.info.size += 1;
+        match b.exprs[e].kind {
+            ExprKind::Local(l) => {
+                self.name(e, l);
+                return false;
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Const(..) | ExprKind::FnItem(..) => return false,
+            _ => {}
+        }
         self.look_at_operands(e);
         self.keep_buffers(e);
         if let ExprKind::If { cond, then, els } = b.exprs[e].kind
@@ -1134,28 +1163,6 @@ impl Scan<'_> {
             if unused.is_some() {
                 self.unused.insert(unused.0 as usize);
             }
-        }
-        if let ExprKind::Local(l) = b.exprs[e].kind
-            && !self.stays.contains(e.0 as usize)
-        {
-            self.info.made_here.remove(l.0 as usize);
-        }
-        if let ExprKind::Local(l) = b.exprs[e].kind
-            && !if b.locals[l].ty == Ty::STR { &self.read } else { &self.looked }.contains(e.0 as usize)
-        {
-            self.info.released.remove(l.0 as usize);
-        }
-        if let ExprKind::Local(l) = b.exprs[e].kind
-            && !self.read.contains(e.0 as usize)
-        {
-            self.info.viewing.remove(l.0 as usize);
-        }
-        if let ExprKind::Local(l) = b.exprs[e].kind
-            && !self.looked.contains(e.0 as usize)
-            && !self.left.contains(e.0 as usize)
-            && b.locals[l].kind != LocalKind::Param(Mode::Read)
-        {
-            self.info.steady.remove(l.0 as usize);
         }
         match b.exprs[e].kind {
             ExprKind::Block { stmts, tail } => {
@@ -1221,10 +1228,6 @@ impl Scan<'_> {
                 self.provides.truncate(depth);
                 self.owned.truncate(owned);
                 return text;
-            }
-            ExprKind::Local(l) if !self.lent.contains(e.0 as usize) => {
-                self.info.kept.insert(l.0 as usize);
-                self.keep_named(l);
             }
             ExprKind::Comptime(x) => {
                 let outside = std::mem::replace(&mut self.provides, while_compiling(self.program));

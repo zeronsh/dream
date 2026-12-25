@@ -45,6 +45,11 @@ pub struct Kept {
     alive: FxHashMap<LocalId, Slot>,
     empty: Vec<LocalId>,
 }
+impl Kept {
+    pub fn follows_nothing(&self) -> bool {
+        self.alive.is_empty()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {

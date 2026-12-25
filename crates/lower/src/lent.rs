@@ -1,11 +1,12 @@
 use crate::cx::Cx;
 use crate::fx::Fx;
+use crate::notes::Question;
 use crate::turns::Owns;
 use dream_borrow::Homes;
 use dream_sema::{any, resolve};
 use dream_thir::*;
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct LetGo {
     values: Vec<Ty>,
     calls: Vec<(DefId, Tys)>,
@@ -47,26 +48,29 @@ impl Cx<'_> {
         self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && self.info(d).plain && !self.face(d).jumps
     }
     pub fn lets_go(&self, d: DefId, args: Tys) -> bool {
-        self.can_be_lent_an_alloc(d, args)
-            && self.known_to_let_go((d, args), || {
-                let mut seen = vec![(d, args)];
-                let mut at = 0;
-                while let Some((d, args)) = seen.get(at).copied() {
-                    at += 1;
-                    let found = self.what_it_lets_go(d);
-                    if found.values.iter().any(|t| self.owns(self.mono(*t, args)) != Owns::Nothing) {
-                        return true;
-                    }
-                    for (callee, given) in &found.calls {
-                        let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
-                        let Some(next) = self.runs_in_place_of(*callee, given) else { continue };
-                        if !seen.contains(&next) && self.can_be_lent_an_alloc(next.0, next.1) {
-                            seen.push(next);
-                        }
-                    }
+        self.is_so(Question::LetsGo(d, args))
+    }
+    pub(crate) fn finds_it_lets_go(&self, d: DefId, args: Tys) -> bool {
+        if !self.can_be_lent_an_alloc(d, args) {
+            return false;
+        }
+        let mut seen = vec![(d, args)];
+        let mut at = 0;
+        while let Some((d, args)) = seen.get(at).copied() {
+            at += 1;
+            let found = self.what_it_lets_go(d);
+            if found.values.iter().any(|t| self.owns(self.mono(*t, args)) != Owns::Nothing) {
+                return true;
+            }
+            for (callee, given) in &found.calls {
+                let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
+                let Some(next) = self.runs_in_place_of(*callee, given) else { continue };
+                if !seen.contains(&next) && self.can_be_lent_an_alloc(next.0, next.1) {
+                    seen.push(next);
                 }
-                false
-            })
+            }
+        }
+        false
     }
     fn runs_in_place_of(&self, callee: DefId, args: Tys) -> Option<(DefId, Tys)> {
         if !self.p.traits.contains_key(&self.p.defs[callee].parent) {

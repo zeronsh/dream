@@ -134,11 +134,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_test = self.cx.p.defs[self.frames[self.fr].def].kind == DefKind::Test;
         for l in locals {
             let local = &self.body().locals[*l];
+            let ty = self.mono(local.ty);
+            if self.cx.owns(ty) == Owns::Nothing {
+                continue;
+            }
             let is_left = matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.homes_here().as_ref().as_ref().is_none_or(|h| h.is_left(*l));
             if !is_left || !is_test && self.frames[self.fr].info.lasting.contains(l.0 as usize) {
                 continue;
             }
-            let ty = self.mono(local.ty);
             if self.is_handed_on(*l, ty) {
                 continue;
             }
@@ -154,15 +157,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn is_freed_by_hand(&self, l: LocalId) -> bool {
-        let b = self.body();
-        b.exprs.iter().any(|x| match x.kind {
-            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => {
-                let frees = self.cx.p.defs[def].name.as_str() == "free" || self.cx.roles.manages.contains(&def);
-                frees && b.args[args].first().is_some_and(|a| crate::scan::root_local(b, a.value) == Some(l))
-            }
-            ExprKind::Intrinsic { op: Intrinsic::Dispose, args, .. } => b.expr_lists[args].iter().any(|a| crate::scan::root_local(b, *a) == Some(l)),
-            _ => false,
-        })
+        self.cx.freed_by_hand(self.frames[self.fr].def, self.body()).contains(l.0 as usize)
     }
     pub fn tell_kept_place(&mut self, e: ExprId, ty: Ty) {
         let place = if let ExprKind::Assign { place, .. } = self.kind(e) { place } else { e };

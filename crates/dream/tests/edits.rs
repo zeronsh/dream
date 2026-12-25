@@ -922,6 +922,37 @@ fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean
 }
 
 #[test]
+fn an_edit_of_a_small_function_does_not_lower_what_calls_it() {
+    const CALLERS: usize = 30;
+    let dir = fresh("edits-below-many");
+    let text = |leaf: &str| {
+        let mut text = format!("@noinline\nfn leaf(n: usize) -> usize\n    needs Alloc\n{{\n    {leaf}\n}}\n\n");
+        for k in 0..CALLERS {
+            let below = if k == 0 { "leaf".into() } else { format!("step{}", k - 1) };
+            text += &format!("@noinline\nfn step{k}(n: usize) -> usize\n    needs Alloc\n{{\n    var sum = 0usize\n    for i in 0..n {{\n        let names: Vec<String> = [\"{{i}}\", \"two\"]\n        sum += names.len + {below}(n)\n    }}\n    sum\n}}\n\n");
+        }
+        text + &format!("fn main()\n    needs Out\n{{\n    provide Alloc = Heap {{}}\n    Out.println(\"{{step{}(1)}}\")\n}}\n", CALLERS - 1)
+    };
+    let leaves = ["n * 2", "n * 3", "n * 5", "let names: Vec<String> = [\"{n}\"]\n    names.len", "let names: Vec<String> = [\"{n}\", \"three\"]\n    names.len", "n * 2"];
+    for how in [MODES[0], MODES[1]] {
+        for (i, leaf) in leaves.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text(leaf))]);
+            std::thread::sleep(Duration::from_millis(40));
+            let clean = build(&dir, how, "--no-cache", "clean");
+            let run = command(&COMPILER, &dir, &[how, &["main.dream", "--cache=store", "--time", "-o", "program"]].concat()).output().unwrap();
+            let told = String::from_utf8(run.stderr).unwrap();
+            assert!(clean.code == Some(0) && run.status.success(), "{told}{}", clean.describe());
+            assert!(std::fs::read(dir.join("program")).ok() == clean.program, "{how:?}, step {i}: the programs differ");
+            let lowered: Option<usize> = told.lines().find(|l| l.starts_with("lower ")).and_then(|l| l.split_whitespace().nth(3)?.parse().ok());
+            assert!(i == 0 || lowered.is_some_and(|n| n <= 3), "{how:?}, step {i}:\n{told}");
+            wait_for_new_states(&dir);
+        }
+        std::fs::remove_dir_all(dir.join("store")).unwrap();
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_warning_of_lowering_is_told_after_each_edit_and_only_what_was_edited_is_lowered_again() {
     let dir = fresh("edits-warnings-of-lowering");
     let text = "{top}struct Entry { name: String, number: u32 }\n\n@noinline\nfn line(n: usize) -> {line}\n\n@noinline\nfn shown<T: Display>(of: T) -> str\n    needs Alloc\n{\n    \"{of} shown\"\n}\n\n@noinline\nfn sunk(move all: Vec<Entry>) -> usize { all.len }\n\nfn lines(n: usize) -> Iter<usize>\n    needs Alloc\n{\n    for i in 0..n {\n        let names: Vec<String> = [\"{i}\", \"two\"]\n        yield names.len\n    }\n}\n\n@noinline\nfn other(n: usize) -> usize { {other} }\n\nfn main()\n    needs Out\n{\n    provide Alloc = {alloc} {}\n    var sum = 0usize\n    for n in lines(3) { sum += n }\n    Out.println(\"{line(sum)} {other(3)} {sunk([Entry { name: \"x\", number: 1 }])}\")\n    {more}\n}\n";

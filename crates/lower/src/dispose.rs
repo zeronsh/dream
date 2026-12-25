@@ -163,6 +163,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.note_path(root, &path, is_alive);
     }
     pub fn note_emptied(&mut self, pat: PatId) {
+        let f = &self.frames[self.fr];
+        if f.alive.is_empty() && f.parts.is_empty() && f.homes.as_ref().is_none_or(|h| h.follows_nothing()) {
+            return;
+        }
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return };
         for (root, path) in homes.emptied_by(pat) {

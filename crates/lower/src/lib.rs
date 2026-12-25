@@ -34,6 +34,7 @@ mod raw;
 mod hands;
 mod machine;
 mod names;
+mod notes;
 mod pat;
 mod points;
 mod refill;

@@ -1,5 +1,6 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Roles, Shared, StackNeeds, Tables};
 use crate::hands::Hands;
+use crate::notes::Asking;
 use crate::entry::{self, Compiled};
 use crate::{Lowered, Opts, Warnings, in_order, run_queue, warnings_of};
 use dream_obj::Target;
@@ -62,6 +63,7 @@ enum Dependent {
     Machine(Ty),
     Boxed(Ty),
     Constant(ConstKey),
+    Note(Asking),
 }
 
 pub(crate) struct Numbering {
@@ -77,6 +79,7 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     for shard in &shared.layouts {
         shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
     }
+    shared.notes.each(|reads, of| add(reads, Dependent::Note(of)));
     t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
     t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(&b.1, Dependent::Boxed(*ty)));
     shared.images.lock().unwrap().iter().for_each(|(k, i)| add(&i.1, Dependent::Constant(*k)));
@@ -127,9 +130,15 @@ fn on<'k>(dependents: &'k [(Read, Dependent)], changed: &'k [Read]) -> impl Iter
     })
 }
 
+fn with_news(cx: &Cx, dependents: &[(Read, Dependent)], mut changed: Vec<Read>) -> Vec<Read> {
+    let asking = |changed: &[Read]| on(dependents, changed).filter_map(|d| if let Dependent::Note(of) = d { Some(of) } else { None }).collect();
+    changed.extend(cx.news(&changed, asking));
+    changed
+}
+
 fn forget(cx: &Cx, d: Dependent) {
     match d {
-        Dependent::Unit(_) | Dependent::Interface(_) => {}
+        Dependent::Unit(_) | Dependent::Interface(_) | Dependent::Note(_) => {}
         Dependent::Layout(ty) => _ = cx.shared.layout_shard(ty).lock().unwrap().remove(&ty),
         Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
         Dependent::Boxed(ty) => _ = cx.t.boxed.lock().unwrap().remove(&ty),
@@ -254,6 +263,7 @@ impl Checked {
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
         let changed = with_summaries(&mut self.shared, p, target, reads)?;
         let cx = Cx::with(p, p, sources, opts, self.lang.again(p), Roles::of(p), self.shared, self.t);
+        let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
         cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
@@ -415,6 +425,7 @@ impl Kept {
         if calls_what_is_gone(&cx) || cx.lends_texts_anew(&changed) {
             return None;
         }
+        let changed = with_news(&cx, &self.dependents, changed);
         cx.omits.is_on = true;
         cx.omits.reached = self.reached.clone();
         let mut reached: FxHashSet<DefId> = FxHashSet::default();

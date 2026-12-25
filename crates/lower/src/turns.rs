@@ -1,12 +1,12 @@
 use crate::call::Operand;
 use crate::cx::{Cx, Returning};
 use crate::fx::*;
+use crate::notes::Question;
 use crate::names::{self, Undisturbed};
 use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
 use dream_sema::resolve;
-use crate::lent::LetGo;
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
@@ -105,37 +105,27 @@ pub struct Turns<'a> {
     regions: Box<dyn Regions + 'a>,
     ends: Cached<(DefId, ExprId, Leaving), bool>,
     inside: Kept<Option<Homes>, (DefId, ExprId)>,
-    tidy: Cached<(DefId, bool), bool>,
-    habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
     homes_when_lent: Kept<Option<Homes>>,
-    lets_go: Kept<LetGo>,
-    letting: Cached<(DefId, Tys), bool>,
     names: Kept<Undisturbed>,
     copied_before: Kept<BitSet>,
-    paths: Kept<Paths, Code>,
-    waits: Cached<Code, bool>,
-    paths_of_texts: Kept<Paths, Code>,
-    paths_of_hands: Kept<Paths, Code>,
     keeps_by_hand: Cached<DefId, bool>,
-    some_keep_by_hand: Cached<(), bool>,
-    kept_by_hand: Cached<Code, bool>,
-    lends: Cached<Code, bool>,
     owns: Cached<Ty, Owns>,
+    freed_by_hand: Kept<BitSet>,
 }
 
-type Code = (DefId, Option<u32>);
+pub(crate) type Code = (DefId, Option<u32>);
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Asked {
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum Asked {
     #[default]
     Waits,
     Lends,
     Keeps,
 }
 
-#[derive(Default)]
-struct Paths {
+#[derive(Default, PartialEq)]
+pub(crate) struct Paths {
     asked: Asked,
     does: bool,
     calls: Vec<Code>,
@@ -149,8 +139,8 @@ impl Paths {
     }
 }
 
-#[derive(Default)]
-struct Habits {
+#[derive(Default, PartialEq)]
+pub(crate) struct Habits {
     leaves: bool,
     calls: Vec<DefId>,
 }
@@ -159,7 +149,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), lets_go: Mutex::default(), letting: Mutex::default(), names: Mutex::default(), copied_before: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_texts: Mutex::default(), paths_of_hands: Mutex::default(), keeps_by_hand: Mutex::default(), some_keep_by_hand: Mutex::default(), kept_by_hand: Mutex::default(), lends: Mutex::default(), owns: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), copied_before: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), freed_by_hand: Mutex::default() }
     }
 }
 
@@ -272,6 +262,22 @@ impl<'a> Cx<'a> {
         cached(&self.turns.ends, (def, e, when), || self.turns.regions.ends_with(def, e, when))
     }
 
+    pub fn freed_by_hand(&self, d: DefId, b: &Body) -> Arc<BitSet> {
+        once_for(&self.turns.freed_by_hand, d, || {
+            let mut found = BitSet::default();
+            let mut note = |e: ExprId| _ = crate::scan::root_local(b, e).map(|l| found.insert(l.0 as usize));
+            for x in &b.exprs.raw {
+                match x.kind {
+                    ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.p.defs[def].name.as_str() == "free" || self.roles.manages.contains(&def) => {
+                        b.args[args].first().into_iter().for_each(|a| note(a.value));
+                    }
+                    ExprKind::Intrinsic { op: Intrinsic::Dispose, args, .. } => b.expr_lists[args].iter().for_each(|a| note(*a)),
+                    _ => {}
+                }
+            }
+            found
+        })
+    }
     fn homes_within(&self, def: DefId, e: ExprId) -> Arc<Option<Homes>> {
         once_for(&self.turns.inside, (def, e), || self.turns.regions.homes_within(def, e))
     }
@@ -403,45 +409,35 @@ impl<'a> Cx<'a> {
     pub fn homes_with_a_lent_alloc(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes_when_lent, d, || self.turns.regions.homes_with_a_lent_alloc(d))
     }
-    pub fn what_it_lets_go(&self, d: DefId) -> Arc<LetGo> {
-        once_for(&self.turns.lets_go, d, || self.find_what_it_lets_go(d))
-    }
-    pub fn known_to_let_go(&self, of: (DefId, Tys), find: impl FnOnce() -> bool) -> bool {
-        cached(&self.turns.letting, of, find)
-    }
 
-    fn habits(&self, d: DefId) -> Arc<Habits> {
-        once_for(&self.turns.habits, d, || {
-            let needs_alloc = self.p.fns.get(&d).is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)));
-            match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !scan::is_by_hand(b)) {
-                Some(b) => self.leaves(b, self.info(d), b.value.0, true, &mut AsWritten),
-                None => Habits::default(),
-            }
-        })
+    pub(crate) fn find_habits(&self, d: DefId) -> Habits {
+        let needs_alloc = self.p.fns.get(&d).is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)));
+        match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !scan::is_by_hand(b)) {
+            Some(b) => self.leaves(b, self.info(d), b.value.0, true, &mut AsWritten),
+            None => Habits::default(),
+        }
     }
-    fn cleans_up(&self, d: DefId) -> bool {
+    pub(crate) fn finds_it_cleans_up(&self, d: DefId) -> bool {
         let Some(b) = self.bodies.body(d) else { return true };
         self.owns(self.p.sig(d).ret) == Owns::Nothing && self.info(d).yields == 0 && self.ends_with(d, b.value.0, Leaving::Anyhow)
     }
-    fn is_tidy(&self, d: DefId, marks: bool) -> bool {
-        cached(&self.turns.tidy, (d, marks), || {
-            let (mut seen, mut work) = (vec![d], vec![d]);
-            while let Some(d) = work.pop() {
-                let h = self.habits(d);
-                if (h.leaves || !h.calls.is_empty()) && !(marks && self.cleans_up(d)) {
-                    if h.leaves {
-                        return false;
-                    }
-                    for c in &h.calls {
-                        if !seen.contains(c) {
-                            seen.push(*c);
-                            work.push(*c);
-                        }
+    pub(crate) fn finds_it_tidy(&self, d: DefId, marks: bool) -> bool {
+        let (mut seen, mut work) = (vec![d], vec![d]);
+        while let Some(d) = work.pop() {
+            let h = self.habits(d);
+            if (h.leaves || !h.calls.is_empty()) && !(marks && self.is_so(Question::CleansUp(d))) {
+                if h.leaves {
+                    return false;
+                }
+                for c in &h.calls {
+                    if !seen.contains(c) {
+                        seen.push(*c);
+                        work.push(*c);
                     }
                 }
             }
-            true
-        })
+        }
+        true
     }
 
     fn method_paths(&self, method: DefId, args: Tys, out: &mut Paths) {
@@ -452,6 +448,7 @@ impl<'a> Cx<'a> {
             _ => args,
         };
         if let Some((d, _)) = resolve::resolve_method(p, method, args) {
+            self.p.changeable.note(d);
             return out.to((d, None));
         }
         out.to((method, None));
@@ -533,68 +530,44 @@ impl<'a> Cx<'a> {
         }
         scan::children(b, e, &mut |x| self.paths_at(b, x, is_std, at, out));
     }
-    fn paths(&self, code: Code, asked: Asked) -> Arc<Paths> {
-        let known = match asked {
-            Asked::Waits => &self.turns.paths,
-            Asked::Lends => &self.turns.paths_of_texts,
-            Asked::Keeps => &self.turns.paths_of_hands,
-        };
-        once_for(known, code, || {
-            let mut out = Paths { asked, ..Paths::default() };
-            let (d, closure) = code;
-            if asked == Asked::Waits && self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
-                return out;
+    pub(crate) fn find_paths(&self, code: Code, asked: Asked) -> Paths {
+        let mut out = Paths { asked, ..Paths::default() };
+        let (d, closure) = code;
+        if asked == Asked::Waits && self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
+            return out;
+        }
+        if asked == Asked::Keeps && self.keeps_by_hand(d) {
+            return Paths { does: true, ..out };
+        }
+        if let Some(b) = self.bodies.body(d) {
+            let root = closure.map_or(b.value.0, |id| b.closures.get(ClosureId(id)).map_or(ExprId::NONE, |c| c.body));
+            if root.is_some() {
+                self.paths_at(b, root, self.p.is_std(d), &mut AsWritten, &mut out);
             }
-            if let Some(b) = self.bodies.body(d) {
-                let root = closure.map_or(b.value.0, |id| b.closures[ClosureId(id)].body);
-                if root.is_some() {
-                    self.paths_at(b, root, self.p.is_std(d), &mut AsWritten, &mut out);
-                }
-            }
-            out
-        })
+        }
+        out
     }
-    fn may_wait(&self, code: Code) -> bool {
-        cached(&self.turns.waits, code, || {
-            let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
-            while let Some(code) = work.pop() {
-                if seen.insert(code) {
-                    let next = self.paths(code, Asked::Waits);
-                    if next.does {
-                        return true;
-                    }
-                    work.extend_from_slice(&next.calls);
-                }
+    pub(crate) fn finds_a_way(&self, asked: Asked, code: Code) -> bool {
+        let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
+        while let Some(code) = work.pop() {
+            if asked == Asked::Lends && self.is_start(code.0) {
+                return true;
             }
-            false
-        })
-    }
-
-    fn may_keep(&self, code: Code) -> bool {
-        cached(&self.turns.kept_by_hand, code, || {
-            let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
-            while let Some(code) = work.pop() {
-                if code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
-                    continue;
-                }
-                if self.keeps_by_hand(code.0) {
-                    return true;
-                }
-                let next = self.paths(code, Asked::Keeps);
-                if next.does {
-                    return true;
-                }
-                work.extend_from_slice(&next.calls);
+            if asked != Asked::Waits && code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
+                continue;
             }
-            false
-        })
+            let next = self.paths(code, asked);
+            if next.does {
+                return true;
+            }
+            work.extend_from_slice(&next.calls);
+        }
+        false
     }
-    fn some_keep_by_hand(&self) -> bool {
-        cached(&self.turns.some_keep_by_hand, (), || {
-            let p = self.p;
-            let all = p.fns.iter_from(p.library.fns).map(|f| *f.0).chain(p.tests.iter().copied());
-            all.filter(|d| p.may_keep_by_hand(*d)).any(|d| self.keeps_by_hand(d))
-        })
+    pub(crate) fn finds_some_that_keep(&self) -> bool {
+        let p = self.p;
+        let all = p.fns.iter_from(p.library.fns).map(|f| *f.0).chain(p.tests.iter().copied());
+        all.filter(|d| p.may_keep_by_hand(*d)).any(|d| self.keeps_by_hand(d))
     }
     fn keeps_by_hand(&self, d: DefId) -> bool {
         self.p.may_keep_by_hand(d) && cached(&self.turns.keeps_by_hand, d, || self.bodies.body(d).is_some_and(|b| {
@@ -714,26 +687,6 @@ impl<'a> Cx<'a> {
         all.sort_unstable();
         all
     }
-    fn may_lend(&self, code: Code) -> bool {
-        cached(&self.turns.lends, code, || {
-            let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
-            while let Some(code) = work.pop() {
-                if self.is_start(code.0) {
-                    return true;
-                }
-                if code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
-                    continue;
-                }
-                let next = self.paths(code, Asked::Lends);
-                if next.does {
-                    return true;
-                }
-                work.extend_from_slice(&next.calls);
-            }
-            false
-        })
-    }
-
     fn leaves(&self, b: &Body, info: &scan::Info, block: ExprId, returns: bool, at: &mut dyn Instance) -> Habits {
         let mut kept = BitSet::default();
         if returns {
@@ -1097,12 +1050,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn may_keep_by_hand(&mut self, e: ExprId) -> bool {
         let (cx, def) = (self.cx, self.frames[self.fr].def);
-        if !cx.some_keep_by_hand() {
+        if !cx.is_so(Question::SomeKeep) {
             return false;
         }
         let mut out = Paths { asked: Asked::Keeps, ..Paths::default() };
         cx.paths_at(self.body(), e, false, self, &mut out);
-        cx.keeps_by_hand(def) || out.does || out.calls.into_iter().any(|c| cx.may_keep(c))
+        cx.keeps_by_hand(def) || out.does || out.calls.into_iter().any(|c| cx.is_so(Question::Does(Asked::Keeps, c)))
     }
     fn gives_back_what_came_in(&mut self, e: ExprId) -> bool {
         let (cx, b, def) = (self.cx, self.body(), self.frames[self.fr].def);
@@ -1150,7 +1103,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn leaves_garbage(&mut self, e: ExprId, marks: bool) -> bool {
         let (cx, b, info) = (self.cx, self.body(), self.frames[self.fr].info);
         let found = cx.leaves(b, info, e, false, self);
-        found.leaves || found.calls.iter().any(|d| !cx.is_tidy(*d, marks))
+        found.leaves || found.calls.iter().any(|d| !cx.is_so(Question::IsTidy(*d, marks)))
     }
 
     fn runs_quietly(&mut self, e: ExprId) -> Option<When> {
@@ -1209,7 +1162,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn waits(&mut self, b: &Body, e: ExprId) -> bool {
         let (cx, mut out) = (self.cx, Paths::default());
         cx.paths_at(b, e, cx.p.is_std(self.frames[self.fr].def), self, &mut out);
-        out.does || out.calls.into_iter().any(|c| cx.may_wait(c))
+        out.does || out.calls.into_iter().any(|c| cx.is_so(Question::Does(Asked::Waits, c)))
     }
     pub fn lends_texts(&mut self, e: ExprId) -> bool {
         let cx = self.cx;
@@ -1218,6 +1171,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let mut out = Paths { asked: Asked::Lends, ..Paths::default() };
         cx.paths_at(self.body(), e, false, self, &mut out);
-        out.does || out.calls.into_iter().any(|c| cx.may_lend(c)) || cx.called_by_others().iter().any(|d| cx.may_lend((*d, None)))
+        out.does || out.calls.into_iter().any(|c| cx.is_so(Question::Does(Asked::Lends, c))) || cx.called_by_others().iter().any(|d| cx.is_so(Question::Does(Asked::Lends, (*d, None))))
     }
 }

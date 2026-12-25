@@ -40,6 +40,7 @@ pub struct Spot {
     pub next: Block,
     end: Block,
     pub becomes: Block,
+    homes: u32,
 }
 #[derive(Clone, Copy)]
 pub struct Fate {
@@ -57,9 +58,10 @@ pub struct Room {
     late: Vec<(InstId, InstId)>,
     moved: Vec<(Value, Value)>,
     targets: Vec<(i64, Target)>,
+    bound: Vec<u32>,
 }
 thread_local!(static ROOM: RefCell<Room> = const {
-    RefCell::new(Room { real: vec![], fates: vec![], spots: vec![], edges: vec![], order: vec![], work: vec![], late: vec![], moved: vec![], targets: vec![] })
+    RefCell::new(Room { real: vec![], fates: vec![], spots: vec![], edges: vec![], order: vec![], work: vec![], late: vec![], moved: vec![], targets: vec![], bound: vec![] })
 });
 
 thread_local!(static AGAIN: RefCell<Again> = RefCell::default());
@@ -134,7 +136,7 @@ impl Room {
 
     fn find_blocks(&mut self, f: &Function) {
         self.spots.clear();
-        self.spots.resize(f.blocks.len(), Spot { edges: NOWHERE, reached: false, absorbed: false, next: Block::NONE, end: Block::NONE, becomes: Block::NONE });
+        self.spots.resize(f.blocks.len(), Spot { edges: NOWHERE, reached: false, absorbed: false, next: Block::NONE, end: Block::NONE, becomes: Block::NONE, homes: NOWHERE });
         self.edges.clear();
         self.order.clear();
         self.order.push(Function::ENTRY);
@@ -235,6 +237,14 @@ pub fn finish_with(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut
     ROOM.with_borrow_mut(|room| tidy(room, f, forward, tracked, homes, choices, record))
 }
 
+fn settle_homes(homes: &mut [crate::homes::Home], bound: &[u32], mut at: u32, before: u32, now: (Block, u32)) -> u32 {
+    while at != NOWHERE && homes[at as usize].since.1 <= before {
+        homes[at as usize].since = now;
+        at = bound[at as usize];
+    }
+    at
+}
+
 fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>, choices: Option<Choices>, mut record: Option<&mut Record>) -> Function {
     skip_empty(&mut f, tracked);
     room.follow(forward, f.values.len());
@@ -283,9 +293,15 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
     if let Some(r) = &record {
         r.made.terms.iter().for_each(|(b, at)| ends[b.0 as usize] = *at);
     }
-    let mut bound: FxHashMap<Block, Vec<usize>> = FxHashMap::default();
-    if let Some(r) = &record {
-        r.homes.iter().enumerate().for_each(|(k, h)| bound.entry(h.since.0).or_default().push(k));
+    room.bound.clear();
+    if let Some(r) = &mut record {
+        room.bound.resize(r.homes.len(), NOWHERE);
+        for (k, h) in r.homes.iter_mut().enumerate().rev() {
+            match room.spots.get_mut(h.since.0.0 as usize) {
+                Some(s) if s.reached => room.bound[k] = std::mem::replace(&mut s.homes, k as u32),
+                _ => h.since = (Block::NONE, 0),
+            }
+        }
     }
     room.late.clear();
     room.moved.clear();
@@ -296,13 +312,12 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
         }
         let mut c = Block(i);
         loop {
-            let homes = bound.remove(&c).unwrap_or_default();
-            let mut next = homes.iter().copied().peekable();
+            let mut home = room.spots[c.0 as usize].homes;
             for (k, i) in f.blocks[c].insts.iter().enumerate() {
-                if let Some(r) = &mut record {
-                    while let Some(h) = next.next_if(|h| r.homes[*h].since.1 as usize <= k) {
-                        r.homes[h].since = (nb, out.blocks[nb].insts.len() as u32);
-                    }
+                if home != NOWHERE
+                    && let Some(r) = &mut record
+                {
+                    home = settle_homes(&mut r.homes, &room.bound, home, k as u32, (nb, out.blocks[nb].insts.len() as u32));
                 }
                 let node = &f.insts[*i];
                 let keep = node.op.has_effect() || node.results().any(|v| room.fates[v.0 as usize].live);
@@ -325,7 +340,7 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
                 }
             }
             if let Some(r) = &mut record {
-                next.for_each(|h| r.homes[h].since = (nb, out.blocks[nb].insts.len() as u32));
+                settle_homes(&mut r.homes, &room.bound, home, u32::MAX, (nb, out.blocks[nb].insts.len() as u32));
             }
             let next = room.spots[c.0 as usize].next;
             if next.is_none() {
@@ -351,9 +366,6 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
             r.terms.push(ends[c.0 as usize]);
         }
         nb.0 += 1;
-    }
-    if let Some(r) = &mut record {
-        bound.values().flatten().for_each(|h| r.homes[*h].since = (Block::NONE, 0));
     }
     settle_moved(room);
     for k in 0..room.late.len() {

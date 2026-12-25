@@ -152,6 +152,7 @@ pub struct Shared {
     pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub images: Mutex<FxHashMap<ConstKey, (Image, Arc<Reads>)>>,
+    pub(crate) notes: crate::notes::Notes,
 }
 
 #[derive(Clone, Default)]
@@ -268,7 +269,7 @@ pub enum Word {
 
 fn companions(p: &Program) -> BitSet {
     let mut named = BitSet::default();
-    p.fns.values().flat_map(|s| &s.only_with).for_each(|d| _ = named.insert(d.0 as usize));
+    p.companions().for_each(|d| _ = named.insert(d.0 as usize));
     named
 }
 
@@ -321,13 +322,20 @@ pub(crate) struct Roles {
 }
 impl Roles {
     pub fn of(p: &Program) -> Arc<Roles> {
-        let is_managing = |name: &str| ["_freeing", ".drop", ".dispose", "dispose_apart"].iter().any(|end| name.ends_with(end));
-        let ending = |fits: &dyn Fn(&str) -> bool| p.lang.items.iter().filter(|(name, _)| fits(name.as_str())).map(|x| *x.1).collect::<Vec<_>>();
-        Arc::new(Roles {
-            freeing: p.lang.items.iter().filter_map(|(name, d)| Some((p.lang.get(name.as_str().strip_suffix("_freeing")?)?, *d))).collect(),
-            empties_by_and_by: ending(&|name| name.ends_with(".into_iter")),
-            manages: [ending(&is_managing), p.gives_back.values().copied().collect()].concat(),
-        })
+        let mut roles = Roles { freeing: FxHashMap::default(), empties_by_and_by: vec![], manages: vec![] };
+        for (name, d) in &p.lang.items {
+            let name = name.as_str();
+            if let Some(freed) = name.strip_suffix("_freeing") {
+                roles.freeing.extend(p.lang.get(freed).map(|freed| (freed, *d)));
+                roles.manages.push(*d);
+            } else if [".drop", ".dispose", "dispose_apart"].iter().any(|end| name.ends_with(end)) {
+                roles.manages.push(*d);
+            } else if name.ends_with(".into_iter") {
+                roles.empties_by_and_by.push(*d);
+            }
+        }
+        roles.manages.extend(p.gives_back.values());
+        Arc::new(roles)
     }
 }
 
@@ -368,6 +376,7 @@ impl<'a> Cx<'a> {
             hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
             images: Mutex::default(),
+            notes: Default::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())
     }
@@ -517,6 +526,9 @@ impl<'a> Cx<'a> {
     }
     pub fn inst_count(&self) -> usize {
         self.t.table.read().unwrap().len()
+    }
+    pub(crate) fn is_child(&self) -> bool {
+        self.is_child
     }
     pub(crate) fn leaves_out(&self, key: &InstKey) -> bool {
         self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d)))

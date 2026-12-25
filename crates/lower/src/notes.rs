@@ -1,0 +1,143 @@
+use crate::cx::Cx;
+use crate::lent::LetGo;
+use crate::turns::{Asked, Code, Habits, Paths};
+use dream_base::{FxHashMap, FxHashSet};
+use dream_thir::reads::{Read, Reads, note, separately};
+use dream_thir::{DefId, Tys};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Question {
+    Ways(Asked, Code),
+    Habits(DefId),
+    CleansUp(DefId),
+    LetGo(DefId),
+    SomeKeep,
+    Does(Asked, Code),
+    IsTidy(DefId, bool),
+    LetsGo(DefId, Tys),
+}
+#[derive(Clone, PartialEq)]
+pub(crate) enum Answer {
+    Yes(bool),
+    Ways(Arc<Paths>),
+    Habits(Arc<Habits>),
+    LetGo(Arc<LetGo>),
+}
+impl Answer {
+    fn is_yes(&self) -> bool {
+        matches!(self, Answer::Yes(true))
+    }
+}
+
+pub(crate) type Asking = (bool, Question);
+
+struct Noted {
+    number: u32,
+    known: Option<(Answer, Reads)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Notes(Mutex<FxHashMap<Asking, Noted>>);
+
+impl Notes {
+    fn answer(&self, of: &Asking) -> Option<Answer> {
+        let all = self.0.lock().unwrap();
+        let n = all.get(of)?;
+        let (answer, reads) = n.known.as_ref()?;
+        if !reads.is_empty() {
+            note(Read::note(n.number));
+        }
+        Some(answer.clone())
+    }
+    fn put(&self, of: Asking, (answer, reads): (Answer, Reads)) -> Answer {
+        let mut all = self.0.lock().unwrap();
+        let number = all.len() as u32;
+        let n = all.entry(of).or_insert(Noted { number, known: None });
+        let (answer, reads) = n.known.get_or_insert((answer, reads));
+        if !reads.is_empty() {
+            note(Read::note(n.number));
+        }
+        answer.clone()
+    }
+    pub fn each(&self, mut see: impl FnMut(&[Read], Asking)) {
+        self.0.lock().unwrap().iter().for_each(|(of, n)| n.known.iter().for_each(|k| see(&k.1, *of)));
+    }
+    fn take(&self, of: &Asking) -> Option<(Read, (Answer, Reads))> {
+        let mut all = self.0.lock().unwrap();
+        let n = all.get_mut(of)?;
+        Some((Read::note(n.number), n.known.take()?))
+    }
+}
+
+impl Cx<'_> {
+    fn ask(&self, q: Question) -> Answer {
+        let of = (self.is_child(), q);
+        self.shared.notes.answer(&of).unwrap_or_else(|| self.shared.notes.put(of, separately(|| self.find(q))))
+    }
+    fn find(&self, q: Question) -> Answer {
+        match q {
+            Question::Ways(asked, code) => Answer::Ways(Arc::new(self.find_paths(code, asked))),
+            Question::Habits(d) => Answer::Habits(Arc::new(self.find_habits(d))),
+            Question::LetGo(d) => Answer::LetGo(Arc::new(self.find_what_it_lets_go(d))),
+            Question::CleansUp(d) => Answer::Yes(self.finds_it_cleans_up(d)),
+            Question::SomeKeep => Answer::Yes(self.finds_some_that_keep()),
+            Question::Does(asked, code) => Answer::Yes(self.finds_a_way(asked, code)),
+            Question::IsTidy(d, marks) => Answer::Yes(self.finds_it_tidy(d, marks)),
+            Question::LetsGo(d, args) => Answer::Yes(self.finds_it_lets_go(d, args)),
+        }
+    }
+    pub(crate) fn is_so(&self, q: Question) -> bool {
+        self.ask(q).is_yes()
+    }
+    pub(crate) fn paths(&self, code: Code, asked: Asked) -> Arc<Paths> {
+        let Answer::Ways(found) = self.ask(Question::Ways(asked, code)) else { unreachable!() };
+        found
+    }
+    pub(crate) fn habits(&self, d: DefId) -> Arc<Habits> {
+        let Answer::Habits(found) = self.ask(Question::Habits(d)) else { unreachable!() };
+        found
+    }
+    pub(crate) fn what_it_lets_go(&self, d: DefId) -> Arc<LetGo> {
+        let Answer::LetGo(found) = self.ask(Question::LetGo(d)) else { unreachable!() };
+        found
+    }
+
+    pub(crate) fn news(&self, changed: &[Read], on: impl Fn(&[Read]) -> Vec<Asking>) -> Vec<Read> {
+        let mut seen: FxHashSet<Asking> = FxHashSet::default();
+        let mut open: FxHashMap<Read, (Asking, Reads, Answer)> = FxHashMap::default();
+        let (mut front, mut work) = (changed.to_vec(), vec![]);
+        while !front.is_empty() {
+            let touched: Vec<Asking> = on(&front).into_iter().filter(|a| seen.insert(*a)).collect();
+            front.clear();
+            for of in touched {
+                let Some((number, (answer, reads))) = self.shared.notes.take(&of) else { continue };
+                open.insert(number, (of, reads, answer));
+                front.push(number);
+            }
+            work.extend_from_slice(&front);
+        }
+        let mut differ: FxHashSet<Read> = changed.iter().copied().collect();
+        while let Some(number) = work.pop() {
+            let Some((_, reads, _)) = open.get(&number) else { continue };
+            let below = reads.iter().filter(|r| **r != number && open.contains_key(r)).copied();
+            let before = work.len();
+            work.push(number);
+            work.extend(below);
+            if work.len() > before + 1 {
+                continue;
+            }
+            work.pop();
+            let (of, reads, answer) = open.remove(&number).unwrap();
+            if of.0 {
+                differ.insert(number);
+            } else if !reads.iter().any(|r| differ.contains(r)) {
+                self.shared.notes.put(of, (answer, reads));
+            } else if self.ask(of.1) != answer {
+                differ.insert(number);
+            }
+        }
+        changed.iter().for_each(|r| _ = differ.remove(r));
+        differ.into_iter().collect()
+    }
+}
