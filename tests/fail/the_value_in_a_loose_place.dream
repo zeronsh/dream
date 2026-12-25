@@ -1,0 +1,11 @@
+use std.mem.Loose
+
+fn main()
+    needs Out
+{
+    var pair = Loose.of([1u64, 2])
+    let one = Loose.of(7u32)
+    Out.println("{pair.held[1]} {one.held}")
+    pair.held[0] = 3
+    Out.println("{pair.get()[1]} {one.get()}")
+}
