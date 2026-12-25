@@ -1,8 +1,9 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_change, blank, card_call, card_early, card_made, int_to_ptr, mut_slice_from_raw, on_card, size_of, slice_from_raw,
-    slice_ptr, str_bytes, str_from_bytes, trap_elsewhere
+    addr_of, addr_of_mut, atomic_change, blank, card_call, card_early, card_made, int_to_ptr,
+    mut_slice_from_raw, on_card, size_of, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
+    trap_elsewhere
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
 use std.mem.{Plain, dangling}
@@ -175,7 +176,10 @@ impl<const N: usize> Lane<N> {
         let len = values.len as u32
         let first = self.run *% each
         let some = if self.run > len / each { 0 } else { (len -% first).min(each) }
-        slice_from_raw(slice_ptr(values).add(if on_card() || some > 0 { first as usize } else { 0 }), some as usize)
+        slice_from_raw(
+            slice_ptr(values).add(if on_card() || some > 0 { first as usize } else { 0 }),
+            some as usize
+        )
     }
 }
 
@@ -297,7 +301,12 @@ impl<const N: usize> Group<N> {
     }
     @inline
     @parallel
-    pub fn scan<T: Plain>(self, parts: Lanes<T, N>, first: T, join: fn(T, T) -> T) -> (Lanes<T, N>, T)
+    pub fn scan<T: Plain>(
+        self,
+        parts: Lanes<T, N>,
+        first: T,
+        join: fn(T, T) -> T
+    ) -> (Lanes<T, N>, T)
         requires N > 0
     {
         var all: [T; N] = blank()
@@ -312,11 +321,20 @@ impl<const N: usize> Group<N> {
             var step = 1usize
             while step < N {
                 start()
-                if me & step != 0 { place.add(me).store(join(place.add((me | step -% 1) -% step).load(), place.add(me).load())) }
+                if me & step != 0 {
+                    place
+                        .add(me)
+                        .store(join(
+                            place.add((me | step -% 1) -% step).load(),
+                            place.add(me).load()
+                        ))
+                }
                 meet()
                 step *= 2
             }
-            addr_of_mut(mut all).cast<T>().store(if me == 0 { first } else { join(first, place.add(me -% 1).load()) })
+            addr_of_mut(mut all).cast<T>().store(
+                if me == 0 { first } else { join(first, place.add(me -% 1).load()) }
+            )
             sum = join(first, place.add(N - 1).load())
         } else {
             for k in 0..N {
@@ -342,7 +360,10 @@ impl<const N: usize> Group<N> {
     }
     @inline
     @parallel
-    pub fn deal<T: Plain + Default, const M: usize>(self, run: fn(Lane<N>, Scatter<T>)) -> Shared<T, M> {
+    pub fn deal<T: Plain + Default, const M: usize>(
+        self,
+        run: fn(Lane<N>, Scatter<T>)
+    ) -> Shared<T, M> {
         if on_card() {
             let first = room<T, M>()
             var k = self.own.all.index as usize
@@ -505,7 +526,9 @@ pub struct Place {
 
 impl Place {
     @raw
-    pub fn on_card(first: usize, bytes: usize, owner: usize = 0) -> Place { Place { holder: Card, first, bytes, owner } }
+    pub fn on_card(first: usize, bytes: usize, owner: usize = 0) -> Place {
+        Place { holder: Card, first, bytes, owner }
+    }
 }
 
 @raw
@@ -748,7 +771,10 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     }
     if is_ours(ty, "Scatter") {
         if !(p.mode is Read) {
-            fail wrong("a `Scatter` is changed through its method `put`: take it without `mut`", p.span)
+            fail wrong(
+                "a `Scatter` is changed through its method `put`: take it without `mut`",
+                p.span
+            )
         }
         if !is_kernel { fail wrong("only a `@shader.kernel` changes what lies in buffers", p.span) }
         let of = ty.args[0]
@@ -911,10 +937,14 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     var passed: Vec<Code> = []
     let is_grouped = item.params.iter().any(|p| is_ours(p.ty.unwrap(), "Group"))
     let first = if is_grouped { quote { lane: u32, group: u32 } } else { quote { index: u32 } }
-    let unused = if is_grouped { quote {
-        if lane >= $(Code.int(group as i64)) { return }
-        if group >= g.count / $(Code.int(group as i64)) + min(g.count % $(Code.int(group as i64)), 1) { return }
-    } } else { quote { if index >= g.count { return } } }
+    let unused = if is_grouped {
+        quote {
+            if lane >= $(Code.int(group as i64)) { return }
+            if group >= g.count / $(Code.int(group as i64)) + min(g.count % $(Code.int(group as i64)), 1) { return }
+        }
+    } else {
+        quote { if index >= g.count { return } }
+    }
     let whole_groups = if is_grouped {
         quote { count.div_ceil($(Code.int(group as i64))) * $(Code.int(group as i64)) }
     } else {
@@ -927,13 +957,19 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         }
         if is_ours(p.ty.unwrap(), "Group") {
             if p.ty.unwrap().args[0].text != size.text {
-                fail wrong("`@shader.kernel({size.text})` starts {size.text} runs together, and this is a group of {p.ty.unwrap().args[0].text}", p.span)
+                fail wrong(
+                    "`@shader.kernel({size.text})` starts {size.text} runs together, and this is a group of {p.ty.unwrap().args[0].text}",
+                    p.span
+                )
             }
             passed.push(quote { own_group<$(Code.int(group as i64))>(group, g.count, lane) })
             continue
         }
         if is_grouped && p.mode is Mut {
-            fail wrong("the runs of a `Group` go through a kernel together, so none has places of its own: take `Scatter<T>` and say where each value goes", p.span)
+            fail wrong(
+                "the runs of a `Group` go through a kernel together, so none has places of its own: take `Scatter<T>` and say where each value goes",
+                p.span
+            )
         }
         let part = part_of(p, i, true)?
         passed.push(part.passed)

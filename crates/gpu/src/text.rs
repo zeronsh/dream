@@ -34,6 +34,7 @@ struct Writer<'a> {
     needs_quotients: bool,
     takes_halves: bool,
     puts_bytes: bool,
+    turns: Vec<&'static str>,
     hides_numbers: bool,
     depth: usize,
     rounds: FxHashMap<Block, Round>,
@@ -65,7 +66,7 @@ pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
             next += 1;
         }
     }
-    let mut w = Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, needs_product: false, needs_odd: false, needs_never: false, needs_quotients: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
+    let mut w = Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, needs_product: false, needs_odd: false, needs_never: false, needs_quotients: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), turns: vec![], hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
     w.body()?;
     let body = std::mem::take(&mut w.out);
     w.head(name);

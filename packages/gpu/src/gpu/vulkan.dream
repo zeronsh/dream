@@ -12,7 +12,8 @@ use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.shader.{Blend, Shape}
 use std.shader.{
-    Colors, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at, trouble_of, word_at
+    Colors, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at, trouble_of,
+    word_at
 }
 use std.sync.Confined
 use gpu.vk.{
@@ -97,6 +98,7 @@ const MOST_LOOSE: usize = 64
 const NEVER_WRITTEN: u32 = 24
 const POINTS_INTO: u32 = 65
 const STORES_AT_ONCE: u32 = 228
+const MOST_GROUPS: usize = 65535
 
 const STAGES: u32 =
     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT
@@ -221,8 +223,11 @@ struct Upload {
 
 impl Upload {
     fn meets(self, other: Upload) -> bool {
-        self.image.at == other.image.at && self.x < other.x + other.width &&
-            other.x < self.x + self.width && self.y < other.y + other.height && other.y < self.y + self.height
+        self.image.at == other.image.at &&
+            self.x < other.x + other.width &&
+            other.x < self.x + self.width &&
+            self.y < other.y + other.height &&
+            other.y < self.y + self.height
     }
 }
 
@@ -2057,7 +2062,14 @@ impl Commands {
         calls.vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
         calls.vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(area)))
         let Commands { gpu, slot, .. } = move self
-        Pass { commands: Commands { gpu, slot, picture }, given: Given {}, width, height, format, into }
+        Pass {
+            commands: Commands { gpu, slot, picture },
+            given: Given {},
+            width,
+            height,
+            format,
+            into
+        }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
@@ -2365,7 +2377,9 @@ fn give_all<G>(
         if places[i].holder is Card { belongs(places[i].owner, core) }
         let bytes = max(places[i].bytes, places[i].items.len)
         let most = look(core).can.most_bytes
-        if bytes > most { panic("this graphics card reads buffers of up to {most} bytes, not of {bytes}") }
+        if bytes > most {
+            panic("this graphics card reads buffers of up to {most} bytes, not of {bytes}")
+        }
         given.buffers[side * 4 + i] = match places[i].holder {
             Card => VkDescriptorBufferInfo {
                 buffer: VkBuffer { at: places[i].first as u64 },
@@ -2380,7 +2394,8 @@ fn give_all<G>(
     }
     if facts[2] != 255 {
         let at = facts[2] as usize
-        given.buffers[if at < PLACES { at } else { at - ROOMS_FROM + PLACES }] = watch(core, slot, shader)
+        given.buffers[if at < PLACES { at } else { at - ROOMS_FROM + PLACES }] =
+            watch(core, slot, shader)
     }
     if facts[1] == 255 { return }
     let bytes = shader.read_of(bytes_at(addr_of(values)))
@@ -2540,21 +2555,25 @@ fn few_enough(vertices: usize, copies: usize) {
 }
 
 fn not_drawn_into(given: Given, into: VkImageView) {
-    for image in given.images { if image.at == into.at { panic("a texture is read while it is drawn into") } }
+    for image in given.images {
+        if image.at == into.at { panic("a texture is read while it is drawn into") }
+    }
 }
 
 fn check_place(at: usize, count: usize) {
     if at >= count { panic("a shader has the places 0 to {count - 1}, not {at}") }
 }
 
+fn orders(mut _commands: Commands) -> VkCommandBuffer { _commands.list() }
+
 impl Pass {
-    pub fn use_pipeline(self, pipeline: Pipeline)
+    pub fn use_pipeline(mut self, pipeline: Pipeline)
         needs Foreign
     {
         belongs(pipeline.core, self.commands.gpu.core)
         let calls = calls_of(self.commands.gpu.core)
         calls.vkCmdBindPipeline.call((
-            self.commands.list(),
+            orders(mut self.commands),
             VK_PIPELINE_BIND_POINT_GRAPHICS,
             pipeline.at
         ))

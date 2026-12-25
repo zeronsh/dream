@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 11] = ["shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_lists"];
+const PROGRAMS: [&str; 13] = ["shaders", "gpu_lives", "gpu_pictures", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_requires", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_lists"];
 
 #[test]
 fn functions_run_on_a_card() {

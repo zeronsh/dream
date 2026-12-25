@@ -614,7 +614,6 @@ fn public_functions(source: &str) -> BTreeMap<String, String> {
 #[test]
 fn a_program_for_one_graphics_card_compiles_for_all() {
     const CODE_OF_THE_CARD: [&str; 6] = ["Gpu.shaders", "Gpu.pipeline", "Gpu.pipeline_of", "Gpu.kernel", "Gpu.kernel_of", "Shaders.close"];
-    const NOT_ON_DIRECT3D: [&str; 3] = ["Pass.paint", "Pass.paint_strip", "Work.run"];
     let [vulkan, metal, direct] = ["vulkan", "metal", "direct"].map(|host| {
         let file = format!("{}/../../packages/gpu/src/gpu/{host}.dream", env!("CARGO_MANIFEST_DIR"));
         let mut all = public_functions(&std::fs::read_to_string(file).unwrap());
@@ -623,9 +622,7 @@ fn a_program_for_one_graphics_card_compiles_for_all() {
     });
     assert!(vulkan.len() > 30 && vulkan["Work.run"].ends_with("(mut self, what: Run<G>) needs Foreign"), "{vulkan:#?}");
     assert_eq!(vulkan, metal);
-    let mut most = vulkan;
-    most.retain(|name, _| !NOT_ON_DIRECT3D.contains(&&name[..]));
-    assert_eq!(most, direct);
+    assert_eq!(vulkan, direct);
 }
 
 fn copy(from: &Path, to: &Path) {

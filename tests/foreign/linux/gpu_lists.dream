@@ -20,10 +20,10 @@ fn main()
     defer late.close()
     for round in 0..3u32 {
         var first = gpu.begin().compute()
-        first.run(Grown.with(8, mut early, round))
+        first.run(grown.with(mut early, round))
         for by in 0..7u32 {
             var other = gpu.begin().compute()
-            other.run(Grown.with(8, mut late, by))
+            other.run(grown.with(mut late, by))
             other.end().send()
         }
         first.end().send()

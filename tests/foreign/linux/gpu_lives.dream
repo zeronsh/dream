@@ -81,7 +81,7 @@ fn main()
     gpu.read(three, mut few)
     Out.println("{few:?}")
 
-    var picture = gpu.texture(8, 8)
+    let picture = gpu.texture(8, 8)
     defer picture.close()
     picture.write(0, 0, 8, 8, [1u8; 256])
     picture.write(2, 2, 6, 6, [2u8; 256])

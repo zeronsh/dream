@@ -942,13 +942,17 @@ fn end(c: usize)
 {
     await_number(c, look(c).sent)
     for d in look(c).dying { com_release(d.thing) }
+    for m in look(c).made { com_release(m.at) }
     for s in look(c).slots {
         for chunk in s.chunks { com_release(chunk.resource) }
-        for thing in [s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
+        for thing in [s.told.resource, s.views, s.uploads, s.list, s.allocator] {
+            com_release(thing)
+        }
     }
     let k = look(c)
     for thing in [
-        k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter, k.factory
+        k.root, k.work_root, k.card_root, k.nothing, k.targets, k.fence, k.queue, k.device,
+        k.adapter, k.factory
     ] {
         com_release(thing)
     }
@@ -989,28 +993,7 @@ impl Gpu {
         needs Foreign
     {
         let Gpu { core, .. } = move self
-        let c = core
-        for f in look(c).fronts {
-            if f.chain != 0 { panic("the GPU is closed before the layer of a window") }
-        }
-        for s in look(c).slots {
-            if s.is_open { panic("the GPU is closed before its commands were sent") }
-        }
-        for d in look(c).dying { com_release(d.thing) }
-        for m in look(c).made { com_release(m.at) }
-        for s in look(c).slots {
-            for chunk in s.chunks { com_release(chunk.resource) }
-            for thing in [s.told.resource, s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
-        }
-        let k = look(c)
-        for thing in [
-            k.root, k.work_root, k.card_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter,
-            k.factory
-        ] {
-            com_release(thing)
-        }
-        windows_call("CloseHandle@kernel32", [k.event])
-        change(c, |mut c| c.heap.release())
+        is_closed(core)
     }
     fn compile(self, source: str, name: str, kind: CStr) -> usize
         needs Foreign, Alloc
@@ -1114,9 +1097,8 @@ impl Gpu {
     pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
-        let c = self.core
         let bytes = max(items.len * size_of<T>() + 3 & ~3, 4)
-        let chunk = make_chunk(c, bytes, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
+        let chunk = make_chunk(self.core, bytes, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
         int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
         is_made(self.core)
         Buffer { chunk, core: self.core, len: items.len, of: [] }
@@ -1650,14 +1632,29 @@ impl Commands {
         set_edges(list, 0, 0, width, height)
         dx.graphics_command_list_set_graphics_root_signature(list, look(c).root)
         let Commands { gpu, slot, .. } = move self
-        Pass { commands: Commands { gpu, slot, drawn }, given: Given {}, into, format, width, height }
+        Pass {
+            commands: Commands { gpu, slot, drawn },
+            given: Given {},
+            into,
+            format,
+            width,
+            height
+        }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
         belongs(into.core, self.gpu.core)
         let drawn = self.drawn
-        (move self).draw_into(into.resource, into.format, GIVEN, into.width, into.height, clear, drawn)
+        (move self).draw_into(
+            into.resource,
+            into.format,
+            GIVEN,
+            into.width,
+            into.height,
+            clear,
+            drawn
+        )
     }
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
@@ -1721,7 +1718,9 @@ fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
 }
 
 impl<T> Held<T> for Buffer<T> {
-    fn read_on_card(self) -> Place { Place.on_card(self.chunk.resource, self.chunk.bytes, self.core) }
+    fn read_on_card(self) -> Place {
+        Place.on_card(self.chunk.resource, self.chunk.bytes, self.core)
+    }
     fn count_on_card(self) -> usize { self.len }
 }
 
@@ -1810,7 +1809,9 @@ fn keep(c: usize, made: Made) {
     change(c, |mut c| c.made.push(made))
 }
 
-fn refused(code: i32) -> never { panic("this graphics card refuses a function made for it: {code}") }
+fn refused(code: i32) -> never {
+    panic("this graphics card refuses a function made for it: {code}")
+}
 
 fn kernel_for(c: usize, shader: Shader) -> usize
     needs Foreign
