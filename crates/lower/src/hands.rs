@@ -61,20 +61,20 @@ impl Calls {
     fn of(&self, o: &Ours) -> &[DefId] {
         &self.all[o.calls.0 as usize..o.calls.1 as usize]
     }
-    fn of_program(p: &Program) -> Calls {
+    fn of_program(p: &Program, bodies: &dyn Bodies) -> Calls {
         let mut calls = Calls::default();
         for (d, _) in p.fns.iter_from(p.library.fns).filter(|(d, _)| is_ours(p, **d)) {
-            if let Some(b) = p.body(*d) {
+            if let Some(b) = bodies.body(*d) {
                 calls.add(p, *d, b);
             }
         }
         calls
     }
-    fn after(&self, p: &Program, changed: &[DefId]) -> Calls {
+    fn after(&self, p: &Program, bodies: &dyn Bodies, changed: &[DefId]) -> Calls {
         let mut calls = Calls { ours: Vec::with_capacity(self.ours.len()), all: Vec::with_capacity(self.all.len()) };
         for o in &self.ours {
             if changed.contains(&o.def) {
-                if let Some(b) = p.body(o.def) {
+                if let Some(b) = bodies.body(o.def) {
                     calls.add(p, o.def, b);
                 }
                 continue;
@@ -99,13 +99,13 @@ pub struct Hands {
     answers: Answers,
 }
 impl Hands {
-    pub fn of_program(p: &Program) -> Hands {
-        Hands::found(p, Calls::of_program(p), &Answers::default(), &[])
+    pub fn of_program(p: &Program, bodies: &dyn Bodies) -> Hands {
+        Hands::found(p, bodies, Calls::of_program(p, bodies), &Answers::default(), &[])
     }
-    pub fn after(&self, p: &Program, changed: &[DefId]) -> Hands {
-        Hands::found(p, self.calls.after(p, changed), &self.answers, changed)
+    pub fn after(&self, p: &Program, bodies: &dyn Bodies, changed: &[DefId]) -> Hands {
+        Hands::found(p, bodies, self.calls.after(p, bodies, changed), &self.answers, changed)
     }
-    fn found(p: &Program, calls: Calls, known: &Answers, changed: &[DefId]) -> Hands {
+    fn found(p: &Program, bodies: &dyn Bodies, calls: Calls, known: &Answers, changed: &[DefId]) -> Hands {
         let containers = ["Vec", "String", "Option", "Map", "Deque", "Box"].iter().filter_map(|name| p.lang.get(name)).collect();
         let mut hands = Hands { containers, alloc: p.lang.get("Alloc"), ..Hands::default() };
         let mut callers: Vec<(DefId, u32)> = calls.ours.iter().zip(0..).flat_map(|(o, i)| calls.of(o).iter().map(move |d| (*d, i))).collect();
@@ -118,7 +118,7 @@ impl Hands {
             let known = if changed.contains(&o.def) { None } else { known.get(&key) };
             let (hand, freed) = match known {
                 Some(answer) => answer.clone(),
-                None => hand_of(p, o.def, p.body(o.def).expect("what calls has a body"), &hands),
+                None => hand_of(p, o.def, bodies.body(o.def).expect("what calls has a body"), &hands),
             };
             hands.answers.insert(key, (hand, freed.clone()));
             let known = hands.freed_in_callbacks.len();

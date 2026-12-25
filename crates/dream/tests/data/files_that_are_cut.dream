@@ -22,6 +22,7 @@ fn mapped(path: str) -> Mapped
     Mapped.open(file)?
 }
 
+@noinline
 fn look(path: str) -> u8
     needs Fs
     fails IoError

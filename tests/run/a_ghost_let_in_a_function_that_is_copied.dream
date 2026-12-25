@@ -1,0 +1,81 @@
+struct Table {
+    key: Vec<u32>
+    bit: Vec<u32>
+    rows: Vec<u64>
+    seen: u32 = 0
+}
+
+impl Table {
+    @inline
+    fn put(mut self, row: usize, id: u32) {
+        ghost let was = self
+        let k = self.key[id as usize] as usize
+        self.rows[row] |= self.bit[k / 64] as u64
+        self.seen |= 1u32 << (id & 31)
+    }
+}
+
+@noinline
+fn f0(mut t: Table, n: u32) { t.put(0, n + 0) }
+@noinline
+fn f1(mut t: Table, n: u32) { t.put(1, n + 1) }
+@noinline
+fn f2(mut t: Table, n: u32) { t.put(2, n + 2) }
+@noinline
+fn f3(mut t: Table, n: u32) { t.put(3, n + 3) }
+@noinline
+fn f4(mut t: Table, n: u32) { t.put(0, n + 4) }
+@noinline
+fn f5(mut t: Table, n: u32) { t.put(1, n + 5) }
+@noinline
+fn f6(mut t: Table, n: u32) { t.put(2, n + 6) }
+@noinline
+fn f7(mut t: Table, n: u32) { t.put(3, n + 7) }
+@noinline
+fn f8(mut t: Table, n: u32) { t.put(0, n + 8) }
+@noinline
+fn f9(mut t: Table, n: u32) { t.put(1, n + 9) }
+@noinline
+fn f10(mut t: Table, n: u32) { t.put(2, n + 10) }
+@noinline
+fn f11(mut t: Table, n: u32) { t.put(3, n + 11) }
+@noinline
+fn f12(mut t: Table, n: u32) { t.put(0, n + 12) }
+@noinline
+fn f13(mut t: Table, n: u32) { t.put(1, n + 13) }
+@noinline
+fn f14(mut t: Table, n: u32) { t.put(2, n + 14) }
+@noinline
+fn f15(mut t: Table, n: u32) { t.put(3, n + 15) }
+@noinline
+fn f16(mut t: Table, n: u32) { t.put(0, n + 16) }
+@noinline
+fn f17(mut t: Table, n: u32) { t.put(1, n + 17) }
+
+fn main()
+    needs Alloc, Out
+{
+    var t = Table { key: [], bit: [], rows: [] }
+    for i in 0..1000u32 { t.key.push(i) }
+    for i in 0..16u32 { t.bit.push(i) }
+    for _ in 0..4 { t.rows.push(0) }
+    f0(mut t, 0)
+    f1(mut t, 3)
+    f2(mut t, 6)
+    f3(mut t, 9)
+    f4(mut t, 12)
+    f5(mut t, 15)
+    f6(mut t, 18)
+    f7(mut t, 21)
+    f8(mut t, 24)
+    f9(mut t, 27)
+    f10(mut t, 30)
+    f11(mut t, 33)
+    f12(mut t, 36)
+    f13(mut t, 39)
+    f14(mut t, 42)
+    f15(mut t, 45)
+    f16(mut t, 48)
+    f17(mut t, 51)
+    Out.println("{t.rows[0]} {t.seen}")
+}

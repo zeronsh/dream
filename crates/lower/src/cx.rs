@@ -553,7 +553,7 @@ impl<'a> Cx<'a> {
     }
     fn scanned(&self, d: DefId) -> &crate::scan::Info {
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
-        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p)), self.target_of(d), self.opts.card, d)).0)
+        infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p, self.bodies)), self.target_of(d), self.opts.card, d)).0)
     }
     fn runs_while_compiling(&self, d: DefId) -> bool {
         self.is_child && (d.is_none() || self.always_runs_while_compiling(d))

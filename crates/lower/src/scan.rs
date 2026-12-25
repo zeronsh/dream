@@ -228,6 +228,7 @@ const MOST_SEEN: usize = 64;
 
 struct Scan<'a> {
     b: &'a Body,
+    facts: &'a [u8],
     needs: &'a [Ty],
     generics: Option<&'a Generics>,
     provides: Vec<(Ty, Ty)>,
@@ -271,7 +272,8 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
-    let mut s = Scan { b, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.expr(b.value.0);
@@ -1118,9 +1120,15 @@ impl Scan<'_> {
                         }
                         self.views(init, local);
                     }
+                    let (size, loops) = (self.info.size, self.info.loops);
                     stmt_children(s, &mut |e| {
                         self.expr(e);
                     });
+                    if let StmtKind::Assert { cond, .. } = s.kind
+                        && holds(self.facts, cond, fact::HOLDS)
+                    {
+                        (self.info.size, self.info.loops) = (size, loops);
+                    }
                     if let Some((local, _)) = view {
                         self.info.viewing.insert(local.0 as usize);
                         self.owned.push(local);

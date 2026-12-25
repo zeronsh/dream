@@ -1,5 +1,6 @@
 use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Roles, Shared, StackNeeds, Tables};
 use crate::hands::Hands;
+use crate::lean::Lean;
 use crate::notes::Asking;
 use crate::entry::{self, Compiled};
 use crate::{Lowered, Opts, Warnings, in_order, run_queue, warnings_of};
@@ -88,17 +89,17 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
 
-fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed: &[Read], only_bodies: bool) -> Option<Vec<Read>> {
+fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bodies, target: Target, changed: &[Read], only_bodies: bool) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
     let shared = Arc::get_mut(shared)?;
     let is_ours = |r: &Read| matches!(r.what(), What::Body(d) | What::Around(d) if crate::hands::is_ours(p, d));
     let asked = match shared.hands.get() {
         Some(old) if changed.iter().any(is_ours) => {
             let new = if only_bodies {
-                let bodies: Vec<DefId> = changed.iter().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None }).collect();
-                old.after(p, &bodies)
+                let known: Vec<DefId> = changed.iter().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None }).collect();
+                old.after(p, bodies, &known)
             } else {
-                Hands::of_program(p)
+                Hands::of_program(p, bodies)
             };
             let differing = old.differ(&new);
             shared.hands = new.into();
@@ -107,14 +108,14 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, target: Target, changed
         _ => vec![],
     };
     let hands = &shared.hands;
-    let hands = || hands.get_or_init(|| Hands::of_program(p));
+    let hands = || hands.get_or_init(|| Hands::of_program(p, bodies));
     for (summaries, target) in [(&mut shared.infos, target), (&mut shared.infos_while_compiling, Target::for_comptime(target.is_narrow()))] {
         let asking: Vec<Read> = if asked.is_empty() { vec![] } else { summaries.iter().filter(|(_, x)| asked.iter().any(|d| x.asked.contains(d))).map(|x| Read::body(DefId(x.0 as u32))).filter(|r| !changed.contains(r)).collect() };
         for r in changed.iter().chain(&asking) {
             if let What::Body(d) = r.what()
                 && let Some(old) = summaries.get(d.0 as usize)
             {
-                let new = crate::scan::scan(p, p, &hands, target, false, d);
+                let new = crate::scan::scan(p, bodies, &hands, target, false, d);
                 if !old.looks_like(&new) {
                     all.push(Read::summary(d));
                 }
@@ -268,8 +269,9 @@ impl Checked {
         }
         let opts = Opts { target, without_program: p.main.is_none(), ..self.opts };
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
-        let changed = with_summaries(&mut self.shared, p, target, reads, only_bodies)?;
-        let cx = Cx::with(p, p, sources, opts, self.lang.again(p), Roles::of(p), self.shared, self.t);
+        let lean = Lean::new(p, p, &opts);
+        let changed = with_summaries(&mut self.shared, p, &lean, target, reads, only_bodies)?;
+        let cx = Cx::with(p, &lean, sources, opts, self.lang.again(p), Roles::of(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
         cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
@@ -426,12 +428,13 @@ impl Kept {
         if !headers.is_empty() && known_behind != (0, 0) {
             return None;
         }
-        let mut changed = with_summaries(&mut self.shared, p, opts.target, changed, only_bodies)?;
+        let lean = Lean::new(p, bodies, &opts);
+        let mut changed = with_summaries(&mut self.shared, p, &lean, opts.target, changed, only_bodies)?;
         changed.extend(lawful.iter().map(|d| Read::summary(*d)));
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
-        let mut cx = Cx::with(p, bodies, sources, opts, self.lang.again(p), Roles::of(p), self.shared.clone(), t);
+        let mut cx = Cx::with(p, &lean, sources, opts, self.lang.again(p), Roles::of(p), self.shared.clone(), t);
         if calls_what_is_gone(&cx) || cx.lends_texts_anew(&changed) {
             return None;
         }

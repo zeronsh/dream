@@ -12,10 +12,22 @@ enum Side {
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn claim_all(&mut self, clauses: &'a [ExprId]) {
-        if self.cx.opts.check_facts && self.frames[self.fr].proven {
+        if clauses.is_empty() || !self.frames[self.fr].proven {
+            return;
+        }
+        let lean = self.frames[self.fr].body;
+        self.sees_contracts(self.fr);
+        if self.cx.opts.check_facts {
             clauses.iter().for_each(|c| self.ask(*c, TrapCode::Unreachable, None));
-        } else if self.cx.opts.contracts && self.frames[self.fr].proven {
+        } else if self.cx.opts.contracts {
             clauses.iter().for_each(|c| self.claim(*c));
+        }
+        self.frames[self.fr].body = lean;
+    }
+    pub fn sees_contracts(&mut self, frame: usize) {
+        let def = self.frames[frame].def;
+        if let Some(whole) = self.cx.bodies.contract(def) {
+            self.frames[frame].body = whole;
         }
     }
     fn ask(&mut self, clause: ExprId, code: TrapCode, broken: Option<&str>) {
@@ -77,6 +89,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (caller, span) = (self.fr, self.b.span);
         let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
         let frame = self.new_frame(def, args, env, ret, fail);
+        self.sees_contracts(frame);
         self.go(frame);
         self.frames[self.fr].site = span;
         for (p, o) in body.params.iter().zip(ops) {
@@ -204,6 +217,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (caller, span) = (self.fr, self.b.span);
         let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
         self.fr = self.new_frame(def, args, env, ret, fail);
+        self.sees_contracts(self.fr);
         self.frames[self.fr].site = span;
         for (p, o) in body.params.iter().zip(ops) {
             self.set_bind(*p, o.place, o.lay);

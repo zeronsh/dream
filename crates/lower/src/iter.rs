@@ -128,7 +128,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn only_thinks(&self, e: ExprId) -> bool {
         let ExprKind::Block { stmts, tail } = self.kind(e) else { return false };
         tail.is_none()
-            && self.body().stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Ghost(_) | StmtKind::Let { .. }))
             && self.body().stmts[stmts].iter().all(|s| match s.kind {
                 StmtKind::Ghost(_) => true,
                 StmtKind::Assert { cond, .. } => !self.cx.opts.check_facts && self.fact(cond, fact::HOLDS) || scan::only_states(self.cx.p, self.body(), cond),

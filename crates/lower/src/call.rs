@@ -387,6 +387,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (caller, span) = (self.fr, self.b.span);
         let (env, ret, fail) = (self.frames[caller].env, self.frames[caller].ret, self.frames[caller].fail);
         let frame = self.new_frame(def, args, env, ret, fail);
+        self.sees_contracts(frame);
         self.go(frame);
         self.frames[self.fr].site = span;
         let body = self.body();

@@ -27,6 +27,7 @@ mod iter;
 mod kept;
 mod lanes;
 mod laws;
+mod lean;
 mod layout;
 mod leaks;
 mod lent;
@@ -55,6 +56,7 @@ use cx::{Cx, InstKey, Part, StackNeeds};
 pub use watch::{COVER_TABLE, ORDER_TABLE};
 pub use homes::{Home, Inside, Mark, Presence, Record, scopes};
 pub use kept::{Checked, Kept, Test};
+pub use lean::needs_no_laws;
 pub use points::{Event, Point, Points};
 pub use show::{Memory, Recorded};
 use kept::{Known, Numbering};
@@ -74,7 +76,8 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
 }
 
 pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
-    let mut cx = Cx::new(p, bodies, sources, opts);
+    let lean = lean::Lean::new(p, bodies, &opts);
+    let mut cx = Cx::new(p, &lean, sources, opts);
     (cx.omits.is_on, cx.omits.parks) = (true, true);
     let (part, def) = match p.main {
         _ if opts.tests => (Part::TestEntry, DefId::NONE),
@@ -129,7 +132,9 @@ pub fn scalar_size(t: dream_thir::Ty) -> u64 {
 }
 
 pub fn numbers(p: &Program, sources: &SourceMap, target: Target, of: &[DefId]) -> Vec<Option<i64>> {
-    let cx = Cx::new(p, p, sources, Opts { target, without_program: p.main.is_none(), ..Opts::default() });
+    let opts = Opts { target, without_program: p.main.is_none(), ..Opts::default() };
+    let lean = lean::Lean::new(p, p, &opts);
+    let cx = Cx::new(p, &lean, sources, opts);
     let value = |d: &DefId| {
         let bytes = consts::bytes_of(&cx, (*d, &[], consts::WHOLE), p.consts[d]).ok()?;
         let mut all = [if bytes.last()? >> 7 != 0 { 0xff } else { 0 }; 8];
@@ -164,7 +169,8 @@ fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
 }
 
 pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
-    let mut cx = Cx::new(p, bodies, sources, Opts { record: true, ..opts });
+    let opts = Opts { record: true, ..opts };
+    let mut cx = Cx::new(p, Box::leak(Box::new(lean::Lean::new(p, bodies, &opts))), sources, opts);
     (cx.omits.is_on, cx.omits.parks) = (true, true);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     let def = if opts.tests { DefId::NONE } else { p.main? };
@@ -200,10 +206,11 @@ pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
 pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: Told) -> (Vec<Diag>, Option<Checked>) {
     let opts = Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: p.main.is_none(), ..Opts::default() };
     let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
-    let mut cx = Cx::new(p, p, sources, opts);
+    let lean = lean::Lean::new(p, p, &opts);
+    let mut cx = Cx::new(p, &lean, sources, opts);
     check_constants(&cx, &constants, true);
     if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
-        cx = Cx::new(p, p, sources, opts);
+        cx = Cx::new(p, &lean, sources, opts);
         check_constants(&cx, &constants, false);
     }
     check_lengths(&cx, p, sources);

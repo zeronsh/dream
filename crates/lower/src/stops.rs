@@ -36,7 +36,7 @@ impl Cx<'_> {
     }
 
     fn stops(&self, def: DefId) -> Stops {
-        let Some(b) = self.bodies.contract(def).filter(|b| b.value.0.is_some()) else { return Stops::default() };
+        let Some(b) = self.bodies.body(def).filter(|b| b.value.0.is_some()) else { return Stops::default() };
         let facts = self.bodies.facts(def);
         let is_open = |e: ExprId, f: u8| !holds(facts, e, f);
         let (mut found, mut left) = (Stops::default(), vec![b.value.0]);
