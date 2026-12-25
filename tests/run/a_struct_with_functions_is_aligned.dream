@@ -1,0 +1,30 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{aligned, aligned_to}
+
+struct Seat {
+    byte: u8 = 0
+    tell: static fn(usize)
+    ask: Option<static fn(usize) -> usize> = None
+    word: u32 = 0
+}
+
+fn seat_at(place: usize) -> ptr<Seat>
+    requires aligned_to(place, 4096)
+{
+    int_to_ptr<Seat>(place)
+}
+
+fn rests(place: usize) -> usize
+    requires aligned_to(place, 4096)
+    ensures aligned<Seat>(result)
+{
+    place
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{rests(8192)} {seat_at(4096).address()}")
+}

@@ -1993,11 +1993,11 @@ fn check_place(at: usize, count: usize) {
 fn orders(mut _commands: Commands) -> usize { _commands.list() }
 
 impl Pass {
-    pub fn use_pipeline(self, pipeline: Pipeline)
+    pub fn use_pipeline(mut self, pipeline: Pipeline)
         needs Foreign
     {
         belongs(pipeline.core, self.commands.gpu.core)
-        dx.graphics_command_list_set_pipeline_state(self.commands.list(), pipeline.at)
+        dx.graphics_command_list_set_pipeline_state(orders(mut self.commands), pipeline.at)
     }
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
         needs Foreign
