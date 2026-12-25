@@ -1,0 +1,27 @@
+
+func @back_to_where_another_left(v0: i64, v1: i64) chain -> i64 export {
+b0:
+  v2 = iconst.i64 1
+  jump b1(v0)
+b1(v3: i64):
+  v4 = and v3, v2
+  v5 = cmp.eq v4, v2
+  br v5, b2, b4
+b2 cold:
+  v6 = add v3, v1
+  jump b3(v6)
+b3(v7: i64) cold:
+  ret v7
+b4:
+  v8 = lshr v3, v2
+  v9 = cmp.ult v8, v1
+  br v9, b5, b6
+b5 cold:
+  v10 = sub v8, v2
+  jump b1(v10)
+b6 cold:
+  v11 = add v8, v1
+  jump b7(v11)
+b7(v12: i64) cold:
+  ret v12
+}

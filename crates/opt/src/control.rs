@@ -1490,7 +1490,7 @@ fn rest_from(f: &Function, cfg: &Cfg, to: Block) -> Option<Vec<Block>> {
         }
         let mut forward = true;
         f.successors(b, |t| {
-            forward &= cfg.place(t.block) > cfg.place(b);
+            forward &= (t.block.0 as usize) < cfg.order.len() && cfg.place(t.block) > cfg.place(b);
             if !rest.contains(&t.block) {
                 rest.push(t.block);
             }
