@@ -1,0 +1,9 @@
+21: E0701 cannot prove this `ensures`
+31: E0701 cannot prove this `ensures`
+54: E0701 this `requires` asks for more than `main.Asks.small` promises its callers
+58: E0700 cannot prove what `small` requires
+65: E0705 cannot prove that `there` terminates
+69: E0705 cannot prove that `small` terminates
+76: E0705 cannot prove that `back` terminates
+82: E0705 cannot prove that `small` terminates
+90: E0701 cannot prove this `ensures`
