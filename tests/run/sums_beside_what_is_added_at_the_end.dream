@@ -1,0 +1,44 @@
+@noinline
+fn sum_and_last(all: [[i16; 2]]) -> i64 {
+    var sum = 0i64
+    var end = 0i64
+    for x in all {
+        sum += x[0] as i64
+        end = sum + x[1] as i64
+    }
+    end
+}
+
+@noinline
+fn whole(all: [[i32; 2]]) -> i32 {
+    var sum = 0i32
+    var end = 0i32
+    for x in all {
+        sum +%= x[0]
+        end = sum +% x[1]
+    }
+    end
+}
+
+@noinline
+fn most(all: [[i32; 2]]) -> i32 {
+    var top = 0i32
+    var end = 0i32
+    for x in all {
+        top = max(top, x[0])
+        end = max(top, x[1])
+    }
+    end
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var small: Vec<[i16; 2]> = []
+    var large: Vec<[i32; 2]> = []
+    for i in 0..100i16 {
+        small.push([i, 100 - i])
+        large.push([i as i32, 1000 - 9 * i as i32])
+    }
+    Out.println("{sum_and_last(small)} {whole(large)} {most(large)}")
+}

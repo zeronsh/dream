@@ -802,7 +802,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         let mut set: FxHashSet<Value> = FxHashSet::default();
         set.insert(v);
         let mut chain = vec![v];
-        let mut terms: Vec<(Value, bool)> = vec![];
+        let mut terms: Vec<(Value, (Value, bool))> = vec![];
         let mut kind: Option<RedOp> = None;
         let mut ck: Option<CkOp> = None;
         let mut tainted: Vec<Value> = vec![];
@@ -825,7 +825,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         if set.contains(&x) && set.contains(&y) || !agree(red_of(op)?, &mut kind) {
                             return None;
                         }
-                        terms.push((if set.contains(&x) { y } else { x }, false));
+                        terms.push((q, (if set.contains(&x) { y } else { x }, false)));
                     } else if p.minmax.contains_key(&q) {
                         return None;
                     }
@@ -846,20 +846,20 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         if !agree(RedOp::Add, &mut kind) || ck.is_some() {
                             return None;
                         }
-                        terms.push((x, true));
+                        terms.push((r, (x, true)));
                     }
                     Inst::Bin(o, a, x) if hit == 1 => {
                         if !agree(red_of(o)?, &mut kind) || ck.is_some() {
                             return None;
                         }
-                        terms.push((if set.contains(&a) { x } else { a }, false));
+                        terms.push((r, (if set.contains(&a) { x } else { a }, false)));
                     }
                     Inst::Ck(o, a, x) if hit == 1 && (o.wrapping() == BinOp::Add || o.wrapping() == BinOp::Sub && set.contains(&a)) => {
                         if !agree(RedOp::Add, &mut kind) || ck.is_some_and(|c| signed_ck(c) != signed_ck(o)) || ck.is_none() && !terms.is_empty() {
                             return None;
                         }
                         ck = Some(o);
-                        terms.push((if set.contains(&a) { x } else { a }, o.wrapping() == BinOp::Sub));
+                        terms.push((r, (if set.contains(&a) { x } else { a }, o.wrapping() == BinOp::Sub)));
                     }
                     Inst::Select(c, ..) if !set.contains(&c) => {
                         if hit == 1 {
@@ -867,7 +867,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                             if !agree(red_of(o)?, &mut kind) {
                                 return None;
                             }
-                            terms.push((if set.contains(&x) { y } else { x }, false));
+                            terms.push((r, (if set.contains(&x) { y } else { x }, false)));
                         } else if tainted.contains(&c) {
                             return None;
                         }
@@ -903,6 +903,11 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         if !set.contains(&next) {
             return None;
         }
+        let leads = self.leading_to(next, &chain);
+        if ck.is_some() && leads.len() != chain.len() {
+            return None;
+        }
+        let terms: Vec<(Value, bool)> = terms.into_iter().filter(|t| leads.contains(&t.0)).map(|t| t.1).collect();
         for x in &chain {
             for u in self.users.get(x).into_iter().flatten() {
                 if let User::Arg(b, t, k) = u {
@@ -928,6 +933,21 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             }
         }
         Some(r)
+    }
+
+    fn leading_to(&self, next: Value, chain: &[Value]) -> FxHashSet<Value> {
+        let f = self.f();
+        let mut leads: FxHashSet<Value> = [next].into_iter().collect();
+        for &x in chain.iter().rev().filter(|x| **x != chain[0]) {
+            if !leads.contains(&x) {
+                continue;
+            }
+            match f.values[x].def {
+                Def::Inst(i, _) => f.operands(&f.insts[i].op, |y| _ = chain.contains(&y) && leads.insert(y)),
+                Def::Param(b, k) => leads.extend(self.s.n.cfg.preds[b].iter().map(|a| edge_args(f, *a, b)[k as usize]).filter(|y| chain.contains(y))),
+            }
+        }
+        leads
     }
 
     fn in_order(&self, p: &Plan, v: Value, next: Value, start: Value, index: usize) -> Option<Sum> {
