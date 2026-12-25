@@ -2724,13 +2724,20 @@ pub fn copy_between(from: usize, to: usize, len: usize, way: u32) -> isize {
     if on_macos() {
         const ONLY_DATA: usize = 8
         let result = short(c_call("fcopyfile", from, to, 0, ONLY_DATA, 0, 0))
-        return if result < 0 { result } else { 0 }
+        return if result < 0 { from_the_start(from, to, result) } else { 0 }
     }
     if way == 0 {
         linux(326, from, 0, to, 0, len, 0)
     } else {
         linux(40, to, from, 0, len, 0, 0)
     }
+}
+
+@cold
+fn from_the_start(from: usize, to: usize, result: isize) -> isize {
+    let is_back = seek(from, 0) == 0 && seek(to, 0) == 0
+    if is_back { cut(to, 0) }
+    if is_back || result != INTERRUPTED { result } else { -5 }
 }
 
 pub fn cannot_copy_between(result: isize) -> bool {
