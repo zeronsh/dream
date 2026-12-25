@@ -1,6 +1,6 @@
 use crate::recall::{Effort, PROVER, Trail};
 use dream_base::{FxHashSet, Hash128, StableHasher};
-use dream_thir::Program;
+use dream_thir::{DefId, Program};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -99,16 +99,19 @@ impl Trails {
     pub(crate) fn guard(&self, key: Hash128) -> u32 {
         StableHasher::default().hash(key).u64(PROVER).u64(self.around).finish().0 as u32
     }
-    pub fn of(&self, path: &str) -> Trail {
+    pub fn of(&self, p: &Program, d: DefId) -> Trail {
+        if self.kept.is_empty() { Trail::default() } else { self.named(&p.path(d)) }
+    }
+    fn named(&self, path: &str) -> Trail {
         let name = self.name(path.to_owned());
         self.kept.iter().find_map(|k| k.of(&name)).unwrap_or_default()
     }
-    pub(crate) fn found(&self, path: String, known: &Trail, (new, effort): (&Trail, Effort), mark: u8) {
+    pub(crate) fn found(&self, p: &Program, d: DefId, known: &Trail, (new, effort): (&Trail, Effort), mark: u8) {
         let left = known.without(mark).and(new.clone());
         if left != *known {
             let answers = new.won.len() + new.lost.len();
             let news = effort.searched / answers.max(1) as u64 * left.not_in(known) as u64 + if left.has_another_course(known) { effort.wasted } else { 0 };
-            self.found.lock().unwrap().insert(self.name(path), (left, news));
+            self.found.lock().unwrap().insert(self.name(p.path(d)), (left, news));
         }
     }
     pub(crate) fn note_what_is_there(&self, p: &Program) {

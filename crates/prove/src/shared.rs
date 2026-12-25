@@ -144,7 +144,8 @@ impl<'p> Several<'p> {
         }
         let members = p.worlds.members();
         let mut giving = BitSet::new(members);
-        let [invariants, ghosts] = wide.rare_ones().map(|all| all.iter().map(|d| p.home_of(*d)).collect::<FxHashSet<_>>());
+        let invariants: FxHashSet<_> = p.with_invariant().map(|d| p.home_of(d)).collect();
+        let ghosts: FxHashSet<_> = p.with_ghosts().map(|d| p.home_of(d)).collect();
         invariants.iter().chain(&ghosts).flatten().for_each(|m| _ = giving.insert(*m as usize));
         let homes: Vec<(DefId, u32)> = p.impls.iter().filter(|i| i.1.of != ImplOf::Inherent).filter_map(|(d, _)| Some((*d, p.home_of(*d)?))).collect();
         homes.iter().for_each(|i| _ = giving.insert(i.1 as usize));
@@ -232,18 +233,10 @@ impl<'p> Shared<'p> {
             asked_cpu: id(Symbol::intern("asked_cpu")),
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
-        let mut new = Shared::empty(p, ids);
-        [new.any_invariant, new.any_ghost] = new.rare_ones().map(|all| !all.is_empty());
-        new
+        Shared { any_invariant: p.with_invariant().next().is_some(), any_ghost: p.with_ghosts().next().is_some(), ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
         Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: Arc::default(), before: None }
-    }
-    fn rare_ones(&self) -> [Vec<DefId>; 2] {
-        let (p, ghost) = (self.p, self.ids.ghost);
-        let has_invariant = |a: &Adt| a.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty()));
-        let has_ghost = |a: &Adt| ghost.is_some() && a.variants.iter().any(|v| v.fields.iter().any(|f| f.ty.as_adt().is_some_and(|x| x.0 == ghost)));
-        [p.adts.iter().filter(|a| has_invariant(a.1)).map(|a| *a.0).collect(), p.adts.iter().filter(|a| has_ghost(a.1)).map(|a| *a.0).collect()]
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -426,10 +419,16 @@ impl<'p> Shared<'p> {
             _ => false,
         })
     }
+    fn is_mere_data(&self, d: DefId, b: &Body) -> bool {
+        self.p.defs[d].kind == DefKind::Const && b.is_written_out() && !self.touches_invariants(b)
+    }
+    pub fn may_owe_proof(&self, d: DefId) -> bool {
+        self.p.body(d).is_some_and(|b| !self.is_mere_data(d, b))
+    }
     pub fn owes_proof(&self, d: DefId) -> bool {
         let Some(b) = self.p.body(d) else { return false };
         if self.p.fns.get(&d).is_none_or(|s| s.flavor != FnFlavor::Normal) {
-            return true;
+            return !self.is_mere_data(d, b);
         }
         let promises = || !self.contracts(d, &[]).is_empty();
         let states = |s: &Stmt| match s.kind {

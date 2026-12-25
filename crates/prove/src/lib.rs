@@ -219,8 +219,8 @@ impl<'p> Prover<'p> {
         out
     }
     fn prove_along(&mut self, def: DefId, trails: &Trails, key: Option<Hash128>) -> (Proof, Option<Unguarded>) {
-        let path = self.ops.sh.p.path(def);
-        let known = trails.of(&path);
+        let p = self.ops.sh.p;
+        let known = trails.of(p, def);
         self.engine.recall.is_on = true;
         self.engine.recall.worth = trails.worth;
         self.engine.recall.mark = 1 << self.engine.thorough as u8;
@@ -231,19 +231,19 @@ impl<'p> Prover<'p> {
         }
         #[cfg(test)]
         if self.engine.recall.was_led {
-            trails.led.lock().unwrap().push((path.clone(), self.engine.recall.has_strayed()));
+            trails.led.lock().unwrap().push((p.path(def), self.engine.recall.has_strayed()));
         }
         let (trail, effort) = self.engine.recall.end();
         if proof.diags.iter().any(Diag::is_error) {
             return (proof, None);
         }
         if key.is_none() && !trail.courses.is_empty() {
-            return (proof, Some(Unguarded { path, known, trail, effort }));
+            return (proof, Some(Unguarded { def, known, trail, effort }));
         }
         if !trail.is_empty() {
             proof.trail = [effort.searched, effort.wasted].into_iter().flat_map(u64::to_le_bytes).chain(trail.encode()).collect();
         }
-        trails.found(path, &known, (&trail, effort), self.engine.recall.mark);
+        trails.found(p, def, &known, (&trail, effort), self.engine.recall.mark);
         (proof, None)
     }
     fn decide(&mut self, def: DefId, out: &mut Proof) {
@@ -638,7 +638,7 @@ fn large_first(sizes: &[usize]) -> Vec<Vec<usize>> {
 }
 
 struct Unguarded {
-    path: String,
+    def: DefId,
     known: Trail,
     trail: Trail,
     effort: Effort,
@@ -646,14 +646,14 @@ struct Unguarded {
 
 pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
     let p = several.wide.p;
-    let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else { options.optimize || several.of(defs[i]).owes_proof(defs[i]) });
+    let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else if options.optimize { several.of(defs[i]).may_owe_proof(defs[i]) } else { several.of(defs[i]).owes_proof(defs[i]) });
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let mark = 1 << options.optimize as u8;
     let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64)).0;
     let guarded: Vec<usize> = match trails {
         _ if cache.is_some() => (0..work.len()).collect(),
-        Some(t) => par_map(work.len(), 64, |i| t.of(&p.path(work[i])).has_course_for(mark)).into_iter().enumerate().filter(|g| g.1).map(|g| g.0).collect(),
+        Some(t) => par_map(work.len(), 64, |i| t.of(p, work[i]).has_course_for(mark)).into_iter().enumerate().filter(|g| g.1).map(|g| g.0).collect(),
         None => vec![],
     };
     let (found, mut closures) = if guarded.is_empty() { Default::default() } else { keys_of(&guarded) };
@@ -690,8 +690,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
             {
                 let half = |i: usize| u64::from_le_bytes(effort[i..i + 8].try_into().unwrap());
                 let effort = Effort { searched: half(0), wasted: half(8) };
-                let path = p.path(d);
-                t.found(path.clone(), &t.of(&path), (&trail, effort), mark);
+                t.found(p, d, &t.of(p, d), (&trail, effort), mark);
             }
             return (proof, Some(key.node));
         }
@@ -720,7 +719,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         let keys = if is_worth_it { keys_of(&later.iter().map(|l| l.0).collect::<Vec<_>>()).0 } else { vec![] };
         for (at, (_, mut u)) in later.into_iter().enumerate() {
             u.trail.guard_with(keys.get(at).map(|k| t.guard(k.hash)));
-            t.found(u.path, &u.known, (&u.trail, u.effort), mark);
+            t.found(p, u.def, &u.known, (&u.trail, u.effort), mark);
         }
     }
     (results.into_iter().map(|r| r.1).collect(), closures)
@@ -904,7 +903,7 @@ pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCach
 }
 
 pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache: Option<&dyn ProofCache>, trails: Option<&Trails>) -> Proved {
-    let work: Vec<DefId> = p.with_bodies().filter(|d| d.0 as usize >= options.first).collect();
+    let work: Vec<DefId> = p.with_bodies_from(options.first).collect();
     let wide = Shared::new(p);
     let several = Several::around(&wide);
     let (results, closures) = prove_each(&several, &work, options, cache, trails);

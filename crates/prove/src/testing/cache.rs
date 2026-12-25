@@ -62,6 +62,12 @@ fn is_fresh(p: &Program, mut before: Vec<String>, text: &str) -> Result<usize, S
     for (d, b) in p.bodies.iter_enumerated() {
         let Some(b) = b.as_ref().filter(|_| !sh.is_std(d)) else { continue };
         let fresh = prover.prove(d);
+        if !sh.may_owe_proof(d) {
+            if !fresh.diags.is_empty() || !fresh.assumptions.is_empty() {
+                return Err(format!("{} owes a proof, but is mere data in\n{text}", p.path(d)));
+            }
+            continue;
+        }
         if fresh.facts != b.facts {
             return Err(format!("facts of {} differ in\n{text}", p.path(d)));
         }
