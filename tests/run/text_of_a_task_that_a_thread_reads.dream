@@ -1,0 +1,85 @@
+use std.sync.Atomic
+use std.task.Cancelled
+use std.thread.{outside, threads}
+
+const ROUNDS: usize = 300
+
+fn wrong_ones(text: str, wanted: usize) -> usize {
+    var wrong = 0
+    for _ in 0..200 {
+        let same = text.len == wanted && text.bytes().iter().all(|b| b == b'a' || b == b'7')
+        if !same { wrong += 1 }
+    }
+    wrong
+}
+
+fn read_outside(text: str, wanted: usize) -> usize
+    needs Io
+{
+    outside(|| wrong_ones(text, wanted))
+}
+
+fn read_by_a_thread(text: str, wanted: usize) -> usize
+    needs Io, Alloc
+{
+    let wrong = Atomic.new(0usize)
+    let is_read = Atomic.new(0u32)
+    threads(|mut t| {
+        t.start(|| {
+            wrong.add(wrong_ones(text, wanted))
+            is_read.store(1)
+        })
+        while is_read.load() == 0 { Io.yield() else {} }
+    })
+    wrong.load()
+}
+
+fn answer_in_tasks(name: str, n: u32) -> usize
+    needs Io, Alloc
+{
+    let wrong = Atomic.new(0usize)
+    Io.scope(|mut tasks| {
+        for _ in 0..3 {
+            tasks.spawn(|| {
+                for _ in 0..ROUNDS / 3 { wrong.add(read_outside(name, 21)) }
+                wrong.add(read_outside("{name}{n}{n}", 23))
+            })
+        }
+        for _ in 0..ROUNDS {
+            write_over("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{n}")
+            Io.yield() else {}
+        }
+    })
+    wrong.load()
+}
+
+@noinline
+fn write_over(text: str) { if text.len == 0 { panic("no text") } }
+
+fn main()
+    needs Alloc, Io, Out
+    fails Cancelled
+{
+    let is_over = Atomic.new(0u32)
+    let n = is_over.load() + 7
+    Io.scope(|mut tasks| {
+        for _ in 0..4 {
+            tasks.spawn(|| {
+                while is_over.load() == 0 {
+                    write_over("cccccccccccccccccccccccccccccccccccccc{n}")
+                    Io.yield()?
+                }
+            })
+        }
+        var wrong = [0usize; 3]
+        for _ in 0..ROUNDS {
+            wrong[0] += read_outside("aaaaaaaaaaaaaaaaaaaa{n}", 21)
+            Io.yield()?
+            wrong[1] += read_by_a_thread("aaaaaaaaaaaaaaaaaaaa{n}", 21)
+            Io.yield()?
+        }
+        wrong[2] = answer_in_tasks("aaaaaaaaaaaaaaaaaaaa{n}", n)
+        is_over.store(1)
+        Out.println("{wrong:?}")
+    })?
+}

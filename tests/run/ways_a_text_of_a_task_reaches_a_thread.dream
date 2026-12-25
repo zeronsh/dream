@@ -1,0 +1,116 @@
+use std.sync.Atomic
+use std.task.Cancelled
+use std.thread.outside
+
+fn wrong_ones(text: str) -> usize {
+    var wrong = 0
+    for _ in 0..200 {
+        let same = text.len == 21 && text.bytes().iter().all(|b| b == b'a' || b == b'7')
+        if !same { wrong += 1 }
+    }
+    wrong
+}
+fn read(text: str) -> usize
+    needs Io
+{ outside(|| wrong_ones(text)) }
+
+service Reader {
+    fn look(text: str) -> usize
+        needs Io
+}
+struct Apart {}
+impl Reader for Apart {
+    fn look(self, text: str) -> usize
+        needs Io
+    { read(text) }
+}
+trait Looks {
+    fn at(self, text: str) -> usize
+        needs Io
+}
+impl Looks for Apart {
+    fn at(self, text: str) -> usize
+        needs Io
+    { read(text) }
+}
+struct Calm {}
+impl Looks for Calm {
+    fn at(self, text: str) -> usize
+        needs Io
+    { text.len }
+}
+fn by_service(text: str) -> usize
+    needs Io, Reader
+{ Reader.look(text) }
+fn by_any(all: [any Looks], text: str) -> usize
+    needs Io
+{ all[0].at(text) }
+fn by_type<T: Looks>(of: T, text: str) -> usize
+    needs Io
+{ of.at(text) }
+fn by_callback(text: str, f: fn(str) -> usize) -> usize
+    needs Io
+{ f(text) }
+struct Kept { f: move fn(str) -> usize needs Io }
+fn by_kept(k: Kept, text: str) -> usize
+    needs Io
+{ (k.f)(text) }
+fn part(text: str) -> str { text[0..21] }
+fn failing(text: str) -> usize
+    needs Io
+    fails Cancelled
+{
+    let n = read(text)
+    if n == 0 { fail Cancelled }
+    n
+}
+fn counted(text: str, n: usize) -> bool
+    needs Io
+{ read(text) == 0 && n < 3 }
+
+@noinline
+fn write_over(text: str) { if text.len == 0 { panic("no text") } }
+
+fn main()
+    needs Alloc, Io, Out
+{
+    let is_over = Atomic.new(0u32)
+    let n = is_over.load() + 7
+    let kept = Kept { f: move |t| read(t) }
+    let all: [any Looks; 2] = [Apart {}, Apart {}]
+    provide Reader = Apart {}
+    var wrong = [0usize; 9]
+    Io.scope(|mut tasks| {
+        for _ in 0..4 {
+            tasks.spawn(|| {
+                while is_over.load() == 0 {
+                    write_over("cccccccccccccccccccccccccccccccccccccc{n}")
+                    Io.yield() else {}
+                }
+            })
+        }
+        for _ in 0..100 {
+            wrong[1] += by_any(all, "aaaaaaaaaaaaaaaaaaaa{n}")
+            Io.yield() else {}
+            wrong[0] += by_service("aaaaaaaaaaaaaaaaaaaa{n}")
+            Io.yield() else {}
+            wrong[2] += by_type(Apart {}, "aaaaaaaaaaaaaaaaaaaa{n}")
+            Io.yield() else {}
+            wrong[3] += by_callback("aaaaaaaaaaaaaaaaaaaa{n}", |t| read(t))
+            Io.yield() else {}
+            wrong[4] += by_kept(kept, "aaaaaaaaaaaaaaaaaaaa{n}")
+            Io.yield() else {}
+            wrong[5] += read(part("aaaaaaaaaaaaaaaaaaaa{n}aaaaa"))
+            Io.yield() else {}
+            wrong[6] += failing("aaaaaaaaaaaaaaaaaaaa{n}") else { 0 }
+            Io.yield() else {}
+            var k = 0
+            while counted("aaaaaaaaaaaaaaaaaaaa{n}", k) { k += 1 }
+            if k != 3 { wrong[7] += 1 }
+            Io.yield() else {}
+            wrong[8] += ["aaaaaaaaaaaaaaaaaaaa{n}"].iter().map(|t| read(t)).sum()
+        }
+        is_over.store(1)
+    })
+    Out.println("{wrong:?}")
+}

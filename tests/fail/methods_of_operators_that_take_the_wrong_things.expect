@@ -53,9 +53,9 @@ error[E0238]: `fmt` takes 1 parameters, its declaration has 2
    |
 39 |     fn fmt(self) {}
    |        ^^^
-  --> std/fmt.dream:36:8
+  --> std/fmt.dream:37:8
    |
-36 |     fn fmt(self, mut out: Fmt)
+37 |     fn fmt(self, mut out: Fmt)
    |        --- declared here
 
 error[E0238]: `clone` does not have the same generic parameters as its declaration

@@ -365,12 +365,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let cont = self.b.join(0);
                 self.await_held(cond);
                 let enter = self.b.join(0);
-                let start = self.uses_scratch(cond).then(|| self.scratch_mark());
-                if let Some(start) = start {
+                let texts = self.uses_scratch(cond).then(|| (self.scratch_mark(), self.texts_apart(e)));
+                if let Some((start, apart)) = texts {
                     let leave = self.b.join(0);
-                    self.cond(cond, enter, leave);
+                    if apart.is_some() {
+                        self.push_scope(Scope::Scratch { start, apart });
+                        self.cond(cond, enter, leave);
+                        self.scopes.pop();
+                    } else {
+                        self.cond(cond, enter, leave);
+                    }
                     self.b.seal(leave);
-                    self.release_scratch(start);
+                    self.end_texts(start, apart);
                     self.b.goto(brk, &[]);
                 } else {
                     self.cond(cond, enter, brk);
@@ -378,7 +384,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.seal(enter);
                 self.push_scope(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: None, lay: l });
                 let depth = self.scopes.len();
-                self.scopes.extend(start.map(|start| Scope::Scratch { start }));
+                self.scopes.extend(texts.map(|(start, apart)| Scope::Scratch { start, apart }));
                 let held = self.held_by_condition(cond);
                 self.with_scratch(inner, |s| s.while_owned(held, l, None, |s, d| s.eval_turn(inner, d)));
                 self.close_scopes(depth);
@@ -1200,7 +1206,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.b.seal(after);
                     self.b.done_with(base);
                 }
-                Scope::Scratch { start } => self.release_scratch(start),
+                Scope::Scratch { start, apart } => self.end_texts(start, apart),
                 _ => panic!("unbalanced scopes"),
             }
         }

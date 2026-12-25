@@ -495,6 +495,28 @@ fn every_word_of_the_block_of_a_thread_has_one_use() {
 }
 
 #[test]
+fn nothing_of_std_lends_a_text_to_a_thread() {
+    let only_for_tests = ["std/shared.dream exercise"];
+    let starts = |l: &str| ["outside(", "threads("].iter().any(|call| l.match_indices(call).any(|(at, _)| !l[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') && !l[..at].ends_with("fn ")));
+    let mut found: Vec<String> = vec![];
+    for file in cases("std", "dream", false).iter().filter(|f| !f.ends_with("std/thread.dream")) {
+        let mut inside = String::new();
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            if line.starts_with("test ") {
+                inside.clear();
+            } else if let Some((_, name)) = line.split_once("fn ").filter(|_| !line.trim_start().starts_with(['"', '|'])) {
+                inside = name.split(['(', '<']).next().unwrap().into();
+            }
+            if !inside.is_empty() && starts(line) {
+                found.push(format!("{} {inside}", file.strip_prefix(repository()).unwrap().display()));
+            }
+        }
+    }
+    found.dedup();
+    assert_eq!(found, only_for_tests, "the compiler takes std for code that never lends a text of its caller to a thread (`may_lend` in crates/lower/src/turns.rs): this function does");
+}
+
+#[test]
 fn what_std_asks_of_linux_has_a_side_for_macos() {
     let only_on_linux = ["linux", "answer_broken_pipes", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "new_count", "own_files", "put_at", "join_group", "run_first", "take_screen", "close_in_program", "close_in_program_from", "be_child", "part", "mtu_of"];
     let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();

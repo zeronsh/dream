@@ -220,7 +220,7 @@ pub enum Scope {
     Loop { frame: usize, id: LoopId, brk: Option<JoinId>, cont: Option<JoinId>, dst: Option<Addr>, lay: Lay },
     Catch { join: JoinId, set: Ty, lay: Lay, dst: Option<Addr>, next: usize },
     Defer { frame: usize, env: u32, action: Action, base: BaseMark, exits: Vec<(Exit, JoinId)> },
-    Scratch { start: Value },
+    Scratch { start: Value, apart: Option<Addr> },
 }
 
 pub struct Writeback {
@@ -992,9 +992,9 @@ where
                 self.leave_loose(s + 1);
             }
             match &mut self.scopes[s] {
-                Scope::Scratch { start } => {
-                    let start = *start;
-                    self.release_scratch(start);
+                Scope::Scratch { start, apart } => {
+                    let (start, apart) = (*start, *apart);
+                    self.end_texts(start, apart);
                 }
                 Scope::Defer { action: Action::TakeBack { fails: true, .. }, .. } if !matches!(ex, Exit::Fail(_)) => {}
                 Scope::Defer { base, exits, .. } => {

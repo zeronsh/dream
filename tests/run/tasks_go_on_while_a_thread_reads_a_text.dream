@@ -1,0 +1,52 @@
+use std.sync.Atomic
+use std.task.Cancelled
+use std.thread.{give_way, outside}
+
+fn read_when_told(text: str, told: Atomic<u32>) -> usize
+    needs Io
+{
+    outside(|| {
+        while told.load() == 0 { give_way() }
+        text.len
+    })
+}
+
+fn refuse(text: str, round: usize) -> usize
+    needs Io
+    fails Cancelled
+{
+    if outside(|| text.len) > 0 && round % 2 == 0 { fail Cancelled }
+    round
+}
+
+fn first_even(from: usize) -> usize
+    needs Io
+{
+    for i in from..from + 3 {
+        let seen = refuse("number {i} of {from}", i) catch { _ => return i }
+        if seen == 0 { return 0 }
+    }
+    from
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    let told = Atomic.new(0u32)
+    let n = told.load() + 1
+    Io.scope(|mut tasks| {
+        for k in 0..3 {
+            tasks.spawn(|| {
+                Out.println("{read_when_told("a request of {n}{k}", told)}")
+            })
+        }
+        for _ in 0..3 { Io.yield() else {} }
+        tasks.spawn(|| {
+            for _ in 0..3 { Io.yield() else {} }
+            told.store(1)
+        })
+    })
+    var sum = 0
+    for i in 0..3000 { sum += first_even(i) }
+    Out.println("{sum}")
+}

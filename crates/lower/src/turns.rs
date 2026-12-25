@@ -8,7 +8,7 @@ use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
 use dream_sema::resolve;
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
-use dream_thir::reads::{Reads, replay, tracked};
+use dream_thir::reads::{Read, Reads, What, replay, separately, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -102,14 +102,24 @@ pub struct Turns<'a> {
     names: Kept<Undisturbed>,
     paths: Kept<Paths, Code>,
     waits: Cached<Code, bool>,
+    paths_of_texts: Kept<Paths, Code>,
+    lends: Cached<Code, bool>,
     owns: Cached<Ty, Owns>,
 }
 
 type Code = (DefId, Option<u32>);
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Asked {
+    #[default]
+    Waits,
+    Lends,
+}
+
 #[derive(Default)]
 struct Paths {
-    waits: bool,
+    asked: Asked,
+    does: bool,
     calls: Vec<Code>,
 }
 impl Paths {
@@ -130,7 +140,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), owns: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_texts: Mutex::default(), lends: Mutex::default(), owns: Mutex::default() }
     }
 }
 
@@ -411,11 +421,14 @@ impl<'a> Cx<'a> {
             return out.to((d, None));
         }
         out.to((method, None));
-        if !args.iter().any(|t| t.has(OPEN)) {
-            return;
+        if args.iter().any(|t| t.has(OPEN) || out.asked == Asked::Lends && matches!(t.kind(), TyKind::Any(_))) {
+            self.all_that_do(&p.impls_of_trait, method, out);
         }
+    }
+    fn all_that_do(&self, impls: &DefMap<Vec<DefId>>, method: DefId, out: &mut Paths) {
+        let p = self.p;
         let name = p.defs[method].name;
-        for i in p.impls_of_trait.get(&p.defs[method].parent).into_iter().flatten() {
+        for i in impls.get(&p.defs[method].parent).into_iter().flatten() {
             if let Some(d) = p.impls[i].methods.get(&name) {
                 out.to((*d, None));
             }
@@ -434,16 +447,25 @@ impl<'a> Cx<'a> {
         }
     }
     fn paths_at(&self, b: &Body, e: ExprId, is_std: bool, at: &mut dyn Instance, out: &mut Paths) {
-        if out.waits {
+        if out.does {
             return;
         }
         let x = &b.exprs[e];
+        let of_texts = out.asked == Asked::Lends;
         self.type_paths(at.ty(x.ty), out);
+        if of_texts && !matches!(x.kind, ExprKind::Coerce(Coercion::Closure, _)) {
+            out.does = matches!(at.ty(x.ty).erase_views().kind(), TyKind::Fn(f) if f.needs.iter().any(|n| !self.is_alloc(*n)));
+        }
         let call = |c: Callee, at: &mut dyn Instance, out: &mut Paths| match c {
             Callee::Fn { def, .. } => out.to((def, None)),
             Callee::Trait { method, args, .. } => self.method_paths(method, at.tys(args), out),
-            Callee::Service { service, .. } => out.waits |= !self.is_alloc(service),
-            Callee::Value(f) => out.waits |= matches!(at.ty(b.exprs[f].ty).erase_views().kind(), TyKind::Fn(_)),
+            Callee::Service { method, .. } if of_texts => {
+                out.to((method, None));
+                self.all_that_do(&self.p.impls_of_service, method, out);
+            }
+            Callee::Value(_) if of_texts => {}
+            Callee::Service { service, .. } => out.does |= !self.is_alloc(service),
+            Callee::Value(f) => out.does |= matches!(at.ty(b.exprs[f].ty).erase_views().kind(), TyKind::Fn(_)),
         };
         implied(self.p, b, e, &mut |c| call(c, at, out));
         match x.kind {
@@ -459,15 +481,15 @@ impl<'a> Cx<'a> {
             }
             ExprKind::FnItem(def, args) if self.p.traits.contains_key(&self.p.defs[def].parent) => self.method_paths(def, at.tys(args), out),
             ExprKind::FnItem(def, _) => out.to((def, None)),
-            ExprKind::Intrinsic { op, .. } => {
+            ExprKind::Intrinsic { op, .. } if !of_texts => {
                 use Intrinsic::*;
-                out.waits |= matches!(op, SwitchStack | SwitchTask | ForeignWaits) || !is_std && matches!(op, CallAddr | CallCode | Foreign | ForeignVariadic | ForeignPointer);
+                out.does |= matches!(op, SwitchStack | SwitchTask | ForeignWaits) || !is_std && matches!(op, CallAddr | CallCode | Foreign | ForeignVariadic | ForeignPointer);
             }
-            ExprKind::Block { stmts, .. } => {
+            ExprKind::Block { stmts, .. } if !of_texts => {
                 for s in &b.stmts[stmts] {
                     if let StmtKind::Provide { service, value, .. } = s.kind {
                         let l = &self.lang;
-                        out.waits |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap);
+                        out.does |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap);
                     }
                 }
             }
@@ -475,11 +497,12 @@ impl<'a> Cx<'a> {
         }
         scan::children(b, e, &mut |x| self.paths_at(b, x, is_std, at, out));
     }
-    fn paths(&self, code: Code) -> Arc<Paths> {
-        once_for(&self.turns.paths, code, || {
-            let mut out = Paths::default();
+    fn paths(&self, code: Code, asked: Asked) -> Arc<Paths> {
+        let known = if asked == Asked::Waits { &self.turns.paths } else { &self.turns.paths_of_texts };
+        once_for(known, code, || {
+            let mut out = Paths { asked, ..Paths::default() };
             let (d, closure) = code;
-            if self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
+            if asked == Asked::Waits && self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
                 return out;
             }
             if let Some(b) = self.bodies.body(d) {
@@ -496,12 +519,69 @@ impl<'a> Cx<'a> {
             let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
             while let Some(code) = work.pop() {
                 if seen.insert(code) {
-                    let next = self.paths(code);
-                    if next.waits {
+                    let next = self.paths(code, Asked::Waits);
+                    if next.does {
                         return true;
                     }
                     work.extend_from_slice(&next.calls);
                 }
+            }
+            false
+        })
+    }
+
+    fn is_start(&self, d: DefId) -> bool {
+        d.is_some() && (d == self.lang.outside || d == self.lang.threads_start)
+    }
+    fn mentions_a_start(&self, d: DefId) -> bool {
+        let starts = |e: &Expr| match e.kind {
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => self.is_start(def),
+            _ => false,
+        };
+        !self.p.is_std(d) && separately(|| self.bodies.body(d).is_some_and(|b| b.exprs.iter().any(starts))).0
+    }
+    fn starts_threads(&self) -> bool {
+        *self.t.starts_threads.get_or_init(|| self.finds_a_start())
+    }
+    fn finds_a_start(&self) -> bool {
+        self.p.fns.iter_from(self.p.library.fns).map(|f| *f.0).chain(self.p.tests.iter().copied()).any(|d| self.mentions_a_start(d))
+    }
+    pub fn lends_texts_anew(&self, changed: &[Read]) -> bool {
+        let starts_now = |d: DefId| self.mentions_a_start(d);
+        let is_other = match self.t.starts_threads.get() {
+            Some(false) => changed.iter().any(|r| matches!(r.what(), What::Body(d) if starts_now(d))),
+            Some(true) => !self.finds_a_start(),
+            None => false,
+        };
+        is_other || self.t.called_by_others.get().is_some_and(|all| *all != self.find_called_by_others())
+    }
+    fn called_by_others(&self) -> &[DefId] {
+        self.t.called_by_others.get_or_init(|| self.find_called_by_others())
+    }
+    fn find_called_by_others(&self) -> Vec<DefId> {
+        let p = self.p;
+        let of_a_type = |i: &Impl| !matches!(i.of, ImplOf::Inherent);
+        let methods = p.impls.iter_from(p.library.impls).filter(|(d, i)| of_a_type(i) && !p.is_std(**d)).flat_map(|(_, i)| i.methods.values().copied());
+        let for_c = p.fns.iter_from(p.library.fns).filter(|(d, f)| matches!(f.c, Some(CFn::Called { .. })) && !p.is_std(**d)).map(|(d, _)| *d);
+        let mut all: Vec<DefId> = methods.chain(for_c).collect();
+        all.sort_unstable();
+        all
+    }
+    fn may_lend(&self, code: Code) -> bool {
+        cached(&self.turns.lends, code, || {
+            let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
+            while let Some(code) = work.pop() {
+                if self.is_start(code.0) {
+                    return true;
+                }
+                if code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
+                    continue;
+                }
+                let next = self.paths(code, Asked::Lends);
+                if next.does {
+                    return true;
+                }
+                work.extend_from_slice(&next.calls);
             }
             false
         })
@@ -970,6 +1050,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn waits(&mut self, b: &Body, e: ExprId) -> bool {
         let (cx, mut out) = (self.cx, Paths::default());
         cx.paths_at(b, e, cx.p.is_std(self.frames[self.fr].def), self, &mut out);
-        out.waits || out.calls.into_iter().any(|c| cx.may_wait(c))
+        out.does || out.calls.into_iter().any(|c| cx.may_wait(c))
+    }
+    pub fn lends_texts(&mut self, e: ExprId) -> bool {
+        let cx = self.cx;
+        if !cx.starts_threads() {
+            return false;
+        }
+        let mut out = Paths { asked: Asked::Lends, ..Paths::default() };
+        cx.paths_at(self.body(), e, false, self, &mut out);
+        out.does || out.calls.into_iter().any(|c| cx.may_lend(c)) || cx.called_by_others().iter().any(|d| cx.may_lend((*d, None)))
     }
 }
