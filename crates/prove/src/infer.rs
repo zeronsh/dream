@@ -335,6 +335,7 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
     equalities(ar, l, &first, &mut out);
     paced(ar, l, &first, &mut out);
     shapes(ar, l, inner, &first, &mut out);
+    let sure = out.len();
     for i in 0..l.leaves.len().min(PAIRED) {
         for j in 0..i {
             let (d, e) = (ar.sub(l.leaves[i], l.leaves[j]), ar.sub(first[i], first[j]));
@@ -344,6 +345,7 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
             out.push(ar.le(l.leaves[j], l.leaves[i]));
         }
     }
+    let mut guessed: FxHashSet<T> = out[sure..].iter().copied().collect();
     let start: Vec<(T, T)> = first.iter().copied().zip(l.leaves.iter().copied()).filter(|x| ar.as_int(x.0).is_none()).collect();
     let mut at = l.before;
     for _ in 0..ENTRY_FACTS {
@@ -377,7 +379,17 @@ pub fn candidates(o: &mut Ops, tree: &Tree, loops: &[Loop], at: usize) -> (Vec<T
     });
     let mut unique = FxHashSet::default();
     out.retain(|c| unique.insert(*c));
-    out.truncate(CANDIDATES.max(l.whole.len()));
+    let most = CANDIDATES.max(l.whole.len());
+    let mut over = out.len().saturating_sub(most);
+    guessed.retain(|c| !seen.contains(c) && !wanted.contains(c));
+    out.reverse();
+    out.retain(|c| {
+        let goes = over > 0 && guessed.contains(c);
+        over -= goes as usize;
+        !goes
+    });
+    out.reverse();
+    out.truncate(most);
     (out, wanted)
 }
 fn weaker(ar: &mut Arena, a: T) -> Vec<T> {

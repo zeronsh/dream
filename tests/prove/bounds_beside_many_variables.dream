@@ -1,0 +1,36 @@
+struct Rec { a: i16, b: i16, c: i16 }
+
+fn summed(mut own: [Rec], other: [Rec], n: usize) -> [i16; 3]
+    ensures n <= other.len
+{
+    var s0 = 0i16
+    var s1 = 0i16
+    var s2 = 0i16
+    if other.len > 2 {} else {}
+    for i in 0..n {
+        own[i].a = other[i].a *% (other[i].b +% own[i].a)
+        own[i].b = other[i].b *% (other[i].c +% own[i].c)
+        s0 = s0 +% other[i].b *% (other[i].a +% own[i].c)
+        s1 = s1 +% other[i].c *% (other[i].b +% own[i].a)
+        s2 = s2 +% other[i].a *% (other[i].c +% own[i].b)
+    }
+    [s0, s1, s2]
+}
+
+fn one_too_many(mut own: [Rec], other: [Rec], n: usize) -> [i16; 3]
+    ensures n < other.len
+{
+    var s0 = 0i16
+    var s1 = 0i16
+    var s2 = 0i16
+    if other.len > 2 {} else {}
+    for i in 0..n {
+        own[i].a = other[i].a *% (other[i].b +% own[i].a)
+        s0 = s0 +% other[i].b *% (other[i].a +% own[i].c)
+        s1 = s1 +% other[i].c *% (other[i].b +% own[i].a)
+        s2 = s2 +% other[i].a *% (other[i].c +% own[i].b)
+    }
+    [s0, s1, s2]
+}
+
+fn main() {}
