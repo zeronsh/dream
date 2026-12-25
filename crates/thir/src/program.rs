@@ -653,6 +653,9 @@ impl Program {
     pub fn frees_by_hand(&self, d: DefId) -> bool {
         self.is_trusted(d) && !self.giving_back.contains(&self.module_of(d))
     }
+    pub fn may_keep_by_hand(&self, d: DefId) -> bool {
+        self.frees_by_hand(d) && !self.is_std(d)
+    }
     pub fn image(&self, main: DefId) -> Option<DefId> {
         let module = self.defs[main].parent;
         let is_image = |d: &DefId| {

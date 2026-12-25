@@ -102,14 +102,26 @@ pub struct Turns<'a> {
     names: Kept<Undisturbed>,
     paths: Kept<Paths, Code>,
     waits: Cached<Code, bool>,
+    paths_of_hands: Kept<Paths, Code>,
+    keeps_by_hand: Cached<DefId, bool>,
+    some_keep_by_hand: Cached<(), bool>,
+    kept_by_hand: Cached<Code, bool>,
     owns: Cached<Ty, Owns>,
 }
 
 type Code = (DefId, Option<u32>);
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Asked {
+    #[default]
+    Waits,
+    Keeps,
+}
+
 #[derive(Default)]
 struct Paths {
-    waits: bool,
+    asked: Asked,
+    does: bool,
     calls: Vec<Code>,
 }
 impl Paths {
@@ -130,7 +142,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), owns: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), paths_of_hands: Mutex::default(), keeps_by_hand: Mutex::default(), some_keep_by_hand: Mutex::default(), kept_by_hand: Mutex::default(), owns: Mutex::default() }
     }
 }
 
@@ -411,12 +423,15 @@ impl<'a> Cx<'a> {
             return out.to((d, None));
         }
         out.to((method, None));
-        if !args.iter().any(|t| t.has(OPEN) || matches!(t.kind(), TyKind::Any(_))) {
-            return;
+        if args.iter().any(|t| t.has(OPEN) || matches!(t.kind(), TyKind::Any(_))) {
+            self.all_that_do(&p.impls_of_trait, method, out);
         }
+    }
+    fn all_that_do(&self, impls: &DefMap<Vec<DefId>>, method: DefId, out: &mut Paths) {
+        let p = self.p;
         note(Read::around(p.defs[method].parent));
         let name = p.defs[method].name;
-        for i in p.impls_of_trait.get(&p.defs[method].parent).into_iter().flatten() {
+        for i in impls.get(&p.defs[method].parent).into_iter().flatten() {
             if let Some(d) = p.impls[i].methods.get(&name) {
                 out.to((*d, None));
             }
@@ -435,16 +450,21 @@ impl<'a> Cx<'a> {
         }
     }
     fn paths_at(&self, b: &Body, e: ExprId, is_std: bool, at: &mut dyn Instance, out: &mut Paths) {
-        if out.waits {
+        if out.does {
             return;
         }
         let x = &b.exprs[e];
+        let asks_all = out.asked == Asked::Keeps;
         self.type_paths(at.ty(x.ty), out);
         let call = |c: Callee, at: &mut dyn Instance, out: &mut Paths| match c {
             Callee::Fn { def, .. } => out.to((def, None)),
             Callee::Trait { method, args, .. } => self.method_paths(method, at.tys(args), out),
-            Callee::Service { service, .. } => out.waits |= !self.is_alloc(service),
-            Callee::Value(f) => out.waits |= matches!(at.ty(b.exprs[f].ty).erase_views().kind(), TyKind::Fn(_)),
+            Callee::Service { method, .. } if asks_all => {
+                out.to((method, None));
+                self.all_that_do(&self.p.impls_of_service, method, out);
+            }
+            Callee::Service { service, .. } => out.does |= !self.is_alloc(service),
+            Callee::Value(f) => out.does |= matches!(at.ty(b.exprs[f].ty).erase_views().kind(), TyKind::Fn(_)),
         };
         implied(self.p, b, e, &mut |c| call(c, at, out));
         match x.kind {
@@ -460,15 +480,15 @@ impl<'a> Cx<'a> {
             }
             ExprKind::FnItem(def, args) if self.p.traits.contains_key(&self.p.defs[def].parent) => self.method_paths(def, at.tys(args), out),
             ExprKind::FnItem(def, _) => out.to((def, None)),
-            ExprKind::Intrinsic { op, .. } => {
+            ExprKind::Intrinsic { op, .. } if !asks_all => {
                 use Intrinsic::*;
-                out.waits |= matches!(op, SwitchStack | SwitchTask | ForeignWaits) || !is_std && matches!(op, CallAddr | CallCode | Foreign | ForeignVariadic | ForeignPointer);
+                out.does |= matches!(op, SwitchStack | SwitchTask | ForeignWaits) || !is_std && matches!(op, CallAddr | CallCode | Foreign | ForeignVariadic | ForeignPointer);
             }
-            ExprKind::Block { stmts, .. } => {
+            ExprKind::Block { stmts, .. } if !asks_all => {
                 for s in &b.stmts[stmts] {
                     if let StmtKind::Provide { service, value, .. } = s.kind {
                         let l = &self.lang;
-                        out.waits |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap);
+                        out.does |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap);
                     }
                 }
             }
@@ -476,11 +496,12 @@ impl<'a> Cx<'a> {
         }
         scan::children(b, e, &mut |x| self.paths_at(b, x, is_std, at, out));
     }
-    fn paths(&self, code: Code) -> Arc<Paths> {
-        once_for(&self.turns.paths, code, || {
-            let mut out = Paths::default();
+    fn paths(&self, code: Code, asked: Asked) -> Arc<Paths> {
+        let known = if asked == Asked::Waits { &self.turns.paths } else { &self.turns.paths_of_hands };
+        once_for(known, code, || {
+            let mut out = Paths { asked, ..Paths::default() };
             let (d, closure) = code;
-            if self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
+            if asked == Asked::Waits && self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
                 return out;
             }
             if let Some(b) = self.bodies.body(d) {
@@ -497,8 +518,8 @@ impl<'a> Cx<'a> {
             let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
             while let Some(code) = work.pop() {
                 if seen.insert(code) {
-                    let next = self.paths(code);
-                    if next.waits {
+                    let next = self.paths(code, Asked::Waits);
+                    if next.does {
                         return true;
                     }
                     work.extend_from_slice(&next.calls);
@@ -506,6 +527,113 @@ impl<'a> Cx<'a> {
             }
             false
         })
+    }
+
+    fn may_keep(&self, code: Code) -> bool {
+        cached(&self.turns.kept_by_hand, code, || {
+            let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
+            while let Some(code) = work.pop() {
+                if code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
+                    continue;
+                }
+                if self.keeps_by_hand(code.0) {
+                    return true;
+                }
+                let next = self.paths(code, Asked::Keeps);
+                if next.does {
+                    return true;
+                }
+                work.extend_from_slice(&next.calls);
+            }
+            false
+        })
+    }
+    fn some_keep_by_hand(&self) -> bool {
+        cached(&self.turns.some_keep_by_hand, (), || {
+            let p = self.p;
+            let all = p.fns.iter_from(p.library.fns).map(|f| *f.0).chain(p.tests.iter().copied());
+            all.filter(|d| p.may_keep_by_hand(*d)).any(|d| self.keeps_by_hand(d))
+        })
+    }
+    fn keeps_by_hand(&self, d: DefId) -> bool {
+        self.p.may_keep_by_hand(d) && cached(&self.turns.keeps_by_hand, d, || self.bodies.body(d).is_some_and(|b| {
+            let given_back = self.given_back_by_hand(b);
+            b.exprs.iter_enumerated().any(|(e, _)| self.hides_memory(b, e) || !given_back.contains(e.0 as usize) && self.shows_an_address(b, e))
+        }))
+    }
+    fn given_back_by_hand(&self, b: &Body) -> BitSet {
+        let mut all = BitSet::default();
+        for x in b.exprs.iter() {
+            if let ExprKind::Call { callee: Callee::Service { service, .. }, args, .. } = x.kind
+                && self.is_alloc(service)
+            {
+                b.args[args].iter().for_each(|a| {
+                    all.insert(a.value.0 as usize);
+                });
+            }
+        }
+        all
+    }
+    fn shows_an_address(&self, b: &Body, e: ExprId) -> bool {
+        let p = self.p;
+        let ty = |x: ExprId| b.exprs[x].ty;
+        let hides = |from: Ty, to: Ty| from != to && self.leads_on(from, &mut vec![]) && (to.has(flags::PARAM | flags::ASSOC) || !self.leads_on(to, &mut vec![]));
+        let is_cast = |x: ExprId| matches!((ty(x).kind(), ty(e).kind()), (TyKind::Ptr(from), TyKind::Ptr(to)) if hides(from, to));
+        let is_union = |x: ExprId| matches!(ty(x).kind(), TyKind::Adt(d, _) if p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Union))) && hides(ty(x), ty(e));
+        match b.exprs[e].kind {
+            ExprKind::Cast(x) => is_cast(x),
+            ExprKind::Field(x, _) => is_union(x),
+            ExprKind::Intrinsic { args, .. } => b.expr_lists[args].iter().any(|x| is_cast(*x) || is_union(*x)),
+            ExprKind::Call { callee, args, .. } => {
+                let is_ours = matches!(callee, Callee::Fn { def, .. } if !p.is_std(def));
+                b.args[args].iter().any(|a| is_union(a.value) || !is_ours && is_cast(a.value))
+            }
+            ExprKind::FnItem(def, _) => p.is_std(def) && p.fns.get(&def).is_some_and(|s| matches!(s.ret.kind(), TyKind::Int(_) | TyKind::Ptr(_)) && s.params.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)))),
+            _ => false,
+        }
+    }
+    fn hides_memory(&self, b: &Body, e: ExprId) -> bool {
+        let ty = |x: ExprId| b.exprs[x].ty;
+        let is_pointer = |x: ExprId| matches!(ty(x).kind(), TyKind::Ptr(_));
+        let carries = |x: ExprId| match ty(x).kind() {
+            TyKind::Ptr(t) => self.leads_on(t, &mut vec![]),
+            _ => self.leads_on(ty(x), &mut vec![]),
+        };
+        let beside_a_pointer = |all: &[ExprId]| all.iter().position(|x| is_pointer(*x)).is_some_and(|i| all.iter().enumerate().any(|(k, x)| k != i && carries(*x)));
+        let is_behind = |x: ExprId| scan::root_local(b, x).is_none_or(|l| matches!(b.locals[l].ty.kind(), TyKind::MutRef(_)));
+        match b.exprs[e].kind {
+            ExprKind::Intrinsic { op, args, .. } => {
+                let all = &b.expr_lists[args];
+                op == Intrinsic::PtrToInt || beside_a_pointer(all) || matches!(op, Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::CallAddr | Intrinsic::CallCode) && all.iter().any(|x| self.leads_on(ty(*x), &mut vec![]))
+            }
+            ExprKind::Call { callee, args, .. } => {
+                let all: Vec<ExprId> = b.args[args].iter().map(|a| a.value).collect();
+                let sig = match callee {
+                    Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => self.p.fns.get(&def),
+                    Callee::Value(_) => None,
+                };
+                let gives_an_address = || all.iter().any(|x| is_pointer(*x)) && sig.is_some_and(|s| matches!(s.ret.kind(), TyKind::Int(_)));
+                let is_foreign = || sig.is_some_and(|s| s.c.is_some());
+                let allocates = || sig.is_none_or(|s| s.needs.iter().any(|n| self.is_alloc(*n)));
+                let changes_what_is_behind = || b.args[args].iter().any(|a| a.mode == Mode::Mut && is_behind(a.value) && (allocates() || all.iter().any(|x| *x != a.value && carries(*x))));
+                gives_an_address() || beside_a_pointer(&all) || is_foreign() && all.iter().any(|x| self.leads_on(ty(*x), &mut vec![])) || changes_what_is_behind()
+            }
+            ExprKind::Assign { place, value } => is_behind(place) && carries(value),
+            _ => false,
+        }
+    }
+    fn leads_on(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        match t.kind() {
+            TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) => false,
+            TyKind::Array(x, _) => self.leads_on(x, open),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.leads_on(*t, open)),
+            TyKind::Adt(..) if open.contains(&t) => false,
+            TyKind::Adt(d, args) if open.len() <= MOST_TYPES => {
+                open.push(t);
+                self.p.adts.get(&d).is_none_or(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| self.leads_on(self.mono(f.ty, args), open)))
+            }
+            _ => true,
+        }
     }
 
     fn leaves(&self, b: &Body, info: &scan::Info, block: ExprId, returns: bool, at: &mut dyn Instance) -> Habits {
@@ -847,6 +975,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if returning == Returning::Useful && !self.leaves_garbage(e, is_arena) {
             return None;
         }
+        if self.may_keep_by_hand(e) {
+            return None;
+        }
         let is_loop = self.is_turn_of_a_loop(e);
         if !is_arena && (self.cx.p.is_std(def) || is_loop && self.gives_back_what_came_in(e)) {
             return None;
@@ -865,6 +996,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let fails = is_body && (returning == Returning::Everywhere || self.fails_late(e)) && self.cx.ends_with(def, e, Leaving::ByFailing);
         fails.then_some(Turn { when, fails })
+    }
+    fn may_keep_by_hand(&mut self, e: ExprId) -> bool {
+        let (cx, def) = (self.cx, self.frames[self.fr].def);
+        if !cx.some_keep_by_hand() {
+            return false;
+        }
+        let mut out = Paths { asked: Asked::Keeps, ..Paths::default() };
+        cx.paths_at(self.body(), e, false, self, &mut out);
+        cx.keeps_by_hand(def) || out.does || out.calls.into_iter().any(|c| cx.may_keep(c))
     }
     fn gives_back_what_came_in(&mut self, e: ExprId) -> bool {
         let (cx, b, def) = (self.cx, self.body(), self.frames[self.fr].def);
@@ -971,6 +1111,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn waits(&mut self, b: &Body, e: ExprId) -> bool {
         let (cx, mut out) = (self.cx, Paths::default());
         cx.paths_at(b, e, cx.p.is_std(self.frames[self.fr].def), self, &mut out);
-        out.waits || out.calls.into_iter().any(|c| cx.may_wait(c))
+        out.does || out.calls.into_iter().any(|c| cx.may_wait(c))
     }
 }

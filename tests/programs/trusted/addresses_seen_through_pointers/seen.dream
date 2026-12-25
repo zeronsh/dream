@@ -1,0 +1,38 @@
+@trusted
+
+use std.intrinsics.{addr_of, align_of, int_to_ptr, size_of}
+
+struct Task { number: u32, sum: u64 }
+
+@sealed
+pub struct Seen { at: usize }
+
+impl Copy for Seen {}
+
+fn made(number: u32) -> ptr<Task>
+    needs Alloc
+{
+    let task = Alloc.alloc(size_of<Task>(), align_of<Task>()).cast<Task>()
+    task.store(Task { number, sum: number as u64 * 1000 })
+    task
+}
+fn seen_as<T, U>(from: T) -> U { addr_of(from).cast<U>().load() }
+
+pub fn by_a_cast(number: u32) -> Seen
+    needs Alloc
+{
+    let task = made(number)
+    Seen { at: addr_of(task).cast<usize>().load() }
+}
+pub fn by_as(number: u32) -> Seen
+    needs Alloc
+{
+    let task = made(number)
+    Seen { at: (addr_of(task) as ptr<usize>).load() }
+}
+pub fn by_any_type(number: u32) -> Seen
+    needs Alloc
+{
+    Seen { at: seen_as<ptr<Task>, usize>(made(number)) }
+}
+pub fn number_of(t: Seen) -> u32 { int_to_ptr<Task>(t.at).peek().number }

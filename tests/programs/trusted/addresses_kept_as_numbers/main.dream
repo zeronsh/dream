@@ -1,0 +1,95 @@
+use std.alloc.{Arena, Heap}
+use tasks.{Handle, made_in_a_loop, new_task, number_of}
+
+fn made_by_another(i: u32) -> Handle
+    needs Alloc
+{
+    let name = "task {i}".to_string()
+    new_task(i + name.len as u32)
+}
+
+fn are_right(tasks: [Handle], from: u32) -> bool {
+    for (i, t) in tasks.iter().enumerate() {
+        if number_of(t) != from + i as u32 { return false }
+    }
+    true
+}
+
+fn in_a_loop() -> bool
+    needs Alloc
+{
+    var tasks = [new_task(0); 40]
+    for i in 0..40u32 {
+        let task = new_task(i)
+        var names: Vec<String> = []
+        for k in 0..i % 7 + 1 { names.push("the name of number {k}".to_string()) }
+        tasks[i as usize] = task
+        if names[0].len != 20 { return false }
+    }
+    are_right(tasks, 0)
+}
+
+struct Report { lines: Vec<Vec<String>> = [], title: String? = None }
+
+fn nested(i: u32) -> Vec<Vec<String>>
+    needs Alloc
+{
+    [["line {i}".to_string(), "another line".to_string()], ["the last line of {i}".to_string()]]
+}
+fn report(i: u32) -> Report?
+    needs Alloc
+{
+    if i % 9 == 8 { None } else { Some(Report { lines: nested(i), title: Some("report {i}".to_string()) }) }
+}
+
+fn beside_nested_values() -> bool
+    needs Alloc
+{
+    var (first, second, third) = ([new_task(0); 64], [new_task(0); 64], [new_task(0); 64])
+    var total = 0usize
+    for i in 0..64u32 {
+        first[i as usize] = new_task(i)
+        total += nested(i).len
+    }
+    for i in 0..64u32 {
+        second[i as usize] = new_task(i + 100)
+        let lines = nested(i)
+        let part = lines[1].clone()
+        total += part.len
+    }
+    for i in 0..64u32 {
+        third[i as usize] = new_task(i + 200)
+        if report(i) is Some(r) { total += r.lines.len }
+    }
+    total == 128 + 64 + 114 && are_right(first, 0) && are_right(second, 100) && are_right(third, 200)
+}
+
+fn called(i: u32, make: fn(u32) -> Handle) -> Handle { make(i) }
+
+fn through_callbacks() -> bool
+    needs Alloc
+{
+    let make = |i: u32| new_task(i)
+    let (a, b) = (make(7), make(8))
+    var (c, d) = (a, a)
+    for i in 0..4u32 {
+        let text = "a text of its own {i}".to_string()
+        c = called(i, make)
+        d = called(i, made_by_another)
+        if text.len != 19 { return false }
+    }
+    let more = new_task(99)
+    [a, b, c, d, more].iter().map(|t| number_of(t)).collect() == [7, 8, 3, 9, 99]
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{in_a_loop()} {beside_nested_values()} {through_callbacks()} {made_in_a_loop()}")
+    {
+        provide Alloc = Heap {}
+        Out.println("{in_a_loop()} {beside_nested_values()} {through_callbacks()} {made_in_a_loop()}")
+    }
+    provide Alloc = Arena {}
+    Out.println("{in_a_loop()} {beside_nested_values()} {through_callbacks()} {made_in_a_loop()}")
+}
