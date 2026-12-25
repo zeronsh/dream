@@ -205,6 +205,8 @@ struct Group {
     invariant first == 0 || lasting(fiber_at(first), 1)
 }
 
+const NO_FILE: i32 = -1
+
 @sealed
 pub struct Loop {
     ready: Queue = Queue { first: 0, last: 0 }
@@ -217,6 +219,7 @@ pub struct Loop {
     events: usize = 0
     driver: Driver = Undecided
     prefers_epoll: bool = false
+    never_held: i32 = NO_FILE
     ring: Ring = Ring {}
     looked_at: u64 = 0
     ears: u32 = 0
@@ -1400,7 +1403,15 @@ impl Loop {
         self.start_driver()
         addr_of(errand.place().slip.owner).store(me)
         self.use_kept_text(f, errand)
-        if errand.peek().request.from_memory() is Some(n) { return self.complete(me, n) }
+        if request.fd != self.never_held {
+            let n = errand.peek().request.of_what_is_held()
+            if n >= 0 {
+                self.never_held = NO_FILE
+                addr_of(errand.place().slip.owner).store(0)
+                return self.complete(me, n)
+            }
+            if n != sys.again() { self.never_held = request.fd }
+        }
         if self.driver is Completion && request.fits_ring() {
             return self.ring.submit(errand.peek().request, me)
         }

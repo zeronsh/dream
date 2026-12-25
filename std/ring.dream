@@ -439,12 +439,17 @@ impl Request {
     }
     @internal
     pub fn from_memory(self) -> Option<isize> {
-        if self.code != READ || self.extra == AT_ITS_PLACE || self.len > LONGEST_AT_ONCE {
-            return None
+        let n = self.of_what_is_held()
+        if n < 0 { None } else { Some(n) }
+    }
+    @internal
+    pub fn of_what_is_held(self) -> isize {
+        if self.code != READ || self.len > LONGEST_AT_ONCE || !sys.reads_what_is_held() {
+            return sys.again()
         }
-        if !sys.reads_what_is_held() { return None }
         let n = sys.read_held(self.fd as usize, self.at, self.len, self.extra)
-        if n == self.len as isize { Some(n) } else { None }
+        let is_enough = n == self.len as isize || self.extra == AT_ITS_PLACE && n >= 0
+        if is_enough || n < 0 { n } else { sys.again() }
     }
     @internal
     pub fn at_length(self) -> isize {

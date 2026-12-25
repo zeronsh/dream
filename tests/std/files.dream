@@ -233,3 +233,40 @@ test "what a path stands for is the same beside other tasks" {
         Fs.remove("{folder}/later")?
     }
 }
+
+test "a file is read to its end piece by piece beside other tasks" {
+    provide Fs = OsFs {}
+    let path = folder_for("pieces")
+    var text: Vec<u8> = []
+    for i in 0..10_000usize { text.push((i % 251) as u8) }
+    Fs.save(path, text)?
+    defer Fs.remove(path) else {}
+    for round in 0..2 {
+        provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
+        for size in [1usize, 512, 700, 4096, 10_000, 20_000] {
+            let read = Io.race(
+                || {
+                    let file = Fs.open(path)?
+                    defer Fs.close(move file)
+                    var (all, place) = ([0u8; 10_000], 0usize)
+                    var piece = [0u8; 20_000]
+                    loop {
+                        let n = Fs.read(file, mut piece[..size])?
+                        if n == 0 { break }
+                        all[place..place + n].copy_from(piece[..n])
+                        place += n
+                    }
+                    Fs.seek(file, 9_728)?
+                    expect Fs.read(file, mut piece[..512])? == 272
+                    expect Fs.read(file, mut piece[..512])? == 0
+                    place == 10_000 && all[..] == text[..]
+                },
+                || {
+                    Io.sleep(seconds(1000))?
+                    false
+                }
+            )?
+            expect read
+        }
+    }
+}
