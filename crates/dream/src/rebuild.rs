@@ -52,25 +52,25 @@ struct Changed {
     others_changed: bool,
 }
 
-fn is_listed_alike(job: &Job, before: &Packages) -> bool {
+fn listed_alike(job: &Job, before: &Packages) -> Option<Packages> {
     let root = &job.project.modules_root;
     let now = match job.project.merged() {
         Some(m) => packages::merged(m, Access::Look, job.texts),
         None => packages::open(package_of(root), root, Package::default(), Access::Look),
     };
-    now.is_ok_and(|now| now.lists_the_same(before))
+    now.ok().filter(|now| now.lists_the_same(before))
 }
 
 fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
     let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
     let packages = &state.loaded.sources.packages;
-    let read = packages.read_while_compiling();
+    let (read, of_descriptions) = (packages.read_while_compiling(), packages.stamps_of_descriptions());
     let is_given = |s: &Stamp| state.given.contains(&s.path) || job.texts.contains_key(&s.path);
-    if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) || packages.stamps.iter().any(|s| !s.is_current() || is_given(s)) {
+    if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) || of_descriptions.iter().any(is_given) {
         return None;
     }
-    if packages.stamps.iter().any(|s| state.may_have_changed(s)) && !is_listed_alike(job, packages) {
-        return None;
+    if of_descriptions.iter().any(|s| state.may_have_changed(s)) {
+        packages.take_stamps_of(listed_alike(job, packages)?);
     }
     let all = &state.loaded.stamps;
     let may_have_changed = par_map(all.len(), STAMPS_AT_ONCE, |i| state.may_have_changed(&all[i]) || is_given(&all[i]));
@@ -127,7 +127,7 @@ fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<T
     let Loaded { sources, asts, .. } = &**loaded;
     let mut files = sources.files.clone();
     for (i, text) in changed {
-        if dream_parse::mark(&files[*i].text) != dream_parse::mark(text) {
+        if dream_parse::marks(&files[*i].text) != dream_parse::marks(text) {
             return None;
         }
         files[*i].text = text.clone();

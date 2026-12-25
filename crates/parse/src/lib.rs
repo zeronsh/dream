@@ -95,7 +95,7 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, 
 
 pub const MARKS: [dream_base::Symbol; 2] = [sym::TRUSTED, sym::SMALL];
 
-pub fn mark(text: &str) -> &str {
+pub fn marks(text: &str) -> [bool; MARKS.len()] {
     fn past_blanks(text: &str) -> &str {
         let mut rest = text.trim_start();
         while let Some(comment) = rest.strip_prefix("//") {
@@ -104,11 +104,12 @@ pub fn mark(text: &str) -> &str {
         rest
     }
     let mut left = text;
-    for mark in MARKS {
+    MARKS.map(|mark| {
         let after = past_blanks(left).strip_prefix('@').and_then(|rest| past_blanks(rest).strip_prefix(mark.as_str()));
-        left = after.filter(|after| !after.starts_with(|c: char| c == '_' || c.is_alphanumeric())).unwrap_or(left);
-    }
-    &text[..text.len() - left.len()]
+        let after = after.filter(|after| !after.starts_with(|c: char| c == '_' || c.is_alphanumeric()));
+        left = after.unwrap_or(left);
+        after.is_some()
+    })
 }
 
 pub struct Body {

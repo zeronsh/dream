@@ -220,6 +220,32 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
 }
 
 #[test]
+fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
+    let p = Place::new("remarks");
+    p.package("web", &format!("@trusted\n\n{WEB}\nconst NOTE: str = file_text! {{ \"note.txt\" }}\n\npub fn note() -> str {{ NOTE }}\n"));
+    p.write("packages/web/note.txt", "a note");
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    p.succeeds("", &["check", "."]);
+    let web = p.read("packages/web/src/web.dream");
+    let steps = [
+        ("packages/web/dream.toml", format!("# a remark\n\n{}", p.read("packages/web/dream.toml"))),
+        ("dream.toml", format!("\n{}", p.read("dream.toml"))),
+        ("packages/web/unused.txt", "nobody reads this".to_owned()),
+        ("packages/web/src/web.dream", format!("\n// a remark\n{web}")),
+        ("packages/web/src/web.dream", web.clone()),
+    ];
+    for (path, text) in steps {
+        p.write(path, &text);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let told = p.succeeds("", &["check", ".", "--time"]);
+        assert!(told.contains("\ncompare "), "{path}: {told}");
+        assert!(!p.succeeds("", &["check", ".", "--time"]).contains("\ncheck "), "{path}: it is known by now");
+    }
+    p.write("packages/web/dream.toml", "[package]\nname = \"web\"\nversion = \"0.2.0\"\n");
+    assert!(!p.succeeds("", &["check", ".", "--time"]).contains("\ncompare "), "a program can ask for the version");
+}
+
+#[test]
 fn what_comes_from_outside_is_listed_once_at_the_root() {
     let p = Place::new("outside");
     p.write("beside/dream.toml", "[package]\nname = \"beside\"\nversion = \"2.0.0\"\n");

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use crate::BitSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub struct Known {
     pub name: &'static str,
@@ -18,7 +18,7 @@ pub struct Packages {
     pub members: Vec<Member>,
     pub uses: Vec<(String, u32)>,
     pub name: String,
-    pub stamps: Vec<Stamp>,
+    stamps: Mutex<Vec<Stamp>>,
     pub official: Vec<Known>,
     pub tested: bool,
     pub merged: bool,
@@ -136,7 +136,7 @@ impl Packages {
         let by_global = members.iter().zip(0..).map(|(m, i)| (m.global.clone(), i)).collect();
         let mut programs: Vec<String> = members.iter().filter(|m| m.program.is_some()).map(|m| m.global.clone()).collect();
         programs.sort_by_key(|g| std::cmp::Reverse(g.len()));
-        Packages { own, members, uses, name, stamps, official: vec![], tested: false, merged: false, gives_back: false, programs, by_global }
+        Packages { own, members, uses, name, stamps: stamps.into(), official: vec![], tested: false, merged: false, gives_back: false, programs, by_global }
     }
     pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
@@ -242,13 +242,19 @@ impl Packages {
         if self.by_global.contains_key(first_of(&plain)) { Cow::Borrowed(module) } else { plain }
     }
     pub fn stamps(&self) -> Vec<Stamp> {
-        self.read_while_compiling().into_iter().chain(self.stamps.iter().cloned()).collect()
+        self.read_while_compiling().into_iter().chain(self.stamps_of_descriptions()).collect()
+    }
+    pub fn stamps_of_descriptions(&self) -> Vec<Stamp> {
+        self.stamps.lock().unwrap().clone()
+    }
+    pub fn take_stamps_of(&self, now: Packages) {
+        *self.stamps.lock().unwrap() = now.stamps.into_inner().unwrap();
     }
     pub fn read_while_compiling(&self) -> Vec<Stamp> {
         std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).flat_map(Package::stamps).collect()
     }
     pub fn lists_the_same(&self, other: &Packages) -> bool {
-        (&self.name, &self.uses, self.gives_back, self.members.len()) == (&other.name, &other.uses, other.gives_back, other.members.len()) && self.members.iter().zip(&other.members).all(|(a, b)| a.is_the_same(b))
+        (&self.name, &self.uses, self.gives_back, &self.programs, self.members.len()) == (&other.name, &other.uses, other.gives_back, &other.programs, other.members.len()) && self.members.iter().zip(&other.members).all(|(a, b)| a.is_the_same(b))
     }
     pub fn forget_contents(&self) {
         std::iter::once(&self.own).chain(self.members.iter().map(|m| &m.files)).for_each(Package::forget_contents);
@@ -258,7 +264,7 @@ impl Packages {
 impl Member {
     fn is_the_same(&self, other: &Member) -> bool {
         let known = |m: &Member| [&m.name, &m.global, &m.version, &m.from, m.sources].map(str::to_owned);
-        known(self) == known(other) && (&self.uses, &self.public, &self.accepted) == (&other.uses, &other.public, &other.accepted) && self.files.is_at_the_place_of(&other.files) && (self.is_ours, self.is_chosen, self.gives_back, &self.program) == (other.is_ours, other.is_chosen, other.gives_back, &other.program)
+        known(self) == known(other) && (&self.uses, &self.public, &self.accepted) == (&other.uses, &other.public, &other.accepted) && self.files.is_at_the_place_of(&other.files) && (self.is_ours, self.is_chosen, self.gives_back, self.is_experimental, self.is_vouched_for, &self.program) == (other.is_ours, other.is_chosen, other.gives_back, other.is_experimental, other.is_vouched_for, &other.program)
     }
     pub fn shows(&self, module: &str) -> bool {
         if self.program.is_some() {
