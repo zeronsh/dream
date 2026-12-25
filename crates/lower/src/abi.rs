@@ -204,13 +204,19 @@ fn errors_of_callbacks(cx: &Cx, d: DefId, args: Tys, is_called: impl Fn(usize) -
     let Some(sig) = cx.p.fns.get(&d) else { return vec![] };
     let mut out = vec![];
     for (i, g) in sig.generics.params.iter().enumerate() {
+        let mut listed = vec![];
         let passes_on = match g.kind {
-            GenericKind::Implicit(bound) => !matches!(bound.kind(), TyKind::Fn(f) if !f.fails.is_empty()),
+            GenericKind::Implicit(bound) => {
+                if let TyKind::Fn(f) = bound.kind() {
+                    listed = flat_errors(cx, f.fails, args);
+                }
+                true
+            }
             GenericKind::Type => i == 0 && cx.p.defs[d].parent == cx.lang.iter || sig.generics.bounds.iter().any(|b| b.trait_.def == cx.lang.iter && type_param(b.ty) == Some(i)),
             _ => false,
         };
         if passes_on && is_called(i) {
-            out.extend(closure_errors(cx, args[i]));
+            out.extend(closure_errors(cx, args[i]).into_iter().filter(|e| !listed.contains(e)));
         }
     }
     out

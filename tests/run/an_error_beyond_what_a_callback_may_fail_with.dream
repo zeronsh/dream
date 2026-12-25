@@ -1,0 +1,61 @@
+struct Odd
+
+struct Other
+
+impl Display for Odd {
+    fn fmt(self, mut out: Fmt) { out.write("odd") }
+}
+
+impl Display for Other {
+    fn fmt(self, mut out: Fmt) { out.write("other") }
+}
+
+@noinline
+fn go(name: str, body: fn(u32) fails Odd) -> u32
+    needs Out
+    fails Odd
+{
+    defer Out.println("{name}: left")
+    for i in 0..4u32 { body(i)? }
+    7
+}
+
+@noinline
+fn guarded(name: str, body: fn(u32) fails Odd) -> u32
+    needs Out
+{
+    let end = try go(name, |x| body(x)?)
+    Out.println("{name}: guarded")
+    match end {
+        Ok(n) => n
+        Err(_) => 0
+    }
+}
+
+fn pick(i: u32, odd: u32, other: u32)
+    fails Odd, Other
+{
+    if i == odd { fail Odd {} }
+    if i == other { fail Other {} }
+}
+
+fn all(odd: u32, other: u32) -> u32
+    needs Out
+    fails Odd, Other
+{
+    let a = guarded("within", |x| pick(x, odd, other)?)?
+    let b = go("plain", |x| pick(x, odd +% 9, other)?)?
+    a + b
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let one = args.len as u32
+    for (odd, other) in [(9u32, 9u32), (2, 9), (9, 3), (2, 1), (1, 2), (0, 0)] {
+        match try all(odd * one, other * one) {
+            Ok(n) => Out.println("{odd} {other} made {n}")
+            Err(e) => Out.println("{odd} {other} failed: {e}")
+        }
+    }
+}
