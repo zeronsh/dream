@@ -62,13 +62,8 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
     var left = bytes.len
     while left > 0 {
         let n = sys.write(fd as usize, at, left)
-        if n == -4 { continue }
-        if n == sys.again() {
-            sys.wait_until_ready(fd as usize, true)
-            continue
-        }
         if n <= 0 {
-            if fd == 1 { tell_lost_output(n) }
+            if goes_on(fd, n) { continue }
             return false
         }
         at +%= n as usize
@@ -79,6 +74,16 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
 
 @cold
 @noinline
+fn goes_on(fd: i32, error: isize) -> bool {
+    if error == sys.INTERRUPTED { return true }
+    if error == sys.again() {
+        sys.wait_until_ready(fd as usize, true)
+        return true
+    }
+    if fd == 1 { tell_lost_output(error) }
+    false
+}
+
 fn tell_lost_output(error: isize) {
     const BROKEN_PIPE: isize = -32
     const NO_SPACE: isize = -28

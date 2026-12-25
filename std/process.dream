@@ -1116,7 +1116,13 @@ impl Proc for OsProc {
         }
         var screen = sys.NewScreen {}
         let at = addr_of_mut(mut screen)
-        retrying(|| sys.open_screen(at))?
+        loop {
+            let opened = sys.open_screen(at)
+            if opened != sys.INTERRUPTED {
+                check(opened)?
+                break
+            }
+        }
         let ours = at.peek().ours
         let theirs = at.peek().theirs
         sys.resize_screen(ours, rows, columns)

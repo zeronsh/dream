@@ -1288,18 +1288,12 @@ fn ends_early(request: Request, count: isize) -> bool {
     }
 }
 
-fn size_of_parts(request: Request) -> usize {
-    var size = 0usize
-    for i in 0..request.len { size += int_to_ptr<usize>(request.at).add(i * 2 + 1).load() }
-    size
-}
-
 @cold
 @noinline
 fn move_on(request: Request, count: usize) {
     const REGULAR: u32 = 8
     const DISK: u32 = 6
-    if request.code == WRITE_PARTS && count == size_of_parts(request) { return }
+    if request.code == WRITE_PARTS && count == request.payload { return }
     let fd = request.fd as usize
     let place = sys.place_in(fd)
     if place < 0 { return }
