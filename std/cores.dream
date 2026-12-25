@@ -3789,6 +3789,33 @@ test "a core that glances at the events takes no bell and no clock away from the
     m.close(1)
 }
 
+test "a core that waits for events is woken while one that looked for them computes" {
+    const AT_MOST: u64 = 20_000_000_000
+    let m = model(1, 1)
+    let f = m.floor
+    addr_of(f.place().events).store(0)
+    make_events(f)
+    sys.ring_bell(f.peek().bell_in)
+    look(f, 0)
+    let (looks, is_awake) = (Atomic.new(0u32), Atomic.new(0u32))
+    let before = now_nanos()
+    threads(|t| {
+        t.start(|| {
+            looks.store(1)
+            look(f, AT_MOST)
+            is_awake.store(1)
+        })
+        while looks.load() == 0 { pause() }
+        let start = now_nanos()
+        while now_nanos() - start < AT_MOST / 200 { pause() }
+        sys.ring_bell(f.peek().bell_in)
+        while is_awake.load() == 0 && now_nanos() - before < AT_MOST / 2 { pause() }
+    })
+    expect now_nanos() - before < AT_MOST / 2
+    close_events(f)
+    m.close(1)
+}
+
 test "a task that prefers a core is laid down there, wherever it ran and whoever calls it" {
     let m = model(2, 1)
     let (f, at) = (m.floor, m.task(0))
