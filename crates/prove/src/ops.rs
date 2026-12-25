@@ -1424,6 +1424,9 @@ impl<'p> Ops<'p> {
         }
         let in_math = self.in_math;
         let (v, fits, ends) = self.open_parts(def, targs, args);
+        if info.steps {
+            return Some(self.defined(def, targs, args, v, [fits, ends]));
+        }
         if self.needs.is_some() && !in_math {
             self.need(Need::NoOverflow, fits);
             self.need(Need::Ends, ends);
@@ -1436,10 +1439,24 @@ impl<'p> Ops<'p> {
         if self.sh.p.fns[&def].flavor != FnFlavor::Ghost {
             self.gap(Lack::Result(def), ends);
         }
-        let ret = self.sh.p.fns[&def].ret.subst(targs);
-        let k = self.kind(ret);
-        let other = self.app(Key::Fn(def, targs), args, k);
+        let other = self.named(def, targs, args, self.sh.p.fns[&def].ret.subst(targs));
         Some(self.ar.ite(ok, v, other))
+    }
+    pub fn named(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
+        let k = self.kind(ret);
+        self.app(Key::Fn(def, targs), args, k)
+    }
+    fn defined(&mut self, def: DefId, targs: Tys, args: &[T], v: T, ok: [T; 2]) -> T {
+        let ret = self.sh.p.fns[&def].ret.subst(targs);
+        let named = self.named(def, targs, args, ret);
+        let ok = self.ar.and(&ok);
+        if !args.iter().all(|a| self.closed(*a)) {
+            return self.ar.ite(ok, v, named);
+        }
+        let same = crate::law::identical(self, named, v, ret, 0);
+        let same = self.ar.implies(ok, same);
+        self.fact(same);
+        named
     }
     pub fn open(&mut self, def: DefId, targs: Tys, args: &[T]) -> (T, T) {
         let (v, fits, ends) = self.open_parts(def, targs, args);

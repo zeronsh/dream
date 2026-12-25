@@ -248,7 +248,7 @@ fn close<'p>(sh: &'p Shared<'p>, paths: &[Hash128], own: &FxHashMap<Node, (Own, 
             return own[n].0.hash;
         }
         let info = sh.info(n.0);
-        let known = info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4 | (info.heavy as u32) << 5 | (info.folded as u32) << 6 | (info.still as u32) << 7;
+        let known = info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4 | (info.heavy as u32) << 5 | (info.folded as u32) << 6 | (info.still as u32) << 7 | (info.steps as u32) << 8;
         StableHasher::default().hash(own[n].0.hash).u32(known).finish()
     };
     struct Visit {

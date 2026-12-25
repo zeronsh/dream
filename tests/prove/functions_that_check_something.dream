@@ -1,0 +1,73 @@
+fn plain(a: i64) -> i64
+    requires 0 <= a && a <= 1000
+    ensures result == a + 1
+{ a + 1 }
+fn stepped(a: i64) -> i64
+    requires 0 <= a && a <= 1000
+    ensures result == a + 1
+{
+    assert a + 1 <= 1001
+    a + 1
+}
+ghost fn one(a: i64)
+    requires 0 <= a && a <= 1000
+{ assert plain(a) == a + 1 }
+ghost fn two(a: i64)
+    requires 0 <= a && a <= 1000
+{ assert stepped(a) == a + 1 }
+ghost fn for_all() ensures forall i in 0..9: stepped(i) == i + 1 { }
+fn in_a_program(a: i64) requires 0 <= a && a <= 9 {
+    let x = stepped(a)
+    assert x == stepped(a) && x == a + 1
+}
+
+fn never(a: i64) -> i64 {
+    assert a < 0
+    7
+}
+ghost fn is_not_reached(a: i64) requires a > 3 { assert never(a) == 7 }
+ghost fn is_not_learned(a: i64) requires a > 3 ensures a < 0 { let x = never(a) }
+ghost fn is_not_learned_from_a_claim(a: i64) requires never(a) == 7 ensures a < 0 { }
+fn on_a_way(a: i64) -> i64 {
+    if a > 5 { assert a > 9 }
+    a
+}
+ghost fn not_there(a: i64) requires a > 5 { assert on_a_way(a) == a }
+ghost fn there(a: i64) requires a > 9 { assert on_a_way(a) == a }
+ghost fn beside(a: i64) requires a < 4 { assert on_a_way(a) == a }
+
+fn same(l: [i64], i: usize) -> usize {
+    assert l[i] == l[i]
+    i
+}
+ghost fn no_place_is_learned(l: [i64], i: usize) requires same(l, i) == i ensures i < l.len() { }
+
+fn round(a: i64) -> i64 {
+    assert round(a) == 1
+    1
+}
+ghost fn of_round(a: i64) { assert round(a) == 1 }
+fn grows(a: i64) -> i64 {
+    assert grows(a) == grows(a) + 1
+    1
+}
+ghost fn of_grows(a: i64) ensures false { assert grows(a) == 1 }
+fn by_reason(a: i64) -> i64 {
+    assert a < 0 by reason(a)
+    1
+}
+ghost fn reason(a: i64) ensures a < 0 { assert by_reason(a) == 2 }
+
+fn pair(a: i64) -> (i64, bool) {
+    assert a != 7
+    (a, true)
+}
+fn list(a: i64) -> [i64; 3] {
+    assert a != 7
+    [a, 1, 2]
+}
+fn of_a_pair(a: i64) { let x = pair(a); assert x == pair(a) }
+ghost fn of_parts(a: i64) requires a > 9 { assert pair(a).0 == a && list(a)[0] == a }
+ghost fn of_no_parts(a: i64) { assert pair(a).0 == a }
+
+fn main() {}

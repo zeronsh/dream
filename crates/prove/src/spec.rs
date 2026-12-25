@@ -230,8 +230,19 @@ impl<'p> Ops<'p> {
                             let v = self.eval(fr, init);
                             self.pattern(fr, pat, v, None);
                         }
-                        StmtKind::Assert { cond, by } if self.watch.is_some() && by.is_some() => self.watch_step(fr, cond, by),
-                        StmtKind::Expr(e) if self.watch.is_some() => {
+                        StmtKind::Assert { cond, by } => {
+                            if self.watch.is_some() && by.is_some() {
+                                self.watch_step(fr, cond, by);
+                            }
+                            if !fr.math {
+                                fr.math = true;
+                                let c = self.unasked(|o| o.eval(fr, cond));
+                                fr.math = false;
+                                self.site = e;
+                                self.need(Need::Ends, c);
+                            }
+                        }
+                        StmtKind::Expr(e) if self.watch.is_some() || !fr.math => {
                             self.eval(fr, e);
                         }
                         _ => {}

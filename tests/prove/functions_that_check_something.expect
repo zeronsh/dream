@@ -1,0 +1,18 @@
+25: open assert
+28: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+29: E0701 cannot prove this `ensures`
+30: E0701 cannot prove this `ensures`
+32: open assert
+35: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+40: open assert
+43: E0701 cannot prove this `ensures`
+46: open assert
+49: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+51: open assert
+54: E0701 cannot prove this `ensures`
+54: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+59: E0701 cannot prove this `ensures`
+59: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+62: open assert
+66: open assert
+71: E0706 cannot prove this `assert`, and it cannot be checked at runtime

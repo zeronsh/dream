@@ -343,10 +343,10 @@ impl<'p> Prover<'p> {
             return;
         }
         let proves = !body.ensures.is_empty() || sh.contracts(def, &[]).iter().any(|s| s.def != def) || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));
-        if !proves && !(sh.speaks_of_parts(body) && shared::simple(body, body.value.0, true)) {
+        if !proves && !(sh.speaks_of_parts(body) && shared::simple(body, body.value.0)) {
             return;
         }
-        if !shared::simple(body, body.value.0, true) {
+        if !shared::simple(body, body.value.0) {
             out.diags.push(Diag::error("E0708", sh.p.defs[def].span, format!("cannot prove what `{}` promises", sh.p.defs[def].name)).note("a ghost function that proves something consists of `let`, `if`, `match` and `assert`: no loops, assignments or early exits"));
             return;
         }

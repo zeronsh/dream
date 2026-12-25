@@ -2692,6 +2692,9 @@ impl<'a, 'p> Exec<'a, 'p> {
         {
             return v;
         }
+        if info.steps {
+            return self.o.named(def, targs, vals, ty);
+        }
         if info.inline && !info.recursive && info.heavy && self.o.is_whole(ty) {
             let r = self.o.call(def, targs, vals, ty);
             let ran = self.o.ran(def, targs, vals);

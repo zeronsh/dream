@@ -1,0 +1,4 @@
+22: E0701 cannot prove this `ensures`
+36: E0701 cannot prove this `ensures`
+47: open assert
+51: E0701 cannot prove this `ensures`

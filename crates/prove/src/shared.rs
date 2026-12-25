@@ -36,6 +36,7 @@ pub struct Ids {
 pub struct FnInfo {
     pub deterministic: bool,
     pub inline: bool,
+    pub steps: bool,
     pub recursive: bool,
     pub heavy: bool,
     pub folded: bool,
@@ -300,12 +301,13 @@ impl<'p> Shared<'p> {
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && !doing.unsteady;
-        let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
+        let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
         let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = doing.acts || doing.shared && doing.writes;
-        FnInfo { deterministic, inline, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
+        let steps = inline && sig.flavor != FnFlavor::Ghost && b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
+        FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
     }
     fn cost(&self, b: &Body) -> usize {
         let called = |e: &Expr| match e.kind {
@@ -931,7 +933,7 @@ fn given(b: &Body, f: ExprId) -> bool {
     of_the_caller || matches!(b.exprs[f].ty.kind(), TyKind::Closure(..))
 }
 
-pub fn simple(b: &Body, e: ExprId, steps: bool) -> bool {
+pub fn simple(b: &Body, e: ExprId) -> bool {
     let ok = match b.exprs[e].kind {
         ExprKind::Loop { .. }
         | ExprKind::While { .. }
@@ -957,7 +959,7 @@ pub fn simple(b: &Body, e: ExprId, steps: bool) -> bool {
         | ExprKind::Error => false,
         ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().all(|s| match s.kind {
             StmtKind::Let { els, .. } => els.is_none(),
-            StmtKind::Assert { .. } | StmtKind::Expr(_) => steps,
+            StmtKind::Assert { .. } | StmtKind::Expr(_) => true,
             _ => false,
         }),
         ExprKind::Call { args, callee, .. } => b.args[args].iter().all(|a| a.mode != Mode::Mut) && !matches!(callee, Callee::Value(_)),
@@ -965,7 +967,7 @@ pub fn simple(b: &Body, e: ExprId, steps: bool) -> bool {
     };
     let mut all = ok;
     if ok {
-        children(b, e, &mut |c| all = all && simple(b, c, steps));
+        children(b, e, &mut |c| all = all && simple(b, c));
     }
     all
 }

@@ -185,7 +185,7 @@ pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
 fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Member<'p>, Vec<Watched>)> {
     let (b, sig) = (sh.p.body(def)?, sh.p.fns.get(&def)?);
     let lemma = sig.flavor == FnFlavor::Ghost && sig.ret == Ty::UNIT;
-    if !sh.info(def).inline && !(lemma && crate::shared::simple(b, b.value.0, true)) {
+    if !sh.info(def).inline && !(lemma && crate::shared::simple(b, b.value.0)) {
         return None;
     }
     let mut o = Ops::new(sh);
@@ -775,7 +775,7 @@ fn operand(b: &Body, e: ExprId) -> Ty {
         _ => Ty::ERROR,
     }
 }
-fn identical(o: &mut Ops, a: T, b: T, t: Ty, depth: u32) -> T {
+pub fn identical(o: &mut Ops, a: T, b: T, t: Ty, depth: u32) -> T {
     let n = o.variants(t);
     let t = o.bare(t);
     if o.is_vec(t) || depth > 4 || !matches!(t.kind(), TyKind::Adt(..) | TyKind::Tuple(_)) {
