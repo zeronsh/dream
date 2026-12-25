@@ -29,8 +29,8 @@ error[E0103]: only the package `gpu` can change the fields of a `Pass`
 error[E0103]: only the package `gpu` can change the fields of a `Layer`
   --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:11:31
    |
-11 | fn larger(mut layer: Layer) { layer.width = 0 }
-   |                               ^^^^^^^^^^^
+11 | fn larger(mut layer: Layer) { layer.seen = 0 }
+   |                               ^^^^^^^^^^
    = use one of its methods
 
 error[E0103]: only the package `gpu` can take a `Shaders` apart
