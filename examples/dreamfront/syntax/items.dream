@@ -29,7 +29,10 @@ pub const STD_ATTRIBUTES: [str; 14] = [
     "moves", "never_loses", "empties", "gives_back", "only_with"
 ]
 
-pub const TRUSTED_ATTRIBUTES: [str; 4] = ["sealed", "shared", "empties", "gives_back"]
+pub const TRUSTED_ATTRIBUTES: [str; 9] = [
+    "lacks", "moves", "never_loses", "root", "exclusive", "sealed", "shared", "empties",
+    "gives_back"
+]
 
 fn is_of_the_language(name: Symbol) -> bool
     needs Names
