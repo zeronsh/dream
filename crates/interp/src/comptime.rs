@@ -208,7 +208,9 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                             }
                             note(p, len, shapes[*to].align_log2);
                             links.push((here, t));
-                            work.extend((0..n).map(|i| (p + i * shapes[*to].size, *to)));
+                            if !shapes[*to].fields.is_empty() {
+                                work.extend((0..n).map(|i| (p + i * shapes[*to].size, *to)));
+                            }
                         }
                         Target::Transient => return bad("it points to a local variable of the evaluated function"),
                         _ => return bad("it contains an invalid pointer"),
@@ -235,13 +237,14 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
         for r in merged {
             let base = r.start >> r.align_log2 << r.align_log2;
             let data = vm.mem.slice(vm.mem.join(region, base), r.end - base).map_err(stopped)?.to_vec();
-            placed.entry(region).or_default().push((base, r.end, blobs.len()));
+            placed.entry(region).or_default().push((r.start, base, blobs.len()));
             blobs.push(Blob { data, align_log2: r.align_log2, links: vec![] });
         }
     }
     let find = |region: u32, at: u64| {
-        let (base, _, k) = placed[&region].iter().rfind(|(b, e, _)| *b <= at && at < *e).unwrap();
-        (*k, at - base)
+        let all = &placed[&region];
+        let (_, base, k) = all[all.partition_point(|(start, ..)| *start <= at) - 1];
+        (k, at - base)
     };
     for (at, align_log2) in empty {
         let (region, o) = vm.mem.split(at);

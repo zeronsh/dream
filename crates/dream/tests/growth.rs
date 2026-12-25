@@ -191,3 +191,9 @@ fn a_value_that_hundreds_of_conditions_change() {
     body.push_str("    let last = match e {\n        A(x) => x\n        B(x, y) => x ^ y\n    }\n    Out.println(\"{p.x} {p.y} {a[0]} {a[5]} {last}\")\n");
     compiles_in_time("conditions", "struct Point { x: u32, y: u32, z: u32 }\nenum Either { A(u32), B(u32, u32) }\n", &body);
 }
+
+#[test]
+fn a_constant_of_hundreds_of_thousands_of_texts() {
+    let before = "comptime fn named() -> Vec<String> {\n    var all: Vec<String> = []\n    for i in 0..300_000usize { all.push(\"name{i}\") }\n    all\n}\nconst NAMES: [String] = named()\n";
+    compiles_in_time("texts", before, "    Out.println(\"{NAMES[(seed as usize) % NAMES.len]}\")\n");
+}
