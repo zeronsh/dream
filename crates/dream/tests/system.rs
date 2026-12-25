@@ -374,8 +374,8 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
 #[test]
 fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
     const WRITES: [i64; 2] = [1, 18];
-    const ERRORS: [(&str, i64); 6] = [("no space", -28), ("quota", -122), ("file size limit", -27), ("device", -5), ("signal", -4), ("not ready", -11)];
-    let counts = |n: i64| [0, 1, 3, 5, 17, 18, 19, 20, 40, 72, 74, 75, 77, 82, 91, 93, 188, 191, 194, 197, 257, 262, 263, 264, 285, 296, 316, 326, 327, 328].contains(&n);
+    const ERRORS: [(&str, i64); 7] = [("no such way", -22), ("no space", -28), ("quota", -122), ("file size limit", -27), ("device", -5), ("signal", -4), ("not ready", -11)];
+    let counts = |n: i64| [0, 1, 3, 5, 17, 18, 19, 20, 40, 72, 74, 75, 77, 82, 91, 93, 188, 191, 194, 197, 257, 258, 262, 263, 264, 265, 285, 296, 316, 326, 327, 328].contains(&n);
     let own = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).canonicalize().unwrap().join("refused");
     prepare(&folder);
@@ -390,11 +390,16 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
         std::fs::write(place.join("input"), &bytes).unwrap();
         std::fs::write(place.join("old"), "the old text").unwrap();
         mark(&place.join("old"));
+        std::fs::create_dir(place.join("folder")).unwrap();
+        std::fs::write(place.join("folder/inner"), "within").unwrap();
         std::fs::write(place.join("log"), "first line\n").unwrap();
     };
     let judge = |place: &Path, what: &str, said: &str| -> Result<(), String> {
         let read = |name: &str| std::fs::read(place.join(name)).ok();
+        let is_renamed = what.starts_with("rename");
         let (path, wanted) = match what {
+            "rename" => ("moved/inner", b"within".to_vec()),
+            "rename_file" => ("moved", b"within".to_vec()),
             "append" => ("log", b"first line\none more line\n".to_vec()),
             "replace" | "copy_over" => ("old", bytes.clone()),
             _ => ("file", bytes.clone()),
@@ -402,7 +407,7 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
         let there = read(path);
         let is_whole = there.as_ref() == Some(&wanted);
         let length = there.as_ref().map(Vec::len);
-        let known = ["input", "old", "log", "file"];
+        let known = ["input", "old", "log", "file", "folder", "moved"];
         let left: Vec<String> = std::fs::read_dir(place).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| !known.contains(&n.as_str())).collect();
         if !left.is_empty() {
             return Err(format!("left behind: {left:?}"));
@@ -413,16 +418,20 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
         if marks(&place.join("old")) != marks(&folder.join("marked")) {
             return Err("an attribute or the rights of others are gone".into());
         }
+        if is_renamed && read("folder/inner").is_some() == place.join("moved").exists() {
+            return Err("it has two names or none".into());
+        }
         match said {
             "done" if is_whole => Ok(()),
             "done" => Err(format!("{length:?} bytes of {} there", wanted.len())),
             _ if !said.starts_with("told ") => Err("neither done nor told".into()),
+            _ if is_renamed && (place.join("moved").exists() || read("folder/inner").as_deref() != Some(b"within")) => Err("it is not where it was".into()),
             _ if what == "replace" && !is_whole && there.as_deref() != Some(b"the old text") => Err(format!("neither old nor new, {length:?} bytes")),
             _ if what == "copy" && there.is_some() && !is_whole => Err(format!("a part of {length:?} bytes stays")),
             _ => Ok(()),
         }
     };
-    let works = ["save", "append", "copy", "copy_over", "replace", "replace_new", "parts", "synced", "writer", "places", "end"];
+    let works = ["save", "append", "copy", "copy_over", "replace", "replace_new", "rename", "rename_file", "parts", "synced", "writer", "places", "end"];
     let ways = ["alone", "ring", "epoll"];
     let mut cases = vec![];
     for what in works {

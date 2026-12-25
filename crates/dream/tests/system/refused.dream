@@ -70,6 +70,8 @@ fn perform(what: str)
         "copy" => Fs.copy("input", "file")?
         "copy_over" => Fs.copy("input", "old")?
         "replace" => Fs.replace("old", bytes)?
+        "rename" => Fs.rename_to_free("folder", "moved")?
+        "rename_file" => Fs.rename_to_free("folder/inner", "moved")?
         "replace_new" => Fs.replace("file", bytes)?
         "parts" => finished(|file| write_in_parts(file, bytes)?)?
         "synced" => finished(|file| {
