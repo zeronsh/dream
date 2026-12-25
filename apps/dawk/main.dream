@@ -244,8 +244,12 @@ fn work(args: [str], wanted: Wanted) -> i32
             2
         }
     }
-    if !streams.end() {
-        Err.println("dawk: cannot write to the standard output")
+    if streams.end() is Some(name) {
+        if name == b"/dev/stdout" {
+            Err.println("dawk: cannot write to the standard output")
+        } else {
+            Err.println("dawk: cannot write all of `{String.from_utf8_lossy(move name)}`")
+        }
         status = 2
     }
     status

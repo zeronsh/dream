@@ -449,10 +449,8 @@ fn convert(from: str, to: str, change: fn([u8]) -> Vec<u8> fails LzError)
 {
     let input = Fs.open(from)?
     defer Fs.close(move input)
-    let output = Fs.create(to)?
-    defer Fs.close(move output)
     let data = Fs.read_bytes(input)?
-    Fs.write_all(output, change(data)?)?
+    Fs.save(to, change(data)?)?
 }
 
 fn main(args: [str])

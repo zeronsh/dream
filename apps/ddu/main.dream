@@ -80,8 +80,9 @@ fn export(tree: Tree, o: Options, place: str)
     let now = Clock.time().seconds
     let file = open_output(place) catch { e => fail Failure("{place}: {reason(e)}") }
     let done = try export_tree(tree, file, o.count_links, now)
-    Fs.close(move file)
+    let closed = try Fs.finish(move file)
     if done is Err(e) { fail Failure("{place}: {reason(e)}") }
+    if closed is Err(e) { fail Failure("{place}: {reason(e)}") }
 }
 
 fn export_or_say(tree: Tree, o: Options, place: str) -> bool

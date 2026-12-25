@@ -1,5 +1,5 @@
 use std.checksum.crc32
-use std.os.IoError
+use std.os.{IoError, Writer}
 use std.rand.Random
 
 const PI: f64 = 3.141592653589793
@@ -637,10 +637,19 @@ fn save(image: Image, path: str)
     needs Alloc, Fs, Io
     fails IoError
 {
-    let file = Fs.create(path)?
-    defer Fs.close(move file)
-    Fs.write_all(file, "P6\n{image.width} {image.height}\n255\n".bytes())?
-    Fs.write_all(file, image.bytes)?
+    var out = Writer.create(path)?
+    let written = try write_image(image, mut out)
+    let closed = try out.close()
+    written?
+    closed?
+}
+
+fn write_image(image: Image, mut out: Writer)
+    needs Fs
+    fails IoError
+{
+    out.write("P6\n{image.width} {image.height}\n255\n")?
+    out.write_bytes(image.bytes)?
 }
 
 fn main(args: [str])
