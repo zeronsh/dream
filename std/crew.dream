@@ -71,8 +71,10 @@ pub fn close_inbox(at: usize) {
     if crew_at(at).peek().count > 0 { dismiss(at) }
     while atomic_load(addr_of(inbox_at(at).place().visitors)) != 0 { pause() }
     let (out, into) = (inbox_at(at).peek().bell_out, inbox_at(at).peek().bell_in)
-    if out != NO_BELL && !on_windows() { sys.close(out as usize) }
-    if into != out { sys.close(into as usize) }
+    if out != NO_BELL && !on_windows() {
+        sys.close(out as usize)
+        if into != out { sys.close(into as usize) }
+    }
     unmap_memory(at, OFFICE_BYTES)
 }
 
