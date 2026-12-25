@@ -1,0 +1,36 @@
+error[E0304]: an iterator may fail while it runs, after `else` has looked at it
+  --> tests/fail/errors_of_iterators_are_handled_too_early.dream:33:15
+   |
+33 |     let all = f() else { return 9 }
+   |               ^^^^^^^^^^^^^^^^^^^^^
+   = pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`
+
+error[E0304]: an iterator may fail while it runs, after `catch` has looked at it
+  --> tests/fail/errors_of_iterators_are_handled_too_early.dream:38:15
+   |
+38 |     let all = s.items() catch { At(n) => return n }
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`
+
+error[E0304]: an iterator may fail while it runs, after `catch` has looked at it
+  --> tests/fail/errors_of_iterators_are_handled_too_early.dream:45:15
+   |
+45 |     for x in (count(5) catch { At(_) => return }) { Out.println("{x}") }
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`
+
+error[E0304]: an iterator may fail while it runs, after `else` has looked at it
+  --> tests/fail/errors_of_iterators_are_handled_too_early.dream:46:15
+   |
+46 |     for x in (wrap(5) else { return }) { Out.println("{x}") }
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+   = pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`
+
+error[E0304]: an iterator may fail while it runs, after `try` has looked at it
+  --> tests/fail/errors_of_iterators_are_handled_too_early.dream:47:13
+   |
+47 |     let r = try wrap(5)
+   |             ^^^^^^^^^^^
+   = pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`
+
+5 errors; `dream explain E0304` tells more

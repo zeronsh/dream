@@ -3,7 +3,7 @@ use crate::check::{Checker, Late, Place, Shared};
 use crate::state::{Cell, Val};
 use crate::flow::Flows;
 use crate::token::{Death, Event, NOWHERE, Token};
-use dream_base::{Span, sym};
+use dream_base::{Diag, Span, sym};
 use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::cell::RefCell;
@@ -143,6 +143,20 @@ impl Checker<'_> {
                 }
                 Held::Unknown(x) => unless_known && matches!(x.kind(), TyKind::Opaque(..)),
             })
+    }
+    pub fn check_errors_are_here(&mut self, value: ExprId, handler: &str, at: Span) {
+        let fails = |f: DefId| !self.p.sig(f).fails.is_empty();
+        let fails_later = self.any_iterator(self.ty(value), MOST_STEPS, &mut |held| match held {
+            Held::Made(f, _) => fails(f),
+            Held::Unknown(x) => match x.kind() {
+                TyKind::Opaque(f, _) => fails(f),
+                _ => self.is_iterator_param(x),
+            },
+        });
+        if fails_later {
+            let d = Diag::error("E0304", at, format!("an iterator may fail while it runs, after `{handler}` has looked at it"));
+            self.report(d.note("pass its errors on with `?`, and handle them where the whole loop is called: `(|| { for x in items()? { .. } })() catch { .. }`"));
+        }
     }
     fn note_running(&mut self, t: Ty, steps: u32) {
         let mut inside = vec![];
