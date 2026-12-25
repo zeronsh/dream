@@ -5,7 +5,7 @@ use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
 use crate::quick::{Mark, Quick};
-use crate::recall::{Recall, SPLIT, Use, WAYS, way};
+use crate::recall::{Among, Recall, SPLIT, Use, WAYS, way};
 use crate::smt::{Limits, Model, Solver, Unfold, Verdict, check::check};
 use crate::term::{Arena, Made, Op, T};
 use dream_base::{FxHashMap, FxHashSet};
@@ -622,18 +622,18 @@ impl Engine {
     fn prove(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, goal: T, limits: Limits) -> Verdict {
         let facts = self.known_at(o, tree, loops, node, 60);
         let not_goal = o.ar.not(goal);
-        self.recalled(o, &facts, not_goal, limits, |s, o| {
+        self.recalled(o, &facts, not_goal, (limits, Among::TheRelevant), |s, o| {
             let limit = if limits.conflicts > 1000 { 260 } else { 80 };
             let mut facts = s.relevant(&o.ar, &facts, goal, limit);
             facts.push(not_goal);
             s.search(o, &facts, limits)
         })
     }
-    fn recalled(&mut self, o: &mut Ops, facts: &[T], not_goal: T, limits: Limits, search: impl FnOnce(&mut Engine, &mut Ops) -> Verdict) -> Verdict {
+    fn recalled(&mut self, o: &mut Ops, facts: &[T], not_goal: T, (limits, among): (Limits, Among), search: impl FnOnce(&mut Engine, &mut Ops) -> Verdict) -> Verdict {
         if !self.recall.is_on {
             return search(self, o);
         }
-        let asked = self.recall.asked(o, facts, not_goal, limits);
+        let asked = self.recall.asked(o, facts, not_goal, limits, among);
         for i in self.recall.candidates(&asked) {
             if let Some((core, plan)) = self.recall.follow(o, i, facts, not_goal)
                 && self.along(o, &core, &mut plan.iter(), None)
@@ -719,7 +719,7 @@ impl Engine {
     }
     pub fn solve(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         let Some((goal, others)) = facts.split_last() else { return self.search(o, facts, limits) };
-        self.recalled(o, others, *goal, limits, |s, o| s.search(o, facts, limits))
+        self.recalled(o, others, *goal, (limits, Among::All), |s, o| s.search(o, facts, limits))
     }
     fn search(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
         let deeper = limits.depth > Limits::LIKE.depth;

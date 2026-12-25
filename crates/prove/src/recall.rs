@@ -271,6 +271,12 @@ pub struct Effort {
     pub wasted: u64,
 }
 
+#[derive(Clone, Copy)]
+pub enum Among {
+    TheRelevant,
+    All,
+}
+
 pub struct Asked {
     goal: u32,
     context: u32,
@@ -370,10 +376,10 @@ impl Recall {
         (self.noted, self.wasted) = (None, 0);
     }
 
-    pub fn asked(&mut self, o: &Ops, facts: &[T], not_goal: T, limits: Limits) -> Asked {
+    pub fn asked(&mut self, o: &Ops, facts: &[T], not_goal: T, limits: Limits, among: Among) -> Asked {
         let goal = self.hashes.get(o, not_goal);
         let all = facts.iter().fold(0u64, |all, f| all.wrapping_add(mix(self.hashes.get(o, *f), 5)));
-        let how = mix(limits.work, limits.conflicts as u64 | (limits.depth as u64) << 32);
+        let how = mix(limits.work, limits.conflicts as u64 | (limits.depth as u64) << 32 | (among as u64) << 40);
         Asked { goal: (goal >> 16) as u32, context: (mix(mix(mix(goal, all), how), PROVER) >> 16) as u32 }
     }
     pub fn candidates(&mut self, asked: &Asked) -> Vec<usize> {

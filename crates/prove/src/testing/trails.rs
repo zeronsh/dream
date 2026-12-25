@@ -212,6 +212,15 @@ fn a_course_is_followed_only_by_the_function_it_was_written_for() {
 }
 
 #[test]
+fn what_the_relevant_facts_do_not_show_is_asked_of_all() {
+    let text = "fn f(n: u64, sum: u64) -> u64\n    requires sum <= 1000\n{\n    if n != 0 { return sum }\n    become f(n - 1, sum + 1)\n}\nfn main() { let _ = f(1, 1) }\n";
+    let options = Options { check_proofs: true, optimize: true, ..Options::default() };
+    let (alone, first) = (along("main", text, None, options), along("main", text, Some(""), options));
+    assert!(alone.errors.is_empty() && first.errors.is_empty(), "{:?} and {:?}", alone.errors, first.errors);
+    assert!(along("main", text, first.kept.as_deref(), options).errors.is_empty());
+}
+
+#[test]
 fn a_trail_of_a_function_that_is_gone_is_dropped() {
     let text = |name: &str| format!("fn {name}(xs: [u32], n: usize) -> u32\n    requires n < xs.len && (forall i in 0..xs.len: xs[i] < 10)\n    ensures result < 10\n{{\n    xs[n]\n}}\nfn main() {{ let _ = {name}([1, 2], 1) }}\n");
     let options = Options { optimize: true, ..Options::default() };
