@@ -515,6 +515,7 @@ impl<'a> Collector<'a> {
         for m in gone {
             known.module_scope.remove(&m);
             known.proof_scopes.remove(&m);
+            known.p.trust(m, false, false);
             let def = &mut known.p.defs[m];
             (def.kind, def.name) = (DefKind::Import, dream_base::sym::EMPTY);
         }
