@@ -108,6 +108,7 @@ const NAMES: &[(i64, &str)] = &[
     (231, "exit_group"),
     (257, "openat"),
     (262, "newfstatat"),
+    (263, "unlinkat"),
     (288, "accept4"),
     (293, "pipe2"),
     (318, "getrandom"),

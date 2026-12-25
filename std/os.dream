@@ -1342,6 +1342,14 @@ fn kind_at(folder: usize, name: usize, matters: bool) -> Option<FileKind>
     Some(parse_info(stat).kind)
 }
 
+fn leads_to_folder(path: str) -> bool {
+    let buffer = SystemPath.of(path.bytes()) else { return false }
+    var stat = [0u64; 18]
+    let extra = addr_of_mut(mut stat).address()
+    let request = Request { code: DESCRIBE, fd: HERE, at: buffer.address(), extra }
+    attempt(request) == 0 && parse_info(stat).kind is Directory
+}
+
 fn parse_info(stat: [u64; 18]) -> Info {
     let time = |t: (i64, u32)| Time { seconds: t.0, nanos: t.1 }
     let facts = sys.facts_in(stat)
@@ -1487,6 +1495,20 @@ fn name_of_attribute(name: str) -> SystemPath
 }
 
 impl OsFs {
+    fn create_missing_dirs(self, path: str)
+        fails IoError
+    {
+        if path.len == 0 { return }
+        let done = match try self.create_dir(path) {
+            Err(NotFound) if parent(path) is Some(above) && !above.is_empty() => {
+                self.create_missing_dirs(above)?
+                try self.create_dir(path)
+            }
+            done => done
+        }
+        if done is Err(_) && leads_to_folder(path) { return }
+        done?
+    }
     fn clone(self, from: str, to: str) -> bool {
         let source = SystemPath.of(from.bytes()) else { return false }
         let target = SystemPath.of(to.bytes()) else { return false }
@@ -2168,6 +2190,11 @@ impl Fs for OsFs {
             at: buffer.address(),
             len: 0o777
         })?
+    }
+    fn create_dirs(self, path: str)
+        fails IoError
+    {
+        if path.len > 0 && !leads_to_folder(path) { self.create_missing_dirs(path)? }
     }
     fn remove_dir(self, path: str)
         fails IoError
@@ -3941,6 +3968,30 @@ test "a listing ends however many entries a folder has" {
             expect Fs.list(root)?.len == before + more
         }
     })?
+}
+
+test "folders are created below what is there, through links and dots" {
+    provide Fs = OsFs {}
+    let root = place_for_test("std-create-dirs")
+    for path in ["a/b/c/d", "a/b/c/d", "a/b/e", "x//y/", "new/../beside/in", "a/./f"] {
+        Fs.create_dirs("{root}/{path}")?
+        expect Fs.is_dir("{root}/{path}")
+    }
+    expect Fs.list(root)?.iter().filter(|n| n != "new").count() == 3
+    Fs.save("{root}/file", b"")?
+    expect try Fs.create_dirs("{root}/file") is Err(AlreadyExists)
+    expect try Fs.create_dirs("{root}/file/below/it") is Err(NotADirectory)
+    expect try Fs.create_dir("{root}/none/in") is Err(NotFound)
+    Fs.create_dirs("/")?
+    Fs.create_dirs("")?
+    if try Fs.create_link("{root}/far", "x/y") is Ok(_) {
+        Fs.create_dirs("{root}/far/in/it")?
+        expect Fs.is_dir("{root}/x/y/in/it")
+        Fs.create_link("{root}/nowhere", "none")?
+        expect try Fs.create_dirs("{root}/nowhere") is Err(AlreadyExists)
+        expect try Fs.create_dirs("{root}/nowhere/in") is Err(_)
+    }
+    Fs.remove_all(root)?
 }
 
 test "links are removed and what they lead to stays" {

@@ -121,6 +121,12 @@ fn files(what: str, reps: usize, folder: str) -> u64
             Fs.create_dir(inner)?
             Fs.remove_dir(inner)?
         }
+        "folders" => for _ in 0..reps {
+            Fs.create_dirs(below(inner, "of/two"))?
+            Fs.create_dirs(below(inner, "of/two"))?
+            Fs.create_dirs(below(inner, "of/one"))?
+            Fs.remove_all(inner)?
+        }
         "list" => {
             let many = below(folder, "many")
             for _ in 0..reps {
