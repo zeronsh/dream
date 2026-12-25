@@ -383,6 +383,10 @@ impl<'a> Cx<'a> {
     pub fn makes_system_calls(&self, module: DefId) -> bool {
         MODULES_OF_SYSTEM_CALLS.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
     }
+    pub fn is_edited_here(&self, d: DefId) -> bool {
+        let packages = &self.sm.packages;
+        !self.in_std(d) && packages.member_of(self.module_name_of(d)).is_none_or(|m| m.is_ours || m.kept().is_none())
+    }
     pub fn internal(&self, d: DefId, name: dream_ast::Ident) -> Diag {
         if self.p.defs[d].raw {
             let home = self.p.path(self.module_of(d));
@@ -468,7 +472,7 @@ impl<'a> Cx<'a> {
         if is_public {
             return d.note(format!("it comes from another module: `{}`", self.p.path(at)));
         }
-        d.label(self.p.defs[at].span, "add `pub` here to use it from other modules")
+        if self.is_edited_here(at) { d.label(self.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }
     }
     pub fn import_missing(&self, d: Diag, scope: ScopeId, name: Symbol, ns: u8) -> Result<Diag, Diag> {
         let paths = self.elsewhere(scope, name, ns);

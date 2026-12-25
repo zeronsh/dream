@@ -1,0 +1,7 @@
+fn main()
+    needs Alloc
+{
+    var counts: Map<String, i64> = Map.new()
+    let key = "a".to_string()
+    counts.entry(key).or_insert(0)
+}

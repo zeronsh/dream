@@ -1,0 +1,8 @@
+error[E0112]: `Map<String, i64>` has no field or method `entry`
+ --> tests/fail/from_rust/entry_of_a_map.dream:6:12
+  |
+6 |     counts.entry(key).or_insert(0)
+  |            ^^^^^
+  = write `map.update(key, start) |mut value| { value += 1 }`: it inserts `start` if the key is missing, then changes the value
+
+1 error; `dream explain E0112` tells more

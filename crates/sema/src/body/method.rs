@@ -19,6 +19,9 @@ impl<'a> Fcx<'a> {
         }
         found
     }
+    fn is_a_part_of_std(&self, m: DefId) -> bool {
+        !self.cx.p.defs[m].is_pub && self.cx.in_std(m) && !self.cx.in_std(self.owner)
+    }
     fn handler_method(&mut self, t: Ty, name: Symbol) -> Option<Target> {
         self.member_of(&self.cx.handler_methods, 1, t, name)
     }
@@ -37,7 +40,7 @@ impl<'a> Fcx<'a> {
         };
         for &(im, m) in list {
             let i = &self.cx.p.impls[&im];
-            if differ_inside(i.ty, t) {
+            if differ_inside(i.ty, t) || self.is_a_part_of_std(m) {
                 continue;
             }
             if i.generics.params.is_empty() {
@@ -431,7 +434,7 @@ impl<'a> Fcx<'a> {
         {
             i.methods.iter().for_each(|m| best.offer(m.0));
         }
-        self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
+        self.cx.inherent.iter().filter(|(k, of)| heads.contains(&k.0) && !of.iter().all(|m| self.is_a_part_of_std(m.1))).for_each(|(k, _)| best.offer(k.1));
         if let Some((d, _)) = t.as_adt() {
             self.cx.sm.unread.offer(dream_base::unread::Hint::Member { of: self.cx.p.defs[d].name }, |_, name, _| best.offer(name));
         }
@@ -632,7 +635,8 @@ impl<'a> Fcx<'a> {
         let d = &self.cx.p.defs[def];
         if !d.is_pub && self.cx.module_of(def) != self.cx.scopes[self.scope].module {
             let m = self.cx.p.path(self.cx.module_of(def));
-            self.diags.push(Diag::error("E0103", name.span, format!("`{}` is private to module `{m}`", name.sym)).label(d.span, "add `pub` here to use it from other modules"));
+            let found = Diag::error("E0103", name.span, format!("`{}` is private to module `{m}`", name.sym));
+            self.diags.push(if self.cx.is_edited_here(def) { found.label(d.span, "add `pub` here to use it from other modules") } else { found });
         }
     }
     pub fn check_args_loosely(&mut self, args: List<ast::Arg>) {
