@@ -249,6 +249,7 @@ where
         if to_stack {
             self.stack_moves(&mut moves);
         }
+        self.packs_args = false;
         let mut pending = 0u64;
         let mut src = M::NO_BYTES;
         let mut readers = M::NO_BYTES;
@@ -357,7 +358,6 @@ where
             }
         }
         self.free_slots[M::WIDEST_SLOT].extend(&borrowed[..n]);
-        self.packs_args = false;
     }
 
     pub fn enter_block(&mut self, b: u32) {
