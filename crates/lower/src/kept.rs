@@ -425,6 +425,11 @@ impl Kept {
         if reached != self.reached {
             return None;
         }
+        let is_entered = visited.iter().any(|f| crate::is_entry(&cx, FuncId(f as u32)));
+        let said = |g: &dream_ir::Global| !g.writable && g.name == dream_ir::ENTERED_BY_C && g.data != [is_entered as u8];
+        if cx.t.globals.get_mut().unwrap().list.iter().any(said) {
+            return None;
+        }
 
         let count = cx.inst_count();
         let mut clashes = false;
@@ -475,6 +480,7 @@ impl Kept {
         for (f, g) in cx.t.stack_needs.get_mut().unwrap().iter() {
             globals[g.0 as usize].name = crate::need_name(&module.decls[f].name);
         }
+        crate::say_who_enters(&mut globals, is_entered);
         module.globals.raw = globals;
         Some(Again { tests, functions: done, order, renamed })
     }

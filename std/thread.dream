@@ -1,8 +1,9 @@
 use std.memory.{aligned_to, lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, black_box, call_addr, call_code, fn_addr, int_to_ptr, is_associative,
-    on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of, slice_ptr, thread_ptr
+    atomic_store, atomic_sub, black_box, call_addr, call_code, entered_by_c, fn_addr, int_to_ptr,
+    is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of, slice_ptr,
+    thread_ptr
 }
 use std.alloc.empty_cache
 use std.option.Option
@@ -114,7 +115,7 @@ fn enter_thread(arg: usize) -> usize
 
 @raw
 @inline
-pub fn runs_beside_others() -> bool { on_libc() || has_started_others() }
+pub fn runs_beside_others() -> bool { entered_by_c() || has_started_others() }
 
 @raw
 @inline

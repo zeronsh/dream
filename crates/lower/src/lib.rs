@@ -396,6 +396,16 @@ pub(crate) struct Assembled {
     pub numbering: Numbering,
 }
 
+pub(crate) fn is_entry(cx: &Cx, f: FuncId) -> bool {
+    matches!(cx.inst_of(f).key.part, Part::Attaches(..))
+}
+pub(crate) fn say_who_enters(globals: &mut [Global], is_entered: bool) {
+    for g in globals.iter_mut().filter(|g| g.name == dream_ir::ENTERED_BY_C) {
+        g.data = vec![is_entered as u8];
+        g.writable = false;
+    }
+}
+
 pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     let mut table: Vec<Option<Box<Compiled>>> = (0..cx.inst_count()).map(|_| None).collect();
     for (id, c) in bodies {
@@ -465,11 +475,13 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
-            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name == dream_ir::FOR_SIZE || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
+            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name == dream_ir::FOR_SIZE || d.name == dream_ir::ENTERED_BY_C || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);
     }
+    let is_entered = order.iter().any(|f| is_entry(cx, *f));
+    say_who_enters(&mut m.globals.raw, is_entered);
     m.entry = Some(func[root.0 as usize]);
     Assembled { module: m, order, numbering: Numbering { func, global, reads, uses, starts, written } }
 }

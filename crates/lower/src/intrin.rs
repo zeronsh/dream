@@ -49,6 +49,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => false,
         }
     }
+    fn told_at_the_end(&mut self, name: &str, before: u8) -> Value {
+        let g = self.cx.global(dream_ir::Global { name: name.into(), data: vec![before], writable: true, ..Default::default() });
+        let at = self.b.ins(Inst::GlobalAddr(g, 0));
+        let is = self.b.ins(Inst::Load(Type::I8, at, 0, Mem::natural(Type::I8)));
+        let no = self.b.iconst(Type::I8, 0);
+        self.b.ins(Inst::Cmp(Cc::Ne, is, no))
+    }
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
         let one = |v: Value| Place::Val(Vals::of(&[v]));
         match op {
@@ -651,13 +658,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::ForSize => {
-                let g = self.cx.global(dream_ir::Global { name: dream_ir::FOR_SIZE.into(), data: vec![0], writable: true, ..Default::default() });
-                let at = self.b.ins(Inst::GlobalAddr(g, 0));
-                let is = self.b.ins(Inst::Load(Type::I8, at, 0, Mem::natural(Type::I8)));
-                let no = self.b.iconst(Type::I8, 0);
-                self.b.ins(Inst::Cmp(Cc::Ne, is, no))
-            }
+            I::ForSize => self.told_at_the_end(dream_ir::FOR_SIZE, 0),
+            I::EnteredByC => match self.cx.target_of(self.frames[self.fr].def).form {
+                Form::Hosted => self.told_at_the_end(dream_ir::ENTERED_BY_C, 1),
+                form => self.b.iconst(Type::B1, (form == Form::Library) as i64),
+            },
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),

@@ -477,6 +477,25 @@ fn a_panic_below_a_frame_of_c_ends_the_program_with_its_message() {
 }
 
 #[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn a_lock_is_only_taken_apart_from_threads_of_c_when_c_can_call_the_program() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join("doors");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "@trusted\n\nuse std.c.Foreign\nuse std.lock.Lock\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n    fn signal(number: i32, run: foreign fn(i32)) -> usize\n    fn qsort_r(mut all: [i32], count: usize, bytes: usize, by: fn(view i32, view i32, user) -> i32, user)\n}\n\n@noinline\nfn change(total: Lock<u64>, by: u64) { total.change(|mut n| n +%= by) }\n\n{entry}fn main()\n    needs Out, Alloc, Foreign\n{\n    let total = Lock.new(0u64)\n    {called}\n    change(total, abs(-3) as u64)\n    Out.println(\"{total.read(|n| n)}\")\n}\n";
+    let entry = "foreign fn hears(number: i32) {}\n\n";
+    for (called, entry, is_entered) in [("", "", false), ("abs(1)", entry, false), ("signal(10, hears)", entry, true), ("var all = [2i32, 1]\n    qsort_r(mut all, 2, 4, |a, b| a - b)", "", true)] {
+        std::fs::write(dir.join("a.dream"), text.replace("{called}", called).replace("{entry}", entry)).unwrap();
+        let listing = good(dream(&dir, &["build", "--release", "--no-cache", "--accept-assume", "--emit=asm", "a.dream", "-o", "a.s"]), called) + &std::fs::read_to_string(dir.join("a.s")).unwrap_or_default();
+        good(dream(&dir, &["build", "--release", "--no-cache", "--accept-assume", "a.dream", "-o", "a"]), called);
+        let change = listing.split("<a.change>:").nth(1).unwrap_or_else(|| panic!("{called}: {listing}"));
+        let (before, _) = change.split_once("lock cmpxchg").unwrap();
+        assert_eq!(!before.contains("\tje "), is_entered, "{called}\n{before}");
+        assert_eq!(good(run("./a", &[], &dir), called), "3\n");
+    }
+}
+
+#[test]
 fn what_cannot_be_built_says_why() {
     let file = format!("liba.{SHARED}");
     let library = &["build", "--accept-assume", "a.dream", "-o", &file][..];

@@ -229,6 +229,10 @@ pub struct Globals {
 impl Globals {
     pub(crate) fn content(g: &Global, name: &str) -> Hash128 {
         let mut h = StableHasher::default();
+        if name == dream_ir::ENTERED_BY_C {
+            h.str(name);
+            return h.finish();
+        }
         h.bytes(&g.data).u64(g.zeroed).u64(g.align_log2 as u64).u64(g.writable as u64).str(if g.writable { name } else { "" });
         for (o, s, a) in &g.relocs {
             h.u32(*o).u64(*a as u64);

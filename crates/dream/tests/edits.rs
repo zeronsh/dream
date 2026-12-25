@@ -938,6 +938,28 @@ fn a_text_that_begins_and_ends_to_reach_a_thread_is_built_as_in_a_clean_build() 
 }
 
 #[test]
+fn a_program_that_c_begins_and_ceases_to_enter_is_built_as_a_clean_one() {
+    let dir = fresh("edits-doors");
+    let text = "@trusted\n\nuse std.c.Foreign\nuse std.lock.Lock\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n    fn signal(number: i32, run: foreign fn(i32)) -> usize\n    fn qsort_r(mut all: [i32], count: usize, bytes: usize, by: fn(view i32, view i32, user) -> i32, user)\n}\n\n@noinline\nfn change(total: Lock<u64>, by: u64) { total.change(|mut n| n +%= by) }\n\n{entry}fn main()\n    needs Out, Alloc, Foreign\n{\n    let total = Lock.new(0u64)\n    {called}\n    change(total, abs(-3) as u64)\n    Out.println(\"{total.read(|n| n)}\")\n}\n";
+    let hears = "foreign fn hears(number: i32) {}\n\n";
+    let main = |called: &str, entry: &str| text.replace("{called}", called).replace("{entry}", entry);
+    let (plain, signal, sorts) = (main("", ""), main("signal(10, hears)", hears), main("var all = [2i32, 1]\n    qsort_r(mut all, 2, 4, |a, b| a - b)", ""));
+    let another = main("signal(10, hears)\n    let small = Lock.new(1u8)\n    small.change(|mut n| n = 2)", hears);
+    let steps = [&plain, &signal, &another, &plain, &sorts, &main("abs(1)", hears), &signal, &sorts, &plain];
+    for how in &MODES[..2] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.to_string())]);
+            let how = [how, &["--accept-assume"][..]].concat();
+            let (clean, reused) = (build(&dir, &how, "--no-cache", "clean"), build(&dir, &how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
     let dir = fresh("edits-no-more-c");
     let main = |body: &str| format!("fn main()\n    needs Out\n{{\n    {body}\n    Out.println(\"a\")\n}}\n");

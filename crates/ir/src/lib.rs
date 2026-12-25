@@ -21,6 +21,7 @@ use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 pub const THREAD_BLOCK_WORDS: usize = 256;
 pub const RESUMED: &str = ".resumed";
 pub const FOR_SIZE: &str = "rt.for_size";
+pub const ENTERED_BY_C: &str = "rt.entered_by_c";
 
 newtype_index!(pub struct FuncId, "@");
 newtype_index!(pub struct GlobalId, "g");

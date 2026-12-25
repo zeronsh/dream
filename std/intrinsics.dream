@@ -678,6 +678,9 @@ pub fn card_made<F>(function: F, stage: str, group: i32, what: str) -> [u8]
 @intrinsic("for_size")
 pub fn for_size() -> bool
 
+@intrinsic("entered_by_c")
+pub fn entered_by_c() -> bool
+
 @intrinsic("memory_grow")
 pub fn memory_grow(pages: usize) -> usize
 
