@@ -1,0 +1,158 @@
+@trusted
+
+use std.alloc.{Alloc, Heap}
+use std.intrinsics.dispose
+
+struct Shelf { names: Vec<String> = [], last: String? = None }
+
+fn filled(n: usize) -> Shelf
+    needs Alloc
+{
+    var shelf = Shelf {}
+    for i in 0..n { shelf.names.push("a book with the number {i}") }
+    shelf.last = Some("the last one")
+    shelf
+}
+
+fn give_back(shelf: Shelf)
+    needs Alloc
+{
+    dispose(shelf)
+}
+
+fn with(shelf: Shelf, f: fn(Shelf))
+    needs Alloc
+{
+    f(shelf)
+}
+
+fn made_for(f: fn(Shelf))
+    needs Alloc
+{
+    let own = filled(2)
+    f(own)
+    let after = filled(1)
+    expect after.names.len == 1
+}
+
+fn made_and_lent_on(f: fn(Shelf))
+    needs Alloc
+{
+    let own = filled(2)
+    with(own, f)
+    let after = filled(1)
+    expect after.names.len == 1
+}
+
+struct Hook { act: move fn(Shelf) }
+
+fn with_hook(shelf: Shelf, hook: Hook) { (hook.act)(shelf) }
+
+fn twice_lent(shelf: Shelf, f: fn(Shelf))
+    needs Alloc
+{
+    with(shelf, f)
+}
+
+test "a callback in a variable" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let f = |s: Shelf| give_back(s)
+        let g = filled(2)
+        f(g)
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "what a function lends to a callback it is given" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        made_for(|s| give_back(s))
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "the callback is a function" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        made_for(give_back)
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "a callback in a variable is handed on" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let f = |s: Shelf| give_back(s)
+        let g = filled(2)
+        with(g, f)
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "a function in a variable" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let f = give_back
+        let g = filled(2)
+        with(g, f)
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "a callback in a field of what is lent" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let h = Hook { act: move |s: Shelf| give_back(s) }
+        let g = filled(2)
+        with_hook(g, h)
+        let k = filled(1)
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "a callback in a field" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let h = Hook { act: move |s: Shelf| give_back(s) }
+        let g = filled(2)
+        (h.act)(g)
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "lent on with the callback" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let g = filled(2)
+        twice_lent(g, |s| give_back(s))
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "each of a list" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        let v = [filled(1), filled(2)]
+        v.iter().each(|s| give_back(s))
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}
+
+test "what a function made and lends on with its callback" {
+    provide Alloc = Heap {}
+    for _ in 0..5 {
+        made_and_lent_on(|s| give_back(s))
+        let after = filled(3)
+        expect after.names[2] == "a book with the number 2"
+    }
+}

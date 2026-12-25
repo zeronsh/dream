@@ -377,7 +377,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         s.info.plain = s.info.plain && (s.info.asked.is_empty() || !hands().touch(b));
     }
     if asks && !s.info.plain {
-        let raw = crate::raw::values_seen_by_pointers(hands(), b, &|t| s.holds_no_view(t, &mut vec![]));
+        let raw = crate::raw::values_seen_by_pointers(hands(), b, s.generics, &|t| s.holds_no_view(t, &mut vec![]));
         s.info.plain = true;
         for (l, _) in b.locals.iter_enumerated().filter(|x| raw.has_local(x.0)) {
             s.info.released.remove(l.0 as usize);

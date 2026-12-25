@@ -958,6 +958,25 @@ fn a_function_that_begins_and_ends_to_free_what_it_is_lent_is_built_as_in_a_clea
 }
 
 #[test]
+fn a_callback_that_begins_and_ends_to_free_what_it_is_lent_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-by-callback");
+    let text = "@trusted\n\nuse std.intrinsics.{align_of, dispose, size_of}\n\nstruct Shelf { names: Vec<String> }\n\n@noinline\nfn made(n: usize) -> Shelf\n    needs Alloc\n{\n    Shelf { names: [\"name {n}\"] }\n}\n\n@noinline\nfn own(act: fn(Shelf))\n    needs Alloc\n{\n    let shelf = made(3)\n    act(shelf)\n}\n\n@noinline\nfn number(n: usize) -> usize\n    needs Alloc\n{\n    {number}\n}\n\n@noinline\nfn last(shelf: Shelf)\n    needs Alloc\n{\n    {last}\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    var sum = 0usize\n    for i in 0..3usize {\n        own(|s| {act})\n        let names = [[\"{i}\"], [\"two\"]]\n        sum += number(i) % 2 + names.len\n    }\n    Out.println(\"{sum}\")\n}\n";
+    let main = |act: &str, last: &str, number: &str| text.replace("{act}", act).replace("{last}", last).replace("{number}", number);
+    let address = "Alloc.alloc(size_of<u64>(), align_of<u64>()).address()";
+    let steps = [main("{}", "{}", "n"), main("dispose(s)", "{}", "n"), main("last(s)", "{}", "n"), main("last(s)", "dispose(shelf)", "n"), main("last(s)", "dispose(shelf)", address), main("last(s)", "{}", address), main("{}", "dispose(shelf)", "n"), main("dispose(s)", "{}", address), main("{}", "{}", "n")];
+    for how in &MODES[..3] {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-impls-that-wait");
     let trusted = |name: &str| std::fs::read_to_string(repository().join("tests/programs/trusted/coroutines_that_wait_behind_any").join(name)).unwrap();

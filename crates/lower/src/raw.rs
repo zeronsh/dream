@@ -1,5 +1,5 @@
 use crate::scan::{children, root_local};
-use crate::hands::{Hands, is_a_loan, is_a_named_function};
+use crate::hands::{Callbacks, Hands, is_a_loan};
 use dream_base::BitSet;
 use dream_thir::*;
 
@@ -20,13 +20,14 @@ impl Raw {
 struct Search<'a> {
     hands: &'a Hands,
     b: &'a Body,
+    named: Callbacks,
     shows_nothing: &'a dyn Fn(Ty) -> bool,
     found: Raw,
     changed: bool,
 }
 
-pub fn values_seen_by_pointers(hands: &Hands, b: &Body, shows_nothing: &dyn Fn(Ty) -> bool) -> Raw {
-    let mut s = search(hands, b, shows_nothing);
+pub fn values_seen_by_pointers(hands: &Hands, b: &Body, generics: Option<&Generics>, shows_nothing: &dyn Fn(Ty) -> bool) -> Raw {
+    let mut s = search(hands, b, generics, shows_nothing);
     for (e, _) in b.exprs.iter_enumerated() {
         let written = if let ExprKind::Assign { place, .. } = b.exprs[e].kind { place } else { e };
         if s.is_from_a_pointer(written) || s.found.has(written) {
@@ -36,8 +37,8 @@ pub fn values_seen_by_pointers(hands: &Hands, b: &Body, shows_nothing: &dyn Fn(T
     s.found
 }
 
-fn search<'a>(hands: &'a Hands, b: &'a Body, shows_nothing: &'a dyn Fn(Ty) -> bool) -> Search<'a> {
-    let mut s = Search { hands, b, shows_nothing, found: Raw::default(), changed: false };
+fn search<'a>(hands: &'a Hands, b: &'a Body, generics: Option<&Generics>, shows_nothing: &'a dyn Fn(Ty) -> bool) -> Search<'a> {
+    let mut s = Search { hands, b, named: Callbacks::named_in(b, generics), shows_nothing, found: Raw::default(), changed: false };
     let roots: Vec<ExprId> = std::iter::once(b.value.0).filter(|e| e.is_some()).collect();
     roots.iter().for_each(|e| s.look(*e, false));
     loop {
@@ -110,6 +111,7 @@ impl Search<'_> {
                 }
                 b.args[args].iter().any(|a| match b.exprs[a.value].kind {
                     Closure(_) | Coerce(Coercion::Closure, _) => from(a.value) || self.gives_what_a_pointer_gave(a.value),
+                    Local(_) if self.named.closure(b, a.value).is_some() => self.gives_what_a_pointer_gave(a.value),
                     _ => a.mode != Mode::Read && from(a.value),
                 })
             }
@@ -133,11 +135,8 @@ impl Search<'_> {
         children(self.b, e, &mut |x| found = found || self.uses_a_pointer_below(x));
         found
     }
-    fn gives_what_a_pointer_gave(&self, mut e: ExprId) -> bool {
-        while let ExprKind::Coerce(_, x) = self.b.exprs[e].kind {
-            e = x;
-        }
-        let ExprKind::Closure(c) = self.b.exprs[e].kind else { return false };
+    fn gives_what_a_pointer_gave(&self, e: ExprId) -> bool {
+        let Some(c) = self.named.closure(self.b, e) else { return false };
         self.is_from_a_pointer(self.b.closures[c].body)
     }
     fn mark_pattern(&mut self, pat: PatId) {
@@ -159,6 +158,17 @@ impl Search<'_> {
             }
         });
     }
+    fn mark_values(&mut self, e: ExprId) {
+        self.found.values.insert(e.0 as usize);
+        let b = self.b;
+        children(b, e, &mut |x| self.mark_values(x));
+    }
+    fn mark_shown_in(&mut self, from: ExprId) {
+        self.mark_values(from);
+        let mut shown = vec![];
+        self.shown_in(from, &mut shown);
+        shown.into_iter().for_each(|l| self.mark(l));
+    }
     fn goes_back(&mut self, into: &[LocalId], from: ExprId) {
         if into.iter().any(|l| self.found.has_local(*l) && !(self.shows_nothing)(self.b.locals[*l].ty)) {
             self.mark_shown_in(from);
@@ -176,7 +186,7 @@ impl Search<'_> {
         self.goes_back_from_loans(&bound, from);
     }
     fn goes_back_from_loans(&mut self, bound: &[LocalId], from: ExprId) {
-        let is_lent = |l: &LocalId| self.found.has_local(*l) && matches!(self.b.locals[*l].kind, LocalKind::Borrow | LocalKind::MutBorrow | LocalKind::Param(Mode::Read | Mode::Mut));
+        let is_lent = |l: &LocalId| self.found.has_local(*l) && matches!(self.b.locals[*l].kind, LocalKind::Borrow | LocalKind::MutBorrow | LocalKind::Param(Mode::Read | Mode::Mut)) || self.found.has_local(*l) && is_a_loan(self.b.locals[*l].ty);
         if bound.iter().any(is_lent) {
             self.mark_shown_in(from);
         }
@@ -214,44 +224,10 @@ impl Search<'_> {
                     self.binds(*pat, *x);
                 }
             }
-            ExprKind::Call { callee, args, .. } => {
-                if matches!(callee, Callee::Value(_)) || b.args[args].iter().any(|a| is_a_named_function(b, a.value)) {
-                    self.flow_of_a_value(&b.args[args]);
-                }
-                self.flow_of_a_call(e, &b.args[args]);
-            }
+            ExprKind::Call { args, .. } => self.flow_of_a_call(e, &b.args[args]),
             _ => {}
         }
         children(b, e, &mut |x| self.flow(x));
-    }
-    fn flow_of_a_value(&mut self, args: &[Arg]) {
-        let (b, hands) = (self.b, self.hands);
-        let bound: Vec<LocalId> = b.closures.raw.iter().flat_map(|c| &c.params).flat_map(|p| self.bound_by(p)).collect();
-        let is_by_hand = hands.of_values(b).any(|h| h.touches_any());
-        for a in args {
-            self.goes_back_from_loans(&bound, a.value);
-            if is_by_hand {
-                self.mark_shown_in(a.value);
-            }
-        }
-    }
-    fn bound_by(&self, p: &ClosureParam) -> Vec<LocalId> {
-        let mut bound = vec![p.local];
-        if p.pat.is_some() {
-            crate::pat::locals_of(self.b, p.pat, &mut bound);
-        }
-        bound
-    }
-    fn mark_values(&mut self, e: ExprId) {
-        self.found.values.insert(e.0 as usize);
-        let b = self.b;
-        children(b, e, &mut |x| self.mark_values(x));
-    }
-    fn mark_shown_in(&mut self, from: ExprId) {
-        self.mark_values(from);
-        let mut shown = vec![];
-        self.shown_in(from, &mut shown);
-        shown.into_iter().for_each(|l| self.mark(l));
     }
     fn flow_of_a_call(&mut self, e: ExprId, args: &[Arg]) {
         let b = self.b;
@@ -264,15 +240,20 @@ impl Search<'_> {
             self.goes_back(&changed, e);
         }
         let of_a_pointer = self.uses_a_pointer(e);
-        for a in args {
-            let mut x = a.value;
-            while let ExprKind::Coerce(_, y) = b.exprs[x].kind {
-                x = y;
+        let called = if let ExprKind::Call { callee: Callee::Value(f), .. } = b.exprs[e].kind { Some(f) } else { None };
+        for f in called.into_iter().chain(args.iter().map(|a| a.value)) {
+            let others = || args.iter().map(|a| a.value).filter(move |x| *x != f && !is_number(b.exprs[*x].ty));
+            let is_freeing = self.hands.of_callback(&self.named, b, f).is_some_and(|h| (0..args.len()).any(|i| h.touches(i)));
+            if is_freeing || (called == Some(f) || self.named.is_one(b.exprs[f].ty)) && self.hands.may_be_freed_by(&self.named, b, f) {
+                others().for_each(|x| self.look(x, true));
             }
-            let ExprKind::Closure(c) = b.exprs[x].kind else { continue };
+            let Some(c) = self.named.closure(b, f) else { continue };
             for p in &b.closures[c].params {
-                let bound = self.bound_by(p);
-                args.iter().filter(|o| o.value != a.value).for_each(|o| self.goes_back_from_loans(&bound, o.value));
+                let mut bound = vec![p.local];
+                if p.pat.is_some() {
+                    crate::pat::locals_of(b, p.pat, &mut bound);
+                }
+                others().for_each(|x| self.goes_back_from_loans(&bound, x));
                 if !gives && !of_a_pointer {
                     continue;
                 }

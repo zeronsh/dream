@@ -37,6 +37,23 @@ fn use_it(s: str) -> usize { s.len }
 fn lend<T, R>(x: T, act: fn(T) -> R) -> R { act(x) }
 fn lend_mut<T, R>(mut x: T, act: fn(mut T) -> R) -> R { act(mut x) }
 fn lend_all<T>(x: [T], act: fn(T)) { for y in x { act(y) } }
+fn own(act: fn(Shelf))
+    needs Alloc
+{
+    let s = shelf(3)
+    act(s)
+    let t = shelf(2)
+    if t.names.len != 2 { panic("not mine") }
+}
+fn own_lent_on(act: fn(Shelf))
+    needs Alloc
+{
+    let s = shelf(4)
+    lend(s, act)
+    own(act)
+}
+struct Hook { act: move fn(Shelf) }
+fn through(s: Shelf, hook: Hook) { (hook.act)(s) }
 fn free_shelf(s: Shelf)
     needs Alloc
 { dispose(s) }
@@ -99,9 +116,16 @@ def gen(r):
         def named():
             f=name("f"); b=give(depth-1,ty,"y",ind+1)
             return r.choice([f"{p}let {f} = |y: {ty}| {{\n{b}{p}}}\n{p}{f}({e})\n",f"{p}lend({e}, |y| free_any(y))\n",f"{p}let {f} = |y: {ty}| free_any(y)\n{p}lend({e}, {f})\n"]+([f"{p}let {f} = free_shelf\n{p}{f}({e})\n",f"{p}lend({e}, free_shelf)\n"] if ty=="Shelf" else [])+([f"{p}lend_all({e}, free_shelf)\n",f"{p}lend_all({e}, |y| {{\n{give(depth-1,'Shelf','y',ind+1)}{p}}})\n"] if ty=="Vec<Shelf>" else []))
+        def item():
+            n,f=name("i"),name("f")
+            helpers.append(f"fn {n}(x: {ty})\n    needs Alloc\n{{\n{give(depth-1,ty,'x',1)}}}\n")
+            return r.choice([f"{p}let {f} = {n}\n{p}{f}({e})\n",f"{p}let {f} = {n}\n{p}lend({e}, {f})\n",f"{p}lend({e}, {n})\n"])
+        def hook():
+            if ty!="Shelf" or inner: return cl()
+            f=name("k"); return f"{p}let {f} = Hook {{ act: move |y: Shelf| free_shelf(y) }}\n{p}"+r.choice([f"through({e}, {f})\n",f"({f}.act)({e})\n"])
         def bound():
             v=name("m"); return f"{p}match {e} {{ {v} => {{\n{give(depth-1,ty,v,ind+1)}{p}}} }}\n"
-        return r.choice([h,h,cl,part,part,alias,named,named,bound])()
+        return r.choice([h,h,cl,part,part,alias,named,named,item,hook,bound])()
     def e_len(ty,e): return {"Shelf":f"{e}.names.len","String":f"use_it({e})","Vec<Shelf>":f"{e}.len","Room":f"{e}.b.len"}.get(ty,"1")
     mk={"Shelf":lambda:f"shelf({r.randrange(5)})","String":lambda:f'"text {{{r.randrange(99)}}}".to_string()',"Vec<Shelf>":lambda:f"shelves({r.randrange(5)})"}
     mk["Room"]=lambda:f"Room {{ a: {mk['Shelf']()}, b: {mk['Vec<Shelf>']()}, c: {mk['String']()} }}"
@@ -112,6 +136,7 @@ def gen(r):
     for t in range(4):
         b=""
         for _ in range(r.randrange(2,5)):
+            if r.random()<.2: b+=r.choice(['own','own_lent_on']).join(['        ',r.choice(['(free_shelf)\n',f'(|y| {{\n{give(2,"Shelf","y",3)}        }})\n'])])
             ty=r.choice(list(mk)); v=name("v"); kind=r.choice(["let","var"])
             b+=f"        {kind} {v}: {ty} = {mk[ty]()}\n"
             d=r.random()
