@@ -1970,16 +1970,16 @@ pub fn was_the_end_of_few(into: usize, len: usize, filled: usize) -> bool {
 }
 
 @inline
-pub fn size_of_entry(entry: usize) -> usize { int_to_ptr<u16>(entry + 16).load() as usize }
+pub fn size_of_entry(entry: usize) -> usize { int_to_ptr<u16>(entry +% 16).load() as usize }
 
 @inline
 pub fn kind_of_entry(entry: usize) -> u8 {
-    int_to_ptr<u8>(entry + if on_macos() { 20 } else { 18 }).load()
+    int_to_ptr<u8>(entry +% if on_macos() { 20 } else { 18 }).load()
 }
 
 @inline
 pub fn name_of_entry(entry: usize) -> usize {
-    entry + if on_freebsd() { 24 } else if on_macos() { 21 } else { 19 }
+    entry +% if on_freebsd() { 24 } else if on_macos() { 21 } else { 19 }
 }
 
 @inline
@@ -1989,8 +1989,8 @@ pub fn length_of_name(entry: usize) -> usize {
         return int_to_ptr<u16>(entry + if on_macos() { 18 } else { 20 }).load() as usize
     }
     let size = size_of_entry(entry)
-    let word =
-        int_to_ptr<u64>(entry + size - 8).load() | if size == 24 { BEFORE_A_SHORT_NAME } else { 0 }
+    let word = int_to_ptr<u64>(entry +% size -% 8).load() |
+        if size == 24 { BEFORE_A_SHORT_NAME } else { 0 }
     let ends = (word -% 0x0101_0101_0101_0101) & ~word & 0x8080_8080_8080_8080
     size + ends.trailing_zeros() as usize / 8 - 27
 }

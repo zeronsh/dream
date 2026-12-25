@@ -901,9 +901,8 @@ pub service Fs {
         needs Alloc
         fails IoError
     {
-        var bytes: Vec<u8> = []
         let expected = Fs.size(file) else { 0 }
-        bytes.reserve(max(expected as usize + 1, 512))
+        var bytes: Vec<u8> = Vec.with_capacity(max(expected as usize + 1, 512))
         loop {
             let n = Fs.read_more(file, mut bytes, 1)?
             if n == 0 || bytes.len as u64 == expected { break }
@@ -1731,6 +1730,16 @@ impl OsFs {
     }
 }
 
+@cold
+@noinline
+fn write_on(file: File, bytes: [u8], written: usize)
+    fails IoError
+{
+    provide Fs = OsFs {}
+    var at = some(written)?
+    while at < bytes.len { at += some(Fs.write(file, bytes[at..])?)? }
+}
+
 const LARGE: u64 = 1 << 20
 
 fn pour_in_large_blocks(source: File, target: File) -> u64
@@ -2342,6 +2351,13 @@ impl Fs for OsFs {
             extra: AT_ITS_PLACE
         })?
     }
+    fn write_all(self, file: File, bytes: [u8])
+        fails IoError
+    {
+        if bytes.is_empty() { return }
+        let n = self.write(file, bytes)?
+        if n != bytes.len { write_on(file, bytes, n)? }
+    }
     fn seek(self, file: File, position: u64)
         fails IoError
     {
@@ -2584,7 +2600,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let fd = open_listing(path.bytes())? as i32
-        var tour = Tour { descent: Descent { held: [Held { fd }] } }
+        var tour = Tour { descent: Descent.at(fd) }
         tour.path.extend(path.bytes())
         tour.path.push(b'/')
         let done = try tour.run()
@@ -2626,6 +2642,13 @@ struct Descent {
 }
 
 impl Descent {
+    fn at(fd: i32) -> Descent
+        needs Alloc
+    {
+        var held: Vec<Held> = Vec.with_capacity(8)
+        held.push(Held { fd })
+        Descent { move held }
+    }
     fn last(self) -> i32 { self.held[self.held.len - 1].fd }
     fn close_farthest(mut self) -> bool
         fails IoError
@@ -2702,7 +2725,7 @@ fn empty_folder(fd: i32, path: [u8], block: usize)
     needs Alloc
     fails IoError
 {
-    var removal = Removal { descent: Descent { held: [Held { fd }] }, levels: [Level {}] }
+    var removal = Removal { descent: Descent.at(fd), levels: [Level {}] }
     let done = try removal.run(block)
     if done is Err(e) { removal.blame(path, e) }
     removal.descent.close()
