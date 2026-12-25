@@ -88,7 +88,7 @@ def keep_to_itself(cores):
         sys.exit(f"no job for the tests: {ctypes.get_last_error()}")
 
 
-NEEDS_NODE = {"crates/dream/waiting", "crates/dream/wasm", "crates/dream/web"}
+NEEDS_NODE = {"crates/dream/waiting", "crates/dream/wasm", "crates/dream/web", "crates/wasm/fuzz", "crates/wasm/modules", "crates/wasm/relaxed"}
 
 
 def written(tree, test):
