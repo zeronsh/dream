@@ -509,15 +509,18 @@ impl Ty {
         }
     }
     pub fn any(self, f: &mut dyn FnMut(Ty) -> bool) -> bool {
-        if f(self) {
-            return true;
+        f(self) || self.any_part(&mut |t| t.any(f))
+    }
+    pub fn any_part(self, f: &mut dyn FnMut(Ty) -> bool) -> bool {
+        let mut among = |ts: Tys| ts.iter().any(|t| f(*t));
+        match self.kind() {
+            TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::View(t) | TyKind::Ptr(t) => f(t),
+            TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t) || f(n),
+            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) | TyKind::Service(_, ts) | TyKind::Any(ts) | TyKind::ErrorSet(ts) => among(ts),
+            TyKind::Assoc { of, args, .. } => f(of) || args.iter().any(|t| f(*t)),
+            TyKind::Fn(ft) => ft.params.iter().any(|p| f(p.1)) || [ft.ret].iter().chain(ft.needs).chain(ft.fails).any(|t| f(*t)),
+            TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::ConstInt(_) | TyKind::Param(..) | TyKind::Infer(_) => false,
         }
-        let mut found = false;
-        self.map(&mut |t| {
-            found = found || t.any(f);
-            t
-        });
-        found
     }
 }
 

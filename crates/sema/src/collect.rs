@@ -6,6 +6,7 @@ use dream_ast as ast;
 use dream_base::packages::Reach;
 use dream_base::written::names_without_right;
 use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
+use dream_base::par::par_map;
 use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, SYSTEMS, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
@@ -25,7 +26,104 @@ pub(crate) struct Use {
     pub prefix: Vec<ast::Ident>,
     pub scope: ScopeId,
     pub exported: bool,
-    pub done: bool,
+}
+impl Use {
+    fn enter(&self, names: &mut FxHashMap<Symbol, Names>, found: Names) -> Option<DefId> {
+        let e = names.entry(self.tree.alias.sym).or_insert(Names::NONE);
+        let mut clash = None;
+        for (ns, slot, new) in [(TY, &mut e.ty, found.ty), (VAL, &mut e.val, found.val), (MODULE, &mut e.module, found.module)] {
+            if new.is_none() {
+                continue;
+            }
+            if slot.is_some() && *slot != new {
+                clash = Some(*slot);
+                continue;
+            }
+            *slot = new;
+            if self.exported {
+                e.exported |= ns;
+            }
+        }
+        if found.variant.0.is_some() {
+            e.variant = found.variant;
+            if self.exported {
+                e.exported |= VARIANT;
+            }
+        }
+        clash
+    }
+}
+
+const FEW_FILES: usize = 4;
+
+enum Found {
+    Names(Names),
+    Nothing,
+    Later,
+}
+struct Imports {
+    scope: ScopeId,
+    first: usize,
+    uses: Vec<Use>,
+    found: Vec<Found>,
+    asked: Vec<(ScopeId, Symbol)>,
+    ends: Vec<u32>,
+    names: Vec<Symbol>,
+    is_open: bool,
+}
+struct Event {
+    at: (u8, usize),
+    is_clash: bool,
+    diag: Diag,
+}
+struct Groups {
+    of_scope: Vec<u32>,
+    names: Vec<Vec<Symbol>>,
+}
+impl Groups {
+    fn new(scopes: usize, imports: &mut [Imports]) -> Groups {
+        let mut groups = Groups { of_scope: vec![u32::MAX; scopes], names: imports.iter_mut().map(|i| std::mem::take(&mut i.names)).collect() };
+        for i in 0..imports.len() {
+            let first = &mut groups.of_scope[imports[i].scope.0 as usize];
+            if *first == u32::MAX {
+                *first = i as u32;
+                continue;
+            }
+            let first = *first as usize;
+            (imports[i].is_open, imports[first].is_open) = (true, true);
+            let more = std::mem::take(&mut groups.names[i]);
+            groups.names[first].extend(more);
+            groups.names[first].sort_unstable();
+        }
+        groups
+    }
+    fn writes(&self, (scope, name): (ScopeId, Symbol)) -> Option<u32> {
+        let group = self.of_scope[scope.0 as usize];
+        (group != u32::MAX && self.names[group as usize].binary_search(&name).is_ok()).then_some(group)
+    }
+}
+impl Imports {
+    fn waits_for(&self, groups: &Groups, all: bool) -> (Vec<u32>, Vec<u32>) {
+        let (mut later, mut others, mut start) = (vec![], vec![], 0);
+        for (k, end) in self.ends.iter().enumerate() {
+            let before = others.len();
+            others.extend(self.asked[start as usize..*end as usize].iter().filter_map(|a| groups.writes(*a)));
+            if all || others.len() > before {
+                later.push(k as u32);
+            }
+            start = *end;
+        }
+        (later, others)
+    }
+    fn fill(&self, names: &mut FxHashMap<Symbol, Names>, of: &Collector) -> Vec<Event> {
+        let known = || self.uses.iter().zip(&self.found).enumerate().filter_map(|(k, (u, f))| if let Found::Names(n) = f { Some((k, u, *n)) } else { None });
+        let mut clashes = vec![];
+        for (k, u, n) in known() {
+            clashes.extend(u.enter(names, n).map(|c| Event { at: (0, self.first + k), is_clash: true, diag: of.twice(u, c) }));
+        }
+        known().filter(|(_, _, n)| n.variant.0.is_some()).for_each(|(_, u, n)| _ = u.enter(names, n));
+        clashes
+    }
 }
 
 pub const PROOF_FILE: &str = ".proof.dream";
@@ -258,7 +356,7 @@ impl<'a> Collector<'a> {
             ItemKind::Law { .. } => (DefKind::Law, VAL),
             ItemKind::Test { .. } => (DefKind::Test, 0),
             ItemKind::Use(tree) => {
-                self.uses.push(Use { ast: ai, item: id, tree, prefix: vec![], scope, exported: it.is_pub, done: false });
+                self.uses.push(Use { ast: ai, item: id, tree, prefix: vec![], scope, exported: it.is_pub });
                 return DefId::NONE;
             }
             ItemKind::MacroCall { path, .. } => {
@@ -482,77 +580,116 @@ impl<'a> Collector<'a> {
     }
 
     pub(crate) fn resolve_uses(&mut self) {
-        let mut flat = vec![];
-        let mut work = std::mem::take(&mut self.uses);
-        work.reverse();
-        while let Some(u) = work.pop() {
-            let a = &self.cx.asts[u.ast as usize];
-            let mut path = u.prefix.clone();
-            path.extend_from_slice(&a.idents[u.tree.path]);
-            if u.tree.braced {
-                for c in a.uses[u.tree.children].iter().rev() {
-                    work.push(Use { tree: *c, prefix: path.clone(), ..u });
-                }
-            } else {
-                flat.push(Use { prefix: path, ..u });
-            }
+        let written = std::mem::take(&mut self.uses);
+        let groups: Vec<&[Use]> = written.chunk_by(|a, b| a.scope == b.scope).collect();
+        let this = &*self;
+        let mut imports: Vec<Imports> = par_map(groups.len(), FEW_FILES, |i| this.look_up(groups[i]));
+        let group_of = Groups::new(this.cx.scopes.len(), &mut imports);
+        let asks_later = par_map(imports.len(), FEW_FILES, |i| imports[i].waits_for(&group_of, this.cx.uses.is_some()));
+        for (i, (later, others)) in asks_later.into_iter().enumerate() {
+            imports[i].is_open |= !later.is_empty();
+            later.into_iter().for_each(|k| imports[i].found[k as usize] = Found::Later);
+            others.into_iter().for_each(|g| imports[g as usize].is_open = true);
         }
-        let mut waiting: FxHashMap<(ScopeId, Symbol), Vec<usize>> = FxHashMap::default();
-        let mut next: VecDeque<usize> = (0..flat.len()).collect();
-        let mut asked = vec![];
-        while let Some(i) = next.pop_front() {
-            if flat[i].done {
-                continue;
-            }
-            asked.clear();
-            match self.find_use(&flat[i], Some(&mut asked)) {
-                Ok(n) => {
-                    flat[i].done = true;
-                    let u = &flat[i];
-                    self.import(u, n);
-                    next.extend(waiting.remove(&(u.scope, u.tree.alias.sym)).into_iter().flatten());
-                }
-                Err(_) => asked.iter().for_each(|k| waiting.entry(*k).or_default().push(i)),
-            }
+        let mut first = 0;
+        for i in &mut imports {
+            i.first = first;
+            first += i.uses.len();
         }
-        for u in &flat {
-            match self.find_use(u, None) {
-                Ok(n) if u.done => self.import(u, n),
-                Err(Some(d)) if !u.done => self.diags.push((DefId::NONE, d)),
-                _ => {}
+        let known = &mut self.cx.known;
+        let closed: Vec<(&Imports, FxHashMap<Symbol, Names>)> = imports.iter().filter(|i| !i.is_open).map(|i| (i, std::mem::take(&mut known.scopes[i.scope].names))).collect();
+        let this = &*self;
+        let filled = dream_base::par::par_convert(closed, FEW_FILES, |_, (i, mut names)| (i.scope, i.fill(&mut names, this), names));
+        let mut events: Vec<Event> = vec![];
+        for (scope, clashes, names) in filled {
+            self.cx.known.scopes[scope].names = names;
+            events.extend(clashes);
+        }
+        self.resolve_in_turn(&imports, &mut events);
+        events.sort_by_key(|e| e.at);
+        for e in events {
+            if !e.is_clash || !self.diags.iter().any(|x| x.1.span == e.diag.span && x.1.code == e.diag.code) {
+                self.complain(DefId::NONE, e.diag);
             }
         }
     }
-    fn import(&mut self, u: &Use, found: Names) {
+    fn look_up(&self, written: &[Use]) -> Imports {
+        let mut i = Imports { scope: written[0].scope, first: 0, uses: vec![], found: vec![], asked: vec![], ends: vec![], names: vec![], is_open: false };
+        written.iter().for_each(|u| self.flatten(u, u.tree, &u.prefix, &mut i.uses));
+        for u in &i.uses {
+            i.found.push(if self.cx.uses.is_some() { Found::Later } else { self.find_use(u, Some(&mut i.asked)).map_or(Found::Nothing, Found::Names) });
+            if let Some((base, home)) = u.prefix[0].sym.as_str().split_once('#') {
+                let scope = self.cx.modules.get(&Symbol::intern(home)).and_then(|m| self.cx.module_scope.get(m));
+                i.asked.extend(scope.map(|s| (*s, Symbol::intern(base))));
+            }
+            i.ends.push(i.asked.len() as u32);
+        }
+        i.names = i.uses.iter().map(|u| u.tree.alias.sym).collect();
+        i.names.sort_unstable();
+        i.names.dedup();
+        i
+    }
+    fn flatten(&self, u: &Use, tree: ast::UseTree, before: &[ast::Ident], out: &mut Vec<Use>) {
+        let a = &self.cx.asts[u.ast as usize];
+        let path = [before, &a.idents[tree.path]].concat();
+        if tree.braced {
+            a.uses[tree.children].iter().for_each(|c| self.flatten(u, *c, &path, out));
+        } else {
+            out.push(Use { ast: u.ast, item: u.item, tree, prefix: path, scope: u.scope, exported: u.exported });
+        }
+    }
+    fn resolve_in_turn(&mut self, imports: &[Imports], events: &mut Vec<Event>) {
+        let all = || imports.iter().enumerate().flat_map(|(g, i)| (0..i.uses.len()).map(move |k| (g, k)));
+        let mut done: Vec<Vec<bool>> = imports.iter().map(|i| vec![false; if i.is_open { i.uses.len() } else { 0 }]).collect();
+        let mut waiting: FxHashMap<(ScopeId, Symbol), Vec<(usize, usize)>> = FxHashMap::default();
+        let mut next: VecDeque<(usize, usize)> = all().filter(|(g, _)| imports[*g].is_open).collect();
+        let mut asked = vec![];
+        let (at_once, mut turn) = (next.len(), 0);
+        while let Some((g, k)) = next.pop_front() {
+            turn += 1;
+            if done[g][k] {
+                continue;
+            }
+            let i = &imports[g];
+            let u = &i.uses[k];
+            asked.clear();
+            let found = match i.found[k] {
+                Found::Names(n) => Some(n),
+                Found::Nothing => continue,
+                Found::Later => self.find_use(u, Some(&mut asked)).ok(),
+            };
+            let Some(n) = found else {
+                asked.iter().for_each(|key| waiting.entry(*key).or_default().push((g, k)));
+                continue;
+            };
+            done[g][k] = true;
+            let at = if turn <= at_once { (0, i.first + k) } else { (1, turn) };
+            events.extend(self.import(u, n).map(|diag| Event { at, is_clash: true, diag }));
+            next.extend(waiting.remove(&(u.scope, u.tree.alias.sym)).into_iter().flatten());
+        }
+        for (g, k) in all().filter(|(g, k)| imports[*g].is_open || matches!(imports[*g].found[*k], Found::Nothing)) {
+            let i = &imports[g];
+            let is_done = i.is_open && done[g][k];
+            let found = match i.found[k] {
+                Found::Names(n) => Ok(n),
+                _ => self.find_use(&i.uses[k], None),
+            };
+            let event = match found {
+                Ok(n) if is_done => self.import(&i.uses[k], n).map(|d| (true, d)),
+                Err(Some(d)) if !is_done => Some((false, d)),
+                _ => None,
+            };
+            events.extend(event.map(|(is_clash, diag)| Event { at: (2, i.first + k), is_clash, diag }));
+        }
+    }
+    fn import(&mut self, u: &Use, found: Names) -> Option<Diag> {
         self.cx.note_names(u.tree.alias, found);
-        let e = self.cx.scopes[u.scope].names.entry(u.tree.alias.sym).or_insert(Names::NONE);
-        let mut clash = DefId::NONE;
-        for (ns, slot, new) in [(TY, &mut e.ty, found.ty), (VAL, &mut e.val, found.val), (MODULE, &mut e.module, found.module)] {
-            if new.is_none() {
-                continue;
-            }
-            if slot.is_some() && *slot != new {
-                clash = *slot;
-                continue;
-            }
-            *slot = new;
-            if u.exported {
-                e.exported |= ns;
-            }
-        }
-        if found.variant.0.is_some() {
-            e.variant = found.variant;
-            if u.exported {
-                e.exported |= VARIANT;
-            }
-        }
-        if clash.is_some() {
-            let old = self.cx.p.defs[clash].span;
-            let d = Diag::error("E0100", u.tree.alias.span, format!("`{}` is already defined in this module", u.tree.alias.sym)).label(old, "defined here").note("import it under another name with `as`");
-            if !self.diags.iter().any(|x| x.1.span == d.span && x.1.code == d.code) {
-                self.complain(DefId::NONE, d);
-            }
-        }
+        let clash = u.enter(&mut self.cx.known.scopes[u.scope].names, found);
+        clash.map(|c| self.twice(u, c))
+    }
+    fn twice(&self, u: &Use, before: DefId) -> Diag {
+        let old = self.cx.p.defs[before].span;
+        Diag::error("E0100", u.tree.alias.span, format!("`{}` is already defined in this module", u.tree.alias.sym)).label(old, "defined here").note("import it under another name with `as`")
     }
     fn find_use(&self, u: &Use, mut asked: Option<&mut Vec<(ScopeId, Symbol)>>) -> Result<Names, Option<Diag>> {
         let cx = &self.cx;
@@ -564,8 +701,10 @@ impl<'a> Collector<'a> {
         let is_named = u.tree.alias.sym.as_str().contains('#');
         let is_made = is_named && !names_without_right(u.tree.alias.sym);
         let is_shown = |m: DefId| m == home || is_made || is_named && !cx.trusts(m) && !cx.in_std(m) && (!cx.in_package(m) || cx.package_of(m) == cx.package_of(home));
-        let reach = if is_named { Reach::Module(first.sym.as_str().into()) } else { cx.reach(home, first.sym) };
+        let names_itself = is_named || cx.sm.packages.is_alone();
+        let reach = if names_itself { Reach::Module("".into()) } else { cx.reach(home, first.sym) };
         let known = match reach {
+            Reach::Module(_) if names_itself => cx.modules.get(&first.sym),
             Reach::Module(global) => cx.modules.get(&Symbol::intern(&global)),
             Reach::Unlisted(m) => return Err(Some(Diag::error("E0101", first.span, format!("this program does not list the package `{}`", m.name)).note(format!("it is only in the program since another package uses it: `dream add {}` lists it too", m.name)))),
             Reach::Outside if cx.sm.packages.name == first.sym.as_str() => {

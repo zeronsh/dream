@@ -108,6 +108,40 @@ impl<T> DefMap<T> {
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&DefId, &T)> {
         self.entries.iter().map(|(d, t)| (d, t))
     }
+    pub fn entries_from(&self, first: usize) -> &[(DefId, T)] {
+        &self.entries[first..]
+    }
+    pub fn append(&mut self, parts: Vec<Vec<(DefId, T)>>)
+    where
+        T: Send,
+    {
+        struct Place<T>(*mut T);
+        unsafe impl<T: Send> Sync for Place<T> {}
+        let parts: Vec<Vec<(DefId, T)>> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        assert!(parts.windows(2).all(|w| w[0][w[0].len() - 1].0 < w[1][0].0), "definitions are not in order");
+        let Some(last) = parts.last().map(|p| p[p.len() - 1].0) else { return };
+        let mut at = self.entries.len();
+        let mut placed = Vec::with_capacity(parts.len());
+        for part in parts {
+            let first = at;
+            at += part.len();
+            placed.push((first, part));
+        }
+        self.slots.resize(self.slots.len().max(last.0 as usize + 1), u32::MAX);
+        self.entries.reserve(at - self.entries.len());
+        let (slots, entries) = (&Place(self.slots.as_mut_ptr()), &Place(self.entries.as_mut_ptr()));
+        dream_base::par::par_convert(placed, 1, |_, (first, mut part)| unsafe {
+            assert!(part.windows(2).all(|w| w[0].0 < w[1].0), "definitions are not in order");
+            for (i, x) in part.iter().enumerate() {
+                let slot = slots.0.add(x.0.0 as usize);
+                assert!(*slot == u32::MAX, "a definition is there already");
+                *slot = (first + i) as u32;
+            }
+            entries.0.add(first).copy_from_nonoverlapping(part.as_ptr(), part.len());
+            part.set_len(0);
+        });
+        unsafe { self.entries.set_len(at) };
+    }
     pub fn iter_from(&self, first: usize) -> impl ExactSizeIterator<Item = (&DefId, &T)> {
         self.entries[first..].iter().map(|(d, t)| (d, t))
     }
@@ -608,12 +642,7 @@ impl Program {
             TyKind::Adt(d, _) if self.lang.items.get(&dream_base::sym::KEEPS_TYPE) == Some(&d) => return true,
             _ => {}
         }
-        let mut found = false;
-        t.map(&mut |x| {
-            found = found || self.holds_memory(x);
-            x
-        });
-        found
+        t.any_part(&mut |x| self.holds_memory(x))
     }
     pub fn is_address_of_c(&self, d: DefId) -> bool {
         self.lang.items.get(&sym::C_FUNCTION) == Some(&d)

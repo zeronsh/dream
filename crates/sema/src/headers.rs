@@ -6,6 +6,7 @@ use crate::types::*;
 use crate::uses::{Reader, read_by};
 use dream_ast as ast;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, TokenKind, TyKind as A};
+use dream_base::par::par_map;
 use dream_base::{Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
 use dream_thir::*;
 use std::cell::RefCell;
@@ -21,6 +22,57 @@ pub enum Head {
     Const(Ty),
     Law(FnSig),
     Fn(FnSig, Option<OpaqueIter>),
+}
+
+#[derive(Default)]
+struct Part {
+    adts: Vec<(DefId, Adt)>,
+    impls: Vec<(DefId, Impl)>,
+    consts: Vec<(DefId, Ty)>,
+    fns: Vec<(DefId, FnSig)>,
+    traits: Vec<(DefId, Trait)>,
+    services: Vec<(DefId, Service)>,
+    opaque: Vec<(DefId, OpaqueIter)>,
+    laws: Vec<(DefId, Law)>,
+    sealed: Vec<DefId>,
+    roots: Vec<(DefId, DefId, Vec<(Symbol, Symbol)>)>,
+    diags: Vec<Owned>,
+}
+impl Part {
+    fn add(&mut self, cx: &Cx, d: DefId, h: Head, diags: &mut Vec<Diag>) {
+        match h {
+            Head::None => {}
+            Head::Adt(a) => {
+                if cx.trusts(d) && (a.variants.iter().flat_map(|v| &v.fields).any(|f| cx.p.holds_memory(f.ty)) || cx.promises_memory(d)) {
+                    self.sealed.push(d);
+                }
+                self.adts.push((d, a));
+            }
+            Head::Trait(t) => self.traits.push((d, t)),
+            Head::Service(s) => self.services.push((d, s)),
+            Head::Impl(i, root) => {
+                if let (Some(lacks), ImplOf::Service(s, _)) = (root, i.of) {
+                    let is_own = cx.in_std(d) || cx.sm.packages.package_of(cx.module_name_of(d)).is_some() || cx.package_of(s) == cx.package_of(d);
+                    if !is_own {
+                        let e = Diag::error("E0104", cx.p.defs[d].span, format!("a program cannot be the system behind `{}`, which is not its own service", cx.name(s)));
+                        diags.push(e.note("without `@root` it is a handler like any other, and who wants it writes `provide`"));
+                    } else if s < d || cx.is_old(s) {
+                        self.roots.push((d, s, lacks));
+                    }
+                }
+                self.impls.push((d, i));
+            }
+            Head::Const(t) => self.consts.push((d, t)),
+            Head::Law(s) => {
+                self.laws.push((d, Law { proven: false, sampled: s.ret == Ty::BOOL, shapes: vec![] }));
+                self.fns.push((d, s));
+            }
+            Head::Fn(s, o) => {
+                self.opaque.extend(o.map(|o| (d, o)));
+                self.fns.push((d, s));
+            }
+        }
+    }
 }
 
 type Position = (u32, bool, u32, DefId);
@@ -75,49 +127,40 @@ impl Cx<'_> {
     fn pass(&mut self, found: &mut Vec<Owned>, want: impl Fn(DefKind) -> bool, thunks: bool) {
         let ids: Vec<DefId> = self.new_defs().filter(|d| want(self.p.defs[*d].kind) && self.src[*d].thunk.is_some() == thunks).collect();
         let this = &*self;
-        let out = dream_base::par::par_map(ids.len(), 64, |i| {
+        let grain = 64;
+        let parts = par_map(ids.len().div_ceil(grain), 1, |i| {
+            let mut part = Part::default();
             let mut ds = vec![];
-            (read_by(Reader::Header(ids[i]), || this.header(ids[i], &mut ds)), ds)
+            for d in &ids[i * grain..ids.len().min((i + 1) * grain)] {
+                let h = read_by(Reader::Header(*d), || this.header(*d, &mut ds));
+                part.add(this, *d, h, &mut ds);
+                part.diags.extend(ds.drain(..).map(|x| (*d, x)));
+            }
+            part
         });
-        self.p.fns.reserve(0, out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
-        self.p.adts.reserve(0, out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
-        for (d, (h, ds)) in ids.into_iter().zip(out) {
-            found.extend(ds.into_iter().map(|x| (d, x)));
-            match h {
-                Head::None => {}
-                Head::Adt(a) => {
-                    let fields = || a.variants.iter().flat_map(|v| &v.fields);
-                    if self.trusts(d) && (fields().any(|f| self.p.holds_memory(f.ty)) || self.promises_memory(d)) {
-                        self.p.defs[d].sealed = true;
-                    }
-                    self.p.adts.insert(d, a);
-                }
-                Head::Trait(t) => drop(self.p.traits.insert(d, t)),
-                Head::Service(s) => drop(self.p.services.insert(d, s)),
-                Head::Impl(i, root) => {
-                    if let (Some(lacks), ImplOf::Service(s, _)) = (root, i.of) {
-                        let is_own = self.in_std(d) || self.sm.packages.package_of(self.module_name_of(d)).is_some() || self.package_of(s) == self.package_of(d);
-                        if !is_own {
-                            let e = Diag::error("E0104", self.p.defs[d].span, format!("a program cannot be the system behind `{}`, which is not its own service", self.name(s)));
-                            found.push((d, e.note("without `@root` it is a handler like any other, and who wants it writes `provide`")));
-                        } else if let Some(s) = self.p.services.get_mut(&s) {
-                            s.root_handler = Some(d);
-                            s.lacks = lacks;
-                        }
-                    }
-                    self.p.impls.insert(d, i);
-                }
-                Head::Const(t) => drop(self.p.consts.insert(d, t)),
-                Head::Law(s) => {
-                    self.p.laws.insert(d, Law { proven: false, sampled: s.ret == Ty::BOOL, shapes: vec![] });
-                    self.p.fns.insert(d, s);
-                }
-                Head::Fn(s, o) => {
-                    if let Some(o) = o {
-                        self.p.opaque.insert(d, o);
-                    }
-                    self.p.fns.insert(d, s);
-                }
+        let p = &mut self.known.p;
+        let (mut adts, mut impls, mut consts, mut fns, mut roots) = (vec![], vec![], vec![], vec![], vec![]);
+        for part in parts {
+            found.extend(part.diags);
+            adts.push(part.adts);
+            impls.push(part.impls);
+            consts.push(part.consts);
+            fns.push(part.fns);
+            part.sealed.into_iter().for_each(|d| p.defs[d].sealed = true);
+            part.traits.into_iter().for_each(|(d, t)| _ = p.traits.insert(d, t));
+            part.services.into_iter().for_each(|(d, s)| _ = p.services.insert(d, s));
+            part.opaque.into_iter().for_each(|(d, o)| _ = p.opaque.insert(d, o));
+            part.laws.into_iter().for_each(|(d, l)| _ = p.laws.insert(d, l));
+            roots.extend(part.roots);
+        }
+        p.adts.append(adts);
+        p.impls.append(impls);
+        p.consts.append(consts);
+        p.fns.append(fns);
+        for (d, of, lacks) in roots {
+            if let Some(s) = p.services.get_mut(&of) {
+                s.root_handler = Some(d);
+                s.lacks = lacks;
             }
         }
     }
@@ -1156,7 +1199,10 @@ impl Cx<'_> {
     fn settle_views(&mut self) {
         let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
         let is = self.lang.is;
-        let viewed: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.generics.bounds.iter().any(|b| b.trait_.def == is) || s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
+        let fns = self.p.fns.entries_from(self.old.fns);
+        let shows_views = |(_, s): &(DefId, FnSig)| s.generics.bounds.iter().any(|b| b.trait_.def == is) || s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW));
+        let grain = 512;
+        let viewed = par_map(fns.len().div_ceil(grain), 1, |i| fns[i * grain..fns.len().min((i + 1) * grain)].iter().filter(|f| shows_views(f)).map(|f| f.0).collect::<Vec<_>>()).concat();
         for d in viewed {
             let s = &self.p.fns[&d];
             let env = &s.generics.bounds;
@@ -1175,46 +1221,48 @@ impl Cx<'_> {
     }
 
     fn validate(&mut self, found: &mut Vec<Owned>, again: bool) {
+        found.extend(self.judge(self.p.impls.entries_from(self.old.impls), |(d, i), diags| match i.of {
+            ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, diags),
+            ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, diags),
+            ImplOf::Inherent => {}
+        }));
         let mut diags = vec![];
-        let mut of = |d: DefId, diags: &mut Vec<Diag>| found.extend(diags.drain(..).map(|x| (d, x)));
-        for (d, i) in self.p.impls.iter_from(self.old.impls) {
-            match i.of {
-                ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, &mut diags),
-                ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, &mut diags),
-                ImplOf::Inherent => {}
-            }
-            of(*d, &mut diags);
-        }
         self.check_super_cycles(&mut diags, again);
-        of(DefId::NONE, &mut diags);
-        self.check_bounds(&mut of);
-        self.check_c_types(&mut of);
+        found.extend(diags.into_iter().map(|x| (DefId::NONE, x)));
+        self.check_bounds(found);
+        self.check_c_types(&mut |d, diags| found.extend(diags.drain(..).map(|x| (d, x))));
         self.check_recursion(found, again);
     }
+    fn judge<T: Sync>(&self, all: &[(DefId, T)], judge: impl Fn(&(DefId, T), &mut Vec<Diag>) + Sync) -> Vec<Owned> {
+        let grain = 128;
+        let parts = par_map(all.len().div_ceil(grain), 1, |i| {
+            let (mut out, mut diags) = (vec![], vec![]);
+            for x in &all[i * grain..all.len().min((i + 1) * grain)] {
+                judge(x, &mut diags);
+                out.extend(diags.drain(..).map(|d| (x.0, d)));
+            }
+            out
+        });
+        parts.into_iter().flatten().collect()
+    }
 
-    fn check_bounds(&self, found: &mut impl FnMut(DefId, &mut Vec<Diag>)) {
+    fn check_bounds(&self, found: &mut Vec<Owned>) {
         if self.p.adts.iter().all(|(_, a)| a.generics.bounds.is_empty()) {
             return;
         }
-        let diags = &mut vec![];
-        for (d, x) in self.p.adts.iter_from(self.old.adts) {
+        found.extend(self.judge(self.p.adts.entries_from(self.old.adts), |(d, x), diags| {
             for f in x.variants.iter().flat_map(|v| &v.fields) {
                 self.bounds_hold(f.ty, (*d, &x.generics), f.span, diags);
             }
-            found(*d, diags);
-        }
-        for (d, i) in self.p.impls.iter_from(self.old.impls) {
-            self.bounds_hold(i.ty, (*d, &i.generics), self.impl_span(*d), diags);
-            found(*d, diags);
-        }
-        for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(d, _)| self.src[**d].thunk.is_none()) {
-            self.check_signature_bounds(*d, s, diags);
-            found(*d, diags);
-        }
-        for (d, t) in self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)) {
-            self.bounds_hold(*t, (*d, self.container(*d).0.unwrap_or(&Generics::default())), def_span(self, *d), diags);
-            found(*d, diags);
-        }
+        }));
+        found.extend(self.judge(self.p.impls.entries_from(self.old.impls), |(d, i), diags| self.bounds_hold(i.ty, (*d, &i.generics), self.impl_span(*d), diags)));
+        found.extend(self.judge(self.p.fns.entries_from(self.old.fns), |(d, s), diags| {
+            if self.src[*d].thunk.is_none() {
+                self.check_signature_bounds(*d, s, diags);
+            }
+        }));
+        let consts: Vec<(DefId, Ty)> = self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)).map(|(d, t)| (*d, *t)).collect();
+        found.extend(self.judge(&consts, |(d, t), diags| self.bounds_hold(*t, (*d, self.container(*d).0.unwrap_or(&EMPTY)), def_span(self, *d), diags)));
     }
     pub fn check_signature_bounds(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {
         let known = self.container(d).1;

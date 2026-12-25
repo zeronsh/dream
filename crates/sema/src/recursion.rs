@@ -16,7 +16,10 @@ impl Cx<'_> {
         for (d, _) in self.p.adts.iter_from(first) {
             let mut out = vec![];
             field_types(&self.p, *d).for_each(|t| held_types(t, &held, &mut out));
-            inside.insert(*d, out);
+            out.retain(|x| !self.in_library(*x));
+            if !out.is_empty() {
+                inside.insert(*d, out);
+            }
         }
         let round = in_circles(&inside);
         let mut endless: Vec<(DefId, Vec<Ty>)> = vec![];
@@ -99,7 +102,7 @@ impl Held<'_> {
 }
 
 pub fn held_params<'a>(p: &Program, first: usize, known: Option<&'a FxHashMap<DefId, Vec<bool>>>) -> Held<'a> {
-    let mut held = Held { known, new: p.adts.iter_from(first).map(|(d, a)| (*d, vec![false; a.generics.params.len()])).collect() };
+    let mut held = Held { known, new: p.adts.iter_from(first).filter(|(_, a)| !a.generics.params.is_empty()).map(|(d, a)| (*d, vec![false; a.generics.params.len()])).collect() };
     let generic: Vec<DefId> = p.adts.iter_from(first).filter(|(_, a)| !a.generics.params.is_empty()).map(|(d, _)| *d).collect();
     loop {
         let mut changed = false;
