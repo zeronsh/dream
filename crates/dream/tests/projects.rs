@@ -267,6 +267,26 @@ fn a_file_may_give_the_name_of_its_folder_to_something_else() {
 }
 
 #[test]
+fn what_is_only_shown_leaves_no_program() {
+    let dir = fresh("shown");
+    std::fs::write(dir.join("hello.dream"), "fn main() needs Out { Out.println(\"hi\") }\n").unwrap();
+    let there = || {
+        let mut all: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).filter(|n| !n.starts_with('.')).collect();
+        all.sort();
+        all
+    };
+    let before = there();
+    for kind in ["tokens", "ast", "thir", "ir", "asm", "checks"] {
+        assert!(!succeeds(&dir, &["build", &format!("--emit={kind}"), "hello.dream"]).is_empty(), "{kind}");
+        assert_eq!(there(), before, "{kind}");
+    }
+    succeeds(&dir, &["build", "--emit=ir", "--target=wasm32-web", "hello.dream"]);
+    assert_eq!(there(), before);
+    succeeds(&dir, &["build", "--emit=ir", "-o", "hello", "hello.dream"]);
+    assert_eq!(there().len(), before.len() + 1);
+}
+
+#[test]
 fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
     let dir = fresh("files");
     let write = |name: &str, text: &str| {

@@ -937,6 +937,9 @@ impl Whole<'_> {
             return Ok((Built::Counted(status), Lowered::Nothing));
         }
         if o.target.is_wasm() {
+            if o.only_prints() {
+                return Ok((Built::Printed, Lowered::Nothing));
+            }
             if o.target.os == Os::Web {
                 web::write_beside(program, &module, output, o.cpu)?;
             }
@@ -955,6 +958,15 @@ impl Whole<'_> {
             let counters = checks::Counters::insert(&mut module);
             generate::executable(o, &module, sources, None, output, timings)?;
             return Ok((Built::Counted(counters.run(output, &o.program_args, sources)?), Lowered::Nothing));
+        }
+        if o.only_prints() {
+            if o.emit.contains(&Emit::Asm) {
+                let shown = std::env::temp_dir().join(format!("dream-shown-{}", std::process::id()));
+                let made = generate::executable(o, &module, sources, store, &shown, timings);
+                _ = std::fs::remove_file(&shown);
+                made?;
+            }
+            return Ok((Built::Printed, Lowered::Nothing));
         }
         let (made, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
         if let (Some(lowered), true) = (&lowered, o.command == Command::Test && self.project.is_some_and(Project::is_of_all)) {

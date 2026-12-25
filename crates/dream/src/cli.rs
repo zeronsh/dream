@@ -283,7 +283,8 @@ const MORE_OPTIONS: &str = "more options:
   -g, --no-debug    include or leave out line tables (default: included unless optimizing)
   --small           optimize for the size of the program instead of its speed
   --strip           leave out the symbol table too
-  --emit=KIND,..    print tokens, ast, thir, ir or asm, or the run-time checks that are left
+  --emit=KIND,..    print tokens, ast, thir, ir or asm, or the run-time checks that are left;
+                    `build` writes a program beside it only with -o
   --diagnostics=KIND   brief (default when not on a terminal), text (with excerpts) or json (one object per line)
   --color=WHEN      auto (default: only on terminals, unless NO_COLOR is set), always or never
   --cache DIR       keep the definition store in DIR instead of `.dream`
@@ -350,6 +351,9 @@ fn take_trace(rest: &[OsString], o: &mut Options) -> Result<usize, String> {
 impl Options {
     pub fn access(&self) -> Access {
         if self.locked { Access::Locked } else { Access::Build }
+    }
+    pub fn only_prints(&self) -> bool {
+        self.command == Command::Build && !self.emit.is_empty() && self.output.is_none() && !self.run
     }
     fn set_trace(&mut self, name: &str, value: &str) -> Result<(), String> {
         if name == "--trace" {
