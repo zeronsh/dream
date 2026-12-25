@@ -766,7 +766,14 @@ impl<'a> Checker<'a> {
                 if els.is_some() {
                     c.maybe(|c| c.expr(els));
                 }
+                let is_followed = mode == Mode::Read && els.is_none() && c.opens_a_struct(pat);
+                if let Some(homes) = c.homes.as_mut().filter(|_| is_followed) {
+                    homes.opened = Some(init);
+                }
                 c.bind(pat, pl, owned);
+                if let Some(homes) = c.homes.as_mut() {
+                    homes.opened = None;
+                }
                 if mode == Mode::Mut
                     && let PatKind::Bind { local, sub } = c.b.pats[pat].kind
                     && sub.is_none()

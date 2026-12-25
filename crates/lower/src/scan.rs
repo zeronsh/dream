@@ -822,6 +822,11 @@ impl Scan<'_> {
             _ => {}
         }
     }
+    fn takes(&self, pat: PatId) -> bool {
+        let mut found = vec![];
+        crate::pat::locals_of(self.b, pat, &mut found);
+        found.into_iter().map(|l| &self.b.locals[l]).any(|l| l.kind == LocalKind::Var && !dream_sema::resolve::is_copy(self.program, l.ty))
+    }
     fn may_own(&self, s: &Stmt) -> bool {
         matches!(s.kind, StmtKind::Let { init, els, mode: Mode::Move, .. } if init.is_some() && els.is_none())
     }
@@ -895,6 +900,8 @@ impl Scan<'_> {
                 }
             }
             ExprKind::Slice { base: x, .. } => self.look(x, self.read.contains(e.0 as usize)),
+            ExprKind::Is(_, _, pat) | ExprKind::For { pat, .. } if self.takes(pat) => {}
+            ExprKind::Match { arms, .. } if b.arms[arms].iter().any(|a| self.takes(a.pat)) => {}
             ExprKind::Is(x, ..) | ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.look(x, false),
             ExprKind::For { iter, pat, body, source: IterSource::Generator | IterSource::Next { .. }, mode, .. } if mode != Mode::Mut && self.is_made(iter) && (self.lends_nothing(b.pats[pat].ty, false) || self.lets_nothing_out(body)) => self.loosen_below(iter, Until::After(e)),
             ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => {
@@ -1073,16 +1080,18 @@ impl Scan<'_> {
                         self.left.insert(init.0 as usize);
                         self.handed.push((from, local));
                     }
-                    if let StmtKind::Let { init, mode, .. } = s.kind
+                    if let StmtKind::Let { pat, init, mode, .. } = s.kind
                         && init.is_some()
                         && mode != Mode::Move
                     {
                         if mode == Mode::Mut {
                             self.stir(init);
                         }
-                        self.look(init, false);
-                        if mode == Mode::Read {
-                            self.stays.insert(init.0 as usize);
+                        if !self.takes(pat) {
+                            self.look(init, false);
+                            if mode == Mode::Read {
+                                self.stays.insert(init.0 as usize);
+                            }
                         }
                     }
                     let view = self.view_of(s);

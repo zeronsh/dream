@@ -58,7 +58,9 @@ pub struct Homes {
     moved: BitSet,
     away: BitSet,
     parted: BitSet,
-    parts: Vec<(LocalId, ExprId)>,
+    parts: Vec<(LocalId, Path)>,
+    emptied: Vec<(ExprId, LocalId, Path)>,
+    pub(crate) opened: Option<ExprId>,
     unsure: BitSet,
     pub(crate) moving: bool,
 }
@@ -78,8 +80,11 @@ impl Homes {
     pub fn takes_a_part(&self, e: ExprId) -> bool {
         self.parted.contains(e.0 as usize)
     }
-    pub fn parts_of(&self, l: LocalId) -> impl Iterator<Item = ExprId> {
-        self.parts.iter().filter(move |p| p.0 == l).map(|p| p.1)
+    pub fn parts_of(&self, l: LocalId) -> impl Iterator<Item = Vec<u32>> {
+        self.parts.iter().filter(move |p| p.0 == l).map(|p| fields_in(p.1))
+    }
+    pub fn emptied_by(&self, init: ExprId) -> impl Iterator<Item = (LocalId, Vec<u32>)> {
+        self.emptied.iter().filter(move |p| p.0 == init).map(|p| (p.1, fields_in(p.2)))
     }
     pub fn is_ours_if_alive(&self, e: ExprId) -> bool {
         self.unsure.contains(e.0 as usize) && self.is_ours(e)
@@ -87,6 +92,10 @@ impl Homes {
     pub fn is_ours(&self, e: ExprId) -> bool {
         self.made.contains(e.0 as usize) && !self.foreign.contains(e.0 as usize)
     }
+}
+
+fn fields_in(path: Path) -> Vec<u32> {
+    path.steps().map_while(|s| if let Step::Field(i) = s { Some(i) } else { None }).collect()
 }
 
 impl Checker<'_> {
@@ -128,12 +137,34 @@ impl Checker<'_> {
         }
         let is_whole = pl.path.is_root() && matches!(self.b.exprs[e].kind, ExprKind::Local(l) if l.0 == pl.root);
         let is_part = !pl.path.is_root() && pl.path.is_exact() && self.is_field_of(e, pl.root);
+        let path = self.path_of(e);
         let Some(homes) = self.homes.as_mut().filter(|_| is_whole || is_part) else { return };
         homes.moving = true;
         if is_whole {
             homes.moved.insert(e.0 as usize);
         } else if homes.parted.insert(e.0 as usize) {
-            homes.parts.push((LocalId(pl.root), e));
+            homes.parts.push((LocalId(pl.root), path));
+        }
+    }
+    pub fn note_emptying(&mut self, pl: &Place) {
+        let is_part = self.is_body_local(pl.root) && !pl.path.is_root() && pl.path.is_exact();
+        let Some(homes) = self.homes.as_mut().filter(|_| is_part) else { return };
+        let Some(init) = homes.opened else { return };
+        let (root, part) = (LocalId(pl.root), (init, LocalId(pl.root), pl.path));
+        homes.moving = true;
+        if !homes.emptied.contains(&part) {
+            homes.emptied.push(part);
+            homes.parts.push((root, pl.path));
+        }
+    }
+    pub fn opens_a_struct(&self, pat: PatId) -> bool {
+        let b = self.b;
+        match b.pats[pat].kind {
+            PatKind::Wild => true,
+            PatKind::Bind { sub, .. } => sub.is_none(),
+            PatKind::Struct { fields } => b.field_pats[fields].iter().all(|f| self.opens_a_struct(f.1)),
+            PatKind::Tuple(l) => b.pat_lists[l].iter().all(|p| self.opens_a_struct(*p)),
+            _ => false,
         }
     }
     fn is_field_of(&self, mut e: ExprId, root: u32) -> bool {
@@ -143,7 +174,7 @@ impl Checker<'_> {
         matches!(self.b.exprs[e].kind, ExprKind::Local(l) if l.0 == root)
     }
     fn is_followed(&self, l: usize, path: Path) -> bool {
-        path.is_root() || path.is_exact() && self.homes.as_ref().is_some_and(|h| h.parts_of(LocalId(l as u32)).any(|e| self.path_of(e) == path))
+        path.is_root() || path.is_exact() && self.homes.as_ref().is_some_and(|h| h.parts.contains(&(LocalId(l as u32), path)))
     }
     fn path_of(&self, e: ExprId) -> Path {
         match self.b.exprs[e].kind {
