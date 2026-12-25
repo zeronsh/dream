@@ -6,7 +6,7 @@ use dream_cpu::Cpu;
 use dream_ir::*;
 use dream_ir::parse::parse_module;
 
-const SHAPES: [(&str, &str); 10] = [
+const SHAPES: [(&str, &str); 11] = [
     (
         "early_exit",
         "
@@ -190,6 +190,36 @@ b4(v15: i64):
   v6 = sub v5, v2
   v7 = mul v6, v4
   v8 = add v7, v5
+  v9 = iconst.i64 31
+  v10 = and v8, v9
+  v11 = cmp.eq v10, v1
+  br v11, b1, b2(v0) unlikely
+b1:
+  v12 = call @leaf(v8)
+  v13 = call @leaf(v12)
+  jump b2(v13)
+b2(v14: i64):
+  v15 = add v14, v2
+  v16 = xor v15, v3
+  v17 = add v16, v4
+  v18 = xor v17, v5
+  v19 = add v18, v6
+  v20 = xor v19, v7
+  v21 = add v20, v8
+  ret v21
+",
+    ),
+    (
+        "a_rare_call_with_more_alive_than_registers",
+        "
+  v1 = iconst.i64 3
+  v2 = mul v0, v1
+  v3 = add v2, v1
+  v4 = xor v3, v0
+  v5 = mul v4, v3
+  v6 = sub v5, v2
+  v7 = mul v6, v4
+  v8 = add v7, v5
   v9 = xor v8, v6
   v10 = mul v9, v7
   v11 = add v10, v8
@@ -346,6 +376,6 @@ fn frames_are_built_at_the_first_block_that_dominates_every_need() {
         }
         let code = compile_all(&m, Cpu::baseline(), 0)[m.find(name).unwrap().0 as usize].clone().unwrap();
         let late = code.prologue > 0 && code.unframed.first().is_some_and(|r| *r == (0, code.prologue));
-        assert_eq!(late, name != "two_separate_regions", "{name}");
+        assert_eq!(late, !["two_separate_regions", "a_rare_call_with_more_alive_than_registers"].contains(&name), "{name}");
     }
 }
