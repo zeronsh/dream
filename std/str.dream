@@ -34,6 +34,16 @@ pub trait Pattern {
     }
 }
 
+fn repeated_text(text: str, count: usize, size: usize) -> String
+    needs Alloc
+{
+    var s = String.with_capacity(size)
+    if size != 0 {
+        for _ in 0..count { s.push_str(text) }
+    }
+    s
+}
+
 fn letters_of(c: char) -> ([u8; 4], usize)
     ensures 1 <= result.1 && result.1 <= 4
 {
@@ -790,13 +800,11 @@ impl str {
         s.push_str(self[start..])
         s
     }
+    @inline
     pub fn repeat(self, count: usize) -> String
         needs Alloc
     {
-        if self.len == 0 { return String.new() }
-        var s = String.with_capacity(self.len * count)
-        for _ in 0..count { s.push_str(self) }
-        s
+        repeated_text(self, count, self.len * count)
     }
 
     pub fn to_i8(self) -> Option<i8> { parse_int<i8>(self.bytes()) }
@@ -956,8 +964,9 @@ const TENS: [u64; 9] = [1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000
 
 const NO_BYTES: [u8; 4] = [0; 4]
 
+@internal
 @inline
-fn last_bytes(text: [u8], from: usize) -> u64
+pub fn last_bytes(text: [u8], from: usize) -> u64
     requires from < text.len && text.len - from <= 8
 {
     let count = text.len - from

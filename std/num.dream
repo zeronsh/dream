@@ -125,15 +125,10 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
         if !over { return x }
         if self.is_negative() == other.is_negative() { Self.max_value() } else { Self.min_value() }
     }
+    @inline
     fn pow(self, exponent: u32) -> Self {
-        var base = self
-        var left = exponent
-        var product = Self.from_int(1)
-        while left > 0 {
-            if left & 1 == 1 { product = product * base }
-            left >>= 1
-            if left > 0 { base = base * base }
-        }
+        let (product, over) = raised(self, exponent)
+        if over { return Self.max_value() + Self.from_int(1) }
         product
     }
     @inline
@@ -193,6 +188,25 @@ pub trait Int: Num + BitAnd + BitOr + BitXor + Not + Shl<u32> + Shr<u32> {
     fn gib(self) -> usize {
         self.widen() as usize * 1073741824
     }
+}
+
+fn raised<T: Int>(x: T, exponent: u32) -> (T, bool) {
+    var (base, left) = (x, exponent)
+    var product = T.from_int(1)
+    while left > 0 {
+        if left & 1 == 1 {
+            let (next, over) = mul_overflow(product, base)
+            if over { return (next, true) }
+            product = next
+        }
+        left >>= 1
+        if left > 0 {
+            let (next, over) = mul_overflow(base, base)
+            if over { return (next, true) }
+            base = next
+        }
+    }
+    (product, false)
 }
 
 @lang("Float")

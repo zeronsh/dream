@@ -225,6 +225,54 @@ fn a_program_beside_c_and_one_on_all_cores_tell_where_they_stop() {
     assert!(said.contains("\nin part(n = 3) at b.dream:5:5\n") && said.contains("\n  left = 0\nin main() at b.dream:11:"), "{said}");
 }
 
+const TOO_LARGE: &str = "fn shown(kind: usize, n: usize) -> usize
+    needs Alloc
+{
+    match kind {
+        0 => (n as i32).pow(40) as usize,
+        1 => n.pow(n as u32 + 70),
+        2 => \"ab\".repeat(usize.MAX - n).len,
+        3 => (n as i8 - 100 - 40).abs() as usize,
+        4 => [usize.MAX, n].iter().sum(),
+        5 => [usize.MAX, n].iter().product(),
+        6 => [usize.MAX, n].iter().fold(0usize, |a, b| a + b),
+        _ => 0
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let kind = args[1].to_usize() else { 9 }
+    Out.println(\"{shown(kind, args.len + 1)} {(-3).pow(3)} {2.pow(30)} {(-2i8).pow(7)} {0.pow(0)} {\"ab\".repeat(2)} {\"\".repeat(usize.MAX)}\")
+}
+";
+
+#[test]
+fn an_overflow_in_a_function_of_std_names_the_line_of_the_program() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("too_large");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), TOO_LARGE).unwrap();
+    let modes: &[&str] = if OPTIMIZES { &["", "--release", "--small"] } else { &[""] };
+    std::thread::scope(|s| {
+        for (at, mode) in modes.iter().enumerate() {
+            let dir = &dir;
+            s.spawn(move || {
+                let made = Command::new(env!("CARGO_BIN_EXE_dream")).arg("build").args(Some(*mode).filter(|m| !m.is_empty())).args(["a.dream", "-o", &format!("a{at}")]).current_dir(dir).output().unwrap();
+                assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+                let run = |kind: usize| Command::new(dir.join(format!("a{at}"))).arg(kind.to_string()).output().unwrap();
+                for kind in 0..7 {
+                    let o = run(kind);
+                    let said = String::from_utf8(o.stderr).unwrap();
+                    let panic = said.lines().find(|l| l.starts_with("panic: ")).unwrap_or(&said);
+                    assert!(panic.starts_with(&format!("panic: integer overflow at a.dream:{}:", kind + 5)), "{kind} {mode}: {said}");
+                }
+                assert_eq!(String::from_utf8(run(7).stdout).unwrap(), "0 -27 1073741824 -128 1 abab \n", "{mode}");
+            });
+        }
+    });
+}
+
 #[test]
 fn a_panic_ends_with_its_status_when_nobody_reads_the_report() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unread-report");
