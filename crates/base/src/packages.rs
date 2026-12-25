@@ -1,5 +1,5 @@
 use crate::content::Kept;
-use crate::package::{Package, Stamp};
+use crate::package::{Package, Spellings, Stamp};
 use std::borrow::Cow;
 use crate::BitSet;
 use std::collections::{BTreeMap, BTreeSet};
@@ -151,18 +151,18 @@ impl Packages {
     }
     pub fn in_the_way(&self, from: &str, name: &str) -> Option<String> {
         let next = format!("rename it, then `dream fix` writes the imports of the package `{name}`");
-        let own_file = |file: PathBuf| file.is_file().then(|| format!("{} has the name of that package: {next}", file.display()));
+        let own_file = |below: &Path, file: PathBuf| Spellings::default().has_file(below, &file).then(|| format!("{} has the name of that package: {next}", file.display()));
         let of_package = |own: &str| (own == name).then(|| format!("the package here has the same name: {next}"));
         match self.member_of(from) {
             Some(m) => match &m.program {
                 Some(p) if p.root != name => match m.place_of(&format!("{name}{}", m.global)) {
-                    Place::Loose(file) => own_file(file),
+                    Place::Loose(file) => own_file(m.folder(), file),
                     Place::Kept(_) => None,
                 },
                 Some(_) => None,
                 None => of_package(&m.name),
             },
-            None => of_package(&self.name).or_else(|| own_file(self.modules_root.join(name).with_added_extension("dream")).filter(|_| !self.roots.iter().any(|r| r == name))),
+            None => of_package(&self.name).or_else(|| own_file(&self.modules_root, self.modules_root.join(name).with_added_extension("dream")).filter(|_| !self.roots.iter().any(|r| r == name))),
         }
     }
     pub fn with_tests(self, tested: bool) -> Packages {

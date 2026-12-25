@@ -253,7 +253,11 @@ pub fn root_module(folder: &Path) -> Result<Option<PathBuf>, String> {
     let Some(name) = Manifest::read(folder)?.and_then(|m| m.name) else { return Ok(None) };
     let sources = if folder.join("src").is_dir() { folder.join("src") } else { folder.to_owned() };
     let root = sources.join(&name).with_extension("dream");
-    if root.is_file() { Ok(Some(root)) } else { Err(format!("the package `{name}` begins with the module `{name}`, but there is no {}", root.display())) }
+    if dream_base::package::Spellings::default().has_file(&sources, &root) {
+        return Ok(Some(root));
+    }
+    let instead = if root.is_file() { format!("its file is spelled otherwise: rename it to {}", root.display()) } else { format!("there is no {}", root.display()) };
+    Err(format!("the package `{name}` begins with the module `{name}`, but {instead}"))
 }
 
 #[cfg(test)]

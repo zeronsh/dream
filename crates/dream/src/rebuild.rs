@@ -61,6 +61,10 @@ fn listed_alike(job: &Job, before: &Packages) -> Option<Packages> {
     now.ok().filter(|now| now.lists_the_same(before))
 }
 
+fn is_named_otherwise(file: &Path) -> bool {
+    dream_base::package::Spellings::default().differs_in(file.parent().unwrap_or(Path::new("")), file).is_some()
+}
+
 fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
     let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
     let packages = &state.loaded.sources.packages;
@@ -86,7 +90,7 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
         stamps.push(now);
         if files.is_empty() {
             out.others_changed |= !is_same;
-        } else if !is_there {
+        } else if !is_there || !is_same && given.is_none() && !job.files.iter().any(|f| f.0 == s.path) && is_named_otherwise(&s.path) {
             out.vanished.extend(files.iter().filter(|f| !out.vanished.contains(f)).copied().collect::<Vec<_>>());
         } else if !out.changed.iter().any(|c| files.contains(&c.0)) {
             let text = given.cloned().map_or_else(|| read_text(&s.path), Some)?;

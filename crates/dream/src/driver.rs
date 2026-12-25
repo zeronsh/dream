@@ -668,6 +668,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         None => [(project.modules_root.clone(), vec![])].into(),
     };
     let mut diags = vec![];
+    let spellings = dream_base::package::Spellings::default();
     for (folder, globals) in groups {
         let is_own = |a: &&dream_thir::Assumption| match (packages.is_alone(), member(a.owner)) {
             (true, _) => true,
@@ -684,7 +685,7 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
         let is_known = |f: &dream_base::SourceFile| globals.is_empty() || packages.member_of(&f.module).is_some_and(|m| globals.contains(&m.global));
         let shown = |site: &str| packages.plain(site).into_owned();
         let found = ledger.update(program, &own, o.accept_assume, is_whole, &shown, |module| {
-            let is_a_file = !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file();
+            let is_a_file = !of_std && spellings.has_file(&folder, &folder.join(module.replace('.', "/")).with_extension("dream"));
             is_a_file.then(|| sources.files.iter().any(|f| packages.plain(&f.module) == module && is_known(f)))
         });
         let new = ledger.render();

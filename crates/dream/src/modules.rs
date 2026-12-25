@@ -226,7 +226,12 @@ impl Loader {
             let path = f.path.with_file_name(format!("{name}{}", dream_sema::PROOF_FILE));
             let state = FileState::of(&path);
             self.loaded.stamps.push(Stamp { path: path.clone(), state });
-            if state.is_some() || self.texts.contains_key(&path) {
+            let is_open = self.texts.contains_key(&path);
+            if state.is_some() && !is_open && let Some(other) = self.spellings.differs_in(path.parent().unwrap_or(Path::new("")), &path) {
+                self.loaded.stamps.push(Stamp::of(&other));
+                continue;
+            }
+            if state.is_some() || is_open {
                 let text = Loader::read(&self.texts, &path)?;
                 proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path, text }));
             }
@@ -275,8 +280,8 @@ impl Loader {
                 let is_file = stamp.is_file();
                 stamps.push(stamp);
                 let is_open = texts.contains_key(&path);
-                if is_file && !is_open && !spellings.is_as_on_disk(folder, &path) {
-                    stamps.push(Stamp::of(path.parent().unwrap_or(folder)));
+                if is_file && !is_open && let Some(other) = spellings.differs_in(folder, &path) {
+                    stamps.push(Stamp::of(&other));
                     segments = shorter;
                     continue;
                 }

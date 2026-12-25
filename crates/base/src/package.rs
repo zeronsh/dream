@@ -81,13 +81,20 @@ pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
 pub struct Spellings(Mutex<BTreeMap<PathBuf, Option<Arc<FxHashSet<OsString>>>>>);
 impl Spellings {
     pub fn is_as_on_disk(&self, folder: &Path, file: &Path) -> bool {
-        let Ok(within) = file.strip_prefix(folder) else { return true };
+        self.differs_in(folder, file).is_none()
+    }
+    pub fn differs_in(&self, folder: &Path, file: &Path) -> Option<PathBuf> {
         let mut at = folder.to_owned();
-        within.iter().all(|name| {
-            let is_there = self.names(&at).is_none_or(|names| names.contains(name));
+        for name in file.strip_prefix(folder).ok()? {
+            if self.names(&at).is_some_and(|names| !names.contains(name)) {
+                return Some(if at.as_os_str().is_empty() { PathBuf::from(".") } else { at });
+            }
             at.push(name);
-            is_there
-        })
+        }
+        None
+    }
+    pub fn has_file(&self, folder: &Path, file: &Path) -> bool {
+        file.is_file() && self.is_as_on_disk(folder, file)
     }
     fn names(&self, folder: &Path) -> Option<Arc<FxHashSet<OsString>>> {
         let known = self.0.lock().unwrap().get(folder).cloned();

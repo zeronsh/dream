@@ -865,3 +865,61 @@ fn a_commit_is_asked_of_a_repository_only() {
         std::fs::remove_file(p.folder.join("app/dream.toml")).unwrap();
     }
 }
+
+#[test]
+fn a_name_is_not_taken_for_a_file_that_is_spelled_otherwise() {
+    let p = Place::new("spelling");
+    p.package("engine", "0.1.0", "public = [\"engine\", \"engine.renderer\", \"engine.pass\"]\n", &[
+        ("src/engine.dream", "pub use engine.pass.Pass\npub use engine.renderer.Renderer\n\npub fn frames(r: Renderer) -> u32 { r.draw(Pass { n: 1 }) }\n"),
+        ("src/engine/renderer.dream", "use engine.pass.Pass\n\npub struct Renderer { pub frames: u32 }\n\nimpl Renderer {\n    pub fn draw(self, p: Pass) -> u32 { p.go(self) }\n}\n"),
+        ("src/engine/pass.dream", "use engine.renderer.Renderer\n\npub struct Pass { pub n: u32 }\n\nimpl Pass {\n    pub fn go(self, r: Renderer) -> u32 { self.n + r.frames }\n}\n"),
+    ]);
+    p.write("app/dream.toml", "[program]\n");
+    let body = "fn main()\n    needs Out\n{\n    let r = Renderer { frames: 3 }\n    Out.println(\"{frames(r)} {r.draw(Pass { n: 2 })}\")\n}\n";
+    p.write("app/src/main.dream", &format!("use engine.{{Pass, Renderer, frames}}\n\n{body}"));
+    p.succeeds("app", &["add", "../engine"]);
+    assert_eq!(p.prints(&["run"]), "4 5\n");
+    p.succeeds("app", &["check"]);
+    p.write("app/src/main.dream", &format!("use engine.Renderer\nuse engine.Pass\nuse engine.frames\n\n{body}"));
+    assert_eq!(p.prints(&["run"]), "4 5\n");
+
+    p.package("fonts", "0.1.0", "public = [\"fonts\"]\n", &[("src/fonts.dream", "pub use fonts.font.Font\n"), ("src/fonts/font.dream", "pub struct Font { pub size: u32 = 9 }\n")]);
+    p.write("dream.toml", "[workspace]\nmembers = [\"fonts\", \"writer\"]\n");
+    p.write("writer/dream.toml", "[program]\n\n[dependencies]\nfonts = { path = \"../fonts\" }\n");
+    p.write("writer/src/main.dream", "use fonts.Font\n\nfn main()\n    needs Out\n{\n    let f = Font {}\n    Out.println(\"{f.size}\")\n}\n");
+    for args in [&["check", "."][..], &["check", "writer"]] {
+        p.succeeds("", args);
+    }
+    assert_eq!(p.succeeds("", &["run", "writer"]), "9\n");
+}
+
+#[test]
+fn a_module_is_found_by_its_exact_name_only_and_again_once_its_file_is_renamed() {
+    let p = Place::new("spelling-own");
+    p.write("app/main.dream", "use shapes.Circle\nuse shapes.inner.Area\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Circle { r: 2 }.r} {Area { a: 3 }.a}\")\n}\n");
+    p.write("app/shapes.dream", "pub use shapes.circle.Circle\n");
+    p.write("app/shapes/circle.dream", "pub struct Circle { pub r: u32 }\n");
+    p.write("app/shapes/inner.dream", "pub struct Area { pub a: u32 }\n");
+    let rename = |from: &str, to: &str| {
+        let at = p.folder.join("app");
+        std::fs::rename(at.join(from), at.join("passing")).unwrap();
+        std::fs::rename(at.join("passing"), at.join(to)).unwrap();
+    };
+    for _ in 0..2 {
+        assert_eq!(p.prints(&["run", "main.dream"]), "2 3\n");
+        rename("shapes/inner.dream", "shapes/Inner.dream");
+        p.write("app/main.dream", &(p.read("app/main.dream") + "\n"));
+        p.fails("app", &["run", "main.dream"], &["inner"]);
+        rename("shapes/Inner.dream", "shapes/inner.dream");
+        assert_eq!(p.prints(&["run", "main.dream"]), "2 3\n");
+    }
+    p.write("app/other.dream", "use forms.square.Square\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Square { a: 4 }.a}\")\n}\n");
+    p.write("app/Forms/square.dream", "pub struct Square { pub a: u32 }\n");
+    p.write("app/Forms/Square.proof.dream", "nonsense\n");
+    p.fails("app", &["run", "other.dream"], &["E0101", "forms"]);
+    rename("Forms", "forms");
+    assert_eq!(p.prints(&["run", "other.dream"]), "4\n");
+    p.write("numbers/dream.toml", "[package]\nname = \"numbers\"\nversion = \"0.1.0\"\n");
+    p.write("numbers/src/Numbers.dream", "pub fn one() -> u32 { 1 }\n");
+    p.fails("numbers", &["check"], &[if cfg!(any(target_os = "macos", windows)) { "is spelled otherwise: rename it to src" } else { "there is no src" }]);
+}
