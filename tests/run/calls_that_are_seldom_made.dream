@@ -1,0 +1,120 @@
+struct Seen {
+    calls: i64
+    last: i64
+}
+
+@cold
+@noinline
+fn seldom(mut seen: Seen, x: i64, a: i64, b: i64, c: i64) -> i64 {
+    seen.calls += 1
+    seen.last = x ^ a
+    var h = x
+    for i in 0..(x & 7) + 2 { h = (h ^ a) *% 31 +% (b ^ i) *% c }
+    h
+}
+
+@cold
+@noinline
+fn refused(x: i64) -> i64
+    fails i64
+{
+    if x & 256 != 0 { fail x *% 3 }
+    x +% 11
+}
+
+@noinline
+fn twice(mut seen: Seen, x: i64, k: i64) -> i64 {
+    var a = x *% 7 ^ k
+    if x & 63 == 5 { a = seldom(mut seen, x, a, k, 3) }
+    let b = a +% k ^ x
+    if b & 127 == 9 { a = a ^ seldom(mut seen, b, a, x, 5) }
+    b *% 5 ^ a +% k
+}
+
+@noinline
+fn in_a_loop(mut seen: Seen, xs: [i64], k: i64) -> i64 {
+    var h = k
+    var other = 1
+    for x in xs {
+        h = (h ^ x) *% 33
+        if h & 255 == 17 { other = other ^ seldom(mut seen, h, other, k, x) }
+        other = other *% 3 +% h
+    }
+    h ^ other
+}
+
+@noinline
+fn with_much_alive(mut seen: Seen, x: i64, k: i64) -> i64 {
+    let a = x *% 3
+    let b = a ^ k
+    let c = b *% a
+    let d = c -% b
+    let e = d ^ x
+    let f = e *% 7
+    let g = f +% c
+    let h = g ^ d
+    let i = h *% b
+    let j = i +% f
+    let l = j ^ g
+    var m = l
+    if j & 31 == 3 { m = seldom(mut seen, a, d, g, j) }
+    a +% b ^ c +% d ^ e +% f ^ g +% h ^ i +% j ^ l +% m ^ k
+}
+
+@noinline
+fn may_fail(x: i64, k: i64) -> i64
+    fails i64
+{
+    var a = x ^ k
+    if x & 31 == 7 { a = refused(x)? }
+    let b = a *% 3
+    if b & 63 == 21 { a = refused(b) catch { e => e ^ a } }
+    a +% b
+}
+
+fn tagged(mut out: String, x: i64)
+    needs Alloc
+{
+    out.push_str("ab")
+    if x & 1 == 0 { out.push_str("cde") }
+    if x & 2 == 0 { out.push_str("fghij") }
+    if x & 4 == 0 { out.push_str("klmnop") }
+    if x & 8 == 0 { out.push_str("qrstuvw") }
+    if x & 16 == 0 { out.push_str("xyz01234") }
+    out.push('.')
+}
+
+struct Lists {
+    before: i64
+    small: [i64; 24]
+    after: i64
+}
+
+@noinline
+fn cleared(mut l: Lists, k: i64) {
+    l.small = [k; 24]
+    l.before += 1
+    l.small[3] = l.small[4] + 1
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var seen = Seen { calls: 0, last: 0 }
+    var h = 1
+    var xs: Vec<i64> = []
+    for x in 0..2000 {
+        h = (h ^ twice(mut seen, x, h)) *% 31
+        h = h +% with_much_alive(mut seen, x, h)
+        h = h ^ (may_fail(x, h) else { -1 })
+        xs.push(h)
+    }
+    Out.println("{h} {seen.calls} {seen.last}")
+    Out.println("{in_a_loop(mut seen, xs, 5)} {seen.calls} {seen.last}")
+    var text: String = ""
+    for x in 0..32 { tagged(mut text, x) }
+    Out.println("{text}")
+    var l = Lists { before: 1, small: [0; 24], after: 9 }
+    for k in 0..5 { cleared(mut l, k) }
+    Out.println("{l.before} {l.after} {l.small[2]} {l.small[3]} {l.small[23]}")
+}

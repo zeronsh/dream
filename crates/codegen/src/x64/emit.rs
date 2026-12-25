@@ -126,9 +126,22 @@ impl Emit<X64> for Emitter<'_> {
             self.asm.push(Reg(self.frame.saved[k].0));
         }
         self.asm.enter_frame(self.frame.size as i32, 0);
-        for &(r, at) in &self.frame.saved_vectors {
-            self.asm.v_st(vop::VMOVAPS_ST, L::X, Mem::base(Reg::RSP, at as i32), Reg(r.0));
+        self.save_vectors();
+    }
+    fn prologue_again(&mut self) {
+        self.asm.height(Height::from_caller(8));
+        for k in 0..self.frame.saved.len() {
+            self.asm.push(Reg(self.frame.saved[k].0));
+            self.asm.height(Height::from_caller(16 + 8 * k as u32));
         }
+        self.asm.reserve_frame(self.frame.size as i32, 0);
+        self.asm.height(Height::BODY);
+        self.asm.probe_frame(self.frame.size as i32, 0);
+        self.save_vectors();
+    }
+    fn leave_frame(&mut self) {
+        self.epilogue(false);
+        self.asm.height(Height::BODY);
     }
     fn steps(&mut self, steps: &[Step], flags_live: bool) {
         for s in steps {
@@ -651,6 +664,11 @@ impl Emit<X64> for Emitter<'_> {
 }
 
 impl Emitter<'_> {
+    fn save_vectors(&mut self) {
+        for &(r, at) in &self.frame.saved_vectors {
+            self.asm.v_st(vop::VMOVAPS_ST, L::X, Mem::base(Reg::RSP, at as i32), Reg(r.0));
+        }
+    }
     fn epilogue(&mut self, keep_flags: bool) -> bool {
         if !self.framed {
             return false;

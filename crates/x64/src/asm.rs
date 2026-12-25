@@ -898,14 +898,19 @@ impl Asm {
     }
 
     pub fn enter_frame(&mut self, size: i32, below: i32) {
-        let probes_first = self.os == Os::Windows;
-        if probes_first {
+        self.reserve_frame(size, below);
+        self.probe_frame(size, below);
+    }
+    pub fn reserve_frame(&mut self, size: i32, below: i32) {
+        if self.os == Os::Windows {
             self.touch_stack(size + below);
         }
         if size != 0 {
             self.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, size);
         }
-        if !probes_first {
+    }
+    pub fn probe_frame(&mut self, size: i32, below: i32) {
+        if self.os != Os::Windows {
             self.probe_stack(size, below);
         }
     }

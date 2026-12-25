@@ -1,5 +1,5 @@
 use crate::flow::{Flow, NO_LOOP};
-use crate::frame::{Needs, is_short_tail};
+use crate::frame::{Needs, Passage, Places, RARELY, is_short_tail, may_come_and_go, passages};
 use crate::mir::*;
 use crate::resolve::Allocation;
 use dream_base::{FxHashMap, FxHashSet};
@@ -19,6 +19,7 @@ pub enum FrameState {
     None,
     Starts,
     Built,
+    Ends,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -145,7 +146,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
             _ => Terminal::None,
         };
     }
-    place_frame(f, fl, &mut nodes, &mut target, needs);
+    place_frame(f, fl, a, &mut nodes, &mut target, needs, small);
     if !small {
         repeat_dispatch(f, fl, &mut nodes, &target);
         repeat_tests(f, fl, &mut nodes, &target);
@@ -221,15 +222,28 @@ fn reachable<M: Machine>(nodes: &[Node], f: &MFunc<M>, target: &[u32]) -> Vec<bo
     spread(nodes, f, target, vec![0], |_| true)
 }
 
-fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &mut [u32], needs: &Needs) {
-    let reached = reachable(nodes, f, target);
-    let need = |n: &Node| n.block.is_some_and(|b| needs.blocks[b.0 as usize]) || [n.enter, n.leave].into_iter().flatten().any(|e| needs.edges[e as usize]);
-    let mut seeds: Vec<u32> = (0..nodes.len() as u32).filter(|n| reached[*n as usize] && need(&nodes[*n as usize])).collect();
-    if seeds.is_empty() {
-        nodes.iter_mut().for_each(|n| n.frame = FrameState::None);
-        return;
+struct OneFrame {
+    start: u32,
+    mixed: bool,
+    framed: Vec<bool>,
+    freq: f32,
+}
+
+fn each_way<M: Machine>(n: &Node, f: &MFunc<M>, target: &[u32], mut go: impl FnMut(u32, f32)) {
+    let mut ways = n.block.map_or(0..0, |b| f.blocks[b].succs.range());
+    let mut freq = || ways.next().map_or(n.freq, |s| n.freq * f.succs.raw[s].prob);
+    match n.term {
+        Terminal::None => {}
+        Terminal::Jump(t) => go(t, n.freq),
+        Terminal::Branch(t, e) => {
+            go(t, freq());
+            go(e, freq());
+        }
+        Terminal::Table => ways.for_each(|s| go(target[s], n.freq * f.succs.raw[s].prob)),
     }
-    let tail: Vec<bool> = nodes.iter().map(|n| n.enter.is_none() && !need(n) && n.block.is_some_and(|b| b.0 != 0 && is_short_tail(f, b))).collect();
+}
+
+fn frame_where_needed_first<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &[Node], target: &[u32], reached: &[bool], mut seeds: Vec<u32>, tail: &[bool]) -> Option<OneFrame> {
     let source = |n: u32| match nodes[n as usize].block {
         Some(b) => b,
         None => fl.edge_source(nodes[n as usize].leave.unwrap()),
@@ -237,8 +251,7 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, targe
     let (start, mixed, framed) = loop {
         let framed = spread(nodes, f, target, seeds.clone(), |t| !tail[t as usize]);
         if framed[0] {
-            nodes[0].frame = FrameState::Starts;
-            return;
+            return None;
         }
         let mut inside = vec![false; nodes.len()];
         let mut entered = vec![false; nodes.len()];
@@ -256,18 +269,100 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, targe
         }
         seeds.push(above.0);
     };
-    let probability = |n: &Node, k: usize| n.block.map_or(1.0, |b| f.succs.raw[f.blocks[b].succs.range().start + k].prob);
-    let mut freq = 0.0;
-    for (_, n) in nodes.iter().enumerate().filter(|n| reached[n.0] && !framed[n.0]) {
-        match n.term {
-            Terminal::Branch(t, e) => freq += n.freq * [(t, 0), (e, 1)].iter().filter(|x| x.0 == start).map(|x| probability(n, x.1)).sum::<f32>(),
-            _ => each_next(n, f, target, |t| if t == start { freq += n.freq }),
+    let freq = builds(f, nodes, target, reached, &framed, |t| t == start);
+    (freq <= WRAP_FREQUENCY).then_some(OneFrame { start, mixed, framed, freq })
+}
+
+fn framed_in_places<M: Machine>(f: &MFunc<M>, a: &Allocation, nodes: &[Node], target: &[u32], reached: &[bool], need: &[bool]) -> Option<Vec<bool>> {
+    let (blocks, edges) = passages(f, a)?;
+    let parts: Vec<[Option<Passage>; 3]> = nodes.iter().map(|n| [n.enter.map(|e| edges[e as usize]), n.block.map(|b| blocks[b.0 as usize]), n.leave.map(|e| edges[e as usize])]).collect();
+    let mut before = vec![Places::default(); nodes.len()];
+    let mut wanted = vec![Places::default(); nodes.len()];
+    let written: Vec<Places> = parts.iter().map(|p| p.iter().flatten().fold(Places::default(), |all, x| all.with(x.written))).collect();
+    let live: Vec<usize> = (0..nodes.len()).filter(|n| reached[*n]).collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &n in &live {
+            let after = before[n].with(written[n]);
+            each_next(&nodes[n], f, target, |t| {
+                let all = before[t as usize].with(after);
+                changed |= all != before[t as usize];
+                before[t as usize] = all;
+            });
         }
     }
-    if freq > WRAP_FREQUENCY {
-        nodes[0].frame = FrameState::Starts;
+    let wanted_after = |wanted: &[Places], n: usize| {
+        let mut all = Places::default();
+        each_next(&nodes[n], f, target, |t| all = all.with(wanted[t as usize]));
+        all
+    };
+    changed = true;
+    while changed {
+        changed = false;
+        for &n in live.iter().rev() {
+            let all = parts[n].iter().rev().flatten().fold(wanted_after(&wanted, n), |after, p| p.needed_before(after));
+            changed |= all != wanted[n];
+            wanted[n] = all;
+        }
+    }
+    Some((0..nodes.len()).map(|n| reached[n] && (need[n] || before[n].meets(wanted[n]) || before[n].with(written[n]).meets(wanted_after(&wanted, n)))).collect())
+}
+
+fn builds<M: Machine>(f: &MFunc<M>, nodes: &[Node], target: &[u32], reached: &[bool], framed: &[bool], enters: impl Fn(u32) -> bool) -> f32 {
+    let mut sum = 0.0;
+    for (_, n) in nodes.iter().enumerate().filter(|n| reached[n.0] && !framed[n.0]) {
+        each_way(n, f, target, |t, freq| if enters(t) { sum += freq });
+    }
+    sum
+}
+
+fn come_and_go<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &mut [u32], reached: &[bool], framed: &[bool]) {
+    for (n, inside) in nodes.iter_mut().zip(framed) {
+        n.frame = if *inside { FrameState::Built } else { FrameState::None };
+    }
+    let mut doors = vec![NONE; framed.len()];
+    for i in (0..framed.len()).filter(|i| reached[*i]) {
+        redirect(f, nodes, target, i, |nodes, t| {
+            if t as usize >= framed.len() || framed[t as usize] == framed[i] {
+                return t;
+            }
+            if doors[t as usize] == NONE {
+                doors[t as usize] = nodes.len() as u32;
+                let frame = if framed[i] { FrameState::Ends } else { FrameState::Starts };
+                nodes.push(Node { block: None, enter: None, leave: None, term: Terminal::Jump(t), place: Place::Any, leads: false, repeats: NONE, frame, freq: 0.0, apart: Apart::No });
+            }
+            doors[t as usize]
+        });
+    }
+    let mut freq = vec![0.0; nodes.len()];
+    nodes[..framed.len()].iter().zip(reached).filter(|n| *n.1).for_each(|n| each_way(n.0, f, target, |t, w| freq[t as usize] += w));
+    nodes.iter_mut().zip(freq).skip(framed.len()).for_each(|(n, freq)| n.freq = freq);
+}
+
+fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, nodes: &mut Vec<Node>, target: &mut [u32], needs: &Needs, small: bool) {
+    let reached = reachable(nodes, f, target);
+    let need = |n: &Node| n.block.is_some_and(|b| needs.blocks[b.0 as usize]) || [n.enter, n.leave].into_iter().flatten().any(|e| needs.edges[e as usize]);
+    let need: Vec<bool> = nodes.iter().zip(&reached).map(|(n, reached)| *reached && need(n)).collect();
+    let seeds: Vec<u32> = (0..nodes.len() as u32).filter(|n| need[*n as usize]).collect();
+    if seeds.is_empty() {
+        nodes.iter_mut().for_each(|n| n.frame = FrameState::None);
         return;
     }
+    let tail: Vec<bool> = nodes.iter().zip(&need).map(|(n, need)| n.enter.is_none() && !need && n.block.is_some_and(|b| b.0 != 0 && is_short_tail(f, b))).collect();
+    let one = frame_where_needed_first(f, fl, nodes, target, &reached, seeds, &tail);
+    let most = one.as_ref().map_or(1.0, |o| o.freq) * RARELY;
+    if !need[0] && may_come_and_go(f, small) && builds(f, nodes, target, &reached, &need, |t| need[t as usize]) < most
+        && let Some(framed) = framed_in_places(f, a, nodes, target, &reached, &need)
+        && !framed[0]
+        && builds(f, nodes, target, &reached, &framed, |t| framed[t as usize]) < most
+    {
+        return come_and_go(f, nodes, target, &reached, &framed);
+    }
+    let Some(OneFrame { start, mixed, framed, freq }) = one else {
+        nodes[0].frame = FrameState::Starts;
+        return;
+    };
     for (n, inside) in nodes.iter_mut().zip(&framed) {
         n.frame = if *inside { FrameState::Built } else { FrameState::None };
     }

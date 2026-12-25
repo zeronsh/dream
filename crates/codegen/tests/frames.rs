@@ -6,7 +6,7 @@ use dream_cpu::Cpu;
 use dream_ir::*;
 use dream_ir::parse::parse_module;
 
-const SHAPES: [(&str, &str); 7] = [
+const SHAPES: [(&str, &str); 10] = [
     (
         "early_exit",
         "
@@ -150,6 +150,97 @@ b9(v10: i64):
   ret v11
 ",
     ),
+    (
+        "rare_calls_that_come_back",
+        "
+  v1 = iconst.i64 60
+  v2 = iconst.i64 63
+  v3 = and v0, v2
+  v4 = cmp.sgt v3, v1
+  br v4, b1, b2(v0) unlikely
+b1:
+  v5 = call @leaf(v0)
+  v6 = add v5, v3
+  jump b2(v6)
+b2(v7: i64):
+  v8 = xor v7, v3
+  v9 = and v8, v2
+  v10 = cmp.sgt v9, v1
+  br v10, b3, b4(v8) unlikely
+b3:
+  v11 = call @leaf(v8)
+  v12 = call @leaf(v9)
+  v13 = add v11, v12
+  v14 = xor v13, v7
+  jump b4(v14)
+b4(v15: i64):
+  v16 = add v15, v7
+  v17 = add v16, v3
+  ret v17
+",
+    ),
+    (
+        "a_rare_call_with_much_alive",
+        "
+  v1 = iconst.i64 3
+  v2 = mul v0, v1
+  v3 = add v2, v1
+  v4 = xor v3, v0
+  v5 = mul v4, v3
+  v6 = sub v5, v2
+  v7 = mul v6, v4
+  v8 = add v7, v5
+  v9 = xor v8, v6
+  v10 = mul v9, v7
+  v11 = add v10, v8
+  v12 = iconst.i64 31
+  v13 = and v11, v12
+  v14 = cmp.eq v13, v1
+  br v14, b1, b2(v0, v1) unlikely
+b1:
+  v15 = call @leaf(v11)
+  v16 = call @leaf(v15)
+  jump b2(v15, v16)
+b2(v17: i64, v18: i64):
+  v19 = add v17, v2
+  v20 = xor v19, v3
+  v21 = add v20, v4
+  v22 = xor v21, v5
+  v23 = add v22, v6
+  v24 = xor v23, v7
+  v25 = add v24, v8
+  v26 = xor v25, v9
+  v27 = add v26, v10
+  v28 = xor v27, v11
+  v29 = add v28, v18
+  ret v29
+",
+    ),
+    (
+        "a_rare_loop_of_calls",
+        "
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 7
+  v4 = and v0, v3
+  v5 = cmp.eq v4, v3
+  br v5, b1(v1, v0), b3(v0, v1) unlikely
+b1(v6: i64, v7: i64):
+  v8 = call @leaf(v7)
+  v9 = add v8, v0
+  v10 = add v6, v2
+  v11 = cmp.slt v10, v3
+  br v11, b1(v10, v9), b2
+b2:
+  v12 = xor v9, v10
+  jump b3(v12, v8)
+b3(v13: i64, v14: i64):
+  v15 = mul v13, v3
+  v16 = add v15, v14
+  v17 = xor v16, v4
+  ret v17
+",
+    ),
 ];
 
 fn module(name: &str, body: &str) -> Module {
@@ -216,6 +307,19 @@ fn frame_sizes_cover_the_return_address_and_what_is_pushed() {
         assert_eq!(frame("leaf"), 8, "{name}");
         assert_eq!(frame(name) % 16, 0, "{name}");
         valid(&m);
+    }
+}
+
+#[test]
+fn a_rare_call_that_comes_back_costs_nothing_where_it_is_not_made() {
+    for name in ["rare_calls_that_come_back", "a_rare_call_with_much_alive", "a_rare_loop_of_calls", "cold_calls_inside_a_loop"] {
+        let body = SHAPES.iter().find(|s| s.0 == name).unwrap().1;
+        let m = module(name, body);
+        let code = compile_all(&m, Cpu::baseline(), 0)[m.find(name).unwrap().0 as usize].clone().unwrap();
+        let bare = code.unframed[0];
+        assert_eq!(bare, (0, code.prologue), "{name}");
+        let hot = dream_x64::decode::disassemble(&code.bytes[..bare.1 as usize]).unwrap();
+        assert!(hot.iter().any(|i| code.bytes[i.at as usize] == 0xc3), "{name} returns without a frame");
     }
 }
 

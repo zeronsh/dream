@@ -187,7 +187,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bo
         p,
         room: if small { ROOM_IN_SMALL } else { ROOM },
         out: Coloring {
-            quiet: if p.avail.inter(f.kept()).is_empty() { None } else { quiet_blocks(f) },
+            quiet: if p.avail.inter(f.kept()).is_empty() { None } else { quiet_blocks(f, small) },
             reg: vec![UNSET; n],
             occ: vec![0; 2 * f.insts.len()],
             ..Default::default()
@@ -722,7 +722,7 @@ impl<M: Machine> Colorer<'_, M> {
         if self.follow_uses(frags, fixed, free, r) {
             return true;
         }
-        if self.f.kept().has(r) && self.arrival(frags) != Some(r) && self.leave_quiet_blocks(frags, fixed, free) {
+        if self.f.kept().has(r) && self.leave_quiet_blocks(frags, fixed, free, r) {
             return true;
         }
         self.settle(frags, r);
@@ -786,10 +786,10 @@ impl<M: Machine> Colorer<'_, M> {
         true
     }
 
-    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: Bits) -> bool {
+    fn leave_quiet_blocks(&mut self, frags: &[u32], fixed: &[u32], free: Bits, r: Reg) -> bool {
         let Some(quiet) = &self.out.quiet else { return false };
-        let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| quiet[self.frag(i).block.0 as usize]);
-        if calm.is_empty() || rest.is_empty() || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
+        let (calm, rest): (Vec<u32>, Vec<u32>) = frags.iter().partition(|&&i| quiet[self.frag(i).block.0 as usize] && !self.f.arrives_in(self.frag(i).v, r));
+        if calm.is_empty() || self.frag(frags[0]).v == self.f.ctx.unwrap_or(VReg::NONE) {
             return false;
         }
         let calm_fixed = self.fixed_in(&calm, fixed);
@@ -799,9 +799,11 @@ impl<M: Machine> Colorer<'_, M> {
         }
         let r = self.choose(&calm, &calm_fixed, scratch);
         self.settle(&calm, r);
-        let rest_fixed = self.fixed_in(&rest, fixed);
-        let r = self.choose(&rest, &rest_fixed, free);
-        self.settle(&rest, r);
+        if !rest.is_empty() {
+            let rest_fixed = self.fixed_in(&rest, fixed);
+            let r = self.choose(&rest, &rest_fixed, free);
+            self.settle(&rest, r);
+        }
         true
     }
 

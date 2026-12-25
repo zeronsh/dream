@@ -442,3 +442,41 @@ fn recursive_handlers_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     }
     r ^ into
 }
+
+@cold
+@noinline
+fn seldom_wanted(x: i64, a: i64, b: i64) -> i64 {
+    var h = x
+    for i in 0..x & 7 { h = (h ^ a) *% 31 +% (b ^ i) }
+    h
+}
+
+@noinline
+fn comes_back(x: i64, k: i64) -> i64 {
+    var a = x *% 7 ^ k
+    if a == 123456789 { a = seldom_wanted(x, a, k) }
+    let b = a +% k ^ x
+    if b == 987654321 { return seldom_wanted(b, a, x) ^ a }
+    b *% 5 ^ a
+}
+
+@noinline
+fn never_goes(x: i64, k: i64) -> i64 {
+    var a = x *% 7 ^ k
+    if a == 123456789 { a = 5 }
+    let b = a +% k ^ x
+    if b == 987654321 { return 7 }
+    b *% 5 ^ a
+}
+
+fn rare_calls_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs { h = h ^ comes_back(x, k) }
+    h
+}
+
+fn rare_calls_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs { h = h ^ never_goes(x, k) }
+    h
+}

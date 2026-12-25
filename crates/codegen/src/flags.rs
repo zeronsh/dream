@@ -1,6 +1,6 @@
 use crate::flow::Flow;
 use crate::frame::writes;
-use crate::layout::{FrameState, Layout};
+use crate::layout::{FrameState, Layout, Terminal};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
 use dream_base::BitSet;
@@ -35,6 +35,11 @@ pub fn repeated<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, lay: &Layou
     let mut builds = BitSet::new(f.blocks.len());
     for n in lay.nodes.iter().filter(|n| n.frame == FrameState::Starts) {
         n.block.iter().for_each(|b| _ = builds.insert(b.0 as usize));
+    }
+    for n in lay.nodes.iter().filter(|n| n.block.is_none() && matches!(n.frame, FrameState::Starts | FrameState::Ends)) {
+        if let Terminal::Jump(t) = n.term {
+            builds.insert(t as usize);
+        }
     }
     let mut ends: Vec<Option<u32>> = vec![None; f.blocks.len()];
     let mut at = 0;

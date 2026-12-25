@@ -70,6 +70,12 @@ pub struct Emitter<'a, M: Machine> {
 pub trait Emit<M: Machine> {
     fn begin(&mut self);
     fn prologue(&mut self);
+    fn prologue_again(&mut self) {
+        unreachable!("a frame is built once");
+    }
+    fn leave_frame(&mut self) {
+        unreachable!("a frame stays until the function returns");
+    }
     fn take_stack(&mut self);
     fn steps(&mut self, steps: &[Step], flags_live: bool);
     fn inst(&mut self, i: &MInst<M>);
@@ -188,6 +194,7 @@ where
         self.plan(lay);
         let mut ends: Vec<(u32, Label)> = vec![];
         let mut unframed = false;
+        let mut was_built = false;
         self.apart = lay.nodes.iter().any(|n| n.apart != Apart::No);
         for k in 0..lay.order.len() {
             let n = lay.order[k];
@@ -217,11 +224,21 @@ where
                 unframed = !unframed;
                 self.asm.mark_frame(!unframed);
             }
-            self.framed = node.frame == FrameState::Built;
+            self.framed = matches!(node.frame, FrameState::Built | FrameState::Ends);
             if node.frame == FrameState::Starts {
-                self.asm.mark_prologue();
-                self.prologue();
+                if std::mem::replace(&mut was_built, true) {
+                    self.prologue_again();
+                } else {
+                    self.asm.mark_prologue();
+                    self.prologue();
+                }
                 self.framed = true;
+            }
+            if node.frame == FrameState::Ends {
+                self.leave_frame();
+                self.framed = false;
+                unframed = true;
+                self.asm.mark_frame(false);
             }
             self.enter(n);
             self.node(n, next, lay);

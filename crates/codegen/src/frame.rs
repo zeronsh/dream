@@ -3,6 +3,8 @@ use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 
 const TAIL_LIMIT: usize = 8;
 const WORTH_WAITING: f32 = 0.1;
+pub const RARELY: f32 = 0.5;
+const MOSTLY_FROM_ELSEWHERE: f32 = 4.0;
 
 pub struct Frame {
     pub spills: Vec<u32>,
@@ -23,7 +25,11 @@ pub fn is_short_tail<M: Machine>(f: &MFunc<M>, b: MBlock) -> bool {
     d.succs.is_empty() && d.insts.len() <= TAIL_LIMIT
 }
 
-pub fn quiet_blocks<M: Machine>(f: &MFunc<M>) -> Option<Vec<bool>> {
+pub fn may_come_and_go<M: Machine>(f: &MFunc<M>, small: bool) -> bool {
+    M::FRAMES_COME_AND_GO && !small && f.conv == dream_ir::Conv::Dream && !f.own_stack && f.also_saved.0 == 0 && f.insts.iter().all(|i| i.msym != MSym::Slot)
+}
+
+pub fn quiet_blocks<M: Machine>(f: &MFunc<M>, small: bool) -> Option<Vec<bool>> {
     let mut quiet = vec![true; f.blocks.len()];
     let mut work = vec![];
     for (b, d) in f.blocks.iter_enumerated() {
@@ -35,9 +41,10 @@ pub fn quiet_blocks<M: Machine>(f: &MFunc<M>) -> Option<Vec<bool>> {
     if work.is_empty() {
         return None;
     }
+    let rare = work.iter().map(|b| f.blocks[*b].freq).sum::<f32>() < RARELY && may_come_and_go(f, small);
     while let Some(b) = work.pop() {
         for s in &f.succs[f.blocks[b].succs] {
-            if quiet[s.block.0 as usize] && !is_short_tail(f, s.block) {
+            if quiet[s.block.0 as usize] && !is_short_tail(f, s.block) && !(rare && f.blocks[s.block].freq > MOSTLY_FROM_ELSEWHERE * f.blocks[b].freq * s.prob) {
                 quiet[s.block.0 as usize] = false;
                 work.push(s.block);
             }
@@ -124,6 +131,88 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
     blocks[0] |= f.also_saved.inter(M::SET_ON_ENTRY).0 != 0;
     let edges = (0..f.succs.raw.len()).map(|k| step_demands(f, a.edge(k as u32), &mut written)).collect();
     (M::restored(written), halves_lost, Needs { blocks, edges })
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Places {
+    kept: RegSet,
+    spills: u128,
+}
+impl Places {
+    pub fn with(self, o: Places) -> Places {
+        Places { kept: self.kept.union(o.kept), spills: self.spills | o.spills }
+    }
+    pub fn meets(self, o: Places) -> bool {
+        self.kept.inter(o.kept).0 != 0 || self.spills & o.spills != 0
+    }
+    fn add(&mut self, kept: RegSet, l: Loc) {
+        match l {
+            Loc::Reg(r) if kept.has(r) => self.kept.add(r),
+            Loc::Spill(k) => self.spills |= 1 << k,
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Passage {
+    read: Places,
+    pub written: Places,
+}
+impl Passage {
+    fn reads(&mut self, kept: RegSet, l: Loc) {
+        let mut read = Places::default();
+        read.add(kept, l);
+        read.kept = read.kept.minus(self.written.kept);
+        self.read = self.read.with(read);
+    }
+    fn step(&mut self, kept: RegSet, s: &Step) {
+        self.reads(kept, s.src);
+        self.written.add(kept, s.dst);
+        if s.swap {
+            self.reads(kept, s.dst);
+            self.written.add(kept, s.src);
+        }
+    }
+    fn steps(&mut self, kept: RegSet, steps: &[Step]) {
+        steps.iter().for_each(|s| self.step(kept, s));
+    }
+    pub fn needed_before(&self, after: Places) -> Places {
+        self.read.with(Places { kept: after.kept.minus(self.written.kept), ..after })
+    }
+}
+
+const MOST_SPILLS: usize = 128;
+
+pub fn passages<M: Machine>(f: &MFunc<M>, a: &Allocation) -> Option<(Vec<Passage>, Vec<Passage>)> {
+    if a.slots.len() > MOST_SPILLS {
+        return None;
+    }
+    let kept = f.saved();
+    let mut at = 0;
+    let blocks = f.blocks.iter().map(|d| {
+        let mut p = Passage::default();
+        for i in d.insts.clone() {
+            while at < a.before.len() && a.before[at].0 <= i {
+                let (_, from, to) = a.before[at];
+                p.steps(kept, &a.steps[from as usize..to as usize]);
+                at += 1;
+            }
+            let ins = &f.insts[i as usize];
+            let (defs, uses) = a.loc[ins.range()].split_at(ins.ndefs as usize);
+            uses.iter().for_each(|l| p.reads(kept, *l));
+            defs.iter().for_each(|l| p.written.add(RegSet::default(), *l));
+            p.written.kept = p.written.kept.union(writes(f, a, ins).inter(kept));
+        }
+        p
+    });
+    let blocks = blocks.collect();
+    let edges = (0..f.succs.raw.len()).map(|k| {
+        let mut p = Passage::default();
+        p.steps(kept, a.edge(k as u32));
+        p
+    });
+    Some((blocks, edges.collect()))
 }
 
 struct Place {

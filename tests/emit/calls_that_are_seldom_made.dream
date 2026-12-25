@@ -1,0 +1,26 @@
+@cold
+@noinline
+fn seldom(x: i64, a: i64) -> i64 {
+    var h = x
+    for i in 0..x & 7 { h = (h ^ a) *% 31 +% i }
+    h
+}
+
+@noinline
+fn mostly_not(x: i64, k: i64) -> i64 {
+    var a = x *% 7 ^ k
+    if a == 123456789 { a = seldom(x, a) }
+    let b = a +% k ^ x
+    if b == 987654321 { a = a ^ seldom(b, a) }
+    b *% 5 ^ a
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var h = args.len as i64
+    for i in 0..9 {
+        h = mostly_not(h, i)
+    }
+    Out.println("{h}")
+}

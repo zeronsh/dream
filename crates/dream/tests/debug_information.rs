@@ -233,7 +233,7 @@ fn lines(file: &[u8]) -> Vec<Vec<(u64, i64)>> {
     all
 }
 
-const PROGRAMS: [&str; 12] = [
+const PROGRAMS: [&str; 13] = [
     "text_in_loops_and_generators",
     "handlers_with_two_ways",
     "buffers_through_channels",
@@ -246,6 +246,7 @@ const PROGRAMS: [&str; 12] = [
     "checked_requirements",
     "output_handlers_inside_each_other",
     "an_error_among_more",
+    "calls_that_are_seldom_made",
 ];
 
 #[test]

@@ -187,6 +187,7 @@ impl Machine for X64 {
     const TAIL_TARGET: Option<Reg> = Some(Reg(R::RAX.0));
     const PRESSURE: [u32; CLASSES] = [14, 16, 7];
     const WIDE_PRESSURE: [u32; CLASSES] = [14, 32, 7];
+    const FRAMES_COME_AND_GO: bool = true;
     const RETURN_ADDRESS: u32 = 8;
     const EXCHANGES_VECTORS: bool = false;
     const MASKS: bool = true;

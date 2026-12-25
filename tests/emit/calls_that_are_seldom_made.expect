@@ -1,0 +1,3 @@
+== release asm calls_that_are_seldom_made.mostly_not
+count 1 ret
+count 2 push
