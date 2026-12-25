@@ -309,7 +309,7 @@ impl<'p> Shared<'p> {
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = doing.acts || doing.shared && doing.writes;
         let steps = inline && sig.flavor != FnFlavor::Ghost && b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
-        FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
+        FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if steps { 0 } else if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
     }
     fn shows_what_is_made_early(&self, d: DefId, b: &Body) -> bool {
         let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };

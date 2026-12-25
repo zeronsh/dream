@@ -6,6 +6,7 @@ const DEEPEST: u32 = 3;
 const HIGHEST: u64 = 1 << 40;
 const FUEL: u32 = 30_000;
 const ROUNDS: usize = 64;
+const ROUNDS_THAT_ADD: usize = 2048;
 const ROUNDS_WITHOUT_OLD: usize = 6;
 const FEW: usize = 4;
 const MOST_NESTED: usize = 5;
@@ -57,7 +58,8 @@ struct Given {
 impl<'a> Model<'a> {
     pub fn new(ar: &'a Arena, salt: u64, told: &'a [bool], unfolded: &[Unfolded]) -> Option<Model<'a>> {
         let mut m = Model { ar, salt, style: (salt % 5) as u8, vals: vec![], told, results: FxHashMap::default(), given: Given { turn: 0, at: vec![(0, None); ar.len()] }, fuel: FUEL };
-        for round in 0..ROUNDS {
+        let mut left = ROUNDS;
+        for round in 0..ROUNDS_THAT_ADD {
             let mut touched = vec![false; ar.len()];
             for (i, told) in told.iter().enumerate() {
                 let t = T(i as u32);
@@ -86,6 +88,11 @@ impl<'a> Model<'a> {
             if results == m.results {
                 assert!(!cfg!(test) || !salt.is_multiple_of(8) || m.is_settled(told));
                 return Some(m);
+            }
+            let only_adds = m.results.iter().all(|(at, v)| results.get(at) == Some(v));
+            left -= !only_adds as usize;
+            if left == 0 {
+                break;
             }
             m.results = results;
         }

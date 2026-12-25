@@ -22,6 +22,7 @@ struct How {
     in_math: bool,
     in_body: bool,
     ghost_calls: bool,
+    at_run_time: bool,
 }
 #[derive(Clone)]
 struct Seen<R> {
@@ -196,7 +197,7 @@ impl<'p> Ops<'p> {
         if self.memory.on || !self.bound.is_empty() || self.watch.is_some() {
             return f(self);
         }
-        let key = key(How { depth: self.depth, in_math: self.in_math, in_body: self.in_body, ghost_calls: self.ghost_calls });
+        let key = key(How { depth: self.depth, in_math: self.in_math, in_body: self.in_body, ghost_calls: self.ghost_calls, at_run_time: self.at_run_time });
         if let Some(seen) = of(&mut self.known).get(&key) {
             let Seen { r, side, layered } = seen.clone();
             self.side.extend(side);

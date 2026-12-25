@@ -2,7 +2,7 @@ use crate::ctx::*;
 use crate::infer::growth;
 use crate::memory::Asker;
 use crate::ops::{Frame, Gap, Lack, Need, Ops, Place, Proj};
-use crate::shared::Source;
+use crate::shared::{FnInfo, Source};
 use crate::term::{Arena, INF, K, Op, Sort, T};
 use crate::visit::{Change, Changes, children, closure_of, distinct};
 use dream_base::{FxHashMap, Span, Symbol, sym};
@@ -2703,16 +2703,19 @@ impl<'a, 'p> Exec<'a, 'p> {
         {
             return v;
         }
-        if info.steps {
-            return self.o.named(def, targs, vals, ty);
-        }
-        if info.inline && !info.recursive && info.heavy && self.o.is_whole(ty) {
+        self.o.at_run_time = p.fns.get(&def).is_some_and(|s| s.flavor != FnFlavor::Ghost);
+        let r = self.runs_to(def, targs, vals, ty, info);
+        self.o.at_run_time = false;
+        r
+    }
+    fn runs_to(&mut self, def: DefId, targs: Tys, vals: &[T], ty: Ty, info: FnInfo) -> T {
+        if info.inline && !info.steps && !info.recursive && info.heavy && self.o.is_whole(ty) {
             let r = self.o.call(def, targs, vals, ty);
             let ran = self.o.ran(def, targs, vals);
             self.assume(ran);
             return r;
         }
-        if info.inline && !info.recursive && !info.folded {
+        if info.inline && !info.steps && !info.recursive && !info.folded {
             let (v, ok) = self.o.open(def, targs, vals);
             self.assume(ok);
             return v;

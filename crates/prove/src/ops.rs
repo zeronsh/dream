@@ -1,7 +1,7 @@
-use crate::shared::{Shared, Source};
+use crate::shared::{FnInfo, Shared, Source};
 use crate::smt::Unfold;
 use crate::term::{Arena, K, Kind, Op, Sort, T, int_bounds};
-use dream_base::{FxHashMap, Span, Symbol, sym};
+use dream_base::{FxHashMap, FxHashSet, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -111,6 +111,7 @@ pub struct Ops<'p> {
     pub keys: Vec<Key>,
     key_ids: FxHashMap<Key, u32>,
     unfolded: FxHashMap<T, T>,
+    claimed: FxHashSet<DefId>,
     pub side: Vec<T>,
     pub bound: Vec<T>,
     pub needs: Option<Vec<(Need, T)>>,
@@ -127,6 +128,7 @@ pub struct Ops<'p> {
     pub proving: Option<DefId>,
     pub in_body: bool,
     pub ghost_calls: bool,
+    pub at_run_time: bool,
     pub watch: Option<Watch>,
     pub family: Vec<DefId>,
     pub memory: crate::memory::Memory,
@@ -149,6 +151,7 @@ pub struct Watched {
 
 pub const OWN_KEYS: usize = 16;
 pub const INLINE_DEPTH: u32 = 6;
+const MOST_STEPS_WITHIN: u32 = 3;
 const PLAIN_DEPTH: u32 = 3;
 const PLAIN_FIELDS: usize = 12;
 
@@ -166,6 +169,7 @@ impl<'p> Ops<'p> {
             keys: vec![],
             key_ids: FxHashMap::default(),
             unfolded: FxHashMap::default(),
+            claimed: FxHashSet::default(),
             side: vec![],
             bound: vec![],
             needs: None,
@@ -180,6 +184,7 @@ impl<'p> Ops<'p> {
             proving: None,
             in_body: false,
             ghost_calls: false,
+            at_run_time: false,
             watch: None,
             family: vec![],
             memory: Default::default(),
@@ -199,6 +204,7 @@ impl<'p> Ops<'p> {
         self.keys.clear();
         self.key_ids.clear();
         self.unfolded.clear();
+        self.claimed.clear();
         self.side.clear();
         self.bound.clear();
         self.needs = None;
@@ -1276,7 +1282,10 @@ impl<'p> Ops<'p> {
         }
         let k = if sig.flavor == FnFlavor::Ghost { self.math_kind(ret) } else { self.kind(ret) };
         let r = self.app(Key::Fn(def, targs), args, k);
-        let heavy = self.sh.info(def).heavy;
+        let FnInfo { heavy, steps, .. } = self.sh.info(def);
+        if (steps || heavy) && !self.at_run_time {
+            self.claimed.insert(def);
+        }
         self.layered |= heavy;
         if self.needs.is_some() && !self.in_math && heavy {
             let ran = self.ran(def, targs, args);
@@ -1425,6 +1434,9 @@ impl<'p> Ops<'p> {
         if !info.inline || info.recursive || info.heavy || info.folded || self.depth >= INLINE_DEPTH || !self.runs(def, targs) {
             return None;
         }
+        if info.steps && (self.at_run_time || self.depth >= MOST_STEPS_WITHIN) {
+            return None;
+        }
         let in_math = self.in_math;
         let (v, fits, ends) = self.open_parts(def, targs, args);
         if info.steps {
@@ -1570,13 +1582,15 @@ impl Unfold for Unfolder<'_, '_> {
         if let Some(known) = self.ops.unfolded.get(&app) {
             return Some(*known);
         }
-        if self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.folded || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
+        if info.steps && !self.ops.claimed.contains(&def) || self.ops.is_shut(def) || !info.recursive && !info.heavy && !info.folded || !info.inline || info.recursive && !crate::law::terminates(self.sh, def) || !self.ops.runs(def, targs) {
             return None;
         }
         let args = ar.args(app).to_vec();
         std::mem::swap(ar, &mut self.ops.ar);
         let (side, bound) = (std::mem::take(&mut self.ops.side), std::mem::take(&mut self.ops.bound));
+        self.ops.at_run_time = sig.flavor != FnFlavor::Ghost && !self.ops.claimed.contains(&def);
         let (v, ok) = self.ops.open(def, targs, &args);
+        self.ops.at_run_time = false;
         let mut within = vec![];
         for (p, a) in sig.params.iter().zip(&args) {
             within.push(self.ops.typed(*a, p.ty.subst(targs)));
