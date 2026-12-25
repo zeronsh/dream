@@ -1033,7 +1033,7 @@ fn the_server_does_not_grow_while_it_is_asked() {
         let status = std::fs::read_to_string(format!("/proc/{}/status", c.child.id())).unwrap();
         status.lines().find_map(|l| l.strip_prefix("VmRSS:")).unwrap().split_whitespace().next().unwrap().parse().unwrap()
     };
-    let mut ask = |c: &mut Client, times: usize| {
+    let ask = |c: &mut Client, times: usize| {
         for _ in 0..times {
             c.request("textDocument/documentSymbol", object(&[("textDocument", c.document("a.dream"))]));
         }
