@@ -1,0 +1,157 @@
+@derive(Clone)
+struct Big {
+    l: [i32; 12]
+    s: String
+}
+
+struct Holds {
+    l: [String; 3]
+    n: i32
+}
+
+fn text(i: i32) -> String
+    needs Alloc
+{
+    "a text that is longer than what fits beside its length, number {i}"
+}
+
+fn big(i: i32) -> Big
+    needs Alloc
+{
+    Big { l: [i; 12], s: text(i) }
+}
+
+fn texts(i: i32) -> [String; 3]
+    needs Alloc
+{
+    [text(i), text(i + 1), text(i + 2)]
+}
+
+fn numbers(move b: Big) -> Iter<i32> {
+    yield b.l[0]
+    yield b.l[7]
+    yield b.s.len as i32
+}
+
+fn each(move all: [String; 3]) -> Iter<String> {
+    for x in move all { yield move x }
+}
+
+fn deeper(move all: [String; 3]) -> Iter<String> {
+    for x in each(move all) { yield move x }
+}
+
+fn kept()
+    needs Out, Alloc
+{
+    var kept = Vec.new()
+    for k in 0..2 {
+        var a = texts(1)
+        for x in move a {
+            a = texts(4)
+            kept.push(move x)
+            if k == 1 && kept.len == 5 { break }
+        }
+    }
+    let more = texts(70)
+    for x in kept { Out.println(x) }
+    Out.println(more[0])
+}
+
+fn plain()
+    needs Out
+{
+    var a = [1, 2, 3]
+    for x in move a {
+        a = [4, 5, 6]
+        Out.print("{x} ")
+    }
+    Out.println("")
+}
+
+fn elements()
+    needs Out
+{
+    var a = [1, 2, 3, 4]
+    for x in move a {
+        a[3] = x * 10
+        a.reverse()
+        Out.print("{x} ")
+    }
+    Out.println("{a:?}")
+    var b = [[1, 2], [3, 4], [5, 6]]
+    for x in move b[1] {
+        b[1][1] = 9
+        Out.print("{x} ")
+    }
+    for [x, y] in move b {
+        b = [[0, 0], [7, 7], [8, 8]]
+        Out.print("{x} {y} ")
+    }
+    Out.println("")
+}
+
+fn now_and_then()
+    needs Out, Alloc
+{
+    var a = texts(1)
+    for x in move a {
+        if x.ends_with("2") { a = texts(10) } else { a = texts(20) }
+        Out.println(x)
+    }
+    a = texts(30)
+    for x in move a { Out.println(x) }
+    a = texts(40)
+    Out.println(a[2])
+}
+
+fn a_part()
+    needs Out, Alloc
+{
+    var h = Holds { l: texts(1), n: 2 }
+    for x in move h.l {
+        h.l = texts(4)
+        h.n += 1
+        Out.println("{x} {h.n}")
+    }
+    h.l = texts(7)
+    for x in move h.l {
+        h = Holds { l: texts(8), n: 0 }
+        Out.println(x)
+    }
+}
+
+fn generators()
+    needs Out, Alloc
+{
+    var b = big(1)
+    for x in numbers(move b) {
+        b = big(20000)
+        Out.print("{x} ")
+    }
+    Out.println("")
+    var a = texts(1)
+    for x in each(move a) {
+        a = texts(4)
+        Out.println(x)
+    }
+    a = texts(11)
+    let it = deeper(move a)
+    a = texts(14)
+    for x in it {
+        a = texts(15)
+        Out.println("{x} {a[0]}")
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    plain()
+    elements()
+    kept()
+    now_and_then()
+    a_part()
+    generators()
+}

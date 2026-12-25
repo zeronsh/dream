@@ -33,6 +33,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     Mode::Mut => self.changeable_sequence(iter),
                     _ => self.sequence(iter),
                 };
+                let p = if mode == Mode::Move { self.stays_as_it_is(iter, p, l, body) } else { p };
                 let adopts = self.adopts(iter, mode, p);
                 let depth = self.scopes.len();
                 let (c, p) = if adopts && self.is_left_to_us(iter, l, loose) { self.keep_the_rest(c, p, l) } else { (c, p) };
@@ -66,6 +67,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    fn stays_as_it_is(&mut self, iter: ExprId, p: Place, l: Lay, body: ExprId) -> Place {
+        let Place::Mem(a) = p else { return p };
+        let is_copied = !a.temp && matches!(l.kind, Kind::Array { .. }) && dream_sema::resolve::is_copy(self.cx.p, l.ty);
+        if !a.refilled && !is_copied || self.b.dead() {
+            return p;
+        }
+        let b = self.body();
+        let is_still = scan::root_local(b, iter).is_some_and(|x| if is_copied { !b.locals[x].mutable && b.locals[x].kind == LocalKind::Var || !scan::mentions(b, body, x) } else { !scan::assigns_to(b, body, x) });
+        if is_still {
+            return Place::Mem(Addr { refilled: false, ..a });
+        }
+        let t = self.temp(l).kept();
+        self.copy(t, a, l, false);
+        Place::Mem(t)
+    }
     fn keep_the_rest(&mut self, c: Consumer, p: Place, l: Lay) -> (Consumer, Place) {
         if !matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) {
             return (c, p);
