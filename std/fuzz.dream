@@ -2316,7 +2316,7 @@ test "a file whose pieces do not end where it ends is taken as bytes" {
     expect from_file(bytes(whole)) == whole[1..]
     expect from_file(bytes(whole[..1])).len == 0
     for wrong in [
-        [MAGIC, head_of_bytes(1 << 40), 1, 2],
+        [MAGIC, head_of_bytes(1 << 30), 1, 2],
         [MAGIC, head_of_bytes(17), 1, 2],
         [MAGIC, head_of_bytes(0), 1, 0]
     ] {
