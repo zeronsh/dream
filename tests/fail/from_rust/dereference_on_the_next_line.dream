@@ -1,0 +1,8 @@
+fn main()
+    needs Out
+{
+    var xs = [1, 2]
+    let first = mut xs[0]
+    *first += 1
+    Out.println("{xs:?}")
+}

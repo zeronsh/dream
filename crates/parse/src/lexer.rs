@@ -573,7 +573,7 @@ impl Lexer<'_> {
                 while !self.src.is_char_boundary(self.i) {
                     self.i += 1;
                 }
-                self.err(s, "E0004", "there is no such escape: write `\\\\` for a backslash");
+                self.err(s, "E0004", "there is no such escape: a backslash is written `\\\\`, a character by its number `\\x1b` or `\\u{e9}`");
                 '?'
             }
         };

@@ -1,4 +1,4 @@
-error[E0004]: there is no such escape: write `\\` for a backslash
+error[E0004]: there is no such escape: a backslash is written `\\`, a character by its number `\x1b` or `\u{e9}`
  --> tests/fail/codes/E0004.dream:1:19
   |
 1 | const TAB: str = "\q"

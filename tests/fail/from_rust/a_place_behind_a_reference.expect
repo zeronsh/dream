@@ -12,6 +12,13 @@ error[E0024]: a variable that changes is declared with `var b`
   |     ^^^^^^^
   = try: var b = t.v[i]
 
+error[E0022]: there are no pointers to follow: `a` is the value itself
+ --> tests/fail/from_rust/a_place_behind_a_reference.dream:5:5
+  |
+5 |     *a += 1
+  |     ^
+  = try: a += 1
+
 error[E0024]: a place that is changed under a name of its own is named with `let`: `let name = mut place`
  --> tests/fail/from_rust/a_place_behind_a_reference.dream:6:5
   |
@@ -25,4 +32,4 @@ error[E0024]: a place that is changed under a name of its own is named with `let
 7 |     ghost let d = mut t.v[i]
   |     ^^^^^^^^^^^^^^^^^
 
-4 errors; `dream explain E0022` tells more
+5 errors; `dream explain E0022` tells more

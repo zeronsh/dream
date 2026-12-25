@@ -203,6 +203,18 @@ impl Parser<'_> {
     }
 
     #[cold]
+    pub(crate) fn pointer_on_a_line_of_its_own(&mut self, product: ExprId) -> R<()> {
+        let ExprKind::Binary(_, before, _) = self.ast.exprs[product].kind else { return Ok(()) };
+        let from = self.ast.exprs[before].span.hi;
+        let Some(star) = (0..self.i).rev().take_while(|&i| self.toks[i].span().lo >= from).filter(|&i| self.toks[i].kind == Star).last() else { return Ok(()) };
+        if !self.toks[star].nl || !touches(self.token_at(star + 1)) {
+            return Ok(());
+        }
+        let x = self.short(star + 1, self.i, "x");
+        self.mention(Diag::error(REFERENCE, self.toks[star].span(), format!("there are no pointers to follow: `{x}` is the value itself")).replace(self.toks[star].span(), ""));
+        Err(())
+    }
+    #[cold]
     pub(crate) fn foreign_operand(&mut self) -> R<ExprId> {
         let t = self.cur;
         let s = t.span();

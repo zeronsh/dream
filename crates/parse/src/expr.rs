@@ -132,6 +132,9 @@ impl Parser<'_> {
             self.report(Diag::error("E0018", at, "assignment is not allowed in a condition").note("write `==` to compare"));
             return Err(());
         }
+        if matches!(self.ast.exprs[lhs].kind, ExprKind::Binary(BinOp::Mul, ..)) {
+            self.pointer_on_a_line_of_its_own(lhs)?;
+        }
         self.bump();
         let value = self.expr()?;
         Ok(self.mk(ExprKind::Assign { op, place: lhs, value }, s))

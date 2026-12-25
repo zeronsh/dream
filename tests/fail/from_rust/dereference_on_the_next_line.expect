@@ -1,0 +1,8 @@
+error[E0022]: there are no pointers to follow: `first` is the value itself
+ --> tests/fail/from_rust/dereference_on_the_next_line.dream:6:5
+  |
+6 |     *first += 1
+  |     ^
+  = try: first += 1
+
+1 error; `dream explain E0022` tells more

@@ -132,9 +132,24 @@ impl Parser {
             )
             fail Syntax
         }
+        if self.ast.exprs.at(place).kind is Binary(Multiply, before, _) {
+            self.pointer_on_a_line_of_its_own(before)?
+        }
         self.bump()
         let value = self.expr()?
         self.add_expr(Assign { op, place, value }, start)
+    }
+    @cold
+    fn pointer_on_a_line_of_its_own(mut self, before: ExprId)
+        needs Alloc, Report
+        fails Syntax
+    {
+        let from = self.ast.exprs.at(before).span.hi
+        let around = (0..self.i).rev().take_while(|i| self.toks[i].lo >= from)
+        let star = around.filter(|i| self.toks[i].kind == Star).last() else { return }
+        let next = self.token_at(star + 1)
+        if !self.toks[star].first_on_line || next.spaced || next.first_on_line { return }
+        self.wrong(22, self.toks[star].span(), "there are no pointers to follow")?
     }
     fn handlers(mut self, first: ExprId, allow_else: bool) -> ExprId
         needs Alloc, Names, Report
