@@ -1,6 +1,6 @@
 use crate::content::Kept;
 use crate::hash::{Hash128, StableHasher};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use crate::system::{Facts, open_plain};
 use std::path::{Component, Path, PathBuf};
 use crate::Text;
@@ -67,24 +67,42 @@ pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
         if name.starts_with('.') {
             continue;
         }
-        let is_folder = std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir());
+        let kind = e.file_type()?;
+        let is_folder = if kind.is_symlink() { std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()) } else { kind.is_dir() };
         names.push(if is_folder { name + "/" } else { name });
     }
     names.sort_unstable();
     Ok(names)
 }
 
+struct Below {
+    prefix: String,
+    folder: PathBuf,
+    through: Vec<PathBuf>,
+}
+impl Below {
+    fn below(&self, name: &str) -> Option<Below> {
+        let folder = self.folder.join(name);
+        let mut through = self.through.clone();
+        if folder.is_symlink() {
+            let target = std::fs::canonicalize(&folder).ok()?;
+            if through.contains(&target) || std::fs::canonicalize(&self.folder).ok()?.starts_with(&target) {
+                return None;
+            }
+            through.push(target);
+        }
+        Some(Below { prefix: format!("{}{name}.", self.prefix), folder, through })
+    }
+}
+
 pub fn modules_below(root: &Path) -> impl Iterator<Item = (String, PathBuf)> {
-    const MOST_FOLDERS: usize = 200;
-    let mut folders = vec![(String::new(), root.to_owned())];
-    let mut at = 0;
+    let mut folders = VecDeque::from([Below { prefix: String::new(), folder: root.to_owned(), through: vec![] }]);
     std::iter::from_fn(move || {
-        let (prefix, folder) = folders.get(at).filter(|_| at < MOST_FOLDERS)?.clone();
-        at += 1;
-        let names = listed(&folder).unwrap_or_default();
-        folders.extend(names.iter().filter_map(|n| n.strip_suffix('/')).map(|n| (format!("{prefix}{n}."), folder.join(n))));
+        let at = folders.pop_front()?;
+        let names = listed(&at.folder).unwrap_or_default();
+        folders.extend(names.iter().filter_map(|n| at.below(n.strip_suffix('/')?)));
         let files = names.into_iter().filter(|n| !n.contains(".proof.")).filter_map(|n| Some((n.strip_suffix(".dream")?.to_owned(), n)));
-        Some(files.map(|(stem, n)| (format!("{prefix}{stem}"), folder.join(n))).collect::<Vec<_>>())
+        Some(files.map(|(stem, n)| (format!("{}{stem}", at.prefix), at.folder.join(n))).collect::<Vec<_>>())
     }).flatten()
 }
 
@@ -292,6 +310,24 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_modules_of_many_folders_are_found_and_links_do_not_lead_round() {
+        let root = std::env::temp_dir().join(format!("dream-many-folders-{}", std::process::id()));
+        for i in 0..500 {
+            std::fs::create_dir_all(root.join(format!("f{i}/deep"))).unwrap();
+            std::fs::write(root.join(format!("f{i}/deep/a.dream")), "").unwrap();
+        }
+        #[cfg(unix)]
+        for (link, to) in [("f1/up", "f1"), ("f2/other", "f3"), ("f3/other", "f2")] {
+            std::os::unix::fs::symlink(root.join(to), root.join(link)).unwrap();
+        }
+        let found: std::collections::BTreeSet<String> = modules_below(&root).map(|m| m.0).collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!((0..500).all(|i| found.contains(&format!("f{i}.deep.a"))));
+        #[cfg(unix)]
+        assert_eq!((found.len(), found.contains("f2.other.deep.a")), (504, true), "{:?}", found.iter().filter(|m| m.split('.').count() > 3).collect::<Vec<_>>());
+    }
 
     #[cfg(windows)]
     #[test]
