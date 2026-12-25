@@ -1,0 +1,3 @@
+fn place(n: usize) -> Option<usize> { if n == 0 { None } else { None() } }
+macro some(input: Tokens) -> Code { _ = place(1) else { 0 }; quote { 1 } }
+fn main() { _ = some! {} }
