@@ -145,6 +145,11 @@ static void survives_and_tells(void) {
     shared = full(9);
     assert(!tally_asks(t, panics_inside, &len) && len == 10 && was_told("panic: nobody likes word3 at "));
     tally_free(t);
+    Board *b = board_new();
+    shared = full(9);
+    assert(!board_during(b, panics_inside, &len) && len == 3 && !board_add(b, 0, &n) && n == 2);
+    assert(!board_first(b, 4, &n) && n == 25 && !board_first(b, 0, &n) && !board_seen(b, 2, &n) && n == 3);
+    board_free(b);
     survives(0);
     pthread_t all[6];
     for (int i = 0; i < 6; i++) pthread_create(&all[i], 0, survives, 0);
@@ -169,6 +174,9 @@ static void misused(int how) {
     case 11: shared = full(3); tally_asks(t, looks_at_nothing, &len); break;
     case 12: tally_together(full(5), 0, &len); break;
     case 13: t = full(5); tally_risky(t, 3, &n); tally_count(t); break;
+    case 14: board_add(board_new(), 9, &n); break;
+    case 15: board_seen(board_new(), 9, &n); break;
+    case 16: board_first(board_new(), 0, &n); break;
     }
     puts("not refused");
 }

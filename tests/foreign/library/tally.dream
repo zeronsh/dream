@@ -1,6 +1,7 @@
 use back.call_back
 use std.c.{CStr, Foreign}
 use std.host.on_panic
+use std.lock.{Lock, Once}
 use std.refs.Ref
 
 pub foreign type Tally {
@@ -10,6 +11,8 @@ pub foreign type Tally {
 }
 
 pub foreign type Chain { first: Ref<Link>? = None }
+
+pub foreign type Board { sums: Lock<Vec<u64>>, first: Once<u64> }
 
 struct Link {
     value: i64
@@ -208,3 +211,42 @@ pub foreign fn no_negative(n: i32)
 {
     if n < 0 { fail Refusal.NEGATIVE }
 }
+
+pub foreign fn board_new() -> Board
+    needs Alloc
+{
+    Board { sums: Lock.new([1, 2, 3]), first: Once.new() }
+}
+
+pub foreign fn board_add(b: view Board, at: usize) -> u64
+    fails TallyError
+{
+    b.sums.change(|mut sums| {
+        sums[at] += 1
+        sums[at]
+    })
+}
+
+pub foreign fn board_seen(b: view Board, at: usize) -> u64
+    fails TallyError
+{
+    b.sums.read(|sums| sums[at])
+}
+
+pub foreign fn board_first(b: view Board, parts: u64) -> u64
+    fails TallyError
+{
+    b.first.get(|| 100 / parts)
+}
+
+pub foreign fn board_during(b: view Board, call: foreign fn()) -> usize
+    needs Foreign
+    fails TallyError
+{
+    b.sums.change(|mut sums| {
+        call_back(call)
+        sums.len
+    })
+}
+
+pub foreign fn board_free(move b: Board) {}

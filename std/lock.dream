@@ -2,8 +2,8 @@
 
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
-    atomic_put, atomic_replace, atomic_store, atomic_xchg, dispose, int_to_ptr, pause, size_of,
-    thread_ptr, unlikely
+    atomic_put, atomic_replace, atomic_store, atomic_xchg, dispose, in_library, int_to_ptr, pause,
+    size_of, thread_ptr, unlikely
 }
 use std.memory.{
     Passes, aligned, fixed, guarded, guards, held, inside, lasting, lent, mine, parted, parts, ready
@@ -30,6 +30,7 @@ const LOOKS: u32 = 20
 const SUSPICIOUS_AFTER: u64 = 100_000_000
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 const EVERYONE: usize = 0x7fff_ffff
+const BESIDE_WORD: usize = 27
 const HELD_WORD: usize = 28
 const WAITERS_WORD: usize = 204
 const WAITERS_TURN_WORD: usize = 205
@@ -435,12 +436,16 @@ fn wait_for_change(d: Door, limit: u64)
 pub fn during<R, E>(gate: usize, body: once fn() -> R fails E) -> R
     fails E
 {
-    let word = innermost()
-    var held = Held { gate, before: word.load().at }
-    word.store(Innermost { at: addr_of_mut(mut held).address() })
+    var held = Held { gate, before: innermost().load().at }
+    remember(Innermost { at: addr_of_mut(mut held).address() })
     let result = try body()
-    word.store(Innermost { at: held.before })
+    remember(Innermost { at: held.before })
     result?
+}
+
+@inline
+fn remember(last: Innermost) {
+    if in_library() { atomic_put(innermost(), last) } else { innermost().store(last) }
 }
 
 @inline
@@ -450,14 +455,14 @@ fn entered(d: Door) -> Held { Held { gate: d.gate.address(), before: innermost()
 fn hold(held: ptr<Held>)
     requires lent(held, 1)
 {
-    innermost().store(Innermost { at: held.address() })
+    remember(Innermost { at: held.address() })
 }
 
 @inline
 fn let_go(held: ptr<Held>)
     requires lent(held, 1)
 {
-    innermost().store(Innermost { at: held.peek().before })
+    remember(Innermost { at: held.peek().before })
 }
 
 @shared
@@ -670,7 +675,10 @@ impl<T: Owned> Once<T> {
         if unlikely(atomic_load(state) != MADE) &&
             must_make(state, addr_of(self.cradle.place().maker))
         {
-            match try make() {
+            if in_library() { count_beside(1) }
+            let made = try make()
+            if in_library() { count_beside(usize.MAX) }
+            match move made {
                 Ok(value) => {
                     self.place.store(move value)
                     settle(state, MADE)
@@ -684,6 +692,11 @@ impl<T: Owned> Once<T> {
         }
         self.place.peek()
     }
+}
+
+fn count_beside(more: usize) {
+    let beside = thread_ptr().add(BESIDE_WORD)
+    atomic_put(beside, beside.load() +% more)
 }
 
 fn settle(state: ptr<u32>, end: u32)

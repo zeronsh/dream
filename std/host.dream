@@ -29,6 +29,8 @@ const PENDING_WORD: usize = 7
 const CURRENT_WORD: usize = 3
 const POOL_WORD: usize = 14
 const BESIDE_WORD: usize = 27
+const HELD_WORD: usize = 28
+const STILL_WORD: usize = 211
 const GUARD_WORD: usize = 165
 const RESCUE_WORD: usize = 164
 const LONGEST_MESSAGE: usize = 2048
@@ -306,6 +308,8 @@ pub struct Guard {
     entered: usize
     status: i64
     pool: usize
+    locks: usize
+    still: usize
 }
 
 @ordered
@@ -354,7 +358,9 @@ pub fn rescue(run: usize, with: usize) -> i32 {
         loop_of_tasks: block.add(LOOP_WORD).load(),
         entered: 0,
         status: 0,
-        pool: block.add(POOL_WORD).load()
+        pool: block.add(POOL_WORD).load(),
+        locks: block.add(HELD_WORD).load(),
+        still: block.add(STILL_WORD).load()
     })
     block.add(GUARD_WORD).store(with)
     let begin: Function<(usize, usize), usize> =
@@ -373,6 +379,7 @@ fn give_up(guard: ptr<Guard>) -> i32 {
     block.add(WRITE_WORD).store(known.first_texts)
     block.add(OTHER_WORD).store(known.other_texts)
     block.add(PENDING_WORD).store(known.pending)
+    block.add(STILL_WORD).store(known.still)
     block.add(GUARD_WORD).store(known.before)
     let all = guard.add(1).cast<Entered>()
     for i in 0..known.entered {
@@ -399,6 +406,7 @@ fn one_that_goes_on() -> usize {
     }
     let known = int_to_ptr<Guard>(at).load()
     if known.loop_of_tasks != block.add(LOOP_WORD).load() ||
+        known.locks != block.add(HELD_WORD).load() ||
         block.add(POOL_WORD).load() == 1 && known.pool != 1
     {
         return 0
