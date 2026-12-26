@@ -1,0 +1,18 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(256)
+fn moved(group: Group<256>, keys: [u32], a: [u32], b: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 1024)
+    let sorted = group.sorted<u32, 4, 16>(mine.len as u32, |j| mine[j], |x| x & 15)
+    sorted.move_to(
+        if group.index % 2 == 0 { a } else { b },
+        out.len(),
+        |place, x| out.put(place, x)
+    )
+}
+
+fn main() {
+    let c = moved.code()
+    _ = c
+}

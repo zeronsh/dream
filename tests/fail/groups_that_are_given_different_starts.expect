@@ -1,0 +1,10 @@
+error[E0911]: this function runs on the graphics card, but each group looks only at its own part of `starts`, so all of them have to be given the same one: a buffer, or a part of one that no group chooses for itself
+ --> tests/fail/groups_that_are_given_different_starts.dream:8:5
+  |
+4 | @shader.kernel(256)
+  | ------------------- the function for the graphics card
+...
+8 |     sorted.move_to(if group.index % 2 == 0 { a } else { b }, out.len(), |place, x| out.put(place, x))
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0911` tells more

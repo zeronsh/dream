@@ -11,6 +11,7 @@ const PLACE: &str = "gpu.place";
 const CLAIM: &str = "gpu.claim";
 const EXACT: &str = "gpu.is_exact";
 const FILLED: &str = "gpu.is_filled";
+const SAME: &str = "gpu.same_for_all";
 const ALL_WORDS: i128 = 1 << 32;
 const MOST_TERMS: usize = 12;
 const MOST_DEPTH: u32 = 40;
@@ -215,7 +216,7 @@ fn name<'a>(m: &'a Module, op: &Inst) -> Option<&'a str> {
 }
 
 pub fn asks(m: &Module, f: &Function) -> bool {
-    f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(name(m, &f.insts[*i].op), Some(APART | PLACE | CLAIM | EXACT | FILLED)))
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(name(m, &f.insts[*i].op), Some(APART | PLACE | CLAIM | EXACT | FILLED | SAME)))
 }
 
 fn constant(ty: Type, k: i64) -> Option<i128> {
@@ -346,6 +347,13 @@ impl<'a> Look<'a> {
         };
         self.same.insert(v, is);
         is
+    }
+    fn is_same_place(&mut self, p: Value) -> bool {
+        match self.f.def_inst(p) {
+            Some(Inst::Addr { base, index, .. }) => (index.is_none() || self.is_same(index)) && self.is_same_place(base),
+            Some(Inst::Select(c, a, b)) => self.is_same(c) && self.is_same_place(a) && self.is_same_place(b),
+            _ => matches!(self.input(p), Some(Input::Buffer { .. })),
+        }
     }
     fn bare(&self, mut v: Value) -> Value {
         while let Some(Inst::Cast(CastOp::Zext, Type::I64, x)) = self.f.def_inst(v) {
@@ -609,7 +617,8 @@ impl<'a> Look<'a> {
         let Atom::Val(v) = a else { return None };
         let Some(Inst::Call(_, args)) = self.f.def_inst(v).filter(|_| self.is_one_run(a)) else { return None };
         let by = self.f.vals[args][0];
-        (self.nest.loops.depth(self.nest.home[by]) == 0).then_some(by)
+        let is_claim = self.f.def_inst(by).is_some_and(|op| name(self.m, &op) == Some(CLAIM));
+        (is_claim && self.nest.loops.depth(self.nest.home[by]) == 0).then_some(by)
     }
     fn tests_before(&mut self, facts: &Known) -> Vec<(Cc, Value, Value)> {
         let mut all = vec![];
@@ -899,6 +908,16 @@ pub fn settle(m: &Module, f: &mut Function, inputs: &[Input]) -> Result<(), Refu
         let mut places: Vec<(Value, i64, Vec<Site>)> = vec![];
         for &b in &nest.cfg.rpo {
             for &i in &f.blocks[b].insts {
+                if name(m, &f.insts[i].op) == Some(SAME) {
+                    gone.insert(i);
+                    let Inst::Call(_, args) = f.insts[i].op else { unreachable!() };
+                    if !f.vals[args].iter().all(|v| if f.ty(*v).is_ptr() { l.is_same_place(*v) } else { l.is_same(*v) }) {
+                        return Err(Refusal {
+                            message: "each group looks only at its own part of `starts`, so all of them have to be given the same one: a buffer, or a part of one that no group chooses for itself".to_string(),
+                            span: f.spans[i],
+                        });
+                    }
+                }
                 if name(m, &f.insts[i].op) != Some(APART) {
                     continue;
                 }

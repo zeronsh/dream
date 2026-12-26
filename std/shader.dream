@@ -439,6 +439,14 @@ fn is_exact() -> bool { card_call<(), bool>("gpu.is_exact", ()) }
 
 @internal
 @inline
+fn same_for_all<T>(values: [T]) {
+    if on_card() {
+        card_call<(ptr<T>, usize), ()>("gpu.same_for_all", (slice_ptr(values), values.len))
+    }
+}
+
+@internal
+@inline
 fn wrong_starts() {
     panic("`starts` does not hold, one after another, where the items of each group begin")
 }
@@ -1312,6 +1320,7 @@ impl<T: Plain, const N: usize, const EACH: usize, const DIGITS: usize> Sorted<T,
     {
         let group = self.group.all
         let groups = group.groups()
+        same_for_all(starts)
         if starts.len as u64 != groups as u64 *% DIGITS as u64 { wrong_starts() }
         if !on_card() {
             for d in 0..DIGITS as u32 {
@@ -1379,6 +1388,7 @@ impl<T: Plain, const N: usize, const EACH: usize> Packed<T, N, EACH> {
         requires N > 0 && EACH > 0
     {
         let group = self.group.all
+        same_for_all(starts)
         if starts.len as u64 != group.groups() as u64 { wrong_starts() }
         let from = begin_of(starts, len, group.index, self.count) else { return wrong_starts() }
         let claimed = if on_card() { claim() } else { 0 }
