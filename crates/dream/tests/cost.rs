@@ -37,6 +37,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("apps/dfd/main", LINUX, "--small", 545_800),
     ("apps/djq/main", LINUX, "--small", 737_400),
 ];
+const SHADERS: [(&str, u64); 14] = [("stars", 86), ("gravity", 79), ("life", 156), ("blurred", 68), ("counted", 32), ("mandel", 74), ("meshed", 80), ("lit", 111), ("sprite", 122), ("glowing", 18), ("full", 17), ("marched", 245), ("boxed", 76), ("rounded", 51)];
 const LINUX: &str = "x86_64-linux";
 const BARE: &str = "x86_64-none";
 const BARE_ARM: &str = "aarch64-none";
@@ -198,6 +199,24 @@ fn chains_cost_what_loops_cost() {
     let table = format!("{:<24} {:>17} {:>17}\n{}", "instructions", "per element", "per call", table.join("\n"));
     println!("{table}");
     assert!(rows.iter().all(|r| !r.1), "a chain is wrong or costs more than its loop\n{table}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn shaders_do_not_grow() {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/sizes/shaders.dream");
+    let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "-O"]).arg(program).output().unwrap();
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let said = String::from_utf8(ran.stdout).unwrap();
+    let all: Vec<_> = said.lines().map(|l| l.split_once(' ').unwrap()).map(|(name, orders)| (name, orders.parse::<u64>().unwrap())).collect();
+    assert_eq!(all.iter().map(|x| x.0).collect::<Vec<_>>(), SHADERS.map(|x| x.0));
+    let mut wrong = false;
+    for ((name, orders), (_, budget)) in all.into_iter().zip(SHADERS) {
+        let verdict = if orders > budget { "LARGER" } else if (orders as f64) < budget as f64 * LEAST_OF_BUDGET { "much smaller: lower its budget" } else { "" };
+        println!("{name:<26} {orders:>9} {budget:>9} {verdict}");
+        wrong |= !verdict.is_empty();
+    }
+    assert!(!wrong, "a shader has another number of orders than tests/cost.rs allows");
 }
 
 #[test]

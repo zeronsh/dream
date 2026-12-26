@@ -3157,6 +3157,17 @@ fn card_pow(x: f32, y: f32) -> f32 {
     if x.to_bits() >> 31 == 1 && is_whole && half.trunc() != half { -r } else { r }
 }
 
+fn is_plain(x: f32) -> bool { (x.to_bits() & 0x7fff_ffff) -% 1 < 0x7f7f_ffff }
+
+@cold
+fn card_odd_atan2(y: f32, x: f32) -> f32 {
+    if y != y || x != x { return f32.NAN }
+    if y == 0.0 { return if x.to_bits() >> 31 == 1 { 3.1415927f32.copysign(y) } else { y } }
+    if x.abs() < f32.INFINITY { return 1.5707964f32.copysign(y) }
+    let far = if y.abs() < f32.INFINITY { 0.0f32 } else { 0.7853982 }
+    (if x > 0.0 { far } else { 3.1415927 - far }).copysign(y)
+}
+
 fn card_hypot(x: f32, y: f32) -> f32 {
     if x == f32.INFINITY || y == f32.INFINITY { return f32.INFINITY }
     let (less, more) = if x < y { (x, y) } else { (y, x) }
@@ -3278,14 +3289,7 @@ impl f32 {
     }
     pub fn atan2(self, x: f32) -> f32 {
         if on_card() {
-            if self != self || x != x { return f32.NAN }
-            if self == 0.0 {
-                return if x.to_bits() >> 31 == 1 { 3.1415927f32.copysign(self) } else { self }
-            }
-            if self.abs() == f32.INFINITY && x.abs() == f32.INFINITY {
-                return (if x > 0.0 { 0.7853982f32 } else { 2.3561945 }).copysign(self)
-            }
-            if x == 0.0 { return 1.5707964f32.copysign(self) }
+            if !is_plain(self) || !is_plain(x) { return card_odd_atan2(self, x) }
             return card_call<(f32, f32), f32>("gpu.atan2", (self, x))
         }
         atan2_single(self, x)

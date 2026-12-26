@@ -255,6 +255,7 @@ fn read_by_halves(f: &Function, below: &BitSet) -> BitSet {
             match node.op {
                 Inst::Cast(CastOp::Trunc, ..) => {}
                 Inst::Addr { base, .. } if !below.words.is_empty() => whole.push(base),
+                Inst::Cast(CastOp::SiToFp | CastOp::UiToFp, _, x) if below.contains(x.0 as usize) => {}
                 _ if compares_halves(node, f, below) => {}
                 _ if node.count == 1 && low.contains(node.first.0 as usize) => {}
                 op => f.operands(&op, |v| whole.push(v)),
@@ -316,6 +317,7 @@ impl Halves<'_> {
             Inst::Cmp(cc, x, y) if self.low.contains(x.0 as usize) || self.low.contains(y.0 as usize) => {
                 self.f.insts[i].op = Inst::Cmp(cc.unsigned(), self.half(x, before), self.half(y, before));
             }
+            Inst::Cast(CastOp::SiToFp | CastOp::UiToFp, to, x) if self.low.contains(x.0 as usize) => self.f.insts[i].op = Inst::Cast(CastOp::UiToFp, to, x),
             Inst::Cast(CastOp::Trunc, Type::I32, x) if self.low.contains(x.0 as usize) => self.now[node.first.0 as usize] = x,
             Inst::Cast(_, _, x) if halved && self.f.ty(x) == Type::I32 => self.now[node.first.0 as usize] = x,
             Inst::Cast(op, _, x) if halved => self.f.insts[i].op = Inst::Cast(op, Type::I32, x),
@@ -406,8 +408,61 @@ fn below_a_word(f: &Function, n: &Nest, highest: &[u64]) -> BitSet {
         if let Some(c) = ends_within_a_word(&mut s, l) {
             below.insert(c.0 as usize);
         }
+        for v in counts_below_a_word(&mut s, l, &below) {
+            below.insert(v.0 as usize);
+        }
     }
     below
+}
+
+fn counts_below_a_word(s: &mut Scev, l: LoopId, below: &BitSet) -> Vec<Value> {
+    let f = s.f;
+    let Some(shape) = s.n.shape[l].clone() else { return vec![] };
+    s.focus(l);
+    let mut found = vec![];
+    for (at, _) in &shape.exits {
+        let Term::Br { cond, then, els, .. } = f.blocks[*at].term else { continue };
+        let blocks = &s.n.loops.loops[l].blocks;
+        let stays = [then, els].map(|t| blocks.contains(&t.block));
+        let (count, end) = match f.def_inst(cond) {
+            Some(Inst::Cmp(Cc::Ult, x, y)) if stays == [true, false] => (x, y),
+            Some(Inst::Cmp(Cc::Ugt, x, y)) if stays == [true, false] => (y, x),
+            Some(Inst::Cmp(Cc::Uge, x, y)) if stays == [false, true] => (x, y),
+            Some(Inst::Cmp(Cc::Ule, x, y)) if stays == [false, true] => (y, x),
+            _ => continue,
+        };
+        if f.ty(count) != Type::I64 || !s.n.cfg.dominates(*at, shape.latch) {
+            continue;
+        }
+        let ends = s.poly(end);
+        if !s.n.invariant(l, &ends) || most_left(s, l, end, below) >= WORD {
+            continue;
+        }
+        let is_step = |v: Value, p: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add, x, k)) if x == p && f.as_iconst(k) == Some(1));
+        let params = &f.blocks[shape.header].params;
+        let mut nexts = vec![];
+        f.successors(shape.latch, |t| {
+            if t.block == shape.header {
+                nexts = f.vals[t.args].to_vec();
+            }
+        });
+        let mut firsts = vec![];
+        f.successors(shape.pre, |t| {
+            if t.block == shape.header {
+                firsts = f.vals[t.args].to_vec();
+            }
+        });
+        let Some(k) = (0..params.len().min(nexts.len()).min(firsts.len())).find(|k| is_step(nexts[*k], params[*k]) && [params[*k], nexts[*k]].contains(&count)) else { continue };
+        if f.as_iconst(firsts[k]).is_some_and(|k| (0..WORD as i64 - 1).contains(&k)) {
+            found.extend([params[k], cond]);
+            let Def::Inst(i, _) = f.values[nexts[k]].def else { unreachable!() };
+            let is_behind = |b: &Block| f.blocks[*b].insts.contains(&i) && b != at && s.n.cfg.dominates(*at, *b);
+            if count == nexts[k] || blocks.iter().any(is_behind) {
+                found.push(nexts[k]);
+            }
+        }
+    }
+    found
 }
 
 fn stays_below(s: &mut Scev, b: Block, known: &mut Option<Vec<Fact>>, below: &BitSet, v: Value) -> bool {
@@ -437,19 +492,23 @@ fn ends_within_a_word(s: &mut Scev, l: LoopId) -> Option<Value> {
         _ => None,
     };
     let range = s.poly_range(&left, false);
-    let most = alone.map_or(range.1, |v| most_left(s, l, v));
+    let most = alone.map_or(range.1, |v| most_left(s, l, v, &BitSet::new(0)));
     let whole = left.divisible(step) || alone.is_some_and(|v| multiple(s.f, v, step));
     let runs = range.0 > 0 || s.prove(l, Cc::Ne, &left, &Poly::konst(0)) || alone.is_some_and(|v| some_left(s, l, v));
     (s.n.invariant(l, &end) && s.n.invariant(l, &start) && whole && runs && most <= WORD).then_some(cond)
 }
 
-fn most_left(s: &mut Scev, l: LoopId, v: Value) -> i128 {
-    let whole = s.range(v, false).1;
+fn most_left(s: &mut Scev, l: LoopId, v: Value, below: &BitSet) -> i128 {
+    let most = |s: &mut Scev, v: Value| {
+        let range = s.range(v, false).1;
+        if below.contains(v.0 as usize) { range.min(WORD - 1) } else { range }
+    };
+    let whole = most(s, v);
     match s.f.def_inst(v) {
-        Some(Inst::Bin(BinOp::And, x, _)) => whole.min(most_left(s, l, x)),
+        Some(Inst::Bin(BinOp::And, x, _)) => whole.min(most_left(s, l, x, below)),
         Some(Inst::Bin(BinOp::Sub, x, y)) => {
             let (from, to) = (s.poly(y), s.poly(x));
-            if s.prove(l, Cc::Ule, &from, &to) { whole.min(s.range(x, false).1) } else { whole }
+            if s.prove(l, Cc::Ule, &from, &to) { whole.min(most(s, x)) } else { whole }
         }
         _ => whole,
     }

@@ -362,7 +362,7 @@ impl Promoter<'_> {
             }
         }
         for c in &self.copies {
-            let most = if c.dst.is_none() { MAX_CELLS_STORED } else { MAX_CELLS_PER_COPY };
+            let most = if c.dst.is_none() || self.f.attrs.near && c.src.is_some() { MAX_CELLS_STORED } else { MAX_CELLS_PER_COPY };
             for (s, lo) in [c.dst, c.src].into_iter().flatten() {
                 let hi = lo + c.len;
                 let r = &regions[s.0 as usize];

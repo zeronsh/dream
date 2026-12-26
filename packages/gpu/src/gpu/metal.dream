@@ -581,6 +581,18 @@ fn end_of(sent: usize)
     if work.status() < COMPLETED { work.waitUntilCompleted() }
 }
 
+fn measure(core: usize, wanted: bool) { change(core, |mut c| c.is_timed = wanted) }
+
+@only_with(measure)
+fn read_time(core: usize, i: usize, sent: usize)
+    needs Foreign
+{
+    if !look(core).slots[i].is_timed { return }
+    let work = object<MTLCommandBuffer>(sent)
+    let took = ((work.GPUEndTime() - work.GPUStartTime()) * 1e9) as i64
+    change(core, |mut c| c.took = Some(took))
+}
+
 fn finish(core: usize, i: usize)
     needs Foreign
 {
@@ -588,11 +600,7 @@ fn finish(core: usize, i: usize)
     if sent == 0 { return }
     end_of(before)
     end_of(sent)
-    if look(core).slots[i].is_timed {
-        let work = object<MTLCommandBuffer>(sent)
-        let took = ((work.GPUEndTime() - work.GPUStartTime()) * 1e9) as i64
-        change(core, |mut c| c.took = Some(took))
-    }
+    read_time(core, i, sent)
     drop_object(before)
     drop_object(sent)
     change(core, |mut c| {
@@ -603,6 +611,16 @@ fn finish(core: usize, i: usize)
     check_troubles(core, i)
 }
 
+fn make_troubles(core: usize, slot: usize)
+    needs Foreign
+{
+    if look(core).slots[slot].troubles != 0 { return }
+    let made = new_chunk(core, WATCHED * 16)
+    for i in 0..WATCHED * 4 { put_word(made.at + i * 4, 0) }
+    change(core, |mut c| c.slots[slot].troubles = made.object)
+}
+
+@only_with(make_troubles)
 fn check_troubles(core: usize, i: usize)
     needs Foreign
 {
@@ -697,6 +715,7 @@ fn copying(core: usize) -> view MTLBlitCommandEncoder
     object<MTLBlitCommandEncoder>(look(core).copier)
 }
 
+@only_with(uploading)
 fn end_copying(core: usize)
     needs Foreign
 {
@@ -707,6 +726,7 @@ fn end_copying(core: usize)
     change(core, |mut c| c.copier = 0)
 }
 
+@only_with(uploading)
 fn finish_uploads(core: usize)
     needs Foreign
 {
@@ -724,6 +744,7 @@ fn finish_uploads(core: usize)
     })
 }
 
+@only_with(uploading)
 fn send_uploads(core: usize, slot: usize)
     needs Foreign
 {
@@ -924,9 +945,10 @@ impl Gpu {
             free(at.cast<u8>())
         }
         change(core, |mut c| {
-            c.heap.release()
-            let alive = c.alive
-            c = Core { device: 0, queue: 0, alive }
+            c.device = 0
+            c.queue = 0
+            c.made = None
+            c.stage = Chunk {}
         })
         is_closed(core)
         queue.release()
@@ -1058,7 +1080,7 @@ impl Gpu {
         let size = size_of<T>()
         fill(self.core, buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
     }
-    pub fn times(self, wanted: bool) { change(self.core, |mut c| c.is_timed = wanted) }
+    pub fn times(self, wanted: bool) { measure(self.core, wanted) }
     pub fn last_time(self) -> Duration? { look(self.core).took.map(|nanos| Duration { nanos }) }
     pub fn texture(
         self,
@@ -1353,11 +1375,7 @@ impl Commands {
         needs Foreign
     {
         let (core, slot) = (self.gpu.core, self.slot)
-        if look(core).slots[slot].troubles == 0 {
-            let made = new_chunk(core, WATCHED * 16)
-            for i in 0..WATCHED * 4 { put_word(made.at + i * 4, 0) }
-            change(core, |mut c| c.slots[slot].troubles = made.object)
-        }
+        make_troubles(core, slot)
         let troubles = object<MTLBuffer>(look(core).slots[slot].troubles)
         let key = shader.key()
         let count = look(core).slots[slot].watches

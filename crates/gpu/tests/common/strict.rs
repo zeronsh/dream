@@ -498,17 +498,17 @@ impl<'a> Code<'a> {
             let x = of(2);
             lane(&|k| Ok((f(x.w[k])?, all(x.no[k] != 0))))
         };
-        let carried = |f: &dyn Fn(u32, u32) -> u32| {
-            let (x, y) = (of(2), of(3));
+        let real = f32::from_bits;
+        let floats = |f: &dyn Fn(f32, f32) -> f32| two(&|x, y| Ok(plain(f(real(x), real(y)))));
+        let asks = |f: &dyn Fn(u32, u32) -> bool| two(&|x, y| Ok(f(x, y) as u32));
+        let asks_floats = |f: &dyn Fn(f32, f32) -> bool| two(&|x, y| Ok(f(real(x), real(y)) as u32));
+        let sums = |f: &dyn Fn(u32, u32) -> u32, last: usize| {
+            let (x, y) = (of(2), of(last));
             lane(&|k| {
                 let no = x.no[k] | y.no[k];
                 Ok((f(x.w[k], y.w[k]), no | no.wrapping_neg()))
             })
         };
-        let real = f32::from_bits;
-        let floats = |f: &dyn Fn(f32, f32) -> f32| two(&|x, y| Ok(plain(f(real(x), real(y)))));
-        let asks = |f: &dyn Fn(u32, u32) -> bool| two(&|x, y| Ok(f(x, y) as u32));
-        let asks_floats = |f: &dyn Fn(f32, f32) -> bool| two(&|x, y| Ok(f(real(x), real(y)) as u32));
         let shift = |f: &dyn Fn(u32, u32) -> u32| {
             let (x, y) = (of(2), of(3));
             lane(&|k| {
@@ -522,8 +522,9 @@ impl<'a> Code<'a> {
         match op {
             80 => {
                 let mut v = V::default();
-                for (at, x) in a[2..].iter().enumerate() {
-                    (v.w[at], v.no[at]) = (vals[*x as usize].w[0], vals[*x as usize].no[0]);
+                let parts = a[2..].iter().flat_map(|x| (0..self.lanes_of_value(*x)).map(|k| (vals[*x as usize].w[k], vals[*x as usize].no[k])));
+                for (at, part) in parts.enumerate() {
+                    (v.w[at], v.no[at]) = part;
                 }
                 Ok(v)
             }
@@ -550,13 +551,13 @@ impl<'a> Code<'a> {
             111 => one(&|x| Ok((x as i32 as f32).to_bits())),
             112 => one(&|x| Ok((x as f32).to_bits())),
             124 | 83 => Ok(of(2)),
-            126 => one(&|x| Ok(x.wrapping_neg())),
+            126 => sums(&|x, _| x.wrapping_neg(), 2),
             127 => one(&|x| Ok(x ^ 1 << 31)),
-            128 => carried(&|x, y| x.wrapping_add(y)),
+            128 => sums(&u32::wrapping_add, 3),
             129 => floats(&|x, y| x + y),
-            130 => carried(&|x, y| x.wrapping_sub(y)),
+            130 => sums(&u32::wrapping_sub, 3),
             131 => floats(&|x, y| x - y),
-            132 => carried(&|x, y| x.wrapping_mul(y)),
+            132 => sums(&u32::wrapping_mul, 3),
             133 => floats(&|x, y| x * y),
             134 | 137 => {
                 if (0..n).any(|k| of(3).no[k] != 0) {
@@ -734,8 +735,16 @@ impl<'a> Code<'a> {
                     (x as i32).max(y as i32).min(z as i32) as u32
                 }
                 50 => plain(r.mul_add(s, t)),
-                73 => if x == 0 { u32::MAX } else { x.trailing_zeros() },
-                75 => if x == 0 { u32::MAX } else { 31 - x.leading_zeros() },
+                73 => {
+                    let open = of(0).no[k];
+                    no &= (x & !open).trailing_zeros() > open.trailing_zeros();
+                    if x == 0 { u32::MAX } else { x.trailing_zeros() }
+                }
+                75 => {
+                    let open = of(0).no[k];
+                    no &= (x & !open).leading_zeros() > open.leading_zeros();
+                    if x == 0 { u32::MAX } else { 31 - x.leading_zeros() }
+                }
                 79 => plain(least(r, s)),
                 80 => plain(most(r, s)),
                 81 => {

@@ -1,16 +1,16 @@
+use crate::known::is_a_word;
 use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::{At, Shape};
 use crate::past::heads_that_may_begin_at_the_last_numbers;
 use crate::tree::{Cond, Step};
 use dream_base::FxHashMap;
-use dream_ir::floats;
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Function, Inst, InstId, RmwOp, Term, Type, UnOp, Value};
 
 type Id = u32;
 
-
-mod op {
+pub(crate) mod op {
+    pub const UNDEF: u16 = 1;
     pub const EXTENSION: u16 = 10;
     pub const EXT_INST_IMPORT: u16 = 11;
     pub const EXT_INST: u16 = 12;
@@ -43,8 +43,10 @@ mod op {
     pub const ACCESS_CHAIN: u16 = 65;
     pub const DECORATE: u16 = 71;
     pub const MEMBER_DECORATE: u16 = 72;
+    pub const VECTOR_SHUFFLE: u16 = 79;
     pub const COMPOSITE_CONSTRUCT: u16 = 80;
     pub const COMPOSITE_EXTRACT: u16 = 81;
+    pub const COPY: u16 = 83;
     pub const SAMPLED_IMAGE: u16 = 86;
     pub const IMAGE_SAMPLE_EXPLICIT_LOD: u16 = 88;
     pub const IMAGE_COMPARE_EXPLICIT_LOD: u16 = 90;
@@ -68,6 +70,7 @@ mod op {
     pub const S_DIV: u16 = 135;
     pub const F_DIV: u16 = 136;
     pub const U_MOD: u16 = 137;
+    pub const VECTOR_TIMES_SCALAR: u16 = 142;
     pub const U_MUL_EXTENDED: u16 = 151;
     pub const S_MUL_EXTENDED: u16 = 152;
     pub const LOGICAL_EQUAL: u16 = 164;
@@ -125,7 +128,7 @@ mod op {
     pub const UNREACHABLE: u16 = 255;
 }
 
-mod ext {
+pub(crate) mod ext {
     pub const ROUND_EVEN: u32 = 2;
     pub const TRUNC: u32 = 3;
     pub const F_ABS: u32 = 4;
@@ -252,7 +255,7 @@ struct Writer<'a> {
     stay_loops: Vec<Block>,
 }
 
-fn put(to: &mut Vec<u32>, op: u16, words: &[u32]) {
+pub(crate) fn put(to: &mut Vec<u32>, op: u16, words: &[u32]) {
     to.push((words.len() as u32 + 1) << 16 | op as u32);
     to.extend_from_slice(words);
 }
@@ -331,7 +334,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     put(&mut all, op::EXT_INST_IMPORT, &lib);
     put(&mut all, op::MEMORY_MODEL, &[0, 1]);
     let model = match s.face.stage {
-        Stage::Kernel(_) => 5,
+        Stage::Kernel(_) | Stage::Own => 5,
         Stage::Vertex => 0,
         Stage::Fragment => 4,
     };
@@ -347,7 +350,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
                 put(&mut all, op::EXECUTION_MODE, &[main, 9]);
             }
         }
-        Stage::Vertex => {}
+        Stage::Vertex | Stage::Own => {}
     }
     if v.keeps_nan {
         put(&mut all, op::EXECUTION_MODE, &[main, MODE_KEEPS_NAN, 32]);
@@ -358,7 +361,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     all.extend(&w.out.variables);
     all.extend(&w.out.code);
     put(&mut all, op::FUNCTION_END, &[]);
-    Ok(all)
+    Ok(crate::slim::slim(all))
 }
 
 impl Writer<'_> {
@@ -544,7 +547,7 @@ impl Writer<'_> {
         match s.face.stage {
             Stage::Vertex => self.position = self.face(CLASS_OUTPUT, four, DECORATE_BUILTIN, BUILTIN_POSITION),
             Stage::Fragment => self.color = self.face(CLASS_OUTPUT, four, DECORATE_LOCATION, 0),
-            Stage::Kernel(_) => {}
+            Stage::Kernel(_) | Stage::Own => {}
         }
     }
 
@@ -665,7 +668,7 @@ impl Writer<'_> {
                         self.make(op::LOAD, ty, &[at])
                     }
                 }
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } => 0,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } | Input::Own(_) => 0,
             };
             self.ids[v.0 as usize] = id;
         }
@@ -779,7 +782,7 @@ impl Writer<'_> {
         };
         _ = real;
         match s.face.stage {
-            Stage::Kernel(_) => {}
+            Stage::Kernel(_) | Stage::Own => {}
             Stage::Vertex => {
                 let all: Vec<Id> = (0..4).map(|k| find(self, Output::Position(k), Type::F32)).collect();
                 let at = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
@@ -1363,10 +1366,7 @@ impl Writer<'_> {
         let mut fits = 0;
         for (v, x, signed) in all {
             self.whole_already.push(v);
-            let is_proven = {
-                let reach = floats::span(s.f, x);
-                reach.holds(signed, 31) && (signed || reach.lo >= -0.5)
-            };
+            let is_proven = is_a_word(s.f, x, signed);
             let mut x = self.value(x)?;
             if is_proven {
                 let r = self.make(if signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[x]);

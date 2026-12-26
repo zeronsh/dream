@@ -44,8 +44,9 @@ impl Picture {
     @inline
     pub fn texel(self, x: u32, y: u32) -> [f32; 4] {
         let size = self.size()
-        if x >= size[0] || y >= size[1] { return [0.0; 4] }
-        card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place(), x, y))
+        let (u, v) = (min(x, size[0] -% 1), min(y, size[1] -% 1))
+        let color = card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place(), u, v))
+        if u == x && v == y { color } else { [0.0; 4] }
     }
     @inline
     pub fn size(self) -> [u32; 2] {
@@ -78,31 +79,27 @@ impl Shadow {
 pub struct Spot { x: u32, y: u32, width: u32, height: u32 }
 
 @sealed
-@shared
-pub struct Draws { words: Own<[u32]> }
+pub struct Draws { words: Atomics<u32> }
 
 @raw
 pub const WORDS_OF_DRAW: usize = 5
 
 impl Draws {
     @inline
-    pub fn len(self) -> u32 { (self.words.all.len / WORDS_OF_DRAW) as u32 }
+    pub fn len(self) -> u32 { (self.words.len / WORDS_OF_DRAW) as u32 }
     @inline
     @checked
     pub fn take(self, mesh: u32) -> u32
-        requires (mesh as usize) * WORDS_OF_DRAW + 1 < self.words.all.len
+        requires (mesh as usize) * WORDS_OF_DRAW + 1 < self.words.len
     {
-        atomic_change<u32, 0, 0>(
-            slice_ptr(self.words.all).add(mesh as usize * WORDS_OF_DRAW + 1),
-            1
-        )
+        self.words.at(mesh as usize * WORDS_OF_DRAW + 1).add(1, Relaxed)
     }
 }
 
 @internal
 @inline
 pub fn draws_at(room: Room<u32>, len: u32) -> Draws from room {
-    Draws { words: Own { all: all_of(room, len) } }
+    Draws { words: shared(room, len) }
 }
 
 @internal

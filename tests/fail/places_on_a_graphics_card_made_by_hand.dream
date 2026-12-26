@@ -1,4 +1,4 @@
-use std.shader.{Colors, Held, Picture, Place, Points, Room, Run, Shader}
+use std.shader.{Canvas, Colors, Draws, Held, Picture, Place, Points, Room, Run, Shader, Shadow}
 use std.shader
 
 struct Fake { all: [f32] }
@@ -16,16 +16,22 @@ fn moved(place: Place) -> Place {
     other
 }
 
-fn picture(x: Picture) -> Picture { Picture { .. x } }
+fn picture(x: Picture) -> Picture { Picture { ..x } }
 
-fn room(x: Room<f32>) -> Room<f32> { Room { .. x } }
+fn shadow(x: Shadow) -> Shadow { Shadow { ..x } }
 
-fn run(x: Run<u32>) -> Run<u32> { Run { count: 1000000, .. x } }
+fn canvas(x: Canvas) -> Canvas { Canvas { width: 1 << 14, ..x } }
 
-fn points(x: Points<f32, u32>) -> Points<f32, u32> { Points { .. x } }
+fn draws(x: Draws) -> Draws { Draws { ..x } }
 
-fn colors(x: Colors<f32, u32>) -> Colors<f32, u32> { Colors { .. x } }
+fn room(x: Room<f32>) -> Room<f32> { Room { ..x } }
 
-fn code(x: Shader) -> Shader { Shader { group: 1, .. x } }
+fn run(x: Run<u32>) -> Run<u32> { Run { count: 1000000, ..x } }
+
+fn points(x: Points<f32, u32>) -> Points<f32, u32> { Points { ..x } }
+
+fn colors(x: Colors<f32, u32>) -> Colors<f32, u32> { Colors { ..x } }
+
+fn code(x: Shader) -> Shader { Shader { group: 1, ..x } }
 
 fn main() {}

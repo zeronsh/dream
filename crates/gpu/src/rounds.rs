@@ -16,6 +16,13 @@ pub struct Round {
     pub up: Up,
     pub first: Option<Value>,
     pub is_whole: bool,
+    pub last: Option<Last>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Last {
+    pub asked: Value,
+    pub next: Option<Value>,
 }
 
 const LAST: u32 = u32::MAX;
@@ -77,13 +84,18 @@ fn round(s: &Shader, cfg: &Cfg, l: &Loop) -> Option<Round> {
             let is_first = b == head && x == index && matches!(f.def_inst(cond), Some(Inst::Cmp(..)));
             let is_plain = is_first && out.args.is_empty() && is_bare(s, l, head);
             let made = match limit {
-                Some(until) if is_plain && up == Up::Double => Round { index, until, up, first: Some(cond), is_whole: is_shown_alone(s, head) },
+                Some(until) if is_plain && up == Up::Double => Round { index, until, up, first: Some(cond), is_whole: is_shown_alone(s, head), last: None },
                 _ if up == Up::Double => continue,
-                Some(until) if is_plain => Round { index, until, up, first: Some(cond), is_whole: is_shown_alone(s, head) },
-                Some(until) if x != index && init.is_some_and(|i| i < until) => Round { index, until, up, first: None, is_whole: false },
-                Some(_) if x == index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false },
-                None if is_plain => Round { index, until: LAST, up, first: Some(cond), is_whole: false },
-                _ if x != index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false },
+                Some(until) if is_plain => Round { index, until, up, first: Some(cond), is_whole: is_shown_alone(s, head), last: None },
+                Some(until) if x != index && init.is_some_and(|i| i < until) => {
+                    let is_last = again.len() == 1 && ends_alone(f, l, b, head) && out.args.is_empty() && matches!(f.def_inst(cond), Some(Inst::Cmp(..)));
+                    let is_left = is_last && f.blocks[head].params.iter().all(|p| !is_read_after(s, cfg, l, *p));
+                    let next = (uses(f, x) == 2).then_some(x);
+                    Round { index, until, up, first: None, is_whole: false, last: is_left.then_some(Last { asked: cond, next }) }
+                }
+                Some(_) if x == index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false, last: None },
+                None if is_plain => Round { index, until: LAST, up, first: Some(cond), is_whole: false, last: None },
+                _ if x != index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false, last: None },
                 _ => continue,
             };
             if found.is_none_or(|r: Round| r.until == LAST && made.until != LAST) {
@@ -92,6 +104,21 @@ fn round(s: &Shader, cfg: &Cfg, l: &Loop) -> Option<Round> {
         }
     }
     found.filter(|r| !is_read_after(s, cfg, l, r.index))
+}
+
+fn ends_alone(f: &Function, l: &Loop, b: Block, head: Block) -> bool {
+    let Term::Br { then, els, .. } = f.blocks[b].term else { return false };
+    [then.block, els.block].into_iter().filter(|t| l.blocks.contains(t)).all(|t| f.blocks[t].insts.is_empty() && matches!(f.blocks[t].term, Term::Jump(t) if t.block == head))
+}
+
+fn uses(f: &Function, wanted: Value) -> u32 {
+    let mut n = 0;
+    for b in f.blocks.ids() {
+        let mut look = |v: Value| n += (v == wanted) as u32;
+        f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut look));
+        f.term_operands(&f.blocks[b].term, &mut look);
+    }
+    n
 }
 
 fn below(f: &Function, cond: Value, holds: bool) -> Vec<(Value, Value, u32)> {

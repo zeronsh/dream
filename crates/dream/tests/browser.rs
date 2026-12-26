@@ -71,6 +71,11 @@ fn functions_of_dream_run_on_the_card_as_on_the_processor() {
 }
 
 #[test]
+fn a_shader_is_written_as_a_person_writes_it() {
+    says("plain", "told");
+}
+
+#[test]
 fn the_gpu_draws_what_kernels_count_and_reads_its_depths() {
     says("meshes", "drawn");
 }

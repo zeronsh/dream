@@ -1,6 +1,7 @@
 mod common;
 use std::io::Write;
 use common::{Engine, can_run, elements_fill_words, has_floats, run_on, singled, tamed, Way};
+use dream_gpu::{Code, Target, Tongue};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
 use dream_ir::verify;
@@ -119,6 +120,31 @@ fn programs_in_chrome() {
 #[test]
 fn kernels_in_chrome() {
     in_chrome(Campaign::kernels(first(), count(40)), Way::Optimized);
+}
+const NESTED_DEEP: [u64; 5] = [70021, 70524, 1500161, 1500202, 1500346];
+const TOO_LONG_FOR_SWIFTSHADER: u64 = 1500202;
+
+#[test]
+fn kernels_that_nested_deep_run_in_chrome() {
+    for seed in NESTED_DEEP.into_iter().filter(|s| *s != TOO_LONG_FOR_SWIFTSHADER) {
+        in_chrome(Campaign::kernels(seed, 1), Way::Optimized);
+    }
+}
+#[test]
+fn kernels_do_not_nest_deeper_than_browsers_take() {
+    const MOST: i32 = 16;
+    for seed in NESTED_DEEP {
+        let c = fitted(Engine::Chrome, &Campaign::kernels(seed, 1).case(seed));
+        let ready = common::prepared(&c.module, c.entry, false, Way::Optimized).unwrap().ready;
+        let Code::Text(text) = ready.write(&common::interface(&ready), "shader", &Target::Text(Tongue::Wgsl)).unwrap() else { unreachable!() };
+        let (mut open, mut most) = (0, 0);
+        for c in text.chars() {
+            open += (c == '{') as i32 - (c == '}') as i32;
+            most = most.max(open);
+        }
+        println!("{seed}: {most} deep");
+        assert!(most < MOST, "seed {seed} nests {most} deep");
+    }
 }
 #[test]
 fn edges_in_chrome() {

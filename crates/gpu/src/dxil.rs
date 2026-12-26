@@ -152,7 +152,7 @@ impl Writer<'_> {
         let seat = |l: &Seat| Element { name: "TEXCOORD", index: l.location, kind: 0, ty: l.ty, row: l.location + 1, parts: l.parts, mode: if l.ty == Type::F32 { 2 } else { 1 }, used: 0 };
         let one = |name, kind, ty, row, parts, mode| Element { name, index: 0, kind, ty, row, parts, mode, used: 0 };
         match s.face.stage {
-            Stage::Kernel(_) => {}
+            Stage::Kernel(_) | Stage::Own => {}
             Stage::Vertex => {
                 if s.takes(Input::Vertex) {
                     self.taken.push(one("SV_VertexID", 1, Type::I32, 0, 1, 0));
@@ -415,7 +415,7 @@ impl Writer<'_> {
                 }
                 Input::Pixel(k) => self.taken("SV_Position", 0, k),
                 Input::Seen { location, part } => self.taken("TEXCOORD", location, part),
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } | Input::Column | Input::Row => continue,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } | Input::Column | Input::Row | Input::Own(_) => continue,
             };
             self.ids[v.0 as usize] = Some(id);
         }
@@ -1117,7 +1117,7 @@ impl Writer<'_> {
             k.and_then(|k| values.get(k).copied()).unwrap_or_else(|| if ty == Type::F32 { w.m.number(0) } else { w.m.word(0) })
         };
         match s.face.stage {
-            Stage::Kernel(_) => {}
+            Stage::Kernel(_) | Stage::Own => {}
             Stage::Vertex => {
                 for k in 0..4 {
                     let v = find(self, Output::Position(k), Type::F32);
@@ -1164,7 +1164,7 @@ impl Writer<'_> {
         let (kind, letters) = match s.face.stage {
             Stage::Fragment => (0u32, "ps"),
             Stage::Vertex => (1, "vs"),
-            Stage::Kernel(_) => (5, "cs"),
+            Stage::Kernel(_) | Stage::Own => (5, "cs"),
         };
         let word = self.m.int(32);
         let has_raw = self.bound.iter().any(|b| b.shape == RAW);

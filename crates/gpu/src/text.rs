@@ -28,17 +28,15 @@ struct Writer<'a> {
     out: String,
     names: Vec<u32>,
     lanes: FxHashMap<Value, (Value, u8, u8)>,
-    needs_product: bool,
-    needs_odd: bool,
     needs_never: bool,
-    needs_quotients: bool,
+    helps: Helps,
     takes_halves: bool,
     puts_bytes: bool,
-    turns: Vec<&'static str>,
     hides_numbers: bool,
     depth: usize,
     rounds: FxHashMap<Block, Round>,
     counted: Vec<Value>,
+    unsaid: Vec<Value>,
     alike: Alike,
     is_anew: bool,
     is_apart: bool,
@@ -58,7 +56,28 @@ pub fn repeats(op: &Inst) -> bool {
     matches!(op, Inst::Bin(BinOp::FMin | BinOp::FMax | BinOp::Rotl | BinOp::Rotr | BinOp::SRem, ..) | Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) | Inst::CmpXchg(..))
 }
 
-pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
+#[derive(Clone, Copy, Default)]
+pub struct Helps {
+    product: bool,
+    odd: bool,
+    quotients: bool,
+    turns: [bool; 3],
+}
+
+const TURNS: [&str; 3] = ["sin", "cos", "tan"];
+
+impl Helps {
+    pub fn join(&mut self, o: Helps) {
+        self.product |= o.product;
+        self.odd |= o.odd;
+        self.quotients |= o.quotients;
+        for (own, other) in self.turns.iter_mut().zip(o.turns) {
+            *own |= other;
+        }
+    }
+}
+
+fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
     let mut names = vec![u32::MAX; s.f.values.len()];
     let mut next = 0;
     for v in s.f.values.ids() {
@@ -67,13 +86,35 @@ pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
             next += 1;
         }
     }
-    let mut w = Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, needs_product: false, needs_odd: false, turns: vec![], needs_never: false, needs_quotients: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
+    Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } }
+}
+
+pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps)) -> Result<String, Refusal> {
+    let mut w = writer(s, to);
     w.body()?;
     let body = std::mem::take(&mut w.out);
-    w.head(name);
+    w.helps.join(own.1);
+    w.head(name, &own.0);
     w.out.push_str(&body);
     w.out.push_str("}\n");
     Ok(w.out)
+}
+
+pub fn print_own(s: &Shader, to: Tongue, name: &str) -> Result<(String, Helps), Refusal> {
+    let mut w = writer(s, to);
+    w.body()?;
+    if w.needs_never || w.needs_group || !w.alike.told_apart.is_empty() || !s.homes.is_empty() {
+        return Err(Refusal { message: "is no function of its own".into(), span: dream_base::Span::NONE });
+    }
+    let taken: Vec<String> = s.f.sig.params.iter().enumerate().map(|(k, p)| if to == Wgsl { format!("a{k}: {}", w.ty(p.ty)) } else { format!("{} a{k}", w.ty(p.ty)) }).collect();
+    let rets = &s.f.sig.rets;
+    let given = if rets.len() == 1 { w.ty(rets[0]).to_string() } else { vector(to, rets[0], rets.len() as u8) };
+    let taken = taken.join(", ");
+    let mut out = if to == Wgsl { format!("fn {name}({taken}) -> {given} {{\n") } else { format!("static {given} {name}({taken}) {{\n") };
+    w.rooms(&mut out);
+    out.push_str(&w.out);
+    out.push_str("}\n");
+    Ok((out, w.helps))
 }
 
 fn carried_together(s: &Shader) -> FxHashMap<Value, (Value, u8, u8)> {
@@ -163,7 +204,7 @@ impl Writer<'_> {
         out
     }
 
-    fn head(&mut self, name: &str) {
+    fn head(&mut self, name: &str, own: &str) {
         let s = self.s;
         let mut out = String::new();
         let o = &mut out;
@@ -179,7 +220,7 @@ impl Writer<'_> {
         let pixel = is_told || (0..4).any(|k| has(Input::Pixel(k)));
         if to == Metal {
             o.push_str("#include <metal_stdlib>\nusing namespace metal;\n");
-            if self.needs_quotients {
+            if self.helps.quotients {
                 o.push_str(halves::QUOTIENTS);
             }
         }
@@ -198,16 +239,17 @@ impl Writer<'_> {
         if to == Wgsl && s.f.insts.ids().any(|i| matches!(s.called(&s.f.insts[i].op), Some("dfdx" | "dfdy"))) {
             o.insert_str(0, "diagnostic(off, derivative_uniformity);\n");
         }
-        if self.needs_odd && to == Wgsl {
+        if self.helps.odd && to == Wgsl {
             o.push_str("var<private> odd: u32 = 2139095040u;\n");
         }
-        if self.needs_product && to == Wgsl {
+        if self.helps.product && to == Wgsl {
             o.push_str("fn high(a: u32, b: u32) -> u32 {\n  let p = (a & 65535u) * (b & 65535u);\n  let q = (a >> 16u) * (b & 65535u) + (p >> 16u);\n  let r = (a & 65535u) * (b >> 16u) + (q & 65535u);\n  return (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u);\n}\n");
             o.push_str("fn signed_high(a: u32, b: u32) -> u32 {\n  return high(a, b) - select(0u, b, (a >> 31u) != 0u) - select(0u, a, (b >> 31u) != 0u);\n}\n");
         }
-        for turn in &self.turns {
+        for (turn, _) in TURNS.iter().zip(self.helps.turns).filter(|(_, is_used)| *is_used) {
             _ = writeln!(o, "static inline float {turn}_of(float x) {{ return abs(x) < INFINITY ? {turn}(x) : NAN; }}");
         }
+        o.push_str(own);
         if to == Wgsl {
             o.push_str(&self.samplers());
         }
@@ -290,7 +332,7 @@ impl Writer<'_> {
         let place_metal = |l: u32, flat: bool| format!("TYPE NAME [[user(l{l}){}]];", if flat { ", flat" } else { "" });
         let place: &dyn Fn(u32, bool) -> String = if to == Wgsl { &place_wgsl } else { &place_metal };
         match s.face.stage {
-            Stage::Kernel(_) => {}
+            Stage::Kernel(_) | Stage::Own => {}
             Stage::Vertex => {
                 o.push_str(if to == Wgsl { "struct Out {\n  @builtin(position) at: vec4<f32>,\n" } else { "struct Out {\n  float4 at [[position]];\n" });
                 seen(&s.seen_out, o, place);
@@ -341,6 +383,7 @@ impl Writer<'_> {
                 }
                 _ = writeln!(o, "kernel void {name_of}({entry}) {{");
             }
+            (_, Stage::Own) => {}
             (Wgsl, Stage::Vertex) => _ = writeln!(o, "@vertex\nfn {name_of}({entry}) -> Out {{"),
             (Metal, Stage::Vertex) => _ = writeln!(o, "vertex Out {name_of}({entry}) {{"),
             (Wgsl, Stage::Fragment) => _ = writeln!(o, "@fragment\nfn {name_of}({entry}) -> @location(0) vec4<f32> {{"),
@@ -363,6 +406,12 @@ impl Writer<'_> {
                 };
             }
         }
+        self.rooms(o);
+        self.out = out;
+    }
+
+    fn rooms(&self, o: &mut String) {
+        let (s, to) = (self.s, self.to);
         for v in s.f.values.ids().filter(|v| matches!(s.how[*v], How::Kept | How::Param) && !self.counted.contains(v)) {
             let k = self.names[v.0 as usize];
             let t = match self.lanes.get(&v) {
@@ -381,7 +430,6 @@ impl Writer<'_> {
                 Metal => writeln!(o, "  uint way{k};"),
             };
         }
-        self.out = out;
     }
 
     fn number(&mut self, bits: u32, constant: bool) -> String {
@@ -403,7 +451,7 @@ impl Writer<'_> {
             Metal => format!("as_type<float>({bits}u)"),
             Wgsl if constant => unreachable!("a table of numbers holds {bits:x}"),
             Wgsl => {
-                self.needs_odd = true;
+                self.helps.odd = true;
                 format!("bitcast<f32>(odd ^ {}u)", bits ^ 0x7f80_0000)
             }
         }
@@ -435,7 +483,14 @@ impl Writer<'_> {
                         let never = self.never();
                         self.line(&format!("  if {never} {{ break; }}"));
                     }
-                    self.inner(&inner[left..])?;
+                    match self.asked_last(inner, &r) {
+                        Some((k, next)) if k >= left => {
+                            self.unsaid.extend(next);
+                            self.inner(&inner[left..k])?;
+                            self.inner(&inner[k + 1..])?;
+                        }
+                        _ => self.inner(&inner[left..])?,
+                    }
                     self.line("}");
                 }
                 Step::Run(b) => {
@@ -517,6 +572,18 @@ impl Writer<'_> {
         let k = inner.iter().skip(1).position(|s| !matches!(s, Step::Give(b) if self.s.moves(*b).is_empty()))? + 1;
         matches!(&inner[k], Step::If(Cond::Is(c) | Cond::Not(c), yes, no) if r.first == Some(*c) && no.is_empty() && yes[..] == [Step::Leave]).then_some(k)
     }
+    fn asked_last(&self, inner: &[Step], r: &Round) -> Option<(usize, Option<Value>)> {
+        let last = r.last?;
+        let is_quiet = |s: &Step| matches!(s, Step::Give(b) if self.s.moves(*b).is_empty());
+        let k = inner.iter().position(|s| match s {
+            Step::If(Cond::Is(c) | Cond::Not(c), yes, no) if *c == last.asked && !self.alike.told_apart.contains(c) => {
+                let all = [yes, no].map(|x| x.iter().filter(|s| !is_quiet(s)).collect::<Vec<_>>());
+                matches!(&all, [a, b] if a.is_empty() && b[..] == [&Step::Leave] || b.is_empty() && a[..] == [&Step::Leave])
+            }
+            _ => false,
+        })?;
+        inner[k + 1..].iter().all(|s| matches!(s, Step::Give(_)) || matches!(s, Step::Run(b) if self.s.f.blocks[*b].insts.is_empty())).then_some((k, last.next))
+    }
     fn round(&self, steps: &[Step], at: usize) -> Option<Round> {
         let Some(Step::Loop(inner)) = steps.get(at) else { return None };
         let (Some(Step::Run(head)), Some(Step::Give(pre))) = (inner.first(), steps[..at].last()) else { return None };
@@ -565,6 +632,11 @@ impl Writer<'_> {
         };
         match s.face.stage {
             Stage::Kernel(_) => self.line("return;"),
+            Stage::Own => {
+                let rets = &s.f.sig.rets;
+                let all: Vec<String> = rets.iter().enumerate().map(|(k, ty)| values.get(k).cloned().unwrap_or_else(|| if *ty == Type::B1 { "false".into() } else { zero(*ty) })).collect();
+                self.line(&if all.len() == 1 { format!("return {};", all[0]) } else { format!("return {}({});", vector(self.to, rets[0], rets.len() as u8), all.join(", ")) });
+            }
             Stage::Vertex => {
                 let four: Vec<String> = (0..4).map(|k| find(Output::Position(k), Type::F32)).collect();
                 let mut all = vec![format!("{}({})", vector(self.to, Type::F32, 4), four.join(", "))];
@@ -623,6 +695,7 @@ impl Writer<'_> {
             Stage::Kernel(_) => "(index == 4294967295u)",
             Stage::Vertex => "(vertex_ == 4294967295u)",
             Stage::Fragment => "(seen.at.x == -1.0f)",
+            Stage::Own => "false",
         }
     }
 
@@ -645,6 +718,7 @@ impl Writer<'_> {
                         if l.parts == 1 { format!("seen.l{location}") } else { format!("seen.l{location}.{}", letters(part as usize)) }
                     }
                     Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => format!("p{place}"),
+                    Input::Own(k) => format!("a{k}"),
                     Input::Buffer { .. } | Input::Shared { .. } | Input::Given => return Err(no_such(&Inst::Nop)),
                 })
             }
@@ -662,6 +736,9 @@ impl Writer<'_> {
         let s = self.s;
         let node = s.f.insts[i];
         let first = node.first;
+        if node.count == 1 && self.unsaid.contains(&first) {
+            return Ok(());
+        }
         match node.op {
             Inst::Store(v, p, ..) => {
                 let at = s.at[p].unwrap();
@@ -871,7 +948,10 @@ impl Writer<'_> {
         let shape = s.shape(at.home).unwrap();
         if at.home == Home::Given && shape.stride == 1 {
             let k = self.index(at, 1, TIGHT)?;
-            return Ok(format!("g[{k} >> 2u][{k} & 3u]"));
+            return Ok(match k.strip_suffix('u').and_then(|k| k.parse::<usize>().ok()) {
+                Some(k) => format!("g[{}u].{}", k / 4, letters(k % 4)),
+                None => format!("g[{k} >> 2u][{k} & 3u]"),
+            });
         }
         let mut index = self.index(at, shape.stride, if self.is_anew { 4 } else { LOOSE })?;
         if self.is_anew && self.to == Wgsl && matches!(at.home, Home::Buffer(_) | Home::Slot(_)) {
@@ -1005,7 +1085,7 @@ impl Writer<'_> {
         let hides = self.takes_halves && halves::is_at_risk(self.s, a, b, signed);
         if hides && let Some(k) = k.filter(|_| self.to == Metal) {
             let x = self.value(a, LOOSE)?;
-            self.needs_quotients = true;
+            self.helps.quotients = true;
             let (own, d) = if signed { ("signed_", k.unsigned_abs()) } else { ("", k as u32) };
             let q = if signed { Quotient::signed(d) } else { Quotient::unsigned(d) };
             let parts = format!("{x}, {}u, {}u, {}u, {}", q.before, q.by, q.after, q.adds);
@@ -1066,7 +1146,7 @@ impl Writer<'_> {
         Ok(match node.op {
             Inst::Iconst(Type::B1, k) => whole(if k & 1 != 0 { "true".into() } else { "false".into() }),
             Inst::Iconst(_, k) if self.hides_numbers => {
-                self.needs_odd = true;
+                self.helps.odd = true;
                 whole(format!("(odd ^ {}u)", k as u32 ^ 0x7f80_0000))
             }
             Inst::Iconst(_, k) => whole(format!("{}u", k as u32)),
@@ -1173,11 +1253,11 @@ impl Writer<'_> {
                 }
                 UMulHi if self.to == Metal => self.call("mulhi", &[a, b])?,
                 UMulHi => {
-                    self.needs_product = true;
+                    self.helps.product = true;
                     self.call("high", &[a, b])?
                 }
                 SMulHi if self.to == Wgsl => {
-                    self.needs_product = true;
+                    self.helps.product = true;
                     self.call("signed_high", &[a, b])?
                 }
                 SMulHi if self.to == Metal => {
@@ -1269,6 +1349,7 @@ impl Writer<'_> {
                             x.push_str(&format!(" + float{}", self.never()));
                         }
                         whole(match self.to {
+                            Wgsl if known::is_a_word(s.f, a, signed) => if signed { format!("u32(i32({x}))") } else { format!("u32({x})") },
                             Wgsl if signed => format!("select(select(u32(i32({x})), 2147483647u, {x} >= 2147483648.0f), 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)"),
                             Wgsl => format!("select(select(u32({x}), 4294967295u, {x} >= 4294967296.0f), 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)"),
                             Metal if signed => format!("uint(int({x}))"),
@@ -1300,14 +1381,14 @@ impl Writer<'_> {
                     ("dfdx", Wgsl) => self.call("dpdx", &args)?,
                     ("dfdy", Wgsl) => self.call("dpdy", &args)?,
                     ("sin" | "cos" | "tan", Metal) if !self.most(args[0], 0).is_finite() => {
-                        let turn = ["sin", "cos", "tan"].into_iter().find(|t| *t == name).unwrap();
-                        if !self.turns.contains(&turn) {
-                            self.turns.push(turn);
-                        }
-                        self.call(&format!("{turn}_of"), &args)?
+                        self.helps.turns[TURNS.iter().position(|t| *t == name).unwrap()] = true;
+                        self.call(&format!("{name}_of"), &args)?
                     }
                     ("atan2" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp" | "exp2" | "log" | "log2" | "pow" | "min" | "max" | "dfdx" | "dfdy", _) => self.call(&name, &args)?,
-                    _ => return Err(no_such(&node.op)),
+                    _ => match name.strip_prefix("own") {
+                        Some(k) => self.call(&format!("f{k}"), &args)?,
+                        None => return Err(no_such(&node.op)),
+                    },
                 }
             }
             op => return Err(no_such(&op)),
@@ -1331,6 +1412,7 @@ impl Writer<'_> {
             (Some("sample"), _) if s.f.as_iconst(args[3]).is_none() => return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] }),
             (Some("sample"), Wgsl) => format!("textureSampleLevel({}, {}, vec2<f32>({}, {}), 0.0)", a[0], self.sampler(args[3]), a[1], a[2]),
             (Some("sample"), Metal) => format!("{}.sample({}, float2({}, {}), level(0.0f))", a[0], self.sampler(args[3]), a[1], a[2]),
+            (Some(name), _) if let Some(k) = name.strip_prefix("own") => format!("f{k}({})", a.join(", ")),
             _ => return Err(no_such(&op)),
         })
     }

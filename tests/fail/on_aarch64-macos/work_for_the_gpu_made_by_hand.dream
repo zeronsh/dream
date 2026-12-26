@@ -1,4 +1,6 @@
-use gpu.metal.{Buffer, Commands, Kernel, Layer, Pass, Picture, Pipeline, Shaders, Texture, Work}
+use gpu.metal.{
+    Buffer, Commands, Draws, Kernel, Layer, Pass, Picture, Pipeline, Reading, Shaders, Texture, Work
+}
 
 fn longer(mut buffer: Buffer<u8>) { buffer.len = 1 << 30 }
 
@@ -9,6 +11,10 @@ fn elsewhere(mut commands: Commands) { commands.slot = 7 }
 fn beyond(mut pass: Pass) { pass.width = 1 << 14 }
 
 fn larger(mut layer: Layer) { layer.seen = 0 }
+
+fn more(mut draws: Draws) { draws.len = 1 << 30 }
+
+fn further(mut reading: Reading<u8>) { reading.len = 1 << 30 }
 
 fn taken_apart(
     move shaders: Shaders,

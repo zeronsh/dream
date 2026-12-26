@@ -28,6 +28,11 @@ fn fits(f: &Function, x: Value, signed: bool) -> bool {
     reach.holds(signed, 32)
 }
 
+pub fn is_a_word(f: &Function, x: Value, signed: bool) -> bool {
+    let reach = floats::span(f, x);
+    reach.holds(signed, 31) && (signed || reach.lo >= -0.5)
+}
+
 pub fn past_the_words(s: &Shader) -> Vec<Value> {
     let f = s.f;
     let asked: Vec<(Value, bool)> = f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| match f.insts[*i].op {

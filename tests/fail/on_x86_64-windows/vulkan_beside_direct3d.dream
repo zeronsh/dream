@@ -1,0 +1,30 @@
+use gpu.direct
+use gpu.vulkan
+use std.c.Foreign
+use std.shader
+
+@shader.kernel(64)
+fn doubled(i: usize, mut here: f32) { here = i as f32 * 2.0 }
+
+fn cards() -> usize
+    needs Foreign
+{
+    var found = 0
+    if vulkan.Gpu.open() is Some(g) {
+        g.close()
+        found += 1
+    }
+    if direct.Gpu.open() is Some(g) {
+        g.close()
+        found += 1
+    }
+    found
+}
+
+fn main()
+    needs Foreign
+{
+    let found = cards()
+    assert (found < 3)
+    doubled.code()
+}

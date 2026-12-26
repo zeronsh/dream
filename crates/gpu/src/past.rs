@@ -1,5 +1,6 @@
+use crate::top::holds_at_first;
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{BinOp, Block, Builder, Cc, Function, Inst, Term, Type, Value};
+use dream_ir::{BinOp, Block, Builder, Cc, Function, Inst, Module, Term, Type, Value};
 
 const MOST_ROUNDS: u32 = 1 << 16;
 
@@ -108,7 +109,21 @@ fn asks_away(f: &Function, cfg: &Cfg, head: Block, inside: &[Block], b: Block) -
     let off = plus(f, asked).1 as i32;
     let least = f.as_iconst(limit).map(|k| k as i32 as i64 + matches!(cc, Cc::Sgt | Cc::Sle) as i64);
     let asks_for_the_sign = signed && step < 0 && off < 0 && least == Some(off as i64);
-    (is_below == falls || asks_for_the_sign).then_some(match cc {
+    let may_begin_past = || {
+        let k = f.blocks[head].params.iter().position(|p| *p == plus(f, asked).0).unwrap();
+        cfg.preds[head].iter().filter(|p| !inside.contains(p)).any(|p| {
+            let mut first = vec![];
+            f.successors(*p, |t| {
+                if t.block == head {
+                    first.push(f.vals[t.args][k]);
+                }
+            });
+            let goes_on = if stays { cc } else { cc.negate() };
+            first.into_iter().any(|v| f.as_iconst(v).is_none() && !holds_at_first(f, cfg, *p, goes_on, v, limit))
+        })
+    };
+    let begins_past = off != 0 && (off < 0) == (step < 0) && !matches!(cc, Cc::Eq | Cc::Ne) && may_begin_past();
+    (is_below == falls || asks_for_the_sign || begins_past).then_some(match cc {
         Cc::Ult | Cc::Slt => (asked, limit, true, signed),
         Cc::Uge | Cc::Sge => (asked, limit, false, signed),
         Cc::Ugt | Cc::Sgt => (limit, asked, true, signed),
@@ -188,5 +203,41 @@ pub fn ask_for_the_last_past_the_end(f: &mut Function) {
                 f.blocks[b].term = term;
             }
         }
+    }
+}
+
+pub fn nothing_lies_outside(m: &Module, f: &mut Function) {
+    let room = |f: &Function, mut p: Value| {
+        let mut at = 0;
+        loop {
+            let (size, off) = match f.def_inst(p)? {
+                Inst::Addr { base, index, disp, .. } if index.is_none() => {
+                    at += disp as i64;
+                    p = base;
+                    continue;
+                }
+                Inst::SlotAddr(s, o) => (f.slots[s].size as i64, o),
+                Inst::GlobalAddr(g, o) => (m.globals[g].data.len() as i64 + m.globals[g].zeroed as i64, o),
+                _ => return None,
+            };
+            return Some((at + off as i64, size));
+        }
+    };
+    for i in f.insts.ids() {
+        let (p, off, ty) = match f.insts[i].op {
+            Inst::Load(ty, p, off, _) => (p, off, ty),
+            Inst::Store(v, p, off, _) => (p, off, f.ty(v)),
+            _ => continue,
+        };
+        let Some((at, size)) = room(f, p) else { continue };
+        let at = at + off as i64;
+        if at >= 0 && at + ty.bytes() as i64 <= (size + 3) & !3 {
+            continue;
+        }
+        f.insts[i].op = match f.insts[i].op {
+            Inst::Store(..) => Inst::Nop,
+            _ if ty == Type::F32 => Inst::Fconst(ty, 0),
+            _ => Inst::Iconst(ty, 0),
+        };
     }
 }

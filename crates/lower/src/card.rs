@@ -168,8 +168,11 @@ impl<'a> Cx<'a> {
     }
 
     fn draws_with_vulkan(&self) -> bool {
-        let has = |name: &str| self.p.defs.iter().any(|d| d.kind == DefKind::Module && d.name.as_str() == name && d.parent.is_some() && self.p.defs[d.parent].name.as_str() == "gpu");
-        has("vulkan") && !has("direct")
+        self.has_host("vulkan") && !self.has_host("direct")
+    }
+
+    pub fn has_host(&self, name: &str) -> bool {
+        self.p.defs.iter().any(|d| d.kind == DefKind::Module && d.name.as_str() == name && d.parent.is_some() && self.p.defs[d.parent].name.as_str() == "gpu")
     }
 
     fn refuse(&self, span: Span, r: Refusal) {
@@ -304,7 +307,7 @@ impl<'a> Cx<'a> {
             }
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
-        let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s))?;
+        let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s), &by)?;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
         let mut ready = dream_gpu::ready(&joined, shader, by_metal)?;

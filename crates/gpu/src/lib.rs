@@ -3,9 +3,13 @@ mod alike;
 mod bits;
 mod checks;
 mod dxil;
+mod ends;
 mod brief;
+mod capped;
+mod chosen;
 mod early;
 mod few;
+mod fetched;
 mod halves;
 mod known;
 mod later;
@@ -14,13 +18,17 @@ mod meet;
 mod module;
 mod lent;
 mod numbers;
+mod once;
+mod own;
 mod past;
 mod places;
 mod rounds;
 mod sealed;
 mod shader;
 mod shapes;
+mod slim;
 mod spirv;
+mod steps;
 mod sums;
 mod text;
 mod top;
@@ -42,6 +50,7 @@ use dream_opt::ipo::inline;
 use dream_opt::pm::Change;
 use dream_opt::{Opts, Pass, control, dce, memory, optimize_with, promote, ranges, simplify};
 use shader::Shader;
+use std::sync::Arc;
 
 const BEFORE: &[Pass] = &[
     promote::PROMOTE,
@@ -78,6 +87,7 @@ const AFTER: &[Pass] = &[
     memory::MEMORY,
     ranges::RANGES,
     simplify::SIMPLIFY,
+    control::THREAD,
     control::CLEAN_CFG,
     control::IF_CONVERT,
     simplify::SIMPLIFY,
@@ -98,7 +108,9 @@ const MENDED: &[Pass] = &[
 
 const WRITTEN_OUT: Pass = Pass { name: "write-out-for-cards", run: |b| Change::cfg(ahead::write_out_what_asks(&mut b.f)) };
 const KNOWN: &str = "gpu.known";
+const SIZE: &str = "gpu.size";
 const DEEPEST: usize = 120;
+const DEEPEST_IN_BROWSERS: usize = 60;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
@@ -121,10 +133,19 @@ pub struct Made {
 pub struct Ready {
     pub module: Module,
     pub troubles: Vec<Trouble>,
+    pub own: Arc<Vec<(u32, Ready)>>,
 }
 
-pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Module, Refusal> {
-    let whole = inline::joined(m, id, tells).map_err(|endless| Refusal { message: format!("calls `{}`, which calls itself", m.decls[endless.0].name), span: m.decls[endless.0].span })?;
+pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, to: &Target) -> Result<Module, Refusal> {
+    let mut calls;
+    let (m, kept) = if let Target::Text(tongue) = to {
+        calls = m.clone();
+        let kept = own::leave_apart(&mut calls, id, tells, *tongue);
+        (&calls, kept)
+    } else {
+        (m, vec![])
+    };
+    let whole = inline::joined_but(m, id, tells, &|g| kept.iter().any(|k| k.0 == g)).map_err(|endless| Refusal { message: format!("calls `{}`, which calls itself", m.decls[endless.0].name), span: m.decls[endless.0].span })?;
     let mut out = Module { narrow: m.narrow, globals: m.globals.clone(), decls: m.decls.clone(), sigs: m.sigs.clone(), ..Module::default() };
     let mut whole = whole;
     let shares = meet::takes_rooms(m, &whole) || meet::meets(m, &whole);
@@ -139,12 +160,20 @@ pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Mo
         meet::give_rooms(&mut out, id)?;
     }
     simplified(&mut out);
+    if !kept.is_empty() {
+        if own::write_out_what_is_told(&mut out, id, &kept) {
+            optimize_with(&mut out, &Opts::default(), BEFORE);
+        }
+        kept.into_iter().for_each(|(g, f)| out.bodies[g] = Some(f));
+    }
     Ok(out)
 }
 
 pub fn simplified(m: &mut Module) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     optimize_with(m, &Opts::default(), BEFORE);
+    let sizes: Vec<bool> = m.decls.iter().map(|d| d.name == SIZE).collect();
+    m.bodies.iter_mut().flatten().for_each(|f| once::ask_for_a_size_once(f, &sizes));
     let limits: Vec<ahead::Limits> = m.bodies.iter().flatten().map(ahead::limits).collect();
     let known: Vec<bool> = m.decls.iter().map(|d| d.name == KNOWN).collect();
     for f in m.bodies.iter_mut().flatten() {
@@ -176,17 +205,27 @@ pub fn simplified(m: &mut Module) {
 
 pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> {
     let mut troubles = vec![];
-    let mut own;
+    let mut changed;
     let m = if for_metal {
-        own = m.clone();
-        own.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, true));
-        &own
+        changed = m.clone();
+        changed.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, true));
+        &changed
     } else {
         m
     };
+    let mut own = vec![];
+    for (g, d) in m.decls.iter_enumerated().filter(|(g, _)| *g != id && !m.decls[id].name.starts_with(own::OWN) && m.bodies.get(*g).is_some_and(|f| f.is_some())) {
+        if let Some(k) = d.name.strip_prefix(own::OWN) {
+            own.push((k.parse().unwrap(), ready(m, g, for_metal)?));
+        }
+    }
+    own.sort_by_key(|x: &(u32, Ready)| x.0);
     let mut module = legal::legal(m, id, for_metal, &mut troubles)?;
+    let sizes: Vec<bool> = module.decls.iter().map(|d| d.name == SIZE).collect();
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
+    steps::steps_of_nothing(f, |f, i| matches!(f.insts[i].op, Inst::Call(Callee::Func(g), ..) if sizes[g.0 as usize]));
     few::choose_among_few(f);
+    capped::cap_before_it_is_whole(f);
     checks::twins(f);
     checks::either(f);
     optimize_with(&mut module, &Opts::default(), AFTER);
@@ -206,6 +245,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
         }
     });
     numbers::take_no_more_than_there_is(&mut f);
+    chosen::choose_without_branches(&mut f);
     let shares = meet::meets(&module, &f);
     if shares {
         meet::skip_what_failed(&module, &mut f);
@@ -215,14 +255,18 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
         optimize_with(&mut module, &Opts::default(), MENDED);
         module = legal::legal(&module, FuncId(0), for_metal, &mut troubles)?;
     }
+    let mut f = module.bodies[FuncId(0)].take().unwrap();
+    past::nothing_lies_outside(&module, &mut f);
+    module.bodies[FuncId(0)] = Some(f);
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     past::ask_for_the_last_past_the_end(f);
     past::ask_what_ends_past_the_words(f);
     numbers::carry_as_numbers(f);
+    ends::end_where_it_is_left(f);
     tree::settle_edges(f);
     f.compact();
-    Ok(Ready { module, troubles })
+    Ok(Ready { module, troubles, own: Arc::new(own) })
 }
 
 impl Ready {
@@ -234,7 +278,7 @@ impl Ready {
         let mut f = module.bodies[FuncId(0)].take().unwrap();
         meet::settle(&module, &mut f, inputs)?;
         module.bodies[FuncId(0)] = Some(f);
-        Ok(Some(Ready { module, troubles: self.troubles.clone() }))
+        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone() }))
     }
     pub fn leaves_early(&mut self, kept: usize) {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();
@@ -305,15 +349,17 @@ impl Ready {
         let mut f = self.function().clone();
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
         top::ask_at_the_top(&mut f);
+        fetched::elements_at_once(&mut f, &face.inputs);
         let f = &f;
         let tree = tree::tree(f);
-        if text && tree::depth(&tree.steps) > DEEPEST {
+        let deepest = if *to == Target::Text(Tongue::Wgsl) { DEEPEST_IN_BROWSERS } else { DEEPEST };
+        if text && tree::depth(&tree.steps) > deepest {
             let decl = &self.module.decls[FuncId(0)];
-            return Err(Refusal { message: format!("has more than {DEEPEST} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
+            return Err(Refusal { message: format!("has more than {deepest} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
         let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if *to == Target::Direct { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal))?;
         Ok(match to {
-            Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name)?),
+            Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue)?)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),
             Target::Direct => Code::Bytes(dxil::print(&s)?),
         })

@@ -9,6 +9,7 @@ pub enum Stage {
     Kernel(u32),
     Vertex,
     Fragment,
+    Own,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,6 +30,7 @@ pub enum Input {
     Pixel(u8),
     Front,
     Seen { location: u32, part: u8 },
+    Own(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

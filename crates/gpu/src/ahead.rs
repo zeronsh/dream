@@ -1,4 +1,4 @@
-use dream_base::{FxHashMap, Span};
+use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::{BinOp, Block, CastOp, Cc, CkOp, Def, Function, Hint, Inst, InstId, Param, Target, Term, Type, Value};
 use dream_opt::clone::Cloner;
@@ -871,6 +871,34 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
     free_of(f, &gone);
 }
 
+fn asks_of_data(f: &Function, blocks: &[Block]) -> usize {
+    let insts = || blocks.iter().flat_map(|b| &f.blocks[*b].insts).copied();
+    let mut data: FxHashSet<Value> = FxHashSet::default();
+    let needs_data = |i: InstId, data: &FxHashSet<Value>| {
+        let mut needs = false;
+        f.operands(&f.insts[i].op, |v| needs |= data.contains(&v));
+        needs
+    };
+    loop {
+        let before = data.len();
+        for i in insts() {
+            if matches!(f.insts[i].op, Inst::Load(..) | Inst::Call(..)) || needs_data(i, &data) {
+                data.extend(f.insts[i].results());
+            }
+        }
+        for b in blocks {
+            f.successors(*b, |t| {
+                let to = f.blocks[t.block].params.iter();
+                data.extend(to.zip(&f.vals[t.args]).filter(|(_, x)| data.contains(*x)).map(|(p, _)| *p).collect::<Vec<_>>());
+            });
+        }
+        if data.len() == before {
+            break;
+        }
+    }
+    insts().filter(|i| is_asked(&f.insts[*i].op) && needs_data(*i, &data)).count()
+}
+
 pub fn write_out_what_asks(f: &mut Function) -> bool {
     let mut k = Known::default();
     let asking = |f: &Function, k: &mut Known| -> Vec<Block> {
@@ -882,7 +910,9 @@ pub fn write_out_what_asks(f: &mut Function) -> bool {
     }
     let is_turned = canon::run(f, &mut k);
     let asking = asking(f, &mut k);
-    unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT, MOST_WAYS_OUT) | is_turned
+    let of_data: Vec<(Block, usize)> = k.cfg(f).1.loops.iter().map(|l| (l.header, asks_of_data(f, &l.blocks))).collect();
+    let stays = |h: Block| of_data.iter().find(|l| l.0 == h).map_or(0, |l| l.1);
+    unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT, MOST_WAYS_OUT, stays) | is_turned
 }
 
 pub fn ask_before_loops(f: &mut Function) {

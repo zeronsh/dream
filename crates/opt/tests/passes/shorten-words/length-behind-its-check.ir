@@ -1,0 +1,29 @@
+narrow
+
+func @total(v0: ptr32 readonly nonnull, v1: i32, v2: i32) -> i32 {
+b0:
+  v3 = zext.i64 v1
+  v4 = zext.i64 v2
+  v5 = sub v4, v3
+  v6 = cmp.ule v3, v4
+  br v6, b1, b4
+b1:
+  v7 = iconst.i64 0
+  v8 = iconst.i64 1
+  v9 = iconst.i32 0
+  jump b2(v7, v9)
+b2(v10: i64, v11: i32):
+  v12 = cmp.ult v10, v5
+  br v12, b3, b5
+b3:
+  v13 = add v3, v10
+  v14 = addr v0 + v13 * 4 + 0
+  v15 = load.i32 v14 + 0 align 4
+  v16 = add v11, v15
+  v17 = add v10, v8
+  jump b2(v17, v16)
+b4:
+  trap.bounds
+b5:
+  ret v11
+}

@@ -1,0 +1,259 @@
+use std.shader
+use std.shader.{At, Atomics, Corner, Picture, Pixel, Placed}
+
+@ordered
+struct Star { place: [f32; 2], speed: [f32; 2] }
+
+@ordered
+struct Settings {
+    mouse: [f32; 2]
+    size: [f32; 2]
+    step: f32
+    pull: f32
+    time: f32
+    ratio: f32
+}
+
+const SPIN: f32 = 0.16
+const REACH: f32 = 0.52
+
+fn across(v: [f32; 2]) -> [f32; 2] { [-v.y, v.x] }
+
+@shader.kernel(64)
+fn stars(mut star: Star, s: Settings) {
+    let whole = s.size * REACH
+    let spot = (star.place - s.size * 0.5) / whole
+    let away = s.mouse - star.place
+    let near = s.pull / (away.dot(away) / (s.ratio * s.ratio) + 900.0)
+    let orbit = across(spot) * whole * SPIN
+    let push = (orbit - star.speed) * 1.6 - spot * whole * SPIN * SPIN
+    star.speed += (push + (away * 5200.0 + across(away) * 7800.0) * near) * s.step
+    star.place += star.speed * s.step
+}
+
+@ordered
+struct Body { place: [f32; 3], mass: f32 }
+
+@shader.kernel(64)
+fn gravity(at: At, mut speed: [f32; 4], bodies: [Body], step: f32) {
+    let me = bodies[at.index].place
+    var pull = [0.0f32; 3]
+    for b in bodies {
+        let far = b.place - me
+        let near = 1.0 / (far.dot(far) + 0.01).sqrt()
+        pull += far * (b.mass * near * near * near)
+    }
+    speed.xyz += pull * step
+}
+
+@shader.kernel(64)
+fn life(at: At, mut here: u32, cells: [u32], wide: u32, high: u32) {
+    let (x, y) = (at.index % wide, at.index / wide)
+    let (left, right) = ((x + wide - 1) % wide, (x + 1) % wide)
+    let (up, down) = ((y + high - 1) % high * wide, (y + 1) % high * wide)
+    let row = y * wide
+    let near = cells[up + left] +
+        cells[up + x] +
+        cells[up + right] +
+        cells[row + left] +
+        cells[row + right] +
+        cells[down + left] +
+        cells[down + x] +
+        cells[down + right]
+    here = (near == 3 || near == 2 && cells[at.index] == 1) as u32
+}
+
+@shader.kernel(64)
+fn blurred(at: At, mut here: [f32; 4], from: [[f32; 4]], wide: u32) {
+    let (x, y) = (at.index % wide, at.index / wide)
+    var sum = [0.0f32; 4]
+    for i in 0..9u32 {
+        let k = min(max(x + i, 4) - 4, wide - 1)
+        sum += from[y * wide + k] * [0.05, 0.09, 0.12, 0.15, 0.18, 0.15, 0.12, 0.09, 0.05][i]
+    }
+    here = sum
+}
+
+@shader.kernel(64)
+fn counted(at: At, values: [u32], counts: Atomics<u32>) {
+    counts.at((values[at.index] >> 24) as usize).add(1)
+}
+
+@shader.kernel(64)
+fn mandel(at: At, mut here: u32, wide: u32, scale: f32, middle: [f32; 2]) {
+    let c = [(at.index % wide) as f32, (at.index / wide) as f32] * scale + middle
+    var z = [0.0f32, 0.0]
+    var n = 0u32
+    while n < 256 && z.dot(z) < 4.0 {
+        z = [z.x * z.x - z.y * z.y, 2.0 * z.x * z.y] + c
+        n += 1
+    }
+    here = n
+}
+
+struct Lit { normal: [f32; 3], place: [f32; 3], uv: [f32; 2] }
+
+@ordered
+struct Spot { place: [f32; 3], normal: [f32; 3], uv: [f32; 2] }
+
+@ordered
+struct Camera { view: [[f32; 4]; 4], eye: [f32; 3], light: [f32; 3] }
+
+fn seen_from(m: [[f32; 4]; 4], p: [f32; 3]) -> [f32; 4] {
+    m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3]
+}
+
+@shader.vertex
+fn meshed(c: Corner, spots: [Spot], camera: Camera) -> Placed<Lit> {
+    let v = spots[c.vertex]
+    Placed {
+        at: seen_from(camera.view, v.place),
+        seen: Lit { normal: v.normal, place: v.place, uv: v.uv }
+    }
+}
+
+@shader.fragment
+fn lit(seen: Lit, skin: Picture, camera: Camera) -> [f32; 4] {
+    let n = seen.normal.normalized()
+    let l = (camera.light - seen.place).normalized()
+    let v = (camera.eye - seen.place).normalized()
+    let h = (l + v).normalized()
+    let base = skin.sample(seen.uv)
+    let shine = max(n.dot(h), 0.0).pow(32.0)
+    [..base.rgb * (0.1 + 0.9 * max(n.dot(l), 0.0)) + shine * 0.4, base.a]
+}
+
+struct Glow { corner: [f32; 2], color: [f32; 3] }
+
+@shader.vertex
+fn sprite(c: Corner, all: [Star], s: Settings) -> Placed<Glow> {
+    let star = all[c.instance]
+    let corner = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0 - 1.0
+    let fast = (star.speed.length() / (150.0 * s.ratio) - 0.35).clamp(0.0, 1.0)
+    let far = ((star.place - s.size * 0.5) / (s.size * REACH)).length()
+    let kind = (c.instance as f32 * 0.61803).fract()
+    let inner = [1.0f32, 0.78, 0.50].mix([0.86, 0.34, 0.66], far.smoothstep(0.02, 0.38))
+    let slow = inner.mix([0.22, 0.42, 1.0], (far + kind * 0.18).smoothstep(0.28, 0.78))
+    let radius = (0.8 + 0.9 * fast + 1.3 * kind.smoothstep(0.985, 1.0)) * s.ratio
+    let at = (star.place + corner * radius) / s.size * 2.0 - 1.0
+    Placed {
+        at: [at.x, -at.y, 0.0, 1.0]
+        seen: Glow { corner, color: slow.mix([1.0, 0.95, 0.86], fast) }
+    }
+}
+
+@shader.fragment
+fn glowing(seen: Glow) -> [f32; 4] {
+    [..seen.color, max(0.0, 1.0 - seen.corner.dot(seen.corner)) * 0.5]
+}
+
+@shader.vertex
+fn full(c: Corner) -> Placed<[f32; 2]> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 4.0 - 1.0
+    Placed { at: [..at, 0.0, 1.0], seen: at }
+}
+
+fn scene(p: [f32; 3]) -> f32 {
+    let ball = (p - [0.0, 0.0, 4.0]).length() - 1.0
+    let q = (p - [1.5, 0.0, 5.0]).abs() - [0.6, 0.6, 0.6]
+    let block = q.at_least(0.0).length() + min(max(q.x, max(q.y, q.z)), 0.0)
+    min(min(ball, block), p.y + 1.0)
+}
+
+@shader.fragment
+fn marched(at: [f32; 2], time: f32) -> [f32; 3] {
+    let ray = [at.x, at.y, 1.5].normalized()
+    var far = 0.0f32
+    for _ in 0..64 {
+        let d = scene(ray * far)
+        if d < 0.001 || far > 20.0 { break }
+        far += d
+    }
+    if far > 20.0 { return [0.1, 0.1, 0.2] }
+    let p = ray * far
+    let e = 0.001f32
+    let here = scene(p)
+    let n = [
+        scene(p + [e, 0.0, 0.0]) - here,
+        scene(p + [0.0, e, 0.0]) - here,
+        scene(p + [0.0, 0.0, e]) - here
+    ].normalized()
+    let sun = [time.cos(), 1.0, time.sin()].normalized()
+    [0.9f32, 0.7, 0.5] * (0.2 + 0.8 * max(n.dot(sun), 0.0))
+}
+
+@ordered
+struct Box { from: [f32; 2], to: [f32; 2], round: f32, edge: f32, fill: [f32; 4], line: [f32; 4] }
+
+struct Inside {
+    at: [f32; 2],
+    half: [f32; 2],
+    round: f32,
+    edge: f32,
+    fill: [f32; 4],
+    line: [f32; 4]
+}
+
+@shader.vertex
+fn boxed(c: Corner, all: [Box], size: [f32; 2]) -> Placed<Inside> {
+    let b = all[c.instance]
+    let part = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32]
+    let half = (b.to - b.from) * 0.5
+    let at = (part * 2.0 - 1.0) * (half + 1.0)
+    let p = (b.from + half + at) / size * 2.0 - 1.0
+    Placed {
+        at: [p.x, -p.y, 0.0, 1.0]
+        seen: Inside { at, half, round: b.round, edge: b.edge, fill: b.fill, line: b.line }
+    }
+}
+
+@shader.fragment
+fn rounded(seen: Inside) -> [f32; 4]? {
+    let q = seen.at.abs() - seen.half + seen.round
+    let far = q.at_least(0.0).length() + min(max(q.x, q.y), 0.0) - seen.round
+    let part = (0.5 - far).clamp(0.0, 1.0)
+    if part == 0.0 { return None }
+    Some(seen.fill.mix(seen.line, (far + seen.edge + 0.5).clamp(0.0, 1.0)) * part)
+}
+
+const HEAD: usize = 20
+const FUNCTION: u32 = 54
+
+fn word(code: [u8], at: usize) -> u32 {
+    code[at] as u32 |
+        code[at + 1] as u32 << 8 |
+        code[at + 2] as u32 << 16 |
+        code[at + 3] as u32 << 24
+}
+
+fn put(name: str, code: [u8])
+    needs Out
+{
+    var (at, orders, is_inside) = (HEAD, 0, false)
+    while at < code.len {
+        let w = word(code, at)
+        is_inside = is_inside || w & 0xffff == FUNCTION
+        if is_inside { orders += 1 }
+        at += (w >> 16) as usize * 4
+    }
+    Out.println("{name} {orders}")
+}
+
+fn main()
+    needs Out
+{
+    put("stars", stars.code().code)
+    put("gravity", gravity.code().code)
+    put("life", life.code().code)
+    put("blurred", blurred.code().code)
+    put("counted", counted.code().code)
+    put("mandel", mandel.code().code)
+    put("meshed", meshed.code().code)
+    put("lit", lit.code().code)
+    put("sprite", sprite.code().code)
+    put("glowing", glowing.code().code)
+    put("full", full.code().code)
+    put("marched", marched.code().code)
+    put("boxed", boxed.code().code)
+    put("rounded", rounded.code().code)
+}

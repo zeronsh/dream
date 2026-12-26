@@ -14,13 +14,27 @@ address actor.roster.Span.free by packages/actor/src/actor/roster.dream
 address gpu.SharedBytes.at by packages/gpu/src/gpu.dream
 address gpu.direct.Buffer.chunk by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 address gpu.direct.Chunk.at by packages/gpu/src/gpu/direct.dream
+address gpu.metal.Block.at by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Chunk.at by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Commands.used by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Core.slots by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Core.stage by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Core.staged by packages/gpu/src/gpu/metal.dream
+address gpu.metal.Job.made by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Layer.seen by packages/gpu/src/gpu/metal.dream
-address gpu.vulkan.Buffer.chunk by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
+address gpu.metal.Slot.ring by packages/gpu/src/gpu/metal.dream
+address gpu.vulkan.Block.at by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Chunk.at by packages/gpu/src/gpu/vulkan.dream
+address gpu.vulkan.Core.carried by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Core.slots by packages/gpu/src/gpu/vulkan.dream
+address gpu.vulkan.Core.staged by packages/gpu/src/gpu/vulkan.dream
+address gpu.vulkan.Core.staging by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Shared.at by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Slot.chunks by packages/gpu/src/gpu/vulkan.dream
 address gpu.vulkan.Slot.used by packages/gpu/src/gpu/vulkan.dream
+address gpu.vulkan.Upload.seat by packages/gpu/src/gpu/vulkan.dream
+address gpu.vulkan.Upload.to by packages/gpu/src/gpu/vulkan.dream
+address gpu.vulkan.Watch.room by packages/gpu/src/gpu/vulkan.dream
 address http.Block.at by packages/http/src/http.dream
 address std.alloc.Arena.hole by std/alloc.dream
 address std.alloc.Arena.pos by std/alloc.dream
@@ -228,6 +242,7 @@ checked std.range.Range<T>.step_by by tests/promises/broken_requirements.dream
 checked std.refs.Cells<T>.at by tests/promises/broken_requirements.dream
 checked std.room.Room<T, N>.extend by tests/promises/broken_requirements.dream
 checked std.room.Room<T, N>.push by tests/promises/broken_requirements.dream
+checked std.shader.Draws.take by tests/web/meshes.dream, tests/foreign/linux/gpu_meshes.dream
 checked std.shader.Scatter<T>.put by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 checked std.shader.Shared<T, N>.at by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 checked std.shader.Tally<N>.add by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
@@ -479,23 +494,27 @@ sealed gpu.direct.Texture by tests/fail/on_x86_64-windows/gpus_made_by_hand.drea
 sealed gpu.direct.Work by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.metal.Buffer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Commands by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed gpu.metal.Draws by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Gpu by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
 sealed gpu.metal.Kernel by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Layer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Pass by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Picture by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Pipeline by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
+sealed gpu.metal.Reading by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Shaders by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Texture by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.metal.Work by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
 sealed gpu.vulkan.Buffer by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Commands by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
+sealed gpu.vulkan.Draws by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Gpu by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Kernel by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Layer by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Pass by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Picture by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Pipeline by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
+sealed gpu.vulkan.Reading by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Shaders by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Texture by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed gpu.vulkan.Work by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
@@ -505,6 +524,7 @@ sealed gpu.web.ComputePass by packages/gpu/src/gpu/web.dream
 sealed gpu.web.ComputePipeline by tests/web/card.dream
 sealed gpu.web.DrawPass by tests/fail/packages/gpu_objects_end_once_and_are_not_used_after.dream
 sealed gpu.web.DrawPipeline by tests/web/card.dream
+sealed gpu.web.Draws by tests/web/meshes.dream
 sealed gpu.web.Sampler by tests/web/card.dream
 sealed gpu.web.Texture by tests/web/card.dream
 sealed http.Block by packages/http/src/http.dream
@@ -603,7 +623,9 @@ sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.room.Space by std/room.dream
+sealed std.shader.Canvas by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Colors by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Draws by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Group by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Lane by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Lanes by tests/fail/groups_made_by_hand.dream
@@ -615,6 +637,7 @@ sealed std.shader.Room by tests/fail/places_on_a_graphics_card_made_by_hand.drea
 sealed std.shader.Run by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Scatter by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Shader by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Shadow by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Shared by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Tally by tests/fail/groups_made_by_hand.dream
 sealed std.shared.Shared by std/shared.dream

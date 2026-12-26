@@ -1,71 +1,85 @@
 error[E0103]: only the package `gpu` can change the fields of a `Buffer`
- --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:3:37
+ --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:5:37
   |
-3 | fn longer(mut buffer: Buffer<u8>) { buffer.len = 1 << 30 }
+5 | fn longer(mut buffer: Buffer<u8>) { buffer.len = 1 << 30 }
   |                                     ^^^^^^^^^^
   = use one of its methods
 
 error[E0103]: only the package `gpu` can change the fields of a `Texture`
- --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:5:34
+ --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:7:34
   |
-5 | fn wider(mut texture: Texture) { texture.width = 1 << 14 }
+7 | fn wider(mut texture: Texture) { texture.width = 1 << 14 }
   |                                  ^^^^^^^^^^^^^
   = use one of its methods
 
 error[E0103]: only the package `gpu` can change the fields of a `Commands`
- --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:7:40
+ --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:9:40
   |
-7 | fn elsewhere(mut commands: Commands) { commands.slot = 7 }
+9 | fn elsewhere(mut commands: Commands) { commands.slot = 7 }
   |                                        ^^^^^^^^^^^^^
   = use one of its methods
 
 error[E0103]: only the package `gpu` can change the fields of a `Pass`
- --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:9:29
-  |
-9 | fn beyond(mut pass: Pass) { pass.width = 1 << 14 }
-  |                             ^^^^^^^^^^
-  = use one of its methods
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:11:29
+   |
+11 | fn beyond(mut pass: Pass) { pass.width = 1 << 14 }
+   |                             ^^^^^^^^^^
+   = use one of its methods
 
 error[E0103]: only the package `gpu` can change the fields of a `Layer`
-  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:11:31
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:13:31
    |
-11 | fn larger(mut layer: Layer) { layer.seen = 0 }
+13 | fn larger(mut layer: Layer) { layer.seen = 0 }
    |                               ^^^^^^^^^^
    = use one of its methods
 
-error[E0103]: only the package `gpu` can take a `Shaders` apart
-  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:20:9
+error[E0103]: only the package `gpu` can change the fields of a `Draws`
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:15:29
    |
-20 |     let Shaders { .. } = move shaders
+15 | fn more(mut draws: Draws) { draws.len = 1 << 30 }
+   |                             ^^^^^^^^^
+   = use one of its methods
+
+error[E0103]: only the package `gpu` can change the fields of a `Reading`
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:17:40
+   |
+17 | fn further(mut reading: Reading<u8>) { reading.len = 1 << 30 }
+   |                                        ^^^^^^^^^^^
+   = use one of its methods
+
+error[E0103]: only the package `gpu` can take a `Shaders` apart
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:26:9
+   |
+26 |     let Shaders { .. } = move shaders
    |         ^^^^^^^^^^^^^^
    = use one of its methods
 
 error[E0103]: only the package `gpu` can take a `Pipeline` apart
-  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:21:9
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:27:9
    |
-21 |     let Pipeline { .. } = move pipeline
+27 |     let Pipeline { .. } = move pipeline
    |         ^^^^^^^^^^^^^^^
    = use one of its methods
 
 error[E0103]: only the package `gpu` can take a `Kernel` apart
-  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:22:9
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:28:9
    |
-22 |     let Kernel { .. } = move kernel
+28 |     let Kernel { .. } = move kernel
    |         ^^^^^^^^^^^^^
    = use one of its methods
 
 error[E0103]: only the package `gpu` can take a `Work` apart
-  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:23:9
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:29:9
    |
-23 |     let Work { .. } = move work
+29 |     let Work { .. } = move work
    |         ^^^^^^^^^^^
    = use one of its methods
 
 error[E0103]: only the package `gpu` can take a `Picture` apart
-  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:24:9
+  --> tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream:30:9
    |
-24 |     let Picture { .. } = move picture
+30 |     let Picture { .. } = move picture
    |         ^^^^^^^^^^^^^^
    = use one of its methods
 
-10 errors; `dream explain E0103` tells more
+12 errors; `dream explain E0103` tells more

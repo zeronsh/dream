@@ -1,11 +1,14 @@
 use gpu.vulkan.{
-    Buffer, Commands, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Shaders, Texture, Work
+    Buffer, Commands, Draws, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Reading, Shaders, Texture,
+    Work
 }
 use ui.pixels.Pixels
 
 fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
 
 fn commands(move x: Commands) -> Commands { Commands { .. move x } }
+
+fn draws(move x: Draws) -> Draws { Draws { .. move x } }
 
 fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
 
@@ -18,6 +21,8 @@ fn pass(move x: Pass) -> Pass { Pass { .. move x } }
 fn picture(move x: Picture) -> Picture { Picture { .. move x } }
 
 fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
+
+fn reading(move x: Reading<u32>) -> Reading<u32> { Reading { .. move x } }
 
 fn shaders(move x: Shaders) -> Shaders { Shaders { .. move x } }
 

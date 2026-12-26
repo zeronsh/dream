@@ -864,7 +864,7 @@ impl Ssa {
     pub fn as_const(&self, v: Value) -> Option<i64> {
         if v.is_none() { None } else { self.f.as_iconst(self.resolve(v)) }
     }
-    fn as_fconst(&self, v: Value) -> Option<u64> {
+    pub fn as_fconst(&self, v: Value) -> Option<u64> {
         match self.f.def_inst(self.resolve(v)) {
             Some(Inst::Fconst(_, b)) => Some(b),
             _ => None,

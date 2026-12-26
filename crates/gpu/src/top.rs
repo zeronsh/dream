@@ -18,7 +18,7 @@ struct Count {
     after: Vec<Block>,
 }
 
-fn holds_at_first(f: &Function, cfg: &Cfg, pre: Block, cc: Cc, init: Value, limit: Value) -> bool {
+pub fn holds_at_first(f: &Function, cfg: &Cfg, pre: Block, cc: Cc, init: Value, limit: Value) -> bool {
     let same = |x: Value, y: Value| x == y || f.as_iconst(x).is_some() && f.as_iconst(x) == f.as_iconst(y);
     if let (Some(a), Some(b)) = (f.as_iconst(init), f.as_iconst(limit)) {
         return if matches!(cc, Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge) { cc.holds(a as u32 as i64, b as u32 as i64) } else { cc.holds(a, b) };

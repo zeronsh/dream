@@ -1,0 +1,232 @@
+use gpu.web.{Buffer, Gpu, GpuError}
+use gpu.web.compute
+use std.shader
+use std.shader.{At, Picture}
+
+@ordered
+struct Look { size: [f32; 2], time: f32, zoom: f32, tint: [f32; 4], lights: [[f32; 4]; 4], tile: u32, seed: u32, more: [f32; 2] }
+
+fn hash(p: [f32; 2]) -> f32 {
+    let q = [p.x * 0.1031 - (p.x * 0.1031).floor(), p.y * 0.1031 - (p.y * 0.1031).floor()]
+    let d = q.x * (q.y + 33.33) + q.y * (q.x + 33.33)
+    let s = (q.x + q.y + 2.0 * d) * (q.x + d)
+    s - s.floor()
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+fn noise(p: [f32; 2]) -> f32 {
+    let i = [p.x.floor(), p.y.floor()]
+    let f = p - i
+    let u = f * f * (3.0 - f * 2.0)
+    let a = hash(i)
+    let b = hash(i + [1.0, 0.0])
+    let c = hash(i + [0.0, 1.0])
+    let d = hash(i + [1.0, 1.0])
+    a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y
+}
+fn cloud(p: [f32; 2]) -> f32 {
+    var (sum, high, q) = (0.0f32, 0.5f32, p)
+    for _ in 0..5 { sum += noise(q) * high; q = q * 2.03; high *= 0.5 }
+    sum
+}
+
+
+@shader.fragment
+fn one_minmax(at: [f32; 2], look: Look) -> [f32; 4] {
+    let v = smooth(0.2, 0.8, at.x)
+    let w = if at.y > 0.5 { v * 2.0 } else { v + look.time }
+    [v, w, at.x.max(at.y), 1.0]
+}
+
+@shader.fragment
+fn two_toint(at: [f32; 2], look: Look) -> [f32; 4] {
+    let n = (at.x * look.size.x) as i32
+    let m = (at.y * look.size.y) as u32
+    [(n % 7) as f32 / 7.0, (m % 5) as f32 / 5.0, 0.0, 1.0]
+}
+
+@shader.fragment
+fn three_exits(at: [f32; 2], look: Look) -> [f32; 4] {
+    var t = 0.0f32
+    for i in 0..64 {
+        let p = [at.x * t, at.y * t, t - 3.0]
+        let d = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt() - 1.0
+        if d < 0.001 { return [1.0 - t * 0.2, i as f32 / 64.0, 0.0, 1.0] }
+        if t > 20.0 { break }
+        t += d
+    }
+    look.tint
+}
+
+fn hit(at: [f32; 2], look: Look) -> [f32; 3]? {
+    let d = at.x * at.x + at.y * at.y
+    if d > look.zoom { return None }
+    Some([at.x, at.y, (look.zoom - d).sqrt()])
+}
+@shader.fragment
+fn four_option(at: [f32; 2], look: Look) -> [f32; 4]? {
+    let n = hit(at, look)?
+    Some([n.x, n.y, n.z, 1.0])
+}
+
+fn lit(look: Look, at: [f32; 2]) -> f32 {
+    var sum = 0.0f32
+    for i in 0..4 { sum += look.lights[i].x * at.x + look.lights[i].y * at.y }
+    sum
+}
+@shader.fragment
+fn five_copy(at: [f32; 2], look: Look) -> [f32; 4] {
+    let own = look
+    let v = lit(own, at)
+    [v, v * look.tint.y, own.zoom, 1.0]
+}
+
+@shader.fragment
+fn six_calls(at: [f32; 2], look: Look) -> [f32; 4] {
+    let p = at * look.zoom
+    let q = [cloud(p), cloud(p + 5.2)]
+    let r = [cloud(p + q * 4.0 + look.time), cloud(p + q * 4.0 + 8.3)]
+    let v = cloud(p + r * 4.0)
+    [v, q.x, r.y, 1.0]
+}
+
+@shader.fragment
+fn seven_pictures(at: [f32; 2], first: Picture, second: Picture, look: Look) -> [f32; 4] {
+    first.sample(at) * look.zoom + second.sample(at) * (1.0 - look.zoom)
+}
+
+@shader.fragment
+fn eight_math(at: [f32; 2], look: Look) -> [f32; 4] {
+    let a = at.x * 6.2831853 + look.time
+    let b = (at.y - 0.5).atan2(at.x - 0.5) / 6.2831853 + 0.5
+    [(at.x + 0.01).pow(2.2) + a.sin(), b + (-at.y * 3.0).exp(), (at.x * look.zoom + 1.0).ln(), 1.0]
+}
+
+@shader.fragment
+fn nine_rests(at: [f32; 2], look: Look) -> [f32; 4] {
+    [(at.x * 7.3 - 2.0) % 1.0, (at.x * 9.1) % look.zoom, (at.y * 20.0).round() / 20.0, at.y % f32.INFINITY]
+}
+
+@ordered
+@derive(Eq, Debug)
+struct Grain { at: [f32; 2], speed: [f32; 2] }
+
+@shader.kernel(16)
+fn ten_neighbours(at: At, mut own: Grain, others: [Grain], counts: [u32], starts: [u32]) {
+    let me = others[at.index]
+    let (x, y) = (cell_of(me.at.x), cell_of(me.at.y))
+    var force = [0.0f32; 2]
+    for row in y.max(1) - 1..min(y + 2, SIDE) {
+        let first = row * SIDE + x.max(1) - 1
+        let last = row * SIDE + min(x + 1, SIDE - 1)
+        for other in others[starts[first]..starts[last] + counts[last]] {
+            let away = me.at - other.at
+            let square = away.x * away.x + away.y * away.y
+            if square < 1.0 && square > 0.0 {
+                let far = square.sqrt()
+                force += away * ((1.0 - far) / far) + (other.speed - me.speed) * (2.0 - 2.0 * far)
+            }
+        }
+    }
+    own = Grain { at: me.at, speed: me.speed + force }
+}
+const SIDE: u32 = 4
+fn cell_of(x: f32) -> u32 { min(x as u32, SIDE - 1) }
+
+fn neighbours()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    var grains: Vec<Grain> = []
+    var counts: Vec<u32> = []
+    var starts: Vec<u32> = []
+    for cell in 0..SIDE * SIDE {
+        starts.push(grains.len() as u32)
+        counts.push(cell * 5 % 7)
+        for i in 0..cell * 5 % 7 {
+            let k = i as f32
+            let at = [(cell % SIDE) as f32 + k * 0.125, (cell / SIDE) as f32 + k * k * 0.0234375]
+            grains.push(Grain { at, speed: [k * 0.5, 3.0 - cell as f32] })
+        }
+    }
+    let many = grains.len() as u32
+    var known = grains.clone()
+    var there = Buffer.storage(known)
+    defer there.destroy()
+    compute(|mut pass| pass.run(ten_neighbours.with(mut there, grains, counts, starts)))
+    var seen = grains.clone()
+    there.read(mut seen)?
+    var apart = 0u32
+    for i in 0..many {
+        ten_neighbours(At { index: i, count: many }, mut known[i], grains, counts, starts)
+        for c in 0..2 { if !is_close(seen[i].speed[c], known[i].speed[c]) || seen[i].at[c] != known[i].at[c] { apart += 1 } }
+    }
+    let text = str.from_utf8_prefix(ten_neighbours.code().code)
+    Out.println("ten_neighbours: {apart} of {many} apart, {text.split("b1[").count() - 1} times others, {text.split("select(0u, 1u").count() - 1} carried")
+}
+
+const WIDE: u32 = 64
+
+@shader.kernel(64)
+fn painted(at: At, mut here: [[f32; 4]; 8], look: Look) {
+    let place = [((at.index % WIDE) as f32 + 0.5) / 64.0, ((at.index / WIDE) as f32 + 0.5) / 64.0]
+    here[0] = one_minmax(place, look)
+    here[1] = two_toint(place, look)
+    here[2] = three_exits(place, look)
+    here[3] = if four_option(place, look) is Some(c) { c } else { [-1.0; 4] }
+    here[4] = five_copy(place, look)
+    here[5] = six_calls(place, look)
+    here[6] = eight_math(place, look)
+    here[7] = nine_rests(place, look)
+}
+
+fn is_close(a: f32, b: f32) -> bool { a == b || (a - b).abs() <= 0.002 }
+
+fn shape(name: str, code: [u8])
+    needs Out
+{
+    let text = str.from_utf8_prefix(code)
+    let (ifs, loops, own) = (text.split("if ").count() - 1, text.split("loop").count() - 1, text.split("fn ").count() - 1)
+    Out.println("{name}: {ifs} if, {loops} loop, {own} fn, {(text.len + 99) / 100} hundred letters")
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    let look = Look {
+        size: [640.0, 480.0], time: 0.25, zoom: 0.7, tint: [0.1, 0.2, 0.3, 1.0],
+        lights: [[0.1, 0.2, 0.0, 0.0], [0.3, -0.1, 0.0, 0.0], [0.2, 0.2, 0.0, 0.0], [0.05, 0.4, 0.0, 0.0]],
+        tile: 3, seed: 7, more: [0.0; 2]
+    }
+    var known: Vec<[[f32; 4]; 8]> = [[[0.0; 4]; 8]; 4096]
+    var there = Buffer.storage(known)
+    defer there.destroy()
+    compute(|mut pass| pass.run(painted.with(mut there, look)))
+    var seen = known.clone()
+    there.read(mut seen)?
+    var apart = [0u32; 8]
+    for i in 0..known.len {
+        painted(At { index: i as u32, count: 4096 }, mut known[i], look)
+        for k in 0..8 {
+            var same = true
+            for c in 0..4 { if !is_close(seen[i][k][c], known[i][k][c]) { same = false } }
+            if !same { apart[k] += 1 }
+        }
+    }
+    Out.println("{apart:?} apart")
+    shape("one_minmax", one_minmax.code().code)
+    shape("two_toint", two_toint.code().code)
+    shape("three_exits", three_exits.code().code)
+    shape("four_option", four_option.code().code)
+    shape("five_copy", five_copy.code().code)
+    shape("six_calls", six_calls.code().code)
+    shape("seven_pictures", seven_pictures.code().code)
+    shape("eight_math", eight_math.code().code)
+    shape("nine_rests", nine_rests.code().code)
+    neighbours()?
+    Out.println("told")
+}

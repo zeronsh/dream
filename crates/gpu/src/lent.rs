@@ -17,9 +17,10 @@ fn steady(f: &Function, mut p: Value) -> Option<(Value, i32)> {
 }
 
 pub fn read_in_place(f: &mut Function) {
-    if f.slots.is_empty() {
-        return;
-    }
+    while !f.slots.is_empty() && read_copies_in_place(f) {}
+}
+
+fn read_copies_in_place(f: &mut Function) -> bool {
     let places = Places::find(f);
     let slots_of = |p: Value| places.of[p].roots.iter().filter_map(|r| if let Root::Slot(s) = r { Some(*s) } else { None }).collect::<Vec<_>>();
     let mut from: FxHashMap<Slot, Option<(Value, i32)>> = FxHashMap::default();
@@ -69,7 +70,7 @@ pub fn read_in_place(f: &mut Function) {
         });
     }
     if is_lost {
-        return;
+        return false;
     }
     from.retain(|_, at| {
         at.is_some_and(|(p, _)| {
@@ -77,10 +78,10 @@ pub fn read_in_place(f: &mut Function) {
             !written.contains(&Root::Param(k))
         })
     });
-    if from.is_empty() {
-        return;
-    }
     let copies: Vec<_> = f.blocks.iter().flat_map(|b| &b.insts).copied().filter(|i| matches!(f.insts[*i].op, Inst::MemCopy(d, ..) if matches!(f.def_inst(d), Some(Inst::SlotAddr(s, 0)) if from.contains_key(&s)))).collect();
+    if copies.is_empty() {
+        return false;
+    }
     copies.into_iter().for_each(|i| f.insts[i].op = Inst::Nop);
     for b in f.blocks.ids() {
         for i in f.blocks[b].insts.clone() {
@@ -90,4 +91,5 @@ pub fn read_in_place(f: &mut Function) {
             }
         }
     }
+    true
 }

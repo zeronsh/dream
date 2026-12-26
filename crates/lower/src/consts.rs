@@ -835,6 +835,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn float_rem(&mut self, x: Value, y: Value) -> Value {
         let ty = self.b.ty(x);
+        if self.cx.opts.card && ty.scalar() == Type::F32 {
+            return self.float_rem_on_card(x, y);
+        }
         if ty.is_vector() || self.cx.lang.float_rem.is_none() {
             self.unsupported("the remainder of these values");
             return Value::NONE;
@@ -847,6 +850,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = self.call_def(self.cx.lang.float_rem, &[], ops, fl, None, out);
         let r = self.read(r, fl)[0];
         if ty == Type::F32 { self.b.cast(dream_ir::CastOp::FpTrunc, Type::F32, r) } else { r }
+    }
+
+    fn float_rem_on_card(&mut self, x: Value, y: Value) -> Value {
+        use dream_ir::{BinOp as B, UnOp as U};
+        let ty = self.b.ty(x);
+        let ratio = self.b.bin(B::FDiv, x, y);
+        let times = self.b.un(U::FTrunc, ratio);
+        let whole = self.b.bin(B::FMul, times, y);
+        let rest = self.b.bin(B::FSub, x, whole);
+        if ty.is_vector() || self.b.as_fconst(y).is_some_and(|v| f32::from_bits(v as u32).is_finite()) {
+            return rest;
+        }
+        let none = self.b.fconst(ty, 0);
+        let is_less = self.b.ins(dream_ir::Inst::Fcmp(dream_ir::Fcc::Eq, times, none));
+        self.b.select(is_less, x, rest)
     }
 }
 

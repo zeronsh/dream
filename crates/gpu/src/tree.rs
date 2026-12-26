@@ -1,4 +1,5 @@
-use dream_ir::cfg::{Cfg, Loops};
+use dream_base::FxHashSet;
+use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::entries::block_that_jumps;
 use dream_ir::nest::{Label, Nesting, Plan, nest};
 use dream_ir::{Block, Function, Term, Value};
@@ -116,10 +117,60 @@ pub fn tree(f: &Function) -> Tree {
         Term::Jump(_) => f.blocks[b].params.is_empty() && f.blocks[b].insts.iter().all(|i| f.insts[*i].op.is_const()),
         _ => false,
     };
-    nest(Plan::leaving_inside(&cfg, &loops, |_| vec![], passes_on), &mut Writer { f }, &mut out);
+    let last_in_loops = last_in_loops(f, &cfg, &loops);
+    nest(Plan::leaving_inside(&cfg, &loops, |_| vec![], |b| passes_on(b) || last_in_loops.contains(&b)), &mut Writer { f }, &mut out);
     let mut s = Shaper { ways: 0, inside: vec![] };
     let steps = flat(s.steps(out.items));
     Tree { steps, ways: s.ways }
+}
+
+fn last_in_loops(f: &Function, cfg: &Cfg, loops: &Loops) -> FxHashSet<Block> {
+    let mut stay = FxHashSet::default();
+    let mut home = loops.of.clone();
+    let mut again = true;
+    while std::mem::take(&mut again) {
+        let mut left: Vec<(LoopId, Vec<Block>)> = vec![];
+        for &b in &cfg.rpo {
+            let own = home[b];
+            if own.is_none() {
+                continue;
+            }
+            f.successors(b, |t| {
+                let is_inside = std::iter::successors(Some(home[t.block]).filter(|l| l.is_some()), |l| Some(loops.loops[*l].parent).filter(|l| l.is_some())).any(|l| l == own);
+                if !is_inside {
+                    let k = left.iter().position(|l| l.0 == own).unwrap_or_else(|| {
+                        left.push((own, vec![]));
+                        left.len() - 1
+                    });
+                    if !left[k].1.contains(&t.block) {
+                        left[k].1.push(t.block);
+                    }
+                }
+            });
+        }
+        for (own, ways) in left.into_iter().filter(|l| l.1.len() > 1) {
+            let is_free = |b: Block| matches!(cfg.preds[b][..], [_]) && !cfg.preds[b].iter().any(|p| cfg.order[*p] >= cfg.order[b]);
+            let on = |b: Block| match f.blocks[b].term {
+                Term::Jump(t) if is_free(b) => t.block,
+                _ => b,
+            };
+            let ends: Vec<Block> = ways.iter().copied().filter(|b| is_free(*b) && matches!(f.blocks[*b].term, Term::Ret(_))).collect();
+            let mut others: Vec<Block> = ways.iter().copied().filter(|b| !ends.contains(b)).collect();
+            let mut after: Vec<Block> = others.iter().map(|b| on(*b)).collect();
+            after.sort_unstable_by_key(|b| b.0);
+            after.dedup();
+            if after.len() >= others.len() {
+                others.clear();
+            }
+            for b in ends.into_iter().chain(others.into_iter().filter(|b| on(*b) != *b)) {
+                if home[b] != own && stay.insert(b) {
+                    home[b] = own;
+                    again = true;
+                }
+            }
+        }
+    }
+    stay
 }
 
 fn leaves(steps: &[Step]) -> bool {
@@ -204,12 +255,16 @@ struct Shaper {
 }
 
 fn levels(items: &[Item]) -> usize {
-    let of = |i: &Item| match i {
-        Item::If(_, yes, no) => 1 + levels(yes).max(levels(no)),
-        Item::Held(_, inside) => levels(inside),
-        _ => 0,
-    };
-    items.iter().map(of).max().unwrap_or(0)
+    items.iter().rev().fold(0, |after, i| match i {
+        Item::If(_, yes, no) => after.max(1 + levels(yes).max(levels(no))),
+        Item::Held(own, inside) => {
+            let mut all = vec![];
+            exits(inside, &mut all);
+            all.retain(|l| l != own);
+            (after + !all.is_empty() as usize).max(levels(inside))
+        }
+        _ => after,
+    })
 }
 
 fn exits(items: &[Item], out: &mut Vec<Label>) {
@@ -295,7 +350,7 @@ impl Shaper {
                         steps
                     };
                     let mut rest = rest;
-                    let mut last = vec![];
+                    let (mut last, mut leaves) = (vec![], vec![]);
                     match all.split_first() {
                         None => {}
                         Some((first, others)) => {
@@ -306,10 +361,15 @@ impl Shaper {
                                 if last.is_empty() && there.is_empty() {
                                     continue;
                                 }
+                                if matches!(there[..], [.., Step::Leave]) {
+                                    leaves.push(Step::If(c, there, vec![]));
+                                    continue;
+                                }
                                 last = vec![Step::If(c, there, last)];
                             }
                         }
                     }
+                    out.extend(leaves);
                     out.extend(last);
                     return out;
                 }

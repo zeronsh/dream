@@ -38,43 +38,64 @@ error[E0103]: only std can change the fields of a `Place`
 error[E0103]: only std can build `Picture` from its fields
   --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:19:37
    |
-19 | fn picture(x: Picture) -> Picture { Picture { .. x } }
+19 | fn picture(x: Picture) -> Picture { Picture { ..x } }
    |                                     ^^^^^^^
    = use one of its functions, such as `new`
 
-error[E0103]: only std can build `Room` from its fields
-  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:21:38
+error[E0103]: only std can build `Shadow` from its fields
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:21:34
    |
-21 | fn room(x: Room<f32>) -> Room<f32> { Room { .. x } }
+21 | fn shadow(x: Shadow) -> Shadow { Shadow { ..x } }
+   |                                  ^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Canvas` from its fields
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:23:34
+   |
+23 | fn canvas(x: Canvas) -> Canvas { Canvas { width: 1 << 14, ..x } }
+   |                                  ^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Draws` from its fields
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:25:31
+   |
+25 | fn draws(x: Draws) -> Draws { Draws { ..x } }
+   |                               ^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Room` from its fields
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:27:38
+   |
+27 | fn room(x: Room<f32>) -> Room<f32> { Room { ..x } }
    |                                      ^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only std can build `Run` from its fields
-  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:23:35
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:29:35
    |
-23 | fn run(x: Run<u32>) -> Run<u32> { Run { count: 1000000, .. x } }
+29 | fn run(x: Run<u32>) -> Run<u32> { Run { count: 1000000, ..x } }
    |                                   ^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only std can build `Points` from its fields
-  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:25:54
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:31:54
    |
-25 | fn points(x: Points<f32, u32>) -> Points<f32, u32> { Points { .. x } }
+31 | fn points(x: Points<f32, u32>) -> Points<f32, u32> { Points { ..x } }
    |                                                      ^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only std can build `Colors` from its fields
-  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:27:54
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:33:54
    |
-27 | fn colors(x: Colors<f32, u32>) -> Colors<f32, u32> { Colors { .. x } }
+33 | fn colors(x: Colors<f32, u32>) -> Colors<f32, u32> { Colors { ..x } }
    |                                                      ^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only std can build `Shader` from its fields
-  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:29:32
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:35:32
    |
-29 | fn code(x: Shader) -> Shader { Shader { group: 1, .. x } }
+35 | fn code(x: Shader) -> Shader { Shader { group: 1, ..x } }
    |                                ^^^^^^
    = use one of its functions, such as `new`
 
-11 errors; `dream explain E0103` tells more
+14 errors; `dream explain E0103` tells more

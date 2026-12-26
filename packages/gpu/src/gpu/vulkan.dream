@@ -1041,6 +1041,7 @@ fn start(core: usize) -> bool
     true
 }
 
+@only_with(pipeline_from, kernel_from)
 fn make_layouts(c: usize)
     needs Alloc, Foreign
 {
@@ -1197,15 +1198,68 @@ fn make_slot(c: usize, i: usize)
     let plan = VkFenceCreateInfo {}
     var fence = VkFence {}
     must_make(calls.vkCreateFence, device, plan, mut fence, "a fence")
-    let plan = VkQueryPoolCreateInfo { queryType: VK_QUERY_TYPE_TIMESTAMP, queryCount: 2 }
-    var times = VkQueryPool {}
-    must_make(calls.vkCreateQueryPool, device, plan, mut times, "room for times")
+    make_times(c, i)
     change(c, |mut c| {
-        c.slots[i].times = times
         c.slots[i].pool = pool
         c.slots[i].commands = both[0]
         c.slots[i].uploads = both[1]
         c.slots[i].fence = fence
+    })
+}
+
+fn measure(core: usize, wanted: bool) { change(core, |mut c| c.is_timed = wanted) }
+
+@only_with(measure)
+fn make_times(c: usize, i: usize)
+    needs Foreign
+{
+    let plan = VkQueryPoolCreateInfo { queryType: VK_QUERY_TYPE_TIMESTAMP, queryCount: 2 }
+    var times = VkQueryPool {}
+    must_make(calls_of(c).vkCreateQueryPool, look(c).device, plan, mut times, "room for times")
+    change(c, |mut c| c.slots[i].times = times)
+}
+
+@only_with(measure)
+fn begin_time(c: usize, slot: usize, list: VkCommandBuffer)
+    needs Foreign
+{
+    if !look(c).is_timed { return }
+    calls_of(c).vkCmdResetQueryPool.call((list, look(c).slots[slot].times, 0u32, 2u32))
+    calls_of(c).vkCmdWriteTimestamp2.call((
+        list,
+        VK_PIPELINE_STAGE_2_NONE,
+        look(c).slots[slot].times,
+        0u32
+    ))
+}
+
+@only_with(measure)
+fn end_time(c: usize, slot: usize, list: VkCommandBuffer)
+    needs Foreign
+{
+    if !look(c).slots[slot].is_timed { return }
+    calls_of(c).vkCmdWriteTimestamp2.call((list, ALL, look(c).slots[slot].times, 1u32))
+}
+
+@only_with(measure)
+fn read_time(c: usize, slot: usize)
+    needs Foreign
+{
+    if !look(c).slots[slot].is_timed { return }
+    var got = [0u64; 2]
+    let code = calls_of(c).vkGetQueryPoolResults.call((
+        look(c).device,
+        look(c).slots[slot].times,
+        0u32,
+        2u32,
+        16usize,
+        addr_of_mut(mut got).cast<u8>(),
+        8u64,
+        VK_QUERY_RESULT_64_BIT
+    ))
+    change(c, |mut c| {
+        c.slots[slot].is_timed = false
+        if code == 0 { c.took = Some(got[1] -% got[0]) }
     })
 }
 
@@ -1856,6 +1910,7 @@ fn bury(c: usize)
     change(c, |mut c| c.dying.truncate(kept))
 }
 
+@only_with(watch)
 fn hear(c: usize, i: usize) {
     if look(c).slots[i].closed.len == 0 { return }
     provide Alloc = in_heap(heap_of(c))
@@ -1891,25 +1946,7 @@ fn finish(c: usize, i: usize)
     change(c, |mut c| c.slots[i].is_sent = false)
     hear(c, i)
     while change(c, |mut c| c.slots[i].lent.pop()) is Some(chunk) { give_chunk_back(c, chunk) }
-    if look(c).slots[i].is_timed {
-        var got = [0u64; 2]
-        let code = calls_of(c).vkGetQueryPoolResults.call((
-            device,
-            look(c).slots[i].times,
-            0u32,
-            2u32,
-            16usize,
-            addr_of_mut(mut got).cast<u8>(),
-            8u64,
-            VK_QUERY_RESULT_64_BIT
-        ))
-        change(c, |mut c| {
-            c.slots[i].is_timed = false
-            if code == 0 {
-                c.took = Some(got[1] -% got[0])
-            }
-        })
-    }
+    read_time(c, i)
 }
 
 fn room_of(core: usize, slot: usize, bytes: usize) -> (VkBuffer, usize, ptr<u8>)
@@ -2093,6 +2130,7 @@ fn upload(core: usize, block: usize, plan: Upload)
     }
 }
 
+@only_with(upload)
 fn put_copies(c: usize, list: VkCommandBuffer, from: usize)
     needs Foreign
 {
@@ -2202,6 +2240,7 @@ fn put_uploads(core: usize, slot: usize) -> bool
     true
 }
 
+@only_with(upload)
 fn note_uploads(c: usize, all: [Upload], serial: u64) {
     for u in all {
         if u.width == 0 && u.bytes == 0 { continue }
@@ -2231,6 +2270,7 @@ fn lend_staging(core: usize, slot: usize) {
     })
 }
 
+@only_with(upload)
 fn lend_chunks(mut c: Core, slot: usize)
     needs Alloc
 {
@@ -2283,6 +2323,7 @@ fn carry_new(core: usize, block: usize, to: usize, from: ptr<u8>, bytes: usize)
     }
 }
 
+@only_with(upload)
 fn send_back(core: usize, list: VkCommandBuffer)
     needs Foreign
 {
@@ -2340,14 +2381,16 @@ fn overlaps(parts: [VkBufferCopy], u: Upload) -> bool {
     parts.iter().any(|p| from < p.dstOffset + p.size && p.dstOffset < to)
 }
 
-fn close_watches(c: usize, slot: usize, tells: bool) -> u32 {
+@only_with(watch)
+fn close_watches(c: usize, slot: usize, mut told: u32) {
+    let tells = told != 0
     provide Alloc = in_heap(heap_of(c))
     var others = false
     for i in 0..IN_FLIGHT {
         let s = look(c).slots[i]
         if i != slot && s.is_open && !s.is_apart { others = true }
     }
-    change(c, |mut c| {
+    told |= change(c, |mut c| {
         if c.slots[slot].watch.all.len > 0 {
             let own = c.slots[slot].watch.moved()
             keep_watch(mut c.slots[slot].closed, move own)
@@ -2392,7 +2435,7 @@ fn send_slot(core: usize, slot: usize, after: VkSemaphore, tells: VkSemaphore)
     if look(c).uploads.iter().any(is_heard) || carries && look(c).carried.iter().any(is_heard) {
         seen_by_host |= 1 << BY_COPY as u32
     }
-    seen_by_host |= close_watches(c, slot, seen_by_host != 0)
+    close_watches(c, slot, mut seen_by_host)
     if seen_by_host != 0 {
         var all = VkMemoryBarrier2 {
             dstStageMask: VK_PIPELINE_STAGE_2_HOST_BIT,
@@ -2409,9 +2452,7 @@ fn send_slot(core: usize, slot: usize, after: VkSemaphore, tells: VkSemaphore)
         }
         calls_of(c).vkCmdPipelineBarrier2.call((list, addr_of(what)))
     }
-    if look(c).slots[slot].is_timed {
-        calls_of(c).vkCmdWriteTimestamp2.call((list, ALL, look(c).slots[slot].times, 1u32))
-    }
+    end_time(c, slot, list)
     let has_uploads = put_uploads(core, slot)
     if carries {
         note_uploads(c, look(c).carried, look(c).slots[slot].serial)
@@ -2742,7 +2783,7 @@ impl Gpu {
         let size = size_of<T>()
         self.fill(buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
     }
-    pub fn times(self, wanted: bool) { change(self.core, |mut c| c.is_timed = wanted) }
+    pub fn times(self, wanted: bool) { measure(self.core, wanted) }
     pub fn last_time(self) -> Duration? {
         let c = look(self.core)
         c.took.map(|n| Duration { nanos: (n as f64 * c.can.nanoseconds as f64) as i64 })
@@ -2891,15 +2932,7 @@ fn begin_slot(c: usize) -> usize
     let list = look(c).slots[at].commands
     begin_list(c, list)
     if look(c).is_tangled { fence_all(c, list, []) }
-    if look(c).is_timed {
-        calls_of(c).vkCmdResetQueryPool.call((list, look(c).slots[at].times, 0u32, 2u32))
-        calls_of(c).vkCmdWriteTimestamp2.call((
-            list,
-            VK_PIPELINE_STAGE_2_NONE,
-            look(c).slots[at].times,
-            0u32
-        ))
-    }
+    begin_time(c, at, list)
     at
 }
 

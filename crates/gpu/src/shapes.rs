@@ -73,6 +73,11 @@ impl Shape {
             let own = &mut words[at.disp.rem_euclid(stride as i32) as usize];
             *own = Some(if own.is_some_and(|o| o != *ty) { Type::I32 } else { *ty });
         }
+        for four in words.chunks_exact_mut(4) {
+            if stride % 4 == 0 && four.iter().all(|w| w.is_some()) && four.iter().any(|w| *w != four[0]) {
+                four.fill(Some(Type::I32));
+            }
+        }
         let mut parts = vec![];
         let mut at = 0;
         while at < stride {

@@ -960,3 +960,169 @@ b6:
 ",
     );
 }
+
+fn functions_of_the_library(text: &str) -> Vec<u32> {
+    let Code::Words(made) = common::written(text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+    let (mut at, mut all) = (5, vec![]);
+    while at < made.len() {
+        if made[at] & 0xffff == 12 {
+            all.push(made[at + 4]);
+        }
+        at += (made[at] >> 16) as usize;
+    }
+    all
+}
+
+#[test]
+fn a_number_is_kept_between_two_bounds_at_once_only_in_the_order_that_means_it() {
+    const N_CLAMP: u32 = 81;
+    let numbers = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 1.0, 2.5, 7.0, -7.0];
+    let ways = [("fmax", 1.0f32, "fmin", 3.0f32, true), ("fmax", 2.0, "fmin", 2.0, true), ("fmin", 3.0, "fmax", 1.0, false), ("fmax", 3.0, "fmin", 1.0, false)];
+    let table: String = numbers.iter().flat_map(|x| x.to_bits().to_le_bytes()).map(|b| format!("{b:02x}")).collect();
+    let program = |ways: &[(&str, f32, &str, f32, bool)]| {
+        let mut text = format!("global $all align 4 x{table}\n\nfunc @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i32 v0 + 0 align 4\n  v2 = iconst.i32 7\n  v3 = and v1, v2\n  v4 = global $all+0\n");
+        let mut v = 5;
+        let mut to = 8;
+        for k in 0..numbers.len() {
+            text += &format!("  v{} = iconst.i32 {k}\n  v{} = xor v3, v{}\n  v{} = zext.i64 v{}\n  v{} = addr v4 + v{} * 4 + 0\n  v{} = load.f32 v{} + 0 align 4\n", v, v + 1, v, v + 2, v + 1, v + 3, v + 2, v + 4, v + 3);
+            let x = v + 4;
+            v += 5;
+            for (first, one, second, other, _) in ways {
+                text += &format!("  v{} = fconst.f32 {:#x}\n  v{} = {first} v{x}, v{v}\n  v{} = fconst.f32 {:#x}\n  v{} = {second} v{}, v{}\n  store v{}, v0 + {to} align 4\n", v, one.to_bits(), v + 1, v + 2, other.to_bits(), v + 3, v + 1, v + 2, v + 3);
+                v += 4;
+                to += 4;
+            }
+        }
+        text + &format!("  v{v} = iconst.i64 0\n  ret v{v}\n}}\n")
+    };
+    for way in &ways {
+        let all = functions_of_the_library(&program(&[*way]));
+        assert_eq!(all.contains(&N_CLAMP), way.4, "{way:?}: {all:?}");
+    }
+    agrees(&program(&ways));
+}
+
+#[test]
+fn a_pair_read_at_once_stays_when_two_vectors_are_made_of_it() {
+    agrees(
+        "func @main(v0: ptr) export {
+b0:
+  v1 = load.i8 v0 + 0 align 1
+  v2 = iconst.i8 3
+  v3 = udiv v1, v2
+  v4 = load.i64 v0 + 56 align 8
+  store v3, v0 + 128 align 1
+  store v4, v0 + 144 align 8
+  store v4, v0 + 152 align 8
+  store v4, v0 + 160 align 8
+  ret
+}
+",
+    );
+}
+
+#[test]
+fn the_low_bits_of_a_sum_need_only_the_low_bits_of_what_is_added() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+  slot s0 16 align 4
+b0:
+  v1 = load.i8 v0 + 0 align 1
+  v2 = slotaddr s0+0
+  store v1, v2 + 0 align 1
+  v3 = load.i8 v2 + 0 align 1
+  v4 = neg v3
+  v5 = mul v4, v3
+  v6 = zext.i64 v5
+  ret v6
+}
+",
+    );
+}
+
+#[test]
+fn what_lies_outside_of_an_array_and_is_never_read_stands_in_no_shader() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v1 = load.i64 v0 + 8 align 8
+  v2 = iconst.i64 3
+  v10 = mul v1, v1
+  v3 = and v10, v2
+  v4 = slotaddr s0+0
+  store v1, v4 + 0 align 8
+  store v3, v4 + 8 align 8
+  v5 = iconst.i64 2
+  v6 = cmp.eq v3, v5
+  br v6, b1, b2
+b1:
+  v7 = load.i64 v4 + 32 align 8
+  store v7, v4 + 40 align 8
+  jump b3(v7)
+b2:
+  v8 = load.i64 v4 + 8 align 8
+  jump b3(v8)
+b3(v9: i64):
+  ret v9
+}
+",
+    );
+}
+
+#[test]
+fn a_table_of_one_byte_is_read_as_the_word_it_fills() {
+    agrees(
+        "global $table align 1 x0b
+
+func @main(v0: ptr) -> i64 export {
+  slot s0 5 align 1
+b0:
+  v1 = global $table+0
+  v2 = load.i8 v1 + 0 align 1
+  v3 = slotaddr s0+0
+  store v2, v3 + 4 align 1
+  v4 = load.i8 v3 + 4 align 1
+  v5 = zext.i64 v4
+  ret v5
+}
+",
+    );
+}
+
+#[test]
+fn a_loop_whose_questions_depend_on_what_it_reads_stays_a_loop() {
+    const MOST_WORDS: usize = 1500;
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 72
+  v2 = iconst.i64 46
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i8 0
+  jump b1(v3, v1)
+b1(v6: i64, v7: i64):
+  v8 = addr v0 + v6 * 4 + 0
+  v9 = load.i8 v8 + 3 align 1
+  v10 = cmp.slt v9, v5
+  br v10, b2(v1, v1), b3
+b2(v11: i64, v12: i64):
+  v13 = umax v11, v12
+  v14 = xor v13, v1
+  v15 = ck.uadd v7, v14
+  v16 = add v6, v4
+  v17 = cmp.ult v16, v2
+  br v17, b1(v16, v15), b4
+b3:
+  v18 = load.i32 v8 + 0 align 4
+  v19 = sext.i64 v18
+  v20 = ck.uadd v19, v19
+  jump b2(v20, v3)
+b4:
+  ret v15
+}
+";
+    agrees(text);
+    let Code::Words(made) = common::written(text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+    assert!(made.len() < MOST_WORDS, "{} words", made.len());
+}

@@ -1,0 +1,12 @@
+[0, 0, 0, 0, 0, 0, 0, 0] apart
+one_minmax: 0 if, 0 loop, 1 fn, 5 hundred letters
+two_toint: 0 if, 0 loop, 1 fn, 6 hundred letters
+three_exits: 2 if, 1 loop, 1 fn, 7 hundred letters
+four_option: 1 if, 0 loop, 1 fn, 4 hundred letters
+five_copy: 0 if, 0 loop, 1 fn, 6 hundred letters
+six_calls: 0 if, 0 loop, 3 fn, 16 hundred letters
+seven_pictures: 0 if, 0 loop, 1 fn, 8 hundred letters
+eight_math: 5 if, 0 loop, 1 fn, 20 hundred letters
+nine_rests: 0 if, 0 loop, 1 fn, 7 hundred letters
+ten_neighbours: 0 of 47 apart, 3 times others, 0 carried
+told

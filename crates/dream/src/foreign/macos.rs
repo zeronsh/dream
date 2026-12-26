@@ -8,7 +8,6 @@ use std::sync::OnceLock;
 const PLACES: [&str; 2] = ["/var/db/xcode_select_link", "/Applications/Xcode.app/Contents/Developer"];
 const TOOLS_WITHOUT_XCODE: &str = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
 const FRAMEWORKS: &str = "System/Library/Frameworks";
-const IN_VERSION_C: [&str; 2] = ["Foundation", "AppKit"];
 const PARTS_OF_THE_SYSTEM: [&str; 6] = ["c", "m", "pthread", "dl", "System", "rt"];
 const NUMBERED: [(&str, &str); 9] = [
     ("System", "libSystem.B.dylib"),
@@ -92,7 +91,7 @@ fn names_in_the_system(name: &str, os: Os) -> Vec<String> {
     let name = known(name);
     if let Some(short) = framework(name) {
         let directly = format!("/{FRAMEWORKS}/{name}/{short}");
-        return if os == Os::MacOs { vec![format!("/{FRAMEWORKS}/{name}/Versions/{}/{short}", if IN_VERSION_C.contains(&short) { 'C' } else { 'A' }), directly] } else { vec![directly] };
+        return if os == Os::MacOs { vec![format!("/{FRAMEWORKS}/{name}/Versions/A/{short}"), directly] } else { vec![directly] };
     }
     if let Some((_, file)) = NUMBERED.iter().find(|n| n.0 == name) {
         return vec![format!("/usr/lib/{file}")];

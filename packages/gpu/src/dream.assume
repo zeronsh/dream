@@ -40,7 +40,6 @@ gpu.metal.Commands.put: inside(int_to_ptr(ring.at + at), items.len)
 gpu.metal.Gpu.buffer: aligned(block_at(buffer.block).at)
 gpu.metal.Gpu.buffer: apart(int_to_ptr(block_at(buffer.block).at), slice_ptr(items), items.len)
 gpu.metal.Gpu.buffer: inside(int_to_ptr(block_at(buffer.block).at), items.len)
-gpu.metal.Gpu.close: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
 gpu.metal.Gpu.layer: aligned(surface.address())
 gpu.metal.Gpu.layer: ready(int_to_ptr(surface.address()), 1)
 gpu.metal.Gpu.open: agreed()
@@ -243,9 +242,6 @@ gpu.vulkan.change_block: ready(int_to_ptr(at), 1)
 gpu.vulkan.destroy: inside(int_to_ptr(x), size_of())
 gpu.vulkan.destroy: owned(int_to_ptr(x), size_of())
 gpu.vulkan.fill_blanks: agreed()
-gpu.vulkan.finish: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-gpu.vulkan.finish: Vec keeps `owned(ptr, cap)` when passed
-gpu.vulkan.finish: Vec keeps `ready(ptr, len)` when passed
 gpu.vulkan.gone: agreed()
 gpu.vulkan.ioctl: agreed()
 gpu.vulkan.look: aligned(core)

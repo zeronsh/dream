@@ -255,12 +255,27 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
 pub struct Endless(pub FuncId);
 
 pub fn joined(m: &Module, root: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Function, Endless> {
+    joined_but(m, root, tells, &|_| false)
+}
+
+pub fn joined_but(m: &Module, root: FuncId, tells: &dyn Fn(Span) -> bool, stays: &dyn Fn(FuncId) -> bool) -> Result<Function, Endless> {
     let mut all = FxHashMap::default();
-    join_into(m, root, tells, &mut vec![], &mut all)?;
+    join_into(m, root, tells, stays, &mut vec![], &mut all)?;
     Ok(all.remove(&root).unwrap())
 }
 
-fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
+pub fn write_out_call(f: &mut Function, call: InstId, g: &Function) {
+    let Callee::Func(callee) = (match f.insts[call].op {
+        Inst::Call(c, _) => c,
+        _ => unreachable!("only a call is written out"),
+    }) else {
+        unreachable!("a known function is written out")
+    };
+    let (block, at) = f.blocks.iter_enumerated().find_map(|(b, d)| d.insts.iter().position(|i| *i == call).map(|at| (b, at))).unwrap();
+    splice(f, g, &Site { block, at, callee, depth: 0 }, false);
+}
+
+fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, stays: &dyn Fn(FuncId) -> bool, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
     if above.contains(&id) {
         return Err(Endless(id));
     }
@@ -278,6 +293,7 @@ fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, above: &mut V
         let mut add = |at: usize, c: Callee| {
             if let Callee::Func(callee) = c
                 && m.bodies[callee].is_some()
+                && !stays(callee)
             {
                 sites.push(Site { block: b, at, callee, depth: loops.depth(b) });
             }
@@ -293,7 +309,7 @@ fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, above: &mut V
     }
     above.push(id);
     for s in &sites {
-        join_into(m, s.callee, tells, above, done)?;
+        join_into(m, s.callee, tells, stays, above, done)?;
     }
     above.pop();
     for s in sites.iter().rev() {

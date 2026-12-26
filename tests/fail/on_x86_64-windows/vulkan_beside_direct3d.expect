@@ -1,0 +1,9 @@
+error[E0907]: in this program the functions for the graphics card are made for Direct3D, and Vulkan cannot run them
+  --> tests/fail/on_x86_64-windows/vulkan_beside_direct3d.dream:13:8
+   |
+13 |     if vulkan.Gpu.open() is Some(g) {
+   |        ^^^^^^^^^^^^^^^^^
+   = this reaches `gpu.vulkan.Gpu.open`
+   = a program for Windows draws with one of the two: open `gpu.direct.Gpu`, or leave out `gpu.direct` and what uses it, like `ui`
+
+1 error; `dream explain E0907` tells more

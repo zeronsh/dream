@@ -19,6 +19,9 @@ const CHANGES_THE_SYSTEM: [&str; 13] = ["mount", "umount", "umount2", "chroot", 
 const NO_OTHER_USER: &str = "Android ends an app that wants to run as another user";
 const NO_CLOCK: &str = "Android ends an app that sets the clock of the system";
 const NO_SYSTEM: &str = "Android ends an app that changes the system itself";
+const OPENS_VULKAN: &str = "gpu.vulkan.Gpu.open";
+const FOR_DIRECT3D: &str = "in this program the functions for the graphics card are made for Direct3D, and Vulkan cannot run them";
+const ONE_OF_THEM: &str = "a program for Windows draws with one of the two: open `gpu.direct.Gpu`, or leave out `gpu.direct` and what uses it, like `ui`";
 
 fn constant(f: &Function, v: Value) -> Option<i64> {
     let Def::Inst(i, _) = f.values[v].def else { return None };
@@ -67,7 +70,8 @@ fn in_the_program(cx: &Cx, sources: &SourceMap, user: DefId, span: Span) -> Span
 pub fn check(cx: &Cx, bodies: &Lowered, sources: &SourceMap) {
     let os = cx.opts.target.os;
     let is_android = os == Os::Android && cx.opts.target.form == Form::Library;
-    if !os.is_ios() && !is_android {
+    let is_direct = os == Os::Windows && cx.has_host("vulkan") && cx.has_host("direct");
+    if !os.is_ios() && !is_android && !is_direct {
         return;
     }
     let mut users: FxHashMap<FuncId, Vec<usize>> = FxHashMap::default();
@@ -85,9 +89,14 @@ pub fn check(cx: &Cx, bodies: &Lowered, sources: &SourceMap) {
     let mut externs: Vec<(String, FuncId)> = users.keys().map(|f| (cx.name_of(&cx.inst_of(*f).key), *f)).collect();
     externs.sort();
     for (name, function) in externs {
-        let Some((symbol, _)) = extern_of(&name) else { continue };
+        let symbol = match extern_of(&name) {
+            _ if is_direct && name == OPENS_VULKAN => OPENS_VULKAN,
+            Some((symbol, _)) if !is_direct => symbol,
+            _ => continue,
+        };
         let is_memory = os.is_ios() && PROTECTS_MEMORY.contains(&symbol);
         let what = match symbol {
+            OPENS_VULKAN => FOR_DIRECT3D,
             s if is_android => match s {
                 s if CHANGES_WHO_RUNS.contains(&s) => NO_OTHER_USER,
                 s if SETS_THE_CLOCK.contains(&s) => NO_CLOCK,
@@ -119,7 +128,8 @@ pub fn check(cx: &Cx, bodies: &Lowered, sources: &SourceMap) {
             if is_users(id) {
                 let span = in_the_program(cx, sources, cx.inst_of(id).key.def, span.unwrap_or(Span::NONE));
                 let way = through.map(|f| cx.p.path(cx.inst_of(f).key.def)).filter(|w| !w.ends_with(symbol)).map_or(String::new(), |w| format!(" by way of `{w}`"));
-                cx.diags.lock().unwrap().push(Diag::error("E0907", span, what).note(format!("this reaches `{symbol}`{way}")));
+                let d = Diag::error("E0907", span, what).note(format!("this reaches `{symbol}`{way}"));
+                cx.diags.lock().unwrap().push(if is_direct { d.note(ONE_OF_THEM) } else { d });
                 continue;
             }
             for &user in users.get(&id).into_iter().flatten() {
