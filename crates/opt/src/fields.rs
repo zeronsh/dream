@@ -262,10 +262,11 @@ fn tests(f: &Function, cfg: &Cfg, b: Block, has_vectors: bool) -> Option<(Vec<Te
     (!runs.is_empty() || !choices.is_empty()).then_some((found, runs))
 }
 
+pub fn compares_twice(f: &Function) -> bool {
+    f.blocks.iter_enumerated().filter(|(b, _)| compares(f, *b).is_some()).nth(1).is_some()
+}
+
 fn run(body: &mut Body) -> Change {
-    if body.f.blocks.iter_enumerated().filter(|(b, _)| compares(&body.f, *b).is_some()).nth(1).is_none() {
-        return Change::None;
-    }
     let cfg = body.cfg();
     let has_vectors = body.cpu().has_vectors();
     let f = &mut body.f;

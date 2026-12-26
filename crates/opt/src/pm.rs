@@ -193,6 +193,9 @@ impl<'a> Body<'a> {
         if p.name == crate::views::READ_IN_PLACE.name && (self.f.slots.is_empty() || !crate::views::fills_a_slot(&self.f)) {
             return false;
         }
+        if p.name == crate::fields::JOIN_FIELDS.name && !crate::fields::compares_twice(&self.f) {
+            return false;
+        }
         if p.name == crate::held::WORK_IN_PLACE.name && !crate::held::has_lent_slots(&self.f) {
             return false;
         }
