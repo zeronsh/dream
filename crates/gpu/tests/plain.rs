@@ -101,7 +101,7 @@ fn functions_do_what_is_defined(name: &str, is_picture: bool) {
     let (own, go_on) = (AtomicU64::new(0), AtomicU64::new(0));
     let (ran, failed) = failures(name, 600, 60, &|seed| {
         let seed = CALLED_ONLY_FOR_ITS_CHECKS.get(seed as usize).copied().unwrap_or(seed);
-        let got = functions::plainly(seed, is_picture)?;
+        let got = std::panic::catch_unwind(|| functions::plainly(seed, is_picture)).unwrap_or_else(|_| Err("the compiler fails".into()))?;
         if let Some((many, goes_on)) = got {
             own.fetch_add(many as u64, Relaxed);
             go_on.fetch_add(goes_on as u64, Relaxed);

@@ -196,6 +196,7 @@ pub fn drop_where_it_fails(m: &mut Module, id: FuncId, own: &[(FuncId, usize)], 
     if seen.may_fail.is_empty() {
         return;
     }
+    m.bodies.iter_mut().flatten().for_each(|f| f.compact());
     let (mut bodies, mut goes_on) = (vec![], vec![]);
     for g in own.iter().map(|x| x.0).chain([id]) {
         let f = m.bodies[g].as_ref().unwrap();

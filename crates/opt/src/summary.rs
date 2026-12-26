@@ -1,5 +1,5 @@
 use dream_asm::{Template, Touches};
-use dream_ir::{FuncDecl, FuncId, Module, TrapCode};
+use dream_ir::{FuncId, Module, TrapCode};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

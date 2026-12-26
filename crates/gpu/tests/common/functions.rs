@@ -627,7 +627,7 @@ pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
     }
     let trouble = (!p.is_picture && now.stops() > 0).then_some(2);
     let stage = if p.is_picture { Stage::Fragment } else { Stage::Kernel(1) };
-    let outputs = if p.is_picture { [Output::Keeps].into_iter().chain((0..COLORS as u8).map(Output::Color)).collect() } else { vec![] };
+    let outputs = if p.is_picture { [Output::Keeps].into_iter().chain((0..COLORS as u8).map(|part| Output::Color { target: 0, part })).collect() } else { vec![] };
     let face = Interface { stage, down: 1, group: 0, inputs, outputs, given: now.reads_of(!p.is_picture as usize, WORDS as u32 * 4).next_multiple_of(16), given_at: 3, count_at: None, trouble };
     let Code::Text(text) = now.write(&face, if to == Tongue::Metal { "shader" } else { "main" }, &target).map_err(|e| e.message)? else { unreachable!() };
     if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
