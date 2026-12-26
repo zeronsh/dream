@@ -36,6 +36,7 @@ mod slices;
 mod starts;
 mod state;
 mod token;
+mod unseen;
 
 use check::{Checker, Shared};
 use dream_base::{BitSet, Diag, Span, Symbol};

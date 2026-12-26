@@ -1,0 +1,58 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], name: str = "", next: Ref<Shelf>? = None }
+struct Beside { x: Ref<Shelf>, t: [usize] }
+struct Named { x: Ref<Shelf>, t: str }
+struct Outer { s: Beside, n: usize }
+struct Rows { x: Ref<Shelf>, all: Vec<[usize]> }
+struct Maybe { x: Ref<Shelf>, t: [usize]? }
+
+fn put(s: Beside) { s.x.p = s.t }
+fn put_pair(s: (Ref<Shelf>, [usize])) { s.0.p = s.1 }
+fn through(s: Beside) { put(s) }
+fn nested(o: Outer) { o.s.x.p = o.s.t }
+fn given_on(o: Outer) { put(o.s) }
+fn a_part(s: Beside) { s.x.p = s.t[1..] }
+fn if_any(q: Maybe) { if q.t is Some(t) { q.x.p = t } }
+fn a_row(l: Rows) { l.x.p = l.all[0] }
+fn a_list(all: [Beside]) { for s in all { put(s) } }
+fn behind(s: Beside) { if s.x.next is Some(y) { y.p = s.t } }
+impl Beside {
+    fn go(self) { self.x.p = self.t }
+    fn change(mut self) {
+        self.x.p = self.t
+        self.t = []
+    }
+}
+trait Go { fn go_on(self) }
+impl Go for Beside { fn go_on(self) { put(self) } }
+fn separate(x: Ref<Shelf>, t: [usize]) { put(Beside { x, t }) }
+fn of_a_callback(x: Ref<Shelf>, f: fn() -> [usize]) { put(Beside { x, t: f() }) }
+
+fn of_a_local(x: Ref<Shelf>) {
+    let a = [3usize, 4, 5]
+    let t: [usize] = a[..]
+    put(Beside { x, t })
+    let s = Beside { x, t }
+    put(s)
+}
+fn short(x: Ref<Shelf>) {
+    provide Alloc = Arena.new(1000)
+    let t: [usize] = [3usize, 4, 5].to_vec().leak()
+    put(Beside { x, t })
+    put_pair((x, t))
+    through(Beside { x, t })
+    nested(Outer { s: Beside { x, t }, n: 1 })
+    given_on(Outer { s: Beside { x, t }, n: 1 })
+    a_part(Beside { x, t })
+    if_any(Maybe { x, t: Some(t) })
+    a_row(Rows { x, all: [t].to_vec() })
+    a_list([Beside { x, t }])
+    behind(Beside { x, t })
+    Beside { x, t }.go()
+    var s = Beside { x, t }
+    s.change()
+}
+
+fn main() {}

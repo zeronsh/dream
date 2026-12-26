@@ -526,6 +526,37 @@ impl Builder<'_> {
         self.gather_put_in(t, &mut into, &mut vec![]);
         into.is_none() && self.refs_side_by_side(t, 0) > 1
     }
+    pub fn has_views_for_cells(&mut self, t: Ty) -> bool {
+        let (mut views, mut cells, mut kept) = (vec![], vec![], vec![]);
+        self.gather_beside_refs(t, 0, &mut views, &mut cells);
+        let mut next = 0;
+        while !views.is_empty() && let Some(cell) = cells.get(next).copied() {
+            next += 1;
+            let mut inner = vec![];
+            self.gather_beside_refs(cell, 0, &mut kept, &mut inner);
+            cells.extend(inner.into_iter().filter(|c| next < 64 && !cells.contains(c)).collect::<Vec<_>>());
+        }
+        views.iter().any(|v| kept.contains(v))
+    }
+    fn gather_beside_refs(&mut self, t: Ty, depth: usize, views: &mut Vec<Ty>, cells: &mut Vec<Ty>) {
+        let p = self.p;
+        let k = self.props.of(p, t);
+        if k & (props::REFS | props::V0 | props::V1) == 0 {
+            return;
+        }
+        match t.kind() {
+            TyKind::Slice(_) if k & props::REFS == 0 => views.push(t),
+            TyKind::View(x) | TyKind::Slice(x) if k & props::REFS != 0 => self.gather_beside_refs(x, depth, views, cells),
+            TyKind::MutRef(x) | TyKind::Array(x, _) => self.gather_beside_refs(x, depth, views, cells),
+            TyKind::Tuple(ts) => ts.iter().for_each(|x| self.gather_beside_refs(*x, depth, views, cells)),
+            TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => cells.push(args[0]),
+            TyKind::Adt(d, args) if depth < 8 && p.adts.contains_key(&d) => {
+                args.iter().for_each(|x| self.gather_beside_refs(*x, depth + 1, views, cells));
+                p.adts[&d].variants.iter().flat_map(|v| &v.fields).for_each(|f| self.gather_beside_refs(f.ty.subst(args), depth + 1, views, cells));
+            }
+            _ => views.push(t),
+        }
+    }
     fn refs_side_by_side(&mut self, t: Ty, depth: usize) -> usize {
         let p = self.p;
         if self.props.of(p, t) & (props::REFS | props::GENERIC) == 0 {

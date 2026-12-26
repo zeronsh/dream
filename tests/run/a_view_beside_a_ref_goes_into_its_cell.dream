@@ -1,0 +1,69 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], name: str = "", next: Ref<Shelf>? = None }
+struct Beside { x: Ref<Shelf>, t: [usize] }
+struct Named { x: Ref<Shelf>, t: str }
+struct Outer { s: Beside, n: usize }
+struct Rows { x: Ref<Shelf>, all: Vec<[usize]> }
+struct Maybe { x: Ref<Shelf>, t: [usize]? }
+
+fn put(s: Beside) { s.x.p = s.t }
+fn put_pair(s: (Ref<Shelf>, [usize])) { s.0.p = s.1 }
+fn through(s: Beside) { put(s) }
+fn nested(o: Outer) { o.s.x.p = o.s.t }
+fn given_on(o: Outer) { put(o.s) }
+fn a_part(s: Beside) { s.x.p = s.t[1..] }
+fn if_any(q: Maybe) { if q.t is Some(t) { q.x.p = t } }
+fn a_row(l: Rows) { l.x.p = l.all[0] }
+fn a_list(all: [Beside]) { for s in all { put(s) } }
+fn behind(s: Beside) { if s.x.next is Some(y) { y.p = s.t } }
+impl Beside {
+    fn go(self) { self.x.p = self.t }
+    fn change(mut self) {
+        self.x.p = self.t
+        self.t = []
+    }
+}
+fn look(s: Beside) -> usize { s.x.p.len + s.t.len }
+fn look_at_all(all: [Beside]) -> usize { all.iter().map(|s| look(s)).sum() }
+fn cut(s: Beside) -> usize {
+    s.x.p = s.x.p[1..]
+    s.t.len
+}
+fn rename(n: Named) { n.x.name = n.t }
+
+fn short(x: Ref<Shelf>) -> usize {
+    provide Alloc = Arena.new(1000)
+    let t: [usize] = [3usize, 4, 5].to_vec().leak()
+    let a = [1usize, 2]
+    rename(Named { x, t: "a name" })
+    look(Beside { x, t }) + look(Beside { x, t: a[..] }) + look_at_all([Beside { x, t }])
+}
+
+fn main() needs Alloc, Out {
+    let x = Ref.new(Shelf { p: [1usize, 2, 3].to_vec().leak() })
+    Out.println("{short(x)} {x.p.len} {x.name}")
+    let own: [usize] = [8usize].to_vec().leak()
+    Out.println("{cut(Beside { x, t: own })} {x.p.len}")
+    x.next = Some(x)
+    let t: [usize] = [3usize, 4, 5, 6, 7].to_vec().leak()
+    put(Beside { x, t })
+    Out.println("{x.p.len}")
+    put_pair((x, t[1..]))
+    Out.println("{x.p[0]}")
+    a_part(Beside { x, t })
+    nested(Outer { s: Beside { x, t: t[2..] }, n: 1 })
+    Out.println("{x.p[0]}")
+    if_any(Maybe { x, t: Some(t[3..]) })
+    a_row(Rows { x, all: [t].to_vec() })
+    a_list([Beside { x, t: t[1..] }])
+    behind(Beside { x, t: t[4..] })
+    Out.println("{x.p[0]}")
+    through(Beside { x, t })
+    given_on(Outer { s: Beside { x, t: t[2..] }, n: 1 })
+    Beside { x, t: t[3..] }.go()
+    var s = Beside { x, t: t[1..] }
+    s.change()
+    Out.println("{x.p[0]}")
+}

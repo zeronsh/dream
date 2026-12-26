@@ -1244,22 +1244,7 @@ impl<'a> Checker<'a> {
                     self.share_behind(i, v, self.span(e));
                 }
             }
-            let k = self.props(op.ty);
-            if k & (props::REFS | props::GENERIC) == props::REFS
-                && k & (props::LINKS | props::V1) != 0
-                && names_refs(i)
-                && (Builder { p: self.p, props: &mut self.s.props }).may_mix_cells(op.ty)
-                && self.fills_cells_on_its_own(callee)
-            {
-                let known = self.diags.len();
-                if let Some(homes) = self.cells_of_two(&op) {
-                    self.link(&op, Val { owned: homes, deep: homes, ..Val::NONE }, self.span(e));
-                }
-                if self.diags.len() == known {
-                    let parts = self.parts_in_one_argument(op.val);
-                    self.link(&op, parts, self.span(e));
-                }
-            }
+            self.check_parts(callee, &op, names_refs(i), self.span(e));
             if hidden != [0; 3] {
                 let v = self.gather_linked(&hidden, op.ty, &site);
                 if !v.is_none() && self.may_fill_cells(callee) {

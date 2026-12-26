@@ -1,0 +1,122 @@
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:29:39
+   |
+29 | impl Go for Beside { fn go_on(self) { put(self) } }
+   |                                       ^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:30:42
+   |
+30 | fn separate(x: Ref<Shelf>, t: [usize]) { put(Beside { x, t }) }
+   |                                          ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn separate(x: Ref<Shelf> from t, t: [usize]) { put(Beside { x, t }) }
+
+error[E0505]: this stores a view from `f` in `x`, which the caller keeps
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:31:55
+   |
+31 | fn of_a_callback(x: Ref<Shelf>, f: fn() -> [usize]) { put(Beside { x, t: f() }) }
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from f` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_callback(x: Ref<Shelf> from f, f: fn() -> [usize]) { put(Beside { x, t: f() }) }
+
+error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:36:5
+   |
+36 |     put(Beside { x, t })
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:38:5
+   |
+38 |     put(s)
+   |     ^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:43:5
+   |
+43 |     put(Beside { x, t })
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Shelf>, [usize])`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:44:5
+   |
+44 |     put_pair((x, t))
+   |     ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:45:5
+   |
+45 |     through(Beside { x, t })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:46:5
+   |
+46 |     nested(Outer { s: Beside { x, t }, n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:47:5
+   |
+47 |     given_on(Outer { s: Beside { x, t }, n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:48:5
+   |
+48 |     a_part(Beside { x, t })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Maybe`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:49:5
+   |
+49 |     if_any(Maybe { x, t: Some(t) })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Rows`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:50:5
+   |
+50 |     a_row(Rows { x, all: [t].to_vec() })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:51:5
+   |
+51 |     a_list([Beside { x, t }])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:52:5
+   |
+52 |     behind(Beside { x, t })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:53:5
+   |
+53 |     Beside { x, t }.go()
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
+  --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:55:5
+   |
+55 |     s.change()
+   |     ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+17 errors; `dream explain E0505` tells more
