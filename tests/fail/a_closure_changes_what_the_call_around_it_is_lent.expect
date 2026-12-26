@@ -156,7 +156,7 @@ error[E0502]: `s` is no longer the only access to what it borrows
     |                 ------------------- `s` borrows `v[0]` exclusively here
 230 |         Out.println("{slow(v[0])}")
     |                            - `v[0]` is used directly here, which ends the exclusive borrow
-    = tasks that change one value share it in a lock: `let v[0] = Lock.new(..)` with `use std.lock.Lock`, then `v[0].change |mut x| { .. }`
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0502]: `s` is no longer the only access to what it borrows
    --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:239:22
@@ -168,7 +168,7 @@ error[E0502]: `s` is no longer the only access to what it borrows
 240 |         s.spawn(f)
 241 |         Out.println("{slow(v[0])}")
     |                            - `v[0]` is used directly here, which ends the exclusive borrow
-    = tasks that change one value share it in a lock: `let v[0] = Lock.new(..)` with `use std.lock.Lock`, then `v[0].change |mut x| { .. }`
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
 
 error[E0513]: `f` may change what it captured, but several runs of it overlap
    --> tests/fail/a_closure_changes_what_the_call_around_it_is_lent.dream:250:52
