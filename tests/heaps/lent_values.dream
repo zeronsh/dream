@@ -1,0 +1,40 @@
+use std.box.Box
+use std.btree.BTree
+use std.collections.Deque
+
+struct Heavy { name: String, more: [usize; 5] }
+
+fn fill<T: Copy>(a: T, b: T, same: fn(T, T) -> bool)
+    needs Alloc, Out
+{
+    var x = Box.new(a)
+    let old = replace(mut x.contents_mut(), b)
+    expect same(old, a) && same(x.contents(), b)
+    var m: Map<usize, T> = Map.new()
+    var t: BTree<usize, T> = BTree.new()
+    var d: Deque<T> = Deque.new()
+    var v: Vec<T> = [a; 5]
+    for i in 0..60usize {
+        m.insert(i % 20, if i % 3 == 0 { a } else { b })
+        t.insert(i % 20, if i % 3 == 0 { a } else { b })
+        d.push_back(if i % 3 == 0 { a } else { b })
+        if i % 4 == 0 { d.pop_front() }
+    }
+    for i in 0..15usize {
+        m.remove(i)
+        t.remove(i)
+    }
+    v[1..3].fill(b)
+    v.truncate(4)
+    v.retain(|x| same(x, b))
+    expect v.len == 2 && m.len == 5 && t.len == 5 && d.len == 45
+}
+
+test "what is lent to a list stays with its owner" {
+    let a = Heavy { name: "one".to_string(), more: [1; 5] }
+    let b = Heavy { name: "two".to_string(), more: [2; 5] }
+    fill<view Heavy>(a, b, |x, y| x.name == y.name && x.more == y.more)
+    fill<view String>(a.name, b.name, |x, y| x == y)
+    fill<Option<view Heavy>>(Some(a), None, |x, y| x.is_some() == y.is_some())
+    expect a.name == "one" && b.name == "two" && a.more[4] == 1 && b.more[4] == 2
+}

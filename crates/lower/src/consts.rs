@@ -775,7 +775,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut ops = vec![];
         order::turns(self.body(), e, &mut |k, _, x| ops.push(self.argument(x, if k == 0 { mode } else { Mode::Read })));
         if copied && elem.ssa && !elem.zero() && !self.b.dead() {
-            let value = self.settle(ops[0].place, elem);
+            let value = self.fit(ops[0].place, ops[0].lay, elem);
+            let value = self.settle(value, elem);
             let value = self.read(value, elem);
             if let Some(byte) = self.byte_of(&value, elem) {
                 let n = ops.remove(1);
@@ -785,6 +786,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if !self.cx.opts.choices {
                     ops.push(n);
                     ops[0].place = Place::Val(value);
+                    ops[0].lay = elem;
                     return self.call_def(repeat, args, ops, l, dst, out);
                 }
                 let len = self.read(n.place, n.lay)[0];
@@ -795,6 +797,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return v;
             }
             ops[0].place = Place::Val(value);
+            ops[0].lay = elem;
         }
         self.call_def(repeat, args, ops, l, dst, out)
     }

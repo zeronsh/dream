@@ -1,0 +1,172 @@
+use std.box.Box
+use std.btree.BTree
+use std.collections.{Deque, Slab}
+use std.refs.{Cells, Ref, Slots}
+
+fn in_map<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var m: Map<usize, T> = Map.new()
+    Out.print("{m.insert(1, a):?} {m.insert(1, b):?} {m.insert(1, c):?}; ")
+    if m.get_mut(1) is Some(mut v) { v = a }
+    Out.print("{m.get(1):?} ")
+    m.get_or_insert(1, b) = b
+    m.get_or_insert(2, b) = c
+    Out.print("{m.get(1):?} {m.get(2):?} ")
+    m.update(1, a, |mut v| v = c)
+    m.update(3, a, |mut v| v = b)
+    m.change(2, |mut v| v = a)
+    Out.print("{m.get(1):?} {m.get(2):?} {m.get(3):?} ")
+    for i in 0..100usize { m.insert(i, a) }
+    for i in 0..100usize { m.insert(i, if i % 2 == 0 { b } else { c }) }
+    let old = replace(mut m.get_or_insert(4, a), c)
+    Out.println("{old:?} {m.get(4):?} {m.get(50):?} {m.remove(51):?} {m.len}")
+}
+
+fn in_tree<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var m: BTree<usize, T> = BTree.new()
+    Out.print("{m.insert(1, a):?} {m.insert(1, b):?} {m.insert(1, c):?}; ")
+    if m.get_mut(1) is Some(mut v) { v = a }
+    Out.print("{m.get(1):?} ")
+    m.update(1, a, |mut v| v = c)
+    m.update(3, a, |mut v| v = b)
+    m.change(3, |mut v| v = a)
+    Out.print("{m.get(1):?} {m.get(3):?} ")
+    for i in 0..100usize { m.insert(i, a) }
+    for mut v in mut m.values_mut() { v = b }
+    for (k, mut v) in mut m.iter_mut() { if k == 7 { v = c } }
+    m.each_mut(|k, mut v| if k == 8 { v = a })
+    Out.println("{m.get(6):?} {m.get(7):?} {m.get(8):?} {m.remove(9):?} {m.len}")
+}
+
+fn in_list<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var v: Vec<T> = [a, b, c]
+    v.swap(0, 2)
+    Out.print("{v:?} ")
+    if v.first_mut() is Some(mut x) { x = b }
+    if v.at_mut(1) is Some(mut x) { x = a }
+    if v.last_mut() is Some(mut x) { x = b }
+    Out.print("{v:?} ")
+    for mut x in mut v.iter_mut() { x = c }
+    for mut x in mut v { x = a }
+    v.insert(1, b)
+    v[0] = c
+    Out.print("{v:?} ")
+    Out.print("{replace(mut v[2], b):?} {v.swap_remove(0):?} {v.remove(0):?} ")
+    v.reverse()
+    Out.println("{v:?}")
+}
+
+fn in_others<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var d: Deque<T> = Deque.new()
+    d.push_back(a)
+    d.push_front(b)
+    d.change(0, |mut x| x = c)
+    Out.print("{d:?} ")
+    Out.print("{d.pop_front():?} {d.pop_back():?} ")
+    var s: Slab<T> = Slab.new()
+    let id = s.insert(a)
+    s.change(id, |mut x| x = b)
+    Out.print("{s.get(id):?} ")
+    for (_, mut x) in mut s.iter_mut() { x = c }
+    Out.print("{s.remove(id):?} ")
+    var k: Slots<T> = Slots.new()
+    let key = k.insert(a)
+    if k.get_mut(key) is Some(mut x) { x = b }
+    Out.print("{k.get(key):?} ")
+    k.change(key, |mut x| x = c)
+    Out.print("{k.get(key):?} ")
+    k[key] = a
+    Out.print("{k.get(key):?} ")
+    var o: Option<T> = Some(a)
+    Out.print("{o.insert(b):?} ")
+    Out.print("{o:?} ")
+    Out.print("{o.take():?} ")
+    Out.print("{o:?} ")
+    var x = a
+    var y = b
+    swap(mut x, mut y)
+    Out.print("{x:?} {y:?} ")
+    Out.print("{replace(mut x, c):?} ")
+    Out.println("{x:?}")
+}
+
+fn in_places<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var x = Box.new(a)
+    Out.print("{x.contents():?} ")
+    x.contents_mut() = b
+    Out.print("{x.contents():?} {replace(mut x.contents_mut(), c):?} {x.unbox():?} ")
+    var pair = (a, b)
+    swap(mut pair.0, mut pair.1)
+    Out.print("{pair:?} ")
+    var four: Vec<T> = [a; 4]
+    four[1..3].fill(b)
+    let more: Vec<T> = [c; four.len / 2]
+    four.extend(more[..])
+    four.extend_within(1, 3)
+    four[..2].copy_from(more[..])
+    Out.print("{four:?} ")
+    var held = a
+    let put = |first: bool| held = if first { b } else { c }
+    put(true)
+    Out.print("{held:?} ")
+    var o: Option<T> = Some(a)
+    if o is Some(mut v) { v = c }
+    Out.println("{o:?} {a:?} {b:?} {c:?}")
+}
+
+fn all<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    in_map(a, b, c)
+    in_tree(a, b, c)
+    in_list(a, b, c)
+    in_others(a, b, c)
+    in_places(a, b, c)
+}
+
+fn in_cells(a: Heavy, b: Heavy, c: Heavy)
+    needs Alloc, Out
+{
+    let r: Ref<view Heavy> = Ref.new(a)
+    let many: Cells<view Heavy> = Cells.new(2, a)
+    Out.println("{r.get():?} {many.at(0).get():?} {many.at(1).get():?} {b.name} {c.name}")
+}
+
+@derive(Debug)
+struct Heavy { name: String, more: [usize; 3] }
+
+fn heavy(name: str, n: usize) -> Heavy
+    needs Alloc
+{
+    Heavy { name: name.to_string(), more: [n; 3] }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let (a, b, c) = (heavy("one", 1), heavy("two", 2), heavy("three", 3))
+    all<view Heavy>(a, b, c)
+    all<view String>(a.name, b.name, c.name)
+    all<(view Heavy, u8)>((a, 1), (b, 2), (c, 3))
+    all<Option<view Heavy>>(Some(a), None, Some(c))
+    let names = [
+        ["i".to_string(), "ii".to_string()],
+        ["j".to_string(), "jj".to_string()],
+        ["k".to_string(), "kk".to_string()]
+    ]
+    all<view [String; 2]>(names[0], names[1], names[2])
+    in_cells(a, b, c)
+    let whole: view Heavy = b
+    let of = |n: usize| if n == 0 { whole } else { c }
+    Out.println("{of(0):?} {of(1):?}")
+    Out.println("{a:?} {b:?} {c:?} {names:?}")
+}

@@ -187,7 +187,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Mode::Mut => {
                 let p = if self.is_place(e) { self.place(e) } else { self.changeable(e) };
                 let (p, l) = match l.ty.kind() {
-                    TyKind::MutRef(_) => self.through(p, l),
+                    TyKind::MutRef(t) => self.through_to(p, l, Some(t)),
                     _ => (p, l),
                 };
                 let p = match p {
@@ -1131,7 +1131,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let t = self.cx.mono_in_closure(d, id, cap.ty, args);
             let cl = self.lay(t);
             let place = if matches!(fl.ty.kind(), TyKind::MutRef(_)) && fl.ty != t {
-                self.through(p, fl).0
+                self.through_to(p, fl, Some(t)).0
             } else if self.body().locals[cap.local].mutable && cl.ssa && !matches!(p, Place::Mem(_)) {
                 let v = self.read(p, cl);
                 self.new_vars(cl, &v)
