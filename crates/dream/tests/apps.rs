@@ -4,6 +4,7 @@ mod common;
 
 use common::modes;
 use dream_base::par::par_for;
+use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -15,7 +16,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
@@ -350,8 +351,7 @@ fn answers_as_recorded(app: &str) {
     let cases = read_cases(&std::fs::read_to_string(folder.join("tests/cases")).unwrap());
     let host = String::from_utf8(Command::new("uname").arg("-n").output().unwrap().stdout).unwrap();
     for mode in &modes(&["--debug", "--release"]) {
-        let program = scratch().join(format!("{app}{mode}"));
-        dream(&["build", mode, &format!("apps/{app}/main.dream"), "-o", program.to_str().unwrap()]);
+        let program = built(app, mode);
         let (wrong, others) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
         par_for(cases.len(), 1, |i| {
             let case = &cases[i];
@@ -399,6 +399,15 @@ fn answers_as_recorded(app: &str) {
         assert!(others * 10 < cases.len() * 3, "{mode}: {others} of {} cases answer otherwise without {refused:?}", cases.len());
     }
     remove(&outside);
+}
+
+fn built(app: &str, mode: &str) -> PathBuf {
+    static BUILT: Mutex<BTreeMap<String, Arc<OnceLock<()>>>> = Mutex::new(BTreeMap::new());
+    let name = format!("{app}{mode}");
+    let program = scratch().join(&name);
+    let once = BUILT.lock().unwrap().entry(name).or_default().clone();
+    once.get_or_init(|| dream(&["build", mode, &format!("apps/{app}/main.dream"), "-o", program.to_str().unwrap()]));
+    program
 }
 
 #[cfg(unix)]
@@ -510,8 +519,7 @@ fn gzip_of_every_level_is_read_by_another_program_and_the_other_way() {
 #[test]
 fn dgrep_shares_a_large_file_among_threads() {
     let place = scratch();
-    let dgrep = place.join("dgrep-shares");
-    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let dgrep = built("dgrep", "--release");
     let begun = place.join("begun.txt");
     std::fs::write(&begun, "needle 1\nneedle 2\n").unwrap();
     let mut input = std::fs::File::open(&begun).unwrap();
@@ -563,8 +571,7 @@ fn dgrep_shares_a_large_file_among_threads() {
 #[test]
 fn dgrep_prints_sorted_files_alike_with_any_threads() {
     let place = scratch();
-    let dgrep = place.join("dgrep-sorts");
-    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let dgrep = built("dgrep", "--release");
     let root = place.join("sorted");
     for i in 0..900u32 {
         let dir = root.join(format!("d{}", i.wrapping_mul(2_654_435_761) >> 28));
@@ -609,8 +616,7 @@ fn dgrep_prints_sorted_files_alike_with_any_threads() {
 #[test]
 fn dgrep_prints_a_file_alike_whatever_it_read_before() {
     let place = scratch();
-    let dgrep = place.join("dgrep-forgets");
-    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let dgrep = built("dgrep", "--release");
     let root = place.join("forgets");
     let mut mixed: Vec<u8> = (0..9000).flat_map(|i| format!("{i} needle\n").into_bytes()).collect();
     mixed.extend_from_slice(b"\0\n");
@@ -632,8 +638,7 @@ fn dgrep_prints_a_file_alike_whatever_it_read_before() {
 #[test]
 fn dgrep_holds_little_of_many_matching_lines() {
     let place = scratch();
-    let dgrep = place.join("dgrep-holds");
-    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let dgrep = built("dgrep", "--release");
     let root = place.join("matching");
     let mut wanted = Vec::new();
     for i in 0..60u32 {
@@ -720,8 +725,7 @@ fn dawk_answers_as_recorded() {
     let (inputs, beside, programs) = read_programs(&text);
     let outside = std::env::temp_dir().join(format!("dream-dawk-{}", std::process::id()));
     for mode in &modes(&["--debug", "--release"]) {
-        let dawk = scratch().join(format!("dawk{mode}"));
-        dream(&["build", mode, "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
+        let dawk = built("dawk", mode);
         let wrong = Mutex::new(Vec::new());
         par_for(programs.len(), 1, |i| {
             let p = &programs[i];
@@ -755,8 +759,7 @@ fn dawk_answers_as_recorded() {
 
 #[test]
 fn dawk_tells_times_of_the_zone_or_of_greenwich() {
-    let dawk = scratch().join("dawk-in-a-zone");
-    dream(&["build", "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
+    let dawk = built("dawk", "--debug");
     let program = r#"BEGIN {
         print strftime("%H %Z", 0), strftime("%H %Z", 0, 0), strftime("%H %Z", 0, ""), strftime("%H %Z", 0, 1), strftime("%H %Z", 0, "a")
         print mktime("2026 07 01 0 0 0"), mktime("2026 07 01 0 0 0", 0), mktime("2026 07 01 0 0 0", 1)
@@ -769,8 +772,7 @@ fn dawk_tells_times_of_the_zone_or_of_greenwich() {
 #[cfg(unix)]
 #[test]
 fn dawk_gives_back_what_it_no_longer_needs() {
-    let dawk = scratch().join("dawk-that-runs-long");
-    dream(&["build", "--release", "apps/dawk/main.dream", "-o", dawk.to_str().unwrap()]);
+    let dawk = built("dawk", "--release");
     let lines = scratch().join("dawk-lines");
     std::fs::write(&lines, "1\n2\n3\n").unwrap();
     let turns = [
@@ -830,8 +832,7 @@ fn djq_reads_a_long_list_one_item_at_a_time() {
     let (_, mut queries) = djq_queries();
     queries.retain(|q| q.words.len() == 5 && q.words[1] == "--argjson" && q.input.starts_with(b"[") && !String::from_utf8_lossy(&q.err).contains("column"));
     assert!(queries.len() > 60);
-    let djq = scratch().join("djq-items");
-    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let djq = built("djq", "--release");
     par_for(queries.len(), 1, |i| {
         let q = &queries[i];
         let comma = q.input.iter().position(|b| *b == b',').unwrap_or(0);
@@ -857,8 +858,7 @@ fn djq_answers_as_recorded() {
         std::fs::write(path, text).unwrap();
     }
     for mode in &modes(&["--debug", "--release"]) {
-        let djq = scratch().join(format!("djq{mode}"));
-        dream(&["build", mode, "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+        let djq = built("djq", mode);
         let wrong = Mutex::new(Vec::new());
         par_for(queries.len(), 1, |i| {
             let q = &queries[i];
@@ -890,8 +890,7 @@ fn djq_answers_as_recorded() {
 #[test]
 fn djq_reads_one_big_document_in_pieces() {
     use std::io::Write;
-    let djq = scratch().join("djq-pieces");
-    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let djq = built("djq", "--release");
     let mut text = String::from("[");
     for i in 0..20_000 {
         let tail = ["\\\\", "\\\"]", "{[", "", "\\\\\\\""][i % 5];
@@ -917,8 +916,7 @@ fn djq_reads_one_big_document_in_pieces() {
 #[cfg(unix)]
 #[test]
 fn djq_streams_in_constant_memory() {
-    let djq = scratch().join("djq-streams");
-    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let djq = built("djq", "--release");
     let lines: String = (0..600_000).map(|i| format!("{{\"a\":{i},\"t\":\"x{}y/z\"}}\n", i % 977)).collect();
     let input = scratch().join("djq-long.ndjson");
     std::fs::write(&input, lines).unwrap();
@@ -944,8 +942,7 @@ fn djq_streams_in_constant_memory() {
 #[cfg(unix)]
 #[test]
 fn djq_keeps_of_a_list_what_is_asked_for() {
-    let djq = scratch().join("djq-lists");
-    dream(&["build", "--release", "apps/djq/main.dream", "-o", djq.to_str().unwrap()]);
+    let djq = built("djq", "--release");
     let lines: Vec<String> = (0..300_000u32)
         .map(|i| format!("{{\"a\":{},\"t\":\"x{}y\",\"u\":{{\"n\":{}}},\"l\":[{},\"some words that nobody asks for\"]}}", i % 977, i % 31, i % 7, i % 3))
         .collect();
@@ -1012,8 +1009,7 @@ fn ddu_counts_blocks_and_reads_what_it_writes() {
     std::fs::write(tree.join("hl/full"), vec![7u8; 200_000]).unwrap();
     std::fs::hard_link(tree.join("hl/full"), tree.join("deep/full")).unwrap();
     let blocks = blocks_of(&tree, &mut Default::default());
-    let program = scratch().join("ddu-blocks");
-    dream(&["build", "apps/ddu/main.dream", "-o", program.to_str().unwrap()]);
+    let program = built("ddu", "--debug");
     let run = |args: &[&str]| {
         let ran = Command::new(&program).args(args).current_dir(&tree).output().unwrap();
         assert!(ran.status.success(), "{args:?}: {}", String::from_utf8_lossy(&ran.stderr));
@@ -1036,8 +1032,7 @@ fn ember_runs_scripts_as_recorded() {
     let scripts: Vec<PathBuf> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "js")).collect();
     assert!(!scripts.is_empty());
     for mode in &modes(&["--debug", "--release"]) {
-        let ember = scratch().join(format!("ember{mode}"));
-        dream(&["build", mode, "apps/ember/main.dream", "-o", ember.to_str().unwrap()]);
+        let ember = built("ember", mode);
         let wrong = Mutex::new(Vec::new());
         par_for(scripts.len(), 1, |i| {
             let ran = alone(&ember).arg(&scripts[i]).output().unwrap();
