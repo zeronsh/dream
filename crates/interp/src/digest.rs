@@ -1,3 +1,4 @@
+use crate::pure::active_lanes;
 use crate::val::Val;
 use dream_ir::{DigestOp, ShaOp, Type};
 
@@ -138,6 +139,7 @@ fn block(op: DigestOp, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         DigestOp::DepositBits => [deposit_bits(a[0], b[0]), 0],
         DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => pair(sha_message(op == DigestOp::ShaMsg1, words(a), words(b))),
         DigestOp::Sha512Msg1 => sha_512_first(a, b),
+        DigestOp::PackLanes => unreachable!(),
         _ => {
             let r = u128::from_le_bytes(aes_round(op, bytes(a), bytes(b)));
             [r as u64, (r >> 64) as u64]
@@ -145,7 +147,16 @@ fn block(op: DigestOp, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
     }
 }
 
+fn packed_lanes(a: Val, chosen: Val) -> Val {
+    let Ok(active) = active_lanes(&chosen) else { return Val::uninit(a.ty) };
+    let mut kept = (0..a.ty.lanes()).filter(|k| active >> k & 1 != 0);
+    Val::build(a.ty, |_| kept.next().map_or((0, 0), |k| (a.lane(k), a.lane_undef(k))))
+}
+
 pub fn digest(op: DigestOp, a: Val, b: Val) -> Val {
+    if op == DigestOp::PackLanes {
+        return packed_lanes(a, b);
+    }
     if a.is_undef() || b.is_undef() {
         return Val::uninit(a.ty);
     }

@@ -335,8 +335,9 @@ fn digests() {
     check("digests", 20, |go| {
         for ty in types() {
             for &op in DigestOp::ALL.iter().filter(|op| dream_interp::fuzz::machine_knows(**op, ty)) {
-                go(&Probe { operands: &[(ty, Fill::Any), (ty, Fill::Any)], make: &|_, v| Some(Inst::Digest(op, v[0], v[1])) });
-                go(&Probe { operands: &[(ty, Fill::Any)], make: &|_, v| Some(Inst::Digest(op, v[0], v[0])) });
+                let fill = if op == DigestOp::PackLanes { Fill::Mask } else { Fill::Any };
+                go(&Probe { operands: &[(ty, Fill::Any), (op.second(ty), fill)], make: &|_, v| Some(Inst::Digest(op, v[0], v[1])) });
+                go(&Probe { operands: &[(ty, fill)], make: &|_, v| Some(Inst::Digest(op, v[0], v[0])) });
             }
         }
         for &op in dream_interp::fuzz::machine_hashes() {
@@ -357,6 +358,7 @@ fn digests_among_more_values_than_registers() {
             let mut all = v.to_vec();
             for _ in 0..30 {
                 let (x, y) = (r.pick(&all), r.pick(&all));
+                let y = if op == DigestOp::PackLanes { b.cmp(Cc::Slt, y, x) } else { y };
                 let made = b.ins(Inst::Digest(op, x, y));
                 let k = r.below(all.len());
                 all[k] = made;

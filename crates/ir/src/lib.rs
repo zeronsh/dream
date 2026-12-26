@@ -219,7 +219,7 @@ ops! {
         AesEnc = "aesenc", AesEncLast = "aesenclast", AesDec = "aesdec", AesDecLast = "aesdeclast",
         AesKeyed = "aeskeyed", AesKeyedLast = "aeskeyedlast", AesUnkeyed = "aesunkeyed", AesUnkeyedLast = "aesunkeyedlast",
         ExtractBits = "extractbits", DepositBits = "depositbits", MulLow52 = "mullow52", MulHigh52 = "mulhigh52",
-        Sha512Msg1 = "sha512msg1",
+        Sha512Msg1 = "sha512msg1", PackLanes = "packlanes",
     }
 }
 ops! { pub enum ShaOp { Rounds = "rounds", Hash = "hash", HashSecond = "hashsecond", Schedule = "schedule", Hash512 = "hash512", HashSecond512 = "hashsecond512", Schedule512 = "schedule512" } }
@@ -237,12 +237,16 @@ impl DigestOp {
         match self {
             Crc32c => ty == Type::I64,
             ExtractBits | DepositBits => ty == Type::I64 || ty == Type::I32,
+            PackLanes => ty.is_vector() && matches!(ty.scalar(), Type::I32 | Type::I64 | Type::F32 | Type::F64),
             ClmulLow | ClmulHigh | MulLow52 | MulHigh52 => [2, 4, 8].iter().any(|n| ty == Type::I64.vec(*n)),
             ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
             Sha512Msg1 => ty == Type::I64.vec(2),
             AesEnc | AesEncLast | AesDec | AesDecLast => [16, 32, 64].iter().any(|n| ty == Type::I8.vec(*n)),
             AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => ty == Type::I8.vec(16),
         }
+    }
+    pub fn second(self, ty: Type) -> Type {
+        if self == DigestOp::PackLanes { ty.mask() } else { ty }
     }
 }
 impl RedOp {
@@ -731,6 +735,9 @@ impl Module {
 impl Inst {
     pub fn is_const(&self) -> bool {
         matches!(self, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..))
+    }
+    pub fn asks_a_mask(&self) -> bool {
+        matches!(self, Inst::MaskLoad(..) | Inst::MaskStore(..) | Inst::Digest(DigestOp::PackLanes, ..))
     }
     pub fn has_effect(&self) -> bool {
         use Inst::*;

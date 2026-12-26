@@ -91,7 +91,7 @@ pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
         ClmulLow | ClmulHigh | Crc32c | ShaMsg1 => true,
         AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => is(Family::A64),
         ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => is(Family::X64),
-        MulLow52 | MulHigh52 => is(Family::X64) && machine().newer,
+        MulLow52 | MulHigh52 | PackLanes => is(Family::X64) && machine().newer,
         Sha512Msg1 => machine_hashes().contains(&ShaOp::Hash512),
     };
     known && op.takes(ty) && (is(Family::X64) || ty.bytes() <= 16)
@@ -710,14 +710,15 @@ impl Gen<'_> {
             self.ins(Inst::Sha(op, a, b, c));
             return;
         }
-        let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32), Type::I64.vec(8), Type::I8.vec(64)];
+        let all = [Type::I32, Type::I64, words, Type::I64.vec(2), Type::I64.vec(4), Type::I8.vec(16), Type::I8.vec(32), Type::I64.vec(8), Type::I8.vec(64), Type::I32.vec(8), Type::I32.vec(16), Type::F32.vec(4), Type::F32.vec(8), Type::F32.vec(16), Type::F64.vec(2), Type::F64.vec(4), Type::F64.vec(8)];
         let widest = self.widest();
         let fits = |op: DigestOp| all.into_iter().filter(move |t| t.bytes() <= widest && machine_knows(op, *t));
         let known: Vec<DigestOp> = DigestOp::ALL.iter().copied().filter(|op| fits(*op).next().is_some()).collect();
         let op = self.r.pick(&known);
         let fit: Vec<Type> = fits(op).collect();
         let ty = self.r.pick(&fit);
-        let (a, b) = (self.val(ty), self.val(ty));
+        let a = self.val(ty);
+        let b = if op == DigestOp::PackLanes { self.lane_mask(ty.mask(), 2) } else { self.val(ty) };
         let made = self.ins(Inst::Digest(op, a, b));
         if matches!(op, DigestOp::MulLow52 | DigestOp::MulHigh52) && self.r.chance(80) {
             let more = self.val(ty);

@@ -73,7 +73,7 @@ fn vector_kind(v: Vop, narrow: bool) -> Kind {
         VPACKSSWB | VPACKUSWB | VPACKSSDW | VPACKUSDW => Kind::VPack,
         VPALIGNR => Kind::VAlign,
         VPERMQ | VPERMPD => Kind::VPermQ,
-        VPERMD | VPERMPS => Kind::VPermD,
+        VPERMD | VPERMPS | VPCOMPRESSD_ST | VPCOMPRESSQ_ST => Kind::VPermD,
         VPERM2I128 | VPERM2F128 => Kind::VPerm2x128,
         VINSERTI128 | VINSERTF128 => Kind::VInsert128,
         VEXTRACTI128_ST | VEXTRACTF128_ST => Kind::VExtract128,

@@ -1,4 +1,5 @@
 mod alike;
+mod append;
 pub mod arms;
 pub mod answers;
 pub mod cost;
@@ -186,7 +187,7 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
     if n.loops.loops.is_empty() {
         return vec![];
     }
-    let (mut plans, mut groups) = (vec![], vec![]);
+    let (mut plans, mut groups, mut appends) = (vec![], vec![], vec![]);
     {
         let mut alias = Alias::new(f, &n, m);
         let mut s = Scev::new(f, &n);
@@ -208,6 +209,10 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
             if only.is_none() {
                 s.assume_turns(l, None);
                 groups.extend(alike::survey(&mut s, &alias, l).map(|t| (t, plan.as_ref().map(|p| p.cycles))));
+                if plan.is_none() {
+                    s.assume_turns(l, None);
+                    appends.extend(append::survey(&mut s, &alias, l, cpu));
+                }
             }
             plans.extend(plan);
         }
@@ -219,6 +224,12 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
         out.remainders.push(d.header);
         out.vector_headers.push(d.vector);
         built.push(Built { header: d.header, narrower: Some(d.rest) });
+    }
+    for t in &appends {
+        let d = append::build(f, t);
+        out.remainders.push(d.header);
+        out.vector_headers.push(d.vector);
+        built.push(Built { header: d.header, narrower: None });
     }
     if !plans.is_empty() || !built.is_empty() {
         k.blocks();

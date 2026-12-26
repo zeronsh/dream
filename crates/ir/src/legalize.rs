@@ -27,7 +27,7 @@ impl Function {
             }
             vectors |= v.ty.is_vector();
         }
-        vectors && self.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(self.insts[*i].op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
+        vectors && self.blocks.iter().flat_map(|b| &b.insts).any(|i| self.insts[*i].op.asks_a_mask())
     }
     pub fn has_wider(&self, part: u32) -> bool {
         self.values.iter().any(|v| v.ty.bytes() > part)
@@ -167,7 +167,7 @@ impl Splitter<'_> {
         let f = &self.f;
         let touched = |i: &InstId| {
             let n = &f.insts[*i];
-            let mut wide = matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)) || n.results().any(|v| self.wide(f.ty(v)));
+            let mut wide = n.op.asks_a_mask() || n.results().any(|v| self.wide(f.ty(v)));
             f.operands(&n.op, |v| wide |= self.wide(f.ty(v)));
             wide
         };
@@ -370,6 +370,16 @@ impl Lowerer<'_> {
                 let (x, y) = (self.halves[x], self.halves[y]);
                 self.each(|_, k| ShuffleBytes(x[k], y[k]))
             }
+            Digest(DigestOp::PackLanes, x, k) if self.wide(to) => {
+                let (x, k) = (self.halves[x], self.halves[k]);
+                let all = self.packed(&x, &k);
+                Out::Halves([all[0], all[1]])
+            }
+            Digest(DigestOp::PackLanes, ..) if (self.masked)(to) => Out::Same,
+            Digest(DigestOp::PackLanes, x, k) => {
+                let all = self.packed(&[x], &[k]);
+                Out::Op(Cast(CastOp::Bitcast, to, all[0]))
+            }
             Digest(o, x, y) if self.wide(to) => {
                 let (x, y) = (self.halves[x], self.halves[y]);
                 self.each(|_, k| Digest(o, x[k], y[k]))
@@ -463,7 +473,7 @@ impl Lowerer<'_> {
     fn part_of(&self, m: Mem) -> Mem {
         Mem { align_log2: m.align_log2.min(self.part.trailing_zeros() as u8), ..m }
     }
-    fn per_lane(&mut self, k: Value, cur: Option<Value>, mut f: impl FnMut(&mut Self, u32, Option<Value>) -> Option<Value>) -> Option<Value> {
+    fn per_lane(&mut self, k: Value, cur: Vec<Value>, mut f: impl FnMut(&mut Self, u32, &[Value]) -> Vec<Value>) -> Vec<Value> {
         let ty = self.ty(k);
         let bits = self.b.un(UnOp::MoveMask, k);
         let mut cur = cur;
@@ -473,15 +483,18 @@ impl Lowerer<'_> {
             let zero = self.b.iconst(self.ty(bits), 0);
             let on = self.b.cmp(Cc::Ne, bit, zero);
             let (yes, next) = (self.b.block(), self.b.block());
-            self.b.br(on, yes, &[], next, cur.as_slice());
+            self.b.br(on, yes, &[], next, &cur);
             self.b.switch_to(yes);
-            let new = f(self, lane, cur);
-            self.b.jump(next, new.as_slice());
+            let new = f(self, lane, &cur);
+            self.b.jump(next, &new);
             self.b.switch_to(next);
-            cur = new.map(|v| {
-                let ty = self.ty(v);
-                self.b.f.add_param(next, ty)
-            });
+            cur = new
+                .into_iter()
+                .map(|v| {
+                    let ty = self.ty(v);
+                    self.b.f.add_param(next, ty)
+                })
+                .collect();
         }
         cur
     }
@@ -494,12 +507,12 @@ impl Lowerer<'_> {
             return self.b.ins(Inst::MaskLoad(ty, k, p, o, m));
         }
         let zero = self.b.vconst(ty, &vec![0; ty.bytes() as usize]);
-        self.per_lane(k, Some(zero), |s, lane, cur| {
+        let all = self.per_lane(k, vec![zero], |s, lane, cur| {
             let (o, m) = Self::lane_access(ty, o, lane, m);
             let x = s.b.ins(Inst::Load(ty.scalar(), p, o, m));
-            Some(s.b.ins(Inst::Insert(cur.unwrap(), x, lane as u8)))
-        })
-        .unwrap()
+            vec![s.b.ins(Inst::Insert(cur[0], x, lane as u8))]
+        });
+        all[0]
     }
     fn masked_store(&mut self, v: Value, k: Value, p: Value, o: i32, m: Mem) {
         let ty = self.ty(v);
@@ -507,11 +520,29 @@ impl Lowerer<'_> {
             self.b.emit(Inst::MaskStore(v, k, p, o, m));
             return;
         }
-        self.per_lane(k, None, |s, lane, _| {
+        self.per_lane(k, vec![], |s, lane, _| {
             let (o, m) = Self::lane_access(ty, o, lane, m);
             let x = s.b.ins(Inst::Extract(v, lane as u8));
             s.b.emit(Inst::Store(x, p, o, m));
-            None
+            vec![]
         });
+    }
+    fn packed(&mut self, from: &[Value], chosen: &[Value]) -> Vec<Value> {
+        let ty = self.ty(from[0]);
+        let last = ty.lanes() as u8 - 1;
+        let none = self.b.vconst(ty, &vec![0; ty.bytes() as usize]);
+        let backwards = self.b.f.consts.push((0..=last).rev().collect());
+        let up = self.b.f.consts.push((last..=2 * last).collect());
+        let mut all = vec![none; from.len()];
+        for (x, k) in from.iter().zip(chosen).rev() {
+            let k = self.b.ins(Inst::Shuffle(*k, *k, backwards));
+            all = self.per_lane(k, all, |s, lane, cur| {
+                let new = s.b.ins(Inst::Extract(*x, last - lane as u8));
+                let mut moved: Vec<Value> = (0..cur.len()).map(|j| s.b.ins(Inst::Shuffle(cur[j.saturating_sub(1)], cur[j], up))).collect();
+                moved[0] = s.b.ins(Inst::Insert(moved[0], new, 0));
+                moved
+            });
+        }
+        all
     }
 }

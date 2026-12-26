@@ -231,6 +231,18 @@ impl Lifter<'_> {
                     self.write_vec(r, v);
                     return Ok(());
                 }
+                if let (Op::Vec(VPCOMPRESSD_ST | VPCOMPRESSQ_ST), true) = (op, d.how.zero) {
+                    let wide = ty.vec(whole as u32 / ty.bytes());
+                    let from = self.read(d, 1)?;
+                    let from = self.typed(&from, wide)?;
+                    let mask = self.mask_value(k, wide.lanes())?;
+                    let mask = self.fits(mask, ty);
+                    let none = self.pattern(wide, |_| 0);
+                    let mask = self.cmp(Cc::Ne, mask, none);
+                    let v = self.ins(Inst::Digest(DigestOp::PackLanes, from, mask));
+                    self.write_vec(r, vec![(Piece::Val(v), whole)]);
+                    return Ok(());
+                }
                 self.step(&plain)?;
                 let new = self.reg_parts(r, whole);
                 let v = self.chosen(k, ty, new, old)?;

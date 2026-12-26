@@ -822,6 +822,13 @@ impl Isel<'_, X64> {
                 last.nuses += 1;
                 self.out.ops.push(Opnd::reg(k));
             }
+            Inst::Digest(DigestOp::PackLanes, x, m) => {
+                let ty = self.ty(x);
+                let (d, x) = (self.reg(r), self.reg(x));
+                let k = self.mask_of_access(m, ty);
+                let i = MInst { vop: if ty.scalar_bytes() == 8 { VPCOMPRESSQ_ST } else { VPCOMPRESSD_ST }, ..MInst::new(Op::V2, self.width(ty)) };
+                self.push_masked(i, d, &[], Src::R(x), k, None);
+            }
             Inst::Select(k, a, b) if let Some(x) = self.converted_or_least(k, a, b) => {
                 let (w, double) = (self.width(self.ty(x)), self.ty(x).scalar_bytes() == 8);
                 let (d, x) = (self.reg(r), self.reg(x));

@@ -311,10 +311,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             same(a, b)?;
             want(t(a).scalar() == Type::I8 && t(a).lanes() >= 16, "shufbytes needs i8x16/i8x32")
         }
-        Digest(o, a, b) => {
-            same(a, b)?;
-            want(o.takes(t(a)), "digest type")
-        }
+        Digest(o, a, b) => want(o.takes(t(a)) && t(b) == o.second(t(a)), "digest type"),
         Sha(o, a, b, c) => {
             same(a, b)?;
             same(a, c)?;
