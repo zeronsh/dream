@@ -632,7 +632,7 @@ fn public_functions(source: &str) -> BTreeMap<String, String> {
 #[test]
 fn a_program_for_one_graphics_card_compiles_for_all() {
     const CODE_OF_THE_CARD: [&str; 6] = ["Gpu.shaders", "Gpu.pipeline", "Gpu.pipeline_of", "Gpu.kernel", "Gpu.kernel_of", "Shaders.close"];
-    const NOT_ON_DIRECT3D: [&str; 14] = ["Draws.close", "Gpu.draws", "Gpu.last_time", "Gpu.texture", "Gpu.times", "Pass.paint_depth_meshes", "Pass.paint_meshes", "Reading.is_ready", "Reading.len", "Reading.take", "Work.clear", "Work.read", "Work.read_texture", "Work.zero"];
+    const NOT_ON_DIRECT3D: [&str; 9] = ["Gpu.last_time", "Gpu.texture", "Gpu.times", "Reading.is_ready", "Reading.len", "Reading.take", "Work.read", "Work.read_texture", "Work.zero"];
     let [vulkan, metal, direct] = ["vulkan", "metal", "direct"].map(|host| {
         let file = format!("{}/../../packages/gpu/src/gpu/{host}.dream", env!("CARGO_MANIFEST_DIR"));
         let mut all = public_functions(&std::fs::read_to_string(file).unwrap());

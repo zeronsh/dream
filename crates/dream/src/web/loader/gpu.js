@@ -586,7 +586,7 @@ const gpu = d => {
     gpu_paint_told(at, by, how, indices, draws, count) {
       paints(at, by, how)
       pass.setIndexBuffer(d.objects[indices], "uint32")
-      for (let i = 0; i < count; i++) pass.drawIndexedIndirect(d.objects[draws], i * 20)
+      for (let i = 0; i < count; i++) pass.drawIndexedIndirect(d.objects[draws], 4 + i * 24)
     },
     gpu_end() {
       pass?.end()

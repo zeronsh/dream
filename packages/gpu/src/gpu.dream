@@ -7,12 +7,21 @@ use std.sys
 pub struct Mesh { first: u32, count: u32, first_copy: u32 = 0 }
 
 @raw
-pub fn must_ascend(meshes: [Mesh]) {
+pub fn told_by(meshes: [Mesh]) -> (Vec<u32>, usize)
+    needs Alloc
+{
+    if meshes.len == 0 { panic("there is no mesh to draw") }
     for k in 1..meshes.len {
         if meshes[k].first_copy < meshes[k - 1].first_copy {
             panic("the copies of a mesh begin before those of the mesh in front of it: name the meshes in the order of `first_copy`")
         }
     }
+    var (words, end) = (Vec<u32>.new(), 0usize)
+    for m in meshes {
+        words.extend([m.first_copy, m.count, 0, m.first, 0, m.first_copy])
+        end = max(end, m.first as usize + m.count as usize)
+    }
+    (move words, end)
 }
 
 pub struct Files {

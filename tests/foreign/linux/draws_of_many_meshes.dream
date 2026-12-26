@@ -1,0 +1,85 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Draws, Placed, Scatter}
+use gpu.Mesh
+use gpu.vulkan.Gpu
+
+const MESHES: usize = 40
+const ROOM: u32 = 5
+const WIDE: f32 = 40.0
+const HIGH: f32 = 8.0
+
+@shader.kernel(16)
+fn chosen(at: At, wanted: [u32], draws: Draws, seen: Scatter<u32>) {
+    let mesh = at.index / ROOM
+    let copy = at.index % ROOM
+    if copy >= wanted[mesh] { return }
+    draws.put(mesh, seen, mesh * 256 + copy)
+}
+
+fn pixel(column: u32, row: u32, corner: u32) -> [f32; 4] {
+    let x = (column + corner % 2) as f32 / WIDE * 2.0 - 1.0
+    let y = (row + corner / 2) as f32 / HIGH * 2.0 - 1.0
+    [x, y, 0.5, 1.0]
+}
+
+@shader.vertex
+fn counted(c: Corner, seen: [u32]) -> Placed<[f32; 2]> {
+    let one = seen[c.instance]
+    let (mesh, copy) = (one / 256, one % 256)
+    Placed { at: pixel(mesh, copy, c.vertex % 4), seen: [(c.vertex / 4) as f32, mesh as f32] }
+}
+
+@shader.vertex
+fn plain(c: Corner, row: u32) -> Placed<[f32; 2]> {
+    Placed { at: pixel(c.instance, row, c.vertex), seen: [c.instance as f32, 200.0] }
+}
+
+@shader.fragment
+fn told(what: [f32; 2]) -> [f32; 4] { [..what / 255.0, 1.0, 1.0] }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var meshes: Vec<Mesh> = []
+    var corners: Vec<u32> = []
+    var wanted: Vec<u32> = []
+    for i in 0..MESHES as u32 {
+        meshes.push(Mesh { first: corners.len as u32, count: 6, first_copy: i * ROOM })
+        for k in [0u32, 1, 2, 2, 1, 3] { corners.push(i * 4 + k) }
+        wanted.push(i % (ROOM + 1))
+    }
+    let indices = gpu.buffer(corners)
+    defer indices.close()
+    let asked = gpu.buffer(wanted)
+    defer asked.close()
+    var draws = gpu.draws(meshes)
+    defer draws.close()
+    var seen = gpu.zeros<u32>(MESHES * ROOM as usize)
+    defer seen.close()
+    let picture = gpu.texture(WIDE as usize, HIGH as usize)
+    defer picture.close()
+    for _ in 0..2 {
+        var work = gpu.begin().compute()
+        work.clear(mut draws)
+        work.run(chosen.times(MESHES * ROOM as usize, asked, mut draws, mut seen))
+        var pass = work.end().draw(picture, Some([0.0, 0.0, 0.0, 1.0]))
+        pass.paint(plain.with(6), told.with(), 4, copies: 40, shape: Strip)
+        pass.paint_meshes(counted.with(seen), told.with(), indices, draws)
+        pass.paint(plain.with(7), told.with(), 4, copies: 39, shape: Strip)
+        pass.end().send()
+    }
+    let got = gpu.read_texture(picture)
+    for y in 0..HIGH as usize {
+        for x in 0..WIDE as usize {
+            let at = (y * WIDE as usize + x) * 4
+            if got[at] == 0 { Out.print(" .") } else { Out.print(" {got[at + 2]}/{got[at + 1]}") }
+        }
+        Out.println("")
+    }
+}

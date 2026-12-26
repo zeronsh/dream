@@ -13,11 +13,11 @@ use std.mem.Plain
 use std.memory.agreed
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
-use gpu.Surface
+use gpu.{Mesh, Surface, told_by}
 use std.shader
 use std.shader.{
-    Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at,
-    put_word, trouble_of
+    Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, Started,
+    WORDS_OF_DRAW, bytes_at, put_word, trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
@@ -46,10 +46,14 @@ const VALUES: u32 = 16
 const PICTURES: u32 = 18
 const CANVAS: u32 = 19
 const CANVAS_PLACE: u32 = 24
+const MOST_CORNERS: usize = (1 << 30) - 1
 const WATCHED: usize = 128
 const FOR_TARGETS: i32 = 4
 const FOR_WORK: i32 = 8
 const GIVEN: i32 = 0xc0
+const FIRST_COPY: CStr = "FIRST_COPY"
+const TAKES_CORNERS: i32 = 1
+const SEEN: i32 = 0x2c3
 const COPIED_TO: i32 = 0x400
 const COPIED_FROM: i32 = 0x800
 const UPLOADED: i32 = 0xac3
@@ -128,6 +132,24 @@ foreign struct Cut {
 }
 
 foreign struct Range { kind: i32, count: u32, first: u32, space: u32 = 0, at: u32 = 0 }
+
+foreign struct Order { kind: i32, place: u32 = 0, from: u32 = 0, count: u32 = 0 }
+
+foreign struct Orders { bytes: u32, count: u32, all: usize, node: u32 = 0 }
+
+foreign struct Corners { place: u64, bytes: u32, format: i32 = 42 }
+
+foreign struct Copies { place: u64, bytes: u32, step: u32 }
+
+foreign struct Element {
+    name: usize,
+    index: u32 = 0,
+    format: i32 = 42,
+    slot: u32 = 0,
+    at: u32 = 0,
+    by_copy: i32 = 1,
+    step: u32 = 0
+}
 
 foreign struct Parameter {
     kind: i32,
@@ -465,6 +487,7 @@ struct Core {
     told: Vec<Told> = []
     tell: Option<static fn(usize, usize)> = None
     card_root: usize = 0
+    orders: usize = 0
 }
 
 @sealed
@@ -483,6 +506,14 @@ pub linear struct Buffer<T> {
     len: usize
     of: [T; 0]
     thread: Confined = Confined {}
+}
+
+@sealed
+pub linear struct Draws {
+    words: Buffer<u32>
+    whole: Buffer<u32>
+    len: usize
+    end: usize
 }
 
 @sealed
@@ -731,7 +762,8 @@ fn make_root(
 fn signed(
     device: usize,
     write: Function<(usize, i32, usize, usize), i32>,
-    all: [Parameter]
+    all: [Parameter],
+    flags: i32 = 0
 ) -> usize
     needs Foreign
 {
@@ -739,7 +771,8 @@ fn signed(
         count: all.len as u32,
         parameters: slice_ptr(all).address(),
         reader_count: READERS.len as u32,
-        readers: slice_ptr(READERS).address()
+        readers: slice_ptr(READERS).address(),
+        flags
     }
     var bytes = 0usize
     must(
@@ -1321,6 +1354,18 @@ impl Gpu {
         self.fill(buffer.chunk.resource, 0, items.as_bytes())
         buffer
     }
+    pub fn draws(self, meshes: [Mesh]) -> Draws
+        needs Foreign, Alloc
+    {
+        var (words, end) = told_by(meshes)
+        for i in 0..meshes.len { words[i * WORDS_OF_DRAW + WORDS_OF_DRAW - 1] = i as u32 }
+        Draws {
+            words: self.buffer(words),
+            whole: self.buffer(words),
+            len: meshes.len,
+            end
+        }
+    }
     pub fn zeros<T: Plain>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
@@ -1780,6 +1825,16 @@ impl<T> Buffer<T> {
     }
 }
 
+impl Draws {
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Draws { words, whole, .. } = move self
+        words.close()
+        whole.close()
+    }
+}
+
 impl Texture {
     pub fn write(self, x: usize, y: usize, width: usize, height: usize, bytes: [u8])
         needs Foreign
@@ -2228,6 +2283,10 @@ fn shown_by(texture: Texture) -> Place {
     Place.on_card(texture.resource, texture.format.kind(), texture.core)
 }
 
+impl Started for Draws {
+    fn draws_on_card(mut self) -> Place { self.words.read_on_card() }
+}
+
 impl Drawn for Texture {
     fn canvas_on_card(mut self) -> Canvas {
         if !self.painted || !(self.format is Color | Wide | Exact) {
@@ -2308,10 +2367,37 @@ fn card_root(c: usize) -> usize
     for i in 0..2 { all[VALUES as usize + i] = Parameter { kind: 2, a: i as u32 } }
     all[PICTURES as usize] = Parameter { kind: 0, a: 1, c: addr_of(range).address() as u64 }
     all[CANVAS as usize] = Parameter { kind: 0, a: 1, c: addr_of(canvas).address() as u64 }
-    let root = signed(look(c).device, write, all[..])
+    let root = signed(look(c).device, write, all[..], TAKES_CORNERS)
     change(c, |mut c| c.card_root = root)
     owns(c, root)
     root
+}
+
+fn orders_of(c: usize) -> usize
+    needs Foreign
+{
+    if look(c).orders != 0 { return look(c).orders }
+    let order = Order { kind: 1 }
+    let wish = Orders {
+        bytes: (WORDS_OF_DRAW * 4) as u32,
+        count: 1,
+        all: addr_of(order).address()
+    }
+    var at = 0usize
+    let id = dx.COMMAND_SIGNATURE
+    must(
+        dx.device_create_command_signature(
+            look(c).device,
+            addr_of(wish).address(),
+            0,
+            id_of(id),
+            addr_of_mut(mut at).address()
+        ),
+        "draws the card counts"
+    )
+    change(c, |mut c| c.orders = at)
+    owns(c, at)
+    at
 }
 
 fn known(c: usize, first: usize, second: usize, how: Look) -> usize? {
@@ -2382,7 +2468,10 @@ fn pipeline_for(
             blends[i] = Blend { is_on: 1, source, target, target_alpha: target }
         }
     }
+    let first_copy = Element { name: FIRST_COPY.address() }
     let wish = Drawing {
+        inputs: addr_of(first_copy).address(),
+        input_count: 1,
         root: card_root(c),
         vertex: code_in(points.words()),
         pixel: colors(),
@@ -2445,7 +2534,7 @@ fn give_all<G>(
             Card => {
                 belongs(places[i].owner, c)
                 let resource = places[i].first
-                turn(c, slot, resource, if is_written { FOR_WORK } else { GIVEN }, 0)
+                turn(c, slot, resource, if is_written { FOR_WORK } else { SEEN }, 0)
                 dx.resource_get_gpu_virtual_address(resource)
             }
             _ => put_bytes(c, slot, places[i].items, FOR_ITEMS)
@@ -2545,7 +2634,7 @@ impl Pass {
         check_place(at, PLACES)
         belongs(buffer.core, self.commands.gpu.core)
         self.given.read[at] = buffer.chunk.place
-        turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
+        turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, SEEN, 0)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
             orders(mut self.commands),
             at as u32,
@@ -2591,15 +2680,27 @@ impl Pass {
     {
         if vertices == 0 || copies == 0 { return }
         if self.look.count == 0 { panic("this pass draws depths alone: `paint_depth`") }
+        let given = self.prepare_both(points, colors, blend, depth, culls)
+        self.go(given, points.shader.facts[4] + colors.shader.facts[4] > 0, vertices, copies, shape)
+    }
+    fn prepare_both<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        blend: shader.Blend,
+        depth: Depth,
+        culls: bool
+    ) -> Given
+        needs Foreign
+    {
         let how = Look {
             blend,
             depth: if self.look.has_depth { depth } else { Ignores },
             culls,
             ..self.look
         }
-        let given =
+        var given =
             self.prepare(points, colors.shader.key(), || colors_for(colors.shader, how), how)
-        var given = given
         give_all(
             self.commands.gpu.core,
             self.commands.slot,
@@ -2610,7 +2711,37 @@ impl Pass {
             1,
             false
         )
-        self.go(given, points.shader.facts[4] + colors.shader.facts[4] > 0, vertices, copies, shape)
+        given
+    }
+    pub fn paint_meshes<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        indices: Buffer<u32>,
+        draws: Draws,
+        blend: shader.Blend = Replace,
+        depth: Depth = Writes,
+        culls: bool = false
+    )
+        needs Foreign
+    {
+        if self.look.count == 0 { panic("this pass draws depths alone: `paint_depth_meshes`") }
+        let given = self.prepare_both(points, colors, blend, depth, culls)
+        self.go_told(given, points.shader.facts[4] + colors.shader.facts[4] > 0, indices, draws)
+    }
+    pub fn paint_depth_meshes<S, G>(
+        mut self,
+        points: Points<S, G>,
+        indices: Buffer<u32>,
+        draws: Draws,
+        culls: bool = false
+    )
+        needs Foreign
+    {
+        if self.look.count > 0 { panic("this pass draws colors: `paint_meshes`") }
+        let how = Look { depth: Writes, culls, ..self.look }
+        let given = self.prepare(points, 0, || Code {}, how)
+        self.go_told(given, points.shader.facts[4] > 0, indices, draws)
     }
     pub fn paint_depth<S, G>(
         mut self,
@@ -2664,14 +2795,54 @@ impl Pass {
             Strip => 5
             Lines | shader.Shape.Points => panic("`gpu.direct` paints triangles and strips of them")
         }
-        for image in given.images { if image != 0 { self.keeps_apart(image) } }
-        var given = given
         let list = self.commands.list()
-        if has_pictures {
-            bind(self.commands.gpu.core, self.commands.slot, mut given, false, PICTURES)
-        }
+        self.give_pictures(given, has_pictures)
         dx.graphics_command_list_ia_set_primitive_topology(list, form)
         dx.graphics_command_list_draw_instanced(list, vertices as u32, copies as u32, 0, 0)
+    }
+    fn give_pictures(self, given: Given, has_pictures: bool)
+        needs Foreign
+    {
+        for image in given.images { if image != 0 { self.keeps_apart(image) } }
+        if !has_pictures { return }
+        var given = given
+        bind(self.commands.gpu.core, self.commands.slot, mut given, false, PICTURES)
+    }
+    fn go_told(self, given: Given, has_pictures: bool, indices: Buffer<u32>, draws: Draws)
+        needs Foreign
+    {
+        let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
+        belongs(indices.core, c)
+        belongs(draws.words.core, c)
+        if draws.end > indices.len {
+            panic("the meshes use {draws.end} indices, there are {indices.len}")
+        }
+        self.give_pictures(given, has_pictures)
+        turn(c, slot, indices.chunk.resource, SEEN, 0)
+        turn(c, slot, draws.words.chunk.resource, SEEN, 0)
+        let corners = Corners {
+            place: indices.chunk.place,
+            bytes: min(indices.len, MOST_CORNERS) as u32 * 4
+        }
+        dx.graphics_command_list_ia_set_index_buffer(list, addr_of(corners).address())
+        dx.graphics_command_list_ia_set_primitive_topology(list, 4)
+        let words = draws.words.chunk
+        let copies = Copies {
+            place: words.place,
+            bytes: words.bytes as u32,
+            step: (WORDS_OF_DRAW * 4) as u32
+        }
+        dx.graphics_command_list_ia_set_vertex_buffers(list, 0, 1, addr_of(copies).address())
+        dx.graphics_command_list_execute_indirect(
+            list,
+            orders_of(c),
+            draws.len as u32,
+            words.resource,
+            4,
+            0,
+            0
+        )
+        dx.graphics_command_list_ia_set_vertex_buffers(list, 0, 1, 0)
     }
     fn by_hand(mut self)
         needs Foreign
@@ -2814,6 +2985,16 @@ impl Work {
                 )
             }
         }
+    }
+    pub fn clear(mut self, mut draws: Draws)
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        belongs(draws.words.core, c)
+        let (words, whole) = (draws.words.chunk.resource, draws.whole.chunk.resource)
+        turn(c, slot, words, COPIED_TO, 0)
+        turn(c, slot, whole, COPIED_FROM, 0)
+        copy_bytes(self.commands.list(), words, 0, whole, 0, draws.len * WORDS_OF_DRAW * 4)
     }
     pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign

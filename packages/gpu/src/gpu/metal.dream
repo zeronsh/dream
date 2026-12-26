@@ -12,7 +12,7 @@ use std.objc.{NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
 use std.rt.panic
 use std.sync.Confined
 use std.time.Duration
-use gpu.{Mesh, Surface, must_ascend}
+use gpu.{Mesh, Surface, told_by}
 use std.shader.{
     Blend, Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shape, Shown,
     Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
@@ -1081,13 +1081,7 @@ impl Gpu {
     pub fn draws(self, meshes: [Mesh]) -> Draws
         needs Foreign, Alloc
     {
-        must_ascend(meshes)
-        var (words, end) = (Vec<u32>.new(), 0usize)
-        for m in meshes {
-            words.extend([m.count, 0, m.first, 0, m.first_copy])
-            end = max(end, m.first as usize + m.count as usize)
-        }
-        if meshes.len == 0 { panic("there is no mesh to draw") }
+        let (words, end) = told_by(meshes)
         Draws { words: self.buffer(words), whole: self.buffer(words), len: meshes.len, end }
     }
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
@@ -2108,7 +2102,7 @@ impl Pass {
         let own = object<MTLBuffer>(self.shown(indices.block))
         let words = object<MTLBuffer>(self.shown(draws.words.block))
         for i in 0..draws.len {
-            self.encoder.draw_told(TRIANGLES, 1, own, 0, words, i * WORDS_OF_DRAW * 4)
+            self.encoder.draw_told(TRIANGLES, 1, own, 0, words, 4 + i * WORDS_OF_DRAW * 4)
         }
     }
     pub fn paint<S, G, F>(

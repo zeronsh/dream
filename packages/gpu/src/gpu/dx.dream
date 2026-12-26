@@ -757,3 +757,65 @@ pub const FACTORY2: [u32; 4] = [0x50c83a1c, 0x4c48e072, 0x3036b087, 0xd0a636fa]
 
 @internal
 pub const SWAP_CHAIN3: [u32; 4] = [0x94d99bdb, 0x4ab0f1f8, 0xa07d36b2, 0xb1da0e17]
+
+@internal
+pub const COMMAND_SIGNATURE: [u32; 4] = [0xc36a797c, 0x4f0aec80, 0xb2a78589, 0xd1825047]
+
+@internal
+pub fn device_create_command_signature(
+    this: usize,
+    desc: usize,
+    root_signature: usize,
+    riid: usize,
+    command_signature: usize
+) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize, usize), i32> = com_method(this, 41)
+    f.call((this, desc, root_signature, riid, command_signature))
+}
+
+@internal
+pub fn graphics_command_list_ia_set_index_buffer(this: usize, view_: usize)
+    needs Foreign
+{
+    let f: Function<(usize, usize), ()> = com_method(this, 43)
+    f.call((this, view_))
+}
+
+@internal
+pub fn graphics_command_list_execute_indirect(
+    this: usize,
+    command_signature: usize,
+    max_command_count: u32,
+    argument_buffer: usize,
+    argument_buffer_offset: u64,
+    count_buffer: usize,
+    count_buffer_offset: u64
+)
+    needs Foreign
+{
+    let f: Function<(usize, usize, u32, usize, u64, usize, u64), ()> = com_method(this, 59)
+    f.call((
+        this,
+        command_signature,
+        max_command_count,
+        argument_buffer,
+        argument_buffer_offset,
+        count_buffer,
+        count_buffer_offset
+    ))
+}
+
+@internal
+pub fn graphics_command_list_ia_set_vertex_buffers(
+    this: usize,
+    start_slot: u32,
+    view_count: u32,
+    views: usize
+)
+    needs Foreign
+{
+    let f: Function<(usize, u32, u32, usize), ()> = com_method(this, 44)
+    f.call((this, start_slot, view_count, views))
+}

@@ -10,7 +10,7 @@ use std.shader.{
 pub use std.shader.{Blend, Shape}
 use std.rt.panic
 use std.task.wait_for_page
-use gpu.{Mesh, must_ascend}
+use gpu.{Mesh, told_by}
 use web.{Color, open_screen}
 
 foreign "dream"
@@ -582,14 +582,8 @@ impl Draws {
     pub fn new(meshes: [Mesh]) -> Draws
         needs Gpu, Alloc
     {
-        must_ascend(meshes)
-        if meshes.len == 0 { panic("there is no mesh to draw") }
-        var (words, end) = (Vec<u32>.new(), 0usize)
+        let (words, end) = told_by(meshes)
         let counts_on = if meshes.iter().any(|m| m.first_copy > 0) { FROM_ANY } else { 0 }
-        for m in meshes {
-            words.extend([m.count, 0, m.first, 0, m.first_copy])
-            end = max(end, m.first as usize + m.count as usize)
-        }
         Draws {
             words: Buffer.new(words, STORAGE | TOLD | counts_on, "draws"),
             whole: Buffer.new(words, STORAGE, "draws before a kernel counts them"),

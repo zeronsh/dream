@@ -129,6 +129,7 @@ const PICTURE: u32 = 2;
 const NUMBERS: u32 = 1 << 16 | 2;
 const COMPARES: u32 = 2;
 const NO_ROW: u32 = u32::MAX;
+const FIRST_COPY: &str = "FIRST_COPY";
 
 pub fn print(s: &Shader) -> Result<Vec<u8>, Refusal> {
     let mut w = Writer { s, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
@@ -166,6 +167,7 @@ impl Writer<'_> {
                 if s.takes(Input::Instance) {
                     let row = self.taken.len() as u32;
                     self.taken.push(one("SV_InstanceID", 2, Type::I32, row, 1, 0));
+                    self.taken.push(one(FIRST_COPY, 0, Type::I32, row + 1, 1, 0));
                 }
                 self.given.push(one("SV_Position", 3, Type::F32, 0, 4, 4));
                 self.given.extend(s.seen_out.iter().map(seat));
@@ -427,7 +429,10 @@ impl Writer<'_> {
                 }
                 Input::Lane => self.ask("dx.op.flattenedThreadIdInGroup.i32", Does::Nothing, word, op::LANE_ID, &[]),
                 Input::Vertex => self.taken("SV_VertexID", 0, 0),
-                Input::Instance => self.taken("SV_InstanceID", 0, 0),
+                Input::Instance => {
+                    let (own, first) = (self.taken("SV_InstanceID", 0, 0), self.taken(FIRST_COPY, 0, 0));
+                    self.binary(0, own, first)
+                }
                 Input::Front => {
                     let x = self.taken("SV_IsFrontFace", 0, 0);
                     let none = self.m.word(0);

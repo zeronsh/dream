@@ -140,7 +140,7 @@ pub struct Draws {
 }
 
 @raw
-pub const WORDS_OF_DRAW: usize = 5
+pub const WORDS_OF_DRAW: usize = 6
 
 impl Draws {
     @inline
@@ -150,13 +150,13 @@ impl Draws {
     pub fn take(self, mesh: u32) -> u32
         requires mesh < self.len()
     {
-        self.words.at(mesh as usize * WORDS_OF_DRAW + 1).add(1, Relaxed)
+        self.words.at(mesh as usize * WORDS_OF_DRAW + 2).add(1, Relaxed)
     }
     @inline
     fn first(self, mesh: u32) -> u32
         requires mesh < self.len()
     {
-        self.words.first.add(mesh as usize * WORDS_OF_DRAW + 4).load()
+        self.words.first.add(mesh as usize * WORDS_OF_DRAW).load()
     }
     @inline
     @checked

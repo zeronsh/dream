@@ -107,7 +107,7 @@ use gpu.vk.{
     VkSemaphoreSubmitInfo, VkShaderModule, VkShaderModuleCreateInfo, VkSubmitInfo2,
     VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
 }
-use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, must_ascend}
+use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, told_by}
 
 const IN_FLIGHT: usize = 3
 const MOST_TARGETS: usize = 8
@@ -2908,16 +2908,12 @@ impl Gpu {
     pub fn draws(self, meshes: [Mesh]) -> Draws
         needs Foreign, Alloc
     {
-        must_ascend(meshes)
-        var (words, end) = (Vec<u32>.new(), 0usize)
+        let (words, end) = told_by(meshes)
         for m in meshes {
-            words.extend([m.count, 0, m.first, 0, m.first_copy])
-            end = max(end, m.first as usize + m.count as usize)
             if m.first_copy != 0 && !look(self.core).can.count_draws {
                 panic("this graphics card counts the copies of a mesh from 0 only")
             }
         }
-        if meshes.len == 0 { panic("there is no mesh to draw") }
         Draws { words: self.buffer(words), whole: self.buffer(words), len: meshes.len, end }
     }
     pub fn zeros<T: Plain>(self, count: usize) -> Buffer<T>
@@ -5254,7 +5250,7 @@ impl Pass {
             return calls_of(c).vkCmdDrawIndexedIndirect.call((
                 list,
                 words,
-                0u64,
+                4u64,
                 draws.len as u32,
                 size
             ))
@@ -5263,7 +5259,7 @@ impl Pass {
             calls_of(c).vkCmdDrawIndexedIndirect.call((
                 list,
                 words,
-                (i as u32 * size) as u64,
+                (4 + i as u32 * size) as u64,
                 1u32,
                 size
             ))
