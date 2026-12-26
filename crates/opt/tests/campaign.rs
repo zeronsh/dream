@@ -218,7 +218,8 @@ fn chosen_seeds_survive_every_single_pass() {
     if seed == u64::MAX {
         return;
     }
-    for c in [Campaign::new(seed, 1), Campaign::kernels(seed, 1), Campaign::edges(seed, 1), Campaign::corners(seed, 1)] {
+    let sources = [Campaign::new(seed, 1), Campaign::kernels(seed, 1), Campaign::edges(seed, 1), Campaign::corners(seed, 1)];
+    for (c, after_trap) in sources.iter().flat_map(|c| [(c, AfterTrap::NobodyLooks), (c, AfterTrap::MemoryIsSeen)]) {
         let case = c.case(seed);
         if well_defined(&case).is_err() {
             continue;
@@ -229,10 +230,10 @@ fn chosen_seeds_survive_every_single_pass() {
                 m.bodies[id] = Some(f.clone());
                 run(&m, case.entry, &case.mem, FUZZ_LIMITS)
             };
-            refines(&with(before), &with(after))
+            refines_for(after_trap, &with(before), &with(after))
         };
         let mut m = case.module.clone();
-        optimize(&mut m, &Opts { verify: true, validate: Some(&step), ..Opts::from_env() });
+        optimize(&mut m, &Opts { verify: true, validate: Some(&step), traps_return: after_trap == AfterTrap::MemoryIsSeen, ..Opts::from_env() });
     }
 }
 
@@ -298,6 +299,7 @@ fn work_on_a_lent_copy_is_done_in_place() {
         let c = on_a_lent_copy(c);
         let optimized = |m: &mut dream_ir::Module| _ = optimize(m, &Opts { verify: true, ..Opts::from_env() });
         check_transform(&c, &optimized)?;
+        check_transform_for(AfterTrap::MemoryIsSeen, Source::Programs, &c, &|m| _ = optimize(m, &Opts { verify: true, traps_return: true, ..Opts::from_env() }))?;
         if check_reads_once(&c, &optimized)? {
             let mut m = c.module.clone();
             optimized(&mut m);
@@ -314,4 +316,39 @@ fn work_on_a_lent_copy_is_done_in_place() {
         before = now;
     }
     assert!(before > many / 10, "{before}");
+}
+
+fn seen_after_a_trap(source: Source) {
+    let known = programs_in(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness")).into_iter().map(|p| p.1).collect();
+    let c = Campaign { source, known, ..programs(setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 2000)) };
+    c.expect_clean(&|c| {
+        check_transform_for(AfterTrap::MemoryIsSeen, source, c, &|m| {
+            optimize(m, &Opts { verify: true, traps_return: true, ..Opts::from_env() });
+        })
+    });
+}
+
+#[test]
+fn writes_before_a_trap_are_seen_in_programs() {
+    seen_after_a_trap(Source::Programs);
+}
+
+#[test]
+fn writes_before_a_trap_are_seen_in_edge_cases() {
+    seen_after_a_trap(Source::Edges);
+}
+
+#[test]
+fn writes_before_a_trap_are_seen_in_kernels() {
+    seen_after_a_trap(Source::Kernels);
+}
+
+#[test]
+fn writes_before_a_trap_are_seen_in_corners() {
+    seen_after_a_trap(Source::Corners);
+}
+
+#[test]
+fn writes_before_a_trap_are_seen_in_variants_of_hard_programs() {
+    seen_after_a_trap(Source::Mutants);
 }

@@ -35,6 +35,7 @@ enum Event {
     Copy(u32, u32, u32, InstId),
     Effect(u32, u32),
     Barrier,
+    Trap,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -444,7 +445,7 @@ impl Memory<'_> {
                 Event::Effect(y, w)
             }
             Inst::Call(c, l) => return self.call(c, l),
-            Inst::Check(..) | Inst::Ck(..) => Event::Barrier,
+            Inst::Check(..) | Inst::Ck(..) => Event::Trap,
             Inst::Load(..) | Inst::Store(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::SwitchStack { .. } => {
                 let published = matches!(op, Inst::Fence(_));
                 let mut used = vec![];
@@ -478,7 +479,7 @@ impl Memory<'_> {
             m.places.touched(m.f, e.writes, &e.args, row);
             m.places.thaw(row);
         });
-        self.events.push(Event::Barrier);
+        self.events.push(if self.ptrs.cx.may_trap(c) { Event::Trap } else { Event::Barrier });
         self.events.push(Event::Effect(r, w));
     }
 
@@ -595,7 +596,7 @@ impl Memory<'_> {
                             killed[x] |= over[x];
                         }
                     }
-                    Event::Barrier => early = false,
+                    Event::Barrier | Event::Trap => early = false,
                 }
             }
             let from = self.known.len() as u32;
@@ -861,6 +862,7 @@ impl Memory<'_> {
                 }
             }
         }
+        let traps_return = self.ptrs.cx.opts.traps_return;
         let mut dead_in = vec![u64::MAX; self.f.blocks.len() * w];
         let mut state = vec![0u64; w];
         let out = |f: &Function, b: Block, dead_in: &[u64], state: &mut [u64]| {
@@ -873,6 +875,7 @@ impl Memory<'_> {
             match f.blocks[b].term {
                 Term::Ret(_) | Term::Fail(_) => state.copy_from_slice(&frame),
                 Term::TailCall(..) => state.copy_from_slice(&private),
+                Term::Trap(_) if traps_return => state.copy_from_slice(&frame),
                 _ => {}
             }
         };
@@ -881,7 +884,7 @@ impl Memory<'_> {
             changed = false;
             for &b in cfg.rpo.iter().rev() {
                 out(self.f, b, &dead_in, &mut state);
-                self.backward(b, &mut state, |_| {});
+                self.backward(b, &frame, &mut state, |_| {});
                 let at = &mut dead_in[b.0 as usize * w..(b.0 as usize + 1) * w];
                 if at != state {
                     at.copy_from_slice(&state);
@@ -892,7 +895,7 @@ impl Memory<'_> {
         let mut gone = vec![];
         for &b in &cfg.rpo {
             out(self.f, b, &dead_in, &mut state);
-            self.backward(b, &mut state, |i| gone.push(i));
+            self.backward(b, &frame, &mut state, |i| gone.push(i));
         }
         let sunk = self.sink(&frame, &dead_in, &mut gone);
         if gone.is_empty() {
@@ -940,7 +943,7 @@ impl Memory<'_> {
             Event::Load(l, _) | Event::Store(l, _) => [self.overlap[l as usize]; 2],
             Event::Fill(w, ..) => [w; 2],
             Event::Copy(r, w, ..) | Event::Effect(r, w) => [r, w],
-            Event::Barrier => return,
+            Event::Barrier | Event::Trap => return,
         };
         for row in rows {
             touched.iter_mut().zip(self.bits(row)).for_each(|(t, o)| *t |= o);
@@ -990,8 +993,9 @@ impl Memory<'_> {
         (skipped && users.iter().all(entered) && passed[1..].iter().all(entered)).then_some(users)
     }
 
-    fn backward(&self, b: Block, dead: &mut [u64], mut kill: impl FnMut(InstId)) {
+    fn backward(&self, b: Block, frame: &[u64], dead: &mut [u64], mut kill: impl FnMut(InstId)) {
         let (s, e) = self.ranges[b.0 as usize];
+        let traps_return = self.ptrs.cx.opts.traps_return;
         for ev in self.events[s as usize..e as usize].iter().rev() {
             match *ev {
                 Event::Store(l, i) => {
@@ -1011,7 +1015,8 @@ impl Memory<'_> {
                     let over = self.bits(r);
                     dead.iter_mut().zip(over).for_each(|(d, o)| *d &= !o);
                 }
-                Event::Fill(..) | Event::Barrier => {}
+                Event::Trap if traps_return => dead.iter_mut().zip(frame).for_each(|(d, f)| *d &= f),
+                Event::Fill(..) | Event::Barrier | Event::Trap => {}
             }
         }
     }

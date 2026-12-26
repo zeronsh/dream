@@ -1,0 +1,141 @@
+@trusted
+
+use std.c.CStr
+use std.host.on_panic
+
+pub enum SeenError { Never }
+
+foreign let steps: i64 = 0
+
+pub foreign fn seen_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }
+
+pub foreign fn seen_steps() -> ptr<i64> { steps() }
+
+pub foreign fn seen_counted(mut done: [i64], xs: [i64], limit: i64)
+    fails SeenError
+{
+    if done.len != 1 { fail SeenError.Never }
+    for x in xs {
+        if x > limit { panic("too large") }
+        done[0] = done[0] +% 1
+    }
+}
+
+pub foreign fn seen_total(mut total: [i32], xs: [i32])
+    fails SeenError
+{
+    if total.len != 2 { fail SeenError.Never }
+    for x in xs {
+        total[1] = total[1] +% 1
+        total[0] += x
+    }
+}
+
+pub foreign fn seen_twice(mut state: [i32], xs: [i32], at: usize) -> i32
+    fails SeenError
+{
+    if state.len != 1 { fail SeenError.Never }
+    state[0] = 1
+    let x = xs[at]
+    state[0] = 2
+    let y = xs[at + 1]
+    state[0] = 3
+    x +% y
+}
+
+pub foreign fn seen_static(xs: [i64], by: i64) -> i64
+    fails SeenError
+{
+    let at = steps()
+    at.store(0)
+    var sum = 0
+    for x in xs {
+        at.store(at.load() +% 1)
+        sum = sum +% x / by
+    }
+    sum
+}
+
+pub foreign fn seen_copied(mut to: [i32], from: [i32], count: usize)
+    fails SeenError
+{
+    for i in 0..count { to[i] = from[i] }
+}
+
+pub foreign fn seen_scaled(mut to: [i32], from: [i32], by: i32)
+    fails SeenError
+{
+    for i in 0..from.len { to[i] = from[i] * by }
+}
+
+pub foreign fn seen_filled(mut to: [u8], places: [u32])
+    fails SeenError
+{
+    for p in places {
+        to[0] = to[0] +% 1
+        to[p as usize] = 255
+    }
+}
+
+pub foreign fn seen_rows(mut to: [i32], width: usize, height: usize, step: usize)
+    fails SeenError
+{
+    for y in 0..height {
+        for x in 0..width { to[y * step + x] = (y * 100 + x) as i32 }
+    }
+}
+
+@noinline
+fn deeper(mut to: [i32], left: usize) {
+    to[0] = left as i32
+    if left == 3 { panic("three left") }
+    deeper(mut to, left - 1)
+    to[0] = -1
+}
+
+pub foreign fn seen_deeper(mut to: [i32], left: usize)
+    fails SeenError
+{
+    if to.len == 0 { fail SeenError.Never }
+    to[0] = 77
+    deeper(mut to, left)
+    to[0] = 78
+}
+
+@noinline
+fn asked(x: i32, y: i32) -> i32 { x / y }
+
+pub foreign fn seen_asked(mut to: [i32], x: i32, y: i32) -> i32
+    fails SeenError
+{
+    if to.len < 4 { fail SeenError.Never }
+    var sum = 0
+    for i in 0..4 {
+        to[i] = 9
+        sum = sum +% asked(x, y)
+    }
+    sum
+}
+
+pub foreign struct Body { x: f32, y: f32, hits: u32, left: u32 }
+
+pub foreign fn seen_bodies(mut bodies: [Body], by: f32)
+    fails SeenError
+{
+    for mut b in mut bodies {
+        b.x += by
+        b.hits += 1
+        b.y += b.x
+        b.left -= 1
+    }
+}
+
+pub foreign fn seen_until(mut state: [i32], xs: [i32], end: i32) -> i32 {
+    var sum = 0
+    for i in 0..xs.len + 1 {
+        state[0] = i as i32
+        if xs[i] == end { return sum }
+        sum = sum +% xs[i]
+    }
+    sum
+}

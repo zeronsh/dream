@@ -295,8 +295,16 @@ impl Judge<'_> {
         let mut work = vec![(from.block, from.pos + 1)];
         while let Some((b, start)) = work.pop() {
             let d = &self.f.blocks[b];
-            if d.insts.iter().skip(start).any(|i| given_back.contains(i)) {
-                continue;
+            let is_shown = |i: &&InstId| self.n.callees.shows_memory(&self.f.insts[**i].op);
+            match d.insts.iter().skip(start).find(|i| given_back.contains(i) || is_shown(i)) {
+                Some(i) if given_back.contains(i) => continue,
+                Some(_) => return true,
+                None if self.n.callees.traps_return => match d.term {
+                    Term::Trap(_) => return true,
+                    Term::Invoke { callee, args, .. } if self.n.callees.shows_memory(&Inst::Call(callee, args)) => return true,
+                    _ => {}
+                },
+                None => {}
             }
             if b == self.taken.block && start <= self.taken.pos || matches!(d.term, Term::Ret(_) | Term::Fail(_) | Term::TailCall(..)) {
                 return true;

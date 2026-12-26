@@ -6,7 +6,22 @@ use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{Block, Callee, FuncId, Function, Inst, Term};
 use std::rc::Rc;
 
-pub type Callees = FxHashMap<FuncId, Summary>;
+#[derive(Default)]
+pub struct Callees {
+    pub summaries: FxHashMap<FuncId, Summary>,
+    pub traps_return: bool,
+}
+
+impl Callees {
+    pub fn shows_memory(&self, op: &Inst) -> bool {
+        self.traps_return
+            && match *op {
+                Inst::Call(Callee::Func(g), _) => self.summaries.get(&g).is_none_or(|s| s.fails.some()),
+                Inst::Call(..) => true,
+                op => op.may_trap(),
+            }
+    }
+}
 
 #[derive(Default)]
 pub struct Known {
@@ -19,10 +34,10 @@ pub struct Known {
 impl Known {
     pub fn of(b: &mut Body) -> Known {
         let cfg = Some((b.cfg(), b.loops()));
-        let mut callees = Callees::default();
+        let mut callees = Callees { traps_return: b.cx.opts.traps_return, ..Callees::default() };
         let mut add = |c: Callee| {
             if let Callee::Func(g) = c {
-                callees.entry(g).or_insert_with(|| b.cx.summary(g).clone());
+                callees.summaries.entry(g).or_insert_with(|| b.cx.summary(g).clone());
             }
         };
         for d in b.f.blocks.iter() {
@@ -36,6 +51,9 @@ impl Known {
             }
         }
         Known { cfg, nest: None, closed: false, callees: Rc::new(callees) }
+    }
+    pub fn anew(&self) -> Known {
+        Known { callees: self.callees.clone(), ..Known::default() }
     }
     pub fn cfg(&mut self, f: &Function) -> (Rc<Cfg>, Rc<Loops>) {
         self.cfg
@@ -65,7 +83,7 @@ impl Known {
         self.closed = false;
     }
     pub fn blocks(&mut self) {
-        *self = Known { callees: std::mem::take(&mut self.callees), ..Known::default() };
+        *self = self.anew();
     }
     pub fn absorb(&mut self, into: &[Block]) {
         self.insts();

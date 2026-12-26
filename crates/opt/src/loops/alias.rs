@@ -184,7 +184,7 @@ impl<'a> Alias<'a> {
     }
     fn callee(&self, c: Callee) -> Option<&Summary> {
         let Callee::Func(g) = c else { return None };
-        self.callees.get(&g)
+        self.callees.summaries.get(&g)
     }
     fn capture_args(&mut self, f: &Function, c: Callee, l: dream_base::List<Value>) {
         let kept = self.callee(c).map_or(u64::MAX, |s| s.captures);
@@ -336,7 +336,18 @@ impl<'a> Alias<'a> {
             reads = reads && self.touches(f, s.reads, args, l);
             writes = writes && self.touches(f, s.writes, args, l);
         }
+        reads |= !matches!(l.root, Root::Slot(_)) && self.shows_memory(&Inst::Call(c, args));
         (reads, writes && !l.frozen)
+    }
+    pub fn shows_memory(&self, op: &Inst) -> bool {
+        self.callees.shows_memory(op)
+    }
+    pub fn may_be_shown(&self, op: &Inst) -> bool {
+        self.callees.traps_return
+            && match *op {
+                Inst::Store(_, p, ..) | Inst::MaskStore(_, _, p, ..) | Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MemSet(p, ..) => !matches!(self.root[p], Root::Slot(_)),
+                op => op.writes_mem(),
+            }
     }
     fn touches(&self, f: &Function, t: Touch, args: dream_base::List<Value>, l: &Loc) -> bool {
         match t {

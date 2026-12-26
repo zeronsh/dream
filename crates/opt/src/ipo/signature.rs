@@ -74,6 +74,8 @@ pub struct Change {
 #[derive(Clone, PartialEq)]
 pub struct Scan {
     sites: Vec<(FuncId, Vec<Option<Inst>>, u64, bool)>,
+    shows: Vec<u64>,
+    lost: u64,
     dead: u64,
     cells: Vec<(usize, Vec<Cell>)>,
     rets: Vec<Seen>,
@@ -88,7 +90,7 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
     let mut used = BitSet::new(f.values.len());
     let entry = &f.blocks[Function::ENTRY].params;
     let own = |c: Callee| c == Callee::Func(id);
-    let mut out = Scan { sites: vec![], dead: 0, cells: vec![], rets: vec![Seen::Never; f.sig.rets.len()], tail_calls: false };
+    let mut out = Scan { sites: vec![], shows: vec![], lost: 0, dead: 0, cells: vec![], rets: vec![Seen::Never; f.sig.rets.len()], tail_calls: false };
     let claims = if entry.is_empty() { Claims::default() } else { Claims::of(f) };
     for (b, bd) in f.blocks.iter_enumerated() {
         for i in claims.work(f, b) {
@@ -116,8 +118,11 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
     }
     let mut site = |c: Callee, args: List<Value>, kept: u64, tail: bool| {
         if let Callee::Func(g) = c {
+            let is_shown = |(k, v): (usize, &Value)| !(own(c) && entry[k] == *v) && f.ty(*v).is_ptr() && !is_in_own_slot(f, *v);
+            let shown = if cx.opts.traps_return { f.vals[args].iter().enumerate().take(64).filter(|a| is_shown(*a)).fold(0, |m, (k, _)| m | 1 << k) } else { 0 };
             let args = f.vals[args].iter().enumerate().map(|(k, v)| if own(c) && entry[k] == *v { Some(Inst::Nop) } else { leaf(f, *v) });
             out.sites.push((g, args.collect(), kept, tail));
+            out.shows.push(shown);
         }
     };
     for bd in f.blocks.iter() {
@@ -137,7 +142,49 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
         }
     }
     out.cells = promotable(cx, id, f);
+    if cx.opts.traps_return && out.cells.iter().any(|(_, cells)| cells.iter().any(|c| c.written)) {
+        out.lost = written_before_a_trap(cx, f);
+    }
     out
+}
+
+fn is_in_own_slot(f: &Function, mut p: Value) -> bool {
+    while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
+        p = base;
+    }
+    matches!(f.def_inst(p), Some(Inst::SlotAddr(..)))
+}
+
+fn written_before_a_trap(cx: &ModCx, f: &Function) -> u64 {
+    let cfg = Cfg::compute(f);
+    let ptrs = Pointers::compute(f, &cfg, cx);
+    let mut out = vec![0u64; f.blocks.len()];
+    let mut lost = 0;
+    loop {
+        let mut changed = false;
+        for &b in &cfg.rpo {
+            let mut written = cfg.preds[b].iter().fold(0, |all, p| all | out[p.0 as usize]);
+            for i in &f.blocks[b].insts {
+                match f.insts[*i].op {
+                    Inst::Store(_, p, ..) | Inst::MaskStore(_, _, p, ..) | Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MemSet(p, ..) => {
+                        written |= if let Root::Param(k @ 0..64) = ptrs.root(p) { 1 << k } else { 0 };
+                    }
+                    Inst::Call(c, _) if cx.may_trap(c) => lost |= written,
+                    op if op.may_trap() => lost |= written,
+                    _ => {}
+                }
+            }
+            match f.blocks[b].term {
+                Term::Trap(_) => lost |= written,
+                Term::Invoke { callee, .. } | Term::TailCall(callee, _) if cx.may_trap(callee) => lost |= written,
+                _ => {}
+            }
+            changed |= std::mem::replace(&mut out[b.0 as usize], written) != written;
+        }
+        if !changed {
+            return lost;
+        }
+    }
 }
 
 fn words(p: &Param, written: bool) -> Vec<Cell> {
@@ -351,8 +398,9 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
     let mut kept = vec![0u64; n];
     let mut tail = vec![false; n];
     let mut called = vec![false; n];
+    let mut shown = vec![0u64; n];
     let looked_into = (0..n).filter(|i| all || calls(*i).iter().any(|g| wanted(*g as usize)));
-    for (g, a, k, t) in looked_into.filter_map(&scan).flat_map(|s| &s.sites) {
+    for ((g, a, k, t), shows) in looked_into.filter_map(&scan).flat_map(|s| s.sites.iter().zip(&s.shows)) {
         let g = g.0 as usize;
         if wanted(g) {
             for (seen, op) in args[g].iter_mut().zip(a) {
@@ -363,6 +411,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
             kept[g] |= k;
             tail[g] |= t;
             called[g] = true;
+            shown[g] |= shows;
         }
     }
     let decide = |i: usize| {
@@ -398,7 +447,7 @@ pub fn plan<'l, 's>(m: &Module, arch: Arch, open: &[bool], scan: impl Fn(usize) 
         let mut out_width = rets.iter().filter(|r| **r == Ret::Keep).count();
         for (k, cells) in &s.cells {
             let written = cells.iter().filter(|c| c.written).count();
-            if old.params[*k].has(Param::CTX) && cells.len() > MAX_CELLS_OF_CONTEXT || params[*k] != Fate::Keep || width + cells.iter().filter(|c| c.given).count() > MAX_REGISTER_PARAMS + 1 || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && fixed {
+            if *k >= 64 && written > 0 || old.params[*k].has(Param::CTX) && cells.len() > MAX_CELLS_OF_CONTEXT || params[*k] != Fate::Keep || width + cells.iter().filter(|c| c.given).count() > MAX_REGISTER_PARAMS + 1 || out_width.max(old.errs.as_ref().map_or(0, |e| e.len() + outs.len())) + written > MAX_REGISTER_RETS || written > 0 && (fixed || (s.lost & shown[i]) >> k & 1 != 0) {
                 continue;
             }
             width = width + cells.iter().filter(|c| c.given).count() - 1;

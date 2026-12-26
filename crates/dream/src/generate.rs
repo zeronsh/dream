@@ -68,7 +68,7 @@ pub fn instruction_count(m: &Module) -> usize {
 }
 
 pub fn opt_options(o: &Options) -> dream_opt::Opts<'_> {
-    dream_opt::Opts { cpu: o.cpu.get(), small: o.small, check_laws: o.check_facts, traps_have_handler: o.target.form != Form::Library, ..dream_opt::Opts::from_env() }
+    dream_opt::Opts { cpu: o.cpu.get(), small: o.small, check_laws: o.check_facts, traps_return: o.target.form == Form::Library, ..dream_opt::Opts::from_env() }
 }
 
 pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: bool) -> Option<Kept> {

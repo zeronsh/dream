@@ -151,6 +151,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                     }
                     continue;
                 }
+                trap_ok &= !alias.may_be_shown(&op);
                 match op {
                     Inst::Check(_, c) => {
                         ub_ok = false;
@@ -315,7 +316,7 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
         for (k, &i) in f.blocks[b].insts.iter().enumerate() {
             let op = f.insts[i].op;
             let e = effect_of(f, &op);
-            if matches!(e, Effect::None) {
+            if matches!(e, Effect::None) && !alias.shows_memory(&op) {
                 continue;
             }
             others.push((b, k as u32, e, op, None));
@@ -375,7 +376,9 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
                 _ => {}
             }
             let (mut reads, mut writes) = (false, false);
-            if let Effect::Access(acc) = &o.2 {
+            if matches!(o.2, Effect::None) {
+                reads = !matches!(me.root, Root::Slot(_)) && !matches!(c.events.last(), Some((at, _, Event::Clobber { reads: true, .. })) if *at == b);
+            } else if let Effect::Access(acc) = &o.2 {
                 for (a, x) in acc.iter().flatten().zip(ls) {
                     if alias.never_overlap(f, x, &me) || n.invariant(l, &x.addr) && n.invariant(l, &me.addr) && alias.disjoint_now(f, x, &me) {
                         continue;

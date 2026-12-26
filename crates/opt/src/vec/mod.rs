@@ -106,7 +106,7 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
     let mut nests = openings(f, &k.nest(f));
     while !nests.is_empty() {
         let mut trial = f.clone();
-        let mut known = Known::default();
+        let mut known = k.anew();
         crate::loops::unroll::full_where(&mut trial, &mut known, |h| nests.iter().any(|x| x.inner.iter().any(|i| i.0 == h)));
         crate::loops::canon::run(&mut trial, &mut known);
         answers::on_edges(&mut trial, &mut known);
@@ -116,7 +116,7 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
         crate::control::fold_constants(&mut trial, &cfg);
         known.insts();
         if crate::control::thread_edges(&mut trial, &cfg, false) {
-            known = Known::default();
+            known = k.anew();
             crate::loops::canon::run(&mut trial, &mut known);
             crate::loops::canon::simplify(&mut trial, &mut known);
         }

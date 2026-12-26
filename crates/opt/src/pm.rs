@@ -74,6 +74,9 @@ impl<'a> ModCx<'a> {
         self.read(Read::Summary(g));
         self.summaries.get(g)
     }
+    pub fn may_trap(&self, c: dream_ir::Callee) -> bool {
+        !matches!(c, dream_ir::Callee::Func(g) if !self.summary(g).fails.some())
+    }
     pub fn global(&self, g: GlobalId) -> &'a Global {
         self.read(Read::Global(g));
         &self.m.globals[g]

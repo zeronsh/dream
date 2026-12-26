@@ -106,6 +106,16 @@ fn bytes_refine(b: &Run, a: &Run) -> Option<usize> {
 }
 
 pub fn refines(before: &Run, after: &Run) -> Result<(), String> {
+    refines_for(AfterTrap::NobodyLooks, before, after)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AfterTrap {
+    NobodyLooks,
+    MemoryIsSeen,
+}
+
+pub fn refines_for(after_trap: AfterTrap, before: &Run, after: &Run) -> Result<(), String> {
     use Outcome::*;
     if before.outcome.is_ub() || before.outcome.is_inconclusive() || after.outcome == OutOfFuel && before.steps * 8 > FUZZ_LIMITS.fuel {
         return Ok(());
@@ -122,7 +132,7 @@ pub fn refines(before: &Run, after: &Run) -> Result<(), String> {
     if before.trace != after.trace {
         return Err(format!("observable events changed\n  before: {:?}\n  after:  {:?}", before.trace, after.trace));
     }
-    if matches!(before.outcome, Trapped(..)) {
+    if after_trap == AfterTrap::NobodyLooks && matches!(before.outcome, Trapped(..)) {
         return Ok(());
     }
     match bytes_refine(before, after) {
@@ -245,6 +255,9 @@ pub fn check_reads_once(c: &Case, f: &dyn Fn(&mut Module)) -> Result<bool, Strin
     Ok(true)
 }
 pub fn check_transform_of(source: Source, c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
+    check_transform_for(AfterTrap::NobodyLooks, source, c, f)
+}
+pub fn check_transform_for(after_trap: AfterTrap, source: Source, c: &Case, f: &dyn Fn(&mut Module)) -> Result<(), String> {
     let Ok(before) = source.expected(c) else { return Ok(()) };
     let m = guarded("the transformation", || {
         let mut m = c.module.clone();
@@ -252,7 +265,7 @@ pub fn check_transform_of(source: Source, c: &Case, f: &dyn Fn(&mut Module)) -> 
         m
     })?;
     verify::module(&m).map_err(|e| format!("the transformed module is malformed: {e}"))?;
-    source.compare(&before, &m, c)
+    source.compare_for(after_trap, &before, &m, c)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -335,9 +348,6 @@ fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     };
     if !ok {
         return Err(format!("outcome differs\n  interpreter: {:?} {}\n  native:      {got:?}", want.outcome, want.at));
-    }
-    if matches!(got, Native::Trapped(_)) {
-        return Ok(());
     }
     let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false, last_seen: vec![], reads: vec![] };
     match bytes_refine(want, &after) {
@@ -439,6 +449,9 @@ impl Source {
         Ok(r)
     }
     pub fn compare(self, before: &Run, after: &Module, c: &Case) -> Result<(), String> {
+        self.compare_for(AfterTrap::NobodyLooks, before, after, c)
+    }
+    pub fn compare_for(self, after_trap: AfterTrap, before: &Run, after: &Module, c: &Case) -> Result<(), String> {
         let r = run(after, c.entry, &c.mem, FUZZ_LIMITS);
         if let Outcome::Trapped(code, _) = before.outcome
             && r.outcome == Outcome::OutOfFuel
@@ -451,7 +464,7 @@ impl Source {
                 _ => {}
             }
         }
-        refines(before, &r)
+        refines_for(after_trap, before, &r)
     }
 }
 

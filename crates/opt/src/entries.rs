@@ -18,7 +18,7 @@ fn run(body: &mut Body) -> Change {
         return Change::None;
     }
     let cfg = body.cfg();
-    let (may_trap, decls) = (body.cx.opts.traps_have_handler, &body.cx.m.decls);
+    let (may_trap, decls) = (!body.cx.opts.traps_return, &body.cx.m.decls);
     let f = &mut body.f;
     let Term::Br { cond, then, els, .. } = f.blocks[Function::ENTRY].term else { return Change::None };
     let (known, unknown, thread) = match f.def_inst(cond) {

@@ -309,6 +309,26 @@ fn a_sum_that_does_not_fit_leaves_the_memory_of_the_host_as_it_was() {
 }
 
 #[test]
+fn a_host_that_goes_on_after_a_panic_sees_every_write_before_it() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("tests/foreign/library");
+    par_map(2 * ALL_MODES.len(), 1, |i| {
+        let dir = folder(&format!("seen-{i}"), &from);
+        let (mode, is_shared) = (ALL_MODES[i / 2], i % 2 == 0);
+        let library = format!("libseen.{}", if is_shared { SHARED } else { "a" });
+        let library = library.as_str();
+        good(dream(&dir, &[&["build", "--accept-assume"], mode, &["seen.dream", "-o", library]].concat()), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "seen.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n", "{mode:?}");
+        if is_shared && has("python3") {
+            assert_eq!(good(run("python3", &["seen.py", &format!("./{library}")], &dir), "the program in Python"), "ok\n", "{mode:?}");
+        }
+    });
+}
+
+#[test]
 fn programs_in_other_languages_run_the_scripts_of_quill() {
     if !has("cc") {
         return;

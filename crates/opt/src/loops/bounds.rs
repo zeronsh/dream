@@ -27,6 +27,7 @@ struct Survey {
     items: Vec<Item>,
     trip: Option<(Block, Trip)>,
     barrier: bool,
+    shown: bool,
     resumed: Option<(usize, Cc, Value)>,
 }
 
@@ -41,7 +42,7 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
             trip = Some((b, t));
         }
     }
-    let mut v = Survey { shape: shape.clone(), items: vec![], trip, barrier: false, resumed: s.resumption(l) };
+    let mut v = Survey { shape: shape.clone(), items: vec![], trip, barrier: false, shown: false, resumed: s.resumption(l) };
     let mut inner: Vec<LoopId> = vec![];
     for &b in &s.n.loops.loops[l].blocks.clone() {
         let own = s.n.loops.of[b];
@@ -59,6 +60,7 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
                 Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => continue,
                 Inst::Store(..) | Inst::MaskStore(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) => {
                     v.barrier |= matches!(effect_of(f, &op), Effect::Opaque);
+                    v.shown |= s.n.callees.traps_return && !writes_its_own(f, &op);
                     continue;
                 }
                 op => {
@@ -71,6 +73,14 @@ fn survey(s: &mut Scev, l: LoopId) -> Option<Survey> {
         v.barrier |= matches!(f.blocks[b].term, Term::Invoke { .. });
     }
     Some(v)
+}
+
+fn writes_its_own(f: &Function, op: &Inst) -> bool {
+    let (Inst::Store(_, mut p, ..) | Inst::MaskStore(_, _, mut p, ..) | Inst::MemCopy(mut p, ..) | Inst::MemMove(mut p, ..) | Inst::MemSet(mut p, ..)) = *op else { return !op.writes_mem() };
+    while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
+        p = base;
+    }
+    matches!(f.def_inst(p), Some(Inst::SlotAddr(..)))
 }
 
 fn unchecked(f: &mut Function, i: InstId) {
@@ -107,7 +117,7 @@ pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
         let liftable = |x: &Item| x.must && (matches!(x.safe, Safe::Iff(..) | Safe::Both(..)) || matches!(x.safe, Safe::First(_)) && trip.is_some());
         let Some(first) = open.first() else { continue };
         let single = v.shape.exits.len() == 1 && v.shape.exits[0].0 == v.shape.latch;
-        if v.barrier || !single || open.iter().any(|x| x.code != first.code) || !open.iter().any(|x| liftable(x)) {
+        if v.barrier || v.shown || !single || open.iter().any(|x| x.code != first.code) || !open.iter().any(|x| liftable(x)) {
             continue;
         }
         let pre = v.shape.pre;

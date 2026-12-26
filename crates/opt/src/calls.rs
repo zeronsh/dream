@@ -250,6 +250,7 @@ fn hoist_from(ptrs: &Pointers, f: &mut Function, n: &mut Nest, l: LoopId) -> boo
     let blocks = n.loops.loops[l].blocks.clone();
     let mut written: Option<Vec<Reach>> = None;
     let (mut stops, mut before) = (false, Codes::default());
+    let mut shown = false;
     let mut moved: Vec<(Block, InstId)> = vec![];
     let mut inner_seen: Vec<LoopId> = vec![];
     for &b in &blocks {
@@ -272,7 +273,7 @@ fn hoist_from(ptrs: &Pointers, f: &mut Function, n: &mut Nest, l: LoopId) -> boo
                     let read = ptrs.read_by_call(f, g, args);
                     written.get_or_insert_with(|| all_written(ptrs, f, &blocks)).iter().all(|w| !w.changes(f, &read))
                 };
-                let ok = if !invariant {
+                let ok = if !invariant || shown && s.fails.some() {
                     false
                 } else if reads {
                     first && steady(&mut written)
@@ -288,6 +289,7 @@ fn hoist_from(ptrs: &Pointers, f: &mut Function, n: &mut Nest, l: LoopId) -> boo
                 stops |= s.diverges;
                 continue;
             }
+            shown |= cx.opts.traps_return && op.writes_mem();
             match op {
                 Inst::Check(_, c) => before = before.union(Codes::of(c)),
                 Inst::Ck(..) => before = before.union(Codes::of(TrapCode::Overflow)),
