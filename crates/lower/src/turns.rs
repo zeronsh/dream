@@ -7,7 +7,7 @@ use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
 use dream_sema::resolve;
-use dream_borrow::{Homes, Leaving, Outlives};
+use dream_borrow::{Homes, Leaving, Noticed, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
@@ -56,9 +56,7 @@ pub trait Regions: Send + Sync {
     fn homes(&self, def: DefId) -> Option<Homes>;
     fn hands_out_memory(&self, def: DefId) -> bool;
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
-    fn undisturbed(&self, def: DefId) -> dream_borrow::Undisturbed;
-    fn copied_before(&self, def: DefId) -> BitSet;
-    fn parts_that_stay(&self, def: DefId) -> BitSet;
+    fn noticed(&self, def: DefId) -> Noticed;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn stays(&self, t: Ty) -> bool;
@@ -86,14 +84,8 @@ impl Regions for Lazily<'_> {
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.checker().homes_with_a_lent_alloc(def)
     }
-    fn undisturbed(&self, def: DefId) -> dream_borrow::Undisturbed {
-        self.checker().undisturbed(def)
-    }
-    fn copied_before(&self, def: DefId) -> BitSet {
-        self.checker().copied_before(def)
-    }
-    fn parts_that_stay(&self, def: DefId) -> BitSet {
-        self.checker().parts_that_stay(def)
+    fn noticed(&self, def: DefId) -> Noticed {
+        self.checker().noticed(def)
     }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         self.checker().homes_within(def, block)
@@ -116,8 +108,7 @@ pub struct Turns<'a> {
     homes: Kept<Option<Homes>>,
     homes_when_lent: Kept<Option<Homes>>,
     names: Kept<Undisturbed>,
-    copied_before: Kept<BitSet>,
-    parts: Kept<BitSet>,
+    noticed: Kept<Noticed>,
     keeps_by_hand: Cached<DefId, bool>,
     owns: Cached<Ty, Owns>,
     freed_by_hand: Kept<BitSet>,
@@ -159,7 +150,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), copied_before: Mutex::default(), parts: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), freed_by_hand: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), freed_by_hand: Mutex::default() }
     }
 }
 
@@ -403,15 +394,12 @@ impl<'a> Cx<'a> {
 
     pub fn undisturbed(&self, d: DefId) -> Arc<Undisturbed> {
         once_for(&self.turns.names, d, || match self.bodies.body(d).filter(|b| names::holds_names(b)) {
-            Some(b) => Undisturbed::of(b, self.turns.regions.undisturbed(d)),
+            Some(b) => Undisturbed::of(b, self.noticed(d).undisturbed.clone()),
             None => Undisturbed::default(),
         })
     }
-    pub fn copied_before(&self, d: DefId) -> Arc<BitSet> {
-        once_for(&self.turns.copied_before, d, || self.turns.regions.copied_before(d))
-    }
-    pub fn parts_that_stay(&self, d: DefId) -> Arc<BitSet> {
-        once_for(&self.turns.parts, d, || self.turns.regions.parts_that_stay(d))
+    pub fn noticed(&self, d: DefId) -> Arc<Noticed> {
+        once_for(&self.turns.noticed, d, || self.turns.regions.noticed(d))
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))

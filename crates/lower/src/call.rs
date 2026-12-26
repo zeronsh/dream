@@ -124,7 +124,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             && !a.temp
             && !self.b.dead()
             && self.may_be_changed(e, beside)
-            && self.cx.copied_before(self.frames[self.fr].def).contains(e.0 as usize)
+            && self.cx.noticed(self.frames[self.fr].def).copied_before.contains(e.0 as usize)
         {
             let t = self.temp(l);
             self.copy(t, a, l, false);

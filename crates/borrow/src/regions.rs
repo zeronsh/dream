@@ -19,6 +19,13 @@ pub enum Outlives {
     Other(Diag),
 }
 
+#[derive(Default)]
+pub struct Noticed {
+    pub undisturbed: Undisturbed,
+    pub copied_before: BitSet,
+    pub parts_that_stay: BitSet,
+}
+
 impl Borrow<'_> {
     pub fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> Result<(), Outlives> {
         let lang = &self.program.lang;
@@ -40,19 +47,13 @@ impl Borrow<'_> {
     pub fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.homes_in(def, self.flows.bodies.body(def)?, true)
     }
-    pub fn undisturbed(&self, def: DefId) -> Undisturbed {
-        let Some(body) = self.flows.bodies.body(def) else { return Undisturbed::default() };
+    pub fn noticed(&self, def: DefId) -> Noticed {
+        let Some(body) = self.flows.bodies.body(def) else { return Noticed::default() };
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default()));
-        if out.diags.iter().any(|d| d.is_error() && d.code != "E0519") { Undisturbed::default() } else { out.undisturbed }
-    }
-    pub fn copied_before(&self, def: DefId) -> BitSet {
-        let Some(body) = self.flows.bodies.body(def) else { return BitSet::default() };
-        self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default())).copied_before
-    }
-    pub fn parts_that_stay(&self, def: DefId) -> BitSet {
-        let Some(body) = self.flows.bodies.body(def) else { return BitSet::default() };
-        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default()));
-        if out.diags.iter().any(|d| d.is_error() && d.code != "E0519") { BitSet::default() } else { out.parts }
+        match out.diags.iter().any(|d| d.is_error() && d.code != "E0519") {
+            true => Noticed { copied_before: out.copied_before, ..Noticed::default() },
+            false => Noticed { undisturbed: out.undisturbed, copied_before: out.copied_before, parts_that_stay: out.parts },
+        }
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, ..Asks::default() }));

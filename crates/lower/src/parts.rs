@@ -184,7 +184,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn lend_what_stays(&mut self, e: ExprId) -> bool {
         let Some(call) = self.lending_call(e) else { return false };
-        let stays = self.cx.parts_that_stay(self.frames[self.fr].def).contains(call.0 as usize);
+        let stays = self.cx.noticed(self.frames[self.fr].def).parts_that_stay.contains(call.0 as usize);
         if stays {
             self.lent.push((self.fr, call));
         }
