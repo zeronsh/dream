@@ -8,6 +8,13 @@ use dream_thir::*;
 
 pub const MADE_WITH_THIS_ALLOC: Ty = Ty::NEVER;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lends {
+    Nothing,
+    Here,
+    Of(u32),
+}
+
 #[derive(Default, PartialEq)]
 pub(crate) struct LetGo {
     values: Vec<Ty>,
@@ -166,22 +173,33 @@ impl Cx<'_> {
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
-    pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> bool {
-        let ExprKind::Call { args: given, .. } = self.kind(call) else { return false };
+    pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> Lends {
+        let ExprKind::Call { args: given, .. } = self.kind(call) else { return Lends::Nothing };
         let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);
-        if !self.frees_here() || self.body().args[given].iter().any(is_seen) {
-            if self.tells_leaks() && self.cx.lets_go(def, args) {
-                self.tell_not_lent(call, def);
+        let is_seen = self.body().args[given].iter().any(is_seen);
+        if is_seen || !self.frees_here() {
+            if (self.tells_leaks() || self.an_outer_alloc_takes_back()) && self.cx.lets_go(def, args) {
+                return self.lends_an_outer_alloc(call, def, args, is_seen);
             }
-            return false;
+            return Lends::Nothing;
         }
         if !self.cx.lets_go(def, args) {
-            return false;
+            return Lends::Nothing;
         }
-        let lends = self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call));
-        if !lends {
-            self.tell_not_lent(call, def);
+        if self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call)) { Lends::Here } else { self.lends_an_outer_alloc(call, def, args, is_seen) }
+    }
+    fn lends_an_outer_alloc(&mut self, call: ExprId, def: DefId, args: Tys, is_seen: bool) -> Lends {
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref();
+        if !is_seen
+            && self.frees_by_itself()
+            && !self.cx.needs(def, args).iter().any(|n| self.cx.is_alloc(*n))
+            && let Some(env) = homes.and_then(|h| h.lends_the_alloc_of(call)).and_then(|w| self.env_with(w))
+            && self.cx.takes_single_values_back(self.envs[env as usize].ty)
+        {
+            return Lends::Of(env);
         }
-        lends
+        self.tell_not_lent(call, def, homes.is_some_and(|h| h.may_lend_the_alloc(call)));
+        Lends::Nothing
     }
 }

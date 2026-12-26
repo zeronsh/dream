@@ -121,8 +121,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let own = self.cx.generic_count(f.def).min(f.args.len());
         !f.is_lent && self.cx.lets_go(f.def, intern_tys(&f.args[..own]))
     }
-    pub fn tell_not_lent(&mut self, call: ExprId, def: DefId) {
-        let is_heap = match self.current_alloc() {
+    pub fn tell_not_lent(&mut self, call: ExprId, def: DefId, is_of_this_alloc: bool) {
+        let is_heap = !is_of_this_alloc && self.an_outer_alloc_takes_back() || match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
             None => self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
         };
@@ -335,7 +335,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.is_only_shown(*l, 0) {
                     continue;
                 }
-                self.tell_kept(local.span, &format!("`{}`", local.name), ty);
+                let (span, what) = (local.span, format!("`{}`", local.name));
+                if self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l)) {
+                    self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));
+                } else {
+                    self.beside_its_alloc(*l, |s| s.tell_kept(span, &what, ty));
+                }
             } else if let Some(lasting) = self.cx.lasts(ty, &mut vec![])
                 && self.is_of_the_user(self.frames[self.fr].def)
                 && !self.is_only_shown(*l, 0)

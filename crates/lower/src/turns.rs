@@ -7,7 +7,7 @@ use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol};
 use dream_sema::resolve;
-use dream_borrow::{Homes, Leaving, Noticed, Outlives};
+use dream_borrow::{Homes, Leaving, Noticed, Outlives, Whose};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
@@ -1002,6 +1002,10 @@ impl<'a, 'c: 'a> Instance for Fx<'a, 'c> {
     }
 }
 
+fn replaced(b: &Body, e: ExprId) -> ExprId {
+    if let ExprKind::Assign { place, .. } = b.exprs[e].kind { place } else { e }
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn eval_turn(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
         if self.b.dead() {
@@ -1036,7 +1040,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let node = self.env_find(service);
         if when == When::Apart {
             let addr = self.make_record(service, node.ty, |s, at| s.default_handler(node.ty, at));
-            self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, node.ty, addr);
+            self.frames[self.fr].env = self.env_push_by(Provider::Turn, self.frames[self.fr].env, service, node.ty, addr);
             return;
         }
         let from = self.mark_arena(when);
@@ -1059,7 +1063,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(used, &[p]);
         let p = self.b.seal(used);
         self.defer(Action::EndTurn { at, own, ty: node.ty });
-        self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, node.ty, Some(Addr::ptr(p[0])));
+        self.frames[self.fr].env = self.env_push_by(Provider::Turn, self.frames[self.fr].env, service, node.ty, Some(Addr::ptr(p[0])));
     }
     fn default_handler(&mut self, record: Ty, at: Option<Addr>) {
         let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
@@ -1175,7 +1179,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mine = bound_in(b, e);
         let is_from_outside = |x: ExprId| scan::root_local(b, x).is_some_and(|l| !mine.contains(l.0 as usize));
         for x in nodes {
-            let written = if let ExprKind::Assign { place, .. } = b.exprs[x].kind { place } else { x };
+            if outside.lends_the_alloc_of(x) != inside.lends_the_alloc_of(x) || outside.whose_replaced(x) != inside.whose_replaced(x) && cx.owns(self.type_of(replaced(b, x))) != Owns::Nothing {
+                return true;
+            }
+            let written = replaced(b, x);
             if outside.is_ours(x) && !inside.is_ours(x) && cx.owns(self.type_of(written)) != Owns::Nothing {
                 return true;
             }
@@ -1185,7 +1192,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return true;
             }
         }
-        b.locals.iter_enumerated().any(|(l, _)| outside.dies(l) && !inside.dies(l) && cx.owns(self.mono(b.locals[l].ty)) != Owns::Nothing)
+        b.locals.iter_enumerated().any(|(l, _)| outside.dies(l) && !inside.dies_as_in(l, outside) && (outside.whose(l) == Some(Whose::Each) || cx.owns(self.mono(b.locals[l].ty)) != Owns::Nothing))
     }
     fn fails_late(&mut self, e: ExprId) -> bool {
         let (cx, b) = (self.cx, self.body());

@@ -3,7 +3,7 @@ use crate::abi::{self, FnAbi, Pass};
 use crate::cx::{Returning, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
-use crate::lent::MADE_WITH_THIS_ALLOC;
+use crate::lent::{Lends, MADE_WITH_THIS_ALLOC};
 use crate::scan::{self, ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
@@ -35,7 +35,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let targs = self.type_arguments(def, targs);
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
-                let lends = !jumps && self.lends_its_alloc(e, def, targs);
+                let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, def, targs) };
                 self.tell_items_left(e, def, targs, args);
                 let r = self.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                 self.note_whose_items(def, args, r);
@@ -47,7 +47,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let unmet = self.unmet(e, method, targs);
                 match self.resolve_trait(method, targs) {
                     Some((d, a)) => {
-                        let lends = !jumps && self.lends_its_alloc(e, d, a);
+                        let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, d, a) };
                         let r = self.call_fn(callee, d, a, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                         self.tell_made_without_an_owner(e, d);
                         r
@@ -264,7 +264,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn call_fn(&mut self, callee: Callee, def: DefId, targs: Tys, args: &[Arg], (jumps, lends, lending): (bool, bool, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_fn(&mut self, callee: Callee, def: DefId, targs: Tys, args: &[Arg], (jumps, lends, lending): (bool, Lends, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let sig = self.cx.p.sig(def);
         if sig.flavor == FnFlavor::Ghost {
             if l.zero() {
@@ -449,18 +449,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn call_def(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
-        self.call_def_with(def, targs, ops, false, l, dst, on_fail)
+        self.call_def_with(def, targs, ops, Lends::Nothing, l, dst, on_fail)
     }
-    fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends_alloc: bool, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends: Lends, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         if self.b.dead() {
             self.lending = false;
             return self.dead_place(l);
         }
         let needs = self.cx.needs(def, targs);
         let mut env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
-        if lends_alloc {
-            let is_known = needs.iter().any(|n| self.cx.is_alloc(*n));
-            env.push(if is_known { EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV } } else { self.env_find(self.cx.alloc_service()) });
+        match lends {
+            Lends::Nothing => {}
+            Lends::Here if needs.iter().any(|n| self.cx.is_alloc(*n)) => env.push(EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV, by: Provider::Caller }),
+            Lends::Here => env.push(self.env_find(self.cx.alloc_service())),
+            Lends::Of(env_of) => env.push(self.envs[env_of as usize]),
         }
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }
@@ -519,7 +521,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let v = self.read(p, fl);
                     Some(Addr::ptr(v.first().copied().unwrap_or(Value::NONE)))
                 };
-                EnvNode { service: *w, ty, addr, parent: NO_ENV }
+                EnvNode { service: *w, ty, addr, parent: NO_ENV, by: Provider::Caller }
             })
             .collect()
     }
@@ -1493,7 +1495,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 s.defer_drop(handler, true);
             }
         });
-        self.frames[self.fr].env = self.env_push(env, service, record, addr);
+        self.frames[self.fr].env = self.env_push_by(Provider::Handler(handler), env, service, record, addr);
     }
     pub fn env_type(&self, service: Ty) -> Option<Ty> {
         let mut e = self.frames[self.fr].env;
@@ -1535,7 +1537,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
         let (def, args) = self.cx.release_method(parts[0], self.ends_program).unwrap();
         let rl = self.lay(*record);
-        let node = EnvNode { service: *service, ty: *record, addr: (!rl.zero()).then_some(addr), parent: NO_ENV };
+        let node = EnvNode { service: *service, ty: *record, addr: (!rl.zero()).then_some(addr), parent: NO_ENV, by: Provider::Caller };
         let (p, hl) = self.handler_value(node);
         let env = self.handler_env(node, def, args);
         let ul = self.lay(Ty::UNIT);

@@ -51,7 +51,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use apart::Undisturbed;
-pub use regions::{Homes, Leaving, Noticed, Outlives, VARIANT};
+pub use regions::{Homes, Leaving, Noticed, Outlives, VARIANT, Whose};
 
 pub fn is_linear(p: &Program, t: Ty) -> bool {
     props::Props::default().of(p, t) & (props::LINEAR | props::STORES_LINEAR) != 0

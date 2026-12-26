@@ -4,9 +4,11 @@ use crate::flow;
 use crate::path::{Path, Step};
 use crate::props::Props;
 use crate::sets::Set;
+use crate::token::Token;
 use crate::{Asks, Borrow, Outcome};
-use dream_base::{BitSet, Diag, List, Symbol};
+use dream_base::{BitSet, Diag, FxHashMap, List, Symbol};
 use dream_thir::*;
+use dream_thir::order;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Leaving {
@@ -78,7 +80,15 @@ impl Borrow<'_> {
 pub(crate) struct Look {
     pub l: LocalId,
     pub may_stay: bool,
+    is_assigned: bool,
     was: [bool; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Whose {
+    Caller,
+    Handler(LocalId),
+    Each,
 }
 
 #[derive(Default, Debug)]
@@ -100,6 +110,11 @@ pub struct Homes {
     keeping: BitSet,
     looked_at: BitSet,
     elsewhere: BitSet,
+    under: FxHashMap<usize, (Set, u32)>,
+    ends: FxHashMap<usize, Option<Whose>>,
+    captured: FxHashMap<(u32, u32), Option<Whose>>,
+    lent_from: FxHashMap<u32, Option<Whose>>,
+    replaced: FxHashMap<u32, Option<Whose>>,
     given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
     pub(crate) moving: bool,
@@ -112,6 +127,21 @@ impl Homes {
     }
     pub fn may_be_from_elsewhere(&self, l: LocalId) -> bool {
         self.elsewhere.contains(l.0 as usize)
+    }
+    pub fn whose(&self, l: LocalId) -> Option<Whose> {
+        self.ends.get(&(l.0 as usize)).copied().flatten()
+    }
+    pub fn dies_as_in(&self, l: LocalId, other: &Homes) -> bool {
+        self.dies(l) && self.whose(l) == other.whose(l) && (self.whose(l) != Some(Whose::Each) || self.captured == other.captured)
+    }
+    pub fn lends_the_alloc_of(&self, call: ExprId) -> Option<Whose> {
+        self.lent_from.get(&call.0).copied().flatten()
+    }
+    pub fn whose_replaced(&self, e: ExprId) -> Option<Option<Whose>> {
+        self.replaced.get(&e.0).copied()
+    }
+    pub fn whose_captured(&self, c: ClosureId, l: LocalId) -> Option<Whose> {
+        self.captured.get(&(c.0, l.0)).copied().flatten()
     }
     pub fn is_left(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize)
@@ -148,22 +178,22 @@ impl Homes {
             self.given_up.push((e, l));
         }
     }
-    pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool) -> Look {
+    pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool, is_assigned: bool) -> Look {
         let i = l.0 as usize;
         let was = [&self.left, &self.lasting].map(|set| set.contains(i));
         self.left.remove(i);
+        self.moving = may_stay || !is_assigned;
         if may_stay {
-            self.moving = true;
             self.lasting.remove(i);
         }
-        Look { l, may_stay, was }
+        Look { l, may_stay, is_assigned, was }
     }
-    pub(crate) fn end_look(&mut self, Look { l, may_stay, was }: Look) -> bool {
+    pub(crate) fn end_look(&mut self, Look { l, may_stay, is_assigned, was }: Look) -> bool {
         let i = l.0 as usize;
         let is_taken = self.left.contains(i) || may_stay && self.lasting.contains(i);
         if may_stay && !is_taken {
             self.looked_at.insert(i);
-        } else {
+        } else if may_stay || is_assigned {
             self.lasting.insert(i);
         }
         for (set, was) in [&mut self.left, &mut self.lasting].into_iter().zip(was) {
@@ -249,9 +279,24 @@ impl Checker<'_> {
             if gone.iter().any(|p| p.is_root()) {
                 homes.away.insert(pl.root as usize);
             }
+            self.note_replaced(e, false, c.val.home);
             return self.note(e, true, c.val.home);
         }
+        self.note_replaced(e, gone.is_empty(), c.val.home);
         self.note(e, gone.is_empty(), c.val.home);
+    }
+    fn note_replaced(&mut self, e: ExprId, is_whole: bool, home: Set) {
+        let is_ours = self.is_home(home);
+        let of = if let (&[of], true, false) = (self.s.sets.get(home), is_whole, is_ours) { self.whose_region(of, self.provides.len()) } else { None };
+        let homes = self.homes.as_mut().unwrap();
+        let was_ours = homes.made.contains(e.0 as usize) && !homes.replaced.contains_key(&e.0);
+        if is_ours && !homes.replaced.contains_key(&e.0) {
+            return;
+        }
+        let known = homes.replaced.entry(e.0).or_insert(if was_ours { None } else { of });
+        if *known != of {
+            *known = None;
+        }
     }
     pub fn note_moving(&mut self, pl: &Place, e: ExprId) {
         if !self.is_body_local(pl.root) {
@@ -335,6 +380,9 @@ impl Checker<'_> {
         }
         matches!(self.b.exprs[e].kind, ExprKind::Local(l) if l.0 == root)
     }
+    pub fn is_assigned(&self, l: LocalId) -> bool {
+        self.b.exprs.iter().any(|x| matches!(x.kind, ExprKind::Assign { place, .. } if self.is_field_of(place, l.0)))
+    }
     fn is_followed(&self, l: usize, path: Path) -> bool {
         path.is_root() || path.is_exact() && self.homes.as_ref().is_some_and(|h| h.parts.iter().any(|p| p.0.0 as usize == l && p.1 == path))
     }
@@ -360,6 +408,46 @@ impl Checker<'_> {
             homes.away.insert(l);
         }
     }
+    pub fn note_declared(&mut self, l: usize) {
+        let under = (self.alloc_region(), self.provides.len() as u32);
+        self.homes.as_mut().unwrap().under.insert(l, under);
+    }
+    fn whose_memory(&mut self, l: usize, home: Set) -> Option<Option<Whose>> {
+        let (region, provided) = *self.homes.as_ref().unwrap().under.get(&l)?;
+        if self.union(home, region) == region {
+            return Some(None);
+        }
+        let is_closure = matches!(self.b.locals[LocalId(l as u32)].ty.kind(), TyKind::Closure(d, ..) if d.is_some());
+        let found: Vec<Option<Whose>> = self.s.sets.get(home).iter().map(|t| self.whose_region(*t, provided as usize)).collect();
+        match found[..] {
+            [of] => of.map(Some),
+            _ if is_closure && found.iter().all(Option::is_some) => Some(Some(Whose::Each)),
+            _ => None,
+        }
+    }
+    fn whose_region(&self, token: u32, provided: usize) -> Option<Whose> {
+        match self.s.tokens.all[token as usize] {
+            _ if !self.runs.is_empty() => None,
+            Token::Caller { alloc: true } => Some(Whose::Caller),
+            Token::Region { handler } if self.provides[..provided].iter().any(|p| p.1 == handler) => Some(Whose::Handler(handler)),
+            _ => None,
+        }
+    }
+    pub fn note_lent_from(&mut self, call: ExprId, homes: Option<Set>) {
+        let of = if let Some(&[of]) = homes.map(|h| self.s.sets.get(h)) { self.whose_region(of, self.provides.len()) } else { None };
+        let known = &mut self.homes.as_mut().unwrap().lent_from;
+        if *known.entry(call.0).or_insert(of) != of {
+            known.insert(call.0, None);
+        }
+    }
+    pub fn note_captured(&mut self, c: ClosureId, l: LocalId, home: Set) {
+        let home = if home.is_empty() { self.alloc_region() } else { home };
+        let of = if let (&[of], false) = (self.s.sets.get(home), self.b.locals[l].mutable && !only_reads(self.b, self.b.closures[c].body, l, false)) { self.whose_region(of, self.provides.len()) } else { None };
+        let homes = self.homes.as_mut().unwrap();
+        if *homes.captured.entry((c.0, l.0)).or_insert(of) != of {
+            homes.captured.insert((c.0, l.0), None);
+        }
+    }
     pub fn note_ending(&mut self, ending: std::ops::Range<usize>) -> Vec<Set> {
         for k in ending.clone() {
             let l = self.locals[k] as usize;
@@ -367,10 +455,11 @@ impl Checker<'_> {
                 continue;
             }
             let c = self.s.state.cells[l];
-            if !self.is_home(c.val.home) {
+            if !c.val.home.is_empty() {
+                let whose = self.whose_memory(l, c.val.home);
                 let homes = self.homes.as_mut().unwrap();
-                homes.lasting.insert(l);
-                if !c.val.home.is_empty() {
+                if whose.is_none_or(|w| *homes.ends.entry(l).or_insert(w) != w) {
+                    homes.lasting.insert(l);
                     homes.elsewhere.insert(l);
                 }
             }
@@ -389,6 +478,39 @@ impl Checker<'_> {
                 self.homes.as_mut().unwrap().lasting.insert(l);
             }
             self.note_end(l);
+        }
+    }
+}
+
+fn only_reads(b: &Body, e: ExprId, l: LocalId, looks: bool) -> bool {
+    let (mut root, mut inside) = (e, vec![]);
+    loop {
+        match b.exprs[root].kind {
+            ExprKind::Index(x, i) => {
+                inside.push(i);
+                root = x;
+            }
+            ExprKind::Field(x, _) | ExprKind::Coerce(Coercion::ArrayToSlice | Coercion::VecToSlice | Coercion::StringToStr, x) => root = x,
+            _ => break,
+        }
+    }
+    if matches!(b.exprs[root].kind, ExprKind::Local(m) if m == l) {
+        return (looks || crate::props::is_scalar(b.exprs[e].ty)) && inside.into_iter().all(|x| only_reads(b, x, l, false));
+    }
+    match b.exprs[e].kind {
+        ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } if !only_reads(b, place, l, false) => false,
+        ExprKind::Is(x, Mode::Read, pat) if !b.lends(pat) => only_reads(b, x, l, true),
+        ExprKind::Match { scrut, mode: Mode::Read, arms } if !b.arms[arms].iter().any(|a| b.lends(a.pat)) => only_reads(b, scrut, l, true) && b.arms[arms].iter().all(|a| (a.guard.is_none() || only_reads(b, a.guard, l, false)) && only_reads(b, a.body, l, false)),
+        ExprKind::For { pat, iter, mode: Mode::Read, ref invariants, body, .. } if !b.lends(pat) => only_reads(b, iter, l, true) && b.expr_lists[*invariants].iter().all(|x| only_reads(b, *x, l, false)) && only_reads(b, body, l, false),
+        ExprKind::Closure(c) => !b.closures[c].captures.iter().any(|q| q.local == l),
+        ExprKind::Call { callee, args, .. } => {
+            let of_callee = if let Callee::Value(f) = callee { only_reads(b, f, l, false) } else { true };
+            of_callee && b.args[args].iter().all(|a| only_reads(b, a.value, l, a.mode == Mode::Read))
+        }
+        _ => {
+            let mut only = true;
+            order::children(b, e, &mut |x| only = only && only_reads(b, x, l, matches!(b.exprs[e].kind, ExprKind::Len(_))));
+            only
         }
     }
 }

@@ -322,6 +322,22 @@ impl<'a> Checker<'a> {
         }
         let is_lent = self.of_another_alloc(callee, sig, list, first, true).is_none();
         self.note_lending(e, is_lent);
+        let homes = if is_lent { None } else { self.homes_of_what_goes(callee, sig, list, first) };
+        self.note_lent_from(e, homes);
+    }
+    fn homes_of_what_goes(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) -> Option<Set> {
+        let mut homes = Set::EMPTY;
+        for (i, a) in list.iter().enumerate() {
+            let op = self.pending.get(first + i).copied()?;
+            if op.poison != 0 || self.is_callback_operand(&op) || self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0 {
+                return None;
+            }
+            if self.hands_on(op.ty, a.mode) {
+                let home = self.home_of(&op);
+                homes = self.union(homes, home);
+            }
+        }
+        Some(homes)
     }
 
     pub fn check_homes(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {

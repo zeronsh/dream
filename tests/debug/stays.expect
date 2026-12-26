@@ -2,8 +2,6 @@ $ check --leaks stays.dream
 stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
   also at 25:23, 26:28, 28:17, 34:14
 stays.dream:40:17: warning W0526: the memory of this `Ref<Link>` is not given back to the `Heap` before that ends
-stays.dream:51:9: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
-stays.dream:52:13: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:53:9: warning W0526: the memory of what is ignored here, a `Option<String>`, is not given back to the `Heap` before that ends
 stays.dream:60:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:71:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
@@ -16,15 +14,11 @@ stays.dream:135:9: warning W0526: the memory of what `a` gets here, a `String`, 
 stays.dream:140:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
 stays.dream:158:5: warning W0526: what the items of this list own, each a `String`, is not given back to the `Heap` before that ends
   also at 160:11, 170:5
-stays.dream:182:9: warning W0526: the memory of `first`, a `Vec<usize>`, is not given back to the `Heap` before that ends
-stays.dream:191:9: warning W0526: the memory of `outer`, a `Vec<usize>`, is not given back to the `Heap` before that ends
-24 warnings
+20 warnings
 --- exit status 0
 $ check stays.dream
 stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
   also at 25:23, 26:28, 28:17, 34:14
-stays.dream:51:9: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
-stays.dream:52:13: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:53:9: warning W0526: the memory of what is ignored here, a `Option<String>`, is not given back to the `Heap` before that ends
 stays.dream:60:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:71:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
@@ -33,9 +27,7 @@ stays.dream:135:9: warning W0526: the memory of what `a` gets here, a `String`, 
 stays.dream:140:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
 stays.dream:158:5: warning W0526: what the items of this list own, each a `String`, is not given back to the `Heap` before that ends
   also at 160:11
-stays.dream:182:9: warning W0526: the memory of `first`, a `Vec<usize>`, is not given back to the `Heap` before that ends
-stays.dream:191:9: warning W0526: the memory of `outer`, a `Vec<usize>`, is not given back to the `Heap` before that ends
-17 warnings
+13 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
@@ -47,7 +39,7 @@ FAILED texts nobody owns
 FAILED what others can know
   stays.dream:40: 1 block made here and never given back, 24 bytes
 FAILED under another heap
-  stays.dream:10: 3 blocks made here and never given back, 57 bytes
+  stays.dream:10: 1 block made here and never given back, 19 bytes
 FAILED a list that is let go of
   stays.dream:10: 2 blocks made here and never given back, 38 bytes
   stays.dream:16: 1 block made here and never given back, 48 bytes
@@ -61,7 +53,5 @@ FAILED what a closure puts where something was taken
   stays.dream:10: 2 blocks made here and never given back, 38 bytes
 FAILED a list that is freed while texts lie in it
   stays.dream:10: 4 blocks made here and never given back, 76 bytes
-FAILED lists above an inner Alloc
-  stays.dream:176: 2 blocks made here and never given back, 32 bytes
-4 passed, 10 failed
+5 passed, 9 failed
 --- exit status 1
