@@ -1,0 +1,98 @@
+use std.box.Box
+use std.refs.Ref
+
+struct S { v: str }
+struct M { make: move fn() -> Ref<S> needs Alloc }
+struct Two { m: M, n: usize }
+trait G { fn give(self) -> Ref<S> from self }
+struct K { g: Ref<S> }
+impl G for K { fn give(self) -> Ref<S> { self.g } }
+
+fn made() -> Ref<S>
+    needs Alloc
+{
+    Ref.new(S { v: "new" })
+}
+fn ones(c: Ref<S>) -> Iter<Ref<S>> { yield c }
+
+fn lent(f: (fn() -> Ref<S>) from v, v: str) -> usize { let c = f(); c.v = v; c.v.len }
+fn moved(move f: (move fn() -> Ref<S> needs Alloc) from v, v: str) -> usize
+    needs Alloc
+{
+    let c = f()
+    c.v = v
+    c.v.len
+}
+fn changing(mut f: (fn() -> Ref<S>) from v, v: str) { f().v = v }
+fn seen(f: (fn() -> view Ref<S>) from v, v: str) { f().v = v }
+fn within(f: (fn() -> move fn() -> Ref<S>) from v, v: str) { f()().v = v }
+fn filled(mut f: fn(mut Ref<S>?) from v, v: str) {
+    var a: Ref<S>? = None
+    f(mut a)
+    if a is Some(p) { p.v = v }
+}
+fn each(mut f: (fn() -> Iter<Ref<S>>) from v, v: str) { for p in f() { p.v = v } }
+fn field(m: M from v, v: str) -> usize
+    needs Alloc
+{
+    let c = (m.make)()
+    c.v = v
+    c.v.len
+}
+fn deep(m: Two from v, v: str) -> usize
+    needs Alloc
+{
+    field(m.m, v) + m.n
+}
+fn listed(all: [move fn() -> Ref<S>] from v, v: str) { for i in 0..all.len { (all[i])().v = v } }
+fn some(f: (move fn() -> Ref<S>)? from v, v: str) { if f is Some(g) { g().v = v } }
+fn bound<X: G>(x: X from v, v: str) { x.give().v = v }
+fn handed_on<X: G>(x: X from v, v: str) { bound(x, v) }
+fn hidden(x: any G from v, v: str) { x.give().v = v }
+fn boxed(m: Box<M> from v, v: str) -> usize
+    needs Alloc
+{
+    let c = (m.make)()
+    c.v = v
+    c.v.len
+}
+
+fn short() -> usize
+    needs Alloc
+{
+    let own = "seven".to_string()
+    var n = lent(|| made(), own[..]) + moved(move || made(), own[..])
+    n += field(M { make: move || made() }, own[..])
+    n += deep(Two { m: M { make: move || made() }, n: 100 }, own[..])
+    let m = M { make: move || made() }
+    n += field(m, own[..]) + field(m, own[1..])
+    n + boxed(Box.new(M { make: move || made() }), own[..])
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let c = made()
+    changing(mut || c, "changing")
+    Out.println("{c.v}")
+    seen(|| c, "seen")
+    Out.println("{c.v}")
+    within(|| (move || c), "within")
+    Out.println("{c.v}")
+    filled(mut |mut a| { a = Some(c) }, "filled")
+    Out.println("{c.v}")
+    each(mut || ones(c), "each")
+    Out.println("{c.v}")
+    let all: Vec<move fn() -> Ref<S>> = [move || c]
+    listed(all[..], "listed")
+    Out.println("{c.v}")
+    some(Some(move || c), "some")
+    Out.println("{c.v}")
+    bound(K { g: c }, "bound")
+    Out.println("{c.v}")
+    handed_on(K { g: c }, "handed on")
+    Out.println("{c.v}")
+    let k = K { g: c }
+    hidden(k, "hidden")
+    Out.println("{c.v} {short()}")
+}

@@ -345,7 +345,7 @@ impl<'a> Checker<'a> {
     pub fn result_span(&self, e: ExprId) -> Span {
         self.span(self.value_of(e))
     }
-    fn value_of(&self, mut e: ExprId) -> ExprId {
+    pub fn value_of(&self, mut e: ExprId) -> ExprId {
         while let ExprKind::Block { tail, .. } | ExprKind::Coerce(_, tail) = self.b.exprs[e].kind
             && tail.is_some()
         {
@@ -736,7 +736,8 @@ impl<'a> Checker<'a> {
         if self.checks_contract {
             return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `{}`; otherwise {copy}", clause.trim_start()));
         }
-        d.note(format!("the signature has to say it: `{}` after the type of {what}; otherwise {copy}", clause.trim_start()))
+        let brackets = if self.b.sinks.iter().any(|s| s.into == into && into < Origin::ERROR && !s.lends.is_none()) { ", with brackets around the type" } else { "" };
+        d.note(format!("the signature has to say it: `{}` after the type of {what}{brackets}; otherwise {copy}", clause.trim_start()))
     }
     fn report_unannounced(&mut self, d: Diag, into: u32, t: u32) {
         let known = self.diags.len();
@@ -785,7 +786,7 @@ impl<'a> Checker<'a> {
             if source == Origin::ALLOC && !may_name_alloc {
                 continue;
             }
-            let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
+            let Some((at, bare)) = self.b.sinks.iter().find(|s| s.into == into).map(|s| (s.at, s.lends)) else { continue };
             let own = if into >= Origin::ERROR { 0 } else { 1 << into };
             if source == own && self.b.locals[self.b.params[into as usize]].kind != LocalKind::Param(Mode::Mut) {
                 continue;
@@ -796,7 +797,12 @@ impl<'a> Checker<'a> {
             let named = sources & !Origin::ALLOC;
             let sources = if named != 0 && self.promised(into, Some(named)) == self.promised(into, Some(sources)) { named } else { sources };
             let text = self.clause(if sources == 0 { 1 << into } else { sources });
-            self.diags[k].fix.push((at, text));
+            if into < Origin::ERROR && !bare.is_none() {
+                self.diags[k].fix.push((Span::new(bare.lo, bare.lo), "(".into()));
+                self.diags[k].fix.push((at, format!("){text}")));
+            } else {
+                self.diags[k].fix.push((at, text));
+            }
         }
     }
 

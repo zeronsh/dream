@@ -8,6 +8,10 @@ use crate::token::Token;
 use dream_base::{Span, sym};
 use dream_thir::*;
 
+pub fn is_generic(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Any(_) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Opaque(..))
+}
+
 #[derive(Default)]
 pub struct Reached {
     pub locals: Vec<u32>,
@@ -267,14 +271,13 @@ impl<'a> Checker<'a> {
     pub fn is_lent_by_a_service(&self, home: u32) -> bool {
         self.region_of(home) == Region::Unknown && matches!(self.s.tokens.all[home as usize], Token::Caller { alloc: false } | Token::Region { .. })
     }
-    fn lenders(&mut self, op: &Operand, behind: &[u32]) -> Vec<LocalId> {
+    pub fn lenders(&mut self, op: &Operand, behind: &[u32]) -> Vec<LocalId> {
         let held = self.held_behind(op, behind);
         let leads = props::REFS | props::CHANNELS | props::LINKS | self.props(op.ty) & props::GENERIC;
         let mut found = vec![];
         for t in self.s.sets.get(held).to_vec() {
             if let Token::Param { local, .. } = self.s.tokens.all[t as usize]
                 && !found.contains(&local)
-                && self.is_callback(self.b.locals[local].ty)
                 && self.cells_handed_out_by(self.b.locals[local].ty).into_iter().any(|t| self.props(t) & leads != 0)
             {
                 found.push(local);
@@ -318,28 +321,84 @@ impl<'a> Checker<'a> {
     }
     pub fn cells_handed_out_by(&mut self, t: Ty) -> Vec<Ty> {
         let none = Generics::default();
-        let given: Vec<Ty> = match t.kind() {
-            TyKind::Closure(_, i, _) if let Some(c) = self.b.closures.raw.get(i as usize) => {
-                let params = c.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| self.b.locals[q.local].ty);
-                params.chain([c.ret]).chain(c.fails.iter().copied()).collect()
+        let generics = self.sig.map_or(&none, |s| &s.generics);
+        let given = std::cell::RefCell::new(vec![]);
+        let (mut asked, mut next) = (vec![content(t)], 0);
+        while let Some(t) = asked.get(next).copied() {
+            next += 1;
+            crate::flow::leads_to_one(self.p, t, &|t| {
+                match t.kind() {
+                    TyKind::Closure(_, i, _) if let Some(c) = self.b.closures.raw.get(i as usize) => {
+                        let params = c.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| self.b.locals[q.local].ty);
+                        given.borrow_mut().extend(params.chain([c.ret]).chain(c.fails.iter().copied()));
+                    }
+                    _ => {
+                        if let Some(ft) = crate::flow::callback_type(t, generics) {
+                            given.borrow_mut().extend(ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()));
+                        } else if is_generic(t) {
+                            given.borrow_mut().push(t);
+                        }
+                    }
+                }
+                false
+            });
+            for t in given.borrow().iter() {
+                let t = content(self.item_given_by(*t).unwrap_or(*t));
+                if !asked.contains(&t) {
+                    asked.push(t);
+                }
             }
-            _ => match crate::flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
-                Some(ft) => ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).collect(),
-                None => return vec![],
-            },
-        };
-        let given: Vec<Ty> = given.into_iter().map(|t| self.item_given_by(t).unwrap_or(t)).collect();
-        given.into_iter().filter(|t| self.props(*t) & (props::REFS | props::CHANNELS | props::LINKS | props::GENERIC) != 0).collect()
+        }
+        let all: Vec<Ty> = given.into_inner().into_iter().map(|t| self.item_given_by(t).unwrap_or(t)).collect();
+        all.into_iter().filter(|t| self.props(*t) & (props::REFS | props::CHANNELS | props::LINKS | props::GENERIC) != 0).collect()
+    }
+    pub fn hands_out_only_what_is_generic(&mut self, t: Ty) -> bool {
+        self.cells_handed_out_by(t).into_iter().all(is_generic)
+    }
+    pub fn hands_out_cells(&mut self, t: Ty) -> bool {
+        !self.cells_handed_out_by(t).is_empty()
     }
     pub fn only_makes_cells(&mut self, op: &Operand) -> bool {
         let t = if let TyKind::View(x) = op.ty.kind() { x } else { op.ty };
-        let TyKind::Closure(_, i, _) = t.kind() else {
-            return op.val.top.is_empty() && op.val.deep.is_empty();
-        };
+        match t.kind() {
+            TyKind::Closure(_, i, _) => self.is_closure_that_only_makes(i),
+            _ => op.val.top.is_empty() && op.val.deep.is_empty() || op.expr.is_some() && self.is_made_of_makers(op.expr),
+        }
+    }
+    fn is_closure_that_only_makes(&mut self, i: u32) -> bool {
         let Some(c) = self.b.closures.raw.get(i as usize) else { return false };
         let taken: Vec<Ty> = c.captures.iter().map(|q| self.b.locals[q.local].ty).chain(c.copies.iter().map(|q| self.ty(q.1))).collect();
         let leads = props::REFS | props::CHANNELS | props::LINKS | props::GENERIC | props::SHARED;
         c.needs.iter().all(|s| self.is_alloc(*s)) && taken.into_iter().all(|t| self.props(t) & leads == 0 && !self.is_callback(t))
+    }
+    pub fn is_made_of_makers(&mut self, e: ExprId) -> bool {
+        let e = self.value_of(e);
+        if !self.hands_out_cells(self.ty(e)) {
+            return true;
+        }
+        let parts: Vec<ExprId> = match self.b.exprs[e].kind {
+            ExprKind::Closure(c) => return self.is_closure_that_only_makes(c.0),
+            ExprKind::Adt { fields, base, .. } if base.is_none() => self.b.field_inits[fields].iter().map(|f| f.value).collect(),
+            ExprKind::Tuple(list) | ExprKind::Array(list) | ExprKind::VecLit(list) => self.b.expr_lists[list].to_vec(),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.hands_on_what_it_gets(def) => self.b.args[args].iter().map(|a| a.value).collect(),
+            ExprKind::Local(l) if !self.b.locals[l].mutable => match self.first_value_of(l) {
+                Some(value) => vec![value],
+                None => return false,
+            },
+            _ => return false,
+        };
+        parts.into_iter().all(|x| self.is_made_of_makers(x))
+    }
+    fn hands_on_what_it_gets(&self, def: DefId) -> bool {
+        let sig = self.p.sig(def);
+        let leads = |t: Ty| crate::flow::leads_to_one(self.p, t, &|t| !matches!(t.kind(), TyKind::Param(..) | TyKind::Adt(..)));
+        sig.needs.iter().all(|s| self.is_alloc(*s)) && !leads(sig.ret)
+    }
+    fn first_value_of(&self, l: LocalId) -> Option<ExprId> {
+        self.b.stmts.raw.iter().find_map(|s| match s.kind {
+            StmtKind::Let { pat, init, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if local == l && sub.is_none()) => Some(init),
+            _ => None,
+        })
     }
     pub fn share_with_what_it_hands_out(&mut self, op: Operand, cells: &[Ty], gather: &mut dyn FnMut(&mut Self, Ty) -> Val, span: Span) {
         let found = self.reached_by(&op);
@@ -369,11 +428,26 @@ impl<'a> Checker<'a> {
             let stored = if self.is_shared(*t) { storable(self.p, self.props_for(*t), *t) } else { *t };
             let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { gather(self, stored) };
             let known = self.diags.len();
-            self.pending.push(Operand { ty: *t, val: Val { owned: homes, ..val }, ..op });
-            self.share(self.pending.len() - 1, v, span);
-            self.pending.pop();
+            let handed = Operand { ty: *t, val: Val { owned: homes, ..val }, ..op };
+            if self.props(*t) & (props::REFS | props::CHANNELS) == 0 {
+                self.put_behind_a_generic(&handed, v, span);
+            } else {
+                self.pending.push(handed);
+                self.share(self.pending.len() - 1, v, span);
+                self.pending.pop();
+            }
             if self.diags.len() > known {
                 return;
+            }
+        }
+    }
+    fn put_behind_a_generic(&mut self, op: &Operand, v: Val, span: Span) {
+        let known = self.diags.len();
+        self.shown.fills_cells = true;
+        let v = Val { deep: v.all(&mut self.s.sets), ..Val::NONE };
+        for l in self.lenders(op, &[]) {
+            if !v.is_none() && self.param_index(l).is_some() && self.diags.len() == known {
+                self.check_store_behind_param(l, v, true, span);
             }
         }
     }
@@ -404,14 +478,15 @@ impl<'a> Checker<'a> {
         for l in found.params {
             let of = self.b.locals[l].ty;
             let mut given = self.accepted(v, of);
-            if self.is_callback(of) {
+            if self.is_callback(of) || self.props(of) & (props::REFS | props::CHANNELS | props::LINKS) == 0 && self.hands_out_cells(of) {
                 given = Val { deep: given.all(&mut self.s.sets), ..Val::NONE };
             }
             let known = self.diags.len();
             if !self.is_seen_as_a_cell(l, given, true, span) {
                 return;
             }
-            self.check_param_store(l, given, span);
+            let is_handed_out = self.is_handed_out_by(l, t);
+            self.check_store_behind_param(l, given, is_handed_out, span);
             if self.diags.len() > known {
                 return;
             }

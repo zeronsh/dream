@@ -15,7 +15,10 @@ pub(crate) struct Stated {
 }
 
 pub(crate) fn may_store(mode: Mode, t: Ty) -> bool {
-    mode == Mode::Mut || !t.always_copy()
+    match t.kind() {
+        TyKind::Slice(x) | TyKind::View(x) if mode != Mode::Mut => may_store(mode, x),
+        _ => mode == Mode::Mut || !t.always_copy(),
+    }
 }
 
 pub(crate) fn may_hold_places(t: Ty) -> bool {

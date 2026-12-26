@@ -13,6 +13,14 @@ error[E0505]: `together` may store one of its arguments in another, which its ty
    = call `together` itself, where the arguments are known
 
 error[E0520]: this puts a view into `text` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_trait_hides_the_cell_it_fills.dream:29:9
+   |
+29 |         copy.put(text[..])
+   |         ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `text` lives as long as the cell, do this in a function that takes `text` as a parameter
+
+error[E0520]: this puts a view into `text` in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_trait_hides_the_cell_it_fills.dream:33:9
    |
 33 |         together(q, text[..])
@@ -36,4 +44,4 @@ error[E0520]: this puts a view into `text` in a cell behind a `Leaves`, and both
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
    = if `text` lives as long as the cell, do this in a function that takes `text` as a parameter
 
-5 errors; `dream explain E0505` tells more
+6 errors; `dream explain E0505` tells more

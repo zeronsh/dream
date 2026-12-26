@@ -48,7 +48,7 @@ impl<'a> Checker<'a> {
         while from.is_some() && let ExprKind::Coerce(Coercion::Behind | Coercion::Boxed, x) = self.b.exprs[from].kind {
             from = x;
         }
-        if from.is_some() && !matches!(self.ty(from).kind(), TyKind::Any(_)) && matches!(op.ty.kind(), TyKind::Any(_)) && self.props(self.ty(from)) & (props::REFS | props::CHANNELS) == 0 {
+        if from.is_some() && !matches!(self.ty(from).kind(), TyKind::Any(_)) && matches!(op.ty.kind(), TyKind::Any(_)) && self.props(self.ty(from)) & (props::REFS | props::CHANNELS) == 0 && (self.is_made_of_makers(from) || !self.is_written && self.hands_out_only_what_is_generic(self.ty(from))) {
             return true;
         }
         let known = self.diags.len();
@@ -81,16 +81,19 @@ impl<'a> Checker<'a> {
             }
         }
         let deep = v.views(&mut self.s.sets);
-        for h in homes {
-            if let Token::Param { local, .. } = self.s.tokens.all[h as usize]
-                && self.param_index(local).is_some()
-                && self.may_lend_cells(local)
-            {
+        let mut lent_by: Vec<LocalId> = if homes.is_empty() { self.lenders(op, &[]) } else { vec![] };
+        lent_by.extend(homes.iter().filter_map(|h| match self.s.tokens.all[*h as usize] {
+            Token::Param { local, .. } => Some(local),
+            _ => None,
+        }));
+        for local in lent_by {
+            if self.param_index(local).is_some() && self.may_lend_cells(local) {
                 if !self.is_seen_as_a_cell(local, v, false, span) {
                     return false;
                 }
                 let held = self.accepted(Val { top: Set::EMPTY, deep, ..v }, self.b.locals[local].ty);
-                self.check_param_store(local, Val { top: Set::EMPTY, ..held }, span);
+                let is_handed_out = self.is_handed_out_by(local, op.ty);
+                self.check_store_behind_param(local, Val { top: Set::EMPTY, ..held }, is_handed_out, span);
             }
         }
         if self.diags.len() == known {
@@ -189,13 +192,9 @@ impl<'a> Checker<'a> {
     fn may_lend_cells(&mut self, param: LocalId) -> bool {
         let t = self.b.locals[param].ty;
         let none = Generics::default();
-        match flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
-            Some(ft) if ft.kind != FnKind::Owned => {
-                let given = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied());
-                given.collect::<Vec<_>>().into_iter().any(|t| self.props(t) & (props::REFS | props::LINKS | props::GENERIC) != 0)
-            }
-            _ => self.props(t) & (props::REFS | props::LINKS | props::GENERIC) != 0,
-        }
+        let is_lent = flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind != FnKind::Owned);
+        let cells = props::REFS | props::LINKS | props::GENERIC;
+        !is_lent && self.props(t) & cells != 0 || self.cells_handed_out_by(t).into_iter().any(|t| self.props(t) & cells != 0)
     }
     pub fn check_shared_arguments(&mut self, callee: Callee, span: Span) {
         let (def, targs, services) = match callee {

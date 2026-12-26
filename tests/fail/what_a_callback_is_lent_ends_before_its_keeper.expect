@@ -259,6 +259,13 @@ error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
     = the caller cannot see from the signature that the two are connected
     = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
 
+error[E0520]: this puts what `ui` holds in a cell behind a `any Looks`, and both may not live equally long
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:246:24
+    |
+246 |     ui.el() |mut ui| { pages.look(mut ui) }
+    |                        ^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:255:5
     |
@@ -414,4 +421,4 @@ error[E0502]: `kept` points into memory that no longer exists
     |                   ^^^^^^^^^^
     = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-43 errors; `dream explain E0504` tells more
+44 errors; `dream explain E0504` tells more

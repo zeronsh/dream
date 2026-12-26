@@ -384,8 +384,10 @@ impl<'a> Fcx<'a> {
         }
         self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
         let end = |t: ast::TyId, name: Span| if t.is_some() { self.ast.tys[t].span } else { name };
-        let filled = self.ast.params[d.params].iter().zip(0..).zip(&sig.params).filter(|(_, q)| q.mode != Mode::Move && crate::from::may_store(q.mode, q.ty)).map(|(p, _)| p);
-        self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from), lends: Span::NONE }).collect();
+        let filled = self.ast.params[d.params].iter().zip(0..).zip(&sig.params).filter(|(_, q)| crate::from::may_store(q.mode, q.ty)).map(|(p, _)| p);
+        let needs_brackets = |t: ast::TyId| t.is_some() && matches!(self.ast.tys[t].kind, ast::TyKind::Fn { ret, .. } if ret.is_some()) && !self.cx.sm.text(self.ast.tys[t].span).starts_with('(');
+        let bare = |p: &ast::Param| if p.from.is_empty() && needs_brackets(p.ty) { self.ast.tys[p.ty].span } else { Span::NONE };
+        self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from), lends: bare(p) }).collect();
         if d.ret.is_some() {
             let ret = self.ast.tys[d.ret].span;
             let text = self.cx.sm.text(ret);

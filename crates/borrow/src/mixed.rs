@@ -158,7 +158,7 @@ impl Checker<'_> {
         }
     }
     fn hides_a_cell(&mut self, declared: Ty, here: Ty) -> bool {
-        if declared == here && !matches!(here.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) || !self.holds_cells(here) {
+        if declared == here && !matches!(here.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) || !self.holds_cells(here) && !self.hands_out_cells(here) {
             return false;
         }
         match (declared.kind(), here.kind()) {

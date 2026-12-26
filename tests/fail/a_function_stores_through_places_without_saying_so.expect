@@ -19,6 +19,7 @@ error[E0505]: this stores a view from `x` in `list`, which the caller keeps
 5 | fn take(move list: Vec<mut str>, x: str) { for mut w in move list { w = x } }
   |                                                                     ^^^^^
   = the signature has to say it: `from x` after the type of `list`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn take(move list: Vec<mut str> from x, x: str) { for mut w in move list { w = x } }
 
 error[E0505]: this stores a view from `pair` in `pair`, which the caller keeps
  --> tests/fail/a_function_stores_through_places_without_saying_so.dream:6:40
