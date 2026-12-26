@@ -604,7 +604,7 @@ CONTAINERS = ["none", "none", "slice", "slice", "list", "option", "tuple", "stru
 GIVERS = ["here", "function", "function", "method", "trait", "any", "service", "callback", "generic", "closure", "parameter"]
 RESULTS = ["bare", "bare", "bare", "maybe", "pair", "out", "many", "cell", "cell", "whole", "whole", "holder", "holder"]
 HOLDERS = ["slice", "list", "option", "tuple", "struct", "array", "map", "duo", "cell", "box", "cells"]
-RUNS = ["call", "call", "run", "closure", "method", "caught", "loop"]
+RUNS = ["call", "call", "run", "closure", "method", "caught", "loop", "into", "failing"]
 
 
 def seen_as(kind, n):
@@ -820,12 +820,12 @@ class Returned:
             add(f"fn {f}({both}, {self.changed}p: {t}{says}) -> {kind}{(sig[:-1] + ', p)') if sig else ''}{needs()} {{ {inner}{whole} }}")
         elif source is not None:
             add(f"fn {f}({both}) -> {kind}{sig}{needs()} {{ {inner}{text.replace('{}', source, 1)} }}")
-        self.call = self.run(f, kind, needs) if giver != "parameter" else lambda x, y: f"{f}({x}, {y}, {self.changed}g)"
+        self.call = self.run(f, kind, needs, made if result == "whole" else none, value) if giver != "parameter" else lambda x, y: f"{f}({x}, {y}, {self.changed}g)"
         self.shapes += [f"{giver} {' '.join(how for how, _ in uses) or 'cell alone'}", result + (f" {holder}" if result == "holder" else "") + (sig or " without from")]
         self.result = result, kind
         return value
 
-    def run(self, f, kind, needs):
+    def run(self, f, kind, needs, none, value):
         r, add, v = self.r, self.out.append, self.v
         how, g = r.choice(RUNS), self.name("runs")
         call = lambda x, y: f"{f}({x}, {y})"
@@ -835,6 +835,20 @@ class Returned:
         if how == "run":
             add(f"fn {g}<T>(f: fn() -> T) -> T {{ f() }}")
             return lambda x, y: f"{g}(|| {f}({x}, {y}))"
+        if how == "into" and kind.startswith("["):
+            how = "failing"
+        if how in ("into", "failing"):
+            sig = r.choice(["", " from (t, u, Alloc)", " from (t, u, Alloc)", " from (t, u, Alloc)", " from (u, Alloc)"])
+            self.lies = self.lies or bool(value and f"{value}," not in sig and (sig or how == "into"))
+            self.shapes.append(how + (sig or " without from"))
+        if how == "into":
+            add(f"fn {g}({both}, mut o: {kind}{sig}){needs()} {{ o = {f}(t, u) }}")
+            return lambda x, y: f"{{ var o = {none}; {g}({x}, {y}, mut o); {'move ' if kind.startswith(('Vec', 'Map', 'Box')) else ''}o }}"
+        if how == "failing":
+            add(f"struct {g}Why {{ v: {kind} }}")
+            add(f"fn {g}({both}) -> usize{needs()} fails {g}Why{sig} {{ fail {g}Why {{ v: {f}(t, u) }} }}")
+            add(f"fn {g}_told({both}) -> {kind}{needs()} {{ {g}(t, u) catch {{ e => {{ return e.v }} }}; {none} }}")
+            return lambda x, y: f"{g}_told({x}, {y})"
         if how == "closure":
             return lambda x, y: f"{{ let f = |t: {v}, u: {v}| {f}(t, u); f({x}, {y}) }}"
         if how == "method":
