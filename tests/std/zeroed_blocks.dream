@@ -1,4 +1,4 @@
-use std.alloc.{Arena, Heap, SharedArena}
+use std.alloc.{Arena, Heap, SharedArena, SharedHeap}
 
 struct Chance { state: u64 }
 
@@ -85,4 +85,54 @@ test "a block that is filled for long and then no more is zero in every round" {
         }
     }
     expect wrong == 0
+}
+
+fn large_round(size: usize, writes: bool) -> bool
+    needs Alloc
+{
+    var all: Vec<u8> = [0; size]
+    var was_blank = all[size - 1] == 0
+    for i in (0..size).step_by(4099) { if all[i] != 0 { was_blank = false } }
+    if writes {
+        for i in (0..size).step_by(4099) { all[i] = 6 }
+        all[size - 1] = 6
+    }
+    was_blank
+}
+
+fn large_rounds() -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for size in [5_000_000usize, 30_000_000, 33_554_432, 60_000_000, 70_000_000] {
+        for turn in 0..45usize {
+            if !large_round(size, turn % 20 == 1 || turn > 37) { wrong += 1 }
+            if turn % 9 == 4 {
+                var plain: Vec<u8> = Vec.with_capacity(size)
+                for _ in 0..70_000 { plain.push(7) }
+                if plain[69_999] != 7 { wrong += 1 }
+            }
+        }
+    }
+    wrong
+}
+
+test "large blocks that are mostly left alone are zero in every round, in a Heap" {
+    provide Alloc = Heap {}
+    expect large_rounds() == 0
+}
+
+test "large blocks that are mostly left alone are zero in every round, in an Arena" {
+    provide Alloc = Arena {}
+    expect large_rounds() == 0
+}
+
+test "large blocks that are mostly left alone are zero in every round, where threads share" {
+    var wrong = 0usize
+    {
+        provide Alloc = SharedArena.new()
+        wrong += large_rounds()
+    }
+    provide Alloc = SharedHeap {}
+    expect wrong + large_rounds() == 0
 }

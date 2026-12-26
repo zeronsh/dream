@@ -61,6 +61,7 @@ const ASKED_ANEW: usize = 33554432
 const LITTLE: usize = 2 * LARGE_PAGE + ALONE
 const ALONE: usize = 262144
 const LARGEST_KEPT: usize = 4194304
+const LARGEST_IN_CACHE: usize = 67108864
 const LARGE_PAGE: usize = 2097152
 const SMALL_PAGE: usize = 16384
 const MOSTLY_USED: usize = 1572864
@@ -77,6 +78,7 @@ const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
 const WIPED_MARK: usize = 5
 const TRIED_MARK: usize = 6
+const MADE_ANEW: usize = 2
 const TURNS_RENEWED: usize = 16
 const TURNS_FILLED: usize = 80
 const LEAST_ASKED: usize = 1048576
@@ -327,6 +329,7 @@ impl Arena {
         }
         if size >= PAGE && is_long(size, align) { return self.refill_far(size) }
         let needed = size + align + CHUNK_HEADER
+        if on_windows() && size > LARGEST_KEPT && self.chunk.at == 0 { self.enter_first() }
         if stands_alone(size, align) && self.chunk.at != 0 {
             self.added += 1
             return add_dedicated(self.chunk.link(), needed, align, self.extra(), self.added)
@@ -341,6 +344,11 @@ impl Arena {
         let p = (chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1)
         self.pos = p + taken
         int_to_ptr<u8>(p)
+    }
+    fn enter_first(mut self) {
+        let (at, bytes) = take_chunk(FIRST_CHUNK, FIRST_CHUNK, true)
+        self.added += 1
+        self.enter(write_header(at, self.chunk, bytes, 0, self.added), bytes)
     }
     @cold
     @noinline
@@ -620,14 +628,12 @@ impl Alloc for Arena {
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         let before = self.chunk
         let p = self.alloc(size, align)
-        let own = if self.chunk.at != before.at {
-            self.chunk.at
-        } else if stands_alone(size, align) {
-            self.chunk.next().at
-        } else {
-            0
-        }
-        if own == 0 || !begins_new(own, p) { wipe_block(self.chunk.at, p, size) }
+        let last = self.chunk
+        let apart = if stands_alone(size, align) { last.next() } else { Chunk {} }
+        let is_apart = is_place_in(apart.at, p)
+        let own = if is_apart { apart.at } else { last.at }
+        let is_new = (is_apart || last.at != before.at) && begins_new(own, p)
+        if !is_new { wipe_block(own, p, size) }
         p
     }
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -671,7 +677,9 @@ fn chunk_size_for(size: usize) -> usize
 fn dedicated_size_for(size: usize) -> usize
     ensures aligned<usize>(result) && result >= size
 {
-    if size <= LARGEST_KEPT { return size.next_power_of_two() }
+    if size <= LARGEST_KEPT || on_windows() && size <= LARGEST_IN_CACHE {
+        return size.next_power_of_two()
+    }
     let unit = if size % LARGE_PAGE > MOSTLY_USED { LARGE_PAGE } else { FIRST_CHUNK }
     (size +% (unit - 1)) & ~(unit - 1)
 }
@@ -751,7 +759,28 @@ impl Rest {
     }
 }
 
-fn mark_used(chunk: usize) { int_to_ptr<usize>(chunk).add(USED_MARK).store(1) }
+fn mark_used(chunk: usize)
+    requires chunk != 0 && aligned_to(chunk, CHUNK_HEADER)
+{
+    head_of(chunk).mark_of_use().store(1)
+}
+
+@inline
+fn head_of(chunk: usize) -> Large
+    requires chunk != 0 && aligned_to(chunk, CHUNK_HEADER)
+    ensures result.at != 0 && lasting(int_to_ptr<usize>(result.at), 8)
+    ensures aligned_to(result.at, CHUNK_HEADER)
+{
+    large_at(chunk)
+}
+
+@inline
+fn mark_kept(chunk: usize)
+    requires chunk != 0 && aligned_to(chunk, CHUNK_HEADER)
+{
+    let mark = head_of(chunk).mark_of_use()
+    if on_windows() { mark.store((mark.load() != MADE_ANEW) as usize) } else { mark.store(1) }
+}
 
 impl Cache {
     @inline
@@ -933,7 +962,7 @@ impl Cache {
         self.count_kept(bytes)
         let head = int_to_ptr<Spare>(self.at).add(cache_slot(bytes))
         int_to_ptr<Spare>(chunk).store(head.load())
-        mark_used(chunk)
+        mark_kept(chunk)
         head.store(Spare { at: chunk })
     }
     fn exchange(self, chunk: usize, bytes: usize) -> Rest
@@ -1253,7 +1282,13 @@ fn give_large(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
     requires aligned_to(chunk, CHUNK_HEADER)
 {
-    if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { lay_to_rest(chunk, bytes) }
+    if bytes <= LARGEST_KEPT {
+        give_chunk(chunk, bytes)
+    } else if on_windows() && bytes <= LARGEST_IN_CACHE {
+        keep_chunk(chunk, bytes)
+    } else {
+        lay_to_rest(chunk, bytes)
+    }
 }
 
 @noinline
@@ -1327,6 +1362,39 @@ fn give_chunk(chunk: usize, bytes: usize)
     if cache_slot(bytes) >= CACHED_CLASSES || !bytes.is_power_of_two() {
         return lay_to_rest(chunk, bytes)
     }
+    if on_windows() && bytes >= ASKED_ANEW && !gives_memory() {
+        return keep_in_lists(made_anew(chunk, bytes), bytes)
+    }
+    keep_in_lists(chunk, bytes)
+}
+
+@cold
+@noinline
+fn made_anew(chunk: usize, bytes: usize) -> usize
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+    requires aligned_to(chunk, CHUNK_HEADER)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes) && aligned_to(result, CHUNK_HEADER)
+{
+    let words = int_to_ptr<usize>(head_of(chunk).at)
+    let (count, left) = (words.add(WIPED_MARK).load(), words.add(TRIED_MARK).load())
+    if left == 0 || left > TURNS_RENEWED { return chunk }
+    if left == 1 {
+        words.add(TRIED_MARK).store(0)
+        return chunk
+    }
+    unmap_memory(chunk, bytes)
+    let fresh = map_memory(bytes)
+    let marks = int_to_ptr<usize>(fresh)
+    marks.add(WIPED_MARK).store(count)
+    marks.add(TRIED_MARK).store(left - 1)
+    marks.add(USED_MARK).store(MADE_ANEW)
+    fresh
+}
+
+fn keep_in_lists(chunk: usize, bytes: usize)
+    requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
+    requires aligned_to(chunk, CHUNK_HEADER)
+{
     if cache_of_all().at != 0 && bytes <= LARGEST_BESIDE {
         let own = cache_or_new()
         if own.counts().peek().kept +% bytes <= KEPT_BESIDE { return own.put(chunk, bytes) }
