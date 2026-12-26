@@ -316,6 +316,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.check_given_to_handler(callee, first);
+        self.check_arguments_beyond_the_last(first);
         if let Some(sig) = sig {
             let running = (0..self.pending.len() - first).filter(|i| *i < 63 && self.pending[first + i].running).fold(0, |a, i| a | 1u64 << i);
             if !self.check_starts(callee, running, self.span(e)) {
@@ -1080,6 +1081,21 @@ impl<'a> Checker<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn check_arguments_beyond_the_last(&mut self, first: usize) {
+        if self.pending.len() <= first + MAX_PARAMS || !self.reach {
+            return;
+        }
+        if !(first..self.pending.len()).any(|i| self.props(self.pending[i].ty) & (props::REFS | props::CHANNELS | props::GENERIC) != 0) {
+            return;
+        }
+        for i in first + MAX_PARAMS..self.pending.len() {
+            let op = self.pending[i];
+            let shows_nothing = props::is_scalar(op.ty) || op.val.is_none() && matches!(op.ty.kind(), TyKind::Str);
+            if !shows_nothing {
+                self.report_beyond_the_last(i - first + 1, self.span(op.expr));
+            }
+        }
+    }
     fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val, (homes, shared): (Set, Set)) -> (Val, Val) {
         let t = self.ty(e);
         let k = self.props(t);

@@ -1236,6 +1236,10 @@ impl<'a> Checker<'a> {
             _ => false,
         }
     }
+    pub fn report_beyond_the_last(&mut self, n: usize, span: Span) {
+        let d = Diag::error("E0520", span, format!("this is argument {n} of a call that may put it in a cell, and only the first {} are followed there", crate::flow::MAX_PARAMS));
+        self.report(d.note("hand it over earlier or in a struct: behind the last one that is followed only numbers and constant texts can stand"));
+    }
     pub fn check_consumed(&mut self, l: LocalId, at: Span) {
         if !self.reach {
             return;
