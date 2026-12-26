@@ -112,19 +112,30 @@ error[E0519]: `push` may grow or free the memory of `kept.items`, but it is from
     |     ^^^^^^^^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `kept.items` inside of it, or go on with a copy (`.clone()`)
 
+error[E0502]: `pages` points into something that has changed
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:159:24
+    |
+159 |     names() |mut ui| { pages.read(mut ui) }
+    |                        ^^^^^          -- `read` may change `ui` here
+    = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+    = a `G` may be a type that borrows; the bound `Owned` would refuse `Seen`, which implements `Reads` and borrows
+
+error[E0503]: `pages` is passed to a call that also changes what it points into
+   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:159:24
+    |
+159 |     names() |mut ui| { pages.read(mut ui) }
+    |                        ^^^^^          -- `read` may change `ui` here
+    = compute the arguments first: bind the result of the changing part with `let` on its own line
+    = a `G` may be a type that borrows; the bound `Owned` would refuse `Seen`, which implements `Reads` and borrows
+
 error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:159:24
     |
-156 | fn views_of_the_run<G: Reads>(mut pages: G from Alloc)
-    |                     -------- add `+ Owned` here
-...
 159 |     names() |mut ui| { pages.read(mut ui) }
     |                        ^^^^^^^^^^^^^^^^^^
     = the caller cannot see from the signature that the two are connected
     = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
-    = a `G` may be a type that borrows: the bound `Owned` asks for one that does not
-    = 2 more errors here with the same cause
-    = try: fn views_of_the_run<G: Reads + Owned>(mut pages: G from Alloc)
+    = a `G` may be a type that borrows; the bound `Owned` would refuse `Seen`, which implements `Reads` and borrows
 
 error[E0502]: `seen` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:166:24
@@ -403,4 +414,4 @@ error[E0502]: `kept` points into memory that no longer exists
     |                   ^^^^^^^^^^
     = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
 
-41 errors; `dream explain E0504` tells more
+43 errors; `dream explain E0504` tells more

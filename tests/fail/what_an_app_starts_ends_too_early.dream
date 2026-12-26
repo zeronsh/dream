@@ -1,0 +1,160 @@
+use std.task.{Task, TaskIo}
+
+service Log {
+    fn put(n: i32)
+}
+
+struct Sum { all: Vec<i32> }
+
+impl Log for Sum {
+    fn put(self, n: i32) {}
+}
+
+fn started() -> Task<(), never>
+    needs Io, Log
+{
+    Io.spawn(|| Log.put(4))
+}
+
+struct Kept { t: Vec<Task<(), never>> }
+
+trait Starts {
+    fn start(mut self)
+        needs Io, Log, Alloc
+}
+
+impl Starts for Kept {
+    fn start(mut self)
+        needs Io, Log, Alloc
+    {
+        self.t.push(started())
+    }
+}
+
+trait Fills<T> {
+    fn fill(self, mut all: Vec<T>)
+        needs Io, Log, Alloc
+}
+
+impl Fills<Task<(), never>> for Sum {
+    fn fill(self, mut all: Vec<Task<(), never>>)
+        needs Io, Log, Alloc
+    {
+        all.push(started())
+    }
+}
+
+service Pours<T> {
+    fn pour(mut all: Vec<T>)
+        needs Io, Log, Alloc
+}
+
+impl Pours<Task<(), never>> for Sum {
+    fn pour(self, mut all: Vec<Task<(), never>>)
+        needs Io, Log, Alloc
+    {
+        all.push(started())
+    }
+}
+
+trait Makes {
+    fn make() -> Self
+        needs Io, Log
+}
+
+fn again<A: Makes>(mut a: A)
+    needs Io, Log
+{
+    a = A.make()
+}
+
+fn made_once<A: Makes>(mut a: A)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    again(mut a)
+}
+
+fn made_twice<A: Makes>(mut a: A)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    again(mut a)
+    again(mut a)
+}
+
+fn made_often<A: Makes>(mut a: A)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    for _ in 0..3u32 { again(mut a) }
+}
+
+trait Lends {
+    fn slot(mut self) -> mut Vec<Task<(), never>>
+}
+
+fn begin<A: Lends>(mut a: A)
+    needs Io, Log, Alloc
+{
+    a.slot().push(started())
+}
+
+fn lent<A: Lends>(mut a: A)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    begin(mut a)
+}
+
+fn begin_any(mut a: any Lends)
+    needs Io, Log, Alloc
+{
+    a.slot().push(started())
+}
+
+fn lent_by_any(mut a: any Lends)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    begin_any(mut a)
+}
+
+fn lent_by_any_here(mut a: any Lends)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    a.slot().push(started())
+}
+
+trait Takes {
+    fn take(mut self, move t: Task<(), never>)
+}
+
+fn hand<A: Takes>(mut a: A)
+    needs Io, Log
+{
+    a.take(started())
+}
+
+fn taken<A: Takes>(mut a: A)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    hand(mut a)
+}
+
+fn refill<T>(mut all: Vec<T>, make: fn() -> T)
+    needs Alloc
+{
+    all.push(make())
+}
+
+fn from_a_callback(mut all: Vec<Task<(), never>>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    refill(mut all, || started())
+}
+
+fn main() {}

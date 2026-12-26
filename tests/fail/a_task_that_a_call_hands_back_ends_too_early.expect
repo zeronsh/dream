@@ -1,0 +1,56 @@
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:54:32
+   |
+53 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+54 |     if made(1i32) is Some(t) { out.push(move t) }
+   |                                ^^^^^^^^^^^^^^^^
+   = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:61:5
+   |
+60 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+61 |     out.push(called(|| started()))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:68:5
+   |
+67 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+68 |     out.push(told(started()))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:99:25
+   |
+97 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+98 |     let Kept { all } = longer(Kept { all: [] })
+99 |     for t in move all { out.push(move t) }
+   |                         ^^^^^^^^^^^^^^^^
+   = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+   --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:113:5
+    |
+112 |     provide Log = Sum { all: [1] }
+    |                   ---------------- freed when this block ends
+113 |     out.push(waited(|| started()))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+   --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:120:5
+    |
+119 |     provide Io = TaskIo.new()
+    |                  ------------ freed when this block ends
+120 |     out.push(waited(|| Io.spawn(|| 1)))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+6 errors; `dream explain E0505` tells more

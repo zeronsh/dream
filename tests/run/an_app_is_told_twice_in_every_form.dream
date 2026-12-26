@@ -1,0 +1,124 @@
+use std.task.TaskIo
+
+trait App {
+    fn hear(mut self, n: i32)
+        needs Io, Alloc
+    fn said(mut self, mut t: Vec<u8>)
+        needs Io, Alloc
+    {
+        t.push(1)
+        self.hear(1)
+    }
+    fn all_said(mut self, mut t: Vec<u8>)
+        needs Io, Alloc
+    {
+        self.said(mut t)
+        self.said(mut t)
+    }
+}
+
+struct Mine { all: Vec<i32> }
+
+impl App for Mine {
+    fn hear(mut self, n: i32)
+        needs Io, Alloc
+    {
+        self.all.push(n)
+    }
+}
+
+struct Game<A> { app: A, t: Vec<u8> }
+
+impl<A: App> Game<A> {
+    fn say(mut self)
+        needs Io, Alloc
+    {
+        self.t.push(2)
+        self.app.hear(2)
+    }
+    fn all(mut self)
+        needs Io, Alloc
+    {
+        self.say()
+        self.say()
+        for _ in 0..2 { self.say() }
+    }
+}
+
+struct Screen { t: Vec<u8> }
+
+impl Screen {
+    fn say<A: App>(mut self, mut app: A)
+        needs Io, Alloc
+    {
+        self.t.push(3)
+        app.hear(3)
+    }
+    fn all<A: App>(mut self, mut app: A)
+        needs Io, Alloc
+    {
+        self.say(mut app)
+        self.say(mut app)
+        for _ in 0..2 { self.say(mut app) }
+    }
+}
+
+fn provided<A: App>(mut t: Vec<u8>, mut app: A)
+    needs Io, Alloc
+{
+    app.said(mut t)
+    app.said(mut t)
+    app.all_said(mut t)
+}
+
+fn say<A: App>(mut app: A, mut t: Vec<u8>)
+    needs Io, Alloc
+{
+    t.push(4)
+    app.hear(4)
+}
+
+fn app_first<A: App>(mut app: A, mut t: Vec<u8>)
+    needs Io, Alloc
+{
+    say(mut app, mut t)
+    say(mut app, mut t)
+    var i = 0
+    while i < 2 {
+        say(mut app, mut t)
+        i += 1
+    }
+}
+
+fn run(f: fn()) {
+    f()
+    f()
+}
+
+fn in_a_closure<A: App>(mut t: Vec<u8>, mut app: A)
+    needs Io, Alloc
+{
+    run(|| say(mut app, mut t))
+    let again = || say(mut app, mut t)
+    again()
+    again()
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    var app = Mine { all: [] }
+    var t: Vec<u8> = []
+    provided(mut t, mut app)
+    app_first(mut app, mut t)
+    in_a_closure(mut t, mut app)
+    var screen = Screen { t: [] }
+    screen.all(mut app)
+    screen.all(mut app)
+    var game = Game { app: move app, t: [] }
+    game.all()
+    game.all()
+    Out.println("{t.len} {screen.t.len} {game.t.len} {game.app.all.len} {game.app.all.iter().sum()}")
+}

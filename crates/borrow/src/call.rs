@@ -110,7 +110,9 @@ impl<'a> Checker<'a> {
         let mut settled = sig.clone();
         settled.ret = without_views(sig.ret, &contents);
         settled.generator = sig.generator.map(|t| without_views(t, &contents));
-        let made = Arc::new(Builder { p: self.p, props: &mut self.s.props }.of_fn(&settled, &sig.from, None, false));
+        let mut b = Builder { p: self.p, props: &mut self.s.props };
+        let tells = b.tells(d);
+        let made = Arc::new(b.of_fn(&settled, &sig.from, None, false, tells));
         self.s.with_copies.insert((d, copied), made.clone());
         made
     }
@@ -124,7 +126,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, reads: 0, unnamed: 0, from: vec![] }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, reads: 0, unnamed: 0, from: vec![], tells: flow::Tells::ALL }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -823,6 +825,7 @@ impl<'a> Checker<'a> {
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
+        let v = if self.s.tokens.has_ties() { self.without_ties(v, k) } else { v };
         let owned = self.regions(v.owned);
         let unnamed = self.flow.map_or(0, |f| f.unnamed);
         if unnamed == 0 || k & NAMES != 0 {
@@ -873,7 +876,10 @@ impl<'a> Checker<'a> {
                 }
                 if gives_run || !is_reached {
                     let views = self.service_views(s);
-                    site.runs = if gives_run { self.union(site.runs, views) } else { site.runs };
+                    if gives_run {
+                        let ties = self.ties(views, true);
+                        site.runs = self.union(site.runs, ties);
+                    }
                 }
             }
         }
@@ -885,7 +891,8 @@ impl<'a> Checker<'a> {
                 self.reach_service(&mut site, service, gives_task);
                 if gives_run {
                     let views = self.service_views(service);
-                    site.runs = self.union(site.runs, views);
+                    let ties = self.ties(views, true);
+                    site.runs = self.union(site.runs, ties);
                 }
             }
         }
@@ -897,13 +904,34 @@ impl<'a> Checker<'a> {
             return;
         }
         let views = self.service_views(service);
-        let into = if hands_back { &mut site.ties } else { &mut site.services };
-        *into = self.s.sets.union(*into, views);
+        if hands_back {
+            let ties = self.ties(views, false);
+            site.ties = self.union(site.ties, ties);
+        } else {
+            site.services = self.union(site.services, views);
+        }
     }
-    fn tied(&mut self, v: Val, t: Ty, site: &Site) -> Val {
+    fn without_what_none_gave(&mut self, v: Val, t: Ty, contract: &Flow) -> Val {
+        if contract.tells.handles || contract.tells.result || !self.s.tokens.has_ties() || !(Builder { p: self.p, props: &mut self.s.props }).holds_only_what_is_given(t) {
+            return v;
+        }
+        let Some(sig) = self.sig else { return v };
+        let is_closed = match self.is_closed {
+            Some(known) => known,
+            None => Builder { p: self.p, props: &mut self.s.props }.is_closed(self.def, sig),
+        };
+        self.is_closed = Some(is_closed);
+        if is_closed { self.without_ties(v, 0) } else { v }
+    }
+    fn ties(&mut self, views: Set, of_run: bool) -> Set {
+        let mut ties: Vec<u32> = self.s.sets.get(views).iter().map(|t| self.s.tokens.tie(*t, of_run)).collect();
+        ties.sort_unstable();
+        self.s.sets.intern(&ties)
+    }
+    fn tied(&mut self, v: Val, t: Ty, site: &Site, may_be_handed: bool, may_keep_a_run: bool) -> Val {
         let mut b = Builder { p: self.p, props: self.props_for(t) };
-        let ties = if site.ties.is_empty() || !b.holds_task(t) { Set::EMPTY } else { site.ties };
-        let runs = if site.runs.is_empty() || !b.holds_run(t) { Set::EMPTY } else { site.runs };
+        let ties = if site.ties.is_empty() || !may_be_handed || !b.holds_task(t) { Set::EMPTY } else { site.ties };
+        let runs = if site.runs.is_empty() || !may_keep_a_run || !b.holds_run(t) { Set::EMPTY } else { site.runs };
         let deep = if runs.is_empty() || !b.holds_run_behind(t) { Set::EMPTY } else { runs };
         let top = self.union(ties, runs);
         if top.is_empty() {
@@ -968,7 +996,8 @@ impl<'a> Checker<'a> {
         let mut given = vec![t, fails];
         given.extend(self.pending[first..].iter().filter(|op| op.mode == Mode::Mut).map(|op| op.ty));
         let gives_task = given.iter().any(|t| Builder { p: self.p, props: &mut self.s.props }.holds_task(*t));
-        let gives_run = given.iter().any(|t| Builder { p: self.p, props: self.props_for(*t) }.holds_run(*t));
+        let told = |i: usize| if i < 2 { contract.tells.result } else { true };
+        let gives_run = given.iter().enumerate().any(|(i, t)| told(i) && Builder { p: self.p, props: self.props_for(*t) }.holds_run(*t));
         let mut site = self.site(callee, contract, needs, targs, first, exclusive, gives_task, gives_run);
         if links {
             self.link_through_values(e, callee, contract, first, &site);
@@ -1000,7 +1029,8 @@ impl<'a> Checker<'a> {
             let v = self.mask(v, t);
             ok = self.join(ok, v);
         }
-        ok = self.tied(ok, t, &site);
+        ok = self.tied(ok, t, &site, contract.tells.handles, contract.tells.result);
+        ok = self.without_what_none_gave(ok, t, contract);
         site.exclusive = false;
         if matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && self.is_iterator_next(self.callee) && matches!(self.pending[first].ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) {
             let v = self.pending[first].val;
@@ -1022,7 +1052,8 @@ impl<'a> Checker<'a> {
             if lends {
                 v.top = self.union(v.top, site.services);
             }
-            v = self.tied(v, fails, &site);
+            v = self.tied(v, fails, &site, contract.tells.handles, contract.tells.result);
+            v = self.without_what_none_gave(v, fails, contract);
             err = self.join(err, v);
         }
         if k & props::SHARED != 0 && k & props::O != 0 {
@@ -1109,7 +1140,7 @@ impl<'a> Checker<'a> {
                 } else {
                     c.gather_all(&sink, op.ty, &site, places)
                 };
-                c.tied(v, op.ty, &site)
+                c.tied(v, op.ty, &site, true, contract.tells.param(i - first))
             };
             let v = of(self, sink);
             let given = if pl.lent.is_empty() { Val::NONE } else { of(self, sink.map(|s| s & !own)) };
@@ -1643,14 +1674,16 @@ impl<'a> Checker<'a> {
         if self.is_written_in_c() {
             return;
         }
+        let untold = self.flow.is_some_and(|f| !f.tells.result);
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
             let mask = sink[slot] | shown;
-            if self.first_forbidden(set, mask, false).is_none() {
+            let may_leave = |c: &Self, t: u32| c.permitted(t, mask, false) && !(untold && c.is_tie_of_a_need(t) && c.s.tokens.is_tie_of_run(t));
+            if self.s.sets.get(set).iter().all(|t| may_leave(self, *t)) {
                 continue;
             }
             let seen = if slot == OWNED { None } else { self.all_it_views(out) };
-            if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !self.permitted(*t, mask, false) && !self.lies_where_none_is_viewed(*t, seen.as_deref())) {
+            if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !may_leave(self, *t) && !self.lies_where_none_is_viewed(*t, seen.as_deref())) {
                 return if failing { self.report_error_escape(t, slot, e) } else { self.report_result_escape(t, slot, e) };
             }
         }
@@ -1678,9 +1711,26 @@ impl<'a> Checker<'a> {
             }
         }
     }
+    fn note_owners(&mut self, into: u32, owned: Set) {
+        if owned.is_empty() {
+            return;
+        }
+        match self.owners_stored.iter().position(|o| o.0 == into) {
+            Some(k) => self.owners_stored[k].1 = self.union(self.owners_stored[k].1, owned),
+            None => self.owners_stored.push((into, owned)),
+        }
+    }
+    pub fn owners_that_need(&self, into: u32, sink: Sink) -> u32 {
+        let own = into as usize;
+        let from_itself = if own < flow::MAX_PARAMS { ((sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC) & source(own, DEEP) } else { 0 };
+        let owned = self.owners_stored.iter().find(|o| o.0 == into).map_or(Set::EMPTY, |o| o.1);
+        let needs = self.s.sets.get(owned).iter().filter(|t| !self.permitted(**t, sink[OWNED] | from_itself, false));
+        needs.filter_map(|t| self.source_bit(*t)).fold(0, |all, bit| all | bit)
+    }
     pub fn check_error_sources(&mut self, v: Val, e: ExprId) {
         let Some(sources) = self.flow.and_then(|f| f.sources(Origin::ERROR)).filter(|_| !self.is_written_in_c()) else { return };
         self.note_sources(Origin::ERROR, [v.top, v.deep]);
+        self.note_owners(Origin::ERROR, v.owned);
         if let Some(t) = self.unlisted([v.top, v.deep], sources) {
             self.report_unlisted(Origin::ERROR, t, self.result_span(e));
         }
@@ -1698,6 +1748,7 @@ impl<'a> Checker<'a> {
             None => v,
         };
         self.note_sources(Origin::RESULT, [v.top, v.deep]);
+        self.note_owners(Origin::RESULT, v.owned);
         if let Some(t) = self.unlisted([v.top, v.deep], sources) {
             self.report_unlisted(Origin::RESULT, t, self.result_span(e));
         }
@@ -1726,6 +1777,18 @@ impl<'a> Checker<'a> {
             self.check_made_with_handed(v.home, self.result_span(e));
         }
     }
+    fn is_tie_of_a_need(&self, t: u32) -> bool {
+        self.s.tokens.is_tie(t) && matches!(self.s.tokens.all[t as usize], Token::Caller { alloc: false })
+    }
+    fn may_keep(&self, t: u32, mask: Sources, own: usize, checked_at_the_end: bool, of_handler: bool) -> bool {
+        if !self.is_tie_of_a_need(t) {
+            return self.permitted(t, mask, false);
+        }
+        if checked_at_the_end && self.s.tokens.is_tie_of_run(t) {
+            return self.flow.is_some_and(|f| f.tells.param(own));
+        }
+        checked_at_the_end && !of_handler || self.permitted(t, mask, false)
+    }
     pub fn check_param_store(&mut self, l: LocalId, v: Val, span: Span) {
         let v = self.mask_for_param(v, l);
         let (sink, own, run) = match self.param_index(l) {
@@ -1747,11 +1810,13 @@ impl<'a> Checker<'a> {
             self.note_sources(own as u32, [v.top, v.deep]);
         }
         if !in_closure && let Some(sources) = self.flow.and_then(|f| f.sources(own as u32)) {
+            self.note_owners(own as u32, v.owned);
             if let Some(t) = self.unlisted([v.top, v.deep], sources | 1 << own) {
                 return self.report_stored(t, l, DEEP, span);
             }
         }
         let checked_at_the_end = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
+        let of_handler = !in_closure && self.is_handler_self(l);
         let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
         let home = if in_closure && self.props(self.b.locals[l].ty) & props::GROWS != 0 { self.alloc_region() } else { Set::EMPTY };
         let lies_at_home = self.s.sets.get(home).iter().copied().find(|t| !matches!(self.s.tokens.all[*t as usize], Token::Region { handler } if run.is_some_and(|r| self.born_since(handler.0, r))));
@@ -1759,7 +1824,7 @@ impl<'a> Checker<'a> {
             let forbidden = |t: &u32| {
                 let is_home = lies_at_home.is_some_and(|home| *t == home || is_owned && self.lies_with(*t, home));
                 !is_home && match run {
-                    None => !self.stays_in_its_type(*t, sink[DEEP]) && !self.permitted(*t, mask, false),
+                    None => !self.stays_in_its_type(*t, sink[DEEP]) && !self.may_keep(*t, mask, own, checked_at_the_end, of_handler),
                     Some(r) => !self.was_handed(*t, own, mask, r) && (self.is_of_a_closure_inside(*t, r) || !self.permitted_outside(*t, mask, r) && !self.permitted_in_callback(*t, mask, r) && !(checked_at_the_end && self.ends_with_run(*t, r))),
                 }
             };

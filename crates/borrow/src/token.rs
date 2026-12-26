@@ -54,6 +54,15 @@ pub struct Tokens {
     gone_ids: FxHashMap<Gone, u32>,
     pub paths: Vec<Path>,
     path_ids: FxHashMap<Path, u32>,
+    ties: FxHashMap<(u32, bool), u32>,
+    kinds: Vec<Tie>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tie {
+    None,
+    Handed,
+    Run,
 }
 
 const LENT: u8 = 1;
@@ -75,6 +84,33 @@ impl Tokens {
         self.gone_ids.clear();
         self.paths.clear();
         self.path_ids.clear();
+        self.ties.clear();
+        self.kinds.clear();
+    }
+    pub fn tie(&mut self, t: u32, of_run: bool) -> u32 {
+        if self.is_tie_of_run(t) || self.is_tie(t) && !of_run {
+            return t;
+        }
+        let next = self.all.len() as u32;
+        let id = *self.ties.entry((t, of_run)).or_insert(next);
+        if id == next {
+            self.all.push(self.all[t as usize]);
+            self.kinds.resize(next as usize + 1, Tie::None);
+            self.kinds[next as usize] = if of_run { Tie::Run } else { Tie::Handed };
+        }
+        id
+    }
+    #[inline]
+    pub fn is_tie(&self, t: u32) -> bool {
+        self.kinds.get(t as usize).is_some_and(|k| *k != Tie::None)
+    }
+    #[inline]
+    pub fn is_tie_of_run(&self, t: u32) -> bool {
+        self.kinds.get(t as usize) == Some(&Tie::Run)
+    }
+    #[inline]
+    pub fn has_ties(&self) -> bool {
+        !self.ties.is_empty()
     }
     pub fn new_root(&mut self) -> u32 {
         self.roots.push(0);

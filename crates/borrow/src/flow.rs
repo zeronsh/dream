@@ -104,6 +104,25 @@ pub struct Flow {
     pub reads: u32,
     pub unnamed: u32,
     pub from: Vec<Origin>,
+    pub tells: Tells,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Tells {
+    params: u64,
+    pub result: bool,
+    pub handles: bool,
+}
+impl Tells {
+    pub const ALL: Tells = Tells { params: !0, result: true, handles: true };
+    pub fn param(self, i: usize) -> bool {
+        i < 64 && self.params >> i & 1 != 0
+    }
+    pub fn of_contract(self, is_handler: bool) -> Tells {
+        Tells { params: self.params >> is_handler as u32, ..self }
+    }
+    fn of_handler(self) -> Tells {
+        Tells { params: self.params << 1, ..self }
+    }
 }
 impl Flow {
     pub fn sources(&self, into: u32) -> Option<u32> {
@@ -498,6 +517,9 @@ impl Builder<'_> {
     pub fn holds_task(&mut self, t: Ty) -> bool {
         self.props.of(self.p, t) & (props::CONFINED | props::SHARED | props::GENERIC) != 0
     }
+    fn is_handed(&mut self, t: Ty) -> bool {
+        self.props.of(self.p, t) & (props::CONFINED | props::SHARED) != 0
+    }
     fn gives_task(&mut self, sig: &FnSig) -> bool {
         self.holds_task(sig.ret) || sig.generator.is_some_and(|t| self.holds_task(t)) || sig.fails.iter().any(|t| self.holds_task(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && self.holds_task(q.ty))
     }
@@ -521,9 +543,95 @@ impl Builder<'_> {
         let mut told = self.props.within(generics.bounds.clone());
         given.any(|t| Builder { p: self.p, props: &mut told }.holds_run(t))
     }
-    fn gives_run(&mut self, sig: &FnSig) -> bool {
-        let changed = sig.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| q.ty);
-        self.any_holds_run([sig.ret].into_iter().chain(sig.generator).chain(sig.fails.iter().copied()).chain(changed), &sig.generics)
+    fn gives_run(&mut self, sig: &FnSig, tells: Tells) -> bool {
+        let changed = sig.params.iter().enumerate().filter(|(i, q)| q.mode == Mode::Mut && tells.param(*i)).map(|(_, q)| q.ty);
+        let given = [sig.ret].into_iter().chain(sig.generator).chain(sig.fails.iter().copied()).filter(|_| tells.result);
+        self.any_holds_run(given.chain(changed), &sig.generics)
+    }
+    pub fn tells(&mut self, contract: DefId) -> Tells {
+        let sig = self.p.sig(contract);
+        let changed = || sig.params.iter().enumerate().take(64).filter(|(_, q)| q.mode == Mode::Mut);
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        let given = || [sig.ret].into_iter().chain(sig.generator).chain(sig.fails.iter().copied());
+        let parent = self.p.defs[contract].parent;
+        let is_of_service = self.p.services.contains_key(&parent) && Some(parent) != alloc;
+        let asks = is_of_service || sig.needs.iter().any(|t| !matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc));
+        let result = !asks || given().any(|t| self.holds_run(t));
+        if !changed().any(|(_, q)| self.holds_run(q.ty)) && (!asks || !result) {
+            return Tells { params: 0, result, handles: result || given().any(|t| self.is_handed(t)) };
+        }
+        let is_method = self.p.traits.contains_key(&parent) || is_of_service && !self.p.is_std(parent);
+        let mut known = self.props.within(sig.generics.bounds.clone());
+        let mut b = Builder { p: self.p, props: &mut known };
+        let mut opens = None;
+        let mut told = |t: Ty, of_method: bool| {
+            let is_named = b.starts_tasks(t) || b.props.of(b.p, t) & props::TASKS_BEHIND != 0;
+            b.holds_run(t) && (is_named || if is_method { of_method } else { *opens.get_or_insert_with(|| b.gives_open(sig)) })
+        };
+        let params = changed().fold(0, |all, (i, q)| all | (told(q.ty, false) as u64) << i);
+        let result = !asks || given().any(|t| told(t, true));
+        Tells { params, result, handles: result || given().any(|t| self.is_handed(t)) }
+    }
+    pub fn is_closed(&mut self, def: DefId, sig: &FnSig) -> bool {
+        let parent = self.p.defs[def].parent;
+        let mut known = self.props.within(sig.generics.bounds.clone());
+        !self.p.traits.contains_key(&parent) && !self.p.services.contains_key(&parent) && !Builder { p: self.p, props: &mut known }.gives_open(sig)
+    }
+    pub fn holds_only_what_is_given(&mut self, t: Ty) -> bool {
+        self.props.of(self.p, t) & (props::TASKS | props::TASKS_BEHIND) == 0 && !leads_to_one(self.p, t, &|t| !matches!(t.kind(), TyKind::Param(..)))
+    }
+    fn gives_open(&mut self, sig: &FnSig) -> bool {
+        let p = self.p;
+        let alloc = p.lang.items.get(&sym::ALLOC).copied();
+        let asks = |needs: &[Ty]| needs.iter().any(|t| !matches!(t.kind(), TyKind::Service(d, _) if Some(d) == alloc));
+        let gives = |b: &mut Self, f: &FnTy| asks(f.needs) && ([f.ret].iter().chain(f.fails).any(|t| b.holds_run(*t)) || f.params.iter().any(|q| q.0 == Mode::Mut && b.holds_run(q.1)));
+        let mut called: Vec<Ty> = vec![];
+        let mut traits: Vec<DefId> = sig.generics.bounds.iter().map(|b| b.trait_.def).collect();
+        for q in &sig.params {
+            if callback_type(q.ty, &sig.generics).is_some_and(|f| gives(self, f)) {
+                return true;
+            }
+            let found = std::cell::RefCell::new((&mut called, &mut traits));
+            leads_to_one(p, q.ty, &|t| {
+                match t.kind() {
+                    TyKind::Fn(_) => found.borrow_mut().0.push(t),
+                    TyKind::Any(ts) => found.borrow_mut().1.extend(dream_sema::any::parts(ts).map(|x| x.0)),
+                    _ => {}
+                }
+                false
+            });
+        }
+        if called.iter().any(|t| matches!(t.kind(), TyKind::Fn(f) if gives(self, f))) {
+            return true;
+        }
+        let mut next = 0;
+        while let Some(d) = traits.get(next).copied() {
+            next += 1;
+            let Some(t) = p.traits.get(&d) else { continue };
+            for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)) {
+                if !traits.contains(&d) {
+                    traits.push(d);
+                }
+            }
+        }
+        let own = sig.needs.iter().filter_map(|s| if let TyKind::Service(d, _) = s.kind() { Some(d) } else { None }).filter(|d| !p.is_std(*d));
+        let of_services = own.filter_map(|d| p.services.get(&d)).flat_map(|s| &s.methods).map(|m| (m.1, true));
+        let of_traits = traits.iter().filter_map(|d| p.traits.get(d)).flat_map(|t| &t.methods).map(|m| (m.1, false));
+        of_services.chain(of_traits).any(|(m, is_service)| {
+            let Some(m) = p.fns.get(&m) else { return false };
+            let mut known = self.props.within(m.generics.bounds.clone());
+            let mut b = Builder { p, props: &mut known };
+            let mut lends = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::MutRef(x) if b.holds_run(x) || b.holds_run_behind(x)));
+            let items = match m.ret.kind() {
+                TyKind::Opaque(of, args) => p.opaque.get(&of).map(|o| o.item.subst(args)),
+                _ => m.generator,
+            };
+            let lends = lends(m.ret) || items.is_some_and(lends);
+            let gives = [m.ret].into_iter().chain(m.generator).chain(m.fails.iter().copied()).any(|t| b.holds_run(t));
+            let takes = m.params.iter().skip(m.has_self as usize).any(|q| q.mode != Mode::Read && b.holds_run(q.ty));
+            let keeps = takes && !is_service && (gives || m.params.iter().any(|q| q.mode == Mode::Mut));
+            lends || keeps || (is_service || asks(&m.needs)) && gives
+        })
     }
     fn ambient(&mut self, needs: &[Ty], gives_task: bool, gives_run: bool) -> Sources {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
@@ -539,10 +647,10 @@ impl Builder<'_> {
         })
     }
 
-    pub fn of_fn(&mut self, sig: &FnSig, from: &[Origin], handler: Option<&FnSig>, allocates: bool) -> Flow {
+    pub fn of_fn(&mut self, sig: &FnSig, from: &[Origin], handler: Option<&FnSig>, allocates: bool, tells: Tells) -> Flow {
         let mut params: Vec<(Mode, Ty)> = sig.params.iter().map(|q| (q.mode, q.ty)).collect();
         let gives_task = self.gives_task(sig);
-        let gives_run = self.gives_run(sig);
+        let gives_run = self.gives_run(sig, tells);
         let ambient = self.ambient(&sig.needs, gives_task, gives_run) | if self.needs_alloc(sig) { ALLOC } else { 0 };
         let mut kept = None;
         if let Some(h) = handler {
@@ -550,7 +658,7 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true, gives_run) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
+        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
         if let Some(kept) = kept {
             let mut owns = |t: Ty| self.props.of(self.p, t) & props::O != 0;
             let into = |s: &mut Sink| s[OWNED] |= kept & REGIONS;
@@ -642,11 +750,11 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, reads: 0, unnamed: 0, from: vec![] };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, reads: 0, unnamed: 0, from: vec![], tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, refs: 0, reads, unnamed: 0, from: vec![] };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, refs: 0, reads, unnamed: 0, from: vec![], tells: Tells::ALL };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -922,7 +1030,7 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, reads, unnamed, from: sig.from.clone() }
+        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), refs, reads, unnamed, from: sig.from.clone(), tells: Tells::ALL }
     }
 }
 
@@ -1233,11 +1341,13 @@ impl<'p> Flows<'p> {
             let handler = is_handler.then(|| p.sig(d));
             let allocates = p.lang.items.get(&sym::ALLOC) == Some(&p.defs[contract].parent);
             let mut builder = Builder { p, props };
-            let mut flow = builder.of_fn(p.sig(contract), &p.sig(d).from, handler, allocates);
+            let tells = builder.tells(contract);
+            let mut flow = builder.of_fn(p.sig(contract), &p.sig(d).from, handler, allocates, tells);
             if contract != d {
-                let own = builder.of_fn(p.sig(d), &p.sig(d).from, None, false);
+                let own = builder.of_fn(p.sig(d), &p.sig(d).from, None, false, tells);
                 (flow.fresh, flow.built) = (own.fresh, own.built);
             }
+            flow.tells = if is_handler { tells.of_handler() } else { tells };
             Box::new(flow)
         })
     }

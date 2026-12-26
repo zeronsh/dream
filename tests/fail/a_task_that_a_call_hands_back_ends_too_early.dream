@@ -1,0 +1,123 @@
+use std.task.{Task, TaskIo}
+
+service Log {
+    fn put(n: i32)
+}
+
+struct Sum { all: Vec<i32> }
+
+impl Log for Sum {
+    fn put(self, n: i32) {}
+}
+
+fn started() -> Task<(), never>
+    needs Io, Log
+{
+    Io.spawn(|| Log.put(4))
+}
+
+trait Makes<T> {
+    fn make(self) -> T
+        needs Io, Log
+}
+
+impl Makes<Task<(), never>> for i32 {
+    fn make(self) -> Task<(), never>
+        needs Io, Log
+    {
+        started()
+    }
+}
+
+fn made<T, M: Makes<T>>(m: M) -> Option<T>
+    needs Io, Log
+{
+    Some(m.make())
+}
+
+fn called<T>(f: fn() -> T) -> T
+    needs Io, Log
+{
+    f()
+}
+
+fn told<T>(move x: T) -> T
+    needs Io, Log
+{
+    x
+}
+
+fn of_a_trait(mut out: Vec<Task<(), never>>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    if made(1i32) is Some(t) { out.push(move t) }
+}
+
+fn of_a_callback(mut out: Vec<Task<(), never>>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    out.push(called(|| started()))
+}
+
+fn of_the_caller(mut out: Vec<Task<(), never>>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    out.push(told(started()))
+}
+
+trait Chain {
+    fn with(move self, move t: Task<(), never>) -> Self
+        needs Alloc
+}
+
+struct Kept { all: Vec<Task<(), never>> }
+
+impl Chain for Kept {
+    fn with(move self, move t: Task<(), never>) -> Kept
+        needs Alloc
+    {
+        var kept = move self
+        kept.all.push(move t)
+        kept
+    }
+}
+
+fn longer<C: Chain>(move c: C) -> C
+    needs Io, Log, Alloc
+{
+    (move c).with(started())
+}
+
+fn of_a_chain(mut out: Vec<Task<(), never>>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    let Kept { all } = longer(Kept { all: [] })
+    for t in move all { out.push(move t) }
+}
+
+@overlapping
+fn waited<T>(f: once fn() -> T) -> T
+    needs Io
+{
+    Io.wait(Io.spawn(f))
+}
+
+fn of_a_task(mut out: Vec<Task<(), never>>)
+    needs Io, Alloc
+{
+    provide Log = Sum { all: [1] }
+    out.push(waited(|| started()))
+}
+
+fn under_an_own_io(mut out: Vec<Task<i32, never>>)
+    needs Alloc
+{
+    provide Io = TaskIo.new()
+    out.push(waited(|| Io.spawn(|| 1)))
+}
+
+fn main() {}

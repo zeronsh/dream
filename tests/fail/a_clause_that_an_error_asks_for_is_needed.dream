@@ -1,0 +1,29 @@
+use std.sync.Confined
+
+struct Buffer { at: usize, thread: Confined = Confined {} }
+struct Gpu { core: Vec<u8>, thread: Confined = Confined {} }
+
+struct Work { gpu: view Gpu, n: i32 }
+
+fn begin(gpu: Gpu) -> Work from gpu { Work { gpu, n: 0 } }
+
+fn work(mut w: Work, mut all: Vec<Buffer>) {
+    w.n += 1
+    all.clear()
+}
+
+fn beside(gpu: Gpu, mut all: Vec<Buffer> from gpu) {
+    var second = begin(gpu)
+    work(mut second, mut all)
+}
+
+fn beside_unsaid(gpu: Gpu, mut all: Vec<Buffer>) {
+    var second = begin(gpu)
+    work(mut second, mut all)
+}
+
+fn keeps_nothing(gpu: Gpu, mut all: Vec<Buffer> from gpu) {
+    if gpu.core.len > 1 { all.clear() }
+}
+
+fn main() {}

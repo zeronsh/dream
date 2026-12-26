@@ -1,0 +1,17 @@
+error[E0505]: this stores a view from `gpu` in `all`, which the caller keeps
+  --> tests/fail/a_clause_that_an_error_asks_for_is_needed.dream:22:5
+   |
+22 |     work(mut second, mut all)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from gpu` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn beside_unsaid(gpu: Gpu, mut all: Vec<Buffer> from gpu) {
+
+warning[W0523]: nothing stores in `all` a view of `gpu`
+  --> tests/fail/a_clause_that_an_error_asks_for_is_needed.dream:25:49
+   |
+25 | fn keeps_nothing(gpu: Gpu, mut all: Vec<Buffer> from gpu) {
+   |                                                 ^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn keeps_nothing(gpu: Gpu, mut all: Vec<Buffer>) {
+
+1 error, 1 warning; `dream explain E0505` tells more

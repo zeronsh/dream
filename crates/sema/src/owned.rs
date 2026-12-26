@@ -181,8 +181,23 @@ pub fn explain(p: &Program, env: &[Bound], t: Ty, want: DefId, d: Diag) -> Diag 
     d.note(if path.is_empty() { format!("{what}{instead}") } else { format!("{what}, held by {}{instead}", path.join(", in ")) })
 }
 
+pub fn refused(p: &Program, def: DefId, generics: &Generics, t: Ty) -> Option<String> {
+    let shown = p.ty_str(t);
+    let borrows = |t: Ty| Search { p, env: &[], seen: FxHashSet::default(), certain: true }.borrow_in(t).is_some_and(|b| !matches!(b.why, Why::Unknown | Why::TooLarge));
+    let own = generics.bounds.iter().filter(|b| b.ty == t && !p.is_std(b.trait_.def)).map(|b| b.trait_.def);
+    let kept_out = own.filter_map(|d| Some((d, p.impls_of_trait.get(&d)?))).find_map(|(d, all)| all.iter().map(|i| p.impls[i].ty).find(|t| borrows(*t)).map(|t| (t, d)));
+    if let Some((by, of)) = kept_out {
+        return Some(format!("the bound `Owned` would refuse `{}`, which implements `{}` and borrows", p.ty_str(by), p.defs[of].name));
+    }
+    let is_open_to_others = p.main.is_none() && p.mains.is_empty() && p.defs[def].is_pub;
+    is_open_to_others.then(|| format!("`{}` is public: `{shown}: Owned` would also refuse types of other packages that borrow", p.defs[def].name))
+}
+
 pub fn with_bound(p: &Program, def: DefId, generics: &Generics, t: Ty, bound: &str, d: Diag) -> Diag {
     let TyKind::Param(i, name) = t.kind() else { return d };
+    if bound == "Owned" && let Some(why) = refused(p, def, generics, t) {
+        return d.note(why);
+    }
     let is_promised_elsewhere = i >= generics.parent_count && p.impls.get(&p.defs[def].parent).is_some_and(|im| im.of != ImplOf::Inherent);
     match generics.params.get(i as usize) {
         Some(q) if matches!(q.kind, GenericKind::Type) && name != sym::SELF_TYPE && q.at.0 != Span::NONE && !is_promised_elsewhere => {
