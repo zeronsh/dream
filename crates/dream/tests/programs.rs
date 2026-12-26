@@ -221,7 +221,8 @@ fn programs_and_std_run_on(machine: &Emulated) {
                 match &expected {
                     Ok(e) => compare(&what, &run(&e.args.iter().map(String::as_str).collect::<Vec<_>>(), &e.stdin), e),
                     Err(_) => {
-                        let ran = run(&[], "");
+                        let names = tests_that_can_run(path);
+                        let ran = run(&names.iter().map(String::as_str).collect::<Vec<_>>(), "");
                         if ran.exit == 0 { Ok(()) } else { Err(format!("{what}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
                     }
                 }
@@ -463,12 +464,13 @@ fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     let modes = modes(&["--debug", "--release"]);
     let release_tries_all = modes.iter().any(|m| m == "--release") && FEW_WORLDS_IN_DEBUG.iter().any(|p| path.ends_with(p));
+    let names = tests_that_can_run(path);
     for mode in &modes {
         let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
         let proven = proven(relative);
         let cache = proven.iter().map(|p| p.cache.as_str());
         let fewer = (release_tries_all && mode == "--debug").then_some("--seeds=50");
-        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).collect::<Vec<_>>());
+        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).chain(names.iter().map(String::as_str)).collect::<Vec<_>>());
         drop(proven);
         let _ = std::fs::remove_file(&output);
         if ran.stderr.contains(UNFINISHED) {

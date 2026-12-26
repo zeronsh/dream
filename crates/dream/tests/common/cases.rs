@@ -92,6 +92,37 @@ fn answer_of_a_closed_port() -> Option<i32> {
     })
 }
 
+const READ_AFTER_THE_OTHER_END_IS_CLOSED: [(&str, &str); 2] = [("tests/packages/cores_http.dream", "secured sockets that are read on one core and written on another"), ("tests/packages/serving.dream", "a file as the body of an answer")];
+
+fn closed_sockets_are_cut_off() -> bool {
+    use std::io::{ErrorKind, Write};
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let look = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut reader = std::net::TcpStream::connect(listener.local_addr()?)?;
+        let mut writer = listener.accept()?.0;
+        writer.set_nonblocking(true)?;
+        while writer.write(&[0; 1 << 16]).is_ok() {}
+        drop(writer);
+        reader.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        std::io::copy(&mut reader, &mut std::io::sink())
+    };
+    *ANSWER.get_or_init(|| look().is_err_and(|e: std::io::Error| matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)))
+}
+
+pub fn tests_that_can_run(module: &Path) -> Vec<String> {
+    let Some((name, left_out)) = READ_AFTER_THE_OTHER_END_IS_CLOSED.iter().find(|(name, _)| module == repository().join(name)) else { return vec![] };
+    let text = std::fs::read_to_string(module).unwrap();
+    let named = |l: &str| Some(l.strip_prefix("test \"")?.rsplit_once('"')?.0.to_owned());
+    let (left, others): (Vec<String>, Vec<String>) = text.lines().filter_map(named).partition(|t| t == left_out);
+    assert!(left.len() == 1 && others.iter().all(|t| !left_out.contains(&**t)), "{name} has no test \"{left_out}\", or others whose names are in it");
+    if !closed_sockets_are_cut_off() {
+        return vec![];
+    }
+    skipped(&format!("{name}: \"{left_out}\""), "this machine drops what a closed socket still has to send (a rule of its packet filter does), so who reads waits for ever");
+    others
+}
+
 pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     execute_with(program, args, stdin, |_| ())
 }

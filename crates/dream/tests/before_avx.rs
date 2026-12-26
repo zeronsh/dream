@@ -44,7 +44,7 @@ fn run_before_avx(what: &str, jobs: Vec<PathBuf>, mode: &str) {
             return Verdict::Passed;
         }
         let newer = if is_read { newer_instructions(&output) } else { vec![] };
-        let e = expected.unwrap_or_default();
+        let e = expected.unwrap_or_else(|| Expectation { args: tests_that_can_run(path), ..Default::default() });
         let ran = lacks(&output).is_none().then(|| {
             let args = e.args.iter().map(String::as_str);
             if is_emulated && !RUN_WITHOUT_THE_EMULATOR.iter().any(|name| path.ends_with(name)) {
