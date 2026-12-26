@@ -2,6 +2,7 @@
 mod tests {
     use crate::modules::{Loaded, Loader};
     use dream_base::par::par_for;
+    use dream_thir::Program;
     use std::path::{Path, PathBuf};
 
     fn programs() -> Vec<PathBuf> {
@@ -15,26 +16,51 @@ mod tests {
         found
     }
 
-    fn load(file: &Path) -> Loaded {
-        let mut loader = Loader::new(file.parent().unwrap(), None, Loaded::default());
-        loader.load(&[(file.into(), "main".into())], &[]).unwrap();
+    const TOGETHER: usize = 24;
+
+    fn load(files: &[PathBuf]) -> Loaded {
+        let mut loader = Loader::new(files[0].parent().unwrap(), None, Loaded::default());
+        let named: Vec<(PathBuf, String)> = files.iter().enumerate().map(|(i, f)| (f.clone(), format!("p{i}"))).collect();
+        loader.load(&named, &[]).unwrap();
         let Loaded { asts, sources, .. } = &mut loader.loaded;
         assert!(dream_expand::expand(asts, sources).is_empty());
         loader.loaded
     }
 
+    fn compare(files: &[PathBuf]) {
+        let loaded = load(files);
+        let (program, diags) = dream_sema::check(&loaded.asts, &loaded.sources, dream_sema::Options { check_all: true, ..Default::default() });
+        if !diags.is_empty() {
+            assert!(files.len() > 1, "{}: {}", files[0].display(), diags[0].msg);
+            let (some, others) = files.split_at(files.len() / 2);
+            return [some, others].into_iter().for_each(compare);
+        }
+        let (session, _) = dream_sema::Session::new(&loaded.asts, &loaded.sources);
+        for (i, file) in files.iter().enumerate() {
+            let module = format!("p{i}");
+            let name = format!("{module}.main");
+            let main = program.fns.keys().copied().find(|d| program.path(*d) == name);
+            assert!(main.is_some(), "{}", file.display());
+            let of_this = |p: &Program| {
+                let mut p = p.clone();
+                crate::programs::narrow(&mut p, main, &[module.clone()].into_iter().collect());
+                p
+            };
+            let mut sources = loaded.sources.clone();
+            let is_other = |m: &str| m != module && !m.starts_with("std.") && m != "std";
+            sources.files.iter_mut().filter(|f| is_other(&f.module)).for_each(|f| f.path = PathBuf::new());
+            let (eager, untested) = dream_lower::lower(&of_this(&program), &sources, Default::default());
+            let (late, diags) = dream_lower::lower_with(&of_this(session.program()), &session, &sources, Default::default());
+            assert!(diags.len() == untested.len() && diags.iter().all(|d| d.code == "E0900"), "{}: {untested:?} {diags:?}", file.display());
+            assert!(eager.to_string() == late.to_string(), "{}", file.display());
+        }
+    }
+
     #[test]
     fn checking_on_demand_lowers_to_the_same_program() {
         let programs = programs();
-        par_for(programs.len(), 1, |i| {
-            let loaded = load(&programs[i]);
-            let (program, diags) = dream_sema::check(&loaded.asts, &loaded.sources, Default::default());
-            assert!(diags.is_empty(), "{}", programs[i].display());
-            let (eager, untested) = dream_lower::lower(&program, &loaded.sources, Default::default());
-            let (session, _) = dream_sema::Session::new(&loaded.asts, &loaded.sources);
-            let (late, diags) = dream_lower::lower_with(session.program(), &session, &loaded.sources, Default::default());
-            assert!(diags.len() == untested.len() && diags.iter().all(|d| d.code == "E0900"), "{}", programs[i].display());
-            assert!(eager.to_string() == late.to_string(), "{}", programs[i].display());
-        });
+        let groups: Vec<&[PathBuf]> = programs.chunk_by(|a, b| a.parent() == b.parent()).flat_map(|of| of.chunks(TOGETHER)).collect();
+        par_for(groups.len(), 1, |i| compare(groups[i]));
+        assert!(programs.len() > 700, "{}", programs.len());
     }
 }
