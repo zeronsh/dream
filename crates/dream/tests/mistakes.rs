@@ -10,6 +10,7 @@ struct Mistake {
     file: &'static str,
     tests: &'static str,
     seeds: u32,
+    found: (&'static str, Option<u32>),
     changes: &'static [(&'static str, &'static str)],
 }
 
@@ -19,6 +20,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(0)),
         changes: &[("Fs.sync_data(self.log) catch", "Fs.size(self.log) catch")],
     },
     Mistake {
@@ -26,6 +28,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(0)),
         changes: &[("try Fs.sync_folder(folder)", "try Fs.create_dir(\"db/x\")\n    Fs.remove_dir(\"db/x\") else {}"), ("        Fs.sync_folder(folder)?\n", "")],
     },
     Mistake {
@@ -33,6 +36,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(1)),
         changes: &[(
             "Fs.replace(segment_path(self.folder, id), bytes)?",
             "let path = segment_path(self.folder, id)\n        let file = Fs.open(\"{path}.fresh\", Write)?\n        defer Fs.close(move file)\n        Fs.write_all(file, bytes)?\n        Fs.sync(file)?\n        Fs.rename(\"{path}.fresh\", path)?",
@@ -43,6 +47,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(1)),
         changes: &[(
             "Fs.replace(segment_path(self.folder, id), bytes)?",
             "let path = segment_path(self.folder, id)\n        Fs.save(\"{path}.fresh\", bytes)?\n        Fs.rename(\"{path}.fresh\", path)?\n        Fs.sync_folder(self.folder)?",
@@ -53,6 +58,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("every damaged byte is noticed", None),
         changes: &[("if crc32c(bytes[at + 4..end]) != get_u32(bytes, at) { fail BadChecksum { at } }", "")],
     },
     Mistake {
@@ -60,6 +66,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("what was synced survives when the program is stopped or the power fails", Some(0)),
         changes: &[("        self.sync()?\n        let id = take_id", "        let id = take_id")],
     },
     Mistake {
@@ -67,6 +74,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(57)),
         changes: &[("let first = first_segment(folder, ids)?", "let first = 0u32")],
     },
     Mistake {
@@ -74,6 +82,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 200_000,
+        found: ("what was synced survives when the program is stopped or the power fails", Some(14511)),
         changes: &[("        Fs.sync_folder(folder)?\n", "")],
     },
     Mistake {
@@ -81,6 +90,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(2)),
         changes: &[("e => { self.broken = Some(e); fail Io(e) }", "e => fail Io(e)")],
     },
     Mistake {
@@ -88,6 +98,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/kv/store.dream",
         tests: "examples/kv/store.dream",
         seeds: 1000,
+        found: ("nothing is confirmed after a sync that failed", Some(7)),
         changes: &[("        kept?\n", "        kept else {}\n")],
     },
     Mistake {
@@ -95,6 +106,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(0)),
         changes: &[("Fs.write_synced(self.journal, [self.unsaved.bytes()])?", "Fs.write_all(self.journal, self.unsaved.bytes())?")],
     },
     Mistake {
@@ -102,6 +114,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(54)),
         changes: &[("self.nodes.len / 2 + 1", "self.nodes.len / 2")],
     },
     Mistake {
@@ -109,6 +122,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(0)),
         changes: &[("let is_free = self.vote is None || self.vote == Some(who)", "let is_free = true")],
     },
     Mistake {
@@ -116,6 +130,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 20_000,
+        found: ("what was accepted stays, once and in one order on every node", Some(105)),
         changes: &[("if self.vote is None { self.promise(term, Some(who)) }", "self.vote = Some(who)")],
     },
     Mistake {
@@ -123,6 +138,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(0)),
         changes: &[("|| !is_newer ", "")],
     },
     Mistake {
@@ -130,6 +146,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(1)),
         changes: &[("|| after > 0 && self.log[after - 1].term != after_term", "")],
     },
     Mistake {
@@ -137,6 +154,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(2)),
         changes: &[("if at >= self.log.len || self.log[at].term != entry.term {", "if true {")],
     },
     Mistake {
@@ -144,6 +162,7 @@ const MISTAKES: &[Mistake] = &[
         file: "examples/quorum/main.dream",
         tests: "examples/quorum/main.dream",
         seeds: 1000,
+        found: ("what was accepted stays, once and in one order on every node", Some(0)),
         changes: &[("if self.log.iter().any(|e| e.number == number) { return }", "")],
     },
     Mistake {
@@ -151,6 +170,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 1000,
+        found: ("a full disk loses nothing that was answered", Some(0)),
         changes: &[("    aside(b, || Fs.write_synced(file, parts, Some(position))?)?", "    var at = position\n    for part in parts {\n        write_at(b, fd, at, part)?\n        at += part.len as u64\n    }")],
     },
     Mistake {
@@ -158,6 +178,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream comes",
         seeds: 20_000,
+        found: ("what was not there after a start never comes back", Some(588)),
         changes: &[("    addr_of(b.place().is_in_doubt).store(true)\n", "")],
     },
     Mistake {
@@ -165,6 +186,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream comes",
         seeds: 50_000,
+        found: ("what was not there after a start never comes back", Some(1411)),
         changes: &[("blank[..min(memory.len -| (PAGE + upto), HEAD)]", "blank[..0]")],
     },
     Mistake {
@@ -172,6 +194,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream comes",
         seeds: 400_000,
+        found: ("what was not there after a start never comes back", Some(67380)),
         changes: &[("    blank_out(b, segment.fd, PAGE as u64, got)?\n", "")],
     },
     Mistake {
@@ -179,6 +202,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
+        found: ("what an actor answered survives every power failure", Some(80)),
         changes: &[("    if page.read<u64>(NOTE + 16) != into.turn { return }\n", "")],
     },
     Mistake {
@@ -186,6 +210,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream missing",
         seeds: 200,
+        found: ("a part of the log that is missing is an error at the start", Some(6)),
         changes: &[("    note_in_the_part_before(b, folder)?\n", "")],
     },
     Mistake {
@@ -193,6 +218,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors_change.dream older",
         seeds: 200_000,
+        found: ("a program reads what an older one wrote", Some(56024)),
         changes: &[("last.peek().start != place || last.peek().version != b.peek().version", "last.peek().start != place"), ("    write_title(b, bytes)?\n    note_in_the_part_before(b, folder)?", "    addr_of(segment_at(b, b.peek().count - 1).place().version).store(b.peek().version)\n    write_title(b, bytes)?\n    note_in_the_part_before(b, folder)?")],
     },
     Mistake {
@@ -200,6 +226,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream full",
         seeds: 200_000,
+        found: ("a full disk loses nothing that was answered", Some(6363)),
         changes: &[("        addr_of(card_at(c).place().alarm).store(0)\n", "")],
     },
     Mistake {
@@ -207,6 +234,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 20000,
+        found: ("a full disk loses nothing that was answered", Some(8)),
         changes: &[("        sync_folder(b, folder) catch {\n            e => {\n                close(b, segment.fd)\n                fail e\n            }\n        }\n", "")],
     },
     Mistake {
@@ -214,6 +242,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 20000,
+        found: ("failing writes and syncs lose nothing that was answered", Some(1)),
         changes: &[("        at += part\n    }\n    sync_folder(b, folder)?\n", "        at += part\n    }\n")],
     },
     Mistake {
@@ -221,6 +250,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
+        found: ("damage in the middle of a log is an error at the start", None),
         changes: &[("whole(head.len as usize) <= len && head.sum == sum_of(b.peek().secret, place, at)", "whole(head.len as usize) <= len")],
     },
     Mistake {
@@ -228,6 +258,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
+        found: ("a full disk loses nothing that was answered", Some(5)),
         changes: &[("    addr_of(b.place().begins).store(true)\n    addr_of(b.place().is_in", "    addr_of(b.place().is_in")],
     },
     Mistake {
@@ -235,6 +266,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
+        found: ("a full disk loses nothing that was answered", Some(0)),
         changes: &[("        call_every(line.peek(), Some(error))\n", "        call_every(line.peek(), None)\n")],
     },
     Mistake {
@@ -560,13 +592,16 @@ fn copy_with(mistake: &Mistake, to: &Path) {
 
 fn seeds_until_found(mistake: &Mistake, folder: &Path) -> Result<u32, String> {
     copy_with(mistake, folder);
+    if let Some(seed) = found_as_before(mistake, folder) {
+        return Ok(seed);
+    }
     let few = 200.min(mistake.seeds);
     try_seeds(mistake, folder, few).or_else(|_| try_seeds(mistake, folder, mistake.seeds))
 }
 
-fn try_seeds(mistake: &Mistake, folder: &Path, count: u32) -> Result<u32, String> {
+fn test(mistake: &Mistake, folder: &Path, how: &[&str], only: Option<&str>) -> String {
     let mut test = Command::new(env!("CARGO_BIN_EXE_dream"));
-    let (file, only) = mistake.tests.split_once(' ').map_or((mistake.tests, None), |(file, word)| (file, Some(word)));
+    let file = mistake.tests.split(' ').next().unwrap();
     let tests = if mistake.file.starts_with("std/") {
         test.env("DREAM_STD", folder);
         repository().join(file)
@@ -576,8 +611,20 @@ fn try_seeds(mistake: &Mistake, folder: &Path, count: u32) -> Result<u32, String
     } else {
         folder.join(Path::new(file).file_name().unwrap())
     };
-    let ran = test.args(["test", "--seeds", &count.to_string(), tests.to_str().unwrap(), "-o", folder.join("tests").to_str().unwrap()]).args(only).output().unwrap();
-    let said = String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned();
+    let ran = test.arg("test").args(how).args([tests.to_str().unwrap(), "-o", folder.join("tests").to_str().unwrap()]).args(only).output().unwrap();
+    String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned()
+}
+
+fn found_as_before(mistake: &Mistake, folder: &Path) -> Option<u32> {
+    let (name, seed) = mistake.found;
+    assert!(seed.is_none_or(|seed| seed < mistake.seeds), "{}", mistake.name);
+    let how = seed.map(|seed| ["--seed".to_owned(), seed.to_string()]);
+    let said = test(mistake, folder, &how.iter().flatten().map(String::as_str).collect::<Vec<_>>(), Some(name));
+    said.lines().any(|l| l.strip_prefix("FAILED ") == Some(name)).then(|| seed.map_or(1, |seed| seed + 1))
+}
+
+fn try_seeds(mistake: &Mistake, folder: &Path, count: u32) -> Result<u32, String> {
+    let said = test(mistake, folder, &["--seeds", &count.to_string()], mistake.tests.split_once(' ').map(|t| t.1));
     let seeds = said.lines().filter_map(|l| l.strip_prefix("seed ")?.split_once(" of ")?.0.parse::<u32>().ok());
     let without_seed = said.lines().any(|l| l.starts_with("FAILED")).then_some(0);
     seeds.min().or(without_seed).map(|seed| seed + 1).ok_or_else(|| format!("{}: not found in {count} seeds\n{said}", mistake.name))
@@ -588,10 +635,12 @@ fn find_all(folder: &str) {
     let scratch = std::env::temp_dir().join(format!("dream-mistakes-{folder}-{}", std::process::id()));
     let (next, results) = (AtomicUsize::new(0), Mutex::new(vec![None; mistakes.len()]));
     std::thread::scope(|threads| {
-        for _ in 0..4 {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             threads.spawn(|| {
                 while let Some((i, mistake)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, *mistakes.get(i)?))) {
-                    let found = seeds_until_found(mistake, &scratch.join(i.to_string()));
+                    let folder = scratch.join(i.to_string());
+                    let found = seeds_until_found(mistake, &folder);
+                    _ = std::fs::remove_dir_all(&folder);
                     results.lock().unwrap()[i] = Some(found);
                 }
             });
