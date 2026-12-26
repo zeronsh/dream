@@ -123,7 +123,7 @@ error[E0519]: the handler of `Shelf` may keep memory from here, but it was provi
     |                     -------------------------- the handler is provided here
 124 |     give(k)
     |     ^^^^^^^
-    = what is moved into a method of `Shelf` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or go on with a copy
+    = what is moved into a method of `Shelf` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or let the method take it without `move` and copy it
 
 error[E0519]: this callback hands out memory of another `Alloc` than the one it is handed: it is from the `Alloc` around the current one
    --> tests/fail/a_value_that_holds_a_callback_of_another_alloc.dream:130:25

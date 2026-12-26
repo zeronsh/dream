@@ -3,7 +3,7 @@ error[E0520]: this puts memory of this `provide` block in a `Channel<String>`, w
    |
 23 |         give_e(1, |move s| ch.send(move s)?)?
    |                            ^^^^^^^^^^^^^^^
-   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
 
 error[E0502]: `all` points into memory that no longer exists
   --> tests/fail/given_values_and_other_allocs.dream:39:24

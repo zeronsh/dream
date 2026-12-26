@@ -80,21 +80,21 @@ error[E0520]: this puts memory of this `provide` block in a `Locked`, where it c
     |
 117 |     a.pass()
     |     ^^^^^^^^
-    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
 
 error[E0520]: this puts memory of this `provide` block in a `Locked`, where it could be read after it ends
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:118:5
     |
 118 |     locked(mut a)
     |     ^^^^^^^^^^^^^
-    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
 
 error[E0520]: this puts memory of this `provide` block in a `Locked`, where it could be read after it ends
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:119:5
     |
 119 |     lent(mut a)
     |     ^^^^^^^^^^^
-    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:120:5
@@ -108,7 +108,7 @@ error[E0520]: this puts memory of this `provide` block in a `Known`, where it co
     |
 121 |     lent(mut Known { o })
     |     ^^^^^^^^^^^^^^^^^^^^^
-    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:123:5

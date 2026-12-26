@@ -8,7 +8,7 @@ error[E0519]: the handler of `Keep` may keep memory from here, but it was provid
    |                         -------- the current `Alloc`
 54 |         provide Named = Next { name: "a".to_string() }
    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = what is moved into a method of `Keep` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or go on with a copy
+   = what is moved into a method of `Keep` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or let the method take it without `move` and copy it
 
 error[E0519]: this handler of `Named` would grow or free its memory with the current `Alloc`, but it is from the `Alloc` around the current one
   --> tests/fail/handlers_beside_what_another_keeps.dream:65:25
