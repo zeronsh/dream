@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -13,6 +14,16 @@ enum Counts {
 pub struct Compiler {
     path: PathBuf,
     counts: Counts,
+    place: PathBuf,
+    _place_is_taken: File,
+}
+
+fn a_place_nobody_uses(name: &Path) -> (PathBuf, File) {
+    let try_it = |n: usize| {
+        let taken = File::create(name.with_extension(format!("{n}.taken"))).unwrap();
+        taken.try_lock().ok().map(|()| (name.with_extension(n.to_string()), taken))
+    };
+    (0..).find_map(try_it).unwrap()
 }
 
 fn has_valgrind() -> bool {
@@ -27,8 +38,9 @@ impl Compiler {
             _ if has_valgrind() => Counts::Valgrind,
             _ => panic!("nothing counts the work of the compiler here: `sysctl kernel.perf_event_paranoid=1` allows it to the processor, the package `valgrind` does it without"),
         };
-        let _ = std::fs::remove_dir_all(place);
-        std::fs::create_dir_all(place).unwrap();
+        let (place, taken) = a_place_nobody_uses(place);
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
         let program = place.join("nothing.dream");
         std::fs::write(&program, "fn main() {}\n").unwrap();
         let prepared = |compiler: Compiler| {
@@ -36,13 +48,21 @@ impl Compiler {
             assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
             compiler
         };
-        let compiler = prepared(Compiler { path: path.to_owned(), counts: if counts == Counts::Valgrind { Counts::Nothing } else { counts } });
+        let compiler = prepared(Compiler { path: path.to_owned(), counts: if counts == Counts::Valgrind { Counts::Nothing } else { counts }, place: place.clone(), _place_is_taken: taken });
         if counts != Counts::Valgrind {
             return compiler;
         }
         let own = place.join("dream");
         std::fs::copy(path, &own).unwrap();
-        prepared(Compiler { path: own, counts })
+        prepared(Compiler { path: own, counts, ..compiler })
+    }
+
+    pub fn place(&self) -> &Path {
+        &self.place
+    }
+
+    pub fn loads_a_state_in_parts(&self) -> bool {
+        self.counts != Counts::Valgrind && super::instructions::memory_can_be_filled_on_demand()
     }
 
     fn command(&self, how: &[&str], args: &[&str]) -> Command {

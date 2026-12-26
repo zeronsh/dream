@@ -99,7 +99,7 @@ fn compiler() -> &'static measured::Compiler {
 }
 
 fn build(name: &str) -> Spent {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget");
+    let directory = compiler().place().join("built");
     std::fs::create_dir_all(&directory).unwrap();
     let (source, program) = (source(name, &directory), directory.join(name));
     let args = ["build", "-O", "--target=x86_64-linux", "-j1", "--no-cache", "-o", program.to_str().unwrap(), source.to_str().unwrap()];
@@ -136,16 +136,17 @@ struct Edited {
     mode: &'static str,
     cold: u64,
     after_an_edit: u64,
+    with_the_whole_state: u64,
 }
 
 const EDITED: [Edited; 7] = [
-    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_200 },
-    Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_800 },
-    Edited { name: "dgrep", mode: "--debug", cold: 2_155_000, after_an_edit: 45_000 },
-    Edited { name: "dgrep", mode: "--release", cold: 17_350_000, after_an_edit: 340_000 },
-    Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 30_000 },
-    Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 352_000 },
-    Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 9_000 },
+    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_200, with_the_whole_state: 3_520 },
+    Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_800, with_the_whole_state: 6_900 },
+    Edited { name: "dgrep", mode: "--debug", cold: 2_155_000, after_an_edit: 45_000, with_the_whole_state: 74_000 },
+    Edited { name: "dgrep", mode: "--release", cold: 17_350_000, after_an_edit: 340_000, with_the_whole_state: 346_000 },
+    Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 30_000, with_the_whole_state: 91_500 },
+    Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 352_000, with_the_whole_state: 406_000 },
+    Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 9_000, with_the_whole_state: 10_300 },
 ];
 
 fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {
@@ -195,7 +196,7 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
 fn builds_and_builds_after_an_edit_stay_within_their_budget() {
     let measured = par_map(EDITED.len(), 1, |i| {
         let row = &EDITED[i];
-        let at = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("budget-edited-{i}"));
+        let at = compiler().place().join(format!("edited-{i}"));
         let (file, text, edit) = edited_program(row.name, &at);
         let [main, output, store] = [at.join("main.dream"), at.join("program"), at.join("store")].map(|p| p.to_str().unwrap().to_owned());
         let args = |cache: &'static str| ["build".to_string(), row.mode.into(), "--target=x86_64-linux".into(), "-j1".into(), format!("{cache}{}", if cache.ends_with('=') { &store } else { "" }), "-o".into(), output.clone(), main.clone()];
@@ -215,12 +216,17 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
         });
         (cold, edited)
     });
-    let mut table = format!("{:<28} {:>21} {:>21}\n", "thousands: used / allowed", "cold", "after an edit");
+    let in_parts = compiler().loads_a_state_in_parts();
+    if !in_parts {
+        println!("NOT IN PARTS: valgrind or this system has no userfaultfd, so a build after an edit unpacks all of the last state and not only what it reads: it has a limit of its own");
+    }
+    let mut table = format!("{:<28} {:>21} {:>21}\n", "thousands: used / allowed", "cold", if in_parts { "after an edit" } else { "with the whole state" });
     let mut is_over = false;
     for (row, (cold, edited)) in EDITED.iter().zip(measured) {
+        let after_an_edit = if in_parts { row.after_an_edit } else { row.with_the_whole_state };
         let show = |n: Option<u64>| n.map_or("?".into(), |n| (n / 1000).to_string());
-        writeln!(table, "{:<16} {:<11} {:>10} {:>10} {:>10} {:>10}", row.name, row.mode, show(cold), row.cold, show(edited), row.after_an_edit).unwrap();
-        is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > row.after_an_edit * 1000);
+        writeln!(table, "{:<16} {:<11} {:>10} {:>10} {:>10} {:>10}", row.name, row.mode, show(cold), row.cold, show(edited), after_an_edit).unwrap();
+        is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > after_an_edit * 1000);
     }
     println!("{table}");
     assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it\n{table}", file!());
@@ -254,7 +260,7 @@ fn pages_touched(compiler: &mut Command) -> u64 {
 fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
     const ALLOWED: u64 = 3_400;
     compiler();
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-fresh");
+    let directory = compiler().place().join("fresh");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("main.dream"), many_functions(8000)).unwrap();
@@ -267,7 +273,7 @@ fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
     compiler();
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-keep");
+    let directory = compiler().place().join("keep");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("main.dream"), many_functions(1500)).unwrap();

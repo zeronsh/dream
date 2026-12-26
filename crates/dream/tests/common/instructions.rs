@@ -12,6 +12,7 @@ mod counting {
     const EXCLUDE_HYPERVISOR: u64 = 1 << 6;
     const ENABLE_ON_EXEC: u64 = 1 << 12;
     const CLOSE_ON_EXEC: u64 = 1 << 3;
+    const CLOSE_FILE_ON_EXEC: i64 = 0x8_0000;
 
     unsafe extern "C" {
         fn syscall(number: i64, ...) -> i64;
@@ -42,6 +43,14 @@ mod counting {
     }
 
     #[allow(dead_code)]
+    pub fn memory_can_be_filled_on_demand() -> bool {
+        const USERFAULTFD: i64 = if cfg!(target_arch = "x86_64") { 323 } else { 282 };
+        const USER_MODE_ONLY: i64 = 1;
+        let file = unsafe { syscall(USERFAULTFD, CLOSE_FILE_ON_EXEC | USER_MODE_ONLY) };
+        (file >= 0).then(|| unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(file as i32) }).is_some()
+    }
+
+    #[allow(dead_code)]
     pub fn counted<T>(run: impl FnMut() -> T) -> (T, Option<u64>) {
         counted_within(0..0, run)
     }
@@ -69,12 +78,18 @@ mod counting {
 }
 #[cfg(target_os = "linux")]
 #[allow(unused_imports)]
-pub use counting::{are_counted, counted, counted_within};
+pub use counting::{are_counted, counted, counted_within, memory_can_be_filled_on_demand};
 
 #[cfg(not(target_os = "linux"))]
 #[allow(dead_code)]
 pub fn are_counted() -> bool {
     false
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+pub fn memory_can_be_filled_on_demand() -> bool {
+    true
 }
 
 #[cfg(not(target_os = "linux"))]

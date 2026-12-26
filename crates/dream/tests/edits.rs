@@ -662,12 +662,16 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
         remove(&dir);
     };
     par_for(cases, 1, |case| {
-        if failed.lock().unwrap().len() < FAILURES && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case))).is_err() {
-            failed.lock().unwrap().push(first + case);
+        if failed.lock().unwrap().len() < FAILURES
+            && let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case)))
+        {
+            let why = why.downcast::<String>().map_or_else(|why| why.downcast_ref::<&str>().unwrap_or(&"").to_string(), |why| *why);
+            failed.lock().unwrap().push((first + case, why));
         }
     });
     let failed = failed.into_inner().unwrap();
-    assert!(failed.is_empty(), "{name}: cases {failed:?} failed");
+    let cases: Vec<usize> = failed.iter().map(|f| f.0).collect();
+    assert!(failed.is_empty(), "{name}: cases {cases:?} failed\n{}", failed.iter().map(|(case, why)| format!("case {case}: {why}\n")).collect::<String>());
     let (accepted, rejected) = (accepted.into_inner(), rejected.into_inner());
     assert!(only.is_some() || accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
     let quick = quick.into_inner() as f64 / chances.into_inner() as f64;
@@ -2684,8 +2688,11 @@ fn work_on_a_workspace_after_edits_equals_clean_work() {
         remove(&root.join((first + case).to_string()));
     };
     par_for(cases, 1, |case| {
-        if failed.lock().unwrap().len() < FAILURES && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case))).is_err() {
-            failed.lock().unwrap().push(first + case);
+        if failed.lock().unwrap().len() < FAILURES
+            && let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(case)))
+        {
+            let why = why.downcast::<String>().map_or_else(|why| why.downcast_ref::<&str>().unwrap_or(&"").to_string(), |why| *why);
+            failed.lock().unwrap().push((first + case, why));
         }
     });
     let failed = failed.into_inner().unwrap();
