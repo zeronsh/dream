@@ -1,0 +1,123 @@
+use std.btree.BTree
+use std.collections.{Deque, Slab}
+use std.refs.{Cells, Ref, Slots}
+
+fn in_map<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var m: Map<usize, T> = Map.new()
+    Out.print("{m.insert(1, a):?} {m.insert(1, b):?} {m.insert(1, c):?}; ")
+    if m.get_mut(1) is Some(mut v) { v = a }
+    Out.print("{m.get(1):?} ")
+    m.get_or_insert(1, b) = b
+    m.get_or_insert(2, b) = c
+    Out.print("{m.get(1):?} {m.get(2):?} ")
+    m.update(1, a, |mut v| v = c)
+    m.update(3, a, |mut v| v = b)
+    m.change(2, |mut v| v = a)
+    Out.print("{m.get(1):?} {m.get(2):?} {m.get(3):?} ")
+    for i in 0..100usize { m.insert(i, a) }
+    for i in 0..100usize { m.insert(i, if i % 2 == 0 { b } else { c }) }
+    let old = replace(mut m.get_or_insert(4, a), c)
+    Out.println("{old:?} {m.get(4):?} {m.get(50):?} {m.remove(51):?} {m.len}")
+}
+
+fn in_tree<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var m: BTree<usize, T> = BTree.new()
+    Out.print("{m.insert(1, a):?} {m.insert(1, b):?} {m.insert(1, c):?}; ")
+    if m.get_mut(1) is Some(mut v) { v = a }
+    Out.print("{m.get(1):?} ")
+    m.update(1, a, |mut v| v = c)
+    m.update(3, a, |mut v| v = b)
+    m.change(3, |mut v| v = a)
+    Out.print("{m.get(1):?} {m.get(3):?} ")
+    for i in 0..100usize { m.insert(i, a) }
+    for mut v in mut m.values_mut() { v = b }
+    for (k, mut v) in mut m.iter_mut() { if k == 7 { v = c } }
+    m.each_mut(|k, mut v| if k == 8 { v = a })
+    Out.println("{m.get(6):?} {m.get(7):?} {m.get(8):?} {m.remove(9):?} {m.len}")
+}
+
+fn in_list<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var v: Vec<T> = [a, b, c]
+    v.swap(0, 2)
+    Out.print("{v:?} ")
+    if v.first_mut() is Some(mut x) { x = b }
+    if v.at_mut(1) is Some(mut x) { x = a }
+    if v.last_mut() is Some(mut x) { x = b }
+    Out.print("{v:?} ")
+    for mut x in mut v.iter_mut() { x = c }
+    for mut x in mut v { x = a }
+    v.insert(1, b)
+    v[0] = c
+    Out.print("{v:?} ")
+    Out.print("{replace(mut v[2], b):?} {v.swap_remove(0):?} {v.remove(0):?} ")
+    v.reverse()
+    Out.println("{v:?}")
+}
+
+fn in_others<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var d: Deque<T> = Deque.new()
+    d.push_back(a)
+    d.push_front(b)
+    d.change(0, |mut x| x = c)
+    Out.print("{d:?} ")
+    Out.print("{d.pop_front():?} {d.pop_back():?} ")
+    var s: Slab<T> = Slab.new()
+    let id = s.insert(a)
+    s.change(id, |mut x| x = b)
+    Out.print("{s.get(id):?} ")
+    for (_, mut x) in mut s.iter_mut() { x = c }
+    Out.print("{s.remove(id):?} ")
+    var k: Slots<T> = Slots.new()
+    let key = k.insert(a)
+    if k.get_mut(key) is Some(mut x) { x = b }
+    Out.print("{k.get(key):?} ")
+    k.change(key, |mut x| x = c)
+    Out.print("{k.get(key):?} ")
+    k[key] = a
+    Out.print("{k.get(key):?} ")
+    var o: Option<T> = Some(a)
+    Out.print("{o.insert(b):?} ")
+    Out.print("{o:?} ")
+    Out.print("{o.take():?} ")
+    Out.print("{o:?} ")
+    var x = a
+    var y = b
+    swap(mut x, mut y)
+    Out.print("{x:?} {y:?} ")
+    Out.print("{replace(mut x, c):?} ")
+    Out.println("{x:?}")
+}
+
+fn all<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    in_map(a, b, c)
+    in_tree(a, b, c)
+    in_list(a, b, c)
+    in_others(a, b, c)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    const ONE: [usize] = [1]
+    const TWO: [usize] = [2, 2]
+    const THREE: [usize] = [3, 3, 3]
+    all(1usize, 22, 333)
+    all("1", "22", "333")
+    all(ONE, TWO, THREE)
+    let r = Ref.new(ONE)
+    r.set(TWO)
+    let many = Cells.new(3, ONE)
+    many.at(1).set(THREE)
+    Out.println("{r.get():?} {many.at(0).get():?} {many.at(1).get():?}")
+    Out.println("{ONE:?} {TWO:?} {THREE:?}")
+}

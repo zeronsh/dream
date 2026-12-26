@@ -1,0 +1,76 @@
+use std.box.Box
+use std.btree.SortedSet
+use std.collections.{MinHeap, Reverse}
+
+struct Two<T> { v: T, w: T }
+
+fn heaps<T: Copy + Debug + Ord>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var h: MinHeap<T> = MinHeap.new()
+    for x in [c, a, b, b, a] { h.push(x) }
+    Out.print("{h.peek():?} {h.replace_first(c):?} {h.peek():?} ")
+    while h.pop() is Some(x) { Out.print("{x:?} ") }
+    var r: MinHeap<Reverse<T>> =
+        MinHeap.from_vec([Reverse { value: a }, Reverse { value: c }, Reverse { value: b }])
+    if r.pop() is Some(x) { Out.print("{x.value:?} ") }
+    Out.println("{MinHeap.from_vec([c, b, a, c]).into_sorted():?}")
+}
+
+fn sorted<T: Copy + Debug + Ord>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var s: SortedSet<T> = SortedSet.new()
+    for i in 0..60usize { s.insert(if i % 3 == 0 { a } else if i % 3 == 1 { c } else { b }) }
+    Out.print("{s:?} ")
+    s.remove(b)
+    Out.print("{s:?} ")
+    var v: Vec<T> = [c, a, b, c, a]
+    v.sort()
+    Out.print("{v:?} ")
+    v.dedup()
+    Out.println("{v:?}")
+}
+
+fn boxes<T: Copy + Debug>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    var x = Box.new(a)
+    x.contents_mut() = b
+    Out.print("{x.contents():?} ")
+    Out.print("{replace(mut x.contents_mut(), c):?} {x.contents():?} ")
+    var m: Map<usize, Two<T>> = Map.new()
+    m.insert(1, Two { v: a, w: b })
+    if m.get_mut(1) is Some(mut t) { swap(mut t.v, mut t.w) }
+    if m.get_mut(1) is Some(mut t) { t.w = c }
+    if m.get(1) is Some(t) { Out.print("{t.v:?} {t.w:?} ") }
+    var n: Map<usize, Vec<T>> = Map.new()
+    n.get_or_insert(1, Vec.new()).push(a)
+    n.get_or_insert(1, Vec.new()).push(b)
+    if n.get_mut(1) is Some(mut l) { l[0] = c }
+    Out.print("{n.get(1):?} ")
+    var g: [T; 3] = [a, a, a]
+    g[1] = b
+    for (i, mut y) in mut g.iter_mut().enumerate() { if i == 2 { y = c } }
+    swap(mut g[0], mut g[2])
+    Out.println("{g:?}")
+}
+
+fn all<T: Copy + Debug + Ord>(a: T, b: T, c: T)
+    needs Alloc, Out
+{
+    heaps(a, b, c)
+    sorted(a, b, c)
+    boxes(a, b, c)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    const ONE: [usize] = [1]
+    const TWO: [usize] = [2, 2]
+    const THREE: [usize] = [3, 3, 3]
+    all(1usize, 22, 333)
+    all("1", "22", "333")
+    all(ONE, TWO, THREE)
+}
