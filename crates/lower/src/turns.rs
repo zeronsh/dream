@@ -1106,10 +1106,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.cx.opts.returning == Returning::Never || self.cx.lang.arena_mark.is_none() {
             return None;
         }
-        self.note_growth(e);
-        let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])))?;
+        let record = self.env_type(self.cx.alloc_service())?;
         let is_arena = self.cx.is_own_arena(record);
-        if is_arena || self.cx.is_heap(record) { self.turn_in(e, is_arena) } else { None }
+        let turn = if is_arena || self.cx.is_heap(record) { self.turn_in(e, is_arena) } else { None };
+        self.note_growth(e, record, turn.is_some_and(|_| is_arena));
+        turn
     }
     pub(crate) fn turn_in(&mut self, e: ExprId, is_arena: bool) -> Option<Turn> {
         let returning = self.cx.opts.returning;
