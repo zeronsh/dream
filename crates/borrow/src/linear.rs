@@ -1,5 +1,6 @@
 use crate::check::{Checker, Shared};
 use crate::flow::Flows;
+use crate::shown::without_open_answers;
 use dream_base::Span;
 use dream_thir::reads::{Read, note, tracked};
 use dream_thir::*;
@@ -49,10 +50,10 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32, runs_to_its_en
     let mut shared = Shared::default();
     shared.props.linear_param = Some(param);
     shared.props.linear_runs_to_its_end = runs_to_its_end;
-    let (found, reads) = tracked(|| {
+    let ((found, reads), rests_on_known) = without_open_answers(|| tracked(|| {
         flows.bodies.body(f);
         crate::check_body(p, flows, &mut shared, f, body).diags
-    });
+    }));
     let loses = found.iter().find(|d| matches!(d.code, "E0508" | "E0509" | "E0511" | "E0521")).map(|d| Lost { at: (!p.is_std(f)).then(|| (d.span, d.msg.clone())) });
     let outermost = OPEN.with_borrow_mut(|o| {
         o.pop();
@@ -60,10 +61,10 @@ fn may_lose(p: &Program, flows: &Flows<'_>, f: DefId, param: u32, runs_to_its_en
     });
     if outermost {
         SEEN.with_borrow_mut(Vec::clear);
-    } else if loses.is_none() {
+    } else if loses.is_none() && rests_on_known {
         SEEN.with_borrow_mut(|s| s.push(key));
     }
-    if loses.is_some() || outermost {
+    if rests_on_known && (loses.is_some() || outermost) {
         flows.set_loses(key, loses.clone(), reads);
     }
     loses

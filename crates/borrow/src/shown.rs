@@ -27,6 +27,7 @@ struct Round {
     found: FxHashMap<DefId, Shown>,
     seen: Vec<(DefId, usize)>,
     has_grown: bool,
+    rests_on: Option<usize>,
 }
 
 thread_local! {
@@ -40,6 +41,7 @@ impl Round {
     fn met(&mut self, def: DefId) -> Option<Shown> {
         let at = self.open.iter().position(|o| o.0 == def).or_else(|| self.seen.iter().find(|s| s.0 == def).map(|s| s.1))?;
         self.leads_back_to(at);
+        self.rests_on = Some(self.rests_on.map_or(at, |x| x.min(at)));
         Some(self.found[&def])
     }
     fn leads_back_to(&mut self, at: usize) {
@@ -56,6 +58,17 @@ impl Round {
         self.has_grown |= shown.with(*known) != *known;
         *known = shown.with(*known);
     }
+}
+
+pub fn without_open_answers<R>(find: impl FnOnce() -> R) -> (R, bool) {
+    let (before, depth) = ROUND.with_borrow_mut(|r| (r.rests_on.take(), r.open.len()));
+    let found = find();
+    let is_sure = ROUND.with_borrow_mut(|r| {
+        let own = r.rests_on;
+        r.rests_on = own.into_iter().chain(before).min();
+        own.is_none_or(|at| at >= depth)
+    });
+    (found, is_sure)
 }
 
 impl Shown {

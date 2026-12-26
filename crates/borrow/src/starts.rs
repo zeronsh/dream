@@ -1,4 +1,5 @@
 use crate::check::Checker;
+use crate::shown::without_open_answers;
 use crate::state::Cell;
 use dream_base::{Span, Symbol, sym};
 use dream_sema::resolve::{find_impl, normalize, normalize_in, promised, resolve_method, with_supers};
@@ -184,7 +185,7 @@ impl<'a> Checker<'a> {
         if is_open {
             return None;
         }
-        let (found, reads) = tracked(|| {
+        let ((found, reads), rests_on_known) = without_open_answers(|| tracked(|| {
             if depth > MOST_OPEN {
                 return Some(None);
             }
@@ -204,13 +205,13 @@ impl<'a> Checker<'a> {
             let instance = Instance { sig: own, running, owner };
             let diags = flows.apart(|s| crate::check_instance(p, flows, s, def, &body, &instance));
             diags.iter().find(|d| d.code == "E0510").map(|d| Some(d.span))
-        });
+        }));
         let sure = OPEN.with_borrow_mut(|(open, again)| {
             open.pop();
             *again &= !open.is_empty();
             !*again
         });
-        if sure || found.is_some() {
+        if rests_on_known && (sure || found.is_some()) {
             flows.set_instance(key, found, reads);
         }
         found

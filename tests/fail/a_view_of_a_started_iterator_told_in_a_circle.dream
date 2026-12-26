@@ -1,0 +1,52 @@
+fn g(n: usize) -> Iter<usize> {
+    let own = [n + 11, n + 12, n + 13]
+    let v = f(own[..], n)
+    yield v[0]
+    yield v[1]
+}
+
+fn f(x: [usize], n: usize) -> [usize] {
+    if n > 0 {
+        var it = g(n - 1)
+        let a = it.next()
+        var h = move it
+        for s in h { if s == 1000 { return x } }
+    }
+    x
+}
+
+fn begun() -> Iter<usize> {
+    var it = g(1)
+    let a = it.next()
+    move it
+}
+
+fn last_begun() -> Iter<usize> {
+    var it = last_g(1)
+    let a = it.next()
+    move it
+}
+
+fn last_f(x: [usize], n: usize) -> [usize] {
+    if n > 0 {
+        var it = last_g(n - 1)
+        let a = it.next()
+        var h = move it
+        for s in h { if s == 1000 { return x } }
+    }
+    x
+}
+
+fn last_g(n: usize) -> Iter<usize> {
+    let own = [n + 11, n + 12, n + 13]
+    let v = last_f(own[..], n)
+    yield v[0]
+    yield v[1]
+}
+
+fn main()
+    needs Out
+{
+    for x in begun() { Out.println("{x}") }
+    for x in last_begun() { Out.println("{x}") }
+}
