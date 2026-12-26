@@ -1,10 +1,30 @@
 use std.c.Foreign
 use gpu.vulkan.{Gpu, Kernel, Work}
 
-pub fn by_hand(gpu: Gpu, folder: str, name: str) -> Kernel
+pub struct Hand { kernel: Kernel? }
+
+impl Hand {
+    pub fn is_there(self) -> bool { self.kernel is Some(_) }
+    pub fn run(self, mut work: Work, count: usize)
+        needs Foreign
+    {
+        if self.kernel is Some(k) { work.dispatch(k, count) }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        let Hand { kernel } = move self
+        match move kernel {
+            Some(k) => k.close()
+            None => {}
+        }
+    }
+}
+
+pub fn by_hand(gpu: Gpu, folder: str, name: str) -> Hand
     needs Foreign, Fs, Alloc
 {
-    let file = Fs.open("{folder}/{name}.spv") else { panic("there is no {folder}/{name}.spv") }
+    let file = Fs.open("{folder}/{name}.spv") else { return Hand { kernel: None } }
     defer Fs.close(move file)
     let bytes = Fs.read_bytes(file) else { panic("{name}.spv cannot be read") }
     var words: Vec<u32> = []
@@ -16,7 +36,7 @@ pub fn by_hand(gpu: Gpu, folder: str, name: str) -> Kernel
     let shaders = gpu.shaders(words) else { panic("{name}.spv is not taken by this card") }
     defer shaders.close()
     let kernel = gpu.kernel(shaders) else { panic("{name}.spv does not become a kernel") }
-    kernel
+    Hand { kernel: Some(move kernel) }
 }
 
 pub struct Row {
@@ -25,13 +45,15 @@ pub struct Row {
     least: [u64; 2]
     is_right: [bool; 2]
     only: str
+    has_hand: bool
 }
 
 impl Row {
-    pub fn new(name: str, count: usize, only: str) -> Row {
-        Row { name, count, least: [u64.MAX; 2], is_right: [true; 2], only }
+    pub fn new(name: str, count: usize, only: str, has_hand: bool) -> Row {
+        Row { name, count, least: [u64.MAX; 2], is_right: [true; 2], only, has_hand }
     }
     pub fn skips(self, turn: usize) -> bool {
+        if turn & 1 == 1 && !self.has_hand { return true }
         let way = if turn & 1 == 0 { "dream" } else { "hand" }
         self.only != "" && !self.only.contains(way) && !self.only.contains(self.name) ||
             self.only.contains("only") && !self.only.contains(way)
@@ -51,12 +73,27 @@ impl Row {
         if !holds { self.is_right[turn & 1] = false }
     }
     pub fn show(self)
-        needs Out
+        needs Out, Alloc
     {
         if self.least[0] == u64.MAX && self.least[1] == u64.MAX { return }
-        let said = |holds: bool| if holds { "right" } else { "WRONG" }
-        let ratio = self.least[0] as f64 / self.least[1] as f64
-        Out.println("{self.name:<12} {self.count:>9} {self.least[0]:>9} {self.least[1]:>9} {ratio:>7.3}  {said(self.is_right[0])} {said(self.is_right[1])}")
+        let said = |way: usize| if self.least[way] == u64.MAX {
+            "-"
+        } else if self.is_right[way] {
+            "right"
+        } else {
+            "WRONG"
+        }
+        let time = |way: usize| if self.least[way] == u64.MAX {
+            "-".to_string()
+        } else {
+            "{self.least[way]}"
+        }
+        let ratio = if self.least.contains(u64.MAX) {
+            "-".to_string()
+        } else {
+            "{self.least[0] as f64 / self.least[1] as f64:.3}"
+        }
+        Out.println("{self.name:<12} {self.count:>9} {time(0):>9} {time(1):>9} {ratio:>7}  {said(0)} {said(1)}")
     }
 }
 

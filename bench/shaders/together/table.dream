@@ -39,7 +39,7 @@ fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
     }
     var held: Vec<u32> = []
     for _ in 0..parts.max(count.div_ceil(BLOCK)) { held.push(0) }
-    var reduce_row = Row.new("reduce", count, only)
+    var reduce_row = Row.new("reduce", count, only, reduce.is_there())
     for turn in 0..times * 2 + 2 {
         if reduce_row.skips(turn) { continue }
         gpu.write(mut few, held)
@@ -51,7 +51,7 @@ fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
             work.give_buffer(0, from)
             work.give_buffer(2, few)
             work.give_buffer(7, told)
-            work.dispatch(reduce, parts * 256)
+            reduce.run(mut work, parts * 256)
         })
         var seen = held.clone()
         gpu.read(few, mut seen)
@@ -60,7 +60,8 @@ fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
         reduce_row.check(turn, sum == all)
     }
     reduce_row.show()
-    var scan_row = Row.new("scan", count, only)
+    var scan_row =
+        Row.new("scan", count, only, reduce.is_there() && scan.is_there() && spread.is_there())
     for turn in 0..times * 2 + 2 {
         if scan_row.skips(turn) { continue }
         scan_row.take(gpu, turn, mut |work| {
@@ -72,9 +73,9 @@ fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
             work.give_buffer(1, into)
             work.give_buffer(2, few)
             work.give_buffer(7, told)
-            work.dispatch(reduce, parts * 256)
-            work.dispatch(scan, 256)
-            work.dispatch(spread, parts * 256)
+            reduce.run(mut work, parts * 256)
+            scan.run(mut work, 256)
+            spread.run(mut work, parts * 256)
         })
         gpu.read(into, mut got)
         scan_row.check(turn, got == expected)
@@ -88,7 +89,7 @@ fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
     var bins = empty(gpu, 1024)
     defer bins.close()
     let zero = [0u32; 1024]
-    var histogram_row = Row.new("histogram", count, only)
+    var histogram_row = Row.new("histogram", count, only, histogram.is_there())
     for turn in 0..times * 2 + 2 {
         if histogram_row.skips(turn) { continue }
         gpu.write(mut bins, zero)
@@ -100,7 +101,7 @@ fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
             work.give_buffer(0, from)
             work.give_buffer(4, bins)
             work.give_buffer(7, told_counts)
-            work.dispatch(histogram, pieces * 128)
+            histogram.run(mut work, pieces * 128)
         })
         var seen = zero
         gpu.read(bins, mut seen)
@@ -150,7 +151,12 @@ fn sorts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
             if is_wide { [k, 0, 0, 0] } else { [count as u32, k * 8, parts as u32, 0] }
         ))
     }
-    var sort_row = Row.new(if is_wide { "sort wide" } else { "sort" }, count, only)
+    var sort_row = Row.new(
+        if is_wide { "sort wide" } else { "sort" },
+        count,
+        only,
+        up.is_there() && scan.is_there() && down.is_there()
+    )
     for turn in 0..times * 2 + 2 {
         if sort_row.skips(turn) { continue }
         gpu.write(mut keys, values)
@@ -174,9 +180,9 @@ fn sorts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
                     work.give_buffer(4, globals)
                     work.give_buffer(5, held)
                 }
-                work.dispatch(up, parts * lanes)
-                work.dispatch(scan, 256 * lanes)
-                work.dispatch(down, parts * if is_wide { 512 } else { 256 })
+                up.run(mut work, parts * lanes)
+                scan.run(mut work, 256 * lanes)
+                down.run(mut work, parts * if is_wide { 512 } else { 256 })
             }
         })
         gpu.read(keys, mut got)

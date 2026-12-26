@@ -5,7 +5,7 @@ use grid.Grid
 use blur.blurred
 use packs.Packer
 use sums.{BLOCK, Sums, empty}
-use rows.{Row, by_hand, values_of}
+use rows.{Hand, Row, by_hand, values_of}
 
 fn circle(k: u32, of: u32) -> [f32; 2] {
     let a = -2.0 * 3.141592653589793 * k as f64 / of as f64
@@ -47,7 +47,12 @@ pub fn transforms(gpu: Gpu, folder: str, times: usize, only: str)
     let third = by_hand(gpu, folder, names[2])
     defer third.close()
     var got = signal.clone()
-    var row = Row.new(if is_large { "fft large" } else { "fft" }, MANY, only)
+    var row = Row.new(
+        if is_large { "fft large" } else { "fft" },
+        MANY,
+        only,
+        first.is_there() && second.is_there() && third.is_there()
+    )
     for turn in 0..times * 2 + 2 {
         if row.skips(turn) { continue }
         gpu.write(mut values, signal)
@@ -59,17 +64,17 @@ pub fn transforms(gpu: Gpu, folder: str, times: usize, only: str)
             }
             work.give_buffer(0, values)
             work.give_buffer(1, between)
-            work.dispatch(first, 256 * 512)
+            first.run(mut work, 256 * 512)
             work.give_buffer(0, between)
             if is_large {
                 work.give_buffer(1, values)
-                work.dispatch(second, 256 * 512)
+                second.run(mut work, 256 * 512)
                 return
             }
             work.give_buffer(1, between)
-            work.dispatch(second, 256 * 512)
+            second.run(mut work, 256 * 512)
             work.give_buffer(1, values)
-            work.dispatch(third, 512 * 256)
+            third.run(mut work, 512 * 256)
         })
         gpu.read(values, mut got)
         var worst = 0.0f32
@@ -110,7 +115,7 @@ pub fn packing(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
     let packed = by_hand(gpu, folder, "hand_packed")
     defer packed.close()
     var got = values.clone()
-    var row = Row.new("pack", count, only)
+    var row = Row.new("pack", count, only, found.is_there() && packed.is_there())
     for turn in 0..times * 2 + 2 {
         if row.skips(turn) { continue }
         row.take(gpu, turn, mut |work| {
@@ -121,13 +126,13 @@ pub fn packing(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
             work.give_buffer(0, from)
             work.give_buffer(1, counts)
             work.give_buffer(7, told)
-            work.dispatch(found, groups * 256)
+            found.run(mut work, groups * 256)
             sums.scan(mut work, counts, mut starts)
             work.give_buffer(0, from)
             work.give_buffer(1, into)
             work.give_buffer(2, starts)
             work.give_buffer(7, told)
-            work.dispatch(packed, groups * 256)
+            packed.run(mut work, groups * 256)
         })
         gpu.read(into, mut got)
         var is_right = true
@@ -145,7 +150,7 @@ struct Level {
 
 struct Lague {
     count: usize
-    kernels: Vec<Kernel>
+    kernels: Vec<Hand>
     told: Buffer<u32>
     keys: Buffer<u32>
     order: Buffer<u32>
@@ -164,7 +169,7 @@ impl Lague {
             "hash", "clear", "counts", "scan", "combine", "scatter", "back", "none", "offsets",
             "reorder", "weigh"
         ]
-        var kernels: Vec<Kernel> = []
+        var kernels: Vec<Hand> = []
         for name in names { kernels.push(by_hand(gpu, folder, "lague_{name}")) }
         var levels: Vec<Level> = []
         var left = count
@@ -191,6 +196,7 @@ impl Lague {
             levels: move levels
         }
     }
+    fn is_there(self) -> bool { self.kernels.iter().all(|k| k.is_there()) }
     fn close(move self)
         needs Foreign, Alloc
     {
@@ -226,41 +232,41 @@ impl Lague {
         work.give_buffer(7, self.told)
         work.give_buffer(0, points)
         work.give_buffer(1, self.keys)
-        work.dispatch(self.kernels[0], self.count)
+        self.kernels[0].run(mut work, self.count)
         work.give_buffer(0, self.order)
         work.give_buffer(2, self.spare_order)
         work.give_buffer(3, self.spare_keys)
         work.give_buffer(4, self.counts)
-        work.dispatch(self.kernels[1], self.count)
-        work.dispatch(self.kernels[2], self.count)
+        self.kernels[1].run(mut work, self.count)
+        self.kernels[2].run(mut work, self.count)
         for (i, l) in self.levels.iter().enumerate() {
             work.give_buffer(7, l.told)
             work.give_buffer(0, if i == 0 { self.counts } else { self.levels[i - 1].sums })
             work.give_buffer(1, l.sums)
-            work.dispatch(self.kernels[3], l.count.div_ceil(512) * 256)
+            self.kernels[3].run(mut work, l.count.div_ceil(512) * 256)
         }
         for i in (0..self.levels.len - 1).rev() {
             let l = self.levels[i]
             work.give_buffer(7, l.told)
             work.give_buffer(0, if i == 0 { self.counts } else { self.levels[i - 1].sums })
             work.give_buffer(1, l.sums)
-            work.dispatch(self.kernels[4], l.count.div_ceil(512) * 256)
+            self.kernels[4].run(mut work, l.count.div_ceil(512) * 256)
         }
         work.give_buffer(7, self.told)
         work.give_buffer(0, self.order)
         work.give_buffer(1, self.keys)
-        work.dispatch(self.kernels[5], self.count)
-        work.dispatch(self.kernels[6], self.count)
+        self.kernels[5].run(mut work, self.count)
+        self.kernels[6].run(mut work, self.count)
         work.give_buffer(0, self.keys)
         work.give_buffer(1, self.offsets)
-        work.dispatch(self.kernels[7], self.count)
-        work.dispatch(self.kernels[8], self.count)
+        self.kernels[7].run(mut work, self.count)
+        self.kernels[8].run(mut work, self.count)
         work.give_buffer(0, points)
         work.give_buffer(1, self.keys)
         work.give_buffer(2, self.order)
         work.give_buffer(3, self.offsets)
         work.give_buffer(4, sorted)
-        work.dispatch(self.kernels[9], self.count)
+        self.kernels[9].run(mut work, self.count)
     }
     fn weigh(self, mut work: Work, sorted: Buffer<[f32; 4]>, into: Buffer<f32>)
         needs Foreign
@@ -270,7 +276,7 @@ impl Lague {
         work.give_buffer(3, self.offsets)
         work.give_buffer(4, sorted)
         work.give_buffer(5, into)
-        work.dispatch(self.kernels[10], self.count)
+        self.kernels[10].run(mut work, self.count)
     }
 }
 
@@ -301,7 +307,8 @@ pub fn neighbours(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
     defer lague.close()
     var expected = 0.0
     for is_whole in [false, true] {
-        var row = Row.new(if is_whole { "neighbours" } else { "grid" }, count, only)
+        var row =
+            Row.new(if is_whole { "neighbours" } else { "grid" }, count, only, lague.is_there())
         for turn in 0..times * 2 + 2 {
             if row.skips(turn) { continue }
             row.take(gpu, turn, mut |work| {
@@ -377,7 +384,7 @@ pub fn pictures(gpu: Gpu, folder: str, times: usize, only: str)
     for (name, file) in [("blur", "ffx_blur"), ("blur (own)", "hand_blur")] {
         let kernel = by_hand(gpu, folder, file)
         defer kernel.close()
-        var row = Row.new(name, width * height, only)
+        var row = Row.new(name, width * height, only, kernel.is_there())
         for turn in 0..times * 2 + 2 {
             if row.skips(turn) { continue }
             row.take(gpu, turn, mut |work| {
@@ -402,16 +409,16 @@ pub fn pictures(gpu: Gpu, folder: str, times: usize, only: str)
                     work.give_buffer(0, seen)
                     work.give_buffer(1, into)
                     work.give_buffer(7, size)
-                    work.dispatch(kernel, width.div_ceil(8) * 8 * 64)
+                    kernel.run(mut work, width.div_ceil(8) * 8 * 64)
                 } else {
                     work.give_buffer(0, seen)
                     work.give_buffer(1, half)
                     work.give_buffer(7, across)
-                    work.dispatch(kernel, width.div_ceil(236) * height * 256)
+                    kernel.run(mut work, width.div_ceil(236) * height * 256)
                     work.give_buffer(0, half)
                     work.give_buffer(1, into)
                     work.give_buffer(7, down)
-                    work.dispatch(kernel, height.div_ceil(236) * width * 256)
+                    kernel.run(mut work, height.div_ceil(236) * width * 256)
                 }
             })
             gpu.read(into, mut got)
