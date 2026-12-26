@@ -330,8 +330,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(im) = self.cx.p.services.get(&d).and_then(|s| s.root_handler) else {
             return self.unsupported(&format!("a default handler for `{}`", self.cx.p.ty_str(service)));
         };
-        let is_of_main = d == self.cx.lang.alloc && self.cx.opts.heap == OwnHeap::Always && self.enters_the_program;
+        let is_of_main = d == self.cx.lang.alloc && self.gives_back_by_itself();
         self.start_handler(service, if is_of_main { Ty::adt(self.cx.lang.heap, &[]) } else { self.cx.p.impls[&im].ty });
+    }
+    fn gives_back_by_itself(&self) -> bool {
+        self.cx.opts.heap == OwnHeap::Always && self.enters_the_program
     }
     fn start_handler(&mut self, service: Ty, h: Ty) {
         for n in self.cx.handler_needs(service, h) {
@@ -363,7 +366,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let needs = self.cx.needs(key, &[]);
         let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         if self.cx.p.fns.get(&key).is_some_and(|s| s.shared.contains(&alloc)) {
-            self.start_handler(alloc, Ty::adt(self.cx.lang.shared_arena, &[]));
+            let lang = &self.cx.lang;
+            self.start_handler(alloc, Ty::adt(if self.gives_back_by_itself() { lang.shared_heap } else { lang.shared_arena }, &[]));
         }
         for n in &needs {
             self.root_handler(*n);

@@ -376,7 +376,7 @@ impl<'a> Cx<'a> {
                 a.variants.iter().flat_map(|v| &v.fields).for_each(|f| self.held_by(self.mono(f.ty, args), open, h));
             }
             TyKind::Closure(d, _, parts) if d.is_none() => {
-                h.service |= !parts.first().is_some_and(|t| matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.arena || d == self.lang.shared_arena || d == self.lang.heap));
+                h.service |= !parts.first().is_some_and(|t| matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.arena || d == self.lang.shared_arena || d == self.lang.heap || d == self.lang.shared_heap));
                 open.push(t);
                 parts.iter().for_each(|t| self.held_by(*t, open, h));
             }
@@ -552,7 +552,7 @@ impl<'a> Cx<'a> {
                 for s in &b.stmts[stmts] {
                     if let StmtKind::Provide { service, value, .. } = s.kind {
                         let l = &self.lang;
-                        out.does |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap);
+                        out.does |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap || d == l.shared_heap);
                     }
                 }
             }

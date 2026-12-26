@@ -1,0 +1,20 @@
+use std.time.millis
+
+fn asked(xs: [usize]) -> Vec<String>
+    needs shared Alloc
+{
+    xs.par_map(|x| "/page/{x}")
+}
+
+fn main()
+    needs Io, Out
+{
+    provide Alloc = SharedArena.new()
+    var n = 0usize
+    loop {
+        let all = asked([n, n + 1, n + 2])
+        n = (n + 1) % 100
+        Io.sleep(millis(100)) else {}
+        Out.println("{all[1]}")
+    }
+}

@@ -1,0 +1,9 @@
+warning[W0524]: this loop never ends and what its turns allocate stays: `provide Alloc = SharedHeap {}` before it gives back what is dropped or replaced
+  --> tests/fail/a_loop_without_end_in_a_shared_arena.dream:14:5
+   |
+14 |     loop {
+   |     ^^^^^
+   = a `SharedArena` gives nothing back before it ends
+   = `provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy
+
+1 warning

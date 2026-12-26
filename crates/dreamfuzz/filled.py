@@ -960,7 +960,7 @@ class Returned:
         within = "".join(f"let own_{n} = {make.format(numbers[n])}; " for n in "tu" if not lives[n])
         holds_cell = result in ("cell", "whole", "holder", "many", "before")
         if own_alloc:
-            within = f"provide Alloc = {r.choice(['Arena.new(1000)', 'Heap {}', 'SharedArena.new()'])}; " + within
+            within = f"provide Alloc = {r.choice(['Arena.new(1000)', 'Heap {}', 'SharedArena.new()', 'SharedHeap {}'])}; " + within
         self.wrong = self.lies or bool(self.value and not lives[self.value]) or own_alloc and holds_cell
         if self.given:
             t, made, now = self.given

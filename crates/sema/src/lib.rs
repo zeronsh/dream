@@ -377,9 +377,9 @@ fn field_defaults(cx: &Cx, d: DefId) -> impl Iterator<Item = DefId> {
 }
 
 fn shared_memory(cx: &Cx) -> impl Iterator<Item = DefId> {
-    let arena = cx.p.lang.get("SharedArena");
-    let methods = arena.into_iter().flat_map(|d| cx.p.impls_of_service.values().flatten().map(|i| &cx.p.impls[i]).filter(move |i| i.ty == Ty::adt(d, &[]))).flat_map(|i| i.methods.values().copied());
-    arena.into_iter().flat_map(|d| field_defaults(cx, d)).chain(methods)
+    let arena = ["SharedArena", "SharedHeap"].into_iter().filter_map(|n| cx.p.lang.get(n));
+    let methods = arena.clone().flat_map(|d| cx.p.impls_of_service.values().flatten().map(|i| &cx.p.impls[i]).filter(move |i| i.ty == Ty::adt(d, &[]))).flat_map(|i| i.methods.values().copied());
+    arena.flat_map(|d| field_defaults(cx, d)).chain(methods)
 }
 
 fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Vec<DefId>) {

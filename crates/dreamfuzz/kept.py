@@ -539,12 +539,81 @@ fn number_at(p: Pinned) -> usize {
 }
 """
 
+BY_THREADS = """
+fn over_there<T: Sum + Owned>(move x: T) -> usize
+    needs shared Alloc
+{
+    let n: Atomic<usize> = Atomic.new(0)
+    let held: Lock<Vec<T>> = Lock.new([move x])
+    threads(|mut t| { t.start(|| held.change(|mut all| if all.pop() is Some(y) { n.store(y.sum()) })) })
+    n.load()
+}
+"""
+OTHERS = """
+@noinline
+fn NAME_of_others(i: usize) -> KIND
+    needs shared Alloc
+{
+    var made = [i, i + 1, i, i + 2].par_map(|k| NAME_here(k))
+    made.swap_remove(i % 2 *% 2)
+}
+"""
+SENT = """
+@noinline
+fn NAME_of_another(i: usize) -> KIND
+    needs shared Alloc
+{
+    let made: Lock<Vec<KIND>> = Lock.new([])
+    threads(|mut t| {
+        t.start(|| {
+            let mine = NAME_here(i)
+            NAME_here(i + 1).sum()
+            made.change(|mut all| all.push(move mine))
+        })
+    })
+    var all = made.change(|mut all| take(mut all))
+    all.pop().unwrap()
+}
+@noinline
+fn NAME_sent(i: usize) -> KIND
+    needs shared Alloc
+{
+    provide Io = Cores.new(2)
+    let way: Channel<KIND> = Channel.new(1)
+    var got: Vec<KIND> = []
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| {
+            way.send(NAME_here(i)) else {}
+            way.send(NAME_here(i + 1)) else {}
+            way.close()
+        })
+        for _ in 0..3 {
+            if (way.receive() else { None }) is Some(x) { if got.len == 0 { got.push(move x) } }
+        }
+    })
+    got.pop().unwrap()
+}
+"""
+THREADS = bool(os.environ.get("KEPT_THREADS"))
+BORROW = ("Word", "Shape", "Holder")
+ALLOC = "shared Alloc" if THREADS else "Alloc"
+if THREADS:
+    PRELUDE = PRELUDE.replace("needs Alloc", "needs shared Alloc").replace("provide Alloc = Heap {}", "provide Alloc = SharedHeap {}")
+    PRELUDE = "use std.cores.Cores\nuse std.lock.Lock\nuse std.sync.Atomic\nuse std.task.Channel\nuse std.thread.threads\n" + PRELUDE
+    for name, kind in {"text": "String", "texts": "Vec<String>", "counts": "Vec<usize>", "word": "Word", "shape": "Shape", "table": "Map<String, Vec<String>>"}.items():
+        head = f"fn {name}(i: usize) -> {kind}\n    needs shared Alloc\n{{\n"
+        assert head in PRELUDE
+        ways = [f"if i % 7 == {k} {{ return {name}_{way}(i) }}\n" for k, way in ((2, "of_others"), (4, "of_another"), (6, "sent")) if k == 2 or kind not in BORROW]
+        PRELUDE = PRELUDE.replace(head, head + "".join(ways) + f"{name}_here(i)\n}}\n" + head.replace(name + "(", name + "_here(", 1))
+        PRELUDE += (OTHERS if kind in BORROW else OTHERS + SENT).replace("NAME", name).replace("KIND", kind)
+    PRELUDE += BY_THREADS
+
 KINDS = {
     "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe", "Vec<usize>": "counts", "Holder": "holder",
 }
 
 
-ALLOCS = [f"{a} {{}}" for a in os.environ.get("KEPT_IN", "").split()]
+ALLOCS = [f"{a} {{}}" for a in os.environ.get("KEPT_IN", "").split()] or (["", "", "SharedArena.new()", "SharedHeap {}", "SharedHeap {}"] if THREADS else [])
 BY_HAND_TOO = any("Guard" in a for a in ALLOCS)
 
 
@@ -906,7 +975,8 @@ class Gen:
         else:
             lead = ""
         self.owned = [x for x in self.owned if x[0] != own]
-        away = f"{lead}if {self.number()} % 3 == 1 {{ sum +%= same(move {own}).sum() }}"
+        gone = f"over_there(move {own})" if THREADS and kind not in BORROW and r.random() < 0.5 else f"same(move {own}).sum()"
+        away = f"{lead}if {self.number()} % 3 == 1 {{ sum +%= {gone} }}"
         if how >= 9:
             return self.line(away)
         if how == 8:
@@ -940,7 +1010,7 @@ class Gen:
         body += [self.statement(3) for _ in range(r.randrange(7, 18))]
         ends = [self.line(f"sum = sum *% 31 +% {v}.sum()") for v, _, _ in self.owned] + [self.line(f"sum = sum *% 31 +% {v}.sum()") for v in self.views]
         last = [self.line(f"if true {{ return {self.result()} }}")]
-        head = f"\nfn {name}(at: usize, given: str, mut room: Room, mut sum: usize) -> {self.gives}\n    fails Odd\n    needs Alloc, Log, Out, Io\n{{\n"
+        head = f"\nfn {name}(at: usize, given: str, mut room: Room, mut sum: usize) -> {self.gives}\n    fails Odd\n    needs {ALLOC}, Log, Out, Io\n{{\n"
         head += "var chain: Ref<Link>? = None\nvar keep: Vec<move fn(usize) -> usize> = []\nvar seen: Vec<str> = []\n"
         if BY_HAND_TOO:
             head += "var pins: Vec<Pinned> = []\nvar last_pin = pinned(1)\n"
@@ -953,7 +1023,7 @@ class Gen:
         names = [self.fresh("made") for _ in range(2)]
         made = [self.function(n) for n in names]
         given = r.choice(ALLOCS or ["", "", "Arena {}", "Arena {}", "Arena(4.kib)", "Heap {}"])
-        main = f"\nfn main()\n    needs Alloc, Out, Io\n{{\n{given and f'provide Alloc = {given}'}\nprovide Log = Lines {{}}\n"
+        main = f"\nfn main()\n    needs {ALLOC}, Out, Io\n{{\n{given and f'provide Alloc = {given}'}\nprovide Log = Lines {{}}\n"
         main += 'var room = Room { texts: [], by: Map.new(), last: word(1), seen: "", some: None }\nvar sum = 1usize\n'
         main += f"for i in 0..{r.randrange(3, 7)}usize {{\n"
         for n in names:

@@ -644,7 +644,7 @@ impl Grow {
     }
 
     pub fn memory(&mut self) -> Stmt {
-        Stmt::ProvideMemory(self.d.pick(&[Memory::Arena(64), Memory::Arena(256), Memory::Arena(4096), Memory::Growing, Memory::Heap, Memory::Heap, Memory::Heap, Memory::Heap, Memory::Shared]))
+        Stmt::ProvideMemory(self.d.pick(&[Memory::Arena(64), Memory::Arena(256), Memory::Arena(4096), Memory::Growing, Memory::Heap, Memory::Heap, Memory::Heap, Memory::SharedHeap, Memory::Shared]))
     }
 
     fn scope_stmt(&mut self, d: usize) -> Stmt {

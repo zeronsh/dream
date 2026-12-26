@@ -64,11 +64,15 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
 const KEPT_BESIDE: [&str; 10] = ["unnamed", "named", "replaced", "map_replaced", "grown", "called", "closure", "queue", "lines", "seen"];
 
 fn built_with(case: &str, folder: &str, args: &[&str]) -> PathBuf {
+    built_changed(case, folder, args, &|text| text)
+}
+
+fn built_changed(case: &str, folder: &str, args: &[&str], changed: &dyn Fn(String) -> String) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join(format!("{folder}-{case}"));
     std::fs::create_dir_all(&folder).unwrap();
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/kept_beside.dream")).unwrap();
     let (source, program) = (folder.join("main.dream"), folder.join("program"));
-    std::fs::write(&source, text.replace("{unnamed(args", &format!("{{{case}(args"))).unwrap();
+    std::fs::write(&source, changed(text.replace("{unnamed(args", &format!("{{{case}(args")))).unwrap();
     let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache"]).args(args).arg(&source).arg("-o").arg(&program).output().unwrap();
     assert!(built.status.success() && built.stderr.is_empty(), "{case} {args:?}: {}", String::from_utf8_lossy(&built.stderr));
     program
@@ -82,6 +86,27 @@ fn a_loop_that_keeps_little_gives_back_the_rest_without_being_asked() {
         let ran = ran_in(8 << 20, &program, &["100000"]);
         assert!(ran.status.success() && ran.stdout != b"0\n", "{mode} {case}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
     });
+}
+
+#[test]
+fn a_loop_that_keeps_little_gives_back_the_rest_where_threads_share_the_memory() {
+    par_for(2 * KEPT_BESIDE.len(), 1, |i| {
+        let (case, mode) = (KEPT_BESIDE[i / 2], ["--debug", "--release"][i % 2]);
+        let program = built_changed(case, &format!("shared{mode}"), &[mode], &|text| text.replace("needs Alloc", "needs shared Alloc"));
+        let ran = ran_in(8 << 20, &program, &["100000"]);
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{mode} {case}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
+#[test]
+fn what_one_thread_makes_and_another_drops_goes_back() {
+    for mode in ["--debug", "--release"] {
+        let program = built("dropped_by_threads", mode);
+        for case in ["pages", "answers", "rounds"] {
+            let ran = ran_in(1 << 30, &program, &[case, "1600"]);
+            assert!(ran.status.success() && ran.stdout != b"0\n", "{mode} {case}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+        }
+    }
 }
 
 #[test]

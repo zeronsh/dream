@@ -1,4 +1,4 @@
-pub use std.alloc.{Alloc, Arena, Fixed, Heap, SharedArena}
+pub use std.alloc.{Alloc, Arena, Fixed, Heap, SharedArena, SharedHeap}
 pub use std.box.Box
 pub use std.bytes
 pub use std.char

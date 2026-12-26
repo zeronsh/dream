@@ -644,6 +644,7 @@ impl Printer<'_> {
                     Memory::Growing => write!(self.out, "Arena {{}}"),
                     Memory::Heap => write!(self.out, "Heap {{}}"),
                     Memory::Shared => write!(self.out, "SharedArena.new()"),
+                    Memory::SharedHeap => write!(self.out, "SharedHeap {{}}"),
                 };
             }
             Stmt::Pause => self.out.push_str("Io.yield() else {}"),

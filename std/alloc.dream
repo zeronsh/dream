@@ -2128,6 +2128,45 @@ impl Release for SharedArena {
 
 impl ReleaseAtEnd for SharedArena { fn release_at_end(mut self) {} }
 
+@lang("SharedHeap")
+@sealed
+pub struct SharedHeap {
+    blocks: SharedArena = SharedArena.new()
+}
+
+impl Alloc for SharedHeap {
+    @inline
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> { self.blocks.alloc(size, align) }
+    @inline
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        self.blocks.grow(p, old, new, align)
+    }
+    @lang("SharedHeap.free")
+    @inline
+    fn free(self, p: ptr<u8>, size: usize, align: usize) { self.blocks.free(p, size, align) }
+    @inline
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        self.blocks.alloc_zeroed(size, align)
+    }
+    @inline
+    fn forget(self, from: usize, to: usize) -> usize { self.blocks.forget(from, to) }
+}
+
+@lang("SharedHeap.free_spoiled")
+@internal
+@noinline
+pub fn free_spoiled_shared(heap: SharedHeap, p: ptr<u8>, size: usize, align: usize)
+    requires owned(p, size)
+    requires inside(p, size)
+{
+    ptr_set(p, SPOILED, size)
+    heap.free(p, size, align)
+}
+
+impl Release for SharedHeap { fn release(mut self) { self.blocks.release() } }
+
+impl ReleaseAtEnd for SharedHeap { fn release_at_end(mut self) {} }
+
 struct Large {
     at: usize
     invariant at == 0 || lasting(int_to_ptr<LargeHeader>(at), 1)

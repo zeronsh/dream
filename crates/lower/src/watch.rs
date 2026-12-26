@@ -222,7 +222,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (lang, p) = (&self.cx.lang, self.cx.p);
         let caller = self.frames[self.fr].def;
         let is_watched = if self.cx.opts.watches_all { self.cx.opts.watched && !self.b.dead() && p.module_of(caller) != p.module_of(lang.watch_alloc) } else { self.is_watched() };
-        if !is_watched || !matches!(service.kind(), TyKind::Service(d, _) if d == lang.alloc) || !self.env_type(service).is_some_and(|r| self.cx.is_arena(r) || self.cx.is_heap(r)) {
+        if !is_watched || !matches!(service.kind(), TyKind::Service(d, _) if d == lang.alloc) || !self.env_type(service).is_some_and(|r| self.cx.is_arena(r) || self.cx.is_a_heap(r)) {
             return Err(ops);
         }
         let twin = match (p.defs[method].name.as_str(), p.is_trusted(caller)) {

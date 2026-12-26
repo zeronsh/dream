@@ -65,6 +65,7 @@ pub enum Memory {
     Growing,
     Heap,
     Shared,
+    SharedHeap,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

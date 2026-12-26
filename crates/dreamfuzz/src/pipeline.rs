@@ -55,6 +55,7 @@ pub struct Checked {
     loaded: ManuallyDrop<Loaded>,
     first: usize,
     probes: Vec<Probe>,
+    moves_tasks: bool,
 }
 
 pub fn target() -> Target {
@@ -102,10 +103,13 @@ pub fn check_with(std: &Std, text: &str, probes: Option<u64>) -> Result<Checked,
         return refused("borrow", diags, &mut loaded);
     }
     let probes = probes.map_or(vec![], |seed| probes::put_into(known.program_mut(), &own, seed));
-    Ok(Checked { known, loaded, first, probes })
+    Ok(Checked { known, loaded, first, probes, moves_tasks: text.contains("Cores") && target().can_move_tasks() })
 }
 
 impl Checked {
+    fn target(&self) -> Target {
+        Target { moves_tasks: self.moves_tasks, ..target() }
+    }
     pub fn asked(&self) -> String {
         let p = self.known.program();
         let is_dead = |b: &dream_thir::Body, e: dream_thir::ExprId| b.facts.get(e.0 as usize).is_some_and(|f| f & dream_thir::fact::UNREACHABLE != 0);
@@ -131,7 +135,7 @@ impl Checked {
         Rejected { phase, diags, sources: std::mem::take(&mut self.loaded.sources) }
     }
     pub fn check_constants(&mut self) -> Result<(), Rejected> {
-        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, target());
+        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, self.target());
         if rejects(&diags) { Err(self.refuse("constants", diags)) } else { Ok(()) }
     }
     pub fn prove(&mut self, optimize: bool) -> Result<(), Rejected> {
@@ -142,7 +146,7 @@ impl Checked {
         if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
     pub fn lower(&mut self, check_facts: bool, choices: bool, small: bool) -> Result<Module, Rejected> {
-        self.lower_for(target().baseline(), check_facts, choices, small)
+        self.lower_for(self.target().baseline(), check_facts, choices, small)
     }
     pub fn lower_for(&mut self, cpu: &Cpu, check_facts: bool, choices: bool, small: bool) -> Result<Module, Rejected> {
         let relies = !choices;
@@ -151,7 +155,7 @@ impl Checked {
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), ..Default::default() };
+        let options = dream_lower::Opts { target: self.target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
@@ -162,17 +166,17 @@ impl Checked {
         Ok(module)
     }
     pub fn run_native(&self, module: &Module, engine: Engine, Tuning { cpu, small }: Tuning, validate: bool, processor_time: u64) -> Behaviour {
-        let code = backend::compile(module, target(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
+        let code = backend::compile(module, self.target(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
         let is_validated = validate && instructions(module) < MOST_VALIDATED;
         if is_validated {
             crate::isolate::take_time_to_validate();
             crate::isolate::mark(crate::isolate::MAY_BE_SLOW);
-            if let Err(why) = backend::validate(module, target(), engine, cpu, &code) {
+            if let Err(why) = backend::validate(module, self.target(), engine, cpu, &code) {
                 panic!("the translation is wrong: {why}");
             }
             crate::isolate::mark(crate::isolate::PROGRAM);
         }
-        let program = Program { target: target(), module, code: &code, cut: &[], sources: &self.loaded.sources, needs: Default::default() };
+        let program = Program { target: self.target(), module, code: &code, cut: &[], sources: &self.loaded.sources, needs: Default::default() };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
         let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, relax: engine == Engine::Optimizing, ..Default::default() };

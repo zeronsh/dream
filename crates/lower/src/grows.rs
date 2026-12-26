@@ -142,13 +142,13 @@ impl Cx<'_> {
             _ => Drops::default(),
         }
     }
-    pub(crate) fn finds_it_drops(&self, d: DefId, args: Tys) -> bool {
+    pub(crate) fn finds_it_drops(&self, d: DefId, args: Tys, has_turns: bool) -> bool {
         let mut seen = vec![(d, args)];
         let mut at = 0;
         while let Some((d, args)) = seen.get(at).copied() {
             at += 1;
             let found = self.what_it_drops(d);
-            if found.values.is_empty() && found.calls.is_empty() || self.is_so(Question::CleansUp(d)) {
+            if found.values.is_empty() && found.calls.is_empty() || has_turns && self.is_so(Question::CleansUp(d)) {
                 continue;
             }
             if self.lets_go_of(d, &found.values, |t| self.mono(t, args)) {
@@ -178,10 +178,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if has_a_turn && cx.ends_with(def, e, Leaving::Anyhow) {
             return;
         }
-        if !cx.is_own_arena(record) && !(cx.opts.heap == OwnHeap::Always && cx.is_heap(record)) || crate::scan::is_by_hand(b) || cx.p.frees_by_hand(def) || !self.drops_something(def, e) {
+        let has_turns = !cx.is_shared(record);
+        if !cx.grows_by_itself(record) || crate::scan::is_by_hand(b) || cx.p.frees_by_hand(def) || !self.drops_something(def, e, has_turns) {
             return;
         }
-        let goes_back = cx.ends_with(def, e, Leaving::Anyhow) && (self.turn_in(e, true).is_some() || !self.leaves_garbage(e, true));
+        let goes_back = cx.ends_with(def, e, Leaving::Anyhow) && (has_turns && self.turn_in(e, true).is_some() || !self.leaves_garbage(e, has_turns));
         if goes_back {
             return;
         }
@@ -189,27 +190,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if by.is_none() && cx.opts.heap != OwnHeap::Never {
             crate::told::tell(Diag::warning(GROWS, Span::NONE, ""));
         }
-        if cx.is_own_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, e)) {
-            self.warn_of_growth(def, e, by);
+        if cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, e)) {
+            self.warn_of_growth(def, e, by, has_turns);
         }
     }
-    fn warn_of_growth(&mut self, def: DefId, e: ExprId, by: Option<DefId>) {
+    fn warn_of_growth(&mut self, def: DefId, e: ExprId, by: Option<DefId>, has_turns: bool) {
         let (cx, b) = (self.cx, self.body());
         let (at, is_endless) = (b.exprs.iter_enumerated().find(|(_, x)| turn_of(x.kind) == Some(e)).map_or(b.exprs[e].span, |(_, x)| x.span), never_ends(b, e));
         let head = Span::new(at.lo, b.exprs[e].span.lo.max(at.lo + 1));
-        let what = if is_endless { "this loop never ends and what its turns allocate stays: `provide Alloc = Heap {}` before it gives back what is dropped or replaced" } else { STAYS };
+        let (arena, heap) = if has_turns { ("Arena", "Heap") } else { ("SharedArena", "SharedHeap") };
+        let what = if is_endless { format!("this loop never ends and what its turns allocate stays: `provide Alloc = {heap} {{}}` before it gives back what is dropped or replaced") } else { STAYS.into() };
         let why = cx.keeps_a_part(def, e, b).map_or("something from outside may keep a part of it".to_string(), |n| format!("`{n}` keeps a part of it"));
-        let mut d = Diag::warning("W0524", head, what).note(format!("an `Arena` gives the memory of a turn back when nothing outlives it, but {why}"));
+        let why = if has_turns { format!("an `Arena` gives the memory of a turn back when nothing outlives it, but {why}") } else { "a `SharedArena` gives nothing back before it ends".into() };
+        let mut d = Diag::warning("W0524", head, what).note(why);
         if let Some(by) = by {
-            d = d.note(format!("`main` has an `Arena` and not a `Heap` because `{}` hands on an address that may be kept: if nobody keeps it, `provide Alloc = Heap {{}}` gives back what is dropped", cx.p.path(by)));
+            d = d.note(format!("`main` has {} `{arena}` and not a `{heap}` because `{}` hands on an address that may be kept: if nobody keeps it, `provide Alloc = {heap} {{}}` gives back what is dropped", if has_turns { "an" } else { "a" }, cx.p.path(by)));
         }
         crate::told::tell(d.note("`provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy"));
     }
-    fn drops_something(&mut self, def: DefId, e: ExprId) -> bool {
+    fn drops_something(&mut self, def: DefId, e: ExprId, has_turns: bool) -> bool {
         let found = self.cx.drops_in(def, self.body(), Some(e));
         let calls = found.calls.into_iter().any(|(d, args)| {
             let args = self.mono_list(args);
-            self.cx.runs_in_place_of(d, args).is_some_and(|(d, args)| self.cx.is_so(Question::Drops(d, args)))
+            self.cx.runs_in_place_of(d, args).is_some_and(|(d, args)| self.cx.is_so(Question::Drops(d, args, has_turns)))
         });
         calls || self.cx.lets_go_of(def, &found.values, |t| self.mono(t))
     }

@@ -537,8 +537,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_loose = |o: &Operand| matches!(o.place, Place::Mem(Addr { loose: true, .. }));
         let lends = std::mem::take(&mut self.lending) && !ops.iter().any(is_loose);
         let lang = &self.cx.lang;
-        let spoils = def == lang.heap_free && self.cx.opts.returning == Returning::Everywhere && self.frames.get(self.fr).is_none_or(|f| f.def != lang.heap_free_spoiled);
-        let def = if spoils { lang.heap_free_spoiled } else { def };
+        let spoiled = if def == lang.heap_free { lang.heap_free_spoiled } else if def == lang.shared_heap_free { lang.shared_heap_free_spoiled } else { DefId::NONE };
+        let spoils = spoiled.is_some() && self.cx.opts.returning == Returning::Everywhere && self.frames.get(self.fr).is_none_or(|f| f.def != spoiled);
+        let def = if spoils { spoiled } else { def };
         let args = self.full_args(targs, &env);
         let sig = self.cx.p.sig(def);
         if !env.is_empty() && !self.cx.is_generator(def) && matches!(sig.ret.kind(), TyKind::Opaque(..)) {

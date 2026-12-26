@@ -81,7 +81,7 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", shared_heap = "SharedHeap", shared_heap_free = "SharedHeap.free", shared_heap_free_spoiled = "SharedHeap.free_spoiled", heap = "Heap", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fused_single = "float.fused_single", fused_double = "float.fused_double", fused_singles = "float.fused_singles", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_free = "Vec.free", string_free = "String.free", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_leak = "Vec.leak", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_texts = "fmt.texts", outside = "thread.outside", threads_start = "Threads.start", fmt_check_room = "fmt.check_room", fmt_append = "fmt.append", fmt_append_few = "fmt.append_few", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
@@ -1175,15 +1175,28 @@ impl<'a> Cx<'a> {
         (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
     }
     pub fn provides_heaps(&self) -> bool {
-        *self.has_heaps.get_or_init(|| self.p.bodies.iter_enumerated().filter(|(d, _)| !self.p.is_std(*d)).filter_map(|b| b.1.as_ref()).any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
+        *self.has_heaps.get_or_init(|| self.p.bodies.iter_enumerated().filter(|(d, _)| !self.p.is_std(*d)).filter_map(|b| b.1.as_ref()).any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if self.is_of_a_heap(d))))))
     }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)
     }
+    pub fn is_shared(&self, record: Ty) -> bool {
+        self.allocator(record).is_some_and(|d| d == self.lang.shared_arena || d == self.lang.shared_heap)
+    }
+    pub fn grows_by_itself(&self, record: Ty) -> bool {
+        let Some(d) = self.allocator(record) else { return false };
+        [self.lang.arena, self.lang.shared_arena].contains(&d) || self.opts.heap == OwnHeap::Always && self.is_of_a_heap(d)
+    }
+    pub fn is_a_heap(&self, record: Ty) -> bool {
+        self.allocator(record).is_some_and(|d| self.is_of_a_heap(d))
+    }
+    fn is_of_a_heap(&self, d: DefId) -> bool {
+        d == self.lang.heap || d == self.lang.shared_heap
+    }
     pub fn takes_single_values_back(&self, record: Ty) -> bool {
         let Some(d) = self.allocator(record) else { return false };
-        if d == self.lang.heap || self.is_arena(record) {
-            return d == self.lang.heap;
+        if self.is_of_a_heap(d) || self.is_arena(record) {
+            return self.is_of_a_heap(d);
         }
         let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { return false };
         let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));

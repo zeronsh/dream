@@ -1,0 +1,90 @@
+use std.cores.Cores
+use std.lock.Lock
+use std.task.Channel
+use std.thread.threads
+
+const PIECES: usize = 32
+const LONG: usize = 1500
+
+struct Page { name: String, lines: Vec<String> }
+
+fn page(i: usize) -> Page
+    needs Alloc
+{
+    Page {
+        name: "page {i}",
+        lines: (0..20usize).map(|k| "{k} of {i} ".repeat(LONG / 10)).collect()
+    }
+}
+
+fn size(p: Page) -> usize { p.name.len + p.lines.iter().map(|l| l.len).sum() }
+
+fn pages(n: usize) -> usize
+    needs shared Alloc
+{
+    var names: Vec<String> = []
+    var (sum, last) = (0usize, page(0))
+    for i in 0..n {
+        let numbers: Vec<usize> = (0..PIECES).map(|k| k + i % 10).collect()
+        let made = numbers.par_map(|x| page(x))
+        if i % 100 == 0 { names.push(made[1].name.clone()) }
+        for p in made { sum += size(p) }
+        last = page(i % 10)
+    }
+    sum + names.len + size(last)
+}
+
+fn answers(n: usize) -> usize
+    needs shared Alloc
+{
+    provide Io = Cores.new(3)
+    let seen: Lock<Vec<usize>> = Lock.new([0])
+    let way: Channel<Page> = Channel.new(4)
+    Io.scope(|mut tasks| {
+        for w in 0..4usize {
+            tasks.spawn(|| {
+                loop {
+                    let p = (way.receive() else { None }) else { break }
+                    let mine = page(p.name.len)
+                    seen.change(|mut all| all[0] += size(p) + size(mine))
+                }
+            })
+        }
+        for i in 0..n * PIECES / 2 { way.send(page(i % 10)) else {} }
+        way.close()
+    })
+    seen.change(|mut all| all[0])
+}
+
+fn rounds(n: usize) -> usize
+    needs shared Alloc
+{
+    let last: Lock<Page> = Lock.new(page(1))
+    var sum = 0usize
+    for _ in 0..n {
+        threads(|mut t| {
+            for w in 0..4usize {
+                t.start(|| {
+                    for k in 0..PIECES / 4 {
+                        let next = page(k + w)
+                        last.change(|mut p| p = move next)
+                    }
+                })
+            }
+        })
+        sum += last.change(|mut p| p.lines.len)
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Out, shared Alloc
+{
+    let n = args[2].to_usize() else { 0 }
+    let sum = match args[1] {
+        "pages" => pages(n)
+        "answers" => answers(n)
+        _ => rounds(n)
+    }
+    Out.println("{sum}")
+}
