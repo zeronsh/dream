@@ -11,8 +11,19 @@ pub enum Safe {
     Both([(Cc, Poly, Poly); 2], Option<Trip>),
     First(Trip),
     AtLeast(Trip),
+    Climbing(Climb),
     Unknown,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Climb {
+    pub from: Poly,
+    pub start: Poly,
+    pub step: Poly,
+    pub turns: Poly,
+    pub end: Option<(Cc, Poly)>,
+}
+
 impl Safe {
     pub fn limit(&self) -> Option<Trip> {
         match self {
@@ -150,14 +161,16 @@ fn growing_sum(s: &mut Scev, l: LoopId, x: &Poly, y: &Poly, trip: Option<&Trip>)
         return None;
     }
     let ((a, d), (b, e)) = (x.split_iter(l)?, y.split_iter(l)?);
-    let (fixed, first) = match (d.as_const()?, e.as_const()?) {
-        (0, 1) => (a, b),
-        (1, 0) => (b, a),
-        _ => return None,
-    };
     if !s.n.invariant(l, &a) || !s.n.invariant(l, &b) {
         return None;
     }
+    let (fixed, first) = match (d.as_const(), e.as_const()) {
+        (Some(0), Some(1)) => (a, b),
+        (Some(1), Some(0)) => (b, a),
+        (Some(0), None) => return sum_of_a_climb(s, l, &a, &b, &e, trip?),
+        (None, Some(0)) => return sum_of_a_climb(s, l, &b, &a, &d, trip?),
+        _ => return None,
+    };
     let start = a.add(&b)?;
     let fits = s.prove(l, Cc::Ule, &a, &start);
     let clamp = (!fits).then_some((Cc::Ule, a, start));
@@ -174,6 +187,27 @@ fn growing_sum(s: &mut Scev, l: LoopId, x: &Poly, y: &Poly, trip: Option<&Trip>)
         }
     }
     Some(Safe::AtLeast(limit))
+}
+
+fn sum_of_a_climb(s: &mut Scev, l: LoopId, fixed: &Poly, first: &Poly, step: &Poly, trip: &Trip) -> Option<Safe> {
+    let r = s.poly_range(first, true);
+    if r.0 < 0 || r.1 > ROOM {
+        return None;
+    }
+    climb(s, l, *fixed, fixed.add(first)?, step, None, trip)
+}
+
+fn climb(s: &mut Scev, l: LoopId, from: Poly, start: Poly, step: &Poly, end: Option<(Cc, Poly)>, trip: &Trip) -> Option<Safe> {
+    if step.as_const().is_some() || !s.n.invariant(l, step) {
+        return None;
+    }
+    let turns = match trip.known {
+        Some(k) if (1..CLIMB as u64).contains(&k) => Poly::konst(steps_of(k)),
+        None if trip.den == 1 && trip.clamp.is_none() => trip.num.plus(-1),
+        _ => return None,
+    };
+    start.add(&step.mul(&turns)?)?;
+    Some(Safe::Climbing(Climb { from, start, step: *step, turns, end }))
 }
 
 pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Option<&Trip>) -> Safe {
@@ -220,6 +254,7 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
                 return if s.prove(l, cc, &a, &n) { Safe::Always } else { Safe::Iff(cc, a, n, t) };
             }
             Some(d) => (cc, a, d, n),
+            None if matches!(cc, Cc::Ult | Cc::Ule) => return trip.and_then(|x| climb(s, l, a, a, &d, Some((cc, n)), x)).unwrap_or(otherwise),
             None => return otherwise,
         }
     };
@@ -246,6 +281,7 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
 }
 
 const ROOM: i128 = 1 << 62;
+pub const CLIMB: i64 = 1 << 31;
 
 #[allow(clippy::too_many_arguments)]
 fn ascending(s: &mut Scev, l: LoopId, cc: Cc, a: &Poly, d: &Poly, n: &Poly, trip: &Trip, limit: Option<Trip>) -> Option<Safe> {

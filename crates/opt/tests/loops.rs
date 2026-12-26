@@ -666,3 +666,27 @@ fn a_place_that_moves_by_a_rate_is_checked_once_before_the_loop() {
         }
     }
 }
+
+#[test]
+fn a_step_known_at_run_time_is_looked_at_once_before_the_loop() {
+    use dream_ir::cfg::{Cfg, Loops};
+    use dream_ir::{BinOp, Inst};
+    let m = parse::parse_module(include_str!("loops/climbs.ir")).unwrap();
+    for id in m.bodies.ids() {
+        let name = &m.decls[id].name;
+        let mut f = m.bodies[id].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        let loops = Loops::compute(&f, &Cfg::compute(&f));
+        let quick = |spoils: fn(&Inst) -> bool| {
+            loops.loops.iter().any(|l| {
+                let ops = || l.blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| &f.insts[*i].op);
+                ops().any(|op| matches!(op, Inst::Load(..))) && !ops().any(spoils)
+            })
+        };
+        let shown = || print::function(Some(&m), name, &f);
+        assert!(quick(|op| matches!(op, Inst::Check(..) | Inst::Ck(..))), "@{name} looks at each place:\n{}", shown());
+        let multiplies = ["three_products", "two_places_a_turn_of_known_number"].contains(&name.as_str());
+        assert!(multiplies || quick(|op| matches!(op, Inst::Check(..) | Inst::Bin(BinOp::Mul, ..))), "@{name} multiplies in each turn:\n{}", shown());
+    }
+}

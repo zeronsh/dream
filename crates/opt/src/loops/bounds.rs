@@ -14,12 +14,22 @@ use dream_ir::*;
 const SPLIT_SIZE: usize = 150;
 const SEARCH_SIZE: usize = 10;
 const SPLIT_BLOCKS: usize = 24;
+const MOST_PRODUCTS: usize = 2;
 
 struct Item {
     inst: InstId,
     code: TrapCode,
     must: bool,
     safe: Safe,
+}
+
+impl Item {
+    fn is_limited(&self, exits: usize) -> bool {
+        self.safe.limit().is_some() || matches!(self.safe, Safe::Climbing(_)) || self.is_asked_once(exits)
+    }
+    fn is_asked_once(&self, exits: usize) -> bool {
+        exits == 1 && matches!(self.safe, Safe::Iff(.., None))
+    }
 }
 
 struct Survey {
@@ -211,7 +221,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: Option<&Trip>, sp
 
 pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, cpu: &dream_cpu::Cpu) -> bool {
     let n = known.nest(f);
-    let mut work: Vec<(LoopId, Survey, usize)> = vec![];
+    let mut work: Vec<(LoopId, Survey, usize, Vec<Product>)> = vec![];
     {
         let mut s = Scev::new(f, &n);
         for l in n.loops.loops.ids() {
@@ -222,7 +232,7 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             }
             s.focus(l);
             let Some(v) = survey(&mut s, l) else { continue };
-            let limited = || v.items.iter().filter(|x| x.safe.limit().is_some());
+            let limited = || v.items.iter().filter(|x| x.is_limited(shape.exits.len()));
             let costly = shape.exits.len() == 1 || limited().any(|x| x.code != TrapCode::Overflow);
             let gain = if costly { limited().count() } else { 0 };
             let Some((_, trip)) = &v.trip else { continue };
@@ -231,11 +241,11 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             if gain == 0 && (copies == 1 || few_turns(f, &n, &mut s, l).is_some()) || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;
             }
-            work.push((l, v, copies));
+            work.push((l, v, copies, products(&mut s, l)));
         }
     }
-    for (l, v, copies) in &work {
-        let header = split_loop(f, &n, *l, v, *copies);
+    for (l, v, copies, products) in &work {
+        let header = split_loop(f, &n, *l, v, *copies, products);
         skip.insert(v.shape.header);
         skip.remove(&header);
     }
@@ -245,7 +255,24 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
     !work.is_empty()
 }
 
-fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) -> Block {
+struct Product {
+    inst: InstId,
+    start: Poly,
+    step: Poly,
+}
+
+fn products(s: &mut Scev, l: LoopId) -> Vec<Product> {
+    let (f, n) = (s.f, s.n);
+    let all = n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);
+    let long = all.filter(|i| matches!(f.insts[**i].op, Inst::Bin(BinOp::Mul, ..)) && f.ty(f.insts[**i].first) == Type::I64);
+    let growing = long.filter_map(|&inst| {
+        let (start, step) = s.poly(f.insts[inst].first).split_iter(l)?;
+        (step.as_const().is_none() && n.invariant(l, &start) && n.invariant(l, &step)).then_some(Product { inst, start, step })
+    });
+    growing.take(MOST_PRODUCTS).collect()
+}
+
+fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize, products: &[Product]) -> Block {
     let sh = &v.shape;
     let h = sh.header;
     let span = f.blocks[sh.latch].term_span;
@@ -261,14 +288,23 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) 
         count = e.bin(BinOp::UMin, count, room);
     }
     let few = e.iconst(Type::I64, 4.max(copies as i64));
-    let ok = e.cmp(Cc::Uge, count, few);
+    let mut ok = e.cmp(Cc::Uge, count, few);
+    for x in v.items.iter().filter(|x| x.is_asked_once(sh.exits.len())) {
+        if let Safe::Iff(cc, a, b, _) = &x.safe {
+            let [a, b] = [a, b].map(|p| emit_int(&mut e, p));
+            let holds = e.cmp(*cc, a, b);
+            ok = e.and(ok, holds);
+        }
+    }
+    ok = reaches(&mut e, v.items.iter().filter_map(|x| if let Safe::Climbing(c) = &x.safe { Some(c) } else { None }), ok);
     if copies > 1 {
         count = e.bini(BinOp::And, count, -(copies as i64));
     }
+    let climbing: Vec<[Value; 2]> = products.iter().map(|p| [&p.start, &p.step].map(|x| emit_int(&mut e, x))).collect();
     e.append_to(sh.pre);
     let mut cl = Cloner::default();
     cl.region(f, &n.loops.loops[l].blocks);
-    for x in v.items.iter().filter(|x| x.safe.limit().is_some()) {
+    for x in v.items.iter().filter(|x| x.is_limited(sh.exits.len())) {
         let twin = f.blocks[cl.block(home_of(f, n, l, x.inst))].insts.clone();
         let at = f.blocks[home_of(f, n, l, x.inst)].insts.iter().position(|i| *i == x.inst).unwrap();
         unchecked(f, twin[at]);
@@ -312,6 +348,13 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) 
             (next, count)
         }
     };
+    let mut sums = Subst::default();
+    for (p, [start, step]) in products.iter().zip(climbing) {
+        let sum = f.add_param(ch, Type::I64);
+        again.push(append(f, latch, Inst::Bin(BinOp::Add, sum, step), span));
+        first.push(start);
+        sums.insert(cl.vals.get(f.insts[p.inst].first), sum);
+    }
     let more = append(f, latch, Inst::Cmp(Cc::Ne, next, end), span);
     let middle = f.add_block();
     let rest = f.add_block();
@@ -321,6 +364,12 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) 
     let exit = at_latch.then(|| sh.exits.iter().find(|x| x.0 == sh.latch).unwrap().1);
     let outs = exit.map(|x| edge_args(f, latch, x).to_vec());
     let mut carried = back.clone();
+    if let Some((k, up)) = reused
+        && let Some(first) = f.as_iconst(entry[k])
+        && let Some(by) = f.as_iconst(count)
+    {
+        carried[k] = append(f, sh.pre, Inst::Iconst(Type::I64, if up { first.wrapping_add(by) } else { first.wrapping_sub(by) }), span);
+    }
     carried.extend(outs.iter().flatten());
     let arrived: Vec<Value> = carried.iter().map(|v| f.add_param(middle, f.ty(*v))).collect();
     let outs = outs.map(|_| arrived[back.len()..].to_vec());
@@ -332,17 +381,23 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) 
     let done = exit.zip(outs).map(|(x, a)| e.target(x, &a));
     f.blocks[latch].term = Term::Br { cond: more, then: t, els: m, hint: Hint::Likely };
     f.blocks[rest].term = Term::Jump(into);
-    f.blocks[sh.pre].term = Term::Br { cond: ok, then: go, els: stay, hint: Hint::Likely };
+    f.blocks[sh.pre].term = likely(f, ok, go, stay);
     f.blocks[middle].term = match done {
         Some(done) => {
             let all = append(f, middle, Inst::Cmp(Cc::Eq, count, whole), span);
-            Term::Br { cond: all, then: done, els: to_rest, hint: Hint::Likely }
+            likely(f, all, done, to_rest)
         }
         None => Term::Jump(to_rest),
     };
     for b in [rest, middle, latch] {
         f.blocks[b].term_span = span;
     }
+    for p in products {
+        let (product, home) = (cl.vals.get(f.insts[p.inst].first), cl.block(home_of(f, n, l, p.inst)));
+        let own = std::mem::take(&mut f.blocks[home].insts);
+        f.blocks[home].insts = own.into_iter().filter(|i| f.insts[*i].first != product).collect();
+    }
+    replace_uses(f, n.loops.loops[l].blocks.iter().map(|b| cl.block(*b)).chain([latch]), &sums);
     if copies > 1 {
         let mut blocks: Vec<Block> = n.loops.loops[l].blocks.iter().map(|b| cl.block(*b)).collect();
         if !blocks.contains(&latch) {
@@ -355,6 +410,49 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize) 
         }
     }
     ch
+}
+
+fn likely(f: &Function, cond: Value, then: Target, els: Target) -> Term {
+    match const_cond(f, cond) {
+        Some(true) => Term::Jump(then),
+        Some(false) => Term::Jump(els),
+        None => Term::Br { cond, then, els, hint: Hint::Likely },
+    }
+}
+
+fn reaches<'c>(e: &mut Emit, climbs: impl Iterator<Item = &'c Climb>, mut ok: Value) -> Value {
+    let mut asked: Vec<&Climb> = vec![];
+    for c in climbs {
+        let alike = || asked.iter().filter(|x| (x.step, x.turns) == (c.step, c.turns));
+        let is_small = alike().next().is_some();
+        let rises = alike().any(|x| (x.from, x.start) == (c.from, c.start));
+        let ends = c.end.is_none() || alike().any(|x| (x.start, x.end) == (c.start, c.end));
+        asked.push(c);
+        let [step, turns] = [&c.step, &c.turns].map(|p| emit_int(e, p));
+        if !is_small {
+            let all = if c.turns.as_const().is_some() { step } else { e.bin(BinOp::Or, step, turns) };
+            let most = e.iconst(Type::I64, CLIMB);
+            let small = e.cmp(Cc::Ult, all, most);
+            ok = e.and(ok, small);
+        }
+        if rises && ends {
+            continue;
+        }
+        let start = emit_int(e, &c.start);
+        let far = e.bin(BinOp::Mul, step, turns);
+        let last = e.bin(BinOp::Add, start, far);
+        if !rises {
+            let from = emit_int(e, &c.from);
+            let rises = e.cmp(Cc::Ule, from, last);
+            ok = e.and(ok, rises);
+        }
+        if let Some((cc, end)) = c.end.filter(|_| !ends) {
+            let end = emit_int(e, &end);
+            let inside = e.cmp(cc, last, end);
+            ok = e.and(ok, inside);
+        }
+    }
+    ok
 }
 
 fn home_of(f: &Function, n: &Nest, l: LoopId, i: InstId) -> Block {

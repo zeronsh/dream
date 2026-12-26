@@ -542,7 +542,7 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
         return 1;
     }
     let insts: Vec<InstId> = lp.blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).filter(|i| !matches!(f.insts[*i].op, Inst::Check(..)) || !removed.contains(i)).collect();
-    if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..) | Inst::Ck(..))) {
+    if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..)) || matches!(f.insts[*i].op, Inst::Ck(..)) && !removed.contains(i)) {
         return 1;
     }
     let size: usize = insts.iter().map(|i| weight(f, n.claims(f), *i)).sum();

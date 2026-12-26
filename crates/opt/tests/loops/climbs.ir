@@ -1,0 +1,611 @@
+func @small_steps(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_that_fit(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v26 = add v24, v41
+ v25 = cmp.ule v26, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_from_later_on(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ jump b1(v12, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_back(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v13 = and v2, v7
+ v11 = sub v4, v13
+ v12 = mul v1, v41
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_that_come_round(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v13 = and v2, v5
+ v11 = shl v13, v40
+ v12 = and v3, v7
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_that_come_round_and_fit(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v13 = and v2, v5
+ v11 = shl v13, v40
+ v12 = and v3, v7
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v26 = add v24, v41
+ v25 = cmp.ule v26, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_far_beyond(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v13 = and v2, v5
+ v14 = iconst.i64 59
+ v15 = shl v13, v14
+ v16 = and v3, v7
+ v11 = or v15, v16
+ v12 = and v3, v7
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_of_known_number(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 33
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v8
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_of_known_number_that_come_round(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 33
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v13 = and v2, v5
+ v15 = shl v13, v40
+ v14 = iconst.i64 3
+ v16 = and v3, v14
+ v11 = or v15, v16
+ v12 = and v3, v7
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v8
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_from_below_nothing(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v13 = and v3, v6
+ v12 = sub v4, v13
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_read_from_memory(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v13 = load.i64 v0 + 0 align 8
+ v11 = and v13, v7
+ v12 = and v1, v6
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @two_places_a_turn(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ v14 = add v12, v2
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = ck.uadd v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v27 = cmp.ne v31, v9
+ v42 = iconst.i64 100
+ br v27, b8(v42), b3
+b3:
+ v28 = ck.uadd v14, v23
+ v29 = cmp.ult v28, v10
+ check.bounds v29
+ v33 = addr v0 + v28 * 1 + 0
+ v34 = load.i8 v33 + 0 align 1
+ v32 = zext.i64 v34
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @two_places_a_turn_of_known_number(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 32
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ v14 = mul v3, v41
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v8
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = ck.uadd v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v27 = cmp.ne v31, v9
+ v42 = iconst.i64 100
+ br v27, b8(v42), b3
+b3:
+ v28 = ck.uadd v14, v23
+ v29 = cmp.ult v28, v10
+ check.bounds v29
+ v33 = addr v0 + v28 * 1 + 0
+ v34 = load.i8 v33 + 0 align 1
+ v32 = zext.i64 v34
+ jump b8(v32)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @a_sum_that_overflows(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v13 = mul v3, v41
+ v12 = sub v4, v13
+ v14 = and v3, v7
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = ck.uadd v12, v23
+ v26 = add v14, v23
+ v25 = cmp.ult v26, v10
+ check.bounds v25
+ v30 = addr v0 + v26 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ v33 = xor v32, v24
+ jump b8(v33)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @steps_until_a_byte(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ v27 = iconst.i64 90
+ v28 = cmp.eq v32, v27
+ br v28, b3, b4
+b3:
+ v29 = xor v23, v32
+ ret v29
+b4:
+ v33 = add v32, v23
+ jump b8(v33)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @three_products(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v8 = iconst.i64 0
+ v9 = iconst.i8 0
+ v40 = iconst.i64 61
+ v41 = iconst.i64 8
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ v14 = and v3, v7
+ v15 = or v11, v5
+ jump b1(v4, v4)
+b1(v20: i64, v21: i64):
+ v22 = cmp.ult v20, v1
+ br v22, b2, b9
+b2:
+ v23 = mul v20, v11
+ v24 = add v12, v23
+ v25 = cmp.ult v24, v10
+ check.bounds v25
+ v26 = mul v20, v14
+ v27 = mul v20, v15
+ v30 = addr v0 + v24 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ v28 = xor v26, v27
+ v33 = add v32, v28
+ jump b8(v33)
+b8(v35: i64):
+ v36 = add v21, v35
+ v37 = add v20, v5
+ jump b1(v37, v36)
+b9:
+ ret v21
+}
+func @a_product_handed_on(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 0
+ v5 = iconst.i64 1
+ v6 = iconst.i64 15
+ v7 = iconst.i64 7
+ v10 = mul v3, v6
+ v11 = and v2, v7
+ v12 = and v1, v6
+ jump b1(v4, v4, v2, v3)
+b1(v20: i64, v21: i64, v22: i64, v23: i64):
+ v24 = cmp.ult v20, v1
+ br v24, b2, b3
+b2:
+ v25 = mul v20, v11
+ v26 = add v12, v25
+ v27 = cmp.ult v26, v10
+ check.bounds v27
+ v30 = addr v0 + v26 * 1 + 0
+ v31 = load.i8 v30 + 0 align 1
+ v32 = zext.i64 v31
+ v33 = xor v32, v23
+ v34 = add v21, v33
+ v35 = add v20, v5
+ jump b1(v35, v34, v25, v22)
+b3:
+ v36 = xor v21, v22
+ v37 = add v36, v23
+ ret v37
+}
