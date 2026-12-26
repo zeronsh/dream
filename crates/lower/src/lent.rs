@@ -21,7 +21,7 @@ impl Cx<'_> {
     pub fn is_lent_an_alloc(&self, d: DefId, args: Tys) -> bool {
         let Some(sig) = self.p.fns.get(&d) else { return false };
         let declared = self.generic_count(d) + sig.needs.len();
-        if args.len() <= declared || sig.generator.is_some() {
+        if args.len() <= declared {
             return false;
         }
         if self.has_its_own_alloc(d) { self.is_marked(d, args) } else { self.has_one_record_more(d, args, || self.declared_needs(d, args).len()) }
@@ -40,7 +40,7 @@ impl Cx<'_> {
     }
     pub fn needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
         let mut out = self.declared_needs(d, args);
-        if args.len() > out.len() && self.p.fns.get(&d).is_some_and(|s| s.generator.is_none()) && !self.has_its_own_alloc(d) && self.has_one_record_more(d, args, || out.len()) {
+        if args.len() > out.len() && self.p.fns.contains_key(&d) && !self.has_its_own_alloc(d) && self.has_one_record_more(d, args, || out.len()) {
             out.push(self.alloc_service());
         }
         out
@@ -49,7 +49,7 @@ impl Cx<'_> {
         let p = self.p;
         p.changeable.note(d);
         let Some(sig) = p.fns.get(&d) else { return false };
-        let is_plain = sig.flavor == FnFlavor::Normal && sig.generator.is_none() && sig.intrinsic.is_none() && sig.c.is_none() && !sig.ret.has(flags::OPAQUE);
+        let is_plain = sig.flavor == FnFlavor::Normal && sig.intrinsic.is_none() && sig.c.is_none() && (sig.generator.is_some() || !sig.ret.has(flags::OPAQUE));
         if !is_plain || p.is_main(d) || args.len() != self.generic_count(d) {
             return false;
         }
@@ -75,7 +75,7 @@ impl Cx<'_> {
         while let Some((d, args)) = seen.get(at).copied() {
             at += 1;
             let found = self.what_it_lets_go(d);
-            if found.values.iter().any(|t| self.owns_in_place(self.mono(*t, args))) {
+            if found.values.iter().map(|t| self.mono(*t, args)).any(|t| self.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..))) {
                 return true;
             }
             for (callee, given) in &found.calls {

@@ -1350,7 +1350,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {
                 s.if_alive(l, |s| {
                     let b = s.bind_of(l);
-                    if s.frees_all() && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
+                    if (s.frees_all() || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
                 })
             }),
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
@@ -1724,6 +1724,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let v = self.settle(v, l);
             if let (Place::Mem(d), Place::Mem(s)) = (self.place(place), v) {
                 self.close_iterator(l.ty, d);
+                self.replace(e, Place::Mem(d), l);
                 self.copy(d, s, l, !s.temp);
             }
             return;

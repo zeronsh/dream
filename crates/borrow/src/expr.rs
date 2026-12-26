@@ -1641,6 +1641,9 @@ impl<'a> Checker<'a> {
                 self.note_handed_out(val);
             }
             self.note_suspension();
+            if self.homes.is_some() {
+                self.note_ending(0..self.locals.len());
+            }
             self.check_filled(self.span(v));
             self.check_held_across_yield(self.span(v));
         }

@@ -104,7 +104,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(record) if !self.cx.takes_single_values_back(record) => return,
             None if !self.cx.provides_heaps() => return,
             None => format!("`{name}` has no allocator to give it back to: add `needs Alloc`"),
-            Some(_) if f.info.yields > 0 => "what a generator holds is not followed".to_string(),
             Some(_) if !f.info.plain => format!("`{name}` uses raw pointers, and what they have seen is not given back by itself: call `free`"),
             Some(_) => "it is not certain here that nobody else has it".to_string(),
         };
@@ -133,17 +132,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn holds_memory(&mut self, e: ExprId) -> bool {
         let ty = self.type_of(e);
-        self.cx.owns_in_place(ty) && !self.holds_nothing(ty)
+        let gives = matches!(ty.kind(), TyKind::Opaque(d, args) if self.cx.owns_in_place(self.cx.item_type(d, args)));
+        gives || self.cx.owns_in_place(ty) && !self.holds_nothing(ty)
     }
     fn holds_nothing(&self, ty: Ty) -> bool {
+        matches!(ty.kind(), TyKind::Opaque(..)) && !self.cx.ends(ty)
+    }
+    fn keeps_what_it_got(&self, ty: Ty) -> bool {
         let TyKind::Opaque(d, args) = ty.kind() else { return false };
         let sig = self.cx.p.sig(d);
-        let holds = |t: Ty| self.cx.owns(t) != Owns::Nothing && !self.holds_nothing(t);
-        let allocates = sig.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc));
-        !allocates && !sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
+        let holds = |t: Ty| self.cx.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..));
+        let own = self.cx.generic_count(d).min(args.len());
+        self.cx.lets_go(d, intern_tys(&args[..own])) || self.cx.p.is_std(d) && !self.cx.info(d).plain && sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.takes_apart != Some((self.fr, e)) && self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) && !self.is_held(e, l) {
+        if !matches!(l.ty.kind(), TyKind::Opaque(..)) && self.takes_apart != Some((self.fr, e)) && self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) && !self.is_held(e, l) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
         }
     }
@@ -204,7 +207,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !sources.is_empty() && sources.iter().all(|e| e.is_some() && self.only_shows(*e, depth))
     }
     pub fn tell_kept_iterator(&mut self, ty: Ty) {
-        if !self.tells_leaks() || self.b.dead() || self.holds_nothing(ty) {
+        if !self.tells_leaks() || self.b.dead() || !self.keeps_what_it_got(ty) {
             return;
         }
         let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));

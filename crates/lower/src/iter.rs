@@ -288,7 +288,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn run_generator(&mut self, k: u32, to: YieldTo) {
-        let Known::Iter { def, args, mut params, env, ours } = self.known[k as usize].clone() else { unreachable!() };
+        let Known::Iter { def, mut args, mut params, mut env, ours, lent } = self.known[k as usize].clone() else { unreachable!() };
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
         self.splices += 1;
@@ -302,6 +302,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let out = self.frames[caller].out;
+        if let Some(n) = lent {
+            args = self.full_args(args, &[n]);
+            env = self.env_push(env, n.service, n.ty, n.addr);
+        }
         let frame = self.new_frame(def, args, env, ret, out);
         self.go(frame);
         self.frames[self.fr].yields = Some(to);
@@ -311,7 +315,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (l, (b, mode)) in body.params.iter().zip(&params) {
             self.declare(*l, b.place, b.lay, *mode == Mode::Move);
         }
-        self.effect(body.value.0);
+        self.eval_owning(&body.params, body.value.0, None);
         self.b.goto(brk, &[]);
         self.active.pop();
         self.go(caller);
@@ -372,7 +376,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.go(here.0);
                 self.b.span = here.1;
             }
-            YieldTo::Collect { items, stride, count, want, scope } => {
+            YieldTo::Collect { items, stride, count, want, room: spare, scope } => {
                 let p = self.eval(v, None);
                 let p = self.settle(p, l);
                 if self.b.dead() {
@@ -385,6 +389,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let c = self.b.cmp(Cc::Ult, n, limit);
                 self.b.branch(c, room, full, Hint::None);
                 self.b.seal(full);
+                if spare > want {
+                    self.put(items.add(want * stride), p, l);
+                }
                 let more = self.b.size(want as i64 + 1);
                 self.b.set(count, more);
                 self.exit(Exit::Break(scope), &[]);
@@ -481,7 +488,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let el = self.lay(item);
         let el = self.solid(el);
         let stride = el.stride();
-        let items = Addr::slot(self.b.slot(stride as u64 * n.max(1) as u64, el.align)).kept();
+        let room = n + (self.holds_parts(el)) as u32;
+        let items = Addr::slot(self.b.slot(stride as u64 * room.max(1) as u64, el.align)).kept();
         let zero = self.b.size(0);
         let count = self.b.new_var(self.b.word(), zero);
         let unit = self.lay(Ty::UNIT);
@@ -493,7 +501,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         {
             self.push_scope(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
             let scope = self.scopes.len() - 1;
-            self.run_generator(k, YieldTo::Collect { items, stride, count, want: n, scope });
+            self.run_generator(k, YieldTo::Collect { items, stride, count, want: n, room, scope });
             self.scopes.pop();
         } else {
             let p = match self.settle(p, l) {
@@ -501,7 +509,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 p => p,
             };
             if let Place::Mem(a) = p
-                && self.closes(l)
+                && self.ends(l)
                 && (known.is_some() || self.is_only_run_here(p))
             {
                 closed = Some((l.ty, a));
@@ -514,7 +522,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     break;
                 }
-                if i < n {
+                if i < room {
                     let (q, ql) = self.variant_field(r, ol, 1, 0);
                     self.put(items.add(i * stride), q, ql);
                 }
@@ -530,7 +538,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some((ty, at)) = closed {
             self.close_iterator(ty, at);
         }
+        if room > n {
+            let place = Place::Mem(items.add(n * stride));
+            self.if_item(count, n, |s| s.let_go_of(Bind { place, lay: el }));
+        }
         Some(((0..n).map(|i| Place::Mem(items.add(i * stride))).collect(), el, self.b.get(count)))
+    }
+    fn if_item(&mut self, count: Var, i: u32, run: impl FnOnce(&mut Self)) {
+        let (have, at) = (self.b.get(count), self.b.size(i as i64));
+        let is_there = self.b.cmp(Cc::Ugt, have, at);
+        let is_there = self.b.new_var(dream_ir::Type::B1, is_there);
+        self.if_set(is_there, run);
+    }
+    pub fn let_go_of_items(&mut self, places: &[Place], l: Lay, count: dream_ir::Value) {
+        if !self.holds_parts(l) || self.b.dead() {
+            return;
+        }
+        let count = self.b.new_var(self.b.word(), count);
+        for (i, place) in places.iter().enumerate() {
+            self.if_item(count, i as u32, |s| s.let_go_of(Bind { place: *place, lay: l }));
+        }
     }
     fn next_method(&self, t: Ty) -> Option<(DefId, Tys)> {
         if matches!(t.kind(), TyKind::Opaque(..)) {

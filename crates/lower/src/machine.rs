@@ -20,6 +20,7 @@ pub struct Suspends {
     pub points: Vec<(Block, Block)>,
     pub homes: Vec<(Value, u32)>,
     pub closing: Vec<(u32, Block)>,
+    pub closes: bool,
     pub given: Vec<Block>,
     pub asked: Vec<FuncId>,
 }
@@ -38,6 +39,7 @@ pub struct Machine {
     pub reads: Reads,
     pub warnings: Vec<dream_base::Diag>,
     pub closes: bool,
+    pub ends: bool,
     pub stateless: bool,
 }
 
@@ -115,42 +117,9 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let end = fx.b.join(0);
     let unit = fx.lay(Ty::UNIT);
     fx.push_scope(Scope::Body { join: Some(end), dst: None, lay: unit });
-    let n = cx.generic_count(def);
-    let mut env = NO_ENV;
-    let needs = cx.needs(def, args);
-    let count = cx.p.sig(def).params.len();
-    for (i, s) in needs.iter().enumerate() {
-        let (p, l) = fx.field(Place::Mem(me), hl, (1 + count + i) as u32);
-        let v = fx.read(p, l);
-        let addr = v.first().map(|v| {
-            fx.suspends.homes.push((*v, hl.fields()[1 + count + i].off));
-            Addr::ptr(*v)
-        });
-        env = fx.env_push(env, *s, args[n + i], addr);
-    }
-    let frame = fx.new_frame(def, args, env, 1, 0);
-        fx.go(frame);
-    fx.frames[fx.fr].yields = Some(YieldTo::State);
+    fx.enter_machine(me, hl, true);
     let body = fx.body();
-    for (i, l) in body.params.iter().enumerate() {
-        let sp = &cx.p.sig(def).params[i];
-        let want = fx.lay(cx.mono(sp.ty, args));
-        let off = hl.fields()[1 + i].off;
-        let (p, fl) = fx.field(Place::Mem(me), hl, 1 + i as u32);
-        let pinned = fx.frames[fx.fr].info.pinned.contains(l.0 as usize);
-        let by_ref = fl.ty != want.ty;
-        let p = if by_ref || fl.ssa && !pinned {
-            let v = fx.read(p, fl);
-            for (v, c) in v.iter().zip(&fl.comps) {
-                fx.suspends.homes.push((*v, off + c.off));
-            }
-            if by_ref { fx.through(Place::Val(v), fl).0 } else { Place::Val(v) }
-        } else {
-            p
-        };
-        fx.declare(*l, p, want, sp.mode == Mode::Move);
-    }
-    fx.effect(body.value.0);
+    fx.eval_owning(&body.params, body.value.0, None);
     fx.b.goto(end, &[]);
     fx.b.seal(end);
     if fx.starts_over {
@@ -165,11 +134,13 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let closing = std::mem::take(&mut fx.suspends.closing);
     let over = fx.b.fresh_block();
     fx.finish_machine(state_at);
+    let unstarted = fx.end_what_never_started(me, state_at, hl);
     let to = |block| Target { block, args: List::EMPTY };
     let points = std::mem::take(&mut fx.suspends.points);
     let mut cases: Vec<(i64, Target)> = points.iter().enumerate().map(|(i, p)| (i as i64 + 1, to(p.1))).collect();
     cases.push((0, to(start)));
     cases.extend(closing.iter().map(|(k, leave)| (LEAVING | *k as i64, to(*leave))));
+    cases.extend(unstarted.map(|b| (LEAVING, to(b))));
     cases.extend(when_moved.map(|b| (MOVED, to(b))));
     fx.b.cur = entry;
     let cases = fx.b.f.cases.extend(cases);
@@ -181,6 +152,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let ways = tracked.len();
     tracked.append(&mut fx.suspends.given);
     let asked = std::mem::take(&mut fx.suspends.asked);
+    let closes = fx.suspends.closes;
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
     let mut f = finish(f, &forward, &mut tracked, &mut homes);
@@ -191,7 +163,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     }
     let me = |f: &Function| f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
     let mut init = if tracked[0].is_some() && home.is_none() {
-        let stays_apart = |k: usize| k >= points.len() || closing.iter().any(|c| c.0 as usize == k + 1);
+        let stays_apart = |k: usize| unstarted.is_some() || k >= points.len() || closing.iter().any(|c| c.0 as usize == k + 1);
         let mut r = Rotation { state: hl.fields()[0].off as i32, me: me(&f), homes: &homes, size: &mut size, align: &mut align, stays_apart: &stays_apart };
         r.rotate(&mut f, &mut tracked[..ways])
     } else {
@@ -223,10 +195,53 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
         size -= spare as u64;
         init.iter_mut().for_each(|(at, _)| *at -= spare);
     }
-    Some(Machine { init, stateless, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), warnings: vec![], closes: !closing.is_empty() })
+    Some(Machine { init, stateless, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), warnings: vec![], closes, ends: !closing.is_empty() || unstarted.is_some() })
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    fn enter_machine(&mut self, me: Addr, hl: Lay, is_run: bool) {
+        let TyKind::Opaque(def, args) = hl.ty.kind() else { unreachable!() };
+        let cx = self.cx;
+        let n = cx.generic_count(def);
+        let mut env = NO_ENV;
+        let needs = cx.needs(def, args);
+        let count = cx.p.sig(def).params.len();
+        for (i, s) in needs.iter().enumerate() {
+            let (p, l) = self.field(Place::Mem(me), hl, (1 + count + i) as u32);
+            let v = self.read(p, l);
+            let addr = v.first().map(|v| {
+                if is_run {
+                    self.suspends.homes.push((*v, hl.fields()[1 + count + i].off));
+                }
+                Addr::ptr(*v)
+            });
+            env = self.env_push(env, *s, args[n + i], addr);
+        }
+        let frame = self.new_frame(def, args, env, 1, 0);
+        self.go(frame);
+        self.frames[self.fr].yields = Some(YieldTo::State);
+        let body = self.body();
+        for (i, l) in body.params.iter().enumerate() {
+            let sp = &cx.p.sig(def).params[i];
+            let want = self.lay(cx.mono(sp.ty, args));
+            let off = hl.fields()[1 + i].off;
+            let (p, fl) = self.field(Place::Mem(me), hl, 1 + i as u32);
+            let pinned = self.frames[self.fr].info.pinned.contains(l.0 as usize);
+            let by_ref = fl.ty != want.ty;
+            let p = if by_ref || fl.ssa && !pinned {
+                let v = self.read(p, fl);
+                if is_run {
+                    for (v, c) in v.iter().zip(&fl.comps) {
+                        self.suspends.homes.push((*v, off + c.off));
+                    }
+                }
+                if by_ref { self.through(Place::Val(v), fl).0 } else { Place::Val(v) }
+            } else {
+                p
+            };
+            self.declare(*l, p, want, sp.mode == Mode::Move);
+        }
+    }
     fn set_state(&mut self, me: Addr, k: i64) {
         let v = self.b.iconst(Type::I32, k);
         self.store(me, v);
@@ -279,9 +294,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.ret(&args);
         let to = self.b.fresh_block();
         self.suspends.points.push((from, to));
-        if !self.scopes[2..].iter().any(|s| matches!(s, Scope::Defer { action, .. } if !matches!(action, Action::Drop(_)))) {
+        if !self.scopes[2..].iter().any(|s| matches!(s, Scope::Defer { .. })) {
             return;
         }
+        let closes = |a: &Action| match a {
+            Action::Close { ty, .. } => self.cx.closes(*ty),
+            Action::Expr(_) | Action::Release { .. } => true,
+            _ => false,
+        };
+        self.suspends.closes |= self.scopes[2..].iter().any(|s| matches!(s, Scope::Defer { action, .. } if closes(action)));
         self.suspends.closing.push((k as u32, to));
         let before = self.b.mark();
         self.exit(Exit::Return(1), &[]);
@@ -293,6 +314,41 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.solid(l);
             self.cx.closes(l.ty)
         }
+    }
+    pub fn ends(&mut self, l: Lay) -> bool {
+        l.ty.has(flags::OPAQUE) && {
+            self.solid(l);
+            self.cx.ends(l.ty)
+        }
+    }
+    pub fn end_iterator(&mut self, place: Place, l: Lay) {
+        if !self.ends(l) {
+            return;
+        }
+        let place = self.settle(place, l);
+        if let Place::Mem(at) = place
+            && !self.b.dead()
+        {
+            let l = self.solid(l);
+            self.leave_iterator(l, at, Cc::Sge);
+        }
+    }
+    fn end_what_never_started(&mut self, me: Addr, state_at: Addr, hl: Lay) -> Option<Block> {
+        let from = self.b.fresh_block();
+        self.enter_machine(me, hl, false);
+        let mut found = false;
+        for l in self.body().params.iter().copied() {
+            let b = self.bind_of(l);
+            if self.body().locals[l].kind != LocalKind::Param(Mode::Move) {
+                continue;
+            }
+            if self.frees_here() && self.cx.owns_in_place(b.lay.ty) || matches!(b.lay.ty.kind(), TyKind::Opaque(..)) && self.ends(b.lay) {
+                self.let_go_of(b);
+                found = true;
+            }
+        }
+        self.finish_machine(state_at);
+        found.then_some(from)
     }
     pub fn close_iterator(&mut self, ty: Ty, at: Addr) {
         let l = self.lay(ty);
@@ -309,10 +365,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             _ => {}
         }
+        self.leave_iterator(l, at, Cc::Sgt);
+    }
+    fn leave_iterator(&mut self, l: Lay, at: Addr, when: Cc) {
         let state_at = at.add(l.fields()[0].off);
         let state = self.load(state_at, Type::I32);
         let zero = self.b.iconst(Type::I32, 0);
-        let running = self.b.cmp(Cc::Sgt, state, zero);
+        let running = self.b.cmp(when, state, zero);
         let (leave, over) = (self.b.join(0), self.b.join(0));
         self.b.branch(running, leave, over, Hint::None);
         self.b.seal(leave);
@@ -346,7 +405,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn close_later(&mut self, p: Place, l: Lay) {
         if let Place::Mem(addr) = p
             && !self.b.dead()
-            && self.closes(l)
+            && (self.closes(l) || matches!(l.ty.kind(), TyKind::Opaque(..)) && self.ends(l))
         {
             self.defer(Action::Close { ty: l.ty, addr });
         }
@@ -356,7 +415,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let local = &self.body().locals[*l];
             if local.mutable && matches!(local.kind, LocalKind::Var) {
                 let b = self.bind_of(*l);
-                self.close_later(b.place, b.lay);
+                if self.closes(b.lay) {
+                    self.close_later(b.place, b.lay);
+                }
             }
         }
     }

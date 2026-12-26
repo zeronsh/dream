@@ -299,7 +299,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn test_items(&mut self, g: &(Vec<Place>, Lay, Value), pat: PatId, yes: JoinId, no: JoinId) {
         let body = self.body();
         match body.pats[pat].kind {
-            PatKind::Wild => {}
+            PatKind::Wild => self.let_go_of_items(&g.0, g.1, g.2),
             PatKind::IterSeq { items, .. } => {
                 let want = self.b.size(items.len as i64);
                 let c = self.b.cmp(Cc::Eq, g.2, want);
@@ -311,6 +311,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.test_pattern(*slot, g.1, *item, next, no, true, false);
                 }
                 self.b.seal(next);
+                let ours = self.holds_parts(g.1);
+                for (item, slot) in body.pat_lists[items].iter().zip(&g.0) {
+                    self.drop_unbound(ours, *item, *slot, g.1, &[]);
+                }
             }
             PatKind::Or(alts) if body.pat_lists[alts].iter().all(|a| self.binds_nothing(*a)) => {
                 for a in &body.pat_lists[alts] {
@@ -347,7 +351,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.b.seal(go);
                 }
                 self.forget_awaited(if self.b.dead() { &asked } else { &[] });
-                let r = self.while_owned(asked, rl, dst, |s, d| s.eval(a.body, d));
+                let mut owned = self.dying(a.pat);
+                owned.extend(asked);
+                let r = self.while_owned(owned, rl, dst, |s, d| s.arm(a.body, d));
                 self.frames[self.fr].names.truncate(names);
                 self.deliver(end, r, rl, dst);
                 self.b.seal(no);
@@ -365,7 +371,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if let PatKind::IterSeq { items, .. } = self.body().pats[pat].kind {
             let Some(g) = self.gather(p, l, items.len) else { return };
-            return self.test_items(&g, pat, yes, no);
+            let missed = self.b.join(0);
+            self.test_items(&g, pat, yes, missed);
+            self.b.seal(missed);
+            self.let_go_of_items(&g.0, g.1, g.2);
+            return self.b.goto(no, &[]);
         }
         let p = self.settle(p, l);
         let missed = if ours { self.b.join(0) } else { no };

@@ -70,6 +70,16 @@ impl Cx<'_> {
             _ => false,
         }
     }
+    pub fn ends(&self, ty: Ty) -> bool {
+        ty.has(flags::OPAQUE)
+            && match ty.kind() {
+                TyKind::Opaque(def, args) => !self.lacks_handlers(def, args) && (self.is_boxed(ty) || !crate::machine::is_unfinished(ty) && self.machine(ty).ends),
+                TyKind::Tuple(ts) => ts.iter().any(|t| self.ends(*t)),
+                TyKind::Array(t, _) => self.ends(t),
+                TyKind::Adt(d, args) => self.p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| self.ends(self.mono(f.ty, args))),
+                _ => false,
+            }
+    }
     pub fn holds_inside(&self, d: DefId, i: usize) -> bool {
         let is_it = |x: Ty| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i);
         let mut fields = self.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter(|f| f.ty.any(&mut |x| is_it(x))).peekable();
@@ -105,7 +115,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let state = self.load(state_at, Type::I32);
         let zero = self.b.iconst(Type::I32, 0);
         let (first, begun, running, over) = (self.b.join(0), self.b.join(0), self.b.join(0), self.b.join(0));
-        let is_new = self.b.cmp(Cc::Eq, state, zero);
+        let started = self.b.iconst(Type::I32, !LEAVING);
+        let started = self.b.bin(BinOp::And, state, started);
+        let is_new = self.b.cmp(Cc::Eq, started, zero);
         self.b.branch(is_new, first, begun, Hint::None);
 
         self.b.seal(first);
@@ -144,7 +156,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let key = InstKey { part: Part::State, ..key };
 
         self.b.seal(leave);
-        if machine.closes {
+        if machine.ends {
             let state = self.load(inner, Type::I32);
             let waiting = self.b.cmp(Cc::Sgt, state, zero);
             let (close, free) = (self.b.join(0), self.b.join(0));

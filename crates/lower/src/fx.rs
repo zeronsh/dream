@@ -114,7 +114,7 @@ pub struct Bind {
 #[derive(Clone, Debug)]
 pub enum Known {
     Closure { frame: usize, id: ClosureId, env: u32, ty: Ty },
-    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)> },
+    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)>, lent: Option<EnvNode> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -177,7 +177,7 @@ pub struct Visit {
 #[derive(Clone, Copy, Debug)]
 pub enum YieldTo {
     Body { frame: usize, env: u32, id: LoopId, pat: PatId, body: ExprId, cost: u32 },
-    Collect { items: Addr, stride: u32, count: Var, want: u32, scope: usize },
+    Collect { items: Addr, stride: u32, count: Var, want: u32, room: u32, scope: usize },
     State,
 }
 
@@ -280,6 +280,7 @@ pub struct Fx<'a, 'c> {
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
     pub lending: bool,
+    pub lent_to_a_generator: Option<EnvNode>,
     pub lent: Vec<(usize, ExprId)>,
     pub texts: Vec<(usize, ExprId)>,
     pub takes_apart: Option<(usize, ExprId)>,
@@ -334,6 +335,7 @@ where
             jumps: vec![],
             jumping: false,
             lending: false,
+            lent_to_a_generator: None,
             lent: vec![],
             texts: vec![],
             takes_apart: None,

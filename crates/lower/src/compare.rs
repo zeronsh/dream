@@ -315,7 +315,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let r = self.call_inst(key, &[Operand { place: p, lay: il, mode: Mode::Mut }], &[], l, dst, on_fail);
             if let Place::Mem(a) = p
                 && a.temp
-                && self.closes(il)
+                && self.ends(il)
             {
                 self.close_iterator(il.ty, a);
             }

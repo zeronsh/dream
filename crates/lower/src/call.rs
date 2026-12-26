@@ -431,7 +431,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
         if lends_alloc {
             let is_known = needs.iter().any(|n| self.cx.is_alloc(*n));
-            env.push(if is_known { EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV } } else { self.env_find(self.cx.alloc_service()) });
+            let node = if is_known { EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV } } else { self.env_find(self.cx.alloc_service()) };
+            if self.cx.is_generator(def) { self.lent_to_a_generator = Some(node) } else { env.push(node) }
         }
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }
@@ -521,6 +522,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         if self.cx.is_generator(def) {
+            let lent = self.lent_to_a_generator.take();
             let mut e = NO_ENV;
             for n in &env {
                 e = self.env_push(e, n.service, n.ty, n.addr);
@@ -535,15 +537,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
-            self.known.push(Known::Iter { def, args, params, env: e, ours: None });
+            self.known.push(Known::Iter { def, args, params, env: e, ours: None, lent });
             return Place::Known(self.known.len() as u32 - 1);
         }
         let maker = self.note_maker(def, &env);
         let kept = self.before_heap(def, &ops, &env);
         let depth = self.scopes.len();
         for o in &ops {
-            if let (Mode::Mut, Place::Mem(a)) = (o.mode, o.place)
+            if let Place::Mem(a) = o.place
                 && a.temp
+                && (o.mode == Mode::Mut || o.mode == Mode::Read && matches!(o.lay.ty.kind(), TyKind::Opaque(..)))
             {
                 self.close_later(o.place, o.lay);
             }
