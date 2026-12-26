@@ -1,0 +1,115 @@
+use std.alloc.Arena
+use std.refs.Ref
+use std.task.Channel
+
+struct S { v: str }
+
+trait Give { fn give(self) -> Ref<S> from self }
+
+struct Kept { g: Ref<S> }
+
+impl Give for Kept { fn give(self) -> Ref<S> { self.g } }
+
+service Lines { fn all() -> [Channel<String>] from self }
+
+struct Open { g: [Channel<String>] }
+
+impl Lines for Open { fn all(self) -> [Channel<String>] { self.g } }
+
+fn text(n: usize) -> String needs Alloc { "text number {n}" }
+
+fn lines() -> [Channel<str>] needs Alloc {
+    var all: Vec<Channel<str>> = []
+    all.push(Channel.new(4))
+    all.leak()
+}
+
+fn each_line() -> Iter<Channel<str>> needs Alloc { yield Channel.new(4) }
+
+fn into(t: str, make: (fn() -> Ref<S>) from (t, Alloc)) needs Alloc { make().v = t }
+
+fn through<M: Give>(t: str, m: M from (t, Alloc)) needs Alloc { m.give().v = t }
+
+fn filled(t: str, fill: (fn(mut Ref<S>?)) from (t, Alloc)) needs Alloc {
+    var a: Ref<S>? = None
+    fill(mut a)
+    if a is Some(p) { p.v = t }
+}
+
+fn said_by_nobody(t: str, make: fn() -> Iter<Channel<str>>) needs Io {
+    for q in make() { q.send(t) else {} }
+}
+
+fn first_of<T>(u: T, make: fn() -> T) -> T from u { make() }
+
+fn first_line(u: str, make: fn() -> Iter<str>) -> str from u {
+    for s in make() { return s }
+    u
+}
+
+fn old_cell() -> str needs Alloc {
+    let c = Ref.new(S { v: "x" })
+    {
+        let t = text(1)
+        into(t[..], || c)
+    }
+    c.v
+}
+
+fn old_cell_by_name() -> str needs Alloc {
+    let c = Ref.new(S { v: "x" })
+    let f = || c
+    {
+        let t = text(2)
+        into(t[..], f)
+    }
+    c.v
+}
+
+fn old_cell_of_a_trait() -> str needs Alloc {
+    let c = Ref.new(S { v: "x" })
+    {
+        let t = text(3)
+        through(t[..], Kept { g: c })
+    }
+    c.v
+}
+
+fn old_cell_in_a_parameter() -> str needs Alloc {
+    let c = Ref.new(S { v: "x" })
+    {
+        let t = text(4)
+        filled(t[..], |mut a| { a = Some(c) })
+    }
+    c.v
+}
+
+fn channel_in_a_slice() -> str needs Alloc, Io {
+    let all = lines()
+    {
+        let t = text(5)
+        all[0].send(t[..]) else {}
+    }
+    if all[0].receive_now() is Some(s) { s } else { "" }
+}
+
+fn memory_of_an_arena() needs Alloc, Io, Lines, Out {
+    {
+        provide Alloc = Arena.new(1000)
+        Lines.all()[0].send(text(6)) else {}
+    }
+    if Lines.all()[0].receive_now() is Some(s) { Out.println(s) }
+}
+
+fn main() needs Alloc, Io, Out {
+    Out.println(old_cell())
+    Out.println(old_cell_by_name())
+    Out.println(old_cell_of_a_trait())
+    Out.println(old_cell_in_a_parameter())
+    Out.println(channel_in_a_slice())
+    said_by_nobody("t", || each_line())
+    Out.println(first_of("u", || "v"))
+    Out.println(first_line("u", || "a b".split(" ")))
+    provide Lines = Open { g: [Channel.new(4)].into_iter().collect().leak() }
+    memory_of_an_arena()
+}

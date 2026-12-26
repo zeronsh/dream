@@ -1133,8 +1133,9 @@ impl<'a> Checker<'a> {
         }
         let given = self.pending[first..].to_vec();
         self.check_mixed(callee, sig, targs, &given, self.span(e));
+        let hands_out = self.reach && (first..self.pending.len()).any(|i| contract.params.get(i - first).is_some_and(|s| *s != [0; 3]) && self.is_callback_operand(&self.pending[i]));
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
-        if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !changes_places {
+        if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !hands_out && !changes_places {
             return (Val::NONE, thrown);
         }
         let exclusive = k & (props::EXCLUSIVE | props::ITERATOR) != 0;
@@ -1203,7 +1204,20 @@ impl<'a> Checker<'a> {
             v = self.without_what_none_gave(v, fails);
             err = self.join(err, v);
         }
-        if k & props::SHARED != 0 && k & props::O != 0 && !matches!(t.kind(), TyKind::Opaque(..)) {
+        for (v, of) in [(ok, t), (err, fails)] {
+            if self.props(of) & props::CHANNELS != 0 {
+                let held = v.all(&mut self.s.sets);
+                for h in self.s.sets.get(held).to_vec() {
+                    if self.is_lent_by_a_service(h) && !self.lenders_of_channels.contains(&h) {
+                        self.lenders_of_channels.push(h);
+                    }
+                }
+            }
+        }
+        let tells_all = matches!(callee, Callee::Value(f) if matches!(self.called_type(f).kind(), TyKind::Closure(..)));
+        let makes_none = k & props::CHANNELS != 0 && matches!(callee, Callee::Fn { .. }) && !sig.is_none_or(may_make);
+        if tells_all || makes_none {
+        } else if k & props::SHARED != 0 && k & props::O != 0 && !matches!(t.kind(), TyKind::Opaque(..)) {
             let mut known = self.known_when_shared(t);
             if k & props::CHANNELS == 0 {
                 known.deep = self.kept_in_cells_of(ok.owned, known.deep);
@@ -1212,7 +1226,7 @@ impl<'a> Checker<'a> {
         } else {
             ok = self.with_what_new_cells_may_get(ok, t, callee, sig);
         }
-        if fails_with_views {
+        if fails_with_views && !tells_all {
             err = self.with_what_new_cells_may_get(err, fails, callee, sig);
         }
         if k & props::SLOTS != 0
@@ -1240,11 +1254,19 @@ impl<'a> Checker<'a> {
         let names_refs = |i: usize| contract.refs.checked_shr((i - first) as u32).is_some_and(|r| r & 1 != 0);
         for i in first..self.pending.len() {
             let op = self.pending[i];
+            let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
+            let from = contract.params.get(i - first).map_or([0; 3], |s| s.map(|s| s & !own));
+            if from != [0; 3] && self.reach && self.is_callback_operand(&op) && self.may_fill_cells(callee) {
+                let cells = self.cells_handed_out_by(crate::shared::content(op.ty));
+                if !cells.is_empty() && !self.only_makes_cells(&op) {
+                    let all = from[OWNED] | from[TOP] | from[DEEP];
+                    self.share_with_what_it_hands_out(op, &cells, &mut |c, t| c.gather_all(&[all; 3], t, &site, false), self.span(e));
+                }
+            }
             if self.props(op.ty) & (props::REFS | props::CHANNELS) == 0 {
                 continue;
             }
-            let is_told = names_refs(i) || self.props(op.ty) & props::CHANNELS != 0;
-            let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
+            let is_told = names_refs(i) || self.props(op.ty) & props::CHANNELS != 0 || op.mode != Mode::Mut && contract.sources((i - first) as u32).is_some();
             let hidden = sig.and_then(|sig| self.put_in_what_is_generic(callee, sig, contract, i - first, first));
             let told = match contract.params.get(i - first) {
                 Some(s) if is_told && op.mode != Mode::Mut => s.map(|s| s & !own),
@@ -1377,9 +1399,8 @@ impl<'a> Checker<'a> {
         self.join(v, Val { deep, ..Val::NONE })
     }
     fn may_give_new_cells(&mut self, k: u32, callee: Callee, sig: Option<&FnSig>) -> bool {
-        let asks = |s: &FnSig| !s.needs.is_empty() || s.params.iter().any(|q| flow::callback_type(q.ty, &s.generics).is_some());
         match callee {
-            Callee::Fn { .. } if k & props::CHANNELS != 0 && sig.is_none_or(asks) => true,
+            Callee::Fn { .. } if k & props::CHANNELS != 0 && sig.is_none_or(may_make) => true,
             Callee::Fn { def, .. } => self.flows.makes_cells(self.p, &mut self.s.props, def),
             Callee::Trait { .. } => sig.is_none_or(|s| !s.needs.is_empty()),
             Callee::Service { .. } | Callee::Value(_) => true,
@@ -1677,6 +1698,12 @@ impl<'a> Checker<'a> {
                     let owned = if q.mode == Mode::Move && self.owns_what_it_can_grow(t) { self.union(from.home, cell.val.home) } else { cell.val.owned };
                     cell.val = if passes_on { Val::NONE } else { Val { owned: keep(owned, OWNED), top: keep(cell.val.top, TOP), deep: keep(cell.val.deep, DEEP), ..cell.val } };
                     cell.val = self.join(cell.val, from);
+                    let made = from.all(&mut self.s.sets);
+                    if self.props(t) & (props::REFS | props::CHANNELS) != 0 && !made.is_empty() && self.may_be_made_by_a_callback(made) {
+                        let may_get = self.with_what_cells_may_get(cell.val, t);
+                        let may_get = self.outside_closure(may_get, c);
+                        cell.val = self.join(cell.val, may_get);
+                    }
                     if let Some((Callee::Service { method, service, .. }, _)) = passed {
                         let builder = Builder { p: self.p, props: &mut self.s.props };
                         let from_caller = self.p.fns.get(&method).is_some_and(|s| builder.needs_alloc(s)) && self.owns_what_it_can_grow(t);
@@ -2325,4 +2352,7 @@ pub fn is_iterator(p: &Program, g: &Generics, t: Ty) -> bool {
         _ => return false,
     };
     written || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
+}
+fn may_make(s: &FnSig) -> bool {
+    !s.needs.is_empty() || s.params.iter().any(|q| flow::callback_type(q.ty, &s.generics).is_some())
 }

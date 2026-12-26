@@ -1,0 +1,74 @@
+error[E0505]: this stores a view from `t` in `make`, which the caller keeps
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:40:23
+   |
+40 |     for q in make() { q.send(t) else {} }
+   |                       ^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `make`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn said_by_nobody(t: str, make: fn() -> Iter<Channel<str>> from t) needs Io {
+
+error[E0504]: the result holds a view from `make`, which `from` does not list
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:43:53
+   |
+43 | fn first_of<T>(u: T, make: fn() -> T) -> T from u { make() }
+   |             -                                       ^^^^^^
+   |             |
+   |             write `T: Owned` here
+   = the signature has to say it: `from (u, make)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn first_of<T>(u: T, make: fn() -> T) -> T from (u, make) { make() }
+
+error[E0504]: the result holds a view from `make`, which `from` does not list
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:46:30
+   |
+46 |     for s in make() { return s }
+   |                              ^
+   = the signature has to say it: `from (u, make)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn first_line(u: str, make: fn() -> Iter<str>) -> str from (u, make) {
+
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:54:9
+   |
+54 |         into(t[..], || c)
+   |         ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:64:9
+   |
+64 |         into(t[..], f)
+   |         ^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Kept`, and both may not live equally long
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:73:9
+   |
+73 |         through(t[..], Kept { g: c })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Option<Ref<S>>`, and both may not live equally long
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:82:9
+   |
+82 |         filled(t[..], |mut a| { a = Some(c) })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a `Channel<str>`, where it could be read after it ends
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:91:9
+   |
+91 |         all[0].send(t[..]) else {}
+   |         ^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in an owned copy, for a channel with a type such as `Channel<String>`, or make the channel in a function that takes `t` as a parameter
+
+error[E0520]: this puts memory of this `provide` block in a `Channel<String>`, where it could be read after it ends
+  --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:99:9
+   |
+99 |         Lines.all()[0].send(text(6)) else {}
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+9 errors; `dream explain E0505` tells more

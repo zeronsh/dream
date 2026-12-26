@@ -230,11 +230,14 @@ impl<'a> Checker<'a> {
         }
         self.hold(val, value);
         let v = Val { owned: stored, top: stored, deep: stored, home: Set::EMPTY };
-        self.share(self.pending.len() - 1, v, self.span(value));
+        self.share_as(self.pending.len() - 1, v, self.span(value), true);
         self.pending.pop();
     }
 
     pub fn share(&mut self, operand: usize, v: Val, span: Span) {
+        self.share_as(operand, v, span, false);
+    }
+    fn share_as(&mut self, operand: usize, v: Val, span: Span, is_provided: bool) {
         let op = self.pending[operand];
         if !self.reach || v.is_none() || op.poison != 0 {
             return;
@@ -243,16 +246,136 @@ impl<'a> Checker<'a> {
         if self.props(op.ty) & props::REFS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
             return;
         }
-        let found = self.reached_by(&op);
-        if found.locals.is_empty() && found.params.is_empty() {
-            let given = self.accepted(v, op.ty);
-            let given = self.views_of_the_caller(given);
-            let held = op.val.all(&mut self.s.sets);
-            if let Some(token) = self.never_expected(op.ty, given, held, held) {
-                return self.report_never_expected(token, op.ty, span);
+        let known = self.diags.len();
+        let mut found = self.reached_by(&op);
+        let behind = found.locals.iter().chain(&found.passed).copied().filter(|l| self.is_body_local(*l)).collect::<Vec<_>>();
+        let is_known = !found.locals.is_empty();
+        let lenders = self.lenders(&op, &behind);
+        found.params.extend(&lenders);
+        let params = found.params.clone();
+        self.share_with(found, op.ty, v, span);
+        if self.diags.len() == known && !matches!(op.ty.kind(), TyKind::Ptr(_)) {
+            self.check_outlives_channel(&op, (&behind, &params), (is_known, is_provided), v, span);
+        }
+    }
+    fn held_behind(&mut self, op: &Operand, behind: &[u32]) -> Set {
+        behind.iter().fold(op.val.all(&mut self.s.sets), |held, l| {
+            let all = self.s.state.cells[*l as usize].val.all(&mut self.s.sets);
+            self.union(held, all)
+        })
+    }
+    pub fn is_lent_by_a_service(&self, home: u32) -> bool {
+        self.region_of(home) == Region::Unknown && matches!(self.s.tokens.all[home as usize], Token::Caller { alloc: false } | Token::Region { .. })
+    }
+    fn lenders(&mut self, op: &Operand, behind: &[u32]) -> Vec<LocalId> {
+        let held = self.held_behind(op, behind);
+        let leads = props::REFS | props::CHANNELS | props::LINKS | self.props(op.ty) & props::GENERIC;
+        let mut found = vec![];
+        for t in self.s.sets.get(held).to_vec() {
+            if let Token::Param { local, .. } = self.s.tokens.all[t as usize]
+                && !found.contains(&local)
+                && self.is_callback(self.b.locals[local].ty)
+                && self.cells_handed_out_by(self.b.locals[local].ty).into_iter().any(|t| self.props(t) & leads != 0)
+            {
+                found.push(local);
             }
         }
-        self.share_with(found, op.ty, v, span);
+        found
+    }
+    fn check_outlives_channel(&mut self, op: &Operand, (behind, params): (&[u32], &[LocalId]), (is_known, is_provided): (bool, bool), v: Val, span: Span) {
+        let held = self.held_behind(op, behind);
+        let accepted = self.accepted(v, op.ty);
+        let given = accepted.all(&mut self.s.sets);
+        let homes = self.regions(held);
+        let homes = self.s.sets.get(homes).to_vec();
+        let mut handed = Set::EMPTY;
+        for l in params {
+            if self.param_index(*l).is_some() {
+                continue;
+            }
+            let all = self.s.state.cells[l.0 as usize].val.all(&mut self.s.sets);
+            handed = self.union(handed, all);
+        }
+        let homes: Vec<u32> = homes.into_iter().filter(|h| !self.s.sets.get(handed).contains(h)).collect();
+        let others: Vec<u32> = homes.into_iter().filter(|h| !matches!(self.s.tokens.all[*h as usize], Token::Param { local, .. } if params.contains(&local))).collect();
+        for t in self.s.sets.get(given).to_vec() {
+            let is_loan = matches!(self.s.tokens.all[t as usize], Token::Loan { .. });
+            let is_owned = self.s.sets.get(accepted.owned).contains(&t);
+            let is_view = self.s.sets.get(accepted.deep).contains(&t);
+            let is_expected = (is_known || is_owned && (!is_view || !matches!(self.s.tokens.all[t as usize], Token::Param { slot, .. } if slot as usize != OWNED)) && self.s.sets.get(held).contains(&t)) && (is_provided || !others.iter().any(|h| self.lenders_of_channels.contains(h)));
+            let is_judged_by_its_home = is_owned && !is_loan && held.is_empty();
+            let may_stay = is_judged_by_its_home || !params.is_empty() && others.is_empty() || !is_loan && (is_expected || (!others.is_empty() || self.p.is_trusted(self.def)) && others.iter().all(|h| self.outlives_cell(t, *h)));
+            if !may_stay {
+                return self.report_shared_store(t, op.ty, span);
+            }
+        }
+        if !is_known {
+            let given = self.views_of_the_caller(accepted);
+            if let Some(token) = self.never_expected(op.ty, given, held, held) {
+                self.report_never_expected(token, op.ty, span);
+            }
+        }
+    }
+    pub fn cells_handed_out_by(&mut self, t: Ty) -> Vec<Ty> {
+        let none = Generics::default();
+        let given: Vec<Ty> = match t.kind() {
+            TyKind::Closure(_, i, _) if let Some(c) = self.b.closures.raw.get(i as usize) => {
+                let params = c.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| self.b.locals[q.local].ty);
+                params.chain([c.ret]).chain(c.fails.iter().copied()).collect()
+            }
+            _ => match crate::flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
+                Some(ft) => ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).collect(),
+                None => return vec![],
+            },
+        };
+        let given: Vec<Ty> = given.into_iter().map(|t| self.item_given_by(t).unwrap_or(t)).collect();
+        given.into_iter().filter(|t| self.props(*t) & (props::REFS | props::CHANNELS | props::LINKS | props::GENERIC) != 0).collect()
+    }
+    pub fn only_makes_cells(&mut self, op: &Operand) -> bool {
+        let t = if let TyKind::View(x) = op.ty.kind() { x } else { op.ty };
+        let TyKind::Closure(_, i, _) = t.kind() else {
+            return op.val.top.is_empty() && op.val.deep.is_empty();
+        };
+        let Some(c) = self.b.closures.raw.get(i as usize) else { return false };
+        let taken: Vec<Ty> = c.captures.iter().map(|q| self.b.locals[q.local].ty).chain(c.copies.iter().map(|q| self.ty(q.1))).collect();
+        let leads = props::REFS | props::CHANNELS | props::LINKS | props::GENERIC | props::SHARED;
+        c.needs.iter().all(|s| self.is_alloc(*s)) && taken.into_iter().all(|t| self.props(t) & leads == 0 && !self.is_callback(t))
+    }
+    pub fn share_with_what_it_hands_out(&mut self, op: Operand, cells: &[Ty], gather: &mut dyn FnMut(&mut Self, Ty) -> Val, span: Span) {
+        let found = self.reached_by(&op);
+        let held = op.val.all(&mut self.s.sets);
+        let mut homes = self.regions(held);
+        for l in found.locals.iter().chain(&found.passed).copied().filter(|l| self.is_body_local(*l)).collect::<Vec<_>>() {
+            let all = self.s.state.cells[l as usize].val.all(&mut self.s.sets);
+            let all = self.regions(all);
+            homes = self.union(homes, all);
+        }
+        let closure = match content(op.ty).kind() {
+            TyKind::Closure(_, i, _) => self.b.closures.raw.get(i as usize).filter(|c| !c.fails.iter().any(|t| cells.contains(t))),
+            _ => None,
+        };
+        for t in cells {
+            let (mut homes, mut val) = (homes, op.val);
+            if let Some(c) = closure {
+                let produced = if self.props(*t) & (props::REFS | props::O) == props::REFS | props::O { op.val.owned } else { self.union(op.val.owned, op.val.deep) };
+                let produced = self.regions(produced);
+                if !produced.is_empty() {
+                    homes = produced;
+                    val.top = val.deep;
+                } else if c.ret != *t {
+                    continue;
+                }
+            }
+            let stored = if self.is_shared(*t) { storable(self.p, self.props_for(*t), *t) } else { *t };
+            let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { gather(self, stored) };
+            let known = self.diags.len();
+            self.pending.push(Operand { ty: *t, val: Val { owned: homes, ..val }, ..op });
+            self.share(self.pending.len() - 1, v, span);
+            self.pending.pop();
+            if self.diags.len() > known {
+                return;
+            }
+        }
     }
     pub fn puts_in(&mut self, op: &Operand, v: Val, span: Span) -> bool {
         let known = self.diags.len();
@@ -280,7 +403,10 @@ impl<'a> Checker<'a> {
     fn share_with(&mut self, found: Reached, t: Ty, v: Val, span: Span) {
         for l in found.params {
             let of = self.b.locals[l].ty;
-            let given = self.accepted(v, of);
+            let mut given = self.accepted(v, of);
+            if self.is_callback(of) {
+                given = Val { deep: given.all(&mut self.s.sets), ..Val::NONE };
+            }
             let known = self.diags.len();
             if !self.is_seen_as_a_cell(l, given, true, span) {
                 return;
