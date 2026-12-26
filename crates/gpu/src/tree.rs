@@ -35,6 +35,13 @@ pub enum Step {
     Never,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Jumps {
+    None,
+    Written,
+    Merged,
+}
+
 pub struct Tree {
     pub steps: Vec<Step>,
     pub ways: u32,
@@ -111,7 +118,7 @@ impl Nesting for Writer<'_> {
     }
 }
 
-pub fn tree(f: &Function, jumps: bool) -> Tree {
+pub fn tree(f: &Function, jumps: Jumps) -> Tree {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let mut out = Out::default();
@@ -256,7 +263,7 @@ struct Region {
 }
 struct Shaper<'a> {
     f: &'a Function,
-    jumps: bool,
+    jumps: Jumps,
     ways: u32,
     inside: Vec<Region>,
 }
@@ -326,7 +333,7 @@ fn is_light(op: &Inst) -> bool {
 
 impl Shaper<'_> {
     fn next_of(&self, own: Label, inside: &[Item]) -> Option<Block> {
-        if !self.jumps || !matches!(own, Label::Loop(_)) || goes(inside, own) != 1 {
+        if self.jumps == Jumps::None || !matches!(own, Label::Loop(_)) || goes(inside, own) != 1 {
             return None;
         }
         last_joined(inside, own).filter(|b| self.f.blocks[*b].insts.iter().all(|i| is_light(&self.f.insts[*i].op)))
@@ -340,12 +347,17 @@ impl Shaper<'_> {
         if matches!(r.own, Label::Loop(_)) && to == r.own {
             return;
         }
-        if self.jumps
+        if self.jumps != Jumps::None
             && let Some(k) = self.around()
             && self.inside[k + 1..].iter().all(|r| r.own != to)
         {
             let around = &self.inside[k];
             if matches!(around.own, Label::Loop(_)) && (to == around.own || around.next.is_some_and(|b| to == Label::After(b))) {
+                if self.jumps == Jumps::Written
+                    && let Some(b) = around.next
+                {
+                    out.extend([Step::Run(b), Step::Give(b)]);
+                }
                 out.push(Step::Again);
                 return;
             }
@@ -396,7 +408,7 @@ impl Shaper<'_> {
                         all.sort_by_key(|l| *l != own);
                     }
                     let is_left = matches!(own, Label::Loop(_)) || levels(&inside) > DEEP;
-                    if self.jumps
+                    if self.jumps != Jumps::None
                         && !is_left
                         && let Some(k) = self.around()
                     {
@@ -409,7 +421,11 @@ impl Shaper<'_> {
                     self.inside.push(Region { own, next, is_left, exits: all.clone(), way });
                     let mut inner = self.steps(inside);
                     if let Some(b) = next {
-                        inner.push(Step::Next(vec![Step::Run(b), Step::Give(b)]));
+                        match self.jumps {
+                            Jumps::Written if leaves(&inner) => {}
+                            Jumps::Written => inner.extend([Step::Run(b), Step::Give(b)]),
+                            _ => inner.push(Step::Next(vec![Step::Run(b), Step::Give(b)])),
+                        }
                     }
                     self.inside.pop();
                     if is_left {

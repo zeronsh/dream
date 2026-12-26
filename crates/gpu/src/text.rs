@@ -5,7 +5,7 @@ use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
 use crate::rounds::{Round, Up, rounds};
 use crate::shapes::{At, Shape};
-use crate::tree::{Cond, Step};
+use crate::tree::{Cond, Jumps, Step};
 use crate::meet::read_by_all;
 use crate::near::{Join, Near};
 use crate::own;
@@ -20,6 +20,15 @@ pub enum Tongue {
     Metal,
 }
 use Tongue::*;
+
+impl Tongue {
+    pub fn jumps(self) -> Jumps {
+        match self {
+            Wgsl => Jumps::None,
+            Metal => Jumps::Written,
+        }
+    }
+}
 
 const LOOSE: u8 = 0;
 const TIGHT: u8 = 9;
@@ -710,7 +719,8 @@ impl Writer<'_> {
                 }
                 Step::Go(way, k) => self.line(&format!("way{way} = {k}u;")),
                 Step::Leave => self.line("break;"),
-                Step::Again | Step::Next(_) => unreachable!("text is written without straight jumps"),
+                Step::Again => self.line("continue;"),
+                Step::Next(_) => unreachable!("text writes what comes before the next round where it is"),
                 Step::Never => self.back(None, true)?,
                 Step::Return(b) => self.back(Some(*b), true)?,
                 Step::Loop(inner) => {

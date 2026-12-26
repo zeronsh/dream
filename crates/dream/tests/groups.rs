@@ -200,6 +200,21 @@ fn pieces_of_sixteen_bytes_are_even_for_metal_where_they_are_written_whole() {
 }
 
 #[test]
+fn metal_goes_on_leaves_and_returns_where_it_happens() {
+    let grid = metal_of("steps", include_str!("data/grid.dream"));
+    let all = metal_of("tree", include_str!("data/tree.dream"));
+    let of = |part: &str| all.iter().find(|t| t.contains(part)).unwrap_or_else(|| panic!("no {part} in {all:#?}"));
+    let (tree, sifted) = (of("while (true)"), of("return;\n  }\n  float"));
+    for text in [&grid[0], tree, sifted] {
+        assert!(!text.contains("way0"), "a jump is told by a number:\n{text}");
+    }
+    let count = |text: &str, part: &str| text.matches(part).count();
+    let within = &grid[0][grid[0].find("while (true)").unwrap()..];
+    assert_eq!((count(within, "b0[index] = "), count(within, " + 1u;\n      return;")), (2, 1), "{within}");
+    assert_eq!(count(tree, "continue;"), 1, "{tree}");
+}
+
+#[test]
 fn a_walk_through_a_grid_asks_once_a_turn_and_ends_with_its_answer() {
     const LOOP_MERGE: u16 = 246;
     const SELECTION_MERGE: u16 = 247;

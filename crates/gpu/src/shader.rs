@@ -381,10 +381,21 @@ impl<'a> Shader<'a> {
         let f = self.f;
         let mut scope_of: IndexVec<Block, u32> = IndexVec::from_elem(u32::MAX, f.blocks.len());
         let mut parents = vec![u32::MAX];
+        fn around_both(mut a: u32, mut b: u32, parents: &[u32]) -> u32 {
+            while a != b {
+                if a > b {
+                    a = parents[a as usize];
+                } else {
+                    b = parents[b as usize];
+                }
+            }
+            a
+        }
         fn walk(steps: &[Step], own: u32, parents: &mut Vec<u32>, of: &mut IndexVec<Block, u32>) {
             for s in steps {
                 match s {
-                    Step::Run(b) => of[*b] = own,
+                    Step::Run(b) if of[*b] == u32::MAX => of[*b] = own,
+                    Step::Run(b) => of[*b] = around_both(of[*b], own, parents),
                     Step::If(_, a, b) => {
                         for side in [a, b] {
                             parents.push(own);

@@ -1,4 +1,4 @@
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, List};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{Block, Function, Inst, Term, Value};
 
@@ -57,12 +57,74 @@ pub fn end_where_nothing_follows(f: &mut Function) {
     }
 }
 
+fn may_be_repeated(f: &Function, end: Block) -> bool {
+    let all = &f.blocks[end].insts;
+    matches!(f.blocks[end].term, Term::Ret(_)) && end != Function::ENTRY && all.len() <= MOST_INSTS && all.iter().all(|i| may_stand_twice(&f.insts[*i].op))
+}
+
+fn gives_the_same(f: &Function, a: Value, b: Value) -> bool {
+    a == b || matches!((f.def_inst(a), f.def_inst(b)), (Some(x), Some(y)) if x.is_const() && x == y && f.ty(a) == f.ty(b))
+}
+
+pub fn return_from_loops(f: &mut Function) {
+    end_where_nothing_follows(f);
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    for &end in &cfg.rpo {
+        if !may_be_repeated(f, end) {
+            continue;
+        }
+        if !cfg.preds[end].iter().any(|by| loops.of[*by].is_some()) {
+            continue;
+        }
+        let mut froms = cfg.preds[end].to_vec();
+        froms.sort_unstable();
+        froms.dedup();
+        let mut ways: Vec<(Vec<Value>, Vec<(Block, usize)>)> = vec![];
+        for by in froms {
+            let mut sides = vec![];
+            f.successors(by, |t| sides.push((t.block, f.vals[t.args].to_vec())));
+            for (side, (_, args)) in sides.into_iter().enumerate().filter(|(_, t)| t.0 == end) {
+                let same = |own: &Vec<Value>| own.iter().zip(&args).all(|(a, b)| gives_the_same(f, *a, *b));
+                match ways.iter_mut().find(|w| same(&w.0)) {
+                    Some(w) => w.1.push((by, side)),
+                    None => ways.push((args, vec![(by, side)])),
+                }
+            }
+        }
+        if !(2..=MOST_WAYS).contains(&ways.len()) {
+            continue;
+        }
+        for (args, froms) in ways {
+            let params: Vec<_> = f.blocks[end].params.iter().map(|p| f.ty(*p)).collect();
+            let own = f.blocks.push(Default::default());
+            f.blocks[own].cold = f.blocks[end].cold;
+            let given: Vec<Value> = if let [_] = froms[..] { args } else { params.into_iter().map(|ty| f.add_param(own, ty)).collect() };
+            let is_one = froms.len() == 1;
+            repeated(f, end, own, &given);
+            for (by, side) in froms {
+                let mut term = f.blocks[by].term;
+                let t = match &mut term {
+                    Term::Jump(t) => t,
+                    Term::Br { then, els, .. } => if side == 0 { then } else { els },
+                    _ => unreachable!("only a jump and a condition give a way to an end"),
+                };
+                t.block = own;
+                if is_one {
+                    t.args = List::EMPTY;
+                }
+                f.blocks[by].term = term;
+            }
+        }
+    }
+}
+
 pub fn end_where_it_is_left(f: &mut Function) {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     for &end in &cfg.rpo {
         let ways = &cfg.preds[end];
-        if !matches!(f.blocks[end].term, Term::Ret(_)) || end == Function::ENTRY || !(2..=MOST_WAYS).contains(&ways.len()) || f.blocks[end].insts.len() > MOST_INSTS || !f.blocks[end].insts.iter().all(|i| may_stand_twice(&f.insts[*i].op)) {
+        if !may_be_repeated(f, end) || !(2..=MOST_WAYS).contains(&ways.len()) {
             continue;
         }
         if loops.of[cfg.idom[end]].is_none() && !differs_in_what_is_known(f, end, ways) {

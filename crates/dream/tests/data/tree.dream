@@ -1,0 +1,79 @@
+use std.shader
+use std.shader.At
+
+@ordered
+struct Node { least: [f32; 3], first: u32, most: [f32; 3], count: u32 }
+
+@ordered
+struct Side { corner: [f32; 3], left: [f32; 3], right: [f32; 3] }
+
+fn enters(node: Node, from: [f32; 3], over: [f32; 3], best: f32) -> f32 {
+    let (a, b) = ((node.least - from) * over, (node.most - from) * over)
+    let near = a.x.min(b.x).max(a.y.min(b.y)).max(a.z.min(b.z).max(0.0))
+    let far = a.x.max(b.x).min(a.y.max(b.y)).min(a.z.max(b.z).min(best))
+    if near <= far { near } else { f32.INFINITY }
+}
+
+fn hits(s: Side, from: [f32; 3], way: [f32; 3], best: f32) -> f32 {
+    let p = way.cross(s.right)
+    let d = s.left.dot(p)
+    if d.abs() < 0.0000001 { return best }
+    let over = 1.0 / d
+    let t = from - s.corner
+    let u = t.dot(p) * over
+    let q = t.cross(s.left)
+    let v = way.dot(q) * over
+    let far = s.right.dot(q) * over
+    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0001 && far < best { far } else { best }
+}
+
+const DEEP: usize = 24
+
+@shader.kernel(64)
+fn traced(at: At, mut here: f32, nodes: [Node], sides: [Side], from: [f32; 3], wide: u32, high: u32) {
+    let x = ((at.index % wide) as f32 + 0.5) / wide as f32 * 2.0 - 1.0
+    let y = ((at.index / wide) as f32 + 0.5) / high as f32 * 2.0 - 1.0
+    let way = [x * 0.8, y * 0.8, 1.0].normalized()
+    let over = 1.0 / way
+    var best = 1000000.0f32
+    var stack = [0u32; DEEP]
+    var held = 0usize
+    var node = nodes[0]
+    loop {
+        if node.count > 0 {
+            for i in 0..node.count { best = hits(sides[(node.first + i) as usize], from, way, best) }
+        } else {
+            let (one, two) = (nodes[node.first as usize], nodes[node.first as usize + 1])
+            let (a, b) = (enters(one, from, over, best), enters(two, from, over, best))
+            if a.min(b) < f32.INFINITY {
+                if a.max(b) < f32.INFINITY {
+                    stack[held] = if a <= b { node.first + 1 } else { node.first }
+                    held += 1
+                }
+                node = if a <= b { one } else { two }
+                continue
+            }
+        }
+        if held == 0 { break }
+        held -= 1
+        node = nodes[stack[held] as usize]
+    }
+    here = best
+}
+
+@shader.kernel(64)
+fn sifted(at: At, places: [[f32; 4]], mut here: u32) {
+    let p = places[at.index]
+    if p.w <= 0.0 { return }
+    if p.x < -p.w && p.y < -p.w { return }
+    if p.x > p.w && p.y > p.w { return }
+    let (a, b) = (p.x / p.w, p.y / p.w)
+    if (a * 100.0).floor() == (b * 100.0).floor() || a * b <= 0.0 { return }
+    here = at.index as u32 + 1
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{traced.code().code.len} {sifted.code().code.len}")
+}

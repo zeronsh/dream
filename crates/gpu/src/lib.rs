@@ -401,6 +401,9 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     past::ask_for_the_last_past_the_end(f);
     past::ask_what_ends_past_the_words(f);
     numbers::carry_as_numbers(f);
+    if for_metal {
+        ends::return_from_loops(f);
+    }
     ends::end_where_it_is_left(f);
     if !matches!(to, Target::Text(_)) {
         ends::end_where_nothing_follows(f);
@@ -523,7 +526,11 @@ impl Ready {
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
         let f = &f;
-        let tree = tree::tree(f, matches!(to, Target::Vulkan(_)));
+        let tree = tree::tree(f, match to {
+            Target::Vulkan(_) => tree::Jumps::Merged,
+            Target::Text(tongue) => tongue.jumps(),
+            Target::Direct { .. } => tree::Jumps::None,
+        });
         let deepest = if *to == Target::Text(Tongue::Wgsl) { DEEPEST_IN_BROWSERS } else { DEEPEST };
         if text && tree::depth(&tree.steps) > deepest {
             let decl = &self.module.decls[FuncId(0)];
