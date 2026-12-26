@@ -151,6 +151,7 @@ struct Cell {
     gone: bool
     writer_site: u32
     reader_site: u32
+    before: u32
     marks: [Mark; 8]
 }
 
@@ -218,6 +219,8 @@ struct Engine {
     threads: [Thread; 8] = [Thread {}; 8]
     endless: u64 = 0
     looks_again: bool = false
+    newest_cell: u32 = NONE
+    begun: usize = 0
 }
 
 const RUNNING: u8 = 0
@@ -1216,9 +1219,11 @@ fn cell(e: ptr<Engine>, at: usize) -> ptr<Cell>
     let key = at >> 2
     let cells = int_to_ptr<Cell>(e.address() + CELLS_AT)
     let run = e.peek().run
-    var i = (key as u64 *% 0x9e37_79b9_7f4a_7c15 >> 40) as usize % MOST_CELLS
-    for _ in 0..MOST_CELLS {
-        let c = cells.add(i)
+    let row = (key as u64 / 16 *% 0x9e37_79b9_7f4a_7c15 >> 40) as usize
+    let first = row * 16 + key % 16
+    for i in 0..MOST_CELLS {
+        let place = (first + i * 16 + i / (MOST_CELLS / 16)) % MOST_CELLS
+        let c = cells.add(place)
         if c.peek().run != run {
             c.store(Cell {
                 at: key,
@@ -1228,12 +1233,13 @@ fn cell(e: ptr<Engine>, at: usize) -> ptr<Cell>
                 gone: false,
                 writer_site: 0,
                 reader_site: 0,
+                before: e.peek().newest_cell,
                 marks: [Mark { written: 0, read: 0, written_bytes: 0, read_bytes: 0 }; 8]
             })
+            e.place().newest_cell = place as u32
             return c
         }
         if c.peek().at == key { return c }
-        i = (i + 1) % MOST_CELLS
     }
     refuse(e, "one order touches more memory than can be watched")
 }
@@ -1294,6 +1300,7 @@ fn check_plain(e: ptr<Engine>, slot: usize, c: ptr<Cell>, bytes: u8, writes: boo
     let t = thread(e, slot)
     if c.peek().gone { refuse_gone(e, site) }
     for u in 0..MOST_THREADS {
+        if u >= e.peek().begun { break }
         if u == slot { continue }
         let m = mark(c, u).peek()
         let seen = at(addr_of(t.place().hb), u).load()
@@ -1335,6 +1342,7 @@ fn touch(at_byte: usize, bytes: usize, writes: bool, site: u32) {
         if c.peek().place != 0 {
             let k = known(e, c.peek().place as usize - 1)
             for u in 0..MOST_THREADS {
+                if u >= e.peek().begun { break }
                 if u == slot { continue }
                 let seen = at(addr_of(t.place().hb), u).load()
                 if at(addr_of(k.place().written), u).load() > seen ||
@@ -1645,9 +1653,10 @@ fn give_back(e: ptr<Engine>, from: usize, bytes: usize, site: u32)
         return
     }
     let cells = int_to_ptr<Cell>(e.address() + CELLS_AT)
-    for i in 0..MOST_CELLS {
-        let c = cells.add(i)
-        if c.peek().run != e.peek().run { continue }
+    var i = e.peek().newest_cell
+    while i != NONE {
+        let c = cells.add(i as usize)
+        i = c.peek().before
         let here = c.peek().at << 2
         if here >= from && here < end {
             touch(here, 4, true, site)
@@ -2125,6 +2134,7 @@ fn make_thread(
 )
     requires lasting(e, 1)
 {
+    e.place().begun = max(e.peek().begun, slot + 1)
     for i in 0..MOST_THREADS {
         let t = thread(e, i)
         let known = t.peek().block
@@ -2325,6 +2335,8 @@ fn prepare(e: ptr<Engine>, code: usize, arg: usize)
     }
     e.place().run = e.peek().run + 1
     e.place().steps = 0
+    e.place().newest_cell = NONE
+    e.place().begun = 0
     e.place().outcome = RUNNING
     e.place().tasks = Tasks {}
     let g = addr_of(e.place().graph)
@@ -2736,7 +2748,10 @@ fn report(e: ptr<Engine>, code: i32, took: u64)
     if code == 0 && wants_json() {
         write_all(1, "\{")
         write_json("test", test_name())
-        write_all(1, ",\"orders\":{orders},\"all\":{is_whole && endless == 0},\"runs\":{runs},\"millis\":{took}")
+        write_all(
+            1,
+            ",\"orders\":{orders},\"all\":{is_whole && endless == 0},\"runs\":{runs},\"millis\":{took}"
+        )
         if endless > 0 { write_all(1, ",\"without_end\":{endless}") }
         if limits & LIMIT_OF_READS != 0 { write_all(1, ",\"most_outdated_reads\":{MOST_STALE}") }
         if limits & LIMIT_OF_TIMES != 0 { write_all(1, ",\"most_early_ends\":{MOST_EARLY}") }
