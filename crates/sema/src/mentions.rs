@@ -148,7 +148,7 @@ impl Known {
             }
             match self.0.p.defs[n.def].kind {
                 _ if n.hides || n.nests || by.in_header() && n.computes && !(n.is_macro && is_as_it_was) => return None,
-                DefKind::Struct | DefKind::Enum => {}
+                DefKind::Struct | DefKind::Enum => users.extend(self.0.p.adts.get(&n.def).and_then(|a| a.invariant)),
                 DefKind::Fn | DefKind::Test | DefKind::Law => _ = users.insert(n.def),
                 _ => return None,
             }

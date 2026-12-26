@@ -1151,6 +1151,24 @@ fn a_type_that_gets_another_name_while_a_question_about_it_is_kept_is_built_as_i
 }
 
 #[test]
+fn an_invariant_is_checked_again_when_a_function_it_calls_is_declared_in_another_way() {
+    let dir = fresh("edits-invariant");
+    let text = "struct Total {\n    sum: i64\n    invariant self.sum == total_of(self.sum)\n}\n\n{total}\n\nfn main()\n    needs Out\n{\n    var t = Total { sum: 1 }\n    t.sum = 2\n    Out.println(\"{t.sum}\")\n}\n";
+    let right = "fn total_of(v: i64) -> i64 { v }";
+    let steps = [(right, true), ("fn total_of(v: i64) -> i32 { v as i32 }", false), (right, true), ("fn total_of(v: i64) -> i64 requires v > 5 { v }", false), (right, true), ("fn total_of(v: i64) -> i64 { v +% 1 }", false), (right, true), ("fn total_of(v: i64, w: i64) -> i64 { v }", false), (right, true)];
+    for how in &MODES {
+        for (i, (total, is_right)) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.replace("{total}", total))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!((clean.code == Some(0)) == *is_right, "step {i}: {}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_closure_that_begins_and_ceases_to_change_what_it_is_given_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-changing-closure");
     let text = "struct Big { xs: [i64; 25], k: i64 }\n\n@noinline\nfn read(b: Big) -> i64 { b.k + b.xs[3] }\n\n@noinline\nfn given(b: Big, f: fn(Big) -> i64) -> i64 { f(b) }\n\n@noinline\nfn total(mut all: Vec<Big>, n: i64) -> i64 {\n    let go = |b: Big| {\n        {body}\n        read(b) + n\n    }\n    go(all[0]) + given(all[0], go)\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var all: Vec<Big> = [Big { xs: [2; 25], k: 3 }]\n    for i in 0..3i64 { Out.println(\"{total(mut all, i)}\") }\n    Out.println(\"{all[0].k}\")\n}\n";
