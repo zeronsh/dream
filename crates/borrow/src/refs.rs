@@ -56,6 +56,7 @@ impl<'a> Checker<'a> {
         let behind = self.homes_behind(op);
         let homes = self.union(op.val.owned, behind);
         let homes = self.where_cells_are_linked(homes);
+        let homes = self.that_may_hold_cells(homes);
         let homes = self.s.sets.get(homes).to_vec();
         if self.props(op.ty) & props::LINKS != 0
             && let Some(first) = homes.first()
@@ -67,6 +68,7 @@ impl<'a> Checker<'a> {
             let odd = given.iter().find(|t| !same(self, t)).copied().or_else(|| homes.iter().find(|t| !same(self, t)).copied().filter(|_| !given.is_empty()));
             if let Some(t) = odd {
                 self.report_link(t, op.ty, span);
+                self.lead_to_a_text_of_a_service(op, &[given, homes].concat(), known);
                 return false;
             }
         }
@@ -77,6 +79,7 @@ impl<'a> Checker<'a> {
                 let is_given = links && matches!((self.s.tokens.all[t as usize], self.region_of(t)), (Token::Region { .. }, Region::Closure(_)));
                 if !homes.iter().all(|h| self.outlives_cell(t, *h) || is_given && self.region_of(t) == self.region_of(*h)) {
                     self.report_link(t, op.ty, span);
+                    self.lead_to_a_text_of_a_service(op, &[vec![t], homes].concat(), known);
                     return false;
                 }
             }
@@ -131,10 +134,43 @@ impl<'a> Checker<'a> {
             self.report_never_expected(t, op.ty, span);
         }
     }
+    pub fn that_may_hold_cells(&mut self, homes: Set) -> Set {
+        let only_views: Vec<u32> = self.s.sets.get(homes).to_vec().into_iter().filter(|h| self.is_lent_by_a_service(*h) && !self.may_be_home_of_cells(*h)).collect();
+        if only_views.is_empty() { homes } else { self.s.sets.filter(homes, |h| !only_views.contains(&h)) }
+    }
+    pub fn may_be_home_of_cells(&mut self, home: u32) -> bool {
+        if self.s.tokens.is_tie(home) {
+            return true;
+        }
+        let services: Vec<Ty> = match self.s.tokens.all[home as usize] {
+            Token::Caller { .. } => self.sig.map_or(vec![], |s| s.needs.to_vec()),
+            Token::Region { handler } => self.provides.iter().filter(|x| x.1 == handler).map(|x| x.0).collect(),
+            _ => return true,
+        };
+        services.is_empty() || services.into_iter().any(|s| self.lends_cells(s))
+    }
+    fn lends_cells(&mut self, service: Ty) -> bool {
+        let TyKind::Service(d, args) = service.kind() else { return true };
+        let Some(sv) = self.p.services.get(&d) else { return true };
+        if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || (Builder { p: self.p, props: &mut self.s.props }).hands_back(service) {
+            return false;
+        }
+        const CELLS: u32 = props::REFS | props::CHANNELS | props::LINKS | props::GENERIC;
+        sv.methods.iter().any(|(_, m)| {
+            let Some(sig) = self.p.fns.get(m) else { return true };
+            let shown = sig.params.iter().filter_map(|q| flow::callback_type(q.ty, &sig.generics)).flat_map(|f| f.params.iter().map(|a| a.1));
+            let given: Vec<Ty> = sig.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| q.ty).chain(shown).chain([sig.ret]).chain(sig.generator).chain(sig.fails.iter().copied()).collect();
+            given.into_iter().any(|t| {
+                let t = t.subst(args);
+                self.props(t) & CELLS != 0 || self.hands_out_cells(t)
+            })
+        })
+    }
     pub fn cells_of_two(&mut self, op: &Operand) -> Option<Set> {
         let behind = self.homes_behind(op);
         let all = self.union(op.val.owned, behind);
         let all = self.where_cells_are_linked(all);
+        let all = self.that_may_hold_cells(all);
         let tokens = &self.s.tokens;
         let all = self.s.sets.filter(all, |t| !tokens.is_room(t));
         let homes = self.s.sets.get(all);

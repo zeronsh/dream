@@ -1,0 +1,16 @@
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `(str, Ref<Ref<u64>>)`, and both may not live equally long
+  --> tests/fail/a_text_beside_what_the_same_service_may_have_lent.dream:20:5
+   |
+20 |     fill(all)
+   |     ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `name` comes from a service that also lends what is shared, and `(str, Ref<Ref<u64>>)` holds both: put in a copy of the text, `let copy = name.to_string()` and `copy[..]`
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `(str, Ref<Ref<u64>>)`, and both may not live equally long
+  --> tests/fail/a_text_beside_what_the_same_service_may_have_lent.dream:36:5
+   |
+36 |     fill(all)
+   |     ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+2 errors; `dream explain E0520` tells more

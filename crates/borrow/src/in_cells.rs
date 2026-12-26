@@ -145,7 +145,7 @@ impl Checker<'_> {
         let inside = cells.flat_map(|c| if let TyKind::Adt(_, args) = c.kind() { args.to_vec() } else { vec![] }).collect();
         self.types_in(inside).into_iter().any(|x| is_open(x) || is_cell(x) && given.iter().any(|t| *t == x || is_open(*t)))
     }
-    fn types_in(&self, mut all: Vec<Ty>) -> Vec<Ty> {
+    pub fn types_in(&self, mut all: Vec<Ty>) -> Vec<Ty> {
         let mut next = 0;
         while let Some(t) = all.get(next).copied() {
             next += 1;

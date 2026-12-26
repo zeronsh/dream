@@ -311,11 +311,40 @@ impl<'a> Checker<'a> {
         }
         found
     }
+    pub fn lead_to_a_text_of_a_service(&mut self, op: &Operand, homes: &[u32], known: usize) {
+        if self.diags.len() == known {
+            return;
+        }
+        let lent: Vec<u32> = homes.iter().copied().filter(|h| self.is_lent_by_a_service(*h) && !self.s.sets.get(op.val.owned).contains(h)).collect();
+        if let Some(name) = self.text_from(&lent) {
+            let holder = self.p.ty_str(content(op.ty));
+            self.diags[known].notes.push(format!("`{name}` comes from a service that also lends what is shared, and `{holder}` holds both: put in a copy of the text, `let copy = {name}.to_string()` and `copy[..]`"));
+        }
+    }
+    fn text_from(&mut self, lent: &[u32]) -> Option<dream_base::Symbol> {
+        for l in self.locals.clone().into_iter().rev().filter(|l| self.is_body_local(*l)).collect::<Vec<_>>() {
+            let all = self.s.state.cells[l as usize].val.all(&mut self.s.sets);
+            let of = &self.b.locals[LocalId(l)];
+            if matches!(of.ty.kind(), TyKind::Str) && of.name != sym::EMPTY && self.s.sets.get(all).iter().any(|t| lent.contains(t)) {
+                return Some(of.name);
+            }
+        }
+        None
+    }
+    pub fn homes_of_channels(&mut self, v: Val, t: Ty) -> Set {
+        let is_owned = !v.owned.is_empty() && self.types_in(vec![t]).into_iter().all(|x| !matches!(x.kind(), TyKind::View(_) | TyKind::Slice(_) | TyKind::MutRef(_) | TyKind::Ptr(_)) && !crate::unseen::is_open(x) || self.props(x) & props::CHANNELS == 0 && !self.hands_out_cells(x));
+        if is_owned { v.owned } else { v.all(&mut self.s.sets) }
+    }
     fn check_outlives_channel(&mut self, op: &Operand, (behind, params): (&[u32], &[LocalId]), (is_known, is_provided): (bool, bool), v: Val, span: Span) {
         let held = self.held_behind(op, behind);
         let accepted = self.accepted(v, op.ty);
         let given = accepted.all(&mut self.s.sets);
-        let homes = self.regions(held);
+        let homes = behind.iter().fold(self.homes_of_channels(op.val, op.ty), |all, l| {
+            let of = self.homes_of_channels(self.s.state.cells[*l as usize].val, self.b.locals[LocalId(*l)].ty);
+            self.union(all, of)
+        });
+        let homes = self.regions(homes);
+        let homes = self.that_may_hold_cells(homes);
         let homes = self.s.sets.get(homes).to_vec();
         let mut handed = Set::EMPTY;
         for l in params {
@@ -335,7 +364,10 @@ impl<'a> Checker<'a> {
             let is_judged_by_its_home = is_owned && !is_loan && held.is_empty();
             let may_stay = is_judged_by_its_home || !params.is_empty() && others.is_empty() || !is_loan && (is_expected || (!others.is_empty() || self.p.is_trusted(self.def)) && others.iter().all(|h| self.outlives_cell(t, *h)));
             if !may_stay {
-                return self.report_shared_store(t, op.ty, span);
+                let known = self.diags.len();
+                self.report_shared_store(t, op.ty, span);
+                self.lead_to_a_text_of_a_service(op, &others, known);
+                return;
             }
         }
         if !is_known {

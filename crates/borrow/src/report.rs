@@ -603,6 +603,7 @@ impl<'a> Checker<'a> {
             Token::Param { local, slot } if slot as usize == flow::OWNED => format!("what `{}` owns", self.root_text(local.0)),
             Token::Param { local, .. } => format!("a view from `{}`", self.root_text(local.0)),
             Token::Region { .. } => "memory of this `provide` block".into(),
+            Token::Caller { alloc: true } => "memory of the caller's `Alloc`".into(),
             Token::Caller { .. } => "memory of a service".into(),
         };
         let note = match self.s.tokens.all[t as usize] {

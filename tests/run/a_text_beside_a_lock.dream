@@ -1,0 +1,92 @@
+use std.lock.Lock
+use std.refs.{Cells, Ref}
+use std.task.{Channel, TaskIo}
+
+service Names { fn first() -> str from self }
+struct Known { name: str }
+impl Names for Known { fn first(self) -> str { self.name } }
+
+struct Shared {
+    name: str,
+    all: Lock<Vec<u64>>,
+}
+
+struct Told {
+    name: str?,
+    sent: Channel<u64>,
+}
+
+fn work(s: Shared)
+    needs shared Alloc
+{
+    s.all.change |mut all| { all.push(7) }
+}
+
+fn start(name: str) -> Shared
+    needs Alloc
+{
+    Shared { name, all: Lock.new([1u64]) }
+}
+
+fn tell(t: Told)
+    needs Alloc, Io
+{
+    t.sent.send(5) else {}
+}
+
+fn told(name: str) -> Told
+    needs Alloc, Io
+{
+    Told { name: Some(name), sent: Channel.new(2) }
+}
+
+fn put(pair: (str, Ref<Ref<u64>>))
+    needs Alloc
+{
+    pair.1.set(Ref.new(3u64))
+}
+
+fn paired(name: str) -> (str, Ref<Ref<u64>>)
+    needs Alloc
+{
+    (name, Ref.new(Ref.new(0u64)))
+}
+
+fn kept(names: [str]) -> ([str], Ref<Ref<u64>>)
+    needs Alloc
+{
+    (names, Ref.new(Ref.new(0u64)))
+}
+
+fn put_beside_names(pair: ([str], Ref<Ref<u64>>))
+    needs Alloc
+{
+    pair.1.set(Ref.new(4u64))
+}
+
+fn all()
+    needs shared Alloc, Names, Io, Out
+{
+    let name = Names.first()
+    let s = start(name)
+    work(s)
+    s.all.read |all| { Out.println("{s.name} {all.len}") }
+    let t = told(name)
+    tell(t)
+    Out.println("{t.name.unwrap()} {t.sent.len()}")
+    let pair = paired(name)
+    put(pair)
+    Out.println("{pair.0} {pair.1.get().get()}")
+    let names = [name, "b"]
+    let many = kept(names[..])
+    put_beside_names(many)
+    Out.println("{many.0.len} {many.1.get().get()}")
+}
+
+fn main()
+    needs Out, shared Alloc
+{
+    provide Io = TaskIo.with_fake_time()
+    provide Names = Known { name: "a name" }
+    all()
+}

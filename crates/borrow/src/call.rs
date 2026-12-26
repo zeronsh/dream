@@ -1259,9 +1259,9 @@ impl<'a> Checker<'a> {
         }
         for (v, of) in [(ok, t), (err, fails)] {
             if self.props(of) & props::CHANNELS != 0 {
-                let held = v.all(&mut self.s.sets);
+                let held = self.homes_of_channels(v, of);
                 for h in self.s.sets.get(held).to_vec() {
-                    if self.is_lent_by_a_service(h) && !self.lenders_of_channels.contains(&h) {
+                    if self.is_lent_by_a_service(h) && !self.lenders_of_channels.contains(&h) && self.may_be_home_of_cells(h) {
                         self.lenders_of_channels.push(h);
                     }
                 }

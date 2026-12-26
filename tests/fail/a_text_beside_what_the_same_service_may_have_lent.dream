@@ -1,0 +1,39 @@
+use std.lock.Lock
+use std.refs.{Cells, Ref}
+
+service Lender {
+    fn name() -> str from self
+    fn cell() -> Ref<Ref<u64>> from self
+}
+
+fn fill(all: [(str, Ref<Ref<u64>>)])
+    needs Alloc
+{
+    all[0].1.set(Ref.new(1u64))
+}
+
+fn beside_a_text()
+    needs Alloc, Lender
+{
+    let name = Lender.name()
+    let all = [(name, Ref.new(Ref.new(0u64)))]
+    fill(all)
+}
+
+fn beside_a_copy()
+    needs Alloc, Lender
+{
+    let name = Lender.name()
+    let copy = name.to_string()
+    let all = [(copy[..], Ref.new(Ref.new(0u64)))]
+    fill(all)
+}
+
+fn of_the_service()
+    needs Alloc, Lender
+{
+    let all = [("a name", Lender.cell())]
+    fill(all)
+}
+
+fn main() {}

@@ -122,6 +122,10 @@ impl Checker<'_> {
         if k & props::GROWS != 0 || k & props::LINKS == 0 && op.val.owned.is_empty() {
             parts = self.apart_from_smears(parts);
         }
+        if !puts_views && !hides {
+            parts = Val { top: self.that_may_hold_cells(parts.top), deep: self.that_may_hold_cells(parts.deep), ..parts };
+        }
+        parts.owned = self.that_may_hold_cells(parts.owned);
         let mixes = mixes || hides;
         if !mixes && !puts_views {
             return;
