@@ -217,7 +217,7 @@ pub fn overflow(op: CkOp, ty: Type, a: u64, b: u64) -> (u64, bool) {
 }
 
 pub fn fma(ty: Type, a: u64, b: u64, c: u64) -> Option<u64> {
-    if ty.scalar() == Type::F32 { number32(f32s(a).mul_add(f32s(b), f32s(c))) } else { number64(f64s(a).mul_add(f64s(b), f64s(c))) }
+    if ty.scalar() == Type::F32 { number32(dream_base::fused::single(f32s(a), f32s(b), f32s(c))) } else { number64(dream_base::fused::double(f64s(a), f64s(b), f64s(c))) }
 }
 
 pub fn lane(ty: Type, bytes: &[u8], k: usize) -> u64 {

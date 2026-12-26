@@ -147,7 +147,7 @@ pub fn un(op: UnOp, ty: Type, a: u64) -> u64 {
 }
 
 pub fn fma(ty: Type, a: u64, b: u64, c: u64) -> u64 {
-    if ty.scalar() == Type::F32 { r32(f32_of(a).mul_add(f32_of(b), f32_of(c))) } else { r64(f64_of(a).mul_add(f64_of(b), f64_of(c))) }
+    if ty.scalar() == Type::F32 { r32(dream_base::fused::single(f32_of(a), f32_of(b), f32_of(c))) } else { r64(dream_base::fused::double(f64_of(a), f64_of(b), f64_of(c))) }
 }
 
 #[inline]

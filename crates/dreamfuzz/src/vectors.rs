@@ -2,6 +2,7 @@ use crate::dice::Dice;
 use crate::helpers::Helper;
 use crate::model::tree::{IntTy, Mode, Ty};
 use crate::model::value::Value;
+use dream_base::fused;
 
 const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
 const ROOM: usize = 64;
@@ -257,7 +258,7 @@ fn with_floats(d: &mut Dice, single: bool, n: usize) -> (String, Step<f64>) {
         13 => chosen("lanes_lt", |p, q| p < q),
         14 => chosen("lanes_ge", |p, q| p >= q),
         15 => chosen("lanes_eq", |p, q| p == q),
-        16 => (format!("{r} = {a}.mul_add({b}, {m})"), whole(to, move |s: &State<f64>| (0..n).map(|k| if single { (s.v[x][k] as f32).mul_add(s.v[y][k] as f32, s.v[z][k] as f32) as f64 } else { s.v[x][k].mul_add(s.v[y][k], s.v[z][k]) }).collect())),
+        16 => (format!("{r} = {a}.mul_add({b}, {m})"), whole(to, move |s: &State<f64>| (0..n).map(|k| if single { fused::single(s.v[x][k] as f32, s.v[y][k] as f32, s.v[z][k] as f32) as f64 } else { fused::double(s.v[x][k], s.v[y][k], s.v[z][k]) }).collect())),
         17 => (format!("h = h *% 31 +% {a}.lanes_lt({b}).mask() as u64"), Box::new(move |s, _| s.h = mixed(s.h, (0..n).map(|k| ((s.v[x][k] < s.v[y][k]) as u64) << k).sum()))),
         _ => (
             format!("{r} = {a}.lanes_gt({b}).select({a}, {b}).lanes_gt({m}).select({m}, {b})"),

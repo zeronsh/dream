@@ -6,6 +6,7 @@ pub mod alloc;
 pub mod diag;
 pub mod render;
 pub mod similar;
+pub mod fused;
 pub mod generated;
 pub mod hash;
 pub mod ids;
