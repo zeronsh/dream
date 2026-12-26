@@ -44,9 +44,33 @@ impl Cx<'_> {
             _ => None,
         }
     }
+    fn shows_what_it_does_not_own(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        if open.contains(&t) || open.len() > 60 {
+            return false;
+        }
+        open.push(t);
+        match t.kind() {
+            TyKind::Str | TyKind::Slice(_) | TyKind::View(_) => true,
+            TyKind::Array(x, _) => self.shows_what_it_does_not_own(x, open),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|t| self.shows_what_it_does_not_own(*t, open)),
+            TyKind::Adt(d, args) => {
+                let Some(a) = self.p.adts.get(&d) else { return false };
+                let own = |t: Ty| matches!(self.mono(t, args).kind(), TyKind::Adt(d, _) if self.p.gives_back.contains_key(&d));
+                if self.p.gives_back.contains_key(&d) || a.variants.iter().flat_map(|v| &v.fields).any(|f| own(f.ty)) {
+                    return false;
+                }
+                args.iter().any(|t| self.shows_what_it_does_not_own(*t, open)) || a.variants.iter().flat_map(|v| &v.fields).any(|f| self.shows_what_it_does_not_own(self.mono(f.ty, args), open))
+            }
+            _ => false,
+        }
+    }
 }
 
 impl<'a> Cx<'a> {
+    fn may_be_a_text(&self, t: Ty) -> bool {
+        let TyKind::Adt(d, _) = t.kind() else { return false };
+        self.p.is_std(d) && self.owns(t) != Owns::Nothing && self.p.adts.get(&d).is_some_and(|a| a.is_enum && a.variants.iter().flat_map(|v| &v.fields).any(|f| f.ty == Ty::STR))
+    }
     pub fn is_a_handle_of_its_own(&self, d: DefId, t: Ty) -> bool {
         d != self.lang.string && self.p.is_trusted(d) && (dream_sema::resolve::is_copy(self.p, t) || self.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Ptr(_)))))
     }
@@ -102,9 +126,60 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !allocates && !sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() {
+        if self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
         }
+    }
+    fn only_shows(&mut self, e: ExprId, depth: u32) -> bool {
+        match self.kind(e) {
+            ExprKind::PropagateOption(x) | ExprKind::ElseOption { value: x, .. } => self.only_shows(x, depth),
+            ExprKind::Local(l) => depth < 4 && self.is_only_shown(l, depth + 1),
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => {
+                let sig = self.cx.p.sig(def);
+                !sig.from.is_empty() && sig.needs.is_empty() && sig.params.iter().all(|q| q.mode == Mode::Read && !matches!(q.ty.kind(), TyKind::Fn(_) | TyKind::Param(..)))
+            }
+            ExprKind::Adt { fields, base, .. } => base.is_none() && self.body().field_inits[fields].iter().all(|f| self.is_nothing_or_shown(f.value, depth)),
+            ExprKind::Tuple(xs) | ExprKind::Array(xs) => self.body().expr_lists[xs].iter().all(|x| self.is_nothing_or_shown(*x, depth)),
+            _ => false,
+        }
+    }
+    fn is_nothing_or_shown(&mut self, e: ExprId, depth: u32) -> bool {
+        self.cx.owns(self.type_of(e)) == Owns::Nothing || self.only_shows(e, depth)
+    }
+    fn is_filled(&self, l: LocalId) -> bool {
+        let b = self.body();
+        let is_it = |e: ExprId| crate::scan::root_local(b, e) == Some(l);
+        b.args.raw.iter().any(|a| a.mode == Mode::Mut && is_it(a.value))
+            || b.closures.iter().any(|c| c.captures.iter().any(|x| x.local == l && x.mode == Mode::Mut))
+            || b.exprs.raw.iter().any(|x| matches!(x.kind, ExprKind::Assign { place, .. } if is_it(place) && !matches!(b.exprs[place].kind, ExprKind::Local(_))))
+    }
+    fn is_only_shown(&mut self, l: LocalId, depth: u32) -> bool {
+        let b = self.body();
+        if self.is_filled(l) {
+            return false;
+        }
+        let binds = |pat: PatId| {
+            let mut found = vec![];
+            crate::pat::locals_of(b, pat, &mut found);
+            found.contains(&l)
+        };
+        let mut sources = vec![];
+        for s in b.stmts.raw.iter() {
+            if let StmtKind::Let { pat, init, .. } = s.kind
+                && binds(pat)
+            {
+                sources.push(init);
+            }
+        }
+        for x in b.exprs.raw.iter() {
+            match x.kind {
+                ExprKind::Is(value, _, pat) | ExprKind::For { iter: value, pat, .. } if binds(pat) => sources.push(value),
+                ExprKind::Match { scrut, arms, .. } if b.arms[arms].iter().any(|a| binds(a.pat)) => sources.push(scrut),
+                ExprKind::Assign { place, value } if crate::scan::root_local(b, place) == Some(l) => sources.push(value),
+                _ => {}
+            }
+        }
+        !sources.is_empty() && sources.iter().all(|e| e.is_some() && self.only_shows(*e, depth))
     }
     pub fn tell_kept_iterator(&mut self, ty: Ty) {
         if !self.tells_leaks() || self.b.dead() || self.holds_nothing(ty) {
@@ -114,6 +189,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(span) = self.maker().filter(|_| is_heap) else { return };
         let head = "what this iterator holds is not given back to the `Heap` before that ends";
         crate::told::tell(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));
+    }
+    pub fn tell_made_without_an_owner(&mut self, e: ExprId, def: DefId) {
+        if !self.tells_leaks() || !self.frees_all() || self.b.dead() || !self.cx.p.is_std(def) || !self.is_of_the_user(self.frames[self.fr].def) {
+            return;
+        }
+        let ty = self.type_of(e);
+        let is_shown = self.cx.shows_what_it_does_not_own(ty, &mut vec![]);
+        let may_be_a_text = !is_shown && self.cx.may_be_a_text(ty) && matches!(self.kind(e), ExprKind::Call { args, .. } if self.body().args[args].first().is_some_and(|a| self.only_shows(a.value, 0)));
+        if !is_shown && !may_be_a_text || !self.cx.makes_what_nobody_owns(def) {
+            return;
+        }
+        let (name, shown) = (self.cx.p.defs[def].name, self.cx.p.ty_str(ty));
+        let head = format!("what `{name}` may make for this `{shown}` is not given back to the `Heap` before that ends");
+        let note = if is_shown {
+            "a `str` or a slice does not own what it shows: take a `String` or a `Vec` that does, or do this in an `Arena` that ends with it"
+        } else {
+            "a list or an object goes back as a whole, but a text on its own has no owner: keep that as a `String`"
+        };
+        crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
     }
     pub fn tell_kept_text(&mut self, e: ExprId, scratch: bool) {
         if scratch || self.type_of(e) != Ty::STR || !self.tells_leaks() || !self.frees_all() {
@@ -146,9 +240,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 continue;
             }
             if !self.may_die(*l) {
+                if self.cx.owns(ty) == Owns::Nothing || self.is_only_shown(*l, 0) {
+                    continue;
+                }
                 self.tell_kept(local.span, &format!("`{}`", local.name), ty);
             } else if let Some(lasting) = self.cx.lasts(ty, &mut vec![])
                 && self.is_of_the_user(self.frames[self.fr].def)
+                && !self.is_only_shown(*l, 0)
             {
                 let (name, whole, part) = (local.name, self.cx.p.ty_str(ty), self.cx.p.ty_str(lasting));
                 let head = format!("the memory of `{name}`, a `{whole}`, is not given back to the `Heap` before that ends");
@@ -161,7 +259,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn tell_kept_place(&mut self, e: ExprId, ty: Ty) {
         let place = if let ExprKind::Assign { place, .. } = self.kind(e) { place } else { e };
-        if self.tells_leaks() && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) {
+        if self.tells_leaks() && self.cx.owns(ty) != Owns::Nothing && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) && !matches!(self.kind(place), ExprKind::Local(l) if self.is_only_shown(l, 0)) {
             self.tell_kept(self.body().exprs[e].span, "what is replaced here", ty);
         }
     }

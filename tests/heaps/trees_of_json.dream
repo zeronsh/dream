@@ -1,0 +1,261 @@
+use std.json.{Value, parse, Documents}
+use std.thread.outside
+
+fn size(n: usize) -> usize
+    needs Alloc
+{
+    var t: String = "["
+    for i in 0..n { if i > 0 { t.push_str(", ") }; t.push_str("[1, 2]") }
+    t.push_str("]")
+    let v = Value.parse(t) catch { _ => panic("no") }
+    if v is Value.List(xs) { xs.len() } else { 0 }
+}
+
+test "ten" { provide Alloc = Heap {}; expect size(10) == 10 }
+test "thousand" { provide Alloc = Heap {}; expect size(1000) == 1000 }
+test "many" { provide Alloc = Heap {}; expect size(30000) == 30000 }
+
+fn shown(n: usize) -> String
+    needs Alloc
+{
+    var t: String = "["
+    for i in 0..n {
+        if i > 0 { t.push_str(", ") };
+        t.push_str("\{\"id\": {i}, \"t\\n{i}\": [\"a\\u00e9 {i}\", \"plain\", null, true, 1.5, [], \{\}]\}")
+    }
+    t.push_str("]")
+    t
+}
+
+test "copies" {
+    provide Alloc = Heap {}
+    for n in [0usize, 1, 2, 7, 100, 3000] {
+        let t = shown(n)
+        let v = Value.parse(t) else { panic("no") }
+        let w = v.clone()
+        let shown = v.to_json()
+        expect v == w
+        gone(move v)
+        expect w.to_json() == shown
+        if n > 1 {
+            let part = w.at(1)?.get("t\n1")?.clone();
+            expect part.at(0)?.as_str()? == "aé 1" && part.at(5)?.to_json() == "[]"
+        }
+    }
+}
+
+fn gone(move v: Value)
+    needs Alloc
+{}
+
+test "several of one text" {
+    provide Alloc = Heap {}
+    for n in [0usize, 1, 2, 7, 100, 3000] {
+        let text = shown(n)
+        var all = parse<Vec<Value>>(text) else { panic("no") }
+        expect all.len == n
+        var i = 0
+        while i < all.len { let x = all.remove(i); expect x.get("id")?.as_i64()? >= 0; i += 2 }
+        for x in all { expect x.get("id") is Some(_) }
+    }
+}
+
+test "wrong ones" {
+    provide Alloc = Heap {}
+    let t = shown(600)
+    var i = 1
+    while i < t.len {
+        if t.is_boundary(i) {
+            expect try Value.parse(t[..i]) is Err(_);
+            expect try parse<Vec<Value>>(t[..i]) is Err(_)
+        };
+        i += 3001
+    }
+}
+
+fn name(v: Value) -> str from v {
+    let u = v.get("user") else { return "" };
+    let n = u.get("name") else { return "" };
+    n.as_str() else { "" }
+}
+
+fn id(v: Value) -> Option<i64> { v.get("user")?.get("id")?.as_i64() }
+
+test "x" {
+    provide Alloc = Heap {}
+    let v = Value.parse("\{\"user\": \{\"name\": \"a\\nb\", \"id\": 7, \"list\": [1, 2, [3]]\}\}") else {
+        panic("no")
+    }
+    expect name(v) == "a\nb" && id(v) == Some(7)
+    expect v.get("user")?.get("list")?.at(2)?.at(0)?.as_i64() == Some(3)
+    var kept: Vec<String> = []
+    if v.get("user") is Some(Value.Object(fs)) {
+        for (k, x) in fs.iter() { kept.push("{k} {x:?}") }
+    }
+    expect kept.len == 3
+    for x in [v.clone(), v.clone()] { expect x == v }
+}
+
+@derive(Json)
+struct Msg { name: String, tags: Vec<String> }
+
+const TEXT: str = "\{\"name\": \"a\\nb and more\", \"tags\": [\"x\\ty\", \"plain\"]\}"
+
+test "strings" {
+    provide Alloc = Heap {};
+    let m = parse<Msg>(TEXT) else { panic("no") };
+    expect m.tags.len == 2
+}
+
+test "string" {
+    provide Alloc = Heap {};
+    let m = parse<String>("\"a\\nb\"") else { panic("no") };
+    expect m.len == 3
+}
+
+test "map" {
+    provide Alloc = Heap {};
+    let m = parse<Map<String, String>>("\{\"k\\ney\": \"a\\nb\"\}") else { panic("no") };
+    expect m.len == 1
+}
+
+test "wrong" {
+    provide Alloc = Heap {};
+    expect try Value.parse("[[1, 2], [\"a\\nb\"], x]") is Err(_);
+    expect try parse<Msg>("\{\"name\": \"a\\nb\", \"tags\": [\"a\\nb\", 5]\}") is Err(_)
+}
+
+test "unknown key" {
+    provide Alloc = Heap {};
+    let m = parse<Msg>("\{\"name\": \"a\", \"other\\n\": [1, \{\}], \"tags\": []\}") else {
+        panic("no")
+    };
+    expect m.tags.len == 0
+}
+
+test "write" {
+    provide Alloc = Heap {};
+    let v: Vec<i32> = [1, 2];
+    let m = v.to_json();
+    expect m.len == 5;
+    let p = v.to_json_pretty();
+    expect p.len > 5
+}
+
+test "documents" {
+    provide Alloc = Heap {};
+    var d = Documents.new();
+    d.push(b"\{\"a\": 1\} [2]");
+    d.finish();
+    var n = 0;
+    while d.next_pushed() is Some(b) { n += b.len };
+    expect n == 11
+}
+
+test "tiny" {
+    provide Alloc = Heap {};
+    let v = Value.parse("[1, 2]") else { panic("no") };
+    expect v.at(0) is Some(_)
+}
+
+test "list" {
+    provide Alloc = Heap {};
+    let v = Value.parse("[1, 2]") else { panic("no") };
+    expect v is List(_)
+}
+
+test "unwrapped" {
+    provide Alloc = Heap {};
+    let v = Value.parse("[1, 2]") else { panic("no") };
+    let List(xs) = move v else { panic("no") };
+    expect xs.len() == 2
+}
+
+fn see(v: Value) -> usize { if v is List(xs) { xs.len() } else { 0 } }
+
+test "given" {
+    provide Alloc = Heap {};
+    let v = Value.parse("[1, 2]") else { panic("no") };
+    expect see(v) == 2
+}
+
+fn taken(move v: Value) -> usize
+    needs Alloc
+{
+    if v is List(xs) { xs.len() } else { 0 }
+}
+
+test "taken" {
+    provide Alloc = Heap {};
+    let v = Value.parse("[1, 2]") else { panic("no") };
+    expect taken(move v) == 2
+}
+
+test "one block for several trees that end in any order" {
+    provide Alloc = Heap {}
+    var text: String = "["
+    for i in 0..500 {
+        if i > 0 { text.push(',') }
+        text.push_str("[{i}, \"\\n{i}\"]")
+    }
+    text.push(']')
+    var all = parse<Vec<Value>>(text) else { panic("no") }
+    var sum = 0i64
+    while all.len > 0 {
+        let v = all.remove(all.len * 7 / 11)
+        sum += v.at(0)?.as_i64()?
+        expect v.at(1)?.as_str()?.len > 1
+    }
+    expect sum == 124750
+}
+
+test "a long text of its own" {
+    provide Alloc = Heap {}
+    for n in [10usize, 1000, 16_000, 70_000, 300_000] {
+        let long = "x".repeat(n)
+        let text: String = "[\"\\n{long}\", 1, \"{long}\\t\"]"
+        let v = Value.parse(text) else { panic("no") }
+        let w = v.clone()
+        expect v.at(0)?.as_str()?.len == n + 1 && w.at(2)?.as_str()? == "{long}\t"
+        expect v == w
+    }
+}
+
+test "trees on other threads" {
+    provide Alloc = Heap {}
+    let v = Value.parse("[1, [2, 3], \"a\\n\"]") else { panic("no") }
+    let all = [v.clone(), v.clone()]
+    let n = all.par_map(|x| if x.at(1) is Some(Value.List(y)) { y.len() } else { 0 })
+    expect n[..] == [2, 2] && outside(|| v.at(0) is Some(_))
+}
+
+fn find(v: Value, path: [str]) -> Option<Value> from v {
+    var at = v.as_part()
+    for name in path { at = at.get(name)? }
+    Some(move at)
+}
+
+fn find_too(v: Value, path: [str]) -> Option<Value> from v {
+    if path.len == 0 { return Some(v.as_part()) }
+    find_too(v.get(path[0])?, path[1..])
+}
+
+test "a walk from the whole tree to a part" {
+    provide Alloc = Heap {}
+    let v = Value.parse("\{\"a\": \{\"b\": \{\"c\": [1, \"\\n\"]\}\}\}")?
+    expect find(v, ["a", "b", "c"])?.at(0)?.as_i64() == Some(1)
+    expect find(v, []) == Some(v.as_part())
+    expect find(v, ["a", "x"]) is None
+    expect find_too(v, ["a", "b"])?.get("c") is Some(_)
+}
+
+test "a copy of a part outlives its tree" {
+    provide Alloc = Heap {}
+    var kept: Vec<Value> = []
+    for i in 0..50 {
+        let text: String = "[[{i}, \"\\n{i}\"], 7]"
+        let v = Value.parse(text)?
+        if v.at(0) is Some(x) { kept.push(x.clone()) }
+    }
+    for (i, x) in kept.iter().enumerate() { expect x.to_json() == "[{i},\"\\n{i}\"]" }
+}

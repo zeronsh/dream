@@ -826,10 +826,11 @@ test "a tree in a struct is the tree of its part of the text" {
             assert same.get("name") == Some(Value.Text(record.name))
             assert same.get("count") == Some(Value.Int(record.count))
             tags += record.tags.len
-            let inner = record.inner else { continue }
-            let whole = inner.whole else { continue }
+            let Some(inner) = record.inner else { continue }
+            let Some(whole) = inner.whole else { continue }
             let found = same.get("inner") else { panic("no inner of {i}") }
-            assert found.get("whole") == Some(whole)
+            let seen = found.get("whole") else { panic("no whole of {i}") }
+            assert seen == whole
             if whole is Object(_) || whole is List(_) { groups += 1 }
         }
     }

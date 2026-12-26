@@ -35,6 +35,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let lends = !jumps && self.lends_its_alloc(e, def, targs);
                 let r = self.call_fn(def, targs, args, (jumps, lends), unmet, l, dst, on_fail);
                 self.note_whose_items(def, args, r);
+                self.tell_made_without_an_owner(e, def);
                 r
             }
             Callee::Trait { method, args: targs, .. } => {
@@ -43,7 +44,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 match self.resolve_trait(method, targs) {
                     Some((d, a)) => {
                         let lends = !jumps && self.lends_its_alloc(e, d, a);
-                        self.call_fn(d, a, args, (jumps, lends), unmet, l, dst, on_fail)
+                        let r = self.call_fn(d, a, args, (jumps, lends), unmet, l, dst, on_fail);
+                        self.tell_made_without_an_owner(e, d);
+                        r
                     }
                     None => self.builtin_method(method, targs, args, l, dst, on_fail),
                 }

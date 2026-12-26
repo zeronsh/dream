@@ -26,6 +26,7 @@ pub const CHANGES_GROWN: u32 = 1 << 20;
 pub const TASKS: u32 = 1 << 21;
 pub const TASKS_BEHIND: u32 = 1 << 22;
 pub const MAY_BE_TASKS: u32 = 1 << 23;
+pub const PARTS: u32 = 1 << 24;
 pub const HOLDS_RUNS: u32 = GIVES_GROWN | CHANGES_GROWN;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
@@ -51,6 +52,13 @@ pub struct Props {
 
 fn marks_a_run(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Array(x, n) if matches!((x.kind(), n.kind()), (TyKind::Fn(_), TyKind::ConstInt(0))))
+}
+fn marks_an_owner(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Array(x, n) if matches!(n.kind(), TyKind::ConstInt(0)) && match x.kind() {
+        TyKind::Ptr(_) => true,
+        TyKind::Tuple(ts) => ts.iter().all(|t| matches!(t.kind(), TyKind::Ptr(_))),
+        _ => false,
+    })
 }
 fn tasks_behind(content: u32) -> u32 {
     if content & (TASKS | TASKS_BEHIND) != 0 { TASKS | TASKS_BEHIND } else { 0 }
@@ -143,6 +151,9 @@ impl Props {
                 let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle && !exclusive { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     r |= self.field(p, f.ty, args, handle) | if marks_a_run(f.ty) { TASKS } else { 0 };
+                }
+                if p.gives_back.contains_key(&d) && a.variants.iter().flat_map(|v| &v.fields).any(|f| marks_an_owner(f.ty)) {
+                    r = r & !(LENDS | RAW) | GROWS | PARTS;
                 }
                 if r & STORES_LINEAR != 0 && self.returns_letters(p, d, a, args) {
                     r &= !STORES_LINEAR;

@@ -783,6 +783,9 @@ impl<'a> Checker<'a> {
             if into == OWNED && !shares && (self.only_reads(&op, slot, cx.reads.checked_shr(i as u32).is_some_and(|r| r & 1 != 0)) || slot == DEEP && self.is_callback_operand(&op)) {
                 continue;
             }
+            if slot == PLACE && cx.texts && self.lends_nothing_of_its_own(&op) {
+                continue;
+            }
             let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
             out = self.union(out, s);
         }
@@ -805,6 +808,7 @@ impl<'a> Checker<'a> {
     fn gather_all(&mut self, sink: &Sink, t: Ty, cx: &Site, places: bool) -> Val {
         let k = self.props(t);
         let seen = self.all_it_views(t);
+        let cx = &Site { texts: shows_only_what_it_holds(t), ..*cx };
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_deref().filter(|_| i != OWNED)) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
@@ -845,7 +849,7 @@ impl<'a> Checker<'a> {
     }
 
     fn site(&mut self, callee: Callee, contract: &Flow, needs: &[Ty], targs: Tys, first: usize, exclusive: bool, gives_task: bool, gives_run: bool) -> Site {
-        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, reads: contract.reads, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, runs: Set::EMPTY, exclusive };
+        let mut site = Site { first, has_callee: matches!(callee, Callee::Value(_)), wraps: contract.wraps, reads: contract.reads, alloc: Set::EMPTY, services: Set::EMPTY, ties: Set::EMPTY, runs: Set::EMPTY, exclusive, texts: false };
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         for s in needs {
             let s = s.subst(targs);
@@ -1246,7 +1250,7 @@ impl<'a> Checker<'a> {
         let mut handed = vec![];
         for (q, a) in self.b.closures[*c].params.iter().zip(&cb.params) {
             let t = self.b.locals[q.local].ty;
-            let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, runs: Set::EMPTY, exclusive: false };
+            let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, runs: Set::EMPTY, exclusive: false, texts: false };
             let v = self.gather_all(&a.from, t, &site, false);
             let owned = self.gather_all(&a.from, t, &Site { services: own, ..site }, false).owned;
             let v = Val { owned, ..v };
@@ -1910,6 +1914,11 @@ struct Site {
     ties: Set,
     runs: Set,
     exclusive: bool,
+    texts: bool,
+}
+
+fn shows_only_what_it_holds(t: Ty) -> bool {
+    !t.any(&mut |x| matches!(x.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Ptr(_) | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. }))
 }
 
 #[derive(Clone, Copy)]

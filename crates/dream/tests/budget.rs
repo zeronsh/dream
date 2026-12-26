@@ -139,7 +139,7 @@ struct Edited {
 }
 
 const EDITED: [Edited; 7] = [
-    Edited { name: "hello", mode: "--debug", cold: 6_400, after_an_edit: 3_850 },
+    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_850 },
     Edited { name: "hello", mode: "--release", cold: 20_200, after_an_edit: 6_800 },
     Edited { name: "dgrep", mode: "--debug", cold: 2_110_000, after_an_edit: 67_000 },
     Edited { name: "dgrep", mode: "--release", cold: 17_100_000, after_an_edit: 390_000 },

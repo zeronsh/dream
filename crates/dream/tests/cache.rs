@@ -129,6 +129,19 @@ fn an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_i
         assert!(!run(&["check", "main.dream"]).contains("W0526"));
         assert!(run(&["check", "main.dream", "--leaks"]).contains("W0526"));
     }
+    let of_json = |body: &str| format!("use std.json.{{Value, parse}}\n\n@derive(Json)\nstruct Row {{ name: str }}\n\n@derive(Json)\nstruct Kept {{ name: String }}\n\nfn main()\n    needs Out\n{{\n    provide Alloc = Heap {{}}\n    let text = \"\\{{\\\"name\\\": \\\"a\\\\nb\\\"\\}}\"\n    {body}\n}}\n");
+    let bodies = [
+        ("let r = parse<Row>(text) else { return }\n    Out.println(r.name)", 2),
+        ("let r = parse<Kept>(text) else { return }\n    Out.println(r.name)", 0),
+        ("Out.println(str.from_utf8_lossy([0xffu8, 97]))", 1),
+        ("let v = Value.parse(text) else { return }\n    let n = v.get(\"name\") else { return }\n    if n.as_str() is Some(t) { Out.println(t) }", 0),
+        ("let v = Value.parse(text) else { return }\n    let n = v.get(\"name\") else { return }\n    Out.println(n.clone().to_json())", 1),
+        ("let v = Value.parse(text) else { return }\n    Out.println(v.clone().to_json())", 0),
+    ];
+    for (body, count) in bodies {
+        write(&of_json(body));
+        assert!(run(&["check", "main.dream", "--leaks"]).matches("W0526").count() == count, "{body}");
+    }
     write("fn main() needs Out { Out.println(\"page\") }\n");
     let made = ["page.wasm", "page.js", "page.d.ts", "page.wasm.map"].map(|f| dir.join(f));
     let build = || _ = run(&["build", "main.dream", "--target=wasm32-web", "-o", "page.wasm"]);

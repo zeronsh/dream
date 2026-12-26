@@ -1,0 +1,83 @@
+use std.json.Value
+
+fn a1(v: Value) -> str from v {
+    let u = v.get("user") else { return "" };
+    let n = u.get("name") else { return "" };
+    n.as_str() else { "" }
+}
+
+fn a2(v: Value) -> Option<str> from v { v.get("user")?.get("name")?.as_str() }
+
+fn a3(v: Value) -> Vec<str> from v
+    needs Alloc
+{
+    var out: Vec<str> = [];
+    if v.at(0) is Some(Value.Object(fs)) {
+        for (k, x) in fs.iter() { out.push(k); if x is Value.Text(t) { out.push(t) } }
+    };
+    out
+}
+
+fn a4(v: Value) -> usize {
+    var at = v.at(0) else { return 0 };
+    var n = 0usize;
+    while at.get("next") is Some(x) { at = move x; n += 1 };
+    n
+}
+
+fn a5(v: Value) -> Option<Value> from v {
+    for x in (if v is Value.List(xs) { xs.iter() } else { return None }) {
+        if x.get("id") is Some(_) { return Some(move x) }
+    };
+    None
+}
+
+fn part(t: str) -> Value from Alloc
+    needs Alloc
+{
+    let v = Value.parse(t) else { return Value.Null }
+    let p = v.at(0) else { return Value.Null }
+    p.clone()
+}
+
+fn kept(t: str) -> Vec<Value> from Alloc
+    needs Alloc
+{
+    var all: Vec<Value> = []
+    for i in 0..3usize {
+        let v = Value.parse(t) else { return all }
+        if v.at(i) is Some(x) { all.push(x.clone()) }
+    }
+    all
+}
+
+fn replaced(t: str) -> Value from Alloc
+    needs Alloc
+{
+    var v = Value.parse(t) else { return Value.Null }
+    let p = v.at(1) else { return Value.Null }
+    let copy = p.clone()
+    v = Value.Null
+    copy
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let text = "\{\"user\": \{\"name\": \"a\\nb\"\}\}"
+    let v = Value.parse(text) else { panic("no") }
+    Out.println("{a1(v):?} {a2(v):?}")
+    let w = Value.parse("[\{\"k\\t\": \"v\", \"id\": 3, \"next\": \{\"next\": [1]\}\}, 7]") else {
+        panic("no")
+    }
+    Out.println("{a3(w):?} {a4(w)}")
+    if a5(w) is Some(found) { Out.println(found.to_json()) }
+    var at = w.clone()
+    if w.at(0) is Some(first) { at = first.clone() }
+    Out.println(at.to_json())
+    let made = "[\"\\n{at.to_json().len}\", [1, \"\\t\"], \{\"a\": []\}]"
+    let (one, all, last) = (part(made), kept(made), replaced(made))
+    let copy = |v: Value| v.clone()
+    let again = copy(last)
+    Out.println("{one.to_json()} {all.to_json()} {last.to_json()} {again.to_json()}")
+}

@@ -1,0 +1,104 @@
+error[E0504]: the result would point into `v`, which ends here
+ --> tests/fail/a_tree_of_json_is_gone.dream:8:5
+  |
+6 |     let v = Value.parse(t) else { return "" };
+  |         - local variable
+7 |     let n = v.get("name") else { return "" };
+  |             - borrowed here
+8 |     n.as_str() else { "" }
+  |     ^^^^^^^^^^^^^^^^^^^^^^
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_tree_of_json_is_gone.dream:17:13
+   |
+15 |     let a = v.at(0) else { return }
+   |             - `a` points into `v` since here
+16 |     v = Value.Null
+   |     -------------- `v` is overwritten here
+17 |     let n = a.at(0) is Some(_)
+   |             ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into a value that has moved
+  --> tests/fail/a_tree_of_json_is_gone.dream:26:13
+   |
+24 |     let a = v.at(0) else { return }
+   |             - `a` points into `v` since here
+25 |     end(move v)
+   |              - `v` is moved away here
+26 |     let n = a.at(0) is Some(_)
+   |             ^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_tree_of_json_is_gone.dream:46:5
+   |
+45 |     let v = Value.parse(t) else { return None }
+   |         - local variable
+46 |     v.at(0)
+   |     ^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_tree_of_json_is_gone.dream:53:5
+   |
+52 |     let v = Value.parse(t) else { return "" }
+   |         - local variable
+53 |     if v.at(0) is Some(Value.Text(x)) { x } else { "" }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |        |
+   |        borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `held` points into memory that no longer exists
+  --> tests/fail/a_tree_of_json_is_gone.dream:64:13
+   |
+62 |         if v is List(xs) { for x in xs.iter() { held.push(move x) } }
+   |         -------------------------------------------------------------
+   |         |  |
+   |         |  `held` points into `v` since here
+   |         `v` ends with this block
+63 |     }
+64 |     let n = held.len()
+   |             ^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `held` points into memory that no longer exists
+  --> tests/fail/a_tree_of_json_is_gone.dream:75:13
+   |
+73 |         if v is Object(xs) { for (k, x) in xs.iter() { held.push(k) } }
+   |         ---------------------------------------------------------------
+   |         |  |
+   |         |  `held` points into `v` since here
+   |         `v` ends with this block
+74 |     }
+75 |     let n = held.len
+   |             ^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/a_tree_of_json_is_gone.dream:82:5
+   |
+81 |     let v = Value.parse("[1]") else { return Value.Null }
+   |         - local variable
+82 |     v.as_part()
+   |     ^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `p` points into something that has changed
+  --> tests/fail/a_tree_of_json_is_gone.dream:91:13
+   |
+89 |     let p = v.as_part()
+   |             - `p` points into `v` since here
+90 |     v = Value.Null
+   |     -------------- `v` is overwritten here
+91 |     let n = p.at(0) is Some(_)
+   |             ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+9 errors; `dream explain E0504` tells more

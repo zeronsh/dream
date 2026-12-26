@@ -54,6 +54,7 @@ type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
+    fn hands_out_memory(&self, def: DefId) -> bool;
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
     fn undisturbed(&self, def: DefId) -> dream_borrow::Undisturbed;
     fn copied_before(&self, def: DefId) -> BitSet;
@@ -77,6 +78,9 @@ impl Regions for Lazily<'_> {
     }
     fn homes(&self, def: DefId) -> Option<Homes> {
         self.checker().homes(def)
+    }
+    fn hands_out_memory(&self, def: DefId) -> bool {
+        self.checker().hands_out_memory(def)
     }
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.checker().homes_with_a_lent_alloc(def)
@@ -122,6 +126,7 @@ pub(crate) enum Asked {
     Waits,
     Lends,
     Keeps,
+    Leaves,
 }
 
 #[derive(Default, PartialEq)]
@@ -319,7 +324,7 @@ impl<'a> Cx<'a> {
                 }
                 let at = open.len();
                 open.push((t, Owns::Nested));
-                let mut most = Owns::Nothing;
+                let mut most = if self.p.gives_back.contains_key(&d) { Owns::Nested } else { Owns::Nothing };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
                     most = most.max(if matches!(f.ty.kind(), TyKind::Ptr(_)) { Owns::Nested } else { self.owned_by(self.mono(f.ty, args), open) });
                 }
@@ -490,7 +495,10 @@ impl<'a> Cx<'a> {
             out.does = matches!(at.ty(x.ty).erase_views().kind(), TyKind::Fn(f) if f.needs.iter().any(|n| !self.is_alloc(*n)));
         }
         let call = |c: Callee, at: &mut dyn Instance, out: &mut Paths| match c {
-            Callee::Fn { def, .. } => out.to((def, None)),
+            Callee::Fn { def, .. } => {
+                out.does |= out.asked == Asked::Leaves && def == self.lang.vec_leak;
+                out.to((def, None));
+            }
             Callee::Trait { method, args, .. } => self.method_paths(method, at.tys(args), out),
             Callee::Service { method, .. } if asks_all => {
                 out.to((method, None));
@@ -553,7 +561,7 @@ impl<'a> Cx<'a> {
             if asked == Asked::Lends && self.is_start(code.0) {
                 return true;
             }
-            if asked != Asked::Waits && code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
+            if !matches!(asked, Asked::Waits | Asked::Leaves) && code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
                 continue;
             }
             let next = self.paths(code, asked);
@@ -686,6 +694,9 @@ impl<'a> Cx<'a> {
         let mut all: Vec<DefId> = methods.chain(for_c).collect();
         all.sort_unstable();
         all
+    }
+    pub fn makes_what_nobody_owns(&self, d: DefId) -> bool {
+        d == self.lang.vec_leak || self.is_so(Question::Does(Asked::Leaves, (d, None))) && self.turns.regions.hands_out_memory(d)
     }
     fn leaves(&self, b: &Body, info: &scan::Info, block: ExprId, returns: bool, at: &mut dyn Instance) -> Habits {
         let mut kept = BitSet::default();

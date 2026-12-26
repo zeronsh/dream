@@ -1,0 +1,94 @@
+use std.json.Value
+
+fn name(t: str) -> str from (t, Alloc)
+    needs Alloc
+{
+    let v = Value.parse(t) else { return "" };
+    let n = v.get("name") else { return "" };
+    n.as_str() else { "" }
+}
+
+fn one(t: str)
+    needs Alloc
+{
+    var v = Value.parse(t) else { return }
+    let a = v.at(0) else { return }
+    v = Value.Null
+    let n = a.at(0) is Some(_)
+}
+
+fn two(t: str)
+    needs Alloc
+{
+    var v = Value.parse(t) else { return }
+    let a = v.at(0) else { return }
+    end(move v)
+    let n = a.at(0) is Some(_)
+}
+
+fn end(move v: Value)
+    needs Alloc
+{}
+
+fn three(t: str)
+    needs Alloc
+{
+    var held: Vec<Value> = []
+    let v = Value.parse(t) else { return }
+    held.push(move v)
+    let n = held.len
+}
+
+fn four(t: str) -> Option<Value> from (t, Alloc)
+    needs Alloc
+{
+    let v = Value.parse(t) else { return None }
+    v.at(0)
+}
+
+fn five(t: str) -> str from (t, Alloc)
+    needs Alloc
+{
+    let v = Value.parse(t) else { return "" }
+    if v.at(0) is Some(Value.Text(x)) { x } else { "" }
+}
+
+fn six(t: str)
+    needs Alloc
+{
+    var held: Vec<Value> = []
+    {
+        let v = Value.parse(t) else { return }
+        if v is List(xs) { for x in xs.iter() { held.push(move x) } }
+    }
+    let n = held.len()
+}
+
+fn seven(t: str)
+    needs Alloc
+{
+    var held: Vec<str> = []
+    {
+        let v = Value.parse(t) else { return }
+        if v is Object(xs) { for (k, x) in xs.iter() { held.push(k) } }
+    }
+    let n = held.len
+}
+
+fn whole() -> Value from Alloc
+    needs Alloc
+{
+    let v = Value.parse("[1]") else { return Value.Null }
+    v.as_part()
+}
+
+fn over()
+    needs Alloc
+{
+    var v = Value.parse("[1]") else { return }
+    let p = v.as_part()
+    v = Value.Null
+    let n = p.at(0) is Some(_)
+}
+
+fn main() {}

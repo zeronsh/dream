@@ -365,6 +365,7 @@ impl<T> Vec<T> {
     {
         mut_slice_from_raw(self.ptr.add(self.len), self.cap - self.len)
     }
+    @lang("Vec.leak")
     @inline
     pub fn leak(move self) -> [T] {
         slice_from_raw(self.ptr, self.len)

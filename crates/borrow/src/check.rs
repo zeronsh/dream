@@ -891,7 +891,10 @@ impl<'a> Checker<'a> {
     }
 
     pub fn lends(&mut self, t: Ty) -> bool {
-        self.props(t) & LENDS != 0
+        self.props(t) & (LENDS | props::PARTS) != 0
+    }
+    pub fn lends_nothing_of_its_own(&mut self, op: &Operand) -> bool {
+        self.props(op.ty) & (LENDS | props::PARTS) == props::PARTS && op.mode == Mode::Read && op.place.is_none_or(|pl| pl.val.owned.is_empty()) && op.val.owned.is_empty()
     }
 
     pub fn runs_while_compiling(&self) -> bool {

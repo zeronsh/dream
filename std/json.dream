@@ -1,7 +1,7 @@
 use std.derive.{made_of, member, rebuild, variant_pattern}
 use std.float.{digits, f64_from_decimal, more_digits, parse_f32, parse_f64_prefix, short_f64}
-use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{ctz, for_size, str_from_bytes}
+use std.fmt.{Debug, Display, Fmt, encode_utf8}
+use std.intrinsics.{addr_of_mut, ctz, for_size, str_from_bytes}
 use std.jsonindex.{
     AFTER_PLAIN, Cell, DEEPEST, Index, LINKS, LONGEST_QUICK, Level, Nesting, Shelf, plain_end,
     print_some, quick_scalar, read_as_tree
@@ -644,6 +644,7 @@ pub struct Reader {
     checked: usize = usize.MAX
     shelf: Shelf? = None
     stack: Vec<Cell> = []
+    names: Shelf? = None
 }
 
 @only_with(read_as_tree)
@@ -805,61 +806,141 @@ impl Reader {
         let (at, b) = self.next()?
         self.string_at(at, b)?
     }
-    @inline
-    fn string_at(mut self, at: usize, b: u8) -> str
+    pub fn next_name(mut self) -> Option<str> from self
         needs Alloc
         fails JsonError
+    {
+        let (at, b) = self.next()?
+        if b == b'\}' {
+            self.leave()
+            return None
+        }
+        Some(self.name_at(at, b)?)
+    }
+    @inline
+    pub fn name(mut self) -> str from self
+        needs Alloc
+        fails JsonError
+    {
+        let (at, b) = self.next()?
+        self.name_at(at, b)?
+    }
+    @inline
+    fn pass_text(mut self, at: usize, b: u8) -> usize
+        fails JsonError
+        ensures at < result && result <= self.text.len
     {
         if b != b'"' { fail Unexpected { at, wanted: "a string" } }
         self.pass()
         let end = self.here()?
         self.pass()
-        let from = at +% 1
-        if from > end || end > self.text.len { fail BadText { at } }
-        let found = self.text[from..end]
-        if (at < self.start || self.index.slashes_of(self.block) != 0) &&
-            self.index.has_slash(from, end)
-        {
-            return self.unescaped(from, end)?
-        }
-        plain(found)
+        if at >= end || end > self.text.len { fail BadText { at } }
+        end
+    }
+    @inline
+    fn has_escapes(self, at: usize, end: usize) -> bool {
+        (at < self.start || self.index.slashes_of(self.block) != 0) &&
+            self.index.has_slash(at +% 1, end)
     }
     @noinline
-    fn unescaped(self, from: usize, end: usize) -> str
+    fn string_at(mut self, at: usize, b: u8) -> str
+        needs Alloc
+        fails JsonError
+    {
+        let end = self.pass_text(at, b)?
+        if self.has_escapes(at, end) { return self.unescaped(at +% 1, end)?.leak() }
+        plain(self.text[at + 1..end])
+    }
+    @inline
+    fn name_at(mut self, at: usize, b: u8) -> str from self
+        needs Alloc
+        fails JsonError
+    {
+        let end = self.pass_text(at, b)?
+        if self.has_escapes(at, end) { return self.made_name(at +% 1, end)? }
+        plain(self.text[at + 1..end])
+    }
+    @inline
+    fn owned_string(mut self) -> String
+        needs Alloc
+        fails JsonError
+    {
+        let (at, b) = self.next()?
+        let end = self.pass_text(at, b)?
+        if self.has_escapes(at, end) { return self.unescaped(at +% 1, end)? }
+        plain(self.text[at + 1..end]).to_string()
+    }
+    @noinline
+    fn unescaped(self, from: usize, end: usize) -> String
         needs Alloc
         fails JsonError
     {
         let part = self.text[from..end]
-        if for_size() || part.len > LONG_TEXT {
-            if part.find(b'\\') is None { return str_from_bytes(part) }
-        }
         var text = String.with_capacity(part.len + COPIED)
+        let n = self.unescape(from, part, mut text.spare()) else { fail wrong_escape(part) }
+        text.fill(n)
+        text
+    }
+    @noinline
+    fn made_name(mut self, from: usize, end: usize) -> str from self
+        needs Alloc
+        fails JsonError
+    {
+        self.names = None
+        var names = Shelf.new(0)
+        let part = self.text[from..end]
+        let name = names.text(
+            part.len + COPIED,
+            false,
+            |mut room| self.unescape(from, part, mut room)
+        ) else {
+            fail wrong_escape(part)
+        }
+        self.names = Some(move names)
+        name
+    }
+    @noinline
+    fn kept_text(self, mut shelf: Shelf, from: usize, end: usize) -> str
+        needs Alloc
+        fails JsonError
+    {
+        let part = self.text[from..end]
+        if (for_size() || part.len > LONG_TEXT) && part.find(b'\\') is None {
+            return plain(part)
+        }
+        shelf.text(part.len + COPIED, true, |mut room| self.unescape(from, part, mut room)) else {
+            fail wrong_escape(part)
+        }
+    }
+    fn unescape(self, from: usize, part: [u8], mut room: [u8]) -> Option<usize> {
         if for_size() {
-            var at = 0usize
+            var (at, to) = (0usize, 0usize)
             while at < part.len {
                 if part[at] == b'\\' {
-                    let (c, end) = escape(part, at + 1)?
-                    text.push(c)
+                    let Ok((c, end)) = try escape(part, at + 1) else { return None }
+                    var four = [0u8; 4]
+                    let n = encode_utf8(c, addr_of_mut(mut four).cast<u8>())
+                    room[to..to + n].copy_from(four[..n])
+                    to += n
                     at = end
                 } else {
-                    text.spare()[0] = part[at]
-                    text.fill(1)
+                    room[to] = part[at]
+                    to += 1
                     at += 1
                 }
             }
-            return text.leak()
+            return Some(to)
         }
         let rest = self.text[from..]
         let bits = self.index.slash_bits()
         let first = from -% self.index.from
         let is_near = first < 8 * bits.len && 8 * bits.len - first >= part.len + 64
-        let read = if is_near && rest.len - part.len >= READ_AHEAD {
-            put_unescaped(mut text, rest, bits, first, part.len)
+        let (read, written) = if is_near && rest.len - part.len >= READ_AHEAD {
+            put_unescaped(mut room, rest, bits, first, part.len)
         } else {
-            put_in_pieces(mut text, rest, part.len)
+            put_in_pieces(mut room, rest, part.len)
         }
-        if read != part.len { fail wrong_escape(part) }
-        text.leak()
+        if read == part.len { Some(written) } else { None }
     }
     pub fn literal(mut self, word: str) -> bool
         fails JsonError
@@ -1173,10 +1254,10 @@ fn slashes_in(b: [u8]) -> u64 {
 }
 
 @noinline
-fn put_in_pieces(mut text: String, b: [u8], count: usize) -> usize {
+fn put_in_pieces(mut room: [u8], b: [u8], count: usize) -> (usize, usize) {
     var last = [0u8; 2 * READ_AHEAD]
     var bits = [0u64; PIECE / 64 + 1]
-    var done = 0usize
+    var (done, at) = (0usize, 0usize)
     while done < count {
         let left = min(count - done, PIECE)
         let rest = b[done..]
@@ -1191,17 +1272,23 @@ fn put_in_pieces(mut text: String, b: [u8], count: usize) -> usize {
         }
         bits[0] = slashes_in(from)
         if now > 64 { bits[1] = slashes_in(from[64..]) }
-        let read = put_unescaped(mut text, from, bits.as_bytes(), 0, now)
-        if read < now { return 0 }
+        let (read, written) = put_unescaped(mut room[at..], from, bits.as_bytes(), 0, now)
+        if read < now { return (0, 0) }
         done += read
+        at += written
     }
-    done
+    (done, at)
 }
 
-fn put_unescaped(mut text: String, b: [u8], bits: [u8], first: usize, count: usize) -> usize {
-    let room = mut text.spare()
-    if count > b.len || b.len - count < READ_AHEAD { return 0 }
-    if count > room.len || room.len - count < COPIED { return 0 }
+fn put_unescaped(
+    mut room: [u8],
+    b: [u8],
+    bits: [u8],
+    first: usize,
+    count: usize
+) -> (usize, usize) {
+    if count > b.len || b.len - count < READ_AHEAD { return (0, 0) }
+    if count > room.len || room.len - count < COPIED { return (0, 0) }
     var (from, at) = (0usize, 0usize)
     while from < count
         invariant at <= from
@@ -1213,8 +1300,7 @@ fn put_unescaped(mut text: String, b: [u8], bits: [u8], first: usize, count: usi
         let k = (seen | 1 << SEEN as u32).trailing_zeros() as usize
         let (slash, to) = (from + k, at + k)
         if slash >= count {
-            text.fill(at + count - from)
-            return count
+            return (count, at + count - from)
         }
         let meant = MEANINGS[b[slash + 1] as usize]
         if meant as usize >= found {
@@ -1225,12 +1311,12 @@ fn put_unescaped(mut text: String, b: [u8], bits: [u8], first: usize, count: usi
         }
         from = slash
         at = to
-        if b[from + 1] != b'u' { return 0 }
+        if b[from + 1] != b'u' { return (0, 0) }
         let x = four_hex(b[from + 2..][..4])
-        if x > 0xffff { return 0 }
+        if x > 0xffff { return (0, 0) }
         if x >> 11 == 27 {
             let y = four_hex(b[from + 8..][..4])
-            if x >= 0xdc00 || b.read<u16>(from + 6) != 0x755c || y >> 10 != 55 { return 0 }
+            if x >= 0xdc00 || b.read<u16>(from + 6) != 0x755c || y >> 10 != 55 { return (0, 0) }
             let c = 0x10000 + (x - 0xd800 << 10) + (y - 0xdc00)
             room.write<u32>(
                 at,
@@ -1251,8 +1337,7 @@ fn put_unescaped(mut text: String, b: [u8], bits: [u8], first: usize, count: usi
         at += 1 + (x >= 0x80) as usize + (x >= 0x800) as usize
         from += 6
     }
-    text.fill(at)
-    from
+    (from, at)
 }
 
 @cold
@@ -1669,7 +1754,11 @@ impl Reader {
                 let found = text[from..end]
                 let is_plain = self.index.slashes_of(self.block) == 0 && opened == start ||
                     !self.index.has_slash(from, end)
-                let read = if is_plain { plain(found) } else { self.unescaped(from, end)? }
+                let read = if is_plain {
+                    plain(found)
+                } else {
+                    self.kept_text(mut tree.shelf, from, end)?
+                }
                 stack[tree.top] =
                     Cell.text(read, is_plain && text.len - end >= AFTER_PLAIN).led(led)
                 tree.top += 1
@@ -1680,18 +1769,19 @@ impl Reader {
                 if tree.frame >= tree.top { fail self.mistake() }
                 let open = stack[tree.frame]
                 if !open.closes(b == b'\}') { fail self.mistake() }
-                let inner = tree.shelf.keep(stack[tree.frame + 1..tree.top], b == b'\}') else {
-                    fail self.mistake()
-                }
-                let group = open.filled(inner, tree.top - tree.frame - 1)
+                let cells = stack[tree.frame + 1..tree.top]
                 if open.frame_before() == NO_FRAME {
+                    let group = tree.shelf.keep_root(open, cells, b == b'\}') else {
+                        fail self.mistake()
+                    }
                     self.left = left
                     self.start = start
                     self.shelf = Some(move tree.shelf)
                     self.stack = move stack
                     return group
                 }
-                tree.close(mut stack, group)
+                let inner = tree.shelf.keep(cells, b == b'\}') else { fail self.mistake() }
+                tree.close(mut stack, open.filled(inner, tree.top - tree.frame - 1))
             } else {
                 stack[tree.top] = self.leaf(at, b)?.led(led)
                 tree.top += 1
@@ -1736,6 +1826,7 @@ impl Growing {
         if text.len < 192 { return }
         let last = text.len - 192
         var (left, start, block, top) = (self.left, self.start, self.block, self.top)
+        var (frame, depth) = (self.frame, self.depth)
         loop {
             if left == 0 {
                 if block +% 1 >= index.blocks { break }
@@ -1770,18 +1861,20 @@ impl Growing {
                 continue
             }
             if b | 32 == b'\{' {
-                if self.depth >= DEEPEST { break }
-                self.top = top
-                self.open(mut stack, b == b'\{', led)
+                if depth >= DEEPEST { break }
+                stack[top] = Cell.frame(b == b'\{', led, frame)
+                frame = top
                 top += 1
+                depth +%= 1
             } else if b | 32 == b'\}' {
-                let frame = self.frame
                 if frame >= top { break }
                 let open = stack[frame]
                 if !open.closes(b == b'\}') || open.frame_before() == NO_FRAME { break }
                 let inner = self.shelf.keep(stack[frame + 1..top], b == b'\}') else { break }
-                self.close(mut stack, open.filled(inner, top - frame - 1))
+                stack[frame] = open.filled(inner, top - frame - 1)
                 top = frame + 1
+                frame = open.frame_before()
+                depth -%= 1
             } else {
                 let n = quick_scalar(text[at..][..LONGEST_QUICK]) else { break }
                 stack[top] = n.led(led)
@@ -1793,6 +1886,8 @@ impl Growing {
         self.start = start
         self.block = block
         self.top = top
+        self.frame = frame
+        self.depth = depth
     }
 }
 
@@ -2011,7 +2106,7 @@ impl Json for String {
         needs Alloc
         fails JsonError
     {
-        from.string()?.to_string()
+        from.owned_string()?
     }
 }
 
@@ -2071,7 +2166,9 @@ impl<V: Json> Json for Map<String, V> {
     {
         var map: Map<String, V> = Map.new()
         from.begin_object()?
-        while from.next_key()? is Some(key) { map.insert(key.to_string(), V.read(mut from)?) }
+        while from.next_name()? is Some(name) {
+            map.insert(name.to_string(), V.read(mut from)?)
+        }
         map
     }
 }
@@ -2134,7 +2231,7 @@ comptime fn read_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
         let opened = from.open_object()?
         var missing = $(fields.len)
         while missing > 0 {
-            let key = from.next_key()? else { break }
+            let key = from.next_name()? else { break }
             match key {
                 $for f in fields {
                     $(f.name) if $(slots[f.index]) is None => {
@@ -2207,7 +2304,7 @@ pub comptime fn derive_json(t: Type) -> Code {
                 {
                     $if plain.len > 0 {
                         if from.peek()? == b'"' {
-                            return match from.string()? {
+                            return match from.name()? {
                                 $for v in plain { $(v.name) => $(rebuild(t, v, [])) }
                                 _ => fail UnknownVariant { at: from.place() }
                             }
@@ -2215,12 +2312,12 @@ pub comptime fn derive_json(t: Type) -> Code {
                     }
                     $if full.len == 0 { fail Unexpected { at: from.place(), wanted: "the name of a variant" } } else {
                         from.begin_object()?
-                        let name = from.next_key()? else { fail UnknownVariant { at: from.place() } }
+                        let name = from.next_name()? else { fail UnknownVariant { at: from.place() } }
                         let value = match name {
                             $for v in full { $(v.name) => { $(read_parts(v.fields, |values| rebuild(t, v, values))) } }
                             _ => fail UnknownVariant { at: from.place() }
                         }
-                        if from.next_key()? is Some(_) { fail Unexpected { at: from.place(), wanted: "one variant" } }
+                        if from.next_name()? is Some(_) { fail Unexpected { at: from.place(), wanted: "one variant" } }
                         value
                     }
                 }

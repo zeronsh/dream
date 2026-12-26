@@ -1,6 +1,8 @@
 use crate::Undisturbed;
 use crate::check::{Checker, Place};
+use crate::flow;
 use crate::path::{Path, Step};
+use crate::props::Props;
 use crate::sets::Set;
 use crate::{Asks, Borrow};
 use dream_base::{BitSet, Diag, List, Symbol};
@@ -30,6 +32,10 @@ impl Borrow<'_> {
     }
     pub fn homes(&self, def: DefId) -> Option<Homes> {
         self.homes_in(def, self.flows.bodies.body(def)?, false)
+    }
+    pub fn hands_out_memory(&self, def: DefId) -> bool {
+        let flow = self.flows.of(self.program, &mut Props::default(), def);
+        (flow.result[flow::TOP] | flow.result[flow::DEEP]) & flow::ALLOC != 0
     }
     pub fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.homes_in(def, self.flows.bodies.body(def)?, true)
