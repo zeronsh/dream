@@ -1,0 +1,48 @@
+use gpu.web.{Gpu, GpuError, Texture, draw_into, wait}
+use shared.{blurred, clouded, glowing, land, shown, view_at, whole}
+
+fn main(args: [str])
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    let number = |i: usize, other: usize| if i < args.len {
+        args[i].to_usize().or(other)
+    } else {
+        other
+    }
+    let (width, height, frames) = (number(1, 1920), number(2, 1080), number(3, 300))
+    Gpu.open()?
+    let far = Texture.new(width, height, Wide)
+    defer far.destroy()
+    let full = Texture.new(width, height, Wide)
+    defer full.destroy()
+    let (w, h) = (max(width / 4, 1), max(height / 4, 1))
+    let glow = Texture.new(w, h, Wide)
+    defer glow.destroy()
+    let across = Texture.new(w, h, Wide)
+    defer across.destroy()
+    let picture = Texture.new(width, height)
+    defer picture.destroy()
+    let (x, y) = (1.0 / w as f32, 1.0 / h as f32)
+    for frame in 0..frames {
+        let view = view_at(frame, width, height)
+        draw_into(far, None, |mut pass| { pass.paint(whole.with(), land.with(view), 3) })
+        draw_into(full, None, |mut pass| { pass.paint(whole.with(), clouded.with(far, view), 3) })
+        draw_into(glow, None, |mut pass| {
+            pass.paint(whole.with(), glowing.with(full, [x * 0.5, y * 0.5]), 3)
+        })
+        draw_into(across, None, |mut pass| {
+            pass.paint(whole.with(), blurred.with(glow, [x, 0.0]), 3)
+        })
+        draw_into(glow, None, |mut pass| {
+            pass.paint(whole.with(), blurred.with(across, [0.0, y]), 3)
+        })
+        draw_into(picture, None, |mut pass| {
+            pass.paint(whole.with(), shown.with(full, glow, view.time), 3)
+        })
+        wait(2)?
+    }
+    wait()?
+    if args.len > 4 && args[4] != "-" { Out.println("{picture.read()?:?}") }
+    Out.println("end")
+}

@@ -3,13 +3,14 @@ import { createServer } from "node:http"
 import { join } from "node:path"
 import { browse } from "../../../tests/web/browser.mjs"
 
-const [, , built, only = "scene,swarm,filters,damage", turns = "3", small = ""] = process.argv
+const [, , built, only = "scene,swarm,filters,damage,passes", turns = "3", small = ""] = process.argv
 const here = new URL(".", import.meta.url).pathname
 const SETS = {
   scene: { size: "100000 1920 1080", small: "2000 320 200", frames: 400 },
   swarm: { size: "1000000 1920 1080", small: "20000 320 200", frames: 200 },
   filters: { size: "1920 1080", small: "360 240", frames: 300 },
   damage: { size: "40000 1920 1080", small: "2000 320 200", frames: 500 },
+  passes: { size: "1920 1080", small: "320 200", frames: 300 },
 }
 const TYPES = { html: "text/html", js: "text/javascript", wasm: "application/wasm", wgsl: "text/plain" }
 const page = body => `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><script src="probe.js"></script><script type="module">${body}</script>`
