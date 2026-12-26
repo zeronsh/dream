@@ -94,6 +94,7 @@ def keep_to_itself(cores):
 
 
 LONGEST_FIRST = ["crates/dream/edits", "crates/dream/programs", "crates/dream/promises", "crates/dream/mistakes", "crates/dream/packages", "crates/prove/dream_prove", "crates/dream/dreamfront", "crates/dream/small", "crates/sema/dream_sema", "crates/dream/spineless", "crates/dream/trusted", "crates/dream/debugging", "crates/dream/apps"]
+GENERATORS = {"called_with": 1200, "closures": 700, "errors": 1500, "once": 1000, "texts": 1500}
 NEEDS_NODE = {"crates/dream/waiting", "crates/dream/wasm", "crates/dream/web", "crates/wasm/fuzz", "crates/wasm/modules", "crates/wasm/relaxed"}
 
 
@@ -135,7 +136,21 @@ def run_one(tree, test, threads, limit, more, environment, out):
     }
 
 
-def run(tree, only, cores, at_once, limit, out, with_screen, more):
+def generate(tree, name, first, cores, environment, out):
+    keep = out / "kept" / name
+    shutil.rmtree(keep, ignore_errors=True)
+    keep.mkdir(parents=True)
+    own = {"DREAM": str(tree / "target" / "fastrel" / "dream.exe"), "DREAM_FUZZ_KEEP": str(keep), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    command = [sys.executable, tree / "crates" / "dreamfuzz" / f"{name}.py", str(first), str(GENERATORS[name]), str(cores)]
+    start = time.time()
+    done = subprocess.run(command, cwd=keep, env={**environment, **own}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    said = done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    (out / f"generator-{name}.txt").write_text(said, "utf-8")
+    print(f"{'ok  ' if done.returncode == 0 else 'FAIL'} {time.time() - start:7.1f} s {GENERATORS[name]} programs from {first}  generator/{name}", flush=True)
+    return done.returncode == 0
+
+
+def run(tree, only, cores, at_once, limit, out, with_screen, first_seed, more):
     if os.name == "nt":
         keep_to_itself(cores)
     listing = json.loads((tree / "tests-on-windows.json").read_text())
@@ -168,6 +183,8 @@ def run(tree, only, cores, at_once, limit, out, with_screen, more):
         is_right = not bad and r["ended"] == 0
         if not is_right or r["known"]:
             print(f"{'ok  ' if is_right else 'FAIL'} {r['seconds']:7.1f} s {len(r['passed']):4} passed {len(bad):3} failed {len(r['skipped']):3} skipped {len(r['ignored']):3} ignored  {r['crate']}/{r['name']}" + ("" if is_right else f"  (ended with {r['ended']}): {' '.join(bad)}"), flush=True)
+    generators = [g for g in GENERATORS if not only or any(o in f"generator/{g}" for o in only)]
+    are_wrong = [g for g in generators if not generate(tree, g, first_seed, cores, environment, out)]
     results = sorted(with_what_is_absent(results), key=lambda r: (r["crate"], r["kind"], r["name"]))
     (out / "results.json").write_text(json.dumps({"commit": listing["commit"], "results": results}, indent=1))
     for r in results:
@@ -181,8 +198,8 @@ def run(tree, only, cores, at_once, limit, out, with_screen, more):
         print(f"left out    {name}: this system has no node, which runs programs for WebAssembly")
     count = lambda key: sum(len(r[key]) for r in results)
     wrong = [r for r in results if r["failed"] or r["without_an_answer"] or r["ended"] != 0]
-    print(f"{listing['commit']}: {count('passed')} passed, {count('failed') + count('without_an_answer')} failed, {count('skipped')} skipped, {count('ignored')} ignored, {count('absent')} not built for Windows, {len(left_out)} programs of tests left out, {round(time.time() - start)} s")
-    sys.exit(1 if wrong else 0)
+    print(f"{listing['commit']}: {count('passed')} passed, {count('failed') + count('without_an_answer')} failed, {count('skipped')} skipped, {count('ignored')} ignored, {count('absent')} not built for Windows, {len(left_out)} programs of tests left out, {len(generators) - len(are_wrong)} of {len(generators)} generators right, {round(time.time() - start)} s")
+    sys.exit(1 if wrong or are_wrong else 0)
 
 
 def main():
@@ -199,12 +216,13 @@ def main():
     running.add_argument("--limit", type=float, default=1800, help="seconds for one of them")
     running.add_argument("--out", type=Path)
     running.add_argument("--with-screen", action="store_true", help="also what opens windows and uses the graphics card")
+    running.add_argument("--first-seed", type=int, default=int(time.time()) // 86400 * 10000, help="of the programs that generators write, another one each day")
     running.add_argument("more", nargs="*")
     a = parser.parse_args()
     if a.mode == "pack":
         pack(a.at, a.out)
     else:
-        run(a.tree.resolve(), a.only, a.cores, a.at_once, a.limit, a.out or a.tree.resolve() / "target" / "said", a.with_screen, a.more)
+        run(a.tree.resolve(), a.only, a.cores, a.at_once, a.limit, a.out or a.tree.resolve() / "target" / "said", a.with_screen, a.first_seed, a.more)
 
 
 main()
