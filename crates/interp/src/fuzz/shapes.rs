@@ -11,6 +11,10 @@ impl Gen<'_> {
     }
     pub(super) fn operand(&mut self, ty: Type) -> Value {
         match self.r.below(10) {
+            0..=2 if ty.is_vector() && ty.scalar_bytes() >= 4 && self.r.chance(30) => {
+                let x = self.fresh_load(ty.scalar()).unwrap_or_else(|| self.val(ty.scalar()));
+                self.raw(Inst::Splat(ty, x))
+            }
             0..=2 if ty.scalar() != Type::B1 => self.fresh_load(ty).unwrap_or_else(|| self.val(ty)),
             3 | 4 => self.constant(ty),
             _ => self.val(ty),

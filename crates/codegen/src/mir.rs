@@ -144,6 +144,7 @@ impl<M: Machine> MInst<M> {
     pub const WRITES: u8 = 16;
     pub const EFFECT: u8 = 32;
     pub const ZERO: u8 = 64;
+    pub const EACH: u8 = 128;
 
     pub fn new(op: M::Op, size: u8) -> MInst<M> {
         MInst {

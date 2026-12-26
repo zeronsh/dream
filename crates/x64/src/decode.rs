@@ -81,6 +81,7 @@ pub struct Address {
     pub at: u32,
     pub rip: bool,
     pub fs: bool,
+    pub each: u8,
     explicit: bool,
 }
 
@@ -179,7 +180,7 @@ impl Decoder<'_> {
         if md == 3 {
             return Ok((reg, Arg::R(Reg(rm | high))));
         }
-        let mut m = Address { base: Some(Reg(rm | high)), index: None, disp: 0, at: 0, rip: false, fs: self.fs, explicit: md != 0 };
+        let mut m = Address { base: Some(Reg(rm | high)), index: None, disp: 0, at: 0, rip: false, fs: self.fs, each: 0, explicit: md != 0 };
         if rm == 4 {
             let s = self.byte()?;
             let index = s >> 3 & 7 | (self.rex & 2) << 2;
@@ -597,9 +598,10 @@ impl Decoder<'_> {
             2 => L::Z,
             _ => return self.bad("rounding control"),
         };
-        if p0 & 0x0c != 0 || p0 & 3 == 0 || p1 & 4 == 0 || p2 & 0x10 != 0 {
+        if p0 & 0x0c != 0 || p0 & 3 == 0 || p1 & 4 == 0 {
             return self.bad("a form of EVEX that is not emitted");
         }
+        let each = p2 & 0x10 != 0;
         let how = Masking { k: p2 & 7, zero: p2 & 0x80 != 0 };
         self.rex = (!p0 >> 7) << 2 | (!p0 >> 6 & 1) << 1 | !p0 >> 5 & 1;
         let v = !p1 >> 3 & 15 | (!p2 & 8) << 1;
@@ -612,7 +614,7 @@ impl Decoder<'_> {
             Arg::R(r) => Arg::R(Reg(r.0 | (!p0 & 0x40) >> 2)),
             rm => rm,
         };
-        if how.zero && how.k == 0 {
+        if how.zero && how.k == 0 || each && matches!(rm, Arg::R(_)) {
             return self.bad("a form of EVEX that is not emitted");
         }
         let full = 16 << l as u8;
@@ -638,10 +640,15 @@ impl Decoder<'_> {
         if how.zero && kept || how.k != 0 && !o.takes_mask() {
             return self.bad("a form of EVEX that is not emitted");
         }
+        let lane = 4 << wide as u8;
+        if each && o.lane_for_each() != Some(lane) {
+            return self.bad("a form of EVEX that is not emitted");
+        }
         let mut d = self.arranged(o, order, widths, wide, reg, v, rm)?;
         if let Some((Arg::M(m), n)) = d.args.iter_mut().find(|a| matches!(a.0, Arg::M(_))) {
+            m.each = if each { lane } else { 0 };
             if self.code[start] >> 6 == 1 {
-                m.disp *= *n as i32;
+                m.disp *= if each { lane } else { *n } as i32;
             }
         }
         (d.l, d.evex, d.how) = (l, true, how);
@@ -923,6 +930,7 @@ impl fmt::Display for Decoded {
                 Arg::R(r) => f.write_str(&register(*r, *n))?,
                 Arg::SecondByte(r) => f.write_str(["ah", "ch", "dh", "bh"][r.0 as usize])?,
                 Arg::M(m) if self.op == Op::Cmpxchg16b => write!(f, "OWORD PTR {m}")?,
+                Arg::M(m) if m.each != 0 => write!(f, "{} BCST {m}", if m.each == 8 { "QWORD" } else { "DWORD" })?,
                 Arg::M(m) => write!(f, "{}{m}", pointer(*n))?,
                 Arg::I(v) if *n == 0 => write!(f, "{v}")?,
                 Arg::I(v) if *n < 8 => write!(f, "{:#x}", *v as u64 & ((1 << (8 * n)) - 1))?,

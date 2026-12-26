@@ -3,6 +3,7 @@ use crate::isel::*;
 use crate::mir::*;
 use super::{MInst, Op, X64};
 use crate::x64::timing::feature;
+use crate::x64::wide::has_masks;
 use dream_cpu::Feature;
 use dream_ir::*;
 use dream_x64::asm::{Alu, Cond, L, VShift, Vop, vop};
@@ -182,6 +183,46 @@ impl Isel<'_, X64> {
         }
         Src::R(self.part(v, k))
     }
+    fn splat_of_memory(&self, v: Value) -> Option<Value> {
+        let ty = self.ty(v);
+        if !has_masks(self.cx.cpu) || !self.single(v) || self.needed(v) || !self.is_whole(ty) || ty.scalar_bytes() < 4 {
+            return None;
+        }
+        match self.def(v) {
+            Some(Inst::Splat(_, x)) if self.def_block(v) == self.cur && self.load_foldable(x) => Some(x),
+            _ => None,
+        }
+    }
+    pub fn memory_foldable(&self, v: Value) -> bool {
+        self.load_foldable(v) || self.splat_of_memory(v).is_some()
+    }
+    pub fn vrm_of(&mut self, op: Vop, v: Value, k: u32) -> (Vop, Src) {
+        if let Some(x) = self.splat_of_memory(v) {
+            let size = self.ty(x).bytes();
+            let op = match op {
+                vop::VPAND if size == 8 => vop::VPANDQ,
+                vop::VPOR if size == 8 => vop::VPORQ,
+                vop::VPXOR if size == 8 => vop::VPXORQ,
+                _ => op,
+            };
+            if op.lane_for_each().map(u32::from) == Some(size) {
+                return (op, Src::M(Am { each: true, ..self.fold_load(x).unwrap() }));
+            }
+        }
+        (op, self.vrm_part(v, k))
+    }
+    fn quad_op(&self, o: BinOp, sb: u32) -> Option<Vop> {
+        let op = match o {
+            _ if sb != 8 => return None,
+            BinOp::Mul => vop::VPMULLQ,
+            BinOp::SMin => vop::VPMINSQ,
+            BinOp::SMax => vop::VPMAXSQ,
+            BinOp::UMin => vop::VPMINUQ,
+            BinOp::UMax => vop::VPMAXUQ,
+            _ => return None,
+        };
+        self.has(op).then_some(op)
+    }
     pub fn splat_bytes(&mut self, pattern: &[u8], w: u8) -> VReg {
         let data: Vec<u8> = pattern.iter().copied().cycle().take(w as usize).collect();
         self.rodata(&data)
@@ -326,7 +367,7 @@ impl Isel<'_, X64> {
         if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) || self.sum_with_product(r, o, a, b) {
             return;
         }
-        let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };
+        let (a, b) = if (o.commutative() && self.memory_foldable(a)) && !self.memory_foldable(b) { (b, a) } else { (a, b) };
         let shift_count = if matches!(o, BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr) { self.splat_const(b) } else { None };
         if let Some(n) = shift_count
             && self.shifted_high_words(r, o, a, n as u32 & (sb * 8 - 1))
@@ -355,12 +396,13 @@ impl Isel<'_, X64> {
                 continue;
             }
             if o.is_float() && o != BinOp::FCopysign {
-                let y = if ty.is_vector() { self.vrm_part(b, k) } else { self.vrm(b, sb as u8) };
-                self.v3m(float_op(o, ty), w, d, x, y);
+                let op = float_op(o, ty);
+                let (op, y) = if ty.is_vector() { self.vrm_of(op, b, k) } else { (op, self.vrm(b, sb as u8)) };
+                self.v3m(op, w, d, x, y);
                 continue;
             }
-            if let Some(op) = int_op(o, sb) {
-                let y = self.vrm_part(b, k);
+            if let Some(op) = int_op(o, sb).or_else(|| self.quad_op(o, sb)) {
+                let (op, y) = self.vrm_of(op, b, k);
                 self.v3m(op, w, d, x, y);
                 continue;
             }
@@ -1138,12 +1180,15 @@ impl Isel<'_, X64> {
             let d = self.part(r, p);
             let i = MInst { sub, imm: 3, ..MInst::new(Op::Fma, w) };
             let whole = scalar || self.is_whole(ty);
-            let pick = [c, b, a].into_iter().position(|v| whole && self.load_foldable(v));
+            let pick = [c, b, a].into_iter().position(|v| whole && self.memory_foldable(v));
             match pick {
                 Some(j) => {
                     let which = 2 - j;
                     let regs: Vec<VReg> = [a, b, c].into_iter().enumerate().filter(|(n, _)| *n != which).map(|(_, v)| v).collect::<Vec<_>>().into_iter().map(|v| self.reg(v)).collect();
-                    let m = self.fold_load([a, b, c][which]).unwrap();
+                    let m = match self.splat_of_memory([a, b, c][which]) {
+                        Some(x) => Am { each: true, ..self.fold_load(x).unwrap() },
+                        None => self.fold_load([a, b, c][which]).unwrap(),
+                    };
                     self.push_mem(MInst { imm: which as i32, flags: MInst::READS, ..i }, &[Opnd::tied(d, 3)], &[Opnd::reg(regs[0]), Opnd::reg(regs[1])], m);
                 }
                 None => {

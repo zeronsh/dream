@@ -183,12 +183,13 @@ pub struct Mem {
     index: u8,
     scale_log2: u8,
     link: Link,
+    each: bool,
     pub disp: i32,
     target: u32,
 }
 impl Mem {
     const fn new(base: u8, index: u8, scale_log2: u8, disp: i32) -> Mem {
-        Mem { base, index, scale_log2, link: Link::None, disp, target: 0 }
+        Mem { base, index, scale_log2, link: Link::None, each: false, disp, target: 0 }
     }
     #[inline]
     pub const fn base(base: Reg, disp: i32) -> Mem {
@@ -235,6 +236,11 @@ impl Mem {
     pub const fn linked_rodata(mut self, off: u32) -> Mem {
         self.link = Link::Rodata;
         self.target = off;
+        self
+    }
+    #[inline]
+    pub const fn to_each_lane(mut self) -> Mem {
+        self.each = true;
         self
     }
     #[inline]
@@ -1660,7 +1666,7 @@ impl Asm {
             return self.sse(o, l, Reg(reg), Reg(v), rm, imm, imm_len, spare);
         }
         let high = |r: u8| r & 0x30 == 0x20;
-        if o.needs_evex() || l == L::Z || high(reg) || high(v) || matches!(rm, Rm::R(r) if r.is_high()) {
+        if o.needs_evex() || l == L::Z || high(reg) || high(v) || matches!(rm, Rm::R(r) if r.is_high()) || matches!(rm, Rm::M(m) if m.each) {
             return self.evex(o, l, reg, v, rm, imm, imm_len, Masking::NONE);
         }
         let mut c = self.begin();
@@ -1693,16 +1699,18 @@ impl Asm {
         if let Rm::R(r) = rm {
             x = fourth(r.0);
         }
+        let each = matches!(rm, Rm::M(m) if m.each);
+        assert!(!each || o.lane_for_each().is_some(), "{o:?} gives no lane of memory to each");
         let mut c = self.begin();
         unsafe {
             c.byte(0x62);
             c.byte((!reg >> 3 & 1) << 7 | (x ^ 1) << 6 | (b ^ 1) << 5 | (fourth(reg) ^ 1) << 4 | (o.0 >> 8 & 3) as u8);
             c.byte((o.0 >> 12 & 1) as u8 * 0x80 | (!v & 15) << 3 | 4 | (o.0 >> 10 & 3) as u8);
-            c.byte((how.zero as u8) << 7 | (l as u8) << 5 | (fourth(v) ^ 1) << 3 | how.k);
+            c.byte((how.zero as u8) << 7 | (l as u8) << 5 | (each as u8) << 4 | (fourth(v) ^ 1) << 3 | how.k);
             c.byte(o.0 as u8);
             match rm {
                 Rm::M(m) if m.base < 16 && m.link == Link::None => {
-                    let n = o.memory_bytes(l) as i32;
+                    let n = if each { 4 << (o.0 >> 12 & 1) } else { o.memory_bytes(l) as i32 };
                     Self::modrm_compressed(&mut c, (reg & 7) << 3, m, n);
                 }
                 _ => self.modrm(&mut c, reg, rm, imm_len),

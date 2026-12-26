@@ -928,6 +928,30 @@ fn masks() {
             }
             t.t(format!("vpcmpltd k5,{},{p}{s}", v(l, Reg::v(4))), |x| x.v3i(vop::VPCMPD_K, l, Reg::k(5), Reg::v(4), m, 1));
         }
+        for (n, o) in ops!(VADDPS VADDPD VSUBPS VMULPD VDIVPS VMINPS VMAXPD VANDPS VANDNPD VORPS VXORPD VPADDD VPADDQ VPSUBD VPMULLD VPMULLQ VPMULDQ VPMULUDQ VPMINSD VPMAXUQ VPANDQ VPORQ VPSLLVD VPSRLVQ VPSRAVD VPROLVD VPRORVQ
+            VPBLENDMD VPBLENDMQ VFMADD132PS VFMADD213PD VFMADD231PS VFNMADD231PD VFMSUB213PS VFNMSUB132PD).into_iter().chain([("vpandd", vop::VPAND), ("vpandnd", vop::VPANDN), ("vpord", vop::VPOR), ("vpxord", vop::VPXOR)].map(|(n, o)| (n.to_string(), o)))
+        {
+            let lane = o.lane_for_each().unwrap();
+            let word = if lane == 8 { "QWORD" } else { "DWORD" };
+            for (m, s) in near_mems(lane as i32).into_iter().step_by(3) {
+                let (a, b) = (Reg::v(18), Reg::v(5));
+                t.t(format!("{n} {},{},{word} BCST {s}", v(l, a), v(l, b)), |x| x.v3(o, l, a, b, m.to_each_lane()));
+                t.t(format!("{n} {}{{k4}}{{z}},{},{word} BCST {s}", v(l, a), v(l, b)), |x| x.v_masked(o, l, Rm::R(a), Some(b), Rm::M(m.to_each_lane()), None, Masking { k: 4, zero: true }));
+            }
+        }
+        for (m, s) in near_mems(4).into_iter().step_by(2) {
+            t.t(format!("vpcmpltd k5,{},DWORD BCST {s}", v(l, Reg::v(4))), |x| x.v3i(vop::VPCMPD_K, l, Reg::k(5), Reg::v(4), m.to_each_lane(), 1));
+            t.t(format!("vcmpltps k5,{},DWORD BCST {s}", v(l, Reg::v(4))), |x| x.v3i(vop::VCMPPS_K, l, Reg::k(5), Reg::v(4), m.to_each_lane(), 1));
+            t.t(format!("vptestnmd k5,{},DWORD BCST {s}", v(l, Reg::v(4))), |x| x.v3(vop::VPTESTNMD, l, Reg::k(5), Reg::v(4), m.to_each_lane()));
+            t.t(format!("vpternlogd {},{},DWORD BCST {s},0x3", v(l, Reg::v(4)), v(l, Reg::v(20))), |x| x.v3i(vop::VPTERNLOGD, l, Reg::v(4), Reg::v(20), m.to_each_lane(), 3));
+            t.t(format!("vsqrtps {},DWORD BCST {s}", v(l, Reg::v(4))), |x| x.v2(vop::VSQRTPS, l, Reg::v(4), m.to_each_lane()));
+            t.t(format!("vcvtudq2ps {},DWORD BCST {s}", v(l, Reg::v(4))), |x| x.v2(vop::VCVTUDQ2PS, l, Reg::v(4), m.to_each_lane()));
+        }
+        for (m, s) in near_mems(8).into_iter().step_by(2) {
+            t.t(format!("vpcmpnleuq k5,{},QWORD BCST {s}", v(l, Reg::v(4))), |x| x.v3i(vop::VPCMPUQ_K, l, Reg::k(5), Reg::v(4), m.to_each_lane(), 6));
+            t.t(format!("vptestmq k5,{},QWORD BCST {s}", v(l, Reg::v(4))), |x| x.v3(vop::VPTESTMQ, l, Reg::k(5), Reg::v(4), m.to_each_lane()));
+            t.t(format!("vcvtqq2pd {},QWORD BCST {s}", v(l, Reg::v(4))), |x| x.v2(vop::VCVTQQ2PD, l, Reg::v(4), m.to_each_lane()));
+        }
         for (a, b, c) in high_vecs() {
             t.t(format!("vaddps {}{{k6}},{},{}", v(l, a), v(l, b), v(l, c)), |x| x.v_masked(vop::VADDPS, l, Rm::R(a), Some(b), Rm::R(c), None, Masking { k: 6, ..Masking::NONE }));
         }

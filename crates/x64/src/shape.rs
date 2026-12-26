@@ -217,6 +217,20 @@ impl Vop {
                 | VAESENC | VAESENCLAST | VAESDEC | VAESDECLAST | VPCLMULQDQ
         )
     }
+    pub fn lane_for_each(self) -> Option<u8> {
+        use vop::*;
+        let whole = matches!(
+            self,
+            VADDPS | VADDPD | VSUBPS | VSUBPD | VMULPS | VMULPD | VDIVPS | VDIVPD | VMINPS | VMINPD | VMAXPS | VMAXPD | VSQRTPS | VSQRTPD | VROUNDPS | VROUNDPD | VANDPS | VANDPD | VANDNPS | VANDNPD | VORPS
+                | VORPD | VXORPS | VXORPD | VPADDD | VPADDQ | VPSUBD | VPSUBQ | VPMULLD | VPMULLQ | VPMULDQ | VPMULUDQ | VPMINSD | VPMINSQ | VPMINUD | VPMINUQ | VPMAXSD | VPMAXSQ | VPMAXUD | VPMAXUQ | VPABSD
+                | VPABSQ | VPAND | VPANDQ | VPANDN | VPANDNQ | VPOR | VPORQ | VPXOR | VPXORQ | VPTERNLOGD | VPTERNLOGQ | VPSLLVD | VPSLLVQ | VPSRLVD | VPSRLVQ | VPSRAVD | VPSRAVQ | VPROLVD | VPROLVQ | VPRORVD
+                | VPRORVQ | VPBLENDMD | VPBLENDMQ | VPCMPD_K | VPCMPQ_K | VPCMPUD_K | VPCMPUQ_K | VCMPPS_K | VCMPPD_K | VPTESTMD | VPTESTMQ | VPTESTNMD | VPTESTNMQ | VCVTDQ2PS | VCVTUDQ2PS | VCVTTPS2DQ
+                | VCVTQQ2PD | VCVTUQQ2PD
+        );
+        let fused = self.0 & 0xf00 == 0x600 && matches!(self.0 & 0xf, 6 | 7 | 8 | 10 | 12 | 14) && matches!(self.0 & 0xf0, 0x90 | 0xa0 | 0xb0);
+        let o = if self.needs_evex() && !whole { return Vop::from_evex(self.0).filter(|o| !o.needs_evex()).and_then(Vop::lane_for_each) } else { self };
+        (whole || fused).then(|| o.evex_form()).flatten().map(|o| 4 << (o.0 >> 12 & 1))
+    }
     pub fn stores(self) -> bool {
         matches!(shape(self, L::X, false).or_else(|| shape(self, L::Z, false)).or_else(|| shape(self, L::X, true)), Some((Order::RmReg | Order::RmVReg, _)))
     }

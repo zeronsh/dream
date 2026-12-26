@@ -17,9 +17,10 @@ pub struct Am {
     pub target: u32,
     pub disp: i32,
     pub alias: AliasId,
+    pub each: bool,
 }
 impl Am {
-    pub const NONE: Am = Am { base: None, index: None, scale: 1, sym: MSym::None, target: 0, disp: 0, alias: AliasId::NONE };
+    pub const NONE: Am = Am { base: None, index: None, scale: 1, sym: MSym::None, target: 0, disp: 0, alias: AliasId::NONE, each: false };
     pub fn base(v: VReg, disp: i32) -> Am {
         Am { base: Some(v), disp, ..Am::NONE }
     }
@@ -740,7 +741,7 @@ where
         i.mtarget = am.target;
         i.disp = am.disp;
         i.alias = am.alias;
-        i.flags |= MInst::<M>::HAS_MEM;
+        i.flags |= MInst::<M>::HAS_MEM | if am.each { MInst::<M>::EACH } else { 0 };
         self.push(i, defs, &u[..n]);
     }
     pub fn push_rm(&mut self, i: MInst<M>, defs: &[Opnd], uses: &[Opnd], rm: Src) {

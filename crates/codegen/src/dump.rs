@@ -64,7 +64,7 @@ pub fn dump<M: Machine>(f: &MFunc<M>, a: Option<&Allocation>) -> String {
                 }
             }
             if ins.has(MInst::<M>::HAS_MEM) {
-                write!(o, " [{:?}{} *{} {:+}]", ins.msym, ins.mtarget, ins.mscale, ins.disp).unwrap();
+                write!(o, " [{:?}{} *{} {:+}]{}", ins.msym, ins.mtarget, ins.mscale, ins.disp, if ins.has(MInst::<M>::EACH) { " to each" } else { "" }).unwrap();
             }
             if ins.has(MInst::<M>::HAS_IMM) || ins.imm != 0 {
                 write!(o, " imm={}", ins.imm).unwrap();

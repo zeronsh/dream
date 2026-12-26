@@ -19,6 +19,10 @@ impl Lifter<'_> {
             Arg::SecondByte(r) => Ok(part(&self.reg_parts(r, 2), 1, 1)),
             Arg::M(m) => {
                 let ea = self.ea(d, m)?;
+                if m.each != 0 {
+                    let lane = self.load_parts(ea, m.each, 1)?;
+                    return Ok(joined((0..n / m.each).flat_map(|_| lane.iter().copied()).collect()));
+                }
                 self.load_parts(ea, n, 1)
             }
             Arg::I(c) => Ok(part(&[(Piece::Const(c as u64), 8)], 0, n.max(1))),
@@ -74,7 +78,7 @@ impl Lifter<'_> {
         let parts = match a {
             Arg::R(r) => self.reg_parts(r, n),
             Arg::SecondByte(r) => part(&self.reg_parts(r, 2), 1, 1),
-            Arg::M(m) if m.index.is_none() && !m.fs && !m.rip => match m.base.map(|r| self.reg_parts(r, 8)).as_deref() {
+            Arg::M(m) if m.index.is_none() && m.each == 0 && !m.fs && !m.rip => match m.base.map(|r| self.reg_parts(r, 8)).as_deref() {
                 Some([(Piece::Frame(f), 8)]) if !self.in_slot(f.plus(m.disp as i64)) => self.s.cell(f.plus(m.disp as i64), n as i64),
                 _ => return vec![(Piece::Zero, n)],
             },

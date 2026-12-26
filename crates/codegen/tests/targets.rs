@@ -820,3 +820,48 @@ fn a_mask_reaches_the_operation_behind_a_change_of_kind() {
         }
     }
 }
+
+#[test]
+fn a_lane_of_memory_is_given_to_each_by_the_operation_itself() {
+    const KINDS: [(&str, u32, &[&str]); 4] = [
+        ("f32", 4, &["fadd", "fsub", "fmul", "fdiv", "fmin", "fmax", "fcmp.olt", "fcmp.une", "fma"]),
+        ("f64", 8, &["fadd", "fsub", "fmul", "fdiv", "fmin", "fmax", "fcmp.ole", "fma"]),
+        ("i32", 4, &["add", "sub", "mul", "and", "or", "xor", "smin", "umax", "shl", "ashr", "cmp.slt", "cmp.eq", "cmp.uge"]),
+        ("i64", 8, &["add", "sub", "mul", "and", "or", "xor", "smax", "umin", "lshr", "cmp.sgt", "cmp.ne"]),
+    ];
+    let bytes: Vec<u8> = (0..512u32).map(|k| 0x3a + (k.wrapping_mul(2654435761) >> 28) as u8).collect();
+    for width in [8, 16, 32, 64] {
+        for (one, size, ops) in KINDS {
+            if width / size < 2 {
+                continue;
+            }
+            let ty = format!("{one}x{}", width / size);
+            for op in ops {
+                for side in 0..if *op == "fma" { 3 } else { 2 } {
+                    for how in ["plain", "zeros", "kept"] {
+                        let mut v = ["v1", "v2", "v3"];
+                        v[side] = "v5";
+                        let compares = op.contains("cmp");
+                        let made = if *op == "fma" { format!("  v6 = fma {}, {}, {}\n", v[0], v[1], v[2]) } else { format!("  v6 = {op} {}, {}\n", v[0], v[1]) };
+                        let test = if one.starts_with('f') { "fcmp.olt" } else { "cmp.ult" };
+                        let result = match how {
+                            _ if compares => "  v9 = select v6, v1, v2\n".to_owned(),
+                            "plain" => "  v9 = select v7, v6, v6\n".to_owned(),
+                            "zeros" => format!("  v10 = {}\n  v11 = splat.{ty} v10\n  v9 = select v7, v6, v11\n", if one.starts_with('f') { format!("fconst.{one} 0") } else { format!("iconst.{one} 0") }),
+                            _ => "  v9 = select v7, v6, v3\n".to_owned(),
+                        };
+                        let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{ty} v0 + 0 align 1\n  v2 = load.{ty} v0 + 64 align 1\n  v3 = load.{ty} v0 + 128 align 1\n  v4 = load.{one} v0 + 204 align 4\n  v7 = {test} v2, v3\n  v5 = splat.{ty} v4\n{made}{result}  store v9, v0 + 256 align 1\n  v12 = iconst.i64 0\n  ret v12\n}}\n");
+                        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+                        let id = m.find("main").unwrap();
+                        common::agree(m, id, bytes.clone()).unwrap_or_else(|e| panic!("{ty} {op} {side} {how}: {e}"));
+                        if width < 16 || width < 64 && (compares || one == "i64") || side == 0 || matches!(*op, "shl" | "ashr" | "lshr") {
+                            continue;
+                        }
+                        let Some(code) = listing("each", "znver4", &text) else { continue };
+                        assert!(code.contains(" BCST "), "{ty} {op} {side} {how}\n{code}");
+                    }
+                }
+            }
+        }
+    }
+}

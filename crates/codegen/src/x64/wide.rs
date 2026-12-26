@@ -320,7 +320,7 @@ impl Isel<'_, X64> {
                 i.mtarget = am.target;
                 i.disp = am.disp;
                 i.alias = am.alias;
-                i.flags |= MInst::HAS_MEM | MInst::READS;
+                i.flags |= MInst::HAS_MEM | MInst::READS | if am.each { MInst::EACH } else { 0 };
             }
             Src::I(_) => unreachable!(),
         }
@@ -366,6 +366,9 @@ impl Isel<'_, X64> {
             return false;
         }
         let Some(vop) = masked_form(&i, sb) else { return false };
+        if i.has(MInst::EACH) && i.op != Op::Fma && vop.lane_for_each() != i.vop.lane_for_each() {
+            return false;
+        }
         let def = self.out.ops[i.ops as usize];
         if def.con == Con::Tied
             && let Some(p) = pass
@@ -577,8 +580,8 @@ impl Isel<'_, X64> {
                 let ty = self.ty(a);
                 let within = within.or_else(|| self.within(ty));
                 let x = self.reg(a);
-                let y = self.vrm_part(b, 0);
                 let vop = if ty.scalar() == Type::F64 { VCMPPD_K } else { VCMPPS_K };
+                let (vop, y) = self.vrm_of(vop, b, 0);
                 let imm = Self::fpred(c) as i32 ^ if negated { 4 } else { 0 };
                 self.compare_op(d, MInst { vop, imm, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, self.width(ty)) }, x, y, within);
             }
@@ -594,7 +597,7 @@ impl Isel<'_, X64> {
     fn compare_ints(&mut self, d: VReg, c: Cc, a: Value, b: Value, within: Option<VReg>) {
         let ty = self.ty(a);
         let (w, sb) = (self.width(ty), ty.scalar_bytes());
-        let (c, a, b) = if self.load_foldable(a) && !self.load_foldable(b) || self.is_zero(a) { (c.swap(), b, a) } else { (c, a, b) };
+        let (c, a, b) = if self.memory_foldable(a) && !self.memory_foldable(b) || self.is_zero(a) { (c.swap(), b, a) } else { (c, a, b) };
         if within.is_none() && self.counted(d, c, a, b) {
             return;
         }
@@ -615,7 +618,7 @@ impl Isel<'_, X64> {
                     _ => (a, a),
                 };
                 let x = self.reg(x);
-                let y = self.vrm_part(y, 0);
+                let (vop, y) = self.vrm_of(vop, y, 0);
                 return self.compare_op(d, MInst { vop, ..MInst::new(Op::V3, w) }, x, y, within);
             }
             if c == Cc::Slt && within.is_none() {
@@ -623,8 +626,6 @@ impl Isel<'_, X64> {
                 return self.v2(lane_op(FROM_VECTOR, sb), w, d, x);
             }
         }
-        let x = self.reg(a);
-        let y = self.vrm_part(b, 0);
         let (imm, ops) = match c {
             Cc::Eq => (0, COMPARE),
             Cc::Ne => (4, COMPARE),
@@ -637,7 +638,10 @@ impl Isel<'_, X64> {
             Cc::Uge => (5, COMPARE_UNSIGNED),
             Cc::Ugt => (6, COMPARE_UNSIGNED),
         };
-        self.compare_op(d, MInst { vop: lane_op(ops, sb), imm, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, w) }, x, y, within);
+        let vop = lane_op(ops, sb);
+        let x = self.reg(a);
+        let (vop, y) = self.vrm_of(vop, b, 0);
+        self.compare_op(d, MInst { vop, imm, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, w) }, x, y, within);
     }
     fn fits_byte(&self, v: Value, depth: u32) -> bool {
         if self.ty(v).scalar_bits() <= 8 {

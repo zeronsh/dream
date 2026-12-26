@@ -898,13 +898,14 @@ impl Emitter<'_> {
             debug_assert!(base.is_none());
             build(Some(Reg::RSP), at + i.disp)
         };
-        match i.msym {
+        let m = match i.msym {
             MSym::None => build(base, i.disp),
             MSym::Slot => stack(self.frame.slots[i.mtarget as usize].unwrap() as i32),
             MSym::Out => stack(0),
             MSym::Global if base.is_none() && index.is_none() => Mem::sym(Sym::Global(GlobalId(i.mtarget)), i.disp),
             MSym::Global => build(base, i.disp).linked_sym(Sym::Global(GlobalId(i.mtarget))),
-        }
+        };
+        if i.has(MInst::EACH) { m.to_each_lane() } else { m }
     }
     fn rm(&self, i: &MInst, k: usize) -> Rm {
         if i.has(MInst::HAS_MEM) { Rm::M(self.mem(i)) } else { self.operand(k) }
