@@ -1,6 +1,7 @@
 use crate::check::Checker;
 use crate::flow;
 use crate::path::Path;
+use crate::shown::without_open_answers;
 use dream_thir::reads::tracked;
 use dream_thir::*;
 use std::cell::RefCell;
@@ -29,15 +30,15 @@ impl Checker<'_> {
             return false;
         }
         OPEN.with_borrow_mut(|o| o.push(def));
-        let (skipped, reads) = tracked(|| {
+        let ((skipped, reads), rests_on_known) = without_open_answers(|| tracked(|| {
             self.flows.bodies.body(def);
             self.flows.apart(|s| crate::check_body(self.p, self.flows, s, def, body).skipped)
-        });
+        }));
         let outermost = OPEN.with_borrow_mut(|o| {
             o.pop();
             o.is_empty()
         });
-        if skipped == 0 || outermost {
+        if rests_on_known && (skipped == 0 || outermost) {
             self.flows.set_skipped(def, skipped, reads);
         }
         skipped >> param & 1 == 0

@@ -2,6 +2,7 @@ use crate::call::is_iterator;
 use crate::check::{Checker, Late, Place};
 use crate::state::{Cell, Val};
 use crate::flow::Flows;
+use crate::shown::without_open_answers;
 use crate::token::{Death, Event, NOWHERE, Token};
 use dream_base::{Diag, Span, sym};
 use dream_thir::reads::tracked;
@@ -49,19 +50,19 @@ pub fn generator(p: &Program, flows: &Flows<'_>, f: DefId) -> Generator {
     if open {
         return Generator { pinned: true, is_open: true, ..Generator::default() };
     }
-    let (found, reads) = tracked(|| {
+    let ((found, reads), rests_on_known) = without_open_answers(|| tracked(|| {
         flows.bodies.body(f);
         let found = flows.apart(|s| crate::check_body(p, flows, s, f, body).generator);
         let alloc = p.lang.items.get(&sym::ALLOC).copied();
         let allocates = p.sig(f).needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc));
         Generator { closes: found.closes || allocates && dream_thir::cycles::names_itself(flows.bodies, f), ..found }
-    });
+    }));
     let sure = OPEN.with_borrow_mut(|(open, again)| {
         open.pop();
         *again &= !open.is_empty();
         !*again
     });
-    if sure {
+    if sure && rests_on_known {
         flows.set_generator(f, found, reads);
     }
     found

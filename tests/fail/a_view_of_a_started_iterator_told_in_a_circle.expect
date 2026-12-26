@@ -1,0 +1,29 @@
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/a_view_of_a_started_iterator_told_in_a_circle.dream:12:22
+   |
+12 |         var h = move it
+   |                      ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/a_view_of_a_started_iterator_told_in_a_circle.dream:21:10
+   |
+21 |     move it
+   |          ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/a_view_of_a_started_iterator_told_in_a_circle.dream:27:10
+   |
+27 |     move it
+   |          ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/a_view_of_a_started_iterator_told_in_a_circle.dream:34:22
+   |
+34 |         var h = move it
+   |                      ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+4 errors; `dream explain E0510` tells more
