@@ -79,3 +79,25 @@ fn calls_that_contradict_each_other_have_no_model() {
         assert_eq!(judge.decide(&mut ar, 1).is_ok(), ends, "the second call is one more than {}", if ends { "x" } else { "the first" });
     }
 }
+
+#[test]
+fn what_a_call_was_while_its_condition_still_held_does_not_stay() {
+    for holds in [true, false] {
+        let mut ar = Arena::new();
+        let x = ar.sym(K::MATH, dream_base::Symbol::intern("x"));
+        let asked: Vec<T> = (0..12).map(|i| ar.app(10 + i, &[x], K::BOOL)).collect();
+        let mut judge = Judge::default();
+        let call = ar.app(9, &[x], K::CHAR);
+        let far = ar.add_k(x, 1 << 40);
+        let (no, is) = (ar.not(asked[0]), ar.eq(call, far));
+        let fact = ar.or(&[no, is]);
+        judge.hear_unfolded(&mut ar, call, fact);
+        for i in 0..asked.len() {
+            let is = asked.get(i + 1).copied().unwrap_or(if holds { Arena::TRUE } else { Arena::FALSE });
+            judge.hear_told(asked[i], is);
+        }
+        for seed in 0..40 {
+            assert_eq!(judge.clone().decide(&mut ar, seed).is_ok(), !holds, "a character beyond all characters, seed {seed}");
+        }
+    }
+}

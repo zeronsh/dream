@@ -33,6 +33,7 @@ pub struct Model<'a> {
     fuel: u32,
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub struct Unfolded {
     pub app: T,
     pub is: T,
@@ -58,6 +59,7 @@ struct Given {
 impl<'a> Model<'a> {
     pub fn new(ar: &'a Arena, salt: u64, told: &'a [bool], unfolded: &[Unfolded]) -> Option<Model<'a>> {
         let mut m = Model { ar, salt, style: (salt % 5) as u8, vals: vec![], told, results: FxHashMap::default(), given: Given { turn: 0, at: vec![(0, None); ar.len()] }, fuel: FUEL };
+        let kinds: FxHashMap<u64, K> = unfolded.iter().map(|u| (ar.payload(u.app), ar.node(u.app).k)).collect();
         let mut left = ROUNDS;
         for round in 0..ROUNDS_THAT_ADD {
             let mut touched = vec![false; ar.len()];
@@ -78,6 +80,7 @@ impl<'a> Model<'a> {
                 m.vals[i] = v;
             }
             let mut results = if round < ROUNDS_WITHOUT_OLD { FxHashMap::default() } else { m.results.clone() };
+            results.retain(|(f, _), v| m.belongs(kinds[f], v));
             for u in unfolded {
                 let args: Option<Vec<V>> = ar.args(u.app).iter().map(|a| m.value(*a).cloned()).collect();
                 let applies = u.unless.iter().all(|t| m.holds(*t) == Some(false));
@@ -97,6 +100,15 @@ impl<'a> Model<'a> {
             m.results = results;
         }
         None
+    }
+    fn belongs(&self, k: K, v: &V) -> bool {
+        let kind = self.ar.kind(k);
+        match v {
+            V::Int(i) => kind.sort != Sort::Int || (kind.lo..=kind.hi).contains(i),
+            V::Seq(s) => s.runs().iter().all(|(x, _)| self.belongs(kind.elem, x)),
+            V::Mk(variant, fields) => self.ar.shape_of(k).get(*variant as usize).is_none_or(|of| of.iter().zip(fields.iter()).all(|(k, x)| self.belongs(*k, x))),
+            V::Bool(_) | V::Open(_) => true,
+        }
     }
     fn is_settled(&mut self, told: &[bool]) -> bool {
         (0..told.len()).filter(|i| told[*i]).all(|i| {

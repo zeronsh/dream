@@ -56,6 +56,7 @@ impl Tally {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Default)]
 pub struct Judge {
     claims: Vec<Claim>,
@@ -106,6 +107,10 @@ impl Judge {
     #[cfg(test)]
     pub fn hear_unfolded(&mut self, ar: &mut Arena, app: T, fact: T) {
         self.unfolded.extend(result_of(ar, app, fact, &[]));
+    }
+    #[cfg(test)]
+    pub fn hear_told(&mut self, app: T, is: T) {
+        self.unfolded.push(Unfolded { app, is, unless: vec![] });
     }
     fn claim(&mut self, claim: Claim) {
         if self.known.insert(claim.clone()) {
