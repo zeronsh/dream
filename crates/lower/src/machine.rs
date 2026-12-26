@@ -144,7 +144,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
             for (v, c) in v.iter().zip(&fl.comps) {
                 fx.suspends.homes.push((*v, off + c.off));
             }
-            if by_ref { fx.through(Place::Val(v), fl).0 } else { Place::Val(v) }
+            if by_ref { fx.through_to(Place::Val(v), fl, Some(want.ty)).0 } else { Place::Val(v) }
         } else {
             p
         };

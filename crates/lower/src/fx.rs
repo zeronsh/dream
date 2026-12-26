@@ -772,7 +772,11 @@ where
         (self.project(p, &f.leaves, f.off, direct.then(|| f.leaves.first().map_or(0, |l| l.comp))), f.lay)
     }
     pub fn through(&mut self, p: Place, l: Lay) -> (Place, Lay) {
+        self.through_to(p, l, None)
+    }
+    pub fn through_to(&mut self, p: Place, l: Lay, want: Option<Ty>) -> (Place, Lay) {
         let inner = match l.ty.kind() {
+            _ if want == Some(l.ty) => return (p, l),
             TyKind::MutRef(t) if t.lies_apart() => return (p, self.lay(t)),
             TyKind::View(t) => {
                 let i = self.lay(t);
@@ -785,7 +789,7 @@ where
             _ => return (p, l),
         };
         let v = self.read(p, l);
-        self.through(Place::Mem(Addr::ptr(v.first().copied().unwrap_or(Value::NONE))), inner)
+        self.through_to(Place::Mem(Addr::ptr(v.first().copied().unwrap_or(Value::NONE))), inner, want)
     }
 
     pub fn tag_of(&mut self, p: Place, l: Lay) -> Value {

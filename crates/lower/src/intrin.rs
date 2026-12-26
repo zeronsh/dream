@@ -169,7 +169,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::PtrPeek => {
                 let p = self.scalar(args[0]);
                 self.watch_value(p, targs[0]);
-                let shown = self.viewed(l);
+                let shown = if self.type_of(args[0]) == Ty::ptr(l.ty) { l } else { self.viewed(l) };
                 return match (shown.ssa, shown.ty == l.ty) {
                     (true, _) => Place::Val(self.load_all(Addr::ptr(p), l)),
                     (false, true) => Place::Mem(Addr::ptr(p)),
@@ -209,7 +209,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if let Some(copy) = self.copied_in_registers(args[0]) {
                     self.refuse_address_of_a_copy(copy);
                 }
-                let (p, al) = self.operand(args[0]);
+                let (p, al) = self.operand_to(args[0], targs.first().copied());
                 let p = self.settle(p, al);
                 if self.b.dead() {
                     return self.dead_place(l);
@@ -259,7 +259,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Place::Val(Vals::of(&[ptr, zero, cap]));
             }
             I::Dispose => {
-                let (p, al) = self.operand(args[0]);
+                let of = self.body().exprs[args[0]].ty;
+                let of = if let TyKind::View(t) | TyKind::MutRef(t) = of.kind() { t } else { of };
+                let of = self.mono(of);
+                let (p, al) = self.operand_to(args[0], Some(of));
                 self.dispose_in_place(p, al);
                 return Self::unit();
             }

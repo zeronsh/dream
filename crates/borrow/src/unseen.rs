@@ -5,7 +5,7 @@ use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
-use dream_base::{Span, sym};
+use dream_base::Span;
 use dream_sema::resolve::candidates;
 use dream_thir::reads::{Read, note};
 use dream_thir::*;

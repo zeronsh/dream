@@ -702,6 +702,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn operand(&mut self, e: ExprId) -> (Place, Lay) {
+        self.operand_to(e, None)
+    }
+    pub fn operand_to(&mut self, e: ExprId, want: Option<Ty>) -> (Place, Lay) {
         let l = self.lay_of(e);
         let lent = self.lent.len();
         if l.ssa {
@@ -719,7 +722,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return (self.dead_place(l), l);
         }
-        self.through(p, l)
+        self.through_to(p, l, want)
     }
     fn operand_to_change(&mut self, e: ExprId) -> (Place, Lay) {
         if !self.is_part_of_what_is_held(e) {
@@ -879,13 +882,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Intrinsic { op: Intrinsic::PtrPeek, args, .. } => {
                 let at = self.body().expr_lists[args][0];
                 let p = Place::Mem(Addr::ptr(self.scalar(at)));
-                let shown = self.viewed(want);
+                let shown = if self.type_of(at) == Ty::ptr(want.ty) { want } else { self.viewed(want) };
                 self.fit(p, shown, want)
             }
             ExprKind::Coerce(Coercion::Through, a) => {
                 let l = self.lay_of(a);
                 let p = self.eval(a, None);
-                if self.b.dead() { self.dead_place(want) } else { self.through(p, l).0 }
+                if self.b.dead() { self.dead_place(want) } else { self.through_to(p, l, Some(want.ty)).0 }
             }
             _ => self.eval(e, None),
         };
@@ -930,6 +933,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if l.ty == want.ty || matches!(want.ty.kind(), TyKind::MutRef(_)) || l.ssa && want.ssa && l.n() == want.n() && !matches!(l.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) {
             return p;
         }
+        let (p, l) = self.through_to(p, l, Some(want.ty));
         if let TyKind::View(t) = want.ty.kind()
             && t == l.ty
             && !l.ssa
@@ -937,7 +941,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let Place::Mem(a) = self.settle(p, l) else { return self.dead_place(want) };
             return Place::Val(Vals::of(&[self.pointer(a)]));
         }
-        self.through(p, l).0
+        p
     }
     fn index_value(&mut self, e: ExprId) -> Value {
         let t = self.type_of(e);
