@@ -1,0 +1,40 @@
+@trusted
+
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn added(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let of = |at: u32| if (at as usize) < values.len { values[at] } else { 0 }
+    let all = group.fold(group.each(|k| of(k.run)), |a, b| a +% b)
+    group.run(|k| if k.index == 0 && group.index < out.len { out.put(group.index, all) })
+}
+
+@shader.kernel(64)
+fn told(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.fold(group.each(|k| values[k.run]), |a, b| a +% b)
+    group.run(|k| if k.index == 0 { out.put(group.index, all) })
+}
+
+fn has_code(one: shader.Shader) -> bool {
+    !one.keeps_together() || one.kept_apart().words().len > 0
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var values: Vec<u32> = []
+    for i in 0..256 { values.push(i as u32) }
+    let from = gpu.buffer(values)
+    defer from.close()
+    var to = gpu.buffer([0u32; 4])
+    defer to.close()
+    let first = added.times(256, from, mut to)
+    Out.println("{has_code(first.shader)}")
+    let second = told.times(256, from, mut to)
+    Out.println("{has_code(second.shader)}")
+}

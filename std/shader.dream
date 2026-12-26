@@ -2291,7 +2291,11 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         impl $thing {
             pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
             $if is_grouped {
-                fn apart() -> OwnShader { $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise")) }
+                fn apart() -> OwnShader {
+                    let otherwise = card_made($glue, "kernel", $(Code.int(group as i64)), "code_otherwise")
+                    if otherwise.len == 0 { return $thing.code() }
+                    $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
+                }
             }
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
