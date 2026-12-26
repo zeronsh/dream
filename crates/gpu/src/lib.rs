@@ -15,6 +15,7 @@ mod drops;
 mod early;
 mod few;
 mod fetched;
+mod filled;
 mod grows;
 mod halves;
 mod known;
@@ -313,6 +314,7 @@ pub fn simplified(m: &mut Module) {
     m.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, false));
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);
     answer_what_is_sure(m);
+    m.bodies.iter_mut().flatten().for_each(filled::leave_out_what_is_written_first);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
 

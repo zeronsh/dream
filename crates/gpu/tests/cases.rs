@@ -1436,3 +1436,91 @@ b0:
         agrees(&text(past));
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stack {
+    Whole,
+    StepsWithoutPutting,
+    ReadsAbove,
+    TakesFromNone,
+    BeginsHigh,
+    PutsHalf,
+    PutsLater,
+}
+
+fn stack(how: Stack) -> String {
+    let (kind, wide) = if how == Stack::PutsHalf { ("i16", "\n  v60 = trunc.i16 v11") } else { ("i32", "") };
+    let put = if how == Stack::PutsHalf { "v60" } else { "v11" };
+    let first = if how == Stack::BeginsHigh { "v5" } else { "v2" };
+    let above = if how == Stack::ReadsAbove { "v2" } else { "v6" };
+    let some = if how == Stack::TakesFromNone { "v5" } else { "v2" };
+    let (to, next) = match how {
+        Stack::StepsWithoutPutting => ("b7(v8)", "b4"),
+        _ => ("b7(v8)", "b7(v8)"),
+    };
+    let stores = |at: &str| format!("{wide}\n  v{at}0 = zext.i64 v8\n  v{at}1 = addr v1 + v{at}0 * 4 + 0\n  store.{kind} {put}, v{at}1 + 0 align 2").replace(&format!("store.{kind}"), "store");
+    let (now, later) = if how == Stack::PutsLater { (String::new(), stores("7")) } else { (stores("7"), String::new()) };
+    format!(
+        "func @main(v0: ptr) -> i64 export {{
+  slot s0 64 align 16
+b0:
+  v1 = slotaddr s0
+  v2 = iconst.i32 0
+  v3 = iconst.i32 1
+  v4 = iconst.i32 60
+  v5 = iconst.i32 3
+  v6 = iconst.i32 -1
+  v50 = iconst.i32 15
+  v51 = iconst.i64 64
+  v52 = iconst.i8 0
+  memset v1, v52, v51 align 16
+  jump b1(v2, {first}, v2)
+b1(v7: i32, v8: i32, v9: i32):
+  v53 = zext.i64 v7
+  v10 = addr v0 + v53 * 4 + 0
+  v11 = load.i32 v10 + 0 align 4
+  v12 = and v11, v3
+  v13 = cmp.eq v12, v2
+  br v13, b2, b3
+b2:
+  v14 = cmp.ult v8, v50
+  br v14, b4, {next}
+b4:{now}
+  v15 = add v8, v3
+  jump b7(v15)
+b3:
+  v16 = cmp.ne v8, {some}
+  br v16, b5, {to}
+b5:
+  v17 = add v8, {above}
+  v18 = and v17, v50
+  v19 = zext.i64 v18
+  v20 = addr v1 + v19 * 4 + 0
+  v21 = load.i32 v20 + 0 align 4
+  v22 = mul v9, v5
+  v23 = add v22, v21
+  v24 = add v8, v6
+  jump b8(v24, v23)
+b7(v25: i32):
+  jump b8(v25, v9)
+b8(v26: i32, v27: i32):{later}
+  v28 = add v7, v3
+  v29 = cmp.ult v28, v4
+  br v29, b1(v28, v26, v27), b9
+b9:
+  v30 = zext.i64 v27
+  ret v30
+}}
+"
+    )
+}
+
+#[test]
+fn an_array_is_not_filled_when_each_place_is_written_before_it_is_read() {
+    for how in [Stack::Whole, Stack::StepsWithoutPutting, Stack::ReadsAbove, Stack::TakesFromNone, Stack::BeginsHigh, Stack::PutsHalf, Stack::PutsLater] {
+        let text = stack(how);
+        agrees(&text);
+        let Code::Text(made) = common::written(&text, &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+        assert_eq!(made.contains("s0[0u] = 0u;"), how != Stack::Whole, "{how:?}\n{made}");
+    }
+}
