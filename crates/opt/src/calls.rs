@@ -267,7 +267,7 @@ fn hoist_from(ptrs: &Pointers, f: &mut Function, n: &mut Nest, l: LoopId) -> boo
                 let s = cx.summary(g);
                 let reads = s.reads != Touch::Nothing;
                 let first = must && !stops && !before.some();
-                let fails_alike = must && !stops && !s.diverges && !before.union(s.fails).several();
+                let fails_alike = must && !stops && !s.diverges && !s.fails.may_tell_another(before);
                 let invariant = f.vals[args].iter().all(|v| !n.defined_in(l, *v));
                 let steady = |written: &mut Option<Vec<Reach>>| {
                     let read = ptrs.read_by_call(f, g, args);

@@ -31,6 +31,9 @@ impl Codes {
     pub fn some(self) -> bool {
         self.0 != 0
     }
+    pub fn may_tell_another(self, before: Codes) -> bool {
+        self.union(before).several() || TrapCode::ALL.iter().any(|c| c.tells_its_place() && self.0 & before.0 & Codes::of(*c).0 != 0)
+    }
     pub fn several(self) -> bool {
         self.0.count_ones() > 1
     }

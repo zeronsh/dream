@@ -2055,6 +2055,10 @@ impl Gen<'_> {
         for (i, s) in f.spans.iter_mut().enumerate() {
             *s = Span::new(i as u32 * 2 + 1, i as u32 * 2 + 2);
         }
+        let after = f.spans.len() as u32 * 2;
+        for (k, b) in f.blocks.iter_mut().enumerate() {
+            b.term_span = Span::new(after + k as u32 * 2 + 1, after + k as u32 * 2 + 2);
+        }
         self.m.define(id, f);
     }
     fn main(&mut self) -> FuncId {

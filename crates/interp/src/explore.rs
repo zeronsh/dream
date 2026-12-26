@@ -178,7 +178,7 @@ fn compare(m: &Module, b: &Finish, a: &Finish) -> Result<(), String> {
     let vals = |b: &[Val], a: &[Val]| b.len() == a.len() && b.iter().zip(a).all(|(b, a)| val_refines(b, a) || dangling(b) && dangling(a));
     let same = match (&b.outcome, &a.outcome) {
         (Returned(b), Returned(a)) | (Failed(b), Failed(a)) => vals(b, a),
-        (Trapped(b, _), Trapped(a, _)) => b == a,
+        (Trapped(b, at), Trapped(a, now)) => b == a && (!b.tells_its_place() || at == now),
         _ => false,
     };
     if !same {

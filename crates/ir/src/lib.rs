@@ -276,6 +276,9 @@ ops! {
     }
 }
 impl TrapCode {
+    pub fn tells_its_place(self) -> bool {
+        matches!(self, TrapCode::Assert | TrapCode::Unreachable | TrapCode::Expect | TrapCode::Panic)
+    }
     pub fn reason(self) -> &'static str {
         match self {
             TrapCode::Bounds => "index out of bounds",

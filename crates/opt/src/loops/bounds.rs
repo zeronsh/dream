@@ -2,7 +2,7 @@ use super::alias::{Effect, effect_of};
 use super::checks::*;
 use super::edit::*;
 use super::known::Known;
-use super::licm::finite;
+use super::licm::{finite, tells_alike};
 use super::poly::Poly;
 use super::scev::*;
 use super::unroll::{factor, few_turns, follow, replicate};
@@ -117,7 +117,7 @@ pub fn hoist(f: &mut Function, k: &mut Known) -> bool {
         let liftable = |x: &Item| x.must && (matches!(x.safe, Safe::Iff(..) | Safe::Both(..)) || matches!(x.safe, Safe::First(_)) && trip.is_some());
         let Some(first) = open.first() else { continue };
         let single = v.shape.exits.len() == 1 && v.shape.exits[0].0 == v.shape.latch;
-        if v.barrier || v.shown || !single || open.iter().any(|x| x.code != first.code) || !open.iter().any(|x| liftable(x)) {
+        if v.barrier || v.shown || !single || open.iter().any(|x| !tells_alike((x.code, f.spans[x.inst]), (first.code, f.spans[first.inst]))) || !open.iter().any(|x| liftable(x)) {
             continue;
         }
         let pre = v.shape.pre;

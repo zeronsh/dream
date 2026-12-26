@@ -1,12 +1,18 @@
+use dream_base::Span;
 use dream_interp::diff::*;
 use dream_interp::fuzz::{Case, mutate};
 use dream_ir::{BinOp, Conv, Inst, Mem, Module};
 
 fn survives_text(c: &Case) -> Result<(), String> {
-    let r = well_defined(c)?;
-    let mut m = c.module.clone();
-    m.bodies.iter_mut().flatten().for_each(|f| f.compact());
-    let text = m.to_string();
+    let mut c = c.clone();
+    let m = &mut c.module;
+    for f in m.bodies.iter_mut().flatten() {
+        f.compact();
+        f.spans.iter_mut().for_each(|s| *s = Span::NONE);
+        f.blocks.iter_mut().for_each(|b| b.term_span = Span::NONE);
+    }
+    let r = well_defined(&c)?;
+    let text = c.module.to_string();
     let back = dream_ir::parse::parse_module(&text).map_err(|e| format!("does not parse: {e}"))?;
     refines(&r, &run(&back, c.entry, &c.mem, FUZZ_LIMITS))
 }

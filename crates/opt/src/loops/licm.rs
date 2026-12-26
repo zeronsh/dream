@@ -37,6 +37,10 @@ pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     changed
 }
 
+pub fn tells_alike(a: (TrapCode, Span), b: (TrapCode, Span)) -> bool {
+    a.0 == b.0 && (a.1 == b.1 || !a.0.tells_its_place())
+}
+
 pub fn finite(f: &Function, n: &Nest, l: LoopId) -> bool {
     let Some(shape) = &n.shape[l] else { return false };
     let mut s = Scev::new(f, n);
@@ -95,7 +99,7 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
         let mut writes: Option<Option<Writes>> = None;
         let mut ub_ok = true;
         let mut trap_ok = true;
-        let mut code: Option<TrapCode> = None;
+        let mut told: Option<(TrapCode, Span)> = None;
         let mut inner_seen: Vec<LoopId> = vec![];
         for &b in &blocks {
             let must = n.cfg.dominates(b, shape.latch) && shape.exits.iter().all(|(x, _)| n.cfg.dominates(b, *x));
@@ -117,8 +121,8 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                 let must = must && own == l;
                 let ok = inv
                     && match op {
-                        Inst::Check(_, c) => must && trap_ok && code.is_none_or(|x| x == c),
-                        Inst::Ck(..) => must && trap_ok && code.is_none_or(|x| x == TrapCode::Overflow),
+                        Inst::Check(_, c) => must && trap_ok && told.is_none_or(|x| tells_alike(x, (c, f.spans[i]))),
+                        Inst::Ck(..) => must && trap_ok && told.is_none_or(|x| x.0 == TrapCode::Overflow),
                         Inst::Assume(_) | Inst::Valid(..) => must && ub_ok,
                         Inst::Load(ty, _, _, mem) if !mem.has(Mem::VOLATILE | Mem::ONCE) => {
                             let Effect::Access([Some(a), _]) = effect_of(f, &op) else { unreachable!() };
@@ -155,13 +159,13 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
                 match op {
                     Inst::Check(_, c) => {
                         ub_ok = false;
-                        trap_ok &= code.is_none_or(|x| x == c);
-                        code = Some(c);
+                        trap_ok &= told.is_none_or(|x| tells_alike(x, (c, f.spans[i])));
+                        told = Some((c, f.spans[i]));
                     }
                     Inst::Ck(..) => {
                         ub_ok = false;
-                        trap_ok &= code.is_none_or(|x| x == TrapCode::Overflow);
-                        code = Some(TrapCode::Overflow);
+                        trap_ok &= told.is_none_or(|x| x.0 == TrapCode::Overflow);
+                        told = Some((TrapCode::Overflow, f.spans[i]));
                     }
                     _ if op.has_effect() && !matches!(op, Inst::Store(_, _, _, mem) if !mem.has(Mem::VOLATILE)) && !matches!(op, Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) | Inst::MaskStore(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..)) => {
                         ub_ok = false;
