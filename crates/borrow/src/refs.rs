@@ -194,7 +194,7 @@ impl<'a> Checker<'a> {
         let none = Generics::default();
         let is_lent = flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.kind != FnKind::Owned);
         let cells = props::REFS | props::LINKS | props::GENERIC;
-        !is_lent && self.props(t) & cells != 0 || self.cells_handed_out_by(t).into_iter().any(|t| self.props(t) & cells != 0)
+        !is_lent && self.props(t) & cells != 0 || self.cells_handed_out_by(t).iter().any(|t| self.props(*t) & cells != 0)
     }
     pub fn check_shared_arguments(&mut self, callee: Callee, span: Span) {
         let (def, targs, services) = match callee {

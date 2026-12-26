@@ -126,6 +126,7 @@ pub struct Shared {
     pub tokens: Tokens,
     pub callbacks: FxHashMap<Ty, std::sync::Arc<Flow>>,
     pub viewed: FxHashMap<Ty, std::sync::Arc<crate::flow::Viewed>>,
+    pub handed_out: FxHashMap<Ty, (std::sync::Arc<[Ty]>, dream_thir::reads::Reads)>,
     pub without: Option<Vec<Bound>>,
     pub with_copies: FxHashMap<(DefId, u64), std::sync::Arc<Flow>>,
 }
@@ -210,6 +211,7 @@ pub struct Checker<'a> {
     pub tells_cells: bool,
     pub stored_by_a_call: bool,
     pub is_written: bool,
+    pub handed_out: FxHashMap<Ty, (std::sync::Arc<[Ty]>, dream_thir::reads::Reads)>,
     pub lenders_of_channels: Vec<u32>,
     pub lasts_forever: bool,
     pub shown_behind: FxHashSet<u32>,
@@ -338,6 +340,7 @@ impl<'a> Checker<'a> {
             tells_cells: false,
             stored_by_a_call: false,
             is_written: false,
+            handed_out: FxHashMap::default(),
             lenders_of_channels: vec![],
             shown_behind: FxHashSet::default(),
             lasts_forever: p.defs[def].kind == DefKind::Const || sig.is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro)),
