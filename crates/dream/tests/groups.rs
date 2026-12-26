@@ -113,6 +113,8 @@ fn groups_move_their_items_only_to_starts_that_hold() {
     }
 }
 
+const RAISED: u16 = 234;
+
 fn orders_of(built: &str) -> Vec<Vec<u16>> {
     let shaders = built.lines().filter_map(|l| l.strip_prefix("global ")?.split_once(" x03022307").map(|x| x.1));
     shaders.map(|hex| {
@@ -145,8 +147,16 @@ fn groups_count_the_digits_of_every_item_once() {
 }
 
 #[test]
+fn a_loop_is_made_for_each_number_of_turns_that_is_known() {
+    let dir = folder("turns", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("tallies.dream"), include_str!("data/tallies.dream")).unwrap();
+    let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "tallies.dream", "-o", "tallies"]), "tallies");
+    let raised: Vec<usize> = orders_of(&built).iter().map(|all| all.iter().filter(|o| **o == RAISED).count()).collect();
+    assert_eq!(raised, [13, 13, 2, 3]);
+}
+
+#[test]
 fn counters_that_one_lane_alone_raises_are_no_atomics() {
-    const RAISED: u16 = 234;
     const VOTES: u16 = 339;
     let dir = folder("raised", &repository().join("tests/foreign/linux"));
     std::fs::write(dir.join("starts.dream"), include_str!("data/starts.dream")).unwrap();
