@@ -408,7 +408,12 @@ impl<'a> Fcx<'a> {
                     None => {
                         let pt = p.ty.subst(&inst);
                         let pt = self.normalize(pt);
-                        let v = self.argument(g, p.mode, pt, matches!(p.ty.kind(), TyKind::Any(_)));
+                        let v = if p.mode == Mode::Read && sig.intrinsic.is_some_and(Intrinsic::is_address) && self.s.infer.is_open(pt) && !self.is_interp(g.value) {
+                            let v = self.expr(g.value, NO);
+                            self.read_as(v, pt)
+                        } else {
+                            self.argument(g, p.mode, pt, matches!(p.ty.kind(), TyKind::Any(_)))
+                        };
                         if p.mode == Mode::Mut && self.diags.len() > written && matches!(self.body.exprs[v].kind, ExprKind::Error) {
                             self.diags.drain(before..written);
                             self.one_value_for_a_list(t.def, pt, name_span);
