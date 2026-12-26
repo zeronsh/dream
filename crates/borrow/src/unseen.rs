@@ -14,7 +14,7 @@ fn is_open(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..))
 }
 
-fn bodies_of(p: &Program, method: DefId, of: Option<Ty>) -> Vec<DefId> {
+pub fn bodies_of(p: &Program, method: DefId, of: Option<Ty>) -> Vec<DefId> {
     let parent = p.defs[method].parent;
     note(Read::around(parent));
     let name = p.defs[method].name;
@@ -217,10 +217,20 @@ impl Checker<'_> {
     fn leads_to_any(&self, t: Ty) -> bool {
         flow::leads_to_one(self.p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
     }
-    pub fn check_parts_of_items(&mut self, iter: ExprId, next: DefId, val: Val) {
+    pub fn check_parts_of_items(&mut self, iter: ExprId, (next, args): (DefId, Tys), val: Val) {
         let ty = self.ty(iter);
         let op = Operand { place: None, mode: Mode::Mut, sliced: false, running: false, val, expr: iter, ty, linear: false, called: false, poison: 0 };
         self.check_parts(Callee::Fn { def: next, args: &[] }, None, 0, &op, false, self.span(iter));
+        self.check_mixed(Callee::Fn { def: next, args }, Some(self.p.sig(next)), args, &[op], self.span(iter));
+    }
+    pub fn check_release(&mut self, value: ExprId, val: Val) {
+        let ty = self.ty(value);
+        let Some((im, args)) = self.p.lang.get("Release").and_then(|tr| self.impl_of(tr, ty, &[])) else { return };
+        let op = Operand { place: None, mode: Mode::Mut, sliced: false, running: false, val, expr: value, ty, linear: false, called: false, poison: 0 };
+        for m in self.p.impls[&im].methods.values().copied().collect::<Vec<_>>() {
+            self.check_parts(Callee::Fn { def: m, args }, None, 0, &op, false, self.span(value));
+            self.check_mixed(Callee::Fn { def: m, args }, Some(self.p.sig(m)), args, &[op], self.span(value));
+        }
     }
     pub fn behind_what_hides(&self, op: &Operand) -> Ty {
         let mut from = op.expr;

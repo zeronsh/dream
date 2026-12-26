@@ -16,10 +16,11 @@ pub struct Shown {
     pub error: u32,
     pub fills_cells: bool,
     pub links: bool,
+    pub mixes: bool,
     pub by_hand: bool,
 }
 
-const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, by_hand: false };
+const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false };
 
 #[derive(Default)]
 struct Round {
@@ -73,7 +74,7 @@ pub fn without_open_answers<R>(find: impl FnOnce() -> R) -> (R, bool) {
 
 impl Shown {
     fn with(self, other: Shown) -> Shown {
-        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, by_hand: self.by_hand || other.by_hand }
+        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand }
     }
 }
 
@@ -95,17 +96,18 @@ fn left_open(p: &Program, def: DefId, body: &Body) -> Shown {
     let hides_the_result = by_hand || sig.ret.has(flags::OPAQUE | flags::CLOSURE);
     let gives_what_it_makes = |t: Ty| callback_type(t, &sig.generics).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)));
     let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty)).fold(0, |a, (i, _)| a | 1 << i);
-    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, by_hand }
+    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand }
 }
 
 const BY_HAND: u32 = 1;
 const FILLS_CELLS: u32 = 2;
 const LINKS: u32 = 4;
+const MIXES: u32 = 8;
 
 fn known_of_std(p: &Program, def: DefId) -> Option<Shown> {
     let all = &p.library.shown;
     let [result, error, k] = all[all.binary_search_by_key(&def, |x| x.0).ok()?].1;
-    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, by_hand: k & BY_HAND != 0 })
+    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0 })
 }
 
 pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
@@ -115,8 +117,8 @@ pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
     par_map(all.len(), 16, |i| borrow.flows.shown_by(p, all[i]));
     let rests_on_std = |r: &Read| matches!(r.what(), What::Body(d) | What::Summary(d) if p.is_std(d));
     let found = all.into_iter().filter_map(|d| {
-        let (Shown { result, error, fills_cells, links, by_hand }, reads) = borrow.flows.shown.get(d.0 as usize)?;
-        let k = if *fills_cells { FILLS_CELLS } else { 0 } | if *links { LINKS } else { 0 } | if *by_hand { BY_HAND } else { 0 };
+        let (Shown { result, error, fills_cells, links, mixes, by_hand }, reads) = borrow.flows.shown.get(d.0 as usize)?;
+        let k = if *fills_cells { FILLS_CELLS } else { 0 } | if *links { LINKS } else { 0 } | if *mixes { MIXES } else { 0 } | if *by_hand { BY_HAND } else { 0 };
         reads.iter().all(rests_on_std).then_some((d, [*result, *error, k]))
     });
     found.collect()
@@ -132,6 +134,12 @@ impl Flows<'_> {
         }
         let shown = if p.fns.get(&def).is_some_and(is_plain) { self.shown_in_its_body(p, def) } else { ALL };
         shown.links && !shown.by_hand
+    }
+    pub fn mixes_by_its_body(&self, p: &Program, def: DefId) -> bool {
+        p.fns.get(&def).is_some_and(|s| s.has_body && !s.generics.params.is_empty() && is_plain(s)) && {
+            let shown = self.shown_in_its_body(p, def);
+            shown.mixes && !shown.by_hand
+        }
     }
     fn shown_in_its_body(&self, p: &Program, def: DefId) -> Shown {
         if let Some(known) = self.shown(def).or_else(|| known_of_std(p, def)) {

@@ -290,7 +290,7 @@ impl Checker<'_> {
     pub fn impl_of(&self, trait_: DefId, t: Ty, args: Tys) -> Option<(DefId, Tys)> {
         resolve::find_impl_in(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), trait_, t, args, 0)
     }
-    fn handler_of(&self, service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
+    pub fn handler_of(&self, service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
         resolve::find_handler(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), service, handler)
     }
     pub fn check_captured_shared(&mut self, service: Ty, handler: Ty, span: Span) {

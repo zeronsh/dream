@@ -254,6 +254,18 @@ impl<'a> Checker<'a> {
         }
         self.share_with(found, op.ty, v, span);
     }
+    pub fn puts_in(&mut self, op: &Operand, v: Val, span: Span) -> bool {
+        let known = self.diags.len();
+        self.shown.fills_cells = true;
+        if self.props(op.ty) & (props::REFS | props::GENERIC) != 0 && !self.link(op, v, span) {
+            return false;
+        }
+        if self.props(op.ty) & props::CHANNELS != 0 {
+            let found = self.reached_by(op);
+            self.share_with(found, op.ty, v, span);
+        }
+        self.diags.len() == known
+    }
     pub fn share_behind(&mut self, operand: usize, v: Val, span: Span) {
         let op = self.pending[operand];
         if !self.reach || v.is_none() || op.poison != 0 || self.diags.iter().any(|d| d.span == span) {
@@ -270,6 +282,9 @@ impl<'a> Checker<'a> {
             let of = self.b.locals[l].ty;
             let given = self.accepted(v, of);
             let known = self.diags.len();
+            if !self.is_seen_as_a_cell(l, given, true, span) {
+                return;
+            }
             self.check_param_store(l, given, span);
             if self.diags.len() > known {
                 return;

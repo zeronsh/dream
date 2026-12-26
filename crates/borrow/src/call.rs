@@ -1131,6 +1131,8 @@ impl<'a> Checker<'a> {
             let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
             self.note_cells_filled(callee, sig, contract, first, links, given_out);
         }
+        let given = self.pending[first..].to_vec();
+        self.check_mixed(callee, sig, targs, &given, self.span(e));
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
         if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !changes_places {
             return (Val::NONE, thrown);

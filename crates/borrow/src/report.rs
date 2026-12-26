@@ -64,7 +64,7 @@ impl<'a> Checker<'a> {
             }
         })
     }
-    fn root_text(&self, root: u32) -> String {
+    pub fn root_text(&self, root: u32) -> String {
         match self.kind_of(root) {
             Some(_) => self.name(LocalId(root)).unwrap_or_else(|| "this value".into()),
             None => self.copied_text(root).unwrap_or_else(|| "this temporary value".into()),
