@@ -1,6 +1,8 @@
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, DirEntry, File, FileType, Metadata, OpenOptions, Permissions};
 use std::io::{Error, Read as _, Result};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 use std::os::fd::{FromRawFd, IntoRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, DirEntryExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -12,6 +14,10 @@ unsafe extern "C" {
     fn close(fd: i32) -> i32;
     #[cfg(target_os = "macos")]
     fn pthread_fchdir_np(fd: i32) -> i32;
+    #[cfg(target_os = "linux")]
+    fn unshare(what: i32) -> i32;
+    #[cfg(target_os = "linux")]
+    fn fchdir(fd: i32) -> i32;
 }
 
 #[cfg(target_os = "macos")]
@@ -23,7 +29,27 @@ pub fn inside<R>(folder: i64, act: impl FnOnce() -> R) -> Option<R> {
     unsafe { pthread_fchdir_np(-1) };
     Some(done)
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn inside<R>(folder: i64, act: impl FnOnce() -> R) -> Option<R> {
+    const THE_FOLDER_OF_A_THREAD: i32 = 0x200;
+    const ONLY_ITS_PLACE: i32 = if cfg!(target_arch = "aarch64") { 0o10040000 } else { 0o10200000 };
+    thread_local! {
+        static BEFORE: Option<File> = OpenOptions::new().read(true).custom_flags(ONLY_ITS_PLACE).open(".").ok().filter(|_| unsafe { unshare(THE_FOLDER_OF_A_THREAD) } == 0);
+    }
+    if (folder as i32) < 0 {
+        return None;
+    }
+    BEFORE.with(|before| {
+        let before = before.as_ref()?.as_raw_fd();
+        if unsafe { fchdir(folder as i32) } != 0 {
+            return None;
+        }
+        let done = act();
+        assert_eq!(unsafe { fchdir(before) }, 0, "the folder the program was started in is gone");
+        Some(done)
+    })
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn inside<R>(_: i64, _: impl FnOnce() -> R) -> Option<R> {
     None
 }
