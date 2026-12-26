@@ -109,6 +109,18 @@ fn tests_of_a_program_beside_a_library_run_and_fail_one_by_one() {
 }
 
 #[test]
+fn an_expect_that_fails_on_a_thread_of_c_fails_its_test() {
+    par_map(ALL_MODES.len(), 1, |i| {
+        let dir = folder(&format!("expects-{i}"), &repository().join("tests/expects"));
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args([&["test", "--accept-assume"], ALL_MODES[i], &["threads_of_c.dream"]].concat()).env("DREAM_JOBS", "1").current_dir(&dir).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let failed = ["a thread of C", "a call back beside tasks", "a thread of C again", "outlives"];
+        let each = failed.iter().all(|name| said.split_once(&format!("FAILED {name}\n")).is_some_and(|(_, r)| r.split("FAILED ").next().unwrap().contains(": expected x == 5\n    left:  ")));
+        assert!(o.status.code() == Some(1) && each && said.contains("2 passed, 4 failed") && said.contains("on a thread that went on after its test, while \"good meanwhile\" ran"), "{:?} {said}", ALL_MODES[i]);
+    });
+}
+
+#[test]
 fn a_crash_in_a_library_names_the_library() {
     let text = "@trusted\n\nuse std.c.Foreign\nuse std.intrinsics.slice_ptr\n\nforeign \"c\" {\n    fn strlen(at: usize) -> usize\n    fn dlsym(from: usize, name: usize) -> usize\n    fn pthread_create(thread: usize, how: usize, start: usize, with: usize) -> i32\n    fn sleep(seconds: u32) -> u32\n}\n\nfn main(args: [str])\n    needs Out, Foreign\n{\n    if args.len == 1 { Out.println(\"{strlen(1)}\") }\n    let start = dlsym(NEXT_OR_ALL, slice_ptr(\"strlen\\0\".bytes()).address())\n    let thread = [0usize]\n    pthread_create(slice_ptr(thread).address(), 0, start, 1)\n    sleep(10)\n}\n";
     let text = text.replace("NEXT_OR_ALL", if cfg!(target_os = "linux") { "0" } else { "0xffff_ffff_ffff_fffe" });

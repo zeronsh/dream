@@ -684,6 +684,26 @@ fn programs_for_macos_have_no_system_calls_by_number() {
 }
 
 #[test]
+fn an_expect_that_fails_on_a_started_thread_fails_its_test() {
+    let relative = "tests/expects/threads.dream";
+    let text = std::fs::read_to_string(repository().join(relative)).unwrap();
+    let names: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("test \"")).map(|l| l.split_once('"').unwrap().0).collect();
+    assert!(names.len() > 16, "{names:?}");
+    par_map(3, 1, |i| {
+        let mode = ["--debug", "--release", "--small"][i];
+        let ran = compiler(&["test", relative, mode, "--no-cache", "--locked"]);
+        let said = format!("{}{}", ran.stdout, ran.stderr);
+        let good = names.iter().filter(|n| n.starts_with("good")).count();
+        assert!(ran.exit == 1 && said.contains(&format!("{good} passed, {} failed", names.len() - good)), "{mode} {said}");
+        for name in names.iter().filter(|n| !n.starts_with("good")) {
+            let report = said.split_once(&format!("FAILED {name}\n")).unwrap_or_else(|| panic!("{mode}: {name}\n{said}")).1;
+            let report = report.split("FAILED ").next().unwrap();
+            assert!(report.contains("threads.dream:") && report.contains(": expected ") && report.contains("left:  "), "{mode}: {name}\n{said}");
+        }
+    });
+}
+
+#[test]
 fn every_word_of_the_block_of_a_thread_has_one_use() {
     let mut names: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>> = Default::default();
     for file in cases("std", "dream", false) {

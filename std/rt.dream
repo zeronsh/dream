@@ -7,10 +7,10 @@ use std.host.{
     memory_of_the_host
 }
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, fn_addr, int_to_ptr,
-    on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_macos, on_wasm, on_web, on_windows,
-    ptr_set, simd_eq, simd_load, simd_mask, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
-    thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_xchg,
+    cover_table, ctz, fn_addr, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios,
+    on_macos, on_wasm, on_web, on_windows, own_place, ptr_set, simd_eq, simd_load, simd_mask,
+    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
 }
 use std.leaks.MAKER_WORD
 use std.memory.{aligned_to, inside, lasting, mine, ready}
@@ -751,6 +751,8 @@ fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
 
 fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
     let only = if on_windows() { all.next.add(1).load() } else { 0 }
+    addr_of(at_work().place().shared).store(all.next.address())
+    addr_of(at_work().place().names).store(all.names)
     loop {
         let i = if only != 0 { only - 1 } else { atomic_add(all.next, 1) }
         if i >= all.names.len { return }
@@ -763,14 +765,15 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         let place = all.logs.add(i * 3)
         place.store(log)
         place.add(1).store(end_of_file(log))
-        thread_ptr().add(TEST_WORD).store(status.address())
+        atomic_store(addr_of(at_work().place().now), i)
+        this_test_is(status.address())
         thread_ptr().add(NAME_WORD).store(slice_ptr(all.names).add(i).address())
         thread_ptr().add(MAKER_WORD).store(0)
         status.store(TEST_RUNNING)
         if on_windows() { windows.note_test(i, all.names.len) }
         run(i)
         place.add(2).store(end_of_file(log))
-        if status.load() == TEST_RUNNING { status.store(TEST_PASSED) }
+        atomic_cas(status, TEST_RUNNING, TEST_PASSED)
         if only != 0 { return }
     }
 }
@@ -982,34 +985,66 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     exit(if failed == 0 { 0 } else { 1 })
 }
 
-fn this_test_fails() {
-    let status = thread_ptr().add(TEST_WORD).load()
-    if status != 0 { int_to_ptr<u8>(status).store(TEST_FAILED) }
+struct AtWork {
+    status: usize = 0
+    now: usize = 0
+    shared: usize = 0
+    names: [str] = []
+}
+
+fn at_work() -> ptr<AtWork>
+    ensures lasting(result, 1)
+{
+    own_place<AtWork>("|dream_test_at_work||||", AtWork {})
+}
+
+@internal
+pub fn test_at_work() -> usize { atomic_load(addr_of(at_work().place().status)) }
+
+@internal
+pub fn this_test_is(status: usize) {
+    thread_ptr().add(TEST_WORD).store(status)
+    if !on_wasm() { atomic_store(addr_of(at_work().place().status), status) }
+}
+
+fn this_test_fails(text: str) {
+    let own = thread_ptr().add(TEST_WORD).load()
+    let status = if own == 0 && !on_wasm() { test_at_work() } else { own }
+    if status == 0 { return write_err(text) }
+    let before = atomic_xchg(int_to_ptr<u8>(status), TEST_FAILED)
+    if on_wasm() || before != TEST_PASSED { return write_err(text) }
+    let (shared, names) = (at_work().peek().shared, at_work().peek().names)
+    let all = tests_at(shared, names)
+    let i = status -% all.status.address()
+    if i >= all.names.len { return write_err(text) }
+    let place = all.logs.add(i * 3)
+    let other = names[atomic_load(addr_of(at_work().place().now))]
+    let from = end_of_file(2)
+    write_err("{text}    on a thread that went on after its test, while \"{other}\" ran\n")
+    place.add(1).store(from)
+    place.add(2).store(end_of_file(2))
 }
 
 @noinline
 @lang("rt.expect_failed")
 pub fn expect_failed(text: str, left: str, right: str, place: str) {
-    this_test_fails()
     if left.len == 0 && right.len == 0 {
-        write_err("  {place}: expected {text}\n")
+        this_test_fails("  {place}: expected {text}\n")
     } else {
-        write_err("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
+        this_test_fails("  {place}: expected {text}\n    left:  {left}\n    right: {right}\n")
     }
 }
 
 @internal
 @cold
 pub fn tell_leak(place: str, count: usize, bytes: usize) {
-    this_test_fails()
-    write_err("  {place}: {count} {if count == 1 { "block" } else { "blocks" }} made here and never given back, {bytes} bytes\n")
+    this_test_fails("  {place}: {count} {if count == 1 { "block" } else { "blocks" }} made here and never given back, {bytes} bytes\n")
 }
 
 @internal
 @cold
 pub fn tell_twice(place: str, before: str) {
-    this_test_fails()
-    write_err("  {place}: a block is given back here that was given back before, at {before}\n")
+    this_test_fails("  {place}: a block is given back here that was given back before, at {before}\n")
 }
 
 test "bytes of the system become text" {

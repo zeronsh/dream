@@ -11,7 +11,7 @@ use std.freebsd
 use std.memory.{inside, ready}
 use std.rt.{
     cpu_count, exit, forget_memory, jobs_of_tests, map_plain, map_memory, remap_memory,
-    unmap_memory, wants_json, write_all, write_err, write_json, NAME_WORD, setting
+    unmap_memory, wants_json, write_all, write_err, write_json, NAME_WORD, setting, this_test_is
 }
 use std.sys
 use std.task.{
@@ -2596,7 +2596,7 @@ fn explore_together(e: ptr<Engine>, code: usize, arg: usize, shown: Shown)
         }
         if child == 0 {
             let mine = engine_of(e, i)
-            thread_ptr().add(TEST_WORD).store(addr_of(mine.place().is_failing).address())
+            this_test_is(addr_of(mine.place().is_failing).address())
             order_table().add(1).store(mine.address())
             if take_from_others(mine) {
                 explore(mine, code, arg, shown)
@@ -2817,7 +2817,7 @@ fn look_at_all(e: ptr<Engine>, code: usize, arg: usize) -> never
     e.place().waiting = sys.map_reserved(WAITING_BYTES) as usize
     e.place().top = e.peek().waiting
     e.place().bottom = e.peek().waiting
-    own.add(TEST_WORD).store(addr_of(e.place().is_failing).address())
+    this_test_is(addr_of(e.place().is_failing).address())
     table.add(1).store(e.address())
     let len = own.add(ENTRY_STACK_WORD).load() - from
     let copy = sys.map_private(len) as usize

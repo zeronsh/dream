@@ -451,6 +451,7 @@ impl Display for WinError {
 @internal
 pub fn last_win_error() -> WinError { WinError { code: windows.last_error_of_c() } }
 
+const TEST_WORD: usize = 9
 const HELPER_WORD: usize = 210
 const TOO_DEEP: usize = usize.MAX
 
@@ -500,6 +501,7 @@ struct Helper {
     bell: usize
     next: usize
     is_there: usize
+    test: usize
     invariant next == 0 || lasting(int_to_ptr<Helper>(next), 1)
 }
 
@@ -555,6 +557,7 @@ fn call_beside(code: usize, env: usize) {
     list.store(helper.peek().next)
     addr_of(helper.place().code).store(code)
     addr_of(helper.place().env).store(env)
+    addr_of(helper.place().test).store(thread_ptr().add(TEST_WORD).load())
     let is_done = addr_of(helper.place().is_done)
     atomic_store(is_done, 0u32)
     let turn = addr_of(helper.place().turn)
@@ -614,6 +617,7 @@ fn help(at: usize) -> usize
         while atomic_load(turn) == seen { futex_wait(turn, seen) }
         seen = atomic_load(turn)
         if helper.peek().code == 0 { break }
+        thread_ptr().add(TEST_WORD).store(helper.peek().test)
         call_addr(helper.peek().code, helper.peek().env)
         addr_of(helper.place().errno).store(errno_place().load())
         atomic_store(addr_of(helper.place().is_done), 1u32)

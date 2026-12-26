@@ -9,7 +9,7 @@ use std.intrinsics.{
     ptr_copy, ptr_move, size_of, slice_ptr, thread_ptr, call_code, fn_addr
 }
 use std.rand.Random
-use std.rt.{env_block, exit, jobs_of_tests, text_of_system, write_all, write_err}
+use std.rt.{env_block, exit, jobs_of_tests, text_of_system, this_test_is, write_all, write_err}
 use std.states
 use std.states.{ARCHIVE_BYTES, choose_place, count_states, look_at_code, steps_to, watch_states}
 use std.sys
@@ -320,7 +320,7 @@ fn begin_child(board: ptr<Board>, worker: usize)
 {
     let status = addr_of(board.place().status[worker])
     status.store(TEST_RUNNING)
-    thread_ptr().add(TEST_WORD).store(status.address())
+    this_test_is(status.address())
     thread_ptr().add(POOL_WORD).store(0)
 }
 

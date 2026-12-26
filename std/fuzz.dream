@@ -12,7 +12,8 @@ use std.os.{IoError, OsFs}
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
 use std.rt.{
-    wants_json, write_json, env_block, jobs_of_tests, exit, text_of_system, write_all, write_err
+    wants_json, write_json, env_block, jobs_of_tests, exit, text_of_system, write_all, write_err,
+    this_test_is
 }
 use std.sample.{Sample, write_text}
 use std.sys
@@ -1337,7 +1338,7 @@ fn new_worker(shared: Shared, me: usize, enter: Entered, seed: u64) -> Worker {
     let pieces = at + OF_WORKER
     let status = int_to_ptr<u8>(addr_of(shared.board().place().status[me % MOST_WORKERS]).address())
     status.store(TEST_RUNNING)
-    thread_ptr().add(TEST_WORD).store(status.address())
+    this_test_is(status.address())
     thread_ptr().add(BOARD_WORD).store(shared.board().address())
     let slot = shared.slot(me)
     slot.store(Tape { words: shared.words(me), room: TAPE_WORDS - 16 })
@@ -1481,7 +1482,7 @@ fn try_inside(shared: Shared, enter: Entered, seed: u64) {
         if !failed_again {
             write_err("  it does not fail when it runs alone: the test keeps something between two cases, or something outside of it decides\n")
         }
-        thread_ptr().add(TEST_WORD).store(test)
+        this_test_is(test)
         use_tape(0)
         return fail_test("")
     }
@@ -1494,7 +1495,7 @@ fn try_inside(shared: Shared, enter: Entered, seed: u64) {
         if good >= QUICK_CASES || is_judged(good, case + 1) && now() - start > QUICK_NANOS { break }
     }
     wasm.tell_case(given)
-    thread_ptr().add(TEST_WORD).store(test)
+    this_test_is(test)
     use_tape(0)
     tell_left_out(good, cases_done(shared))
 }
@@ -1999,7 +2000,11 @@ fn report(
         wanted,
         best: move all,
         log,
-        until: if setting("DREAM_SHRINKING=") is Some("0") { u64.MAX } else { now() + MOST_SHRINKING }
+        until: if setting("DREAM_SHRINKING=") is Some("0") {
+            u64.MAX
+        } else {
+            now() + MOST_SHRINKING
+        }
     }
     small.run()
     let file = "failed-{hash_of_words(small.best):016x}"
@@ -2142,7 +2147,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
             if code != 0 { return report(shared, entered, 0, code, name, folder, false) }
         } else {
             try_some(shared, entered, seed)
-            thread_ptr().add(TEST_WORD).store(test)
+            this_test_is(test)
             use_tape(0)
         }
         return tell_left_out(board.peek().valid, board.peek().tried)
@@ -2210,7 +2215,7 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
         write_all(1, "{places} places reached, {kept} cases kept\n")
     }
     if bad != NONE { report(shared, entered, bad, ended, name, folder, true) }
-    thread_ptr().add(TEST_WORD).store(test)
+    this_test_is(test)
 }
 
 struct Given {

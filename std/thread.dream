@@ -5,9 +5,7 @@ use std.intrinsics.{
     int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of,
     slice_ptr, switch_stack, thread_ptr
 }
-use std.alloc.{
-    before_a_rest, empty_cache, forget_what_others_kept, share_cache, turn_of_pool
-}
+use std.alloc.{before_a_rest, empty_cache, forget_what_others_kept, share_cache, turn_of_pool}
 use std.crowd
 use std.crowd.Crowd
 use std.option.Option
@@ -27,6 +25,7 @@ const SIGNAL_BYTES: usize = 65536
 const SCRATCH_BYTES: usize = usize.MAX / 1073741824 + 1
 const HELPER_STACK_BYTES: usize = 262144
 const HELPER_SCRATCH_BYTES: usize = 1048576
+const TEST_WORD: usize = 9
 const SCRATCH_START_WORD: usize = 11
 const MIDDLE_WORD: usize = 12
 const INDEX_SHIFT: u32 = usize.BITS - 16
@@ -117,7 +116,7 @@ fn enter_thread(arg: usize) -> usize {
     let block = thread_ptr()
     if on_windows() {
         let prepared = int_to_ptr<usize>(arg - GIVEN_WORD * 8)
-        for i in [GIVEN_WORD, GIVEN_WORD + 1, BESIDE_WORD, FIRST_WORD] {
+        for i in [TEST_WORD, GIVEN_WORD, GIVEN_WORD + 1, BESIDE_WORD, FIRST_WORD] {
             block.add(i).store(prepared.add(i).load())
         }
         tell_its_library(block, prepared)
@@ -395,9 +394,9 @@ fn end_threads(_: usize) -> usize {
     0
 }
 
-const INHERITED: [usize; 10] = [
-    10, 13, POOL_WORD, CPU_FEATURES_WORD, ASK_CPU_WORD, CLOCK_WORD, CORE_WORD, TELLER_WORD,
-    sys.PATIENCE_WORD, sys.PAGE_WORD
+const INHERITED: [usize; 11] = [
+    TEST_WORD, 10, 13, POOL_WORD, CPU_FEATURES_WORD, ASK_CPU_WORD, CLOCK_WORD, CORE_WORD,
+    TELLER_WORD, sys.PATIENCE_WORD, sys.PAGE_WORD
 ]
 
 fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
@@ -691,6 +690,7 @@ struct Pool {
     gate: u32
     number: u32
     crowd: usize
+    test: usize
     is_ending: u32
     first: Room
     invariant workers <= MOST_WORKERS
@@ -765,6 +765,7 @@ fn new_pool() -> usize {
         gate: 0,
         number: 0,
         crowd: 0,
+        test: 0,
         is_ending: 0,
         first: Room {}
     })
@@ -852,6 +853,7 @@ fn work(arg: usize) -> usize {
             return 0
         }
         if !enter(p, seen) { continue }
+        thread_ptr().add(TEST_WORD).store(p.peek().test)
         if in_library() && p.peek().crowd != 0 {
             let (code, job, all) = (p.peek().code, p.peek().job + index * 64, p.peek().crowd)
             let run = || { call_addr(code, job) }
@@ -949,6 +951,7 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     addr_of(p.place().code).store(code)
     addr_of(p.place().job).store(job)
     addr_of(p.place().everyone).store(everyone)
+    addr_of(p.place().test).store(thread_ptr().add(TEST_WORD).load())
     let next = atomic_load(round) +% 1
     addr_of(p.place().number).store(next)
     if everyone { atomic_store(left, (p.peek().workers - 1) as u32) }

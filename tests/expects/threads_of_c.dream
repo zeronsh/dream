@@ -1,0 +1,77 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.{addr_of_mut, slice_ptr}
+use std.task.TaskIo
+
+type ThreadId = u64
+
+foreign "c" {
+    fn usleep(micros: u32) -> i32
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<u32>) -> ptr<u32>,
+        given: ptr<u32>
+    ) -> i32
+    fn pthread_join(thread: ThreadId, result: usize) -> i32
+    fn qsort(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        compare: foreign fn(ptr<i32>, ptr<i32>) -> i32
+    )
+}
+
+foreign fn looks(p: ptr<u32>) -> ptr<u32> {
+    check(p.load())
+    p
+}
+
+fn check(x: u32) { expect x == 5 }
+
+foreign fn looks_late(p: ptr<u32>) -> ptr<u32>
+    needs Foreign
+{
+    usleep(p.load())
+    check(p.load())
+    p
+}
+
+foreign fn compare(a: ptr<i32>, b: ptr<i32>) -> i32 {
+    check(1)
+    a.load() - b.load()
+}
+
+test "a thread of C" {
+    var number = 6u32
+    let (r, t) = pthread_create(None, looks, addr_of_mut(mut number))
+    pthread_join(t, 0)
+}
+
+test "a call back beside tasks" {
+    provide Io = TaskIo.new()
+    let other = Io.spawn(|| { Io.yield()? })
+    var list = [5, 3, 9, 1, 7]
+    qsort(mut list, list.len, 4, compare)
+    let _ = try Io.wait(move other)
+}
+
+test "good" { expect 1 == 1 }
+
+test "a thread of C again" {
+    var number = 7u32
+    let (r, t) = pthread_create(None, looks, addr_of_mut(mut number))
+    pthread_join(t, 0)
+}
+
+foreign let late: u32 = 300_000
+
+test "outlives" {
+    let (r, t) = pthread_create(None, looks_late, late())
+    usleep(100_000)
+}
+
+test "good meanwhile" { usleep(700_000) }
+
+fn main() {}
