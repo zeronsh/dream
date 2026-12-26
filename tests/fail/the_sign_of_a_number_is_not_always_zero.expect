@@ -1,0 +1,25 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/the_sign_of_a_number_is_not_always_zero.dream:2:13
+  |
+2 |     ensures ((x >> 31) ^ y) ^ y == 0
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `x >> 31 ^% y ^% y == 0`
+  = counterexample, as far as is known here: x >> 31 ^% y ^% y = -1, x = -1
+
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/the_sign_of_a_number_is_not_always_zero.dream:6:13
+  |
+6 |     ensures ((x >> 31) ^ y) ^ y == -1
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+  = missing: `x >> 31 ^% y ^% y == -1`
+  = counterexample, as far as is known here: x >> 31 ^% y ^% y = 0, x = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/the_sign_of_a_number_is_not_always_zero.dream:10:13
+   |
+10 |     ensures (if up { m } else { w << 2 }) % 8 == 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `(if up { m } else { w << 2 }) % 8 == 0`
+   = counterexample, as far as is known here: (if up { m } else { w << 2 }) % 8 = 4, up = false, m = 0, w = 1073741825
+
+3 errors; `dream explain E0701` tells more

@@ -1,0 +1,44 @@
+struct Words { list: Vec<u32> = [] }
+
+ghost fn put(w: u32, m: u32, up: bool) -> u32 { (if up { m } else { w << 16 }) % 8 }
+
+ghost fn kept(now: Words, was: Words, b: usize, word: u32) -> bool {
+    now.list.len == was.list.len &&
+        b < now.list.len &&
+        now.list[b] == word &&
+        (forall a in 0..b: now.list[a] == was.list[a]) &&
+        (forall a in b + 1..now.list.len: now.list[a] == was.list[a])
+}
+
+impl Words {
+    fn set(mut self, b: usize, m: u32, up: bool)
+        requires b < self.list.len
+    {
+        ghost let was = self
+        self.list[b] = (if up { m } else { self.list[b] << 16 }) % 8
+        assert kept(self, was, b, put(was.list[b], m, up))
+    }
+}
+
+ghost fn signs(x: i32, y: i32)
+    ensures ((x >> 31) ^ y) ^ y == x >> 31
+    ensures (y ^ (x >> 31)) ^ (x >> 31) == y
+    ensures y ^ ((x >> 31) ^ y) == x >> 31
+{}
+
+ghost fn halves(k: i32, m: i32)
+    ensures ((k % 2 >> 1) ^ m) ^ m == k % 2 >> 1
+{}
+
+ghost fn tenths(w: i64, m: i64)
+    requires m >= 0
+    ensures (((w & w) >> 63) ^ (m / 10)) ^ (m / 10) == (w & w) >> 63
+{}
+
+fn main()
+    needs Alloc, Out
+{
+    var words = Words { list: [131071] }
+    words.set(0, 9, false)
+    for w in words.list { Out.println("{w}") }
+}

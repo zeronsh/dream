@@ -920,6 +920,23 @@ impl Arena {
         }
         self.intern(Op::Div, K::MATH, 0, &[a, b], lo, hi)
     }
+    fn sign_flipping(&mut self, flipped: T, x: T) -> Option<T> {
+        if self.op(flipped) != Op::Ite || self.arg(flipped, 1) != x {
+            return None;
+        }
+        let less = self.neg(x);
+        if self.add_k(less, -1) != self.arg(flipped, 2) {
+            return None;
+        }
+        let (is_clear, zero, all) = (self.arg(flipped, 0), self.int(0), self.int(-1));
+        if self.op(is_clear) == Op::Eq
+            && let Some(sign) = [(0, 1), (1, 0)].into_iter().find(|i| self.arg(is_clear, i.1) == zero).map(|i| self.arg(is_clear, i.0))
+            && self.range(sign) == (-1, 0)
+        {
+            return Some(sign);
+        }
+        Some(self.ite(is_clear, zero, all))
+    }
     fn part_of_wrapped(&mut self, a: T, b: T) -> Option<T> {
         let d = self.as_int(b).filter(|d| *d > 1 && d.count_ones() == 1)?;
         if self.op(a) != Op::Wrap || self.lowest_bit(a)? % d != 0 {
@@ -1153,6 +1170,11 @@ impl Arena {
         if op == Op::BitXor && self.as_int(b) == Some(-1) {
             let less = self.neg(a);
             return self.add_k(less, -1);
+        }
+        if op == Op::BitXor
+            && let Some(sign) = self.sign_flipping(a, b).or_else(|| self.sign_flipping(b, a))
+        {
+            return sign;
         }
         if op == Op::BitXor
             && let Some((sign, x)) = [(a, b), (b, a)].into_iter().find(|p| self.range(p.0) == (-1, 0))
@@ -1964,17 +1986,31 @@ impl Arena {
         }
         r
     }
+    fn rest_of(&mut self, t: T) -> Option<(usize, T)> {
+        let args = self.args(t).to_vec();
+        args.into_iter().enumerate().find_map(|(i, x)| {
+            let c = self.lin_coefs(t)[i];
+            if c >= 0 || self.op(x) != Op::Div || self.as_int(self.arg(x, 1)) != Some(-c) {
+                return None;
+            }
+            (self.combine(t, -c, x) == self.arg(x, 0)).then(|| (i, self.arg(x, 1)))
+        })
+    }
     fn remake_of(&mut self, t: T, a: &[T]) -> T {
         let n = self.node(t);
         match n.op {
             Op::Lin => {
+                let rest = self.rest_of(t);
                 let k = self.lin_const(t);
                 let mut acc = self.int(k);
-                for (i, x) in a.iter().enumerate() {
+                for (i, x) in a.iter().enumerate().filter(|p| rest.is_none_or(|r| r.0 != p.0)) {
                     let c = self.lin_coefs(t)[i];
                     acc = self.combine(acc, c, *x);
                 }
-                acc
+                match rest {
+                    Some((_, by)) => self.rem(acc, by),
+                    None => acc,
+                }
             }
             Op::Mul => a[1..].iter().fold(a[0], |x, y| self.mul(x, *y)),
             Op::Div => self.div(a[0], a[1]),

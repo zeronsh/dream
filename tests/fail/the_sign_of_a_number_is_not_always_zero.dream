@@ -1,0 +1,13 @@
+ghost fn wrong(x: i32, y: i32)
+    ensures ((x >> 31) ^ y) ^ y == 0
+{}
+
+ghost fn wrong_too(x: i32, y: i32)
+    ensures ((x >> 31) ^ y) ^ y == -1
+{}
+
+ghost fn wrong_rest(w: u32, m: u32, up: bool)
+    ensures (if up { m } else { w << 2 }) % 8 == 0
+{}
+
+fn main() {}
