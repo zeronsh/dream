@@ -758,6 +758,7 @@ struct Method {
     names: Vec<Token>
     params: Vec<Given>
     result: Option<Ty>
+    looks_at: Option<Vec<Token>>
     services: Code
     failure: Option<Code>
 }
@@ -873,6 +874,44 @@ comptime fn encoding(t: Ty) -> str {
     }
 }
 
+comptime fn sources_of(mut p: Parser, m: Method) -> Vec<Token>
+    fails MacroError
+{
+    var names: Vec<Token> = []
+    if p.at("(") {
+        let inside = p.group()?
+        for part in inside.parts(",") {
+            if part.is_empty() { continue }
+            var each = Parser(part)
+            names.push(each.ident()?)
+        }
+    } else {
+        names.push(p.ident()?)
+    }
+    if m.result is Some(t) && t.shape is Own {
+        fail p.error("`Own<T>` belongs to whoever gets it, and `from` tells what a `view T` looks into")
+    }
+    for name in names {
+        let is_known =
+            name.text == "self" && m.has_self || m.params.iter().any(|g| g.name.text == name.text)
+        if !is_known {
+            fail MacroError { msg: "there is no parameter `{name.text}`", span: name.span }
+        }
+    }
+    names
+}
+
+comptime fn from_code(m: Method, for_self: Code) -> Code {
+    match m.looks_at {
+        None => Code.empty()
+        Some(names) => {
+            let all =
+                names.iter().map(|n| if n.text == "self" { for_self } else { n.code() }).collect()
+            quote { from ($(all.join(","))) }
+        }
+    }
+}
+
 comptime fn method_of(mut p: Parser) -> Method
     fails MacroError
 {
@@ -900,6 +939,7 @@ comptime fn method_of(mut p: Parser) -> Method
         names: [],
         params: [],
         result: None,
+        looks_at: None,
         services: Code.empty(),
         failure: None
     }
@@ -960,7 +1000,10 @@ comptime fn method_of(mut p: Parser) -> Method
         colons += 1
         method.params.push(Given { name: word, is_mut, ty: move ty })
     }
-    if p.eat("->") { method.result = Some(type_of(mut p)?) }
+    if p.eat("->") {
+        method.result = Some(type_of(mut p)?)
+        if p.eat("from") { method.looks_at = Some(sources_of(mut p, method)?) }
+    }
     if p.eat("needs") {
         var all: Vec<Code> = [p.ty()?]
         while p.eat(",") { all.push(p.ty()?) }
@@ -1134,8 +1177,8 @@ comptime fn method_code(class: Declared, m: Method, i: usize) -> Code
     if m.result is Some(t) {
         match t.shape {
             Value | View => {
-                result = quote { -> $(t.written) }
-                raw_result = result
+                result = quote { -> $(t.written) $(from_code(m, quote { self })) }
+                raw_result = quote { -> $(t.written) $(from_code(m, quote { object })) }
                 if m.failure is Some(_) {
                     fail MacroError {
                         msg: "a message that can fail gives an `Own<..>` or nothing",

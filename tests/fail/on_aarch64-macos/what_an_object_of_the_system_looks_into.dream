@@ -1,0 +1,53 @@
+@trusted
+
+use std.objc.{NSString, Own, objc}
+use std.c.{CStr, Foreign}
+
+objc! {
+    from "AppKit.framework"
+    class NSBoard {
+        fn boardWithName(name: view NSString) -> view NSBoard from ()
+        fn boardOf(name: view NSString, other: view NSBoard) -> view NSBoard from other
+        fn old(name: view NSString) -> view NSBoard
+        fn inside(self, other: view NSBoard) -> view NSBoard from self
+        fn text(self, other: view NSBoard) -> CStr? from (self, other)
+    }
+}
+
+pub fn right(name: str) -> view NSBoard from ()
+    needs Foreign
+{
+    let text = NSString.of(name)
+    defer text.release()
+    NSBoard.boardWithName(text.get())
+}
+
+pub fn right_too(name: str, b: view NSBoard) -> view NSBoard from b
+    needs Foreign
+{
+    let text = NSString.of(name)
+    defer text.release()
+    NSBoard.boardOf(text.get(), b)
+}
+
+pub fn inner(a: view NSBoard, b: view NSBoard) -> view NSBoard from a
+    needs Foreign
+{
+    a.inside(b)
+}
+
+pub fn wrong(name: str) -> view NSBoard from ()
+    needs Foreign
+{
+    let text = NSString.of(name)
+    defer text.release()
+    NSBoard.old(text.get())
+}
+
+pub fn wrong_too(a: view NSBoard, b: view NSBoard) -> view NSBoard from b
+    needs Foreign
+{
+    a.inside(b)
+}
+
+fn main() {}

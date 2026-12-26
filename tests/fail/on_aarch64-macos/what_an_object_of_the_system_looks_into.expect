@@ -1,0 +1,20 @@
+error[E0503]: this value changes while the expression around it is still being evaluated
+  --> tests/fail/on_aarch64-macos/what_an_object_of_the_system_looks_into.dream:44:5
+   |
+43 |     defer text.release()
+   |           ---- `text` is moved away here
+44 |     NSBoard.old(text.get())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   |                 |
+   |                 this value points into `text` since here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0504]: the result holds a view from `a`, which `from` does not list
+  --> tests/fail/on_aarch64-macos/what_an_object_of_the_system_looks_into.dream:50:5
+   |
+50 |     a.inside(b)
+   |     ^^^^^^^^^^^
+   = the signature has to say it: `from (a, b)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: pub fn wrong_too(a: view NSBoard, b: view NSBoard) -> view NSBoard from (a, b)
+
+2 errors; `dream explain E0503` tells more

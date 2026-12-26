@@ -10,7 +10,10 @@ use std.alloc.in_heap
 use std.rt.panic
 use std.runloop
 use ui.{Area, Place, Size}
-use ui.window.{Act, Board, Button, Choice, Clip, Cursor, Edit, Event, Frame, Held, Key, Menu, Node, Phase, Pick, Press, Role, ScreenError, State, Waiting, Wish}
+use ui.window.{
+    Act, Board, Button, Choice, Clip, Cursor, Edit, Event, Frame, Held, Key, Menu, Node, Phase,
+    Pick, Press, Role, ScreenError, State, Waiting, Wish
+}
 use std.sys
 use std.task.{call_back, is_cancelled, rest, this_run}
 use std.time.{Duration, Instant}
@@ -186,7 +189,7 @@ objc! {
     }
     class NSPasteboard {
         fn generalPasteboard() -> view NSPasteboard
-        fn pasteboardWithName(name: view NSString) -> view NSPasteboard
+        fn pasteboardWithName(name: view NSString) -> view NSPasteboard from ()
         fn clearContents(self) -> isize
         fn writeObjects(self, objects: view NSArray) -> bool
         fn stringForType(self, kind: view NSString) -> Own<NSString>?
@@ -1517,7 +1520,7 @@ fn named_board(name: str) -> view NSPasteboard
 {
     let text = NSString.of(name)
     defer text.release()
-    addr_of(NSPasteboard.pasteboardWithName(text.get())).peek()
+    NSPasteboard.pasteboardWithName(text.get())
 }
 
 fn put_text(item: view NSPasteboardItem, text: str, kind: str)
