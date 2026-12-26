@@ -1616,15 +1616,12 @@ fn answer_signals(signals: u64, how: usize) {
     })
 }
 
-fn thread_of_c_hands_on(signal: usize, _about: ptr<usize>, context: ptr<usize>)
-    requires lasting(context, BLOCKED_AFTER_IT + 1)
-{
-    let blocked = context.add(BLOCKED_AFTER_IT)
-    blocked.store(blocked.load() | 1 << (signal - 1) as u32)
+fn thread_of_c_hands_on(signal: usize, _about: usize, context: usize) {
+    linux(14, ADDED, 0, context +% BLOCKED_AFTER_IT, 8, 0, 0)
     linux(62, linux(39, 0, 0, 0, 0, 0, 0) as usize, signal, 0, 0, 0, 0)
 }
 
-const BLOCKED_AFTER_IT: usize = if on_x64() { 37 } else { 5 }
+const BLOCKED_AFTER_IT: usize = if on_x64() { 296 } else { 40 }
 
 struct HandedOn {
     signals: u64
