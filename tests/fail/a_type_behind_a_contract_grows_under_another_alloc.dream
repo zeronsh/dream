@@ -1,0 +1,67 @@
+use std.alloc.{Fixed, Heap}
+
+service Grown<T> {
+    fn grow(mut v: T)
+        needs Alloc
+}
+
+struct By { n: usize }
+
+impl Grown<Vec<usize>> for By {
+    fn grow(mut self, mut v: Vec<usize>)
+        needs Alloc
+    {
+        for i in 0..9000usize { v.push(i) }
+    }
+}
+
+trait Grows<T> {
+    fn grow(self, mut x: T)
+        needs Alloc
+}
+
+impl Grows<Vec<usize>> for By {
+    fn grow(self, mut x: Vec<usize>)
+        needs Alloc
+    {
+        for i in 0..9000usize { x.push(i) }
+    }
+}
+
+fn by_any<T>(by: any Grows<T>, mut x: T)
+    needs Alloc
+{
+    by.grow(mut x)
+}
+
+fn by_a_callback<T>(by: fn() -> any Grows<T>, mut x: T)
+    needs Alloc
+{
+    by().grow(mut x)
+}
+
+fn by_the_service<T>(mut x: T)
+    needs Alloc, Grown<T>
+{
+    Grown<T>.grow(mut x)
+}
+
+fn main()
+    needs Out
+{
+    var space = [0u8; 1600000]
+    provide Alloc = Fixed { buffer: mut space }
+    let h = By { n: 1 }
+    provide Grown<Vec<usize>> = By { n: 1 }
+    var a: Vec<usize> = Vec.with_capacity(5000)
+    var v: Vec<usize> = Vec.with_capacity(5000)
+    var c: Vec<usize> = Vec.with_capacity(5000)
+    for i in 0..5000usize { a.push(81985529216486895); v.push(i); c.push(7) }
+    { provide Alloc = Heap {}; Grown<Vec<usize>>.grow(mut v) }
+    { provide Alloc = Heap {}; by_the_service(mut v) }
+    { provide Alloc = Heap {}; by_any(h, mut v) }
+    { provide Alloc = Heap {}; by_a_callback(|| { let a: any Grows<Vec<usize>> = h; a }, mut v) }
+    var bad = 0usize
+    for x in c { if x != 7 { bad += 1 } }
+    Out.println("{bad} numbers beside it have changed")
+}

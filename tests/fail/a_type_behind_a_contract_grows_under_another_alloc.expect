@@ -1,0 +1,84 @@
+error[E0519]: `grow` may grow or free the memory of `v`, but it is from another `Alloc`
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:60:59
+   |
+53 |     provide Alloc = Fixed { buffer: mut space }
+   |                     --------------------------- the memory is from here
+...
+60 |     { provide Alloc = Heap {}; Grown<Vec<usize>>.grow(mut v) }
+   |                       -------                             ^
+   |                       |
+   |                       the current `Alloc`
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:61:51
+   |
+60 |     { provide Alloc = Heap {}; Grown<Vec<usize>>.grow(mut v) }
+   |                       -------  ----------------------------- `the block's memory` ends with this block
+   |                       |
+   |                       the memory belongs to this `provide` block
+61 |     { provide Alloc = Heap {}; by_the_service(mut v) }
+   |                                                   ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `by_the_service` may grow or free the memory of `v`, but it is from another `Alloc`
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:61:51
+   |
+53 |     provide Alloc = Fixed { buffer: mut space }
+   |                     --------------------------- the memory is from here
+...
+61 |     { provide Alloc = Heap {}; by_the_service(mut v) }
+   |                       -------                     ^
+   |                       |
+   |                       the current `Alloc`
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:62:46
+   |
+60 |     { provide Alloc = Heap {}; Grown<Vec<usize>>.grow(mut v) }
+   |                       -------  ----------------------------- `the block's memory` ends with this block
+   |                       |
+   |                       the memory belongs to this `provide` block
+61 |     { provide Alloc = Heap {}; by_the_service(mut v) }
+62 |     { provide Alloc = Heap {}; by_any(h, mut v) }
+   |                                              ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `by_any` may grow or free the memory of `v`, but it is from another `Alloc`
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:62:46
+   |
+53 |     provide Alloc = Fixed { buffer: mut space }
+   |                     --------------------------- the memory is from here
+...
+62 |     { provide Alloc = Heap {}; by_any(h, mut v) }
+   |                       -------                ^
+   |                       |
+   |                       the current `Alloc`
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:63:94
+   |
+60 |     { provide Alloc = Heap {}; Grown<Vec<usize>>.grow(mut v) }
+   |                       -------  ----------------------------- `the block's memory` ends with this block
+   |                       |
+   |                       the memory belongs to this `provide` block
+...
+63 |     { provide Alloc = Heap {}; by_a_callback(|| { let a: any Grows<Vec<usize>> = h; a }, mut v) }
+   |                                                                                              ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `by_a_callback` may grow or free the memory of `v`, but it is from another `Alloc`
+  --> tests/fail/a_type_behind_a_contract_grows_under_another_alloc.dream:63:94
+   |
+53 |     provide Alloc = Fixed { buffer: mut space }
+   |                     --------------------------- the memory is from here
+...
+63 |     { provide Alloc = Heap {}; by_a_callback(|| { let a: any Grows<Vec<usize>> = h; a }, mut v) }
+   |                       -------                                                                ^
+   |                       |
+   |                       the current `Alloc`
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+7 errors; `dream explain E0519` tells more
