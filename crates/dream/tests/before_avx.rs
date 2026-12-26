@@ -87,7 +87,7 @@ fn programs_to_debug_run_before_avx() {
 #[test]
 fn std_runs_before_avx() {
     let modules = ["std", "tests/std", "tests/heaps", "packages", "tests/packages"].into_iter().flat_map(|d| cases(d, "dream", false)).collect();
-    run_before_avx("std before AVX", modules, "--release");
+    run_before_avx("std before AVX", once_per_circle(modules, 1), "--release");
 }
 
 #[test]

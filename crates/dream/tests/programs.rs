@@ -172,7 +172,7 @@ fn programs_and_std_run_on(machine: &Emulated) {
     let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
     let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
     let modules = ["std", "tests/std", "tests/heaps", "packages", "tests/packages"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
-    let jobs: Vec<PathBuf> = modules.chain(programs).collect();
+    let jobs: Vec<PathBuf> = once_per_circle(modules.collect(), 1).into_iter().chain(programs).collect();
     summarize(&format!("programs for{name}"), &jobs, |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
         let expected = std::fs::read_to_string(path.with_extension("expect")).map(|text| Expectation::parse(&text));
@@ -299,14 +299,14 @@ fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
     let modules = ["std", "tests/std", "tests/heaps", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
-    summarize("modules of std", &modules, tests_pass);
+    summarize("modules of std", &once_per_circle(modules, 1), tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
 }
 
 #[test]
 fn std_is_built_for_freebsd() {
     let modules = ["std", "tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
-    summarize("modules of std for FreeBSD", &modules, |path| {
+    summarize("modules of std for FreeBSD", &once_per_circle(modules, 1), |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
         let output = scratch().join(format!("{}-freebsd", relative.replace('/', "-")));
         let built = compiler(&["test", "--no-run", "--debug", "--target=x86_64-freebsd", relative, "-o", output.to_str().unwrap()]);
@@ -337,7 +337,7 @@ fn example_tests() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
     let is_run_by_its_program = |path: &PathBuf| belongs_to_a_program(path) && path.ancestors().skip(1).map(|d| d.join("main.dream")).any(|main| main.exists() && has_tests(&main));
     let modules: Vec<PathBuf> = cases("examples", "dream", false).into_iter().filter(has_tests).filter(|p| !is_run_by_its_program(p)).collect();
-    summarize("examples with tests", &modules, tests_pass);
+    summarize("examples with tests", &once_per_circle(modules, 1), tests_pass);
 }
 
 #[test]

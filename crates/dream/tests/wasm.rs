@@ -128,7 +128,7 @@ fn programs_run_on_wasm() {
 fn modules_with_tests_pass_on_wasm() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
     let modules = ["std", "tests/std", "packages", "tests/packages", "examples"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect::<Vec<_>>();
-    agree_on_what_is_refused("tests/wasm/tests.expect", "modules with tests", &modules, tests_run);
+    agree_on_what_is_refused("tests/wasm/tests.expect", "modules with tests", &once_per_circle(modules, if ways(0).len() > 1 { 1 } else { WAYS.len() }), tests_run);
 }
 
 #[test]

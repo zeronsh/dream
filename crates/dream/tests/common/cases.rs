@@ -208,6 +208,45 @@ pub fn summarize(what: &str, cases: &[PathBuf], check: impl Fn(&Path) -> Verdict
     assert!(failures.is_empty(), "{} of {} {what} failed\n\n{}", failures.len(), cases.len(), failures.join("\n\n"));
 }
 
+fn used_by(module: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(module).unwrap();
+    let names = text.lines().filter_map(|l| l.strip_prefix("use ")).filter(|n| !n.starts_with("std."));
+    let found = names.filter_map(|name| {
+        let name = name.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '.').next()?.trim_end_matches('.');
+        let ends = name.match_indices('.').map(|m| m.0).chain([name.len()]).collect::<Vec<_>>();
+        module.ancestors().skip(1).take_while(|d| *d != repository()).find_map(|d| ends.iter().rev().map(|end| d.join(name[..*end].replace('.', "/") + ".dream")).find(|p| p.is_file()))
+    });
+    found.collect()
+}
+
+pub fn once_per_circle(modules: Vec<PathBuf>, most: usize) -> Vec<PathBuf> {
+    if std::env::var_os("DREAM_TEST").is_some() {
+        return modules;
+    }
+    let mut uses: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    let mut reached: BTreeMap<&PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    let std = repository().join("std");
+    for module in modules.iter().filter(|m| !m.starts_with(&std)) {
+        let mut all = vec![module.clone()];
+        let mut at = 0;
+        while at < all.len() {
+            let next = uses.entry(all[at].clone()).or_insert_with_key(|m| used_by(m)).clone();
+            next.into_iter().for_each(|n| if !all.contains(&n) { all.push(n) });
+            at += 1;
+        }
+        reached.insert(module, all);
+    }
+    let are_in_a_circle = |a: &PathBuf, b: &PathBuf| a == b || reached.get(a).is_some_and(|r| r.contains(b)) && reached.get(b).is_some_and(|r| r.contains(a));
+    let mut once: Vec<(&PathBuf, usize)> = vec![];
+    for module in &modules {
+        match once.iter_mut().find(|(first, _)| are_in_a_circle(first, module)) {
+            Some((_, times)) => *times += 1,
+            None => once.push((module, 1)),
+        }
+    }
+    once.into_iter().flat_map(|(m, times)| std::iter::repeat_n(m.clone(), times.min(most))).collect()
+}
+
 pub fn belongs_to_a_program(path: &Path) -> bool {
     path.file_name().unwrap() != "main.dream" && path.ancestors().skip(1).any(|d| d.join("main.dream").exists())
 }
