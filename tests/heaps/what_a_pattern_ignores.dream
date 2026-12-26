@@ -1,0 +1,687 @@
+struct Er { a: String }
+struct Two { a: String, b: String }
+struct Deep { t: Two, n: usize }
+enum Way { One(String), Both(String, Vec<String>), None }
+enum Fault { Text(String), Code(usize) }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn bad(n: usize) -> usize
+    needs Alloc
+    fails Er
+{
+    if n == 0 { return 1 }
+    fail Er { a: text(n) }
+}
+
+fn bad_text(n: usize) -> String
+    needs Alloc
+    fails Fault
+{
+    if n == 0 { return text(1) }
+    if n == 1 { fail Fault.Text(text(2)) }
+    fail Fault.Code(n)
+}
+
+fn both(n: usize) -> usize
+    needs Alloc
+    fails Er, Fault
+{
+    if n == 1 { return bad(1)? }
+    bad_text(n)?.len
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: text(n), b: text(n + 1) }
+}
+
+fn some(n: usize) -> Option<String>
+    needs Alloc
+{
+    if n == 0 { None } else { Some(text(n)) }
+}
+
+fn result(n: usize) -> Result<String, Er>
+    needs Alloc
+{
+    if n == 0 { Ok(text(1)) } else { Err(Er { a: text(n) }) }
+}
+
+fn way(n: usize) -> Way
+    needs Alloc
+{
+    match n {
+        0 => Way.None
+        1 => Way.One(text(1))
+        _ => Way.Both(text(2), [text(3), text(4)])
+    }
+}
+
+fn list(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var l: Vec<String> = []
+    for i in 0..n { l.push(text(i)) }
+    l
+}
+
+fn three(n: usize) -> Two
+    needs Alloc
+    fails Er, Fault, usize
+{
+    if n == 0 { return two(1) }
+    if n == 1 { fail 7 as usize }
+    let k = both(n - 1)?
+    two(k)
+}
+
+fn on(n: usize) -> usize
+    needs Alloc
+    fails Er, Fault, usize
+{
+    let t = three(n) catch {
+        Er { .. } => return 50
+        e => fail e
+    }
+    t.a.len
+}
+
+struct Wrapped { why: Er, at: usize }
+
+impl From<Er> for Wrapped {
+    fn from(move e: Er) -> Wrapped { Wrapped { why: move e, at: 3 } }
+}
+
+fn wrapped(n: usize) -> usize
+    needs Alloc
+    fails Wrapped
+{
+    bad(n)?
+}
+
+fn look(from: [String], n: usize) -> usize
+    fails str
+{
+    if n < 2 { fail from[n].as_str() }
+    n
+}
+
+fn shown(e: Er) -> usize { e.a.len }
+
+fn generic<T, E>(f: once fn() -> T fails E, move other: T) -> T {
+    f() catch { _ => move other }
+}
+
+fn texts(n: usize) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield text(i) }
+}
+
+fn twos(n: usize) -> Iter<Two>
+    needs Alloc
+{
+    for i in 0..n { yield Two { a: text(i), b: text(i + 1) } }
+}
+
+fn maybe(n: usize) -> Iter<Option<String>>
+    needs Alloc
+{
+    for i in 0..n { yield if i % 2 == 0 { Some(text(i)) } else { None } }
+}
+
+fn results(n: usize) -> Iter<Result<String, Er>>
+    needs Alloc
+{
+    for i in 0..n { yield if i % 2 == 0 { Ok(text(i)) } else { Err(Er { a: text(i) }) } }
+}
+
+fn pairs(n: usize) -> Iter<(String, usize)>
+    needs Alloc
+{
+    for i in 0..n { yield (text(i), i) }
+}
+
+fn first(move l: Er, n: usize) -> usize
+    fails Er
+{
+    if n > 0 { fail move l }
+    lost(move l)
+}
+
+fn lost(move l: Er) -> usize { l.a.len }
+fn ignored(move l: Er, n: usize) -> usize { first(move l, n) catch { _ => 0 } }
+fn ignored_else(move l: Er, n: usize) -> usize { first(move l, n) else { 0 } }
+fn named(move l: Er, n: usize) -> usize { first(move l, n) catch { _e => 0 } }
+
+fn always(move l: Er) -> usize
+    fails Er
+{
+    fail move l
+}
+
+fn always_ignored(move l: Er) -> usize { always(move l) catch { _ => 0 } }
+fn always_else(move l: Er) -> usize { always(move l) else { 0 } }
+fn always_named(move l: Er) -> usize { always(move l) catch { _e => 0 } }
+fn back(move t: Two) -> Two { move t }
+
+fn part_of_what_came(move t: Two) -> String {
+    let Two { a, .. } = back(move t)
+    a
+}
+
+fn whole_that_came(move t: Two) -> usize {
+    let _ = back(move t)
+    3
+}
+
+fn opt(move t: Two) -> Option<Two> { Some(move t) }
+fn asked_whether(move t: Two) -> usize { if opt(move t) is Some(_) { 1 } else { 2 } }
+
+fn matched(move t: Two) -> usize {
+    match opt(move t) {
+        Some(_) => 1
+        None => 2
+    }
+}
+
+fn counted(move t: [Two; 2]) -> usize {
+    var n = 0
+    for _ in move t { n += 1 }
+    n
+}
+
+fn items(move l: Vec<Two>) -> Iter<Two> { for x in move l { yield move x } }
+
+fn counted_items(move l: Vec<Two>) -> usize {
+    var n = 0
+    for _ in items(move l) { n += 1 }
+    n
+}
+
+fn er(n: usize) -> Er
+    needs Alloc
+{
+    Er { a: text(n) }
+}
+
+test "catch ignores" {
+    provide Alloc = Heap {}
+    expect (bad(5) catch { _ => 0 }) == 0
+    expect (bad(0) catch { _ => 0 }) == 1
+}
+
+test "catch names" {
+    provide Alloc = Heap {}
+    expect (bad(5) catch { _e => 0 }) == 0
+}
+
+test "catch ignores, a text comes" {
+    provide Alloc = Heap {}
+    let a = bad_text(1) catch { _ => text(7) }
+    let b = bad_text(2) catch { _ => text(7) }
+    let c = bad_text(0) catch { _ => text(7) }
+    expect a.len + b.len + c.len == 69
+}
+
+test "catch by variant" {
+    provide Alloc = Heap {}
+    let a = bad_text(1) catch {
+        Text(_) => text(7)
+        Code(_) => text(8)
+    }
+    let b = bad_text(1) catch {
+        Code(n) => text(n)
+        _ => text(8)
+    }
+    expect a.len + b.len == 46
+}
+
+test "catch of several" {
+    provide Alloc = Heap {}
+    let a = both(1) catch { _ => 0 }
+    let b = both(1) catch {
+        Er { a: _ } => 5
+        _ => 0
+    }
+    let c = both(2) catch { _ => 0 }
+    expect a + b + c <= 5
+}
+
+test "catch that leaves" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..3 {
+        n += bad(i) catch { _ => continue }
+    }
+    for i in 0..3 {
+        n += bad(i) catch { _ => break }
+    }
+    expect n == 2
+}
+
+test "else" {
+    provide Alloc = Heap {}
+    let a = bad(1) else { 7 }
+    expect a == 7
+}
+
+test "match a result" {
+    provide Alloc = Heap {}
+    let a = match result(1) {
+        Ok(_) => 1
+        Err(_) => 2
+    }
+    let b = match result(0) {
+        Ok(_) => 1
+        Err(_) => 2
+    }
+    let c = match result(0) {
+        Err(_) => 1
+        _ => 2
+    }
+    expect a + b + c == 5
+}
+
+test "is" {
+    provide Alloc = Heap {}
+    expect result(1) is Err(_)
+    expect result(0) is Ok(_)
+    expect some(1) is Some(_)
+    if result(1) is Err(_) { expect true }
+    expect !(result(1) is Ok(_))
+}
+
+test "while is" {
+    provide Alloc = Heap {}
+    var n = 0
+    while some(3 - n) is Some(_) { n += 1 }
+    expect n == 3
+}
+
+test "match an option" {
+    provide Alloc = Heap {}
+    let a = match some(1) {
+        Some(_) => 1
+        None => 2
+    }
+    let b = match some(1) {
+        None => 2
+        _ => 1
+    }
+    expect a + b == 2
+}
+
+test "match an enum" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..3 {
+        n += match way(i) {
+            Both(_, l) => l.len
+            One(_) => 10
+            _ => 100
+        }
+        n += match way(i) {
+            Both(a, _) => a.len
+            _ => 0
+        }
+    }
+    expect n == 135
+}
+
+test "let ignores" {
+    provide Alloc = Heap {}
+    let _ = two(1)
+    let _ = some(1)
+    let _ = result(1)
+    let _ = list(3)
+    let _ = (text(1), text(2))
+    expect true
+}
+
+test "let takes apart" {
+    provide Alloc = Heap {}
+    let Two { a, .. } = two(1)
+    let Two { b, a: _ } = two(1)
+    let (x, _) = (text(1), text(2))
+    let (_, _) = (text(1), text(2))
+    let Deep { t: Two { a: c, .. }, .. } = Deep { t: two(1), n: 5 }
+    expect a.len + b.len + x.len + c.len == 92
+}
+
+test "let else" {
+    provide Alloc = Heap {}
+    let Some(_) = some(1) else { return }
+    let Ok(a) = result(0) else { return }
+    let Ok(_) = result(1) else { return }
+    expect a.len == 0
+}
+
+test "for ignores" {
+    provide Alloc = Heap {}
+    var n = 0
+    for _ in list(3) { n += 1 }
+    for (i, _) in list(3).iter().enumerate() { n += i }
+    for Two { a, .. } in [two(1), two(2)] { n += a.len }
+    let l = list(3)
+    for _ in l { n += 1 }
+    for _ in move l { n += 1 }
+    expect n == 58
+}
+
+test "assigned" {
+    provide Alloc = Heap {}
+    var a = text(1)
+    a = bad_text(1) catch { _ => text(3) }
+    a = match result(1) {
+        Ok(s) => s.clone()
+        Err(_) => text(4)
+    }
+    expect a.len == 23
+}
+
+test "in a match of a pair" {
+    provide Alloc = Heap {}
+    let n = match (some(1), result(1)) {
+        (Some(_), Err(_)) => 1
+        (_, Ok(_)) => 2
+        _ => 3
+    }
+    expect n == 1
+}
+
+test "guards" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..3 {
+        n += match some(i) {
+            Some(s) if s.len > 100 => 1
+            Some(_) if i == 1 => 2
+            Some(_) => 3
+            None => 4
+        }
+    }
+    expect n == 9
+}
+
+test "statement" {
+    provide Alloc = Heap {}
+    match some(1) {
+        Some(_) => {}
+        None => {}
+    }
+    _ = some(2)
+    expect true
+}
+
+test "one of several with a name" {
+    provide Alloc = Heap {}
+    let a = both(1) catch { _e => 0 }
+    let b = three(2) catch { _e => two(3) }
+    let c = three(1) catch { _e => two(3) }
+    let d = three(3) catch {
+        Er { a } => two(a.len)
+        Text(_) => two(5)
+        _ => two(6)
+    }
+    expect a + b.a.len + c.b.len + d.a.len == 69
+}
+
+test "one goes on" {
+    provide Alloc = Heap {}
+    var n = 0
+    for i in 0..5 {
+        n += on(i) catch {
+            Er { a } => a.len
+            _ => 1
+        }
+    }
+    expect n > 0
+}
+
+test "an error in another" {
+    provide Alloc = Heap {}
+    let a = wrapped(4) catch { _ => 1 }
+    let b = wrapped(4) catch { e => e.at + shown(e.why) }
+    let c = wrapped(4) catch { Wrapped { at, .. } => at }
+    expect a + b + c == 30
+}
+
+test "a result that is taken apart" {
+    provide Alloc = Heap {}
+    let a = result(1) catch { _ => text(5) }
+    let b = result(1) catch { Er { a } => move a }
+    let c = result(0) catch { _ => text(5) }
+    let d = result(1) else { text(6) }
+    expect a.len + b.len + c.len + d.len == 92
+}
+
+test "an error that somebody else has" {
+    provide Alloc = Heap {}
+    let kept = [text(1), text(2)]
+    let a = look(kept, 1) catch { _ => 0 }
+    let b = look(kept, 1) catch { s => s.len }
+    expect a + b + kept[1].len == 46
+}
+
+test "a generator of texts" {
+    provide Alloc = Heap {}
+    var n = 0
+    for _ in texts(3) { n += 1 }
+    expect n == 3
+}
+
+test "a generator of structs" {
+    provide Alloc = Heap {}
+    var n = 0
+    for _ in twos(3) { n += 1 }
+    for Two { a, .. } in twos(3) { n += a.len }
+    expect n > 3
+}
+
+test "a generator of options" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in maybe(5) { if x is Some(_) { n += 1 } }
+    for x in maybe(5) {
+        match move x {
+            Some(_) => n += 1
+            None => {}
+        }
+    }
+    expect n == 6
+}
+
+test "a generator of results" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in results(5) {
+        let _ = move x catch { _ => continue }
+        n += 1
+    }
+    for x in results(5) { if x is Err(_) { n += 1 } }
+    for x in results(5) {
+        n += match move x {
+            Ok(s) => s.len
+            Err(_) => 0
+        }
+    }
+    expect n > 5
+}
+
+test "a generator of pairs" {
+    provide Alloc = Heap {}
+    var n = 0
+    for (_, i) in pairs(4) { n += i }
+    for (s, _) in pairs(4) { n += s.len }
+    expect n > 6
+}
+
+test "catch place" {
+    provide Alloc = Heap {}
+    let x = result(1)
+    let s = move x catch { _ => text(2) }
+    expect s.len > 1
+}
+
+test "catch place ok" {
+    provide Alloc = Heap {}
+    let x = result(0)
+    let s = move x catch { _ => text(2) }
+    expect s.len > 1
+}
+
+test "catch place named" {
+    provide Alloc = Heap {}
+    let x = result(1)
+    let s = move x catch { _e => text(2) }
+    expect s.len > 1
+}
+
+test "else place" {
+    provide Alloc = Heap {}
+    let x = result(1)
+    let s = move x else { text(2) }
+    expect s.len > 1
+}
+
+test "match place" {
+    provide Alloc = Heap {}
+    let x = result(1)
+    let s = match move x {
+        Ok(s) => move s
+        Err(_) => text(2)
+    }
+    expect s.len > 1
+}
+
+test "is place" {
+    provide Alloc = Heap {}
+    let x = result(1)
+    if move x is Ok(s) { expect s.len > 1 }
+}
+
+test "is place, some" {
+    provide Alloc = Heap {}
+    let x = some(1)
+    expect move x is Some(_)
+}
+
+test "let place" {
+    provide Alloc = Heap {}
+    let x = Two { a: text(1), b: text(2) }
+    let Two { a, .. } = move x
+    let y = (text(1), text(2))
+    let (_, b) = move y
+    expect a.len + b.len > 1
+}
+
+test "let place, whole" {
+    provide Alloc = Heap {}
+    let x = Two { a: text(1), b: text(2) }
+    let _ = move x
+    let y = text(1)
+    let _ = move y
+}
+
+test "let else of a place" {
+    provide Alloc = Heap {}
+    let x = some(1)
+    let Some(_) = move x else { return }
+    let y = result(1)
+    let Ok(_) = move y else { return }
+    expect false
+}
+
+test "field" {
+    provide Alloc = Heap {}
+    let x = (result(1), 3)
+    let s = move x.0 catch { _ => text(2) }
+    expect s.len > 1
+}
+
+test "place or not" {
+    provide Alloc = Heap {}
+    for i in 0..2 {
+        let x = result(1)
+        if i == 0 {
+            let s = move x catch { _ => text(2) }
+            expect s.len > 1
+        }
+    }
+}
+
+test "in a generic function" {
+    provide Alloc = Heap {}
+    expect generic(|| bad_text(1)?, text(9)).len == 23
+    expect generic(|| bad_text(0)?, text(9)).len == 23
+}
+
+test "ignored, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect ignored(er(1), 1) == 0
+    expect ignored(er(1), 0) > 0
+}
+
+test "ignored by else, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect ignored_else(er(1), 1) == 0
+    expect ignored_else(er(1), 0) > 0
+}
+
+test "named, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect named(er(1), 1) == 0
+    expect named(er(1), 0) > 0
+}
+
+test "always ignored, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect always_ignored(er(1)) == 0
+}
+
+test "always else, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect always_else(er(1)) == 0
+}
+
+test "always named, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect always_named(er(1)) == 0
+}
+
+test "part of what came, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect part_of_what_came(two(1)).len > 0
+}
+
+test "whole that came, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect whole_that_came(two(1)) == 3
+}
+
+test "asked whether, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect asked_whether(two(1)) == 1
+}
+
+test "matched, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect matched(two(1)) == 1
+}
+
+test "counted, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect counted([two(1), two(2)]) == 2
+}
+
+test "counted items, without `needs Alloc`" {
+    provide Alloc = Heap {}
+    expect counted_items([two(1), two(2)]) == 2
+}

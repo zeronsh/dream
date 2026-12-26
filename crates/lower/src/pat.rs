@@ -147,6 +147,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.collect(end, dst)
     }
 
+    pub fn error_of_case(&mut self, pat: PatId, ty: Ty, p: Place, l: Lay) -> (Place, Lay) {
+        match self.test_of(pat, l) {
+            Test::Variant(v) => self.variant_field(p, l, v, 0),
+            _ => {
+                let few = self.mono(ty);
+                let few = self.lay(few);
+                (self.narrow_errors(p, l, few), few)
+            }
+        }
+    }
+
     fn arm(&mut self, e: ExprId, dst: Option<Addr>) -> Place {
         let loose = self.loose.len();
         let r = self.eval(e, dst);
@@ -1137,14 +1148,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             PatKind::ErrorCase { ty, pat: s } if self.mono(ty) == l.ty => self.bind(s, p, l, moved, choices),
             PatKind::ErrorCase { ty, pat: s } => {
                 if !self.binds_nothing(s) {
-                    let (q, ql) = match self.test_of(pat, l) {
-                        Test::Variant(v) => self.variant_field(p, l, v, 0),
-                        _ => {
-                            let few = self.mono(ty);
-                            let few = self.lay(few);
-                            (self.narrow_errors(p, l, few), few)
-                        }
-                    };
+                    let (q, ql) = self.error_of_case(pat, ty, p, l);
                     self.bind(s, q, ql, moved, choices);
                 }
             }

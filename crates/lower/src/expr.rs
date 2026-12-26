@@ -567,7 +567,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let (vl, loose) = (self.lay_of(value), self.loose.len());
                 let p = self.eval(value, None);
-                let ours = !p.is_refilled() && !self.is_place(value) && self.is_left_to_us(value, vl, loose);
+                let ours = !p.is_refilled() && self.is_left_to_us(value, vl, loose);
                 let end = self.b.join(Self::merge_args(l));
                 let (ok, err) = (self.b.join(0), self.b.join(0));
                 self.switch_variant(p, vl, &[(0, ok)], Some(err));
@@ -585,15 +585,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let end = self.b.join(Self::merge_args(l));
                 let (join, scope) = self.push_catch(value);
-                let (el, _) = self.caught(scope);
+                let (el, sd) = self.caught(scope);
                 let (vl, loose) = (self.lay_of(value), self.loose.len());
                 let p = self.failing(value, if l.ty == Ty::UNIT { None } else { d }, scope);
                 self.scopes.pop();
                 let ours = !p.is_refilled() && self.is_left_to_us(value, vl, loose);
                 self.let_fall(value, p, vl, l, ours);
                 self.deliver_success(end, p, l, l, d);
-                self.b.seal(join);
-                if self.tells_all() {
+                let v = self.b.seal(join);
+                let error = sd.map_or(Place::Val(v), Place::Mem);
+                if self.b.dead() {
+                } else if !error.is_refilled() && self.fails_with_ours(value, el) {
+                    self.dispose_of(error, el);
+                } else if self.tells_all() {
                     self.tell_kept(body.exprs[value].span, "an error that is ignored here", el.ty);
                 }
                 let p = self.eval(block, d);
@@ -650,7 +654,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let d = self.error_dst(l, dst);
         let (vl, loose) = (self.lay_of(value), self.loose.len());
         let p = self.eval(value, None);
-        let ours = !p.is_refilled() && !self.is_place(value) && self.is_left_to_us(value, vl, loose);
+        let ours = !p.is_refilled() && self.is_left_to_us(value, vl, loose);
         let p = if ours { self.settle(p, vl) } else { p };
         let end = self.b.join(Self::merge_args(l));
         let (ok, bad) = (self.b.join(0), self.b.join(0));

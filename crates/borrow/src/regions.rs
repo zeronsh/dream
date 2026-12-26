@@ -116,6 +116,7 @@ pub struct Homes {
     lent_from: FxHashMap<u32, Option<Whose>>,
     replaced: FxHashMap<u32, Option<Whose>>,
     unnamed: FxHashMap<u32, Option<Whose>>,
+    caught: FxHashMap<u32, (Ty, bool)>,
     given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
@@ -144,6 +145,12 @@ impl Homes {
     }
     pub fn whose_made(&self, e: ExprId) -> Option<Whose> {
         self.unnamed.get(&e.0).copied().flatten()
+    }
+    pub fn fails_with_ours(&self, call: ExprId) -> bool {
+        self.caught.get(&call.0).is_some_and(|x| x.1)
+    }
+    pub fn caught(&self) -> impl Iterator<Item = (ExprId, Ty)> + '_ {
+        self.caught.iter().filter(|x| x.1.1).map(|(e, x)| (ExprId(*e), x.0))
     }
     pub fn whose_captured(&self, c: ClosureId, l: LocalId) -> Option<Whose> {
         self.captured.get(&(c.0, l.0)).copied().flatten()
@@ -245,6 +252,10 @@ impl Checker<'_> {
         if !ours {
             homes.foreign.insert(e.0 as usize);
         }
+    }
+    pub fn note_caught(&mut self, call: ExprId, what: Ty, home: Set) {
+        let ours = self.is_home(home);
+        self.homes.as_mut().unwrap().caught.entry(call.0).or_insert((what, ours)).1 &= ours;
     }
     pub fn note_lending(&mut self, e: ExprId, is_lent: bool) {
         let homes = self.homes.as_mut().unwrap();

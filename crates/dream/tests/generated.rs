@@ -92,3 +92,8 @@ fn every_kind_of_value_does_in_generic_and_in_written_out_code_what_its_model_do
 fn closures_that_take_and_fill_again_give_what_their_model_gives() {
     model("refilled", 8);
 }
+
+#[test]
+fn what_patterns_ignore_goes_back() {
+    model("ignored", 8);
+}

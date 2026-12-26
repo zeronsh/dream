@@ -126,6 +126,7 @@ impl Cx<'_> {
         let owns = |e: ExprId| e.is_some() && may_own(b.exprs[e].ty);
         let is_let_go = |x: &Expr| match x.kind {
             ExprKind::Assign { place, .. } => owns(place),
+            ExprKind::Catch { value, .. } | ExprKind::ElseFail { value, .. } => matches!(b.exprs[value].kind, ExprKind::Call { fails, .. } if may_own(fails)),
             ExprKind::Match { scrut, .. } | ExprKind::Is(scrut, ..) => owns(scrut),
             ExprKind::For { iter, .. } => owns(iter),
             ExprKind::Call { callee: Callee::Fn { .. } | Callee::Trait { .. }, args, .. } => may_own(x.ty) || b.args[args].iter().any(|a| a.mode != Mode::Read && owns(a.value)),
@@ -184,6 +185,7 @@ impl Cx<'_> {
             }
         }
         found.values.append(&mut replaced);
+        found.values.extend(homes.caught().filter(|x| !known.is_some_and(|h| h.fails_with_ours(x.0))).map(|x| x.1));
         found.values.sort_unstable();
         found.values.dedup();
         found

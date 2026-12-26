@@ -260,6 +260,9 @@ impl<'a> Checker<'a> {
                 }
                 self.check_kept(value, self.ty(value), x.ty);
                 let returns = std::mem::replace(&mut self.reach, self.raised);
+                if self.homes.is_some() && self.reach {
+                    self.note_caught(value, self.errors_of(value), err.home);
+                }
                 self.recover(value, ok, err, arms, returns)
             }
             ExprKind::CatchResult { value, arms } => {
@@ -271,12 +274,15 @@ impl<'a> Checker<'a> {
             }
             ExprKind::ElseFail { value, block } => {
                 self.check_errors_are_here(value, "else", x.span);
-                let (ok, _) = self.fallible(value);
+                let (ok, err) = self.fallible(value);
                 if self.homes.is_some() && self.reach {
                     self.note_made(value, ok.home);
                 }
                 self.check_kept(value, self.ty(value), x.ty);
                 let returns = std::mem::replace(&mut self.reach, self.raised);
+                if self.homes.is_some() && self.reach {
+                    self.note_caught(value, self.errors_of(value), err.home);
+                }
                 self.check_kept(value, self.errors_of(value), Ty::UNIT);
                 self.otherwise(ok, block, returns)
             }

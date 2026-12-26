@@ -1178,6 +1178,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         within(b, e, &mut |x| nodes.push(x));
         let mine = bound_in(b, e);
         let is_from_outside = |x: ExprId| scan::root_local(b, x).is_some_and(|l| !mine.contains(l.0 as usize));
+        let is_caught_here = |x: (ExprId, Ty)| nodes.contains(&x.0) && !inside.fails_with_ours(x.0);
+        if outside.caught().filter(|x| is_caught_here(*x)).any(|x| cx.owns(self.mono(x.1)) != Owns::Nothing) {
+            return true;
+        }
         for x in nodes {
             if outside.lends_the_alloc_of(x) != inside.lends_the_alloc_of(x) || outside.whose_made(x).is_some() && outside.whose_made(x) != inside.whose_made(x) && cx.owns(self.type_of(x)) != Owns::Nothing || outside.whose_replaced(x) != inside.whose_replaced(x) && cx.owns(self.type_of(replaced(b, x))) != Owns::Nothing {
                 return true;

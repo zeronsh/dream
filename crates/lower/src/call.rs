@@ -1461,8 +1461,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let v = self.b.seal(join);
         if !self.b.dead() {
             let p = sd.map_or(Place::Val(v), Place::Mem);
-            self.ignores_errors = self.tells_all();
-            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled(), false);
+            let ours = !p.is_refilled() && self.fails_with_ours(value, sl);
+            self.ignores_errors = !ours && self.tells_all();
+            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled(), ours);
             self.deliver(end, r, l, d);
         }
         self.collect(end, d)

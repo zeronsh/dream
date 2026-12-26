@@ -402,6 +402,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn is_ours(&mut self, e: ExprId, lay: Lay) -> bool {
         self.frees_here() && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e))
     }
+    pub fn fails_with_ours(&mut self, call: ExprId, lay: Lay) -> bool {
+        self.frees_here() && !self.is_seen_by_a_pointer(call) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.fails_with_ours(call))
+    }
     pub fn open_branches(&mut self, e: ExprId) -> Option<(Until, usize)> {
         let info = self.frames[self.fr].info;
         let (until, made) = info.loose_in_branches.get(&e).filter(|x| self.frees_here() && self.lasts_less(x.0))?;
@@ -592,6 +595,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 for i in 0..l.variant(variant).fields.len() as u32 {
                     inner.push((named(fields, i), self.variant_field(p, l, variant, i)));
                 }
+            }
+            PatKind::ErrorCase { ty, pat: s } => {
+                let (p, l) = if self.mono(ty) == l.ty { (p, l) } else { self.error_of_case(pat, ty, p, l) };
+                inner.push((Some(s), (p, l)));
             }
             PatKind::Or(alts) => {
                 let alts = &b.pat_lists[alts];
@@ -859,6 +866,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match lay.ty.kind() {
             TyKind::Any(_) | TyKind::Fn(_) => self.hand_to(lang.dispose_apart, intern_tys(&[lay.ty]), place, lay),
             TyKind::Tuple(_) => self.dispose_fields(place, lay),
+            TyKind::ErrorSet(_) => self.dispose_variants(place, lay),
             TyKind::Array(x, n) => {
                 let slice = self.lay(Ty::slice(x));
                 let Place::Mem(at) = self.settle(place, lay) else { return };
