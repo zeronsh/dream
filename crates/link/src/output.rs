@@ -120,8 +120,9 @@ fn write(path: &Path, image: &[u8], taken: Taken, in_place: bool) -> Result<Opti
         match found {
             Ok(_) if A_RUNNING_PROGRAM_CAN_BE_REPLACED => return replace(path, image).map(Some),
             Ok(_) => {
+                let made = make_way(path);
                 drop(held);
-                match make_way(path) {
+                match made {
                     Err(e) if is_leaving(&e) => continue,
                     Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
                     _ => {}

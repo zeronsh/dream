@@ -141,6 +141,43 @@ fn a_device_takes_any_program() {
     }
 }
 
+#[test]
+fn a_program_that_is_held_stays_in_its_place_whoever_writes_another_there() {
+    const WRITERS: usize = 8;
+    const ROUNDS: usize = 200;
+    let dir = std::env::temp_dir().join(format!("dream-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let place = dir.join("named.exe");
+    let (held, moved) = (AtomicU32::new(0), AtomicU32::new(0));
+    std::thread::scope(|s| {
+        for writer in 0..WRITERS {
+            let (dir, place, held, moved) = (&dir, &place, &held, &moved);
+            s.spawn(move || {
+                let other_name = dir.join(format!("other{writer}"));
+                for round in 0..ROUNDS {
+                    let image = format!("{writer} {round}");
+                    let written = write_executable(place, image.as_bytes()).unwrap();
+                    let Ok(file) = std::fs::File::open(place) else { continue };
+                    let inode = |f: std::io::Result<dream_base::system::Facts>| f.ok().map(|f| f.inode);
+                    if file.try_lock_shared().is_err() || inode(dream_base::system::Facts::of_file(&file)) != Some(written.inode) || !std::fs::read(place).is_ok_and(|b| b == image.as_bytes()) {
+                        continue;
+                    }
+                    held.fetch_add(1, Ordering::Relaxed);
+                    let _ = std::fs::remove_file(&other_name);
+                    let is_there = std::fs::hard_link(place, &other_name).is_ok() && (0..20).all(|_| {
+                        std::thread::yield_now();
+                        inode(dream_base::system::Facts::of(place)) == Some(written.inode)
+                    });
+                    moved.fetch_add(!is_there as u32, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(held.into_inner() > 0);
+    assert_eq!(moved.into_inner(), 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn special_files_are_never_removed() {
