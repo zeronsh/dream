@@ -1,0 +1,100 @@
+use std.cores.Cores
+use std.lock.Lock
+use std.process.Proc
+use std.thread.threads
+
+const MB: usize = 1 << 20
+
+struct Work { name: String, parts: Vec<Vec<u8>>, last: String? }
+
+fn work(n: usize) -> Work
+    needs Alloc
+{
+    var parts: Vec<Vec<u8>> = []
+    for i in 0..64 { parts.push([(n + i) as u8; 3000 + i * 40]) }
+    Work { name: "work {n}", move parts, last: Some("part {n + 63}") }
+}
+
+fn is_whole(w: Work, n: usize) -> bool
+    needs Alloc
+{
+    let parts = w.parts.iter().enumerate().all(|(i, p)| {
+        p.len == 3000 + i * 40 && p.iter().all(|b| b == (n + i) as u8)
+    })
+    parts && w.name == "work {n}" && w.last == Some("part {n + 63}")
+}
+
+fn grown(before: u64) -> usize
+    needs Proc
+{
+    (Proc.memory() -| before) as usize
+}
+
+test "lists in lists that die in a turn are given back to a shared arena" {
+    provide Alloc = SharedArena.new()
+    let before = Proc.memory()
+    for n in 0..500 { expect is_whole(work(n), n) }
+    expect grown(before) < 16 * MB
+}
+
+test "what replaces a work and what is taken out of a list gives the old one back" {
+    provide Alloc = SharedArena.new()
+    let before = Proc.memory()
+    var kept = work(0)
+    var row: Vec<Work> = []
+    for n in 1..300 {
+        kept = work(n)
+        row.push(work(n + 1))
+        if row.len > 4 { expect is_whole(row.remove(0), n - 3) }
+    }
+    expect is_whole(kept, 299)
+    expect grown(before) < 16 * MB
+}
+
+test "works that threads hand on are given back by who has them last" {
+    provide Alloc = SharedArena.new()
+    let before = Proc.memory()
+    let waiting: Lock<Vec<(usize, Work)>> = Lock.new([])
+    let seen = Lock.new(0usize)
+    threads(|mut all| {
+        for me in 0..2 {
+            all.start(|| {
+                for n in 0..200 {
+                    let made = work(n + me)
+                    waiting.change_when(|w| w.len < 8, |mut w| w.push((n + me, move made)))
+                }
+            })
+            all.start(|| {
+                for _ in 0..200 {
+                    let taken = waiting.change_when(|w| w.len > 0, |mut w| w.pop())
+                    if taken is Some((n, w)) && is_whole(w, n) { seen.change(|mut s| { s += 1 }) }
+                }
+            })
+        }
+    })
+    expect seen.change(|mut s| s) == 400
+    expect grown(before) < 32 * MB
+}
+
+test "answers of parallel work are given back when their list dies" {
+    provide Alloc = SharedArena.new()
+    let before = Proc.memory()
+    let numbers: Vec<usize> = (0..32usize).iter().collect()
+    for _ in 0..30 {
+        let all = numbers.par_map(|n| work(n))
+        expect all.iter().enumerate().all(|(n, w)| is_whole(w, n))
+    }
+    expect grown(before) < 48 * MB
+}
+
+test "tasks of many cores give back what they made" {
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    let before = Proc.memory()
+    Io.each((0..600usize).iter(), 16) |n| {
+        let made = work(n)
+        Io.yield()?
+        expect is_whole(made, n)
+    }?
+    expect grown(before) < 48 * MB
+}

@@ -1416,7 +1416,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.alloc_of_env().1
     }
     pub fn gives_back(&self) -> bool {
-        self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
+        self.current_alloc().is_some_and(|record| self.cx.is_own_arena(record))
     }
     fn gives_back_what(&self, is_made_here: bool) -> bool {
         self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.alloc_takes_back())

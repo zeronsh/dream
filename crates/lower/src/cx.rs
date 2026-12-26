@@ -246,6 +246,7 @@ pub struct Cx<'a> {
     has_heaps: std::sync::OnceLock<bool>,
     pub(crate) outgrown: std::sync::atomic::AtomicBool,
     pub(crate) parted: std::sync::atomic::AtomicBool,
+    keepers: std::sync::OnceLock<Option<DefId>>,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -450,6 +451,7 @@ impl<'a> Cx<'a> {
             has_heaps: std::sync::OnceLock::new(),
             outgrown: Default::default(),
             parted: Default::default(),
+            keepers: std::sync::OnceLock::new(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -1166,16 +1168,28 @@ impl<'a> Cx<'a> {
         let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));
         (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
     }
+    fn provides(&self, keeper: DefId) -> bool {
+        self.p.bodies.iter_enumerated().filter(|(d, _)| !self.p.is_std(*d)).filter_map(|b| b.1.as_ref()).any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == keeper))))
+    }
     pub fn provides_heaps(&self) -> bool {
-        *self.has_heaps.get_or_init(|| self.p.bodies.iter_enumerated().filter(|(d, _)| !self.p.is_std(*d)).filter_map(|b| b.1.as_ref()).any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
+        *self.has_heaps.get_or_init(|| self.provides(self.lang.heap))
+    }
+    pub fn takes_whole_values_back(&self) -> Option<DefId> {
+        *self.keepers.get_or_init(|| {
+            let begins_with_it = self.p.main.is_some_and(|m| self.p.sig(m).shared.contains(&self.alloc_service()));
+            if self.provides_heaps() { Some(self.lang.heap) } else { (begins_with_it || self.provides(self.lang.shared_arena)).then_some(self.lang.shared_arena) }
+        })
     }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)
     }
     pub fn takes_single_values_back(&self, record: Ty) -> bool {
         let Some(d) = self.allocator(record) else { return false };
-        if d == self.lang.heap || self.is_arena(record) {
-            return d == self.lang.heap;
+        if d == self.lang.arena {
+            return false;
+        }
+        if d == self.lang.heap || d == self.lang.shared_arena {
+            return true;
         }
         let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { return false };
         let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));

@@ -289,7 +289,7 @@ pub struct Fx<'a, 'c> {
     pub jumping: bool,
     pub lending: bool,
     pub lent: Vec<(usize, ExprId)>,
-    pub texts: Vec<(usize, ExprId)>,
+    pub texts: Vec<(usize, ExprId, dream_base::Symbol)>,
     pub takes_apart: Option<(usize, ExprId)>,
     pub is_apart: bool,
     pub ending: bool,

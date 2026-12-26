@@ -1,0 +1,8 @@
+$ check --leaks stays_in_a_shared_arena.dream
+stays_in_a_shared_arena.dream:6:19: warning W0526: the memory of this text is not given back to the `SharedArena` before that ends
+1 warning
+--- exit status 0
+$ run stays_in_a_shared_arena.dream
+--- output
+24
+--- exit status 0

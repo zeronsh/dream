@@ -1,0 +1,19 @@
+struct Note { title: str, lines: Vec<String> }
+
+fn titled(n: u32) -> Note
+    needs Alloc
+{
+    Note { title: "note {n}", lines: ["{n}", "{n + 1}"] }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    var letters = 0usize
+    for n in 0..3u32 {
+        let note = titled(n)
+        letters += note.title.len + note.lines.len
+    }
+    Out.println("{letters}")
+}

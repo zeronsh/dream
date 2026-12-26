@@ -5,7 +5,7 @@ use crate::layout::Lay;
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
-use dream_base::{Diag, Span};
+use dream_base::{Diag, Span, Symbol};
 use dream_ir::{Global, Inst, Mem, Value};
 use dream_thir::*;
 
@@ -82,9 +82,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match self.cx.opts.tells_leaks {
             Told::Nothing => false,
             Told::WhatStays if self.cx.opts.heap == OwnHeap::Always && !self.cx.provides_heaps() => false,
-            Told::WhatStays => self.cx.opts.returning != Returning::Never && self.alloc_of_std_takes_back(),
+            Told::WhatStays => self.cx.opts.returning != Returning::Never && self.alloc_of_std_takes_back() && self.current_alloc().and_then(|record| self.cx.allocator(record)) != Some(self.cx.lang.shared_arena),
             Told::WhatMayStay => true,
         }
+    }
+    fn keeper(&self) -> Symbol {
+        let known = self.current_alloc().map_or_else(|| self.cx.takes_whole_values_back(), |record| self.cx.allocator(record));
+        self.cx.p.defs[known.filter(|d| *d == self.cx.lang.shared_arena).unwrap_or(self.cx.lang.heap)].name
     }
     fn is_of_the_user(&self, d: DefId) -> bool {
         !self.cx.p.is_std(d) || self.cx.p.defs[d].kind == DefKind::Test || self.cx.bodies.body(d).is_some_and(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))))
@@ -103,14 +107,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let name = self.cx.p.defs[f.def].name;
         let why = match self.current_alloc() {
             Some(record) if !self.cx.takes_single_values_back(record) => return,
-            None if !self.cx.provides_heaps() => return,
+            None if self.cx.takes_whole_values_back().is_none() => return,
             None => format!("`{name}` has no allocator to give it back to: add `needs Alloc`"),
             Some(_) if f.info.yields > 0 => "what a generator holds is not followed".to_string(),
             Some(_) if !f.info.plain => format!("`{name}` uses raw pointers, and what they have seen is not given back by itself: call `free`"),
             Some(_) => "it is not certain here that nobody else has it".to_string(),
         };
         let ty = self.cx.p.ty_str(ty);
-        let head = format!("the memory of {what}, a `{ty}`, is not given back to the `Heap` before that ends");
+        let head = format!("the memory of {what}, a `{ty}`, is not given back to the `{}` before that ends", self.keeper());
         crate::told::tell(Diag::warning("W0526", span, head).note(why));
     }
     pub fn tells_all(&self) -> bool {
@@ -124,7 +128,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn tell_not_lent(&mut self, call: ExprId, def: DefId, is_of_this_alloc: bool) {
         let is_heap = !is_of_this_alloc && self.an_outer_alloc_takes_back() || match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
-            None => self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
+            None => self.cx.takes_whole_values_back().is_some() && !self.may_be_lent_an_alloc(),
         };
         let ExprKind::Call { args, .. } = self.kind(call) else { return };
         let is_heap = is_heap && self.body().args[args].iter().any(|a| a.mode != Mode::Read && self.holds_memory(a.value));
@@ -132,7 +136,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !is_heap || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(f.def) {
             return;
         }
-        let head = format!("what `{}` drops here is not given back to the `Heap` before that ends", self.cx.p.defs[def].name);
+        let head = format!("what `{}` drops here is not given back to the `{}` before that ends", self.cx.p.defs[def].name, self.keeper());
         crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
     }
     fn holds_memory(&mut self, e: ExprId) -> bool {
@@ -211,9 +215,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.tells_leaks() || self.b.dead() || self.holds_nothing(ty) {
             return;
         }
-        let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));
+        let is_heap = self.current_alloc().map_or(self.cx.takes_whole_values_back().is_some(), |r| self.cx.takes_single_values_back(r));
         let Some(span) = self.maker().filter(|_| is_heap) else { return };
-        let head = "what this iterator holds is not given back to the `Heap` before that ends";
+        let head = format!("what this iterator holds is not given back to the `{}` before that ends", self.keeper());
         crate::told::tell(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));
     }
     pub fn tell_made_without_an_owner(&mut self, e: ExprId, def: DefId) {
@@ -223,7 +227,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ty = self.type_of(e);
         if self.cx.opts.tells_leaks == Told::WhatMayStay && self.makes_what_is_copied(def) && self.needs_alloc(def) {
             let shown = self.cx.p.ty_str(ty);
-            let head = format!("the memory of this `{shown}` is not given back to the `Heap` before that ends");
+            let head = format!("the memory of this `{shown}` is not given back to the `{}` before that ends", self.keeper());
             return crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(format!("a `{shown}` can be known elsewhere as well and stays until the allocator ends")));
         }
         let is_shown = self.cx.shows_what_it_does_not_own(ty, &mut vec![]);
@@ -232,7 +236,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let (name, shown) = (self.cx.p.defs[def].name, self.cx.p.ty_str(ty));
-        let head = format!("what `{name}` may make for this `{shown}` is not given back to the `Heap` before that ends");
+        let head = format!("what `{name}` may make for this `{shown}` is not given back to the `{}` before that ends", self.keeper());
         let note = if is_shown {
             "a `str` or a slice does not own what it shows: take a `String` or a `Vec` that does, or do this in an `Arena` that ends with it"
         } else {
@@ -244,12 +248,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if def != self.cx.lang.vec_free || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
-        let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));
+        let is_heap = self.current_alloc().map_or(self.cx.takes_whole_values_back().is_some(), |r| self.cx.takes_single_values_back(r));
         if !is_heap || self.is_never_owned(targs[0]) || self.holds_nothing(targs[0]) || !self.tells_all() && !self.is_only_filled(args[0].value) {
             return;
         }
         let (name, items) = (&self.cx.p.defs[def].name, self.cx.p.ty_str(targs[0]));
-        let head = format!("what the items of this list own, each a `{items}`, is not given back to the `Heap` before that ends");
+        let head = format!("what the items of this list own, each a `{items}`, is not given back to the `{}` before that ends", self.keeper());
         let note = format!("`{name}` gives back the list alone: without it both go back when the list dies");
         crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
     }
@@ -277,14 +281,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.loose_whole(e).is_some_and(|until| !self.lasts_less(until)) || info.loose_in_branches.values().any(ends_with_the_heap) {
             return;
         }
-        self.texts.push((self.fr, e));
+        self.texts.push((self.fr, e, self.keeper()));
     }
     pub fn note_owned_text(&mut self, e: ExprId) {
-        self.texts.retain(|x| *x != (self.fr, e));
+        self.texts.retain(|x| (x.0, x.1) != (self.fr, e));
     }
     pub fn tell_kept_texts(&mut self) {
-        for (frame, e) in std::mem::take(&mut self.texts) {
-            let head = "the memory of this text is not given back to the `Heap` before that ends";
+        for (frame, e, keeper) in std::mem::take(&mut self.texts) {
+            let head = format!("the memory of this text is not given back to the `{keeper}` before that ends");
             let span = self.frames[frame].body.exprs[e].span;
             crate::told::tell(Diag::warning("W0526", span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
         }
@@ -346,7 +350,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 && !self.is_only_shown(*l, 0)
             {
                 let (name, whole, part) = (local.name, self.cx.p.ty_str(ty), self.cx.p.ty_str(lasting));
-                let head = format!("the memory of `{name}`, a `{whole}`, is not given back to the `Heap` before that ends");
+                let head = format!("the memory of `{name}`, a `{whole}`, is not given back to the `{}` before that ends", self.keeper());
                 crate::told::tell(Diag::warning("W0526", local.span, head).note(format!("a `{part}` can be known elsewhere as well and stays until the allocator ends")));
             }
         }
@@ -357,7 +361,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !is_left || self.may_be_lent_an_alloc() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
-        let head = format!("the memory of a closure in `{}` is not given back to the `Heap` before that ends", local.name);
+        let head = format!("the memory of a closure in `{}` is not given back to the `{}` before that ends", local.name, self.keeper());
         crate::told::tell(Diag::warning("W0526", local.span, head).note("a closure gives back what it owns when it lies in a variable of its own"));
     }
     fn is_freed_by_hand(&self, l: LocalId) -> bool {
