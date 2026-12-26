@@ -3,7 +3,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_change, blank, card_call, card_early, card_made, int_to_ptr,
     mut_slice_from_raw, on_card, own_place, size_of, slice_from_raw, slice_ptr, str_bytes,
-    str_from_bytes, trap_elsewhere, unreachable
+    str_from_bytes, trap_elsewhere, unreachable, zeroed
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
 use std.mem.{Plain, dangling}
@@ -824,6 +824,27 @@ impl<const N: usize> Group<N> {
         for k in 0..N { run(self.lane_at(k), Tally<M> { places: Own { all } }) }
         Shared { common: Common { first: dangling() }, of: Own { all } }
     }
+    @inline
+    @parallel
+    pub fn tally_of<T: Plain, const M: usize>(
+        self,
+        items: [T],
+        digit: fn(T) -> u32
+    ) -> Shared<u32, M>
+        requires N > 0
+    {
+        let whole = items.len as u32 / N as u32
+        self.tally<M>(|k, tally| {
+            let add = |i: u32| {
+                let j = i *% N as u32 +% k.index
+                let d = digit(part(slice_ptr(items), j as usize, 1).load())
+                only_digit(d as usize < M)
+                tally.add(d, 1)
+            }
+            for i in 0..whole { add(i) }
+            if k.index < items.len as u32 % N as u32 { add(whole) }
+        })
+    }
 }
 
 impl<const N: usize> Group<N> {
@@ -1093,9 +1114,9 @@ impl<const N: usize> Group<N> {
         let firsts = rooms<u32>(DIGITS)
         let items = rooms<T>(N * EACH)
         if nears() {
-            self.sorted_near<T, EACH, DIGITS>(items, firsts, many, item, digit)
+            self.sorted_near<T, EACH, DIGITS>(items, firsts, 0, many, item, digit)
         } else {
-            self.sorted_by_twos<T, EACH, DIGITS>(items, firsts, many, item, digit)
+            self.sorted_by_twos<T, EACH, DIGITS>(items, firsts, 0, many, item, digit)
         }
         var own: [[T; EACH]; N] = blank()
         for i in 0..EACH {
@@ -1158,10 +1179,111 @@ impl<const N: usize> Group<N> {
     }
     @inline
     @parallel
+    pub fn sort_to<T: Plain, const EACH: usize, const DIGITS: usize>(
+        self,
+        starts: [u32],
+        len: u32,
+        many: u32,
+        item: fn(u32) -> T,
+        digit: fn(T) -> u32,
+        run: fn(u32, T)
+    )
+        requires N > 0 && EACH > 0 && N * EACH < 65536 && DIGITS > 1 && DIGITS & (DIGITS - 1) == 0
+    {
+        let groups = self.groups()
+        same_for_all(starts)
+        if starts.len as u64 != groups as u64 *% DIGITS as u64 { wrong_starts() }
+        if !on_card() {
+            var next = [0u32; DIGITS]
+            for j in 0..many {
+                let d = digit(item(j)) as usize
+                only_digit(d < DIGITS)
+                next[d] += 1
+            }
+            for d in 0..DIGITS {
+                next[d] = begin_of(starts, len, d as u32 * groups + self.index, next[d]) else {
+                    return wrong_starts()
+                }
+            }
+            for j in 0..many {
+                let one = item(j)
+                let d = digit(one) as usize
+                run(next[d], one)
+                next[d] += 1
+            }
+            return
+        }
+        let me = self.own.all.index
+        let own_digits = (DIGITS + N - 1) / N
+        var from = [0u32; DIGITS]
+        var next = [0u32; DIGITS]
+        for t in 0..own_digits {
+            let d = t as u32 *% N as u32 +% me
+            if d as usize < DIGITS {
+                let run = d *% groups +% self.index
+                if run as usize < starts.len { from[t] = starts[run] }
+                if run as usize + 1 < starts.len { next[t] = starts[run as usize + 1] }
+            }
+        }
+        let firsts = rooms<u32>(DIGITS)
+        let items = rooms<T>(N * EACH)
+        let bases = rooms<u32>(DIGITS)
+        let claimed = claim()
+        let round = (N * EACH) as u32
+        if many > u32.MAX - round { panic("{many} items are more than a group moves") }
+        let rounds = many.div_ceil(round).max(1)
+        var turn = 0u32
+        while true {
+            let before = turn *% round
+            let left = (many -% before).min(round)
+            if nears() {
+                self.sorted_near<T, EACH, DIGITS>(items, firsts, before, many, item, digit)
+            } else {
+                self.sorted_by_twos<T, EACH, DIGITS>(items, firsts, before, many, item, digit)
+            }
+            let first_of = |d: u32| part(firsts, d as usize, 1).load()
+            let end_of = |d: u32| if d as usize + 1 < DIGITS { first_of(d +% 1) } else { left }
+            var is_right = true
+            start()
+            for t in 0..own_digits {
+                let d = t as u32 *% N as u32 +% me
+                if d as usize < DIGITS {
+                    let first = first_of(d)
+                    let to = from[t] +% end_of(d) -% first
+                    let is_last = d *% groups +% self.index +% 1 == starts.len as u32
+                    let goes_on = if turn +% 1 == rounds { to == next[t] } else { to <= next[t] }
+                    is_right = is_right && to >= from[t] && to <= len && (is_last || goes_on)
+                    part(bases, d as usize, 1).store(from[t] -% first)
+                    from[t] = to
+                }
+            }
+            meet()
+            if !self.all(|_| is_right) { wrong_starts() }
+            meet()
+            start()
+            for i in 0..EACH {
+                let here = me +% i as u32 *% N as u32
+                let one = part(items, here as usize, 1).load()
+                if here < left {
+                    let d = digit(one) & (DIGITS as u32 -% 1)
+                    if !is_exact() && here -% first_of(d) >= end_of(d) -% first_of(d) {
+                        panic("the digit of an item changed while the group sorted it")
+                    }
+                    run(placed(claimed, part(bases, d as usize, 1).load() +% here, len), one)
+                }
+            }
+            meet()
+            turn +%= 1
+            if turn >= rounds { break }
+        }
+    }
+    @inline
+    @parallel
     fn sorted_by_twos<T: Plain, const EACH: usize, const DIGITS: usize>(
         self,
         items: ptr<T>,
         firsts: ptr<u32>,
+        passed: u32,
         many: u32,
         item: fn(u32) -> T,
         digit: fn(T) -> u32
@@ -1171,15 +1293,19 @@ impl<const N: usize> Group<N> {
         start()
         for i in 0..EACH {
             let j = me *% EACH as u32 +% i as u32
-            if j < many {
-                let one = item(j)
+            if passed +% j < many {
+                let one = item(passed +% j)
                 only_digit(digit(one) as usize < DIGITS)
                 part(items, j as usize, 1).store(one)
             }
         }
         meet()
         let last_digit = DIGITS as u32 -% 1
-        let digit_at = |j: u32, one: T| if j < many { digit(one) & last_digit } else { last_digit }
+        let digit_at = |j: u32, one: T| if passed +% j < many {
+            digit(one) & last_digit
+        } else {
+            last_digit
+        }
         var shift = 0u32
         while 1usize << shift < DIGITS {
             var own: [T; EACH] = blank()
@@ -1237,6 +1363,7 @@ impl<const N: usize> Group<N> {
         self,
         items: ptr<T>,
         firsts: ptr<u32>,
+        passed: u32,
         many: u32,
         item: fn(u32) -> T,
         digit: fn(T) -> u32
@@ -1264,15 +1391,15 @@ impl<const N: usize> Group<N> {
             k += N
         }
         meet()
-        var own: [T; EACH] = blank()
+        var own: [T; EACH] = zeroed()
         var digits = [0u32; EACH]
         var places = [0u32; EACH]
         start()
         for i in 0..EACH {
             let j = near_first() *% EACH as u32 +% i as u32 *% near_many() +% near_lane()
             digits[i] = DIGITS as u32 -% 1
-            if j < many {
-                own[i] = item(j)
+            if passed +% j < many {
+                own[i] = item(passed +% j)
                 let d = digit(own[i])
                 only_digit((d as usize) < DIGITS)
                 digits[i] = d & (DIGITS as u32 -% 1)

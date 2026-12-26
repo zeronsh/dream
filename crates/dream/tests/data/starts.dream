@@ -5,8 +5,6 @@ use std.shader.{Group, Scatter}
 use std.c.Foreign
 use gpu.vulkan.Gpu
 
-const COUNT: usize = 5000
-
 @shader.kernel(256)
 fn few(group: Group<256>, keys: [u32], starts: [u32], out: Scatter<u32>) {
     let mine = group.part_of(keys, 1024)
@@ -19,6 +17,45 @@ fn many(group: Group<256>, keys: [u32], starts: [u32], out: Scatter<u32>) {
     let mine = group.part_of(keys, 2048)
     let sorted = group.sorted<u32, 8, 256>(mine.len as u32, |j| mine[j], |x| x & 255)
     sorted.move_to(starts, out.len(), |place, x| out.put(place, x))
+}
+
+@shader.kernel(256)
+fn few_in_rounds(group: Group<256>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 4096)
+    group.sort_to<u32, 4, 16>(
+        starts,
+        out.len(),
+        mine.len as u32,
+        |j| mine[j],
+        |x| x & 15,
+        |place, x| out.put(place, x)
+    )
+}
+
+@shader.kernel(256)
+fn many_in_rounds(group: Group<256>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 8192)
+    group.sort_to<u32, 8, 256>(
+        starts,
+        out.len(),
+        mine.len as u32,
+        |j| mine[j],
+        |x| x & 255,
+        |place, x| out.put(place, x)
+    )
+}
+
+@shader.kernel(64)
+fn pairs_in_rounds(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 1024)
+    group.sort_to<[u32; 2], 4, 256>(
+        starts,
+        out.len(),
+        mine.len as u32,
+        |j| [mine[j], j],
+        |x| x[0] & 255,
+        |place, x| out.put(place, if x[1] < 1024 { x[0] } else { 0 })
+    )
 }
 
 fn starts_of(keys: [u32], digits: usize, part: usize) -> Vec<u32>
@@ -38,45 +75,80 @@ fn starts_of(keys: [u32], digits: usize, part: usize) -> Vec<u32>
     all
 }
 
+struct Way { name: str, digits: usize, part: usize }
+
+const WAYS: [Way; 5] = [
+    Way { name: "few", digits: 16, part: 1024 },
+    Way { name: "many", digits: 256, part: 2048 },
+    Way { name: "few_in_rounds", digits: 16, part: 4096 },
+    Way { name: "many_in_rounds", digits: 256, part: 8192 },
+    Way { name: "pairs_in_rounds", digits: 256, part: 1024 }
+]
+
 fn main(args: [str])
     needs Foreign, Out, Alloc
 {
     let how = if args.len > 1 { args[1] } else { "right" }
-    let digits = if args.len > 2 && args[2] == "many" { 256usize } else { 16 }
+    let named = if args.len > 2 { args[2] } else { "few" }
+    let count = (if args.len > 4 { args[4] } else { "9000" }).to_usize() else { return }
     if args.len > 3 && args[3] == "apart" { shader.keeps_near(0, 0) }
+    let way = WAYS.iter().find(|way| way.name == named) else { return }
     let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
     defer gpu.close()
     var keys: Vec<u32> = []
     var x = 1u32
-    for _ in 0..COUNT {
+    for _ in 0..count {
         x = x *% 1664525 +% 1013904223
-        keys.push(x ^ x >> 13)
+        keys.push(if how == "alike" { 77 } else { x ^ x >> 13 })
     }
-    var starts = starts_of(keys, digits, if digits == 16 { 1024 } else { 2048 })
+    var starts = starts_of(keys, way.digits, way.part)
     let last = starts.len - 1
+    let groups = count.div_ceil(way.part)
     match how {
         "above" => starts[last / 2] += 1
         "below" => starts[last / 2] -= 1
         "first" => starts[0] = 1
         "last" => starts[last] += 1
-        "beyond" => starts[last] = COUNT as u32
+        "beyond" => starts[last] = count as u32
         "wrapped" => starts[last] = u32.MAX
         "same" => for start in mut starts { start = 0 }
-        _ => {}
+        _ => if how.strip_prefix("round ") is Some(round) {
+            let done = round.to_usize() else { return }
+            let digit = keys[way.part - 1] as usize % way.digits
+            var here = 0u32
+            for key in keys[..way.part * done / 4] {
+                if key as usize % way.digits == digit { here += 1 }
+            }
+            starts[digit * groups + 1] = starts[digit * groups] + here
+        }
     }
     let from = gpu.buffer(keys)
     defer from.close()
-    let given = gpu.buffer(starts[..if how == "short" { last } else { last + 1 }])
+    let given = gpu.buffer(starts[.. if how == "short" { last } else { last + 1 }])
     defer given.close()
-    var into = gpu.buffer([0u32; COUNT])
+    let blank: Vec<u32> = keys.iter().map(|_| 0u32).collect()
+    var into = gpu.buffer(blank)
     defer into.close()
-    if digits == 16 {
-        gpu.run(few.times(COUNT.div_ceil(4), from, given, mut into))
-    } else {
-        gpu.run(many.times(COUNT.div_ceil(8), from, given, mut into))
+    match named {
+        "few" => gpu.run(few.times(groups * 256, from, given, mut into))
+        "many" => gpu.run(many.times(groups * 256, from, given, mut into))
+        "few_in_rounds" => gpu.run(few_in_rounds.times(groups * 256, from, given, mut into))
+        "many_in_rounds" => gpu.run(many_in_rounds.times(groups * 256, from, given, mut into))
+        _ => gpu.run(pairs_in_rounds.times(groups * 64, from, given, mut into))
     }
-    var got = [0u32; COUNT]
+    var got = blank.clone()
     gpu.read(into, mut got)
-    keys.sort_by_key(|key| key as usize % digits)
-    Out.println("{if got == keys[..] { "right" } else { "wrong" }}")
+    var own = blank.clone()
+    for i in 0..groups as u32 {
+        let out = Scatter.into(mut own)
+        match named {
+            "few" => few(Group.of(i, groups * 256), keys, starts, out)
+            "many" => many(Group.of(i, groups * 256), keys, starts, out)
+            "few_in_rounds" => few_in_rounds(Group.of(i, groups * 256), keys, starts, out)
+            "many_in_rounds" => many_in_rounds(Group.of(i, groups * 256), keys, starts, out)
+            _ => pairs_in_rounds(Group.of(i, groups * 64), keys, starts, out)
+        }
+    }
+    keys.sort_by_key(|key| key as usize % way.digits)
+    Out.println("{if got == keys && own == keys { "right" } else { "wrong" }}")
 }

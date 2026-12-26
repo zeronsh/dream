@@ -86,23 +86,30 @@ fn what_groups_sort_sum_transform_and_blur_is_right() {
 }
 
 #[test]
-fn a_group_writes_nothing_where_its_starts_do_not_hold() {
-    const HOW: [&str; 9] = ["right", "above", "below", "first", "last", "beyond", "wrapped", "same", "short"];
+fn groups_move_their_items_only_to_starts_that_hold() {
+    const WRONG: [&str; 12] = ["above", "below", "first", "last", "beyond", "wrapped", "same", "short", "round 0", "round 1", "round 2", "round 3"];
+    const MANY: [&str; 13] = ["1", "1023", "1024", "1025", "2047", "2048", "2049", "4095", "4097", "8191", "8192", "8193", "20000"];
+    const WAYS: [(&str, u32); 5] = [("few", 12), ("many", 19), ("few_in_rounds", 25), ("many_in_rounds", 38), ("pairs_in_rounds", 51)];
     let dir = folder("starts", &repository().join("tests/foreign/linux"));
     std::fs::write(dir.join("starts.dream"), of_this_system(include_str!("data/starts.dream"))).unwrap();
     good(dream(&dir, &["build", "-O", "--accept-assume", "starts.dream", "-o", "starts"]), "starts");
-    let all: Vec<[&str; 3]> = HOW.iter().flat_map(|how| [("few", "near"), ("few", "apart"), ("many", "near"), ("many", "apart")].map(|(d, n)| [*how, d, n])).collect();
+    let mut all = vec![];
+    for (way, line) in WAYS {
+        for near in ["near", "apart"] {
+            all.extend(WRONG.map(|how| ([how, way, near, "9000"], line)));
+            all.extend(["right", "alike"].iter().flat_map(|how| MANY.map(|many| ([*how, way, near, many], line))));
+        }
+    }
     let said = par_map_large(all.len(), |i| {
-        let o = Command::new(dir.join("starts")).args(all[i]).env("NO_COLOR", "1").output().unwrap();
+        let o = Command::new(dir.join("starts")).args(all[i].0).env("NO_COLOR", "1").output().unwrap();
         (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     });
-    for (way, (ended, out, err)) in all.iter().zip(said) {
+    for ((way, line), (ended, out, err)) in all.iter().zip(said) {
         if out.starts_with("skipped") {
             return println!("{out}");
         }
-        let line = if way[1] == "few" { "starts.dream:14: " } else { "starts.dream:21: " };
-        let is_told = !ended && out.is_empty() && err.contains(line) && err.contains("`starts` does not hold");
-        assert!(if way[0] == "right" { ended && out == "right\n" } else { is_told }, "{way:?}: {out}{err}");
+        let is_told = !ended && out.is_empty() && err.contains(&format!("starts.dream:{line}: ")) && err.contains("`starts` does not hold");
+        assert!(if WRONG.contains(&way[0]) { is_told } else { ended && out == "right\n" }, "{way:?}: {out}{err}");
     }
 }
 
@@ -120,6 +127,24 @@ fn orders_of(built: &str) -> Vec<Vec<u16>> {
 }
 
 #[test]
+fn groups_count_the_digits_of_every_item_once() {
+    let dir = folder("tallies", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("tallies.dream"), of_this_system(include_str!("data/tallies.dream"))).unwrap();
+    for mode in [&["-O"][..], &[]] {
+        good(dream(&dir, &[&["build", "--accept-assume"], mode, &["tallies.dream", "-o", "tallies"]].concat()), "tallies");
+        for (most, ends) in [("300", true), ("301", false)] {
+            let o = Command::new(dir.join("tallies")).arg(most).env("NO_COLOR", "1").output().unwrap();
+            let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            if out.starts_with("skipped") {
+                return println!("{out}");
+            }
+            let is_told = err.contains("tallies.dream:25: ") && err.contains("a digit is not below the number of digits");
+            assert!(if ends { out == "done\n" } else { is_told }, "{mode:?} {most}: {out}{err}");
+        }
+    }
+}
+
+#[test]
 fn counters_that_one_lane_alone_raises_are_no_atomics() {
     const RAISED: u16 = 234;
     const VOTES: u16 = 339;
@@ -127,8 +152,7 @@ fn counters_that_one_lane_alone_raises_are_no_atomics() {
     std::fs::write(dir.join("starts.dream"), include_str!("data/starts.dream")).unwrap();
     let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "starts.dream", "-o", "starts"]), "starts");
     let raised: Vec<usize> = orders_of(&built).into_iter().filter(|all| all.contains(&VOTES)).map(|all| all.iter().filter(|o| **o == RAISED).count()).collect();
-    assert_eq!(raised.len(), 2, "{raised:?}");
-    assert!(raised.contains(&0) && raised.contains(&8), "{raised:?}");
+    assert_eq!(raised, [0, 8, 0, 8, 4]);
 }
 
 #[test]

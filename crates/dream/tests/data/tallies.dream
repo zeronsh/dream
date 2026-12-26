@@ -1,0 +1,88 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+@inline
+fn part_for(count: usize) -> usize
+    ensures result > 0
+{
+    64 * if count < 1000 { 2 } else if count < 5000 { 8 } else { 32 }
+}
+
+@shader.kernel(64)
+fn chosen(group: Group<64>, keys: [u32], counts: Scatter<u32>) {
+    let mine = group.part_of(keys, part_for(keys.len) as u32)
+    let found = group.tally_of<u32, 16>(mine, |key| key >> 7 & 15)
+    group.run(|k| if k.index < 16 {
+        counts.put(k.index * group.groups() + group.index, found.at(k.index))
+    })
+}
+
+@shader.kernel(128)
+fn pairs(group: Group<128>, most: u32, keys: [[u32; 2]], counts: Scatter<u32>) {
+    let mine = group.part_of(keys, 1000)
+    let found = group.tally_of<[u32; 2], 300>(mine, |key| (key[0] ^ key[1]) % most)
+    group.run(
+        |k| for t in 0u32..3 {
+            let d = t * 128 + k.index
+            if d < 300 { counts.put(d * group.groups() + group.index, found.at(d)) }
+        }
+    )
+}
+
+fn counted(keys: [u32], digits: usize, part: usize, digit: fn(u32) -> u32) -> Vec<u32>
+    requires part > 0
+    needs Alloc
+{
+    let groups = keys.len.div_ceil(part)
+    var all: Vec<u32> = [0; digits * groups]
+    for (i, key) in keys.iter().enumerate() { all[digit(key) as usize * groups + i / part] += 1 }
+    all
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc
+{
+    let most = (if args.len > 1 { args[1] } else { "300" }).to_u32() else { return }
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    for count in [
+        1usize, 63, 64, 65, 127, 128, 129, 999, 1000, 1001, 1024, 1025, 4999, 5000, 5001, 6144,
+        6145, 20000
+    ] {
+        var keys: Vec<u32> = []
+        var twos: Vec<[u32; 2]> = []
+        var x = 1u32
+        for _ in 0..count {
+            x = x *% 1664525 +% 1013904223
+            keys.push(x ^ x >> 13)
+            twos.push([x, x >> 13])
+        }
+        let from = gpu.buffer(keys)
+        defer from.close()
+        let from_twos = gpu.buffer(twos)
+        defer from_twos.close()
+        let wanted = counted(keys, 16, part_for(count), |key| key >> 7 & 15)
+        let blank: Vec<u32> = wanted.iter().map(|_| 7u32).collect()
+        var into = gpu.buffer(blank)
+        defer into.close()
+        let groups = count.div_ceil(part_for(count))
+        gpu.run(chosen.times(groups * 64, from, mut into))
+        var got = blank.clone()
+        gpu.read(into, mut got)
+        var own = blank.clone()
+        for i in 0..groups as u32 { chosen(Group.of(i, groups * 64), keys, Scatter.into(mut own)) }
+        let wanted_twos = counted(keys, 300, 1000, |key| key % 300)
+        let blank_twos: Vec<u32> = wanted_twos.iter().map(|_| 7u32).collect()
+        var into_twos = gpu.buffer(blank_twos)
+        defer into_twos.close()
+        gpu.run(pairs.times(count.div_ceil(1000) * 128, most, from_twos, mut into_twos))
+        var got_twos = blank_twos.clone()
+        gpu.read(into_twos, mut got_twos)
+        if got != wanted || own != wanted || got_twos != wanted_twos {
+            Out.println("wrong with {count}")
+        }
+    }
+    Out.println("done")
+}
