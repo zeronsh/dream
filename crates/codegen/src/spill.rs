@@ -1,8 +1,9 @@
 use crate::flow::{Flow, LoopSpan};
 use crate::homes::Homes;
-use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
+use crate::live::{CALL, FAR, LOOP_EXIT, Live, NEVER};
 use crate::machine::Bits;
 use crate::mir::*;
+use crate::residents::{Limited, Residents};
 
 pub const MEM: u32 = u32::MAX;
 
@@ -23,6 +24,7 @@ pub enum StoreAt {
 #[derive(Default)]
 pub struct Plan {
     pub avail: RegSet,
+    pub room: [u32; CLASSES],
     pub frags: Vec<Frag>,
     pub op_frag: Vec<u32>,
     pub entry: Vec<Vec<(VReg, u32)>>,
@@ -34,6 +36,7 @@ pub struct Plan {
     pub homes: Homes,
 }
 
+const BESIDE: u64 = 1 << 40;
 const PUSH_AND_POP: f32 = 2.0;
 const MANY_ARMS: usize = 4;
 pub const SELDOM: f32 = 0.25;
@@ -43,7 +46,7 @@ const WORTH_SPLITTING: f32 = 0.9;
 const MOST_WAYS: usize = 1024;
 const MOST_LOOKED_AT: usize = 1 << 26;
 
-fn is_too_much(l: &LoopSpan, values: usize, fl: &Flow) -> bool {
+pub fn is_too_much(l: &LoopSpan, values: usize, fl: &Flow) -> bool {
     (l.end - l.start + 1) as usize * values * fl.loops.len() > MOST_LOOKED_AT
 }
 
@@ -81,13 +84,22 @@ impl Plan {
     }
 
     pub fn fetches<M: Machine>(&self, f: &MFunc<M>, fl: &Flow) -> f32 {
-        let inside: f32 = self.reloads.iter().map(|r| f.blocks[self.frags[*r as usize].block].freq).sum();
-        let arriving = f.blocks.ids().map(|b| {
-            let wanted = self.entry[b.0 as usize].iter().filter(|e| !f.regs[f.blocks[b].params].contains(&e.0));
-            let preds = fl.preds(b);
-            wanted.map(|e| preds.iter().filter(|(p, _)| !self.exit[p.0 as usize].iter().any(|x| x.0 == e.0)).map(|&(p, s)| f.blocks[p].freq * f.succs.raw[s as usize].prob).sum::<f32>()).sum::<f32>()
-        });
-        inside + arriving.sum::<f32>()
+        self.fetches_by_block(f, fl).iter().sum()
+    }
+
+    pub fn fetches_by_block<M: Machine>(&self, f: &MFunc<M>, fl: &Flow) -> Vec<f32> {
+        let mut of = vec![0.0; f.blocks.len()];
+        for b in self.reloads.iter().map(|r| self.frags[*r as usize].block) {
+            of[b.0 as usize] += f.blocks[b].freq;
+        }
+        for b in f.blocks.ids() {
+            for e in self.entry[b.0 as usize].iter().filter(|e| !f.regs[f.blocks[b].params].contains(&e.0)) {
+                for &(p, s) in fl.preds(b).iter().filter(|(p, _)| !self.exit[p.0 as usize].iter().any(|x| x.0 == e.0)) {
+                    of[p.0 as usize] += f.blocks[p].freq * f.succs.raw[s as usize].prob;
+                }
+            }
+        }
+        of
     }
 
     pub fn idle_in_loops<M: Machine>(&self, f: &MFunc<M>, fl: &Flow) -> Vec<(MBlock, VReg)> {
@@ -133,6 +145,13 @@ impl Plan {
             }
         }
         saved
+    }
+}
+
+impl Pressure {
+    pub fn calls_in<M: Machine>(&self, f: &MFunc<M>, l: &LoopSpan) -> bool {
+        let often = f.blocks[MBlock(l.start)].freq * SELDOM;
+        (l.start..=l.end).any(|b| self.across[b as usize].is_some() && f.blocks[MBlock(b)].freq >= often)
     }
 }
 
@@ -272,12 +291,15 @@ struct Spiller<'a, M: Machine> {
     touched: [bool; CLASSES],
     homes_in_loops: bool,
     idle: &'a [(MBlock, VReg)],
+    residents: &'a Residents,
+    limited: Option<&'a Limited>,
+    header: MBlock,
     across: Vec<Option<u32>>,
     cands: [Vec<(bool, u32, VReg)>; CLASSES],
     missing: Vec<VReg>,
 }
 
-pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES], idle: &[(MBlock, VReg)]) -> Option<Plan> {
+pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES], idle: &[(MBlock, VReg)], residents: &Residents) -> Option<Plan> {
     let nb = f.blocks.len();
     let nv = f.vregs.len();
     let mut in_home = vec![false; nv];
@@ -293,6 +315,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         live,
         plan: Plan {
             avail,
+            room: k,
             op_frag: vec![MEM; f.ops.len()],
             entry: vec![vec![]; nb],
             exit: vec![vec![]; nb],
@@ -313,6 +336,9 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         touched: [true; CLASSES],
         homes_in_loops: false,
         idle,
+        residents,
+        limited: None,
+        header: MBlock(0),
         across: vec![],
         cands: Default::default(),
         missing: vec![],
@@ -471,6 +497,12 @@ impl<M: Machine> Spiller<'_, M> {
                     continue;
                 }
                 let c = f.class(v) as usize;
+                if let Some(kept) = self.limited.and_then(|l| l[c].as_ref()) {
+                    if kept.binary_search(&v).is_ok() {
+                        picks[c].push((v, dist));
+                    }
+                    continue;
+                }
                 let remat = self.is_remat(v);
                 if !param && seldom.binary_search(&v).is_ok() && (remat || lm[c] > self.k[c]) {
                     continue;
@@ -481,7 +513,7 @@ impl<M: Machine> Spiller<'_, M> {
                     through[c].push((remat, dist, v));
                 }
             }
-            for c in self.f.classes() {
+            for c in self.f.classes().filter(|c| self.limited.is_none_or(|l| l[*c].is_none())) {
                 let k = self.k[c] as usize;
                 let through_n = live.iter().filter(|l| l.dist >= LOOP_EXIT && !self.is_remat(l.v) && f.class(l.v) as usize == c).count();
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
@@ -603,15 +635,21 @@ impl<M: Machine> Spiller<'_, M> {
 
     fn victim(&self, c: usize, late: bool, tied_down: &[VReg], among: impl Fn(VReg) -> bool) -> Option<usize> {
         let mut best: Option<(u64, usize)> = None;
+        let limited = self.limited.and_then(|l| l[c].as_ref());
         for (i, h) in self.w[c].iter().enumerate() {
             if !late && h.used & (USED | USED_LATE) != 0 || h.next == NEVER || !among(h.v) {
                 continue;
             }
             let remat = self.is_remat(h.v);
             let cheap = remat || self.plan.spilled[h.v.0 as usize];
+            let kept = limited.map(|k| k.binary_search(&h.v).is_ok());
             let score = if tied_down.contains(&h.v) {
                 0
-            } else if late && remat { u64::MAX / 2 + h.next as u64 } else { (h.next as u64 + 1) * if cheap { 3 } else { 2 } };
+            } else if kept == Some(true) {
+                1 + h.next.min(FAR) as u64
+            } else if kept.is_some() && self.live.def_block[h.v.0 as usize] <= self.header {
+                BESIDE + h.next as u64
+            } else if late && remat { u64::MAX / 2 + h.next as u64 } else { (h.next as u64 + 1) * if cheap { 3 } else { 2 } + if limited.is_some() { FAR as u64 } else { 0 } };
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, i));
             }
@@ -623,6 +661,9 @@ impl<M: Machine> Spiller<'_, M> {
         let f = self.f;
         let d = &f.blocks[b];
         self.annotate(b);
+        let l = self.fl.loop_of[b];
+        self.limited = self.residents.at(l);
+        self.header = self.fl.loops.get(l as usize).map_or(MBlock(0), |l| MBlock(l.start));
         let start = 2 * d.insts.start;
         let picks = if b.0 == 0 { Default::default() } else { self.choose_entry(b, loop_max) };
         let mut entry = Vec::with_capacity(picks.iter().map(Vec::len).sum());

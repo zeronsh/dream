@@ -30,6 +30,7 @@ pub struct Step {
 }
 
 const MOSTLY: f32 = 0.6;
+pub const FOLDED: f32 = 0.5;
 
 struct EdgeMoves {
     succ: usize,
@@ -69,6 +70,21 @@ impl Allocation {
     }
     pub fn keeps_vectors<M: Machine>(&self, f: &MFunc<M>) -> bool {
         self.rounds(f).all(|(d, _, steps)| d.depth == 0 || steps.iter().all(|s| s.class != Class::Mask || s.dst.is_reg() && s.src.is_reg()))
+    }
+    pub fn moves_by_block<M: Machine>(&self, f: &MFunc<M>) -> Vec<f32> {
+        let mut moved: Vec<f32> = f.blocks.iter().map(|d| {
+            let places = d.insts.clone().flat_map(|i| f.insts[i as usize].range()).filter(|k| matches!(self.loc[*k], Loc::Spill(_)));
+            d.freq * FOLDED * places.count() as f32
+        }).collect();
+        let mut at = 0;
+        for (d, moved) in f.blocks.iter().zip(&mut moved) {
+            while let Some(b) = self.before.get(at).filter(|b| b.0 < d.insts.end) {
+                *moved += d.freq * (b.2 - b.1) as f32;
+                at += 1;
+            }
+            *moved += f.succs[d.succs].iter().zip(d.succs.range()).map(|(s, k)| d.freq * s.prob * self.edge(k as u32).len() as f32).sum::<f32>();
+        }
+        moved
     }
     pub fn work<M: Machine>(&self, f: &MFunc<M>) -> f32 {
         let own = |d: &MBlockData| f.insts[d.insts.start as usize..d.insts.end as usize].iter().map(M::work_of).sum::<u32>();

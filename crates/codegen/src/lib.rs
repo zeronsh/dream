@@ -16,6 +16,7 @@ mod machine;
 mod magic;
 mod mir;
 mod plain;
+mod residents;
 mod resolve;
 mod rodata;
 mod rv64;
@@ -227,17 +228,37 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let high: &[bool] = if f.high { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
         let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way).union(f.given);
-        let attempt = |idle: &[(mir::MBlock, mir::VReg)]| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle);
-        let Some(mut plan) = attempt(&[]) else { continue };
+        let attempt = |idle: &[(mir::MBlock, mir::VReg)], residents: &residents::Residents| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle, residents);
+        let nobody = residents::Residents::default();
+        let Some(mut plan) = attempt(&[], &nobody) else { continue };
         let idle = plan.idle_in_loops(f, fl);
         if !idle.is_empty() {
-            plan = attempt(&idle).filter(|other| other.fetches(f, fl) < plan.fetches(f, fl)).unwrap_or(plan);
+            plan = attempt(&idle, &nobody).filter(|other| other.fetches(f, fl) < plan.fetches(f, fl)).unwrap_or(plan);
         }
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }
-        let Some(colors) = color::color(f, fl, &plan, cx.cpu, cx.small) else { continue };
-        let a = resolve::resolve(f, live, &mut plan, &colors);
+        let finish = |mut plan: spill::Plan| {
+            let colors = color::color(f, fl, &plan, cx.cpu, cx.small)?;
+            Some(resolve::resolve(f, live, &mut plan, &colors))
+        };
+        let mut residents = residents::Residents::choose(f, fl, live, pressure, &plan);
+        let mut other = None;
+        if !residents.is_empty() {
+            let before = residents::fetched(f, fl, &plan);
+            other = attempt(&[], &residents);
+            if let Some(o) = &other && !residents.keep_where(fl, &before, &residents::fetched(f, fl, o), 1.0) {
+                other = if residents.is_empty() { None } else { attempt(&[], &residents) };
+            }
+        }
+        let Some(mut a) = finish(plan) else { continue };
+        if let Some(other) = other.and_then(finish) {
+            if residents.keep_where(fl, &a.moves_by_block(f), &other.moves_by_block(f), residents::CLEARLY) {
+                a = other;
+            } else if !residents.is_empty() && let Some(other) = attempt(&[], &residents).and_then(finish) {
+                a = other;
+            }
+        }
         if cx.check {
             check::check(f, fl, live, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
         }
