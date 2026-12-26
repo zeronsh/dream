@@ -1,0 +1,58 @@
+use std.btree.BTree
+use std.collections.Slab
+
+struct Walk<T> { items: Vec<T> }
+trait Source<A> { fn get(mut self) -> Option<A> }
+
+impl<T> Source<mut T> for Walk<T> {
+    fn get(mut self) -> Option<mut T> from self { self.items.first_mut() }
+}
+
+fn options<T>(mut all: Vec<T>) -> Iter<Option<mut T>> { for mut x in mut all { yield Some(mut x) } }
+
+fn pairs<T>(mut all: Vec<T>) -> Iter<(usize, (bool, mut T))> {
+    for mut x in mut all { yield (1, (true, mut x)) }
+}
+
+fn take<A, S: Source<A>>(mut from: S) -> Option<A> { from.get() }
+fn write(mut from: any Source<mut [usize]>) { if from.get() is Some(mut v) { v[0] = 9 } }
+fn each<T>(mut all: [T]) -> Iter<mut T> { all.iter_mut() }
+
+fn in_a_loop(mut all: Vec<[usize]>) { for mut v in mut all.iter_mut() { v[0] = 9 } }
+fn read(mut all: Vec<[usize]>) -> usize { all.iter_mut().map(|v| v.len).sum() }
+
+fn collected(mut all: Vec<[usize]>) -> usize
+    needs Alloc
+{
+    let places: Vec<mut [usize]> = all.iter_mut().collect()
+    places.len
+}
+
+fn by_next(mut all: Vec<[usize]>) {
+    var it = all.iter_mut()
+    if it.next() is Some(mut v) { v[0] = 9 }
+}
+
+fn of_a_map(mut m: Map<usize, [usize]>) {
+    for (_, mut v) in mut m.iter_mut() { v[0] = 9 }
+    for mut v in mut m.values_mut() { v[0] = 9 }
+}
+
+fn of_a_tree(mut m: BTree<usize, [usize]>) { for (_, mut v) in mut m.iter_mut() { v[0] = 9 } }
+fn of_a_slab(mut m: Slab<[usize]>) { for (_, mut v) in mut m.iter_mut() { v[0] = 9 } }
+fn in_options(mut all: Vec<[usize]>) -> usize { options(mut all).map(|_| 1).sum() }
+fn in_pairs(mut all: Vec<[usize]>) { for (_, (_, mut v)) in pairs(mut all) { v[0] = 9 } }
+fn of_elements<U>(mut all: Vec<[U]>) -> usize { all.iter_mut().map(|v| v.len).sum() }
+fn by_a_trait(mut w: Walk<[usize]>) { if w.get() is Some(mut v) { v[0] = 9 } }
+fn by_a_bound(mut w: Walk<[usize]>) { if take(mut w) is Some(mut v) { v[0] = 9 } }
+fn behind_a_trait(mut w: Walk<[usize]>) { write(mut w) }
+
+fn boxed(move w: Walk<[usize]>) -> any Source<mut [usize]>
+    needs Alloc
+{
+    w
+}
+
+fn of_an_array(mut all: [[usize]; 2]) { for mut v in each(mut all[..]) { v[0] = 9 } }
+
+fn main() {}

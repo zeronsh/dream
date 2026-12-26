@@ -926,7 +926,13 @@ impl<'a> Checker<'a> {
     }
     pub fn report_slice_may_be_replaced(&mut self, d: DefId, span: Span) {
         let name = self.p.defs[d].name;
-        self.report(Diag::error("E0507", span, format!("`{name}` could replace a slice as a whole, but `mut` lends the elements of a slice only")).note(format!("`{name}` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`")));
+        let runs = self.p.fns.get(&d).is_some_and(|f| matches!(f.ret.kind(), TyKind::Opaque(..)));
+        let note = if runs {
+            format!("`{name}` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`")
+        } else {
+            format!("`{name}` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`")
+        };
+        self.report(Diag::error("E0507", span, format!("`{name}` could replace a slice as a whole, but `mut` lends the elements of a slice only")).note(note));
     }
     pub fn report_started(&mut self, pl: &Place, span: Span) {
         let name = self.place_text(pl);

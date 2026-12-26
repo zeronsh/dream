@@ -119,6 +119,20 @@ fn tests_of_a_package_follow_edits_of_each_of_its_modules() {
 }
 
 #[test]
+fn a_package_replaces_slices_and_hands_no_places_of_them_out() {
+    let p = Place::new("places_of_slices");
+    p.package("lists", "1.0.0", "", &[("src/lists.dream", "pub struct Held<T> { items: Vec<T> }\n\nimpl<T> Held<T> {\n    pub fn new(move items: Vec<T>) -> Held<T> { Held { move items } }\n    pub fn each(mut self) -> Iter<(usize, mut T)> {\n        var at = 0usize\n        for mut x in mut self.items {\n            at += 1\n            yield (at, mut x)\n        }\n    }\n    pub fn put(mut self, at: usize, move x: T) -> T { replace(mut self.items[at], move x) }\n    pub fn at(self, at: usize) -> view T { self.items[at] }\n}\n\npub fn fill<T: Copy>(mut held: Held<T>, x: T) { for (at, mut y) in mut held.each() { if at > 1 { y = x } } }\n")]);
+    p.write("app/dream.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlists = { path = \"../lists\" }\n");
+    let main = |body: &str| format!("use lists.{{Held, fill}}\n\nfn main()\n    needs Out, Alloc\n{{\n    let a: Vec<usize> = [1, 2, 3, 4]\n    let b: Vec<usize> = [5, 6]\n    var held: Held<[usize]> = Held.new([a[..1], a[..]])\n    {body}\n    Out.println(\"{{held.at(0):?}} {{held.at(1):?}} {{a:?}} {{b:?}}\")\n}}\n");
+    p.write("app/src/main.dream", &main("Out.println(\"{held.put(0, b[..]):?}\")\n    fill(mut held, b[1..])"));
+    for mode in ["--debug", "--release"] {
+        assert_eq!(p.prints(&["run", mode]), "[1]\n[5, 6] [6] [1, 2, 3, 4] [5, 6]\n");
+    }
+    p.write("app/src/main.dream", &main("for (_, mut v) in mut held.each() { v[0] = 9 }"));
+    p.fails("app", &["check"], &["E0507", "`each` could replace a slice as a whole"]);
+}
+
+#[test]
 fn a_package_from_git_is_fetched_once_and_held_by_its_content() {
     let p = Place::new("held");
     let own = format!("pub const PROCESS: {LIMIT} = {}\n", std::process::id());

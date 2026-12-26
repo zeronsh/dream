@@ -1,0 +1,124 @@
+struct Walk<T> { items: Vec<T> }
+trait Source<A> { fn get(mut self) -> Option<A> }
+
+impl<T> Source<mut T> for Walk<T> {
+    fn get(mut self) -> Option<mut T> from self { self.items.first_mut() }
+}
+
+struct Two<A, B> { a: A, b: B }
+
+fn options<T>(mut all: Vec<T>) -> Iter<Option<mut T>> {
+    for mut x in mut all { yield Some(mut x) }
+    yield None
+}
+
+fn pairs<T>(mut all: Vec<T>) -> Iter<(usize, (bool, mut T))> {
+    var i = 0usize
+    for mut x in mut all {
+        i += 1
+        yield (i, (i == 2, mut x))
+    }
+}
+
+fn twos<T>(mut all: Vec<T>) -> Iter<Two<usize, mut T>> {
+    for mut x in mut all { yield Two { a: 7, b: x } }
+}
+
+fn last_of<A>(move all: Iter<A>) -> Option<A> {
+    var last: Option<A> = None
+    for x in move all { last = Some(move x) }
+    last
+}
+
+fn in_a_loop<T: Copy>(mut all: Vec<T>, x: T) { for mut y in mut all.iter_mut() { y = x } }
+fn by_a_closure<T: Copy>(mut all: Vec<T>, x: T) { all.iter_mut().skip(1).each(|mut y| y = x) }
+
+fn collected<T: Copy>(mut all: Vec<T>, x: T)
+    needs Alloc
+{
+    var places = all.iter_mut().collect()
+    for mut y in mut places { y = x }
+}
+
+fn by_next<T: Copy>(mut all: Vec<T>, x: T) {
+    var it = all.iter_mut()
+    if it.next() is Some(mut y) { y = x }
+}
+
+fn peeked<T: Copy>(mut all: Vec<T>, x: T) {
+    var it = all.iter_mut().peekable()
+    if it.peek() is Some(_) && it.next() is Some(mut y) { y = x }
+}
+
+fn zipped<T: Copy>(mut all: Vec<T>, x: T) {
+    for (mut y, i) in mut all.iter_mut().zip([0usize, 1].iter()) { if i == 1 { y = x } }
+}
+
+fn last<T: Copy>(mut all: Vec<T>, x: T) { if last_of(all.iter_mut()) is Some(mut y) { y = x } }
+
+fn in_options<T: Copy>(mut all: Vec<T>, x: T) {
+    for o in options(mut all) { if move o is Some(mut y) { y = x } }
+}
+
+fn in_pairs<T: Copy>(mut all: Vec<T>, x: T) {
+    for (_, (on, mut y)) in pairs(mut all) { if on { y = x } }
+}
+
+fn swapped<T: Copy>(mut all: Vec<T>, x: T) { for t in twos(mut all) { replace(mut t.b, x) } }
+
+fn of_a_map<T: Copy + Debug>(x: T, y: T)
+    needs Alloc, Out
+{
+    var m: Map<usize, T> = Map.new()
+    m.insert(1, x)
+    for (_, mut z) in mut m.iter_mut() { z = y }
+    Out.print("{m.get(1):?} ")
+    for mut z in mut m.values_mut() { z = x }
+    Out.println("{m.get(1):?}")
+}
+
+fn by_a_trait<T: Copy>(mut all: Vec<T>, x: T)
+    needs Alloc
+{
+    var w = Walk { items: all.clone() }
+    if w.get() is Some(mut y) { y = x }
+    all.clear()
+    for y in w.items { all.push(y) }
+}
+
+fn show<T: Copy + Debug>(x: T, y: T, z: T, way: fn(mut Vec<T>, T))
+    needs Alloc, Out
+{
+    var all: Vec<T> = [x, y]
+    way(mut all, z)
+    Out.print("{all:?} ")
+}
+
+fn all_of<T: Copy + Debug>(x: T, y: T, z: T)
+    needs Alloc, Out
+{
+    show(x, y, z, |mut all, x| in_a_loop(mut all, x))
+    show(x, y, z, |mut all, x| by_a_closure(mut all, x))
+    show(x, y, z, |mut all, x| collected(mut all, x))
+    show(x, y, z, |mut all, x| by_next(mut all, x))
+    show(x, y, z, |mut all, x| peeked(mut all, x))
+    show(x, y, z, |mut all, x| zipped(mut all, x))
+    show(x, y, z, |mut all, x| last(mut all, x))
+    show(x, y, z, |mut all, x| in_options(mut all, x))
+    show(x, y, z, |mut all, x| in_pairs(mut all, x))
+    show(x, y, z, |mut all, x| swapped(mut all, x))
+    show(x, y, z, |mut all, x| by_a_trait(mut all, x))
+    Out.println("{x:?} {y:?} {z:?}")
+    of_a_map(x, z)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    const ONE: [usize] = [1]
+    const TWO: [usize] = [2, 2]
+    const THREE: [usize] = [3, 3, 3]
+    all_of(1usize, 22, 333)
+    all_of("1", "22", "333")
+    all_of(ONE, TWO, THREE)
+}
