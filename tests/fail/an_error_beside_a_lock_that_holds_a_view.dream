@@ -1,0 +1,34 @@
+use std.lock.Lock
+use std.task.Channel
+
+struct Told { text: str }
+struct Stop { at: Lock<usize> }
+struct Held { host: u32, s: (view Stop)? = None }
+struct Pipe { all: Channel<str> }
+
+impl Held {
+    fn new(move host: u32) -> Held needs Alloc fails Told from Alloc { Held { host: move host } }
+}
+
+fn told(way: [str]) needs Alloc fails Told from Alloc {
+    let held = Held.new(1u32)?
+    if held.host == 1 { fail Told { text: way[0] } }
+}
+
+fn told_in_map(way: Map<u64, str>) needs Alloc fails Told from Alloc {
+    let held = Held.new(1u32)?
+    if way.get(1) is Some(x) { fail Told { text: x } }
+}
+
+fn sent(way: [str]) -> Pipe from Alloc needs Alloc, Io {
+    let pipe = Pipe { all: Channel.new(4) }
+    pipe.all.send(way[0]) else {}
+    move pipe
+}
+
+fn of_a_view(way: Stop) -> (view Stop)? from Alloc needs Alloc {
+    let held = Held { host: 1, s: Some(way) }
+    held.s
+}
+
+fn main() {}

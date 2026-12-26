@@ -1,0 +1,61 @@
+use std.lock.Lock
+
+struct Bad { text: String }
+struct Stop { at: Lock<usize> }
+struct Log { lines: Lock<Vec<String>> }
+struct Held { host: u32, s: (view Stop)? = None, log: Log? = None }
+struct Named { name: str }
+
+impl Held {
+    fn new(move host: u32) -> Held needs Alloc fails Bad from Alloc {
+        if host == 0 { fail Bad { text: "no host".to_string() } }
+        Held { host: move host }
+    }
+    fn close(move self) needs Alloc fails Bad from Alloc {
+        if self.host > 1 { fail Bad { text: "host {self.host} is gone".to_string() } }
+    }
+}
+
+fn only(way: [str], host: u32) needs Alloc fails Bad {
+    let held = Held.new(host)?
+    held.close()?
+}
+
+fn with_names(way: [Named], host: u32) -> usize needs Alloc fails Bad {
+    let held = Held.new(host)?
+    let n = way[0].name.len
+    held.close()?
+    n
+}
+
+fn with_map(way: Map<str, usize>, host: u32) -> usize needs Alloc fails Bad from Alloc {
+    let held = Held.new(host)?
+    held.close()?
+    way.get("a") else { 0 }
+}
+
+fn with_owners(way: Vec<String>, host: u32) -> String needs shared Alloc fails Bad {
+    let held = Held.new(host)?
+    let log = Log { lines: Lock.new([]) }
+    for w in way {
+        log.lines.change(|mut l| l.push(w.clone()))
+    }
+    held.close()?
+    log.lines.change(|mut l| l.pop() else { "none".to_string() })
+}
+
+fn main() needs shared Alloc, Out {
+    let names = ["a", "b"]
+    for host in 0u32..3u32 {
+        only(names, host) catch { e => Out.println("only: {e.text}") }
+        let n = with_names([Named { name: "abc" }], host) catch { e => {
+            Out.println("names: {e.text}")
+            0
+        } }
+        var map: Map<str, usize> = Map.new()
+        map.insert("a", 7)
+        let m = with_map(map, host) catch { e => e.text.len }
+        let last = with_owners(["x".to_string(), "y".to_string()], host) catch { e => move e.text }
+        Out.println("{n} {m} {last}")
+    }
+}

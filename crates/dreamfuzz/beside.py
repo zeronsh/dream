@@ -10,6 +10,9 @@ use std.room.Room
 use std.task.Channel
 struct Count { n: u64 }
 struct Beside<A, B> { a: A, b: B }
+struct Stop { at: Lock<usize> }
+struct Pipe { at: Channel<usize> }
+struct Cell { at: Ref<usize> }
 service Names { fn first() -> str from self }
 struct Known { name: str }
 impl Names for Known { fn first(self) -> str { self.name } }
@@ -56,16 +59,51 @@ NAMES = {
 }
 MADE = ['here', 'start', 'said', 'method', 'outer', 'handed']
 WORK = ['plain', 'Alloc', 'shared Alloc', 'move', 'method', 'twice']
+ASIDE = {
+    'text': ('str', 'way'), 'texts': ('[str]', 'way[0]'), 'struct': ('Known', 'way.name'), 'structs': ('[Known]', 'way[0].name'),
+    'map': ('Map<u64, str>', '(way.get(1) else { "" })'), 'list': ('Vec<str>', 'way[0]'), 'lists': ('Vec<[str]>', 'way[0][0]'),
+    'maybe': ('str?', '(way else { "" })'), 'pair': ('(str, usize)', 'way.0'), 'box': ('Box<Known>', 'way.name'), 'owned': ('String', 'way[..]'),
+    'owners': ('Vec<String>', 'way[0][..]'), 'cell': ('Ref<str>', 'way.get()'), 'lent': ('view Known', 'way.name'), 'numbers': ('[usize]', ''), 'number': ('usize', ''),
+}
+FIELDS = ['(view Stop)?', 'Stop?', '[Stop]?', '(view Pipe)?', 'Lock<usize>?', 'Lock<String>?', '(view Cell)?', 'Ref<usize>?', 'usize?']
+ERRORS = {
+    'owner': ('struct {}Bad {{ text: String }}', '{}Bad {{ text: "a".to_string() }}'), 'number': ('struct {}Bad {{ n: usize }}', '{}Bad {{ n: 1 }}'),
+    'enum': ('enum {}Bad {{ text(String), none }}', '{}Bad.text("a".to_string())'), 'list': ('struct {}Bad {{ all: Vec<String> }}', '{}Bad {{ all: ["a".to_string()] }}'),
+    'view': ('struct {}Bad {{ text: str }}', '{}Bad {{ text: "a" }}'),
+}
+WAYS = ['closed', 'looked at', 'both', 'closed in a branch', 'used before']
 
 
 def cases():
     out = []
     for held, shape, name, made, work, right in itertools.chain(((*x, True) for x in itertools.product(HELD, SHAPES, NAMES, MADE, WORK)), ((*x, False) for x in itertools.product(KEPT, SHAPES, [n for n in NAMES if n != 'literal'], ['outer', 'handed'], WORK))):
         out.append((held, shape, name, made, work, right))
+    for x in itertools.product(ASIDE, FIELDS, ERRORS, ['', ' from Alloc'], WAYS):
+        out.append(('error', *x, True))
+        if x[2] == 'view' and x[3] and ASIDE[x[0]][1]:
+            out.append(('error', *x, False))
     return out
 
 
+def beside_an_error(k, c):
+    _, aside, field, error, says, way, right = c
+    P, (t, seen), (declared, failed) = f'C{k}', ASIDE[aside], ERRORS[error]
+    fails = f' needs Alloc fails {P}Bad{says}'
+    fail = f'fail {failed.format(P)}'
+    out = [declared.format(P), f'struct {P}Held {{ host: u32, s: {field} = None }}', f'impl {P}Held {{']
+    out += [f'    fn new(move host: u32) -> {P}Held{fails} {{ if host == 0 {{ {fail} }}; {P}Held {{ host: move host }} }}']
+    out += [f'    fn close(move self){fails} {{ {fail} }}', f'    fn look(self) -> usize{fails} {{ if self.host > 2 {{ {fail} }}; 1 }}', '}']
+    work = {'closed': 'held.close()?', 'looked at': 'held.look()?', 'both': 'if held.look()? > 0 { held.close()? }', 'closed in a branch': 'if held.host > 1 { held.close()?; return }', 'used before': 'c0_use(way.LEN); held.close()?'}[way]
+    work = work.replace('c0_use(way.LEN); ', f'let n = {seen}.len; if n > 3 {{ return }}; ' if seen else 'if way == way { return }; ' if t == 'usize' else 'if way.len > 3 { return }; ')
+    if not right:
+        work = f'if held.host > 1 {{ fail {P}Bad {{ text: {seen} }} }}; {work}'
+    out += [f'fn c{k}_case(way: {t}){fails} {{ let held = {P}Held.new(1u32)?; {work} }}']
+    return '\n'.join(out), ('error', aside, field, error, way), right
+
+
 def write(k, c):
+    if c[0] == 'error':
+        return beside_an_error(k, c)
     held, shape, name, made, work, right = c
     H, M, act, need = held
     decl, ty, value, part, beside, before = SHAPES[shape]

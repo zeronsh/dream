@@ -1,0 +1,33 @@
+error[E0504]: the error holds a view from `way`, which `from` does not list
+  --> tests/fail/an_error_beside_a_lock_that_holds_a_view.dream:15:30
+   |
+15 |     if held.host == 1 { fail Told { text: way[0] } }
+   |                              ^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (way, Alloc)` after the type of the error; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn told(way: [str]) needs Alloc fails Told from (way, Alloc) {
+
+error[E0504]: the error holds a view from `way`, which `from` does not list
+  --> tests/fail/an_error_beside_a_lock_that_holds_a_view.dream:20:37
+   |
+20 |     if way.get(1) is Some(x) { fail Told { text: x } }
+   |                                     ^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (way, Alloc)` after the type of the error; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn told_in_map(way: Map<u64, str>) needs Alloc fails Told from (way, Alloc) {
+
+error[E0504]: the result holds a view from `way`, which `from` does not list
+  --> tests/fail/an_error_beside_a_lock_that_holds_a_view.dream:25:5
+   |
+25 |     pipe.all.send(way[0]) else {}
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (way, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn sent(way: [str]) -> Pipe from (way, Alloc) needs Alloc, Io {
+
+error[E0504]: the result holds a view from `way`, which `from` does not list
+  --> tests/fail/an_error_beside_a_lock_that_holds_a_view.dream:31:5
+   |
+31 |     held.s
+   |     ^^^^^^
+   = the signature has to say it: `from (way, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_view(way: Stop) -> (view Stop)? from (way, Alloc) needs Alloc {
+
+4 errors; `dream explain E0504` tells more

@@ -40,6 +40,7 @@ impl<'a> Checker<'a> {
             params.extend(c.params.iter().map(|q| (q.local, c.ret, Some(r))));
         }
         let ret = self.sig.map_or(Ty::UNIT, |s| s.ret);
+        let fits = self.fits_in_cells_of(t);
         params.extend(self.b.params.iter().filter(|l| self.params[l.0 as usize] != NOT_A_PARAM).map(|l| (*l, ret, None)));
         for (l, ret, run) in params {
             let leaves = self.is_shared(ret);
@@ -53,6 +54,9 @@ impl<'a> Checker<'a> {
             let is_callback = run.is_none() && self.is_callback(self.b.locals[l].ty);
             for (slot, bit) in [(OWNED, props::O), (TOP, props::V0), (DEEP, props::V1), (PLACE, props::SLOTS)] {
                 if k & bit == 0 || is_callback && matches!(slot, TOP | PLACE) {
+                    continue;
+                }
+                if fits & if slot == OWNED { props::O } else { props::V0 | props::V1 } == 0 || slot == OWNED && run.is_none() && self.keeps_what_it_owns(l) {
                     continue;
                 }
                 let kept = t;
@@ -100,6 +104,18 @@ impl<'a> Checker<'a> {
         self.mask(v, t)
     }
 
+    fn fits_in_cells_of(&mut self, t: Ty) -> u32 {
+        if self.props(t) & (props::REFS | props::CHANNELS | props::GENERIC) != props::CHANNELS {
+            return props::SLOTS;
+        }
+        let kept = storable(self.p, self.props_for(t), t);
+        self.props(kept)
+    }
+    fn keeps_what_it_owns(&mut self, l: LocalId) -> bool {
+        let t = self.b.locals[l].ty;
+        let gives = |t: Ty| matches!(t.kind(), TyKind::Any(_) | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Assoc { .. });
+        self.b.locals[l].kind == LocalKind::Param(Mode::Read) && self.props(t) & (props::COPIED_OWNERS | props::SHARED) == 0 && !self.is_callback(t) && !crate::flow::leads_to_one(self.p, t, &gives)
+    }
     fn lends_own_memory(&mut self, service: Ty) -> bool {
         let mut builder = Builder { p: self.p, props: &mut self.s.props };
         !builder.hands_back(service) && builder.lends_views(service)

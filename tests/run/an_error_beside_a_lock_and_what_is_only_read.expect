@@ -1,0 +1,7 @@
+only: no host
+names: no host
+0 7 no host
+3 7 y
+only: host 2 is gone
+names: host 2 is gone
+0 14 host 2 is gone
