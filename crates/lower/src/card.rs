@@ -156,7 +156,7 @@ impl<'a> Cx<'a> {
         let to = match target.os {
             Os::Web => Target::Text(Tongue::Wgsl),
             os if os.is_apple() => Target::Text(Tongue::Metal),
-            Os::Windows if !self.draws_with_vulkan() => Target::Direct,
+            Os::Windows if !self.draws_with_vulkan() => Target::Direct { exact: false },
             Os::Windows => Target::Vulkan(Vulkan::default()),
             Os::Linux | Os::Android | Os::FreeBsd if target.arch != Arch::Wasm32 => Target::Vulkan(Vulkan::default()),
             _ => {
@@ -165,7 +165,7 @@ impl<'a> Cx<'a> {
             }
         };
         let near = stage == NEAR;
-        if near && to == Target::Direct {
+        if near && matches!(to, Target::Direct { .. }) {
             return Some(Card::default());
         }
         let opts = Opts { near, target, laws: self.opts.laws, contracts: self.opts.contracts, inline: self.opts.inline, card: true, returning: Returning::Never, ..Opts::default() };
@@ -368,7 +368,7 @@ impl<'a> Cx<'a> {
             }
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
-        let is_free = matches!(by, Target::Vulkan(_) | Target::Direct) || !self.opts.contracts;
+        let is_free = matches!(by, Target::Vulkan(_) | Target::Direct { .. }) || !self.opts.contracts;
         let may_tell = matches!(sort, Sort::Kernel) || is_free && !(matches!(sort, Sort::Vertex) && by == Target::Text(Tongue::Wgsl));
         let mut joined = dream_gpu::joined(&module, shader, &inputs, &|own, site| self.told(moved, own, site), &by, if may_tell { dream_gpu::Fails::Tells } else if matches!(sort, Sort::Fragment) { dream_gpu::Fails::Drops } else { dream_gpu::Fails::Stops })?;
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
@@ -429,7 +429,7 @@ impl<'a> Cx<'a> {
             let tells = may_tell && (!matches!(sort, Sort::Fragment) || ready.colors_all(0) && !outputs.contains(&Output::Depth));
             let trouble = (tells && ready.stops() > 0).then_some(match (sort, by) {
                 (Sort::Kernel, _) => TROUBLE,
-                (_, Target::Direct) => TROUBLE_DIRECT + matches!(sort, Sort::Fragment) as u32,
+                (_, Target::Direct { .. }) => TROUBLE_DIRECT + matches!(sort, Sort::Fragment) as u32,
                 _ => TROUBLE_DRAWN + matches!(sort, Sort::Fragment) as u32,
             });
             facts[0] = pushed as u8;

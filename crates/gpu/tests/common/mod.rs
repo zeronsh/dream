@@ -436,7 +436,7 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
         Engine::Vulkan | Engine::Strict => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
         Engine::Chrome => Target::Text(Tongue::Wgsl),
         Engine::Metal | Engine::Plain => Target::Text(Tongue::Metal),
-        Engine::Direct => Target::Direct,
+        Engine::Direct => Target::Direct { exact: true },
     };
     let Prepared { mut ready, early, otherwise } = match prepared(m, entry, &to, way) {
         Ok(r) => r,

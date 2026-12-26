@@ -555,7 +555,7 @@ enum Said {
 
 fn told(k: &Kernel) -> Result<Said, String> {
     let (m, id, inputs) = module(k);
-    let done = match joined(&m, id, &inputs, &|own, _| own, &Target::Direct, dream_gpu::Fails::Tells) {
+    let done = match joined(&m, id, &inputs, &|own, _| own, &Target::Direct { exact: true }, dream_gpu::Fails::Tells) {
         Ok(m) => m,
         Err(_) => return Ok(Said::Refused),
     };
@@ -624,7 +624,7 @@ fn one_kernel() {
     let k = generate(setting("FUZZ_FIRST", 0));
     let (m, id, inputs) = module(&k);
     println!("{k:#?}\n{}\n{:?}", m, meets(&k));
-    match joined(&m, id, &inputs, &|own, _| own, &Target::Direct, dream_gpu::Fails::Tells) {
+    match joined(&m, id, &inputs, &|own, _| own, &Target::Direct { exact: true }, dream_gpu::Fails::Tells) {
         Ok(m) => println!("{m}"),
         Err(e) => println!("{}", e.message),
     }

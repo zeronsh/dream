@@ -134,7 +134,7 @@ const DEEPEST_IN_BROWSERS: usize = 60;
 pub enum Target {
     Text(Tongue),
     Vulkan(Vulkan),
-    Direct,
+    Direct { exact: bool },
 }
 
 pub enum Code {
@@ -527,11 +527,11 @@ impl Ready {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {deepest} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
-        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if *to == Target::Direct { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal), &by_own)?;
+        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if matches!(to, Target::Direct { .. }) { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal), &by_own)?;
         Ok(match to {
             Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue, &face.inputs, &s.reads)?)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),
-            Target::Direct => Code::Bytes(dxil::print(&s)?),
+            Target::Direct { exact } => Code::Bytes(dxil::print(&s, *exact)?),
         })
     }
 }

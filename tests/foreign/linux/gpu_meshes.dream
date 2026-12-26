@@ -34,7 +34,7 @@ fn lit(at: Spot, from: Picture, shade: Shadow, bias: f32) -> [f32; 4] {
 
 @shader.kernel(4, 2)
 fn striped(at: Spot, row: u32) -> [f32; 4]? {
-    if at.y == row { None } else { Some([at.x as f32 / 4.0, 1.0, 0.0, 1.0]) }
+    if at.y == row { None } else { Some([at.x as f32 / 5.0, 1.0, 0.0, 1.0]) }
 }
 
 fn thing(x: f32, y: f32, size: f32, depth: f32, color: [f32; 4]) -> Thing {
@@ -65,7 +65,7 @@ fn main()
     defer draws.close()
     let things = gpu.buffer([
         thing(-0.5, 0.5, 0.5, 0.25, [1.0, 0.0, 0.0, 1.0]),
-        thing(0.5, -0.5, 0.5, 0.5, [0.0, 1.0, 0.0, 1.0]),
+        thing(0.5, -0.5, 0.5, 0.4, [0.0, 1.0, 0.0, 1.0]),
         thing(5.0, 0.5, 9.0, 0.1, [1.0, 1.0, 1.0, 1.0]),
         thing(5.0, 0.5, 9.0, 0.1, [1.0, 1.0, 1.0, 1.0]),
         thing(0.0, 0.0, 1.0, 0.75, [0.0, 0.0, 1.0, 1.0])

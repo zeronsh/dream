@@ -62,6 +62,8 @@ mod op {
     pub const LANE_ID: u32 = 96;
 }
 
+const FAST: u64 = 31;
+
 mod code {
     pub const BINARY: u64 = 2;
     pub const CAST: u64 = 3;
@@ -108,6 +110,7 @@ struct Element {
 
 struct Writer<'a> {
     s: &'a Shader<'a>,
+    exact: bool,
     m: Module,
     ids: Vec<Option<V>>,
     at: usize,
@@ -132,8 +135,8 @@ const COMPARES: u32 = 2;
 const NO_ROW: u32 = u32::MAX;
 const FIRST_COPY: &str = "FIRST_COPY";
 
-pub fn print(s: &Shader) -> Result<Vec<u8>, Refusal> {
-    let mut w = Writer { s, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
+pub fn print(s: &Shader, exact: bool) -> Result<Vec<u8>, Refusal> {
+    let mut w = Writer { s, exact, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
     for b in s.f.blocks.ids() {
         for i in &s.f.blocks[b].insts {
             s.f.insts[*i].results().for_each(|v| w.homes_of[v.0 as usize] = Some(b));
@@ -231,7 +234,11 @@ impl Writer<'_> {
     }
     fn binary(&mut self, op: u64, x: V, y: V) -> V {
         let kind = self.m.kind_of(x);
-        self.order(code::BINARY, vec![O::Whole(x), O::Rel(y), O::Is(op)], kind)
+        let mut all = vec![O::Whole(x), O::Rel(y), O::Is(op)];
+        if !self.exact && kind == self.m.real() {
+            all.push(O::Is(FAST));
+        }
+        self.order(code::BINARY, all, kind)
     }
     fn compare(&mut self, how: u64, x: V, y: V) -> V {
         let bit = self.m.int(1);
@@ -823,17 +830,6 @@ impl Writer<'_> {
                 };
                 self.either(which, x, y)
             }
-            Inst::Bin(o @ (FAdd | FSub), a, b) if let Some((m, rest, turns)) = self.product(i, o, a, b) => {
-                let Some(Inst::Bin(_, p, q)) = s.f.def_inst(m) else { unreachable!() };
-                let (mut p, q, mut c) = (self.value(p)?, self.value(q)?, self.value(rest)?);
-                let less = self.m.number(1 << 31);
-                match turns {
-                    Turns::None => {}
-                    Turns::Rest => c = self.binary(1, less, c),
-                    Turns::Product => p = self.binary(1, less, p),
-                }
-                self.ask("dx.op.tertiary.f32", Does::Nothing, real, op::FMAD, &[p, q, c])
-            }
             Inst::Bin(And, a, b) if let Some(bits) = s.lowest_of_clamped(a, b) => {
                 let x = self.value(a)?;
                 let (count, first) = (self.m.word(bits), self.m.word(0));
@@ -975,14 +971,6 @@ impl Writer<'_> {
         })
     }
 
-    fn product(&self, i: InstId, o: BinOp, a: Value, b: Value) -> Option<(Value, Value, Turns)> {
-        let f = self.s.f;
-        let is_own = |v: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::FMul, ..))) && self.s.how[v] == How::Inline && self.homes_of[v.0 as usize] == self.homes_of[f.insts[i].first.0 as usize];
-        if is_own(b) {
-            return Some((b, a, if o == BinOp::FSub { Turns::Product } else { Turns::None }));
-        }
-        is_own(a).then_some((a, b, if o == BinOp::FSub { Turns::Rest } else { Turns::None }))
-    }
     fn is_number(&mut self, x: V, is: bool) -> V {
         let bits = self.cast(11, x, Type::I32);
         let (most, endless) = (self.m.word(0x7fff_ffff), self.m.word(0x7f80_0000));
@@ -1494,12 +1482,6 @@ impl Writer<'_> {
         }
         out
     }
-}
-
-enum Turns {
-    None,
-    Rest,
-    Product,
 }
 
 fn signature(all: &[Element], gives: bool) -> Vec<u8> {
