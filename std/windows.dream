@@ -3,7 +3,7 @@ use std.intrinsics.{
     blank, call_addr, in_library, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr,
     thread_ptr, trap, windows_call, windows_call_at
 }
-use std.rt.whole_text
+use std.rt.{whole_text, write_pending_output}
 use std.memory.{aligned, aligned_to, lasting, lent, mine, owned, ready}
 
 const RESERVE: usize = 0x2000
@@ -3656,7 +3656,18 @@ pub fn given_to_worker() -> (usize, usize, usize) {
     if seat == 0 { return (shared as usize, log, 0) }
     word_of_process(SEAT).store(seat)
     word_of_process(BOARD).store(shared as usize)
+    be_silent_up_to_the_seat(seat)
     (shared as usize, log, seat)
+}
+
+fn be_silent_up_to_the_seat(seat: usize) {
+    let output = handle_of(1)
+    if output == 0 || output >> 32 != 0 { return }
+    let name = b"/dev/null\0"
+    let nothing = open(0, slice_ptr(name).address(), 1)
+    if nothing < 0 { return }
+    if become(nothing as usize, 1) >= 0 { word_of_process(SEAT).store(output << 32 | seat) }
+    close(nothing as usize)
 }
 
 const ROOM_OF_SEATS: usize = 1 << 20
@@ -3680,13 +3691,18 @@ pub const FOR_SEEDS: usize = 3
 
 pub fn begin_seat(kind: usize) -> (usize, usize) {
     if !is_seat(kind) { return (0, 0) }
-    let seat = seat()
+    let (seat, output) = (seat(), word_of_process(SEAT).load() >> 32)
+    if output != 0 {
+        write_pending_output()
+        become(output, 1)
+        close(output)
+    }
     word_of_process(SEAT).store(0)
     word_of_process(TEST_AT_WORK).store(0)
     (board_of_seat(), seat % SEATS_OF_KIND)
 }
 
-fn seat() -> usize { word_of_process(SEAT).load() }
+fn seat() -> usize { word_of_process(SEAT).load() & 0xffff_ffff }
 
 pub fn is_seat(kind: usize) -> bool { seat() / SEATS_OF_KIND == kind }
 
