@@ -121,6 +121,46 @@ fn an_expect_that_fails_on_a_thread_of_c_fails_its_test() {
 }
 
 #[test]
+fn functions_of_another_system_are_looked_up_in_no_mode_of_dream_test() {
+    const ONLY_USES_C: &str = "use std.c.Foreign\nuse std.orders.every_order\n\ntest \"one\" { every_order(|| { expect 1 + 1 == 2 }) }\n\ntest \"two\" (x: i32) { expect x % 9 < 9 }\n";
+    const CALLS_C: &str = "@trusted\n\nuse std.c.Foreign\nuse std.orders.every_order\n\nforeign \"c\" {\n    fn abs(x: i32) -> i32\n}\n\nfn main()\n    needs Out, Foreign\n{\n    Out.println(\"{abs(-4)}\")\n}\n\ntest \"one\" { every_order(|| { expect abs(-4) == 4 }) }\n\ntest \"two\" (x: i32) { expect abs(x % 9) < 9 }\n";
+    const WAYS: [(&[&str], &str); 11] = [
+        (&["--debug"], "2 passed, 0 failed"),
+        (&["--release"], "2 passed, 0 failed"),
+        (&["-O"], "2 passed, 0 failed"),
+        (&["--small"], "2 passed, 0 failed"),
+        (&["--no-debug"], "2 passed, 0 failed"),
+        (&["--check-facts"], "2 passed, 0 failed"),
+        (&["--seeds=3"], "2 passed, 0 failed"),
+        (&["--coverage"], ""),
+        (&["--trace=one"], "2 passed, 0 failed"),
+        (&["--fuzz=1"], "1 passed, 0 failed"),
+        (&["--interp"], "2 passed, 0 failed"),
+    ];
+    const WAYS_OF_ORDERS: [(&[&str], &str); 5] = [
+        (&["--orders"], "all 1 orders are right"),
+        (&["--orders", "--release"], "all 1 orders are right"),
+        (&["--orders", "-O"], "all 1 orders are right"),
+        (&["--orders", "--small"], "all 1 orders are right"),
+        (&["--orders", "--check-facts"], "all 1 orders are right"),
+    ];
+    let ways: Vec<_> = WAYS.iter().chain(WAYS_OF_ORDERS.iter().filter(|_| !IS_MACOS)).collect();
+    par_map(2 * ways.len(), 1, |i| {
+        let ((mode, wanted), calls_c) = (ways[i / 2], i % 2 == 1);
+        if calls_c && mode.contains(&"--interp") {
+            return;
+        }
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("ways-{i}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), if calls_c { CALLS_C } else { ONLY_USES_C }).unwrap();
+        let o = dream(&dir, &[&["test", "--accept-assume"], *mode, &["a.dream"]].concat());
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success() && said.contains(wanted), "{mode:?}, calls C: {calls_c}\n{said}");
+    });
+}
+
+#[test]
 fn a_crash_in_a_library_names_the_library() {
     let text = "@trusted\n\nuse std.c.Foreign\nuse std.intrinsics.slice_ptr\n\nforeign \"c\" {\n    fn strlen(at: usize) -> usize\n    fn dlsym(from: usize, name: usize) -> usize\n    fn pthread_create(thread: usize, how: usize, start: usize, with: usize) -> i32\n    fn sleep(seconds: u32) -> u32\n}\n\nfn main(args: [str])\n    needs Out, Foreign\n{\n    if args.len == 1 { Out.println(\"{strlen(1)}\") }\n    let start = dlsym(NEXT_OR_ALL, slice_ptr(\"strlen\\0\".bytes()).address())\n    let thread = [0usize]\n    pthread_create(slice_ptr(thread).address(), 0, start, 1)\n    sleep(10)\n}\n";
     let text = text.replace("NEXT_OR_ALL", if cfg!(target_os = "linux") { "0" } else { "0xffff_ffff_ffff_fffe" });

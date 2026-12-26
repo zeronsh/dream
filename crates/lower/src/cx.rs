@@ -368,6 +368,7 @@ impl Roles {
 impl<'a> Cx<'a> {
     pub fn settled(&self, of: DefId, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
         let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of), self.opts.card).inspect(|_| self.asks_for_the_target(of));
+        let only_look = |def: DefId, args: &[Arg]| args.is_empty() || self.p.is_std(def) && args.iter().all(|a| a.mode == Mode::Read && matches!(body.exprs[a.value].kind, ExprKind::Local(_)));
         match body.exprs[e].kind {
             ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(of, body, a, deeper)?),
             ExprKind::Logic(op, a, b) => match (op, self.settled(of, body, a, deeper)?) {
@@ -379,7 +380,7 @@ impl<'a> Cx<'a> {
             ExprKind::Intrinsic { op, .. } => of_system(op),
             ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } => match self.p.fns.get(&def)?.intrinsic {
                 Some(op) => of_system(op),
-                None if deeper > 0 && args.is_empty() => {
+                None if deeper > 0 && only_look(def, &body.args[args]) => {
                     let called = self.bodies.body(def)?;
                     self.settled(def, called, called.value.0, deeper - 1)
                 }
